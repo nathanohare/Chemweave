@@ -511,7 +511,9 @@ export class SheetCharts {
       if (!FITTED.has(c.kind)) { if (c.series.length > 1 && c.kind !== 'pie') out.push(remove()); return; }
       // error bars
       const e = s.errors;
-      if (!s.sticks) out.push(row('Error bars', select([['', 'None'], ['fixed', 'Fixed amount'], ['percent', 'Percentage'], ['stdev', 'Standard deviations'], ['cells', 'From cells']], e?.kind ?? '', (v) => this.patchSeries(i, { errors: v ? { kind: v as ErrorBars['kind'], value: v === 'percent' ? 5 : 1 } : undefined }, 'Error bars'))));
+      if (!s.sticks) out.push(row('Error bars', select([['', 'None'], ['fixed', 'Fixed amount'], ['percent', 'Percentage'], ['stdev', 'Standard deviations'], ['cells', 'From cells']], e?.kind ?? '', (v) => this.patchSeries(i, { errors: v ? { kind: v as ErrorBars['kind'], value: v === 'percent' ? 5 : 1, ...(e?.dir ? { dir: e.dir } : {}) } : undefined }, 'Error bars'))));
+      // Excel's Direction: both ways, or up (Plus) or down (Minus) only
+      if (e) out.push(row('Direction', select([['', 'Both'], ['minus', 'Minus'], ['plus', 'Plus']], e.dir ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, dir: (v || undefined) as ErrorBars['dir'] }) }, 'Error bars'))));
       if (e && e.kind !== 'cells') out.push(row(e.kind === 'percent' ? 'Percent' : e.kind === 'stdev' ? 'How many' : 'Amount', numberBox(e.value, (v) => this.patchSeries(i, { errors: { ...e, value: v } }, 'Error bars'), '1')));
       if (e?.kind === 'cells') {
         out.push(row('Plus', text(e.plus ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, plus: this.asRef(v) }) }, 'Error bars'), 'D2:D9', true)));

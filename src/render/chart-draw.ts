@@ -742,6 +742,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const bars = isBar(i);
     if (d.plus && !boxes) {
       ctx.strokeStyle = '#404040'; ctx.lineWidth = 1; ctx.setLineDash([]);
+      // a cap at each end the bars run to (only the top or the bottom for bars one way)
+      const dir = s.errors?.dir;
+      const ends = dir === 'plus' ? [true] : dir === 'minus' ? [false] : [false, true];
       ctx.beginPath();
       d.ys.forEach((v, j) => {
         if (!Number.isFinite(v)) return;
@@ -752,13 +755,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
           const seg = clipSegment(valAt(lo), c, valAt(hi), c, plot);
           if (!seg) return;
           ctx.moveTo(seg[0], c); ctx.lineTo(seg[2], c);
-          for (const x of [valAt(lo), valAt(hi)]) if (x >= plot.x && x <= plot.x + plot.w) { ctx.moveTo(x, c - 3); ctx.lineTo(x, c + 3); }
+          for (const x of ends.map((t) => valAt(t ? hi : lo))) if (x >= plot.x && x <= plot.x + plot.w) { ctx.moveTo(x, c - 3); ctx.lineTo(x, c + 3); }
         } else {
           if (!Number.isFinite(c)) return;
           const seg = clipSegment(c, valAt(hi, i), c, valAt(lo, i), plot);
           if (!seg) return;
           ctx.moveTo(c, seg[1]); ctx.lineTo(c, seg[3]);
-          for (const y of [valAt(lo, i), valAt(hi, i)]) if (y >= plot.y && y <= plot.y + plot.h) { ctx.moveTo(c - 3, y); ctx.lineTo(c + 3, y); }
+          for (const y of ends.map((t) => valAt(t ? hi : lo, i))) if (y >= plot.y && y <= plot.y + plot.h) { ctx.moveTo(c - 3, y); ctx.lineTo(c + 3, y); }
         }
       });
       ctx.stroke();

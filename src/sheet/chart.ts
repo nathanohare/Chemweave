@@ -45,6 +45,8 @@ export interface ErrorBars {
   /** For 'cells': the plus (and minus, else the same) amounts, one per point. */
   plus?: string;
   minus?: string;
+  /** Which way the bars run from each point: up (plus) or down (minus) only; unset: both (Excel's Direction). */
+  dir?: 'plus' | 'minus';
 }
 
 export interface Series {
@@ -408,6 +410,9 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
         d.plus = ys.map((y) => (e.kind === 'percent' ? Math.abs(y) * (e.value ?? 5) / 100 : e.value ?? 1));
         d.minus = d.plus;
       }
+      // bars one way only: none on the other side
+      if (e.dir === 'plus') d.minus = ys.map(() => 0);
+      else if (e.dir === 'minus') d.plus = ys.map(() => 0);
     }
     return d;
   });
