@@ -295,7 +295,7 @@ export function errorReport(d: Diagnostics, about: { entry?: LogEntry; closed?: 
     return { title: 'Chemweave closed unexpectedly', extra: lines.join('\n') };
   }
   const e = about.entry;
-  const msg = e?.message.split('\n')[0] ?? 'Error';
+  const msg = (e?.message.split('\n')[0] ?? '').replace(/^(?:Uncaught )?Error:\s*/, '') || 'Error';
   return { title: `Error: ${msg.length > 80 ? `${msg.slice(0, 79)}…` : msg}`, extra: d.reportText(2500, e) };
 }
 

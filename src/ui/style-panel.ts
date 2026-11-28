@@ -1296,7 +1296,7 @@ export class StylePanel {
       'How many rows at the top are headings; in the ACS style a rule goes under them.');
     // a PowerPoint table style, or plain rules (ACS, a grid or none)
     const styleNow = slideTableStyle(t.style)?.id ?? `lines-${t.lines}`;
-    const styles: Opt<string>[] = [...TABLE_LINES.map(([k, label]): Opt<string> => [`lines-${k}`, `No style: ${label.charAt(0).toLowerCase()}${label.slice(1)}`]), ...SLIDE_TABLE_STYLES.map((x): Opt<string> => [x.id, x.name])];
+    const styles: Opt<string>[] = [...TABLE_LINES.map(([k, label]): Opt<string> => [`lines-${k}`, `No style: ${/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)}`]), ...SLIDE_TABLE_STYLES.map((x): Opt<string> => [x.id, x.name])];
     this.select('Table style', styles, styleNow, (v) => {
       if (v.startsWith('lines-')) { const { style: _, ...rest } = t; set('Table style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
       else set('Table style', { ...t, style: v });

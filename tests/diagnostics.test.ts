@@ -113,6 +113,12 @@ describe('the report', () => {
     const issue = feedbackIssue({ kind: 'problem', title: r.title, details: '', extra: r.extra });
     expect(issue.body).toContain('**Error details**\n\n```\n');
   });
+  it('does not double the word Error in the report title', () => {
+    const d = new Diagnostics({ store: memoryStore() });
+    expect(errorReport(d, { entry: d.record('error', 'Error: the file could not be read') }).title).toBe('Error: the file could not be read');
+    expect(errorReport(d, { entry: d.record('error', 'Uncaught Error: boom') }).title).toBe('Error: boom');
+    expect(errorReport(d, { entry: d.record('error', 'RangeError: too deep') }).title).toBe('Error: RangeError: too deep');
+  });
   it('describes an unexpected close', () => {
     const r = errorReport(new Diagnostics({ store: memoryStore() }), { closed: { started: 0, beat: 1000, version: 'Version 2', panics: ['panicked at a.rs'] } });
     expect(r.title).toBe('Chemweave closed unexpectedly');
