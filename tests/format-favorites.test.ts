@@ -123,7 +123,9 @@ describe('a favorite saved from cells with borders', () => {
     const auto = cellFavoriteLook({ bold: true, borders: { top: { style: 'thin' }, right: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' } } });
     expect(favoriteCellLook(auto)!.borders).toEqual({ top: { style: 'thin' }, right: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' } });
     const black = cellFavoriteLook({ borders: { bottom: { style: 'double', color: '#000000' } } });
-    expect(favoriteCellLook(black)!.borders).toEqual({ bottom: { style: 'double', color: '#000000' } });
+    // every side is kept, so the sides the cell had no border on take the cells' borders off
+    expect(black.cellBorders).toStrictEqual({ top: null, right: null, bottom: { style: 'double', color: '#000000' }, left: null });
+    expect(favoriteCellLook(black)!.borders).toStrictEqual({ top: undefined, right: undefined, bottom: { style: 'double', color: '#000000' }, left: undefined });
     // its outline as a shape is still what a shape takes from it
     expect(black.shape).toMatchObject({ color: '#000000', lineWidth: 1 });
   });
@@ -132,7 +134,9 @@ describe('a favorite saved from cells with borders', () => {
     const look = cellFavoriteLook({ fill: '#ffd966', borders: { top: { style: 'medium', color: '#c00000' }, left: { style: 'thin' } } });
     const back = parseSettings(JSON.stringify({ formatFavorites: [{ name: 'Boxed', look }] })).formatFavorites[0].look;
     expect(back).toEqual(look);
-    expect(favoriteCellLook(back)!.borders).toEqual({ top: { style: 'medium', color: '#c00000' }, left: { style: 'thin' } });
+    expect(favoriteCellLook(back)!.borders).toStrictEqual({ top: { style: 'medium', color: '#c00000' }, right: undefined, bottom: undefined, left: { style: 'thin' } });
+    // a cell with no borders keeps none, so cells given it keep their own
+    expect(cellFavoriteLook({ fill: '#ffd966' }).cellBorders).toBeUndefined();
     // a favorite saved before cells kept their borders: its black outline still gives cells none, a colored one thin borders
     const old = parseSettings(JSON.stringify({ formatFavorites: [{ name: 'Old', look: { shape: { filled: true, fillColor: '#eeeeee', color: '#000000', lineWidth: 1 } } }, { name: 'Red', look: { shape: { color: '#c00000', lineWidth: 1 } } }] })).formatFavorites;
     expect(favoriteCellLook(old[0].look)!.borders).toBeUndefined();
@@ -141,7 +145,8 @@ describe('a favorite saved from cells with borders', () => {
 
   it('leaves out borders edited by hand into something cells cannot take', () => {
     const look = { shape: { color: '#000000', lineWidth: 1 }, cellBorders: { top: { style: 'wavy' }, left: { style: 'thin', color: 'red' }, right: 'x' } } as never;
-    expect(favoriteCellLook(look)?.borders).toEqual({ left: { style: 'thin' } });
+    expect(favoriteCellLook(look)?.borders).toStrictEqual({ top: undefined, right: undefined, bottom: undefined, left: { style: 'thin' } });
+    expect(favoriteCellLook({ shape: { color: '#c00000', lineWidth: 1 }, cellBorders: { top: null, right: null, bottom: null, left: null } } as never)!.borders?.top).toEqual({ style: 'thin', color: '#c00000' });
     expect(favoriteCellLook({ shape: { filled: true, fillColor: '#eeeeee', color: '#000000' }, cellBorders: [] } as never)!.borders).toBeUndefined();
   });
 });

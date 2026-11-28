@@ -215,9 +215,12 @@ export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?
   return out;
 }
 
-/** The cells a chart's categories at a level come from; undefined for a chart over 1, 2, 3… (no label column). */
+/**
+ * The cells a chart's categories at a level come from: that level's series' labels, else those of
+ * the first series with labels; undefined for a chart over 1, 2, 3… (no label column).
+ */
 function pickLabels(t: ChartTile, level: number): string | undefined {
-  return (t.chart.series[level] ?? t.chart.series[0])?.x;
+  return t.chart.series[level]?.x ?? t.chart.series.find((s) => s.x)?.x;
 }
 
 /**

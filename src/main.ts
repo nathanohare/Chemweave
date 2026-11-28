@@ -343,6 +343,7 @@ import { popupMenu } from './ui/popup-menu';
 import { DEFAULT_FOCAL_PREFS, focalAtoms, parseFocalPrefs, setFocal, setFocalDefault, type FocalPrefs } from './chem/focal';
 import { FOCAL_LOOKS, drawFocalMark } from './editor/focal-marks';
 import { favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
+import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
 import { type OrientPrefs, DEFAULT_ORIENT } from './orientation-prefs';
@@ -16415,7 +16416,7 @@ function favoritesChanged(): void {
 }
 
 /** The look of what is selected, wherever it is: a document's text, a caption being typed in, or things on a drawing. */
-function selectionLook(): ObjectLook | null {
+function selectionLook(): FavoriteLook | null {
   if (sheetActive()) return sheetMode.favoriteLook();
   if (docActive()) {
     // a picked shape, text box, figure or picture gives its fill and outline; else the text's look

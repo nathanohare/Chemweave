@@ -39,6 +39,16 @@ describe('a pick on a chart with no label column', () => {
     // dppf is row 2 of the four: the other three are left out
     expect([...chartPickMask(wb, d).get(wb.sheets[0]) ?? []].sort()).toEqual([1, 3, 4]);
   });
+
+  it('takes the labels of a later series when the first has none', () => {
+    const wb = workbook();
+    const { plain, labelled } = tiles(wb);
+    const mixed: ChartTile = { ...plain, chart: { ...plain.chart, series: [plain.chart.series[0], labelled.chart.series[0]] } };
+    expect(pickCanFilter(mixed, [{ level: 0, value: 'XPhos' }])).toBe(true);
+    const d: Dashboard = { ...newDashboard(), tiles: [{ ...mixed, pick: [{ level: 0, value: 'XPhos' }] }] };
+    // XPhos is row 3 of the four
+    expect([...chartPickMask(wb, d).get(wb.sheets[0]) ?? []].sort()).toEqual([1, 2, 4]);
+  });
 });
 
 describe('clicking a bar of a dashboard chart', () => {
@@ -52,8 +62,8 @@ describe('clicking a bar of a dashboard chart', () => {
   function clickBar(t: ChartTile, value: string) {
     const wb = workbook();
     wb.sheets[1].dashboard = { ...newDashboard(), tiles: [t] };
-    const flashes: string[] = [], changes: string[] = [];
-    const h = { wb, zoom: 1, structureBox: () => ({ w: 1, h: 1 }), structureBitmap: () => null, setDashboard: (_d: Dashboard, label: string) => { changes.push(label); }, picked: () => {}, open: () => {}, contextMenu: () => {}, flash: (m: string) => { flashes.push(m); }, key: () => false } as DashHost;
+    const flashes: string[] = [], changes: string[] = [], after: Dashboard[] = [];
+    const h = { wb, zoom: 1, structureBox: () => ({ w: 1, h: 1 }), structureBitmap: () => null, setDashboard: (d: Dashboard, label: string) => { changes.push(label); after.push(d); }, picked: () => {}, open: () => {}, contextMenu: () => {}, flash: (m: string) => { flashes.push(m); }, key: () => false } as DashHost;
     const view = new DashboardView(document.body, h);
     view.show(wb.sheets[1]);
     // (no canvas drawing here: the bar is put where the chart would have drawn it)
@@ -61,7 +71,7 @@ describe('clicking a bar of a dashboard chart', () => {
     const priv = view as unknown as { drawn: WeakMap<HTMLCanvasElement, unknown>; clickChart(c: HTMLCanvasElement, e: { clientX: number; clientY: number }): void };
     priv.drawn.set(canvas, { tile: t.id, hits: { parts: [{ shape: 'rect', x: 0, y: 0, w: 50, h: 50, pick: [{ level: 0, value }] }] } });
     priv.clickChart(canvas, { clientX: 10, clientY: 10 });
-    return { flashes, changes };
+    return { flashes, changes, after };
   }
 
   it('says why a chart over 1, 2, 3… can’t filter, and changes nothing', () => {
@@ -70,6 +80,13 @@ describe('clicking a bar of a dashboard chart', () => {
     expect(got.flashes).toEqual([NO_LABELS_MESSAGE]);
     expect(NO_LABELS_MESSAGE).toContain('no label column');
     expect(NO_LABELS_MESSAGE).toContain('Horizontal axis');
+  });
+
+  it('takes off a filter the chart kept from before its labels went, in one step, with no message', () => {
+    const got = clickBar({ ...tiles(workbook()).plain, pick: [{ level: 0, value: 'dppf' }] }, '2');
+    expect(got.changes).toEqual(['Clear chart filter']);
+    expect((got.after[0].tiles[0] as ChartTile).pick).toBeUndefined();
+    expect(got.flashes).toEqual([]);
   });
 
   it('filters by a chart with a label column, with no message', () => {

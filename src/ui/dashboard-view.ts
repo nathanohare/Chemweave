@@ -240,8 +240,13 @@ export class DashboardView {
       this.update(t.id, { chart: to.length ? { ...closed, path: to } : closed, pick } as Partial<ChartTile>, label);
       return;
     }
-    // a chart over 1, 2, 3… has no labels to match rows by: say so rather than filter nothing
-    if (part?.pick.length && !pickCanFilter(t, part.pick)) { this.host.flash(NO_LABELS_MESSAGE, 8000); return; }
+    // a chart over 1, 2, 3… has no labels to match rows by: say so rather than filter nothing (a
+    // pick it still has, from before its labels went, comes off)
+    if (part?.pick.length && !pickCanFilter(t, part.pick)) {
+      if (t.pick?.length) this.update(t.id, { pick: undefined } as Partial<ChartTile>, 'Clear chart filter');
+      else this.host.flash(NO_LABELS_MESSAGE, 8000);
+      return;
+    }
     const pick = part?.pick.length && !picksEqual(part.pick, t.pick) ? part.pick : undefined;
     if (pick || t.pick) this.update(t.id, { pick } as Partial<ChartTile>, pick ? 'Filter by chart' : 'Clear chart filter');
   }
