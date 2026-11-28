@@ -995,14 +995,6 @@ export function lineEndCaret(l: LaidLine): number {
 }
 
 /**
- * Whether a place is the end of a wrapped line that the caret can sit at (one not ending in
- * spaces): the same place is the start of the next line, so the caret remembers which it is on.
- */
-export function wrapEnd(lay: TextLayout, offset: number): boolean {
-  return lay.lines.some((l) => !l.last && l.end === offset && l.end > l.start && !endsInSpace(l));
-}
-
-/**
  * The line a place in the text is on. A place where a line wraps belongs to the next line, unless
  * `upstream` (the caret was put after the last character of the line before, by End, a click past
  * its end or typing) and that line doesn't end in spaces.
