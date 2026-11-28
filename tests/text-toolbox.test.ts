@@ -18,7 +18,12 @@ describe('which letters are stereodescriptors', () => {
     expect(letters('(2R,3S)-2-amino-3-hydroxybutanoic acid')).toBe('RS');
     expect(letters('(E)-but-2-enal and (2E,4Z)-hexadienal')).toBe('EEZ');
     expect(letters('(1R*,2S*)-1')).toBe('RS');
-    expect(letters("(4aS,8aR)-decalin")).toBe('aSaR');
+    // locants stay upright, their letters too: IUPAC P-93.5.4.1 prints (1R,2r,3S,3aR,4S,7R,7aS)- and
+    // (11aRa)- with only the descriptor in italics (https://iupac.qmul.ac.uk/BlueBook/P9.html)
+    expect(letters("(4aS,8aR)-decalin")).toBe('SR');
+    expect(letters('(3aR,7aS)-1')).toBe('RS');
+    expect(letters('(11aRa)-1')).toBe('Ra');
+    expect(letters('(aR)-1 and (Sp)-2')).toBe('aRSp');
     expect(letters('(Ra)-BINOL')).toBe('Ra');
   });
   it('takes (R) and (S) anywhere, but not a lone (E) that labels a panel', () => {
