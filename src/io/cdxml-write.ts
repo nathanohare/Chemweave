@@ -33,7 +33,7 @@ import { frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
 import { macPrintInfo, paperOf, SHEETS } from './cdxml-print';
 import { pageExtent, pageCount, pageTag } from '../page-grid';
-import { geoDef, isPathId, isPenId, moveSteps, outlineParts, textArea, turnSteps, type GeoStep } from '../design/geo';
+import { geoDef, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
 import { FADE, tint } from '../colours';
 import { fillInk, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
 import { shapeShadow } from '../render/highlight-fx';
@@ -2068,7 +2068,7 @@ class CdxmlWriter {
     const ringPts = s.kind === 'ring' ? (s.ring?.every((id) => this.doc.atoms.has(id)) ? s.ring.map((id) => this.doc.atoms.get(id)!) : s.poly ?? []) : null;
     const out: { body: GeoStep[]; lines?: GeoStep[] } = ringPts
       ? { body: [...ringPts.map((p, i): GeoStep => [i ? 'L' : 'M', p.x - b.x1, p.y - b.y1]), ['Z']] }
-      : def.draw(b.x2 - b.x1, b.y2 - b.y1);
+      : shapeOutline(s, b.x2 - b.x1, b.y2 - b.y1);
     const lw = this.doc.style.lineWidth;
     const width = ringPts ? 0 : s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
     // a turned shape (an orbital's lobe, a shape turned on a slide) is turned in ChemDraw too
@@ -2112,7 +2112,7 @@ class CdxmlWriter {
       if (out.lines?.length) curves(out.lines, 'open', s.color ?? '#000000');
     }
     if (s.kind === 'geo' && s.text?.runs.some((r) => r.text)) {
-      const area = textArea(def, b.x1, b.y1, b.x2, b.y2);
+      const area = shapeTextArea(s, b.x1, b.y1, b.x2, b.y2);
       const w = Math.max(4, area.x2 - area.x1);
       const size = this.doc.style.captionSize;
       const justify = s.textAlign ?? 'center';

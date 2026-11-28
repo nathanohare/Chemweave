@@ -48,7 +48,7 @@ import { toOmml } from '../document/math';
 import { documentMeasure } from '../text/font-measure';
 import { arialWidth } from '../text-metrics';
 import { PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf, spanOf } from '../table';
-import { connectorSpPr, geoGeomXml, geoSpPr, xfrm } from './pptx-write';
+import { connectorSpPr, flipAttrs, geoGeomXml, geoSpPr, xfrm } from './pptx-write';
 import { geoDef } from '../design/geo';
 import { shapeOrder } from '../objects';
 import { addChart, C_NS } from './office-chart';
@@ -2778,7 +2778,7 @@ export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
     const ins = def.prst ? 3.6 : 0;
     const anchor = s.textValign === 'top' ? 't' : s.textValign === 'bottom' ? 'b' : 'ctr';
     const body = s.text?.runs.some((r) => r.text) ? `<wps:txbx><w:txbxContent>${shapeParagraphs(s.text.runs, s.text.paras, s.textAlign ?? 'center', font, style.captionSize)}</w:txbxContent></wps:txbx>` : '';
-    out.push(`<wps:wsp><wps:cNvPr id="${k++}" name="${xml(s.name ?? def.name)}"/><wps:cNvSpPr/><wps:spPr>${xfrm(g.box)}${g.geom}${g.fill}${g.ln}${g.shadow}</wps:spPr>${body}` +
+    out.push(`<wps:wsp><wps:cNvPr id="${k++}" name="${xml(s.name ?? def.name)}"/><wps:cNvSpPr/><wps:spPr>${xfrm(g.box, flipAttrs(s))}${g.geom}${g.fill}${g.ln}${g.shadow}</wps:spPr>${body}` +
       `<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" anchor="${anchor}" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp>`);
   }
   for (const r of c.arrows) {

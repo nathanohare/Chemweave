@@ -777,6 +777,28 @@ function penDef(id: string): GeoDef {
 /** The shape with this id (an icon for "icon:…"), or the rectangle for one not known (from a newer version). */
 export const geoDef = (id: string | undefined): GeoDef => (isIconId(id) ? iconDef(id) : isSliceId(id) ? sliceDef(id) : isSectorId(id) ? sectorDef(id) : id === HEX_CELL ? honeycombCellDef : isInkId(id) ? inkDef(id) : isPathId(id) ? pathDef(id) : isPenId(id) ? penDef(id) : GEO_BY_ID.get(id ?? '')) ?? GEO_BY_ID.get('rect')!;
 
+/** Steps mirrored in a `w` × `h` box: left for right (`across`), top for bottom (`down`), or both. */
+export function flipSteps(steps: GeoStep[], w: number, h: number, across: boolean, down: boolean): GeoStep[] {
+  if (!across && !down) return steps;
+  const x = (v: number) => (across ? w - v : v), y = (v: number) => (down ? h - v : v);
+  return steps.map((s): GeoStep => {
+    if (s[0] === 'Z') return s;
+    if (s[0] === 'C') return ['C', x(s[1]), y(s[2]), x(s[3]), y(s[4]), x(s[5]), y(s[6])];
+    return [s[0], x(s[1]), y(s[2])];
+  });
+}
+
+/**
+ * A design shape's outline `w` × `h` points big, at 0,0, as it shows: flipped in its box when the
+ * shape is (Shape.flipH and flipV, PowerPoint's flipH and flipV), before it is turned.
+ */
+export function shapeOutline(s: { geo?: string; flipH?: boolean; flipV?: boolean }, w: number, h: number): GeoOutline {
+  const out = geoDef(s.geo).draw(w, h);
+  if (!s.flipH && !s.flipV) return out;
+  const f = (steps: GeoStep[]) => flipSteps(steps, w, h, !!s.flipH, !!s.flipV);
+  return { body: f(out.body), ...(out.lines ? { lines: f(out.lines) } : {}) };
+}
+
 /** The box of an outline's points (control points included: a little generous on curves). */
 export function stepsBox(steps: GeoStep[]): Rect {
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -896,6 +918,18 @@ export function textArea(def: GeoDef, x1: number, y1: number, x2: number, y2: nu
   const [l, t, r, b] = def.text ?? [0.06, 0.06, 0.94, 0.94];
   const w = x2 - x1, h = y2 - y1;
   return { x1: x1 + l * w, y1: y1 + t * h, x2: x1 + r * w, y2: y1 + b * h };
+}
+
+/**
+ * Where a design shape's text goes in the box x1..y2: its shape's text area, flipped with the
+ * shape (Shape.flipH, flipV). The text itself is not mirrored.
+ */
+export function shapeTextArea(s: { geo?: string; flipH?: boolean; flipV?: boolean }, x1: number, y1: number, x2: number, y2: number): Rect {
+  const r = textArea(geoDef(s.geo), x1, y1, x2, y2);
+  return {
+    x1: s.flipH ? x1 + x2 - r.x2 : r.x1, x2: s.flipH ? x1 + x2 - r.x1 : r.x2,
+    y1: s.flipV ? y1 + y2 - r.y2 : r.y1, y2: s.flipV ? y1 + y2 - r.y1 : r.y2,
+  };
 }
 
 /** The points connectors join to: the middles of the box's sides (top, right, bottom, left). */

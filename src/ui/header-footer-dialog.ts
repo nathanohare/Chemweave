@@ -110,13 +110,13 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     // ---- notes pages and handouts
     const n0 = m.notesHF ?? defaultNotesHF();
     const nd = dateBlock('hf-ndate', n0.date, n0.dateFormat, n0.dateFixed);
-    const hdr = check('Header', !!n0.header.trim(), 'Text at the top left of each notes page and handout');
+    const hdr = check('Header', !!n0.header.trim() && !n0.headerOff, 'Text at the top left of each notes page and handout');
     const hdrText = textBox(n0.header);
     hdrText.addEventListener('input', () => { if (hdrText.value.trim()) hdr.i.checked = true; });
     const hdrRow = el('div', 'hf-block');
     hdrRow.append(hdr.l, hdrText);
     const page = check('Page number', n0.pageNumbers, 'The page\'s number at the bottom right');
-    const nfoot = check('Footer', !!n0.footer.trim(), 'Text at the bottom left');
+    const nfoot = check('Footer', !!n0.footer.trim() && !n0.footerOff, 'Text at the bottom left');
     const nfootText = textBox(n0.footer);
     nfootText.addEventListener('input', () => { if (nfootText.value.trim()) nfoot.i.checked = true; });
     const nfootRow = el('div', 'hf-block');
@@ -173,7 +173,10 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     };
     const result = (scope: 'picked' | 'all'): HeaderFooterResult => {
       const notes: NotesHF = {
-        header: hdr.i.checked ? hdrText.value : '', footer: nfoot.i.checked ? nfootText.value : '',
+        // (unticked, the header and footer keep their text for later)
+        header: hdrText.value, footer: nfootText.value,
+        ...(!hdr.i.checked && hdrText.value.trim() ? { headerOff: true } : {}),
+        ...(!nfoot.i.checked && nfootText.value.trim() ? { footerOff: true } : {}),
         date: nd.on.checked, dateFormat: nd.format(), ...(nd.fixed().trim() ? { dateFixed: nd.fixed().trim() } : {}), pageNumbers: page.i.checked,
       };
       // confirming on the Notes and Handouts tab changes only the notes pages and handouts, unless something was

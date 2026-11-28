@@ -7,7 +7,7 @@ import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutT
 import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { followLink, linkTip } from '../ui/links-ui';
@@ -17,7 +17,7 @@ import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/sc
 export const WALL_BAND = 14;
 import { linkAtPoint } from '../links';
 import { typingPrefs } from '../text/typing';
-import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, traceSteps, turnSteps } from '../design/geo';
+import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
 import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook } from '../chem/orbitals';
 import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15 } from '../chem/templates';
@@ -9237,6 +9237,8 @@ export class Editor {
       ctx.save();
       const turn = shapeTurn(crop);
       if (turn) { const m = shapeMid(crop); ctx.translate(m.x, m.y); ctx.rotate(turn * DEG); ctx.translate(-m.x, -m.y); }
+      // (a flipped picture shows flipped, its cut-off parts on the other sides)
+      if (flipsFreely(crop) && (crop.flipH || crop.flipV)) { const m = shapeMid(crop); ctx.translate(m.x, m.y); ctx.scale(crop.flipH ? -1 : 1, crop.flipV ? -1 : 1); ctx.translate(-m.x, -m.y); }
       ctx.globalAlpha = 0.35;
       if (img) ctx.drawImage(img, x1 - c.l * W, y1 - c.t * H, W, H);
       ctx.globalAlpha = 1;
@@ -9848,7 +9850,7 @@ function outlineFlat(ctx: CanvasRenderingContext2D, s: Shape): void {
     }
     case 'rect': ctx.rect(x, y, w, h); break;
     case 'oval': ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); break;
-    case 'geo': traceSteps(ctx, moveSteps(geoDef(s.geo).draw(w, h).body, x, y)); ctx.stroke(); return;
+    case 'geo': traceSteps(ctx, moveSteps(shapeOutline(s, w, h).body, x, y)); ctx.stroke(); return;
     case 'picture': ctx.rect(x, y, w, h); ctx.stroke(); return;
     default: ctx.rect(x, y, w, h); ctx.fill(); return;
   }

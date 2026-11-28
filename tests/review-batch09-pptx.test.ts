@@ -80,11 +80,15 @@ describe('PowerPoint flips (F125, F586)', () => {
     expect(arrow.head).toEqual({ x: 300, y: 300 });
   });
 
-  it('says so when a flipped arrow shape or picture comes in unflipped', () => {
+  it('brings a flipped arrow shape or picture in flipped, with nothing to say', () => {
     const arrow = `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Right Arrow 3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(100, 100, 120, 60, ' flipH="1"')}<a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></p:spPr></p:sp>`;
-    expect(readPptx(file('', arrow)).warnings).toContain(FLIP);
+    const a = readPptx(file('', arrow));
+    expect(a.warnings).not.toContain(FLIP);
+    expect(a.slides[0].contents.shapes.find((s) => s.kind === 'geo')?.flipH).toBe(true);
     const pic = `<p:pic><p:nvPicPr><p:cNvPr id="5" name="Picture 4"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="IMG"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xf(100, 100, 80, 60, ' flipV="1"')}</p:spPr></p:pic>`;
-    expect(readPptx(file('', pic)).warnings).toContain(FLIP);
+    const p = readPptx(file('', pic));
+    expect(p.warnings).not.toContain(FLIP);
+    expect(p.slides[0].contents.shapes.find((s) => s.kind === 'picture')?.flipV).toBe(true);
     // a flipped rectangle looks the same: nothing to say
     const rect = arrow.replace('rightArrow', 'rect');
     expect(readPptx(file('', rect)).warnings).not.toContain(FLIP);

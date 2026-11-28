@@ -2143,7 +2143,7 @@ function lookOk(k: 'headStyle' | 'tailStyle' | 'headType' | 'line' | 'headLength
 const GEO_KINDS: Record<string, 'string' | 'number' | 'boolean'> = {
   kind: 'string', geo: 'string', color: 'string', fillColor: 'string', fill: 'string',
   x1: 'number', y1: 'number', x2: 'number', y2: 'number', z: 'number', rot: 'number', lineWidth: 'number', stack: 'number',
-  filled: 'boolean', dashed: 'boolean', bold: 'boolean', dotted: 'boolean',
+  filled: 'boolean', dashed: 'boolean', bold: 'boolean', dotted: 'boolean', flipH: 'boolean', flipV: 'boolean',
 };
 
 /** A design shape from our tag, without what a shape can't hold (one bad value would stop the drawing saving). */
@@ -2375,7 +2375,7 @@ export const PICTURE_FX_TAG = 'Chem Illustrator picture format';
  */
 export const PICTURE_TAG = 'Chem Illustrator picture';
 /** The settings of a picture kept in PICTURE_TAG. */
-export const PICTURE_TAG_FIELDS = ['look', 'transparency', 'name', 'hidden', 'locked', 'link', 'crop', 'video'] as const;
+export const PICTURE_TAG_FIELDS = ['look', 'transparency', 'name', 'hidden', 'locked', 'link', 'crop', 'video', 'flipH', 'flipV'] as const;
 
 /**
  * What a picture element holds: a hash (32-bit FNV-1a of its hex digits, in capitals) of the first
@@ -2416,6 +2416,8 @@ export function pictureSettings(v: Record<string, unknown>): Partial<Shape> {
   if (typeof v.hidden === 'boolean') out.hidden = v.hidden;
   if (typeof v.locked === 'boolean') out.locked = v.locked;
   if (typeof v.link === 'string') out.link = v.link;
+  if (v.flipH === true) out.flipH = true;
+  if (v.flipV === true) out.flipV = true;
   // the parts cut off (fractions of each side), and a video or sound it stands for (Insert ▸ Video)
   const c = v.crop as Record<string, unknown> | undefined;
   const frac = (x: unknown) => n(x) && (x as number) >= 0 && (x as number) < 1;

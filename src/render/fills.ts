@@ -5,7 +5,7 @@
 
 import type { Pattern, Shape } from '../model';
 import type { Vec } from '../geom';
-import { flatten, geoDef, moveSteps } from '../design/geo';
+import { flatten, moveSteps, shapeOutline } from '../design/geo';
 
 export const PATTERNS: [Pattern, string][] = [
   ['hatch', 'Diagonal lines ////'], ['backhatch', 'Diagonal lines \\\\\\\\'], ['crosshatch', 'Cross-hatch'],
@@ -182,7 +182,7 @@ export function shapePolygons(s: Shape, ringPts?: Vec[]): Vec[][] {
       return [Array.from({ length: n }, (_, i) => ({ x: x + w / 2 + (w / 2) * Math.cos((2 * Math.PI * i) / n), y: y + h / 2 + (h / 2) * Math.sin((2 * Math.PI * i) / n) }))];
     }
     case 'geo':
-      return flatten(moveSteps(geoDef(s.geo).draw(w, h).body, x, y)).filter((p) => p.length > 2);
+      return flatten(moveSteps(shapeOutline(s, w, h).body, x, y)).filter((p) => p.length > 2);
     case 'rect': {
       const r = s.rounded ? Math.min(s.radius ?? 3, w / 2, h / 2) : 0;
       if (!r) return [[{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]];

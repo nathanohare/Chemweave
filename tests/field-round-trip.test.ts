@@ -375,6 +375,9 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     link: { v: 'https://example.org/', with: GEO },
     zoom: { v: { to: 'slide-2' } },
     crop: { v: { l: 0.1, t: 0.1, r: 0.1, b: 0.1 }, with: { kind: 'picture', src: PNG1 } },
+    // (a picture flipped across, a design shape flipped up and down: boxes and ovals look the same flipped)
+    flipH: { v: true, with: { kind: 'picture', src: PNG1 } },
+    flipV: { v: true, with: { kind: 'geo', geo: 'rtTriangle' } },
     phPic: { v: 1, with: { kind: 'picture', src: PNG1 } },
     look: { v: { line: 2, lineColor: '#ff0000' }, with: { kind: 'picture', src: PNG1 } },
     fx: { v: { bright: 0.2 }, with: { kind: 'picture', src: PNG1 } },

@@ -1126,6 +1126,12 @@ export interface Shape {
    * clockwise about the middle of x1..y2, as PowerPoint turns shapes. x1..y2 stay the box before it is turned.
    */
   rot?: number;
+  /**
+   * Design shapes and pictures: mirrored left for right (flipH) or top for bottom (flipV) in their
+   * box, before they are turned (PowerPoint's flipH and flipV). Text in a shape is not mirrored.
+   */
+  flipH?: boolean;
+  flipV?: boolean;
   dashed?: boolean;
   /** A dashed outline's dash length from ChemDraw (its HashSpacing); missing, this program's own. */
   hashSpacing?: number;
@@ -1336,6 +1342,17 @@ export const isDataFrame = (s: Pick<Shape, DataFrameKind>): boolean => dataFrame
  */
 export function turnsFreely(s: Pick<Shape, 'kind' | 'chart' | 'table' | 'ring' | 'frame'>): boolean {
   return (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo' || s.kind === 'picture') && !s.chart && !s.frame;
+}
+
+/**
+ * Whether Flip Horizontal and Flip Vertical mirror it (Shape.flipH, flipV): design shapes and plain
+ * pictures. An equation, a ChemDraw object, a TLC plate, gel or crystal structure, a chart, a video
+ * and a zoom are drawn from what they hold, or saved without a flip, so they only move.
+ */
+export function flipsFreely(s: Shape): boolean {
+  if (!turnsFreely(s)) return false;
+  if (s.kind === 'geo') return true;
+  return s.kind === 'picture' && !s.math && !s.cdObject && !s.plate && !s.video && !s.zoom && !s.ole;
 }
 
 /**

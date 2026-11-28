@@ -657,8 +657,16 @@ export function showsDate(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
  */
 export interface SlideHF { number?: boolean; footer?: boolean; date?: boolean }
 
-/** Notes pages' and handouts' header, footer, date (today's, or fixed text) and page numbers. */
-export interface NotesHF { header: string; footer: string; date: boolean; dateFormat?: DateFormat; dateFixed?: string; pageNumbers: boolean }
+/**
+ * Notes pages' and handouts' header, footer, date (today's, or fixed text) and page numbers.
+ * `headerOff` and `footerOff` hide a header or footer that has text, keeping the text for when it
+ * is turned on again (PowerPoint's hdr="0" and ftr="0").
+ */
+export interface NotesHF { header: string; footer: string; date: boolean; dateFormat?: DateFormat; dateFixed?: string; pageNumbers: boolean; headerOff?: boolean; footerOff?: boolean }
+
+/** The header and footer text notes pages and handouts show: empty when off. */
+export const notesHeaderShown = (hf: NotesHF): string => (hf.headerOff ? '' : hf.header);
+export const notesFooterShown = (hf: NotesHF): string => (hf.footerOff ? '' : hf.footer);
 
 export const defaultNotesHF = (): NotesHF => ({ header: '', footer: '', date: false, pageNumbers: true });
 
