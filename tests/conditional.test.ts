@@ -97,8 +97,11 @@ describe('each kind of rule', () => {
     expect(passesOp(null, 'eq', 0)).toBe(true);
     expect(passesOp(null, 'between', -1, 1)).toBe(true);
     expect(passesOp(null, 'notBetween', 3, 5)).toBe(true);
-    // text from a formula (an empty string) is still not a number
+    // a formula's empty string is text, which sorts after numbers (still to be confirmed in real Excel)
     expect(passesOp('', 'lt', 5)).toBe(false);
+    expect(passesOp('', 'gt', 5)).toBe(true);
+    expect(passesOp('', 'ne', 50)).toBe(true);
+    expect(passesOp('', 'eq', 50)).toBe(false);
   });
   it('finds text, ignoring capitals', () => {
     const wb = book();

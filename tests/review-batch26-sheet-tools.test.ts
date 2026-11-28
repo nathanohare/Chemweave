@@ -176,9 +176,34 @@ describe('data validation', () => {
     const filled = newValidation([r(1, 1)], { kind: 'whole', op: 'lessThanOrEqual', value1: '=$D$2' });
     expect(passes(filled, 11, '11', s, host, 1, 1)).toBe(false);
     expect(passes(filled, 10, '10', s, host, 1, 1)).toBe(true);
+    // any value passes, whatever its type
+    expect(passes(between, 'hello', 'hello', s, host, 1, 1)).toBe(true);
+    expect(passes(between, 5.5, '5.5', s, host, 1, 1)).toBe(true);
+    expect(passes(between, true, 'TRUE', s, host, 1, 1)).toBe(true);
+    const date = newValidation([r(1, 1)], { kind: 'date', value1: '=$D$1', value2: '=$D$2' });
+    expect(passes(date, 'hello', 'hello', s, host, 1, 1)).toBe(true);
+    const len = newValidation([r(1, 1)], { kind: 'length', op: 'lessThan', value1: '=$D$1' });
+    expect(passes(len, 'a very long text', 'a very long text', s, host, 1, 1)).toBe(true);
+    // with Ignore Blank off, the empty limit is 0 and the type still counts
+    const strict = newValidation([r(1, 1)], { kind: 'whole', value1: '=$D$1', value2: '=$D$2', noBlank: true });
+    expect(passes(strict, 'hello', 'hello', s, host, 1, 1)).toBe(false);
+    expect(passes(strict, 5.5, '5.5', s, host, 1, 1)).toBe(false);
     // typed limits are not affected
     const typed = newValidation([r(1, 1)], { kind: 'whole', value1: '1', value2: '10' });
     expect(passes(typed, 11, '11', s, host, 1, 1)).toBe(false);
+  });
+});
+
+describe('a limit that is a formula giving an empty string', () => {
+  it('is not an empty cell: it counts as 0 even with Ignore Blank on', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Type', () => { s.setInput(0, 3, '=""'); s.setInput(1, 3, '10'); });
+    const host = wb.validationHost(s);
+    const v = newValidation([r(1, 1)], { kind: 'whole', value1: '=$D$1', value2: '=$D$2' });
+    expect(passes(v, 5, '5', s, host, 1, 1)).toBe(true);
+    expect(passes(v, 11, '11', s, host, 1, 1)).toBe(false);
+    expect(passes(v, -1, '-1', s, host, 1, 1)).toBe(false);
   });
 });
 
@@ -272,6 +297,17 @@ describe('Cell Value rules and empty cells', () => {
     expect(lookup(gt).has(keyOf(5, 1))).toBe(false);
     expect(lookup(gt).has(keyOf(0, 0))).toBe(true);
     expect(lookup(eq).has(keyOf(5, 1))).toBe(false);
+    // an empty string from a formula is text: after every number
+    const text: Record<number, number | string> = { ...vals, [keyOf(3, 0)]: '' };
+    const withText = (cf: ReturnType<typeof newCondFormat>) => workOutLooks([cf], { value: (row, col) => text[keyOf(row, col)] ?? null, formulaAt: () => null }, 3, 0);
+    expect(withText(ne).has(keyOf(3, 0))).toBe(true);
+    expect(withText(gt).has(keyOf(3, 0))).toBe(true);
+    expect(withText(lt).has(keyOf(3, 0))).toBe(false);
+    // a rule an empty cell can't pass doesn't visit the empty cells at all
+    let reads = 0;
+    const counting: CfHost = { value: (row, col) => { reads++; return vals[keyOf(row, col)] ?? null; }, formulaAt: () => null };
+    workOutLooks([newCondFormat([r(0, 0, 99, 99)], { kind: 'cells', op: 'gt', value: 5, look })], counting, 2, 0);
+    expect(reads).toBe(3);
     // whole columns still stop at the cells in use
     const whole = newCondFormat([r(0, 0, 1048575, 0)], { kind: 'cells', op: 'ne', value: 50, look });
     expect([...lookup(whole).keys()].sort((x, y) => x - y)).toEqual([keyOf(1, 0), keyOf(2, 0)]);
