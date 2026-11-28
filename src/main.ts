@@ -47,6 +47,7 @@ import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-p
 import { readCdxml, ReadStats, frameName } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
 import { openRoundTripWindow, type RoundTripResult } from './ui/round-trip-window';
+import { CommandLog, type LoggedCommand } from './ui/command-log';
 import { onFrameRedrawn } from './design/frame-redrawn';
 import { readCml } from './io/cml';
 import { ChemClient } from './chem/client';
@@ -4589,6 +4590,13 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
   const back = readCdxml(new TextDecoder().decode(data)).doc;
   return done(rt.compareDrawings(d, back), rt.contentsText(d));
 }
+/** Developer ▸ Command Log: commands run and the undo steps they made (src/ui/command-log.ts). */
+const commandLog = new CommandLog({
+  history: () => (ws.active.mode === 'sheet' || ws.active.mode === 'document' || ws.active.mode === 'si' ? null : { undo: doc.undoLabels(), redo: doc.redoLabels() }),
+  copy: (text) => copyText(text, 'Copied the Command Log.'),
+  context: () => annotateContext(),
+  onStop: () => devToolMenuState(),
+});
 /** Developer ▸ Style Check: style guide problems marked in the window as it is (src/ui/style-check.ts). */
 const styleCheck = new StyleCheck({
   copy: (text) => { navigator.clipboard.writeText(text).then(() => flash('Copied the list of style problems.', 4000), () => flash('Could not use the clipboard.')); },
@@ -4626,12 +4634,13 @@ const devToolMenuState = (): void => {
   $('[data-cmd="inspect-element"]')?.setAttribute('aria-checked', String(uiInspector.on));
   $('[data-cmd="annotate-window"]')?.setAttribute('aria-checked', String(annotateWindow.on));
   $('[data-cmd="style-check"]')?.setAttribute('aria-checked', String(styleCheck.on));
+  $('[data-cmd="command-log"]')?.setAttribute('aria-checked', String(commandLog.on));
 };
 /** View > Developer Tools: the Speed panel, the stress test and the Developer menu's tools, hidden unless switched on. */
 let devTools = false;
 function showDevTools(on: boolean): void {
   devTools = on;
-  if (!on) { uiInspector.stop(); annotateWindow.stop(); styleCheck.stop(); }
+  if (!on) { uiInspector.stop(); annotateWindow.stop(); styleCheck.stop(); commandLog.stop(); }
   for (const el of document.querySelectorAll<HTMLElement>('.dev-only')) el.hidden = !on;
   $('[data-cmd="dev-tools"]')?.setAttribute('aria-checked', String(on));
   if (on) { updatePanels(); renderErrorLog(); }
@@ -10721,7 +10730,7 @@ window.addEventListener('keydown', (e) => {
 
 /** Menu commands that work the same whatever shows. */
 const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'insert-compound', 'add-to-compound-library', 'library-location', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
-  'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', 'round-trip-check', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'pen-sketch', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
+  'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', 'round-trip-check', 'command-log', 'window-size', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'pen-sketch', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
   'assistant', 'help', 'about', 'user-guide', 'help-here', 'send-feedback', 'report-problem', 'support-project', 'copy-diagnostics', 'copy-ai-guide', 'save-ai-guide', 'open-log-folder', 'open-inspector', 'check-updates', 'whats-new']);
 
 // ---------------------------------------------------------------- accessibility (Review > Check Accessibility, Alt Text…)
@@ -10977,7 +10986,39 @@ async function compareSlides(): Promise<void> {
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
+/**
+ * Run a command by its id (menus, the ribbon, keys, Search). While Developer ▸ Command Log is open,
+ * each one is logged with how it was run, how long it took and the undo steps it made.
+ */
 function command(name: string): boolean {
+  if (!commandLog.on || name === 'command-log') return runCommand(name);
+  const tab = ws.active;
+  const drawing = tab.mode !== 'sheet' && tab.mode !== 'document' && tab.mode !== 'si';
+  const top = doc.topStep, ver = doc.version, token = ws.token(tab);
+  const how = commandDepth ? '' : commandLog.howNow();
+  const t0 = performance.now();
+  const depth = commandDepth++;
+  let ran = false;
+  try { ran = runCommand(name); } finally { commandDepth--; }
+  const same = (): boolean => ws.active === tab;
+  const entry: LoggedCommand = {
+    id: name, name: actionName(`command ${name}`).replace(/^command /, '') || name, how, ms: performance.now() - t0,
+    steps: drawing && same() ? doc.stepsSince(top) : null, changed: (same() && doc.version !== ver) || ws.token(tab) !== token, ran, depth, at: new Date(),
+  };
+  commandLog.record(entry);
+  // a command that finishes later (a window it opened, work it waits for) is counted again then
+  if (depth === 0) window.setTimeout(() => {
+    // (not once another command has run: an Undo since would look like this one's step going)
+    if (!same() || commandLog.log[0] !== entry) return;
+    if (drawing) entry.steps = doc.stepsSince(top);
+    entry.changed ||= doc.version !== ver || ws.token(tab) !== token;
+    commandLog.update(entry);
+  }, 500);
+  return ran;
+}
+let commandDepth = 0;
+
+function runCommand(name: string): boolean {
   // a command run while the File tab's page shows (a shortcut, Search, a file tab) closes the page first
   if (backstage?.isOpen) { backstage.close(false); if (!document.activeElement || document.activeElement === document.body) focusWork(); }
   // View > Toolboxes: one of your own
@@ -11850,6 +11891,25 @@ for (const p of PICTURE_STYLES) COMMANDS[`picture-style-${p.id}`] = () => setPic
 for (let i = 0; i < 20; i++) COMMANDS[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 // Developer > Stress Test (shown with View > Developer Tools)
 for (const n of STRESS_SIZES) COMMANDS[`stress-${n}`] = () => { void stressTest(n); };
+COMMANDS['command-log'] = () => {
+  if (!devTools && !commandLog.on) { flash('Command Log is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  commandLog.toggle();
+  devToolMenuState();
+};
+COMMANDS['window-size'] = async () => {
+  if (!devTools) { flash('Window Size is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  const { WINDOW_SIZES, sizeLabel, setWindowSize } = await import('./ui/window-size');
+  const now = `${innerWidth} × ${innerHeight}`;
+  const got = await ask('Window Size', [
+    { name: 'preset', label: 'Size', value: '', options: [{ value: '', label: `As typed below (now ${now})` }, ...WINDOW_SIZES.map((w) => ({ value: `${w.width}x${w.height}`, label: sizeLabel(w) }))] },
+    { name: 'width', label: 'Width', value: String(innerWidth), type: 'number', unit: 'px', min: 400, max: 7680 },
+    { name: 'height', label: 'Height', value: String(innerHeight), type: 'number', unit: 'px', min: 300, max: 4320 },
+  ], { ok: 'Set Size', note: 'See how Chemweave looks in a window of a size people use. The desktop app resizes its window; in a browser, the app opens again in a new window of that size. Sizes are the inside of the window, in CSS pixels.' });
+  if (!got) return;
+  const [w, h] = got.preset ? got.preset.split('x').map(Number) : [Number(got.width), Number(got.height)];
+  if (!(w > 0 && h > 0)) return;
+  flash(await setWindowSize(Math.round(w), Math.round(h)).catch((e: unknown) => `Could not set the window size: ${e instanceof Error ? e.message : String(e)}`), 6000);
+};
 COMMANDS['round-trip-check'] = () => {
   if (!devTools) { flash('Round-Trip Check is a developer tool: turn on View ▸ Developer Tools first.'); return; }
   finishTab();

@@ -200,7 +200,7 @@ export const COMMAND_NAMES: Record<string, string> = {
   'add-section': 'Add Section', 'rename-section': 'Rename Section…', 'remove-section': 'Remove Section', 'remove-section-slides': 'Remove Section & Slides', 'remove-all-sections': 'Remove All Sections',
   'section-up': 'Move Section Up', 'section-down': 'Move Section Down', 'collapse-sections': 'Collapse All Sections', 'expand-sections': 'Expand All Sections', 'format-background': 'Format Background…',
   present: 'Present from Beginning', 'present-current': 'Present from This Slide', 'presenter-view': 'Presenter View',
-  'dev-tools': 'Developer Tools', 'inspect-element': 'Inspect Element', 'annotate-window': 'Annotate Window', 'style-check': 'Style Check', 'round-trip-check': 'Round-Trip Check',
+  'dev-tools': 'Developer Tools', 'inspect-element': 'Inspect Element', 'annotate-window': 'Annotate Window', 'style-check': 'Style Check', 'round-trip-check': 'Round-Trip Check', 'command-log': 'Command Log', 'window-size': 'Window Size',
   // sheets
   'new-sheet': 'New Spreadsheet', 'insert-sheet': 'Insert a Worksheet',
   'cell-bold': 'Bold (cells)', 'cell-italic': 'Italic (cells)', 'cell-underline': 'Underline (cells)',

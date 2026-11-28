@@ -6172,6 +6172,14 @@ body:not(.one-row) .ribbon > .rb-tabs { flex-wrap: wrap; row-gap: 0; }
 .uii-v { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .uii-crumb { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline dotted; }
 .uii-foot { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+/* Developer ▸ Command Log: a panel at the bottom right; the rest of the window works as usual */
+.uii.cml { inset: auto 12px 36px auto; width: 400px; max-height: 70vh; display: flex; flex-direction: column; pointer-events: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel, #fff); color: var(--text); font-size: var(--fs-sm); line-height: 16px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.25); }
+.cml-sec { font-weight: 600; margin: 4px 0 2px; }
+.cml-list { margin: 0; padding: 0 0 0 4px; list-style: none; overflow: auto; min-height: 32px; max-height: 26vh; font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-xs); }
+.cml-list li { padding: 1px 0; white-space: nowrap; }
+.cml-bad { color: var(--danger); }
+.cml-muted { color: var(--muted, #6b747c); }
+.cml-next { font-weight: 600; }
 .uii-btn { padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: none; color: var(--text); font: inherit; }
 .uii-btn.uii-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 

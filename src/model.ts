@@ -1981,6 +1981,15 @@ export class Doc {
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   get redoLabel(): string { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }
+  /** Developer ▸ Command Log: the names of the undo steps, newest first, and of the redo steps. */
+  undoLabels(): string[] { return this.undoStack.map((e) => e.label ?? '').reverse(); }
+  redoLabels(): string[] { return this.redoStack.map((e) => e.label ?? '').reverse(); }
+  /** How many undo steps were made since `token` (topStep then) was the newest; -1 when it has gone (undone). */
+  stepsSince(token: object | undefined): number {
+    if (this.undoStack[this.undoStack.length - 1] === token) return 0;
+    for (let i = this.undoStack.length - 1; i >= 0; i--) if (this.undoStack[i] === token) return this.undoStack.length - 1 - i;
+    return token === undefined ? this.undoStack.length : -1;
+  }
 
   undo(): boolean {
     // not while a step is still being made (a drag): it would be undone half-way and lost
