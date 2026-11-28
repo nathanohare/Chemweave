@@ -2,7 +2,7 @@
 // pan. The editor changes the document and asks for a repaint; hover and drawing previews
 // only repaint the overlay layer.
 
-import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type GuideLine as CanvasGuideLine } from './guides';
+import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type GuideLine as CanvasGuideLine, type CanvasGuides } from './guides';
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
 import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
@@ -421,6 +421,8 @@ interface Drag {
   persp?: PerspDrag;
   /** A guide being dragged: which, and by its middle or one of its lines. */
   guideGrab?: { index: number; part: 'middle' | 'x' | 'y' };
+  /** The guides as they were when the drag of one began (it is one step of Undo when let go). */
+  guideFrom?: CanvasGuides | null;
   /** Moving with guides: the grabbed atom's (or bond end's) place where the move began. */
   grabbed?: Vec;
 }
@@ -1624,6 +1626,7 @@ export class Editor {
       const g = this.doc.guides, gg = d.guideGrab!;
       const x = g?.list[gg.index];
       if (g && x) {
+        if (d.guideFrom === undefined) d.guideFrom = g;
         // a guide snaps to the drawing's major ticks (from its top left) unless Alt is held
         const at = e.altKey || g.snapOff ? p : { x: Math.round(p.x / g.minor) * g.minor, y: Math.round(p.y / g.minor) * g.minor };
         const list = g.list.slice();
@@ -1848,6 +1851,7 @@ export class Editor {
     if (!d) return;
     this.drag = null;
     this.guideLines = [];
+    if (d.mode === 'guide' && d.guideFrom !== undefined) { this.doc.guides = d.guideFrom; this.onGuides(); }
     if (d.moved && (d.mode === 'move' || d.mode === 'spot' || d.mode === 'rotate' || d.mode === 'handle' || d.mode === 'reshape' || (d.mode === 'turn3d' && d.persp?.begun))) {
       this.doc.abandon();
       this.afterUndo();
@@ -1897,7 +1901,12 @@ export class Editor {
       const rect = this.r.overlay.getBoundingClientRect();
       const out = e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
       const g = this.doc.guides;
-      if (out && g) { this.doc.guides = { ...g, list: g.list.filter((_, i) => i !== d.guideGrab!.index) }; this.onGuides(); }
+      if (g && d.guideFrom !== undefined) {
+        // the guide followed the pointer: the move (or its removal) is one step of Undo from where it began
+        const to = out ? { ...g, list: g.list.filter((_, i) => i !== d.guideGrab!.index) } : g;
+        this.doc.guides = d.guideFrom;
+        this.setGuides(to, out ? 'Remove Guide' : 'Move Guide');
+      } else if (out && g) this.setGuides({ ...g, list: g.list.filter((_, i) => i !== d.guideGrab!.index) }, 'Remove Guide');
       this.requestOverlay(e.timeStamp);
       return;
     }
@@ -7322,11 +7331,15 @@ export class Editor {
   }
 
   undo(): void {
+    const guides = this.doc.guides;
     if (this.doc.undo()) { if (!this.markedHot()) this.selectApplied(); this.afterUndo(); }
+    if (this.doc.guides !== guides) this.onGuides();
   }
 
   redo(): void {
+    const guides = this.doc.guides;
     if (!this.doc.redo()) return;
+    if (this.doc.guides !== guides) this.onGuides();
     const applied = this.doc.lastApplied;
     if (!this.markedHot()) this.selectApplied();
     this.afterUndo();
@@ -8516,6 +8529,13 @@ export class Editor {
   smartGuides = false;
   /** The drawing's guides changed (added, moved, taken away): the file has changed, and the Guides toolbox shows it. */
   onGuides: () => void = () => {};
+
+  /** Change the drawing's guides as one step of Undo named `label` (nothing changed: no step). */
+  setGuides(g: CanvasGuides | null, label: string): void {
+    this.doc.edit(label, () => this.doc.setGuides(g));
+    this.onGuides();
+    this.changed();
+  }
   /** The guide lines the grabbed atom snapped onto in the move going on (shown brighter). */
   private guideSnapped: CanvasGuideLine[] = [];
 

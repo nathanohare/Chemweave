@@ -16894,10 +16894,14 @@ let smartDockBody: HTMLElement | null = null;
 
 const guidesToolboxHooks: GuidesToolboxHooks = {
   get: () => editor.doc.guides,
-  set: (g) => {
+  set: (g, label) => {
     if (ws.active.mode !== 'drawing') { flash('Guides are for canvases: slides and designs have their own (View ▸ Slide Views ▸ Guides).'); return; }
+    editor.setGuides(g, label);
+    editor.requestOverlay();
+  },
+  preview: (g) => {
+    if (ws.active.mode !== 'drawing') return;
     editor.doc.guides = g;
-    editor.onGuides();
     editor.requestOverlay();
   },
   centre: () => { const a = editor.viewArea(); return { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 }; },
