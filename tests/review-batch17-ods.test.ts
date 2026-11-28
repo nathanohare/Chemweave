@@ -66,15 +66,27 @@ describe('runs to the foot of the sheet (F120, F579)', () => {
     expect(s.hiddenRows.size).toBe(0);
     expect(s.fileRowHeight?.zero).toBe(true);
   });
-  it('cuts a value row repeated to the foot of the sheet, and says so', () => {
+  it('keeps every copy of a value row repeated to the foot of the sheet, with nothing said', () => {
     const rows = '<table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="3"/></table:table-row>';
     const t = Date.now();
     const got = readOds(ods(rows));
     expect(Date.now() - t).toBeLessThan(30000);
     const s = got.book.sheets[0];
-    // about 250,000 cells: 83,333 rows of three
-    expect(s.cell(83332, 2)?.input).toBe('1');
-    expect(s.cell(83333, 0)).toBeUndefined();
-    expect(got.warnings.join(' ')).toMatch(/965,243 repeated rows/);
+    // all 1,048,576 rows of three (the sheet's last row is 1,048,576, index 1,048,575)
+    expect(s.cell(83333, 0)?.input).toBe('1');
+    expect(s.cell(1048575, 2)?.input).toBe('1');
+    expect(s.value(1048575, 2)).toBe(1);
+    expect(s.cells.size).toBe(3 * 1048576);
+    expect(got.warnings.join(' ')).not.toMatch(/repeated row/);
+  });
+  it('lets one copy of a repeated row be changed alone, with Undo', () => {
+    const rows = '<table:table-row table:number-rows-repeated="5"><table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row>';
+    const book = readOds(ods(rows)).book;
+    const s = book.sheets[0];
+    s.setInput(2, 0, 'y');
+    expect([0, 1, 2, 3, 4].map((r) => s.cell(r, 0)?.input)).toEqual(['x', 'x', 'y', 'x', 'x']);
+    book.undo();
+    expect(s.cell(2, 0)?.input).toBe('x');
+    expect(book.canUndo()).toBe(false);
   });
 });

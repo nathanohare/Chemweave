@@ -679,6 +679,26 @@ export class Sheet {
     if (next) { this.lastRow = Math.max(this.lastRow, row); this.lastCol = Math.max(this.lastCol, col); }
   }
 
+  /**
+   * Opening a file: put the same cells in `count` rows from `row` on (a row a file repeats, as an
+   * OpenDocument table:number-rows-repeated), every copy holding the one Cell, so a row repeated a
+   * million times costs a map entry per cell and nothing more. Only while a file is being built
+   * (Workbook.build): nothing is recorded for undo.
+   */
+  loadRepeatedRows(row: number, count: number, cells: { col: number; cell: Cell }[]): void {
+    if (!count || !cells.length) return;
+    const list = cells.filter((x) => !isBlankCell(x.cell) || !!x.cell.style);
+    for (let k = 0; k < count; k++) {
+      const base = (row + k) * MAX_COLS;
+      for (const { col, cell } of list) this.cells.set(base + col, cell);
+    }
+    if (list.length) {
+      this.lastRow = Math.max(this.lastRow, row + count - 1);
+      this.lastCol = Math.max(this.lastCol, ...list.map((x) => x.col));
+      this.wb.loadedUnrecorded = true;
+    }
+  }
+
   /** Type into a cell. The text replaces anything in it (a structure too); formatting stays, and a format suggested by the typing is added. */
   setInput(row: number, col: number, input: string): void {
     const old = this.cell(row, col);
@@ -1684,9 +1704,15 @@ export class Workbook {
     return result!;
   }
 
+  /** Set while building when cells went in without a record (Sheet.loadRepeatedRows). */
+  loadedUnrecorded = false;
+
   /** Build without recording (opening a file): afterwards there is nothing to undo and nothing unsaved. */
   build(fn: () => void): void {
+    this.loadedUnrecorded = false;
     this.edit('Open', fn);
+    // cells put in without a record (Sheet.loadRepeatedRows): every value worked out again
+    if (this.loadedUnrecorded) { this.loadedUnrecorded = false; this.recalc(); }
     this.undoList.length = 0;
     this.redoList.length = 0;
     this.edits = 0;
