@@ -4,7 +4,7 @@
 // A whole animation: which structures it runs through (read off the scheme's arrows), each
 // step's pairing, and the timeline of frames, held at the ends and paused between steps.
 
-import type { Arrow, Doc, MorphStep } from '../model';
+import type { Doc, MorphStep } from '../model';
 import type { Rect, Vec } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { itemFinder, reactionSteps, schemeItems, plainMeasure, arrowFrame, inFrame, type Item } from '../chem/reaction';
@@ -386,6 +386,37 @@ function align(prev: MScene, next: MScene, map: Mapping): MScene {
 }
 
 /** Pairings for the structures of a plan, with the settings saved on each step's arrow (or those given). */
+/**
+ * Whether step i's pairing is kept in the drawing: on its arrow, or, for a step across an
+ * equivalency sign (which is only lines), on the structure after it.
+ */
+export function keepsMorph(plan: Plan, i: number): boolean {
+  return plan.arrows[i] !== null || (plan.kinds[i] === 'turn' && !!plan.groups[i + 1]?.length);
+}
+
+/** The atom of a turn step's second structure that keeps its pairing (Atom.turnMorph): its first atom that isn't a multicentre point. */
+function turnHolder(doc: Doc, atoms: number[]): number | undefined {
+  let best: number | undefined;
+  for (const id of atoms) if (doc.atoms.get(id) && !doc.atoms.get(id)!.multi && (best === undefined || id < best)) best = id;
+  return best;
+}
+
+/** Step i's pairing as kept in the drawing (on its arrow, or on a turn step's second structure). */
+export function savedMorph(doc: Doc, plan: Plan, i: number): MorphStep | undefined {
+  const arrow = plan.arrows[i];
+  if (arrow !== null) return doc.arrows.get(arrow)?.morph;
+  if (plan.kinds[i] !== 'turn') return undefined;
+  for (const id of plan.groups[i + 1] ?? []) { const m = doc.atoms.get(id)?.turnMorph; if (m) return m; }
+  return undefined;
+}
+
+/** Keep a turn step's pairing on its second structure (`atoms`), in place of one kept there before. Call inside an edit. */
+export function setTurnMorph(doc: Doc, atoms: number[], m: MorphStep | undefined): void {
+  const holder = m ? turnHolder(doc, atoms) : undefined;
+  for (const id of atoms) if (id !== holder && doc.atoms.get(id)?.turnMorph) doc.updateAtom(id, { turnMorph: undefined });
+  if (holder !== undefined) doc.updateAtom(holder, { turnMorph: m });
+}
+
 export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphStep | undefined)[], probe = 25): Step[] {
   const anums = plan.poses.some((p) => p) || plan.kinds.includes('turn') ? sourceAttr(doc, 'AtomNumber') : undefined;
   const scenes = plan.groups.map((g) => sceneOf(doc, g, r, undefined, anums));
@@ -397,8 +428,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     const A = prev, Bdrawn = scenes[i + 1];
     const arrow = plan.arrows[i];
     const kind = plan.kinds[i] ?? 'morph';
-    const r_: Arrow | undefined = arrow !== null ? doc.arrows.get(arrow) : undefined;
-    const cfg = configOf(morphs ? morphs[i] : r_?.morph, A, Bdrawn);
+    const cfg = configOf(morphs ? morphs[i] : savedMorph(doc, plan, i), A, Bdrawn);
     let error: string | undefined;
     if (kind === 'turn') {
       // the same molecule redrawn: turned in 3-D when poses say how (or the drawings carry their own

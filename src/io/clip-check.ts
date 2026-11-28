@@ -136,7 +136,7 @@ const atom = {
   showStereo: true, stereoLabel, ignoreWarnings: true, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
   attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
   // (made sound, or dropped, by sanitizeEcount when pasted: soundContents)
-  ecount: null,
+  ecount: null, turnMorph: morph,
 } satisfies Record<keyof Atom, Spec>;
 const bond = {
   id: 0, a1: 0, a2: 0, order: 0,

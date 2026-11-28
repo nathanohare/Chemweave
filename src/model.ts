@@ -233,6 +233,12 @@ export interface Atom {
    * in place of the automatic one (chem/electrons.ts). Not set: everything automatic.
    */
   ecount?: ElectronCountSettings;
+  /**
+   * The pairing chosen by hand for a step across an equivalency sign into this structure (Animate
+   * Reaction, a '(turn)' step): the sign is only lines, so it is kept on one atom of the structure
+   * after it. In atom ids, as on an arrow (Arrow.morph).
+   */
+  turnMorph?: MorphStep;
 }
 
 /** A metal's electron count as set by hand (Atom.ecount); each value left out is automatic. */
