@@ -11,7 +11,7 @@ import { ask } from './ask';
 import { growToMerges, SMALL_BLOCK, type Sheet, type CellStyle, type Workbook } from '../sheet/workbook';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
 import { WORKBOOK_THEMES, DEFAULT_THEME, themeOf, themePalette, mixTheme, sameTheme, type WorkbookTheme } from '../sheet/themes';
-import { rowOf, colOf } from '../sheet/refs';
+import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 
 export interface LookHost {
   readonly view: SheetView;
@@ -92,10 +92,13 @@ export class SheetLook {
       for (const a of v.areas()) {
         const R = growToMerges(s, a);
         if (typeof patch !== 'function') { s.patchStyle(R, patch); continue; }
+        // whole rows and columns: their own formatting, from each one's own
+        const lines = (R.r1 === 0 && R.r2 >= MAX_ROWS - 1) || (R.c1 === 0 && R.c2 >= MAX_COLS - 1);
+        if (lines) s.patchLineStyles(R, patch);
         // per cell (an indent goes up from each cell's own)
         const keys = s.keysIn(R);
         const first = patch(s.styleAt(R.r1, R.c1) ?? {});
-        if (!keys.length) { s.patchStyle(R, first); continue; }
+        if (!keys.length) { if (!lines) s.patchStyle(R, first); continue; }
         for (const k of keys) {
           const r = rowOf(k), c = colOf(k);
           s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, patch(s.styleAt(r, c) ?? {}));
@@ -104,7 +107,7 @@ export class SheetLook {
         const area = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
         if (keys.length < area && area <= SMALL_BLOCK) {
           for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) if (!s.cell(r, c)) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, first);
-        } else if (keys.length < area) leftOut = true;
+        } else if (keys.length < area && !lines) leftOut = true;
       }
     });
     if (leftOut) this.host.flash(`${label} is set on the cells in use. The empty cells of a block over ${SMALL_BLOCK.toLocaleString('en-US')} cells were left as they are.`, 6000);

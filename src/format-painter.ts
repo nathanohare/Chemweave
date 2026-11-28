@@ -10,7 +10,7 @@
 import * as rt from './richtext';
 import { isDataFrame, type Arrow, type Atom, type Bond, type Caption, type Doc, type ParaStyle, type Shape, type TextRun } from './model';
 import type { Sheet, CellBlock } from './sheet/workbook';
-import type { Range } from './sheet/refs';
+import { MAX_COLS, MAX_ROWS, type Range } from './sheet/refs';
 import { wordAt } from './text/layout';
 import { paraAt, paraRange } from './text/paragraphs';
 
@@ -221,11 +221,15 @@ export function paintObjects(doc: Doc, sel: PickedThings, look: ObjectLook): num
  * Where cells picked up with the brush go: a single cell clicked takes the whole block (as many
  * rows and columns as were picked); a range dragged over is filled, the block repeated across it.
  */
-export function cellPaintTarget(block: { rows: number; cols: number; colStyles?: unknown[] }, target: Range): Range {
+export function cellPaintTarget(block: { rows: number; cols: number; colStyles?: unknown[]; rowStyles?: unknown[] }, target: Range): Range {
+  const single = target.c1 === target.c2 && target.r1 === target.r2;
   // whole columns picked up go onto whole columns, from the column clicked or across those dragged over
   if (block.colStyles) {
-    const single = target.c1 === target.c2 && target.r1 === target.r2;
-    return { r1: 0, c1: target.c1, r2: block.rows - 1, c2: single ? target.c1 + block.cols - 1 : Math.max(target.c2, target.c1 + block.cols - 1) };
+    return { r1: 0, c1: target.c1, r2: block.rows - 1, c2: Math.min(MAX_COLS - 1, single ? target.c1 + block.cols - 1 : Math.max(target.c2, target.c1 + block.cols - 1)) };
+  }
+  // whole rows go onto whole rows the same way, from the row clicked or across those dragged over
+  if (block.rowStyles) {
+    return { r1: target.r1, c1: 0, r2: Math.min(MAX_ROWS - 1, single ? target.r1 + block.rows - 1 : Math.max(target.r2, target.r1 + block.rows - 1)), c2: block.cols - 1 };
   }
   if (target.r1 === target.r2 && target.c1 === target.c2) return { r1: target.r1, c1: target.c1, r2: target.r1 + block.rows - 1, c2: target.c1 + block.cols - 1 };
   return target;
@@ -250,8 +254,20 @@ export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range
     }
     return to;
   }
+  // whole rows over more rows: the block once for each group of its rows, each row taking the picked row's own formatting
+  if (block.rowStyles && to.c1 === 0 && cols === block.cols) {
+    for (let r = to.r1; r <= to.r2; r += block.rows) {
+      const n = Math.min(block.rows, to.r2 - r + 1);
+      const part: CellBlock = { rows: n, cols: block.cols, cells: block.cells.slice(0, n), origin: null, rowStyles: block.rowStyles.slice(0, n) };
+      sheet.paste({ row: r, col: 0 }, part, 'formats');
+    }
+    return to;
+  }
   const cells = Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => block.cells[i % block.rows]?.[j % block.cols]));
-  sheet.paste({ row: to.r1, col: to.c1 }, { rows, cols, cells, origin: null }, 'formats');
+  // (whole rows or columns repeated in a range that is still whole rows or columns keep their own formatting)
+  const rowStyles = block.rowStyles && to.c1 === 0 && to.c2 >= MAX_COLS - 1 ? Array.from({ length: rows }, (_, i) => block.rowStyles![i % block.rows]) : undefined;
+  const colStyles = block.colStyles && to.r1 === 0 ? Array.from({ length: cols }, (_, j) => block.colStyles![j % block.cols]) : undefined;
+  sheet.paste({ row: to.r1, col: to.c1 }, { rows, cols, cells, origin: null, ...(rowStyles ? { rowStyles } : {}), ...(colStyles ? { colStyles } : {}) }, 'formats');
   return to;
 }
 

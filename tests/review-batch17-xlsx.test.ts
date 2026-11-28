@@ -84,10 +84,45 @@ describe('error bars read from Excel (F133)', () => {
     expect(s.charts[0].series[0].errors).toBeUndefined();
     expect(got.warnings.join(' ')).toMatch(/standard error bars/);
   });
-  it('says a plus-only bar is drawn both ways', async () => {
+  it('reads a plus-only bar as one, with nothing said', async () => {
+    // c:errBarType (ECMA-376 Part 1, the chart schema's ST_ErrBarType): both, minus or plus
     const got = await readXlsx(withDrawing(TWO_CELL(FRAME), scatterChart({ ser: '<c:errBars><c:errDir val="y"/><c:errBarType val="plus"/><c:errValType val="fixedVal"/><c:noEndCap val="0"/><c:val val="0.5"/></c:errBars>' })));
-    expect(got.book.sheets[0].charts[0].series[0].errors).toEqual({ kind: 'fixed', value: 0.5 });
-    expect(got.warnings.join(' ')).toMatch(/one-sided error bars/);
+    expect(got.book.sheets[0].charts[0].series[0].errors).toEqual({ kind: 'fixed', value: 0.5, dir: 'plus' });
+    expect(got.warnings.join(' ')).not.toMatch(/error bars/);
+  });
+  it('reads a minus-only bar from cells that names only its minus amounts', async () => {
+    const ser = '<c:errBars><c:errDir val="y"/><c:errBarType val="minus"/><c:errValType val="cust"/><c:noEndCap val="0"/><c:minus><c:numRef><c:f>Sheet1!$A$1:$A$3</c:f></c:numRef></c:minus></c:errBars>';
+    const got = await readXlsx(withDrawing(TWO_CELL(FRAME), scatterChart({ ser })));
+    expect(got.book.sheets[0].charts[0].series[0].errors).toEqual({ kind: 'cells', plus: '=Sheet1!$A$1:$A$3', dir: 'minus' });
+  });
+  it('saves the direction and reads it back, and draws no bar on the other side', async () => {
+    for (const dir of ['plus', 'minus', undefined] as const) {
+      const wb = new Workbook();
+      const s = wb.sheets[0];
+      wb.edit('Fill', () => { s.setInput(0, 0, '1'); s.setInput(0, 1, '2'); s.setInput(1, 0, '2'); s.setInput(1, 1, '4'); });
+      const chart = chartFromRange(s, { r1: 0, c1: 0, r2: 1, c2: 1 }, 'scatter');
+      chart.series[0].errors = { kind: 'fixed', value: 0.5, ...(dir ? { dir } : {}) };
+      wb.edit('Chart', () => s.setCharts([chart]));
+      const bytes = await writeXlsx(wb, pictures);
+      expect(part(bytes, 'xl/charts/chart1.xml')).toContain(`<c:errBarType val="${dir ?? 'both'}"/>`);
+      const back = (await readXlsx(bytes)).book.sheets[0].charts[0].series[0].errors;
+      expect(back?.dir).toBe(dir);
+    }
+  });
+  it('works out no amount on the side a one-way bar does not run to', async () => {
+    const { chartData } = await import('../src/sheet/chart');
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    wb.edit('Fill', () => { s.setInput(0, 0, '1'); s.setInput(0, 1, '2'); s.setInput(1, 0, '2'); s.setInput(1, 1, '4'); });
+    const chart = chartFromRange(s, { r1: 0, c1: 0, r2: 1, c2: 1 }, 'scatter');
+    chart.series[0].errors = { kind: 'fixed', value: 0.5, dir: 'plus' };
+    const d = chartData(wb, s, chart)[0];
+    expect(d.plus).toEqual([0.5, 0.5]);
+    expect(d.minus).toEqual([0, 0]);
+    chart.series[0].errors = { kind: 'fixed', value: 0.5, dir: 'minus' };
+    const m = chartData(wb, s, chart)[0];
+    expect(m.plus).toEqual([0, 0]);
+    expect(m.minus).toEqual([0.5, 0.5]);
   });
 });
 
@@ -257,13 +292,66 @@ describe('array blocks over the reader\'s row bands (F621)', () => {
 });
 
 describe('whole-row formatting (F619)', () => {
-  it('is named among what is not kept', async () => {
-    const styles = `<styleSheet xmlns="${MAIN}"><fonts count="2"><font><sz val="11"/></font><font><b/><sz val="11"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
-      '<borders count="1"><border/></borders><cellXfs count="2"><xf fontId="0" fillId="0" borderId="0"/><xf fontId="1" fillId="0" borderId="0" applyFont="1"/></cellXfs></styleSheet>';
-    const got = await readXlsx(excelBook([['Sheet1', '<sheetData><row r="1" s="1" customFormat="1"><c r="A1" s="1"><v>1</v></c></row></sheetData>']], {
-      parts: [{ path: 'xl/styles.xml', xml: styles, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml', from: 'xl/workbook.xml', rel: `${R}/styles` }],
-    }));
-    expect(got.warnings.join(' ')).toMatch(/formatting of whole rows/);
+  // a row's s with customFormat="1" formats the whole row (ECMA-376 Part 1, 18.3.1.73); the cells in
+  // it still have their own s, style 0 when unset
+  const styles = `<styleSheet xmlns="${MAIN}"><fonts count="2"><font><sz val="11"/></font><font><b/><sz val="11"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>` +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill></fills>' +
+    '<borders count="1"><border/></borders><cellXfs count="3"><xf fontId="0" fillId="0" borderId="0"/><xf fontId="1" fillId="0" borderId="0" applyFont="1"/><xf fontId="0" fillId="2" borderId="0" applyFill="1"/></cellXfs></styleSheet>';
+  const book = (body: string) => excelBook([['Sheet1', body]], {
+    parts: [{ path: 'xl/styles.xml', xml: styles, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml', from: 'xl/workbook.xml', rel: `${R}/styles` }],
+  });
+  it('shows a row\'s own format in its empty cells, with nothing said', async () => {
+    const got = await readXlsx(book('<sheetData><row r="1" s="2" customFormat="1"><c r="A1" s="1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row></sheetData>'));
+    const s = got.book.sheets[0];
+    expect(s.styleAt(0, 5)?.fill).toBe('#ffff00');
+    // the cell with its own format keeps it (bold, no fill)
+    expect(s.styleAt(0, 0)?.bold).toBe(true);
+    expect(s.styleAt(0, 0)?.fill).toBeUndefined();
+    expect(s.styleAt(1, 5)?.fill).toBeUndefined();
+    expect(got.warnings.join(' ')).not.toMatch(/whole rows/);
+  });
+  it('is over its column\'s format, and a new cell in the row starts with it', async () => {
+    const got = await readXlsx(book('<cols><col min="2" max="2" width="9" style="1"/></cols><sheetData><row r="3" s="2" customFormat="1"/></sheetData>'));
+    const s = got.book.sheets[0];
+    expect(s.styleAt(2, 1)).toMatchObject({ fill: '#ffff00' });
+    expect(s.styleAt(2, 1)?.bold).toBeUndefined();
+    expect(s.styleAt(3, 1)?.bold).toBe(true);
+    s.setInput(2, 3, '5');
+    expect(s.cell(2, 3)?.style?.fill).toBe('#ffff00');
+  });
+  it('saves and reads back, moves with inserted rows, and changes with Undo', async () => {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    wb.edit('Fill Color', () => s.patchStyle({ r1: 4, c1: 0, r2: 4, c2: 16383 }, { fill: '#00ff00' }));
+    expect(s.rowStyles.get(4)).toEqual({ fill: '#00ff00' });
+    expect(s.styleAt(4, 200)?.fill).toBe('#00ff00');
+    const bytes = await writeXlsx(wb, pictures);
+    expect(part(bytes, 'xl/worksheets/sheet1.xml')).toMatch(/<row r="5" s="\d+" customFormat="1"/);
+    const back = (await readXlsx(bytes)).book.sheets[0];
+    expect(back.styleAt(4, 200)?.fill).toBe('#00ff00');
+    expect(back.styleAt(3, 200)?.fill).toBeUndefined();
+    wb.edit('Insert Rows', () => s.insertRows(0, 2));
+    expect(s.rowStyles.has(4)).toBe(false);
+    expect(s.rowStyles.get(6)).toEqual({ fill: '#00ff00' });
+    wb.undo();
+    wb.undo();
+    expect(s.rowStyles.size).toBe(0);
+    wb.redo();
+    wb.edit('Clear Formats', () => s.clear({ r1: 4, c1: 0, r2: 4, c2: 16383 }, 'formats'));
+    expect(s.rowStyles.size).toBe(0);
+  });
+  it('goes with whole rows copied and pasted', () => {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    wb.edit('Fill Color', () => s.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 16383 }, { fill: '#00ff00' }));
+    wb.edit('Type', () => s.setInput(1, 0, 'a'));
+    const block = s.copy({ r1: 1, c1: 0, r2: 1, c2: 16383 });
+    wb.edit('Paste', () => s.paste({ row: 8, col: 0 }, block));
+    expect(s.rowStyles.get(8)).toEqual({ fill: '#00ff00' });
+    expect(s.cell(8, 0)?.input).toBe('a');
+    // the row's empty cells stay empty (the row holds the look)
+    expect(s.cell(8, 300)).toBeUndefined();
+    expect(s.styleAt(8, 300)?.fill).toBe('#00ff00');
   });
 });
 

@@ -45,6 +45,13 @@ export interface ErrorBars {
   /** For 'cells': the plus (and minus, else the same) amounts, one per point. */
   plus?: string;
   minus?: string;
+  /** Which way the bars run from each point: up (plus) or down (minus) only; unset: both (Excel's Direction). */
+  dir?: 'plus' | 'minus';
+}
+
+/** New error bars that keep the Direction of the bars they take the place of. */
+export function withDir(e: ErrorBars, was: ErrorBars | undefined): ErrorBars {
+  return was?.dir ? { ...e, dir: was.dir } : e;
 }
 
 export interface Series {
@@ -356,6 +363,8 @@ export interface SeriesData {
   ys: number[];
   plus?: number[];
   minus?: number[];
+  /** Error bars up (plus) or down (minus) only (the series' ErrorBars.dir); unset: both ways. */
+  dir?: 'plus' | 'minus';
   /** Bubble sizes (bubble charts). */
   sizes?: number[];
   color: string;
@@ -408,6 +417,10 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
         d.plus = ys.map((y) => (e.kind === 'percent' ? Math.abs(y) * (e.value ?? 5) / 100 : e.value ?? 1));
         d.minus = d.plus;
       }
+      // bars one way only: none on the other side
+      if (e.dir === 'plus') d.minus = ys.map(() => 0);
+      else if (e.dir === 'minus') d.plus = ys.map(() => 0);
+      if (e.dir) d.dir = e.dir;
     }
     return d;
   });
