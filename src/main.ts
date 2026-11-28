@@ -213,7 +213,8 @@ import { StructureChecks } from './chem/warnings';
 import { idText, labelClashes, parseIdStart, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isReactionArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
-import { stoichiometryBook, type StoichRow, type StoichRole } from './chem/stoichiometry';
+import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
+import { stoichRows } from './chem/stoich-rows';
 import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
@@ -225,7 +226,7 @@ import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
 import { buildTextBar } from './ui/text-bar';
-import { buildGuidesToolbox, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
+import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
@@ -3525,14 +3526,14 @@ async function stoichiometryTable(): Promise<void> {
   if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
   const got = pickedStep('make the table for');
   if (!got) return;
-  const rows: StoichRow[] = (await stepSpecies(got)).map((r) => ({ role: r.role, name: r.name, ...(r.formula ? { formula: r.formula } : {}), ...(r.mw ? { mw: r.mw } : {}) }));
+  const rows = await stoichRows(doc, stepMembers(doc, got.step.roles, got.items, got.m), (mols) => chem.analyze(mols));
   // starting materials, then reagents, then the conditions, then products
   const order: StoichRole[] = ['Starting material', 'Reagent', 'Conditions', 'Product'];
   rows.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
   if (!rows.some((r) => r.mw)) { flash('None of this step could be read as a compound.', 6000); return; }
   finishTyping();
   ws.newSheet(stoichiometryBook(rows));
-  flash('Stoichiometry table: enter the equivalents, the mmol of the first starting material, and any purities, densities or solution concentrations; the rest is calculated. Green metrics are below the table.', 8000);
+  flash('Stoichiometry table: enter the equivalents, the mmol of the first starting material, and any purities, densities or solution concentrations; the rest is calculated. Type the mass isolated under the table for the yield.', 8000);
 }
 
 /** Chemistry > Reactions and Schemes > Check Balance: the atoms on each side of the step's arrow. */
@@ -16895,18 +16896,14 @@ const SPECIAL_BOXES: Record<string, (body: HTMLElement, vertical: boolean) => vo
 /** Where the docked Smart Scheme species list goes (its toolbox's body). */
 let smartDockBody: HTMLElement | null = null;
 
-const guidesToolboxHooks: GuidesToolboxHooks = {
-  get: () => editor.doc.guides,
-  set: (g) => {
-    if (ws.active.mode !== 'drawing') { flash('Guides are for canvases: slides and designs have their own (View ▸ Slide Views ▸ Guides).'); return; }
-    editor.doc.guides = g;
-    editor.onGuides();
-    editor.requestOverlay();
-  },
-  centre: () => { const a = editor.viewArea(); return { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 }; },
+const guidesToolboxHooks: GuidesToolboxHooks = editorGuidesHooks(editor, {
+  canvas: () => ws.active.mode === 'drawing',
+  refused: () => flash('Guides are for canvases: slides and designs have their own (View ▸ Slide Views ▸ Guides).'),
   units: () => rulerPrefs.units,
-};
-editor.onGuides = () => { ws.noteKeptChange(); guidesToolbox?.refresh(); };
+});
+// (each change to the guides is a step of Undo, which marks the file as changed; a guide or slider
+// dragged and not yet let go changes nothing in the file)
+editor.onGuides = () => { guidesToolbox?.refresh(); };
 
 const DOC_TOGGLES: Partial<Record<string, string>> = { bold: 'doc-bold', italic: 'doc-italic', underline: 'doc-underline', sub: 'doc-sub', sup: 'doc-sup', formula: 'doc-formula' };
 const DOC_ALIGN: Record<string, string> = { left: 'doc-align-left', center: 'doc-align-center', right: 'doc-align-right', justify: 'doc-justify' };

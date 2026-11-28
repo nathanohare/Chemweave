@@ -841,6 +841,20 @@ export class SiMode {
     if (!k) {
       k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), labels: null, projectWarnings: [], stale: true, busy: false, timer: 0 };
       this.keptOf.set(p, k);
+      // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
+      // previewed: the compounds' warnings again, once the compile is done with them
+      let soon = 0;
+      p.onUndrawnPages = () => {
+        clearTimeout(soon);
+        soon = window.setTimeout(() => {
+          if (this.project !== p) return;
+          this.check();
+          this.renderTree();
+          this.paintWarnings();
+          this.status();
+          this.dashRedraw?.();
+        }, 50);
+      };
     }
     return k;
   }

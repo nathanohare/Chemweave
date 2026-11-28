@@ -102,7 +102,7 @@ describe('the toolbox', () => {
   it('adds guides on a tick in the middle of the window, and switches the grid and snapping', () => {
     let now: CanvasGuides | null = null;
     const body = document.createElement('div');
-    buildGuidesToolbox(body, false, { get: () => now, set: (x) => { now = x; }, centre: () => ({ x: 203, y: 95 }), units: () => 'in' });
+    buildGuidesToolbox(body, false, { get: () => now, set: (x) => { now = x; }, preview: (x) => { now = x; }, centre: () => ({ x: 203, y: 95 }), units: () => 'in' });
     body.querySelector<HTMLButtonElement>('.gt-btn[title^="Add a crosshair"]')!.click();
     expect(now!.list).toEqual([{ kind: 'cross', x: 198, y: 90 }]);
     body.querySelector<HTMLButtonElement>('.gt-btn[title^="Grid"]')!.click();

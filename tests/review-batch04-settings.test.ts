@@ -70,7 +70,7 @@ describe('F373: the Guides toolbox at the most guides a drawing keeps', () => {
     const body = document.createElement('div');
     document.body.append(body);
     let g: CanvasGuides = { ...DEFAULT_GUIDES, list: [] };
-    const tb = buildGuidesToolbox(body, false, { get: () => g, set: (n) => { g = n ?? { ...DEFAULT_GUIDES, list: [] }; }, centre: () => ({ x: 0, y: 0 }), units: () => 'in' });
+    const tb = buildGuidesToolbox(body, false, { get: () => g, set: (n) => { g = n ?? { ...DEFAULT_GUIDES, list: [] }; }, preview: (n) => { g = n ?? { ...DEFAULT_GUIDES, list: [] }; }, centre: () => ({ x: 0, y: 0 }), units: () => 'in' });
     const add = () => [...body.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Add Horizontal Guide'))!;
     tb.refresh();
     expect(add().disabled).toBe(false);
