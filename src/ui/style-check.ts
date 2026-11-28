@@ -1,7 +1,7 @@
 /**
  * Developer ▸ Style Check: marks on screen the parts of the window that break the UI style guide
  * (docs/ui-style.md) as they are drawn now: text cut off, essential controls squeezed, covered or off
- * the window (S100), British spellings (UI rule 1), commands not in Title Case (S70), and type sizes
+ * the window (S100), British spellings (UI rule 2, S29), commands not in Title Case (S70), and type sizes
  * and corner rounding off the tokens (S44). The text lints check the source; this checks what a
  * person sees, in their own window, at their size, with their files open.
  */
@@ -29,6 +29,14 @@ const SMALL = new Set(['a', 'an', 'the', 'and', 'but', 'or', 'nor', 'for', 'so',
 const CHROME = 'header, .ribbon, .toolbox, footer, dialog, .menu, [role="menu"], #backstage, #tabs, aside, .anw-bar';
 /** Content people make: its words and sizes are theirs. */
 const CONTENT = 'canvas, svg, .doc-page, .page, .sheet-grid, .slide, [contenteditable], input, textarea, select, .uii, .info-pop';
+/**
+ * Words that are not Chemweave's own though they sit in its parts: file names on the document tabs,
+ * readouts that say what is there ("No problems", "No structure"), key caps and their labels,
+ * template cards, and sample text that shows a format ("abc"). Their spelling and case are not
+ * checked; a tab's name is cut off with "…" on purpose.
+ */
+const NOT_OURS = '#tabs .tab, .tab-name, .cr-box, .cr-warnings, .cr-analysis, .kb-key, .tw-card, .rb-sq, [data-user-text]';
+const SPELL = 'UI rule 2 (S29)';
 
 function visible(el: Element): boolean {
   if (el.closest('[hidden], dialog:not([open])')) return false;
@@ -56,7 +64,11 @@ export function notTitleCase(name: string): string[] {
 /** British spellings in a piece of text, by the UI text lint's own list. */
 export function britishIn(text: string): string[] {
   const out: string[] = [];
-  for (const re of BRITISH) { const m = text.match(re); if (m) out.push(m[0]); }
+  // every match, not just the first (the patterns have no g flag: each search starts after the last)
+  for (const re of BRITISH) {
+    let rest = text;
+    for (let m = re.exec(rest); m; m = re.exec(rest)) { out.push(m[0]); rest = rest.slice(m.index + m[0].length); }
+  }
   return out;
 }
 
@@ -80,8 +92,9 @@ export function findProblems(doc: Document = document): StyleProblem[] {
     if (!visible(el)) continue;
     const cs = getComputedStyle(el);
     const own = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent!.trim());
+    const theirs = !!el.closest(NOT_OURS);
     // text cut off: wider than its box where the box hides the rest, or ending in "…" made by CSS
-    if (own && (cs.overflow !== 'visible' || cs.textOverflow === 'ellipsis') && el.scrollWidth > el.clientWidth + 1) {
+    if (own && !theirs && (cs.overflow !== 'visible' || cs.textOverflow === 'ellipsis') && el.scrollWidth > el.clientWidth + 1) {
       add(el, 'S100', `Text cut off: “${(el.textContent ?? '').trim().slice(0, 40)}”`);
     }
     if (!el.closest(CHROME)) continue;
@@ -89,13 +102,11 @@ export function findProblems(doc: Document = document): StyleProblem[] {
     if (own) {
       const fs = Math.round(parseFloat(cs.fontSize) * 10) / 10;
       // (size 0 hides a button's text behind its picture on purpose)
-      if (fs > 0 && !TYPE_SCALE.includes(fs) && !/^[^A-Za-z]*$/.test(el.textContent ?? '')) add(el, 'S44', `Type size ${fs} px is not on the scale (11, 12, 13, 15, 18 px)`);
-      for (const w of britishIn(Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' '))) add(el, 'UI rule 1', `British spelling “${w}”`);
+      // (an "i" is an icon drawn with a letter, not words)
+      if (fs > 0 && !TYPE_SCALE.includes(fs) && !/^[^A-Za-z]*$/.test(el.textContent ?? '') && !el.classList.contains('info-icon')) add(el, 'S44', `Type size ${fs} px is not on the scale (11, 12, 13, 15, 18 px)`);
+      if (!theirs) for (const w of britishIn(Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' '))) add(el, SPELL, `British spelling “${w}”`);
     }
-    for (const attr of ['title', 'aria-label', 'placeholder']) {
-      const v = el.getAttribute(attr);
-      if (v) for (const w of britishIn(v)) add(el, 'UI rule 1', `British spelling “${w}” in its ${attr === 'title' ? 'tooltip' : attr}`);
-    }
+    if (!theirs) spellAttrs(el, add);
     // corner rounding from the tokens (S44); round things stay round
     const rad = parseFloat(cs.borderTopLeftRadius);
     if (rad && !CORNERS.includes(Math.round(rad)) && rad * 2 < Math.min(el.offsetWidth, el.offsetHeight) - 1 && !cs.borderTopLeftRadius.includes('%')) {
@@ -103,7 +114,7 @@ export function findProblems(doc: Document = document): StyleProblem[] {
     }
     // commands in Title Case (S70)
     const role = el.getAttribute('role') ?? '';
-    if (el.tagName === 'BUTTON' || /^menuitem|^tab$/.test(role)) {
+    if (!theirs && (el.tagName === 'BUTTON' || /^menuitem|^tab$/.test(role))) {
       const name = commandName(el);
       if (name && name.length <= 40 && /[A-Za-z]{3}/.test(name)) {
         const low = notTitleCase(name);
@@ -112,10 +123,21 @@ export function findProblems(doc: Document = document): StyleProblem[] {
     }
   }
 
-  // essential controls (S100): never squeezed, covered or off the window
+  // the words Chemweave puts on its own fields (placeholders, tooltips, a drop-down's choices),
+  // which the loop above leaves out with the field's contents
+  for (const el of Array.from(doc.querySelectorAll<HTMLElement>('input, textarea, select'))) {
+    if (!el.closest(CHROME) || el.closest('.uii, [contenteditable]') || !visible(el)) continue;
+    spellAttrs(el, add);
+    if (el instanceof HTMLSelectElement) for (const o of Array.from(el.options)) for (const w of britishIn(o.text)) add(el, SPELL, `British spelling “${w}” in its choice “${o.text}”`);
+  }
+
+  // essential controls (S100): never squeezed, covered or off the window. With a window or the File
+  // page open, only its own are looked at: everything under it is covered by design
+  const top = doc.querySelector('#backstage:not([hidden])') ?? Array.from(doc.querySelectorAll('dialog[open]')).filter((d) => d.matches(':modal')).pop() ?? null;
   for (const sel of ESSENTIAL) {
     for (const el of Array.from(doc.querySelectorAll(sel))) {
-      if (el.closest('[hidden], dialog:not([open]), .menu, .flyout, .popup-menu, #backstage')) continue;
+      if (el.closest('[hidden], dialog:not([open]), .menu, .flyout, .popup-menu')) continue;
+      if (top ? !top.contains(el) : el.closest('#backstage')) continue;
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || !el.getClientRects().length) continue;
       const r = el.getBoundingClientRect();
@@ -130,10 +152,21 @@ export function findProblems(doc: Document = document): StyleProblem[] {
   return out;
 }
 
-/** The copied list. */
+/** A field's tooltip, label and placeholder checked for British spellings. */
+function spellAttrs(el: Element, add: (el: Element, rule: string, text: string) => void): void {
+  for (const attr of ['title', 'aria-label', 'placeholder']) {
+    const v = el.getAttribute(attr);
+    if (v) for (const w of britishIn(v)) add(el, SPELL, `British spelling “${w}” in its ${attr === 'title' ? 'tooltip' : attr}`);
+  }
+}
+
+/**
+ * The copied list, numbered as the marks are; a part gone from the window since the check (a menu
+ * closed) keeps its number and says so.
+ */
 export function problemsText(problems: readonly StyleProblem[], context: string): string {
   if (!problems.length) return `${context}\n\nNo style problems found.`;
-  return `${context}\n\n${problems.map((p, i) => `${i + 1}. [${p.rule}] ${p.text}\n   ${describe(p.el)}`).join('\n')}`;
+  return `${context}\n\n${problems.map((p, i) => `${i + 1}. [${p.rule}] ${p.text}\n   ${p.el.isConnected ? describe(p.el) : '(no longer in the window: check again to see it)'}`).join('\n')}`;
 }
 
 export interface StyleCheckHooks {
@@ -165,7 +198,8 @@ export class StyleCheck {
     this.layer = document.createElement('div');
     this.layer.className = 'anw-layer';
     const bar = document.createElement('div');
-    bar.className = 'anw-bar';
+    // at the bottom, clear of the document tabs and the ribbon it checks
+    bar.className = 'anw-bar stc-bar';
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'Style Check');
     const title = document.createElement('span');
@@ -177,7 +211,7 @@ export class StyleCheck {
       toolInfo('Marks what breaks the style guide in the window as it is now: text cut off, essential controls squeezed, covered or off the window (S100), British spellings, commands not in Title Case (S70), and type sizes or corners off the tokens (S44). Hover a mark for the problem. Open a menu or window and Check Again to look at it too. Esc finishes.', 'uii-info'),
       this.count,
       btn('Check Again', 'Look at the window again (after opening a menu, a window or another tab)', () => this.scan()),
-      btn('Copy List', 'Copy the numbered list of problems, each with the part it is in', () => this.hooks.copy(problemsText(this.problems.filter((p) => p.el.isConnected), this.hooks.context())), true),
+      btn('Copy List', 'Copy the numbered list of problems, each with the part it is in', () => this.hooks.copy(problemsText(this.problems, this.hooks.context())), true),
       btn('Done', 'Stop checking (Esc)', () => this.stop()));
     root.append(this.layer, bar);
     this.root = root;
@@ -185,15 +219,14 @@ export class StyleCheck {
     // works as usual, so menus and windows can be opened to check them
     this.unown = ownRoot(root);
     this.host = keepOnTop(root);
-    window.addEventListener('scroll', this.redraw, true);
-    window.addEventListener('resize', this.redraw);
+    // the marks follow their parts every frame (a panel opening or the ribbon folding moves them)
+    const follow = (): void => { if (!this.root) return; this.place(); this.raf = requestAnimationFrame(follow); };
+    this.raf = requestAnimationFrame(follow);
     this.scan();
   }
 
   stop(): void {
     if (!this.root) return;
-    window.removeEventListener('scroll', this.redraw, true);
-    window.removeEventListener('resize', this.redraw);
     cancelAnimationFrame(this.raf);
     this.host?.disconnect();
     this.host = null;
@@ -211,8 +244,9 @@ export class StyleCheck {
    */
   handleKey(e: KeyboardEvent): boolean {
     if (!this.root || e.type !== 'keydown' || e.key !== 'Escape') return false;
-    // a menu or window open over the window closes first, as Esc always does
-    if (document.querySelector('dialog[open], .menu:not([hidden])')) return false;
+    // whatever Esc would close or cancel first (a menu, a window, the File page, a tip, typing,
+    // a drawing under way) gets it, as Esc always does; only then does it finish the check
+    if (escapeIsTaken()) return false;
     e.preventDefault();
     e.stopPropagation();
     this.stop();
@@ -236,11 +270,6 @@ export class StyleCheck {
     this.place();
   }
 
-  private redraw = (): void => {
-    cancelAnimationFrame(this.raf);
-    this.raf = requestAnimationFrame(() => this.place());
-  };
-
   private place(): void {
     const marks = Array.from(this.layer.children) as HTMLElement[];
     this.problems.forEach((p, i) => {
@@ -251,6 +280,13 @@ export class StyleCheck {
       Object.assign(m.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
     });
   }
+}
+
+/** Something open or under way that Esc closes or cancels before it finishes Style Check. */
+function escapeIsTaken(): boolean {
+  if (document.querySelector('dialog[open], .menu:not([hidden]), .flyout:not([hidden]), .popup-menu:not([hidden]), .info-pop, #backstage:not([hidden])')) return true;
+  const a = document.activeElement;
+  return !!a && a !== document.body && (a.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || a.closest('[contenteditable="true"]') !== null);
 }
 
 function btn(text: string, title: string, run: () => void, primary = false): HTMLButtonElement {

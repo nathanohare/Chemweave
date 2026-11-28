@@ -93,3 +93,32 @@ describe('AnnotateWindow, round 2', () => {
     document.removeEventListener('pointerdown', seen, true);
   });
 });
+
+describe('AnnotateWindow, round 3', () => {
+  it('works its own buttons from the keyboard, never marks the page, and keeps a gone part\'s number and note', () => {
+    document.body.innerHTML = `<div id="m" role="menu"><button id="b">Cut</button></div><button id="c">Copy</button>`;
+    const copy = vi.fn();
+    const anw = new AnnotateWindow({ copy, context: () => 'ctx' });
+    anw.start();
+    const done = Array.from(document.querySelectorAll<HTMLButtonElement>('.anw-bar button')).find((b) => b.textContent === 'Done')!;
+    const e = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, bubbles: true });
+    Object.defineProperty(e, 'target', { value: done });
+    anw.handleKey(e);
+    // left to the button, whose click Enter then makes
+    expect(e.defaultPrevented).toBe(false);
+    // a click on empty page marks nothing
+    const real = document.elementsFromPoint;
+    document.elementsFromPoint = () => [document.body, document.documentElement];
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5 }));
+    expect(document.querySelectorAll('.anw-mark').length).toBe(0);
+    document.elementsFromPoint = real;
+    anw.add(q('#b'), null, 'too wide');
+    anw.add(q('#c'));
+    q('#m').remove();
+    (Array.from(document.querySelectorAll<HTMLButtonElement>('.anw-bar button')).find((b) => b.textContent === 'Copy Notes'))!.click();
+    const text: string = copy.mock.calls[0][0];
+    expect(text).toMatch(/^1\. Button "Cut".*\(no longer in the window\)\n   Note: too wide\n2\. Button "Copy"/m);
+    anw.stop();
+  });
+});

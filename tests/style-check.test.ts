@@ -46,12 +46,30 @@ describe('findProblems', () => {
       <svg><text>colour</text></svg><input value="colour">`;
     shows();
     const p = findProblems();
-    expect(p.map((x) => [x.el.id, x.rule])).toEqual(expect.arrayContaining([['a', 'UI rule 1'], ['b', 'S70']]));
+    expect(p.map((x) => [x.el.id, x.rule])).toEqual(expect.arrayContaining([['a', 'UI rule 2 (S29)'], ['b', 'S70']]));
     expect(p.every((x) => x.el.id === 'a' || x.el.id === 'b')).toBe(true);
     expect(problemsText(p, 'ctx')).toMatch(/^ctx\n\n1\. \[/);
   });
 
   it('says so when there is nothing to fix', () => {
     expect(problemsText([], 'ctx')).toBe('ctx\n\nNo style problems found.');
+  });
+});
+
+describe('Style Check, round 3', () => {
+  it('leaves file names, readouts and sample text alone, finds every British word, and numbers the copy as the marks', async () => {
+    const { findProblems, problemsText, britishIn } = await import('../src/ui/style-check');
+    document.body.innerHTML = `<header><div id="tabs"><div class="tab" role="tab"><span class="tab-name">my grey colour notes.cdxml</span></div></div>
+      <button class="cr-box cr-warnings">No problems</button><button class="rb-sq">abc</button><button id="bad">Insert new slide</button></header>`;
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
+      el.getBoundingClientRect = () => ({ left: 10, top: 10, width: 80, height: 20, right: 90, bottom: 30, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+    }
+    const found = findProblems();
+    expect(found.map((p) => p.el.id || p.el.className)).toEqual(['bad']);
+    // every match, in the list's order of patterns
+    expect(britishIn('the grey colour and the grey centre')).toEqual(['colour', 'centre', 'grey', 'grey']);
+    const gone = document.createElement('button');
+    const text = problemsText([{ el: gone, rule: 'S70', text: 'one' }, found[0]], 'ctx');
+    expect(text).toMatch(/1\. \[S70\] one\n   \(no longer in the window: check again to see it\)\n2\. \[S70\]/);
   });
 });

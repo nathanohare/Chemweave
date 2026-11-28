@@ -5,7 +5,7 @@
 // Quick Access Toolbar).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keymap } from '../src/editor/keymap';
-import { UiInspector, devToolFor, classify, describe as describePart, findSelector, placesOf, shownName, snapToPart } from '../src/ui/ui-inspector';
+import { UiInspector, devToolFor, classify, describe as describePart, findSelector, placesOf, shownName, snapToPart, type DrawingObject } from '../src/ui/ui-inspector';
 
 function html(s: string): void { document.body.innerHTML = s; }
 const q = (sel: string): Element => document.querySelector(sel)!;
@@ -253,7 +253,7 @@ describe('drawing objects', () => {
     press(ins, { key: 'c', ctrlKey: true });
     expect(copy).toHaveBeenLastCalledWith('Atom "N" in the drawing. Find it with doc.atoms.get(3). Id 3; z 7.');
     (Array.from(document.querySelectorAll('.uii-card .uii-btn')).find((b) => b.textContent === 'Copy CDXML') as HTMLButtonElement).click();
-    expect(copy).toHaveBeenLastCalledWith('<CDXML/>');
+    expect(copy).toHaveBeenLastCalledWith('<CDXML/>', 'Atom as CDXML');
     ins.stop();
   });
 });
@@ -307,6 +307,11 @@ describe('round 2: the tools never let the app see their own controls or the dra
     expect(shownName(q('#s'))).toBe('Save as');
     expect(shownName(q('#two'))).toBe('Add Ring');
     expect(shownName(q('#h'))).toBe('Na2SO4');
+    // an "i" is an Info Button named by nothing (its tip is a sentence); a Settings page is a page
+    html(`<span class="info-icon" role="button" aria-label="A long tip that says a great deal more than forty characters.">i</span><dialog class="embedded" open><h2>General</h2></dialog>`);
+    expect(classify(q('.info-icon')).name).toBe('Info Button');
+    expect(shownName(q('.info-icon'))).toBe('');
+    expect(classify(q('dialog')).name).toBe('Settings Page');
   });
 
   it('comes back when the window holding it is taken off the page', async () => {
@@ -320,6 +325,26 @@ describe('round 2: the tools never let the app see their own controls or the dra
     d.remove();
     await new Promise((r) => setTimeout(r, 0));
     expect(document.getElementById('ui-inspector')?.isConnected).toBe(true);
+    ins.stop();
+  });
+});
+
+describe('round 3: a pinned drawing object', () => {
+  it('follows the drawing as it pans or zooms, and lets go when it is gone', async () => {
+    html(`<canvas id="c"></canvas>`);
+    let box = { left: 10, top: 10, width: 8, height: 8 };
+    let there = true;
+    const make = (): DrawingObject | null => (there ? { key: 'atom:1', name: 'Atom', label: 'C', box, fields: [['ID', '1']], code: 'doc.atoms.get(1)', cdxml: () => '', refresh: make } : null);
+    const ins = new UiInspector({ copy: () => {} });
+    ins.start();
+    ins.pin(q('#c'), make());
+    box = { left: 200, top: 120, width: 8, height: 8 };
+    await new Promise((r) => setTimeout(r, 60));
+    const content = document.querySelector<HTMLElement>('.uii-content')!;
+    expect([content.style.left, content.style.top]).toEqual(['200px', '120px']);
+    there = false;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(document.querySelector<HTMLElement>('.uii-card')!.hidden).toBe(true);
     ins.stop();
   });
 });

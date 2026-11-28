@@ -13,6 +13,8 @@ export interface WindowNote {
   /** The box, relative to the part's top left, in CSS pixels; null when the box is the whole part. */
   box: { x: number; y: number; w: number; h: number } | null;
   note: string;
+  /** How the part was described when marked, for when it has left the window since. */
+  was?: string;
 }
 
 /**
@@ -37,7 +39,8 @@ export function partForBox(at: (x: number, y: number) => Element[], r: { left: n
 /** The copied text: one numbered line per box, with its note. */
 export function notesText(notes: readonly WindowNote[], context: string): string {
   const lines = notes.map((n, i) => {
-    const what = describe(n.el);
+    // a part gone from the window (a menu closed) keeps its number and note, as it was described
+    const what = n.el.isConnected || !n.was ? describe(n.el) : `${n.was} (no longer in the window)`;
     const part = n.box ? `An area of ${n.box.w} × ${n.box.h} px, ${n.box.x} px from the left and ${n.box.y} px from the top of: ${what}` : what;
     return `${i + 1}. ${part}${n.note.trim() ? `\n   Note: ${n.note.trim()}` : ''}`;
   });
@@ -110,7 +113,7 @@ export class AnnotateWindow {
     })];
     // the marks follow their parts every frame: a panel that opens or a ribbon that folds moves
     // things without a scroll or a resize
-    const follow = (): void => { if (!this.root) return; this.prune(); this.place(); this.raf = requestAnimationFrame(follow); };
+    const follow = (): void => { if (!this.root) return; this.place(); this.raf = requestAnimationFrame(follow); };
     this.raf = requestAnimationFrame(follow);
     window.addEventListener('scroll', this.redraw, true);
     window.addEventListener('resize', this.redraw);
@@ -142,7 +145,8 @@ export class AnnotateWindow {
 
   /** Mark a part, or an area of it (used by the pointer, the tests and the screenshots). */
   add(el: Element, box: WindowNote['box'] = null, note = ''): void {
-    this.notes.push({ el, box, note });
+    // (described now, while it is in the window: a mark outlives its part, note and number kept)
+    this.notes.push({ el, box, note, was: describe(el) });
     this.render();
     // ready to type the note
     this.layer.querySelector<HTMLInputElement>(`.anw-mark:last-child input`)?.focus();
@@ -156,16 +160,7 @@ export class AnnotateWindow {
     this.render();
   }
 
-  private copy(): void { this.prune(); this.hooks.copy(notesText(this.notes, this.hooks.context())); }
-
-  /**
-   * A marked part that has left the window (a menu closed, a panel redrawn) loses its mark, and the
-   * rest are numbered again, so the numbers on screen and in the copied list always agree.
-   */
-  private prune(): void {
-    const live = this.notes.filter((n) => n.el.isConnected);
-    if (live.length !== this.notes.length) { this.notes = live; this.render(); }
-  }
+  private copy(): void { this.hooks.copy(notesText(this.notes, this.hooks.context())); }
 
   private swallow = (e: Event): void => {
     // (a touch's preventDefault on a passive window listener only warns; its pointer events are stopped)
@@ -211,7 +206,8 @@ export class AnnotateWindow {
     const skip = (el: Element): boolean => !!this.root?.contains(el);
     const at = (px: number, py: number): Element[] => document.elementsFromPoint(px, py);
     if (!d.box) {
-      const under = at(e.clientX, e.clientY).find((el) => !skip(el));
+      // (the page behind everything is not a part)
+      const under = at(e.clientX, e.clientY).find((el) => !skip(el) && el !== document.body && el !== document.documentElement);
       if (under) this.add(e.shiftKey ? under : snapToPart(under));
       return;
     }
@@ -233,6 +229,8 @@ export class AnnotateWindow {
     const take = (): true => { e.stopPropagation(); e.stopImmediatePropagation(); return true; };
     const typing = e.target instanceof HTMLInputElement && this.root.contains(e.target);
     if (e.type !== 'keydown') return typing ? take() : false;
+    // Enter or Space on the tool's own button (Clear, Done, a mark's ×) works it, and goes no further
+    if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLButtonElement && this.root.contains(e.target)) return take();
     // Esc finishes, from a note too (what was typed is kept)
     if (e.key === 'Escape') { e.preventDefault(); this.stop(); return take(); }
     const undoKey = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey;

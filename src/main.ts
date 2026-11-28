@@ -371,8 +371,8 @@ import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
 import type { KnowledgeBaseHost, KnowledgeBaseWindow } from './ui/knowledge-base';
 import { joinAttachment, looksLikeSmiles, type KbLayout } from './kb/tables';
-import { UiInspector, devToolFor, setAppKeys, type DrawingObject } from './ui/ui-inspector';
-import { SYMBOLS as ELEMENT_SYMBOLS } from './chem/elements';
+import { UiInspector, devToolFor, isTypingTarget, setAppKeys, type DrawingObject } from './ui/ui-inspector';
+import { drawingObject, type DrawingKind } from './ui/drawing-object';
 import { AnnotateWindow } from './ui/annotate-window';
 import { StyleCheck } from './ui/style-check';
 import type { FindInFilesWindow, FindInFilesHost, ListedFile } from './ui/find-in-files';
@@ -4511,41 +4511,31 @@ function toggleOption(key: 'fixedLength' | 'fixedAngles'): void {
   storeSettings();
 }
 
-/** Inspect Element over a drawing: the atom, bond, arrow, text or shape under the point, as stored. */
-function drawingObjectAt(x: number, y: number): DrawingObject | null {
-  const found = editor.inspectAt(x, y);
-  if (!found) return null;
-  const { hit, box, sel } = found;
-  const store = { atom: doc.atoms, bond: doc.bonds, caption: doc.captions, arrow: doc.arrows, shape: doc.shapes }[hit.kind] as Map<number, object>;
-  const o = store.get(hit.id) as Record<string, unknown> | undefined;
-  if (!o) return null;
-  const NAMES = { atom: 'Atom', bond: 'Bond', caption: 'Text', arrow: 'Arrow', shape: 'Shape' } as const;
-  // its own values: numbers rounded, short text, and on/off values; lists and nested objects left out
-  const fields: [string, string][] = [];
-  for (const [k, v] of Object.entries(o)) {
-    if (v === undefined || v === null || k === 'id') continue;
-    if (typeof v === 'number') fields.push([k, String(Math.round(v * 100) / 100)]);
-    else if (typeof v === 'boolean' || (typeof v === 'string' && v.length <= 40)) fields.push([k, String(v)]);
-    if (fields.length >= 16) break;
-  }
-  let label = '';
-  if (hit.kind === 'atom') label = (o.label as string | null) ?? ELEMENT_SYMBOLS[o.z as number] ?? '';
-  else if (hit.kind === 'bond') label = ['', 'Single', 'Double', 'Triple'][o.order as number] ? `${['', 'Single', 'Double', 'Triple'][o.order as number]} bond` : '';
-  else if (hit.kind === 'caption') label = ((o.runs as { text?: string }[] | undefined) ?? []).map((r) => r.text ?? '').join('').slice(0, 40);
-  return {
-    key: `${hit.kind}:${hit.id}`,
-    name: NAMES[hit.kind],
-    label,
-    box,
-    fields: [['Id', String(hit.id)], ...fields],
-    code: `doc.${hit.kind === 'caption' ? 'captions' : hit.kind + 's'}.get(${hit.id})`,
-    cdxml: () => writeCdxml(extractDrawing(doc, sel), { name: 'Inspected.cdxml', textMeasure: measureText }),
-  };
+/**
+ * Inspect Element over the drawing: the thing under a point, when the point is on the drawing
+ * itself (not a canvas of a window or panel over it).
+ */
+function drawingObjectAt(x: number, y: number, el: Element): DrawingObject | null {
+  if (el !== renderer.overlay) return null;
+  const hit = editor.inspectAt(x, y);
+  return hit ? drawingObjectById(hit.kind, hit.id, ws.active) : null;
+}
+/** One thing in the drawing as Inspect Element shows it; null once it is gone or another tab shows. */
+function drawingObjectById(kind: DrawingKind, id: number, tab: Tab): DrawingObject | null {
+  if (ws.active !== tab) return null;
+  const at = editor.inspectBox(kind, id);
+  if (!at) return null;
+  // (the drawing and selection as they are now: Copy CDXML never takes another tab's drawing)
+  const d = doc, sel = at.sel;
+  return drawingObject(d, kind, id, at.box,
+    () => writeCdxml(extractDrawing(d, sel), { name: 'Inspected.cdxml', textMeasure: measureText }),
+    () => drawingObjectById(kind, id, tab));
 }
 /** Developer ▸ Inspect Element: name any part of the window (src/ui/ui-inspector.ts). */
 const uiInspector = new UiInspector({
-  drawingAt: (x, y) => drawingObjectAt(x, y),
-  copy: (text) => { navigator.clipboard.writeText(text).then(() => flash('Copied: ' + text, 6000), () => flash('Could not use the clipboard.')); },
+  drawingAt: (x, y, el) => drawingObjectAt(x, y, el),
+  // a description is short and shown; a file (CDXML) is only named
+  copy: (text, what) => { navigator.clipboard.writeText(text).then(() => flash(what ? `Copied ${what}.` : 'Copied: ' + text, what ? 3000 : 6000), () => flash('Could not use the clipboard.')); },
   onStop: () => devToolMenuState(),
 });
 /** Developer ▸ Annotate Window: numbered, self-naming marks and notes (src/ui/annotate-window.ts). */
@@ -4613,7 +4603,10 @@ const styleCheck = new StyleCheck({
 setAppKeys((e) => { const c = chordOf(e); return !!c && KEY_CONTEXTS.some((x) => keymap.lookup(x.id, c) !== undefined); });
 function devToolKeys(e: KeyboardEvent): void {
   // a tool's start key first, so it also stops the tool from inside one of its notes
-  if (e.type === 'keydown' && devTools && !e.repeat) {
+  // (not while typing in a field: AltGr is Ctrl+Alt on many keyboards, so AltGr+Shift+N types Ń;
+  // a tool's own note is the exception, so the key also stops the tool from there)
+  const typing = isTypingTarget(e.target) && !(e.target as Element).closest('.uii');
+  if (e.type === 'keydown' && devTools && !e.repeat && !typing && !e.getModifierState?.('AltGraph')) {
     const chord = chordOf(e);
     const action = devToolFor(chord ? keymap.lookup('command', chord) : null);
     if (action) {

@@ -63,8 +63,9 @@ export function dispatchFirst(e: Event): void {
     if (e.cancelBubble) return;
   }
   if (!inside) return;
-  // the tool's own control: it works, but the event goes no further
-  e.stopPropagation();
+  // the tool's own control: it works, but the event goes no further, not even to the app's other
+  // listeners on the window
+  e.stopImmediatePropagation();
   const run = actionOf(e);
   if (!run) return;
   // a press on a button keeps the focus where it was (in a window being looked at, say)

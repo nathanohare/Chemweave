@@ -75,7 +75,10 @@ export function classify(el: Element): UiPart {
   if (has(el, 'sb-zoom') || el.id === 'slide-zoom') return P('Zoom Slider', 'Zoom out and in buttons around a slider that sets the zoom.');
   if (has(el, 'sb-views')) return P('View Buttons', 'A set of buttons that switch between views; one is on at a time.');
   if (has(el, 'welcome-card')) return P('Card', 'A boxed block of related content.');
+  if (has(el, 'info-icon')) return P('Info Button', 'An "i" that shows more about the thing beside it when pointed at or clicked.');
   // standard controls
+  // a window shown as a page of the Settings window (dialog-host.ts) is a page, not a window
+  if (tag === 'dialog' && has(el, 'embedded')) return P('Settings Page', 'One page of the Settings window, chosen from the list on its left.');
   if (tag === 'dialog') return el.hasAttribute('open') && el.matches(':modal')
     ? P('Dialog Box (modal)', 'A window that must be closed before you can work in the rest of Chemweave.')
     : P('Dialog Box', 'A window of settings or a message.');
@@ -152,6 +155,8 @@ export function shownName(el: Element): string {
 
 function rawName(el: Element): string {
   const tag = el.tagName.toLowerCase();
+  // an "i" is named by what it is beside, not by its tip (a whole sentence)
+  if (has(el, 'info-icon')) return '';
   const role = el.getAttribute('role') ?? '';
   // the words on screen first: what a person reads is what they will call it
   if (['button', 'a', 'label', 'h1', 'h2', 'h3', 'h4', 'summary'].includes(tag) || /^menuitem|^tab$|^option$/.test(role)) {
@@ -362,13 +367,17 @@ export interface DrawingObject {
   code: string;
   /** Just this object as a CDXML file (as Copy As ▸ CDXML Text gives for a selection). */
   cdxml: () => string;
+  /** The same object found again as it is now (moved, zoomed, edited), or null once it is gone. */
+  refresh?: () => DrawingObject | null;
 }
 
 export interface InspectorHooks {
-  copy: (text: string) => void;
+  /** Put text on the clipboard; `what` names it ("Atom as CDXML") when the text itself is too long to show. */
+  copy: (text: string, what?: string) => void;
   onStop?: () => void;
   /** The drawing object under a point of the screen, when the point is over a drawing. */
-  drawingAt?: (x: number, y: number) => DrawingObject | null;
+  /** The drawing object at a point of `el` (the element under the pointer), when `el` is the drawing. */
+  drawingAt?: (x: number, y: number, el: Element) => DrawingObject | null;
 }
 
 /** The description Copy Description gives for a drawing object. */
@@ -390,7 +399,8 @@ export const POINTER_EVENTS = ['pointerdown', 'pointerup', 'click', 'auxclick', 
 /** A field the person is typing in: the arrows and Ctrl+C there are theirs, not the inspector's. */
 export function isTypingTarget(t: EventTarget | null): boolean {
   if (!(t instanceof Element)) return false;
-  if (t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return true;
+  // (a drop-down list is not typed in: its arrow keys change a setting, so they are kept from it)
+  if (t.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')) return true;
   return false;
 }
 
@@ -476,7 +486,18 @@ export class UiInspector {
     const follow = (): void => {
       if (!this.root) return;
       const el = this.pinned ?? this.hovered;
-      if (el && !(this.pinned ? this.pinObj : this.hoverObj)) {
+      const obj = this.pinned ? this.pinObj : this.hoverObj;
+      if (obj) {
+        // a drawing object moves with a pan or a zoom, and changes with an edit: found again each
+        // frame by what it is (its kind and number), and let go once it is gone or the tab changed
+        const again = obj.refresh ? obj.refresh() : obj;
+        if (!again) { if (this.pinned) this.pin(null); else { this.hoverObj = null; this.draw(); } }
+        else {
+          const at = `${JSON.stringify(again.box)} ${JSON.stringify(again.fields)} ${again.label}`;
+          if (this.pinned) this.pinObj = again; else this.hoverObj = again;
+          if (at !== this.drawnAt) { this.drawnAt = at; this.cardFor = null; this.draw(); }
+        }
+      } else if (el) {
         const r = el.getBoundingClientRect();
         const at = `${r.left} ${r.top} ${r.width} ${r.height} ${el.isConnected}`;
         if (at !== this.drawnAt) { this.drawnAt = at; this.draw(); }
@@ -522,7 +543,7 @@ export class UiInspector {
   /** The drawing object under a point, when the point is over a drawing and Shift is not held. */
   private objectAt(el: Element | null, x: number, y: number): DrawingObject | null {
     if (!el || this.exact || !this.hooks.drawingAt || el.tagName !== 'CANVAS') return null;
-    return this.hooks.drawingAt(x, y);
+    return this.hooks.drawingAt(x, y, el);
   }
 
   /**
@@ -554,6 +575,8 @@ export class UiInspector {
       return take();
     }
     const cur = this.pinned;
+    // Ctrl+C with text selected (in the card, say) copies that text as usual
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && getSelection()?.toString()) return false;
     if (this.pinObj && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && !getSelection()?.toString()) {
       this.hooks.copy(describeObject(this.pinObj));
       return take();
@@ -629,12 +652,7 @@ export class UiInspector {
     this.raf = requestAnimationFrame(() => {
       // what is under a still pointer changes as the page scrolls
       if (!this.pinned && this.last) { this.hovered = null; this.retarget(); return; }
-      // a pinned drawing object moves with the drawing: find it again where it now is
-      if (this.pinObj && this.hooks.drawingAt) {
-        const b = this.pinObj.box;
-        const again = this.hooks.drawingAt(b.left + b.width / 2, b.top + b.height / 2);
-        if (again?.key === this.pinObj.key) this.pinObj = again;
-      }
+      // (a pinned drawing object is followed by the frame loop in start())
       this.draw();
     });
   };
@@ -711,7 +729,7 @@ export class UiInspector {
     row('Code', o.code);
     const foot = div('uii-foot');
     foot.append(
-      button('uii-btn', 'Copy CDXML', 'Copy just this object as CDXML text', () => this.hooks.copy(o.cdxml())),
+      button('uii-btn', 'Copy CDXML', 'Copy just this object as CDXML text', () => this.hooks.copy(o.cdxml(), `${o.name} as CDXML`)),
       button('uii-btn uii-primary', 'Copy Description', 'Copy a description of this object and its values (Ctrl+C)', () => this.hooks.copy(describeObject(o))),
     );
     this.card.replaceChildren(head, rows, foot);
