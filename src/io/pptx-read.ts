@@ -1609,14 +1609,15 @@ class Reader {
       if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms)) plate = { ...got, w: at.x2 - at.x1, h: at.y2 - at.y1 };
     } catch { plate = undefined; }
     if (plate) { img.src = crystalSrc(plate.crystal!, plate.w, plate.h); img.px = { w: Math.round(plate.w), h: Math.round(plate.h) }; img.crop = undefined; }
+    // (a crystal structure, drawn again from its data, a video and a zoom come in the way up they were saved)
+    const mirrored = !plate && !video && !(zoom && click);
     doc.addShape({
       ...(plate ? { plate } : {}),
       kind: 'picture', x1: at.x1, y1: at.y1, x2: at.x2, y2: at.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...(look && Object.keys(look).length ? { look } : {}), ...(fx ? { fx } : {}), ...(video ? { video } : {}), ...(alt ? { alt } : {}),
       ...(phPic !== undefined && !video ? { phPic } : {}),
-      ...(click ? { link: click } : {}), ...(zoom && click ? { zoom } : {}), ...turn(box), ...(plate ? {} : flips(box)),
+      ...(click ? { link: click } : {}), ...(zoom && click ? { zoom } : {}), ...turn(box), ...(mirrored ? flips(box) : {}),
     });
-    // (a crystal structure is drawn again from its data, the way up it was saved)
-    if (plate && (box.flipH || box.flipV)) this.warnings.add(FLIP_WARNING);
+    if (!mirrored && (box.flipH || box.flipV)) this.warnings.add(FLIP_WARNING);
   }
 
   /**
@@ -1917,8 +1918,9 @@ class Reader {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
       }
     }
-    // (design shapes are mirrored as PowerPoint flips them; what else comes in here isn't: said so)
-    if ((box.flipH || box.flipV) && !FLIP_SAME.has(prst)) this.warnings.add(FLIP_WARNING);
+    // (design shapes are mirrored as PowerPoint flips them; what else comes in here isn't: said so,
+    // unless it comes in as a plain box, which looks the same either way: a snipped box's corner isn't drawn)
+    if ((box.flipH || box.flipV) && !FLIP_SAME.has(prst) && !PLAIN_PRST.has(prst)) this.warnings.add(FLIP_WARNING);
     const hasText = !!this.plain(sp).trim();
     if (!ph && !hasText && this.ourShape(s.path, sp, spPr, { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, ...turn(box) }, doc)) return;
     if (!ph) {

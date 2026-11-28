@@ -579,8 +579,16 @@ function turnedDrag(s: Shape, which: HandleId, f: () => Partial<Shape>): Partial
   return { ...patch, x1: patch.x1 + d.x, y1: patch.y1 + d.y, x2: patch.x2 + d.x, y2: patch.y2 + d.y };
 }
 
+/**
+ * A crop (fractions of the picture's own sides) as the sides show, or back: a picture flipped
+ * across shows its left side on the right (Shape.flipH), flipped up and down its top at the bottom.
+ */
+function shownCrop(s: Shape, c: { l: number; t: number; r: number; b: number }): { l: number; t: number; r: number; b: number } {
+  return { l: s.flipH ? c.r : c.l, r: s.flipH ? c.l : c.r, t: s.flipV ? c.b : c.t, b: s.flipV ? c.t : c.b };
+}
+
 function flatCrop(s: Shape, which: HandleId, p: Vec): Partial<Shape> {
-  const c = { ...(s.crop ?? NO_CROP) };
+  const c = shownCrop(s, s.crop ?? NO_CROP);
   let x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
   // size of the whole picture, uncropped
   const W = (x2 - x1) / Math.max(0.01, 1 - c.l - c.r), H = (y2 - y1) / Math.max(0.01, 1 - c.t - c.b);
@@ -589,7 +597,7 @@ function flatCrop(s: Shape, which: HandleId, p: Vec): Partial<Shape> {
   if (which.includes('e')) { const r = clamp(c.r + (x2 - p.x) / W, 0, 1 - c.l - MIN); x2 -= (r - c.r) * W; c.r = r; }
   if (which.includes('n')) { const t = clamp(c.t + (p.y - y1) / H, 0, 1 - c.b - MIN); y1 += (t - c.t) * H; c.t = t; }
   if (which.includes('s')) { const b = clamp(c.b + (y2 - p.y) / H, 0, 1 - c.t - MIN); y2 -= (b - c.b) * H; c.b = b; }
-  return { x1, y1, x2, y2, crop: c.l || c.t || c.r || c.b ? c : undefined };
+  return { x1, y1, x2, y2, crop: c.l || c.t || c.r || c.b ? shownCrop(s, c) : undefined };
 }
 
 /**
@@ -603,10 +611,12 @@ export function cropTo(s: Shape, crop: { l: number; t: number; r: number; b: num
   const MIN = 0.02;
   const l = clamp(crop.l, 0, 1 - MIN), r = clamp(crop.r, 0, 1 - MIN - l);
   const t = clamp(crop.t, 0, 1 - MIN), b = clamp(crop.b, 0, 1 - MIN - t);
-  x1 += (l - c.l) * W;
-  x2 -= (r - c.r) * W;
-  y1 += (t - c.t) * H;
-  y2 -= (b - c.b) * H;
+  // (the sides as they show: flipped, the picture's left side is on the right)
+  const was = shownCrop(s, c), to = shownCrop(s, { l, t, r, b });
+  x1 += (to.l - was.l) * W;
+  x2 -= (to.r - was.r) * W;
+  y1 += (to.t - was.t) * H;
+  y2 -= (to.b - was.b) * H;
   return { x1, y1, x2, y2, crop: l || t || r || b ? { l, t, r, b } : undefined };
 }
 

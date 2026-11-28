@@ -5,7 +5,7 @@
 // fast however big the document is. Label layouts and bond geometry are cached per atom
 // and bond and only recomputed near what changed.
 
-import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, type TextBase, type HighlightStyle } from '../model';
+import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, type TextBase, type HighlightStyle } from '../model';
 import { centredSpots, fullStyle, highlightPieces, highlightSizes, movePieces, tracePieces, type Piece } from './highlight';
 import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionOf, type FxLayer, type FxPaint, type FxStep, type HighlightFx, type Region, shapeShadow } from './highlight-fx';
 import { ellipseArc, isCircleRing, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
@@ -26,7 +26,7 @@ import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBo
 import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
-import { geoDef, moveSteps, shapeOutline, textArea, traceSteps, type GeoStep } from '../design/geo';
+import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
@@ -1772,7 +1772,7 @@ export class Renderer {
   private drawShape(ctx: CanvasRenderingContext2D, s: Shape, lw: number, labelSize = 10): void {
     const rot = shapeTurn(s);
     // (a design shape's outline is flipped where it is worked out: its text and shadow are not mirrored)
-    const flip = s.kind === 'picture' && (s.flipH || s.flipV);
+    const flip = s.kind === 'picture' && (s.flipH || s.flipV) && flipsFreely(s);
     if (!rot && !flip) { this.drawFlatShape(ctx, s, lw, labelSize); if (s.dotted) ctx.lineCap = 'butt'; return; }
     // a turned shape (Slides and Design): drawn level, turned about its middle; a flipped picture
     // mirrored about its middle before it is turned, as PowerPoint flips it
@@ -2928,7 +2928,7 @@ export class Renderer {
   /** Where a design shape's text goes: the text laid out in the shape's text area, and its first baseline's start. */
   geoText(s: Shape, text = s.text): { lay: TextLayout; x: number; y: number; area: Rect } | null {
     if (!text) return null;
-    const area = textArea(geoDef(s.geo), Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2));
+    const area = shapeTextArea(s, Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2));
     const w = Math.max(4, area.x2 - area.x1);
     const size = this.geoTextSize();
     const justify = s.textAlign ?? 'center';

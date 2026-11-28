@@ -1345,6 +1345,17 @@ export function turnsFreely(s: Pick<Shape, 'kind' | 'chart' | 'table' | 'ring' |
 }
 
 /**
+ * Whether Flip Horizontal and Flip Vertical mirror it (Shape.flipH, flipV): design shapes and plain
+ * pictures. An equation, a ChemDraw object, a TLC plate, gel or crystal structure, a chart, a video
+ * and a zoom are drawn from what they hold, or saved without a flip, so they only move.
+ */
+export function flipsFreely(s: Shape): boolean {
+  if (!turnsFreely(s)) return false;
+  if (s.kind === 'geo') return true;
+  return s.kind === 'picture' && !s.math && !s.cdObject && !s.plate && !s.video && !s.zoom && !s.ole;
+}
+
+/**
  * How a video or sound on a slide plays (PowerPoint's Playback tab). Left out, a setting is as an
  * animation put on a slide has always played: by itself as the slide comes in, round and round,
  * at full volume.

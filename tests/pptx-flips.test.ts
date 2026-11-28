@@ -11,9 +11,11 @@ import { Doc, type Shape } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
-import { flatten, moveSteps, shapeOutline } from '../src/design/geo';
+import { flatten, moveSteps, shapeOutline, shapeTextArea } from '../src/design/geo';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { shapePolygons } from '../src/render/fills';
-import { shapeHit } from '../src/objects';
+import { cropTo, dragCropHandle, shapeHit } from '../src/objects';
 import { recordPicture } from '../src/render/picture';
 import { Renderer } from '../src/render/renderer';
 import { Editor } from '../src/editor/editor';
@@ -149,5 +151,80 @@ describe('Flip Horizontal and Flip Vertical', () => {
     expect(doc.shapes.get(p)!.flipV).toBe(true);
     doc.undo();
     expect(doc.shapes.get(g)!.flipV).toBeFalsy();
+  });
+});
+
+describe('Flip on the Canvas', () => {
+  it('mirrors structures, glassware and a picture, moves an equation unmirrored, all undone in one step', () => {
+    document.body.innerHTML = '';
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const doc = new Doc();
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    last = ed;
+    ed.setTool('select');
+    const ids = doc.edit('Build', () => {
+      const a = doc.addAtom(100, 100).id, b = doc.addAtom(130, 100).id;
+      doc.addBond(a, b, 1);
+      const flask = doc.addShape({ kind: 'geo', geo: 'labRbf3', x1: 200, y1: 80, x2: 272, y2: 152, color: '#000000' }).id;
+      const pic = doc.addShape({ kind: 'picture', x1: 300, y1: 80, x2: 360, y2: 120, src: DOT, px: { w: 1, h: 1 } }).id;
+      const eq = doc.addShape({ kind: 'picture', x1: 400, y1: 80, x2: 440, y2: 100, src: DOT, px: { w: 1, h: 1 }, math: { tex: 'x^2', size: 12 } }).id;
+      return { a, flask, pic, eq };
+    });
+    const before = JSON.stringify([...doc.shapes.values()]);
+    const ax = doc.atoms.get(ids.a)!.x;
+    ed.selectAll();
+    ed.flip('h');
+    expect(doc.atoms.get(ids.a)!.x).not.toBeCloseTo(ax);
+    expect(doc.shapes.get(ids.flask)!.flipH).toBe(true);
+    expect(doc.shapes.get(ids.pic)!.flipH).toBe(true);
+    // the equation goes to the other side, written the right way round
+    const eq = doc.shapes.get(ids.eq)!;
+    expect(eq.flipH).toBeFalsy();
+    expect(eq.x1).toBeLessThan(400);
+    doc.undo();
+    expect(doc.atoms.get(ids.a)!.x).toBeCloseTo(ax);
+    expect(JSON.stringify([...doc.shapes.values()])).toBe(before);
+  });
+});
+
+describe('flipped shapes in ChemDraw files and with text', () => {
+  it('saves a flipped design shape and picture to CDXML and reads them back flipped', () => {
+    const doc = new Doc();
+    doc.edit('Shapes', () => {
+      doc.addShape({ kind: 'geo', geo: 'rtTriangle', x1: 100, y1: 100, x2: 160, y2: 160, color: '#000000', flipV: true });
+      doc.addShape({ kind: 'picture', x1: 200, y1: 100, x2: 260, y2: 140, src: DOT, px: { w: 1, h: 1 }, flipH: true });
+    });
+    const back = [...readCdxml(writeCdxml(doc)).doc.shapes.values()];
+    expect(back.find((s) => s.kind === 'geo')).toMatchObject({ geo: 'rtTriangle', flipV: true });
+    expect(back.find((s) => s.kind === 'geo')!.flipH).toBeUndefined();
+    expect(back.find((s) => s.kind === 'picture')).toMatchObject({ flipH: true });
+    expect(back.find((s) => s.kind === 'picture')!.flipV).toBeUndefined();
+  });
+
+  it('puts a flipped shape\'s text in its flipped text area, the text upright', () => {
+    // a right triangle's text sits over its square corner, bottom left; flipped across, bottom right
+    const plain = shapeTextArea({ geo: 'rtTriangle' }, 0, 0, 100, 100);
+    const flipped = shapeTextArea({ geo: 'rtTriangle', flipH: true }, 0, 0, 100, 100);
+    expect(flipped.x1).toBeCloseTo(100 - plain.x2);
+    expect(flipped.x2).toBeCloseTo(100 - plain.x1);
+    expect([flipped.y1, flipped.y2]).toEqual([plain.y1, plain.y2]);
+    expect(flipped.x1).toBeGreaterThan(40);
+    const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
+    const s = { id: 1, kind: 'geo', geo: 'rtTriangle', x1: 0, y1: 0, x2: 100, y2: 100, color: '#000', text: { runs: [{ text: 'A' }] }, flipH: true } as Shape;
+    expect(r.geoText(s)!.area).toEqual(flipped);
+  });
+
+  it('crops the side of a flipped picture that is dragged', () => {
+    const pic = { id: 1, kind: 'picture', x1: 0, y1: 0, x2: 100, y2: 50, src: DOT, flipH: true } as Shape;
+    // the left handle dragged in 10: on a picture flipped across, that is the picture's right side
+    const got = dragCropHandle(pic, 'w', { x: 10, y: 25 });
+    expect(got.x1).toBeCloseTo(10);
+    expect(got.crop).toEqual({ l: 0, t: 0, r: 0.1, b: 0 });
+    // and Crop to a given cut: the picture's left side cut shows on the right
+    const to = cropTo(pic, { l: 0.2, t: 0, r: 0, b: 0 });
+    expect(to.x1).toBeCloseTo(0);
+    expect(to.x2).toBeCloseTo(80);
   });
 });

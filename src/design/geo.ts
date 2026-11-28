@@ -920,6 +920,18 @@ export function textArea(def: GeoDef, x1: number, y1: number, x2: number, y2: nu
   return { x1: x1 + l * w, y1: y1 + t * h, x2: x1 + r * w, y2: y1 + b * h };
 }
 
+/**
+ * Where a design shape's text goes in the box x1..y2: its shape's text area, flipped with the
+ * shape (Shape.flipH, flipV). The text itself is not mirrored.
+ */
+export function shapeTextArea(s: { geo?: string; flipH?: boolean; flipV?: boolean }, x1: number, y1: number, x2: number, y2: number): Rect {
+  const r = textArea(geoDef(s.geo), x1, y1, x2, y2);
+  return {
+    x1: s.flipH ? x1 + x2 - r.x2 : r.x1, x2: s.flipH ? x1 + x2 - r.x1 : r.x2,
+    y1: s.flipV ? y1 + y2 - r.y2 : r.y1, y2: s.flipV ? y1 + y2 - r.y1 : r.y2,
+  };
+}
+
 /** The points connectors join to: the middles of the box's sides (top, right, bottom, left). */
 export function ports(x1: number, y1: number, x2: number, y2: number): Vec[] {
   const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;

@@ -7,7 +7,7 @@ import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutT
 import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { followLink, linkTip } from '../ui/links-ui';
@@ -9210,6 +9210,8 @@ export class Editor {
       ctx.save();
       const turn = shapeTurn(crop);
       if (turn) { const m = shapeMid(crop); ctx.translate(m.x, m.y); ctx.rotate(turn * DEG); ctx.translate(-m.x, -m.y); }
+      // (a flipped picture shows flipped, its cut-off parts on the other sides)
+      if (flipsFreely(crop) && (crop.flipH || crop.flipV)) { const m = shapeMid(crop); ctx.translate(m.x, m.y); ctx.scale(crop.flipH ? -1 : 1, crop.flipV ? -1 : 1); ctx.translate(-m.x, -m.y); }
       ctx.globalAlpha = 0.35;
       if (img) ctx.drawImage(img, x1 - c.l * W, y1 - c.t * H, W, H);
       ctx.globalAlpha = 1;

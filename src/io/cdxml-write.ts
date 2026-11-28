@@ -33,7 +33,7 @@ import { frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
 import { macPrintInfo, paperOf, SHEETS } from './cdxml-print';
 import { pageExtent, pageCount, pageTag } from '../page-grid';
-import { geoDef, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, textArea, turnSteps, type GeoStep } from '../design/geo';
+import { geoDef, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
 import { FADE, tint } from '../colours';
 import { fillInk, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
 import { shapeShadow } from '../render/highlight-fx';
@@ -2112,7 +2112,7 @@ class CdxmlWriter {
       if (out.lines?.length) curves(out.lines, 'open', s.color ?? '#000000');
     }
     if (s.kind === 'geo' && s.text?.runs.some((r) => r.text)) {
-      const area = textArea(def, b.x1, b.y1, b.x2, b.y2);
+      const area = shapeTextArea(s, b.x1, b.y1, b.x2, b.y2);
       const w = Math.max(4, area.x2 - area.x1);
       const size = this.doc.style.captionSize;
       const justify = s.textAlign ?? 'center';
