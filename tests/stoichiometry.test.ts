@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stoichiometryBook } from '../src/chem/stoichiometry';
+import { isCondition, reagentPieces, stoichiometryBook, yieldRows } from '../src/chem/stoichiometry';
 
 describe('stoichiometry table', () => {
   it('works out millimoles, masses and volumes from the first starting material', () => {
@@ -51,28 +51,74 @@ describe('purity and solutions (G4-15)', () => {
   });
 });
 
-describe('green metrics', () => {
-  it('works out yield, E-factor and PMI from the table, with no atom economy', async () => {
-    const { greenRows } = await import('../src/chem/stoichiometry');
+describe('no green metrics (Nate, 2026-11-28)', () => {
+  it('has the yield under the table, and no E-factor, PMI or atom economy', () => {
     const wb = stoichiometryBook([
       { role: 'Starting material', name: 'benzaldehyde', formula: 'C7H6O', mw: 106.12 },
       { role: 'Reagent', name: 'NaBH4', formula: 'BH4Na', mw: 37.83 },
       { role: 'Product', name: 'benzyl alcohol', formula: 'C7H8O', mw: 108.14 },
     ], 2);
     const sh = wb.sheets[0];
-    const g = greenRows(3);
-    const v = (r: number) => Number(sh.value(r, 3));
-    // no atom economy row or "In atom economy" column (Nate, 2026-11-03)
-    for (let r = 0; r <= g.note; r++) for (let c = 0; c < 12; c++) expect(String(sh.value(r, c) ?? ''), `${r},${c}`).not.toMatch(/atom economy/i);
+    const g = yieldRows(3);
+    for (let r = 0; r <= g.yield + 6; r++) for (let c = 0; c < 12; c++) expect(String(sh.value(r, c) ?? ''), `${r},${c}`).not.toMatch(/atom economy|E-factor|PMI|green metrics/i);
     expect(sh.value(0, 11) ?? '').toBe('');
-    expect(sh.value(g.title + 1, 0)).toBe('Product isolated (mg)');
-    expect(sh.value(g.eFactor, 3)).toBe('');
-    // 190 mg of product were isolated
+    expect(sh.value(g.isolated, 0)).toBe('Product isolated (mg)');
+    expect(sh.value(g.yield, 3)).toBe('');
+    // 190 mg isolated of 2 mmol × 108.14 mg/mmol = 216.28 mg: 87.85 %
     wb.edit('Mass', () => { sh.setInput(g.isolated, 3, '190'); });
-    const inMass = 2 * 106.12 + 2 * 37.83;
-    expect(v(g.yield)).toBeCloseTo((100 * 190) / (2 * 108.14), 3);
-    expect(v(g.eFactor)).toBeCloseTo((inMass - 190) / 190, 4);
-    expect(v(g.pmi)).toBeCloseTo(inMass / 190, 4);
+    expect(Number(sh.value(g.yield, 3))).toBeCloseTo((100 * 190) / (2 * 108.14), 3);
+  });
+});
+
+describe('a row for each species, named in the first column', () => {
+  it('heads the first column Reagent, then the role', () => {
+    // (made-up round weights, not looked up: only the sheet's arithmetic is checked here)
+    const wb = stoichiometryBook([
+      { role: 'Starting material', name: 'benzaldehyde', mw: 100 },
+      { role: 'Reagent', name: 'NaBH4', mw: 40, equiv: 1.5 },
+      { role: 'Reagent', name: 'n-BuLi', mw: 60, equiv: 1.1, conc: 2.5 },
+      { role: 'Reagent', name: 'Pd/C' },
+      { role: 'Conditions', name: '0 °C, 2 h' },
+    ], 2);
+    const sh = wb.sheets[0];
+    expect([0, 1, 2, 3].map((c) => sh.value(0, c))).toEqual(['Reagent', 'Role', 'Formula', 'MW (g/mol)']);
+    expect([1, 2, 3, 4, 5].map((r) => sh.value(r, 0))).toEqual(['benzaldehyde', 'NaBH4', 'n-BuLi', 'Pd/C', '0 °C, 2 h']);
+    expect(sh.value(2, 1)).toBe('Reagent');
+    // the equivalents written on the drawing, typed in for you (and any can be typed over)
+    expect(Number(sh.value(2, 4))).toBe(1.5);
+    expect(Number(sh.value(2, 5))).toBeCloseTo(3, 6);
+    // 1.1 equiv of a 2.5 M solution: 2.2 mmol ÷ 2.5 mol/L = 0.88 mL = 880 µL (n = c·V)
+    expect(Number(sh.value(3, 9))).toBe(2.5);
+    expect(Number(sh.value(3, 10))).toBeCloseTo(880, 6);
+    // a reagent with no weight: a row of its own, its weight left to type in
+    expect(sh.value(4, 3) ?? '').toBe('');
+    expect(sh.value(4, 5) ?? '').toBe('');
+    expect(sh.value(4, 6) ?? '').toBe('');
+    // its weight and equivalents typed in: 0.1 equiv × 2 mmol = 0.2 mmol, × 100 mg/mmol = 20 mg
+    wb.edit('MW', () => { sh.setInput(4, 3, '100'); sh.setInput(4, 4, '0.1'); });
+    expect(Number(sh.value(4, 5))).toBeCloseTo(0.2, 6);
+    expect(Number(sh.value(4, 6))).toBeCloseTo(20, 6);
+    // the Conditions row has no amounts
+    expect([4, 5, 6, 10].map((c) => sh.value(5, c) ?? '')).toEqual(['', '', '', '']);
+    wb.edit('Equiv', () => { sh.setInput(2, 4, '2'); });
+    expect(Number(sh.value(2, 5))).toBeCloseTo(4, 6);
+  });
+
+  it('parts reagents written together over an arrow', () => {
+    expect(reagentPieces('NaBH4, MeOH, 0 °C')).toEqual([{ name: 'NaBH4' }, { name: 'MeOH' }, { name: '0 °C' }]);
+    // a comma inside a name stays
+    expect(reagentPieces('2,6-lutidine, Tf2O; CH2Cl2')).toEqual([{ name: '2,6-lutidine' }, { name: 'Tf2O' }, { name: 'CH2Cl2' }]);
+    expect(reagentPieces('NaH (1.2 equiv), THF\nthen MeI (1.5 eq.)')).toEqual([{ name: 'NaH', equiv: 1.2 }, { name: 'THF' }, { name: 'MeI', equiv: 1.5 }]);
+    expect(reagentPieces('Pd(PPh3)4 (5 mol%), n-BuLi (2.5 M in hexanes, 1.1 equiv)')).toEqual([{ name: 'Pd(PPh3)4', equiv: 0.05 }, { name: 'n-BuLi', conc: 2.5, equiv: 1.1 }]);
+    expect(reagentPieces('1) LDA, THF, −78 °C; 2) MeI')).toEqual([{ name: 'LDA' }, { name: 'THF' }, { name: '−78 °C' }, { name: 'MeI' }]);
+    // brackets that hold no amount stay with the name
+    expect(reagentPieces('NaH (60% in oil)')).toEqual([{ name: 'NaH (60% in oil)' }]);
+    expect(reagentPieces('  ')).toEqual([]);
+  });
+
+  it('tells conditions from species', () => {
+    for (const t of ['0 °C', '−78 °C', '-78°C', '2 h', '30 min', 'rt', 'r.t.', 'reflux', 'overnight', 'under N2', 'Ar atmosphere', '1 atm', 'hν', 'Δ', '450 nm']) expect(isCondition(t), t).toBe(true);
+    for (const t of ['NaBH4', 'MeOH', 'THF', 'N2', 'O2', 'H2', 'Pd/C', 'LDA', 'n-BuLi', 'Et3N', '4 Å MS', 'HCl']) expect(isCondition(t), t).toBe(false);
   });
 });
 

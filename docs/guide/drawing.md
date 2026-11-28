@@ -493,9 +493,9 @@ Most of the commands here are in **Chemistry ▸ Reactions and Schemes**. The cl
 
 ### Stoichiometry Table
 
-<!-- index: Yield, E-factor, Process mass intensity (PMI) -->
+<!-- index: Yield, Equivalents, Reagent -->
 
-**Stoichiometry Table…** opens a new spreadsheet with the amounts for a reaction step (select its arrow first when the drawing has more than one): each starting material, reagent and product with its formula and molecular weight. Type the equivalents, the millimoles of the first starting material and, for liquids, the density; the millimoles, masses (mg) and volumes (µL) follow by formulas and change as you type. Text that isn't a compound (a solvent and temperature) is listed as the conditions. Under the table, type the isolated mass of the product to get the **yield**, **E-factor** and **process mass intensity**, all as formulas.
+**Stoichiometry Table…** opens a new spreadsheet with the amounts for a reaction step (select its arrow first when the drawing has more than one). Each species has a row of its own, named in the first column, **Reagent**, with its role, formula and molecular weight: reagents written together over or under the arrow ("NaBH₄ (1.5 equiv), MeOH, 0 °C") are a row each, with the equivalents, mol % or molarity written beside them filled in, and separate molecules drawn as one starting material are a row each. Temperatures, times and the atmosphere go on one **Conditions** row. Type the equivalents, the millimoles of the first starting material and, for liquids, the density; the millimoles, masses (mg) and volumes (µL) follow by formulas and change as you type, and any of them can be typed over. A reagent that can't be read as a compound keeps its row: type its molecular weight in. Under the table, type the isolated mass of the product to get the **yield**. Tables made before this version keep the rows they were saved with.
 
 ### Check Balance
 

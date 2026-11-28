@@ -2,7 +2,7 @@
 //
 // Review batch 22 (chemistry): lone pairs of atoms the curved arrows don't change stay stuck to
 // them in the next intermediate, metal labels with L or Ln before the metal, a focal point whose
-// atom is deleted, significant figures that round up to a power of ten, isotope and bond warnings, and the Stoichiometry Table's volume and green metrics.
+// atom is deleted, significant figures that round up to a power of ten, isotope and bond warnings, and the Stoichiometry Table's volume.
 
 import { describe, expect, it } from 'vitest';
 import { Doc, PARTIAL, type StereoInfo } from '../src/model';
@@ -13,7 +13,7 @@ import { countElectrons } from '../src/chem/electrons';
 import { focalKind, focalPoint, setFocal, tidyFocal } from '../src/chem/focal';
 import { sigFig } from '../src/chem/bench';
 import { atomWarnings, StructureChecks } from '../src/chem/warnings';
-import { greenRows, stoichiometryBook } from '../src/chem/stoichiometry';
+import { stoichiometryBook } from '../src/chem/stoichiometry';
 
 const L = new Doc().style.bondLength;
 const centre = (s: { x1: number; y1: number; x2: number; y2: number }) => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
@@ -211,18 +211,9 @@ describe('Stoichiometry Table (F419, F420)', () => {
     wb.edit('conc', () => { sh.setInput(1, 9, '0.5'); });
     expect(Number(sh.value(1, 10))).toBeCloseTo(4000, 6);
   });
-  it('E-factor and PMI count a row typed just under the table, and the note says how', () => {
-    const wb = book();
-    const sh = wb.sheets[0];
-    const g = greenRows(3);
-    wb.edit('iso', () => { sh.setInput(g.isolated, 3, '200'); });
-    const pmi0 = Number(sh.value(g.pmi, 3));
-    // PMI = mass in ÷ product: (200 + 100) ÷ 200 (2 mmol of each at 1 equiv)
-    expect(pmi0).toBeCloseTo(1.5, 6);
-    // a solvent typed in the empty row under the table, with its mass
-    wb.edit('THF', () => { sh.setInput(4, 0, 'Solvent'); sh.setInput(4, 1, 'THF'); sh.setInput(4, 6, '4445'); });
-    expect(Number(sh.value(g.pmi, 3))).toBeCloseTo((300 + 4445) / 200, 6);
-    expect(String(sh.value(g.note, 0))).toMatch(/Mass \(mg\)/);
-    expect(String(sh.value(g.note, 0))).not.toMatch(/density and volume/);
+  it('has no E-factor or PMI (Nate, 2026-11-28: the green metrics are taken off)', () => {
+    const sh = book().sheets[0];
+    const used = sh.usedRange()!;
+    for (let r = 0; r <= used.r2; r++) for (let c = 0; c <= used.c2; c++) expect(String(sh.value(r, c) ?? '')).not.toMatch(/E-factor|PMI|green metrics/i);
   });
 });

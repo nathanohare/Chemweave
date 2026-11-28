@@ -77,7 +77,7 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
 import { toMolfile } from './chem/molfile';
 import { molfileOrSmiles } from './chem/text-molfile';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, readSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -213,7 +213,7 @@ import { StructureChecks } from './chem/warnings';
 import { idText, labelClashes, parseIdStart, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isReactionArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
-import { stoichiometryBook, type StoichRow, type StoichRole } from './chem/stoichiometry';
+import { isCondition, reagentPieces, stoichiometryBook, type StoichRow, type StoichRole } from './chem/stoichiometry';
 import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
@@ -3525,14 +3525,69 @@ async function stoichiometryTable(): Promise<void> {
   if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
   const got = pickedStep('make the table for');
   if (!got) return;
-  const rows: StoichRow[] = (await stepSpecies(got)).map((r) => ({ role: r.role, name: r.name, ...(r.formula ? { formula: r.formula } : {}), ...(r.mw ? { mw: r.mw } : {}) }));
+  const rows = await stoichSpecies(got);
   // starting materials, then reagents, then the conditions, then products
   const order: StoichRole[] = ['Starting material', 'Reagent', 'Conditions', 'Product'];
   rows.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
   if (!rows.some((r) => r.mw)) { flash('None of this step could be read as a compound.', 6000); return; }
   finishTyping();
   ws.newSheet(stoichiometryBook(rows));
-  flash('Stoichiometry table: enter the equivalents, the mmol of the first starting material, and any purities, densities or solution concentrations; the rest is calculated. Green metrics are below the table.', 8000);
+  flash('Stoichiometry table: enter the equivalents, the mmol of the first starting material, and any purities, densities or solution concentrations; the rest is calculated. Type the mass isolated under the table for the yield.', 8000);
+}
+
+/**
+ * The rows of a step's Stoichiometry Table: each species on a row of its own. Reagents written
+ * together over or under the arrow ("NaBH4 (1.5 equiv), MeOH, 0 °C") are a row each, with the
+ * equivalents or molarity written beside them; the temperature, time and atmosphere go on one
+ * Conditions row. Separate molecules drawn as one starting material or product are a row each
+ * (a salt's ions stay together). Text set to Plain is listed but not read as a compound.
+ */
+async function stoichSpecies(got: NonNullable<ReturnType<typeof pickedStep>>): Promise<StoichRow[]> {
+  const { step, items, m } = got;
+  const rows: StoichRow[] = [];
+  const mols: { molblock: string; map: number[] }[] = [];
+  const at: number[] = [];
+  const conditions: string[] = [];
+  const read = (row: StoichRow, ex: { molblock: string; map: number[] }) => { at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row); };
+  for (const w of stepMembers(doc, step.roles, items, m)) {
+    const name = w.cap ? plainText(w.cap.runs).trim() : '';
+    if (w.role === 'Conditions') {
+      for (const piece of reagentPieces(name)) {
+        if (isCondition(piece.name)) { conditions.push(piece.name); continue; }
+        const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
+        const sp = w.cap?.chem === false ? null : readSpecies(piece.name);
+        if (!sp) { rows.push(row); continue; }
+        read(row, toMolfile(doc, [], piece.name, { species: [{ graph: sp.graph, x: 0, y: 0 }] }));
+      }
+      continue;
+    }
+    // separate molecules drawn together are a row each; ions (a salt) stay as one
+    const frags: number[][] = [];
+    if (!w.species.length) {
+      const seen = new Set<number>();
+      for (const id of w.atoms) {
+        if (seen.has(id) || !doc.atoms.has(id)) continue;
+        const f = [...doc.fragmentOf(id)].filter((a) => w.atoms.includes(a));
+        for (const a of f) seen.add(a);
+        frags.push(f);
+      }
+    }
+    const charged = frags.some((f) => f.some((a) => doc.atoms.get(a)?.charge));
+    if (frags.length > 1 && !charged) {
+      for (const f of frags) read({ role: w.role, name: '' }, toMolfile(doc, new Set(f), ''));
+      continue;
+    }
+    read({ role: w.role, name }, toMolfile(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species }));
+  }
+  if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
+  const res = mols.length ? await chem.analyze(mols).catch(() => null) : null;
+  at.forEach((r, i) => {
+    const one = res?.results[i];
+    if (!one || one.error) return;
+    Object.assign(rows[r], { formula: one.formula, mw: one.mw });
+    if (!rows[r].name) rows[r].name = one.formula;
+  });
+  return rows;
 }
 
 /** Chemistry > Reactions and Schemes > Check Balance: the atoms on each side of the step's arrow. */
