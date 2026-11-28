@@ -60,7 +60,7 @@ describe('figure commands', () => {
     expect(read('src/ui/doc-mode.ts')).toContain("case 'make-figures': this.figureOffer.start(f); break;");
   });
   it('the messages that point to the command name the button people see', () => {
-    for (const f of ['src/ui/doc-figure-offer.ts', 'src/ui/file-types-page.ts', 'src/settings.ts']) expect(read(f), f).toContain('Insert ▸ All Structures to Figures');
+    for (const f of ['src/ui/doc-figure-offer.ts', 'src/ui/file-types-page.ts', 'src/settings.ts']) expect(read(f), f).toContain('All Structures to Figures on the Insert tab');
     expect(read('docs/guide/documents.md')).toContain('**All Structures to Figures**');
   });
   it('no screen or guide page still uses the old names', () => {

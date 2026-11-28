@@ -63,7 +63,7 @@ export async function fileTypesPage(host: FileTypesHost): Promise<void> {
   figBox.checked = figWas;
   const figName = document.createElement('span');
   figName.textContent = 'Offer to make structures figures when opening a document';
-  addInfo(figName, 'When a document\'s structures aren\'t figures yet (such as a Word file from ChemDraw), a bar above the pages offers Convert to Figures. Don\'t Ask for This File on the bar turns it off for that document. Insert ▸ All Structures to Figures on the ribbon does it whenever you like.');
+  addInfo(figName, 'When a document\'s structures aren\'t figures yet (such as a Word file from ChemDraw), a bar above the pages offers Convert to Figures. Don\'t Ask for This File on the bar turns it off for that document. All Structures to Figures on the Insert tab does it whenever you like.');
   figRow.append(figBox, figName);
   const saveFigures = () => { if (figBox.checked !== figWas) host.figures.set(figBox.checked); };
   const buttons = document.createElement('p');

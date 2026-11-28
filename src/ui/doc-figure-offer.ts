@@ -172,7 +172,7 @@ export class FigureOffer {
   private dontAsk(f: DocFile): void {
     this.close();
     if (!f.t.noFigureOffer) this.hooks.apply({ ...f.t, noFigureOffer: true }, 'Don\'t ask about figures');
-    this.hooks.flash('This file won\'t ask again (saved with it). Use Insert ▸ All Structures to Figures later, or turn the offer off for every file in Settings ▸ Preferences.');
+    this.hooks.flash('This file won\'t ask again (saved with it). Use All Structures to Figures on the Insert tab later, or turn the offer off for every file in Settings ▸ Preferences.');
   }
 
   /** Convert All Structures to Figures… (from the ribbon): the preview straight away. */
