@@ -790,7 +790,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           if (s.values.has(keyOf(r, lc)) || headerName.has(keyOf(r, lc))) continue;
           const xf = layerXf(st);
           // (the plain look in a formatted column is style 0, said)
-          if (xf || colXf(lc) || rowXf(r)) cells.push(`<c r="${cellName(r, lc)}" s="${xf}"/>`);
+          if (xf || colXf(lc) || rowXf(r) !== null) cells.push(`<c r="${cellName(r, lc)}" s="${xf}"/>`);
         }
       };
       for (const k of byRow.get(r)!.sort((a, b) => a - b)) {
@@ -834,8 +834,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         if (entry) ms.cells.push(entry);
         // a structure's SMILES is in its cell, hidden under the picture (the format ;;; shows nothing)
         const xf = styles.xf(cell?.structure ? { ...style, numFmt: HIDDEN } : style);
-        // a cell in style 0 in a formatted column says so (some programs give a cell with no style its column's)
-        const sAttr0 = xf ? ` s="${xf}"` : colXf(c) ? ' s="0"' : '';
+        // a cell in style 0 in a formatted column or row says so (some programs give a cell with no
+        // style its column's, and a cell with none takes its row's)
+        const sAttr0 = xf ? ` s="${xf}"` : colXf(c) || rowXf(r) !== null ? ' s="0"' : '';
         const dt = dataTableAt.get(k);
         const blockRef = arrayRef ?? legacyRef;
         const f = dt ? dataTableXml(dt) : formula === null ? '' : blockRef ? `<f t="array" ref="${blockRef}">${xml(formula)}</f>` : `<f>${xml(formula)}</f>`;

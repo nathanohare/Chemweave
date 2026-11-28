@@ -158,6 +158,28 @@ describe('F251 and F1037: Increase Indent', () => {
     wb.undo();
     expect(s.styleAt(5, 0)?.indent).toBeUndefined();
   });
+  it('indents whole rows and columns once, where they cross a formatted block and a typed cell too', () => {
+    for (const whole of ['row', 'col'] as const) {
+      const { wb, sel, host, s } = setUp();
+      // a block of more than 50,000 formatted cells (A1:C20000), one cell typed in it
+      wb.edit('t', () => { s.patchStyle({ r1: 0, c1: 0, r2: 19999, c2: 2 }, { bold: true }); s.setInput(5, 1, 'x'); });
+      sel.range = whole === 'row' ? { r1: 5, c1: 0, r2: 5, c2: MAX_COLS - 1 } : { r1: 0, c1: 1, r2: MAX_ROWS - 1, c2: 1 };
+      const look = new SheetLook(host as never);
+      look.indent(1);
+      const at = (r: number, c: number) => s.styleAt(r, c)?.indent;
+      expect(at(5, 1), whole).toBe(1); // the typed cell
+      expect(whole === 'row' ? at(5, 2) : at(9000, 1), whole).toBe(1); // crossing the block
+      expect(whole === 'row' ? at(5, 9) : at(30000, 1), whole).toBe(1); // past the block
+      expect(at(5, 1) && s.styleAt(whole === 'row' ? 5 : 9000, whole === 'row' ? 2 : 1)?.bold, whole).toBe(true);
+      look.indent(1);
+      expect(at(5, 1), whole).toBe(2);
+      look.indent(-1);
+      look.indent(-1);
+      expect(at(5, 1), whole).toBeUndefined();
+      expect(whole === 'row' ? at(5, 2) : at(9000, 1), whole).toBeUndefined();
+      expect(whole === 'row' ? at(5, 9) : at(30000, 1), whole).toBeUndefined();
+    }
+  });
   it('keeps each cell its own level in a long column', () => {
     const { wb, sel, host, s } = setUp();
     wb.edit('t', () => { for (let r = 0; r < 25000; r++) s.setInput(r, 0, 'x'); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { indent: 2 }); });

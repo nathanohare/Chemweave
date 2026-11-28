@@ -307,3 +307,42 @@ describe('which formatting a cell shows', () => {
     expect(s.styleAt(30, 5)?.bold).toBe(true);
   });
 });
+
+describe('formatted rows: saving, column formats and copies', () => {
+  it('a plain cell over a formatted row is saved plain, and opens plain', async () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Row', () => s.setRowStyle(3, { fill: '#ffff00' }));
+    wb.edit('Type', () => { s.setInput(3, 1, 'plain'); s.setCell(3, 1, { input: 'plain', style: {} }); s.setCell(3, 4, { style: {} }); });
+    expect(s.styleAt(3, 1)?.fill).toBeUndefined();
+    const xml = part(await writeXlsx(wb, pictures), 'xl/worksheets/sheet1.xml');
+    expect(xml).toMatch(/<c r="B4" s="0"/);
+    const { book } = await readXlsx(await writeXlsx(wb, pictures));
+    expect(book.sheet.styleAt(3, 1)?.fill).toBeUndefined();
+    expect(book.sheet.styleAt(3, 4)?.fill).toBeUndefined();
+    expect(book.sheet.styleAt(3, 2)?.fill).toBe('#ffff00');
+  });
+
+  it('a column format (a unit column\'s) reaches the cells where it crosses formatted rows', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Row', () => s.setRowStyle(6, { bold: true }));
+    wb.edit('Format', () => s.patchColumn(2, { numFmt: '0.00' }));
+    expect(s.styleAt(6, 2)).toMatchObject({ bold: true, numFmt: '0.00' });
+    expect(s.styleAt(6, 3)?.numFmt).toBeUndefined();
+    expect(s.styleAt(50, 2)?.numFmt).toBe('0.00');
+  });
+
+  it('copying whole rows reads only the columns in use, and carries a block past them', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Type', () => { s.setInput(0, 0, 'a'); s.setInput(1, 2, 'b'); });
+    wb.edit('Fill', () => s.setRangeStyle({ r1: 0, c1: 5, r2: 1, c2: 12000 }, { fill: '#ff0000' }));
+    const block = s.copy({ r1: 0, c1: 0, r2: 1, c2: MAX_COLS - 1 });
+    expect(block.cells[0].length).toBe(3);
+    wb.edit('Paste', () => s.paste({ row: 10, col: 0 }, block, 'formats'));
+    expect(s.styleAt(10, 10000)?.fill).toBe('#ff0000');
+    expect(s.styleAt(11, 5)?.fill).toBe('#ff0000');
+    expect(s.styleAt(10, 4)?.fill).toBeUndefined();
+  });
+});
