@@ -54,7 +54,7 @@ import { type DataTable, seenDataTableId } from '../sheet/what-if';
 import { type PivotTable, seenPivotId } from '../sheet/pivot';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
 import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme } from './xlsx-view';
-import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, withDxfs } from './xlsx-view';
+import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, frozenViewTopLeft, withDxfs } from './xlsx-view';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders } from '../sheet/cell-styles';
 import type { WorkbookTheme } from '../sheet/themes';
 import { themeOf } from '../sheet/themes';
@@ -69,6 +69,7 @@ import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOl
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
 import { maxOf } from './min-max';
 import { notAfter } from '../regex-behind';
+import { settleFolded } from '../sheet/outline';
 export { applyTint };
 
 /** Pictures of structures for Excel (the app draws them; tests use stand-ins). */
@@ -909,19 +910,19 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const custom = s.rowHeights.get(r) ?? auto.get(r);
       const fixed = s.rowHeights.has(r) || pictureRows.has(r) || keptFit.has(r);
       // (a shown row of a zeroHeight sheet says its height, to be sure Excel shows it)
-      const attrs = `${custom !== undefined ? ` ht="${own.excel?.rowPts?.get(custom) ?? ptFromPx(custom)}"${fixed ? ' customHeight="1"' : ''}` : zero && !s.hiddenRows.has(r) ? ` ht="${own.fileRowHeight!.pt}"` : ''}${s.hiddenRows.has(r) ? ' hidden="1"' : ''}${outlineAttrs(s.rowLevels, s.hiddenRows, r, !!s.outline?.summaryAbove)}`;
+      const attrs = `${custom !== undefined ? ` ht="${own.excel?.rowPts?.get(custom) ?? ptFromPx(custom)}"${fixed ? ' customHeight="1"' : ''}` : zero && !s.hiddenRows.has(r) ? ` ht="${own.fileRowHeight!.pt}"` : ''}${s.hiddenRows.has(r) ? ' hidden="1"' : ''}${outlineAttrs(s.rowLevels, s.hiddenRows, s.rowFolded, r, !!s.outline?.summaryAbove)}`;
       if (cells.length || attrs || zero) rowXml.push(`<row r="${r + 1}"${attrs}>${cells.join('')}</row>`);
     }
 
     // columns: widths, hidden, and whole-column formatting
     // (columns pushed past the sheet's last by inserting ones are gone, as in Excel)
     // (and the summary column beside a collapsed group, which says collapsed="1" though nothing else is set on it)
-    const summaries = [...s.colLevels.keys()].map((c) => (s.outline?.summaryLeft ? c - 1 : c + 1)).filter((c) => c >= 0 && collapsedSummary(s.colLevels, s.hiddenCols, c, !!s.outline?.summaryLeft));
+    const summaries = [...s.colLevels.keys()].map((c) => (s.outline?.summaryLeft ? c - 1 : c + 1)).filter((c) => c >= 0 && collapsedSummary(s.colLevels, s.hiddenCols, s.colFolded, c, !!s.outline?.summaryLeft));
     const colKeys = [...new Set([...s.colWidths.keys(), ...s.hiddenCols.keys(), ...s.colStyles.keys(), ...s.colLevels.keys(), ...summaries])].filter((c) => c < MAX_COLS).sort((a, b) => a - b);
     const colAttrs = colKeys.map((c): [number, string] => {
       const w = s.colWidths.get(c);
       const xf = colXf(c);
-      return [c, ` width="${widthFromPx(w ?? DEFAULT_COL_W)}"${w !== undefined ? ' customWidth="1"' : ''}${s.hiddenCols.has(c) ? ' hidden="1"' : ''}${xf ? ` style="${xf}"` : ''}${outlineAttrs(s.colLevels, s.hiddenCols, c, !!s.outline?.summaryLeft)}`];
+      return [c, ` width="${widthFromPx(w ?? DEFAULT_COL_W)}"${w !== undefined ? ' customWidth="1"' : ''}${s.hiddenCols.has(c) ? ' hidden="1"' : ''}${xf ? ` style="${xf}"` : ''}${outlineAttrs(s.colLevels, s.hiddenCols, s.colFolded, c, !!s.outline?.summaryLeft)}`];
     });
     // neighboring columns set the same way as one range, as Excel writes them (to the end of the sheet: min="8" max="16384")
     const colXml: string[] = [];
@@ -934,11 +935,13 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
 
     const used = s.lastRow >= 0 ? `A1:${cellName(Math.max(s.lastRow, 0), Math.max(s.lastCol, 0))}` : 'A1';
     const fr = s.frozen.rows, fc = s.frozen.cols;
+    // frozen from a row and column further in: the counts go from the view's topLeftCell (18.3.1.66)
+    const ft = fr ? s.frozen.top ?? 0 : 0, fl = fc ? s.frozen.left ?? 0 : 0;
     // a split window (not frozen): Excel gives where the bars are in twentieths of a point (a pixel is 15)
     const sp = !fr && !fc ? s.split : null;
     const paneName = (r: number, c: number) => (r && c ? 'bottomRight' : r ? 'bottomLeft' : 'topRight');
     const pane = fr || fc
-      ? `<pane${fc ? ` xSplit="${fc}"` : ''}${fr ? ` ySplit="${fr}"` : ''} topLeftCell="${cellName(fr, fc)}" activePane="${paneName(fr, fc)}" state="frozen"/>` +
+      ? `<pane${fc ? ` xSplit="${fc - fl}"` : ''}${fr ? ` ySplit="${fr - ft}"` : ''} topLeftCell="${cellName(fr, fc)}" activePane="${paneName(fr, fc)}" state="frozen"/>` +
         `<selection pane="${paneName(fr, fc)}" activeCell="${cellName(fr, fc)}" sqref="${cellName(fr, fc)}"/>`
       : sp
         ? `<pane${sp.cols ? ` xSplit="${Math.round(cols.start(sp.cols) * 15)}"` : ''}${sp.rows ? ` ySplit="${Math.round(rows.start(sp.rows) * 15)}"` : ''} topLeftCell="${cellName(sp.rows, sp.cols)}" activePane="${paneName(sp.rows, sp.cols)}"/>` +
@@ -1098,7 +1101,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     pkg.add(path,
       `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${RNS}">` +
       `${sheetPr}<dimension ref="${used}"/>` +
-      `<sheetViews><sheetView${sheetViewAttrs(own.viewOpts)}${own.excel?.viewAttrs ?? ''}${keptViewTopLeft(own.excel, viewKey)}${si === book.active ? ' tabSelected="1"' : ''} workbookViewId="0">${view}</sheetView></sheetViews>` +
+      `<sheetViews><sheetView${sheetViewAttrs(own.viewOpts)}${own.excel?.viewAttrs ?? ''}${fr || fc ? frozenViewTopLeft(own.excel, viewKey, fr ? ft : null, fc ? fl : null) : keptViewTopLeft(own.excel, viewKey)}${si === book.active ? ' tabSelected="1"' : ''} workbookViewId="0">${view}</sheetView></sheetViews>` +
       `<sheetFormatPr defaultRowHeight="${own.fileRowHeight?.pt ?? ptFromPx(DEFAULT_ROW_H)}"${own.fileRowHeight ? (own.fileRowHeight.custom ? ' customHeight="1"' : '') : ' customHeight="1"'}${own.fileRowHeight?.zero ? ' zeroHeight="1"' : ''}${outlineLevelAttrs(s)}/>` +
       (colXml.length ? `<cols>${colXml.join('')}</cols>` : '') +
       `<sheetData>${rowXml.join('')}</sheetData>${sheetProtectionXml(own.excel)}${filterXml}${withDxfs(own.excel?.sortState, own.excel?.sortDxfs, (d) => styles.keptDxf(d))}${standIn ? '' : customSheetViewsXml(book, own)}${merges}${cfXml}${dvXml}${hyperlinks}` +
@@ -1753,6 +1756,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (st) s.setColStyle(c, st);
           const lv = Number(col.getAttribute('outlineLevel') ?? 0);
           if (lv > 0) s.setColLevel(c, lv);
+          if (isOn(col.getAttribute('collapsed'))) s.setColFolded(c, true);
         }
       }
 
@@ -1787,6 +1791,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (isOn(row.getAttribute('hidden'))) s.setRowHidden(r, true);
         const lv = Number(row.getAttribute('outlineLevel') ?? 0);
         if (lv > 0) s.setRowLevel(r, lv);
+        // a folded group's summary row (18.3.1.73 row@collapsed)
+        if (isOn(row.getAttribute('collapsed'))) s.setRowFolded(r, true);
         let colNo = -1;
         for (const c of kids(row, 'c')) {
           const at = c.getAttribute('r') ? parseRange(c.getAttribute('r')!) : null;
@@ -1898,6 +1904,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         for (let r = 0; r <= last; r++) if (!listed.has(r)) s.setRowHidden(r, true);
       }
 
+      // which groups of the outline are folded
+      settleFolded(s, 'row');
+      settleFolded(s, 'col');
+
       // merged cells, frozen panes, the filter
       const merges: Range[] = [];
       for (const m of kids(kid(ws, 'mergeCells'), 'mergeCell')) {
@@ -1906,7 +1916,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       }
       if (merges.length) s.setMerges(merges);
       const pane = kid(ws, 'sheetViews', 'sheetView', 'pane');
-      if (pane && /frozen/i.test(pane.getAttribute('state') ?? '')) s.setFrozen(Number(pane.getAttribute('ySplit') ?? 0), Number(pane.getAttribute('xSplit') ?? 0));
+      if (pane && /frozen/i.test(pane.getAttribute('state') ?? '')) {
+        // frozen: xSplit and ySplit are the numbers of columns and rows frozen, counted from the
+        // sheet view's topLeftCell (the top left pane's first cell, 18.3.1.66 and 18.3.1.87;
+        // https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.pane)
+        const from = parseRange(kid(ws, 'sheetViews', 'sheetView')?.getAttribute('topLeftCell') ?? '') ?? { r1: 0, c1: 0 };
+        const ys = Math.max(0, Number(pane.getAttribute('ySplit') ?? 0) || 0), xs = Math.max(0, Number(pane.getAttribute('xSplit') ?? 0) || 0);
+        s.setFrozen(ys ? from.r1 + ys : 0, xs ? from.c1 + xs : 0, ys ? from.r1 : 0, xs ? from.c1 : 0);
+      }
       else if (pane) {
         // a split window: its bars in twentieths of a point, put at the nearest row and column edges
         const nearest = (twips: number, size: (i: number) => number) => {

@@ -25,6 +25,29 @@ const setLevel = (s: Sheet, axis: Axis, i: number, n: number) => (axis === 'row'
 const isHidden = (s: Sheet, axis: Axis, i: number) => (axis === 'row' ? s.hiddenRows.has(i) : s.hiddenCols.has(i));
 const setHidden = (s: Sheet, axis: Axis, i: number, on: boolean) => (axis === 'row' ? s.setRowHidden(i, on) : s.setColHidden(i, on));
 const summaryBefore = (s: Sheet, axis: Axis) => !!(axis === 'row' ? s.outline?.summaryAbove : s.outline?.summaryLeft);
+const foldedOf = (s: Sheet, axis: Axis) => (axis === 'row' ? s.rowFolded : s.colFolded);
+const setFolded = (s: Sheet, axis: Axis, i: number, on: boolean) => (axis === 'row' ? s.setRowFolded(i, on) : s.setColFolded(i, on));
+
+/** Whether the group whose summary row (column) is `button` was folded with Hide Detail (Excel's collapsed). */
+export const isFolded = (s: Sheet, axis: Axis, button: number): boolean => foldedOf(s, axis).has(button);
+
+/** Folded marks left on rows (columns) that are no longer the summary of a group go. */
+function tidyFolded(s: Sheet, axis: Axis): void {
+  const folded = foldedOf(s, axis);
+  if (!folded.size) return;
+  const buttons = new Set(outlineGroups(s, axis).map((g) => g.button));
+  for (const i of [...folded.keys()]) if (!buttons.has(i)) setFolded(s, axis, i, false);
+}
+
+/**
+ * The folded marks of a sheet read from a file: only on the summaries of groups; and for a file
+ * that marks none, from what is hidden (a group whose rows are all hidden while its summary shows).
+ */
+export function settleFolded(s: Sheet, axis: Axis): void {
+  tidyFolded(s, axis);
+  if (foldedOf(s, axis).size) return;
+  for (const g of outlineGroups(s, axis)) if (g.collapsed && !isHidden(s, axis, g.button)) setFolded(s, axis, g.button, true);
+}
 
 /** The deepest level in use (0: no outline). */
 export function maxLevel(s: Sheet, axis: Axis): number {
@@ -38,6 +61,7 @@ export function group(s: Sheet, axis: Axis, from: number, to: number): boolean {
   const levels = levelsOf(s, axis);
   for (let i = from; i <= to; i++) if ((levels.get(i) ?? 0) >= MAX_LEVEL) return false;
   for (let i = from; i <= to; i++) setLevel(s, axis, i, (levels.get(i) ?? 0) + 1);
+  tidyFolded(s, axis);
   return true;
 }
 
@@ -52,6 +76,7 @@ export function ungroup(s: Sheet, axis: Axis, from: number, to: number): boolean
     setLevel(s, axis, i, n - 1);
     if (n === 1 && isHidden(s, axis, i)) setHidden(s, axis, i, false);
   }
+  tidyFolded(s, axis);
   return any;
 }
 
@@ -61,6 +86,7 @@ export function clearOutline(s: Sheet, axis: Axis): void {
     setLevel(s, axis, i, 0);
     if (isHidden(s, axis, i)) setHidden(s, axis, i, false);
   }
+  for (const i of [...foldedOf(s, axis).keys()]) setFolded(s, axis, i, false);
 }
 
 export interface OutlineGroup {
@@ -100,16 +126,20 @@ export function outlineGroups(s: Sheet, axis: Axis): OutlineGroup[] {
   return out;
 }
 
-/** Hide Detail and Show Detail: fold a group away, or open it (its inner groups that were folded stay folded). */
+/**
+ * Hide Detail and Show Detail: fold a group away, or open it. Each group remembers whether it was
+ * folded (on its summary row, as Excel's collapsed), so opening an outer group brings its inner
+ * groups back as they were: those folded stay folded, those open show.
+ */
 export function setCollapsed(s: Sheet, axis: Axis, g: OutlineGroup, collapse: boolean): void {
+  setFolded(s, axis, g.button, collapse);
   if (collapse) {
     for (let i = g.from; i <= g.to; i++) setHidden(s, axis, i, true);
     return;
   }
-  // inner groups stay as they were: folded ones are those whose summary row is not hidden itself but whose details all are
-  const inner = outlineGroups(s, axis).filter((x) => x.level > g.level && x.from >= g.from && x.to <= g.to && x.collapsed);
+  const inner = outlineGroups(s, axis).filter((x) => x.level > g.level && x.from >= g.from && x.to <= g.to && x.button !== g.button && isFolded(s, axis, x.button));
   for (let i = g.from; i <= g.to; i++) {
-    if (inner.some((x) => x.level === g.level + 1 && i >= x.from && i <= x.to)) continue;
+    if (inner.some((x) => i >= x.from && i <= x.to)) continue;
     setHidden(s, axis, i, false);
   }
 }
@@ -122,6 +152,9 @@ export function groupAtButton(s: Sheet, axis: Axis, at: number, level: number): 
 /** The 1 2 3 buttons: show rows (or columns) above a level, hide the deeper ones. */
 export function showLevel(s: Sheet, axis: Axis, n: number): void {
   for (const [i, lv] of levelsOf(s, axis)) setHidden(s, axis, i, lv >= n);
+  // the groups at level n and deeper are folded, those above it open
+  const groups = outlineGroups(s, axis);
+  for (const g of groups) setFolded(s, axis, g.button, groups.some((x) => x.button === g.button && x.level >= n));
 }
 
 /**
@@ -206,6 +239,7 @@ export function removeSubtotals(s: Sheet, R: Range): Range {
     s.setRowLevel(r, 0);
     if (folded.has(r) && s.hiddenRows.has(r) && !s.filter) s.setRowHidden(r, false);
   }
+  tidyFolded(s, 'row');
   return out;
 }
 
@@ -275,5 +309,6 @@ export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | st
     }
     s.setPageSetup({ ...s.pageSetup, rowBreaks: [...rowBreaks].sort((a, b) => a - b) });
   }
+  tidyFolded(s, 'row');
   return T;
 }

@@ -10,7 +10,7 @@ import type { Sheet, Workbook } from '../sheet/workbook';
 import type { SheetViewOpts, CustomView, CustomSheetView } from '../sheet/views';
 import { SparklineGroup, SparkKind, SparkAxisLimit, SPARK_DEFAULTS, newSparkId } from '../sheet/sparklines';
 import { WorkbookTheme, SCHEME_ELEMENTS, readThemeParts, DEFAULT_THEME, sameTheme } from '../sheet/themes';
-import { cellName, quoteSheet } from '../sheet/refs';
+import { cellName, quoteSheet, parseRange } from '../sheet/refs';
 import type { RichValues } from './xlsx-rich';
 
 const DML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -73,17 +73,21 @@ export function outlineLevelAttrs(s: Sheet): string {
   return `${rows ? ` outlineLevelRow="${rows}"` : ''}${cols ? ` outlineLevelCol="${cols}"` : ''}`;
 }
 
-/** A row's (or column's) outline attributes: its level, and collapsed on a summary row whose details are all hidden. */
-export function outlineAttrs(levels: Map<number, number>, hidden: Map<number, true>, i: number, summaryBefore: boolean): string {
+/** A row's (or column's) outline attributes: its level, and collapsed on the summary row of a folded group. */
+export function outlineAttrs(levels: Map<number, number>, hidden: Map<number, true>, folded: Map<number, true>, i: number, summaryBefore: boolean): string {
   const lv = levels.get(i) ?? 0;
-  return `${lv ? ` outlineLevel="${lv}"` : ''}${collapsedSummary(levels, hidden, i, summaryBefore) ? ' collapsed="1"' : ''}`;
+  return `${lv ? ` outlineLevel="${lv}"` : ''}${collapsedSummary(levels, hidden, folded, i, summaryBefore) ? ' collapsed="1"' : ''}`;
 }
 
-/** Row or column `i` is the summary of a collapsed group: the details next to it are deeper and hidden. */
-export function collapsedSummary(levels: Map<number, number>, hidden: Map<number, true>, i: number, summaryBefore: boolean): boolean {
+/**
+ * Row or column `i` is the summary of a collapsed group: the details next to it are deeper and
+ * hidden, and the group was folded (Hide Detail), or its summary shows. An inner group that was
+ * open when an outer one was folded over it isn't collapsed, though its rows are hidden.
+ */
+export function collapsedSummary(levels: Map<number, number>, hidden: Map<number, true>, folded: Map<number, true>, i: number, summaryBefore: boolean): boolean {
   // the details are next to the summary: below it when summaries are above, else above it
   const d = summaryBefore ? i + 1 : i - 1;
-  return (levels.get(d) ?? 0) > (levels.get(i) ?? 0) && hidden.has(d);
+  return (levels.get(d) ?? 0) > (levels.get(i) ?? 0) && hidden.has(d) && (folded.has(i) || !hidden.has(i));
 }
 
 // ---------------------------------------------------------------- sparklines
@@ -391,7 +395,10 @@ export function readSheetKept(ws: Element, dxfs: Element[] = []): ExcelSheetKept
     const pane = kid(sv, 'pane');
     const selection = kids(sv, 'selection').map(mainXml).join('');
     const split = (n: string) => Number(pane?.getAttribute(n) ?? 0) || 0;
-    const key = !pane ? paneKey(0, 0) : /frozen/i.test(pane.getAttribute('state') ?? '') ? paneKey(split('ySplit'), split('xSplit'), true) : paneKey(split('ySplit'), split('xSplit'));
+    // (frozen rows and columns are counted from the view's topLeftCell: the key has them from row 1 and column A)
+    const from = parseRange(sv.getAttribute('topLeftCell') ?? '');
+    const ys = split('ySplit'), xs = split('xSplit');
+    const key = !pane ? paneKey(0, 0) : /frozen/i.test(pane.getAttribute('state') ?? '') ? paneKey(ys ? ys + (from?.r1 ?? 0) : 0, xs ? xs + (from?.c1 ?? 0) : 0, true) : paneKey(ys, xs);
     const topLeft = pane?.getAttribute('topLeftCell');
     // (the view's own scroll position goes with its panes too: with panes frozen here it would be the
     // frozen pane's first cell, 18.3.1.87)
@@ -444,6 +451,17 @@ export function keptPanes(k: ExcelSheetKept | undefined, key: string, pane: stri
 export function keptViewTopLeft(k: ExcelSheetKept | undefined, key: string): string {
   const p = k?.panes;
   return p && p.key === key && p.viewTopLeft ? ` topLeftCell="${xmlAttr(p.viewTopLeft)}"` : '';
+}
+
+/**
+ * The sheet view's topLeftCell with panes frozen: the frozen part's first row and column (null
+ * for a way not frozen, which keeps the file's place across while the panes are the same).
+ */
+export function frozenViewTopLeft(k: ExcelSheetKept | undefined, key: string, top: number | null, left: number | null): string {
+  const p = k?.panes;
+  const kept = p && p.key === key && p.viewTopLeft ? parseRange(p.viewTopLeft) : null;
+  const r = top ?? kept?.r1 ?? 0, c = left ?? kept?.c1 ?? 0;
+  return r || c ? ` topLeftCell="${cellName(r, c)}"` : '';
 }
 
 /** A workbook's settings that only Excel uses (undefined when it has none). */

@@ -90,19 +90,60 @@ function grid(sheets: string[] = ['Sheet1']) {
 }
 
 describe('F248: Freeze Panes far down a long sheet', () => {
-  // Excel freezes the rows above the active cell as they are on the screen; here the frozen rows
-  // are counted from row 1, so a freeze that would fill the window is refused with a reason
-  // (Microsoft Support, "Freeze panes to lock rows and columns").
-  it('refuses to freeze 204 rows into a window that shows about 30', () => {
+  // Excel freezes the rows above and the columns left of the active cell as they are on the
+  // screen: from the top left cell in view, the rows above it out of sight while frozen
+  // (Microsoft Support, "Freeze panes to lock rows and columns"; ECMA-376 Part 1 §18.3.1.66 pane,
+  // whose ySplit counts the frozen rows from the sheet view's topLeftCell).
+  const ROW = 22; // DEFAULT_ROW_H, src/sheet/layout.ts
+  const HH = (view: SheetView) => (view as unknown as { HH: number }).HH;
+
+  it('freezes rows 201 to 204 with row 200 at the top of the window, in one step', () => {
     const { wb, view, data, flash } = grid();
     wb.edit('fill', () => { for (let r = 0; r < 500; r++) wb.sheets[0].setInput(r, 0, String(r)); });
     view.selectCell(204, 0);
+    const sc = (view as unknown as { scroller: HTMLElement }).scroller;
+    sc.scrollTop = 200 * ROW;
     data.freeze('cell');
-    expect(wb.sheets[0].frozen.rows).toBe(0);
-    expect(String(flash.mock.calls.at(-1)?.[0])).toContain('Freezing here would fill the window');
+    expect(wb.sheets[0].frozen).toEqual({ rows: 204, cols: 0, top: 200 });
+    expect(String(flash.mock.calls.at(-1)?.[0])).toBe('Frozen: rows 201–204 stay in view as you scroll.');
+    // the frozen rows at the top of the window, the active cell's row just under them, and the
+    // rows above row 201 out of sight
+    expect(sc.scrollTop).toBe(0);
+    expect(view.cellRect(200, 0)!.y).toBe(HH(view));
+    expect(view.cellRect(204, 0)!.y).toBe(HH(view) + 4 * ROW);
+    expect(view.cellRect(199, 0)).toBeNull();
+    // scrolling moves the rows below the frozen ones only
+    sc.scrollTop = 10 * ROW;
+    expect(view.cellRect(200, 0)!.y).toBe(HH(view));
+    expect(view.cellRect(214, 0)!.y).toBe(HH(view) + 4 * ROW);
+    sc.scrollTop = 0;
+    wb.undo();
+    expect(wb.sheets[0].frozen).toEqual({ rows: 0, cols: 0 });
     expect(wb.canUndo()).toBe(true);
     wb.undo();
     expect(wb.canUndo()).toBe(false);
+  });
+
+  it('Unfreeze Panes leaves the frozen rows where they were on the screen', () => {
+    const { wb, view, data } = grid();
+    wb.edit('fill', () => { for (let r = 0; r < 500; r++) wb.sheets[0].setInput(r, 0, String(r)); });
+    view.selectCell(204, 0);
+    const sc = (view as unknown as { scroller: HTMLElement }).scroller;
+    sc.scrollTop = 200 * ROW;
+    data.freeze('cell');
+    data.freeze('off');
+    expect(wb.sheets[0].frozen).toEqual({ rows: 0, cols: 0 });
+    expect(sc.scrollTop).toBe(200 * ROW);
+  });
+
+  it('still refuses when the cell is out of view above the window and its rows from row 1 would fill it', () => {
+    const { wb, view, data, flash } = grid();
+    wb.edit('fill', () => { for (let r = 0; r < 500; r++) wb.sheets[0].setInput(r, 0, String(r)); });
+    view.selectCell(40, 0);
+    (view as unknown as { scroller: HTMLElement }).scroller.scrollTop = 200 * ROW;
+    data.freeze('cell');
+    expect(wb.sheets[0].frozen.rows).toBe(0);
+    expect(String(flash.mock.calls.at(-1)?.[0])).toContain('Freezing here would fill the window');
   });
 
   it('still freezes a few rows and columns', () => {
@@ -114,20 +155,25 @@ describe('F248: Freeze Panes far down a long sheet', () => {
 });
 
 describe('F248: Freeze header row (Sheet mode) far down a long sheet', () => {
-  it('refuses to freeze 204 rows too, and still freezes a few', () => {
+  it('freezes from the top row in view too, and still freezes a few from row 1', () => {
     try {
       stubBrowser();
       const { mode, wb, flashes } = rig();
       const s = wb.sheets[0];
       wb.edit('fill', () => { for (let r = 0; r < 500; r++) s.setInput(r, 0, String(r)); });
       mode.view.selectCell(204, 0);
+      let top = 0;
+      Object.defineProperty((mode.view as unknown as { scroller: HTMLElement }).scroller, 'scrollTop', { get: () => top, set: (v: number) => { top = v; }, configurable: true });
+      top = 200 * 22;
       (mode as unknown as { freezeHeader(): void }).freezeHeader();
-      expect(s.frozen.rows).toBe(0);
-      expect(flashes.at(-1)).toContain('would fill the window with frozen rows');
-      expect(flashes.at(-1)).not.toContain('Scroll');
+      expect(s.frozen).toEqual({ rows: 204, cols: 0, top: 200 });
+      expect(flashes.at(-1)).toBe('Rows 201–204 stay in view as you scroll.');
+      (mode as unknown as { freezeHeader(): void }).freezeHeader();
+      expect(s.frozen).toEqual({ rows: 0, cols: 0 });
+      top = 0;
       mode.view.selectCell(3, 0);
       (mode as unknown as { freezeHeader(): void }).freezeHeader();
-      expect(s.frozen.rows).toBe(3);
+      expect(s.frozen).toEqual({ rows: 3, cols: 0 });
     } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); }
   });
 });
