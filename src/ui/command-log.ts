@@ -134,7 +134,10 @@ export class CommandLog {
 
   /** How the command now running was run, when a key or click came just before it. */
   howNow(): string {
-    return performance.now() - this.lastInput.at < 300 ? this.lastInput.how : '';
+    // (taken by the first command after it, so a later one run by the program is not credited to it)
+    const how = performance.now() - this.lastInput.at < 300 ? this.lastInput.how : '';
+    this.lastInput = { how: '', at: 0 };
+    return how;
   }
 
   /** Add a command to the log (main.ts calls this around every command while the log is open). */

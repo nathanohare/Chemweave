@@ -2,11 +2,11 @@
 // toolbar, the drawing area (with the slide list and notes in Slides mode, or the grid in Sheet
 // mode), and the panels on the right.
 
-// the developer tools' first look at every pointer and key event: first, so before any handler the
-// app registers (src/ui/dev-capture.ts)
-import { onFirst as devToolsFirst } from './ui/dev-capture';
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
 import './ui/modal-guard';
+// the developer tools' first look at every pointer and key event: before any other module, so before
+// any pointer or key handler the app registers (modal-guard, above, registers none; src/ui/dev-capture.ts)
+import { onFirst as devToolsFirst } from './ui/dev-capture';
 // the Animations setting on the page before anything shows (Off on the web until settings load)
 import { chosenMotion, enter as motionEnter, holdTransitions, isMotionLevel, motionLevel, scrollBehavior as motionScroll, scrollToItem as motionScrollTo, setMotion } from './ui/motion';
 import { watchRibbonTabs } from './ui/ribbon-glide';
