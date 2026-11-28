@@ -54,6 +54,7 @@ import { extractDrawing, insertDrawing } from '../io/clipboard';
 import { arrowKind, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
 import { applySchemePlan, planCleanUp } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal } from '../chem/focal';
+import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
 import { adoptSideCaption, ARROW_SIDES, arrowTexts, helperBox, lineUpText, setSideText, sideAlign, sideSlot, splitStepRuns, takesHelpers, textFont, textJustify, textSize, type ArrowSide } from '../chem/arrow-text';
 import { prefsOf, schemePrefs, spacing } from '../chem/scheme-layout';
@@ -819,6 +820,8 @@ export class Editor {
       if (this.options.rerouteArrows) this.rerouteArrows(before);
       // a focal point broken up goes back to the middle; joined structures keep the drawn-from one's
       if (tidyFocal(this.doc, before, this.drawFrom) > 0) queueMicrotask(() => this.onFocalLost());
+      // a turn step's hand pairing whose atom was taken away or split off moves to its structure's other atoms
+      tidyTurnMorph(this.doc, before);
     };
   }
 

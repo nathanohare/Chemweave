@@ -15,6 +15,7 @@
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
 import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
+import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { frameMembers } from '../editor/frames';
@@ -1053,11 +1054,4 @@ export function fromCfHtml(bytes: Uint8Array): string {
   const start = m ? Number(m[1]) : -1;
   if (start > 0) return new TextDecoder().decode(bytes.subarray(start));
   return text.slice(text.indexOf('<'));
-}
-
-/** A turn step's pairing naming other atoms (`idOf`), without the pairs that lose one; undefined when none is left. */
-function turnMorphFor(m: MorphStep, idOf: (id: number) => number | undefined): MorphStep | undefined {
-  const out = remapField('a', 'turnMorph', m, (k, id) => (k === 'a' ? idOf(id) : undefined), false) as MorphStep;
-  for (const k of ['pairs', 'shifts', 'slides'] as const) if (!out[k]?.length) delete out[k];
-  return out.pairs || out.shifts || out.slides ? out : undefined;
 }

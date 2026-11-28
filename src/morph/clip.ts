@@ -5,6 +5,7 @@
 // step's pairing, and the timeline of frames, held at the ends and paused between steps.
 
 import type { Doc, MorphStep } from '../model';
+export { setTurnMorph } from './turn-pairing';
 import type { Rect, Vec } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { itemFinder, reactionSteps, schemeItems, plainMeasure, arrowFrame, inFrame, type Item } from '../chem/reaction';
@@ -385,20 +386,12 @@ function align(prev: MScene, next: MScene, map: Mapping): MScene {
   return next.translated(dx, dy);
 }
 
-/** Pairings for the structures of a plan, with the settings saved on each step's arrow (or those given). */
 /**
  * Whether step i's pairing is kept in the drawing: on its arrow, or, for a step across an
  * equivalency sign (which is only lines), on the structure after it.
  */
 export function keepsMorph(plan: Plan, i: number): boolean {
   return plan.arrows[i] !== null || (plan.kinds[i] === 'turn' && !!plan.groups[i + 1]?.length);
-}
-
-/** The atom of a turn step's second structure that keeps its pairing (Atom.turnMorph): its first atom that isn't a multicentre point. */
-function turnHolder(doc: Doc, atoms: number[]): number | undefined {
-  let best: number | undefined;
-  for (const id of atoms) if (doc.atoms.get(id) && !doc.atoms.get(id)!.multi && (best === undefined || id < best)) best = id;
-  return best;
 }
 
 /** Step i's pairing as kept in the drawing (on its arrow, or on a turn step's second structure). */
@@ -410,13 +403,7 @@ export function savedMorph(doc: Doc, plan: Plan, i: number): MorphStep | undefin
   return undefined;
 }
 
-/** Keep a turn step's pairing on its second structure (`atoms`), in place of one kept there before. Call inside an edit. */
-export function setTurnMorph(doc: Doc, atoms: number[], m: MorphStep | undefined): void {
-  const holder = m ? turnHolder(doc, atoms) : undefined;
-  for (const id of atoms) if (id !== holder && doc.atoms.get(id)?.turnMorph) doc.updateAtom(id, { turnMorph: undefined });
-  if (holder !== undefined) doc.updateAtom(holder, { turnMorph: m });
-}
-
+/** Pairings for the structures of a plan, with the settings saved on each step's arrow (or those given). */
 export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphStep | undefined)[], probe = 25): Step[] {
   const anums = plan.poses.some((p) => p) || plan.kinds.includes('turn') ? sourceAttr(doc, 'AtomNumber') : undefined;
   const scenes = plan.groups.map((g) => sceneOf(doc, g, r, undefined, anums));

@@ -24,6 +24,7 @@ import { slideIdLinks } from '../links';
 import type { Transition, Anim } from './animation';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
+import { turnMorphFor } from '../morph/turn-pairing';
 import type { ShowSetup, CustomShow } from './show-setup';
 import { deckFormat, refLook, fitEntries, lineGap, mergeReferences, refArea, slideCiteNumbers, slideRefBlock, type DeckRefs, type LaidLine, type Measure, type RefBlock, type RefListSpec, type RefLook, type SlideRefs, type SlideZotero } from './slide-refs';
 import { citeSuper, citeText, findDuplicate, type Reference } from '../document/references';
@@ -983,6 +984,12 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
       if (multi.length >= 2) atoms.set(a.id, d.addAtom(a.x, a.y, a.z, { ...(({ id: _i, ...rest }) => rest)(structuredClone(a)), multi }).id);
     }
     for (const id of atoms.values()) added.atoms.add(id);
+    // a turn step's hand pairing names the copies of its atoms (or is let go)
+    for (const a of c.atoms) {
+      const to = atoms.get(a.id);
+      if (to === undefined || !a.turnMorph) continue;
+      d.updateAtom(to, { turnMorph: turnMorphFor(a.turnMorph, (x) => atoms.get(x)) });
+    }
     for (const b of c.bonds) {
       const a1 = atoms.get(b.a1), a2 = atoms.get(b.a2);
       if (a1 === undefined || a2 === undefined) continue;

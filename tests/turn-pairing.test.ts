@@ -13,10 +13,15 @@ vi.mock('../src/morph/numbers', async (orig) => ({ ...(await orig<typeof import(
 
 import { Doc, type MorphStep } from '../src/model';
 import { planOf, savedMorph, setTurnMorph } from '../src/morph/clip';
+import { tidyTurnMorph, turnHolder } from '../src/morph/turn-pairing';
+import { placeContents } from '../src/design/energy';
+import { Deck } from '../src/deck/deck';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { extractDrawing, insertDrawing } from '../src/io/clipboard';
 import { AnimateDialog } from '../src/ui/animate-dialog';
+import { Renderer, withMeasure } from '../src/render/renderer';
+import { arialWidth } from '../src/text-metrics';
 
 /** Propan-1-ol drawn twice, the second copy turned over, with an equivalency sign between them. */
 function turnScheme() {
@@ -112,5 +117,148 @@ describe('Import Pairing on a turn step', () => {
     expect(savedMorph(doc, planOf(doc), 0)).toEqual({ pairs: [[left[0], right[2]]] });
     doc.undo();
     expect(savedMorph(doc, planOf(doc), 0)).toBeUndefined();
+  });
+});
+
+describe('Save Pairing on a turn step, in the Animate Reaction window', () => {
+  it('keeps the pairing with the drawing, in one Undo step, and it is there when the window opens again', () => withMeasure((t, z) => arialWidth(t, z), () => {
+    const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+    // (jsdom has no modal windows: opened and closed as the browser does)
+    const proto = HTMLDialogElement.prototype as unknown as { showModal?: () => void; close?: () => void };
+    if (!proto.showModal) proto.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    if (!proto.close) proto.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
+    const { doc, left, right } = turnScheme();
+    // a pairing to start from, so the editor has pairs to keep
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], { pairs: [[left[0], right[2]]] }));
+    const hooks = {
+      doc: () => doc, renderer: () => new Renderer(noCanvas, noCanvas), selectedAtoms: () => new Set<number>(),
+      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+    };
+    const dlg = new AnimateDialog(hooks);
+    dlg.open();
+    const edit = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit Pairing…')!;
+    expect(edit).toBeTruthy();
+    edit.click();
+    const save = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Save Pairing')!;
+    expect(save).toBeTruthy();
+    const exact = [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Use only my pairs'))!.querySelector('input')!;
+    exact.checked = true;
+    save.click();
+    expect(savedMorph(doc, planOf(doc), 0)).toEqual({ pairs: [[left[0], right[2]]], exact: true });
+    doc.undo();
+    expect(savedMorph(doc, planOf(doc), 0)).toEqual({ pairs: [[left[0], right[2]]] });
+    doc.redo();
+    dlg.close();
+    // opened again, the window starts from the saved pairing
+    const again = new AnimateDialog(hooks);
+    again.open();
+    expect((again as unknown as { morphs: unknown[] }).morphs[0]).toEqual({ pairs: [[left[0], right[2]]], exact: true });
+    again.close();
+  }));
+});
+
+describe('the atom that keeps a turn step\'s pairing', () => {
+  /** The scheme, with the repair the editor runs as each change finishes. */
+  const tidied = () => { const t = turnScheme(); t.doc.beforeCommit = (before) => { tidyTurnMorph(t.doc, before); }; return t; };
+  const holders = (doc: Doc) => [...doc.atoms.values()].filter((a) => a.turnMorph).map((a) => a.id);
+
+  it('is not a point of attachment or a multicentre point, which files keep no tag on', () => {
+    const { doc, right } = turnScheme();
+    doc.edit('Attach', () => doc.updateAtom(Math.min(...right), { attach: 'Wavy' }));
+    expect(turnHolder(doc, right)).toBe([...right].sort((a, b) => a - b)[1]);
+  });
+
+  it('moves to another atom of the structure when its atom is deleted, in the same Undo step', () => {
+    const { doc, left, right } = tidied();
+    const m: MorphStep = { pairs: [[left[1], right[1]], [left[2], right[2]]] };
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], m));
+    const holder = holders(doc)[0];
+    expect(holder).toBe(right[0]);
+    doc.edit('Delete', () => doc.removeAtom(holder));
+    expect(holders(doc)).toHaveLength(1);
+    expect(right).toContain(holders(doc)[0]);
+    expect(savedMorph(doc, planOf(doc), 0)).toEqual(m);
+    doc.undo();
+    expect(holders(doc)).toEqual([holder]);
+  });
+
+  it('moves with the part its pairs land on when the structure is split', () => {
+    const { doc, left, right } = tidied();
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], { pairs: [[left[2], right[2]]] }));
+    expect(holders(doc)).toEqual([right[0]]);
+    const bond = [...doc.bonds.values()].find((b) => (b.a1 === right[0] && b.a2 === right[1]) || (b.a1 === right[1] && b.a2 === right[0]))!;
+    doc.edit('Delete', () => doc.removeBond(bond.id));
+    expect(holders(doc)).toEqual([right[1]]);
+  });
+
+  it('is taken off the other structure when the two swap sides', () => {
+    const { doc, left, right } = turnScheme();
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, right, { pairs: [[left[0], right[0]]] }));
+    // the structures moved so the other one now comes after the sign
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, left, { pairs: [[right[0], left[0]]] }, right));
+    expect(holders(doc)).toEqual([Math.min(...left)]);
+  });
+});
+
+describe('a saved pairing naming atoms that are gone', () => {
+  it('is saved without those pairs, and read back with the rest', () => {
+    const { doc, left, right } = turnScheme();
+    const holder = Math.min(...right);
+    // a pair naming an atom no longer in the drawing
+    doc.edit('Pair', () => doc.updateAtom(holder, { turnMorph: { pairs: [[left[0], right[2]], [left[1], 999]], shifts: [[999, left[0], right[0]]] } }));
+    const xml = writeCdxml(doc);
+    const tag = /Name="Chem Illustrator turn animation" Value="([^"]*)"/.exec(xml)![1].replace(/&quot;/g, '"');
+    const once = JSON.parse(tag);
+    expect((typeof once === 'string' ? JSON.parse(once) : once).pairs).toHaveLength(1);
+    const again = readCdxml(xml).doc;
+    expect(savedMorph(again, planOf(again), 0)?.pairs).toHaveLength(1);
+    expect(savedMorph(again, planOf(again), 0)?.shifts).toBeUndefined();
+  });
+
+  it('read from a file, keeps the entries whose atoms are there', () => {
+    const { doc, left, right } = turnScheme();
+    doc.edit('Pair', () => setTurnMorph(doc, right, { pairs: [[left[0], right[2]], [left[1], right[1]]] }));
+    // a file whose tag names a node that is not in it
+    const xml = writeCdxml(doc).replace(/(Name="Chem Illustrator turn animation" Value=")([^"]*)"/, (_all, a: string, v: string) => {
+      const once = JSON.parse(v.replace(/&quot;/g, '"'));
+      const inner = (typeof once === 'string' ? JSON.parse(once) : once) as { pairs: string[][] };
+      inner.pairs[1][1] = '99999';
+      const out = typeof once === 'string' ? JSON.stringify(JSON.stringify(inner)) : JSON.stringify(inner);
+      return a + out.replace(/"/g, '&quot;') + '"';
+    });
+    const again = readCdxml(xml).doc;
+    expect(savedMorph(again, planOf(again), 0)?.pairs).toHaveLength(1);
+  });
+});
+
+describe('a turn step\'s pairing in structures copied whole', () => {
+  it('names the copies when an energy diagram places a structure', () => {
+    const { doc, left, right } = turnScheme();
+    doc.edit('Pair', () => setTurnMorph(doc, right, { pairs: [[left[0], right[2]]] }));
+    const target = new Doc();
+    const placed = target.edit('Place', () => placeContents(target, { atoms: [...doc.atoms.values()], bonds: [...doc.bonds.values()], captions: [], arrows: [], shapes: [] }, 10, 10));
+    const held = [...target.atoms.values()].filter((a) => a.turnMorph);
+    expect(held).toHaveLength(1);
+    const [[a, b]] = held[0].turnMorph!.pairs!;
+    expect(placed.atoms).toContain(a);
+    expect(placed.atoms).toContain(b);
+    expect(target.atoms.get(a)!.z).toBe(6);
+    expect(target.atoms.get(b)!.z).toBe(8);
+  });
+
+  it('names the copies when a slide takes its own copy of the layout\'s items', () => {
+    const { doc, left, right } = turnScheme();
+    doc.edit('Pair', () => setTurnMorph(doc, right, { pairs: [[left[0], right[2]]] }));
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.addSlide('title-content');
+    d.master.items = { atoms: [...doc.atoms.values()].map((a) => structuredClone(a)), bonds: [...doc.bonds.values()].map((b) => structuredClone(b)), captions: [], arrows: [], shapes: [] };
+    d.setOwnItems([1], true);
+    d.go(1);
+    const held = [...d.host.atoms.values()].filter((a) => a.turnMorph);
+    expect(held).toHaveLength(1);
+    const [[a, b]] = held[0].turnMorph!.pairs!;
+    expect(d.host.atoms.get(a)?.z).toBe(6);
+    expect(d.host.atoms.get(b)?.z).toBe(8);
   });
 });

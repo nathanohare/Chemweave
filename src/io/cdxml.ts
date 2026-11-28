@@ -1653,7 +1653,8 @@ export function ringOfCircle(doc: Doc, c: { x: number; y: number }): boolean {
 
 /**
  * Animation settings on arrows (or, `on` 'atom', turn steps' on atoms), with the file's node ids
- * turned back into atoms (dropped if any is gone).
+ * turned back into atoms: a pair, shift or slide naming an atom that is not there is left out,
+ * the rest kept.
  */
 function readMorphTags(tags: [number, string][], refOf: Map<Element, string>, doc: Doc, on: 'arrow' | 'atom' = 'arrow'): void {
   if (!tags.length) return;
@@ -1664,15 +1665,31 @@ function readMorphTags(tags: [number, string][], refOf: Map<Element, string>, do
     const atom = on === 'atom' ? doc.atoms.get(id) : undefined;
     if (!r && !atom) continue;
     try {
-      const v = JSON.parse(json) as { pairs?: string[][]; exact?: boolean; shifts?: string[][]; slides?: string[][][] };
-      const at = (k: string) => { const a = atomOf.get(String(k)); if (a === undefined) throw new Error('gone'); return a; };
+      const v = JSON.parse(json) as { pairs?: unknown; exact?: boolean; shifts?: unknown; slides?: unknown };
+      /** The atoms an entry names, or null when it isn't a list of n atoms that are all there. */
+      const atoms = (e: unknown, n: number): number[] | null => {
+        if (!Array.isArray(e) || e.length !== n) return null;
+        const ids = e.map((k) => atomOf.get(String(k)));
+        return ids.every((x) => x !== undefined) ? ids as number[] : null;
+      };
+      const list = <T>(l: unknown, read: (e: unknown) => T | null): T[] => (Array.isArray(l) ? l.map(read).filter((x): x is T => x !== null) : []);
       const m: MorphStep = {};
-      if (v.pairs?.length) m.pairs = v.pairs.map(([a, b]) => [at(a), at(b)]);
+      const pairs = list(v.pairs, (e) => atoms(e, 2) as [number, number] | null);
+      const shifts = list(v.shifts, (e) => atoms(e, 3) as [number, number, number] | null);
+      const slides = list(v.slides, (e) => {
+        if (!Array.isArray(e) || e.length !== 2) return null;
+        const p = atoms(e[0], 2), q = atoms(e[1], 2);
+        return p && q ? [p, q] as [[number, number], [number, number]] : null;
+      });
+      if (pairs.length) m.pairs = pairs;
       if (v.exact) m.exact = true;
-      if (v.shifts?.length) m.shifts = v.shifts.map(([u, w, d]) => [at(u), at(w), at(d)]);
-      if (v.slides?.length) m.slides = v.slides.map(([[a, b], [c, d]]) => [[at(a), at(b)], [at(c), at(d)]]);
-      if (atom) { if (m.pairs || m.shifts || m.slides) atom.turnMorph = m; } else r!.morph = m;
-    } catch { /* a pairing naming atoms that are not there is no pairing */ }
+      if (shifts.length) m.shifts = shifts;
+      if (slides.length) m.slides = slides;
+      const any = !!(m.pairs || m.shifts || m.slides);
+      // (an arrow's tag that named atoms, none of them left, is no pairing; one that named none is kept as it was)
+      const named = [v.pairs, v.shifts, v.slides].some((l) => Array.isArray(l) && l.length);
+      if (atom) { if (any) atom.turnMorph = m; } else if (any || !named) r!.morph = m;
+    } catch { /* a tag that isn't JSON is no pairing */ }
   }
 }
 

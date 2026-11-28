@@ -1832,16 +1832,18 @@ class CdxmlWriter {
   }
 
   /**
-   * A step's pairing as a tag's value, atoms by their nodes' ids (null when it names none of the
-   * atoms still there, unless `always`).
+   * A step's pairing as a tag's value, atoms by their nodes' ids: pairs, shifts and slides naming
+   * an atom that is gone are left out (null when nothing is left, unless `always`).
    */
   private morphValue(m: MorphStep, always = false): string | null {
     const n = (id: number) => this.nodeId(id);
+    const live = (ids: number[]) => ids.every((id) => this.doc.atoms.has(id));
     const v: Record<string, unknown> = {};
-    if (m.pairs?.length) v.pairs = m.pairs.map(([a, b]) => [n(a), n(b)]);
+    const pairs = (m.pairs ?? []).filter(live), shifts = (m.shifts ?? []).filter(live), slides = (m.slides ?? []).filter((s) => s.every(live));
+    if (pairs.length) v.pairs = pairs.map(([a, b]) => [n(a), n(b)]);
     if (m.exact) v.exact = true;
-    if (m.shifts?.length) v.shifts = m.shifts.map(([a, b, c]) => [n(a), n(b), n(c)]);
-    if (m.slides?.length) v.slides = m.slides.map(([[a, b], [c, d]]) => [[n(a), n(b)], [n(c), n(d)]]);
+    if (shifts.length) v.shifts = shifts.map(([a, b, c]) => [n(a), n(b), n(c)]);
+    if (slides.length) v.slides = slides.map(([[a, b], [c, d]]) => [[n(a), n(b)], [n(c), n(d)]]);
     return always || v.pairs || v.shifts || v.slides ? JSON.stringify(v) : null;
   }
 

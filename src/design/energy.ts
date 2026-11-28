@@ -5,6 +5,7 @@
 // text inside an invisible frame that keeps the numbers; editing the numbers draws it again.
 
 import type { Arrow, Caption, Contents, Doc, Entity, Frame, Shape } from '../model';
+import { turnMorphFor } from '../morph/turn-pairing';
 import type { Rect, Vec } from '../geom';
 import { sweepThrough } from '../objects';
 import { chemRuns } from '../text/chemtext';
@@ -941,9 +942,15 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number): { 
       rest.multi = rest.multi.map((k) => ids.get(k)).filter((k): k is number => k !== undefined);
       if (rest.multi.length < 2) continue;
     }
+    delete rest.turnMorph;
     const n = doc.addAtom(a.x + dx, a.y + dy, a.z, { ...rest, x: a.x + dx, y: a.y + dy });
     ids.set(id, n.id);
     out.atoms.push(n.id);
+  }
+  // a turn step's hand pairing names the copies of its atoms
+  for (const a of c.atoms) {
+    const to = ids.get(a.id), m = a.turnMorph && turnMorphFor(a.turnMorph, (x) => ids.get(x));
+    if (to !== undefined && m) doc.updateAtom(to, { turnMorph: m });
   }
   for (const bd of c.bonds) {
     const a1 = ids.get(bd.a1), a2 = ids.get(bd.a2);

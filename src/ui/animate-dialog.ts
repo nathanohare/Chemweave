@@ -31,7 +31,7 @@ function keepMorph(hooks: AnimateHooks, plan: Plan, i: number, m: MorphStep | un
   if (arrow !== null) { hooks.setMorph(arrow, m); return; }
   if (!keepsMorph(plan, i)) return;
   const doc = hooks.doc();
-  doc.edit('Animation Pairing', () => setTurnMorph(doc, plan.groups[i + 1], m));
+  doc.edit('Animation Pairing', () => setTurnMorph(doc, plan.groups[i + 1], m, plan.groups[i]));
 }
 
 export interface AnimateHooks {
