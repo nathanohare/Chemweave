@@ -421,7 +421,7 @@ export class CaptionEditor {
     this.closeMenu();
     // (the point turned back, for text typed turned: linkAt below does the same itself)
     const q = this.local(p);
-    const o = this.ed.offsetAt(q.x - this.at.x, q.y - this.at.y);
+    const hit = this.ed.placeAt(q.x - this.at.x, q.y - this.at.y), o = hit.offset;
     const c = this.checks();
     const near = (a: number, b: number) => o >= a && o <= b;
     const word = c.spell.find(([a, b]) => near(a, b));
@@ -461,7 +461,7 @@ export class CaptionEditor {
     if (link) {
       if (word || issue) menu.appendChild(d.createElement('hr'));
       // the caret goes into the link, so the commands below act on all of it
-      if (this.ed.collapsed || !this.ed.linkHere()) this.ed.setCaret(o);
+      if (this.ed.collapsed || !this.ed.linkHere()) this.ed.setCaret(hit);
       for (const l of linkMenuLines(link, () => void this.editLink(), () => this.ed.removeLink())) item(l.label, l.run, l.title);
     }
     this.menuDone = placeTextMenu(menu, clientX, clientY, d, () => { this.closeMenu(); this.ta.focus({ preventScroll: true }); });

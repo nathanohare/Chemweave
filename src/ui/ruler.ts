@@ -271,8 +271,9 @@ export class Ruler {
     // Word's default tab stops, after the last of the paragraph's own
     const last = Math.max(0, ...m.tabs.map((t) => t.pos));
     ctx.fillStyle = '#9aa0aa';
+    // (not drawn when closer than 2 pixels apart, and no more than the ruler has room for)
     const every = g.defaultTab && g.defaultTab > 0 ? g.defaultTab : DEFAULT_TAB;
-    for (let pt = (Math.floor(last / every + 1e-9) + 1) * every; pt < width; pt += every) ctx.fillRect(Math.round(this.xAt(pt)), H - 4, 1, 2);
+    if (every * g.zoom >= 2) for (let pt = (Math.floor(last / every + 1e-9) + 1) * every, k = 0; pt < width && k < 1000; pt += every, k++) ctx.fillRect(Math.round(this.xAt(pt)), H - 4, 1, 2);
     // the tab stops
     ctx.strokeStyle = '#1d2330';
     ctx.lineWidth = 1.5;

@@ -29,7 +29,7 @@ import { pastedTable, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { BULLET_LIBRARY, LIST_SCHEMES, fitParas, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
   PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, changeLevel, withHeadings, continuous, foldHeadings, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
@@ -219,7 +219,7 @@ const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Commands that, in a text box, work on its text (others leave the box first). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|box-|find$|replace$|wrap-)/;
+const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|box-|find$|replace$|wrap-|para-tabs$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on
@@ -3340,8 +3340,9 @@ export class DocumentMode {
     if (d.kind === 'inline') {
       if (d.to === null && Math.hypot(p.x - d.from.x, p.y - d.from.y) * this.view.zoom < 3) return;
       // the caret shows where it will go
-      d.to = offsetAt(f.layout().text, p.x, p.y);
-      f.ed.setCaret(d.to);
+      const hit = placeAt(f.layout().text, p.x, p.y);
+      d.to = hit.offset;
+      f.ed.setCaret(hit);
       this.view.scroller.style.cursor = 'move';
       return;
     }
@@ -6001,16 +6002,37 @@ export class DocumentMode {
     const got = await editTabs(ed.currentPara().tabs ?? [], defaultTabOf(f.t));
     this.focus();
     if (!got || this.file !== f) return;
-    const before = ed.t;
-    ed.setSelectedParas({ tabs: got.stops.length ? got.stops : undefined }, 'tabs');
-    // Default tab stops: the whole document's, in the same step of Undo as the paragraphs' stops
-    // (in the document's text, that step was made, or held when the stops didn't change; in a text
-    // box or cell, the box's step in the document when its stops changed)
-    if (got.defaultTab !== defaultTabOf(f.t)) {
-      const t = { ...f.t };
-      if (Math.abs(got.defaultTab - DEFAULT_TAB) < 1e-6) delete t.defaultTab; else t.defaultTab = got.defaultTab;
-      f.ed.update(t, ed === f.ed || ed.t !== before ? null : 'tabs');
+    const stops = { tabs: got.stops.length ? got.stops : undefined };
+    if (got.defaultTab === defaultTabOf(f.t)) { ed.setSelectedParas(stops, 'tabs'); return; }
+    const withDefault = (t: DocText): DocText => {
+      const out = { ...t };
+      if (Math.abs(got.defaultTab - DEFAULT_TAB) < 1e-6) delete out.defaultTab; else out.defaultTab = got.defaultTab;
+      return out;
+    };
+    const b = f.box;
+    if (!b || ed !== b.ed) {
+      // in the document's text: the paragraphs' stops, then the default in the same step of Undo
+      // (that step was made, or held when the stops didn't change)
+      ed.setSelectedParas(stops, 'tabs');
+      f.ed.update(withDefault(f.t), null);
+      return;
     }
+    // in a text box, note, cell or header: the box's typing so far is closed as its own step, and the
+    // box's stops and the document's default go in as one step of the document's Undo (the box's own
+    // Undo doesn't hold the document's default); the box is then opened again where it was
+    const [pa, pb] = ed.selectedParas();
+    const paras = fitParas(ed.t.paras, paraCount(ed.text)).map((p, i) => (i < pa || i > pb ? p : cleanPara({ ...p, ...stops })));
+    const runs = ed.t.runs;
+    const { id, cell, hf } = b;
+    const { anchor, focus } = ed;
+    const made = b.made;
+    this.stopBox();
+    const t = made({ runs, paras }) ?? f.t;
+    f.ed.update(withDefault(t), 'tabs');
+    // (a header or footer is left: opening it again would be a step of its own)
+    if (hf) { this.changed('selection'); return; }
+    const again = cell ? this.startCell(id, cell.r, cell.c) : this.startBox(id);
+    if (again && f.box) f.box.ed.select(anchor, focus);
   }
 
   /** View > Ruler on or off (remembered). */

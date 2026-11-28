@@ -15,6 +15,11 @@ import { arialWidth } from '../src/text-metrics';
 import { editTabs, editTabStops } from '../src/ui/tabs-dialog';
 import { rulerGeometryOf } from '../src/ui/ruler';
 import type { TextRun } from '../src/model';
+import { readRtf, writeRtf } from '../src/io/rtf';
+import { readOdt, writeOdt } from '../src/io/odt';
+import { tocLines } from '../src/document/toc';
+import { listLines } from '../src/document/index-toa';
+import { styleOf } from '../src/document/document';
 
 const NSS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
@@ -93,6 +98,13 @@ describe('default tab stops in Word files', () => {
     expect(await settingsOut(newDocument())).toContain('<w:defaultTabStop w:val="720"/>');
   });
 
+  it('opens a Word file saved by an earlier version (its settings in that order) with its default tab stops', async () => {
+    const settings = '<w:zoom w:percent="100"/><w:defaultTabStop w:val="567"/><w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
+    const { doc } = await readDocx(wordFile(P, settings));
+    expect(doc.defaultTab).toBeCloseTo(567 / 20, 6);
+    expect(await settingsOut(doc)).toContain('<w:defaultTabStop w:val="567"/>');
+  });
+
   it('saves one set by hand, and lays the file\'s out where Word puts it', async () => {
     expect(await settingsOut({ ...newDocument(), defaultTab: 1.25 * CM })).toContain('<w:defaultTabStop w:val="709"/>');
     const { doc } = await readDocx(wordFile(P, '<w:defaultTabStop w:val="1440"/>'));
@@ -100,6 +112,70 @@ describe('default tab stops in Word files', () => {
     const f = new DocFile(doc);
     const l = f.layout().text.lines[0];
     expect(afterTab(l)).toBeCloseTo(72, 5);
+  });
+});
+
+describe('default tab stops in RTF and OpenDocument files', () => {
+  // RTF: \\deftabN, the default tab width in twips, 720 when not given (RTF 1.5 specification,
+  // Document Formatting Properties: https://techshelps.github.io/MSDN/SPECS/newrtf/documentformattingproperties.htm)
+  it('RTF: reads \\deftab and writes it back', async () => {
+    const rtf = '{\\rtf1\\ansi\\deff0\\deftab709 a\\tab b\\par}';
+    const { doc } = readRtf(u8(rtf));
+    expect(doc.defaultTab).toBeCloseTo(709 / 20, 6);
+    const out = strFromU8(await writeRtf(doc));
+    expect(out).toContain('\\deftab709');
+    expect(readRtf(await writeRtf({ ...newDocument(), defaultTab: 72 })).doc.defaultTab).toBe(72);
+    // 720 (and none) is Word's 0.5 in: not set, and not written
+    expect(readRtf(u8('{\\rtf1\\ansi\\deftab720 a\\par}')).doc.defaultTab).toBeUndefined();
+    expect(strFromU8(await writeRtf(newDocument()))).not.toContain('\\deftab');
+  });
+
+  // OpenDocument: style:tab-stop-distance on style:paragraph-properties ([MS-OODF] 2.1.688,
+  // https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oodf/7edac324-0739-453d-ba38-9ae39fc62227),
+  // on the paragraphs' default style
+  it('ODT: writes the default tab stops on the paragraphs\' default style and reads them back', async () => {
+    const bytes = await writeOdt({ ...newDocument(), runs: [{ text: 'a\tb' }], defaultTab: 1.25 * CM });
+    const styles = strFromU8(unzipSync(bytes)['styles.xml']);
+    expect(styles).toMatch(/<style:default-style style:family="paragraph"><style:paragraph-properties style:tab-stop-distance="35.43pt"\/>/);
+    expect(readOdt(bytes).doc.defaultTab).toBeCloseTo(1.25 * CM, 2);
+    const plain = await writeOdt({ ...newDocument(), runs: [{ text: 'a' }] });
+    expect(strFromU8(unzipSync(plain)['styles.xml'])).not.toContain('tab-stop-distance');
+    expect(readOdt(plain).doc.defaultTab).toBeUndefined();
+  });
+});
+
+describe('default tab stops in contents, indexes and boxes', () => {
+  it('a contents line\'s tab after a heading\'s number goes to the document\'s default tab stop', () => {
+    const st = styleOf(newDocument(), {});
+    const entries = [{ level: 1, text: 'Results', para: 0, num: 'A.' }];
+    const shift = (tab?: number) => {
+      const l = tocLines(entries, () => '1', st, 1, 400, measure, undefined, true, undefined, true, tab)[0];
+      return l.pieces.find((g) => g.text.includes('Results'))!.x - l.pieces[0].x;
+    };
+    expect(shift()).toBeCloseTo(36, 3);
+    expect(shift(72)).toBeCloseTo(72, 3);
+  });
+
+  it('an index line takes the default tab stop', () => {
+    const st = styleOf(newDocument(), {});
+    // (the first tab goes to the hanging indent, a stop of its own; the second to a default stop)
+    const items = [{ level: 1, text: 'a\tb\tc', pages: [] }];
+    const at = (tab?: number) => {
+      const l = listLines(items as never, st, 1, 400, measure, '', false, tab)[0];
+      const c = l.pieces.find((g) => g.text.includes('c'))!;
+      return c.x - l.x;
+    };
+    expect(at()).toBeCloseTo(36, 3);
+    expect(at(72)).toBeCloseTo(72, 3);
+  });
+
+  it('a text box being typed into is laid out with the document\'s default tab stops, before the page is', () => {
+    const f = new DocFile(docOf([{ font: 'Arial', size: 11, text: 'x' }]));
+    f.layout();
+    f.ed.update({ ...f.t, defaultTab: 72 }, 'tabs');
+    // (the page not laid out again yet)
+    const lay = f.layouter.boxText(f.t, [{ font: 'Arial', size: 11, text: '\tb' }], undefined, 300);
+    expect(afterTab(lay.lines[0])).toBeCloseTo(72, 3);
   });
 });
 
@@ -130,6 +206,16 @@ describe('Default tab stops in the Tabs window', () => {
     const r = await got;
     expect(r?.stops).toEqual([{ pos: 72, kind: 'left' }]);
     expect(r?.defaultTab).toBeCloseTo(2 * CM, 6);
+  });
+
+  it('turns away a default tab stop under 0.01 in', async () => {
+    const got = editTabs([], 36);
+    box().value = '0.001 in';
+    ok();
+    expect(document.querySelector('dialog.tabs-dialog .tabs-status')!.textContent).toContain('0.01 in');
+    box().value = '0.01 in';
+    ok();
+    expect((await got)?.defaultTab).toBeCloseTo(0.72, 6);
   });
 
   it('has no box where there is no document (the SI preview\'s paragraphs)', async () => {

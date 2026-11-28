@@ -116,6 +116,31 @@ describe('clicks and Up and Down at such a line end', () => {
   });
 });
 
+describe('typing, Undo and Redo at such a line end', () => {
+  it('a hyphen typed over a space at a line end leaves the caret after it, on that line', () => {
+    const ed = make('bromo chloroethanes', W('bromo-chloroethanes') - 1);
+    expect(lines(ed)).toEqual(['bromo ', 'chloroethanes']);
+    ed.select(5, 6);
+    ed.type('-');
+    expect(lines(ed)).toEqual(['bromo-', 'chloroethanes']);
+    expect([ed.focus, ed.caret().line]).toEqual([6, 0]);
+    ed.undo();
+    expect(ed.text).toBe('bromo chloroethanes');
+    ed.redo();
+    expect([ed.focus, ed.caret().line]).toEqual([6, 0]);
+  });
+
+  it('Undo puts the caret back on the line it was on', () => {
+    const ed = make('bromo-chloroethanes', W('bromo-chloroethanes') - 1);
+    ed.setCaret(0);
+    ed.move('lineEnd', false);
+    ed.toggle('bold'); // (nothing selected: for what is typed next)
+    ed.type('x');
+    ed.undo();
+    expect([ed.focus, ed.caret().line]).toEqual([6, 0]);
+  });
+});
+
 describe('in a document', () => {
   it('End and clicks past the end of each line broken after a hyphen keep the caret on that line', () => {
     const d = newDocument();

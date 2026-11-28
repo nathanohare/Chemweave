@@ -28,6 +28,8 @@ export function editTabs(current: readonly TabStop[], defaultTab: number): Promi
 
 /** Longest default tab stop Word takes (w:defaultTabStop up to 31680 twentieths of a point: 22 in). */
 const MAX_DEFAULT_TAB = 1584;
+/** Shortest default tab stop taken here: 0.01 in (a Word file keeps twentieths of a point). */
+const MIN_DEFAULT_TAB = 0.72;
 
 function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined): Promise<{ stops: TabStop[]; defaultTab?: number } | null> {
   return new Promise((resolve) => {
@@ -161,7 +163,7 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
       if (!deflt || defaultTab === undefined) return null;
       if (deflt.value.trim() === `${showLength(defaultTab, 'in')} in` || deflt.value.trim() === showLength(defaultTab, 'in')) return defaultTab;
       const v = parseLength(deflt.value, 'in');
-      return v !== null && v > 0 && v <= MAX_DEFAULT_TAB ? v : null;
+      return v !== null && v >= MIN_DEFAULT_TAB - 1e-9 && v <= MAX_DEFAULT_TAB ? v : null;
     };
     // OK sets what is typed in the box first, as Word does
     form.addEventListener('submit', (e) => {
@@ -169,7 +171,7 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
       if (!set()) return;
       if (deflt) {
         const v = defaultTyped();
-        if (v === null) { status.textContent = 'Type a default tab stop above 0 and up to 22 in, such as 0.5 or 1.25 cm.'; deflt.focus(); return; }
+        if (v === null) { status.textContent = 'Type a default tab stop from 0.01 in to 22 in, such as 0.5 or 1.25 cm.'; deflt.focus(); return; }
         result = { stops, defaultTab: v };
       } else result = { stops };
       d.close();

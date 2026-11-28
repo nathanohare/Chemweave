@@ -12,6 +12,7 @@ import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-bu
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
+import { defaultTabTwips } from './docx-settings';
 import { coveringCell } from '../table';
 import { listMarkers } from '../text/paragraphs';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -102,6 +103,8 @@ class RtfReader {
   private ps: ParaState = {};
   private defaultFont = 0;
   private page: Partial<DocText['page']> = {};
+  /** \deftab: the default tab stops apart (points), when not 0.5 in. */
+  private defaultTab: number | undefined;
   // the destination being collected
   private fontNum = 0;
   private name = '';
@@ -141,7 +144,7 @@ class RtfReader {
     }
     this.flushTable();
     const page = { ...this.b.doc.page, ...this.page };
-    return { doc: this.b.finish({ page }), warnings: [...this.warnings] };
+    return { doc: this.b.finish({ page, ...(this.defaultTab !== undefined ? { defaultTab: this.defaultTab } : {}) }), warnings: [...this.warnings] };
   }
 
   private groupOpened(): void {
@@ -362,6 +365,9 @@ class RtfReader {
       case 'margr': this.page.right = (n ?? 1440) / TWIP; return;
       case 'margt': this.page.top = (n ?? 1440) / TWIP; return;
       case 'margb': this.page.bottom = (n ?? 1440) / TWIP; return;
+      // the default tab width in twips, 720 when not given (RTF 1.5 specification, Document
+      // Formatting Properties: https://techshelps.github.io/MSDN/SPECS/newrtf/documentformattingproperties.htm)
+      case 'deftab': this.defaultTab = n !== null && n > 0 && n <= 31680 && n !== 720 ? n / TWIP : undefined; return;
       case 'pngblip': if (this.pict) this.pict.type = 'image/png'; return;
       case 'jpegblip': if (this.pict) this.pict.type = 'image/jpeg'; return;
       case 'emfblip': case 'wmetafile': case 'macpict': case 'dibitmap': case 'wbitmap': if (this.pict) this.pict.type = 'other'; return;
@@ -556,7 +562,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   const w = new RtfWriter(t, deps);
   const body = await w.body();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n{\\*\\generator Chemweave;}\n` +
-    `\\paperw${twip(t.page.w)}\\paperh${twip(t.page.h)}\\margl${twip(t.page.left)}\\margr${twip(t.page.right)}\\margt${twip(t.page.top)}\\margb${twip(t.page.bottom)}\n${body}}`;
+    `${t.defaultTab !== undefined ? `\\deftab${defaultTabTwips(t.defaultTab)}` : ''}\\paperw${twip(t.page.w)}\\paperh${twip(t.page.h)}\\margl${twip(t.page.left)}\\margr${twip(t.page.right)}\\margt${twip(t.page.top)}\\margb${twip(t.page.bottom)}\n${body}}`;
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
   return out;

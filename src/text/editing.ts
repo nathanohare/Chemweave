@@ -30,7 +30,8 @@ export interface RichText {
 /** Indent added by each press of Tab in a paragraph that isn't in a list (points). */
 export const INDENT_STEP = 18;
 
-interface Snap { t: RichText; anchor: number; focus: number }
+/** A step of Undo: the text, the selection, and whether the caret was at the end of its line (TextEditing.upstream). */
+interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean }
 
 export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' | 'lineStart' | 'lineEnd' | 'textStart' | 'textEnd';
 
@@ -211,7 +212,7 @@ export class TextEditing {
       return;
     }
     this.lastKind = { kind, time: now, at };
-    this.pushStep({ t: this.t, anchor: this.anchor, focus: this.focus });
+    this.pushStep({ t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
   }
 
   /** A step of Undo made by a command that changed nothing, made after all if a change follows it. */
@@ -230,15 +231,17 @@ export class TextEditing {
       // a command that changes nothing (Decrease Indent at no indent, a look already set) makes no
       // step of Undo, so Undo never seems to do nothing; a change it goes on to make (kind null)
       // still gets a step of its own (it is not added to the step before, which is another command's)
-      if (sameText(this.t, t)) this.held = { t: this.t, anchor: this.anchor, focus: this.focus };
+      if (sameText(this.t, t)) this.held = { t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream };
       else { this.held = null; this.snapshot(kind, focus); }
     } else if (this.held) {
       if (!sameText(this.t, t)) { this.pushStep(this.held); this.held = null; }
     }
     this.t = t;
     this.anchor = anchor;
-    // (after typing, the caret stays after what was typed, at the end of its line where it wraps there)
-    if (focus !== this.focus) this.upstream = kind === 'type';
+    // (after typing, the caret stays after what was typed, at the end of its line where it wraps
+    // there; another change that moves the caret leaves it at the start of the next line)
+    if (kind === 'type') this.upstream = true;
+    else if (focus !== this.focus) this.upstream = false;
     this.focus = focus;
     this.pending = null;
     this.goalX = null;
@@ -760,7 +763,7 @@ export class TextEditing {
     if (!s || s !== step || !same(s.t)) return false;
     this.undoStack.pop();
     this.lastKind = { kind: '', time: 0, at: -1 };
-    if (redo) this.redoStack.push({ t: redo, anchor: this.anchor, focus: this.focus });
+    if (redo) this.redoStack.push({ t: redo, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
     return true;
   }
 
@@ -772,11 +775,11 @@ export class TextEditing {
     const s = from.pop();
     if (!s) return;
     if (this.guard && !this.guard(this.t, s.t)) { from.push(s); this.refused(); return; }
-    to.push({ t: this.t, anchor: this.anchor, focus: this.focus });
+    to.push({ t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
     this.t = s.t;
     this.anchor = s.anchor;
     this.focus = s.focus;
-    this.upstream = false;
+    this.upstream = !!s.upstream;
     this.lastKind = { kind: '', time: 0, at: -1 };
     this.pending = null;
     this.goalX = null;

@@ -61,7 +61,7 @@ export const TOC_INDENT = 11;
  * The contents' lines, laid out `wrap` wide from the origin: each heading's text (wrapping short
  * of the page numbers), then dots and its page number at the right of its last line.
  */
-export function tocLines(entries: TocEntry[], pageOf: (para: number) => string, st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty = EMPTY_TOC, spaced = true, levelStyle?: (level: number) => NamedStyle | undefined, links = true): LaidLine[] {
+export function tocLines(entries: TocEntry[], pageOf: (para: number) => string, st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty = EMPTY_TOC, spaced = true, levelStyle?: (level: number) => NamedStyle | undefined, links = true, defaultTab?: number): LaidLine[] {
   const base = { font: st.font, size: st.size };
   if (!entries.length) {
     return layoutText({ runs: [{ ...base, italic: true, color: '#8a8f98', text: empty }], paras: [{ line }], justify: 'left', wrap, boxes: true }, st.size, measure).lines;
@@ -89,7 +89,8 @@ export function tocLines(entries: TocEntry[], pageOf: (para: number) => string, 
     const before = own ? own.spaceBefore : spaced && e.level === 1 && entries.length > 1 ? 0.25 * st.size : 0;
     return { indent: (own ? own.indent : (e.level - 1) * TOC_INDENT), indentRight: keep, line, spaceBefore: i === 0 && own ? 0 : before };
   });
-  const lay = layoutText({ runs, paras, justify: 'left', wrap, boxes: true }, st.size, measure);
+  // (a number's tab, as the document's other tabs, goes to the next default tab stop)
+  const lay = layoutText({ runs, paras, justify: 'left', wrap, boxes: true, ...(defaultTab ? { defaultTab } : {}) }, st.size, measure);
   // (close dots, as Word's dot leader draws them)
   const unit = '.';
   const lines = lay.lines.map((l) => ({ ...l, pieces: [...l.pieces] }));
