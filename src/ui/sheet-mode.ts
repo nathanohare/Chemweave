@@ -1580,7 +1580,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet!;
     if (s.frozen.rows) {
-      const back = v.keepPlaceForFreeze(0, s.frozen.left ?? 0, 0, s.frozen.cols);
+      const back = v.keepPlaceForFreeze(0, s.frozen.cols);
       this.edit('Unfreeze', (sh) => sh.setFrozen(0, sh.frozen.cols, 0, sh.frozen.left ?? 0));
       back();
       return;
@@ -1591,7 +1591,7 @@ export class SheetMode {
     const vt = v.viewTopLeft().r;
     const top = rows > vt ? vt : 0;
     if (!v.roomToFreeze(rows, s.frozen.cols, top, s.frozen.left ?? 0)) { this.host.flash(`Freezing rows ${top + 1}–${rows} would fill the window with frozen rows. Try Split, or Freeze Top Row, instead.`, 8000); return; }
-    const place = v.keepPlaceForFreeze(top, s.frozen.left ?? 0, rows, s.frozen.cols);
+    const place = v.keepPlaceForFreeze(rows, s.frozen.cols);
     this.edit('Freeze header row', (sh) => { sh.setSplit(null); sh.setFrozen(rows, sh.frozen.cols, top, sh.frozen.left ?? 0); });
     place();
     this.host.flash(rows - top === 1 ? `Row ${rows} stays in view as you scroll.` : `Rows ${top + 1}–${rows} stay in view as you scroll.`);

@@ -26,27 +26,63 @@ const isHidden = (s: Sheet, axis: Axis, i: number) => (axis === 'row' ? s.hidden
 const setHidden = (s: Sheet, axis: Axis, i: number, on: boolean) => (axis === 'row' ? s.setRowHidden(i, on) : s.setColHidden(i, on));
 const summaryBefore = (s: Sheet, axis: Axis) => !!(axis === 'row' ? s.outline?.summaryAbove : s.outline?.summaryLeft);
 const foldedOf = (s: Sheet, axis: Axis) => (axis === 'row' ? s.rowFolded : s.colFolded);
-const setFolded = (s: Sheet, axis: Axis, i: number, on: boolean) => (axis === 'row' ? s.setRowFolded(i, on) : s.setColFolded(i, on));
+const putFolded = (s: Sheet, axis: Axis, i: number, bits: number) => (axis === 'row' ? s.setRowFolded(i, bits) : s.setColFolded(i, bits));
+const bit = (level: number) => 1 << level;
+function setFolded(s: Sheet, axis: Axis, g: { button: number; level: number }, on: boolean): void {
+  const was = foldedOf(s, axis).get(g.button) ?? 0;
+  putFolded(s, axis, g.button, on ? was | bit(g.level) : was & ~bit(g.level));
+}
 
-/** Whether the group whose summary row (column) is `button` was folded with Hide Detail (Excel's collapsed). */
-export const isFolded = (s: Sheet, axis: Axis, button: number): boolean => foldedOf(s, axis).has(button);
+/** A summary row (column) marked collapsed in a file, before it is known which of its groups that is (see settleFolded). */
+export const FOLDED_ANY = 0xff;
 
-/** Folded marks left on rows (columns) that are no longer the summary of a group go. */
+/** Whether a group was folded with Hide Detail (Excel's collapsed on its summary row). */
+export const isFolded = (s: Sheet, axis: Axis, g: { button: number; level: number }): boolean => !!((foldedOf(s, axis).get(g.button) ?? 0) & bit(g.level));
+
+/** Folded marks only for groups there are: those on rows (columns) no longer a summary, or for levels no group there has, go. */
 function tidyFolded(s: Sheet, axis: Axis): void {
   const folded = foldedOf(s, axis);
   if (!folded.size) return;
-  const buttons = new Set(outlineGroups(s, axis).map((g) => g.button));
-  for (const i of [...folded.keys()]) if (!buttons.has(i)) setFolded(s, axis, i, false);
+  const levels = new Map<number, number>();
+  for (const g of outlineGroups(s, axis)) levels.set(g.button, (levels.get(g.button) ?? 0) | bit(g.level));
+  for (const [i, bits] of [...folded]) {
+    const keep = bits === FOLDED_ANY ? bits : bits & (levels.get(i) ?? 0);
+    if (keep !== bits) putFolded(s, axis, i, keep);
+  }
+}
+
+/** Outline Settings: summary rows above or below, columns left or right; the folded marks move to the groups' new summaries. */
+export function setSummaryPlaces(s: Sheet, o: OutlineSettings | null): void {
+  const was = { row: outlineGroups(s, 'row').filter((g) => isFolded(s, 'row', g)), col: outlineGroups(s, 'col').filter((g) => isFolded(s, 'col', g)) };
+  s.setOutline(o);
+  for (const axis of ['row', 'col'] as Axis[]) {
+    for (const i of [...foldedOf(s, axis).keys()]) putFolded(s, axis, i, 0);
+    const now = outlineGroups(s, axis);
+    for (const g of was[axis]) {
+      const n = now.find((x) => x.level === g.level && x.from === g.from && x.to === g.to);
+      if (n) setFolded(s, axis, n, true);
+    }
+  }
 }
 
 /**
- * The folded marks of a sheet read from a file: only on the summaries of groups; and for a file
- * that marks none, from what is hidden (a group whose rows are all hidden while its summary shows).
+ * The folded marks of a sheet read from a file: a summary marked collapsed folds those of its
+ * groups whose rows are all hidden; and for a file that marks none, the groups whose rows are all
+ * hidden while their summary shows are folded.
  */
 export function settleFolded(s: Sheet, axis: Axis): void {
+  const folded = foldedOf(s, axis);
+  const groups = outlineGroups(s, axis);
+  const any = folded.size > 0;
+  for (const [i, bits] of [...folded]) {
+    if (bits !== FOLDED_ANY) continue;
+    let keep = 0;
+    for (const g of groups) if (g.button === i && g.collapsed) keep |= bit(g.level);
+    putFolded(s, axis, i, keep);
+  }
   tidyFolded(s, axis);
-  if (foldedOf(s, axis).size) return;
-  for (const g of outlineGroups(s, axis)) if (g.collapsed && !isHidden(s, axis, g.button)) setFolded(s, axis, g.button, true);
+  if (any) return;
+  for (const g of groups) if (g.collapsed && !isHidden(s, axis, g.button)) setFolded(s, axis, g, true);
 }
 
 /** The deepest level in use (0: no outline). */
@@ -86,7 +122,7 @@ export function clearOutline(s: Sheet, axis: Axis): void {
     setLevel(s, axis, i, 0);
     if (isHidden(s, axis, i)) setHidden(s, axis, i, false);
   }
-  for (const i of [...foldedOf(s, axis).keys()]) setFolded(s, axis, i, false);
+  for (const i of [...foldedOf(s, axis).keys()]) putFolded(s, axis, i, 0);
 }
 
 export interface OutlineGroup {
@@ -132,14 +168,18 @@ export function outlineGroups(s: Sheet, axis: Axis): OutlineGroup[] {
  * groups back as they were: those folded stay folded, those open show.
  */
 export function setCollapsed(s: Sheet, axis: Axis, g: OutlineGroup, collapse: boolean): void {
-  setFolded(s, axis, g.button, collapse);
+  const inner = outlineGroups(s, axis).filter((x) => x.level > g.level && x.from >= g.from && x.to <= g.to);
   if (collapse) {
+    // (an inner group marked folded whose rows were shown some other way, Unhide or a custom view, is open)
+    for (const x of inner) if (!x.collapsed && isFolded(s, axis, x)) setFolded(s, axis, x, false);
+    setFolded(s, axis, g, true);
     for (let i = g.from; i <= g.to; i++) setHidden(s, axis, i, true);
     return;
   }
-  const inner = outlineGroups(s, axis).filter((x) => x.level > g.level && x.from >= g.from && x.to <= g.to && x.button !== g.button && isFolded(s, axis, x.button));
+  setFolded(s, axis, g, false);
+  const folded = inner.filter((x) => isFolded(s, axis, x));
   for (let i = g.from; i <= g.to; i++) {
-    if (inner.some((x) => i >= x.from && i <= x.to)) continue;
+    if (folded.some((x) => i >= x.from && i <= x.to)) continue;
     setHidden(s, axis, i, false);
   }
 }
@@ -154,7 +194,7 @@ export function showLevel(s: Sheet, axis: Axis, n: number): void {
   for (const [i, lv] of levelsOf(s, axis)) setHidden(s, axis, i, lv >= n);
   // the groups at level n and deeper are folded, those above it open
   const groups = outlineGroups(s, axis);
-  for (const g of groups) setFolded(s, axis, g.button, groups.some((x) => x.button === g.button && x.level >= n));
+  for (const g of groups) setFolded(s, axis, g, g.level >= n);
 }
 
 /**

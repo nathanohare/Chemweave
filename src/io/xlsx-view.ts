@@ -74,7 +74,7 @@ export function outlineLevelAttrs(s: Sheet): string {
 }
 
 /** A row's (or column's) outline attributes: its level, and collapsed on the summary row of a folded group. */
-export function outlineAttrs(levels: Map<number, number>, hidden: Map<number, true>, folded: Map<number, true>, i: number, summaryBefore: boolean): string {
+export function outlineAttrs(levels: Map<number, number>, hidden: Map<number, true>, folded: Map<number, number>, i: number, summaryBefore: boolean): string {
   const lv = levels.get(i) ?? 0;
   return `${lv ? ` outlineLevel="${lv}"` : ''}${collapsedSummary(levels, hidden, folded, i, summaryBefore) ? ' collapsed="1"' : ''}`;
 }
@@ -84,10 +84,10 @@ export function outlineAttrs(levels: Map<number, number>, hidden: Map<number, tr
  * hidden, and the group was folded (Hide Detail), or its summary shows. An inner group that was
  * open when an outer one was folded over it isn't collapsed, though its rows are hidden.
  */
-export function collapsedSummary(levels: Map<number, number>, hidden: Map<number, true>, folded: Map<number, true>, i: number, summaryBefore: boolean): boolean {
+export function collapsedSummary(levels: Map<number, number>, hidden: Map<number, true>, folded: Map<number, number>, i: number, summaryBefore: boolean): boolean {
   // the details are next to the summary: below it when summaries are above, else above it
   const d = summaryBefore ? i + 1 : i - 1;
-  return (levels.get(d) ?? 0) > (levels.get(i) ?? 0) && hidden.has(d) && (folded.has(i) || !hidden.has(i));
+  return (levels.get(d) ?? 0) > (levels.get(i) ?? 0) && hidden.has(d) && (!!folded.get(i) || !hidden.has(i));
 }
 
 // ---------------------------------------------------------------- sparklines

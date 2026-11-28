@@ -146,6 +146,73 @@ describe('F248: Freeze Panes far down a long sheet', () => {
     expect(String(flash.mock.calls.at(-1)?.[0])).toContain('Freezing here would fill the window');
   });
 
+  const scrolled = () => {
+    const g = grid();
+    g.wb.edit('fill', () => { for (let r = 0; r < 500; r++) g.wb.sheets[0].setInput(r, 0, String(r)); });
+    const sc = (g.view as unknown as { scroller: HTMLElement }).scroller;
+    const priv = g.view as unknown as { layout(): void; growExtent(): void; firstVisibleRow(): number; extentRows: number; rows: { total: number }; paneScroll: Map<unknown, { top: number; left: number }> };
+    return { ...g, sc, priv };
+  };
+
+  it('scrolls on past the rows first laid out, with the rows above the frozen part out of sight', () => {
+    const { wb, view, data, sc, priv } = scrolled();
+    view.selectCell(204, 0);
+    sc.scrollTop = 200 * ROW;
+    data.freeze('cell');
+    expect(priv.firstVisibleRow()).toBe(204);
+    priv.layout();
+    const before = priv.extentRows;
+    // scrolled to the end of the scroll bar: the part that scrolls shows up to the last row laid out
+    sc.scrollTop = priv.rows.total - 200 * ROW - 600 + HH(view);
+    priv.growExtent();
+    expect(priv.extentRows).toBeGreaterThan(before);
+    expect(wb.sheets[0].frozen.top).toBe(200);
+  });
+
+  it('Undo and Redo of Freeze Panes keep the place on the screen', () => {
+    const { wb, view, data, sc } = scrolled();
+    view.selectCell(204, 0);
+    sc.scrollTop = 200 * ROW;
+    data.freeze('cell');
+    expect(sc.scrollTop).toBe(0);
+    wb.undo();
+    view.cellRect(0, 0);
+    expect(sc.scrollTop).toBe(200 * ROW);
+    wb.redo();
+    view.cellRect(0, 0);
+    expect(sc.scrollTop).toBe(0);
+    expect(view.cellRect(200, 0)!.y).toBe(HH(view));
+  });
+
+  it('Split on panes frozen from row 201 keeps showing from row 201', () => {
+    const { wb, view, data, sc, priv } = scrolled();
+    view.selectCell(204, 0);
+    sc.scrollTop = 200 * ROW;
+    data.freeze('cell');
+    data.toggleSplit();
+    expect(wb.sheets[0].frozen).toEqual({ rows: 0, cols: 0 });
+    expect(priv.paneScroll.get(wb.sheets[0])!.top).toBe(200 * ROW);
+  });
+
+  it('a cell at the top edge of the window freezes no rows', () => {
+    const { wb, view, data, sc, flash } = scrolled();
+    view.selectCell(200, 1);
+    sc.scrollTop = 200 * ROW;
+    data.freeze('cell');
+    expect(wb.sheets[0].frozen).toEqual({ rows: 0, cols: 1 });
+    expect(String(flash.mock.calls.at(-1)?.[0])).toBe('Frozen: column A stays in view as you scroll.');
+  });
+
+  it('Freeze Top Row freezes the top row in view', () => {
+    const { wb, view, data, sc } = scrolled();
+    view.selectCell(210, 0);
+    sc.scrollTop = 200 * ROW;
+    data.freeze('row');
+    expect(wb.sheets[0].frozen).toEqual({ rows: 201, cols: 0, top: 200 });
+    expect(view.cellRect(200, 0)!.y).toBe(HH(view));
+    expect(view.cellRect(201, 0)!.y).toBe(HH(view) + ROW);
+  });
+
   it('still freezes a few rows and columns', () => {
     const { wb, view, data } = grid();
     view.selectCell(3, 1);

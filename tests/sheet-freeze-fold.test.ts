@@ -15,7 +15,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, XlsxPictures } from '../src/io/xlsx';
 import { Package, REL } from '../src/io/ooxml';
-import { group, outlineGroups, setCollapsed, showLevel, isFolded } from '../src/sheet/outline';
+import { group, outlineGroups, setCollapsed, showLevel, isFolded, setSummaryPlaces } from '../src/sheet/outline';
 
 const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 const part = (bytes: Uint8Array, name: string) => strFromU8(unzipSync(bytes)[name]);
@@ -103,14 +103,14 @@ describe('Show Detail brings inner groups back as they were', () => {
     expect(hidden(wb)).toEqual([1, 2, 3, 4, 5, 6]);
     wb.edit('Show Detail', () => setCollapsed(wb.sheet, 'row', outer(wb), false));
     expect(hidden(wb)).toEqual([]);
-    expect(isFolded(wb.sheet, 'row', 7)).toBe(false);
+    expect(isFolded(wb.sheet, 'row', outer(wb))).toBe(false);
     // each one step
     wb.undo();
     expect(hidden(wb)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(isFolded(wb.sheet, 'row', 7)).toBe(true);
+    expect(isFolded(wb.sheet, 'row', outer(wb))).toBe(true);
     wb.undo();
     expect(hidden(wb)).toEqual([]);
-    expect(isFolded(wb.sheet, 'row', 7)).toBe(false);
+    expect(isFolded(wb.sheet, 'row', outer(wb))).toBe(false);
   });
 
   it('an inner group folded before stays folded', () => {
@@ -126,7 +126,7 @@ describe('Show Detail brings inner groups back as they were', () => {
   it('the 1 2 3 buttons fold the groups at that level and deeper', () => {
     const wb = grouped();
     wb.edit('Level', () => showLevel(wb.sheet, 'row', 1));
-    expect(isFolded(wb.sheet, 'row', 7) && isFolded(wb.sheet, 'row', 4)).toBe(true);
+    expect(isFolded(wb.sheet, 'row', outer(wb)) && isFolded(wb.sheet, 'row', inner(wb))).toBe(true);
     wb.edit('Show Detail', () => setCollapsed(wb.sheet, 'row', outer(wb), false));
     expect(hidden(wb)).toEqual([2, 3]);
     wb.edit('Level', () => showLevel(wb.sheet, 'row', 3));
@@ -140,6 +140,43 @@ describe('Show Detail brings inner groups back as they were', () => {
     wb.edit('Insert', () => wb.sheet.insertRows(0, 2));
     expect([...wb.sheet.rowFolded.keys()]).toEqual([6]);
     expect(inner(wb).button).toBe(6);
+    expect(isFolded(wb.sheet, 'row', inner(wb))).toBe(true);
+  });
+
+  it('two groups ending on the same row each keep their own state', () => {
+    // rows 2 to 11 (1 to 10) and rows 4 to 11 (3 to 10) inside them: both summaries are row 12 (11)
+    const wb = new Workbook();
+    wb.edit('Group', () => { group(wb.sheet, 'row', 1, 10); group(wb.sheet, 'row', 3, 10); });
+    expect(outer(wb).button).toBe(inner(wb).button);
+    wb.edit('Hide Detail', () => setCollapsed(wb.sheet, 'row', inner(wb), true));
+    wb.edit('Hide Detail', () => setCollapsed(wb.sheet, 'row', outer(wb), true));
+    wb.edit('Show Detail', () => setCollapsed(wb.sheet, 'row', outer(wb), false));
+    expect(hidden(wb)).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
+    // and the other way: the inner one open
+    const open = new Workbook();
+    open.edit('Group', () => { group(open.sheet, 'row', 1, 10); group(open.sheet, 'row', 3, 10); });
+    open.edit('Hide Detail', () => setCollapsed(open.sheet, 'row', outer(open), true));
+    open.edit('Show Detail', () => setCollapsed(open.sheet, 'row', outer(open), false));
+    expect(hidden(open)).toEqual([]);
+  });
+
+  it('an inner group whose rows were shown again some other way is open', () => {
+    const wb = grouped();
+    wb.edit('Hide Detail', () => setCollapsed(wb.sheet, 'row', inner(wb), true));
+    // Unhide Rows (or a custom view) shows them
+    wb.edit('Unhide', () => { wb.sheet.setRowHidden(2, false); wb.sheet.setRowHidden(3, false); });
+    wb.edit('Hide Detail', () => setCollapsed(wb.sheet, 'row', outer(wb), true));
+    wb.edit('Show Detail', () => setCollapsed(wb.sheet, 'row', outer(wb), false));
+    expect(hidden(wb)).toEqual([]);
+  });
+
+  it('Outline Settings moves the marks to the groups\' new summary rows', () => {
+    const wb = grouped();
+    wb.edit('Hide Detail', () => setCollapsed(wb.sheet, 'row', inner(wb), true));
+    wb.edit('Outline Settings', () => setSummaryPlaces(wb.sheet, { summaryAbove: true }));
+    expect(inner(wb).button).toBe(1);
+    expect(isFolded(wb.sheet, 'row', inner(wb))).toBe(true);
+    expect([...wb.sheet.rowFolded.keys()]).toEqual([1]);
   });
 
   it('writes collapsed only on the groups folded, and reads it back', async () => {
@@ -180,7 +217,7 @@ describe('Show Detail brings inner groups back as they were', () => {
   it('a file that marks no group collapsed: the groups hidden under a summary that shows are folded', async () => {
     const file = excelBook('<sheetData><row r="2" hidden="1" outlineLevel="1"/><row r="3" hidden="1" outlineLevel="1"/><row r="4"><c r="A4"><v>1</v></c></row></sheetData>');
     const { book } = await readXlsx(file);
-    expect(isFolded(book.sheet, 'row', 3)).toBe(true);
+    expect(isFolded(book.sheet, 'row', outlineGroups(book.sheet, 'row')[0])).toBe(true);
     expect(await sheetXml(book)).toMatch(/<row r="4" collapsed="1"/);
   });
 

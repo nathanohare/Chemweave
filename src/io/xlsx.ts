@@ -69,7 +69,7 @@ import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOl
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
 import { maxOf } from './min-max';
 import { notAfter } from '../regex-behind';
-import { settleFolded } from '../sheet/outline';
+import { settleFolded, FOLDED_ANY } from '../sheet/outline';
 export { applyTint };
 
 /** Pictures of structures for Excel (the app draws them; tests use stand-ins). */
@@ -1756,7 +1756,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (st) s.setColStyle(c, st);
           const lv = Number(col.getAttribute('outlineLevel') ?? 0);
           if (lv > 0) s.setColLevel(c, lv);
-          if (isOn(col.getAttribute('collapsed'))) s.setColFolded(c, true);
+          if (isOn(col.getAttribute('collapsed'))) s.setColFolded(c, FOLDED_ANY);
         }
       }
 
@@ -1792,7 +1792,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const lv = Number(row.getAttribute('outlineLevel') ?? 0);
         if (lv > 0) s.setRowLevel(r, lv);
         // a folded group's summary row (18.3.1.73 row@collapsed)
-        if (isOn(row.getAttribute('collapsed'))) s.setRowFolded(r, true);
+        if (isOn(row.getAttribute('collapsed'))) s.setRowFolded(r, FOLDED_ANY);
         let colNo = -1;
         for (const c of kids(row, 'c')) {
           const at = c.getAttribute('r') ? parseRange(c.getAttribute('r')!) : null;

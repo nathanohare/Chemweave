@@ -894,16 +894,23 @@ export class SheetData {
     if (how === 'cell') {
       ({ rows, cols, top, left } = v.freezePlace());
       if (!rows && !cols) { this.host.flash('Select the cell below the rows and right of the columns to keep in view, then Freeze Panes.', 6000); return; }
-    } else if (how === 'row') rows = 1;
-    else if (how === 'col') cols = 1;
+    } else if (how === 'row') {
+      // (as Excel: the top row in view, and the column in view at the left)
+      top = v.viewTopLeft().r;
+      rows = top + 1;
+    } else if (how === 'col') {
+      left = v.viewTopLeft().c;
+      cols = left + 1;
+    }
     // (a cell out of view above the window freezes from row 1, which may leave no room to scroll)
     if (!v.roomToFreeze(rows, cols, top, left)) { this.host.flash('Freezing here would fill the window with frozen rows and columns. Scroll so the cell is in view, select a cell higher in the window, then Freeze Panes, or use Split.', 8000); return; }
-    const place = v.keepPlaceForFreeze(top, left, rows, cols);
+    const place = v.keepPlaceForFreeze(rows, cols);
     this.host.edit(how === 'off' ? 'Unfreeze Panes' : 'Freeze Panes', (sh) => { sh.setSplit(null); sh.setFrozen(rows, cols, top, left); });
     place();
     if (how === 'off') { this.host.flash('Panes unfrozen.'); return; }
-    const what = [rows ? (rows - top === 1 ? `row ${top + 1}` : `rows ${top + 1}–${rows}`) : '', cols ? (cols - left === 1 ? `column ${colName(left)}` : `columns ${colName(left)}–${colName(cols - 1)}`) : ''].filter(Boolean).join(' and ');
-    this.host.flash(`Frozen: ${what} stay in view as you scroll.`);
+    const parts = [rows ? (rows - top === 1 ? `row ${top + 1}` : `rows ${top + 1}–${rows}`) : '', cols ? (cols - left === 1 ? `column ${colName(left)}` : `columns ${colName(left)}–${colName(cols - 1)}`) : ''].filter(Boolean);
+    const one = parts.length === 1 && !/^(rows|columns) /.test(parts[0]);
+    this.host.flash(`Frozen: ${parts.join(' and ')} ${one ? 'stays' : 'stay'} in view as you scroll.`);
   }
 
   /** View > Sheet > Split: split the window above and left of the active cell into panes that scroll on their own (again to take it away). */

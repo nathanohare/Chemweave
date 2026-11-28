@@ -138,10 +138,10 @@ export interface NamedCellStyle {
   apply: string;
 }
 
-/** The macros of an .xlsm workbook, as its file held them. */
 /** Frozen panes (see Sheet.frozen). */
 export interface Frozen { rows: number; cols: number; top?: number; left?: number }
 
+/** The macros of an .xlsm workbook, as its file held them. */
 export interface Macros {
   /** xl/vbaProject.bin. */
   project: Uint8Array;
@@ -441,11 +441,12 @@ export class Sheet {
   rowLevels = new Map<number, number>();
   colLevels = new Map<number, number>();
   /**
-   * Hide Detail: the summary rows and columns of groups folded away (Excel's collapsed), kept
-   * while an outer group is folded too, so Show Detail on it brings the inner groups back as they were.
+   * Hide Detail: the groups folded away, by their summary row (column), as bits by level (1 << level:
+   * groups at two levels can share a summary row). Excel's collapsed. Kept while an outer group is
+   * folded too, so Show Detail on it brings the inner groups back as they were.
    */
-  rowFolded = new Map<number, true>();
-  colFolded = new Map<number, true>();
+  rowFolded = new Map<number, number>();
+  colFolded = new Map<number, number>();
   /** Where the summary rows and columns of the outline are (null: below and to the right, Excel's default). */
   outline: OutlineSettings | null = null;
   /** Insert > Sparklines: little charts in cells. */
@@ -902,13 +903,13 @@ export class Sheet {
     this.put('colLevels', this.colLevels, col, level > 0 ? Math.min(7, level) : undefined);
   }
 
-  /** Mark the group whose summary row (column) this is as folded, or not. */
-  setRowFolded(row: number, on: boolean): void {
-    this.put('rowFolded', this.rowFolded, row, on ? true : undefined);
+  /** Mark the groups whose summary row (column) this is as folded, as bits by level (0: none). */
+  setRowFolded(row: number, levels: number): void {
+    this.put('rowFolded', this.rowFolded, row, levels || undefined);
   }
 
-  setColFolded(col: number, on: boolean): void {
-    this.put('colFolded', this.colFolded, col, on ? true : undefined);
+  setColFolded(col: number, levels: number): void {
+    this.put('colFolded', this.colFolded, col, levels || undefined);
   }
 
   setPivots(list: PivotTable[]): void {

@@ -7,7 +7,7 @@ import { ToolWindow } from './tool-window';
 import type { Sheet } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName } from '../sheet/refs';
 import {
-  group, ungroup, clearOutline, autoOutline, outlineGroups, setCollapsed, addSubtotals, removeSubtotals, SUBTOTAL_FUNCTIONS,
+  group, ungroup, clearOutline, autoOutline, outlineGroups, setCollapsed, setSummaryPlaces, addSubtotals, removeSubtotals, SUBTOTAL_FUNCTIONS,
   type Axis, type OutlineGroup,
 } from '../sheet/outline';
 
@@ -132,7 +132,7 @@ export class SheetOutline {
     w.actions('OK', () => {
       this.host.edit('Outline Settings', (sh) => {
         const o = { summaryAbove: below.checked ? undefined : true, summaryLeft: right.checked ? undefined : true };
-        sh.setOutline(o.summaryAbove || o.summaryLeft ? o : null);
+        setSummaryPlaces(sh, o.summaryAbove || o.summaryLeft ? o : null);
         const v = { ...sh.viewOpts, outlineSymbols: symbols.checked ? undefined : false as const };
         sh.setViewOpts(v);
       });
