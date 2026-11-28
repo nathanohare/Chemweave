@@ -35,6 +35,38 @@ describe('compareDrawings', () => {
     expect(back.just).toBe('left');
   });
 
+  it('keeps a label direction set by hand that is the way it runs by itself', () => {
+    const d = small();
+    const o = [...d.atoms.values()].find((t) => t.z === 8)!;
+    // the O at the right end runs right by itself; set to run right by hand, it must stay set
+    d.bulk(() => d.updateAtom(o.id, { just: 'right' }));
+    const back = copy(d);
+    expect([...back.atoms.values()].find((t) => t.z === 8)!.just).toBe('right');
+    expect(real(compareDrawings(d, back))).toEqual([]);
+  });
+
+  it('reads a one-letter label back automatic, whichever way it ran', () => {
+    // an ether O and an F at each end: one letter is written the same both ways round
+    const d = new Doc();
+    d.bulk(() => {
+      const f1 = d.addAtom(86, 100, 9), c = d.addAtom(100, 108), o = d.addAtom(114, 100, 8), c2 = d.addAtom(128, 108), f2 = d.addAtom(142, 100, 9);
+      d.addBond(f1.id, c.id); d.addBond(c.id, o.id); d.addBond(o.id, c2.id); d.addBond(c2.id, f2.id);
+    });
+    const back = copy(d);
+    expect([...back.atoms.values()].filter((t) => t.z !== 6).map((t) => t.just ?? 'auto')).toEqual(['auto', 'auto', 'auto']);
+  });
+
+  it('keeps a label left on its own after reopening an atom: it saves as an atom again', () => {
+    const d = new Doc();
+    d.bulk(() => { const c = d.addAtom(86, 108); const a = d.addAtom(100, 100, 6, { label: 'OMe' }); d.addBond(c.id, a.id); });
+    const back = copy(d);
+    // (the reopened drawing keeps its file's XML: the node is patched, not written afresh)
+    back.bulk(() => { for (const id of [...back.bonds.keys()]) back.removeBond(id); });
+    const again = copy(back);
+    expect(again.captions.size).toBe(0);
+    expect([...again.atoms.values()].map((t) => t.label)).toContain('OMe');
+  });
+
   it('reads a lone label (OMe with no bonds) back as an atom, not as text', () => {
     const d = new Doc();
     d.bulk(() => { d.addAtom(100, 100, 6, { label: 'OMe' }); });

@@ -1536,10 +1536,12 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
       // program would run it by itself is automatic, so it turns again when the structure changes:
       // the justification is then only where the text sat when it was saved
       if (!atom.fixedDir && !atom.stacked && !atom.centred && (atom.just === 'left' || atom.just === 'right')) {
+        // (one letter is written the same whichever way it runs: the file can't say which)
+        if ([...text].length <= 1) atom.just = 'auto';
         const spec = labelSpec(atom.z, atom.label, atom.charge, atom.isotope, doc.valenceSum(atom.id), doc.degree(atom.id), !atom.hideCharge, !!atom.showCarbon);
         if (spec) {
           const look = { ...spec, ...labelLook(atom) }, dirs = labelBonds(doc, atom);
-          if (labelDir(look, dirs, atom.just) === labelDir(look, dirs, 'auto')) atom.just = 'auto';
+          if (atom.just !== 'auto' && labelDir(look, dirs, atom.just) === labelDir(look, dirs, 'auto')) atom.just = 'auto';
         }
       }
     }
