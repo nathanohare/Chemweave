@@ -1,3 +1,7 @@
+import { popupHost } from './popup-host';
+import { infoIcon } from './info-tip';
+import { parseAction } from '../editor/keymap';
+
 /**
  * Developer ▸ Inspect Element: point at any part of the window to see its standard UI name, the
  * label Chemweave gives it, where it sits, and its size and spacing (like a browser's Inspect
@@ -22,16 +26,26 @@ const quoted = (v: string): string => v.replace(/["\\]/g, '\\$&');
 
 const has = (el: Element, cls: string): boolean => el.classList.contains(cls);
 
+/** The arrow of a split button: a drop-down list, or a button that opens the choices. */
+function isSplitArrow(el: Element): boolean {
+  return el.tagName === 'SELECT' || has(el, 'rb-drop') || has(el, 'rb-fly-btn') || el.hasAttribute('aria-haspopup')
+    || /^[▾▼⌄]$/.test((el.textContent ?? '').trim());
+}
+
 /** The standard name of one element of the window. */
 export function classify(el: Element): UiPart {
   const tag = el.tagName.toLowerCase();
   const role = el.getAttribute('role') ?? '';
   const type = (el.getAttribute('type') ?? '').toLowerCase();
   const parent = el.parentElement;
+  if (role === 'menu') return P('Menu', 'A list of commands that drops down from a button or appears on right-click.');
   // Chemweave's own parts first: they carry classes and ids, not roles
   if (has(el, 'rb-split')) return P('Split Button', 'A button with an arrow beside it: the button runs the command, the arrow opens choices for it.');
-  if (parent && has(parent, 'rb-split') && tag === 'button') return P('Split Button (main part)', 'The part of a split button that runs the command straight away.');
-  if (parent && has(parent, 'rb-split')) return P('Split Button (arrow)', 'The arrow part of a split button: it opens the choices.');
+  if (parent && has(parent, 'rb-split')) {
+    return isSplitArrow(el)
+      ? P('Split Button (arrow)', 'The arrow part of a split button: it opens the choices.')
+      : P('Split Button (main part)', 'The part of a split button that runs the command straight away.');
+  }
   if (has(el, 'rb-launch')) return P('Dialog Box Launcher', 'The small arrow in the corner of a ribbon group that opens a window with all of that group\'s settings.');
   if (has(el, 'rb-group')) return P('Ribbon Group', 'A set of related commands on a ribbon tab, named underneath.');
   if (has(el, 'rb-label')) return P('Group Label', 'The name under a ribbon group.');
@@ -48,39 +62,47 @@ export function classify(el: Element): UiPart {
       ? P(`Side Panel (${where})`, 'The panel of Style, Analysis and other panes; it can float or dock at an edge (Office calls it a task pane).')
       : P(`Toolbox (${where})`, 'A movable palette of tools that can float or dock at an edge of the drawing.');
   }
-  if (has(el, 'tb-head')) return P('Title Bar', 'The strip along the top of a toolbox or panel: drag it to move the box.');
-  if (tag === 'aside') return P('Side Panel', 'A panel docked at the side of the window (Office calls it a task pane).');
-  if (tag === 'footer' || el.id === 'status') return P('Status Bar', 'The strip along the bottom of the window with readouts and view buttons.');
-  if (tag === 'header') return P('Title Bar and Menu Bar', 'The top strip with the menus, the Quick Access Toolbar and the window name.');
+  if (has(el, 'tb-head')) return P('Toolbox Title Bar', 'The strip along the top of a toolbox or panel: drag it to move the box.');
+  if (tag === 'aside' && parent === el.ownerDocument.body) return P('Side Panel', 'A panel docked at the side of the window (Office calls it a task pane).');
+  if (el.id === 'status') return P('Status Bar', 'The strip along the bottom of the window with readouts and view buttons.');
+  if (tag === 'header' && parent === el.ownerDocument.body) return P('Title Bar and Menu Bar', 'The top strip with the menus, the Quick Access Toolbar and the window name.');
   if (el.id === 'work') return P('Workspace', 'The main area where the document is shown.');
-  if (el.id === 'flash') return P('Toast', 'A short message that appears for a few seconds and goes away by itself.');
+  if (el.id === 'flash') return P('Toast', 'A short message that appears for a few seconds and goes away automatically.');
   if (tag === 'canvas') return P('Canvas', 'A drawing surface: what is on it is painted, not made of separate controls.');
+  if (has(el, 'sb-zoom') || el.id === 'slide-zoom') return P('Zoom Slider', 'Zoom out and in buttons around a slider that sets the zoom.');
   if (has(el, 'sb-views')) return P('View Buttons', 'A set of buttons that switch between views; one is on at a time.');
   if (has(el, 'welcome-card')) return P('Card', 'A boxed block of related content.');
   // standard controls
   if (tag === 'dialog') return el.hasAttribute('open') && el.matches(':modal')
-    ? P('Dialog Box (modal)', 'A window that must be closed before you can work in the rest of the program.')
+    ? P('Dialog Box (modal)', 'A window that must be closed before you can work in the rest of Chemweave.')
     : P('Dialog Box', 'A window of settings or a message.');
-  if (role === 'menu') return P('Menu', 'A list of commands that drops down from a button or appears on right-click.');
   if (role === 'menubar') return P('Menu Bar', 'The row of menu names.');
   if (role === 'menuitemcheckbox') return P('Menu Item (check)', 'A menu command that turns something on or off; a check mark shows when it is on.');
   if (role === 'menuitemradio') return P('Menu Item (option)', 'One of several menu choices of which only one can be on.');
   if (role === 'menuitem') return el.getAttribute('aria-haspopup') ? P('Submenu Item', 'A menu command that opens a further menu.') : P('Menu Item', 'One command in a menu.');
-  if (role === 'tab') return parent?.closest('.ribbon') ? P('Ribbon Tab', 'The name of one page of the ribbon; click to show its commands.') : P('Tab', 'One of a row of labels that switch which page is shown below.');
+  if (role === 'tab' || has(el, 'tab')) return el.closest('#tabs') ? P('Document Tab', 'The tab of one open file; click to show it.') : parent?.closest('.ribbon') && role === 'tab' ? P('Ribbon Tab', 'The name of one page of the ribbon; click to show its commands.') : P('Tab', 'One of a row of labels that switch which page is shown below.');
   if (role === 'tablist') return P('Tab Row', 'A row of tabs (WAI-ARIA: tab list).');
   if (role === 'tabpanel') return P('Tab Page', 'The content shown for the selected tab (WAI-ARIA: tab panel).');
   if (role === 'toolbar') return P('Toolbar', 'A row or column of command buttons.');
   if (role === 'tooltip') return P('Tooltip', 'A small label that appears on hover and disappears on its own; it cannot be clicked.');
-  if (role === 'listbox' || (tag === 'select' && (el as HTMLSelectElement).multiple)) return P('List Box', 'A visible list to pick one or more items from.');
+  if (role === 'listbox' || (tag === 'select' && (el as HTMLSelectElement).multiple)) return P('List Box', 'A visible list to choose one or more items from.');
   if (role === 'tree') return P('Tree View', 'A list of items that fold open and closed in levels.');
   if (role === 'grid' || tag === 'table') return P(role === 'grid' ? 'Grid' : 'Table', 'Rows and columns of cells.');
   if (role === 'radiogroup') return P('Option Group', 'A set of options of which only one can be on (WAI-ARIA: radio group).');
   if (role === 'status') return P('Status Message', 'Text that updates to say what is happening.');
   if (role === 'separator' || tag === 'hr') return P('Separator', 'A thin line that divides groups of commands.');
-  if (tag === 'select') return P('Drop-Down List', 'A box that opens a list to pick one value (also called a select or combo box).');
+  if (tag === 'select') return P('Drop-Down List', 'A box that opens a list to choose one value (also called a select or combo box).');
+  if (role === 'dialog' || role === 'alertdialog') return P('Dialog Box', 'A window of settings or a message.');
+  if (role === 'combobox') return P('Combo Box', 'A box to type in or choose from a list.');
+  if (role === 'switch') return P('Switch', 'An on/off control that takes effect at once.');
+  if (role === 'slider') return P('Slider', 'A handle dragged along a track to choose a value.');
+  if (role === 'checkbox') return P('Check Box', 'A box to check or clear; each one is independent.');
+  if (tag === 'summary') return P('Disclosure Button', 'Opens or folds a section below it.');
+  if (tag === 'details') return P('Disclosure Section', 'A section that folds open and closed.');
+  if ((el as HTMLElement).isContentEditable && !el.parentElement?.closest('[contenteditable]')) return P('Text Area', 'Text you can type in and edit in place.');
   if (tag === 'textarea') return P('Text Box (multiline)', 'A box to type several lines of text.');
   if (tag === 'input') {
-    if (type === 'checkbox') return el.getAttribute('role') === 'switch' ? P('Switch', 'An on/off control that takes effect at once.') : P('Check Box', 'A box to tick on or off; each one is independent.');
+    if (type === 'checkbox') return el.getAttribute('role') === 'switch' ? P('Switch', 'An on/off control that takes effect at once.') : P('Check Box', 'A box to check or clear; each one is independent.');
     if (type === 'radio') return P('Option Button', 'One choice of a set where only one can be on (also called a radio button).');
     if (type === 'range') return P('Slider', 'A handle dragged along a track to choose a value.');
     if (type === 'number') return P('Spin Box', 'A number box with up and down arrows (also called a stepper).');
@@ -89,7 +111,9 @@ export function classify(el: Element): UiPart {
     return P('Text Box', 'A box to type a value in (also called a text field).');
   }
   if (tag === 'button' || role === 'button') {
-    if (el.getAttribute('aria-haspopup') || /▾\s*$/.test(el.textContent ?? '')) return P('Menu Button', 'A button that opens a menu (also called a drop-down button).');
+    if (has(el, 'tb-fold')) return P('Collapse Button', 'Folds the box up to its title bar, or opens it again.');
+    const pop = el.getAttribute('aria-haspopup');
+    if ((pop && pop !== 'false') || /▾\s*$/.test(el.textContent ?? '')) return P('Menu Button', 'A button that opens a menu (also called a drop-down button).');
     if (el.hasAttribute('aria-pressed')) return P('Toggle Button', 'A button that stays pressed in while its setting is on.');
     const text = (el.textContent ?? '').trim();
     if (el.querySelector('svg, img') && !/[A-Za-z]{3}/.test(text)) return P('Icon Button', 'A button shown as a picture only; its name is in the tooltip.');
@@ -105,7 +129,9 @@ export function classify(el: Element): UiPart {
   if (tag === 'ul' || tag === 'ol' || role === 'list') return P('List', 'Items one under another.');
   if (tag === 'li' || role === 'listitem' || role === 'option') return P('List Item', 'One item in a list.');
   if (tag === 'p' || tag === 'span') return P('Text', 'Plain text.');
-  return P('Container', 'A box that holds other parts and lays them out.');
+  return el.id || el.hasAttribute('aria-label')
+    ? P('Panel', 'A named area that holds other parts and lays them out.')
+    : P('Container', 'A box that holds other parts and lays them out.');
 }
 
 /** First sentence of a tooltip, without the shortcut: "Bold (Ctrl+B): makes…" → "Bold". */
@@ -113,28 +139,48 @@ function shortTitle(t: string): string {
   return t.split(/[:.(\n]| – | — /)[0].trim();
 }
 
-/** The name Chemweave shows for this element (its label, tooltip or text), or ''. */
+/** The name Chemweave shows for this element (its label, tooltip or text), or '' when that only repeats what it is. */
 export function shownName(el: Element): string {
+  const n = rawName(el);
+  return n.toLowerCase() === classify(el).name.toLowerCase() ? '' : n;
+}
+
+function rawName(el: Element): string {
+  const tag = el.tagName.toLowerCase();
+  const role = el.getAttribute('role') ?? '';
+  // the words on screen first: what a person reads is what they will call it
+  if (['button', 'a', 'label', 'h1', 'h2', 'h3', 'h4', 'summary'].includes(tag) || /^menuitem|^tab$|^option$/.test(role)) {
+    const t = visibleText(el);
+    if (t && t.length <= 40 && /[A-Za-z]{2}/.test(t)) return t;
+  }
+  // a check box, drop-down list or text box is named by its label
+  const labels = (el as HTMLInputElement).labels;
+  if (labels?.length) { const t = visibleText(labels[0]); if (t) return t; }
   const aria = el.getAttribute('aria-label');
-  if (aria) return aria.trim();
+  if (aria && aria.length <= 40) return aria.trim();
   const by = el.getAttribute('aria-labelledby');
   if (by) {
     const t = by.split(/\s+/).map((id) => el.ownerDocument.getElementById(id)?.textContent?.trim() ?? '').join(' ').trim();
     if (t) return t;
   }
   if (has(el, 'rb-group')) return el.querySelector(':scope > .rb-label')?.textContent?.trim() ?? '';
-  const title = el.getAttribute('title');
-  if (title) return shortTitle(title);
-  const tag = el.tagName.toLowerCase();
+  if (has(el, 'tb-head')) return el.querySelector('.tb-title')?.textContent?.trim() ?? '';
   if (tag === 'dialog' || tag === 'section') {
     const h = el.querySelector('h1, h2, h3');
     if (h?.textContent) return h.textContent.trim();
   }
-  if (['button', 'a', 'label', 'h1', 'h2', 'h3', 'h4', 'kbd'].includes(tag) || /^menuitem|^tab$|^option$/.test(el.getAttribute('role') ?? '')) {
-    const t = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
-    if (t && t.length <= 40) return t;
-  }
+  const title = el.getAttribute('title');
+  if (title) { const t = shortTitle(title); if (t.length <= 40) return t; }
+  if (aria) return shortTitle(aria);
+  if (tag === 'kbd') return visibleText(el);
   return '';
+}
+
+/** The text on screen, without shortcut keys and arrows: "Cut" for "Cut Ctrl+X". */
+function visibleText(el: Element): string {
+  const c = el.cloneNode(true) as Element;
+  for (const k of Array.from(c.querySelectorAll('kbd, .shortcut, .mi-key, .key, svg, [aria-hidden="true"]'))) k.remove();
+  return (c.textContent ?? '').replace(/[▾▸›]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** The ribbon tab a ribbon panel belongs to, from its data-*-panel / data-*-tab pair. */
@@ -161,11 +207,13 @@ function placeOf(el: Element): string {
   }
   const tag = el.tagName.toLowerCase();
   if (tag === 'dialog') { const n = shownName(el); return n ? `the ${n} dialog box` : 'a dialog box'; }
-  if (tag === 'section' && el.parentElement?.closest('aside')) { const n = shownName(el); return n ? `the ${n} pane` : 'a pane'; }
+  if (tag === 'section' && !has(el, 'toolbox') && el.parentElement?.closest('aside, .toolbox[data-id="details"]')) { const n = shownName(el); return n ? `the ${n} pane` : 'a pane'; }
   if (has(el, 'toolbox')) return (el as HTMLElement).dataset.id === 'details' ? 'the Side Panel' : `the ${el.getAttribute('aria-label') ?? ''} toolbox`.replace('  ', ' ');
-  if (tag === 'aside') return 'the Side Panel';
-  if (tag === 'footer') return 'the status bar';
-  if (tag === 'header') return 'the title bar';
+  const shell = el.parentElement === el.ownerDocument.body;
+  if (tag === 'aside' && shell) return 'the Side Panel';
+  if (el.id === 'status') return 'the status bar';
+  if (tag === 'header' && shell) return 'the title bar';
+  if (el.id === 'tabs') return 'the document tabs';
   if (el.id === 'quick-bar') return 'the Quick Access Toolbar';
   if (el.id === 'tools') return 'the Toolbox';
   if (el.id === 'work') return 'the workspace';
@@ -184,14 +232,41 @@ export function placesOf(el: Element): { el: Element; text: string }[] {
 
 /** A selector that finds the element in the code (index.html or the TypeScript that builds it). */
 export function findSelector(el: Element): string {
-  if (el.id) return `#${el.id}`;
-  for (const a of Array.from(el.attributes)) {
-    if (/^data-(cmd|doc|sh|sl|tool|ds)$/.test(a.name) || /^data-[a-z]+-(tab|panel)$/.test(a.name)) return `[${a.name}="${a.value}"]`;
+  const doc = el.ownerDocument;
+  const count = (sel: string): number => { try { return doc.querySelectorAll(sel).length; } catch { return 0; } };
+  const own = compound(el);
+  if (own.startsWith('#') || count(own) === 1) return own;
+  // climb, naming each level, until the path finds only this element
+  const chain: string[] = [];
+  for (let cur: Element | null = el; cur && cur !== doc.body && cur !== doc.documentElement; cur = cur.parentElement) {
+    let c = compound(cur);
+    const parent = cur.parentElement;
+    if (!c.startsWith('#') && parent) {
+      const kind = Array.from(parent.children).filter((x) => x.tagName === cur!.tagName);
+      if (kind.length > 1 && count(`${c}`) > 1) c += `:nth-of-type(${kind.indexOf(cur) + 1})`;
+    }
+    chain.unshift(c);
+    const sel = chain.join(' > ');
+    if (count(sel) === 1) return sel;
+    if (c.startsWith('#')) break;
   }
-  const cls = Array.from(el.classList).filter((c) => !/^(on|active|open|sel|hover)$/.test(c));
-  const own = el.tagName.toLowerCase() + (cls.length ? '.' + cls.join('.') : '');
-  const anchor = el.parentElement?.closest('[id]');
-  return anchor ? `#${anchor.id} ${own}` : own;
+  return chain.join(' > ');
+}
+
+/** One level of a selector: the id, a command attribute, or the tag with its lasting classes. */
+function compound(el: Element): string {
+  if (el.id) return `#${cssId(el.id)}`;
+  for (const a of Array.from(el.attributes)) {
+    if (/^data-(cmd|doc|sh|sl|tool|ds|id)$/.test(a.name) || /^data-[a-z]+-(tab|panel)$/.test(a.name)) return `[${a.name}="${quoted(a.value)}"]`;
+  }
+  const cls = Array.from(el.classList).filter((c) => !/^(on|active|open|sel|hover|uii-on)$/.test(c) && /^[A-Za-z_-][\w-]*$/.test(c));
+  return el.tagName.toLowerCase() + (cls.length ? '.' + cls.join('.') : '');
+}
+
+/** An id for a selector: escaped where CSS.escape is there (every browser; not jsdom). */
+function cssId(id: string): string {
+  const css = (globalThis as { CSS?: { escape?: (s: string) => string } }).CSS;
+  return css?.escape ? css.escape(id) : id.replace(/[^\w-]/g, (c) => `\\${c}`);
 }
 
 /** Box sizes in CSS pixels, read from the computed style. */
@@ -215,15 +290,20 @@ export function boxSizes(el: Element): BoxSizes {
   return {
     width: Math.round(r.width * 10) / 10, height: Math.round(r.height * 10) / 10,
     margin: sides(cs, 'margin'), border: sides(cs, 'border', '-width'), padding: sides(cs, 'padding'),
-    gap: flexy && cs.gap && cs.gap !== 'normal' && cs.gap !== '0px' ? cs.gap : '',
-    font: `${px(cs.fontSize)} px ${cs.fontWeight === '400' ? '' : `weight ${cs.fontWeight} `}${cs.fontFamily.split(',')[0].replace(/["']/g, '').trim()}`.replace(/\s+/g, ' '),
+    gap: flexy && cs.gap && cs.gap !== 'normal' && cs.gap !== '0px' ? cs.gap.replace(/(\d)px/g, '$1 px') : '',
+    font: `${px(cs.fontSize)} px, ${cs.fontWeight === '400' ? '' : `weight ${cs.fontWeight}, `}${cs.fontFamily.split(',')[0].replace(/["']/g, '').trim()}`,
   };
 }
 
-const sideText = (v: [number, number, number, number]): string =>
-  v.every((x) => x === v[0]) ? `${v[0]}` : v[1] === v[3] && v[0] === v[2] ? `${v[0]} ${v[1]}` : v.join(' ');
+/** "4 px", "top and bottom 2 px, left and right 6 px", or each side by name. */
+export function sideText(v: [number, number, number, number]): string {
+  const [t, r, b, l] = v;
+  if (t === r && r === b && b === l) return `${t} px`;
+  if (t === b && r === l) return `top and bottom ${t} px, left and right ${r} px`;
+  return `top ${t} px, right ${r} px, bottom ${b} px, left ${l} px`;
+}
 
-/** The sentence Copy Description puts on the clipboard. */
+/** The description Copy Description puts on the clipboard. */
 export function describe(el: Element): string {
   const part = classify(el);
   const name = shownName(el);
@@ -231,7 +311,7 @@ export function describe(el: Element): string {
   const b = boxSizes(el);
   let s = `${part.name}${name ? ` "${name}"` : ''}`;
   if (places.length) s += ` in ${places.join(' of ')}`;
-  s += `. Find it with ${findSelector(el)}. Size ${b.width} × ${b.height} px; padding ${sideText(b.padding)} px; margin ${sideText(b.margin)} px`;
+  s += `. Find it with ${findSelector(el)}. Size ${b.width} × ${b.height} px; padding ${sideText(b.padding)}; margin ${sideText(b.margin)}`;
   if (b.gap) s += `; gap ${b.gap}`;
   return s + '.';
 }
@@ -243,7 +323,9 @@ const MINOR = new Set(['Text', 'Icon', 'Container', 'Label', 'Shortcut Key']);
  * from the element under the pointer to the nearest control or named container.
  */
 export function snapToPart(el: Element): Element {
-  let e: Element = el.closest('svg') ?? el;
+  const e: Element = el.closest('svg') ?? el;
+  const lab = e.closest('label');
+  if (lab && (lab as HTMLLabelElement).control) return (lab as HTMLLabelElement).control!;
   for (let p: Element | null = e; p && p !== p.ownerDocument.body; p = p.parentElement) {
     if (!MINOR.has(classify(p).name)) return p;
   }
@@ -259,6 +341,40 @@ export interface InspectorHooks {
   onStop?: () => void;
 }
 
+/** The developer tool a key-map entry starts ("command inspect-element"), or null. */
+export function devToolFor(bound: string | null | undefined): 'inspect-element' | 'annotate-window' | null {
+  if (!bound) return null;
+  const { verb, arg } = parseAction(bound);
+  return verb === 'command' && (arg === 'inspect-element' || arg === 'annotate-window') ? arg : null;
+}
+
+/** Pointer and mouse events: while inspecting, none reach the app. */
+export const POINTER_EVENTS = ['pointerdown', 'pointerup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'mousedown', 'mouseup', 'dragstart', 'touchstart', 'touchend'] as const;
+
+/** A field the person is typing in: the arrows and Ctrl+C there are theirs, not the inspector's. */
+export function isTypingTarget(t: EventTarget | null): boolean {
+  if (!(t instanceof Element)) return false;
+  if (t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return true;
+  return false;
+}
+
+/**
+ * Keep an overlay where it shows: in the topmost modal window when one is open (a window opened with
+ * showModal() sits above every z-index and makes the rest of the page inert), else in the page.
+ */
+export function keepOnTop(root: HTMLElement): MutationObserver {
+  const place = (): void => {
+    const host = popupHost();
+    if (root.parentElement !== host) host.append(root);
+    // the File page makes everything else inert while it is open; the overlay must stay usable
+    if (root.hasAttribute('inert')) root.removeAttribute('inert');
+  };
+  place();
+  const mo = new MutationObserver(place);
+  mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open', 'inert'] });
+  return mo;
+}
+
 export class UiInspector {
   private root: HTMLDivElement | null = null;
   private boxes: HTMLDivElement[] = [];
@@ -268,6 +384,8 @@ export class UiInspector {
   private pinned: Element | null = null;
   private raf = 0;
   private exact = false;
+  private last: { x: number; y: number } | null = null;
+  private host: MutationObserver | null = null;
   constructor(private hooks: InspectorHooks) {}
 
   get on(): boolean { return this.root !== null; }
@@ -295,28 +413,32 @@ export class UiInspector {
     this.card.setAttribute('role', 'dialog');
     this.card.setAttribute('aria-label', 'Inspect Element');
     root.append(this.tag, this.card);
-    document.body.append(root);
+    // the card's own clicks work, but go no further: the app's outside-click handlers never see them
+    for (const t of POINTER_EVENTS) root.addEventListener(t, stopHere);
     this.root = root;
+    this.host = keepOnTop(root);
     document.documentElement.classList.add('uii-on');
-    for (const t of ['pointerdown', 'pointerup', 'click', 'dblclick', 'contextmenu', 'mousedown', 'mouseup'] as const) window.addEventListener(t, this.swallow, true);
+    for (const t of POINTER_EVENTS) window.addEventListener(t, this.swallow, true);
     window.addEventListener('pointermove', this.move, true);
-    window.addEventListener('keydown', this.key, true);
     window.addEventListener('scroll', this.redraw, true);
     window.addEventListener('resize', this.redraw);
   }
 
   stop(): void {
     if (!this.root) return;
-    for (const t of ['pointerdown', 'pointerup', 'click', 'dblclick', 'contextmenu', 'mousedown', 'mouseup'] as const) window.removeEventListener(t, this.swallow, true);
+    for (const t of POINTER_EVENTS) window.removeEventListener(t, this.swallow, true);
     window.removeEventListener('pointermove', this.move, true);
-    window.removeEventListener('keydown', this.key, true);
     window.removeEventListener('scroll', this.redraw, true);
     window.removeEventListener('resize', this.redraw);
     cancelAnimationFrame(this.raf);
+    this.host?.disconnect();
+    this.host = null;
     this.root.remove();
     this.root = null;
     this.boxes = [];
     this.hovered = this.pinned = null;
+    this.exact = false;
+    this.last = null;
     document.documentElement.classList.remove('uii-on');
     this.hooks.onStop?.();
   }
@@ -328,6 +450,44 @@ export class UiInspector {
     this.draw();
   }
 
+  /**
+   * The inspector's keys. main.ts calls this from a key handler registered before the app's own, so
+   * a key the inspector uses never also reaches the app. True when it took the key.
+   */
+  handleKey(e: KeyboardEvent): boolean {
+    if (!this.root) return false;
+    const take = (): true => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); return true; };
+    if (e.key === 'Shift') {
+      this.exact = e.type === 'keydown';
+      this.retarget();
+      return false;
+    }
+    if (e.type !== 'keydown') return false;
+    if (e.key === 'Escape') {
+      if (this.pinned) this.pin(null); else this.stop();
+      return take();
+    }
+    // keys typed in a field (including the app's own) stay with the field
+    if (isTypingTarget(e.target)) return false;
+    const cur = this.pinned;
+    if (!cur || e.altKey) return swallowAppKey(e) ? take() : false;
+    if (e.key === 'ArrowUp' && !e.ctrlKey && !e.metaKey) {
+      const up = cur.parentElement;
+      if (up && up !== document.body) this.pin(up);
+      return take();
+    }
+    if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey) {
+      const down = Array.from(cur.children).find(shows);
+      if (down) this.pin(down);
+      return take();
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && !getSelection()?.toString()) {
+      this.hooks.copy(describe(cur));
+      return take();
+    }
+    return swallowAppKey(e) ? take() : false;
+  }
+
   private inCard(e: Event): boolean {
     return !!this.root && e.composedPath().includes(this.card);
   }
@@ -335,10 +495,17 @@ export class UiInspector {
   private target(x: number, y: number): Element | null {
     for (const el of document.elementsFromPoint(x, y)) {
       if (this.root?.contains(el)) continue;
+      if (el === document.body || el === document.documentElement) return null;
       // Shift points at the exact element, like a browser's Inspect Element
       return this.exact ? el : snapToPart(el);
     }
     return null;
+  }
+
+  private retarget(): void {
+    if (!this.last || this.pinned) return;
+    const t = this.target(this.last.x, this.last.y);
+    if (t !== this.hovered) { this.hovered = t; this.draw(); }
   }
 
   private swallow = (e: Event): void => {
@@ -346,37 +513,33 @@ export class UiInspector {
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
-    if (e.type === 'click') {
-      const me = e as MouseEvent;
-      this.exact = me.shiftKey;
-      this.pin(this.target(me.clientX, me.clientY));
-    }
+    if (e.type !== 'click') return;
+    const me = e as MouseEvent;
+    // a click made with Enter or Space has no point (detail 0): it names the focused control
+    if (me.detail === 0) { if (e.target instanceof Element && e.target !== document.body) this.pin(snapToPart(e.target)); return; }
+    this.exact = me.shiftKey;
+    this.pin(this.target(me.clientX, me.clientY));
   };
 
   private move = (e: PointerEvent): void => {
     this.exact = e.shiftKey;
+    this.last = { x: e.clientX, y: e.clientY };
     if (this.inCard(e) || this.pinned) return;
-    const t = this.target(e.clientX, e.clientY);
-    if (t === this.hovered) return;
-    this.hovered = t;
-    this.draw();
-  };
-
-  private key = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (this.pinned) this.pin(null); else this.stop(); return; }
-    const cur = this.pinned ?? this.hovered;
-    if (!cur) return;
-    if (e.key === 'ArrowUp' && cur.parentElement && cur.parentElement !== document.body) { e.preventDefault(); e.stopPropagation(); this.pin(cur.parentElement); }
-    else if (e.key === 'ArrowDown' && cur.firstElementChild) { e.preventDefault(); e.stopPropagation(); this.pin(cur.firstElementChild); }
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !e.shiftKey && this.pinned && !getSelection()?.toString()) { e.preventDefault(); e.stopPropagation(); this.hooks.copy(describe(this.pinned)); }
+    this.retarget();
   };
 
   private redraw = (): void => {
     cancelAnimationFrame(this.raf);
-    this.raf = requestAnimationFrame(() => this.draw());
+    this.raf = requestAnimationFrame(() => {
+      // what is under a still pointer changes as the page scrolls
+      if (!this.pinned) { const t = this.last ? this.target(this.last.x, this.last.y) : this.hovered; this.hovered = t; }
+      this.draw();
+    });
   };
 
   private draw(): void {
+    // a pinned part that has gone (its window closed, a panel redrawn) lets go
+    if (this.pinned && !this.pinned.isConnected) this.pinned = this.hovered = null;
     const el = this.pinned ?? this.hovered;
     const show = !!el;
     for (const b of this.boxes) b.hidden = !show;
@@ -416,10 +579,8 @@ export class UiInspector {
   private fillCard(el: Element, part: UiPart, name: string, s: BoxSizes): void {
     const head = div('uii-head');
     const title = span('uii-title', part.name);
-    const info = span('uii-i', 'i');
-    info.title = part.what;
     const close = button('uii-x', '×', 'Close (Esc)', () => this.pin(null));
-    head.append(title, info, close);
+    head.append(title, infoIcon(part.what, 'uii-info'), close);
     const rows = div('uii-rows');
     const row = (k: string, v: Node | string): void => { rows.append(span('uii-k', k), typeof v === 'string' ? span('uii-v', v) : v); };
     if (name) row('Label', name);
@@ -433,17 +594,16 @@ export class UiInspector {
       row('In', crumbs);
     }
     row('Size', `${s.width} × ${s.height} px`);
-    row('Padding', `${sideText(s.padding)} px`);
-    row('Margin', `${sideText(s.margin)} px`);
-    if (s.border.some((x) => x)) row('Border', `${sideText(s.border)} px`);
+    row('Padding', sideText(s.padding));
+    row('Margin', sideText(s.margin));
+    if (s.border.some((x) => x)) row('Border', sideText(s.border));
     if (s.gap) row('Gap', s.gap);
     row('Font', s.font);
-    const sel = findSelector(el);
-    row('Code', sel);
+    row('Code', findSelector(el));
     const foot = div('uii-foot');
     foot.append(
       button('uii-btn', '↑ Parent', 'Select the part around this one (↑)', () => { if (el.parentElement && el.parentElement !== document.body) this.pin(el.parentElement); }),
-      button('uii-btn uii-primary', 'Copy Description', 'Copy a sentence that names this part, for asking for a change (Ctrl+C)', () => this.hooks.copy(describe(el))),
+      button('uii-btn uii-primary', 'Copy Description', 'Copy a description that names this part, for asking for a change (Ctrl+C)', () => this.hooks.copy(describe(el))),
     );
     this.card.replaceChildren(head, rows, foot);
   }
@@ -458,6 +618,30 @@ export class UiInspector {
     const x = Math.min(Math.max(4, r.left), vw - w - 4);
     box.style.left = `${x}px`; box.style.top = `${y}px`;
   }
+}
+
+/** Shown on screen: not hidden, a style or a script, and with some size. */
+function shows(el: Element): boolean {
+  if (el instanceof HTMLElement && el.hidden) return false;
+  if (['STYLE', 'SCRIPT', 'TEMPLATE'].includes(el.tagName)) return false;
+  const r = el.getBoundingClientRect();
+  // jsdom has no layout: count an element with no size there as shown
+  return r.width > 0 || r.height > 0 || typeof (globalThis as { process?: unknown }).process === 'object';
+}
+
+function stopHere(e: Event): void { e.stopPropagation(); }
+
+/**
+ * A key that would change the document or run a command while a developer tool covers the window:
+ * letters (the drawing tools' keys), Delete, Backspace and Ctrl shortcuts. Alt (menus), F10, Tab,
+ * Ctrl+, (Settings) and the arrows still work, so menus and windows can be opened to look at them.
+ */
+export function swallowAppKey(e: KeyboardEvent): boolean {
+  if (isTypingTarget(e.target)) return false;
+  if (e.altKey) return false;
+  if (e.key === 'Delete' || e.key === 'Backspace') return true;
+  if (e.ctrlKey || e.metaKey) return e.key !== ',' && !['Control', 'Meta', 'Shift'].includes(e.key);
+  return e.key.length === 1 && e.key !== ' ';
 }
 
 function span(cls: string, text: string): HTMLSpanElement {

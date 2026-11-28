@@ -4,12 +4,21 @@
 // (https://www.w3.org/TR/wai-aria-1.2/) and Microsoft's Office terms (split button, dialog box launcher,
 // Quick Access Toolbar).
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UiInspector, classify, describe as describePart, findSelector, placesOf, shownName, snapToPart } from '../src/ui/ui-inspector';
+import { keymap } from '../src/editor/keymap';
+import { UiInspector, devToolFor, classify, describe as describePart, findSelector, placesOf, shownName, snapToPart } from '../src/ui/ui-inspector';
 
 function html(s: string): void { document.body.innerHTML = s; }
 const q = (sel: string): Element => document.querySelector(sel)!;
 
-afterEach(() => { document.body.innerHTML = ''; document.documentElement.className = ''; });
+const realPoint = document.elementsFromPoint;
+afterEach(() => { document.body.innerHTML = ''; document.documentElement.className = ''; document.elementsFromPoint = realPoint; });
+/** The inspector's keys go through handleKey, as main.ts calls it before the app's own handlers. */
+function press(ins: UiInspector, init: KeyboardEventInit, target: EventTarget = document.body): KeyboardEvent {
+  const e = new KeyboardEvent('keydown', { cancelable: true, bubbles: true, ...init });
+  Object.defineProperty(e, 'target', { value: target });
+  ins.handleKey(e);
+  return e;
+}
 
 describe('classify', () => {
   it('names standard controls', () => {
@@ -44,6 +53,7 @@ describe('classify', () => {
     expect(classify(q('#main')).name).toBe('Split Button (main part)');
     expect(classify(q('#arrow')).name).toBe('Split Button (arrow)');
     expect(classify(q('#l')).name).toBe('Dialog Box Launcher');
+    expect(classify(q('#l')).name).toBe('Dialog Box Launcher');
     expect(shownName(q('#g'))).toBe('Paragraph');
     expect(placesOf(q('#main')).map((p) => p.text)).toEqual(['the Paragraph group', 'the Home tab', 'the ribbon (Document mode)']);
   });
@@ -53,10 +63,43 @@ describe('classify', () => {
       <section class="toolbox" data-id="main" aria-label="Drawing Tools"><button id="t" title="Bond (B)"><svg></svg></button></section>`);
     expect(classify(q('[data-id=details]')).name).toBe('Side Panel (floating)');
     expect(classify(q('[data-id=main]')).name).toBe('Toolbox (docked)');
-    expect(classify(q('#h')).name).toBe('Title Bar');
+    expect(classify(q('#h')).name).toBe('Toolbox Title Bar');
     expect(placesOf(q('#x'))[0].text).toBe('the Side Panel');
     expect(placesOf(q('#t'))[0].text).toBe('the Drawing Tools toolbox');
     expect(shownName(q('#t'))).toBe('Bond');
+    // the toolbox's own name, not its "drag to move" tooltip
+    document.querySelector('#h')!.innerHTML = '<span class="tb-title">Side Panel</span>';
+    (q('#h') as HTMLElement).title = 'Drag to move';
+    expect(shownName(q('#h'))).toBe('Side Panel');
+  });
+});
+
+describe('names from real markup', () => {
+  it('names both halves of a split button made of two buttons (index.html: Make Editable, New Slide)', () => {
+    document.body.innerHTML = `<span class="rb-split"><button class="rb-big" data-cmd="make-editable">Make Editable</button><button class="rb-fly-btn" aria-haspopup="menu">▾</button><div class="rb-fly-menu" role="menu"></div></span>`;
+    expect(classify(q('.rb-big')).name).toBe('Split Button (main part)');
+    expect(classify(q('.rb-fly-btn')).name).toBe('Split Button (arrow)');
+    expect(classify(q('[role=menu]')).name).toBe('Menu');
+  });
+
+  it('uses the words on screen, without the shortcut, over a long tooltip', () => {
+    document.body.innerHTML = `<div role="menu"><button role="menuitem" title="Select something to cut">Cut<kbd>Ctrl+X</kbd></button></div><label>Width <input id="w" type="number"></label>`;
+    expect(shownName(q('[role=menuitem]'))).toBe('Cut');
+    expect(shownName(q('#w'))).toBe('Width');
+  });
+
+  it('calls a file\'s tab a Document Tab, and a header inside a window nothing special', () => {
+    document.body.innerHTML = `<div id="tabs"><div class="tab" role="tab">Canvas 1</div></div><dialog open><header id="h">Title</header></dialog>`;
+    expect(classify(q('.tab')).name).toBe('Document Tab');
+    expect(classify(q('#h')).name).not.toMatch(/Title Bar/);
+  });
+
+  it('gives a selector that finds only this element', () => {
+    document.body.innerHTML = `<div id="r1"><button data-cmd="paste">P</button></div><div id="r2"><button data-cmd="paste">P</button><button data-cmd="paste">P</button></div>`;
+    const second = document.querySelectorAll('#r2 [data-cmd]')[1];
+    const sel = findSelector(second);
+    expect(document.querySelectorAll(sel)).toHaveLength(1);
+    expect(document.querySelector(sel)).toBe(second);
   });
 });
 
@@ -74,7 +117,7 @@ describe('findSelector and the copied description', () => {
     html(`<div id="r"><button id="own">A</button><button data-cmd="paste">Paste</button><span class="x y">t</span></div>`);
     expect(findSelector(q('#own'))).toBe('#own');
     expect(findSelector(q('[data-cmd]'))).toBe('[data-cmd="paste"]');
-    expect(findSelector(q('.x'))).toBe('#r span.x.y');
+    expect(findSelector(q('.x'))).toBe('span.x.y');
   });
 
   it('says what the part is, where it sits and how to find it', () => {
@@ -95,14 +138,14 @@ describe('UiInspector', () => {
     expect(document.getElementById('ui-inspector')).not.toBeNull();
     // jsdom has no layout: point the inspector at the button directly
     (document as unknown as { elementsFromPoint: (x: number, y: number) => Element[] }).elementsFromPoint = () => [q('#b')];
-    q('#b').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    q('#b').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
     expect(ran).not.toHaveBeenCalled();
     expect(document.querySelector<HTMLElement>('.uii-card')!.hidden).toBe(false);
     expect(document.querySelector('.uii-title')!.textContent).toBe('Button');
     // the first Esc unpins, the second stops
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    press(ins, { key: 'Escape' });
     expect(document.querySelector<HTMLElement>('.uii-card')!.hidden).toBe(true);
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    press(ins, { key: 'Escape' });
     expect(ins.on).toBe(false);
     expect(stopped).toHaveBeenCalledOnce();
     expect(document.getElementById('ui-inspector')).toBeNull();
@@ -117,10 +160,82 @@ describe('UiInspector', () => {
     const ins = new UiInspector({ copy });
     ins.start();
     ins.pin(q('#b'));
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, cancelable: true }));
+    press(ins, { key: 'c', ctrlKey: true });
     expect(copy).toHaveBeenCalledWith(expect.stringMatching(/^Button "Cut" in the Clipboard group/));
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', cancelable: true }));
+    press(ins, { key: 'ArrowUp' });
     expect(document.querySelector('.uii-title')!.textContent).toBe('Ribbon Group');
     ins.stop();
+  });
+
+  it('leaves the arrows and Ctrl+C to a field being typed in, and keeps letters from running tools', () => {
+    document.body.innerHTML = `<div class="rb-group"><button id="b">Cut</button><div class="rb-label">Clipboard</div></div><input id="f">`;
+    const copy = vi.fn();
+    const ins = new UiInspector({ copy });
+    ins.start();
+    ins.pin(q('#b'));
+    expect(press(ins, { key: 'ArrowUp' }, q('#f')).defaultPrevented).toBe(false);
+    expect(press(ins, { key: 'c', ctrlKey: true }, q('#f')).defaultPrevented).toBe(false);
+    expect(copy).not.toHaveBeenCalled();
+    expect(document.querySelector('.uii-title')!.textContent).toBe('Button');
+    // "e" is the eraser's key in the drawing: while inspecting it does nothing
+    expect(press(ins, { key: 'e' }).defaultPrevented).toBe(true);
+    // Alt (menus) and Ctrl+, (Settings) still reach the app, so they can be opened and inspected
+    expect(press(ins, { key: 'f', altKey: true }).defaultPrevented).toBe(false);
+    expect(press(ins, { key: ',', ctrlKey: true }).defaultPrevented).toBe(false);
+    ins.stop();
+  });
+
+  it('names the focused control for a click made with Enter (no pointer position)', () => {
+    document.body.innerHTML = `<button id="a">Far</button><button id="b">Focused</button>`;
+    const ins = new UiInspector({ copy: () => {} });
+    ins.start();
+    document.elementsFromPoint = () => [q('#a')];
+    q('#b').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+    expect(document.querySelector('.uii-v')!.textContent).toBe('Focused');
+    ins.stop();
+  });
+
+  it('moves into an open modal window, so it shows above it and its card can be clicked', () => {
+    document.body.innerHTML = `<dialog id="d"><button>OK</button></dialog>`;
+    const d = q('#d') as HTMLDialogElement;
+    // jsdom has no top layer: stand in for showModal()
+    d.setAttribute('open', '');
+    d.matches = ((sel: string) => sel === ':modal' || Element.prototype.matches.call(d, sel)) as typeof d.matches;
+    const ins = new UiInspector({ copy: () => {} });
+    ins.start();
+    expect(document.getElementById('ui-inspector')!.parentElement).toBe(d);
+    ins.stop();
+  });
+
+  it('stays usable when the File page makes the rest of the window inert', async () => {
+    const ins = new UiInspector({ copy: () => {} });
+    ins.start();
+    const root = document.getElementById('ui-inspector')!;
+    root.setAttribute('inert', '');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(root.hasAttribute('inert')).toBe(false);
+    ins.stop();
+  });
+
+  it('stops the card\'s own clicks from reaching the app', () => {
+    document.body.innerHTML = `<button id="b">Cut</button>`;
+    const seen = vi.fn();
+    document.addEventListener('pointerdown', seen);
+    const ins = new UiInspector({ copy: () => {} });
+    ins.start();
+    ins.pin(q('#b'));
+    q('.uii-card .uii-btn').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(seen).not.toHaveBeenCalled();
+    document.removeEventListener('pointerdown', seen);
+    ins.stop();
+  });
+});
+
+describe('start keys', () => {
+  it('finds the tool from the key map, as main.ts does before any other key handler', () => {
+    expect(devToolFor(keymap.lookup('command', 'Ctrl+Alt+Shift+I'))).toBe('inspect-element');
+    expect(devToolFor(keymap.lookup('command', 'Ctrl+Alt+Shift+N'))).toBe('annotate-window');
+    expect(devToolFor(keymap.lookup('command', 'Ctrl+S'))).toBeNull();
+    expect(devToolFor(null)).toBeNull();
   });
 });

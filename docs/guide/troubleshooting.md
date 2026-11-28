@@ -40,7 +40,7 @@ How often copies are made, and how many versions are kept, is in **File ▸ Vers
 
 ## Slow or stuck
 
-- **Naming a part of the window in a report:** with **View ▸ Developer Tools** on, **Developer ▸ Inspect Element** (Ctrl+Shift+C) names whatever you point at, with its size and spacing. Click a part, then **Copy Description** to paste one sentence that says exactly which part you mean. Esc stops.
+- **Naming a part of the window in a report:** with **View ▸ Developer Tools** on, **Developer ▸ Inspect Element** (Ctrl+Alt+Shift+I) names whatever you point at, with its size and spacing. Click a part, then **Copy Description** to paste a short description that says exactly which part you mean. Esc stops.
 - **A big drawing is slow:** **View ▸ Developer Tools** adds a Speed panel to the side panel that shows how long each frame takes. A report with those numbers (and the file, if you can share it) helps most.
 - **"The chemistry engine is still loading":** the first start after installing can take a few seconds longer. If it never finishes, report it with **Help ▸ Report a Problem…**.
 - **A file takes a long time to open, or never does:** report it with the file if you can, from **Help ▸ Report a Problem…**.

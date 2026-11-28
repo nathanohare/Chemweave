@@ -433,6 +433,7 @@ export const ALLOWED = [
   { file: 'src/ui/si-mode.ts', text: 'Select the formula first (CH2Cl2, PF6-)', why: 'the plain typed text that Formula style turns into a formula' },
   { file: 'src/ui/property-dialog.ts', text: 'any adduct can be typed, such as [M+H]+', why: 'the adduct as it is typed into this box' },
   { file: 'src/ui/font-box.ts', text: 'tOGGLE cASE', why: "Office's own name for this Change Case choice (UI rule 1 wins over S64 here)." },
+  { file: 'src/ui/ui-inspector.ts', text: 'Toggle Button', why: 'the standard name of a button that stays pressed in (WAI-ARIA, Fluent ToggleButton), which Inspect Element teaches; not a command name' },
   { file: 'src/editor/editor.ts', text: 'Hotkey', exact: true, why: 'the Undo step for a ChemDraw-style atom or bond key, which S82 calls a hotkey' },
   // Whole files (from the wording lint of 2026-11-16): search words, Excel's own help, and template text a person replaces
   { file: 'src/ui/command-search.ts', re: /./, why: 'former names and other words, so old words still find commands' },

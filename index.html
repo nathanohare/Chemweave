@@ -870,7 +870,8 @@
     <div class="menu-wrap dev-only" hidden>
       <button id="btn-developer" aria-haspopup="menu" aria-expanded="false" aria-controls="developer-menu" title="Developer Tools: the stress test and turning them off (View ▸ Developer Tools)">Developer</button>
       <div id="developer-menu" class="menu" role="menu" hidden>
-        <button role="menuitem" data-cmd="inspect-element" title="Point at any part of the window to see what it is called, its size and spacing; click to pin it (Ctrl+Shift+C, Esc to stop)">Inspect Element</button>
+        <button role="menuitemcheckbox" aria-checked="false" data-cmd="inspect-element" title="Point at any part of the window to see what it is called, its size and spacing; click to pin it (Ctrl+Alt+Shift+I, Esc to stop)">Inspect Element</button>
+        <button role="menuitemcheckbox" aria-checked="false" data-cmd="annotate-window" title="Mark parts of the window with numbered boxes that name themselves, add notes, and copy the list to send with a screenshot (Ctrl+Alt+Shift+N, Esc to stop)">Annotate Window</button>
         <hr />
         <button role="menuitem" data-cmd="stress-100" title="Draw 100 drug-sized molecules to test speed">Stress Test: 100 Molecules</button>
         <button role="menuitem" data-cmd="stress-500" title="Draw 500 drug-sized molecules to test speed">Stress Test: 500 Molecules</button>
