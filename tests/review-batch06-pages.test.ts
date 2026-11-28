@@ -11,7 +11,7 @@ import { SiSpectraPage } from '../src/ui/si-spectra';
 import { openTrash } from '../src/ui/si-trash';
 import { askImport } from '../src/ui/si-import-dialog';
 import { siSettingsWindow } from '../src/ui/si-settings';
-import { cleanPastedHtml } from '../src/ui/si-paste-html';
+import { cleanPastedHtml, pastedLooks } from '../src/ui/si-paste-html';
 import { compileProgress } from '../src/ui/si-progress';
 import { splitDois } from '../src/document/references';
 import { newSpectrum } from '../src/si/si-import-spectra';
@@ -271,6 +271,19 @@ describe('pasted HTML (F983)', () => {
     expect(cleanPastedHtml('<table>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</table>', true)).toBe('1 2');
     // (a space between two words stays)
     expect(cleanPastedHtml('<p><b>a</b> <i>b</i></p>', true)).toBe('<b>a</b> <i>b</i>');
+  });
+
+  it('keeps a table cell holding a paragraph (as Word writes every cell) on its row', () => {
+    expect(cleanPastedHtml('<table><tr><td><p>Entry</p></td><td><p>Yield</p></td></tr><tr><td><p>1</p></td><td><p>89%</p></td></tr></table>', true)).toBe('Entry Yield<br>1 89%');
+  });
+
+  it('gives Keep Source Formatting in the Live Preview the same lines (the walk both pastes share)', () => {
+    expect(pastedLooks('<ul><li><p>one</p></li><li><p>two</p></li></ul>').text).toBe('one\ntwo');
+    expect(pastedLooks('<table><tr><td><p>Entry</p></td><td><p><b>Yield</b></p></td></tr><tr><td><p>1</p></td><td><p>89%</p></td></tr></table>'))
+      .toEqual({ text: 'Entry\tYield\n1\t89%', looks: [{ a: 6, b: 11, look: { bold: true } }] });
+    // (Word's own tab, and a blank paragraph kept as the blank line it is)
+    expect(pastedLooks('<p>δ<span style="mso-tab-count:1">      </span>7.26</p>').text).toBe('δ\t7.26');
+    expect(pastedLooks('<p>a</p><p></p><p>b</p>').text).toBe('a\n\nb');
   });
 });
 

@@ -13,10 +13,9 @@ function rig(): { pv: Any; writes: unknown[][]; formats: number } {
   let formats = 0;
   const file = { ed: { text: 'aaabbb', start: 0, end: 6, collapsed: false, select: vi.fn() } };
   Object.assign(pv, {
-    file, editable: true, dirty: new Set(), fresh: new Set(), editGen: 0, owner: 'o', spans: [], blocks: [],
-    // each stretch's plan: a change to the formatting file only (a size never goes in a field)
-    planFormat: async (look: Any, s: number, e: number) => ({ fields: [], later: [(items: unknown[]) => [...items, { s, e, look }]], printedNow: new Map() }),
-    api: { writeFormat: async (fields: unknown[], change: (x: unknown[]) => unknown[]) => { writes.push(change([])); void fields; }, flash: () => {} },
+    // the six letters are one field's printed text (a size never goes in the field: the formatting file takes it)
+    file, editable: true, dirty: new Set(), fresh: new Set(), editGen: 0, owner: 'o', spans: [{ start: 0, end: 6, src: 'c:c1|notes' }], blocks: [],
+    api: { writeFormat: async (fields: unknown[], change: (x: unknown[]) => unknown[]) => { writes.push(change([])); void fields; }, flash: () => {}, read: async () => null },
     format: async () => { formats++; return true; },
     written: new Map(), bumpWritten: () => {},
   });
@@ -33,7 +32,10 @@ describe('SI Live Preview: Increase Font Size on mixed sizes', () => {
     expect(done).toBe(true);
     // one write holding both stretches, each with its own new size; no stretch formatted on its own
     expect(r.writes).toHaveLength(1);
-    expect(r.writes[0]).toEqual([{ s: 0, e: 3, look: { size: 12 } }, { s: 3, e: 6, look: { size: 20 } }]);
+    expect((r.writes[0] as Any[]).map((x) => ({ src: x.src, start: x.start, end: x.end, look: x.look }))).toEqual([
+      { src: 'c:c1|notes', start: 0, end: 3, look: { size: 12 } },
+      { src: 'c:c1|notes', start: 3, end: 6, look: { size: 20 } },
+    ]);
     expect(r.formats).toBe(0);
   });
 });
