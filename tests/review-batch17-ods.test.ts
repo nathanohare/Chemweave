@@ -88,7 +88,7 @@ describe('runs to the foot of the sheet (F120, F579)', () => {
       expect(s.cell(kept - 1, cols - 1)?.input).toBe('2');
       expect(s.cell(kept, 0)).toBeUndefined();
       expect(s.cells.size).toBe(cols * kept);
-      expect(got.warnings.join(' ')).toMatch(new RegExp(`${(1048576 - kept).toLocaleString('en-US')} repeated rows`));
+      expect(got.warnings.join(' ')).toContain(`${(1048576 - kept).toLocaleString('en-US')} repeated rows`);
     }
   });
   it('counts every run of the file together, keeping at least the first row of each', () => {
