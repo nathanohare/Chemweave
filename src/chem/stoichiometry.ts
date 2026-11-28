@@ -41,11 +41,22 @@ export function yieldRows(n: number): { isolated: number; yield: number } {
 export interface ReagentPiece { name: string; equiv?: number; conc?: number }
 
 /**
+ * Whether the comma at `i` joins locants inside one name: between digits (1,2-, 2,6-lutidine) or
+ * between single-letter locants (N,N-dimethylformamide, N,O-, N,N'-).
+ */
+function locantComma(text: string, i: number): boolean {
+  const before = text.slice(0, i), after = text.slice(i + 1);
+  if (/\d$/.test(before) && /^\d/.test(after)) return true;
+  return /(?:^|[^A-Za-z])[A-Za-z][′']*$/.test(before) && /^[A-Za-z][′']*[,-]/.test(after);
+}
+
+/**
  * The separate things a reagent text box over or under an arrow names: "NaBH4, MeOH, 0 °C" is
- * NaBH4, MeOH and 0 °C. Commas (not those inside a name, as in 2,6-lutidine, or in brackets),
- * semicolons, new lines and "then" part them; step numbers ("1)", "(ii)") go. An amount in
- * brackets after a name is read: equivalents ("1.2 equiv", "1.2 eq."), mol % (as equivalents)
- * and a solution's molarity ("2.5 M in hexanes").
+ * NaBH4, MeOH and 0 °C. Commas (not those joining locants inside a name, as in 2,6-lutidine or
+ * N,N-dimethylformamide, nor those in brackets), semicolons, new lines, "then" and numbered steps
+ * ("1. NaH 2. MeI") part them; step labels ("1)", "(ii)", "a)") go. An amount in brackets after
+ * a name is read: equivalents ("1.2 equiv", "1.2 eq."), mol % (as equivalents) and a solution's
+ * molarity ("2.5 M in hexanes").
  */
 export function reagentPieces(text: string): ReagentPiece[] {
   const parts: string[] = [];
@@ -54,13 +65,16 @@ export function reagentPieces(text: string): ReagentPiece[] {
     const ch = text[i];
     if (ch === '(' || ch === '[') depth++;
     if ((ch === ')' || ch === ']') && depth > 0) depth--;
-    const cut = depth === 0 && (ch === ';' || ch === '\n' || ch === '\r' || (ch === ',' && !/\d/.test(text[i + 1] ?? '')));
+    const cut = depth === 0 && (ch === ';' || ch === '\n' || ch === '\r' || (ch === ',' && !locantComma(text, i)));
     if (cut) { parts.push(cur); cur = ''; } else cur += ch;
   }
   parts.push(cur);
   const out: ReagentPiece[] = [];
-  for (const part of parts.flatMap((x) => x.split(/(?:^|\s+)then\s+/i))) {
-    let t = part.replace(/^\s*(?:\(?(?:\d+|[ivx]+)\)|\d+\.(?=\s))\s*/i, '').trim();
+  // ("then", and a numbered or lettered step after something: "1. NaH 2. MeI", "(i) LDA (ii) MeI";
+  // letters in lowercase only, so "(S) " is not taken for a step)
+  const steps = parts.flatMap((x) => x.split(/(?:^|\s+)[Tt]hen\s+|\s+(?=\d+\.\s|\(?(?:\d+|[ivx]+|[a-z])\)\s)/));
+  for (const part of steps) {
+    let t = part.replace(/^\s*(?:\(?(?:\d+|[ivx]+|[a-z])\)|\d+\.(?=\s))\s*/, '').trim();
     if (!t) continue;
     const piece: ReagentPiece = { name: t };
     const amounts = /\s*\(([^()]*)\)\s*$/.exec(t);
@@ -82,15 +96,22 @@ export function reagentPieces(text: string): ReagentPiece[] {
   return out;
 }
 
+/** A number standing on its own (not a count inside a formula, as in N2H4 or CuSO4·5H2O) with a unit of temperature, time, pressure, power or wavelength. */
+const AMOUNT_WITH_UNIT = /(?:^|\s)[−–-]?\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|º\s*C|K|h|hr|hrs|hours?|min|mins|minutes?|s|sec|d|days?|atm|bar|psi|kPa|MPa|W|nm)(?![A-Za-z0-9])/;
+
 /**
  * A piece of reagent text that is a condition of the step, not a species: a temperature, a time,
  * a pressure or wavelength, light or heat, room temperature, reflux or overnight, or the
- * atmosphere it is run under ("under N2", "Ar atmosphere"; a bare "N2" or "O2" is a species).
+ * atmosphere it is run under ("under N2", "Ar atmosphere"; a bare "N2" or "O2" is a species). A
+ * species with an amount or pressure in brackets after it ("H2 (1 atm)") is the species.
  */
 export function isCondition(text: string): boolean {
-  const t = text.trim();
-  if (/\d\s*(?:°\s*[CF]?|º\s*C|K|h|hr|hrs|hours?|min|mins|minutes?|s|sec|d|days?|atm|bar|psi|kPa|MPa|W|nm)(?![A-Za-z])/i.test(t)) return true;
-  if (/°/.test(t)) return true;
+  const whole = text.trim();
+  // (what is in brackets says how much of what is before them, when anything is)
+  const bare = whole.replace(/\s*\([^()]*\)/g, '').trim();
+  const t = bare || whole;
+  if (AMOUNT_WITH_UNIT.test(t)) return true;
+  if (/\d\s*°/.test(t)) return true;
   if (/^(?:r\.?t\.?|room temp(?:erature)?|reflux|overnight|o\/n|heat|Δ|hν|hv|light|blue LEDs?|microwave|sonication|dark|in the dark)$/i.test(t)) return true;
   return /^under\s+\S+/i.test(t) || /\s+atm(?:osphere)?$/i.test(t);
 }

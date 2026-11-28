@@ -116,9 +116,32 @@ describe('a row for each species, named in the first column', () => {
     expect(reagentPieces('  ')).toEqual([]);
   });
 
+  it('keeps commas between locants in a name, and splits at any other', () => {
+    expect(reagentPieces('N,N-dimethylformamide')).toEqual([{ name: 'N,N-dimethylformamide' }]);
+    expect(reagentPieces("N,N'-dicyclohexylcarbodiimide, N,O-bis(trimethylsilyl)acetamide")).toEqual([{ name: "N,N'-dicyclohexylcarbodiimide" }, { name: 'N,O-bis(trimethylsilyl)acetamide' }]);
+    expect(reagentPieces('1,2-dichloroethane,NaH')).toEqual([{ name: '1,2-dichloroethane' }, { name: 'NaH' }]);
+    expect(reagentPieces('K2CO3 (2 equiv),80 °C')).toEqual([{ name: 'K2CO3', equiv: 2 }, { name: '80 °C' }]);
+    expect(reagentPieces('NaH,2,6-lutidine')).toEqual([{ name: 'NaH' }, { name: '2,6-lutidine' }]);
+  });
+
+  it('takes off step labels and splits numbered steps', () => {
+    expect(reagentPieces('a) NaH, THF; b) MeI')).toEqual([{ name: 'NaH' }, { name: 'THF' }, { name: 'MeI' }]);
+    expect(reagentPieces('1. NaH 2. MeI')).toEqual([{ name: 'NaH' }, { name: 'MeI' }]);
+    expect(reagentPieces('(i) LDA (1.1 equiv) (ii) MeI')).toEqual([{ name: 'LDA', equiv: 1.1 }, { name: 'MeI' }]);
+    // a stereodescriptor is not a step label
+    expect(reagentPieces('Ru(OAc)2 (S) BINAP')).toEqual([{ name: 'Ru(OAc)2 (S) BINAP' }]);
+    // an amount is not a step number
+    expect(reagentPieces('NaH 1.5 equiv')).toEqual([{ name: 'NaH 1.5 equiv' }]);
+  });
+
   it('tells conditions from species', () => {
     for (const t of ['0 °C', '−78 °C', '-78°C', '2 h', '30 min', 'rt', 'r.t.', 'reflux', 'overnight', 'under N2', 'Ar atmosphere', '1 atm', 'hν', 'Δ', '450 nm']) expect(isCondition(t), t).toBe(true);
     for (const t of ['NaBH4', 'MeOH', 'THF', 'N2', 'O2', 'H2', 'Pd/C', 'LDA', 'n-BuLi', 'Et3N', '4 Å MS', 'HCl']) expect(isCondition(t), t).toBe(false);
+    // counts inside a formula are not amounts: these are reagents
+    for (const t of ['N2H4', 'N2H4·H2O', 'B2H6', 'Me2S', 'H2S', 'Na2S', 'Na2S2O3', 'K2S2O8', 'P2S5', 'Cp2W', 'CeCl3·7H2O', 'CuSO4·5H2O', 'H2 (1 atm)', 'O2 (balloon)']) expect(isCondition(t), t).toBe(false);
+    // units are written in their own case, and brackets after a condition leave it a condition
+    for (const t of ['80 °C (oil bath)', '12 h (overnight)', '3 d', '25 W', '1.5 h']) expect(isCondition(t), t).toBe(true);
+    for (const t of ['2 H', '5 S']) expect(isCondition(t), t).toBe(false);
   });
 });
 
