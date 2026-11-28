@@ -29,3 +29,25 @@ describe('color boxes beside a drop-down list', () => {
     expect(await got).toEqual({ look: 'colour', c0: '#3b6fb6', c1: '#e69500' });
   });
 });
+
+describe('a field that follows another', () => {
+  it('changes when the other is changed, can be typed over, and is told which field changed', async () => {
+    const seen: string[] = [];
+    const got = ask('Follow', [
+      { name: 'kind', label: 'Kind', value: 'a', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] },
+      { name: 'text', label: 'Text', value: 'one', type: 'text', follow: (v, changed) => { seen.push(changed); return changed === 'kind' && v.kind === 'b' ? 'two' : undefined; } },
+    ]);
+    const d = document.querySelector('dialog.ask:last-of-type')!;
+    const sel = d.querySelector('select')!;
+    const box = d.querySelector<HTMLInputElement>('[data-field=text] input')!;
+    sel.value = 'b';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(box.value).toBe('two');
+    expect(seen).toEqual(['kind']);
+    box.value = 'mine';
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(box.value).toBe('mine');
+    d.querySelector('form')!.requestSubmit();
+    expect(await got).toEqual({ kind: 'b', text: 'mine' });
+  });
+});
