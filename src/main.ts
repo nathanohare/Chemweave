@@ -226,7 +226,7 @@ import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
 import { buildTextBar } from './ui/text-bar';
-import { buildGuidesToolbox, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
+import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
@@ -16893,22 +16893,14 @@ const SPECIAL_BOXES: Record<string, (body: HTMLElement, vertical: boolean) => vo
 /** Where the docked Smart Scheme species list goes (its toolbox's body). */
 let smartDockBody: HTMLElement | null = null;
 
-const guidesToolboxHooks: GuidesToolboxHooks = {
-  get: () => editor.doc.guides,
-  set: (g, label) => {
-    if (ws.active.mode !== 'drawing') { flash('Guides are for canvases: slides and designs have their own (View ▸ Slide Views ▸ Guides).'); return; }
-    editor.setGuides(g, label);
-    editor.requestOverlay();
-  },
-  preview: (g) => {
-    if (ws.active.mode !== 'drawing') return;
-    editor.doc.guides = g;
-    editor.requestOverlay();
-  },
-  centre: () => { const a = editor.viewArea(); return { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 }; },
+const guidesToolboxHooks: GuidesToolboxHooks = editorGuidesHooks(editor, {
+  canvas: () => ws.active.mode === 'drawing',
+  refused: () => flash('Guides are for canvases: slides and designs have their own (View ▸ Slide Views ▸ Guides).'),
   units: () => rulerPrefs.units,
-};
-editor.onGuides = () => { ws.noteKeptChange(); guidesToolbox?.refresh(); };
+});
+// (each change to the guides is a step of Undo, which marks the file as changed; a guide or slider
+// dragged and not yet let go changes nothing in the file)
+editor.onGuides = () => { guidesToolbox?.refresh(); };
 
 const DOC_TOGGLES: Partial<Record<string, string>> = { bold: 'doc-bold', italic: 'doc-italic', underline: 'doc-underline', sub: 'doc-sub', sup: 'doc-sup', formula: 'doc-formula' };
 const DOC_ALIGN: Record<string, string> = { left: 'doc-align-left', center: 'doc-align-center', right: 'doc-align-right', justify: 'doc-justify' };

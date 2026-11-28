@@ -4,12 +4,16 @@
 // Clear All Guides, the grid, ticks, snapping, color, a drag of the Transparency slider, and a
 // guide dragged with the Select tool (or dropped off the drawing to remove it).
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () => { throw new Error('no disk here'); } }));
 import { Doc } from '../src/model';
 import { Renderer } from '../src/render/renderer';
 import { Editor } from '../src/editor/editor';
 import { DEFAULT_GUIDES, guidesText, type CanvasGuides } from '../src/editor/guides';
-import { buildGuidesToolbox } from '../src/ui/guides-toolbox';
+import { buildGuidesToolbox, editorGuidesHooks } from '../src/ui/guides-toolbox';
+import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import { newDocument } from '../src/document/document';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 
@@ -195,5 +199,100 @@ describe('a guide dragged with the Select tool', () => {
     expect(doc.undoLabel).toBe('Remove Guide');
     ed.undo();
     expect(doc.guides?.list).toEqual([{ kind: 'cross', x: 90, y: 90 }]);
+  });
+});
+
+describe('through the toolbox as the app wires it to the editor', () => {
+  let last: Editor | null = null;
+  afterEach(() => { if (last) last.paused = true; });
+
+  function app() {
+    document.body.innerHTML = '';
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas');
+    const host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    overlay.setPointerCapture = () => {};
+    overlay.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON: () => ({}) });
+    const doc = new Doc();
+    const r = new Renderer(scene, overlay);
+    const ed = new Editor(doc, r, host);
+    last = ed;
+    ed.setTool('select');
+    const hooks: WorkspaceHooks = {
+      leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {},
+      pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+      measure: (t: string, s: number) => t.length * s * 0.5,
+      sheets: { read: async () => { throw new Error('no'); }, write: async () => '' },
+      documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+    };
+    const ws = new Workspace(doc, hooks);
+    // (as the app does: a change to the drawing marks its tab)
+    ed.onChange = () => ws.noteChange();
+    let refused = 0;
+    const body = document.createElement('div');
+    const tb = buildGuidesToolbox(body, false, editorGuidesHooks(ed, { canvas: () => ws.active.mode === 'drawing', refused: () => { refused++; }, units: () => 'in' }));
+    ed.onGuides = () => tb.refresh();
+    const btn = (title: string) => body.querySelector<HTMLButtonElement>(`.gt-btn[title^="${title}"]`)!;
+    return { doc, ed, r, ws, body, btn, overlay, refused: () => refused };
+  }
+
+  it('Clear All Guides is undone and redone with the editor, and the toolbox follows', () => {
+    const { doc, ed, ws, btn } = app();
+    expect(ws.active.dirty).toBe(false);
+    btn('Add Vertical Guide').click();
+    expect(ws.active.dirty).toBe(true);
+    btn('Clear All Guides').click();
+    expect(doc.guides?.list).toEqual([]);
+    expect(btn('Clear All Guides').disabled).toBe(true);
+    ed.undo();
+    expect(doc.guides?.list.map((x) => x.kind)).toEqual(['v']);
+    // the toolbox shows there are guides to clear again
+    expect(btn('Clear All Guides').disabled).toBe(false);
+    ed.redo();
+    expect(doc.guides?.list).toEqual([]);
+    expect(btn('Clear All Guides').disabled).toBe(true);
+  });
+
+  it('a slider drag through the editor is one step', () => {
+    const { doc, ed, body, btn } = app();
+    btn('Add a crosshair').click();
+    const range = body.querySelector<HTMLInputElement>('.gt-range')!;
+    for (const v of ['15', '40']) { range.value = v; range.dispatchEvent(new Event('input')); }
+    range.dispatchEvent(new Event('change'));
+    expect(doc.undoLabel).toBe('Guide Transparency');
+    ed.undo();
+    expect(doc.guides?.clear).toBeUndefined();
+    expect(doc.undoLabel).toBe('Add Crosshair');
+  });
+
+  it('Undo waits while a guide is being dragged, and a guide let go where it was makes no step and no change', () => {
+    const { doc, ed, r, ws, overlay } = app();
+    doc.edit('Add Crosshair', () => doc.setGuides(cross(90, 90)));
+    ws.active.dirty = false;
+    ws.active.seen = doc.version;
+    const at = r.toScreen({ x: 90, y: 90 }), far = r.toScreen({ x: 180, y: 180 });
+    const ev = (type: string, p: { x: number; y: number }, buttons = 1) => overlay.dispatchEvent(new PointerEvent(type, { clientX: p.x, clientY: p.y, button: 0, buttons, bubbles: true }));
+    ev('pointermove', at, 0);
+    ev('pointerdown', at);
+    ev('pointermove', far);
+    // Ctrl+Z in the middle of the drag: nothing is undone
+    ed.undo();
+    expect(doc.guides?.list.length).toBe(1);
+    expect(doc.undoLabel).toBe('Add Crosshair');
+    // back where it started, and let go
+    ev('pointermove', at);
+    ev('pointerup', at, 0);
+    expect(doc.guides?.list).toEqual([{ kind: 'cross', x: 90, y: 90 }]);
+    expect(doc.undoLabel).toBe('Add Crosshair');
+    expect(ws.active.dirty).toBe(false);
+  });
+
+  it('is refused away from a canvas', () => {
+    const { doc, ws, btn, refused } = app();
+    ws.newSlides();
+    btn('Add Horizontal Guide').click();
+    expect(refused()).toBe(1);
+    expect(doc.guides).toBeNull();
   });
 });

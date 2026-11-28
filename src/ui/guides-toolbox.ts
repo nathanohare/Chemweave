@@ -18,6 +18,37 @@ export interface GuidesToolboxHooks {
   units(): 'in' | 'cm';
 }
 
+/** What of the drawing's editor the Guides toolbox works through. */
+export interface GuidesEditor {
+  doc: { guides: CanvasGuides | null };
+  setGuides(g: CanvasGuides | null, label: string): void;
+  requestOverlay(): void;
+  viewArea(): { x1: number; y1: number; x2: number; y2: number };
+}
+
+/**
+ * The Guides toolbox's hooks on a drawing's editor: each change one step of Undo (Editor.setGuides),
+ * a slider being dragged shown as it goes with no step. Only on a canvas (`canvas`); elsewhere
+ * `refused` says why.
+ */
+export function editorGuidesHooks(editor: GuidesEditor, o: { canvas(): boolean; refused(): void; units(): 'in' | 'cm' }): GuidesToolboxHooks {
+  return {
+    get: () => editor.doc.guides,
+    set: (g, label) => {
+      if (!o.canvas()) { o.refused(); return; }
+      editor.setGuides(g, label);
+      editor.requestOverlay();
+    },
+    preview: (g) => {
+      if (!o.canvas()) return;
+      editor.doc.guides = g;
+      editor.requestOverlay();
+    },
+    centre: () => { const a = editor.viewArea(); return { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 }; },
+    units: o.units,
+  };
+}
+
 /** The name of the Guides toolbox's snapping check box (Nate's C10 wording). */
 export const SNAP_TO_OBJECTS = 'Snap to Objects';
 

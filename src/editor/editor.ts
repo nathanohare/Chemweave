@@ -7330,13 +7330,18 @@ export class Editor {
     return false;
   }
 
+  /** A guide is being dragged: Undo and Redo wait until it is let go (as for any other drag). */
+  get draggingGuide(): boolean { return this.drag?.mode === 'guide'; }
+
   undo(): void {
+    if (this.draggingGuide) return;
     const guides = this.doc.guides;
     if (this.doc.undo()) { if (!this.markedHot()) this.selectApplied(); this.afterUndo(); }
     if (this.doc.guides !== guides) this.onGuides();
   }
 
   redo(): void {
+    if (this.draggingGuide) return;
     const guides = this.doc.guides;
     if (!this.doc.redo()) return;
     if (this.doc.guides !== guides) this.onGuides();
@@ -8532,6 +8537,8 @@ export class Editor {
 
   /** Change the drawing's guides as one step of Undo named `label` (nothing changed: no step). */
   setGuides(g: CanvasGuides | null, label: string): void {
+    // (no change, as a guide let go where it was picked up: no step, and the file isn't changed)
+    if (JSON.stringify(g) === JSON.stringify(this.doc.guides)) { this.onGuides(); return; }
     this.doc.edit(label, () => this.doc.setGuides(g));
     this.onGuides();
     this.changed();
