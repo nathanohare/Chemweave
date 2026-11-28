@@ -336,9 +336,35 @@ export function snapToPart(el: Element): Element {
 
 const COLORS = { margin: 'rgba(246,178,107,.55)', border: 'rgba(255,229,153,.6)', padding: 'rgba(147,196,125,.55)', content: 'rgba(111,168,220,.55)' };
 
+/** Something drawn in a drawing (atom, bond, arrow, text, shape): not a part of the window but of the document. */
+export interface DrawingObject {
+  /** Stays the same while the pointer is over the same object. */
+  key: string;
+  /** "Atom", "Bond", "Arrow"… */
+  name: string;
+  /** What it shows: "N", "Double bond". */
+  label: string;
+  /** Its box on the screen. */
+  box: { left: number; top: number; width: number; height: number };
+  /** Its own values, as stored in the drawing. */
+  fields: [string, string][];
+  /** Where to find it in the code: doc.atoms.get(12). */
+  code: string;
+  /** Just this object as a CDXML file (as Copy As ▸ CDXML Text gives for a selection). */
+  cdxml: () => string;
+}
+
 export interface InspectorHooks {
   copy: (text: string) => void;
   onStop?: () => void;
+  /** The drawing object under a point of the screen, when the point is over a drawing. */
+  drawingAt?: (x: number, y: number) => DrawingObject | null;
+}
+
+/** The description Copy Description gives for a drawing object. */
+export function describeObject(o: DrawingObject): string {
+  const vals = o.fields.map(([k, v]) => `${k} ${v}`).join('; ');
+  return `${o.name}${o.label ? ` "${o.label}"` : ''} in the drawing. Find it with ${o.code}. ${vals}.`;
 }
 
 /** The developer tool a key-map entry starts ("command inspect-element"), or null. */
@@ -382,6 +408,8 @@ export class UiInspector {
   private card!: HTMLDivElement;
   private hovered: Element | null = null;
   private pinned: Element | null = null;
+  private hoverObj: DrawingObject | null = null;
+  private pinObj: DrawingObject | null = null;
   private raf = 0;
   private exact = false;
   private last: { x: number; y: number } | null = null;
@@ -437,6 +465,7 @@ export class UiInspector {
     this.root = null;
     this.boxes = [];
     this.hovered = this.pinned = null;
+    this.hoverObj = this.pinObj = null;
     this.exact = false;
     this.last = null;
     document.documentElement.classList.remove('uii-on');
@@ -444,10 +473,17 @@ export class UiInspector {
   }
 
   /** Select an element as if it had been clicked (also used by the tests and the screenshots). */
-  pin(el: Element | null): void {
+  pin(el: Element | null, obj: DrawingObject | null = null): void {
     this.pinned = el;
     this.hovered = el;
+    this.pinObj = this.hoverObj = el ? obj : null;
     this.draw();
+  }
+
+  /** The drawing object under a point, when the point is over a drawing and Shift is not held. */
+  private objectAt(el: Element | null, x: number, y: number): DrawingObject | null {
+    if (!el || this.exact || !this.hooks.drawingAt || el.tagName !== 'CANVAS') return null;
+    return this.hooks.drawingAt(x, y);
   }
 
   /**
@@ -470,6 +506,10 @@ export class UiInspector {
     // keys typed in a field (including the app's own) stay with the field
     if (isTypingTarget(e.target)) return false;
     const cur = this.pinned;
+    if (this.pinObj && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && !getSelection()?.toString()) {
+      this.hooks.copy(describeObject(this.pinObj));
+      return take();
+    }
     if (!cur || e.altKey) return swallowAppKey(e) ? take() : false;
     if (e.key === 'ArrowUp' && !e.ctrlKey && !e.metaKey) {
       const up = cur.parentElement;
@@ -505,7 +545,8 @@ export class UiInspector {
   private retarget(): void {
     if (!this.last || this.pinned) return;
     const t = this.target(this.last.x, this.last.y);
-    if (t !== this.hovered) { this.hovered = t; this.draw(); }
+    const o = this.objectAt(t, this.last.x, this.last.y);
+    if (t !== this.hovered || o?.key !== this.hoverObj?.key) { this.hovered = t; this.hoverObj = o; this.draw(); }
   }
 
   private swallow = (e: Event): void => {
@@ -518,7 +559,8 @@ export class UiInspector {
     // a click made with Enter or Space has no point (detail 0): it names the focused control
     if (me.detail === 0) { if (e.target instanceof Element && e.target !== document.body) this.pin(snapToPart(e.target)); return; }
     this.exact = me.shiftKey;
-    this.pin(this.target(me.clientX, me.clientY));
+    const t = this.target(me.clientX, me.clientY);
+    this.pin(t, this.objectAt(t, me.clientX, me.clientY));
   };
 
   private move = (e: PointerEvent): void => {
@@ -532,7 +574,13 @@ export class UiInspector {
     cancelAnimationFrame(this.raf);
     this.raf = requestAnimationFrame(() => {
       // what is under a still pointer changes as the page scrolls
-      if (!this.pinned) { const t = this.last ? this.target(this.last.x, this.last.y) : this.hovered; this.hovered = t; }
+      if (!this.pinned && this.last) { this.hovered = null; this.retarget(); return; }
+      // a pinned drawing object moves with the drawing: find it again where it now is
+      if (this.pinObj && this.hooks.drawingAt) {
+        const b = this.pinObj.box;
+        const again = this.hooks.drawingAt(b.left + b.width / 2, b.top + b.height / 2);
+        if (again?.key === this.pinObj.key) this.pinObj = again;
+      }
       this.draw();
     });
   };
@@ -541,6 +589,8 @@ export class UiInspector {
     // a pinned part that has gone (its window closed, a panel redrawn) lets go
     if (this.pinned && !this.pinned.isConnected) this.pinned = this.hovered = null;
     const el = this.pinned ?? this.hovered;
+    const obj = this.pinned ? this.pinObj : this.hoverObj;
+    if (el && obj) { this.drawObject(obj); return; }
     const show = !!el;
     for (const b of this.boxes) b.hidden = !show;
     this.tag.hidden = !show || !!this.pinned;
@@ -574,6 +624,40 @@ export class UiInspector {
     }
     this.fillCard(el, part, name, s);
     this.position(this.card, r);
+  }
+
+  /** A drawing object: an outline round it, and its name or a card of its own values. */
+  private drawObject(o: DrawingObject): void {
+    const r = o.box;
+    for (const b of this.boxes) b.hidden = true;
+    const content = this.boxes[3];
+    content.hidden = false;
+    Object.assign(content.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    const rect = new DOMRect(r.left, r.top, r.width, r.height);
+    const pinned = this.pinObj === o;
+    this.tag.hidden = pinned;
+    this.card.hidden = !pinned;
+    if (!pinned) {
+      this.tag.replaceChildren(span('uii-name', o.name), o.label ? span('uii-shown', ` “${o.label}”`) : '', span('uii-size', '  in the drawing'));
+      this.position(this.tag, rect);
+      return;
+    }
+    const head = div('uii-head');
+    head.append(span('uii-title', o.name), infoIcon('Something drawn in the document, not a part of the window. Its values are as the drawing stores them; positions are in points from the drawing\'s top left.', 'uii-info'),
+      button('uii-x', '×', 'Close (Esc)', () => this.pin(null)));
+    const rows = div('uii-rows');
+    const row = (k: string, v: string): void => { rows.append(span('uii-k', k), span('uii-v', v)); };
+    if (o.label) row('Label', o.label);
+    row('In', 'the drawing');
+    for (const [k, v] of o.fields) row(k, v);
+    row('Code', o.code);
+    const foot = div('uii-foot');
+    foot.append(
+      button('uii-btn', 'Copy CDXML', 'Copy just this object as CDXML text', () => this.hooks.copy(o.cdxml())),
+      button('uii-btn uii-primary', 'Copy Description', 'Copy a description of this object and its values (Ctrl+C)', () => this.hooks.copy(describeObject(o))),
+    );
+    this.card.replaceChildren(head, rows, foot);
+    this.position(this.card, rect);
   }
 
   private fillCard(el: Element, part: UiPart, name: string, s: BoxSizes): void {

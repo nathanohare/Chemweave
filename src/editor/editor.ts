@@ -924,6 +924,27 @@ export class Editor {
     if (this.r.overlay.title !== tip) this.r.overlay.title = tip;
   }
 
+  /**
+   * Developer ▸ Inspect Element: the drawing object under a point of the screen (client pixels),
+   * with its box on the screen and a selection of just it. Null off the drawing or over nothing.
+   */
+  inspectAt(clientX: number, clientY: number): { hit: NonNullable<Hit>; box: { left: number; top: number; width: number; height: number }; sel: Selection } | null {
+    const rect = this.r.overlay.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    const hit = this.hitTest(this.r.toDoc(clientX - rect.left, clientY - rect.top));
+    if (!hit) return null;
+    const sel = emptySel();
+    ({ atom: sel.atoms, bond: sel.bonds, caption: sel.captions, arrow: sel.arrows, shape: sel.shapes })[hit.kind].add(hit.id);
+    // a bond's box takes in its two atoms
+    if (hit.kind === 'bond') { const b = this.doc.bonds.get(hit.id); if (b) { sel.atoms.add(b.a1); sel.atoms.add(b.a2); } }
+    const b = selectionBox(this.doc, sel, this.measure());
+    if (hit.kind === 'bond') sel.atoms.clear();
+    if (!b) return null;
+    const p1 = this.r.toScreen({ x: b.x1, y: b.y1 }), p2 = this.r.toScreen({ x: b.x2, y: b.y2 });
+    const left = rect.left + Math.min(p1.x, p2.x), top = rect.top + Math.min(p1.y, p2.y);
+    return { hit, sel, box: { left, top, width: Math.max(4, Math.abs(p2.x - p1.x)), height: Math.max(4, Math.abs(p2.y - p1.y)) } };
+  }
+
   hitTest(p: Vec): Hit {
     const lh = this.lastHit, scale = this.r.view.scale;
     if (lh && lh.x === p.x && lh.y === p.y && lh.doc === this.doc && lh.version === this.doc.version && lh.scale === scale && lh.locked === this.structuresLocked) return lh.hit;

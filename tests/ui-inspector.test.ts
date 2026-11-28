@@ -239,3 +239,21 @@ describe('start keys', () => {
     expect(devToolFor(null)).toBeNull();
   });
 });
+
+describe('drawing objects', () => {
+  it('names the atom or bond under the pointer from the drawing, not the canvas', () => {
+    document.body.innerHTML = `<canvas id="c"></canvas>`;
+    const copy = vi.fn();
+    const atom = { key: 'atom:3', name: 'Atom', label: 'N', box: { left: 10, top: 10, width: 8, height: 8 }, fields: [['Id', '3'], ['z', '7']] as [string, string][], code: 'doc.atoms.get(3)', cdxml: () => '<CDXML/>' };
+    const ins = new UiInspector({ copy, drawingAt: () => atom });
+    ins.start();
+    document.elementsFromPoint = () => [q('#c')];
+    q('#c').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 14, clientY: 14 }));
+    expect(document.querySelector('.uii-title')!.textContent).toBe('Atom');
+    press(ins, { key: 'c', ctrlKey: true });
+    expect(copy).toHaveBeenLastCalledWith('Atom "N" in the drawing. Find it with doc.atoms.get(3). Id 3; z 7.');
+    (Array.from(document.querySelectorAll('.uii-card .uii-btn')).find((b) => b.textContent === 'Copy CDXML') as HTMLButtonElement).click();
+    expect(copy).toHaveBeenLastCalledWith('<CDXML/>');
+    ins.stop();
+  });
+});
