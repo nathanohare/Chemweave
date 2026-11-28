@@ -32,6 +32,8 @@ export interface Species {
   kind: SpeciesKind | 'formula' | 'ion' | 'radical' | 'atom';
   /** An ion written without its charge (or with the wrong one): the charge it should carry. */
   expected?: number;
+  /** Why the ion read is seldom what is meant (an antiaromatic ring ion), shown as a warning. */
+  caution?: string;
 }
 
 const SUP: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁺': '+', '⁻': '-' };
@@ -99,8 +101,10 @@ function joined(parts: MiniGraph[]): MiniGraph {
 function lookUp(body: string, written: number): SpeciesEntry | null {
   const list = SPECIES_BY_NAME.get(body);
   if (!list) return null;
-  // with a charge written, the reading that has it (TFA− is trifluoroacetate, TFA the acid)
-  if (written) return list.find((e) => netCharge(entryGraph(e)) === written) ?? list.find((e) => netCharge(entryGraph(e)) !== 0) ?? null;
+  // with a charge written, the reading that has it (TFA− is trifluoroacetate, TFA the acid), or
+  // one with a charge of the same sign (SO4− is sulfate, which should be 2−); never one of the
+  // other sign (NO2+ is nitronium, not nitrite), which is left to the formula reader
+  if (written) return list.find((e) => netCharge(entryGraph(e)) === written) ?? list.find((e) => netCharge(entryGraph(e)) * written > 0) ?? null;
   return list.find((e) => !e.needsSign) ?? null;
 }
 
@@ -110,6 +114,7 @@ function fromEntry(e: SpeciesEntry, body: string, written: number): Species {
   const natural = netCharge(g);
   const sp: Species = { body, written, charge: natural, graph: g, name: e.name, kind: e.kind };
   if (natural && written !== natural) sp.expected = natural;
+  if (e.caution) sp.caution = e.caution;
   return sp;
 }
 
@@ -507,6 +512,7 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
     const has = sp.written ? `is written ${chargeSign(sp.written)}` : 'has no charge written';
     return `Invalid valence: “${sp.body}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Settings ▸ Preferences ▸ Counterions Typed as Text ▸ Add their charges.`;
   }
+  if (sp?.caution) return `“${sp.body}${sp.written ? chargeSign(sp.written) : ''}” is read as the ${sp.name ?? 'ion'}, ${sp.caution}.`;
   if (!r.species && r.forced && c.chem && r.why === 'unread') return `“${plainText(c.runs).trim()}” is set to Chemical but can't be read as chemistry, so it's excluded from the formula and mass.`;
   return null;
 }

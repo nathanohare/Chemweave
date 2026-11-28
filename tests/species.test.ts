@@ -42,20 +42,29 @@ function canonical(smiles: string): string {
   return s;
 }
 
+/** The net charge of a SMILES, from its bracket atoms ([Fe+3].[CH-]1C=CC=C1.[CH-]1C=CC=C1 is +1). */
+function netCharge(smiles: string): number {
+  let q = 0;
+  for (const m of smiles.matchAll(/\[[^\]]*?([+-]+)(\d*)\]/g)) q += (m[1][0] === '+' ? 1 : -1) * (m[2] ? Number(m[2]) : m[1].length);
+  return q;
+}
+
 describe('the list of ions, reagents and ligands', () => {
   it('is read by the chemistry engine as the molecule each entry names', () => {
     for (const e of SPECIES_ENTRIES) {
       const name = e.names[0];
-      const sign = e.needsSign ? (canonical(e.smiles).includes('+') && !canonical(e.smiles).includes('-') ? '+' : '−') : '';
+      const sign = e.needsSign ? (netCharge(e.smiles) > 0 ? '+' : '−') : '';
       expect(engineSmiles(name + sign), name).toBe(canonical(e.smiles));
       // the SMILES written out again means the same
       expect(canonical(speciesSmiles(readSpecies(name + sign)!)), name).toBe(canonical(e.smiles));
     }
   });
-  it('has no name twice with the same charge', () => {
+  it('has no name twice with the same sign of charge', () => {
+    // a name may stand for a cation and an anion (NO2+ nitronium, NO2− nitrite), never two of one sign
     const seen = new Map<string, string>();
     for (const e of SPECIES_ENTRIES) for (const n of e.names) {
-      const key = n + '|' + (e.needsSign ? 'sign' : 'plain');
+      const sign = Math.sign(netCharge(e.smiles));
+      const key = n + '|' + (e.needsSign ? sign : 'plain');
       expect(seen.get(key), `${n} in ${e.name} and ${seen.get(key)}`).toBeUndefined();
       seen.set(key, e.name);
     }
@@ -78,8 +87,12 @@ describe('reading a text box', () => {
     expect(readSpecies('OTf')!.expected).toBe(-1);
     expect(readSpecies('OTf−')!.expected).toBeUndefined();
     for (const t of ['NTf2−', 'ClO4−', 'SbF6−', 'BArF−', 'OTs−', 'B(C6F5)4−', 'NBu4+', 'PPh4+', 'NH4+']) expect(readSpecies(t)?.expected, t).toBeUndefined();
-    // the wrong charge is flagged too
-    expect(readSpecies('BF4+')!.expected).toBe(-1);
+    // a charge of the other sign is not read as the listed ion (NO2+ is not nitrite); BF4+ is then
+    // left to the formula reader, which can't read it either
+    expect(readSpecies('BF4+')).toBeNull();
+    // a charge of the right sign but the wrong size is still flagged
+    expect(readSpecies('SO4−')!.name).toBe('sulfate');
+    expect(readSpecies('SO4−')!.expected).toBe(-2);
     expect(readSpecies('SO4 2−')!.charge).toBe(-2);
     expect(readSpecies('SO₄²⁻')!.expected).toBeUndefined();
     expect(readSpecies('SO4')!.expected).toBe(-2);
@@ -99,6 +112,30 @@ describe('reading a text box', () => {
     expect(readSpecies('NO2−')!.name).toBe('nitrite');
     expect(readSpecies('TFA')!.name).toBe('trifluoroacetic acid');
     expect(readSpecies('TFA−')!.name).toBe('trifluoroacetate');
+  });
+  it('reads a name listed with both signs as the ion of the sign written', () => {
+    // NO2+ nitronium, PubChem CID 3609161 (https://pubchem.ncbi.nlm.nih.gov/compound/3609161);
+    // NO2− nitrite; NO+ nitrosonium, PubChem CID 84878 (https://pubchem.ncbi.nlm.nih.gov/compound/84878)
+    for (const [t, name, f] of [['NO2+', 'nitronium', 'NO2+'], ['NO₂⁺', 'nitronium', 'NO2+'], ['NO2−', 'nitrite', 'NO2−'], ['NO+', 'nitrosonium', 'NO+'],
+      // Ph3C+ trityl cation and Ph3C− (C19H15−, PubChem CID 5247854, https://pubchem.ncbi.nlm.nih.gov/compound/5247854)
+      ['Ph3C+', 'trityl cation', 'C19H15+'], ['Tr+', 'trityl cation', 'C19H15+'], ['Tr−', 'trityl anion (triphenylmethanide)', 'C19H15−'], ['CPh3−', 'trityl anion (triphenylmethanide)', 'C19H15−'],
+      // C7H7+ tropylium (PubChem CID 5224206), C7H7− (CID 21599263), C5H5− (CID 3490527), C5H5+ (CID 11966287)
+      ['C7H7+', 'tropylium', 'C7H7+'], ['C7H7−', 'cycloheptatrienyl anion', 'C7H7−'], ['C5H5−', 'cyclopentadienide', 'C5H5−'], ['C5H5+', 'cyclopentadienyl cation', 'C5H5+']] as const) {
+      const sp = readSpecies(t)!;
+      expect(sp.name, t).toBe(name);
+      expect(speciesFormula(sp), t).toBe(f);
+      expect(sp.expected, t).toBeUndefined();
+    }
+    // nitric oxide without a charge, as before
+    expect(readSpecies('NO')!.name).toBe('nitric oxide');
+  });
+  it('warns that an antiaromatic ring ion is seldom what is meant', () => {
+    // C5H5+ (4 π electrons) and C7H7− (8 π electrons) are antiaromatic; C5H5− and C7H7+ (6) aromatic:
+    // https://chem.libretexts.org/Bookshelves/Organic_Chemistry/Supplemental_Modules_(Organic_Chemistry)/Arenes/Properties_of_Arenes/Aromaticity/Aromaticity/Aromatic_Ions_and_Antiaromaticity
+    const doc = new Doc();
+    expect(captionChemWarning(doc, text(doc, 'C7H7−'))).toMatch(/“C7H7−” is read as the cycloheptatrienyl anion, which is antiaromatic \(8 π electrons/);
+    expect(captionChemWarning(doc, text(doc, 'C5H5+', 200))).toMatch(/cyclopentadienyl cation, which is antiaromatic \(4 π electrons/);
+    for (const [t, x] of [['C7H7+', 300], ['C5H5−', 400], ['NO2+', 500], ['Ph3C−', 600]] as const) expect(captionChemWarning(doc, text(doc, t, x)), t).toBeNull();
   });
   it('reads reagents, solvents and ligands written as abbreviations', () => {
     for (const [t, f] of [['DMAP', 'C7H10N2'], ['THF', 'C4H8O'], ['mCPBA', 'C7H5ClO3'], ['DIPEA', 'C8H19N'], ['n-BuLi', 'C4H9Li'], ['PPh3', 'C18H15P'],
