@@ -516,12 +516,6 @@ export class DocPanel {
       format.style.display = o?.kind === 'picture' && !o.chart ? '' : 'none';
       own.style.display = isBox ? 'none' : '';
     }
-    // named styles belong to the document's own paragraphs: while a table cell, text box or note is
-    // typed in, they are left alone (not applied to the paragraph that holds the box) until the text is clicked
-    const inBox = !!f.box;
-    const why = 'Styles are for the text of the document: click it first (not inside a table cell, text box or note)';
-    for (const [k, el] of this.fields) if (k === 'p-style' || k.startsWith('s-')) { (el as HTMLInputElement).disabled = inBox; el.title = inBox ? why : ''; }
-    this.sections.style.querySelectorAll('button').forEach((b) => { b.disabled = inBox; });
     // the paragraph
     const p = ed.currentPara();
     const st = styleOf(t, p);
@@ -530,6 +524,13 @@ export class DocPanel {
     if ([...sel.options].map((o) => o.value).join() !== ids.join()) sel.replaceChildren(...ids.map((k) => new Option(t.styles[k].name, k)));
     put('p-style', st.id);
     this.updatePara();
+    // named styles belong to the document's own paragraphs: while a table cell, text box or note is
+    // typed in, they are left alone (not applied to the paragraph that holds the box) until the text is clicked
+    // (after the paragraph rows, which turn their whole section, Style box included, back on)
+    const inBox = !!f.box;
+    const why = 'Styles are for the text of the document: click it first (not inside a table cell, text box or note)';
+    for (const [k, el] of this.fields) if (k === 'p-style' || k.startsWith('s-')) { (el as HTMLInputElement).disabled = inBox; el.title = inBox ? why : ''; }
+    this.sections.style.querySelectorAll('button').forEach((b) => { b.disabled = inBox; });
     // its style
     this.styleTitle.textContent = `Style: ${st.name}`;
     this.floats.style.title = `Style: ${st.name}`;
