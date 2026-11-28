@@ -26,22 +26,35 @@ export function sizeLabel(s: WindowSize): string {
   return s.name.includes(dims) ? s.name : `${dims}: ${s.name}`;
 }
 
+/** The window's size before Window Size first changed it (CSS pixels), to go back to; null until then. */
+let before: { width: number; height: number } | null = null;
+export function sizeBefore(): { width: number; height: number } | null { return before; }
+
 /**
- * Set the window to `width` × `height` (inside). Returns what happened, to tell the person. A
- * screen smaller than the size asked for keeps the window to the screen (the system's own rule).
+ * Set the window to `width` × `height` CSS pixels (its inside). `scale` is View ▸ Interface Size
+ * (the page's zoom: a CSS pixel is that many of the system's points). Returns what happened, to
+ * tell the person: the size the window really has, since a screen smaller than the size asked for,
+ * or the app's smallest window, keeps it from that size.
  */
-export async function setWindowSize(width: number, height: number): Promise<string> {
+export async function setWindowSize(width: number, height: number, scale = 1): Promise<string> {
   if (isTauri()) {
     const { getCurrentWindow, LogicalSize } = await import('@tauri-apps/api/window');
     const w = getCurrentWindow();
+    before ??= { width: innerWidth, height: innerHeight };
     // a maximized or full-screen window keeps its size until it is a normal window again
     if (await w.isFullscreen()) await w.setFullscreen(false);
     if (await w.isMaximized()) await w.unmaximize();
-    await w.setSize(new LogicalSize(width, height));
-    return `The window is now ${width} × ${height}. Use the title bar's Maximize to put it back.`;
+    await w.setSize(new LogicalSize(Math.round(width * scale), Math.round(height * scale)));
+    // the page sees its new size once the window has been laid out again
+    await new Promise((r) => setTimeout(r, 250));
+    const got = `${innerWidth} × ${innerHeight}`;
+    const back = `Choose Window Size again to go back to ${before.width} × ${before.height}.`;
+    return Math.abs(innerWidth - width) <= 1 && Math.abs(innerHeight - height) <= 1
+      ? `The window is now ${got}. ${back}`
+      : `Asked for ${width} × ${height}; the window is ${got} (the screen, or the app's smallest window, limits it). ${back}`;
   }
   const opened = window.open(location.href, '_blank', `popup,width=${width},height=${height}`);
   return opened
-    ? `Opened Chemweave in a new window of ${width} × ${height}. (A browser cannot resize the window a page is in.)`
+    ? `Opened Chemweave in a new window of about ${width} × ${height} (this window and its drawings stay as they are). A browser cannot resize the window a page is in.`
     : 'The browser blocked the new window: allow pop-up windows for this site and try again.';
 }

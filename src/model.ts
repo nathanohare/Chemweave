@@ -1784,6 +1784,8 @@ export class Doc {
   centresOf = new Map<number, number[]>();
   /** Incremented on every change; the renderer and analysis use it to know when to redo work. */
   version = 0;
+  /** Changes joined to the last undo step (amend), for Developer ▸ Command Log. */
+  amends = 0;
   /** Atoms and bonds changed since the renderer last looked (it caches layout per atom and bond). */
   dirtyAtoms = new Set<number>();
   dirtyBonds = new Set<number>();
@@ -1943,6 +1945,7 @@ export class Doc {
         last.after.set(key, this.snapshot(key));
       }
       // no new step: a listener counting steps (Slides' undo across slides) must not count one
+      this.amends++;
       this.onAmend?.();
     }
   }

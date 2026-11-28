@@ -1275,6 +1275,33 @@ export class Deck {
 
   canUndo(): boolean { return this.undoList.length > 0; }
   canRedo(): boolean { return this.redoList.length > 0; }
+  /** Developer ▸ Command Log: the newest undo step, to count the steps a command makes (stepsSince). */
+  get topStep(): object | undefined { return this.undoList[this.undoList.length - 1]; }
+  /** How many undo steps were made since `token` (topStep then) was the newest; -1 when it has gone (undone). */
+  stepsSince(token: object | undefined): number {
+    for (let i = this.undoList.length - 1; i >= 0; i--) if (this.undoList[i] === token) return this.undoList.length - 1 - i;
+    return token === undefined ? this.undoList.length : -1;
+  }
+  /** The names of the undo steps, newest first (Command Log's Undo History), and of the redo steps. */
+  undoLabels(): string[] { return this.labelsOf(this.undoList, false); }
+  redoLabels(): string[] { return this.labelsOf(this.redoList, true); }
+  private labelsOf(list: HistoryEntry[], redo: boolean): string[] {
+    // a slide's own steps are in its drawing's history, newest first: the n-th of that slide's
+    // entries here, from the newest, is the n-th there
+    const seen = new Map<Slide, number>();
+    const out: string[] = [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (e.kind === 'deck') { out.push(e.label); continue; }
+      const n = seen.get(e.slide) ?? 0;
+      seen.set(e.slide, n + 1);
+      const d = e.slide === this.current && this.attached ? this.host : e.slide.doc;
+      const name = (redo ? d.redoLabels() : d.undoLabels())[n] ?? '';
+      const at = this.slides.indexOf(e.slide);
+      out.push(at >= 0 ? `${name || '(no name)'} (slide ${at + 1})` : name);
+    }
+    return out;
+  }
   /** The name of the step Undo (or Redo) would take back: a slide's own step, or the deck change. */
   get undoLabel(): string { return this.labelOf(this.undoList[this.undoList.length - 1], false); }
   get redoLabel(): string { return this.labelOf(this.redoList[this.redoList.length - 1], true); }

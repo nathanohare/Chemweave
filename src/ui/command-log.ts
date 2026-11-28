@@ -21,6 +21,10 @@ export interface LoggedCommand {
   changed: boolean;
   /** Whether it ran (false: nothing ran it, or it could not run now). */
   ran: boolean;
+  /** Its change was joined to the undo step before it (undoing that step undoes both). */
+  joined?: boolean;
+  /** What went wrong, when it stopped with an error. */
+  error?: string;
   /** Commands it ran in turn are shown under it. */
   depth: number;
   at: Date;
@@ -28,8 +32,10 @@ export interface LoggedCommand {
 
 /** What is wrong with a logged command, by the rule that every command is undone in one step; '' when nothing. */
 export function stepProblem(c: LoggedCommand): string {
+  if (c.error) return `stopped with an error: ${c.error}`;
   if (c.steps === null || !c.ran || c.id === 'undo' || c.id === 'redo') return '';
   if (c.steps > 1) return `made ${c.steps} undo steps (should be 1)`;
+  if (c.steps === 0 && c.changed && c.joined) return 'joined its change to the undo step before it (one Undo takes back both)';
   if (c.steps === 0 && c.changed) return 'changed the drawing with no undo step';
   return '';
 }
@@ -39,7 +45,7 @@ export function commandLine(c: LoggedCommand): string {
   const t = c.at.toTimeString().slice(0, 8);
   const steps = c.steps === null ? '' : c.steps < 0 ? ', undid a step' : `, ${c.steps} undo ${c.steps === 1 ? 'step' : 'steps'}`;
   const bad = stepProblem(c);
-  return `${'  '.repeat(c.depth)}${t} ${c.name}${c.name === c.id ? '' : ` (${c.id})`}${c.how ? ` by ${c.how}` : ''}, ${Math.round(c.ms)} ms${c.ran ? '' : ', did not run'}${steps}${bad ? `: ${bad}` : ''}`;
+  return `${'  '.repeat(c.depth)}${t} ${c.name}${c.name === c.id ? '' : ` (${c.id})`}${c.how ? ` by ${c.how}` : ''}, ${Math.round(c.ms)} ms${c.ran || c.error ? '' : ', did not run'}${steps}${bad ? `: ${bad}` : ''}`;
 }
 
 export interface CommandLogHooks {
@@ -62,6 +68,8 @@ export class CommandLog {
   private off: (() => void)[] = [];
   private host: MutationObserver | null = null;
   private lastInput: { how: string; at: number } = { how: '', at: 0 };
+  /** When the last key or click came (performance.now()). */
+  inputAt = 0;
   constructor(private hooks: CommandLogHooks) {}
 
   get on(): boolean { return this.root !== null; }
@@ -101,6 +109,7 @@ export class CommandLog {
     );
     root.append(head, cmds, this.list, hist, this.undo, foot);
     this.root = root;
+    this.entries = [];
     // its own buttons go no further; the rest of the window works as usual (src/ui/dev-capture.ts)
     this.off = [ownRoot(root), onFirst((e) => this.note(e))];
     this.host = keepOnTop(root);
@@ -125,6 +134,7 @@ export class CommandLog {
 
   /** The key or click that a command run straight after it came from. */
   private note(e: Event): void {
+    if (e.type === 'pointerdown' || e.type === 'keydown' || e.type === 'click') this.inputAt = performance.now();
     if (e.type === 'click') this.lastInput = { how: 'click', at: performance.now() };
     else if (e instanceof KeyboardEvent && e.type === 'keydown' && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
       const mods = [e.ctrlKey && 'Ctrl', e.metaKey && 'Cmd', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean).join('+');

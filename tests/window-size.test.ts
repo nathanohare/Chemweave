@@ -18,7 +18,7 @@ describe('Window Size', () => {
 
   it('opens the app again in a window of that size in a browser, and says when pop-ups are blocked', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue({} as Window);
-    expect(await setWindowSize(1024, 768)).toMatch(/new window of 1024 × 768/);
+    expect(await setWindowSize(1024, 768)).toMatch(/new window of about 1024 × 768/);
     expect(open).toHaveBeenCalledWith(location.href, '_blank', 'popup,width=1024,height=768');
     open.mockReturnValue(null);
     expect(await setWindowSize(800, 500)).toMatch(/blocked/);

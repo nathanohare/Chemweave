@@ -4565,21 +4565,33 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
   if (tab.deck) {
     const deck = tab.deck;
     const back = (await import('./io/pptx-read')).readPptx(data);
-    const diffs: RtDifference[] = [];
-    if (back.slides.length !== deck.slides.length) diffs.push({ what: 'Slides', kind: 'changed', field: 'count', before: String(deck.slides.length), after: String(back.slides.length) });
-    deck.slides.forEach((s, i) => {
-      const r = back.slides[i];
-      if (!r) return;
-      const where = `Slide ${i + 1}`;
-      diffs.push(...rt.compareDrawings(deck.docOf(i), r.contents, where));
-      const own = (x: { notes?: string; layout?: string; hidden?: boolean; transition?: unknown; background?: unknown; hideGraphics?: boolean }) => ({ notes: x.notes, layout: x.layout, hidden: x.hidden, transition: x.transition, background: x.background, hideGraphics: x.hideGraphics });
-      diffs.push(...rt.compareTrees(own(s), own(r), where));
+    // the deck's own slides, as the file was written from them (not Slide Master view's pages)
+    return deck.outOfView(() => {
+      const diffs: RtDifference[] = [];
+      if (back.slides.length !== deck.slides.length) diffs.push({ what: 'Slides', kind: 'changed', field: 'count', before: String(deck.slides.length), after: String(back.slides.length) });
+      // everything a slide holds but its drawing (compared above) and its numbers in this deck
+      const rest = (x: object): Record<string, unknown> => Object.fromEntries(Object.entries(x).filter(([k]) => !['id', 'doc', 'contents', 'section'].includes(k)));
+      deck.slides.forEach((s, i) => {
+        const r = back.slides[i];
+        if (!r) return;
+        const where = `Slide ${i + 1}`;
+        diffs.push(...rt.compareDrawings(deck.docOf(i), r.contents, where));
+        diffs.push(...rt.compareTrees(rest(s), rest(r), where));
+      });
+      const sections = deck.sections.map((x) => ({ name: x.name, count: deck.slides.filter((s) => s.section === x.id).length }));
+      diffs.push(...rt.compareTrees({ size: deck.size, master: deck.master, settings: deck.settings, sections }, { size: back.size, master: back.master, settings: back.settings, sections: back.sections ?? [] }, 'Presentation'));
+      return done(diffs, `${deck.slides.length} ${deck.slides.length === 1 ? 'slide' : 'slides'}`);
     });
-    return done(diffs, `${deck.slides.length} ${deck.slides.length === 1 ? 'slide' : 'slides'}`);
   }
   if (tab.mode === 'sheet' && tab.book) {
     const { book } = await (await import('./io/sheet-files')).readSheetFile(data, name, sheetFiles);
-    return done(rt.compareTrees(tab.book.sheets, book.sheets, 'Sheets', new Set(['wb', 'uid', 'valuesGen', 'chem'])), `${tab.book.sheets.length} ${tab.book.sheets.length === 1 ? 'sheet' : 'sheets'}`);
+    const sheets = tab.book.sheets;
+    const diffs = rt.compareTrees(tab.book, book, 'Workbook', new Set(['wb', 'uid', 'valuesGen', 'chem']));
+    // a cell by its name, as the sheet shows it: "sheets[0].cells.98304.input" → "Sheet1!A7 input"
+    for (const d of diffs) {
+      d.field = d.field?.replace(/^sheets\[(\d+)\]\.cells\.(\d+)\.?/, (_m, i: string, k: string) => `${sheets[Number(i)]?.name ?? `Sheet ${Number(i) + 1}`}!${cellName(rowOf(Number(k)), colOf(Number(k)))} `).trim();
+    }
+    return done(diffs, `${sheets.length} ${sheets.length === 1 ? 'sheet' : 'sheets'}`);
   }
   if (tab.mode === 'document' && tab.document) {
     const { doc: back } = await (await import('./io/doc-files')).readDocumentFile(data, name, docRead);
@@ -4592,7 +4604,11 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
 }
 /** Developer ▸ Command Log: commands run and the undo steps they made (src/ui/command-log.ts). */
 const commandLog = new CommandLog({
-  history: () => (ws.active.mode === 'sheet' || ws.active.mode === 'document' || ws.active.mode === 'si' ? null : { undo: doc.undoLabels(), redo: doc.redoLabels() }),
+  history: () => {
+    const t = ws.active;
+    const list = t.deck ?? (t.mode === 'sheet' || t.mode === 'document' || t.mode === 'si' ? null : doc);
+    return list ? { undo: list.undoLabels(), redo: list.redoLabels() } : null;
+  },
   copy: (text) => copyText(text, 'Copied the Command Log.'),
   context: () => annotateContext(),
   onStop: () => devToolMenuState(),
@@ -10993,29 +11009,45 @@ async function compareSlides(): Promise<void> {
 function command(name: string): boolean {
   if (!commandLog.on || name === 'command-log') return runCommand(name);
   const tab = ws.active;
-  const drawing = tab.mode !== 'sheet' && tab.mode !== 'document' && tab.mode !== 'si';
-  const top = doc.topStep, ver = doc.version, token = ws.token(tab);
+  // the undo list the command's steps go to: a deck's own (its slides' edits and its slide changes),
+  // the drawing's, or none (sheets and documents keep their own)
+  const list = tab.deck ?? (tab.mode !== 'sheet' && tab.mode !== 'document' && tab.mode !== 'si' ? doc : null);
+  const top = list?.topStep, ver = doc.version, amends = doc.amends, token = ws.token(tab);
   const how = commandDepth ? '' : commandLog.howNow();
   const t0 = performance.now();
   const depth = commandDepth++;
-  let ran = false;
-  try { ran = runCommand(name); } finally { commandDepth--; }
+  let ran = false, failed: { error: unknown } | null = null;
+  lastCommandResult = undefined;
+  try { ran = runCommand(name); } catch (error) { failed = { error }; } finally { commandDepth--; }
+  // what the command returned: a promise when it finishes later (a window it opens, work it waits for)
+  const result = lastCommandResult;
+  lastCommandResult = undefined;
   const same = (): boolean => ws.active === tab;
+  const count = (e: LoggedCommand): void => {
+    e.steps = list && same() ? list.stepsSince(top) : null;
+    e.changed ||= (same() && doc.version !== ver) || ws.token(tab) !== token;
+    e.joined = same() && doc.amends !== amends;
+  };
   const entry: LoggedCommand = {
     id: name, name: actionName(`command ${name}`).replace(/^command /, '') || name, how, ms: performance.now() - t0,
-    steps: drawing && same() ? doc.stepsSince(top) : null, changed: (same() && doc.version !== ver) || ws.token(tab) !== token, ran, depth, at: new Date(),
+    steps: null, changed: false, ran: ran && !failed, depth, at: new Date(),
+    ...(failed ? { error: failed.error instanceof Error ? failed.error.message : String(failed.error) } : {}),
   };
+  count(entry);
   commandLog.record(entry);
-  // a command that finishes later (a window it opened, work it waits for) is counted again then
-  if (depth === 0) window.setTimeout(() => {
-    // (not once another command has run: an Undo since would look like this one's step going)
-    if (!same() || commandLog.log[0] !== entry) return;
-    if (drawing) entry.steps = doc.stepsSince(top);
-    entry.changed ||= doc.version !== ver || ws.token(tab) !== token;
-    commandLog.update(entry);
-  }, 500);
+  if (failed) throw failed.error;
+  if (depth > 0) return ran;
+  // counted again when it has finished: (not once another command has run, since an Undo would look
+  // like this one's step going)
+  const again = (): void => { if (same() && commandLog.log[0] === entry) { count(entry); commandLog.update(entry); } };
+  if (result instanceof Promise) void result.then(again, again);
+  // a command that starts work without saying so is counted again a little later, unless a key or a
+  // click came first (an edit by hand then is not this command's)
+  else window.setTimeout(() => { if (commandLog.inputAt <= t0 + entry.ms) again(); }, 500);
   return ran;
 }
+/** What the last command run from COMMANDS returned (Command Log waits on a promise). */
+let lastCommandResult: unknown;
 let commandDepth = 0;
 
 function runCommand(name: string): boolean {
@@ -11070,7 +11102,9 @@ function runCommand(name: string): boolean {
   // a command that cannot run now says why (the reason its greyed menu item and button show)
   const why = whyCannotRun(name);
   if (why) { flash(why, 6000); return true; }
-  return run() !== false;
+  const result = run();
+  lastCommandResult = result;
+  return result !== false;
 }
 
 /** Where the last right-click menu on the page opened (a gallery picked from it opens there). */
@@ -11898,17 +11932,20 @@ COMMANDS['command-log'] = () => {
 };
 COMMANDS['window-size'] = async () => {
   if (!devTools) { flash('Window Size is a developer tool: turn on View ▸ Developer Tools first.'); return; }
-  const { WINDOW_SIZES, sizeLabel, setWindowSize } = await import('./ui/window-size');
+  const { WINDOW_SIZES, sizeLabel, setWindowSize, sizeBefore } = await import('./ui/window-size');
   const now = `${innerWidth} × ${innerHeight}`;
+  const was = sizeBefore();
+  // the desktop app's window is never smaller than 800 × 500 (src-tauri/tauri.conf.json)
+  const [minW, minH] = isTauri() ? [800, 500] : [400, 300];
   const got = await ask('Window Size', [
-    { name: 'preset', label: 'Size', value: '', options: [{ value: '', label: `As typed below (now ${now})` }, ...WINDOW_SIZES.map((w) => ({ value: `${w.width}x${w.height}`, label: sizeLabel(w) }))] },
-    { name: 'width', label: 'Width', value: String(innerWidth), type: 'number', unit: 'px', min: 400, max: 7680 },
-    { name: 'height', label: 'Height', value: String(innerHeight), type: 'number', unit: 'px', min: 300, max: 4320 },
+    { name: 'preset', label: 'Size', value: '', options: [{ value: '', label: `As typed below (now ${now})` }, ...(was ? [{ value: `${was.width}x${was.height}`, label: `Back to ${was.width} × ${was.height} (the size before)` }] : []), ...WINDOW_SIZES.map((w) => ({ value: `${w.width}x${w.height}`, label: sizeLabel(w) }))] },
+    { name: 'width', label: 'Width', value: String(innerWidth), type: 'number', unit: 'px', min: minW, max: 7680 },
+    { name: 'height', label: 'Height', value: String(innerHeight), type: 'number', unit: 'px', min: minH, max: 4320 },
   ], { ok: 'Set Size', note: 'See how Chemweave looks in a window of a size people use. The desktop app resizes its window; in a browser, the app opens again in a new window of that size. Sizes are the inside of the window, in CSS pixels.' });
   if (!got) return;
   const [w, h] = got.preset ? got.preset.split('x').map(Number) : [Number(got.width), Number(got.height)];
   if (!(w > 0 && h > 0)) return;
-  flash(await setWindowSize(Math.round(w), Math.round(h)).catch((e: unknown) => `Could not set the window size: ${e instanceof Error ? e.message : String(e)}`), 6000);
+  flash(await setWindowSize(Math.max(minW, Math.round(w)), Math.max(minH, Math.round(h)), uiScale()).catch((e: unknown) => `Could not set the window size: ${e instanceof Error ? e.message : String(e)}`), 6000);
 };
 COMMANDS['round-trip-check'] = () => {
   if (!devTools) { flash('Round-Trip Check is a developer tool: turn on View ▸ Developer Tools first.'); return; }

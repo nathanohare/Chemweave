@@ -14,8 +14,11 @@ import { SYMBOLS } from '../chem/elements';
 export interface Difference {
   /** What it is about: "Atom 3 (N)", "Bond 2–3", "Drawing style". */
   what: string;
-  /** lost, added, changed, or filled: not set in the open document, and given a value by the file. */
-  kind: 'lost' | 'added' | 'changed' | 'filled';
+  /**
+   * lost, added, changed, or filled: not set in the open document, and given a value by the file.
+   * A note says what the check could not compare (too deep, or more than it lists).
+   */
+  kind: 'lost' | 'added' | 'changed' | 'filled' | 'note';
   /** The field that changed (for "changed"). */
   field?: string;
   before?: string;
@@ -26,10 +29,17 @@ export interface Difference {
 const SKIP = new Set(['id', 'fileLabel', 'cdxInner', 'ole', 'ppt']);
 /** Fields that number a group or piece: compared by which things share a number, not the number. */
 const SHARED = new Set(['grp', 'piece']);
-/** Fields that hold atom ids. */
-const ATOM_REFS = new Set(['a1', 'a2', 'multi', 'ring', 'atoms']);
+/**
+ * Fields that hold atom ids, at any depth: a bond's ends, a multi-attachment's and a ring's atoms,
+ * a variable attachment's ring (ringOf), a caption's structure (attach.atoms), a pin's frame (ref).
+ */
+const ATOM_REFS = new Set(['a1', 'a2', 'multi', 'ring', 'atoms', 'ringOf', 'ref']);
 /** Fields that hold bond ids. */
 const BOND_REFS = new Set(['crossing']);
+/** Fields that hold arrow ids (a cycle's small arrow names the arrow it feeds). */
+const ARROW_REFS = new Set(['reagentFor']);
+/** Drawing style fields not compared: its name ("From file" for any style read from a file). */
+const STYLE_SKIP = new Set(['name']);
 /** Bond kinds that point from their first atom to their second. */
 const DIRECTED = new Set(['wedge', 'hashWedge', 'hollowWedge', 'wavyWedge', 'dative']);
 const NEAR = 0.5;
@@ -49,10 +59,15 @@ export function norm(v: unknown): string {
   }) ?? 'undefined';
 }
 
-/** Not set, or set to nothing: false, 0, '' and an empty list read back for a field not set are no change. */
-const blank = (v: unknown): boolean => v === undefined || v === null || v === false || v === 0 || v === '' || (Array.isArray(v) && v.length === 0);
+/** Not set (undefined or null). */
+const unset = (v: unknown): boolean => v === undefined || v === null;
+/** Set to nothing: false, 0, '' or an empty list. */
+const empty = (v: unknown): boolean => v === false || v === 0 || v === '' || (Array.isArray(v) && v.length === 0);
 
 type Push = (field: string, kind: 'changed' | 'filled', before: unknown, after: unknown) => void;
+/** A field's value with its ids put in the other file's numbering (see compareDrawings); as it is when none. */
+type MapKey = (key: string, v: unknown) => unknown;
+const asIs: MapKey = (_k, v) => v;
 
 /**
  * The differences between a value and the one read back, field by field inside objects and lists:
@@ -60,19 +75,26 @@ type Push = (field: string, kind: 'changed' | 'filled', before: unknown, after: 
  * anything else that differs is "changed". `shown` is the value as the open document has it (before
  * ids were matched), for the list.
  */
-function diffValue(path: string, x: unknown, y: unknown, shown: unknown, push: Push): void {
+function diffValue(path: string, x: unknown, y: unknown, shown: unknown, push: Push, map: MapKey = asIs): void {
   if (norm(x) === norm(y)) return;
-  if (blank(x) && blank(y)) return;
-  if (x === undefined) { push(path, 'filled', undefined, y); return; }
+  // a field not set and one set to nothing (false, 0, '', []) mean the same: the default. Two
+  // different nothings (a cell's 0 read back as '') are a difference.
+  if ((unset(x) || empty(x)) && (unset(y) || empty(y)) && (unset(x) || unset(y))) return;
+  if (unset(x)) { push(path, 'filled', undefined, y); return; }
   const obj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
   if (obj(x) && obj(y)) {
     const sx = obj(shown) ? shown : x;
-    for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) diffValue(`${path}.${k}`, x[k], y[k], sx[k], push);
+    for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) diffValue(`${path}.${k}`, map(k, x[k]), y[k], sx[k], push, map);
     return;
   }
-  if (Array.isArray(x) && Array.isArray(y) && x.length === y.length && x.some((v) => v && typeof v === 'object')) {
+  if (Array.isArray(x) && Array.isArray(y) && x.some((v) => v && typeof v === 'object')) {
+    // item by item; the items one list has past the other's end are lost or added
     const sx = Array.isArray(shown) ? shown : x;
-    x.forEach((v, i) => diffValue(`${path}[${i}]`, v, y[i], sx[i], push));
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      if (i >= y.length) push(`${path}[${i}]`, 'changed', sx[i], undefined);
+      else if (i >= x.length) push(`${path}[${i}]`, 'changed', undefined, y[i]);
+      else diffValue(`${path}[${i}]`, x[i], y[i], sx[i], push, map);
+    }
     return;
   }
   push(path, 'changed', shown, y);
@@ -83,6 +105,20 @@ function show(v: unknown): string {
   if (v === undefined) return '(not set)';
   const t = typeof v === 'string' ? `"${v}"` : norm(v);
   return t.length > 70 ? `${t.slice(0, 67)}…` : t;
+}
+
+/**
+ * Two long texts that differ, each cut to the part around the first character that differs, so a
+ * change late in a long run of text shows ("…the caffeine sa…" → "…the cafeine sam…").
+ */
+function showPair(a: unknown, b: unknown): [string, string] {
+  const sa = show(a), sb = show(b);
+  if (typeof a !== 'string' || typeof b !== 'string' || sa !== sb) return [sa, sb];
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const from = Math.max(0, i - 30);
+  const cut = (t: string): string => `"${from ? '…' : ''}${t.slice(from, from + 60)}${t.length > from + 60 ? '…' : ''}"`;
+  return [cut(a), cut(b)];
 }
 
 /** Pair each of `a` with the nearest unpaired of `b`, by a point, within NEAR (closest pairs first). */
@@ -151,6 +187,12 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
     if (q) { bondPair.set(t, q); bondId.set(t.id, q.id); }
   }
   const mapBond = (v: unknown): unknown => (typeof v === 'number' ? bondId.get(v) ?? `missing bond ${v}` : Array.isArray(v) ? v.map(mapBond) : v);
+  // arrows by their tails (paired before any fields, since an arrow can name another)
+  const arrowPair = pairByPlace(a.arrows, b.arrows, (t) => t.tail);
+  const arrowId = new Map<number, number>();
+  for (const [p, q] of arrowPair) arrowId.set(p.id, q.id);
+  const mapArrow = (v: unknown): unknown => (typeof v === 'number' ? arrowId.get(v) ?? `missing arrow ${v}` : v);
+  const mapKey: MapKey = (k, v) => (ATOM_REFS.has(k) ? mapRef(v) : BOND_REFS.has(k) ? mapBond(v) : ARROW_REFS.has(k) ? mapArrow(v) : v);
 
   const fields = (what: string, p: Obj, q: Obj): void => {
     for (const k of new Set([...Object.keys(p), ...Object.keys(q)])) {
@@ -159,12 +201,13 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
       if (SHARED.has(k)) {
         let bij = shared.get(k);
         if (!bij) { bij = new Bijection(); shared.set(k, bij); }
-        if (!bij.fits(x, y)) out.push({ what: pre + what, kind: 'changed', field: k, before: show(x), after: show(y) });
+        if (x === undefined && y !== undefined) out.push({ what: pre + what, kind: 'filled', field: k, before: show(x), after: show(y) });
+        else if (!bij.fits(x, y)) out.push({ what: pre + what, kind: 'changed', field: k, before: show(x), after: show(y) });
         continue;
       }
       if (k === 'grpPath') continue; // follows grp
-      const mapped = ATOM_REFS.has(k) ? mapRef(x) : BOND_REFS.has(k) ? mapBond(x) : x;
-      diffValue(k, mapped, y, x, (field, kind, before, after) => out.push({ what: pre + what, kind, field, before: show(before), after: show(after) }));
+      const mapped = mapKey(k, x);
+      diffValue(k, mapped, y, x, (field, kind, before, after) => { const [sb, sa] = showPair(before, after); out.push({ what: pre + what, kind, field, before: sb, after: sa }); }, mapKey);
     }
   };
   const atomName = (id: number, d: { atoms: Map<number, Atom> }): string => {
@@ -199,9 +242,9 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
   }
   for (const q of b.bonds.values()) if (!seenBonds.has(q)) out.push({ what: `${pre}Bond ${q.id} (atoms ${q.a1}–${q.a2})`, kind: 'added' });
 
-  const others = <T extends { id: number }>(kind: string, as: Iterable<T>, bs: Iterable<T>, at: (t: T) => { x: number; y: number }, name: (t: T) => string): void => {
+  const others = <T extends { id: number }>(kind: string, as: Iterable<T>, bs: Iterable<T>, at: (t: T) => { x: number; y: number }, name: (t: T) => string, paired?: Map<T, T>): void => {
     const la = [...as], lb = [...bs];
-    const m = pairByPlace(la, lb, at);
+    const m = paired ?? pairByPlace(la, lb, at);
     for (const t of la) {
       const q = m.get(t);
       if (q) fields(`${kind} ${t.id}${name(t)}`, t as unknown as Obj, q as unknown as Obj);
@@ -215,24 +258,33 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
     return t ? ` “${t.length > 30 ? `${t.slice(0, 29)}…` : t}”` : '';
   };
   others('Text', a.captions, b.captions, (t) => t, (t) => text(t.runs));
-  others('Arrow', a.arrows, b.arrows, (t) => t.tail, () => '');
+  others('Arrow', a.arrows, b.arrows, (t) => t.tail, () => '', arrowPair);
   others('Shape', a.shapes, b.shapes, (t) => ({ x: t.x1, y: t.y1 }), (t) => ` (${t.kind})`);
 
-  if (da.style && db.style) fields('Drawing style', da.style as Obj, db.style as Obj);
+  if (da.style && db.style) {
+    const keep = (o: object): Obj => Object.fromEntries(Object.entries(o).filter(([k]) => !STYLE_SKIP.has(k)));
+    fields('Drawing style', keep(da.style), keep(db.style));
+  } else if (da.style && 'style' in db) {
+    // (a slide read from a presentation has no style of its own: the deck's is used)
+    out.push({ what: `${pre}Drawing style`, kind: 'lost' });
+  }
   return out;
 }
 
 /** The list as text, for the clipboard and the window: a heading line, then one line each. */
 export function differencesText(diffs: Difference[], heading: string): string {
-  const main = diffs.filter((d) => d.kind !== 'filled');
+  const main = diffs.filter((d) => d.kind !== 'filled' && d.kind !== 'note');
+  const notes = diffs.filter((d) => d.kind === 'note');
   const filled = diffs.filter((d) => d.kind === 'filled');
   const lines = main.map((d, i) => `${i + 1}. ${differenceLine(d)}`);
+  if (notes.length) lines.push('', ...notes.map((d) => `Note: ${d.what}`));
   if (filled.length) lines.push('', `Not set in the open document, given a value by the file (usually the default written out): ${filled.length}`, ...filled.map((d) => `- ${differenceLine(d)}`));
   return [heading, ...lines].join('\n');
 }
 
 /** One difference in words. */
 export function differenceLine(d: Difference): string {
+  if (d.kind === 'note') return d.what;
   if (d.kind === 'lost') return `${d.what}: lost`;
   if (d.kind === 'added') return `${d.what}: added (not in the open document)`;
   return `${d.what}: ${d.field} ${d.before} → ${d.after}`;
@@ -249,13 +301,18 @@ export function contentsText(d: Drawing): string {
   return parts.join(', ');
 }
 
+const MAX_DEPTH = 40;
+const TOO_DEEP = '(deeper than the check looks)';
+
 /**
  * A model as plain data, for comparing anything that is not a drawing (a Word document's text, a
- * workbook): maps as objects, sets as lists, no functions, nothing seen twice, at most 14 deep.
+ * workbook): maps as objects, sets as lists, no functions, nothing seen twice. Past MAX_DEPTH a
+ * value becomes TOO_DEEP, which compareTrees reports as not compared.
  */
 export function plain(v: unknown, skip: ReadonlySet<string> = new Set(), seen = new WeakSet<object>(), depth = 0): unknown {
   if (v === null || typeof v !== 'object') return typeof v === 'function' ? undefined : v;
-  if (depth > 14 || seen.has(v)) return undefined;
+  if (seen.has(v)) return undefined;
+  if (depth > MAX_DEPTH) return TOO_DEEP;
   seen.add(v);
   try {
     if (v instanceof Map) return Object.fromEntries([...v].map(([k, x]) => [String(k), plain(x, skip, seen, depth + 1)]));
@@ -275,8 +332,13 @@ export function plain(v: unknown, skip: ReadonlySet<string> = new Set(), seen = 
 export function compareTrees(a: unknown, b: unknown, what: string, skip: ReadonlySet<string> = new Set(), limit = 400): Difference[] {
   const out: Difference[] = [];
   const x = plain(a, skip), y = plain(b, skip);
+  let more = 0;
   diffValue('', x, y, x, (field, kind, before, after) => {
-    if (out.length < limit) out.push({ what, kind, field: field.replace(/^\./, '') || '(all)', before: show(before), after: show(after) });
+    if (out.length >= limit) { more++; return; }
+    const [sb, sa] = showPair(before, after);
+    out.push({ what, kind, field: field.replace(/^\./, '') || '(all)', before: sb, after: sa });
   });
+  if (more) out.push({ what: `${what}: ${more} more ${more === 1 ? 'difference' : 'differences'} not listed (the list stops at ${limit}).`, kind: 'note' });
+  if (norm(x).includes(TOO_DEEP) || norm(y).includes(TOO_DEEP)) out.push({ what: `${what}: parts nested more than ${MAX_DEPTH} levels deep were not compared.`, kind: 'note' });
   return out;
 }

@@ -18,12 +18,48 @@ function small(): Doc {
   return d;
 }
 const copy = (d: Doc): Doc => readCdxml(writeCdxml(d, { name: 'x.cdxml' })).doc;
-const real = (d: ReturnType<typeof compareDrawings>) => d.filter((x) => x.kind !== 'filled' && x.what !== 'Drawing style');
+const real = (d: ReturnType<typeof compareDrawings>) => d.filter((x) => x.kind !== 'filled');
 
 describe('compareDrawings', () => {
-  it('finds nothing lost or changed in atoms and bonds a CDXML file keeps', () => {
+  it('finds only the one known loss in a small drawing saved as CDXML and read back', () => {
     const d = small();
-    expect(real(compareDrawings(d, copy(d))).filter((x) => x.field !== 'just')).toEqual([]);
+    // Known file problem, found by this check and not yet fixed: a label's automatic direction
+    // ("auto") is written as the side it points to now, so it reads back fixed ("right").
+    expect(real(compareDrawings(d, copy(d)))).toEqual([
+      { what: expect.stringMatching(/^Atom \d+ \(O\)$/), kind: 'changed', field: 'just', before: '"auto"', after: '"right"' },
+    ]);
+  });
+
+  it('reports a drawing style the file lost, and never the style\'s name', () => {
+    const d = small(), b = copy(d);
+    expect(compareDrawings({ ...d, style: { name: 'Mine', bondLength: 14 } }, { ...b, style: { name: 'From file', bondLength: 14 } })).not.toContainEqual(expect.objectContaining({ what: 'Drawing style' }));
+    expect(compareDrawings({ ...d, style: { bondLength: 14 } }, { ...b, style: undefined })).toContainEqual({ what: 'Drawing style', kind: 'lost' });
+    // a drawing read with no place for a style (a presentation's slide) has not lost one
+    const { style: _none, ...slide } = { ...b, style: undefined };
+    expect(compareDrawings({ ...d, style: { bondLength: 14 } }, slide)).not.toContainEqual(expect.objectContaining({ what: 'Drawing style' }));
+  });
+
+  it('compares the atoms a caption, a ring or a pin names through the matching, not by number', () => {
+    const d = new Doc(), b = new Doc();
+    d.bulk(() => { d.addAtom(0, 0); d.addAtom(14, 0); });
+    // the file numbers them differently: two atoms first, far away, then the same two
+    b.bulk(() => { b.addAtom(500, 500); b.addAtom(600, 600); b.addAtom(0, 0); b.addAtom(14, 0); });
+    const [p, q] = [...d.atoms.keys()], [, , r, t] = [...b.atoms.keys()];
+    const cap = (doc: Doc, atoms: number[]) => doc.bulk(() => { doc.addCaption({ x: 50, y: 50, runs: [{ text: 'Me' }], attach: { atoms, side: 'below', gap: 4, shift: 0 } }); });
+    cap(d, [p, q]); cap(b, [r, t]);
+    const diffs = compareDrawings(d, b).filter((x) => x.kind !== 'added' && x.kind !== 'filled');
+    expect(diffs).toEqual([]);
+    // the caption tied to only one of them: a difference
+    const c = [...b.captions.values()][0];
+    b.bulk(() => b.updateCaption(c.id, { attach: { atoms: [r], side: 'below', gap: 4, shift: 0 } }));
+    expect(compareDrawings(d, b)).toContainEqual(expect.objectContaining({ kind: 'changed', field: 'attach.atoms' }));
+  });
+
+  it('lists a group number the file gave an atom that had none as filled, not changed', () => {
+    const d = new Doc(), b = new Doc();
+    d.bulk(() => d.addAtom(0, 0));
+    b.bulk(() => b.addAtom(0, 0, 6, { grp: 1 }));
+    expect(compareDrawings(d, b)).toEqual([expect.objectContaining({ kind: 'filled', field: 'grp' })]);
   });
 
   it('names a lost atom and its bond, a changed charge and an added atom', () => {
@@ -72,6 +108,35 @@ describe('compareDrawings', () => {
 });
 
 describe('compareTrees', () => {
+  it('takes a value not set and one set to nothing as the same, but not two different nothings', () => {
+    expect(compareTrees({ a: false, b: 0, c: '' }, {}, 'X')).toEqual([]);
+    expect(compareTrees({}, { a: false, b: 0 }, 'X')).toEqual([]);
+    // a cell holding 0 read back empty is a real change
+    expect(compareTrees({ v: 0 }, { v: '' }, 'X')).toEqual([{ what: 'X', kind: 'changed', field: 'v', before: '0', after: '""' }]);
+  });
+
+  it('lists items one list has past the other\'s end, and says when the list is cut short', () => {
+    expect(compareTrees([{ a: 1 }, { a: 2 }], [{ a: 1 }], 'L').map((d) => [d.field, d.before, d.after])).toEqual([['[1]', '{"a":2}', '(not set)']]);
+    const many = (n: number) => Array.from({ length: 5 }, (_, i) => ({ v: i + n }));
+    const got = compareTrees(many(0), many(10), 'L', new Set(), 3);
+    expect(got.length).toBe(4);
+    expect(got[3]).toEqual({ what: 'L: 2 more differences not listed (the list stops at 3).', kind: 'note' });
+    expect(differencesText(got, 'H')).toMatch(/\n\nNote: L: 2 more differences/);
+  });
+
+  it('shows where a long text changed, not only its start', () => {
+    const t = 'x'.repeat(200);
+    const [d] = compareTrees({ t: `${t}a` }, { t: `${t}b` }, 'Doc');
+    expect(d.before).not.toBe(d.after);
+    expect(d.before).toMatch(/^"…x+a"$/);
+  });
+
+  it('says so when a model is nested too deep to compare', () => {
+    let a: Record<string, unknown> = { v: 1 }, b: Record<string, unknown> = { v: 2 };
+    for (let i = 0; i < 50; i++) { a = { in: a }; b = { in: b }; }
+    expect(compareTrees(a, b, 'Deep')).toContainEqual(expect.objectContaining({ kind: 'note', what: expect.stringMatching(/not compared/) }));
+  });
+
   it('names a changed cell by its path, leaving out the fields asked', () => {
     const a = { sheets: [{ name: 'S', cells: new Map([['A1', { v: 2 }]]), uid: 1 }] };
     const b = { sheets: [{ name: 'S', cells: new Map([['A1', { v: 3 }]]), uid: 7 }] };

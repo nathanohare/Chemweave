@@ -46,19 +46,29 @@ export function openRoundTripWindow(o: RoundTripWindow): void {
   foldIntoInfo(about, h);
 
   let text = '';
+  // a check started again while one runs: only the newest one's result is shown
+  let runs = 0;
   const run = async (): Promise<void> => {
+    const n = ++runs;
+    again.disabled = true;
     status.textContent = 'Saving and reading back…';
     list.replaceChildren();
     filled.replaceChildren();
     filled.hidden = true;
     copy.disabled = true;
     let got: RoundTripResult | string;
-    try { got = await o.run(); } catch (e) { got = `Could not check: ${e instanceof Error ? e.message : String(e)}`; }
+    // (saving waits on the chemistry engine, which may never answer if it could not load)
+    let timer = 0;
+    const late = new Promise<string>((ok) => { timer = window.setTimeout(() => ok('Saving took more than a minute, so the check stopped. The chemistry engine may not have loaded: try again, or restart the app.'), 60_000); });
+    try { got = await Promise.race([o.run(), late]); } catch (e) { got = `Could not check: ${e instanceof Error ? e.message : String(e)}`; } finally { clearTimeout(timer); }
+    if (n !== runs) return;
+    again.disabled = false;
     if (typeof got === 'string') { status.textContent = got; return; }
-    const main = got.diffs.filter((x) => x.kind !== 'filled');
+    const main = got.diffs.filter((x) => x.kind !== 'filled' && x.kind !== 'note');
+    const notes = got.diffs.filter((x) => x.kind === 'note');
     const fill = got.diffs.filter((x) => x.kind === 'filled');
     status.textContent = `${got.how}: ${got.contents}. ${main.length ? `${main.length} ${main.length === 1 ? 'difference' : 'differences'}.` : 'Nothing lost or changed.'}`;
-    list.replaceChildren(...main.map((x) => { const li = document.createElement('li'); li.textContent = differenceLine(x); li.dataset.kind = x.kind; return li; }));
+    list.replaceChildren(...[...main, ...notes].map((x) => { const li = document.createElement('li'); li.textContent = differenceLine(x); li.dataset.kind = x.kind; return li; }));
     if (fill.length) {
       const sum = document.createElement('summary');
       sum.textContent = `${fill.length} ${fill.length === 1 ? 'value' : 'values'} not set here and given one by the file`;
