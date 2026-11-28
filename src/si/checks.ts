@@ -609,7 +609,20 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       }
     }
   }
+
+  // pages of an attached PDF that could not be drawn when it was last compiled or previewed
+  for (const [at, pages] of project.undrawnPages.get(c.id) ?? []) {
+    const [field, file] = at.split('\n');
+    if (!keys.has(field) || !pages.length) continue;
+    out.push(w('pdf_pages', field, undrawnPagesMessage(file, pages), `pdf_pages:${field}:${file}`, later(field, file, pages)));
+  }
   return out;
+}
+
+/** The warning for pages of an attached PDF that could not be drawn (each printed as a gray box). */
+export function undrawnPagesMessage(file: string, pages: readonly number[]): string {
+  const one = pages.length === 1;
+  return `${one ? `Page ${pages[0]}` : `Pages ${pages.join(', ')}`} of ${file} could not be drawn, so the compiled SI prints a gray box saying so in ${one ? 'its' : 'their'} place. Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
 }
 
 /** "compound", "figure", "table" or "scheme" for a mentioned id. */

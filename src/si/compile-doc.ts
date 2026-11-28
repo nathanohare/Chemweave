@@ -662,9 +662,13 @@ class Compiler {
     return figure ? { frame } : true;
   }
 
+  /** The pages (numbered from 1) of the PDF drawn last that could not be drawn, and how many pages were drawn. */
+  private lastPdf: { failed: number[]; drawn: number } = { failed: [], drawn: 0 };
+
   /** A note for the pages of a PDF that could not be drawn (each printed as a box saying so, keeping its place). */
   private failedPages(pages: PagePicture[], name: string, where: string): void {
     const bad = pages.flatMap((pg, i) => (pg.failed ? [i + 1] : []));
+    this.lastPdf = { failed: bad, drawn: pages.length };
     if (bad.length) this.notes.push(`${where}: ${bad.length === 1 ? `page ${bad[0]}` : `pages ${bad.join(', ')}`} of ${name} could not be drawn; a box marks ${bad.length === 1 ? 'its' : 'their'} place.`);
   }
 
@@ -675,6 +679,7 @@ class Compiler {
    */
   private async pdfPictures(bytes: Uint8Array, name: string, where: string, room: { w: number; h: number }, widthPt?: number, most?: number): Promise<Extract<DocObject, { kind: 'picture' }>[]> {
     if (this.preview && !this.whole) most = 1;
+    this.lastPdf = { failed: [], drawn: 0 };
     const pages = this.host.pdfPages ? await this.host.pdfPages(bytes, most).catch(() => null) : null;
     if (!this.host.pdfPages) { this.notes.push(`${where}: ${name} is a PDF; PDFs are placed only in the desktop app and the web app (left out).`); return []; }
     if (!pages?.length) { this.notes.push(`${where}: ${unreadablePdf(name)}`); return []; }
@@ -1218,6 +1223,8 @@ class Compiler {
           pages = (await this.host.pdfPages(bytes).catch(() => null)) ?? [];
           if (!pages.length) { this.notes.push(`${where}: ${unreadablePdf(file)}`); continue; }
           this.failedPages(pages, file, where);
+          // (and a warning on the compound's page, naming the file and the pages)
+          this.p.noteUndrawnPages(c.id, key, file, this.lastPdf.failed, this.lastPdf.drawn);
         } else {
           const pic = pictureObject(file, bytes, { w: 1e6, h: 1e6 });
           if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`); continue; }
@@ -1415,6 +1422,7 @@ class Compiler {
     if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; left out.`); return; }
     if (kind === 'pdf') {
       const pics = await this.pdfPictures(bytes, file, where, room);
+      if (this.lastPdf.drawn) this.p.noteUndrawnPages(c.id, 'hrms', file, this.lastPdf.failed, this.lastPdf.drawn);
       pics.forEach((pic, i) => {
         // each page of a report of several on a page of its own (the first under the headings, when it is the first report)
         const first = start();

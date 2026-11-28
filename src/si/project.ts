@@ -162,6 +162,26 @@ export class SiProject {
   settings: Json = {};
   /** The top level of the section tree. */
   top: SiSection[] = [];
+
+  /**
+   * Note which pages of a compound's attached PDF could not be drawn (`failed`, numbered from 1)
+   * when its first `drawn` pages were drawn: pages after those keep what an earlier, fuller
+   * drawing found (the Live Preview draws only the first).
+   */
+  noteUndrawnPages(compoundId: string, field: string, file: string, failed: readonly number[], drawn: number): void {
+    const key = `${field}\n${file}`;
+    const mine = this.undrawnPages.get(compoundId);
+    const was = mine?.get(key) ?? [];
+    const now = [...new Set([...failed, ...was.filter((n) => n > drawn)])].sort((a, b) => a - b);
+    if (now.join() === was.join()) return;
+    if (now.length) {
+      if (mine) mine.set(key, now); else this.undrawnPages.set(compoundId, new Map([[key, now]]));
+    } else if (mine) {
+      mine.delete(key);
+      if (!mine.size) this.undrawnPages.delete(compoundId);
+    }
+    this.onUndrawnPages?.(compoundId);
+  }
   /** X-ray structures shown under a compound (not in the tree): compound id → them. */
   anchored = new Map<string, SiSection[]>();
   references: Json[] = [];
@@ -171,6 +191,14 @@ export class SiProject {
   flagFile: FlagFile = emptyFlagFile();
   /** chemweave-flags.json is there but can't be read: shown empty and never written over. */
   flagFileUnread = false;
+  /**
+   * Pages of a compound's attached PDFs (spectra, other attachments, HRMS reports) that could not
+   * be drawn, found when they were last drawn (Compile or the Live Preview, which print a box in
+   * their place): compound id → "field\nfile" → the page numbers. Worked out again each time, never saved.
+   */
+  readonly undrawnPages = new Map<string, Map<string, number[]>>();
+  /** Told when undrawnPages changes (the SI page checks the compound again). */
+  onUndrawnPages: ((compoundId: string) => void) | null = null;
   savedFormat = FORMAT_VERSION;
   savedBy = '';
   readOnly = false;
