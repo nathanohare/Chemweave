@@ -138,6 +138,9 @@ export interface NamedCellStyle {
   apply: string;
 }
 
+/** Frozen panes (see Sheet.frozen). */
+export interface Frozen { rows: number; cols: number; top?: number; left?: number }
+
 /** The macros of an .xlsm workbook, as its file held them. */
 export interface Macros {
   /** xl/vbaProject.bin. */
@@ -334,7 +337,7 @@ function patchStyleWith(s: CellStyle | undefined, patch: Partial<CellStyle>): Ce
 
 // ---------------------------------------------------------------- history
 
-type MapField = 'cells' | 'colWidths' | 'rowHeights' | 'fittedRows' | 'colDefs' | 'colStyles' | 'hiddenRows' | 'hiddenCols' | 'notes' | 'rowLevels' | 'colLevels';
+type MapField = 'cells' | 'colWidths' | 'rowHeights' | 'fittedRows' | 'colDefs' | 'colStyles' | 'hiddenRows' | 'hiddenCols' | 'notes' | 'rowLevels' | 'colLevels' | 'rowFolded' | 'colFolded';
 type ValueField = 'merges' | 'filter' | 'frozen' | 'split' | 'name' | 'condFormats' | 'tables' | 'charts' | 'dashboard' | 'validations' | 'objects' | 'pageSetup' | 'dataTables' | 'pivots'
   | 'sparklines' | 'viewOpts' | 'outline' | 'ole';
 const VALUE_FIELDS = new Set<string>(['merges', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole']);
@@ -406,8 +409,12 @@ export class Sheet {
   /** The hidden rows in order, kept while hiddenRows doesn't change (for a table's stripes). */
   private hiddenSorted: { changes: number; rows: number[] } | null = null;
   filter: Filter | null = null;
-  /** Rows and columns that stay put while scrolling. */
-  frozen = { rows: 0, cols: 0 };
+  /**
+   * Rows and columns that stay put while scrolling: those above row `rows` and left of column
+   * `cols`, from row `top` and column `left` (unset: row 1 and column A). The rows above `top` and
+   * the columns left of `left` are out of sight while the panes are frozen, as in Excel.
+   */
+  frozen: Frozen = { rows: 0, cols: 0 };
   /** View > Sheet > Split: the window in two or four panes that scroll on their own, split above this row and left of this column (null: none). */
   split: { rows: number; cols: number } | null = null;
   /** Conditional formatting rules, the first in the list winning. */
@@ -433,6 +440,13 @@ export class Sheet {
   /** Data > Group: the outline level of grouped rows and columns (1 to 7). */
   rowLevels = new Map<number, number>();
   colLevels = new Map<number, number>();
+  /**
+   * Hide Detail: the groups folded away, by their summary row (column), as bits by level (1 << level:
+   * groups at two levels can share a summary row). Excel's collapsed. Kept while an outer group is
+   * folded too, so Show Detail on it brings the inner groups back as they were.
+   */
+  rowFolded = new Map<number, number>();
+  colFolded = new Map<number, number>();
   /** Where the summary rows and columns of the outline are (null: below and to the right, Excel's default). */
   outline: OutlineSettings | null = null;
   /** Insert > Sparklines: little charts in cells. */
@@ -889,6 +903,15 @@ export class Sheet {
     this.put('colLevels', this.colLevels, col, level > 0 ? Math.min(7, level) : undefined);
   }
 
+  /** Mark the groups whose summary row (column) this is as folded, as bits by level (0: none). */
+  setRowFolded(row: number, levels: number): void {
+    this.put('rowFolded', this.rowFolded, row, levels || undefined);
+  }
+
+  setColFolded(col: number, levels: number): void {
+    this.put('colFolded', this.colFolded, col, levels || undefined);
+  }
+
   setPivots(list: PivotTable[]): void {
     this.assign('pivots', list);
   }
@@ -907,8 +930,13 @@ export class Sheet {
     this.assign('validations', list);
   }
 
-  setFrozen(rows: number, cols: number): void {
-    this.assign('frozen', { rows: Math.max(0, rows), cols: Math.max(0, cols) });
+  /** Freeze the rows above `rows` and the columns left of `cols`, from row `top` and column `left`. */
+  setFrozen(rows: number, cols: number, top = 0, left = 0): void {
+    const f: Frozen = { rows: Math.max(0, rows), cols: Math.max(0, cols) };
+    const t = f.rows ? Math.min(Math.max(0, top), f.rows - 1) : 0, l = f.cols ? Math.min(Math.max(0, left), f.cols - 1) : 0;
+    if (t) f.top = t;
+    if (l) f.left = l;
+    this.assign('frozen', f);
   }
 
   /** Split the window above a row and left of a column (null, or 0 and 0, takes the split away). */
@@ -1169,6 +1197,8 @@ export class Sheet {
     shiftMap('colDefs', this.colDefs, axis === 'col');
     shiftMap('rowLevels', this.rowLevels, axis === 'row');
     shiftMap('colLevels', this.colLevels, axis === 'col');
+    shiftMap('rowFolded', this.rowFolded, axis === 'row');
+    shiftMap('colFolded', this.colFolded, axis === 'col');
     // blocks: merged cells and the filter
     const moveRange = (r: Range): Range | null => {
       const lo = axis === 'row' ? r.r1 : r.c1, hi = axis === 'row' ? r.r2 : r.c2;
@@ -1495,7 +1525,7 @@ function sumRangesIn(n: Node): RefToken[] {
 
 /** Changes that leave every value as it was. */
 const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'colStyles', 'hiddenRows', 'hiddenCols', 'merges', 'filter', 'frozen', 'split', 'condFormats', 'tables', 'charts', 'dashboard', 'notes', 'validations', 'objects', 'pageSetup', 'pivots',
-  'rowLevels', 'colLevels', 'sparklines', 'viewOpts', 'outline', 'theme', 'customViews', 'queries', 'drawingStyle']);
+  'rowLevels', 'colLevels', 'rowFolded', 'colFolded', 'sparklines', 'viewOpts', 'outline', 'theme', 'customViews', 'queries', 'drawingStyle']);
 
 const isFormulaText = (t: string | undefined): boolean => !!t && t.startsWith('=') && t.length > 1;
 
