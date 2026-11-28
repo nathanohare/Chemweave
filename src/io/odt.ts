@@ -128,9 +128,26 @@ class OdtReader {
     const stylesDoc = parse('styles.xml');
     for (const d of [stylesDoc, content]) if (d) this.readStyles(d);
     if (stylesDoc) this.readPage(stylesDoc);
+    const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
     this.blocks(kids(body), { list: null });
     const page = { ...this.b.doc.page, ...this.page };
-    return { doc: this.b.finish({ page }), warnings: [...this.warnings] };
+    return { doc: this.b.finish({ page, ...(defaultTab !== null ? { defaultTab } : {}) }), warnings: [...this.warnings] };
+  }
+
+  /**
+   * The default tab stops apart (points), from the paragraphs' default style's
+   * style:tab-stop-distance (on style:paragraph-properties: [MS-OODF] 2.1.688,
+   * https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oodf/7edac324-0739-453d-ba38-9ae39fc62227);
+   * null when not given or 0.5 in.
+   */
+  private defaultTab(d: Document): number | null {
+    for (const el of Array.from(d.getElementsByTagNameNS(NS.style, 'default-style'))) {
+      if (attr(el, 'style', 'family') !== 'paragraph') continue;
+      const pp = Array.from(el.children).find((c) => c.namespaceURI === NS.style && c.localName === 'paragraph-properties');
+      const v = points(attr(pp, 'style', 'tab-stop-distance'));
+      return v !== null && v > 0 && Math.abs(v - 36) > 0.005 ? v : null;
+    }
+    return null;
   }
 
   private readStyles(d: Document): void {
@@ -599,7 +616,9 @@ class OdtWriter {
     };
     const named = (name: string, display: string, s: ReturnType<typeof styleOf>, extra = '') =>
       `<style:style style:name="${name}" style:display-name="${esc(display)}" style:family="paragraph" style:parent-style-name="Standard"${extra}>${text(s)}</style:style>`;
-    let st = `<style:style style:name="Standard" style:family="paragraph" style:class="text">${text(styleOf(t, {}))}</style:style>`;
+    // (the default tab stops, when not 0.5 in, on the paragraphs' default style, as LibreOffice keeps them)
+    let st = t.defaultTab !== undefined && t.defaultTab > 0 ? `<style:default-style style:family="paragraph"><style:paragraph-properties style:tab-stop-distance="${pt(t.defaultTab)}"/></style:default-style>` : '';
+    st += `<style:style style:name="Standard" style:family="paragraph" style:class="text">${text(styleOf(t, {}))}</style:style>`;
     for (let n = 1; n <= 9; n++) {
       const s = t.styles[headingId(n)];
       if (s) st += named(`Heading_20_${n}`, `Heading ${n}`, s, ` style:default-outline-level="${n}" style:class="text"`);

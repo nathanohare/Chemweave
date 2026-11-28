@@ -13,12 +13,12 @@ import { hfFieldText, hfKeyFor } from './hf-bodies';
 import type { FieldObj } from './fields';
 import type { CellMargins, Contents, Justify, ParaStyle, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { withStack, layoutText, type Glyphs, type InlineBox, type LaidLine, type Measure, type Narrow, type TextFrame, type TextLayout } from '../text/layout';
+import { withStack, layoutText, DEFAULT_TAB, type Glyphs, type InlineBox, type LaidLine, type Measure, type Narrow, type TextFrame, type TextLayout } from '../text/layout';
 import { fitParas, laidParas, listMarkers, paraCount, paragraphMarks, splitParagraphs } from '../text/paragraphs';
 import { isCovered, rowSpanOf, spanOf } from '../table';
 import * as rt from '../richtext';
 import type { Float, PageBorder } from './document';
-import { drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
+import { defaultTabOf, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocEntries, tocLevelStyle, tocLines, tofEntries, type TocEntry } from './toc';
@@ -314,6 +314,20 @@ export class DocLayouter {
 
   constructor(private deps: LayoutDeps) {}
 
+  /** The document's default tab stops (DocText.defaultTab), as the last layout had them. */
+  private tab = DEFAULT_TAB;
+
+  /** layoutText with the document's default tab stops. */
+  private laidText(f: TextFrame, size: number, measure: Measure): TextLayout {
+    return layoutText(this.tab !== DEFAULT_TAB ? { ...f, defaultTab: this.tab } : f, size, measure);
+  }
+
+  /** Lay out with a document's default tab stops from now on: every cached layout is forgotten when they changed. */
+  private tabsOf(t: DocText): void {
+    const tab = defaultTabOf(t);
+    if (tab !== this.tab) { this.tab = tab; this.cache.clear(); }
+  }
+
   /**
    * A paragraph holding a bibliography: the text before it and after it laid out as any
    * paragraph's, and in between the bibliography's entries, each line shown but not part of
@@ -330,7 +344,7 @@ export class DocLayouter {
     const flush = () => {
       const len = part.reduce((a, r) => a + r.text.length, 0);
       if (len) {
-        const sub = layoutText({ ...frame, runs: part, paras: [first ? ps : { ...ps, firstLine: undefined }], markers: first ? frame.markers : [null] }, st.size, measure);
+        const sub = this.laidText({ ...frame, runs: part, paras: [first ? ps : { ...ps, firstLine: undefined }], markers: first ? frame.markers : [null] }, st.size, measure);
         for (const l of sub.lines) lines.push({ ...shiftLine(l, 0, 0, at - len, 0), last: false });
         first = false;
       }
@@ -392,6 +406,7 @@ export class DocLayouter {
   cellNow(tb: TableData, r: number, c: number, runs: TextRun[], paras: ParaStyle[] | undefined): TextLayout | null {
     const cx = this.cellCtx;
     if (!cx) return null;
+    this.tabsOf(cx.t);
     const xs = [0];
     for (const w of tb.cols) xs.push(xs[xs.length - 1] + w);
     const look = resolveTable(tb, cx.t.tableStyles).text[r]?.[c];
@@ -403,6 +418,7 @@ export class DocLayouter {
    * size, with the cell's margins: what Fit Columns makes its column.
    */
   naturalWidth(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined): number {
+    this.tabsOf(t);
     const cx = this.cellCtx;
     const N = cx?.N ?? t.styles.Normal ?? styleOf(t, {});
     const inline = (id: number): InlineBox | null => {
@@ -417,7 +433,7 @@ export class DocLayouter {
     };
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
     const ps = fitParas(paras, paraCount(rt.plainText(runs)));
-    const lay = layoutText({ runs: resolved, paras: ps, justify: 'left', boxes: true, markers: listMarkers(ps), markerStyles: ps.map((x) => numberStyle(t, x)), font: N.font, inline }, N.size, this.deps.measure);
+    const lay = this.laidText({ runs: resolved, paras: ps, justify: 'left', boxes: true, markers: listMarkers(ps), markerStyles: ps.map((x) => numberStyle(t, x)), font: N.font, inline }, N.size, this.deps.measure);
     return Math.max(0, ...lay.lines.map((l) => l.x + l.width)) + 2 * CELL_PAD.x;
   }
 
@@ -465,6 +481,7 @@ export class DocLayouter {
   private pageCount = 1;
 
   private layoutOnce(t: DocText, only?: ShownParas): DocLayout {
+    this.tabsOf(t);
     this.used.clear();
     const text = rt.plainText(t.runs);
     const n = paraCount(text);
@@ -571,14 +588,14 @@ export class DocLayouter {
     const isBib = (r: { obj?: number }) => r.obj !== undefined && ['bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind);
     const blockLines = (id: number, st: NamedStyle, ps: ParaStyle, wrap: number): LaidLine[] | null => {
       const o = t.objects[id];
-      if (o?.kind === 'toc') return tocLines(tocs.get(o.levels) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, undefined, true, (n) => tocLevelStyle(t, o, n), !o.noLinks);
-      if (o?.kind === 'tof') return tocLines(tofs.get(o.name) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, emptyTof(o.name), false);
-      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right);
+      if (o?.kind === 'toc') return tocLines(tocs.get(o.levels) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, undefined, true, (n) => tocLevelStyle(t, o, n), !o.noLinks, this.tab);
+      if (o?.kind === 'tof') return tocLines(tofs.get(o.name) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, emptyTof(o.name), false, undefined, true, this.tab);
+      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right, this.tab);
       // (a category's heading with nothing marked under it is empty too: its words on what to do)
-      if (o?.kind === 'toa') { const items = listOf(o); return listLines(items.some((i) => i.level) ? items : [], st, ps.line, wrap, this.deps.measure, emptyToa(o.cat), true); }
+      if (o?.kind === 'toa') { const items = listOf(o); return listLines(items.some((i) => i.level) ? items : [], st, ps.line, wrap, this.deps.measure, emptyToa(o.cat), true, this.tab); }
       if (o?.kind !== 'bib') return null;
       const bf = bibFrame(entries, st, ps, this.deps.measure);
-      return layoutText({
+      return this.laidText({
         runs: bf.runs, paras: bf.paras, justify: 'left', wrap, boxes: true,
         inline: (x) => (x < 0 ? { w: bf.spacer(x), ascent: 0 } : null),
       }, st.size, this.deps.measure).lines;
@@ -662,7 +679,7 @@ export class DocLayouter {
         const frame: TextFrame = {
           runs: resolved, paras: [ps], justify: 'left', wrap: W, boxes: true, markers: [markers[p]], markerStyles: [numberStyle(t, ps)], font: st.font, inline, ...hy,
         };
-        lay = bib ? this.withBlocks(frame, st, blockLines, tableOf) : layoutText(frame, st.size, this.deps.measure);
+        lay = bib ? this.withBlocks(frame, st, blockLines, tableOf) : this.laidText(frame, st.size, this.deps.measure);
         this.cache.set(key, lay);
       }
       this.used.add(key);
@@ -680,7 +697,7 @@ export class DocLayouter {
       let lay = this.cache.get(key);
       if (!lay) {
         const narrow = (top: number, h: number) => (y + top > textH ? null : narrowLine(near, y + top, y + top + h, textW));
-        lay = layoutText({ ...a.frame, narrow }, a.size, this.deps.measure);
+        lay = this.laidText({ ...a.frame, narrow }, a.size, this.deps.measure);
         this.cache.set(key, lay);
       }
       this.used.add(key);
@@ -1154,7 +1171,7 @@ export class DocLayouter {
           const key = `hf|${JSON.stringify([lr, lp, W, st.size, objs])}`;
           let lay = this.cache.get(key);
           if (!lay) {
-            lay = layoutText({ runs: lr, paras: lp, justify: 'left', wrap: W, boxes: true, inline: own }, st.size, this.deps.measure);
+            lay = this.laidText({ runs: lr, paras: lp, justify: 'left', wrap: W, boxes: true, inline: own }, st.size, this.deps.measure);
             this.cache.set(key, lay);
           }
           this.used.add(key);
@@ -1368,7 +1385,7 @@ export class DocLayouter {
     const key = `cell|${JSON.stringify([resolved, ps, room, align, objs, N.font, N.size])}`;
     let lay = this.cache.get(key);
     if (!lay) {
-      lay = layoutText({ runs: resolved, paras: ps, justify: align, wrap: Math.max(6, room), boxes: true, markers: listMarkers(ps), font: N.font, inline }, N.size, this.deps.measure);
+      lay = this.laidText({ runs: resolved, paras: ps, justify: align, wrap: Math.max(6, room), boxes: true, markers: listMarkers(ps), font: N.font, inline }, N.size, this.deps.measure);
       this.cache.set(key, lay);
     }
     this.used.add(key);
@@ -1380,6 +1397,7 @@ export class DocLayouter {
    * in superscript before the first line, which starts after it (the number is shown, not typed).
    */
   noteText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, label: string, w: number, fields?: Map<number, string>): TextLayout {
+    this.tabsOf(t);
     const st = noteStyle(t);
     if (hasChanges(runs)) runs = showChanges(runs, this.review);
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? st.font, size: r.size ?? st.size }));
@@ -1394,7 +1412,7 @@ export class DocLayouter {
     let lay = this.cache.get(key);
     if (!lay) {
       const inline = (x: number) => { const f = fields?.get(x); return f !== undefined ? { text: f } : null; };
-      lay = layoutText({ runs: resolved, paras: first, justify: 'left', wrap: Math.max(6, w), boxes: true, markers: listMarkers(first), markerStyles: first.map((x) => numberStyle(t, x)), inline }, st.size, this.deps.measure);
+      lay = this.laidText({ runs: resolved, paras: first, justify: 'left', wrap: Math.max(6, w), boxes: true, markers: listMarkers(first), markerStyles: first.map((x) => numberStyle(t, x)), inline }, st.size, this.deps.measure);
       const l0 = lay.lines[0];
       if (l0) {
         const mark: Glyphs = { text: label, start: 0, x: l0.x - lw, w: lw - 0.3 * st.size, dy: -0.42 * st.size, size: small, family, style: '', decor: true };
@@ -1408,6 +1426,7 @@ export class DocLayouter {
 
   /** A text box's text laid out inside it (`w` the box's width), from the top left of its inner margins. */
   boxText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, w: number): TextLayout {
+    this.tabsOf(t);
     const N = t.styles.Normal ?? styleOf(t, {});
     if (hasChanges(runs)) runs = showChanges(runs, this.review);
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
@@ -1417,7 +1436,7 @@ export class DocLayouter {
     const key = `box|${JSON.stringify([resolved, ps, w, N.font])}`;
     let lay = this.cache.get(key);
     if (!lay) {
-      lay = layoutText(frame, N.size, this.deps.measure);
+      lay = this.laidText(frame, N.size, this.deps.measure);
       this.cache.set(key, lay);
     }
     this.used.add(key);

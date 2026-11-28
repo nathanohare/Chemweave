@@ -14,7 +14,24 @@ export const TAB_KINDS: [Kind, string][] = [['left', 'Left'], ['center', 'Center
 export const TAB_LEADERS: [Leader, string][] = [['', 'None'], ['dot', 'Dots …….'], ['hyphen', 'Dashes -------'], ['underscore', 'Line ______']];
 
 /** The window: resolves with the stops (sorted, one per position) on OK, or null on Cancel. */
-export function editTabStops(current: readonly TabStop[]): Promise<TabStop[] | null> {
+export async function editTabStops(current: readonly TabStop[]): Promise<TabStop[] | null> {
+  return (await tabsWindow(current, undefined))?.stops ?? null;
+}
+
+/**
+ * The window with Word's Default tab stops box too (a document's: how far apart the tab stops
+ * after the paragraph's own fall, in points): resolves with both on OK, or null on Cancel.
+ */
+export function editTabs(current: readonly TabStop[], defaultTab: number): Promise<{ stops: TabStop[]; defaultTab: number } | null> {
+  return tabsWindow(current, defaultTab) as Promise<{ stops: TabStop[]; defaultTab: number } | null>;
+}
+
+/** Longest default tab stop Word takes (w:defaultTabStop up to 31680 twentieths of a point: 22 in). */
+const MAX_DEFAULT_TAB = 1584;
+/** Shortest default tab stop taken here: 0.01 in (a Word file keeps twentieths of a point). */
+const MIN_DEFAULT_TAB = 0.72;
+
+function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined): Promise<{ stops: TabStop[]; defaultTab?: number } | null> {
   return new Promise((resolve) => {
     let stops: TabStop[] = current.map((t) => ({ ...t })).sort((a, b) => a.pos - b.pos);
     let picked = stops.length ? 0 : -1;
@@ -25,7 +42,8 @@ export function editTabStops(current: readonly TabStop[]): Promise<TabStop[] | n
     form.method = 'dialog';
     const h = document.createElement('h2');
     h.textContent = 'Tabs';
-    addInfo(h, 'Type a position (inches unless you add cm, mm or pt), choose its alignment and leader, and click Set. After the last stop, tabs fall every 0.5 in. You can also click the ruler to set a stop.');
+    const every = defaultTab ?? 36;
+    addInfo(h, `Type a position (inches unless you add cm, mm or pt), choose its alignment and leader, and click Set. After the last stop, tabs fall every ${showLength(every, 'in')} in${defaultTab !== undefined ? ' (Default tab stops)' : ''}. You can also click the ruler to set a stop.`);
     const posLabel = document.createElement('label');
     posLabel.className = 'tabs-pos';
     posLabel.textContent = 'Tab stop position';
@@ -58,6 +76,20 @@ export function editTabStops(current: readonly TabStop[]): Promise<TabStop[] | n
     };
     const right = document.createElement('div');
     right.className = 'tabs-right';
+    // Default tab stops (documents): how far apart the tabs after the last stop fall
+    let deflt: HTMLInputElement | null = null;
+    if (defaultTab !== undefined) {
+      const dl = document.createElement('label');
+      dl.className = 'tabs-default';
+      dl.textContent = 'Default tab stops';
+      deflt = document.createElement('input');
+      deflt.type = 'text';
+      deflt.autocomplete = 'off';
+      deflt.name = 'defaultTab';
+      deflt.value = `${showLength(defaultTab, 'in')} in`;
+      dl.append(deflt);
+      right.append(dl);
+    }
     right.append(radios('Alignment', 'kind', TAB_KINDS), radios('Leader', 'leader', TAB_LEADERS));
     const body = document.createElement('div');
     body.className = 'tabs-body';
@@ -125,9 +157,25 @@ export function editTabStops(current: readonly TabStop[]): Promise<TabStop[] | n
     buttons.append(cancel, ok);
     form.append(h, body, actions, buttons);
     d.append(form);
-    let result: TabStop[] | null = null;
+    let result: { stops: TabStop[]; defaultTab?: number } | null = null;
+    /** The default tab stops typed (the one given when its text wasn't changed: it shows rounded), or null when it can't be read. */
+    const defaultTyped = (): number | null => {
+      if (!deflt || defaultTab === undefined) return null;
+      if (deflt.value.trim() === `${showLength(defaultTab, 'in')} in` || deflt.value.trim() === showLength(defaultTab, 'in')) return defaultTab;
+      const v = parseLength(deflt.value, 'in');
+      return v !== null && v >= MIN_DEFAULT_TAB - 1e-9 && v <= MAX_DEFAULT_TAB ? v : null;
+    };
     // OK sets what is typed in the box first, as Word does
-    form.addEventListener('submit', (e) => { e.preventDefault(); if (!set()) return; result = stops; d.close(); });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!set()) return;
+      if (deflt) {
+        const v = defaultTyped();
+        if (v === null) { status.textContent = 'Type a default tab stop from 0.01 in to 22 in, such as 0.5 or 1.25 cm.'; deflt.focus(); return; }
+        result = { stops, defaultTab: v };
+      } else result = { stops };
+      d.close();
+    });
     d.addEventListener('close', () => { d.remove(); resolve(result); });
     document.body.append(d);
     showDialog(d);

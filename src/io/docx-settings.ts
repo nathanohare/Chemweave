@@ -34,6 +34,22 @@ export const SETTINGS_ORDER = [
 const ORDER = new Map(SETTINGS_ORDER.map((n, i) => [n, i]));
 
 /**
+ * The file's default tab stops apart (w:defaultTabStop, twentieths of a point; 17.15.1.25), in
+ * points; null when it has none or Word's 0.5 in.
+ */
+export function readDefaultTab(root: Element | null | undefined): number | null {
+  const el = root ? Array.from(root.children).find((c) => c.namespaceURI === W_NS && c.localName === 'defaultTabStop') : undefined;
+  if (!el) return null;
+  const v = Number(el.getAttributeNS(W_NS, 'val') ?? el.getAttribute('w:val'));
+  return Number.isInteger(v) && v > 0 && v <= 31680 && v !== 720 ? v / 20 : null;
+}
+
+/** The default tab stops as w:defaultTabStop's value (twentieths of a point; 720, Word's 0.5 in, when not set). */
+export function defaultTabTwips(pt: number | undefined): number {
+  return pt !== undefined && Number.isFinite(pt) && pt > 0 ? Math.max(1, Math.min(31680, Math.round(pt * 20))) : 720;
+}
+
+/**
  * Settings written from this program's own (or kept another way: docVars, the document ids),
  * and those that would be wrong once the text is changed here (proofState: spelling checked;
  * a template or mail merge by relationship, not carried).
@@ -50,11 +66,6 @@ export interface KeptSettings {
   ext: string[];
   /** w:compat's children other than the compatibility mode. */
   compat?: string;
-  /**
-   * The file's default tab stop (w:defaultTabStop, twentieths of a point; 17.15.1.25), written
-   * back as it was (the text is laid out here with this program's 0.5 in ones).
-   */
-  tab?: number;
 }
 
 const strip = (s: string) => s.replace(/ xmlns:w="[^"]*"/g, '');
@@ -69,16 +80,13 @@ export function readKeptSettings(root: Element | null | undefined): KeptSettings
     if (ns === W_NS && n === 'compat') {
       const rest = Array.from(el.children).filter((c) => !(c.localName === 'compatSetting' && c.getAttributeNS(W_NS, 'name') === 'compatibilityMode'));
       if (rest.length) k.compat = rest.map((c) => strip(elementXml(c))).join('');
-    } else if (ns === W_NS && n === 'defaultTabStop') {
-      const v = Number(el.getAttributeNS(W_NS, 'val'));
-      if (Number.isInteger(v) && v > 0 && v <= 31680) k.tab = v;
     } else if ((ns === W_NS || (ns === M_NS && n === 'mathPr')) && ORDER.has(n) && !OURS.has(n) && !hasRel(el)) k.w.push({ n, xml: strip(elementXml(el)) });
     // (only Word 2010's and 2013's, which the part names as ignorable: others' would need declaring so)
     else if (ns === W14_NS || ns === W15_NS) {
       if (n === 'docId') { if (!k.ext.includes('')) k.ext.push(''); } else k.ext.push(elementXml(el));
     }
   }
-  return k.w.length || k.ext.some(Boolean) || k.compat || k.tab !== undefined ? k : null;
+  return k.w.length || k.ext.some(Boolean) || k.compat ? k : null;
 }
 
 /**

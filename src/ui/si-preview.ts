@@ -30,7 +30,7 @@ import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locate
 import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
-import { wordAt } from '../text/layout';
+import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
 import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 
@@ -915,9 +915,14 @@ export class SiPreview {
 
   /** The place in the text at a pointer, or null off the pages. */
   private offsetAt(e: PointerEvent | MouseEvent): number | null {
+    return this.placeAt(e)?.offset ?? null;
+  }
+
+  /** The place for the caret at a pointer, with the line it is on, or null off the pages. */
+  private placeAt(e: PointerEvent | MouseEvent): Place | null {
     if (!this.file) return null;
     const p = this.view.toDoc(e.clientX, e.clientY);
-    return this.file.ed.offsetAt(p.x, p.y);
+    return this.file.ed.placeAt(p.x, p.y);
   }
 
   /**
@@ -1039,7 +1044,7 @@ export class SiPreview {
     e.preventDefault();
     this.unpickStructure();
     this.ta.focus({ preventScroll: true });
-    this.file.ed.setCaret(at, e.shiftKey);
+    this.file.ed.setCaret(this.placeAt(e) ?? at, e.shiftKey);
     this.drag = { from: at };
     const s = this.spanUnder(e);
     this.downAt = { x: e.clientX, y: e.clientY, src: s?.src ?? null };
@@ -1048,7 +1053,7 @@ export class SiPreview {
 
   private move(e: PointerEvent): void {
     if (this.drag && this.file && e.buttons & 1) {
-      const at = this.offsetAt(e);
+      const at = this.placeAt(e);
       if (at !== null) this.file.ed.setCaret(at, true);
       return;
     }

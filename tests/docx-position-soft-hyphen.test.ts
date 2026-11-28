@@ -83,10 +83,28 @@ describe('soft hyphens (w:softHyphen)', () => {
     expect(hyphen?.text).toBe('-');
   });
 
-  it('leaves the word whole when even its first part does not fit', () => {
+  it('moves the word to the next line, and breaks it there, when even its first part does not fit', () => {
+    // (wider than the whole line on the next line too: broken at its soft hyphen there, not left to run past the edge)
     const wrap = plainW('the hyd');
+    expect(plainW('hydro-')).toBeLessThan(wrap);
+    expect(plainW('hydroboration')).toBeGreaterThan(wrap);
+    const lay = layoutText({ runs: [{ text }], justify: 'left', wrap }, 10, measure);
+    expect(lay.lines.map((l) => text.slice(l.start, l.end))).toEqual(['the ', 'hydro­', 'boration']);
+    expect(lay.lines[1].pieces.find((g) => g.decor)?.text).toBe('-');
+  });
+
+  it('leaves the word whole when no part of it fits even on a line of its own', () => {
+    const wrap = plainW('hyd');
     const lay = layoutText({ runs: [{ text }], justify: 'left', wrap }, 10, measure);
     expect(lay.lines.map((l) => text.slice(l.start, l.end))).toEqual(['the ', 'hydro­boration']);
+  });
+
+  it('breaks a word moved whole to a new line at a hyphenation point, hyphenation on', () => {
+    const t2 = 'the hydroboration';
+    const hyphenate = { points: (w: string) => (w === 'hydroboration' ? [5] : []), zone: 0, limit: 0, caps: true };
+    const lay = layoutText({ runs: [{ text: t2 }], justify: 'left', wrap: plainW('the hyd'), boxes: true, hyphenate }, 10, measure);
+    expect(lay.lines.map((l) => t2.slice(l.start, l.end))).toEqual(['the ', 'hydro', 'boration']);
+    expect(lay.lines[1].pieces.find((g) => g.decor)?.text).toBe('-');
   });
 
   it('writes nothing for it in a PDF', () => {

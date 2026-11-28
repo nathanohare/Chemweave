@@ -13,7 +13,7 @@
 // typed into here, and a table of figures (a TOC field for captions) as one worked out here.
 
 import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/quick-parts';
-import { readKeptSettings } from './docx-settings';
+import { readDefaultTab, readKeptSettings } from './docx-settings';
 import type { AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
@@ -1096,7 +1096,11 @@ class DocxReader {
     // and the settings this program doesn't set, to write back
     const keptSettings = readKeptSettings(settings);
     if (keptSettings) this.kept = { ...this.kept, settings: keptSettings };
+    this.defaultTab = readDefaultTab(settings);
   }
+
+  /** The file's default tab stops apart (points), when not Word's 0.5 in. */
+  private defaultTab: number | null = null;
 
   /**
    * Another program's content control (not a citation manager's): kept with its properties, and
@@ -4009,6 +4013,7 @@ class DocxReader {
       ...(this.docDefaults.r.lang && !/^en-US$/i.test(this.docDefaults.r.lang) ? { lang: this.docDefaults.r.lang } : {}),
       ...(this.trackOn() ? { track: true } : {}),
       ...(this.hyphenRead() ? { hyphen: this.hyphenRead()! } : {}),
+      ...(this.defaultTab !== null ? { defaultTab: this.defaultTab } : {}),
       ...(this.protection() ? { protect: this.protection()! } : {}),
       ...(charStyles ? { charStyles } : {}),
       ...(this.numFormatOf(sect) !== 'decimal' ? { numFormat: this.numFormatOf(sect) } : {}),

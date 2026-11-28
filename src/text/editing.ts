@@ -8,7 +8,7 @@
 import type { Justify, ParaStyle, TextRun } from '../model';
 import type { Rect } from '../geom';
 import * as rt from '../richtext';
-import { caretPos, layoutText, lineOf, offsetAt, offsetInLine, selectionRects, wordAt, type Measure, type TextFrame, type TextLayout } from './layout';
+import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
 import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
@@ -30,7 +30,8 @@ export interface RichText {
 /** Indent added by each press of Tab in a paragraph that isn't in a list (points). */
 export const INDENT_STEP = 18;
 
-interface Snap { t: RichText; anchor: number; focus: number }
+/** A step of Undo: the text, the selection, and whether the caret was at the end of its line (TextEditing.upstream). */
+interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean }
 
 export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' | 'lineStart' | 'lineEnd' | 'textStart' | 'textEnd';
 
@@ -44,6 +45,12 @@ export class TextEditing {
   t: RichText;
   anchor = 0;
   focus = 0;
+  /**
+   * The caret is at the end of the line it is on, not the start of the next: where a line breaks
+   * after a hyphen, a slash or a dash, the place after its last character is also the next line's
+   * start (End, a click past the line's end, and typing there put it on this line).
+   */
+  upstream = false;
   /** A style picked with nothing selected: it applies to what is typed next. */
   pending: Partial<rt.RunStyle> | null = null;
   /** Text being put together by an input method (Chinese, Japanese, accents): shown, not yet typed. */
@@ -135,7 +142,7 @@ export class TextEditing {
   caret(): { x: number; y1: number; y2: number; line: number } {
     const lay = this.layout();
     const at = (this.composing ? this.start : this.focus) + (this.composing?.length ?? 0);
-    const c = caretPos(lay, at);
+    const c = caretPos(lay, at, this.upstream && !this.composing);
     const l = lay.lines[c.line];
     return { x: c.x, y1: l.y - l.ascent, y2: l.y + l.descent, line: c.line };
   }
@@ -205,7 +212,7 @@ export class TextEditing {
       return;
     }
     this.lastKind = { kind, time: now, at };
-    this.pushStep({ t: this.t, anchor: this.anchor, focus: this.focus });
+    this.pushStep({ t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
   }
 
   /** A step of Undo made by a command that changed nothing, made after all if a change follows it. */
@@ -224,13 +231,17 @@ export class TextEditing {
       // a command that changes nothing (Decrease Indent at no indent, a look already set) makes no
       // step of Undo, so Undo never seems to do nothing; a change it goes on to make (kind null)
       // still gets a step of its own (it is not added to the step before, which is another command's)
-      if (sameText(this.t, t)) this.held = { t: this.t, anchor: this.anchor, focus: this.focus };
+      if (sameText(this.t, t)) this.held = { t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream };
       else { this.held = null; this.snapshot(kind, focus); }
     } else if (this.held) {
       if (!sameText(this.t, t)) { this.pushStep(this.held); this.held = null; }
     }
     this.t = t;
     this.anchor = anchor;
+    // (after typing, the caret stays after what was typed, at the end of its line where it wraps
+    // there; another change that moves the caret leaves it at the start of the next line)
+    if (kind === 'type') this.upstream = true;
+    else if (focus !== this.focus) this.upstream = false;
     this.focus = focus;
     this.pending = null;
     this.goalX = null;
@@ -359,11 +370,12 @@ export class TextEditing {
 
   // ------------------------------------------------------------------ the caret and selection
 
-  /** Put the caret somewhere (Shift: stretch the selection there). */
-  setCaret(at: number, extend = false): void {
-    at = Math.max(0, Math.min(this.text.length, at));
+  /** Put the caret somewhere (Shift: stretch the selection there); a place from placeAt keeps the line it is on. */
+  setCaret(place: number | Place, extend = false): void {
+    const at = Math.max(0, Math.min(this.text.length, typeof place === 'number' ? place : place.offset));
     if (!extend) this.anchor = at;
     this.focus = at;
+    this.upstream = typeof place !== 'number' && place.upstream;
     this.pending = null;
     this.goalX = null;
     this.onChange('selection');
@@ -373,6 +385,7 @@ export class TextEditing {
     const n = this.text.length;
     this.anchor = Math.max(0, Math.min(n, anchor));
     this.focus = Math.max(0, Math.min(n, focus));
+    this.upstream = false;
     this.pending = null;
     this.goalX = null;
     this.onChange('selection');
@@ -398,6 +411,11 @@ export class TextEditing {
     return offsetAt(this.layout(), x, y);
   }
 
+  /** The place nearest a point, with the line it is on (for setCaret: a click past the end of a line broken after a hyphen stays on it). */
+  placeAt(x: number, y: number): Place {
+    return placeAt(this.layout(), x, y);
+  }
+
   /** Move the caret with the arrow keys, Home and End (Shift: stretch the selection). */
   move(how: Move, extend: boolean): void {
     const text = this.text;
@@ -408,7 +426,7 @@ export class TextEditing {
       return;
     }
     const at = this.focus;
-    let to = at;
+    let to: number | Place = at;
     let keepGoal = false;
     switch (how) {
       case 'left': to = at - (isLow(text[at - 1]) ? 2 : 1); break;
@@ -420,17 +438,20 @@ export class TextEditing {
       case 'lineStart':
       case 'lineEnd': {
         const lay = this.layout();
-        const l = lay.lines[lineOf(lay, at)];
-        to = how === 'lineStart' ? l.start : l.last ? l.end : Math.max(l.start, l.end - 1);
+        const l = lay.lines[lineOf(lay, at, this.upstream)];
+        // (End after a hyphen, slash or dash that a line breaks at: after it, on this line; before
+        // the spaces a wrapped line ends with otherwise)
+        const end = lineEndCaret(l);
+        to = how === 'lineStart' ? l.start : { offset: end, upstream: !l.last && end === l.end && end > l.start };
         break;
       }
       case 'up':
       case 'down': {
         const lay = this.layout();
-        const li = lineOf(lay, at);
-        const goal = this.goalX ?? caretPos(lay, at).x;
+        const li = lineOf(lay, at, this.upstream);
+        const goal = this.goalX ?? caretPos(lay, at, this.upstream).x;
         const target = li + (how === 'up' ? -1 : 1);
-        to = target < 0 ? 0 : target >= lay.lines.length ? n : offsetInLine(lay, target, goal);
+        to = target < 0 ? 0 : target >= lay.lines.length ? n : placeInLine(lay, target, goal);
         this.goalX = goal;
         keepGoal = true;
         break;
@@ -742,7 +763,7 @@ export class TextEditing {
     if (!s || s !== step || !same(s.t)) return false;
     this.undoStack.pop();
     this.lastKind = { kind: '', time: 0, at: -1 };
-    if (redo) this.redoStack.push({ t: redo, anchor: this.anchor, focus: this.focus });
+    if (redo) this.redoStack.push({ t: redo, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
     return true;
   }
 
@@ -754,10 +775,11 @@ export class TextEditing {
     const s = from.pop();
     if (!s) return;
     if (this.guard && !this.guard(this.t, s.t)) { from.push(s); this.refused(); return; }
-    to.push({ t: this.t, anchor: this.anchor, focus: this.focus });
+    to.push({ t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
     this.t = s.t;
     this.anchor = s.anchor;
     this.focus = s.focus;
+    this.upstream = !!s.upstream;
     this.lastKind = { kind: '', time: 0, at: -1 };
     this.pending = null;
     this.goalX = null;
