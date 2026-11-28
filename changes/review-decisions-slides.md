@@ -1,0 +1,2 @@
+Fixed: Slides: in Insert ▸ Header & Footer ▸ Notes and Handouts, unticking Header or Footer hides it but keeps what was typed, so ticking it again brings the text back. The text is kept in saved PowerPoint files too, with the header or footer turned off as PowerPoint marks it.
+Fixed: Slides: arrows, callouts, other shapes and pictures flipped in PowerPoint open facing the way they did there, and are saved flipped. Flip Horizontal and Flip Vertical now mirror shapes and pictures on slides too, as in PowerPoint.

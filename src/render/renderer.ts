@@ -26,7 +26,7 @@ import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBo
 import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
-import { geoDef, moveSteps, textArea, traceSteps, type GeoStep } from '../design/geo';
+import { geoDef, moveSteps, shapeOutline, textArea, traceSteps, type GeoStep } from '../design/geo';
 import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
@@ -1771,10 +1771,19 @@ export class Renderer {
 
   private drawShape(ctx: CanvasRenderingContext2D, s: Shape, lw: number, labelSize = 10): void {
     const rot = shapeTurn(s);
-    if (!rot) { this.drawFlatShape(ctx, s, lw, labelSize); if (s.dotted) ctx.lineCap = 'butt'; return; }
-    // a turned shape (Slides and Design): drawn level, turned about its middle
+    // (a design shape's outline is flipped where it is worked out: its text and shadow are not mirrored)
+    const flip = s.kind === 'picture' && (s.flipH || s.flipV);
+    if (!rot && !flip) { this.drawFlatShape(ctx, s, lw, labelSize); if (s.dotted) ctx.lineCap = 'butt'; return; }
+    // a turned shape (Slides and Design): drawn level, turned about its middle; a flipped picture
+    // mirrored about its middle before it is turned, as PowerPoint flips it
     ctx.save();
-    turnAt(ctx, shapeMid(s), rot);
+    const mid = shapeMid(s);
+    if (rot) turnAt(ctx, mid, rot);
+    if (flip) {
+      ctx.translate(mid.x, mid.y);
+      ctx.scale(s.flipH ? -1 : 1, s.flipV ? -1 : 1);
+      ctx.translate(-mid.x, -mid.y);
+    }
     this.drawFlatShape(ctx, s, lw, labelSize);
     ctx.restore();
   }
@@ -2828,7 +2837,7 @@ export class Renderer {
   /** A design shape: its shadow, fill and outline, its details, then its text. */
   private drawGeo(ctx: CanvasRenderingContext2D, s: Shape, x: number, y: number, w: number, h: number, lw: number): void {
     const def = geoDef(s.geo);
-    const out = def.draw(w, h);
+    const out = shapeOutline(s, w, h);
     const body = moveSteps(out.body, x, y);
     const width = s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
     if (s.shadow) {

@@ -354,6 +354,11 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
         const rot = normDegrees((s.rot ?? 0) + turn.deg);
         patch.rot = Math.abs(rot) < 1e-9 ? undefined : rot;
       } else if (mirror && s.rot) patch.rot = -s.rot;
+      // a design shape or picture is mirrored too (Flip Horizontal or Vertical), as in PowerPoint
+      if (mirror && (s.kind === 'geo' || s.kind === 'picture') && turnsFreely(s)) {
+        const across = sub(f(add(mid, { x: 1, y: 0 })), f(mid)).x < 0;
+        if (across) patch.flipH = !s.flipH || undefined; else patch.flipV = !s.flipV || undefined;
+      }
       doc.updateShape(s.id, patch);
     }
   }

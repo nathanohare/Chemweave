@@ -17,7 +17,7 @@ import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/sc
 export const WALL_BAND = 14;
 import { linkAtPoint } from '../links';
 import { typingPrefs } from '../text/typing';
-import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, traceSteps, turnSteps } from '../design/geo';
+import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
 import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook } from '../chem/orbitals';
 import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15 } from '../chem/templates';
@@ -9821,7 +9821,7 @@ function outlineFlat(ctx: CanvasRenderingContext2D, s: Shape): void {
     }
     case 'rect': ctx.rect(x, y, w, h); break;
     case 'oval': ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); break;
-    case 'geo': traceSteps(ctx, moveSteps(geoDef(s.geo).draw(w, h).body, x, y)); ctx.stroke(); return;
+    case 'geo': traceSteps(ctx, moveSteps(shapeOutline(s, w, h).body, x, y)); ctx.stroke(); return;
     case 'picture': ctx.rect(x, y, w, h); ctx.stroke(); return;
     default: ctx.rect(x, y, w, h); ctx.fill(); return;
   }

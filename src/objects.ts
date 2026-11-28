@@ -5,7 +5,7 @@
 import type { Arrow, Shape, Glue } from './model';
 import { PICTURE_SHADOWS, turnsFreely } from './model';
 import { Vec, Rect, add, sub, mul, perp, dist, dot, len, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
-import { geoDef, flatten, moveSteps, insideOutline, distToOutline, ports } from './design/geo';
+import { flatten, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
 
 // ------------------------------------------------------------------ arrows
 
@@ -486,7 +486,7 @@ export function shapeHit(s: Shape, p: Vec, tol: number): boolean {
     }
     case 'geo': {
       // the outline itself, and inside it when filled (or when it has text)
-      const out = geoDef(s.geo).draw(x2 - x1, y2 - y1);
+      const out = shapeOutline(s, x2 - x1, y2 - y1);
       const polys = flatten(moveSteps(out.body, x1, y1));
       if ((s.filled || s.text) && insideOutline(polys, p)) return true;
       return distToOutline(polys, p) <= tol || (!!out.lines && distToOutline(flatten(moveSteps(out.lines, x1, y1)), p) <= tol);

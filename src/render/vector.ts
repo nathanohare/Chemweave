@@ -344,8 +344,10 @@ export class VectorContext {
     // drawn turned: the picture keeps its size, its middle goes where the turn takes it
     const m = this.st.m;
     const mid = this.pt((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2);
-    const rot = m ? Math.atan2(m[1], m[0]) / (Math.PI / 180) : 0;
-    this.put({ kind: 'image', src: s.src, x: mid.x - w / 2, y: mid.y - h / 2, w, h, crop: s.crop, px: s.px, ...(radius > 0 ? { radius: radius * k.both } : {}), ...(Math.abs(rot) > 1e-9 ? { rot } : {}) });
+    // drawn mirrored (a flipped picture): flipped across, then turned (flipped up and down is that, turned half round)
+    const mirrored = !!m && m[0] * m[3] - m[1] * m[2] < 0;
+    const rot = m ? Math.atan2(mirrored ? -m[1] : m[1], mirrored ? -m[0] : m[0]) / (Math.PI / 180) : 0;
+    this.put({ kind: 'image', src: s.src, x: mid.x - w / 2, y: mid.y - h / 2, w, h, crop: s.crop, px: s.px, ...(radius > 0 ? { radius: radius * k.both } : {}), ...(Math.abs(rot) > 1e-9 ? { rot } : {}), ...(mirrored ? { flipH: true } : {}) });
   }
 }
 

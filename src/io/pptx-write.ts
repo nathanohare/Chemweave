@@ -609,6 +609,8 @@ const fromPpt = (from: string, path: string) => (from.split('/').length > 2 ? '.
 
 /** A turn as PowerPoint's xfrm keeps it (60000ths of a degree, clockwise), or nothing. */
 export const rotAttr = (deg: number | undefined): string => (deg ? ` rot="${Math.round((((deg % 360) + 360) % 360) * 60000)}"` : '');
+/** A design shape's or picture's flips, as a:xfrm's flipH and flipV. */
+export const flipAttrs = (s: { flipH?: boolean; flipV?: boolean } | undefined): string => `${s?.flipH ? ' flipH="1"' : ''}${s?.flipV ? ' flipV="1"' : ''}`;
 /** A shape's name and whether it is hidden, as PowerPoint's Selection Pane shows them (cNvPr attributes after the id). */
 const nameAttrs = (name: string, hidden?: boolean): string => ` name="${xml(name)}"${hidden ? ' hidden="1"' : ''}`;
 export const xfrm = (r: Rect, extra = '') => `<a:xfrm${extra}><a:off x="${emu(r.x1)}" y="${emu(r.y1)}"/><a:ext cx="${Math.max(0, emu(r.x2 - r.x1))}" cy="${Math.max(0, emu(r.y2 - r.y1))}"/></a:xfrm>`;
@@ -1568,7 +1570,7 @@ class Writer {
     return `<p:pic><p:nvPicPr><p:cNvPr id="${id}"${nameAttrs(s?.name?.trim() || name, s?.hidden)}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>` +
       `<p:nvPr>${m.audio ? `<a:audioFile r:link="${link}"/>` : `<a:videoFile r:link="${link}"/>`}${tags}<p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}">${p14}</p:ext></p:extLst></p:nvPr></p:nvPicPr>` +
       `<p:blipFill><a:blip r:embed="${blip}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
-      `<p:spPr>${xfrm(box, rotAttr(s?.rot))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+      `<p:spPr>${xfrm(box, rotAttr(s?.rot) + flipAttrs(s))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
   }
 
   /**
@@ -1592,7 +1594,7 @@ class Writer {
     const { id: _, x1: _a, y1: _b, x2: _c, y2: _d, ...look } = s;
     if (look.picFill) look.picFill = { ...look.picFill, src: '' };
     const plain = s.text?.runs.map((r) => r.text).join('') ?? '';
-    const spPr = `<p:spPr>${xfrm(box, rotAttr(s.rot))}${geom}${fill}${ln}${shadow}</p:spPr>`;
+    const spPr = `<p:spPr>${xfrm(box, rotAttr(s.rot) + flipAttrs(s))}${geom}${fill}${ln}${shadow}</p:spPr>`;
     const txBody = `<p:txBody>${bodyPr}<a:lstStyle/>${body}</p:txBody>`;
     // prints of its outline, look and text as written, to tell what PowerPoint changed (native-print.ts)
     const sp = fragment(spPr);
@@ -1679,7 +1681,7 @@ class Writer {
     // (and its link, as a shape's: a web page, a file, a slide or a show jump)
     // (a zoom whose own picture couldn't be written keeps its click to its slide)
     const click = pic?.link ? this.hlink(pic.link) : '';
-    const more: PicMore = { rot: pic?.rot, hidden: pic?.hidden, ph: this.picPlaceholder(pic), ...(click ? { click } : {}) };
+    const more: PicMore = { rot: pic?.rot, ...(pic?.plate ? {} : { flipH: pic?.flipH, flipV: pic?.flipV }), hidden: pic?.hidden, ph: this.picPlaceholder(pic), ...(click ? { click } : {}) };
     const descr = alt?.trim() || undefined;
     // what Office can't show live goes in worked in. PowerPoint keeps the original as the blip's
     // layer only as an HD Photo (.wdp) and refuses a PNG there, so the original goes in a tag with
@@ -2125,7 +2127,7 @@ function decorXml(sh: DecorShape, id: number): string {
 }
 
 /** A picture's turn and whether it is hidden (Selection Pane). */
-interface PicMore { rot?: number; hidden?: boolean; /** The picture placeholder it is in (its p:ph). */ ph?: string; /** What a click on it does (its a:hlinkClick). */ click?: string }
+interface PicMore { rot?: number; flipH?: boolean; flipV?: boolean; hidden?: boolean; /** The picture placeholder it is in (its p:ph). */ ph?: string; /** What a click on it does (its a:hlinkClick). */ click?: string }
 
 /**
  * A picture element: PNG (or another bitmap), optionally with an SVG PowerPoint shows instead,
@@ -2141,7 +2143,7 @@ function picXml(id: number, name: string, blipId: string, svgId: string | null, 
   const cNv = `<p:cNvPr id="${id}"${nameAttrs(name, more.hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}`;
   return `<p:pic><p:nvPicPr>${more.click ? `${cNv}>${more.click}</p:cNvPr>` : `${cNv}/>`}<p:cNvPicPr><a:picLocks${ph ? ' noGrp="1"' : ''} noChangeAspect="1"/></p:cNvPicPr>${nvPr}</p:nvPicPr>` +
     `<p:blipFill><a:blip r:embed="${blipId}">${blipEffectsXml(fx)}${ext}</a:blip>${src}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
-    `<p:spPr>${xfrm(box, rotAttr(more.rot))}${pictureLookXml(look, fx)}</p:spPr></p:pic>`;
+    `<p:spPr>${xfrm(box, rotAttr(more.rot) + flipAttrs(more))}${pictureLookXml(look, fx)}</p:spPr></p:pic>`;
 }
 
 /** The hash the CDX tag holds, of the drawing in an object's part. */

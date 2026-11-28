@@ -777,6 +777,28 @@ function penDef(id: string): GeoDef {
 /** The shape with this id (an icon for "icon:…"), or the rectangle for one not known (from a newer version). */
 export const geoDef = (id: string | undefined): GeoDef => (isIconId(id) ? iconDef(id) : isSliceId(id) ? sliceDef(id) : isSectorId(id) ? sectorDef(id) : id === HEX_CELL ? honeycombCellDef : isInkId(id) ? inkDef(id) : isPathId(id) ? pathDef(id) : isPenId(id) ? penDef(id) : GEO_BY_ID.get(id ?? '')) ?? GEO_BY_ID.get('rect')!;
 
+/** Steps mirrored in a `w` × `h` box: left for right (`across`), top for bottom (`down`), or both. */
+export function flipSteps(steps: GeoStep[], w: number, h: number, across: boolean, down: boolean): GeoStep[] {
+  if (!across && !down) return steps;
+  const x = (v: number) => (across ? w - v : v), y = (v: number) => (down ? h - v : v);
+  return steps.map((s): GeoStep => {
+    if (s[0] === 'Z') return s;
+    if (s[0] === 'C') return ['C', x(s[1]), y(s[2]), x(s[3]), y(s[4]), x(s[5]), y(s[6])];
+    return [s[0], x(s[1]), y(s[2])];
+  });
+}
+
+/**
+ * A design shape's outline `w` × `h` points big, at 0,0, as it shows: flipped in its box when the
+ * shape is (Shape.flipH and flipV, PowerPoint's flipH and flipV), before it is turned.
+ */
+export function shapeOutline(s: { geo?: string; flipH?: boolean; flipV?: boolean }, w: number, h: number): GeoOutline {
+  const out = geoDef(s.geo).draw(w, h);
+  if (!s.flipH && !s.flipV) return out;
+  const f = (steps: GeoStep[]) => flipSteps(steps, w, h, !!s.flipH, !!s.flipV);
+  return { body: f(out.body), ...(out.lines ? { lines: f(out.lines) } : {}) };
+}
+
 /** The box of an outline's points (control points included: a little generous on curves). */
 export function stepsBox(steps: GeoStep[]): Rect {
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;

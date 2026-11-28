@@ -1126,6 +1126,12 @@ export interface Shape {
    * clockwise about the middle of x1..y2, as PowerPoint turns shapes. x1..y2 stay the box before it is turned.
    */
   rot?: number;
+  /**
+   * Design shapes and pictures: mirrored left for right (flipH) or top for bottom (flipV) in their
+   * box, before they are turned (PowerPoint's flipH and flipV). Text in a shape is not mirrored.
+   */
+  flipH?: boolean;
+  flipV?: boolean;
   dashed?: boolean;
   /** A dashed outline's dash length from ChemDraw (its HashSpacing); missing, this program's own. */
   hashSpacing?: number;

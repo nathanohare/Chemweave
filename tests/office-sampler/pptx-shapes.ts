@@ -115,17 +115,17 @@ const turnItem = (feature: string, tag: Tag, spec: string, attrs: string, check:
 turnItem('Rotation 30°', 'supported', '§20.1.7.6 xfrm@rot; Format Shape ▸ Size ▸ Rotation', ' rot="1800000"', (x) => at(x ?? null, 'rot') === '1800000', 'pptx-read.ts boxOf rot');
 turnItem('Rotation 270°', 'supported', '§20.1.7.6 xfrm@rot', ' rot="16200000"', (x) => at(x ?? null, 'rot') === '16200000');
 turnItem('Rotation 12.5° (fraction of a degree kept)', 'supported', '§20.1.7.6 xfrm@rot (60000ths of a degree)', ' rot="750000"', (x) => at(x ?? null, 'rot') === '750000');
-turnItem('Flip Horizontal', 'loss', '§20.1.7.6 xfrm@flipH; Arrange ▸ Rotate ▸ Flip Horizontal', ' flipH="1"', (x) => at(x ?? null, 'flipH') === '1', 'pptx-read.ts or pptx-write.ts, not traced to a line: no flip field on geo shapes');
-turnItem('Flip Vertical', 'loss', '§20.1.7.6 xfrm@flipV', ' flipV="1"', (x) => at(x ?? null, 'flipV') === '1', 'pptx-read.ts or pptx-write.ts, not traced to a line', 'rtTriangle');
-turnItem('Rotation 45° and Flip Horizontal', 'loss', '§20.1.7.6 xfrm@rot and @flipH', ' rot="2700000" flipH="1"', (x) => at(x ?? null, 'flipH') === '1' && at(x ?? null, 'rot') === '2700000', 'pptx-read.ts or pptx-write.ts, not traced to a line');
+turnItem('Flip Horizontal', 'supported', '§20.1.7.6 xfrm@flipH; Arrange ▸ Rotate ▸ Flip Horizontal', ' flipH="1"', (x) => at(x ?? null, 'flipH') === '1', 'pptx-read.ts geoShape (Shape.flipH), pptx-write.ts flipAttrs');
+turnItem('Flip Vertical', 'supported', '§20.1.7.6 xfrm@flipV', ' flipV="1"', (x) => at(x ?? null, 'flipV') === '1', 'pptx-read.ts geoShape (Shape.flipV), pptx-write.ts flipAttrs', 'rtTriangle');
+turnItem('Rotation 45° and Flip Horizontal', 'supported', '§20.1.7.6 xfrm@rot and @flipH', ' rot="2700000" flipH="1"', (x) => at(x ?? null, 'flipH') === '1' && at(x ?? null, 'rot') === '2700000', 'pptx-read.ts geoShape, pptx-write.ts flipAttrs');
 turnItem('Shape keeps its position and size', 'supported', '§20.1.7.4 off, §20.1.7.3 ext; Format Shape ▸ Size & Position', '', (_x, v, id) => { const b = boxOf(shapeOf(v, id)); const c = itemBox.get(id); return !!b && !!c && b.every((q, k) => Math.abs(q - c[k]) < 0.5); }, 'pptx-read.ts boxOf', 'rect');
 const itemBox = new Map<string, Box>();
 {
   const id = xf('Picture rotated 20°', 'supported', '§20.1.7.6 xfrm@rot on p:pic', (v) => at(kid(spPrOf(namedShape(v, id, SLIDES, ['pic'])), 'a:xfrm') ?? null, 'rot') === '1200000', 'picture-xml.ts');
   cur.push((s) => pic({ id: s.id(), name: `${id} rotated picture`, rid: s.media('xfm1.png', PNG), box: s.cell(), xfrmAttrs: ' rot="1200000"' }));
-  const id2 = xf('Picture flipped horizontally', 'loss', '§20.1.7.6 xfrm@flipH on p:pic; Picture Format ▸ Rotate ▸ Flip Horizontal', (v) => at(kid(spPrOf(namedShape(v, id2, SLIDES, ['pic'])), 'a:xfrm') ?? null, 'flipH') === '1', 'pptx-read.ts:1722 keepPicture (flipped pictures not kept)');
+  const id2 = xf('Picture flipped horizontally', 'supported', '§20.1.7.6 xfrm@flipH on p:pic; Picture Format ▸ Rotate ▸ Flip Horizontal', (v) => at(kid(spPrOf(namedShape(v, id2, SLIDES, ['pic'])), 'a:xfrm') ?? null, 'flipH') === '1', 'pptx-read.ts picture (Shape.flipH), pptx-write.ts picXml');
   cur.push((s) => pic({ id: s.id(), name: `${id2} flipped picture`, rid: s.media('xfm2.png', PNG), box: s.cell(), xfrmAttrs: ' flipH="1"' }));
-  const id3 = xf('Picture flipped vertically', 'loss', '§20.1.7.6 xfrm@flipV on p:pic', (v) => at(kid(spPrOf(namedShape(v, id3, SLIDES, ['pic'])), 'a:xfrm') ?? null, 'flipV') === '1', 'pptx-read.ts:1722');
+  const id3 = xf('Picture flipped vertically', 'supported', '§20.1.7.6 xfrm@flipV on p:pic', (v) => at(kid(spPrOf(namedShape(v, id3, SLIDES, ['pic'])), 'a:xfrm') ?? null, 'flipV') === '1', 'pptx-read.ts picture (Shape.flipV), pptx-write.ts picXml');
   cur.push((s) => pic({ id: s.id(), name: `${id3} flipped picture`, rid: s.media('xfm3.png', PNG), box: s.cell(), xfrmAttrs: ' flipV="1"' }));
 }
 const PNG = png(64, 48);
