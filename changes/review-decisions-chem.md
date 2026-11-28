@@ -1,0 +1,5 @@
+Fixed: Canvas: a text box with a charge is read only as an ion of that sign. NO₂⁺ is now nitronium (not nitrite with a wrong-charge warning), NO⁺ nitrosonium, Ph₃C⁻ or Tr⁻ the trityl anion, C₇H₇⁻ the cycloheptatrienyl anion and C₅H₅⁻ cyclopentadienide, so their formula, mass, SMILES and charge balance are right.
+Added: Canvas: a warning on a text box read as an antiaromatic ring ion (C₅H₅⁺ or C₇H₇⁻), which is seldom what is meant.
+Changed: Text formatting: (R) Stereodescriptors in Italics keeps locants upright, as IUPAC prints them: (4aR,8aS) has only the R and S in italics, not the a of 4a.
+Changed: Canvas: Center alignment stacks the label of an atom with no bond going up or down (a lone atom, or one with level bonds) below it, as before, but above it when a label below would run into a bond, another atom or text, or sit inside a ring.
+Fixed: Canvas: Chemistry ▸ Animate Reaction: a pairing edited by hand or imported for a step across an equivalency sign (a turn) is kept with the drawing and saved in the file, instead of going back to automatic when the window is closed.
