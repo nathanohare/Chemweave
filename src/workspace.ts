@@ -14,7 +14,7 @@ import { newDocument, usedObjects, type DocText } from './document/document';
 import type { DocStyle } from './style';
 import type { SiProject } from './si/project';
 import type { View } from './render/renderer';
-import { readCdxml } from './io/cdxml';
+import { readCdxml, DamagedCdxml } from './io/cdxml';
 import { writeCdxml, WriteOptions } from './io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx, isCdx } from './io/cdx';
 import { chemFormatOf, FOREIGN_EXTENSIONS, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
@@ -131,6 +131,11 @@ export interface WorkspaceHooks {
    * slides (as normal slides). The canvas when there is no one to ask.
    */
   canvasEdited?(name: string, n: number): Promise<'canvas' | 'slides'>;
+  /**
+   * A CDXML file is damaged (cut off by a failed copy, say): say so and ask whether to cancel or
+   * open what can be read anyway. Without it, a damaged file just doesn't open.
+   */
+  damagedFile?(name: string): Promise<'cancel' | 'open'>;
   /** AutoSave couldn't write a file (no window is shown for it). */
   autoSaveFailed?(tab: Tab, message: string): void;
   /**
@@ -652,19 +657,22 @@ export class Workspace {
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file);
       else if (ext === 'docx' || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file);
       else if (ext === 'pptx' || zip) ok = await this.openSlides(bytes, name, ref);
-      else if (isCdx(bytes)) ok = this.openDrawing(cdxToCdxml(bytes), name, ref);
+      else if (isCdx(bytes)) ok = await this.openDrawing(cdxToCdxml(bytes), name, ref);
       else {
         const text = new TextDecoder().decode(bytes);
         const fmt = FOREIGN_EXTENSIONS.includes(ext) || !/^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML/i.test(text) ? chemFormatOf(file, text) : null;
         if (!fmt && ext === 'json') throw new Error('it isn\'t a Ketcher (KET) or ChemDoodle JSON file');
-        ok = fmt ? this.openForeign(fmt, text, name, ref) : this.openDrawing(text, name, ref);
+        ok = fmt ? this.openForeign(fmt, text, name, ref) : await this.openDrawing(text, name, ref);
       }
-      if (ok && ref.kind === 'path' && !this.quiet) this.hooks.remember?.(ref.path);
-      else if (ok && ref.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(ref.handle);
+      // a damaged file opened anyway is a new drawing: it isn't the file (not in Recent, nothing to write back to)
+      const kept: FileRef = this.recovered ? { kind: 'none' } : ref;
+      this.recovered = false;
+      if (ok && kept.kind === 'path' && !this.quiet) this.hooks.remember?.(kept.path);
+      else if (ok && kept.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(kept.handle);
       if (ok && ext === CDS.extension && this.active.mode === 'drawing' && !this.quiet) this.hooks.styleSheet?.(this.active, { ...this.docOf(this.active).style });
-      if (ok && ref.kind !== 'none') {
+      if (ok && kept.kind !== 'none') {
         const t = this.active;
-        t.stamp = await stampOf(ref);
+        t.stamp = await stampOf(kept);
         this.hooks.opened?.(t);
       }
       return ok;
@@ -715,10 +723,30 @@ export class Workspace {
     return true;
   }
 
-  private openDrawing(text: string, name: string, ref: FileRef): boolean {
-    const { doc, stats } = readCdxml(text);
+  /** The file just opened was a damaged one, opened anyway as a new drawing. */
+  private recovered = false;
+
+  private async openDrawing(text: string, name: string, ref: FileRef): Promise<boolean> {
+    let read: ReturnType<typeof readCdxml>;
+    try {
+      read = readCdxml(text);
+    } catch (e) {
+      if (!(e instanceof DamagedCdxml) || !this.hooks.damagedFile) throw e;
+      // a damaged file: nothing opens until the person says to try (a plain Save never writes over the original)
+      if ((await this.hooks.damagedFile(name)) !== 'open') return false;
+      read = readCdxml(text, { damaged: 'open' });
+    }
+    const { doc, stats } = read;
+    const damaged = !!stats.damaged;
+    this.recovered = damaged;
+    if (damaged) {
+      // opened as a new, unsaved drawing under another name: Save asks where to put it
+      ref = { kind: 'none' };
+      name = `${name.replace(/\.[^.\\/]*$/, '')} (Recovered).cdxml`;
+    }
     const spare = this.spare();
     const t = this.makeTab('drawing', name, ref);
+    if (damaged) t.dirty = true;
     t.stash = doc;
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
@@ -727,6 +755,10 @@ export class Workspace {
     const sk = Object.entries(stats.skipped).map(([k, v]) => `${v} ${k}`).join(', ');
     // (and what was kept as ChemDraw drew it, G1-13)
     const notes = (stats.notes ?? []).map((n) => ` ${n}`).join('');
+    if (damaged) {
+      this.hooks.flash(`The file was damaged, so ${name} has only what could be read: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows. It is incomplete. The original file is untouched: Save asks for a new name, so choose one that doesn't replace it.`, 15000);
+      return true;
+    }
     this.hooks.flash(`Opened ${name}: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows${sk ? `. Not shown yet: ${sk}` : ''}.${notes}`);
     return true;
   }
