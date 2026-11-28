@@ -126,16 +126,21 @@ export class NotesPageView {
   }
 }
 
+const OFF_HELP = 'Turned off in Insert ▸ Header & Footer, so not shown; change the text here to show it again.';
 const hfFields = (hf: NotesHF) => [
-  { name: 'header', label: 'Header', value: hf.header, placeholder: 'Top left of every page' },
-  { name: 'footer', label: 'Footer', value: hf.footer, placeholder: 'Bottom left of every page' },
+  { name: 'header', label: 'Header', value: hf.header, placeholder: 'Top left of every page', ...(hf.headerOff && hf.header.trim() ? { help: OFF_HELP } : {}) },
+  { name: 'footer', label: 'Footer', value: hf.footer, placeholder: 'Bottom left of every page', ...(hf.footerOff && hf.footer.trim() ? { help: OFF_HELP } : {}) },
   { name: 'date', label: 'Date at the top right', value: String(hf.date), type: 'checkbox' as const },
   { name: 'dateFormat', label: 'Date as', value: hf.dateFormat ?? 'datetime1', options: DATE_FORMATS.map((f) => ({ value: f.id, label: f.name })) },
   { name: 'pageNumbers', label: 'Page number at the bottom right', value: String(hf.pageNumbers), type: 'checkbox' as const },
 ];
-const hfOf = (v: Record<string, string>, was: NotesHF): NotesHF => ({
-  ...was, header: v.header, footer: v.footer, date: v.date === 'true', dateFormat: v.dateFormat as NotesHF['dateFormat'], pageNumbers: v.pageNumbers === 'true',
-});
+const hfOf = (v: Record<string, string>, was: NotesHF): NotesHF => {
+  const out: NotesHF = { ...was, header: v.header, footer: v.footer, date: v.date === 'true', dateFormat: v.dateFormat as NotesHF['dateFormat'], pageNumbers: v.pageNumbers === 'true' };
+  // a header or footer turned off in Header & Footer stays off, unless its text is changed here
+  if (!out.header.trim() || out.header !== was.header) delete out.headerOff;
+  if (!out.footer.trim() || out.footer !== was.footer) delete out.footerOff;
+  return out;
+};
 
 /** View > Notes Master: notes pages' way up, how big the slide's picture is, the notes' font and size, and their header and footer. */
 export async function editNotesMaster(m: Master): Promise<Master | null> {
