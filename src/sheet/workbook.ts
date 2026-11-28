@@ -256,7 +256,7 @@ export interface CellBlock {
    * take it). `cells` then holds only the rows in use; the rows past them are empty.
    */
   colStyles?: (CellStyle | undefined)[];
-  /** Whole columns copied: the formatting kept for blocks of empty cells past the rows in use (relative to the block). */
+  /** Whole columns or rows copied: the formatting kept for blocks of empty cells past the cells read (relative to the block). */
   blocks?: RangeStyle[];
   /** Whole rows copied: each row's own formatting (pasted at the left edge, the rows there take it). */
   rowStyles?: (CellStyle | undefined)[];
@@ -843,6 +843,9 @@ export class Sheet {
         for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) if (!this.cell(row, c)) this.setCell(row, c, { style: this.ownStyle(row, c, patchStyleWith(this.baseStyle(row, c), patch)) });
       }
     }
+    // (the rows, columns and blocks change before the cells in use, which read what they show: so a
+    // patch must hold values to set, never ones worked out from what is there; patchLineStyles and
+    // patchEmpty take those)
     const small = this.smallBlock(r);
     if (!small) this.layRange(r, (st) => patchStyleWith(st, patch), wholeCols || wholeRows);
     const used = small ? r : this.clip(r);
@@ -862,14 +865,16 @@ export class Sheet {
    * stay as they are): kept for the block as one when it is larger than SMALL_BLOCK cells. Whole
    * rows and columns change only the formatted blocks they cross (patchLineStyles changes theirs).
    */
-  patchEmpty(r: Range, patch: Partial<CellStyle>): void {
+  patchEmpty(r: Range, patch: Partial<CellStyle> | ((st: CellStyle) => Partial<CellStyle>)): void {
+    // (a change worked out from what each cell or block shows, as Increase Indent's: from its own)
+    const apply = (st: CellStyle | undefined) => patchStyleWith(st, typeof patch === 'function' ? patch(st ?? {}) : patch);
     if (this.smallBlock(r)) {
-      for (let row = r.r1; row <= r.r2; row++) for (let col = r.c1; col <= r.c2; col++) if (!this.cell(row, col)) this.setCell(row, col, { style: this.ownStyle(row, col, patchStyleWith(this.baseStyle(row, col), patch)) });
+      for (let row = r.r1; row <= r.r2; row++) for (let col = r.c1; col <= r.c2; col++) if (!this.cell(row, col)) this.setCell(row, col, { style: this.ownStyle(row, col, apply(this.baseStyle(row, col))) });
       return;
     }
     // (whole rows and columns: only the blocks they cross; their own formatting is patchLineStyles')
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, wholeRows = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
-    this.layRange(r, (st) => patchStyleWith(st, patch), wholeCols || wholeRows);
+    this.layRange(r, apply, wholeCols || wholeRows);
   }
 
   /**
@@ -899,6 +904,8 @@ export class Sheet {
    */
   patchColumn(col: number, patch: Partial<CellStyle>): void {
     this.put('colStyles', this.colStyles, col, patchStyleWith(this.colStyles.get(col), patch));
+    // where it crosses rows with their own formatting, the cells there take the change on the row's, as in patchStyle
+    for (const row of this.rowStyles.keys()) if (!this.cell(row, col)) this.setCell(row, col, { style: this.ownStyle(row, col, patchStyleWith(this.baseStyle(row, col), patch)) });
     this.layRange({ r1: 0, c1: col, r2: MAX_ROWS - 1, c2: col }, (st) => patchStyleWith(st, patch), true);
   }
 
@@ -1140,12 +1147,15 @@ export class Sheet {
       for (const k of this.keysIn(r)) one(rowOf(k), colOf(k));
       return;
     }
+    // (whole rows: as far down as the cells in use, and the block's last row for its bottom edge;
+    // the rows' own formatting takes the rest)
     const used: Range = {
       r1: r.r1, c1: r.c1,
-      r2: wholeCols ? Math.min(r.r2, Math.max(this.lastRow, this.lastDataRow, r.r1)) : r.r2,
+      r2: wholeCols || wholeRows ? Math.min(r.r2, Math.max(this.lastRow, this.lastDataRow, r.r1)) : r.r2,
       c2: wholeRows ? Math.min(r.c2, Math.max(this.lastCol, r.c1)) : r.c2,
     };
     for (let row = used.r1; row <= used.r2; row++) for (let col = used.c1; col <= used.c2; col++) one(row, col);
+    if (wholeRows && !wholeCols && r.r2 > used.r2 && r.r2 < MAX_ROWS) for (let col = used.c1; col <= used.c2; col++) one(r.r2, col);
   }
 
   setColWidth(col: number, px: number | undefined): void {
@@ -1415,17 +1425,19 @@ export class Sheet {
     const notes: (CellNote | undefined)[][] = [];
     let formulas = false;
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, wholeRows = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
-    let last = r.r2;
-    if (wholeCols) {
-      last = Math.max(this.lastRow, this.lastDataRow);
-      for (const k of this.notes.keys()) last = Math.max(last, rowOf(k));
-      last = Math.min(r.r2, last);
+    // whole columns (rows) are read only as far down (across) as the cells in use
+    let last = r.r2, lastC = r.c2;
+    if (wholeCols || wholeRows) {
+      let lr = Math.max(this.lastRow, this.lastDataRow), lc = this.lastCol;
+      for (const k of this.notes.keys()) { lr = Math.max(lr, rowOf(k)); lc = Math.max(lc, colOf(k)); }
+      if (wholeCols) last = Math.max(r.r1 - 1, Math.min(r.r2, lr));
+      if (wholeRows) lastC = Math.max(r.c1, Math.min(r.c2, lc));
     }
     for (let row = r.r1; row <= last; row++) {
-      if (this.notes.size) notes.push(Array.from({ length: r.c2 - r.c1 + 1 }, (_, j) => this.noteAt(row, r.c1 + j)));
+      if (this.notes.size) notes.push(Array.from({ length: lastC - r.c1 + 1 }, (_, j) => this.noteAt(row, r.c1 + j)));
       const line: (Cell | undefined)[] = [];
       const seen: (string | undefined)[] = [];
-      for (let col = r.c1; col <= r.c2; col++) {
+      for (let col = r.c1; col <= lastC; col++) {
         const c = this.cell(row, col);
         // a cell an array spilled into is copied as its value, as in Excel, unless the array's own
         // formula is copied too (it fills those cells again where it is pasted)
@@ -1443,12 +1455,18 @@ export class Sheet {
     }
     const noted = notes.some((line) => line.some(Boolean));
     const colStyles = wholeCols ? Array.from({ length: r.c2 - r.c1 + 1 }, (_, j) => this.colStyles.get(r.c1 + j)) : undefined;
-    // (past the rows read, the blocks of formatted empty cells there, clipped to what is copied)
-    const past: Range = { r1: last + 1, c1: r.c1, r2: r.r2, c2: r.c2 };
-    const blocks = wholeCols && past.r1 <= past.r2 ? this.rangeStyles.filter((x) => rangesOverlap(x.range, past)).map((x) => ({
-      range: { r1: Math.max(x.range.r1, past.r1) - r.r1, c1: Math.max(x.range.c1, past.c1) - r.c1, r2: Math.min(x.range.r2, past.r2) - r.r1, c2: Math.min(x.range.c2, past.c2) - r.c1 },
-      style: x.style,
-    })) : [];
+    // (past the rows and columns read, the blocks of formatted empty cells there, clipped to what is copied)
+    const read: Range = { r1: r.r1, c1: r.c1, r2: last, c2: lastC };
+    const pasts = last >= r.r1 ? rangeMinus(r, read) : [r];
+    const blocks: RangeStyle[] = [];
+    if (wholeCols || wholeRows) {
+      for (const past of pasts) {
+        for (const x of this.rangeStyles) {
+          if (!rangesOverlap(x.range, past)) continue;
+          blocks.push({ range: { r1: Math.max(x.range.r1, past.r1) - r.r1, c1: Math.max(x.range.c1, past.c1) - r.c1, r2: Math.min(x.range.r2, past.r2) - r.r1, c2: Math.min(x.range.c2, past.c2) - r.c1 }, style: x.style });
+        }
+      }
+    }
     // (always for whole rows, so pasting a plain row takes a formatted one's formatting away)
     const rowStyles = wholeRows && !wholeCols ? Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => this.rowStyles.get(r.r1 + i)) : undefined;
     return { rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, cells, origin: { row: r.r1, col: r.c1 }, ...(formulas ? { shown } : {}), ...(noted ? { notes } : {}), ...(colStyles ? { colStyles } : {}), ...(blocks.length ? { blocks } : {}), ...(rowStyles ? { rowStyles } : {}) };

@@ -268,7 +268,8 @@ export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range
   if (block.rowStyles && to.c1 === 0 && cols === block.cols) {
     for (let r = to.r1; r <= to.r2; r += block.rows) {
       const n = Math.min(block.rows, to.r2 - r + 1);
-      const part: CellBlock = { rows: n, cols: block.cols, cells: block.cells.slice(0, n), origin: null, rowStyles: block.rowStyles.slice(0, n) };
+      const blocks = block.blocks?.filter((b) => b.range.r1 < n).map((b) => ({ ...b, range: { ...b.range, r2: Math.min(b.range.r2, n - 1) } }));
+      const part: CellBlock = { rows: n, cols: block.cols, cells: block.cells.slice(0, n), origin: null, rowStyles: block.rowStyles.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
       sheet.paste({ row: r, col: 0 }, part, 'formats');
     }
     return to;

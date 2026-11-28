@@ -91,20 +91,22 @@ export class SheetLook {
       for (const a of v.areas()) {
         const R = growToMerges(s, a);
         if (typeof patch !== 'function') { s.patchStyle(R, patch); continue; }
-        // whole rows and columns: their own formatting, from each one's own
-        const lines = (R.r1 === 0 && R.r2 >= MAX_ROWS - 1) || (R.c1 === 0 && R.c2 >= MAX_COLS - 1);
-        if (lines) s.patchLineStyles(R, patch);
-        // per cell (an indent goes up from each cell's own)
+        // per cell (an indent goes up from each cell's own), each worked out from what the cell shows
+        // before anything changes (a cell with no formatting of its own shows its row's or column's)
         const keys = s.keysIn(R);
         const first = patch(s.styleAt(R.r1, R.c1) ?? {});
-        if (!keys.length) { if (!lines) s.patchStyle(R, first); else s.patchEmpty(R, first); continue; }
-        for (const k of keys) {
+        const looks = keys.map((k) => patch(s.styleAt(rowOf(k), colOf(k)) ?? {}));
+        // whole rows and columns: their own formatting, and that of the formatted blocks they cross,
+        // each from its own
+        const lines = (R.r1 === 0 && R.r2 >= MAX_ROWS - 1) || (R.c1 === 0 && R.c2 >= MAX_COLS - 1);
+        if (lines) { s.patchLineStyles(R, patch); s.patchEmpty(R, patch); }
+        if (!keys.length) { if (!lines) s.patchStyle(R, first); continue; }
+        keys.forEach((k, i) => {
           const r = rowOf(k), c = colOf(k);
-          s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, patch(s.styleAt(r, c) ?? {}));
-        }
-        // empty cells in the block take the first cell's (as the other looks do; for whole rows and
-        // columns, the blocks of formatted empty cells they cross, their own formatting changed above)
-        if (keys.length < (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1)) s.patchEmpty(R, first);
+          s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, looks[i]);
+        });
+        // empty cells in the block take the first cell's (as the other looks do)
+        if (!lines && keys.length < (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1)) s.patchEmpty(R, first);
       }
     });
   }
