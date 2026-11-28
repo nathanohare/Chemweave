@@ -611,16 +611,20 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // pages of an attached PDF that could not be drawn when it was last compiled or previewed
+  // (only while the file is still attached to that field)
   for (const [at, pages] of project.undrawnPages.get(c.id) ?? []) {
     const [field, file] = at.split('\n');
-    if (!keys.has(field) || !pages.length) continue;
+    if (!keys.has(field)) continue;
+    const attached = field === 'hrms' ? reportItems(c) : (Array.isArray(values[field]) ? (values[field] as unknown[]) : []);
+    if (!attached.some((i) => isObj(i) && i.file === file)) continue;
     out.push(w('pdf_pages', field, undrawnPagesMessage(file, pages), `pdf_pages:${field}:${file}`, later(field, file, pages)));
   }
   return out;
 }
 
-/** The warning for pages of an attached PDF that could not be drawn (each printed as a gray box). */
+/** The warning for pages of an attached PDF that could not be drawn (each printed as a gray box); no pages: the whole file. */
 export function undrawnPagesMessage(file: string, pages: readonly number[]): string {
+  if (!pages.length) return `${file} could not be read as a PDF, so the compiled SI leaves it out. Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
   const one = pages.length === 1;
   return `${one ? `Page ${pages[0]}` : `Pages ${pages.join(', ')}`} of ${file} could not be drawn, so the compiled SI prints a gray box saying so in ${one ? 'its' : 'their'} place. Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
 }

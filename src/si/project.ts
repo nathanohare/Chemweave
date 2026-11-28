@@ -164,23 +164,42 @@ export class SiProject {
   top: SiSection[] = [];
 
   /**
-   * Note which pages of a compound's attached PDF could not be drawn (`failed`, numbered from 1)
-   * when its first `drawn` pages were drawn: pages after those keep what an earlier, fuller
-   * drawing found (the Live Preview draws only the first).
+   * Note which pages of a compound's attached PDF could not be drawn (`failed`, numbered from 1;
+   * 'all' when the PDF could not be read at all) when its first `drawn` pages were drawn. A
+   * `partial` drawing (the Live Preview, which draws only the first page) leaves what an earlier,
+   * fuller drawing found about the pages after those; a full one says it all.
    */
-  noteUndrawnPages(compoundId: string, field: string, file: string, failed: readonly number[], drawn: number): void {
+  noteUndrawnPages(compoundId: string, field: string, file: string, failed: readonly number[] | 'all', drawn: number, partial = false): void {
     const key = `${field}\n${file}`;
     const mine = this.undrawnPages.get(compoundId);
-    const was = mine?.get(key) ?? [];
-    const now = [...new Set([...failed, ...was.filter((n) => n > drawn)])].sort((a, b) => a - b);
-    if (now.join() === was.join()) return;
-    if (now.length) {
+    const was = mine?.get(key);
+    // (an empty list: the whole file can't be drawn)
+    const now = failed === 'all' ? [] : [...new Set([...failed, ...(partial && was ? was.filter((n) => n > drawn) : [])])].sort((a, b) => a - b);
+    const keep = failed === 'all' || now.length > 0;
+    if (keep ? was !== undefined && now.join() === was.join() : was === undefined) return;
+    if (keep) {
       if (mine) mine.set(key, now); else this.undrawnPages.set(compoundId, new Map([[key, now]]));
-    } else if (mine) {
-      mine.delete(key);
-      if (!mine.size) this.undrawnPages.delete(compoundId);
+    } else {
+      mine!.delete(key);
+      if (!mine!.size) this.undrawnPages.delete(compoundId);
     }
     this.onUndrawnPages?.(compoundId);
+  }
+
+  /**
+   * Forget what was found about drawing a compound's attached PDFs: one file of a field (taken
+   * off), or every file not in `keep` (field "\n" file; a full compile drew all of them again).
+   */
+  forgetUndrawnPages(compoundId: string, which: { field: string; file: string } | { keep: ReadonlySet<string> }): void {
+    const mine = this.undrawnPages.get(compoundId);
+    if (!mine) return;
+    let changed = false;
+    for (const key of [...mine.keys()]) {
+      const drop = 'keep' in which ? !which.keep.has(key) : key === `${which.field}\n${which.file}`;
+      if (drop) { mine.delete(key); changed = true; }
+    }
+    if (!mine.size) this.undrawnPages.delete(compoundId);
+    if (changed) this.onUndrawnPages?.(compoundId);
   }
   /** X-ray structures shown under a compound (not in the tree): compound id → them. */
   anchored = new Map<string, SiSection[]>();
@@ -1773,6 +1792,7 @@ export class SiProject {
     }
     await this.moveToTrash([path, ...originals], 'compound_file', file, { compound_id: c.id, field_key: def.key, item: nameOf(path), item_values: cloneJson(item), compound_name: compoundName(c) });
     (items as Json[]).splice((items as Json[]).indexOf(item), 1);
+    this.forgetUndrawnPages(c.id, { field: def.key, file });
     await this.saveCompound(c);
   }
 
@@ -1843,6 +1863,7 @@ export class SiProject {
     await this.moveToTrash([path], 'compound_file', name, { compound_id: c.id, field_key: 'hrms_reports', item: name, item_values: cloneJson(item), compound_name: compoundName(c) });
     items.splice(items.indexOf(item), 1);
     if (!items.length) delete value.reports;
+    this.forgetUndrawnPages(c.id, { field: 'hrms', file: name });
     if (then) await then();
     await this.saveCompound(c);
   }

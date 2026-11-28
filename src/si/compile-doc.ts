@@ -663,7 +663,19 @@ class Compiler {
   }
 
   /** The pages (numbered from 1) of the PDF drawn last that could not be drawn, and how many pages were drawn. */
-  private lastPdf: { failed: number[]; drawn: number } = { failed: [], drawn: 0 };
+  private lastPdf: { failed: number[] | 'all'; drawn: number } = { failed: [], drawn: 0 };
+  /** The attached PDFs drawn by a full compile, by compound ("field\nfile"): what was found about any other is forgotten at the end. */
+  private undrawnSeen = new Map<string, Set<string>>();
+
+  /** Note what drawing a compound's attached PDF found (the warning on its page), from lastPdf. */
+  private noteUndrawn(c: SiCompound, field: string, file: string): void {
+    if (!this.preview) {
+      const seen = this.undrawnSeen.get(c.id) ?? new Set<string>();
+      seen.add(`${field}\n${file}`);
+      this.undrawnSeen.set(c.id, seen);
+    }
+    this.p.noteUndrawnPages(c.id, field, file, this.lastPdf.failed, this.lastPdf.drawn, this.preview);
+  }
 
   /** A note for the pages of a PDF that could not be drawn (each printed as a box saying so, keeping its place). */
   private failedPages(pages: PagePicture[], name: string, where: string): void {
@@ -682,7 +694,7 @@ class Compiler {
     this.lastPdf = { failed: [], drawn: 0 };
     const pages = this.host.pdfPages ? await this.host.pdfPages(bytes, most).catch(() => null) : null;
     if (!this.host.pdfPages) { this.notes.push(`${where}: ${name} is a PDF; PDFs are placed only in the desktop app and the web app (left out).`); return []; }
-    if (!pages?.length) { this.notes.push(`${where}: ${unreadablePdf(name)}`); return []; }
+    if (!pages?.length) { this.lastPdf = { failed: 'all', drawn: 0 }; this.notes.push(`${where}: ${unreadablePdf(name)}`); return []; }
     if (most && pages.length > most) pages.length = most;
     const of = pages[0].of ?? pages.length;
     this.pdfPageCount = of;
@@ -1221,10 +1233,10 @@ class Compiler {
         if (/\.pdf$/i.test(file)) {
           if (!this.host.pdfPages) { this.notes.push(`${where}: ${file} is a PDF; PDFs are placed only in the desktop app and the web app (left out).`); continue; }
           pages = (await this.host.pdfPages(bytes).catch(() => null)) ?? [];
-          if (!pages.length) { this.notes.push(`${where}: ${unreadablePdf(file)}`); continue; }
+          // (and a warning on the compound's page, naming the file and the pages, or saying it can't be read)
+          if (!pages.length) { this.notes.push(`${where}: ${unreadablePdf(file)}`); this.lastPdf = { failed: 'all', drawn: 0 }; this.noteUndrawn(c, key, file); continue; }
           this.failedPages(pages, file, where);
-          // (and a warning on the compound's page, naming the file and the pages)
-          this.p.noteUndrawnPages(c.id, key, file, this.lastPdf.failed, this.lastPdf.drawn);
+          this.noteUndrawn(c, key, file);
         } else {
           const pic = pictureObject(file, bytes, { w: 1e6, h: 1e6 });
           if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`); continue; }
@@ -1422,7 +1434,7 @@ class Compiler {
     if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; left out.`); return; }
     if (kind === 'pdf') {
       const pics = await this.pdfPictures(bytes, file, where, room);
-      if (this.lastPdf.drawn) this.p.noteUndrawnPages(c.id, 'hrms', file, this.lastPdf.failed, this.lastPdf.drawn);
+      if (this.lastPdf.drawn || this.lastPdf.failed === 'all') this.noteUndrawn(c, 'hrms', file);
       pics.forEach((pic, i) => {
         // each page of a report of several on a page of its own (the first under the headings, when it is the first report)
         const first = start();
@@ -1569,7 +1581,11 @@ class Compiler {
     this.progressTotal = this.printedCompounds(only).length;
     await this.prepare(this.printedCompounds(only));
     if (only) await this.buildOnly(only);
-    else await this.buildAll();
+    else {
+      await this.buildAll();
+      // (a full compile drew every attached PDF it prints: what was found before about any other is stale)
+      for (const c of this.p.compounds) this.p.forgetUndrawnPages(c.id, { keep: this.undrawnSeen.get(c.id) ?? new Set() });
+    }
     const title = str(this.p.settings.title);
     const p = this.b.doc.page;
     const { hf, format } = this.pageLines(p.w - p.left - p.right);

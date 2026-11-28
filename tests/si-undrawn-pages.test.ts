@@ -89,13 +89,74 @@ describe('a PDF page that could not be drawn is a warning on the compound', () =
     const p = await project();
     const c = p.compounds.find((x) => x.folder === C2A)!;
     p.noteUndrawnPages(c.id, 'spectra', '2a_1H.pdf', [3], 3);
-    p.noteUndrawnPages(c.id, 'spectra', '2a_1H.pdf', [], 1);
+    p.noteUndrawnPages(c.id, 'spectra', '2a_1H.pdf', [], 1, true);
     expect(p.undrawnPages.get(c.id)?.get('spectra\n2a_1H.pdf')).toEqual([3]);
-    p.noteUndrawnPages(c.id, 'spectra', '2a_1H.pdf', [1], 1);
+    p.noteUndrawnPages(c.id, 'spectra', '2a_1H.pdf', [1], 1, true);
     expect(p.undrawnPages.get(c.id)?.get('spectra\n2a_1H.pdf')).toEqual([1, 3]);
     expect((await warningsOf(p)).list[0].message).toMatch(/^Pages 1, 3 of/);
+    // a full drawing says it all: page 3 drew this time
+    p.noteUndrawnPages(c.id, 'spectra', '2a_1H.pdf', [1], 1);
+    expect(p.undrawnPages.get(c.id)?.get('spectra\n2a_1H.pdf')).toEqual([1]);
     p.noteUndrawnPages(c.id, 'spectra', '2a_1H.pdf', [], 3);
     expect(p.undrawnPages.has(c.id)).toBe(false);
+  });
+
+  it('the Live Preview of the compound does not clear what Compile found on later pages', async () => {
+    const p = await project();
+    const c = p.compounds.find((x) => x.folder === C2A)!;
+    await compileSi(p, host(() => [page('AAAA'), page('BBBB'), page('CCCC', true)]));
+    // the preview draws the first page only, and it draws
+    let drawn = 0;
+    await compileSi(p, host(() => { drawn++; return [page('AAAA')]; }), { kind: 'spectra', id: c.id });
+    expect(drawn).toBeGreaterThan(0);
+    expect((await warningsOf(p)).list.map((x) => x.message)).toEqual([undrawnPagesMessage('2a_1H.pdf', [3])]);
+  });
+
+  it('is not shown once the file is taken off, and is forgotten then', async () => {
+    const p = await project();
+    await compileSi(p, host(() => [page('AAAA', true)]));
+    const { c, list } = await warningsOf(p);
+    expect(list.length).toBe(1);
+    // (the list of spectra changed by hand: the file is no longer attached, so the warning goes)
+    const values = c.data.values as Json;
+    const was = values.spectra;
+    values.spectra = [];
+    expect((await warningsOf(p)).list).toEqual([]);
+    values.spectra = was;
+    expect((await warningsOf(p)).list.length).toBe(1);
+    // taken off with the app's own command: forgotten
+    const { fieldDef } = await import('../src/si/fields');
+    await p.removeAttachment(c, fieldDef({ key: 'spectra' })!, '2a_1H.pdf');
+    expect(p.undrawnPages.has(c.id)).toBe(false);
+  });
+
+  it('a full compile forgets what it no longer finds, and warns of a PDF that cannot be read at all', async () => {
+    const p = await project();
+    const c = p.compounds.find((x) => x.folder === C2A)!;
+    // something found earlier about a file this compile doesn't print
+    p.noteUndrawnPages(c.id, 'spectra', 'old.pdf', [2], 2);
+    await compileSi(p, host(() => []));
+    expect([...(p.undrawnPages.get(c.id)?.keys() ?? [])]).toEqual(['spectra\n2a_1H.pdf']);
+    const { list } = await warningsOf(p);
+    expect(list.map((x) => x.message)).toEqual([undrawnPagesMessage('2a_1H.pdf', [])]);
+    expect(list[0].message).toMatch(/^2a_1H\.pdf could not be read as a PDF, so the compiled SI leaves it out\./);
+    // readable again: the warning goes
+    await compileSi(p, host(() => [page('AAAA')]));
+    expect(p.undrawnPages.has(c.id)).toBe(false);
+  });
+
+  it('warns of an HRMS report PDF with a page that could not be drawn, until the report is taken off', async () => {
+    const p = await project();
+    const c = p.compounds.find((x) => x.folder === C2A)!;
+    await p.addHrmsReport(c, 'HRMS 2a.pdf', new Uint8Array([37, 80, 68, 70]));
+    p.hrmsValue(c).print_reports = true;
+    const got = await compileSi(p, host(() => [page('AAAA'), page('BBBB', true)]));
+    expect(got.notes.some((n) => n.includes('page 2 of HRMS 2a.pdf could not be drawn'))).toBe(true);
+    const hrms = (await warningsOf(p)).list.filter((x) => x.field === 'hrms');
+    expect(hrms.map((x) => x.message)).toEqual([undrawnPagesMessage('HRMS 2a.pdf', [2])]);
+    await p.removeHrmsReport(c, 'HRMS 2a.pdf');
+    expect((await warningsOf(p)).list.filter((x) => x.field === 'hrms')).toEqual([]);
+    expect(p.undrawnPages.get(c.id)?.has('hrms\nHRMS 2a.pdf') ?? false).toBe(false);
   });
 
   it('says one page in the singular, and has a name on the project dashboard', () => {
