@@ -223,9 +223,10 @@ export function paintObjects(doc: Doc, sel: PickedThings, look: ObjectLook): num
  */
 export function cellPaintTarget(block: { rows: number; cols: number; colStyles?: unknown[]; rowStyles?: unknown[] }, target: Range): Range {
   const single = target.c1 === target.c2 && target.r1 === target.r2;
-  // whole columns picked up go onto whole columns, from the column clicked or across those dragged over
+  // whole columns picked up go onto the columns from the row clicked (or the top of those dragged
+  // over) down to the end of the sheet: whole columns when that is the first row
   if (block.colStyles) {
-    return { r1: 0, c1: target.c1, r2: block.rows - 1, c2: Math.min(MAX_COLS - 1, single ? target.c1 + block.cols - 1 : Math.max(target.c2, target.c1 + block.cols - 1)) };
+    return { r1: target.r1, c1: target.c1, r2: block.rows - 1, c2: Math.min(MAX_COLS - 1, single ? target.c1 + block.cols - 1 : Math.max(target.c2, target.c1 + block.cols - 1)) };
   }
   // whole rows go onto whole rows the same way, from the row clicked or across those dragged over
   if (block.rowStyles) {
@@ -233,6 +234,12 @@ export function cellPaintTarget(block: { rows: number; cols: number; colStyles?:
   }
   if (target.r1 === target.r2 && target.c1 === target.c2) return { r1: target.r1, c1: target.c1, r2: target.r1 + block.rows - 1, c2: target.c1 + block.cols - 1 };
   return target;
+}
+
+/** The first n columns of whole columns copied. */
+function columnsOf(block: CellBlock, n: number): CellBlock {
+  const blocks = block.blocks?.filter((b) => b.range.c1 < n).map((b) => ({ ...b, range: { ...b.range, c2: Math.min(b.range.c2, n - 1) } }));
+  return { rows: block.rows, cols: n, cells: block.cells.map((line) => line.slice(0, n)), origin: null, colStyles: block.colStyles?.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
 }
 
 /** Give a range the formats of a copied block, repeating the block across it (call inside an undo step). */
@@ -244,14 +251,17 @@ export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range
     sheet.paste({ row: to.r1, col: to.c1 }, { ...block, origin: null }, 'formats');
     return to;
   }
+  // whole columns from a row down: the picked column's first row goes to the clicked one, the next
+  // below it and so on to the end of the sheet; the rows above stay as they were (only the rows in
+  // use are visited)
+  if (block.colStyles && to.r1 > 0) {
+    for (let c = to.c1; c <= to.c2; c += block.cols) sheet.pasteColumnsFrom(to.r1, c, columnsOf(block, Math.min(block.cols, to.c2 - c + 1)));
+    return to;
+  }
   // whole columns over more columns: the block once for each group of its columns, so each column
   // takes the picked column's own formatting and only the rows in use are visited
   if (block.colStyles && to.r1 === 0 && rows === block.rows) {
-    for (let c = to.c1; c <= to.c2; c += block.cols) {
-      const n = Math.min(block.cols, to.c2 - c + 1);
-      const part: CellBlock = { rows: block.rows, cols: n, cells: block.cells.map((line) => line.slice(0, n)), origin: null, colStyles: block.colStyles.slice(0, n) };
-      sheet.paste({ row: 0, col: c }, part, 'formats');
-    }
+    for (let c = to.c1; c <= to.c2; c += block.cols) sheet.paste({ row: 0, col: c }, columnsOf(block, Math.min(block.cols, to.c2 - c + 1)), 'formats');
     return to;
   }
   // whole rows over more rows: the block once for each group of its rows, each row taking the picked row's own formatting

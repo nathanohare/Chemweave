@@ -116,5 +116,5 @@ export function formatUnitWholeColumn(sh: Sheet, heading: string, col: number, p
   if (!u) return;
   const def = sh.colDefs.get(col);
   if (def) { sh.setColDef(col, { ...def, style: { ...def.style, numFmt: unitColumnFormat(u.unit, place, def.style?.numFmt) } }); return; }
-  sh.setColStyle(col, { ...sh.colStyles.get(col), numFmt: unitColumnFormat(u.unit, place, sh.colStyles.get(col)?.numFmt) });
+  sh.patchColumn(col, { numFmt: unitColumnFormat(u.unit, place, sh.colStyles.get(col)?.numFmt) });
 }
