@@ -116,3 +116,32 @@ describe('the Home tab gallery', () => {
     expect(favoriteCellLook(back)!.patch).toMatchObject({ fill: '#ffd966', bold: true, color: '#1f4e79', align: 'right' });
   });
 });
+
+describe('a favorite saved from cells with borders', () => {
+  it('gives those borders back to cells, automatic and black ones included', () => {
+    // a cell's own border with no color is Excel's "Automatic" border
+    const auto = cellFavoriteLook({ bold: true, borders: { top: { style: 'thin' }, right: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' } } });
+    expect(favoriteCellLook(auto)!.borders).toEqual({ top: { style: 'thin' }, right: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' } });
+    const black = cellFavoriteLook({ borders: { bottom: { style: 'double', color: '#000000' } } });
+    expect(favoriteCellLook(black)!.borders).toEqual({ bottom: { style: 'double', color: '#000000' } });
+    // its outline as a shape is still what a shape takes from it
+    expect(black.shape).toMatchObject({ color: '#000000', lineWidth: 1 });
+  });
+
+  it('keeps its borders through the settings, and reads old favorites as before', () => {
+    const look = cellFavoriteLook({ fill: '#ffd966', borders: { top: { style: 'medium', color: '#c00000' }, left: { style: 'thin' } } });
+    const back = parseSettings(JSON.stringify({ formatFavorites: [{ name: 'Boxed', look }] })).formatFavorites[0].look;
+    expect(back).toEqual(look);
+    expect(favoriteCellLook(back)!.borders).toEqual({ top: { style: 'medium', color: '#c00000' }, left: { style: 'thin' } });
+    // a favorite saved before cells kept their borders: its black outline still gives cells none, a colored one thin borders
+    const old = parseSettings(JSON.stringify({ formatFavorites: [{ name: 'Old', look: { shape: { filled: true, fillColor: '#eeeeee', color: '#000000', lineWidth: 1 } } }, { name: 'Red', look: { shape: { color: '#c00000', lineWidth: 1 } } }] })).formatFavorites;
+    expect(favoriteCellLook(old[0].look)!.borders).toBeUndefined();
+    expect(favoriteCellLook(old[1].look)!.borders?.left).toEqual({ style: 'thin', color: '#c00000' });
+  });
+
+  it('leaves out borders edited by hand into something cells cannot take', () => {
+    const look = { shape: { color: '#000000', lineWidth: 1 }, cellBorders: { top: { style: 'wavy' }, left: { style: 'thin', color: 'red' }, right: 'x' } } as never;
+    expect(favoriteCellLook(look)?.borders).toEqual({ left: { style: 'thin' } });
+    expect(favoriteCellLook({ shape: { filled: true, fillColor: '#eeeeee', color: '#000000' }, cellBorders: [] } as never)!.borders).toBeUndefined();
+  });
+});
