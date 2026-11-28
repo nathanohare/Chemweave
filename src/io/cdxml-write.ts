@@ -1014,8 +1014,10 @@ class CdxmlWriter {
     const { text, hCount } = this.autoText(a);
     if (a.label === null) n.setAttribute('NumHydrogens', String(hCount));
     else if (rebuildInner) this.labelChemistry(n, a);
-    // (not on a label ChemDraw can't interpret, such as (3,4)-MDP: cleaning it turns it round)
-    this.set(n, 'NeedsClean', n.getAttribute('NodeType') === 'Unspecified' ? null : 'yes');
+    // (not on a label ChemDraw can't interpret, such as (3,4)-MDP: cleaning it turns it round; nor
+    // on a label with no bonds, since a lone node that needs cleaning is how ChemDraw saves text it
+    // interpreted chemically, which reads back as text: a lone OMe stays an atom)
+    this.set(n, 'NeedsClean', n.getAttribute('NodeType') === 'Unspecified' || this.doc.degree(a.id) === 0 ? null : 'yes');
     const size = this.doc.style.labelSize * (a.s ?? 1);
     const t = this.el('t', {});
     const color = this.colorAttr(a.color);

@@ -21,13 +21,26 @@ const copy = (d: Doc): Doc => readCdxml(writeCdxml(d, { name: 'x.cdxml' })).doc;
 const real = (d: ReturnType<typeof compareDrawings>) => d.filter((x) => x.kind !== 'filled');
 
 describe('compareDrawings', () => {
-  it('finds only the one known loss in a small drawing saved as CDXML and read back', () => {
+  it('finds nothing lost or changed in a small drawing saved as CDXML and read back', () => {
     const d = small();
-    // Known file problem, found by this check and not yet fixed: a label's automatic direction
-    // ("auto") is written as the side it points to now, so it reads back fixed ("right").
-    expect(real(compareDrawings(d, copy(d)))).toEqual([
-      { what: expect.stringMatching(/^Atom \d+ \(O\)$/), kind: 'changed', field: 'just', before: '"auto"', after: '"right"' },
-    ]);
+    // (a label's automatic direction comes back automatic, not fixed the way it ran when saved)
+    expect(real(compareDrawings(d, copy(d)))).toEqual([]);
+  });
+
+  it('keeps a label set to run against its own way as set', () => {
+    const d = small();
+    const o = [...d.atoms.values()].find((t) => t.z === 8)!;
+    d.bulk(() => d.updateAtom(o.id, { just: 'left' }));
+    const back = [...copy(d).atoms.values()].find((t) => t.z === 8)!;
+    expect(back.just).toBe('left');
+  });
+
+  it('reads a lone label (OMe with no bonds) back as an atom, not as text', () => {
+    const d = new Doc();
+    d.bulk(() => { d.addAtom(100, 100, 6, { label: 'OMe' }); });
+    const back = copy(d);
+    expect(back.captions.size).toBe(0);
+    expect(real(compareDrawings(d, back))).toEqual([]);
   });
 
   it('reports a drawing style the file lost, and never the style\'s name', () => {

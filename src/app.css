@@ -3036,7 +3036,7 @@ dialog.cf-manage { width: min(92vw, 640px); }
 .search-box { display: inline-flex; align-items: center; gap: 6px; min-width: 150px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-tab); background: var(--panel); color: var(--muted); }
 .search-box svg { width: 14px; height: 14px; flex: none; }
 .search-box span { flex: 1; text-align: left; }
-.search-box kbd { font: 10px var(--mono-font); }
+.search-box kbd { font: var(--fs-xs) var(--mono-font); }
 dialog.command-search { width: min(94vw, 560px); padding: 10px; margin-top: 10vh; }
 dialog.command-search input { width: 100%; box-sizing: border-box; font: inherit; font-size: var(--fs-lg); padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-tab); }
 dialog.command-search ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 60vh; overflow-y: auto; }

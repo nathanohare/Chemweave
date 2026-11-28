@@ -21,7 +21,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addNicknames, labelBonds, labelSpec, layoutLabel } from '../chem/labels';
+import { addNicknames, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsThroughBond } from '../chem/aromatic';
 import { DEG } from '../geom';
@@ -1530,6 +1530,16 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
         if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
           atom.label = null;
+        }
+      }
+      // a label the file lets run its own way (the node has no LabelDisplay) that runs the way this
+      // program would run it by itself is automatic, so it turns again when the structure changes:
+      // the justification is then only where the text sat when it was saved
+      if (!atom.fixedDir && !atom.stacked && !atom.centred && (atom.just === 'left' || atom.just === 'right')) {
+        const spec = labelSpec(atom.z, atom.label, atom.charge, atom.isotope, doc.valenceSum(atom.id), doc.degree(atom.id), !atom.hideCharge, !!atom.showCarbon);
+        if (spec) {
+          const look = { ...spec, ...labelLook(atom) }, dirs = labelBonds(doc, atom);
+          if (labelDir(look, dirs, atom.just) === labelDir(look, dirs, 'auto')) atom.just = 'auto';
         }
       }
     }
