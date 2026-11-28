@@ -62,9 +62,10 @@ export function labelSeen(t: Element): string {
  * (labelSeen), `look` what the reader will work out from its runs, `stereo` the stereo label's text,
  * `packed` that its depth goes in its structure's tag instead (fragMore).
  * Marks and raised digits set on the atom are kept only where they differ from `look` (not set,
- * the reader works them out from the runs as for any file).
+ * the reader works them out from the runs as for any file). `just` is a label direction set by
+ * hand that the file has no way to say, being the way the label runs by itself.
  */
-export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: string | null, packed = false): Record<string, unknown> | null {
+export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: string | null, packed = false, just?: 'left' | 'right'): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
   if (!packed && a.depth !== undefined && num(a.depth)) v.depth = a.depth;
   if (seen !== null) {
@@ -72,6 +73,8 @@ export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: 
     if (a.asTyped && a.label) { l.asTyped = true; l.label = a.label; }
     if (a.labelMarks !== undefined && a.labelMarks !== look.marks) l.marks = a.labelMarks;
     if (a.supDigits !== undefined && a.supDigits !== look.supDigits) l.supDigits = a.supDigits;
+    // a direction set by hand that the file can't say (it is the way the label runs by itself)
+    if (just) l.just = just;
     if (Object.keys(l).length) v.label = { ...l, seen };
   }
   if (a.stereoLabel?.manual && stereo !== null) v.stereo = { manual: true, ...(a.stereoLabel.fromFile ? { fromFile: true } : {}), seen: stereo };
@@ -85,6 +88,8 @@ export function atomMoreIn(a: Atom, v: Record<string, unknown>, seen: string | n
   if (l && typeof l === 'object' && seen !== null && l.seen === seen) {
     if (typeof l.marks === 'string') a.labelMarks = l.marks;
     if (typeof l.supDigits === 'boolean') a.supDigits = l.supDigits;
+    // (not when ChemDraw was told which way it runs: LabelDisplay wins)
+    if ((l.just === 'left' || l.just === 'right') && !a.fixedDir) a.just = l.just;
     // typed on its own, it is shown just as typed until it is bonded (Doc.addBond)
     if (l.asTyped === true && typeof l.label === 'string' && !bonded) { a.asTyped = true; a.label = l.label; delete a.fileLabel; }
   }

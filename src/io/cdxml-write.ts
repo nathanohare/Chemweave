@@ -868,6 +868,8 @@ class CdxmlWriter {
       const inner = this.child(n, 'fragment');
       if (inner) shift(inner, dx, dy);
       if (t) this.placeLabel(t, a);
+      // (its bonds may have changed: one left on its own must not read back as text)
+      if (this.doc.degree(a.id) === 0) n.removeAttribute('NeedsClean');
       return;
     }
     if (sameLabel && t && t.textContent === this.autoText(a).text) {
@@ -1000,6 +1002,16 @@ class CdxmlWriter {
     this.set(n, 'xyz', a.xyz ? a.xyz.map(f2).join(' ') : null);
   }
 
+  /**
+   * NeedsClean on a labeled node: not on a label ChemDraw can't interpret, such as (3,4)-MDP
+   * (cleaning it turns it round), nor on a text label with no bonds, since a lone node that needs
+   * cleaning is how ChemDraw saves text it interpreted chemically, which reads back as text (a lone
+   * OMe stays an atom).
+   */
+  private needsClean(n: Element, a: Atom): void {
+    this.set(n, 'NeedsClean', n.getAttribute('NodeType') === 'Unspecified' || (a.label !== null && this.doc.degree(a.id) === 0) ? null : 'yes');
+  }
+
   /** The node's label text and what it stands for (element + H count, abbreviation, R group). */
   private nodeLabel(n: Element, a: Atom, rebuildInner: boolean): void {
     // keep the old label's font and bold/italic style
@@ -1014,8 +1026,7 @@ class CdxmlWriter {
     const { text, hCount } = this.autoText(a);
     if (a.label === null) n.setAttribute('NumHydrogens', String(hCount));
     else if (rebuildInner) this.labelChemistry(n, a);
-    // (not on a label ChemDraw can't interpret, such as (3,4)-MDP: cleaning it turns it round)
-    this.set(n, 'NeedsClean', n.getAttribute('NodeType') === 'Unspecified' ? null : 'yes');
+    this.needsClean(n, a);
     const size = this.doc.style.labelSize * (a.s ?? 1);
     const t = this.el('t', {});
     const color = this.colorAttr(a.color);
@@ -3017,7 +3028,9 @@ class CdxmlWriter {
       if (!e) continue;
       const t = this.child(e, 't'), own = tagsOf(e), f = fragOf(e);
       if (f) { frags.add(f); atomAt.set(e, a); }
-      put(e, named(atomMore(a, t ? labelSeen(t) : null, t ? labelLookOfText(t, Number(e.getAttribute('Charge')) || undefined) : {}, own.stereo, !!f), a), own.old);
+      // (a direction set by hand that is the way the label runs by itself: ChemDraw is not told, so the tag says it)
+      const just = t && (a.just === 'left' || a.just === 'right') && !a.stacked && !a.centred && !this.forcedDir(a) ? a.just : undefined;
+      put(e, named(atomMore(a, t ? labelSeen(t) : null, t ? labelLookOfText(t, Number(e.getAttribute('Charge')) || undefined) : {}, own.stereo, !!f, just), a), own.old);
     }
     for (const b of doc.bonds.values()) {
       const e = elOf('b', b.id);
