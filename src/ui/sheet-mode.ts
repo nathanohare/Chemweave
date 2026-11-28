@@ -64,8 +64,8 @@ import type { TableDef } from '../sheet/table-styles';
 import type { Contents, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import type { Tab } from '../workspace';
-import { paintCells, type ObjectLook, type RunLook } from '../format-painter';
-import { cellFavoriteLook, favoriteCellLook } from '../favorites';
+import { paintCells, type RunLook } from '../format-painter';
+import { cellFavoriteLook, favoriteCellLook, type FavoriteLook } from '../favorites';
 import { objectLook, type SheetObject } from '../sheet/sheet-objects';
 import { SheetLook, themeColourGrid } from './sheet-look-ui';
 import { SheetOutline } from './sheet-outline-ui';
@@ -1134,7 +1134,7 @@ export class SheetMode {
   }
 
   /** Format Favorites: the look of the selected shape or text box, else of the active cell. */
-  favoriteLook(): ObjectLook | null {
+  favoriteLook(): FavoriteLook | null {
     const s = this.view.sheet;
     if (!s) return null;
     this.view.commitEdit();
@@ -1153,7 +1153,7 @@ export class SheetMode {
   }
 
   /** Format Favorites: give the selected shape or text box, or the selected cells, a favorite's look (one undo step). */
-  paintFavorite(look: ObjectLook, name: string): boolean {
+  paintFavorite(look: FavoriteLook, name: string): boolean {
     const s = this.view.sheet;
     if (!s) return false;
     this.view.commitEdit();

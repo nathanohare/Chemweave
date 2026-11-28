@@ -200,7 +200,7 @@ export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?
   const counts = (t: Tile): t is ChartTile => t.kind === 'chart' && !!t.pick?.length && t.id !== except && (only === undefined || t.id === only);
   for (const t of d.tiles.filter(counts)) {
     for (const { level, value } of t.pick!) {
-      const labels = (t.chart.series[level] ?? t.chart.series[0])?.x;
+      const labels = pickLabels(t, level);
       // (a union of blocks, a PivotChart's labels over a Tabular report, block by block)
       for (const part of labels ? unionParts(labels) ?? [labels] : []) {
         const at = readRef(wb, part, wb.sheet);
@@ -213,6 +213,22 @@ export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?
     }
   }
   return out;
+}
+
+/**
+ * The cells a chart's categories at a level come from: that level's series' labels, else those of
+ * the first series with labels; undefined for a chart over 1, 2, 3… (no label column).
+ */
+function pickLabels(t: ChartTile, level: number): string | undefined {
+  return t.chart.series[level]?.x ?? t.chart.series.find((s) => s.x)?.x;
+}
+
+/**
+ * Can a pick on a chart filter the other tiles: has each level picked a column of labels to match
+ * rows by? A chart over 1, 2, 3… has none, so a bar of it stands for no row.
+ */
+export function pickCanFilter(t: ChartTile, pick: CategoryPick): boolean {
+  return pick.every(({ level }) => !!pickLabels(t, level));
 }
 
 /**

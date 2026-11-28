@@ -3,7 +3,15 @@
 import type { ObjectLook, RunLook } from './format-painter';
 import type { Border, CellStyle, Side } from './sheet/workbook';
 
-export interface FormatFavorite { name: string; look: ObjectLook }
+/**
+ * A favorite's look. One saved from a spreadsheet's cell with borders also keeps the cell's own
+ * borders, all four sides (null: that side has none), so giving it to cells puts back exactly
+ * those (an automatic-color border included), which its shape outline alone can't say: a black
+ * outline is a shape's default line and gives cells none.
+ */
+export type FavoriteLook = ObjectLook & { cellBorders?: Partial<Record<Side, Border | null>> };
+
+export interface FormatFavorite { name: string; look: FavoriteLook }
 
 export const FAVORITES_MAX = 60;
 
@@ -16,7 +24,7 @@ export function parseFavorites(raw: unknown): FormatFavorite[] {
     const { name, look } = f as { name?: unknown; look?: unknown };
     if (typeof name !== 'string' || !name.trim() || !look || typeof look !== 'object' || Array.isArray(look)) continue;
     if (out.some((x) => x.name === name.trim())) continue;
-    out.push({ name: name.trim().slice(0, 60), look: JSON.parse(JSON.stringify(look)) as ObjectLook });
+    out.push({ name: name.trim().slice(0, 60), look: JSON.parse(JSON.stringify(look)) as FavoriteLook });
     if (out.length >= FAVORITES_MAX) break;
   }
   return out;
@@ -42,11 +50,13 @@ export function renamedFavorite(list: FormatFavorite[], from: string, to: string
 // ---------------------------------------------------------------- in a spreadsheet's cells
 
 /**
- * A favorite's look as cells take it: the fill of its shape, its text's font, size, colour,
- * bold, italics and underline, and the alignment; a shape with an outline gives the cells thin
- * borders of its colour. Null when it has nothing cells can show.
+ * A favorite's look as cells take it: the fill of its shape, its text's font, size, color,
+ * bold, italics and underline, and the alignment. A favorite saved from cells gives back that
+ * cell's borders; one saved from a shape gives the cells thin borders of its outline's color, but
+ * not of a black outline, which is a shape's default line (so nearly every shape has one). Null
+ * when it has nothing cells can show.
  */
-export function favoriteCellLook(look: ObjectLook): { patch: CellStyle; borders?: Partial<Record<Side, Border>> } | null {
+export function favoriteCellLook(look: FavoriteLook): { patch: CellStyle; borders?: Partial<Record<Side, Border | undefined>> } | null {
   const patch: CellStyle = {};
   const sh = look.shape, run = look.text?.run;
   if (sh) {
@@ -62,8 +72,8 @@ export function favoriteCellLook(look: ObjectLook): { patch: CellStyle; borders?
   if (color && /^#[0-9a-f]{6}$/i.test(color)) patch.color = color;
   const j = look.text?.justify;
   if (j === 'left' || j === 'center' || j === 'right') patch.align = j;
-  let borders: Partial<Record<Side, Border>> | undefined;
-  if (sh && (sh.lineWidth ?? 1) > 0 && sh.color && sh.color !== '#000000' && /^#[0-9a-f]{6}$/i.test(sh.color)) {
+  let borders = savedCellBorders(look.cellBorders);
+  if (!borders && sh && (sh.lineWidth ?? 1) > 0 && sh.color && sh.color !== '#000000' && /^#[0-9a-f]{6}$/i.test(sh.color)) {
     const b: Border = { style: sh.dashed ? 'dashed' : (sh.lineWidth ?? 1) >= 2 ? 'medium' : 'thin', color: sh.color };
     borders = { top: b, right: b, bottom: b, left: b };
   }
@@ -71,15 +81,43 @@ export function favoriteCellLook(look: ObjectLook): { patch: CellStyle; borders?
   return { patch, ...(borders ? { borders } : {}) };
 }
 
-/** A cell's look as a favorite (Save Format as Favorite in a sheet): its fill as a shape's, its font as text's. */
-export function cellFavoriteLook(s: CellStyle): ObjectLook {
+const SIDES: readonly Side[] = ['top', 'right', 'bottom', 'left'];
+const BORDER_STYLES: readonly string[] = ['thin', 'medium', 'thick', 'double', 'dashed', 'dotted'];
+
+/**
+ * The borders a favorite saved from cells kept, every side: a side it had none on is undefined, so
+ * the cells given it lose theirs there too. Undefined when it kept no well-formed border at all
+ * (settings can be edited by hand).
+ */
+function savedCellBorders(raw: unknown): Partial<Record<Side, Border | undefined>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Partial<Record<Side, Border | undefined>> = {};
+  let any = false;
+  for (const side of SIDES) {
+    const b = (raw as Record<string, unknown>)[side] as { style?: unknown; color?: unknown } | null | undefined;
+    if (!b || typeof b !== 'object' || typeof b.style !== 'string' || !BORDER_STYLES.includes(b.style)) { out[side] = undefined; continue; }
+    out[side] = { style: b.style as Border['style'], ...(typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color) ? { color: b.color } : {}) };
+    any = true;
+  }
+  return any ? out : undefined;
+}
+
+/**
+ * A cell's look as a favorite (Save Format as Favorite in a sheet): its fill as a shape's, its font
+ * as text's, its first border as the shape's outline, and its borders as they are, for cells.
+ */
+export function cellFavoriteLook(s: CellStyle): FavoriteLook {
   const run: Record<string, unknown> = {};
   for (const k of ['bold', 'italic', 'underline', 'font', 'size', 'color'] as const) if (s[k] !== undefined) run[k] = s[k];
   const edge = s.borders?.top ?? s.borders?.left ?? s.borders?.bottom ?? s.borders?.right;
+  const cellBorders: Partial<Record<Side, Border | null>> = {};
+  for (const side of SIDES) { const b = s.borders?.[side]; cellBorders[side] = b ? { style: b.style, ...(b.color ? { color: b.color } : {}) } : null; }
   return {
     // (a cell with no border says so: a shape given this favorite gets no outline, not its default one)
     shape: { filled: !!s.fill, ...(s.fill ? { fillColor: s.fill } : {}), ...(edge?.color ? { color: edge.color } : {}), ...(edge?.style === 'dashed' ? { dashed: true } : {}), lineWidth: !edge ? 0 : edge.style === 'medium' || edge.style === 'thick' ? 2 : 1 },
     text: { run: run as RunLook, ...(s.align ? { justify: s.align } : {}) },
     ...(s.color ? { colour: { color: s.color } } : {}),
+    // (a cell with no borders keeps none: cells given it keep their own, as from a shape with no outline)
+    ...(edge ? { cellBorders } : {}),
   };
 }

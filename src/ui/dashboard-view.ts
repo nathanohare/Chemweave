@@ -6,12 +6,15 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, shownRows, kpiValue, distinctValues, columnOf, slicerText, AGGREGATE_NAMES, sourceName, groupSeries,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, distinctValues, columnOf, slicerText, AGGREGATE_NAMES, sourceName, groupSeries,
 } from '../sheet/dashboard';
 import { chartData } from '../sheet/chart';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
+
+/** Shown when a bar or slice of a chart with no label column is clicked. */
+export const NO_LABELS_MESSAGE = "This chart can't filter the other tiles: it has no label column (its horizontal axis is 1, 2, 3…). Add it again with a column chosen for Horizontal axis, or set its Labels in the tile's settings.";
 
 export interface DashHost {
   readonly wb: Workbook | null;
@@ -235,6 +238,13 @@ export class DashboardView {
       const label = t.chart.kind === 'decomp' ? (to.length ? 'Expand Tree' : 'Collapse Tree') : to.length > (t.chart.path?.length ?? 0) ? 'Drill Down' : 'Drill Up';
       const pick = to.length ? to.map((value, level) => ({ level, value })) : undefined;
       this.update(t.id, { chart: to.length ? { ...closed, path: to } : closed, pick } as Partial<ChartTile>, label);
+      return;
+    }
+    // a chart over 1, 2, 3… has no labels to match rows by: say so rather than filter nothing (a
+    // pick it still has, from before its labels went, comes off)
+    if (part?.pick.length && !pickCanFilter(t, part.pick)) {
+      if (t.pick?.length) this.update(t.id, { pick: undefined } as Partial<ChartTile>, 'Clear chart filter');
+      else this.host.flash(NO_LABELS_MESSAGE, 8000);
       return;
     }
     const pick = part?.pick.length && !picksEqual(part.pick, t.pick) ? part.pick : undefined;
