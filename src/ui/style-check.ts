@@ -7,8 +7,9 @@
  */
 import { BRITISH } from '../../scripts/ui-text-spelling.mjs';
 import { ESSENTIAL } from '../../scripts/essentials-check.mjs';
-import { infoIcon } from './info-tip';
-import { describe, keepOnTop, POINTER_EVENTS } from './ui-inspector';
+import { ownRoot, toolButton } from './dev-capture';
+import { closeTips, describe, keepOnTop, toolInfo } from './ui-inspector';
+import { isLaidOut } from './annotate-window';
 
 export interface StyleProblem {
   el: Element;
@@ -148,6 +149,7 @@ export class StyleCheck {
   private problems: StyleProblem[] = [];
   private raf = 0;
   private host: MutationObserver | null = null;
+  private unown: () => void = () => {};
   constructor(private hooks: StyleCheckHooks) {}
 
   get on(): boolean { return this.root !== null; }
@@ -172,14 +174,16 @@ export class StyleCheck {
     this.count = document.createElement('span');
     this.count.className = 'anw-count';
     bar.append(title,
-      infoIcon('Marks what breaks the style guide in the window as it is now: text cut off, essential controls squeezed, covered or off the window (S100), British spellings, commands not in Title Case (S70), and type sizes or corners off the tokens (S44). Hover a mark for the problem. Open a menu or window and Check Again to look at it too. Esc finishes.', 'uii-info'),
+      toolInfo('Marks what breaks the style guide in the window as it is now: text cut off, essential controls squeezed, covered or off the window (S100), British spellings, commands not in Title Case (S70), and type sizes or corners off the tokens (S44). Hover a mark for the problem. Open a menu or window and Check Again to look at it too. Esc finishes.', 'uii-info'),
       this.count,
       btn('Check Again', 'Look at the window again (after opening a menu, a window or another tab)', () => this.scan()),
       btn('Copy List', 'Copy the numbered list of problems, each with the part it is in', () => this.hooks.copy(problemsText(this.problems.filter((p) => p.el.isConnected), this.hooks.context())), true),
       btn('Done', 'Stop checking (Esc)', () => this.stop()));
     root.append(this.layer, bar);
-    for (const t of POINTER_EVENTS) root.addEventListener(t, (e) => e.stopPropagation());
     this.root = root;
+    // the bar's own clicks work but go no further (src/ui/dev-capture.ts); the rest of the window
+    // works as usual, so menus and windows can be opened to check them
+    this.unown = ownRoot(root);
     this.host = keepOnTop(root);
     window.addEventListener('scroll', this.redraw, true);
     window.addEventListener('resize', this.redraw);
@@ -193,6 +197,8 @@ export class StyleCheck {
     cancelAnimationFrame(this.raf);
     this.host?.disconnect();
     this.host = null;
+    closeTips(this.root);
+    this.unown();
     this.root.remove();
     this.root = null;
     this.problems = [];
@@ -240,19 +246,13 @@ export class StyleCheck {
     this.problems.forEach((p, i) => {
       const m = marks[i];
       if (!m) return;
-      m.hidden = !p.el.isConnected;
       const r = p.el.getBoundingClientRect();
+      m.hidden = !p.el.isConnected || (r.width === 0 && r.height === 0 && isLaidOut());
       Object.assign(m.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
     });
   }
 }
 
 function btn(text: string, title: string, run: () => void, primary = false): HTMLButtonElement {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = primary ? 'uii-btn uii-primary' : 'uii-btn';
-  b.textContent = text;
-  b.title = title;
-  b.addEventListener('click', (e) => { e.stopPropagation(); run(); });
-  return b;
+  return toolButton(primary ? 'uii-btn uii-primary' : 'uii-btn', text, title, run);
 }

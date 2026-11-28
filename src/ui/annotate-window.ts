@@ -4,8 +4,8 @@
  * on screen, so a screenshot taken with the system's own tool (Windows+Shift+S, Shift+Command+4)
  * carries the same numbers as the copied list.
  */
-import { infoIcon } from './info-tip';
-import { POINTER_EVENTS, classify, describe, keepOnTop, shownName, snapToPart, swallowAppKey } from './ui-inspector';
+import { onFirst, ownRoot, toolButton } from './dev-capture';
+import { classify, closeTips, describe, keepOnTop, shownName, snapToPart, swallowAppKey, toolInfo } from './ui-inspector';
 
 export interface WindowNote {
   /** The part the box names. */
@@ -59,9 +59,13 @@ export class AnnotateWindow {
   private bar!: HTMLDivElement;
   private count!: HTMLSpanElement;
   private notes: WindowNote[] = [];
+  /** The marks Clear took away, for Ctrl+Z. */
+  private cleared: WindowNote[] | null = null;
   private drag: { x: number; y: number; box: HTMLDivElement | null } | null = null;
   private raf = 0;
   private host: MutationObserver | null = null;
+  private off: (() => void)[] = [];
+  private before: HTMLElement | null = null;
   constructor(private hooks: AnnotateHooks) {}
 
   get on(): boolean { return this.root !== null; }
@@ -71,6 +75,7 @@ export class AnnotateWindow {
 
   start(): void {
     if (this.root) return;
+    this.before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const root = document.createElement('div');
     root.id = 'annotate-window';
     root.className = 'uii anw';
@@ -83,7 +88,7 @@ export class AnnotateWindow {
     const title = document.createElement('span');
     title.className = 'anw-title';
     title.textContent = 'Annotate Window';
-    const info = infoIcon('Drag a box, or click a part, to mark it; each mark is numbered and named. Type a note in its box. Take a screenshot with your system\'s own tool (Windows+Shift+S, or Shift+Command+4 on a Mac) to keep the picture, and Copy Notes for the matching list. Ctrl+Z removes the last mark; Esc finishes.', 'uii-info');
+    const info = toolInfo('Drag a box, or click a part, to mark it; each mark is numbered and named. Type a note in its box. Take a screenshot with your system\'s own tool (Windows+Shift+S, or Shift+Command+4 on a Mac) to keep the picture, and Copy Notes for the matching list. Ctrl+Z removes the last mark; Esc finishes.', 'uii-info');
     this.count = document.createElement('span');
     this.count.className = 'anw-count';
     this.bar.append(title, info, this.count,
@@ -91,15 +96,22 @@ export class AnnotateWindow {
       btn('uii-btn uii-primary', 'Copy Notes', 'Copy the numbered list of marked parts and notes', () => this.copy()),
       btn('uii-btn', 'Done', 'Stop annotating (Esc)', () => this.stop()));
     root.append(this.layer, this.bar);
-    // the bar's and notes' own clicks work, but go no further
-    for (const t of POINTER_EVENTS) root.addEventListener(t, (e) => e.stopPropagation());
     this.root = root;
     this.host = keepOnTop(root);
     document.documentElement.classList.add('uii-on');
-    for (const t of SWALLOW) window.addEventListener(t, this.swallow, true);
-    window.addEventListener('pointerdown', this.down, true);
-    window.addEventListener('pointermove', this.move, true);
-    window.addEventListener('pointerup', this.up, true);
+    // first of every handler (src/ui/dev-capture.ts): the bar's and notes' own clicks work but go no
+    // further, and every press elsewhere (any button) is the tool's, never the app's
+    this.off = [ownRoot(root), onFirst((e, inside) => {
+      if (e.type === 'pointerdown') this.down(e as PointerEvent, inside);
+      else if (e.type === 'pointermove') this.move(e as PointerEvent);
+      else if (e.type === 'pointerup') this.up(e as PointerEvent);
+      else if (e.type === 'pointercancel') this.cancel();
+      else if (!inside && (SWALLOW as readonly string[]).includes(e.type)) this.swallow(e);
+    })];
+    // the marks follow their parts every frame: a panel that opens or a ribbon that folds moves
+    // things without a scroll or a resize
+    const follow = (): void => { if (!this.root) return; this.prune(); this.place(); this.raf = requestAnimationFrame(follow); };
+    this.raf = requestAnimationFrame(follow);
     window.addEventListener('scroll', this.redraw, true);
     window.addEventListener('resize', this.redraw);
     this.render();
@@ -107,10 +119,14 @@ export class AnnotateWindow {
 
   stop(): void {
     if (!this.root) return;
-    for (const t of SWALLOW) window.removeEventListener(t, this.swallow, true);
-    window.removeEventListener('pointerdown', this.down, true);
-    window.removeEventListener('pointermove', this.move, true);
-    window.removeEventListener('pointerup', this.up, true);
+    closeTips(this.root);
+    // the focus goes back where it was (a window being looked at), not lost with a note
+    const hadFocus = this.root.contains(document.activeElement);
+    if (hadFocus && this.before?.isConnected) this.before.focus({ preventScroll: true });
+    this.before = null;
+    for (const off of this.off) off();
+    this.off = [];
+    this.cancel();
     this.host?.disconnect();
     this.host = null;
     window.removeEventListener('scroll', this.redraw, true);
@@ -132,30 +148,43 @@ export class AnnotateWindow {
     this.layer.querySelector<HTMLInputElement>(`.anw-mark:last-child input`)?.focus();
   }
 
-  clear(): void { this.notes = []; this.render(); }
+  /** Remove every mark; Ctrl+Z brings them back. */
+  clear(): void {
+    if (!this.notes.length) return;
+    this.cleared = this.notes;
+    this.notes = [];
+    this.render();
+  }
 
-  private copy(): void { this.hooks.copy(notesText(this.notes.filter((n) => n.el.isConnected), this.hooks.context())); }
+  private copy(): void { this.prune(); this.hooks.copy(notesText(this.notes, this.hooks.context())); }
 
-  private mine(e: Event): boolean {
-    const path = e.composedPath();
-    return path.includes(this.bar) || path.some((n) => n instanceof Element && n.classList.contains('anw-note'));
+  /**
+   * A marked part that has left the window (a menu closed, a panel redrawn) loses its mark, and the
+   * rest are numbered again, so the numbers on screen and in the copied list always agree.
+   */
+  private prune(): void {
+    const live = this.notes.filter((n) => n.el.isConnected);
+    if (live.length !== this.notes.length) { this.notes = live; this.render(); }
   }
 
   private swallow = (e: Event): void => {
-    if (this.mine(e)) return;
-    e.preventDefault();
+    // (a touch's preventDefault on a passive window listener only warns; its pointer events are stopped)
+    if (!e.type.startsWith('touch')) e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
   };
 
-  private down = (e: PointerEvent): void => {
-    if (this.mine(e) || e.button !== 0) return;
+  private down = (e: PointerEvent, inside: boolean): void => {
+    if (inside) return;
+    // a right or middle press would open the app's menus or pan the drawing: it goes nowhere
     this.swallow(e);
-    this.drag = { x: e.clientX, y: e.clientY, box: null };
+    if (e.button === 0) this.drag = { x: e.clientX, y: e.clientY, box: null };
   };
 
   private move = (e: PointerEvent): void => {
-    if (!this.drag || this.mine(e)) return;
+    if (!this.drag) return;
+    // the button came up where no pointerup reached us (outside the window, say)
+    if (e.buttons === 0) { this.cancel(); return; }
     this.swallow(e);
     const { x, y } = this.drag;
     if (!this.drag.box && Math.hypot(e.clientX - x, e.clientY - y) < DRAG) return;
@@ -170,9 +199,12 @@ export class AnnotateWindow {
     });
   };
 
+  private cancel = (): void => { this.drag?.box?.remove(); this.drag = null; };
+
   private up = (e: PointerEvent): void => {
     const d = this.drag;
-    if (!d || this.mine(e)) return;
+    // (a drag that ends over the bar or a note still ends: the box is made or let go)
+    if (!d) return;
     this.swallow(e);
     this.drag = null;
     d.box?.remove();
@@ -201,18 +233,26 @@ export class AnnotateWindow {
     const take = (): true => { e.stopPropagation(); e.stopImmediatePropagation(); return true; };
     const typing = e.target instanceof HTMLInputElement && this.root.contains(e.target);
     if (e.type !== 'keydown') return typing ? take() : false;
-    if (e.key === 'Escape') { e.preventDefault(); if (typing) (e.target as HTMLElement).blur(); else this.stop(); return take(); }
-    // a note's own keys (Ctrl+Z, Ctrl+A, Delete…) stay in the note
-    if (typing) return take();
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); this.notes.pop(); this.render(); return take(); }
+    // Esc finishes, from a note too (what was typed is kept)
+    if (e.key === 'Escape') { e.preventDefault(); this.stop(); return take(); }
+    const undoKey = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey;
+    // in a note still empty (just made), Ctrl+Z takes the mark away; in one with text it undoes the
+    // typing, like the note's other keys (Ctrl+A, Delete…), which stay in the note
+    if (typing && !(undoKey && !(e.target as HTMLInputElement).value)) return take();
+    if (undoKey) { e.preventDefault(); this.undo(); return take(); }
     if (swallowAppKey(e)) { e.preventDefault(); return take(); }
     return false;
   }
 
-  private redraw = (): void => {
-    cancelAnimationFrame(this.raf);
-    this.raf = requestAnimationFrame(() => this.place());
-  };
+  /** Ctrl+Z: bring back what Clear took away, else remove the last mark. */
+  private undo(): void {
+    if (this.cleared && !this.notes.length) { this.notes = this.cleared; this.cleared = null; }
+    else this.notes.pop();
+    this.render();
+  }
+
+  // (scroll and resize move the marks at once; the frame loop in start() catches everything else)
+  private redraw = (): void => { this.place(); };
 
   /** Build one mark per note: outline, number tag with the part's name, and its note box. */
   private render(): void {
@@ -252,8 +292,9 @@ export class AnnotateWindow {
     this.notes.forEach((n, i) => {
       const mark = marks[i];
       if (!mark) return;
-      mark.hidden = !n.el.isConnected;
       const b = n.el.getBoundingClientRect();
+      // a part gone or hidden (a menu shut) hides its mark, rather than drawing it at the top left
+      mark.hidden = !n.el.isConnected || (b.width === 0 && b.height === 0 && isLaidOut());
       const r = n.box ? { left: b.left + n.box.x, top: b.top + n.box.y, width: n.box.w, height: n.box.h } : { left: b.left, top: b.top, width: b.width, height: b.height };
       const box = mark.firstElementChild as HTMLElement, tag = mark.lastElementChild as HTMLElement;
       Object.assign(box.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
@@ -267,9 +308,7 @@ export class AnnotateWindow {
 
 const SWALLOW = ['click', 'auxclick', 'dblclick', 'contextmenu', 'mousedown', 'mouseup', 'dragstart', 'touchstart', 'touchend'] as const;
 
-function btn(cls: string, text: string, title: string, run: () => void): HTMLButtonElement {
-  const b = document.createElement('button');
-  b.type = 'button'; b.className = cls; b.textContent = text; b.title = title;
-  b.addEventListener('click', (e) => { e.stopPropagation(); run(); });
-  return b;
-}
+const btn = toolButton;
+
+/** False in the tests' jsdom, which gives every element a size of 0. */
+export function isLaidOut(): boolean { return document.documentElement.getBoundingClientRect().width > 0; }

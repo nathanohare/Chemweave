@@ -2,6 +2,9 @@
 // toolbar, the drawing area (with the slide list and notes in Slides mode, or the grid in Sheet
 // mode), and the panels on the right.
 
+// the developer tools' first look at every pointer and key event: first, so before any handler the
+// app registers (src/ui/dev-capture.ts)
+import { onFirst as devToolsFirst } from './ui/dev-capture';
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
 import './ui/modal-guard';
 // the Animations setting on the page before anything shows (Off on the web until settings load)
@@ -226,7 +229,7 @@ import { buildGuidesToolbox, GUIDES_INFO, type GuidesToolboxHooks } from './ui/g
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
-import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, KeyContext, KeyOverrides } from './editor/keymap';
+import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeyHandler, isTypingField } from './editor/field-keys';
 import { loadSettings, saveSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps } from './chem/mechanism';
@@ -366,7 +369,7 @@ import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
 import type { KnowledgeBaseHost, KnowledgeBaseWindow } from './ui/knowledge-base';
 import { joinAttachment, looksLikeSmiles, type KbLayout } from './kb/tables';
-import { UiInspector, devToolFor, type DrawingObject } from './ui/ui-inspector';
+import { UiInspector, devToolFor, setAppKeys, type DrawingObject } from './ui/ui-inspector';
 import { SYMBOLS as ELEMENT_SYMBOLS } from './chem/elements';
 import { AnnotateWindow } from './ui/annotate-window';
 import { StyleCheck } from './ui/style-check';
@@ -4506,8 +4509,6 @@ function toggleOption(key: 'fixedLength' | 'fixedAngles'): void {
   storeSettings();
 }
 
-/** View > Developer Tools: the Speed panel and the stress test, hidden unless switched on. */
-/** Developer ▸ Inspect Element: name any part of the window (src/ui/ui-inspector.ts). */
 /** Inspect Element over a drawing: the atom, bond, arrow, text or shape under the point, as stored. */
 function drawingObjectAt(x: number, y: number): DrawingObject | null {
   const found = editor.inspectAt(x, y);
@@ -4539,6 +4540,7 @@ function drawingObjectAt(x: number, y: number): DrawingObject | null {
     cdxml: () => writeCdxml(extractDrawing(doc, sel), { name: 'Inspected.cdxml', textMeasure: measureText }),
   };
 }
+/** Developer ▸ Inspect Element: name any part of the window (src/ui/ui-inspector.ts). */
 const uiInspector = new UiInspector({
   drawingAt: (x, y) => drawingObjectAt(x, y),
   copy: (text) => { navigator.clipboard.writeText(text).then(() => flash('Copied: ' + text, 6000), () => flash('Could not use the clipboard.')); },
@@ -4557,37 +4559,42 @@ const annotateWindow = new AnnotateWindow({
   onStop: () => devToolMenuState(),
   context: () => annotateContext(),
 });
-/**
- * The developer tools' keys, registered before the app's own key handlers so a key they use never
- * also reaches the app; their start keys (Ctrl+Alt+Shift+I, Ctrl+Alt+Shift+N, or as set in
- * Keyboard Shortcuts) also work while a menu, the File page or a window is open.
- */
 /** Developer ▸ Style Check: style guide problems marked in the window as it is (src/ui/style-check.ts). */
 const styleCheck = new StyleCheck({
   copy: (text) => { navigator.clipboard.writeText(text).then(() => flash('Copied the list of style problems.', 4000), () => flash('Could not use the clipboard.')); },
   onStop: () => devToolMenuState(),
   context: () => annotateContext(),
 });
+/**
+ * The developer tools' keys, run before every key handler of the app's (src/ui/dev-capture.ts) so a key they use never
+ * also reaches the app; their start keys (Ctrl+Alt+Shift+I, Ctrl+Alt+Shift+N, or as set in
+ * Keyboard Shortcuts) also work while a menu, the File page or a window is open.
+ */
+setAppKeys((e) => { const c = chordOf(e); return !!c && KEY_CONTEXTS.some((x) => keymap.lookup(x.id, c) !== undefined); });
 function devToolKeys(e: KeyboardEvent): void {
+  // a tool's start key first, so it also stops the tool from inside one of its notes
+  if (e.type === 'keydown' && devTools && !e.repeat) {
+    const chord = chordOf(e);
+    const action = devToolFor(chord ? keymap.lookup('command', chord) : null);
+    if (action) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      // straight to the tool, not through command(): that would close the File page or a menu first
+      void COMMANDS[action]?.();
+      return;
+    }
+  }
   if (uiInspector.on && uiInspector.handleKey(e)) return;
   if (annotateWindow.on && annotateWindow.handleKey(e)) return;
-  if (styleCheck.on && styleCheck.handleKey(e)) return;
-  if (e.type !== 'keydown' || !devTools) return;
-  const chord = chordOf(e);
-  const action = devToolFor(chord ? keymap.lookup('command', chord) : null);
-  if (!action) return;
-  e.preventDefault();
-  e.stopImmediatePropagation();
-  // straight to the tool, not through command(): that would close the File page or a menu first
-  void COMMANDS[action]?.();
+  if (styleCheck.on) styleCheck.handleKey(e);
 }
-window.addEventListener('keydown', devToolKeys, true);
-window.addEventListener('keyup', devToolKeys, true);
+devToolsFirst((e) => { if (e instanceof KeyboardEvent) devToolKeys(e); });
 const devToolMenuState = (): void => {
   $('[data-cmd="inspect-element"]')?.setAttribute('aria-checked', String(uiInspector.on));
   $('[data-cmd="annotate-window"]')?.setAttribute('aria-checked', String(annotateWindow.on));
   $('[data-cmd="style-check"]')?.setAttribute('aria-checked', String(styleCheck.on));
 };
+/** View > Developer Tools: the Speed panel, the stress test and the Developer menu's tools, hidden unless switched on. */
 let devTools = false;
 function showDevTools(on: boolean): void {
   devTools = on;

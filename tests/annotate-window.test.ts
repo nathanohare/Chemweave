@@ -67,3 +67,29 @@ describe('AnnotateWindow', () => {
     expect(ran).toHaveBeenCalledOnce();
   });
 });
+
+describe('AnnotateWindow, round 2', () => {
+  it('keeps right and middle presses from the app, and Esc in a note finishes; Ctrl+Z in an empty note removes it', () => {
+    document.body.innerHTML = `<button id="b">Cut</button>`;
+    const seen = vi.fn();
+    document.addEventListener('pointerdown', seen, true);
+    const anw = new AnnotateWindow({ copy: () => {}, context: () => '' });
+    anw.start();
+    for (const button of [1, 2]) q('#b').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button }));
+    expect(seen).not.toHaveBeenCalled();
+    anw.add(q('#b'));
+    const note = document.querySelector<HTMLInputElement>('.anw-mark input')!;
+    const key = (init: KeyboardEventInit): KeyboardEvent => {
+      const e = new KeyboardEvent('keydown', { cancelable: true, bubbles: true, ...init });
+      Object.defineProperty(e, 'target', { value: note });
+      anw.handleKey(e);
+      return e;
+    };
+    key({ key: 'z', ctrlKey: true });
+    expect(document.querySelectorAll('.anw-mark').length).toBe(0);
+    anw.add(q('#b'));
+    key({ key: 'Escape' });
+    expect(anw.on).toBe(false);
+    document.removeEventListener('pointerdown', seen, true);
+  });
+});

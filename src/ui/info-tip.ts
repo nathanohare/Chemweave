@@ -17,7 +17,7 @@ function clearTimers(): void {
   showTimer = hideTimer = 0;
 }
 
-function closeTip(): void {
+export function closeTip(): void {
   clearTimers();
   if (!open) return;
   open.pop.remove();
@@ -65,7 +65,7 @@ function placeTip(icon: HTMLElement, pinned: boolean): void {
 }
 
 /** Click, tap, Enter or Space: pin the tip open, or close it if it was already pinned. */
-function toggleTip(icon: HTMLElement): void {
+export function toggleTip(icon: HTMLElement): void {
   if (open?.icon === icon) {
     if (open.pinned) closeTip();
     else {

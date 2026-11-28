@@ -257,3 +257,69 @@ describe('drawing objects', () => {
     ins.stop();
   });
 });
+
+describe('round 2: the tools never let the app see their own controls or the drawing keys', () => {
+  it('runs a card button without the app\'s outside-click handlers seeing the press or the click', () => {
+    html(`<div role="menu" id="m"><button role="menuitem" id="mi">Cut</button></div>`);
+    const copy = vi.fn();
+    const closer = vi.fn();
+    document.addEventListener('pointerdown', closer, true);
+    document.addEventListener('mousedown', closer, true);
+    document.addEventListener('click', closer, true);
+    const ins = new UiInspector({ copy });
+    ins.start();
+    ins.pin(q('#mi'));
+    const btn = Array.from(document.querySelectorAll('.uii-card .uii-btn')).find((b) => b.textContent === 'Copy Description') as HTMLButtonElement;
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    btn.dispatchEvent(down);
+    btn.click();
+    expect(closer).not.toHaveBeenCalled();
+    // a press on the button keeps the focus where it was
+    expect(down.defaultPrevented).toBe(true);
+    expect(copy).toHaveBeenCalledWith(expect.stringMatching(/^Menu Item "Cut"/));
+    ins.stop();
+    document.removeEventListener('pointerdown', closer, true);
+    document.removeEventListener('mousedown', closer, true);
+    document.removeEventListener('click', closer, true);
+  });
+
+  it('swallows the arrows, Enter and F-keys on the drawing, but not in a menu; Alt+letter only when unbound', () => {
+    html(`<canvas id="c" tabindex="0"></canvas><div role="menu"><button role="menuitem" id="mi">Cut</button></div>`);
+    const ins = new UiInspector({ copy: () => {} });
+    ins.start();
+    for (const key of ['ArrowLeft', 'Enter', 'Home', 'F6', 'F1']) expect(press(ins, { key }, q('#c')).defaultPrevented, key).toBe(true);
+    expect(press(ins, { key: 'ArrowUp', altKey: true }, q('#c')).defaultPrevented).toBe(true);
+    for (const key of ['ArrowDown', 'Enter', 'x']) expect(press(ins, { key }, q('#mi')).defaultPrevented, key).toBe(false);
+    expect(press(ins, { key: 'F10' }, q('#c')).defaultPrevented).toBe(false);
+    expect(press(ins, { key: 'Tab' }, q('#c')).defaultPrevented).toBe(false);
+    ins.stop();
+  });
+
+  it('names the File tab and File page, a button that opens a window, and a label without its drop-down\'s options', () => {
+    html(`<div id="backstage" role="dialog"></div><button class="rb-file" aria-haspopup="dialog">File</button>
+      <button id="w" aria-haspopup="dialog">Settings…</button>
+      <label id="l">Save as <select id="s"><option>Pictures (SVG and PNG)</option><option>ChemDraw objects</option></select></label>
+      <button id="two"><div>Add</div><div>Ring</div></button><button id="h">Na<sub>2</sub>SO<sub>4</sub></button>`);
+    expect(classify(q('#backstage')).name).toBe('File Page');
+    expect(classify(q('.rb-file')).name).toBe('File Tab');
+    expect(classify(q('#w')).name).toBe('Button');
+    expect(shownName(q('#s'))).toBe('Save as');
+    expect(shownName(q('#two'))).toBe('Add Ring');
+    expect(shownName(q('#h'))).toBe('Na2SO4');
+  });
+
+  it('comes back when the window holding it is taken off the page', async () => {
+    html(`<dialog id="d"></dialog>`);
+    const d = q('#d') as HTMLDialogElement;
+    d.showModal = function () { this.setAttribute('open', ''); };
+    (d as unknown as { matches: (s: string) => boolean }).matches = (s: string) => s === ':modal' || Element.prototype.matches.call(d, s);
+    d.showModal();
+    const ins = new UiInspector({ copy: () => {} });
+    ins.start();
+    d.remove();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.getElementById('ui-inspector')?.isConnected).toBe(true);
+    ins.stop();
+  });
+});

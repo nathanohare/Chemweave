@@ -1,5 +1,6 @@
 import { popupHost } from './popup-host';
-import { infoIcon } from './info-tip';
+import { closeTip, infoIcon, toggleTip } from './info-tip';
+import { onAction, onFirst, ownRoot, toolButton } from './dev-capture';
 import { parseAction } from '../editor/keymap';
 
 /**
@@ -64,6 +65,8 @@ export function classify(el: Element): UiPart {
   }
   if (has(el, 'tb-head')) return P('Toolbox Title Bar', 'The strip along the top of a toolbox or panel: drag it to move the box.');
   if (tag === 'aside' && parent === el.ownerDocument.body) return P('Side Panel', 'A panel docked at the side of the window (Office calls it a task pane).');
+  if (el.id === 'backstage') return P('File Page', 'The full-window page the File tab opens, with Open, Save, Print and the other file commands (Office calls it the Backstage view).');
+  if (has(el, 'rb-file') || el.id === 'btn-file') return P('File Tab', 'Opens the File page (or the File menu) with Open, Save, Print and the other file commands.');
   if (el.id === 'status') return P('Status Bar', 'The strip along the bottom of the window with readouts and view buttons.');
   if (tag === 'header' && parent === el.ownerDocument.body) return P('Title Bar and Menu Bar', 'The top strip with the menus, the Quick Access Toolbar and the window name.');
   if (el.id === 'work') return P('Workspace', 'The main area where the document is shown.');
@@ -113,7 +116,9 @@ export function classify(el: Element): UiPart {
   if (tag === 'button' || role === 'button') {
     if (has(el, 'tb-fold')) return P('Collapse Button', 'Folds the box up to its title bar, or opens it again.');
     const pop = el.getAttribute('aria-haspopup');
-    if ((pop && pop !== 'false') || /▾\s*$/.test(el.textContent ?? '')) return P('Menu Button', 'A button that opens a menu (also called a drop-down button).');
+    // aria-haspopup="dialog" opens a window, and is an ordinary button
+    if (pop === 'listbox') return P('Drop-Down Button', 'A button that opens a list to choose from.');
+    if (pop === 'true' || pop === 'menu' || /▾\s*$/.test(el.textContent ?? '')) return P('Menu Button', 'A button that opens a menu (also called a drop-down button).');
     if (el.hasAttribute('aria-pressed')) return P('Toggle Button', 'A button that stays pressed in while its setting is on.');
     const text = (el.textContent ?? '').trim();
     if (el.querySelector('svg, img') && !/[A-Za-z]{3}/.test(text)) return P('Icon Button', 'A button shown as a picture only; its name is in the tooltip.');
@@ -155,7 +160,7 @@ function rawName(el: Element): string {
   }
   // a check box, drop-down list or text box is named by its label
   const labels = (el as HTMLInputElement).labels;
-  if (labels?.length) { const t = visibleText(labels[0]); if (t) return t; }
+  if (labels?.length) { const t = visibleText(labels[0]); if (t && t.length <= 40) return t; }
   const aria = el.getAttribute('aria-label');
   if (aria && aria.length <= 40) return aria.trim();
   const by = el.getAttribute('aria-labelledby');
@@ -179,7 +184,10 @@ function rawName(el: Element): string {
 /** The text on screen, without shortcut keys and arrows: "Cut" for "Cut Ctrl+X". */
 function visibleText(el: Element): string {
   const c = el.cloneNode(true) as Element;
-  for (const k of Array.from(c.querySelectorAll('kbd, .shortcut, .mi-key, .key, svg, [aria-hidden="true"]'))) k.remove();
+  // a label that wraps its control: the control's own options and value are not the label's words
+  for (const k of Array.from(c.querySelectorAll('kbd, .shortcut, .mi-key, .key, svg, [aria-hidden="true"], .info-icon, select, option, input, textarea'))) k.remove();
+  // lines and blocks are separate words ("Line one" + "Line two"), while H<sub>2</sub>O stays H2O
+  for (const b of Array.from(c.querySelectorAll('div, p, li, br, h1, h2, h3, h4, h5, h6, td, th'))) b.before(' ');
   return (c.textContent ?? '').replace(/[▾▸›]/g, '').replace(/\s+/g, ' ').trim();
 }
 
@@ -250,6 +258,8 @@ export function findSelector(el: Element): string {
     if (count(sel) === 1) return sel;
     if (c.startsWith('#')) break;
   }
+  // a path that starts at a child of the page itself: anchor it there
+  if (!chain[0]?.startsWith('#') && count(`body > ${chain.join(' > ')}`) === 1) return `body > ${chain.join(' > ')}`;
   return chain.join(' > ');
 }
 
@@ -390,6 +400,7 @@ export function isTypingTarget(t: EventTarget | null): boolean {
  */
 export function keepOnTop(root: HTMLElement): MutationObserver {
   const place = (): void => {
+    if (typeof document === 'undefined') return;
     const host = popupHost();
     if (root.parentElement !== host) host.append(root);
     // the File page makes everything else inert while it is open; the overlay must stay usable
@@ -397,7 +408,9 @@ export function keepOnTop(root: HTMLElement): MutationObserver {
   };
   place();
   const mo = new MutationObserver(place);
-  mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open', 'inert'] });
+  // childList too: a window removed from the page with the overlay in it takes the overlay along,
+  // and it comes straight back (the check is cheap: one lookup, and nothing when it is in place)
+  mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'inert'] });
   return mo;
 }
 
@@ -414,6 +427,12 @@ export class UiInspector {
   private exact = false;
   private last: { x: number; y: number } | null = null;
   private host: MutationObserver | null = null;
+  private off: (() => void)[] = [];
+  /** What the card was built for (an element, or a drawing object's key). */
+  private cardFor: unknown = null;
+  /** Where the part was last drawn, to follow it when the layout moves it. */
+  private drawnAt = '';
+  private follow = 0;
   constructor(private hooks: InspectorHooks) {}
 
   get on(): boolean { return this.root !== null; }
@@ -441,21 +460,38 @@ export class UiInspector {
     this.card.setAttribute('role', 'dialog');
     this.card.setAttribute('aria-label', 'Inspect Element');
     root.append(this.tag, this.card);
-    // the card's own clicks work, but go no further: the app's outside-click handlers never see them
-    for (const t of POINTER_EVENTS) root.addEventListener(t, stopHere);
     this.root = root;
     this.host = keepOnTop(root);
     document.documentElement.classList.add('uii-on');
-    for (const t of POINTER_EVENTS) window.addEventListener(t, this.swallow, true);
-    window.addEventListener('pointermove', this.move, true);
+    // first of every handler (src/ui/dev-capture.ts): the card's own clicks work but go no further,
+    // so the app's outside-click handlers never shut the menu or window being looked at
+    this.off = [ownRoot(root), onFirst((e, inside) => {
+      if (e.type === 'pointermove') this.move(e as PointerEvent, inside);
+      else if (!inside && (POINTER_EVENTS as readonly string[]).includes(e.type)) this.swallow(e);
+    })];
     window.addEventListener('scroll', this.redraw, true);
     window.addEventListener('resize', this.redraw);
+    // a panel that opens or a ribbon that folds moves things without a scroll or a resize: each
+    // frame, the part's place is checked and the outline redrawn when it has moved
+    const follow = (): void => {
+      if (!this.root) return;
+      const el = this.pinned ?? this.hovered;
+      if (el && !(this.pinned ? this.pinObj : this.hoverObj)) {
+        const r = el.getBoundingClientRect();
+        const at = `${r.left} ${r.top} ${r.width} ${r.height} ${el.isConnected}`;
+        if (at !== this.drawnAt) { this.drawnAt = at; this.draw(); }
+      }
+      this.follow = requestAnimationFrame(follow);
+    };
+    this.follow = requestAnimationFrame(follow);
   }
 
   stop(): void {
     if (!this.root) return;
-    for (const t of POINTER_EVENTS) window.removeEventListener(t, this.swallow, true);
-    window.removeEventListener('pointermove', this.move, true);
+    cancelAnimationFrame(this.follow);
+    closeTips(this.root);
+    for (const off of this.off) off();
+    this.off = [];
     window.removeEventListener('scroll', this.redraw, true);
     window.removeEventListener('resize', this.redraw);
     cancelAnimationFrame(this.raf);
@@ -468,12 +504,15 @@ export class UiInspector {
     this.hoverObj = this.pinObj = null;
     this.exact = false;
     this.last = null;
+    this.cardFor = null;
+    this.drawnAt = '';
     document.documentElement.classList.remove('uii-on');
     this.hooks.onStop?.();
   }
 
   /** Select an element as if it had been clicked (also used by the tests and the screenshots). */
   pin(el: Element | null, obj: DrawingObject | null = null): void {
+    this.cardFor = null;
     this.pinned = el;
     this.hovered = el;
     this.pinObj = this.hoverObj = el ? obj : null;
@@ -505,9 +544,28 @@ export class UiInspector {
     }
     // keys typed in a field (including the app's own) stay with the field
     if (isTypingTarget(e.target)) return false;
+    // Enter or Space on a focused control (reached with Tab) names it, rather than working it;
+    // in a menu, the File page or a window they still move about (their click is named instead)
+    const at = e.target instanceof Element ? e.target : null;
+    if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.metaKey && !e.altKey && at && at !== document.body
+      && at.tagName !== 'CANVAS' && !at.closest(BROWSING) && !this.root.contains(at)) {
+      this.pin(snapToPart(at));
+      e.preventDefault();
+      return take();
+    }
     const cur = this.pinned;
     if (this.pinObj && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && !getSelection()?.toString()) {
       this.hooks.copy(describeObject(this.pinObj));
+      return take();
+    }
+    // Ctrl+C copies the part pinned, or else the one under the pointer
+    const copyTarget = cur ?? this.hovered;
+    if (copyTarget && !this.hoverObj && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c' && !getSelection()?.toString()) {
+      this.hooks.copy(describe(copyTarget));
+      return take();
+    }
+    if (!cur && this.hoverObj && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c') {
+      this.hooks.copy(describeObject(this.hoverObj));
       return take();
     }
     if (!cur || e.altKey) return swallowAppKey(e) ? take() : false;
@@ -528,10 +586,6 @@ export class UiInspector {
     return swallowAppKey(e) ? take() : false;
   }
 
-  private inCard(e: Event): boolean {
-    return !!this.root && e.composedPath().includes(this.card);
-  }
-
   private target(x: number, y: number): Element | null {
     for (const el of document.elementsFromPoint(x, y)) {
       if (this.root?.contains(el)) continue;
@@ -550,8 +604,8 @@ export class UiInspector {
   }
 
   private swallow = (e: Event): void => {
-    if (this.inCard(e)) return;
-    e.preventDefault();
+    // (a touch's preventDefault on a passive window listener only warns; its pointer events are stopped)
+    if (!e.type.startsWith('touch')) e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
     if (e.type !== 'click') return;
@@ -563,10 +617,10 @@ export class UiInspector {
     this.pin(t, this.objectAt(t, me.clientX, me.clientY));
   };
 
-  private move = (e: PointerEvent): void => {
+  private move = (e: PointerEvent, inside: boolean): void => {
     this.exact = e.shiftKey;
     this.last = { x: e.clientX, y: e.clientY };
-    if (this.inCard(e) || this.pinned) return;
+    if (inside || this.pinned) return;
     this.retarget();
   };
 
@@ -622,7 +676,7 @@ export class UiInspector {
       this.position(this.tag, r);
       return;
     }
-    this.fillCard(el, part, name, s);
+    if (this.cardFor !== el) { this.fillCard(el, part, name, s); this.cardFor = el; }
     this.position(this.card, r);
   }
 
@@ -642,8 +696,12 @@ export class UiInspector {
       this.position(this.tag, rect);
       return;
     }
+    // the card is built once for what is pinned; a scroll only moves it (a rebuilt card would lose
+    // a click under way, and its open "i")
+    if (this.cardFor === o.key) { this.position(this.card, rect); return; }
+    this.cardFor = o.key;
     const head = div('uii-head');
-    head.append(span('uii-title', o.name), infoIcon('Something drawn in the document, not a part of the window. Its values are as the drawing stores them; positions are in points from the drawing\'s top left.', 'uii-info'),
+    head.append(span('uii-title', o.name), toolInfo('Something drawn in the document, not a part of the window. Its values are as the drawing stores them; positions are in points from the drawing\'s top left.', 'uii-info'),
       button('uii-x', '×', 'Close (Esc)', () => this.pin(null)));
     const rows = div('uii-rows');
     const row = (k: string, v: string): void => { rows.append(span('uii-k', k), span('uii-v', v)); };
@@ -664,7 +722,7 @@ export class UiInspector {
     const head = div('uii-head');
     const title = span('uii-title', part.name);
     const close = button('uii-x', '×', 'Close (Esc)', () => this.pin(null));
-    head.append(title, infoIcon(part.what, 'uii-info'), close);
+    head.append(title, toolInfo(part.what, 'uii-info'), close);
     const rows = div('uii-rows');
     const row = (k: string, v: Node | string): void => { rows.append(span('uii-k', k), typeof v === 'string' ? span('uii-v', v) : v); };
     if (name) row('Label', name);
@@ -713,19 +771,35 @@ function shows(el: Element): boolean {
   return r.width > 0 || r.height > 0 || typeof (globalThis as { process?: unknown }).process === 'object';
 }
 
-function stopHere(e: Event): void { e.stopPropagation(); }
+/** Where the keys move around a menu, the File page, a window or a row of tabs, not the drawing. */
+const BROWSING = '[role="menu"], [role="menubar"], [role="dialog"], dialog, #backstage, [role="tablist"], [role="listbox"], [role="tree"]';
+const MENU = '[role="menu"], [role="menubar"]';
+const MOVE_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' ', 'Home', 'End', 'PageUp', 'PageDown']);
 
 /**
- * A key that would change the document or run a command while a developer tool covers the window:
- * letters (the drawing tools' keys), Delete, Backspace and Ctrl shortcuts. Alt (menus), F10, Tab,
- * Ctrl+, (Settings) and the arrows still work, so menus and windows can be opened to look at them.
+ * A key that would change the document or run a command while a developer tool covers the window.
+ * Only these still work: Tab, F10, Alt on its own and Alt with a letter the app does not bind to a
+ * command (to reach the menus), Ctrl+, (Settings), the
+ * keys that move around a menu, the File page, a window or a row of tabs while one has the focus,
+ * and a menu's own letters. Everything else (the drawing tools' letters, Delete, the arrows that
+ * nudge, Ctrl and Alt shortcuts, F-keys) is swallowed.
  */
+let boundInApp: (e: KeyboardEvent) => boolean = () => false;
+/** main.ts tells the tools which keys the app binds to commands (Keyboard Shortcuts, as set). */
+export function setAppKeys(isBound: (e: KeyboardEvent) => boolean): void { boundInApp = isBound; }
+
 export function swallowAppKey(e: KeyboardEvent): boolean {
   if (isTypingTarget(e.target)) return false;
-  if (e.altKey) return false;
-  if (e.key === 'Delete' || e.key === 'Backspace') return true;
-  if (e.ctrlKey || e.metaKey) return e.key !== ',' && !['Control', 'Meta', 'Shift'].includes(e.key);
-  return e.key.length === 1 && e.key !== ' ';
+  if (['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'Tab', 'F10', 'Escape'].includes(e.key)) return false;
+  if ((e.ctrlKey || e.metaKey) && e.key === ',' && !e.altKey) return false;
+  const at = e.target instanceof Element ? e.target : null;
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && at?.closest(BROWSING)) {
+    if (MOVE_KEYS.has(e.key)) return false;
+    if (e.key.length === 1 && at.closest(MENU)) return false;
+  }
+  // Alt and a letter opens a menu (Alt+F the File menu), unless the app binds it to a command (Alt+K)
+  if (e.altKey && !e.ctrlKey && !e.metaKey && /^[a-z]$/i.test(e.key)) return boundInApp(e);
+  return true;
 }
 
 function span(cls: string, text: string): HTMLSpanElement {
@@ -734,9 +808,16 @@ function span(cls: string, text: string): HTMLSpanElement {
 function div(cls: string): HTMLDivElement {
   const d = document.createElement('div'); d.className = cls; return d;
 }
-function button(cls: string, text: string, title: string, run: () => void): HTMLButtonElement {
-  const b = document.createElement('button');
-  b.type = 'button'; b.className = cls; b.textContent = text; b.title = title;
-  b.addEventListener('click', (e) => { e.stopPropagation(); run(); });
-  return b;
+const button = toolButton;
+
+/** An "i" for a tool's card or bar: its click toggles the tip there, since the app never sees it. */
+/** Shut any open tip of a tool's "i" (the press that would shut it never reaches the tip). */
+export function closeTips(root: Element): void {
+  if (root.querySelector('.info-icon[aria-expanded="true"]')) closeTip();
+}
+
+export function toolInfo(text: string, cls: string): HTMLElement {
+  const i = infoIcon(text, cls);
+  onAction(i, () => toggleTip(i));
+  return i;
 }
