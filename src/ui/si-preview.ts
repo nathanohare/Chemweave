@@ -30,7 +30,7 @@ import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locate
 import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
-import { wordAt } from '../text/layout';
+import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
 import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 
@@ -915,9 +915,14 @@ export class SiPreview {
 
   /** The place in the text at a pointer, or null off the pages. */
   private offsetAt(e: PointerEvent | MouseEvent): number | null {
+    return this.placeAt(e)?.offset ?? null;
+  }
+
+  /** The place for the caret at a pointer, with the line it is on, or null off the pages. */
+  private placeAt(e: PointerEvent | MouseEvent): Place | null {
     if (!this.file) return null;
     const p = this.view.toDoc(e.clientX, e.clientY);
-    return this.file.ed.offsetAt(p.x, p.y);
+    return this.file.ed.placeAt(p.x, p.y);
   }
 
   /**
@@ -1039,7 +1044,7 @@ export class SiPreview {
     e.preventDefault();
     this.unpickStructure();
     this.ta.focus({ preventScroll: true });
-    this.file.ed.setCaret(at, e.shiftKey);
+    this.file.ed.setCaret(this.placeAt(e) ?? at, e.shiftKey);
     this.drag = { from: at };
     const s = this.spanUnder(e);
     this.downAt = { x: e.clientX, y: e.clientY, src: s?.src ?? null };
@@ -1048,7 +1053,7 @@ export class SiPreview {
 
   private move(e: PointerEvent): void {
     if (this.drag && this.file && e.buttons & 1) {
-      const at = this.offsetAt(e);
+      const at = this.placeAt(e);
       if (at !== null) this.file.ed.setCaret(at, true);
       return;
     }
@@ -1625,6 +1630,33 @@ export class SiPreview {
     return undefined;
   }
 
+  /** The selection as stretches of one size each, in order (undefined: the text's own size). */
+  selectionSizes(): { start: number; end: number; size: number | undefined }[] {
+    const ed = this.file?.ed;
+    const out: { start: number; end: number; size: number | undefined }[] = [];
+    if (!ed || ed.collapsed) return out;
+    let at = 0;
+    for (const run of this.file!.t.runs) {
+      const a = Math.max(at, ed.start), b = Math.min(at + run.text.length, ed.end);
+      at += run.text.length;
+      if (b <= a) { if (at >= ed.end) break; continue; }
+      const last = out[out.length - 1];
+      if (last && last.size === run.size && last.end === a) last.end = b;
+      else out.push({ start: a, end: b, size: run.size });
+      if (at >= ed.end) break;
+    }
+    return out;
+  }
+
+  /**
+   * Format stretches of the selection each its own way (Grow Font on mixed sizes), as one write
+   * (so one Undo step, named `what`). False when there was nothing to do.
+   */
+  async formatEach(stretches: { start: number; end: number; look: FormatLook }[], what = 'Format'): Promise<boolean> {
+    if (!this.file || !stretches.length) return false;
+    return this.formatRanges(stretches.map((x) => ({ s: x.start, e: x.end, look: x.look })), what);
+  }
+
   /** Whether every character selected has `key` (Bold pressed again takes it off). */
   selectionHas(key: keyof RunFormatLook): boolean {
     const ed = this.file?.ed;
@@ -1692,7 +1724,7 @@ export class SiPreview {
           if (!k) { i++; continue; }
           const hi = Math.min(b, k.end);
           // (paragraph marks and the places of pictures alone aren't formatted)
-          if (text.slice(i, hi).replace(/[\n￼]/g, '').trim()) put(blockSrc(k.node), i - k.start, Math.max(i + 1, hi) - k.start);
+          if (text.slice(i, hi).replace(/[\n\uFFFC]/g, '').trim()) put(blockSrc(k.node), i - k.start, Math.max(i + 1, hi) - k.start);
           i = Math.max(i + 1, hi);
         }
       };

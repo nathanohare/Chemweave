@@ -4,7 +4,7 @@
 // the masters as PowerPoint's own notes master and handout master parts.
 
 import type { Master, NotesHF, SlideSize } from './deck';
-import { dateText } from './deck';
+import { dateText, notesFooterShown, notesHeaderShown } from './deck';
 
 /** Notes Master: the page's way up, how much of it the slide's picture takes, and the notes' type. */
 export interface NotesPageSetup { landscape?: boolean; slide?: number; font?: string; size?: number }
@@ -77,9 +77,9 @@ export function handoutLayout(slide: SlideSize, setup: HandoutSetup, paper: Slid
 export function pageTexts(hf: NotesHF | undefined, page: number, now = new Date()): { header: string; date: string; footer: string; number: string } {
   if (!hf) return { header: '', date: '', footer: '', number: String(page) };
   return {
-    header: hf.header,
+    header: notesHeaderShown(hf),
     date: hf.date ? dateText({ dateFormat: hf.dateFormat, dateFixed: hf.dateFixed }, now) : '',
-    footer: hf.footer,
+    footer: notesFooterShown(hf),
     number: hf.pageNumbers ? String(page) : '',
   };
 }
@@ -160,9 +160,9 @@ function hfShapes(f: PageFrame, hf: NotesHF | undefined, lang: string, startId: 
     ph(startId + 1, 'Date Placeholder 2', 'dt', 1, f.date, 'r', date) +
     ph(startId + 2, 'Footer Placeholder 3', 'ftr', 2, f.footer, 'l', text(hf?.footer ?? '')) +
     ph(startId + 3, 'Slide Number Placeholder 4', 'sldNum', 3, f.number, 'r', num);
-  // (PowerPoint shows each unless told not to)
+  // (PowerPoint shows each unless told not to; a header or footer turned off keeps its text in its placeholder)
   const show = hf ?? { header: '', footer: '', date: false, pageNumbers: true };
-  const flags = `${show.header ? '' : ' hdr="0"'}${show.footer ? '' : ' ftr="0"'}${show.date ? '' : ' dt="0"'}${show.pageNumbers ? '' : ' sldNum="0"'}`;
+  const flags = `${notesHeaderShown(show) ? '' : ' hdr="0"'}${notesFooterShown(show) ? '' : ' ftr="0"'}${show.date ? '' : ' dt="0"'}${show.pageNumbers ? '' : ' sldNum="0"'}`;
   return { shapes, hf: `<p:hf${flags}/>` };
 }
 
@@ -211,10 +211,13 @@ export function readMasterHF(root: Element | null | undefined): NotesHF | null {
   };
   const on = (a: string) => hfEl?.getAttribute(a) !== '0';
   const dt = textOf('dt');
+  const header = textOf('hdr').text, footer = textOf('ftr').text;
   const fld = all('fld').find((f) => /^datetime\d+$/.test(f.getAttribute('type') ?? ''));
   return {
-    header: on('hdr') ? textOf('hdr').text : '',
-    footer: on('ftr') ? textOf('ftr').text : '',
+    header,
+    footer,
+    ...(header && !on('hdr') ? { headerOff: true } : {}),
+    ...(footer && !on('ftr') ? { footerOff: true } : {}),
     date: on('dt'),
     ...(fld ? { dateFormat: fld.getAttribute('type') as NotesHF['dateFormat'] } : dt.text && !dt.field ? { dateFixed: dt.text } : {}),
     pageNumbers: on('sldNum'),

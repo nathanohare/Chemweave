@@ -88,7 +88,20 @@ describe('each kind of rule', () => {
     expect(hits(looksFor(wb, one({ kind: 'cells', op: 'between', value: 3, value2: 5, look })))).toEqual([3, 4, 5]);
     expect(hits(looksFor(wb, one({ kind: 'cells', op: 'notBetween', value: 2, value2: 9, look })))).toEqual([1, 10]);
     expect(passesOp('Ph', 'eq', 'ph')).toBe(true);
-    expect(passesOp(null, 'lt', 5)).toBe(false);
+    // an empty cell counts as 0 in a Cell Value rule, as in Excel
+    // (https://ablebits.com/office-addins-blog/excel-conditional-formatting-blank-cells)
+    expect(passesOp(null, 'lt', 5)).toBe(true);
+    expect(passesOp(null, 'gt', 5)).toBe(false);
+    expect(passesOp(null, 'ne', 50)).toBe(true);
+    expect(passesOp(null, 'eq', 50)).toBe(false);
+    expect(passesOp(null, 'eq', 0)).toBe(true);
+    expect(passesOp(null, 'between', -1, 1)).toBe(true);
+    expect(passesOp(null, 'notBetween', 3, 5)).toBe(true);
+    // a formula's empty string is text, which sorts after numbers (still to be confirmed in real Excel)
+    expect(passesOp('', 'lt', 5)).toBe(false);
+    expect(passesOp('', 'gt', 5)).toBe(true);
+    expect(passesOp('', 'ne', 50)).toBe(true);
+    expect(passesOp('', 'eq', 50)).toBe(false);
   });
   it('finds text, ignoring capitals', () => {
     const wb = book();
@@ -176,8 +189,14 @@ describe('tables', () => {
     expect(tableCellLook(t, 5, 0)).toBeNull();
   });
   it('keeps its stripes when rows are hidden by a filter', () => {
-    const hidden = (row: number) => row === 1;
-    expect(tableCellLook(t, 2, 0, hidden)?.fill).toBe('#dae3f3');
+    // the callback counts the hidden rows from `first` up to (not including) `row`
+    const hiddenOf = (rows: number[]) => (first: number, row: number) => rows.filter((x) => x >= first && x < row).length;
+    expect(tableCellLook(t, 2, 0, hiddenOf([1]))?.fill).toBe('#dae3f3');
+    // two hidden rows: row 3 is the first row showing, row 4 the second
+    expect(tableCellLook(t, 3, 0, hiddenOf([1, 2]))?.fill).toBe('#dae3f3');
+    expect(tableCellLook(t, 4, 0, hiddenOf([1, 2]))?.fill).toBeUndefined();
+    // a hidden row below the one asked about changes nothing
+    expect(tableCellLook(t, 2, 0, hiddenOf([3]))?.fill).toBeUndefined();
   });
   it('takes your own colours over the style\'s', () => {
     const own = { ...t, custom: { header: '#123456', band: '#eeeeee' } };

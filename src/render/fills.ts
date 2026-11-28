@@ -5,7 +5,7 @@
 
 import type { Pattern, Shape } from '../model';
 import type { Vec } from '../geom';
-import { flatten, geoDef, moveSteps } from '../design/geo';
+import { flatten, moveSteps, shapeOutline } from '../design/geo';
 
 export const PATTERNS: [Pattern, string][] = [
   ['hatch', 'Diagonal lines ////'], ['backhatch', 'Diagonal lines \\\\\\\\'], ['crosshatch', 'Cross-hatch'],
@@ -182,7 +182,7 @@ export function shapePolygons(s: Shape, ringPts?: Vec[]): Vec[][] {
       return [Array.from({ length: n }, (_, i) => ({ x: x + w / 2 + (w / 2) * Math.cos((2 * Math.PI * i) / n), y: y + h / 2 + (h / 2) * Math.sin((2 * Math.PI * i) / n) }))];
     }
     case 'geo':
-      return flatten(moveSteps(geoDef(s.geo).draw(w, h).body, x, y)).filter((p) => p.length > 2);
+      return flatten(moveSteps(shapeOutline(s, w, h).body, x, y)).filter((p) => p.length > 2);
     case 'rect': {
       const r = s.rounded ? Math.min(s.radius ?? 3, w / 2, h / 2) : 0;
       if (!r) return [[{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]];
@@ -218,7 +218,8 @@ export function hatchLines(polys: Vec[][], angle: number, gap: number): [Vec, Ve
   let lo = Infinity, hi = -Infinity;
   for (const p of polys) for (const v of p) { const k = v.x * n.x + v.y * n.y; lo = Math.min(lo, k); hi = Math.max(hi, k); }
   const out: [Vec, Vec][] = [];
-  if (hi - lo > gap * 4000) return out;
+  // at most 4,000 lines: on a very big shape (or with a very small spacing) the lines spread out to that, rather than none being drawn
+  if (hi - lo > gap * 4000) gap = (hi - lo) / 4000;
   for (let k = Math.ceil(lo / gap) * gap; k <= hi; k += gap) {
     // where the line n·p = k crosses each edge, as a distance along d
     const ts: number[] = [];
@@ -258,8 +259,10 @@ export function dotCentres(polys: Vec[][], gap: number): Vec[] {
   if (!polys.length || gap <= 0) return [];
   const b = bounds(polys);
   const out: Vec[] = [];
+  // at most about 200,000 dots: on a very big shape they spread out to that, rather than none being drawn
+  const cells = ((b.x2 - b.x1) * (b.y2 - b.y1)) / (gap * gap * 0.866);
+  if (cells > 200000) gap *= Math.sqrt(cells / 200000);
   const rowGap = gap * 0.866;
-  if ((b.x2 - b.x1) * (b.y2 - b.y1) / (gap * rowGap) > 200000) return out;
   for (let row = Math.ceil(b.y1 / rowGap); row * rowGap <= b.y2; row++) {
     const y = row * rowGap;
     const shift = (row & 1) * gap / 2;

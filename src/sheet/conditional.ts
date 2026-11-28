@@ -6,7 +6,7 @@
 // and a rule marked "stop" keeps the rules below it off the cells it matches.
 
 import type { Range } from './refs';
-import { keyOf, inRange } from './refs';
+import { keyOf, inRange, MAX_ROWS, MAX_COLS } from './refs';
 import { Value, isError, compareValues, sigFigs15 } from './values';
 
 /** How one end (or the middle) of a scale or bar is set. */
@@ -138,9 +138,15 @@ export function scaleColour(x: number, stops: { at: number; color: string }[]): 
   return stops[stops.length - 1].color;
 }
 
-/** Does a value pass a comparison? Text compares as text, ignoring capitals. */
-export function passesOp(v: Value, op: CfOp, a: number | string, b?: number | string): boolean {
-  if (v === null || v === '' || isError(v)) return false;
+/**
+ * Does a value pass a comparison? Text compares as text, ignoring capitals. An empty cell counts
+ * as 0, as Excel does in conditional formatting, so "not equal to 50" and "less than 20" mark it.
+ */
+export function passesOp(value: Value, op: CfOp, a: number | string, b?: number | string): boolean {
+  // a formula's empty string compares as text, which sorts after every number (Excel's order of
+  // text and numbers; still to be confirmed in real Excel for conditional formatting)
+  if (isError(value)) return false;
+  const v: Value = value === null ? 0 : value;
   const cmp = (x: number | string) => {
     if (typeof x === 'number' && typeof v === 'number') return sigFigs15(v) - sigFigs15(x);
     if (typeof x === 'number' || typeof v === 'number') return typeof v === 'number' ? -1 : 1; // numbers sort before text
@@ -167,12 +173,28 @@ const truthy = (v: Value): boolean => v === true || (typeof v === 'number' && v 
 
 // ---------------------------------------------------------------- working it out
 
-/** The cells of a list of ranges, cut to the cells in use. */
-function* cellsOf(ranges: Range[], lastRow: number, lastCol: number): Generator<[number, number]> {
+/**
+ * The largest range given cell by cell whose empty cells past the ones in use a rule that can
+ * mark an empty cell looks at: Blanks, "does not contain" and Cell Value rules only read each
+ * cell's value, so they take large ranges (a Cell Value rule only when an empty cell passes it);
+ * a formula rule works its formula out for every cell (on every edit), so it takes small ones
+ * only, and a larger one stops at the cells in use as before.
+ */
+const EMPTY_CELLS_CHEAP = 200000;
+const EMPTY_CELLS_FORMULA = 10000;
+
+/**
+ * The cells of a list of ranges, cut to the cells in use. With `empties` (the most cells, for a
+ * rule that can mark an empty cell), a range given cell by cell (A1:E10, not whole rows or
+ * columns) no larger than that is taken whole, so its empty cells past the last one in use count too.
+ */
+function* cellsOf(ranges: Range[], lastRow: number, lastCol: number, empties = 0): Generator<[number, number]> {
   const seen = new Set<number>();
   for (const r of ranges) {
-    for (let row = r.r1; row <= Math.min(r.r2, lastRow); row++) {
-      for (let col = r.c1; col <= Math.min(r.c2, lastCol); col++) {
+    const whole = !empties || r.r2 >= MAX_ROWS - 1 || r.c2 >= MAX_COLS - 1 || (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) > empties;
+    const r2 = whole ? Math.min(r.r2, lastRow) : r.r2, c2 = whole ? Math.min(r.c2, lastCol) : r.c2;
+    for (let row = r.r1; row <= r2; row++) {
+      for (let col = r.c1; col <= c2; col++) {
         const k = keyOf(row, col);
         if (seen.has(k)) continue;
         seen.add(k);
@@ -190,7 +212,10 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
   const out = new Map<number, CellLook>();
   const stopped = new Set<number>();
   for (const cf of rules) {
-    const cells = [...cellsOf(cf.ranges, lastRow, lastCol)];
+    const rule0 = cf.rule;
+    const empties = (rule0.kind === 'blank' && !rule0.not) || (rule0.kind === 'text' && rule0.op === 'notContains' && rule0.text !== '') || (rule0.kind === 'cells' && passesOp(null, rule0.op, rule0.value, rule0.value2)) ? EMPTY_CELLS_CHEAP
+      : rule0.kind === 'formula' ? EMPTY_CELLS_FORMULA : 0;
+    const cells = [...cellsOf(cf.ranges, lastRow, lastCol, empties)];
     if (!cells.length) continue;
     const values = cells.map(([r, c]) => host.value(r, c));
     const nums = values.map(numOf);
@@ -285,8 +310,11 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
       const look = lookFor(i);
       if (!look) return;
       const had = out.get(k);
-      // earlier rules win where both set the same thing
-      out.set(k, had ? { ...look, ...had } : { ...look });
+      // earlier rules win where both set the same thing (a thing an earlier rule left unset,
+      // such as a data bar's hideValue with Show Bar Only off, doesn't take a later rule's)
+      const merged: CellLook = { ...look };
+      if (had) for (const [name, v] of Object.entries(had)) if (v !== undefined) (merged as Record<string, unknown>)[name] = v;
+      out.set(k, merged);
       if (cf.stop) stopped.add(k);
     });
   }
@@ -300,14 +328,13 @@ export function rulesAt(rules: CondFormat[], row: number, col: number): CondForm
 
 // ---------------------------------------------------------------- ready-made rules, as Excel offers them
 
-/** Excel's ready-made highlight looks. */
+/** Excel's ready-made highlight formats, by Excel's names (a red border isn't one of the things a rule can set here). */
 export const PRESET_LOOKS: { name: string; look: CfLook }[] = [
-  { name: 'Light red fill with dark red text', look: { fill: '#ffc7ce', color: '#9c0006' } },
-  { name: 'Yellow fill with dark yellow text', look: { fill: '#ffeb9c', color: '#9c5700' } },
-  { name: 'Green fill with dark green text', look: { fill: '#c6efce', color: '#006100' } },
-  { name: 'Light red fill', look: { fill: '#ffc7ce' } },
-  { name: 'Red text', look: { color: '#9c0006' } },
-  { name: 'Red border-free bold text', look: { color: '#c00000', bold: true } },
+  { name: 'Light Red Fill with Dark Red Text', look: { fill: '#ffc7ce', color: '#9c0006' } },
+  { name: 'Yellow Fill with Dark Yellow Text', look: { fill: '#ffeb9c', color: '#9c5700' } },
+  { name: 'Green Fill with Dark Green Text', look: { fill: '#c6efce', color: '#006100' } },
+  { name: 'Light Red Fill', look: { fill: '#ffc7ce' } },
+  { name: 'Red Text', look: { color: '#9c0006' } },
 ];
 
 /** Excel's ready-made colour scales (low, middle, high). */

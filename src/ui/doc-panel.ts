@@ -3,7 +3,7 @@
 // and margins), the header and footer with the page numbers, and the figure picked. Every
 // value can be typed in; lengths take inches, cm, mm or pt ("2.5 cm").
 
-import { addInfo } from './info-tip';
+import { addInfo, setInfo } from './info-tip';
 import type { Justify } from '../model';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
@@ -44,7 +44,7 @@ export { parseLength, showLength };
 export { DOC_BOXES, docBoxPrefs, parseDocPins, type DocBoxKey } from './mode-prefs';
 import { DOC_BOXES, docBoxPrefs, type DocBoxKey } from './mode-prefs';
 import { scrollToItem } from './motion';
-const BOX_TITLES: Record<DocBoxKey, string> = { para: 'Paragraph', style: 'Style', page: 'Page Setup', hf: 'Header, footer and page numbers' };
+const BOX_TITLES: Record<DocBoxKey, string> = { para: 'Paragraph', style: 'Style', page: 'Page Setup', hf: 'Header, Footer and Page Numbers' };
 
 export class DocPanel {
   private kit: PanelFields;
@@ -53,6 +53,8 @@ export class DocPanel {
   private sections: Record<'para' | 'style' | 'page' | 'hf' | 'figure', HTMLElement>;
   private styleTitle!: HTMLElement;
   private figureInfo!: HTMLElement;
+  /** The "i" on the Figure heading, saying how to work with the kind of figure picked. */
+  private figureTip: HTMLElement | null = null;
   private figButtons!: HTMLElement;
   private floats = {} as Record<DocBoxKey, FloatBox>;
   private emptyNote: HTMLElement;
@@ -174,6 +176,7 @@ export class DocPanel {
     this.figureInfo = document.createElement('p');
     this.figureInfo.className = 'muted small dp-note';
     s.append(this.figureInfo);
+    this.figureTip = addInfo(s.querySelector('h3'), ' ');
     this.row(s, 'Size (%)', this.input('fig-scale', (v) => {
       const id = this.host.picked();
       const n = Number(v.replace('%', ''));
@@ -238,7 +241,8 @@ export class DocPanel {
     const lay = f.layout();
     const placed = lay.objects.find((o) => o.id === id);
     if (!placed) return;
-    const pg = f.t.page;
+    // the margins of the page the figure is on (its section's own), as the layout measures them
+    const pg = lay.pages[placed.page]?.setup ?? f.t.page;
     const pageTop = lay.pages[placed.page]?.top ?? 0;
     if (axis === 'x') {
       const abs = cur.xFrom === 'page' ? cur.x : cur.x + pg.left;
@@ -427,7 +431,12 @@ export class DocPanel {
     this.row(s, 'Number format', this.select('hf-format', FORMATS.map((v) => [v, [1, 2, 3].map((n) => pageNumText(n, v)).join(', ')]), (v) => this.changeSec('Page numbers', () => ({ format: v as Section['format'] }))),
       'Front matter is often numbered i, ii, iii, and the text after a section break 1, 2, 3');
     this.check(s, 'hf-continue', 'Continue from previous section', (v) => this.changeSec('Page numbers', (x) => ({ restart: v ? undefined : x.restart ?? 1 })));
-    this.row(s, 'First page number', this.input('hf-start', (v) => { const n = Math.round(Number(v)); if (Number.isFinite(n)) this.changeSec('Page numbers', () => ({ restart: n })); }));
+    this.row(s, 'First page number', this.input('hf-start', (v) => {
+      // (0 is allowed, as in Word: the page after a cover is then 1; a box cleared or not a number goes back to what the section has)
+      const n = Math.round(Number(v));
+      if (v.trim() !== '' && Number.isFinite(n) && n >= 0) this.changeSec('Page numbers', () => ({ restart: n }));
+      else this.update();
+    }));
     this.check(s, 'hf-first', 'Number the first page', (v) => hf((h) => ({ ...h, onFirst: v })), 'Leave off for a title page');
     // a first page and even pages of their own (Word's Different First Page and Different Odd & Even Pages)
     const blank = (): HfZones => ({ header: ['', '', ''], footer: ['', '', ''] });
@@ -499,8 +508,9 @@ export class DocPanel {
       put('fig-frame', lk?.frame ? String(lk.frame) : '');
       put('fig-frame-colour', lk?.frameColor ?? '#000000');
       put('fig-shadow', lk?.shadow ?? 'none');
-      this.figureInfo.textContent = (isBox ? 'A text box: click inside it to type, drag its edge to move it. ' : o?.kind === 'picture' ? 'A picture. ' : o?.kind === 'drawing' && o.contents.shapes.some((x) => x.diagram) ? 'A diagram: double-click it to change its text, layout or colors (Edit Drawing opens the drawing tools on it). ' : 'A drawing: double-click it to change it with the drawing tools. ')
-        + (sz ? `Shown ${showLength(sz.w, 'in')} × ${showLength(sz.h, 'in')} in${fitted ? ', made smaller to fit between the margins' : ''}.` : '');
+      // how to work with it goes behind the "i" on the heading; the line keeps only the size
+      if (this.figureTip) setInfo(this.figureTip, isBox ? 'A text box: click inside it to type, drag its edge to move it.' : o?.kind === 'picture' ? '' : o?.kind === 'drawing' && o.contents.shapes.some((x) => x.diagram) ? 'A diagram: double-click it to change its text, layout or colors (Edit Drawing opens the drawing tools on it).' : 'A drawing: double-click it to change it with the drawing tools.');
+      this.figureInfo.textContent = (o?.kind === 'picture' ? 'A picture. ' : '') + (sz ? `Shown ${showLength(sz.w, 'in')} × ${showLength(sz.h, 'in')} in${fitted ? ', made smaller to fit between the margins' : ''}.` : '');
       const [edit, own, format] = this.figButtons.querySelectorAll('button');
       edit.style.display = o?.kind === 'drawing' ? '' : 'none';
       format.style.display = o?.kind === 'picture' && !o.chart ? '' : 'none';
@@ -514,6 +524,13 @@ export class DocPanel {
     if ([...sel.options].map((o) => o.value).join() !== ids.join()) sel.replaceChildren(...ids.map((k) => new Option(t.styles[k].name, k)));
     put('p-style', st.id);
     this.updatePara();
+    // named styles belong to the document's own paragraphs: while a table cell, text box or note is
+    // typed in, they are left alone (not applied to the paragraph that holds the box) until the text is clicked
+    // (after the paragraph rows, which turn their whole section, Style box included, back on)
+    const inBox = !!f.box;
+    const why = 'Styles are for the text of the document: click it first (not inside a table cell, text box or note)';
+    for (const [k, el] of this.fields) if (k === 'p-style' || k.startsWith('s-')) { (el as HTMLInputElement).disabled = inBox; el.title = inBox ? why : ''; }
+    this.sections.style.querySelectorAll('button').forEach((b) => { b.disabled = inBox; });
     // its style
     this.styleTitle.textContent = `Style: ${st.name}`;
     this.floats.style.title = `Style: ${st.name}`;

@@ -426,6 +426,7 @@ export const ALLOWED = [
   // Whole files (from the wording lint of 2026-11-16): search words, Excel's own help, and template text a person replaces
   { file: 'src/ui/command-search.ts', re: /./, why: 'former names and other words, so old words still find commands' },
   { file: 'src/text/symbol-table.ts', re: /tick/i, why: "the ✓ symbol's search words" },
+  { file: 'src/ui/guides-toolbox.ts', re: /^(?:Major|Minor) Tick Spacing$/, why: 'Undo names for the ruler\'s tick marks (the spacing of the marks), not check boxes' },
   { file: 'src/sheet/fn-help.ts', re: /./, why: "Excel's own function help" },
   { file: 'src/design/', prefix: true, re: /./, why: 'template text a person replaces' },
   { file: 'src/document/templates.ts', re: /./, why: 'template text a person replaces' },

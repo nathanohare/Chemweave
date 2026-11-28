@@ -7,7 +7,7 @@
 
 import type { Doc, MorphStep } from '../model';
 import type { Rect, Vec } from '../geom';
-import { planOf, buildSteps, stepSummary, Clip, DEFAULT_TIMING, gifDelayMs, type Plan, type Step, type Timing } from '../morph/clip';
+import { planOf, buildSteps, keepsMorph, savedMorph, setTurnMorph, stepSummary, Clip, DEFAULT_TIMING, gifDelayMs, type Plan, type Step, type Timing } from '../morph/clip';
 import { frame } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
@@ -18,9 +18,21 @@ import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
 import { addInfo, infoIcon, withInfo } from './info-tip';
 import { encodeMp4, mp4Codec } from '../morph/mp4';
-import { saveFileDialog, openFileDialog, writeFile, showError, withExtension, type FileType } from '../io/files';
+import { saveFileDialog, openFileDialog, writeFile, showError, withExtension, type FileType, type FileRef } from '../io/files';
 import { zipSync } from 'fflate';
 import { WHY } from '../editor/can-run';
+
+/**
+ * Keep step i's pairing in the drawing, as one Undo step (joining an edit already open): on its
+ * arrow, or for a step across an equivalency sign on the structure after the sign.
+ */
+function keepMorph(hooks: AnimateHooks, plan: Plan, i: number, m: MorphStep | undefined): void {
+  const arrow = plan.arrows[i];
+  if (arrow !== null) { hooks.setMorph(arrow, m); return; }
+  if (!keepsMorph(plan, i)) return;
+  const doc = hooks.doc();
+  doc.edit('Animation Pairing', () => setTurnMorph(doc, plan.groups[i + 1], m, plan.groups[i]));
+}
 
 export interface AnimateHooks {
   doc(): Doc;
@@ -123,7 +135,7 @@ export class AnimateDialog {
         : WHY.animate);
       return;
     }
-    this.morphs = this.plan.arrows.map((a) => (a !== null ? doc.arrows.get(a)?.morph : undefined));
+    this.morphs = this.plan.arrows.map((_, i) => savedMorph(doc, this.plan, i));
     this.nums = atomNumbers(doc);
     this.build();
     this.d!.showModal();
@@ -394,7 +406,14 @@ export class AnimateDialog {
       const sm = stepSummary(s);
       const row = el('div', 'animate-step');
       const head = el('div', 'animate-step-head');
-      const title = el('strong', undefined, (this.steps.length > 1 ? `Step ${i + 1}` : 'The step') + (s.kind === 'turn' ? ' (turn)' : ''));
+      const title = el('strong', undefined, (this.steps.length > 1 ? `Step ${i + 1}` : 'The step') + (s.kind === 'turn' ? ' (turn)' : s.kind === 'next' ? ' (next reaction)' : ''));
+      if (s.kind === 'next') {
+        // the move to a reaction drawn on its own: nothing to pair
+        head.append(title);
+        row.append(head, el('div', 'animate-step-facts', 'A separate reaction: the last structure fades out and this reaction\'s starting material fades in.'));
+        this.stepsList.append(row);
+        return;
+      }
       const how = el('span', 'muted', this.morphs[i]?.pairs?.length ? (this.morphs[i]!.exact ? ' · your pairs only' : ' · your pairs + automatic') : ' · automatic');
       const edit = button('Edit Pairing…', 'Choose which atom becomes which; see the bonds that break and form');
       edit.addEventListener('click', () => this.editPairing(i));
@@ -460,7 +479,8 @@ export class AnimateDialog {
     const actions = el('div', 'ask-buttons');
     const clear = button('Clear My Pairs');
     const cancel = button('Cancel');
-    const save = button(this.plan.arrows[i] !== null ? 'Save Pairing' : 'Use Pairing', this.plan.arrows[i] !== null ? 'Kept with the arrow when the drawing is saved' : 'These structures have no arrow between them, so the pairing lasts while this window is open');
+    const save = button(keepsMorph(this.plan, i) ? 'Save Pairing' : 'Use Pairing', this.plan.arrows[i] !== null ? 'Kept with the arrow when the drawing is saved'
+      : keepsMorph(this.plan, i) ? 'Kept with the structure after the equivalency sign when the drawing is saved' : 'These structures have no arrow between them, so the pairing lasts while this window is open');
     save.classList.add('primary');
     actions.append(clear, el('span', 'spacer'), cancel, save);
     pane.append(withInfo(el('h3', undefined, this.steps.length > 1 ? `Pairing for step ${i + 1}` : 'Pairing'), introText), row, exactRow, shiftRow, slideRow, facts, err, actions);
@@ -628,8 +648,7 @@ export class AnimateDialog {
       }
       const empty = !mm.pairs?.length && !mm.shifts?.length && !mm.slides?.length;
       this.morphs[i] = empty ? undefined : mm;
-      const arrow = this.plan.arrows[i];
-      if (arrow !== null) this.hooks.setMorph(arrow, this.morphs[i]);
+      keepMorph(this.hooks, this.plan, i, this.morphs[i]);
       leave();
       this.rebuild();
     });
@@ -649,7 +668,10 @@ export class AnimateDialog {
       return;
     }
     this.morphs = morphs.map((m) => (Object.keys(m).length ? m : undefined));
-    morphs.forEach((_, i) => { const a = this.plan.arrows[i]; if (a !== null) this.hooks.setMorph(a, this.morphs[i]); });
+    // every step's pairing in one undoable step (each hook call joins the one open edit)
+    this.hooks.doc().edit('Import Animation Pairing', () => {
+      morphs.forEach((_, i) => keepMorph(this.hooks, this.plan, i, this.morphs[i]));
+    });
     this.rebuild();
     const bad = this.steps.filter((s) => s.error).length;
     this.say(bad ? `Read ${got.name}, but ${bad} step${bad > 1 ? 's' : ''} could not use it.` : `Read the pairing from ${got.name}.`, bad > 0);
@@ -665,8 +687,7 @@ export class AnimateDialog {
       pairs: [...s.map.nmap].map(([a, b]) => [Number(a), Number(b)] as [number, number]),
       exact: true,
     }));
-    await writeFile(target.ref, target.name, writeMapping(this.hooks.doc(), full), MAPPING).catch((e) => showError(String(e)));
-    this.say(`Saved ${target.name}.`);
+    if (await this.write(target, writeMapping(this.hooks.doc(), full), MAPPING)) this.say(`Saved ${target.name}.`);
   }
 
   /** Frames at the chosen width, one at a time. */
@@ -705,8 +726,19 @@ export class AnimateDialog {
       if (i - shown > 8) { shown = i; await tick(); }
       return f.at(i);
     }, gifDelayMs(this.timing.fps));
-    await writeFile(target.ref, target.name, bytes, GIF).catch((e) => showError(String(e)));
-    this.say(`Saved ${target.name} (${f.w} × ${f.h}, ${(bytes.length / 1024).toFixed(0)} KB).`);
+    if (await this.write(target, bytes, GIF)) this.say(`Saved ${target.name} (${f.w} × ${f.h}, ${(bytes.length / 1024).toFixed(0)} KB).`);
+  }
+
+  /** Write a file; false (after showing why, and saying so in the status line) when it could not be written. */
+  private async write(target: { ref: FileRef; name: string }, bytes: Uint8Array | string, type: FileType): Promise<boolean> {
+    try {
+      await writeFile(target.ref, target.name, bytes, type);
+      return true;
+    } catch (e) {
+      await showError(String(e));
+      this.say(`${target.name} was not saved.`, true);
+      return false;
+    }
   }
 
   /** The clip as an MP4 at the chosen width (even sizes, as video needs), with its first frame; null when this system can't encode video. */
@@ -748,8 +780,7 @@ export class AnimateDialog {
     try {
       const v = await this.video();
       if (!v) return;
-      await writeFile(target.ref, target.name, v.mp4, MP4).catch((e) => showError(String(e)));
-      this.say(`Saved ${target.name} (${v.w} × ${v.h}, ${this.clip.seconds.toFixed(1)} s, ${(v.mp4.length / 1024).toFixed(0)} KB).`);
+      if (await this.write(target, v.mp4, MP4)) this.say(`Saved ${target.name} (${v.w} × ${v.h}, ${this.clip.seconds.toFixed(1)} s, ${(v.mp4.length / 1024).toFixed(0)} KB).`);
     } catch (e) {
       this.say(`The video could not be made: ${(e as Error).message}`, true);
     }
@@ -800,8 +831,7 @@ export class AnimateDialog {
       files[`${stem}_${String(i).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
     }
     const bytes = zipSync(files);
-    await writeFile(target.ref, target.name, bytes, ZIP).catch((e) => showError(String(e)));
-    this.say(`Saved ${f.n} frames in ${target.name}.`);
+    if (await this.write(target, bytes, ZIP)) this.say(`Saved ${f.n} frames in ${target.name}.`);
   }
 
   private say(text: string, bad = false): void {

@@ -151,7 +151,7 @@ export const INDEX_INDENT = 14;
  * comma ("Aldol reaction, 3, 7"), or, with `right` (the table of authorities always), at the
  * right after a line of dots.
  */
-export function listLines(items: ListItem[], st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty: string, right: boolean): LaidLine[] {
+export function listLines(items: ListItem[], st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty: string, right: boolean, defaultTab?: number): LaidLine[] {
   const base = { font: st.font, size: st.size };
   const family = withStack(st.font);
   if (!items.length) {
@@ -178,7 +178,7 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
     const indent = (it.level - 1) * INDEX_INDENT + INDEX_INDENT;
     paras.push({ line, indent, firstLine: -INDEX_INDENT, indentRight: keep || undefined });
   });
-  const lay = layoutText({ runs, paras, justify: 'left', wrap, boxes: true }, st.size, measure);
+  const lay = layoutText({ runs, paras, justify: 'left', wrap, boxes: true, ...(defaultTab ? { defaultTab } : {}) }, st.size, measure);
   if (!right) return lay.lines;
   const unit = '. ';
   const unitW = measure(unit, st.size, family, '');

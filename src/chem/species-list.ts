@@ -20,13 +20,31 @@ export interface SpeciesEntry {
    * labels, NO2 is nitrogen dioxide or a nitro group, Tr is the trityl group).
    */
   needsSign?: boolean;
+  /**
+   * Shown as a warning on a text box read as this entry, after its name ("…, which is
+   * antiaromatic: …"): for ions that exist but are seldom what is meant.
+   */
+  caution?: string;
 }
 
 const ARF = 'c1cc(C(F)(F)F)cc(C(F)(F)F)c1';
 const C6F5 = 'c1c(F)c(F)c(F)c(F)c1F';
 const PH = 'c1ccccc1';
 
-/** Counterions and other common ions. */
+/** The caution for a 4n π-electron ring ion (C₅H₅⁺, C₇H₇⁻). */
+const ANTIAROMATIC = (pi: number) => `which is antiaromatic (${pi} π electrons in its ring), so it is seldom what is meant: check its charge`;
+
+/**
+ * The caution for the trityl anion (Ph₃C⁻), or undefined to read it without one. It is a real
+ * carbanion, not antiaromatic (its charged carbon is not in a ring): triphenylmethylsodium,
+ * Org. Synth. 1939, 19, 83, https://doi.org/10.15227/orgsyn.019.0083.
+ */
+const TRITYL_ANION_CAUTION: string | undefined = undefined;
+
+/**
+ * Counterions and other common ions. A name can be here twice with charges of opposite signs
+ * (NO₂⁺ nitronium, NO₂⁻ nitrite); a charge written is read only as an entry of its own sign.
+ */
 const IONS: SpeciesEntry[] = [
   // weakly coordinating anions
   { names: ['BF4'], smiles: 'F[B-](F)(F)F', name: 'tetrafluoroborate', kind: 'anion' },
@@ -48,6 +66,13 @@ const IONS: SpeciesEntry[] = [
   { names: ['OBz', 'BzO', 'PhCO2'], smiles: '[O-]C(=O)c1ccccc1', name: 'benzoate', kind: 'anion', needsSign: true },
   { names: ['NO3'], smiles: '[O-][N+](=O)[O-]', name: 'nitrate', kind: 'anion' },
   { names: ['NO2'], smiles: '[O-]N=O', name: 'nitrite', kind: 'anion', needsSign: true },
+  // Ph3C⁻, C19H15⁻, PubChem CID 5247854: https://pubchem.ncbi.nlm.nih.gov/compound/5247854
+  { names: ['Ph3C', 'Tr', 'Trt', 'CPh3'], smiles: `[C-](${PH})(${PH})${PH}`, name: 'trityl anion (triphenylmethanide)', kind: 'anion', needsSign: true, caution: TRITYL_ANION_CAUTION },
+  // C5H5⁻, PubChem CID 3490527 (cyclopentadienide): https://pubchem.ncbi.nlm.nih.gov/compound/3490527
+  { names: ['C5H5'], smiles: '[CH-]1C=CC=C1', name: 'cyclopentadienide', kind: 'anion', needsSign: true },
+  // C7H7⁻, PubChem CID 21599263: https://pubchem.ncbi.nlm.nih.gov/compound/21599263; 8 π electrons,
+  // antiaromatic: https://chem.libretexts.org/Bookshelves/Organic_Chemistry/Supplemental_Modules_(Organic_Chemistry)/Arenes/Properties_of_Arenes/Aromaticity/Aromaticity/Aromatic_Ions_and_Antiaromaticity
+  { names: ['C7H7'], smiles: '[CH-]1C=CC=CC=C1', name: 'cycloheptatrienyl anion', kind: 'anion', needsSign: true, caution: ANTIAROMATIC(8) },
   { names: ['HSO4'], smiles: 'OS(=O)(=O)[O-]', name: 'hydrogen sulfate', kind: 'anion' },
   { names: ['SO4'], smiles: '[O-]S(=O)(=O)[O-]', name: 'sulfate', kind: 'anion' },
   { names: ['SO3'], smiles: '[O-]S([O-])=O', name: 'sulfite', kind: 'anion', needsSign: true },
@@ -89,6 +114,13 @@ const IONS: SpeciesEntry[] = [
   { names: ['EMIM', 'emim', '[emim]', 'C2mim'], smiles: 'CCn1cc[n+](C)c1', name: '1-ethyl-3-methylimidazolium', kind: 'cation' },
   { names: ['Ph3C', 'Tr', 'Trt', 'CPh3'], smiles: `[C+](${PH})(${PH})${PH}`, name: 'trityl cation', kind: 'cation', needsSign: true },
   { names: ['C7H7'], smiles: '[CH+]1C=CC=CC=C1', name: 'tropylium', kind: 'cation', needsSign: true },
+  // C5H5⁺, PubChem CID 11966287 (cyclopentadienylium): https://pubchem.ncbi.nlm.nih.gov/compound/11966287; 4 π
+  // electrons, antiaromatic: https://chem.libretexts.org/Bookshelves/Organic_Chemistry/Supplemental_Modules_(Organic_Chemistry)/Arenes/Properties_of_Arenes/Aromaticity/Aromaticity/Aromatic_Ions_and_Antiaromaticity
+  { names: ['C5H5'], smiles: '[CH+]1C=CC=C1', name: 'cyclopentadienyl cation', kind: 'cation', needsSign: true, caution: ANTIAROMATIC(4) },
+  // NO2⁺, PubChem CID 3609161 (nitronium): https://pubchem.ncbi.nlm.nih.gov/compound/3609161
+  { names: ['NO2'], smiles: 'O=[N+]=O', name: 'nitronium', kind: 'cation', needsSign: true },
+  // NO⁺, PubChem CID 84878 (nitrosonium): https://pubchem.ncbi.nlm.nih.gov/compound/84878
+  { names: ['NO'], smiles: 'N#[O+]', name: 'nitrosonium', kind: 'cation', needsSign: true },
   { names: ['Fc', 'Cp2Fe', 'FeCp2'], smiles: '[Fe+3].[CH-]1C=CC=C1.[CH-]1C=CC=C1', name: 'ferrocenium', kind: 'cation', needsSign: true },
 ];
 

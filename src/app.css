@@ -2202,7 +2202,6 @@ body.mode-window .cr-warnings .cr-ok { color: #7ddc9a; }
 .df-opts { gap: 12px; padding-left: 22px; }
 .df-look { flex-wrap: wrap; padding-left: 22px; }
 .df-look button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.df-hint { margin: 0; padding-left: 22px; font-size: var(--fs-xs); }
 
 /* Arrange > 3-D Rotation: angles on sliders, the drawing turning live behind an undimmed backdrop */
 dialog.turn3d-dialog { width: min(94vw, 360px); margin: 64px 16px auto auto; }
@@ -2525,6 +2524,7 @@ dialog.slide-refs-dialog, dialog.insert-refs-dialog { width: min(94vw, 640px); }
 .compound-table td:nth-child(3) { width: 34%; }
 .compound-pic { display: block; max-width: 96px; max-height: 56px; }
 .compound-pic.large { max-width: 100%; max-height: 160px; margin: 0 auto; }
+.compound-pic-cell { height: 60px; }
 .compound-files { list-style: none; margin: 0 0 6px; padding: 0; max-height: 22vh; overflow: auto; font-size: var(--fs-sm); }
 .compound-files li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; border-top: 1px solid var(--line); }
 .find-table td:nth-child(5) { font-size: var(--fs-xs, 11px); max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5931,6 +5931,8 @@ dialog.tabs-dialog { width: min(94vw, 440px); }
 .tabs-left { display: flex; flex-direction: column; gap: 4px; }
 .tabs-pos { display: flex; flex-direction: column; gap: 3px; }
 .tabs-pos > input { width: 100%; box-sizing: border-box; }
+.tabs-default { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
+.tabs-default > input { width: 100%; box-sizing: border-box; }
 .tabs-list { width: 100%; min-height: 8em; font: inherit; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); }
 .tabs-right fieldset { border: 1px solid var(--line); border-radius: var(--r-control); margin: 0 0 8px; padding: 4px 10px 6px; }
 .tabs-right legend { padding: 0 4px; color: var(--muted); font-size: var(--fs-sm); }

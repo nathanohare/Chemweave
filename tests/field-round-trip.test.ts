@@ -208,6 +208,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     variable: { v: true, with: (i) => ({ multi: [i.a1, i.a3] }) },
     // (a ring has three atoms at least: the reader takes no shorter one)
     ringOf: { v: (i) => [i.a1, i.a2, i.a3], with: (i) => ({ multi: [i.a1, i.a3], variable: true }) },
+    turnMorph: { v: (i) => ({ pairs: [[i.a1, i.a3]], exact: true }) },
   },
   Bond: {
     order: { v: 2 },
@@ -375,6 +376,9 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     link: { v: 'https://example.org/', with: GEO },
     zoom: { v: { to: 'slide-2' } },
     crop: { v: { l: 0.1, t: 0.1, r: 0.1, b: 0.1 }, with: { kind: 'picture', src: PNG1 } },
+    // (a picture flipped across, a design shape flipped up and down: boxes and ovals look the same flipped)
+    flipH: { v: true, with: { kind: 'picture', src: PNG1 } },
+    flipV: { v: true, with: { kind: 'geo', geo: 'rtTriangle' } },
     phPic: { v: 1, with: { kind: 'picture', src: PNG1 } },
     look: { v: { line: 2, lineColor: '#ff0000' }, with: { kind: 'picture', src: PNG1 } },
     fx: { v: { bright: 0.2 }, with: { kind: 'picture', src: PNG1 } },
@@ -439,6 +443,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   ElectronCountSettings: { types: { v: { Cl: 'L', PPh3: 'L2X' } } },
   Frame: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, arrows: { v: (i) => [i.arrow] }, captions: { v: [] }, shapes: { v: (i) => [i.shape] } },
   HighlightStyle: { pattern: { v: 'crosshatch' } },
+  StereoLabel: { typedOver: { v: { text: '(S)', fromFile: true } } },
   MadeLabel: { runs: { v: [{ text: 'OMe', bold: true }] } },
   MorphStep: { pairs: { v: (i) => [[i.a1, i.a3]] }, shifts: { v: (i) => [[i.a1, i.a2, i.a3]] }, slides: { v: (i) => [[[i.a1, i.a2], [i.a3, i.a2]]] } },
   OrbitalTag: { colours: { v: ['#ff0000', '#0000ff'] } },

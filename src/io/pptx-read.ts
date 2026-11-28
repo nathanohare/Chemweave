@@ -149,6 +149,16 @@ interface Xf { sx: number; sy: number; tx: number; ty: number }
 const IDENTITY: Xf = { sx: 1, sy: 1, tx: 0, ty: 0 };
 const apply = (t: Xf, x: number, y: number): Vec => ({ x: t.tx + t.sx * x, y: t.ty + t.sy * y });
 
+/** An xsd:boolean attribute's value: on for "1" and "true". */
+const isOn = (v: string | null): boolean => v === '1' || v === 'true';
+
+/** A shape's flips (PowerPoint's flipH and flipV on its a:xfrm), as Shape.flipH and flipV. */
+const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | 'flipV'> => ({ ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
+
+/** Shapes that look the same flipped either way (a flip of one changes nothing to warn of). */
+const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
+const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
+
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
 function boxOf(xfrmEl: Element | null, t: Xf): (Rect & { rot: number; flipH: boolean; flipV: boolean }) | null {
   const off = kid(xfrmEl, 'off'), ext = kid(xfrmEl, 'ext');
@@ -158,7 +168,8 @@ function boxOf(xfrmEl: Element | null, t: Xf): (Rect & { rot: number; flipH: boo
   return {
     x1: a.x, y1: a.y, x2: a.x + w, y2: a.y + h,
     rot: Number(xfrmEl!.getAttribute('rot') ?? 0) / 60000,
-    flipH: xfrmEl!.getAttribute('flipH') === '1', flipV: xfrmEl!.getAttribute('flipV') === '1',
+    // (xsd:boolean: "1" or "true")
+    flipH: isOn(xfrmEl!.getAttribute('flipH')), flipV: isOn(xfrmEl!.getAttribute('flipV')),
   };
 }
 
@@ -342,24 +353,39 @@ class Reader {
   /** Each slide's mark as a keyframe's slide of a canvas slide (null for other slides), by its place. */
   private partsRead: (PartRead | null)[] = [];
 
+  /** Slide, layout and master parts read so far (each is read once, not again for every slide that uses it). */
+  private parts = new Map<string, Part | null>();
+
   private part(path: string | null): Part | null {
     if (!path) return null;
+    if (this.parts.has(path)) return this.parts.get(path)!;
     const doc = this.r.xml(path);
-    if (!doc) return null;
-    const cSld = kids(doc.documentElement).find((k) => k.localName === 'cSld') ?? null;
-    return { path, doc, tree: kid(cSld, 'spTree') };
+    const cSld = doc ? kids(doc.documentElement).find((k) => k.localName === 'cSld') ?? null : null;
+    const got = doc ? { path, doc, tree: kid(cSld, 'spTree') } : null;
+    this.parts.set(path, got);
+    return got;
   }
+
+  /** Each tags part's tags, read once (a shape's are asked for several times). */
+  private tagParts = new Map<string, Record<string, string> | null>();
 
   private tagsOf(from: string, holder: Element | null): Record<string, string> {
     const out: Record<string, string> = {};
     for (const t of kids(kid(holder, 'custDataLst'), 'tags')) {
       const rel = this.r.rels(from).get(rAttr(t, 'id') ?? '');
-      const doc = rel ? this.r.xml(rel.target) : null;
-      if (!doc) continue;
-      const raw: Record<string, string> = {};
-      for (const tag of Array.from(doc.getElementsByTagNameNS(NS.p, 'tag'))) raw[tag.getAttribute('name') ?? ''] = tag.getAttribute('val') ?? '';
-      // long values written in pieces, joined again
-      Object.assign(out, joinTagPieces(raw, () => this.warnings.add(CUT_TAG_WARNING)));
+      if (!rel) continue;
+      let got = this.tagParts.get(rel.target);
+      if (got === undefined) {
+        const doc = this.r.xml(rel.target);
+        if (doc) {
+          const raw: Record<string, string> = {};
+          for (const tag of Array.from(doc.getElementsByTagNameNS(NS.p, 'tag'))) raw[tag.getAttribute('name') ?? ''] = tag.getAttribute('val') ?? '';
+          // long values written in pieces, joined again
+          got = joinTagPieces(raw, () => this.warnings.add(CUT_TAG_WARNING));
+        } else got = null;
+        this.tagParts.set(rel.target, got);
+      }
+      if (got) Object.assign(out, got);
     }
     // a value PowerPoint cut short (one written whole by an older version, before long ones were written in pieces)
     if (Object.values(out).some(tagLooksCut)) this.warnings.add(CUT_TAG_WARNING);
@@ -423,7 +449,7 @@ class Reader {
     const joined = joinCanvases(slides, this.partsRead, this.options.edited ?? 'canvas');
     slides = joined.slides;
     const place = (k: number) => (k < 0 ? k : joined.place[k] ?? k);
-    placeSlideLinks(slides, new Map([...this.slideIds].map(([id, k]) => [id, place(k)])));
+    placeSlideLinks(slides, new Map([...this.slideIds].map(([id, k]) => [id, place(k)])), place);
     // the slides' ids in the file (as PowerPoint's sections name them)
     const sldIds = kids(kid(root, 'sldIdLst'), 'sldId').filter((x) => { const t = rels.get(rAttr(x, 'id') ?? '')?.target; return !!t && this.r.has(t); }).map((x) => x.getAttribute('id') ?? '');
     let sections = readSections(root, sldIds);
@@ -1583,12 +1609,15 @@ class Reader {
       if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms)) plate = { ...got, w: at.x2 - at.x1, h: at.y2 - at.y1 };
     } catch { plate = undefined; }
     if (plate) { img.src = crystalSrc(plate.crystal!, plate.w, plate.h); img.px = { w: Math.round(plate.w), h: Math.round(plate.h) }; img.crop = undefined; }
+    // (a crystal structure, drawn again from its data, a video and a zoom come in the way up they were saved)
+    const mirrored = !plate && !video && !(zoom && click);
     doc.addShape({
       ...(plate ? { plate } : {}),
       kind: 'picture', x1: at.x1, y1: at.y1, x2: at.x2, y2: at.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...(look && Object.keys(look).length ? { look } : {}), ...(fx ? { fx } : {}), ...(video ? { video } : {}), ...(alt ? { alt } : {}),
       ...(phPic !== undefined && !video ? { phPic } : {}),
-      ...(click ? { link: click } : {}), ...(zoom && click ? { zoom } : {}), ...turn(box),
+      ...(click ? { link: click } : {}), ...(zoom && click ? { zoom } : {}), ...turn(box), ...(mirrored ? flips(box) : {}),
     });
+    if (!mirrored && (box.flipH || box.flipV)) this.warnings.add(FLIP_WARNING);
   }
 
   /**
@@ -1842,7 +1871,8 @@ class Reader {
     const match = (tree: Element | null, byIdx: boolean) => kids(tree, 'sp').find((sp) => {
       const p = phOf(sp);
       if (!p) return false;
-      if (byIdx && ph.idx !== null && p.idx === ph.idx) return true;
+      // first by its idx alone (Two Content's two type-less placeholders, idx 1 and 2), then by its type
+      if (byIdx) return ph.idx !== null && p.idx === ph.idx;
       return isTitle(ph.type) ? isTitle(p.type) : p.type === ph.type || (ph.type === 'subTitle' && p.type === 'body' && !byIdx) || (isBody(ph.type) && p.type === 'body' && !byIdx);
     });
     const l = match(layout?.tree ?? null, true) ?? match(layout?.tree ?? null, false);
@@ -1888,6 +1918,9 @@ class Reader {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
       }
     }
+    // (design shapes are mirrored as PowerPoint flips them; what else comes in here isn't: said so,
+    // unless it comes in as a plain box, which looks the same either way: a snipped box's corner isn't drawn)
+    if ((box.flipH || box.flipV) && !FLIP_SAME.has(prst) && !PLAIN_PRST.has(prst)) this.warnings.add(FLIP_WARNING);
     const hasText = !!this.plain(sp).trim();
     if (!ph && !hasText && this.ourShape(s.path, sp, spPr, { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, ...turn(box) }, doc)) return;
     if (!ph) {
@@ -2027,7 +2060,7 @@ class Reader {
     return true;
   }
 
-  private geoShape(sp: Element, spPr: Element | null, prst: string, box: Rect & { rot: number }, tag: string | undefined, doc: Doc, from: string): boolean {
+  private geoShape(sp: Element, spPr: Element | null, prst: string, box: Rect & { rot: number; flipH: boolean; flipV: boolean }, tag: string | undefined, doc: Doc, from: string): boolean {
     let saved: { s: Partial<Shape>; plain: string; sid?: unknown; pr?: { g?: unknown; l?: unknown; t?: unknown } } | null = null;
     try { saved = tag ? JSON.parse(tag) : null; } catch { saved = null; }
     const where = { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, rot: turn(box).rot };
@@ -2051,7 +2084,7 @@ class Reader {
       const geo = GEO_BY_PRST.get(prst) ?? outline;
       if (!geo) return null;
       const look = this.look(sp, spPr);
-      const sh: Omit<Shape, 'id'> = { kind: 'geo', geo, ...where, color: look.line ?? look.fill ?? '#000000' };
+      const sh: Omit<Shape, 'id'> = { kind: 'geo', geo, ...where, ...flips(box), color: look.line ?? look.fill ?? '#000000' };
       // its adjust values (corner size, head length...), kept to write back while it is the same preset
       const gds = kids(kid(spPr, 'prstGeom', 'avLst'), 'gd').filter((g) => /^[A-Za-z0-9]+$/.test(g.getAttribute('name') ?? '') && /^val -?\d+$/.test(g.getAttribute('fmla') ?? ''));
       const named = new Map<string, string>();
@@ -2105,6 +2138,10 @@ class Reader {
       let sh: Omit<Shape, 'id'> | null = dragged ? null : theirGeom;
       if (!sh) {
         sh = { ...saved.s, ...where, kind: 'geo' } as Omit<Shape, 'id'>;
+        // (flipped as PowerPoint has it now)
+        delete sh.flipH;
+        delete sh.flipV;
+        Object.assign(sh, flips(box));
         if (dragged) { if (theirGeom!.adjust) sh.adjust = theirGeom!.adjust; else delete sh.adjust; }
         // its fill, outline or effects changed in PowerPoint: PowerPoint's look, the rest as saved
         const theirs = typeof pr?.l === 'string' && pr.l !== spPrPrint(spPr, 'look', kid(sp, 'style')) ? native(saved.s.geo) : null;
@@ -2192,7 +2229,8 @@ class Reader {
     if (sh) {
       out.shadow = true;
       const n = (a: string) => Number(sh.getAttribute(a) ?? 0);
-      out.shadowSize = +(fromEmu(String(n('dist'))) || 3).toFixed(2);
+      // (dist is 0 when not given, ECMA-376 part 1, 20.1.8.49: a centred shadow, not one 3 pt off)
+      out.shadowSize = +fromEmu(String(n('dist'))).toFixed(2);
       const blur = fromEmu(String(n('blurRad')));
       if (blur) out.shadowBlur = +blur.toFixed(2);
       out.shadowAngle = Math.round(n('dir') / 60000) % 360;
@@ -3012,15 +3050,31 @@ const dropUndefined = (r: TextRun): Partial<TextRun> => Object.fromEntries(Objec
  * Links to slides as their places (#slide-n=2): links PowerPoint made are read that way, and links
  * kept in our own tags name the slide's id when it was saved (#slide=7), turned into its place here.
  */
-function placeSlideLinks(slides: PptxSlide[], ids: Map<number, number>): void {
-  for (const s of slides) {
-    const json = JSON.stringify(s.contents);
-    if (!json.includes('"#slide=')) continue;
-    s.contents = JSON.parse(json.replace(/"#slide=(\d+)"/g, (all, id) => {
-      const i = ids.get(Number(id));
-      return i === undefined || i < 0 ? all : `"#slide-n=${i}"`;
-    }));
+function placeSlideLinks(slides: PptxSlide[], ids: Map<number, number>, place: (k: number) => number = (k) => k): void {
+  const fix = (v: string): string | null => {
+    // a link PowerPoint made, by its slide's place in the file: its place once canvases' keyframe slides are one
+    const n = /^#slide-n=(\d+)$/.exec(v);
+    if (n) { const i = place(Number(n[1])); return i < 0 || i === Number(n[1]) ? null : `#slide-n=${i}`; }
+    const m = /^#slide=(\d+)$/.exec(v);
+    const i = m ? ids.get(Number(m[1])) : undefined;
+    return i === undefined || i < 0 ? null : `#slide-n=${i}`;
+  };
+  // (looked for value by value, not by writing out the slide, pictures and all, as one string)
+  for (const s of slides) s.contents = relink(s.contents, fix) as Contents;
+}
+
+/** A value with each text in it that `fix` changes (links to slides) changed, copied only where something changed. */
+function relink(v: unknown, fix: (s: string) => string | null): unknown {
+  if (typeof v === 'string') return v.startsWith('#slide') ? fix(v) ?? v : v;
+  if (!v || typeof v !== 'object') return v;
+  if (Array.isArray(v)) {
+    let out: unknown[] | null = null;
+    v.forEach((x, i) => { const y = relink(x, fix); if (y !== x) (out ??= v.slice())[i] = y; });
+    return out ?? v;
   }
+  let out: Record<string, unknown> | null = null;
+  for (const [k, x] of Object.entries(v)) { const y = relink(x, fix); if (y !== x) (out ??= { ...(v as Record<string, unknown>) })[k] = y; }
+  return out ?? v;
 }
 
 function merge(runs: TextRun[]): TextRun[] {
@@ -3146,7 +3200,8 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
       ...(keep.anims?.length ? { anims: keep.anims } : {}),
       ...(keep.transition ? { transition: keep.transition } : {}), ...(keep.background ? { background: keep.background } : {}),
       ...(keep.hideGraphics ? { hideGraphics: true } : {}), ...(keep.hidden ? { hidden: true } : {}),
-      ...(s.comments?.length ? { comments: s.comments } : {}), ...(s.hf ? { hf: s.hf } : {}),
+      // (the comments on every keyframe slide of the canvas)
+      ...(slides.slice(i, j).some((x) => x.comments?.length) ? { comments: slides.slice(i, j).flatMap((x) => x.comments ?? []) } : {}), ...(s.hf ? { hf: s.hf } : {}),
     });
     i = j;
   }
@@ -3382,7 +3437,7 @@ function roundRadius(spPr: Element | null, box: Pick<Shape, 'x1' | 'y1' | 'x2' |
 // (every field of Shape but those is listed, so a field added to Shape must be added here too)
 const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'name' | 'hidden' | 'ring' | 'pin' | 'frame'>]-?: 'number' | 'string' | 'boolean' | 'object' } = {
   piece: 'number', ppt: 'boolean', grp: 'number', grpPath: 'object', grpName: 'string', stack: 'number', poly: 'object', geo: 'string', adjust: 'object', orbital: 'string', orb: 'object',
-  text: 'object', textAlign: 'string', textValign: 'string', lineWidth: 'number', transparency: 'number', rot: 'number', dashed: 'boolean',
+  text: 'object', textAlign: 'string', textValign: 'string', lineWidth: 'number', transparency: 'number', rot: 'number', flipH: 'boolean', flipV: 'boolean', dashed: 'boolean',
   hashSpacing: 'number', dotted: 'boolean', filled: 'boolean', fill: 'string', fill2: 'string', gradAngle: 'number', gradRadial: 'boolean',
   pattern: 'string', patternColor: 'string', patternSize: 'number', patternTransparency: 'number', patternClear: 'boolean', fillColor: 'string',
   fade: 'number', rounded: 'boolean', radius: 'number', shadow: 'boolean', shadowBetween: 'boolean', shadowSize: 'number', shadowColor: 'string',

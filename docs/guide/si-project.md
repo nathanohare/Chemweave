@@ -135,7 +135,7 @@ Click **References** in the list. The **References** tab adds a reference by DOI
 
 ## Checking your data
 
-- **Warnings.** Chemweave checks every compound as you work: for example, a found HRMS mass further from the calculated one than the project's tolerance, an NMR report with no matching spectrum attached, or a fluorine in the structure with no ¹⁹F data. Click **Warnings** in the list (or **Home ▸ Warnings**) to see them all by compound. Warnings never stop you from doing anything. Dismiss one that doesn't apply, with a reason; it comes back if the data it is about changes.
+- **Warnings.** Chemweave checks every compound as you work: for example, a found HRMS mass further from the calculated one than the project's tolerance, an NMR report with no matching spectrum attached, a fluorine in the structure with no ¹⁹F data, or a page of an attached PDF that could not be drawn (the compiled SI prints a gray box saying so in its place; the warning names the file and the pages, and goes once the PDF draws). Click **Warnings** in the list (or **Home ▸ Warnings**) to see them all by compound. Warnings never stop you from doing anything. Dismiss one that doesn't apply, with a reason; it comes back if the data it is about changes.
 - **Dashboard.** Shows how complete the project is: a table of every compound with one column per field, marked filled, empty, required but empty, flagged or with a warning. Click a cell to open the compound at that field. Drag a header's right border to change its column's width (double-click it to put it back), drag a field's header to move its column, and right-click a header to show or hide columns. The **Dashboard** tab also picks the columns (**Columns…**) and filters the rows.
 - **Spelling** (**Home ▸ Spelling**, F7). Chemistry words, abbreviations such as MeOH and CDCl3, and systematic names count as spelled correctly.
 - **Manuscript Check.** Add the manuscript (PDF, Word, or a document open in Chemweave) and, best of all, its ChemDraw files saved as `.cdxml`. Chemweave compares them with the SI compound by compound: IDs, structures, yields, ee and dr, and names. Double-click a result to open the compound at the field concerned. The files are kept in the project's folder and never print; nothing is sent anywhere.
@@ -154,7 +154,7 @@ Click **References** in the list. The **References** tab adds a reference by DOI
 |---|---|
 | **Output** | Journal style (ACS, Wiley or RSC), the HRMS tolerance in ppm, and which NMR reports are added for you |
 | **Headings** | How headings are numbered |
-| **Page** | Header, footer and page numbers |
+| **Page** | Header, Footer and Page Numbers |
 | **Labels** | The words and numbering for figures, tables and schemes |
 | **Layout** | Where compound structures and figures go and how the text wraps around them |
 | **Structures** | The drawing style of structures |
