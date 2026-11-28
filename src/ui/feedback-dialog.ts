@@ -56,8 +56,11 @@ export class FeedbackDialog {
   /** Open the window; `prefill` fills in a problem report about an error (its title and details). */
   open(kind?: FeedbackKind, prefill?: Pick<Feedback, 'title' | 'extra'>): void {
     if (prefill) {
-      // an error report opens clean; the earlier draft waits until it is sent, copied or closed
-      if (!this.held) {
+      // an error report opens clean; an earlier draft with something in it waits until the report is
+      // sent, copied or closed (an empty one is just replaced, and closing keeps the report as before)
+      const earlier = this.draft;
+      const something = !!(earlier.title.trim() || earlier.details.trim() || earlier.steps?.trim() || this.file);
+      if (!this.held && something) {
         this.held = {
           draft: { ...this.draft }, withAbout: this.withAbout, extra: this.extra, withExtra: this.withExtra,
           visibility: this.visibility, file: this.file, withPicture: this.withPicture,
@@ -65,15 +68,20 @@ export class FeedbackDialog {
       }
       this.file = null;
       this.withPicture = false;
+      // (a problem report starts private, whatever the earlier draft was set to)
+      this.visibility = 'private';
       this.draft = { kind: kind ?? 'problem', title: prefill.title, details: '', steps: '' };
       this.extra = prefill.extra ?? '';
       this.withExtra = true;
     } else if (kind) this.draft.kind = kind;
     const held = this.held;
+    /** The earlier draft is back: what this window then sends or copies is no longer the draft. */
+    let swapped = false;
     /** Bring the earlier draft back (once, and only for the report this window was opened as). */
     const restore = (): void => {
       if (!held || this.held !== held) return;
       this.held = null;
+      swapped = true;
       this.draft = held.draft;
       this.withAbout = held.withAbout;
       this.extra = held.extra;
@@ -319,7 +327,8 @@ export class FeedbackDialog {
     show();
 
     const close = () => { read(); if (d.open) d.close(); };
-    const sent = () => { this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
+    // (a report that is still sending when the window is closed leaves the earlier draft, now back, alone)
+    const sent = () => { if (swapped) return; this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
     const openOnGitHub = (f: Feedback): void => {
       const issue = feedbackIssue(f);
       const { url, cut } = issueUrl(issue);

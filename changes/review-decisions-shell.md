@@ -1,6 +1,6 @@
 Fixed: Help: reporting an error from its notice no longer throws away feedback you had written but not sent. The problem report starts clean, and your earlier text is back when the report is sent, copied or closed.
 Changed: Canvas: a damaged CDXML file (cut off by a failed copy, say) now says it is damaged and asks Cancel or Open Anyway. Open Anyway shows what could be read as a new, unsaved drawing named "(Recovered)", with a warning that it is incomplete; Save asks for a new name, so it can't replace the original by accident.
 Changed: Canvas ▸ 3-D Model ▸ Export ▸ Gaussian/ORCA Input…: picking the other program changes the Method box at once to that program's usual method, so you see the change before you save. A method typed in the wrong program's spelling is still swapped when saving, with a message.
-Changed: Style: the first choice in every color menu is called Automatic, as in Office.
+Changed: Style: the first choice in every color menu is called Automatic.
 Changed: Document: the figure commands are named alike everywhere (right-click menu, Keyboard Shortcuts and Search): Convert Structure to Figure, Convert Figure to Structure and Convert All Structures to Figures…
-Changed: Document: Convert All Structures to Figures… moved from the right-click menu to the Insert tab (Chemistry group), since it works on the whole document.
+Changed: Document: Convert All Structures to Figures… moved from the right-click menu to the Insert tab (Chemistry group, All Structures to Figures), since it works on the whole document. The bar that offers figures on opening a file now says Convert to Figures.

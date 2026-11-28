@@ -22,7 +22,7 @@ Other ways to send it, on the left of the buttons:
 - **Email…** opens your email program with the feedback filled in.
 - **Copy Text** copies the same text so you can paste it into an email or a message, for example to whoever looks after Chemweave in your lab.
 
-Nothing leaves your computer until you click **Send** (or submit it yourself on GitHub or in your email). If you close the window by mistake, what you wrote is still there the next time you open it (until you quit Chemweave). A problem report opened from an error notice (below) starts clean and keeps what you had written aside: when that report is sent, copied or closed, your earlier text is back the next time you open **Send Feedback**.
+Nothing leaves your computer until you click **Send** (or submit it yourself on GitHub or in your email). If you close the window by mistake, what you wrote is still there the next time you open it (until you quit Chemweave). A problem report opened from an error notice (below) starts clean, and private. If you had written something else, it is put aside: when that report is sent, copied or closed, your earlier text is back the next time you open **Send Feedback**. If you hadn't, closing the report by mistake keeps it, as above.
 
 ## When something goes wrong
 

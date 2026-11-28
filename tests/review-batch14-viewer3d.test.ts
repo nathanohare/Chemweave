@@ -153,7 +153,29 @@ describe('F181: a method spelled for the other program is swapped', () => {
     expect(method.value).toBe(QM_METHODS.gaussian[0]);
     method.value = 'G4';
     pick('orca');
+    // (each program's box comes back as it was left)
+    expect(method.value).toBe('PBE0 D3BJ def2-QZVP');
+    pick('gaussian');
     expect(method.value).toBe('G4');
+  });
+
+  it('going back to a program brings back the method that was in the box for it', async () => {
+    const { method, pick } = await openQm();
+    method.value = 'PBE0 D3BJ def2-QZVP';
+    pick('gaussian');
+    expect(method.value).toBe(QM_METHODS.gaussian[0]);
+    method.value = 'M062X/def2TZVP';
+    pick('orca');
+    expect(method.value).toBe('PBE0 D3BJ def2-QZVP');
+    pick('gaussian');
+    expect(method.value).toBe('M062X/def2TZVP');
+    // a method kept for a program but spelled for the other one is not brought back
+    pick('orca');
+    method.value = 'B3LYP/6-31G(d)';
+    pick('gaussian');
+    expect(method.value).toBe('M062X/def2TZVP');
+    pick('orca');
+    expect(method.value).toBe(QM_METHODS.orca[0]);
   });
 
   it('a method typed in the other program\'s spelling after the program is picked is still swapped at save, with a message', async () => {

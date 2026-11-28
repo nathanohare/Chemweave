@@ -23,7 +23,8 @@ const bytes = (s: string) => new TextEncoder().encode(s);
 /** Cut off inside the third atom's tag. */
 const cut = whole.slice(0, whole.indexOf('<n id="4"') + 12);
 
-function setup(answer?: 'cancel' | 'open') {
+function setup(first?: 'cancel' | 'open') {
+  const answer = { now: first };
   const asked: string[] = [];
   const remembered: string[] = [];
   const opened: unknown[] = [];
@@ -35,11 +36,11 @@ function setup(answer?: 'cancel' | 'open') {
     documents: { read: async () => { throw new Error('no documents'); }, write: async () => new Uint8Array() },
     remember: (p) => remembered.push(p),
     opened: (t) => opened.push(t),
-    ...(answer ? { damagedFile: async (n: string) => { asked.push(n); return answer; } } : {}),
+    ...(first ? { damagedFile: async (n: string) => { asked.push(n); return answer.now!; } } : {}),
   };
   const host = new Doc();
   const ws = new Workspace(host, hooks);
-  return { ws, host, hooks, asked, remembered, opened };
+  return { ws, host, hooks, asked, remembered, opened, answer };
 }
 
 describe('reading what can be read of a damaged CDXML file', () => {
@@ -63,6 +64,18 @@ describe('reading what can be read of a damaged CDXML file', () => {
     expect(r.doc.atoms.size).toBe(2);
     expect(r.stats.damaged).toBe(true);
   });
+  it('a damaged value, entity or stray "<" in what is read ends it there, not in a refusal', () => {
+    const at = (bad: string) => readCdxml(whole.replace('<n id="4" p="50 10"/>', bad), { damaged: 'open' });
+    // NULs inside an attribute value
+    expect(at('<n id="4" p="50\0\0\0 10"/>').doc.atoms.size).toBe(2);
+    // an entity that is not one, in an attribute and in text
+    expect(at('<n id="4" p="50 10" Foo="&bogus;"/>').doc.atoms.size).toBe(2);
+    expect(at('<n id="4" p="50 10"><t><s>a &bogus; b</s></t></n>').doc.atoms.size).toBe(3);  // (the atom before the bad text is kept)
+    // a "<" in text that begins no tag
+    expect(at('<n id="4" p="50 10"/>a < b<n id="5" p="70 10"/>').doc.atoms.size).toBe(3);
+    expect(at('a < b<n id="5" p="70 10"/>').doc.atoms.size).toBe(2);
+    for (const bad of ['<n id="4" p="50\0\0\0 10"/>', '<n id="4" Foo="&bogus;"/>', 'a < b']) expect(at(bad).stats.damaged).toBe(true);
+  });
   it('a closing tag that does not match ends what is read', () => {
     const r = readCdxml(whole.replace('<n id="4" p="50 10"/>', '</page><n id="4" p="50 10"/>'), { damaged: 'open' });
     expect(r.doc.atoms.size).toBe(2);
@@ -74,6 +87,9 @@ describe('reading what can be read of a damaged CDXML file', () => {
   it('the readable start has its open elements closed', () => {
     expect(readableStart(cut)).toBe(`${head}<n id="2" p="10 10"/><n id="3" p="30 10"/></fragment></page></CDXML>`);
     expect(readableStart('hello')).toBeNull();
+    // with a test of what reads, the longest start that reads
+    const reads = (c: string) => !new DOMParser().parseFromString(c, 'application/xml').getElementsByTagName('parsererror').length;
+    expect(readableStart(whole.replace('<n id="4" p="50 10"/>', '<n id="4" Foo="&bogus;"/>'), reads)).toBe(`${head}<n id="2" p="10 10"/><n id="3" p="30 10"/></fragment></page></CDXML>`);
   });
 });
 
@@ -101,7 +117,7 @@ describe('File ▸ Open on a damaged CDXML file', () => {
   });
 
   it('Open Anyway opens what could be read as a new unsaved drawing, with a warning, that Save does not write over the file', async () => {
-    const { ws, host, hooks, remembered, opened } = setup('open');
+    const { ws, host, hooks, remembered, opened, asked, answer } = setup('open');
     errors.length = 0;
     expect(await ws.openBytes(bytes(cut), 'damaged.cdxml', { kind: 'path', path: file })).toBe(true);
     const t = ws.active;
@@ -121,8 +137,21 @@ describe('File ▸ Open on a damaged CDXML file', () => {
     expect(said).toMatch(/Save asks for a new name/);
     expect(errors).toEqual([]);
     // opening the same file again asks again (it is not the open tab's file)
-    const again = setup('cancel');
-    expect(await again.ws.openBytes(bytes(cut), 'damaged.cdxml', { kind: 'path', path: file })).toBe(false);
+    // (answering Cancel this time: the first tab is not "this file's tab", so the question comes again)
+    const n = ws.tabs.length;
+    answer.now = 'cancel';
+    expect(await ws.openBytes(bytes(cut), 'damaged.cdxml', { kind: 'path', path: file })).toBe(false);
+    expect(asked).toEqual(['damaged.cdxml', 'damaged.cdxml']);
+    expect(ws.tabs.length).toBe(n);
+  });
+
+  it('Open Anyway says what could not be shown, as a whole file does', async () => {
+    const { ws, hooks } = setup('open');
+    const link = cut.replace('<n id="3"', '<n id="9" NodeType="LinkNode" p="20 10"/><n id="3"');
+    await ws.openBytes(bytes(link), 'damaged.cdxml', { kind: 'path', path: file });
+    const said = (hooks.flash as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join('\n');
+    expect(said).toMatch(/Not shown yet: 1 LinkNode node/);
+    expect(said).toMatch(/incomplete/);
   });
 
   it('a whole file opens as before, with no question', async () => {

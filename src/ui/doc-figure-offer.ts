@@ -1,7 +1,7 @@
 // Opening a document whose structures aren't figures yet: a bar over the pages offers to make
-// them figures. Make Figures shows first how they would be grouped (structures side by side in
+// them figures. Preview Figures shows first how they would be grouped (structures side by side in
 // one line make one figure), each figure's area drawn on the page: drag its edges or corners
-// to change it, or click its label to leave it out. Nothing changes until Make Figures.
+// to change it, or click its label to leave it out. Nothing changes until Convert to Figures.
 
 import type { Rect } from '../geom';
 import type { DocFile } from '../document/doc-file';
@@ -172,7 +172,7 @@ export class FigureOffer {
   private dontAsk(f: DocFile): void {
     this.close();
     if (!f.t.noFigureOffer) this.hooks.apply({ ...f.t, noFigureOffer: true }, 'Don\'t ask about figures');
-    this.hooks.flash('This file won\'t ask again (saved with it). Use Insert ▸ Convert All Structures to Figures… later, or turn the offer off for every file in Settings ▸ Preferences.');
+    this.hooks.flash('This file won\'t ask again (saved with it). Use Insert ▸ All Structures to Figures later, or turn the offer off for every file in Settings ▸ Preferences.');
   }
 
   /** Convert All Structures to Figures… (from the ribbon): the preview straight away. */
@@ -190,7 +190,7 @@ export class FigureOffer {
     this.paint();
     const n = this.proposals.length;
     this.show(`${n === 1 ? 'One figure' : `${n} figures`}, as shown. Drag a figure's edges or corners to change its area; click its label to leave it out or restore it.`, [
-      ['Make Figures', () => void this.accept(), true],
+      ['Convert to Figures', () => void this.accept(), true],
       ['Cancel', () => this.close(), false],
     ]);
   }

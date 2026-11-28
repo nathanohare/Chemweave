@@ -818,11 +818,21 @@ export class Viewer3d {
     const q = t.prefs.qm;
     const program: QmProgram = q.program ?? 'orca';
     const { charge, multiplicity } = chargeAndMultiplicity(m);
+    // the Method box's text for each program, while the window is open (see Method's follow)
+    const kept: Partial<Record<QmProgram, string>> = {};
+    let shown: QmProgram = program;
     const got = await ask('Gaussian/ORCA Input', [
       { name: 'program', label: 'Program', value: program, options: [{ value: 'orca', label: 'ORCA (.inp)' }, { value: 'gaussian', label: 'Gaussian (.gjf)' }] },
       { name: 'method', label: 'Method', value: q.method ?? QM_METHODS[program][0], type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian],
         // picking the other program swaps an ORCA spelling for Gaussian's usual method (and back) in the box itself; a method typed by hand after that is left alone
-        follow: (v, changed) => (changed === 'program' ? methodFor(v.program === 'gaussian' ? 'gaussian' : 'orca', v.method) : undefined), help: 'As Chemweave writes it: "B3LYP D3BJ def2-SVP" for ORCA, "B3LYP/def2SVP EmpiricalDispersion=GD3BJ" for Gaussian.' },
+        follow: (v, changed) => {
+          if (changed !== 'program') return undefined;
+          const now: QmProgram = v.program === 'gaussian' ? 'gaussian' : 'orca';
+          // (what was in the box is kept for the program it was for: going back to that program brings it back)
+          kept[shown] = v.method;
+          shown = now;
+          return methodFor(now, kept[now] ?? v.method);
+        }, help: 'As Chemweave writes it: "B3LYP D3BJ def2-SVP" for ORCA, "B3LYP/def2SVP EmpiricalDispersion=GD3BJ" for Gaussian.' },
       { name: 'job', label: 'Job', value: q.job ?? 'opt freq', options: [{ value: 'opt freq', label: 'Optimize, then frequencies' }, { value: 'opt', label: 'Optimize' }, { value: 'sp', label: 'Single point' }, { value: 'freq', label: 'Frequencies' }] },
       { name: 'solvent', label: 'Solvent (SMD)', value: q.solvent ?? '', type: 'text', placeholder: 'none (gas phase)', suggestions: ['water', 'methanol', 'acetonitrile', 'dichloromethane', 'chloroform', 'thf', 'toluene', 'dmso', 'dmf'] },
       { name: 'charge', label: 'Charge', value: String(charge), type: 'number' },

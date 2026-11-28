@@ -3111,7 +3111,7 @@ export class DocumentMode {
         return;
       }
     }
-    // Make Figures' preview: only its figures' edges and labels take clicks
+    // the figures preview: only its figures' edges and labels take clicks
     if (this.figureOffer.previewing) {
       this.figureOffer.down(p);
       this.dragging = { kind: 'offer' };

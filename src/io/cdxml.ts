@@ -83,30 +83,46 @@ export class DamagedCdxml extends Error {
 }
 
 /**
- * A damaged file's start that can be read: the text up to its last whole tag (or the first thing
- * that is not XML, or a closing tag that doesn't match), with the elements still open closed. It
- * is what a file cut off by a failed copy comes to; the part lost is gone. Null when no CDXML
- * element was begun.
+ * A damaged file's start that can be read: the text up to a whole tag (the first thing that is not
+ * XML, or a closing tag that doesn't match, ends it), with the elements still open closed. It is
+ * what a file cut off by a failed copy comes to; the part lost is gone. With `reads`, the longest
+ * start that `reads` accepts (a bad entity or stray "<" further on is left off too). Null when no
+ * CDXML element was begun, or nothing reads.
  */
-export function readableStart(text: string): string | null {
+export function readableStart(text: string, reads?: (candidate: string) => boolean): string | null {
   const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE(?:[^>[]|\[[\s\S]*?\])*>|<(\/?)([A-Za-z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+  // what XML can't hold (a stretch of NULs from a bad copy), or a "<" that begins no tag
+  const bad = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
   const open: string[] = [];
-  let kept = 0;
+  /** Where each whole tag ends, and what is open there. */
+  const steps: { end: number; open: string[] }[] = [];
   let from = 0;
   for (let m = tokens.exec(text); m; m = tokens.exec(text)) {
-    // text between tags that XML can't hold (a stretch of NULs from a bad copy) ends what can be read
-    if (/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(text.slice(from, m.index))) break;
+    const gap = text.slice(from, m.index);
+    if (bad.test(gap) || gap.includes('<') || bad.test(m[0])) break;
     from = tokens.lastIndex;
     const [, closing, name, rest] = m;
     if (name) {
       if (closing) { if (open[open.length - 1] !== name) break; open.pop(); } else if (!rest.endsWith('/')) open.push(name);
     }
-    kept = from;
+    steps.push({ end: from, open: [...open] });
     // (the drawing's own end: nothing after it is read)
     if (name === 'CDXML' && closing && !open.length) break;
   }
-  if (!text.slice(0, kept).includes('<CDXML')) return null;
-  return text.slice(0, kept) + open.reverse().map((n) => `</${n}>`).join('');
+  const at = (i: number): string => text.slice(0, steps[i].end) + [...steps[i].open].reverse().map((n) => `</${n}>`).join('');
+  // the first CDXML tag
+  const lo0 = steps.findIndex((x) => text.slice(0, x.end).includes('<CDXML'));
+  if (lo0 < 0) return null;
+  if (!reads) return at(steps.length - 1);
+  // what reads is a start of what reads (a shorter start of a start that reads still reads): look for the longest by halving
+  let lo = lo0, hi = steps.length - 1;
+  if (reads(at(hi))) return at(hi);
+  if (!reads(at(lo))) return null;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (reads(at(mid))) lo = mid; else hi = mid;
+  }
+  return at(lo);
 }
 
 /**
@@ -132,10 +148,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     else if (!text.includes('<CDXML')) throw new Error('This does not look like a CDXML file.');
     else {
       // (opened anyway: what could be read, as far as the file goes)
-      const start = opts.damaged === 'open' ? readableStart(text) : null;
-      const part = start === null ? null : parse(start);
-      if (!part || failed(part)) throw new DamagedCdxml();
-      xml = part;
+      const start = opts.damaged === 'open' ? readableStart(text, (c) => !failed(parse(c))) : null;
+      if (start === null) throw new DamagedCdxml();
+      xml = parse(start);
       damaged = true;
     }
   }

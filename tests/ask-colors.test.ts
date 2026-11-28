@@ -3,7 +3,7 @@
 // (hidden for the other looks, so the row adds no height), and their colors come back with the rest.
 
 import { describe, it, expect } from 'vitest';
-import { ask } from '../src/ui/ask';
+import { ask, askChoice } from '../src/ui/ask';
 
 // jsdom has no showModal
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
@@ -49,5 +49,17 @@ describe('a field that follows another', () => {
     expect(box.value).toBe('mine');
     d.querySelector('form')!.requestSubmit();
     expect(await got).toEqual({ kind: 'b', text: 'mine' });
+  });
+});
+
+describe('a choice window whose safe button has the focus', () => {
+  it('focuses the button marked so, not the primary one', async () => {
+    const got = askChoice('Damaged File', 'It is damaged.', [{ value: 'cancel', label: 'Cancel', focus: true }, { value: 'open', label: 'Open Anyway', primary: true }], 'cancel');
+    const d = document.querySelector('dialog.ask:last-of-type')!;
+    const [cancel, open] = [...d.querySelectorAll('button')];
+    expect(document.activeElement).toBe(cancel);
+    expect(open.className).toBe('primary');
+    cancel.click();
+    expect(await got).toBe('cancel');
   });
 });

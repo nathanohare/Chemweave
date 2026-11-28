@@ -67,14 +67,14 @@ describe('Send Feedback', () => {
 
   describe('an error report while a draft is kept', () => {
     beforeEach(() => { document.body.innerHTML = ''; });
-    function make(relay = 'https://relay.example') {
+    function make(relay = 'https://relay.example', send: () => Promise<{ number: number; visibility: 'private' | 'public' }> = async () => ({ number: 7, visibility: 'private' })) {
       const copied: string[] = [];
       const dlg = new FeedbackDialog({
         openWebPage: () => {},
         copyText: async (t) => { copied.push(t); },
         about: () => ({ Version: 'Version 1' }),
         relay,
-        send: async () => ({ number: 7, visibility: 'private' }),
+        send,
       });
       const dialog = () => document.querySelector<HTMLDialogElement>('dialog.feedback-dialog')!;
       const field = (sel: string) => dialog().querySelector<HTMLInputElement & HTMLTextAreaElement>(sel)!;
@@ -84,6 +84,7 @@ describe('Send Feedback', () => {
       dlg.open('idea');
       field('input[type=text]').value = 'Add a ring tool';
       field('textarea').value = 'A ring with seven atoms.';
+      dialog().querySelector<HTMLButtonElement>('[data-vis=public]')!.click();
       closeIt();
       return { dlg, dialog, field, copied, closeIt };
     }
@@ -143,6 +144,49 @@ describe('Send Feedback', () => {
       dlg.open();
       expect(field('input[type=text]').value).toBe('Add a ring tool');
       closeIt();
+    });
+    const visibility = () => document.querySelector('dialog.feedback-dialog [data-vis][aria-checked=true]')!.getAttribute('data-vis');
+
+    it('opens the report as private even when the earlier draft was public, and the earlier choice comes back', () => {
+      const { dlg, dialog, closeIt } = make();
+      dlg.open();
+      expect(visibility()).toBe('public');
+      closeIt();
+      dlg.open('problem', report);
+      expect(visibility()).toBe('private');
+      closeIt();
+      dlg.open();
+      expect(visibility()).toBe('public');
+      expect(dialog()).not.toBeNull();
+      closeIt();
+    });
+    it('keeps the earlier draft when the window is closed while the report is still sending', async () => {
+      let finish!: (r: { number: number; visibility: 'private' }) => void;
+      const { dlg, dialog, field, closeIt } = make('https://relay.example', () => new Promise((res) => { finish = res; }));
+      dlg.open('problem', report);
+      dialog().querySelector<HTMLFormElement>('form')!.requestSubmit();
+      await flush();
+      closeIt();
+      finish({ number: 8, visibility: 'private' });
+      await flush();
+      dlg.open();
+      expect(field('input[type=text]').value).toBe('Add a ring tool');
+      expect(field('textarea').value).toBe('A ring with seven atoms.');
+      closeIt();
+    });
+    it('keeps an error report that is closed by mistake when there was no earlier draft', () => {
+      document.body.innerHTML = '';
+      const dlg = new FeedbackDialog({ openWebPage: () => {}, copyText: async () => {}, about: () => ({ Version: 'Version 1' }), relay: 'https://relay.example' });
+      dlg.open('problem', report);
+      const dialog = () => document.querySelector<HTMLDialogElement>('dialog.feedback-dialog')!;
+      dialog().querySelector<HTMLTextAreaElement>('textarea')!.value = 'It happened while I was drawing.';
+      // Esc
+      dialog().dispatchEvent(new Event('cancel', { cancelable: true }));
+      dialog().close();
+      dlg.open();
+      expect(dialog().querySelector<HTMLInputElement>('input[type=text]')!.value).toBe('Error: boom');
+      expect(dialog().querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('It happened while I was drawing.');
+      expect(dialog().querySelector<HTMLElement>('.feedback-extra')!.hidden).toBe(false);
     });
   });
 });

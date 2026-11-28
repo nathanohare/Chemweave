@@ -50,10 +50,18 @@ describe('figure commands', () => {
     expect(group).toContain('data-doc="insert-structure"');
     expect(group).toContain('data-doc="insert-figure"');
     expect(html.slice(html.indexOf('<div class="rb-label">', at), at + 3000)).toMatch(/^<div class="rb-label">Chemistry</);
-    expect(html.slice(at, html.indexOf('</button>', at))).toContain('Convert All Structures to Figures…');
+    // the label people see (no ellipsis on a ribbon button, S90), and the full command name in its tooltip
+    const button = html.slice(at, html.indexOf('</button>', at));
+    expect(button.replace(/<svg[\s\S]*?<\/svg>/, '').replace(/<[^>]+>/g, '').replace(/^[^>]*>/, '')).toContain('All Structures to Figures');
+    expect(button).toMatch(/<\/span>All Structures to Figures$/);
+    expect(button).toContain('title="Convert All Structures to Figures…:');
   });
   it('the command still runs from the ribbon', () => {
     expect(read('src/ui/doc-mode.ts')).toContain("case 'make-figures': this.figureOffer.start(f); break;");
+  });
+  it('the messages that point to the command name the button people see', () => {
+    for (const f of ['src/ui/doc-figure-offer.ts', 'src/ui/file-types-page.ts', 'src/settings.ts']) expect(read(f), f).toContain('Insert ▸ All Structures to Figures');
+    expect(read('docs/guide/documents.md')).toContain('**All Structures to Figures**');
   });
   it('no screen or guide page still uses the old names', () => {
     for (const f of ['src/ui/doc-mode.ts', 'src/ui/doc-figure-offer.ts', 'src/ui/file-types-page.ts', 'src/settings.ts', 'src/editor/keymap.ts', 'index.html', 'docs/guide/documents.md']) {

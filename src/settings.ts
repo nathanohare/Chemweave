@@ -152,7 +152,7 @@ export interface Settings {
   animations?: 'off' | 'fast' | 'normal';
   /** Settings ▸ Preferences: Enter finishes text typed with the Text tool (in every mode) and Alt+Enter (Option+Enter on a Mac) starts a new line. Off: Enter starts a new line and Esc finishes (ChemDraw). */
   enterFinishesText: boolean;
-  /** Settings ▸ Preferences: opening a document whose structures aren't figures offers to make them figures (Insert ▸ Convert All Structures to Figures… on the ribbon works either way). */
+  /** Settings ▸ Preferences: opening a document whose structures aren't figures offers to make them figures (Insert ▸ All Structures to Figures on the ribbon works either way). */
   offerFigures: boolean;
   /** Settings ▸ Preferences ▸ New Files: the template window opens over a new document, spreadsheet or presentation. */
   templatesOnNew: { document: boolean; sheet: boolean; slides: boolean };

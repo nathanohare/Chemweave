@@ -355,7 +355,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
  * have it), and more about it behind an "i" beside the title; resolves with the choice picked.
  * Escape, or closing the window, picks `dismiss`.
  */
-export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean }[], dismiss: T, info?: string): Promise<T> {
+export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean }[], dismiss: T, info?: string): Promise<T> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'ask';
@@ -378,11 +378,13 @@ export function askChoice<T extends string>(title: string, message: string, choi
       resolve(v);
     };
     let primary: HTMLButtonElement | null = null;
+    let focused: HTMLButtonElement | null = null;
     for (const c of choices) {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = c.label;
       if (c.primary) { b.className = 'primary'; primary = b; }
+      if (c.focus) focused = b;
       b.addEventListener('click', () => done(c.value));
       buttons.append(b);
     }
@@ -391,6 +393,6 @@ export function askChoice<T extends string>(title: string, message: string, choi
     d.append(form);
     d.addEventListener('close', () => done(dismiss));
     showDialog(d);
-    primary?.focus();
+    (focused ?? primary)?.focus();
   });
 }

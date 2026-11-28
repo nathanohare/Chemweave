@@ -653,20 +653,21 @@ export class Workspace {
     const zip = bytes[0] === 0x50 && bytes[1] === 0x4b;
     try {
       let ok: boolean;
+      let recovered: boolean | undefined;
       if (isOtherDocument(bytes, file) && !TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openDocument(bytes, name, ref, file);
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file);
       else if (ext === 'docx' || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file);
       else if (ext === 'pptx' || zip) ok = await this.openSlides(bytes, name, ref);
-      else if (isCdx(bytes)) ok = await this.openDrawing(cdxToCdxml(bytes), name, ref);
+      else if (isCdx(bytes)) ({ ok, recovered } = await this.openDrawing(cdxToCdxml(bytes), name, ref));
       else {
         const text = new TextDecoder().decode(bytes);
         const fmt = FOREIGN_EXTENSIONS.includes(ext) || !/^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML/i.test(text) ? chemFormatOf(file, text) : null;
         if (!fmt && ext === 'json') throw new Error('it isn\'t a Ketcher (KET) or ChemDoodle JSON file');
-        ok = fmt ? this.openForeign(fmt, text, name, ref) : await this.openDrawing(text, name, ref);
+        if (fmt) ok = this.openForeign(fmt, text, name, ref);
+        else ({ ok, recovered } = await this.openDrawing(text, name, ref));
       }
       // a damaged file opened anyway is a new drawing: it isn't the file (not in Recent, nothing to write back to)
-      const kept: FileRef = this.recovered ? { kind: 'none' } : ref;
-      this.recovered = false;
+      const kept: FileRef = recovered ? { kind: 'none' } : ref;
       if (ok && kept.kind === 'path' && !this.quiet) this.hooks.remember?.(kept.path);
       else if (ok && kept.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(kept.handle);
       if (ok && ext === CDS.extension && this.active.mode === 'drawing' && !this.quiet) this.hooks.styleSheet?.(this.active, { ...this.docOf(this.active).style });
@@ -723,22 +724,19 @@ export class Workspace {
     return true;
   }
 
-  /** The file just opened was a damaged one, opened anyway as a new drawing. */
-  private recovered = false;
-
-  private async openDrawing(text: string, name: string, ref: FileRef): Promise<boolean> {
+  /** Open a ChemDraw drawing; `recovered`: it was a damaged file, opened anyway as a new drawing that isn't the file. */
+  private async openDrawing(text: string, name: string, ref: FileRef): Promise<{ ok: boolean; recovered?: boolean }> {
     let read: ReturnType<typeof readCdxml>;
     try {
       read = readCdxml(text);
     } catch (e) {
       if (!(e instanceof DamagedCdxml) || !this.hooks.damagedFile) throw e;
       // a damaged file: nothing opens until the person says to try (a plain Save never writes over the original)
-      if ((await this.hooks.damagedFile(name)) !== 'open') return false;
+      if ((await this.hooks.damagedFile(name)) !== 'open') return { ok: false };
       read = readCdxml(text, { damaged: 'open' });
     }
     const { doc, stats } = read;
     const damaged = !!stats.damaged;
-    this.recovered = damaged;
     if (damaged) {
       // opened as a new, unsaved drawing under another name: Save asks where to put it
       ref = { kind: 'none' };
@@ -756,11 +754,11 @@ export class Workspace {
     // (and what was kept as ChemDraw drew it, G1-13)
     const notes = (stats.notes ?? []).map((n) => ` ${n}`).join('');
     if (damaged) {
-      this.hooks.flash(`The file was damaged, so ${name} has only what could be read: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows. It is incomplete. The original file is untouched: Save asks for a new name, so choose one that doesn't replace it.`, 15000);
-      return true;
+      this.hooks.flash(`The file was damaged, so ${name} has only what could be read: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows. It is incomplete.${sk ? ` Not shown yet: ${sk}.` : ''}${notes} The original file is untouched: Save asks for a new name, so choose one that doesn't replace it.`, 15000);
+      return { ok: true, recovered: true };
     }
     this.hooks.flash(`Opened ${name}: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows${sk ? `. Not shown yet: ${sk}` : ''}.${notes}`);
-    return true;
+    return { ok: true };
   }
 
   private async openSlides(bytes: Uint8Array, name: string, ref: FileRef): Promise<boolean> {
