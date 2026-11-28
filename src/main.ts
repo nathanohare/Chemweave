@@ -45,6 +45,8 @@ import { askGridLayout, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
 import { readCdxml, ReadStats, frameName } from './io/cdxml';
+import type { Difference as RtDifference } from './io/round-trip-check';
+import { openRoundTripWindow, type RoundTripResult } from './ui/round-trip-window';
 import { onFrameRedrawn } from './design/frame-redrawn';
 import { readCml } from './io/cml';
 import { ChemClient } from './chem/client';
@@ -4559,6 +4561,44 @@ const annotateWindow = new AnnotateWindow({
   onStop: () => devToolMenuState(),
   context: () => annotateContext(),
 });
+/**
+ * Developer ▸ Round-Trip Check: the tab saved in its own file type and read back, then compared with
+ * what is open (src/io/round-trip-check.ts). Nothing is written to disk.
+ */
+async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
+  const rt = await import('./io/round-trip-check');
+  const { name, data } = await ws.copyOf(tab);
+  const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toUpperCase();
+  const how = `Saved as ${name} (${ext}) and read back`;
+  const done = (diffs: RtDifference[], contents: string): RoundTripResult => ({ how, contents, diffs, text: rt.differencesText(diffs, `Round-Trip Check, ${annotateContext()}. ${how}: ${contents}.`) });
+  if (tab.deck) {
+    const deck = tab.deck;
+    const back = (await import('./io/pptx-read')).readPptx(data);
+    const diffs: RtDifference[] = [];
+    if (back.slides.length !== deck.slides.length) diffs.push({ what: 'Slides', kind: 'changed', field: 'count', before: String(deck.slides.length), after: String(back.slides.length) });
+    deck.slides.forEach((s, i) => {
+      const r = back.slides[i];
+      if (!r) return;
+      const where = `Slide ${i + 1}`;
+      diffs.push(...rt.compareDrawings(deck.docOf(i), r.contents, where));
+      const own = (x: { notes?: string; layout?: string; hidden?: boolean; transition?: unknown; background?: unknown; hideGraphics?: boolean }) => ({ notes: x.notes, layout: x.layout, hidden: x.hidden, transition: x.transition, background: x.background, hideGraphics: x.hideGraphics });
+      diffs.push(...rt.compareTrees(own(s), own(r), where));
+    });
+    return done(diffs, `${deck.slides.length} ${deck.slides.length === 1 ? 'slide' : 'slides'}`);
+  }
+  if (tab.mode === 'sheet' && tab.book) {
+    const { book } = await (await import('./io/sheet-files')).readSheetFile(data, name, sheetFiles);
+    return done(rt.compareTrees(tab.book.sheets, book.sheets, 'Sheets', new Set(['wb', 'uid', 'valuesGen', 'chem'])), `${tab.book.sheets.length} ${tab.book.sheets.length === 1 ? 'sheet' : 'sheets'}`);
+  }
+  if (tab.mode === 'document' && tab.document) {
+    const { doc: back } = await (await import('./io/doc-files')).readDocumentFile(data, name, docRead);
+    return done(rt.compareTrees(tab.document.t, back, 'Document'), 'the document');
+  }
+  if (tab.mode !== 'drawing') return 'Round-Trip Check works on drawings, slides, documents and sheets.';
+  const d = ws.docOf(tab);
+  const back = readCdxml(new TextDecoder().decode(data)).doc;
+  return done(rt.compareDrawings(d, back), rt.contentsText(d));
+}
 /** Developer ▸ Style Check: style guide problems marked in the window as it is (src/ui/style-check.ts). */
 const styleCheck = new StyleCheck({
   copy: (text) => { navigator.clipboard.writeText(text).then(() => flash('Copied the list of style problems.', 4000), () => flash('Could not use the clipboard.')); },
@@ -10688,7 +10728,7 @@ window.addEventListener('keydown', (e) => {
 
 /** Menu commands that work the same whatever shows. */
 const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'insert-compound', 'add-to-compound-library', 'library-location', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
-  'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'pen-sketch', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
+  'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', 'round-trip-check', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'pen-sketch', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
   'assistant', 'help', 'about', 'user-guide', 'help-here', 'send-feedback', 'report-problem', 'support-project', 'copy-diagnostics', 'copy-ai-guide', 'save-ai-guide', 'open-log-folder', 'open-inspector', 'check-updates', 'whats-new']);
 
 // ---------------------------------------------------------------- accessibility (Review > Check Accessibility, Alt Text…)
@@ -11817,6 +11857,11 @@ for (const p of PICTURE_STYLES) COMMANDS[`picture-style-${p.id}`] = () => setPic
 for (let i = 0; i < 20; i++) COMMANDS[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 // Developer > Stress Test (shown with View > Developer Tools)
 for (const n of STRESS_SIZES) COMMANDS[`stress-${n}`] = () => { void stressTest(n); };
+COMMANDS['round-trip-check'] = () => {
+  if (!devTools) { flash('Round-Trip Check is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  finishTab();
+  openRoundTripWindow({ run: () => roundTrip(focusTab()), copy: (text) => copyText(text, 'Copied the Round-Trip Check list.') });
+};
 COMMANDS['style-check'] = () => {
   if (!devTools && !styleCheck.on) { flash('Style Check is a developer tool: turn on View ▸ Developer Tools first.'); return; }
   styleCheck.toggle();
