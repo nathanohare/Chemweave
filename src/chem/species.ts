@@ -503,16 +503,47 @@ export function chemicalCaptions(doc: Doc, m?: Measure): Map<number, Species> {
   return out;
 }
 
-/** The warning a text box gets: an ion without its charge, or text set to Chemical that can't be read. */
+const SUB_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+const SUP_CHARGE: Record<string, string> = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '−': '⁻' };
+
+/** Text as written in a box, shown with real subscripts and its charge raised (C₇H₇⁻, SO₄²⁻). */
+export function speciesText(body: string, charge = 0): string {
+  const sub = body.replace(/([A-Za-z)\]])(\d+)/g, (_, a: string, d: string) => a + [...d].map((c) => SUB_DIGITS[Number(c)]).join(''));
+  return sub + (charge ? [...chargeSign(charge)].map((c) => SUP_CHARGE[c] ?? c).join('') : '');
+}
+
+/**
+ * A listed ion written with a charge of the other sign and nothing else to read it as (BF4+,
+ * NH4−): the list's entry, for a warning. It is never read as that ion.
+ */
+export function wrongSignEntry(text: string): SpeciesEntry | null {
+  const split = splitCharge(text.trim());
+  if (!split || !split.charge) return null;
+  const list = SPECIES_BY_NAME.get(unbracket(split.body));
+  if (!list || list.some((e) => netCharge(entryGraph(e)) * split.charge > 0)) return null;
+  return list.find((e) => netCharge(entryGraph(e)) * split.charge < 0) ?? null;
+}
+
+/**
+ * The warning a text box gets: an ion without its charge or with one of the other sign, an
+ * antiaromatic ring ion, or text set to Chemical that can't be read.
+ */
 export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | null {
   const r = captionReading(doc, c, m);
   const sp = r.species;
   if (sp?.expected !== undefined) {
     const what = sp.name ? sp.name[0].toUpperCase() + sp.name.slice(1) : sp.body;
     const has = sp.written ? `is written ${chargeSign(sp.written)}` : 'has no charge written';
-    return `Invalid valence: “${sp.body}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Settings ▸ Preferences ▸ Counterions Typed as Text ▸ Add their charges.`;
+    return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Settings ▸ Preferences ▸ Counterions Typed as Text ▸ Add their charges.`;
   }
-  if (sp?.caution) return `“${sp.body}${sp.written ? chargeSign(sp.written) : ''}” is read as the ${sp.name ?? 'ion'}, ${sp.caution}.`;
+  if (sp?.caution) return `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}, ${sp.caution}.`;
+  if (!r.species && r.why === 'unread') {
+    const e = wrongSignEntry(plainText(c.runs));
+    if (e) {
+      const q = netCharge(entryGraph(e));
+      return `“${speciesText(splitCharge(plainText(c.runs).trim())!.body)}” is listed as ${q < 0 ? 'an anion' : 'a cation'} (${e.name}): check the charge.`;
+    }
+  }
   if (!r.species && r.forced && c.chem && r.why === 'unread') return `“${plainText(c.runs).trim()}” is set to Chemical but can't be read as chemistry, so it's excluded from the formula and mass.`;
   return null;
 }

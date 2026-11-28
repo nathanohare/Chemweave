@@ -133,7 +133,7 @@ describe('reading a text box', () => {
     // C5H5+ (4 π electrons) and C7H7− (8 π electrons) are antiaromatic; C5H5− and C7H7+ (6) aromatic:
     // https://chem.libretexts.org/Bookshelves/Organic_Chemistry/Supplemental_Modules_(Organic_Chemistry)/Arenes/Properties_of_Arenes/Aromaticity/Aromaticity/Aromatic_Ions_and_Antiaromaticity
     const doc = new Doc();
-    expect(captionChemWarning(doc, text(doc, 'C7H7−'))).toMatch(/“C7H7−” is read as the cycloheptatrienyl anion, which is antiaromatic \(8 π electrons/);
+    expect(captionChemWarning(doc, text(doc, 'C7H7−'))).toMatch(/“C₇H₇⁻” is read as the cycloheptatrienyl anion, which is antiaromatic \(8 π electrons/);
     expect(captionChemWarning(doc, text(doc, 'C5H5+', 200))).toMatch(/cyclopentadienyl cation, which is antiaromatic \(4 π electrons/);
     for (const [t, x] of [['C7H7+', 300], ['C5H5−', 400], ['NO2+', 500], ['Ph3C−', 600]] as const) expect(captionChemWarning(doc, text(doc, t, x)), t).toBeNull();
   });
@@ -291,6 +291,24 @@ describe('text boxes in a drawing', () => {
     expect(captionReading(doc, tied)).toMatchObject({ species: null, why: 'tied' });
     expect(captionReading(doc, step)).toMatchObject({ species: null, why: 'unread' });
     expect(captionChemWarning(doc, step)).toBeNull();
+  });
+  it('flags a listed ion written with a charge of the other sign, without reading it as that ion', () => {
+    const doc = new Doc();
+    const cases = [['BF4+', 'BF₄', 'an anion (tetrafluoroborate)'], ['[BF4]+', 'BF₄', 'an anion (tetrafluoroborate)'], ['PF6+', 'PF₆', 'an anion (hexafluorophosphate)'],
+      ['OTf+', 'OTf', 'an anion (triflate'], ['OAc+', 'OAc', 'an anion (acetate)'], ['TFA+', 'TFA', 'an anion (trifluoroacetate)'], ['SO4+', 'SO₄', 'an anion (sulfate)'],
+      ['SO4 2+', 'SO₄', 'an anion (sulfate)'], ['NO3+', 'NO₃', 'an anion (nitrate)'], ['NH4−', 'NH₄', 'a cation (ammonium)']] as const;
+    cases.forEach(([t, shown, what], k) => {
+      const c = text(doc, t, 100 + 100 * k);
+      expect(captionSpecies(doc, c), t).toBeNull();
+      expect(captionChemWarning(doc, c), t).toContain(`“${shown}” is listed as ${what}`);
+      expect(captionChemWarning(doc, c), t).toContain('check the charge');
+    });
+    // the right sign, or a sign for a name listed both ways, is no warning
+    for (const [t, x] of [['BF4−', 1200], ['NO2+', 1300], ['NH4+', 1400]] as const) expect(captionChemWarning(doc, text(doc, t, x)), t).toBeNull();
+  });
+  it('shows formulas in warnings with real subscripts', () => {
+    const doc = new Doc();
+    expect(captionChemWarning(doc, text(doc, 'SO4'))).toMatch(/^Invalid valence: “SO₄” has no charge written/);
   });
   it('flags a counterion without its charge, and text set to Chemical that cannot be read', () => {
     const doc = new Doc();

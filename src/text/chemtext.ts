@@ -369,8 +369,8 @@ export function stereoLetters(text: string, from = 0, to = text.length): number[
     let at = start;
     for (const t of tokens) {
       // a locant stays upright, its letter too (the 3a of 3aR, the 11a of 11aRa), as IUPAC prints
-      // them (P-93.5.4.1, https://iupac.qmul.ac.uk/BlueBook/P9.html); a token with no digits (aR,
-      // Ra, rel) is all descriptor
+      // (3aR,7aS)-octahydro-1H-indole and (11aRa)-… in P-93.5.4.1
+      // (https://iupac.qmul.ac.uk/BlueBook/P9.html); a token with no digits (aR, Ra, rel) is all descriptor
       const locant = /^\s*\d+[a-z]?/.exec(t)?.[0].length ?? 0;
       for (let i = locant; i < t.length; i++) if (/[A-Za-z]/.test(t[i])) { const k = at + i; if (inside(k)) out.push(k); }
       at += t.length + 1;
