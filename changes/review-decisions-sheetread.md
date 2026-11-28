@@ -1,0 +1,3 @@
+Added: Spreadsheet: whole rows keep their own formatting. A row formatted in Excel (select a row ▸ Format Cells) opens with its look in every cell, empty ones too, is saved back to Excel, and moves with inserted and deleted rows; formatting a whole row here does the same, and new cells typed in the row start with it.
+Added: Charts: error bars can run both ways, or up only (Plus) or down only (Minus), with Direction in the chart's series settings. One-way error bars in Excel, Word and PowerPoint charts open as they are drawn there and are saved back the same way.
+Changed: Files: OpenDocument spreadsheets with a row of values repeated down to the foot of the sheet open whole and quickly, with nothing left out.

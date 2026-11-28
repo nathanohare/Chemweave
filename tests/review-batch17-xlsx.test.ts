@@ -292,13 +292,66 @@ describe('array blocks over the reader\'s row bands (F621)', () => {
 });
 
 describe('whole-row formatting (F619)', () => {
-  it('is named among what is not kept', async () => {
-    const styles = `<styleSheet xmlns="${MAIN}"><fonts count="2"><font><sz val="11"/></font><font><b/><sz val="11"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
-      '<borders count="1"><border/></borders><cellXfs count="2"><xf fontId="0" fillId="0" borderId="0"/><xf fontId="1" fillId="0" borderId="0" applyFont="1"/></cellXfs></styleSheet>';
-    const got = await readXlsx(excelBook([['Sheet1', '<sheetData><row r="1" s="1" customFormat="1"><c r="A1" s="1"><v>1</v></c></row></sheetData>']], {
-      parts: [{ path: 'xl/styles.xml', xml: styles, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml', from: 'xl/workbook.xml', rel: `${R}/styles` }],
-    }));
-    expect(got.warnings.join(' ')).toMatch(/formatting of whole rows/);
+  // a row's s with customFormat="1" formats the whole row (ECMA-376 Part 1, 18.3.1.73); the cells in
+  // it still have their own s, style 0 when unset
+  const styles = `<styleSheet xmlns="${MAIN}"><fonts count="2"><font><sz val="11"/></font><font><b/><sz val="11"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>` +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill></fills>' +
+    '<borders count="1"><border/></borders><cellXfs count="3"><xf fontId="0" fillId="0" borderId="0"/><xf fontId="1" fillId="0" borderId="0" applyFont="1"/><xf fontId="0" fillId="2" borderId="0" applyFill="1"/></cellXfs></styleSheet>';
+  const book = (body: string) => excelBook([['Sheet1', body]], {
+    parts: [{ path: 'xl/styles.xml', xml: styles, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml', from: 'xl/workbook.xml', rel: `${R}/styles` }],
+  });
+  it('shows a row\'s own format in its empty cells, with nothing said', async () => {
+    const got = await readXlsx(book('<sheetData><row r="1" s="2" customFormat="1"><c r="A1" s="1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row></sheetData>'));
+    const s = got.book.sheets[0];
+    expect(s.styleAt(0, 5)?.fill).toBe('#ffff00');
+    // the cell with its own format keeps it (bold, no fill)
+    expect(s.styleAt(0, 0)?.bold).toBe(true);
+    expect(s.styleAt(0, 0)?.fill).toBeUndefined();
+    expect(s.styleAt(1, 5)?.fill).toBeUndefined();
+    expect(got.warnings.join(' ')).not.toMatch(/whole rows/);
+  });
+  it('is over its column\'s format, and a new cell in the row starts with it', async () => {
+    const got = await readXlsx(book('<cols><col min="2" max="2" width="9" style="1"/></cols><sheetData><row r="3" s="2" customFormat="1"/></sheetData>'));
+    const s = got.book.sheets[0];
+    expect(s.styleAt(2, 1)).toMatchObject({ fill: '#ffff00' });
+    expect(s.styleAt(2, 1)?.bold).toBeUndefined();
+    expect(s.styleAt(3, 1)?.bold).toBe(true);
+    s.setInput(2, 3, '5');
+    expect(s.cell(2, 3)?.style?.fill).toBe('#ffff00');
+  });
+  it('saves and reads back, moves with inserted rows, and changes with Undo', async () => {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    wb.edit('Fill Color', () => s.patchStyle({ r1: 4, c1: 0, r2: 4, c2: 16383 }, { fill: '#00ff00' }));
+    expect(s.rowStyles.get(4)).toEqual({ fill: '#00ff00' });
+    expect(s.styleAt(4, 200)?.fill).toBe('#00ff00');
+    const bytes = await writeXlsx(wb, pictures);
+    expect(part(bytes, 'xl/worksheets/sheet1.xml')).toMatch(/<row r="5" s="\d+" customFormat="1"/);
+    const back = (await readXlsx(bytes)).book.sheets[0];
+    expect(back.styleAt(4, 200)?.fill).toBe('#00ff00');
+    expect(back.styleAt(3, 200)?.fill).toBeUndefined();
+    wb.edit('Insert Rows', () => s.insertRows(0, 2));
+    expect(s.rowStyles.has(4)).toBe(false);
+    expect(s.rowStyles.get(6)).toEqual({ fill: '#00ff00' });
+    wb.undo();
+    wb.undo();
+    expect(s.rowStyles.size).toBe(0);
+    wb.redo();
+    wb.edit('Clear Formats', () => s.clear({ r1: 4, c1: 0, r2: 4, c2: 16383 }, 'formats'));
+    expect(s.rowStyles.size).toBe(0);
+  });
+  it('goes with whole rows copied and pasted', () => {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    wb.edit('Fill Color', () => s.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 16383 }, { fill: '#00ff00' }));
+    wb.edit('Type', () => s.setInput(1, 0, 'a'));
+    const block = s.copy({ r1: 1, c1: 0, r2: 1, c2: 16383 });
+    wb.edit('Paste', () => s.paste({ row: 8, col: 0 }, block));
+    expect(s.rowStyles.get(8)).toEqual({ fill: '#00ff00' });
+    expect(s.cell(8, 0)?.input).toBe('a');
+    // the row's empty cells stay empty (the row holds the look)
+    expect(s.cell(8, 300)).toBeUndefined();
+    expect(s.styleAt(8, 300)?.fill).toBe('#00ff00');
   });
 });
 

@@ -736,6 +736,14 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       if (xf === undefined) colXfs.set(st, (xf = styles.xf(st)));
       return xf;
     };
+    // a row's own formatting: its style number, written with customFormat (18.3.1.73)
+    const rowXf = (r: number) => {
+      const st = s.rowStyles.get(r);
+      if (!st) return null;
+      let xf = colXfs.get(st);
+      if (xf === undefined) colXfs.set(st, (xf = styles.xf(st)));
+      return xf;
+    };
 
     // every cell in use: typed, formatted, or worked out by a property column
     const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys()]);
@@ -745,7 +753,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const list = byRow.get(r);
       if (list) list.push(k); else byRow.set(r, [k]);
     }
-    for (const r of [...s.rowHeights.keys(), ...auto.keys(), ...s.hiddenRows.keys(), ...s.rowLevels.keys(), ...[...s.rowLevels.keys()].map((r) => (s.outline?.summaryAbove ? r - 1 : r + 1)).filter((r) => r >= 0 && r < MAX_ROWS)]) if (!byRow.has(r)) byRow.set(r, []);
+    for (const r of [...s.rowHeights.keys(), ...s.rowStyles.keys(), ...auto.keys(), ...s.hiddenRows.keys(), ...s.rowLevels.keys(), ...[...s.rowLevels.keys()].map((r) => (s.outline?.summaryAbove ? r - 1 : r + 1)).filter((r) => r >= 0 && r < MAX_ROWS)]) if (!byRow.has(r)) byRow.set(r, []);
     // a sheet whose unlisted rows are hidden (zeroHeight): every row shown, down to the last in use, is listed
     const zero = !!own.fileRowHeight?.zero;
     if (zero) {
@@ -909,7 +917,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const custom = s.rowHeights.get(r) ?? auto.get(r);
       const fixed = s.rowHeights.has(r) || pictureRows.has(r) || keptFit.has(r);
       // (a shown row of a zeroHeight sheet says its height, to be sure Excel shows it)
-      const attrs = `${custom !== undefined ? ` ht="${own.excel?.rowPts?.get(custom) ?? ptFromPx(custom)}"${fixed ? ' customHeight="1"' : ''}` : zero && !s.hiddenRows.has(r) ? ` ht="${own.fileRowHeight!.pt}"` : ''}${s.hiddenRows.has(r) ? ' hidden="1"' : ''}${outlineAttrs(s.rowLevels, s.hiddenRows, r, !!s.outline?.summaryAbove)}`;
+      const rx = rowXf(r);
+      const attrs = `${rx !== null ? ` s="${rx}" customFormat="1"` : ''}${custom !== undefined ? ` ht="${own.excel?.rowPts?.get(custom) ?? ptFromPx(custom)}"${fixed ? ' customHeight="1"' : ''}` : zero && !s.hiddenRows.has(r) ? ` ht="${own.fileRowHeight!.pt}"` : ''}${s.hiddenRows.has(r) ? ' hidden="1"' : ''}${outlineAttrs(s.rowLevels, s.hiddenRows, r, !!s.outline?.summaryAbove)}`;
       if (cells.length || attrs || zero) rowXml.push(`<row r="${r + 1}"${attrs}>${cells.join('')}</row>`);
     }
 
@@ -1782,8 +1791,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (Number.isFinite(ht) && ht >= 0 && !rowPts.has(pxFromPt(ht))) rowPts.set(pxFromPt(ht), ht);
         }
         listed.add(r);
-        // a whole row's own format (s with customFormat, 18.3.1.73): not held here, so said
-        if (isOn(row.getAttribute('customFormat')) && Number(row.getAttribute('s') ?? 0) > 0) notKept.add('formatting of whole rows (the cells in them that hold something keep theirs)');
+        // a whole row's own format (s with customFormat, 18.3.1.73): style 0 too, over a formatted column
+        if (isOn(row.getAttribute('customFormat'))) {
+          const rs = xfs[Number(row.getAttribute('s') ?? 0)] ?? (s.colStyles.size ? {} : undefined);
+          if (rs) s.setRowStyle(r, rs);
+        }
         if (isOn(row.getAttribute('hidden'))) s.setRowHidden(r, true);
         const lv = Number(row.getAttribute('outlineLevel') ?? 0);
         if (lv > 0) s.setRowLevel(r, lv);
@@ -1794,7 +1806,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const col = colNo;
           maxCol = Math.max(maxCol, col);
           // a cell's format is all of it, a plain one too (no s is style 0), where its column's or the Normal style would otherwise show
-          const style = xfs[Number(c.getAttribute('s') ?? 0)] ?? (s.colStyles.has(col) || book.normalStyle ? {} : undefined);
+          const style = xfs[Number(c.getAttribute('s') ?? 0)] ?? (s.colStyles.has(col) || s.rowStyles.has(r) || book.normalStyle ? {} : undefined);
           const t = c.getAttribute('t') ?? 'n';
           const v = kid(c, 'v')?.textContent ?? null;
           const f = kid(c, 'f');
