@@ -1,4 +1,4 @@
 Changed: Small text that was below the smallest standard type size is now 11 px, so it is easier to read. This covers the Analysis panel's source and estimate notes, toolbox names in Settings, the keys on the Hotkeys keyboard, count badges such as a comment's initials, Smart Scheme step numbers, Format Favorites names, NMR source marks and Settings tags.
-Changed: The Analysis box on the Canvas ribbon and the Periodic Table window now use the standard type sizes, so the Analysis box's rows and formula are slightly smaller, and the Periodic Table's title and symbols match the rest of the app.
+Changed: The Analysis box on the Classic Canvas ribbon and the Periodic Table window now use the standard type sizes, so the Analysis box's rows and formula are slightly smaller, and the Periodic Table's title and symbols match the rest of the app.
 Changed: Subscripts and superscripts on formula buttons, in the MO diagram text and in the Smart Scheme pane are now three quarters of the text around them, so they grow with it.
 Fixed: The "Search" and "Alt+Q" text in the search box is now vertically centered.
