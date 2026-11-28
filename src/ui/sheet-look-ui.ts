@@ -8,7 +8,7 @@ import { textAnglePic } from './select-gallery';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask } from './ask';
-import { growToMerges, SMALL_BLOCK, type Sheet, type CellStyle, type Workbook } from '../sheet/workbook';
+import { growToMerges, type Sheet, type CellStyle, type Workbook } from '../sheet/workbook';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
 import { WORKBOOK_THEMES, DEFAULT_THEME, themeOf, themePalette, mixTheme, sameTheme, type WorkbookTheme } from '../sheet/themes';
 import { rowOf, colOf } from '../sheet/refs';
@@ -87,7 +87,6 @@ export class SheetLook {
 
   private style(label: string, patch: Partial<CellStyle> | ((st: CellStyle) => Partial<CellStyle>)): void {
     const v = this.view;
-    let leftOut = false;
     this.host.edit(label, (s) => {
       for (const a of v.areas()) {
         const R = growToMerges(s, a);
@@ -100,14 +99,10 @@ export class SheetLook {
           const r = rowOf(k), c = colOf(k);
           s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, patch(s.styleAt(r, c) ?? {}));
         }
-        // empty cells in the block take the first cell's (as the other looks do: those of a block that isn't bigger than a small one)
-        const area = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
-        if (keys.length < area && area <= SMALL_BLOCK) {
-          for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) if (!s.cell(r, c)) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, first);
-        } else if (keys.length < area) leftOut = true;
+        // empty cells in the block take the first cell's (as the other looks do)
+        if (keys.length < (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1)) s.patchEmpty(R, first);
       }
     });
-    if (leftOut) this.host.flash(`${label} is set on the cells in use. The empty cells of a block over ${SMALL_BLOCK.toLocaleString('en-US')} cells were left as they are.`, 6000);
   }
 
   /** The font box: a font for the selected cells (empty: the theme's body font). */

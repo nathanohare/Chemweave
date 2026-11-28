@@ -246,9 +246,13 @@ describe('F296: copying whole columns', () => {
     expect(s.colStyles.get(2)?.bold).toBe(true);
     expect(s.colStyles.get(3)?.bold).toBe(true);
     expect(s.styleAt(500, 3)?.bold).toBe(true);
-    // a single cell clicked takes the whole column it is in
+    // a single cell clicked takes its column from that cell down (the rows above stay as they were)
     wb.edit('Format Painter', () => paintCells(s, block, { r1: 4, c1: 5, r2: 4, c2: 5 }));
     expect(s.styleAt(500, 5)?.bold).toBe(true);
+    expect(s.styleAt(4, 5)?.bold).toBe(true);
+    expect(s.styleAt(MAX_ROWS - 1, 5)?.bold).toBe(true);
+    expect(s.styleAt(3, 5)?.bold).toBeFalsy();
+    expect(s.colStyles.has(5)).toBe(false);
   });
 });
 

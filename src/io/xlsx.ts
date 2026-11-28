@@ -37,6 +37,7 @@ import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich
 import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
 import type { Contents } from '../model';
 import type { ExcelStyles, ExcelLook, NamedCellStyle } from '../sheet/workbook';
+import { BlankBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { chartXml, chartAnchorXml, readChartXml, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
@@ -746,6 +747,14 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       if (list) list.push(k); else byRow.set(r, [k]);
     }
     for (const r of [...s.rowHeights.keys(), ...auto.keys(), ...s.hiddenRows.keys(), ...s.rowLevels.keys(), ...[...s.rowLevels.keys()].map((r) => (s.outline?.summaryAbove ? r - 1 : r + 1)).filter((r) => r >= 0 && r < MAX_ROWS)]) if (!byRow.has(r)) byRow.set(r, []);
+    // rows with empty cells a formatted block formats: Excel keeps a format on each of them
+    for (const x of s.rangeStyles) for (let r = x.range.r1; r <= Math.min(x.range.r2, MAX_ROWS - 1); r++) if (!byRow.has(r)) byRow.set(r, []);
+    const layerXfs = new Map<CellStyle, number>();
+    const layerXf = (st: CellStyle) => {
+      let xf = layerXfs.get(st);
+      if (xf === undefined) layerXfs.set(st, (xf = styles.xf(st)));
+      return xf;
+    };
     // a sheet whose unlisted rows are hidden (zeroHeight): every row shown, down to the last in use, is listed
     const zero = !!own.fileRowHeight?.zero;
     if (zero) {
@@ -763,8 +772,22 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const rowXml: string[] = [];
     for (const r of [...byRow.keys()].sort((a, b) => a - b)) {
       const cells: string[] = [];
+      // the row's empty cells a formatted block formats, put in among the others in column order
+      const layer = s.rangeStyles.length ? s.rangeStylesInRow(r) : [];
+      let li = 0;
+      const layerUpTo = (col: number) => {
+        for (; li < layer.length && layer[li][0] < col; li++) {
+          const [lc, st] = layer[li];
+          if (s.values.has(keyOf(r, lc)) || headerName.has(keyOf(r, lc))) continue;
+          const xf = layerXf(st);
+          // (the plain look in a formatted column is style 0, said)
+          if (xf || colXf(lc)) cells.push(`<c r="${cellName(r, lc)}" s="${xf}"/>`);
+        }
+      };
       for (const k of byRow.get(r)!.sort((a, b) => a - b)) {
         const c = colOf(k);
+        layerUpTo(c);
+        if (li < layer.length && layer[li][0] === c) li++;
         const cell = s.cell(r, c);
         const header = headerName.get(k);
         const v = header ?? saved(s, k) ?? s.values.get(k) ?? null;
@@ -905,6 +928,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           }
         }
       }
+      layerUpTo(MAX_COLS);
       // a row grown to fit its wrapped text is one Excel fits again when the text changes (no customHeight)
       const custom = s.rowHeights.get(r) ?? auto.get(r);
       const fixed = s.rowHeights.has(r) || pictureRows.has(r) || keptFit.has(r);
@@ -932,7 +956,10 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       i = j + 1;
     }
 
-    const used = s.lastRow >= 0 ? `A1:${cellName(Math.max(s.lastRow, 0), Math.max(s.lastCol, 0))}` : 'A1';
+    // (as far as the cells in use, and the empty ones a formatted block formats)
+    let usedRow = s.lastRow, usedCol = s.lastCol;
+    for (const x of s.rangeStyles) { usedRow = Math.max(usedRow, Math.min(x.range.r2, MAX_ROWS - 1)); usedCol = Math.max(usedCol, Math.min(x.range.c2, MAX_COLS - 1)); }
+    const used = usedRow >= 0 ? `A1:${cellName(Math.max(usedRow, 0), Math.max(usedCol, 0))}` : 'A1';
     const fr = s.frozen.rows, fc = s.frozen.cols;
     // a split window (not frozen): Excel gives where the bars are in twentieths of a point (a pixel is 15)
     const sp = !fr && !fc ? s.split : null;
@@ -1768,6 +1795,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         }
       };
       const dataTables: DataTable[] = [];
+      const blanks = new BlankBlocks();
       let rowNo = -1;
       let maxCol = -1;
       for (const row of kids(kid(ws, 'sheetData'), 'row')) {
@@ -1884,9 +1912,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const st = chem ? { ...style, chem: true } : style;
           // part of the text bold, italic, coloured… (rich text)
           const runs = !f && typeof value === 'string' && input ? runsOf({ input, runs: cellRuns(fileRuns, style, baseFont) }) : undefined;
-          if (input || st) s.setCell(r, col, { input: input || undefined, style: st, ...(runs ? { runs } : {}), ...(legacyArray && input ? { array: legacyArray } : {}) });
+          if (!input && st && !legacyArray) blanks.add(r, col, st);
+          else if (input || st) s.setCell(r, col, { input: input || undefined, style: st, ...(runs ? { runs } : {}), ...(legacyArray && input ? { array: legacyArray } : {}) });
         }
       }
+      blanks.finish(s);
       if (defW !== DEFAULT_COL_W) for (let c = 0; c <= maxCol; c++) if (!widthSet.has(c)) s.setColWidth(c, defW);
       // (after the cells, which would otherwise take Excel's fit off)
       for (const [r, px] of fitted) s.setFittedRow(r, px);

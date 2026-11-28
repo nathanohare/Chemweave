@@ -143,14 +143,20 @@ describe('F251 and F1037: Increase Indent', () => {
     expect(s.styleAt(700, 0)?.indent).toBe(1);
     expect(s.styleAt(999, 0)?.indent).toBe(1);
   });
-  it('says so when the empty cells of a block over 50,000 cells are left as they are', () => {
+  it('indents the empty cells of a block over 50,000 cells too, as Excel does', () => {
     const { wb, sel, host, s, flashes } = setUp();
     wb.edit('t', () => s.setInput(0, 0, 'x'));
     sel.range = { r1: 0, c1: 0, r2: 59999, c2: 0 };
     new SheetLook(host as never).indent(1);
     expect(s.styleAt(0, 0)?.indent).toBe(1);
+    expect(s.styleAt(5, 0)?.indent).toBe(1);
+    expect(s.styleAt(59999, 0)?.indent).toBe(1);
+    expect(s.styleAt(60000, 0)?.indent).toBeUndefined();
+    // kept for the block as one, not a cell each
+    expect(s.cells.size).toBe(1);
+    expect(flashes.join(' ')).not.toContain('left as they are');
+    wb.undo();
     expect(s.styleAt(5, 0)?.indent).toBeUndefined();
-    expect(flashes.join(' ')).toContain('left as they are');
   });
   it('keeps each cell its own level in a long column', () => {
     const { wb, sel, host, s } = setUp();

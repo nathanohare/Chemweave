@@ -9,8 +9,8 @@
 
 import * as rt from './richtext';
 import { isDataFrame, type Arrow, type Atom, type Bond, type Caption, type Doc, type ParaStyle, type Shape, type TextRun } from './model';
-import type { Sheet, CellBlock } from './sheet/workbook';
-import type { Range } from './sheet/refs';
+import type { Sheet, CellBlock, CellStyle } from './sheet/workbook';
+import { MAX_ROWS, type Range } from './sheet/refs';
 import { wordAt } from './text/layout';
 import { paraAt, paraRange } from './text/paragraphs';
 
@@ -222,10 +222,11 @@ export function paintObjects(doc: Doc, sel: PickedThings, look: ObjectLook): num
  * rows and columns as were picked); a range dragged over is filled, the block repeated across it.
  */
 export function cellPaintTarget(block: { rows: number; cols: number; colStyles?: unknown[] }, target: Range): Range {
-  // whole columns picked up go onto whole columns, from the column clicked or across those dragged over
+  // whole columns picked up go onto the columns from the row clicked (or the top of those dragged
+  // over) down to the end of the sheet: whole columns when that is the first row
   if (block.colStyles) {
     const single = target.c1 === target.c2 && target.r1 === target.r2;
-    return { r1: 0, c1: target.c1, r2: block.rows - 1, c2: single ? target.c1 + block.cols - 1 : Math.max(target.c2, target.c1 + block.cols - 1) };
+    return { r1: target.r1, c1: target.c1, r2: block.rows - 1, c2: single ? target.c1 + block.cols - 1 : Math.max(target.c2, target.c1 + block.cols - 1) };
   }
   if (target.r1 === target.r2 && target.c1 === target.c2) return { r1: target.r1, c1: target.c1, r2: target.r1 + block.rows - 1, c2: target.c1 + block.cols - 1 };
   return target;
@@ -238,6 +239,17 @@ export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range
   // the block as it is (whole columns: only their rows in use, with the columns' own formatting)
   if (rows === block.rows && cols === block.cols) {
     sheet.paste({ row: to.r1, col: to.c1 }, { ...block, origin: null }, 'formats');
+    return to;
+  }
+  // whole columns from a row down: the picked cells from that row on, and the empty cells below
+  // them the picked columns' own formatting, kept as one block (only the rows in use are visited)
+  if (block.colStyles && to.r1 > 0) {
+    const n = MAX_ROWS - to.r1;
+    for (let c = to.c1; c <= to.c2; c += block.cols) {
+      const w = Math.min(block.cols, to.c2 - c + 1);
+      sheet.paste({ row: to.r1, col: c }, { rows: n, cols: w, cells: block.cells.slice(0, n).map((line) => line.slice(0, w)), origin: null }, 'formats');
+      for (let j = 0; j < w; j++) sheet.setRangeStyle({ r1: to.r1, c1: c + j, r2: MAX_ROWS - 1, c2: c + j }, block.colStyles[j] as CellStyle | undefined);
+    }
     return to;
   }
   // whole columns over more columns: the block once for each group of its columns, so each column
