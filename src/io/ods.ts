@@ -226,6 +226,13 @@ function columnsOf(table: Element): Element[] {
 const tAttr = (el: Element, name: string) => el.getAttributeNS(TABLE, name);
 const oAttr = (el: Element, name: string) => el.getAttributeNS(OFFICE, name);
 
+/**
+ * The most cells an .ods file's repeated rows (table:number-rows-repeated) make, all its runs
+ * together: a row of values repeated to the foot of the sheet is a million rows here, each cell its
+ * own, and many such cells make a workbook too big to open or to change (inserting a row moves them all).
+ */
+export const REPEATED_CELLS = 2_000_000;
+
 /** Open an OpenDocument spreadsheet. */
 export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[] } {
   let files: Record<string, Uint8Array>;
@@ -250,7 +257,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
   const warnings: string[] = [];
-  let pictures = 0, hiddenSheets = 0;
+  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, repeatBudget = REPEATED_CELLS;
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -291,11 +298,18 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         });
         const h = styles.rowHeights.get(tAttr(row, 'style-name') ?? '');
         const hidden = tAttr(row, 'visibility') === 'collapse';
-        // values and formulas go in every copy (each copy holding the same cells, so a row repeated
-        // to the foot of the sheet stays small); a look on cells that hold nothing in the first 1000
+        // values and formulas go in every copy, each copy holding the same cells, while the file's
+        // repeated rows come to no more than REPEATED_CELLS cells in all (the rest of a run is left
+        // out, and said); a look on cells that hold nothing in the first 1000
         const holds = read.some((x) => x.input !== undefined);
         const looks = read.some((x) => x.shown && x.input === undefined && x.cn <= 256);
-        const copies = holds ? rn : looks ? Math.min(rn, 1000) : 0;
+        const perRow = read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0);
+        let copies = holds ? rn : looks ? Math.min(rn, 1000) : 0;
+        if (holds && rn > 1) {
+          copies = Math.min(rn, Math.max(1, Math.floor(repeatBudget / perRow)));
+          repeatBudget = Math.max(0, repeatBudget - copies * perRow);
+          if (copies < rn) { cutRows += rn - copies; cutCells += (rn - copies) * perRow; }
+        }
         // the run's height and hiding: for each copy of it, but for empty rows that run on to the
         // foot of the sheet (LibreOffice ends a sheet with a million of them): hidden ones are held as
         // the sheet's own setting, rows not listed being hidden (Excel's zeroHeight, ECMA-376 Part 1,
@@ -331,6 +345,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   });
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
   if (pictures) warnings.push(`${pictures} picture${pictures > 1 ? 's' : ''}, chart${pictures > 1 ? 's' : ''} or shape${pictures > 1 ? 's were' : ' was'} left out.`);
+  if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cells) ${cutRows > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
   warnings.push('.ods files open here but save as .xlsx.');
   return { book, warnings };
 }

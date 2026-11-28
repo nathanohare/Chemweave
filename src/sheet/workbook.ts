@@ -753,11 +753,14 @@ export class Sheet {
   patchStyle(r: Range, patch: Partial<CellStyle>): void {
     const whole = r.r1 === 0 && r.r2 >= MAX_ROWS - 1;
     if (whole) for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, patchStyleWith(this.colStyles.get(c), patch));
-    // whole rows change the rows' formatting too (the whole sheet: only the rows that have their own,
-    // which would otherwise show over the columns' new formatting)
+    // whole rows change the rows' formatting too
     if (r.c1 === 0 && r.c2 >= MAX_COLS - 1) {
-      const rows = whole ? [...this.rowStyles.keys()].filter((row) => row >= r.r1 && row <= r.r2) : Array.from({ length: Math.min(r.r2, MAX_ROWS - 1) - r.r1 + 1 }, (_, i) => r.r1 + i);
-      for (const row of rows) this.put('rowStyles', this.rowStyles, row, patchStyleWith(this.rowStyles.get(row), patch));
+      for (const row of this.wholeRowsIn(r)) {
+        // where a formatted column crosses the row, the cell keeps the column's formatting with the
+        // row's change on it, as Excel does (rows over the whole sheet: the columns change themselves)
+        if (!whole) for (const c of this.colStyles.keys()) if (!this.cell(row, c)) this.setCell(row, c, { style: patchStyleWith(this.baseStyle(row, c), patch) });
+        this.put('rowStyles', this.rowStyles, row, patchStyleWith(this.rowStyles.get(row), patch));
+      }
     } else if (whole && this.rowStyles.size) {
       // whole columns crossing rows with their own formatting: the cells where they cross take it, as Excel does
       for (const row of this.rowStyles.keys()) {
@@ -777,6 +780,37 @@ export class Sheet {
         if (!c && !small && !('fill' in patch || 'borders' in patch) && !this.defAt(row, col)) continue;
         this.setCell(row, col, { ...c, style: patchStyleWith(this.baseStyle(row, col), patch) });
       }
+    }
+  }
+
+  /**
+   * The rows of a block of whole rows that take its formatting as their own: every one, but for the
+   * whole sheet only those with their own already (the columns take the rest), and for a run of more
+   * than SMALL_BLOCK rows (rows 2 to the foot of the sheet) those down to the last in use and those
+   * with their own, so no million rows are formatted one by one.
+   */
+  wholeRowsIn(r: Range): number[] {
+    const r2 = Math.min(r.r2, MAX_ROWS - 1);
+    const own = () => [...this.rowStyles.keys()].filter((row) => row >= r.r1 && row <= r2).sort((a, b) => a - b);
+    if (r.r1 === 0 && r.r2 >= MAX_ROWS - 1) return own();
+    if (r2 - r.r1 + 1 <= SMALL_BLOCK) return Array.from({ length: r2 - r.r1 + 1 }, (_, i) => r.r1 + i);
+    const last = Math.min(r2, Math.max(this.lastRow, this.lastDataRow));
+    const rows = new Set<number>(own());
+    for (let row = r.r1; row <= last; row++) rows.add(row);
+    return [...rows].sort((a, b) => a - b);
+  }
+
+  /**
+   * A change worked out from each line's own formatting (Increase Indent: one more than each has),
+   * for the whole rows and whole columns of a block: their own formatting changes, as patchStyle
+   * changes it for a fixed change.
+   */
+  patchLineStyles(r: Range, change: (st: CellStyle) => Partial<CellStyle>): void {
+    if (r.r1 === 0 && r.r2 >= MAX_ROWS - 1) {
+      for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, patchStyleWith(this.colStyles.get(c), change(this.colStyles.get(c) ?? {})));
+    }
+    if (r.c1 === 0 && r.c2 >= MAX_COLS - 1) {
+      for (const row of this.wholeRowsIn(r)) this.put('rowStyles', this.rowStyles, row, patchStyleWith(this.rowStyles.get(row), change(this.rowStyles.get(row) ?? {})));
     }
   }
 
@@ -810,6 +844,25 @@ export class Sheet {
         const old = this.colStyles.get(col);
         const borders = { ...old?.borders, ...sides } as Partial<Record<Side, Border>>;
         this.put('colStyles', this.colStyles, col, patchStyleWith({ ...old, borders: undefined }, { borders }));
+      }
+    }
+    // whole rows: the rows' own formatting takes the sides that run along them (all, none, or the
+    // block's top and bottom edges)
+    if (wholeRows) {
+      const rows = this.wholeRowsIn(r);
+      for (const row of rows) {
+        const sides: Partial<Record<Side, Border | undefined>> = {};
+        if (how === 'none') Object.assign(sides, { top: undefined, right: undefined, bottom: undefined, left: undefined });
+        else if (how === 'all') Object.assign(sides, { top: b, right: b, bottom: b, left: b });
+        else {
+          if ((how === 'outside' || how === 'top' || how === 'top-bottom') && row === r.r1) sides.top = b;
+          if ((how === 'outside' || how === 'bottom' || how === 'top-bottom') && row === r.r2) sides.bottom = b;
+          if (how === 'thick-bottom' && row === r.r2) sides.bottom = { style: 'medium' };
+        }
+        if (!Object.keys(sides).length) continue;
+        const old = this.rowStyles.get(row);
+        const borders = { ...old?.borders, ...sides } as Partial<Record<Side, Border>>;
+        this.put('rowStyles', this.rowStyles, row, patchStyleWith({ ...old, borders: undefined }, { borders }));
       }
     }
     for (let row = used.r1; row <= used.r2; row++) {
@@ -1108,7 +1161,8 @@ export class Sheet {
     }
     const noted = notes.some((line) => line.some(Boolean));
     const colStyles = wholeCols ? Array.from({ length: r.c2 - r.c1 + 1 }, (_, j) => this.colStyles.get(r.c1 + j)) : undefined;
-    const rowStyles = wholeRows && !wholeCols && this.rowStyles.size ? Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => this.rowStyles.get(r.r1 + i)) : undefined;
+    // (always for whole rows, so pasting a plain row takes a formatted one's formatting away)
+    const rowStyles = wholeRows && !wholeCols ? Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => this.rowStyles.get(r.r1 + i)) : undefined;
     return { rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, cells, origin: { row: r.r1, col: r.c1 }, ...(formulas ? { shown } : {}), ...(noted ? { notes } : {}), ...(colStyles ? { colStyles } : {}), ...(rowStyles ? { rowStyles } : {}) };
   }
 

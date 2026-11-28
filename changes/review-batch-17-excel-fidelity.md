@@ -2,7 +2,7 @@ Fixed: Spreadsheet: number formats that scale by thousands after the decimals (s
 Fixed: Spreadsheet: Increase Decimal and Decrease Decimal change the number in formats with a currency, locale or condition in brackets (such as [$€-407] #,##0.00), not the bracketed code.
 Fixed: Spreadsheet: formats with the word General in them (such as General" mg") show the number with their text.
 Fixed: Spreadsheet: formats with text between digit groups (000-0000, 000-00-0000) put the digits on both sides of the text.
-Fixed: Files: OpenDocument spreadsheets keep values in every copy of a row repeated more than 1000 times, the height and hiding of repeated empty rows, and the bold, fill and alignment of named cell styles such as Heading 1.
+Fixed: Files: OpenDocument spreadsheets keep values in every copy of a row repeated more than 1000 times (rows a file repeats are read up to 2,000,000 cells in all, and the file says what was left out), the height and hiding of repeated empty rows, and the bold, fill and alignment of named cell styles such as Heading 1.
 Fixed: Files: in old Excel workbooks (.xls) with a chart sheet, formulas and sheet names point at the right sheet, and references into other workbooks keep their values.
 Fixed: Files: Excel charts with Standard Error bars no longer show bars of 1; these are named when the file opens.
 Fixed: Files: Excel scatter charts drawn with lines keep their lines, and a chart's text size is no longer taken from one axis title.

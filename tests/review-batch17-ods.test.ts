@@ -66,18 +66,42 @@ describe('runs to the foot of the sheet (F120, F579)', () => {
     expect(s.hiddenRows.size).toBe(0);
     expect(s.fileRowHeight?.zero).toBe(true);
   });
-  it('keeps every copy of a value row repeated to the foot of the sheet, with nothing said', () => {
+  it('keeps a value row repeated to the foot of the sheet up to 2,000,000 cells, and says what was left out', () => {
     const rows = '<table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="3"/></table:table-row>';
     const t = Date.now();
     const got = readOds(ods(rows));
     expect(Date.now() - t).toBeLessThan(30000);
     const s = got.book.sheets[0];
-    // all 1,048,576 rows of three (the sheet's last row is 1,048,576, index 1,048,575)
-    expect(s.cell(83333, 0)?.input).toBe('1');
-    expect(s.cell(1048575, 2)?.input).toBe('1');
-    expect(s.value(1048575, 2)).toBe(1);
-    expect(s.cells.size).toBe(3 * 1048576);
-    expect(got.warnings.join(' ')).not.toMatch(/repeated row/);
+    // 2,000,000 / 3 = 666,666 rows of three
+    expect(s.cell(666665, 2)?.input).toBe('1');
+    expect(s.value(666665, 2)).toBe(1);
+    expect(s.cell(666666, 0)).toBeUndefined();
+    expect(s.cells.size).toBe(3 * 666666);
+    // 1,048,576 - 666,666 rows, of three cells each
+    expect(got.warnings.join(' ')).toMatch(/381,910 repeated rows of values \(1,145,730 cells\) were left out/);
+  });
+  it('opens wide rows repeated to the foot of the sheet (20 and 1,024 cells a row)', () => {
+    for (const [cols, kept] of [[20, 100000], [1024, 1953]]) {
+      const rows = `<table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="2" table:number-columns-repeated="${cols}"/></table:table-row>`;
+      const got = readOds(ods(rows));
+      const s = got.book.sheets[0];
+      expect(s.cell(kept - 1, cols - 1)?.input).toBe('2');
+      expect(s.cell(kept, 0)).toBeUndefined();
+      expect(s.cells.size).toBe(cols * kept);
+      expect(got.warnings.join(' ')).toMatch(new RegExp(`${(1048576 - kept).toLocaleString('en-US')} repeated rows`));
+    }
+  });
+  it('counts every run of the file together, keeping at least the first row of each', () => {
+    const run = (v: number) => `<table:table-row table:number-rows-repeated="300000"><table:table-cell office:value-type="float" office:value="${v}" table:number-columns-repeated="3"/></table:table-row>`;
+    const got = readOds(ods(run(1) + run(2) + run(3) + run(4)));
+    const s = got.book.sheets[0];
+    // runs 1 and 2: 900,000 cells each, all kept; run 3: the 200,000 cells left, 66,666 rows; run 4 (cut
+    // to the sheet's 1,048,576 rows): its first row only
+    expect(s.cell(599999, 2)?.input).toBe('2');
+    expect(s.cell(600000 + 66665, 2)?.input).toBe('3');
+    expect(s.cell(600000 + 66666, 0)).toBeUndefined();
+    expect(s.cell(900000, 0)?.input).toBe('4');
+    expect(s.cell(900001, 0)).toBeUndefined();
   });
   it('lets one copy of a repeated row be changed alone, with Undo', () => {
     const rows = '<table:table-row table:number-rows-repeated="5"><table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row>';

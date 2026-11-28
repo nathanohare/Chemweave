@@ -49,6 +49,11 @@ export interface ErrorBars {
   dir?: 'plus' | 'minus';
 }
 
+/** New error bars that keep the Direction of the bars they take the place of. */
+export function withDir(e: ErrorBars, was: ErrorBars | undefined): ErrorBars {
+  return was?.dir ? { ...e, dir: was.dir } : e;
+}
+
 export interface Series {
   /** A name typed in, or a cell reference ("=Sheet1!$B$1"). */
   name?: string;
@@ -358,6 +363,8 @@ export interface SeriesData {
   ys: number[];
   plus?: number[];
   minus?: number[];
+  /** Error bars up (plus) or down (minus) only (the series' ErrorBars.dir); unset: both ways. */
+  dir?: 'plus' | 'minus';
   /** Bubble sizes (bubble charts). */
   sizes?: number[];
   color: string;
@@ -413,6 +420,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
       // bars one way only: none on the other side
       if (e.dir === 'plus') d.minus = ys.map(() => 0);
       else if (e.dir === 'minus') d.plus = ys.map(() => 0);
+      if (e.dir) d.dir = e.dir;
     }
     return d;
   });

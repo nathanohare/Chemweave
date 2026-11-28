@@ -88,14 +88,15 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
             later.push(() => {
               put(r0, yc, d.name);
               d.ys.forEach((y, j) => { if (Number.isFinite(y)) put(r0 + 1 + j, yc, y); });
-              if (ec !== null) { put(r0, ec, `${d.name} ±`); d.plus!.forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, ec, e); }); }
+              // the amounts of the side the bars run to (both: the plus side, the same both ways)
+              if (ec !== null) { put(r0, ec, `${d.name} ${d.dir === 'minus' ? '−' : d.dir === 'plus' ? '+' : '±'}`); (d.dir === 'minus' ? d.minus! : d.plus!).forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, ec, e); }); }
             });
             const own = t.chart.series[i];
             series.push({
               ...own,
               name: ref(yc, r0, r0),
               ...(n ? { x: ref(dc, r0 + 1, r0 + n), y: ref(yc, r0 + 1, r0 + n) } : { y: ref(yc, r0 + 1, r0 + 1) }),
-              ...(own?.errors && ec !== null && n ? { errors: { kind: 'cells' as const, plus: ref(ec, r0 + 1, r0 + n) } } : {}),
+              ...(own?.errors && ec !== null && n ? { errors: { kind: 'cells' as const, plus: ref(ec, r0 + 1, r0 + n), ...(d.dir ? { dir: d.dir } : {}) } } : {}),
             });
           });
           const chart: Chart = {

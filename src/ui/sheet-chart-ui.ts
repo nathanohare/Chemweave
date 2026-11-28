@@ -11,7 +11,7 @@ import type { Sheet } from '../sheet/workbook';
 import { colName, parseCellRef } from '../sheet/refs';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook,
+  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -155,7 +155,8 @@ export class SheetCharts {
   errorsMenu(x: number, y: number): void {
     const c = this.chart;
     if (!c) return;
-    const all = (e: ErrorBars | undefined) => this.patch((x2) => ({ ...x2, series: x2.series.map((s) => clean({ ...s, errors: e })) }), 'Error bars');
+    // (each series keeps the Direction of its bars)
+    const all = (e: ErrorBars | undefined) => this.patch((x2) => ({ ...x2, series: x2.series.map((s) => clean({ ...s, errors: e && withDir(e, s.errors) })) }), 'Error bars');
     const now = c.series[0]?.errors;
     popupMenu(x, y, [
       [`${!now ? '✓ ' : ''}None`, () => all(undefined)],
@@ -167,9 +168,9 @@ export class SheetCharts {
   }
 
   private async fixedErrors(): Promise<void> {
-    const got = await ask('Error Bars', [{ name: 'v', label: 'Plus and minus', value: String(this.chart?.series[0]?.errors?.value ?? 1), type: 'number' }], { ok: 'Apply' });
+    const got = await ask('Error Bars', [{ name: 'v', label: 'Amount', value: String(this.chart?.series[0]?.errors?.value ?? 1), type: 'number' }], { ok: 'Apply' });
     const v = got ? num(got.v) : undefined;
-    if (v !== undefined) this.patch((c) => ({ ...c, series: c.series.map((s) => ({ ...s, errors: { kind: 'fixed', value: v } })) }), 'Error bars');
+    if (v !== undefined) this.patch((c) => ({ ...c, series: c.series.map((s) => ({ ...s, errors: withDir({ kind: 'fixed', value: v }, s.errors) })) }), 'Error bars');
   }
 
   private async cellErrors(): Promise<void> {
@@ -186,7 +187,7 @@ export class SheetCharts {
       series: x.series.map((s, i) => {
         const p = this.asRef(got[`p${i}`]);
         if (!p) return { ...s, errors: undefined };
-        return { ...s, errors: { kind: 'cells', plus: p, ...(this.asRef(got[`m${i}`]) ? { minus: this.asRef(got[`m${i}`]) } : {}) } };
+        return { ...s, errors: withDir({ kind: 'cells', plus: p, ...(this.asRef(got[`m${i}`]) ? { minus: this.asRef(got[`m${i}`]) } : {}) }, s.errors) };
       }),
     }), 'Error bars');
   }
@@ -511,7 +512,7 @@ export class SheetCharts {
       if (!FITTED.has(c.kind)) { if (c.series.length > 1 && c.kind !== 'pie') out.push(remove()); return; }
       // error bars
       const e = s.errors;
-      if (!s.sticks) out.push(row('Error bars', select([['', 'None'], ['fixed', 'Fixed amount'], ['percent', 'Percentage'], ['stdev', 'Standard deviations'], ['cells', 'From cells']], e?.kind ?? '', (v) => this.patchSeries(i, { errors: v ? { kind: v as ErrorBars['kind'], value: v === 'percent' ? 5 : 1, ...(e?.dir ? { dir: e.dir } : {}) } : undefined }, 'Error bars'))));
+      if (!s.sticks) out.push(row('Error bars', select([['', 'None'], ['fixed', 'Fixed amount'], ['percent', 'Percentage'], ['stdev', 'Standard deviations'], ['cells', 'From cells']], e?.kind ?? '', (v) => this.patchSeries(i, { errors: v ? withDir({ kind: v as ErrorBars['kind'], value: v === 'percent' ? 5 : 1 }, e) : undefined }, 'Error bars'))));
       // Excel's Direction: both ways, or up (Plus) or down (Minus) only
       if (e) out.push(row('Direction', select([['', 'Both'], ['minus', 'Minus'], ['plus', 'Plus']], e.dir ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, dir: (v || undefined) as ErrorBars['dir'] }) }, 'Error bars'))));
       if (e && e.kind !== 'cells') out.push(row(e.kind === 'percent' ? 'Percent' : e.kind === 'stdev' ? 'How many' : 'Amount', numberBox(e.value, (v) => this.patchSeries(i, { errors: { ...e, value: v } }, 'Error bars'), '1')));
