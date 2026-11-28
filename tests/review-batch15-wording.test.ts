@@ -34,7 +34,7 @@ describe('command names (F374, F375)', () => {
     expect(COMMAND_NAMES['ui-scale-out']).toBe('Interface Size: Smaller');
     expect(COMMAND_NAMES['ui-scale-reset']).toBe('Interface Size: Reset to 100%');
     expect(COMMAND_NAMES['edit-note']).toBe('Edit Note');
-    expect(COMMAND_NAMES['make-figures']).toBe('Make All Structures Figures…');
+    expect(COMMAND_NAMES['make-figures']).toBe('Convert All Structures to Figures…');
   });
 });
 

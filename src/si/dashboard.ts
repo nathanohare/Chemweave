@@ -44,6 +44,7 @@ export const CHECK_LABELS: Record<string, string> = {
   heteroatom: 'Missing heteroatom NMR', gp: 'General procedures', mention: 'Deleted mentions',
   citation: 'Missing references', reference: 'References that can’t be printed as typed', label: 'Duplicate labels',
   object: 'Missing figure or table files', gp_name: 'Duplicate procedure names', xray: 'X-ray structures that can’t be drawn',
+  pdf_pages: 'PDF pages that can’t be drawn',
 };
 
 // ---------------------------------------------------------------- colors

@@ -27,7 +27,10 @@ export interface Validation {
   value1?: string;
   /** The second limit (between and not between). */
   value2?: string;
-  /** Empty cells pass (Excel's "Ignore blank", on unless turned off). */
+  /**
+   * Excel's "Ignore blank" turned off (on unless this is set): empty cells don't pass, and a
+   * limit that is an empty cell counts as 0 instead of letting every value through.
+   */
   noBlank?: boolean;
   /** A list rule without the drop-down in its cells. */
   noDropDown?: boolean;
@@ -132,24 +135,36 @@ export interface ValidationHost {
 
 const homeOf = (v: Validation) => ({ row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 });
 
+/** What a limit that reads an empty cell is worked out as, to tell it from a limit that is 0. */
+const EMPTY_LIMIT = Symbol('empty limit');
+type Limit = number | null | typeof EMPTY_LIMIT;
+
 /**
  * A limit worked out for a cell (a formula moves with the cell, as in a copied formula). A
- * formula that reads an empty cell counts it as 0, as a formula does, rather than turning every
- * value away while the cell is empty.
+ * formula that reads an empty cell gives EMPTY_LIMIT: with Ignore Blank on, a rule with an empty
+ * limit lets any value through, as in Excel; with it off, the empty cell counts as 0, as it does
+ * in a formula, rather than turning every value away while the cell is empty. A formula that
+ * gives an empty string is not an empty cell and counts as 0.
  */
-function limit(v: Validation, text: string | undefined, host: ValidationHost, row: number, col: number): number | null {
+function limit(v: Validation, text: string | undefined, host: ValidationHost, row: number, col: number): Limit {
   if (text === undefined) return null;
   if (text.trim().startsWith('=')) {
     const got = host.formulaAt(text.trim(), homeOf(v), row, col);
-    if (got === null || got === '') return 0;
+    if (got === null) return EMPTY_LIMIT;
+    if (got === '') return 0;
     return typeof got === 'number' ? got : typeof got === 'boolean' ? Number(got) : null;
   }
   return limitNumber(v.kind, text);
 }
 
+/** A rule's limits worked out for a cell. */
+function limitsOf(v: Validation, host: ValidationHost, row: number, col: number): [Limit, Limit] {
+  return [limit(v, v.value1, host, row, col), twoLimits(v) ? limit(v, v.value2, host, row, col) : null];
+}
+
 /** Does x pass a rule's limits? */
-function withinLimits(v: Validation, op: ValidationOp, x: number, host: ValidationHost, row: number, col: number): boolean {
-  return compare(op, x, limit(v, v.value1, host, row, col), twoLimits(v) ? limit(v, v.value2, host, row, col) : null);
+function withinLimits(op: ValidationOp, x: number, [a, b]: [Limit, Limit]): boolean {
+  return compare(op, x, a === EMPTY_LIMIT ? 0 : a, b === EMPTY_LIMIT ? 0 : b);
 }
 
 function compare(op: ValidationOp, x: number, a: number | null, b: number | null): boolean {
@@ -254,19 +269,25 @@ function inList(items: readonly string[], value: Value, shown: string): boolean 
 export function passes(v: Validation, value: Value, shown: string, sheet: Sheet, host: ValidationHost, row: number, col: number, lists?: Map<Validation, string[] | null>): boolean {
   if (v.kind === 'any') return true;
   if (value === null || value === '') return !v.noBlank;
-  if (isError(value)) return false;
   const op = v.op ?? 'between';
+  // Ignore Blank: an empty cell among the limits lets any value through, whatever its type
+  let limits: [Limit, Limit] | null = null;
+  if (v.kind === 'whole' || v.kind === 'decimal' || v.kind === 'date' || v.kind === 'time' || v.kind === 'length') {
+    limits = limitsOf(v, host, row, col);
+    if (!v.noBlank && (limits[0] === EMPTY_LIMIT || limits[1] === EMPTY_LIMIT)) return true;
+  }
+  if (isError(value)) return false;
   switch (v.kind) {
     case 'whole':
-      return typeof value === 'number' && Number.isInteger(value) && withinLimits(v, op, value, host, row, col);
+      return typeof value === 'number' && Number.isInteger(value) && withinLimits(op, value, limits!);
     case 'decimal': case 'date':
-      return typeof value === 'number' && withinLimits(v, op, value, host, row, col);
+      return typeof value === 'number' && withinLimits(op, value, limits!);
     case 'time':
       // a time compares by its time of day
-      return typeof value === 'number' && withinLimits(v, op, value - Math.floor(value), host, row, col);
+      return typeof value === 'number' && withinLimits(op, value - Math.floor(value), limits!);
     case 'length':
       // the length of the value itself, not of how its number format shows it ($1,234.50 is 1234.5)
-      return withinLimits(v, op, plainText(value).length, host, row, col);
+      return withinLimits(op, plainText(value).length, limits!);
     case 'list': {
       // Excel matches list items without minding capitals
       let items = lists?.get(v);

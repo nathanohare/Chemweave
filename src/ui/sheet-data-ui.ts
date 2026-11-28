@@ -883,26 +883,34 @@ export class SheetData {
 
   /**
    * Freeze Panes: the rows above and the columns left of the active cell stay in view (or, with a
-   * split window, those of the split); Freeze Top Row and Freeze First Column; or unfreeze.
+   * split window, those of the split); Freeze Top Row and Freeze First Column; or unfreeze. As in
+   * Excel, on a sheet scrolled down or across the frozen part starts at the top left cell in view.
    */
   freeze(how: 'cell' | 'row' | 'col' | 'off'): void {
     const v = this.view;
     const s = v.sheet;
     if (!s || s.dashboard) return;
-    let rows = 0, cols = 0;
+    let rows = 0, cols = 0, top = 0, left = 0;
     if (how === 'cell') {
-      if (s.split) { rows = s.split.rows; cols = s.split.cols; }
-      else { rows = v.sel.active.r; cols = v.sel.active.c; }
+      ({ rows, cols, top, left } = v.freezePlace());
       if (!rows && !cols) { this.host.flash('Select the cell below the rows and right of the columns to keep in view, then Freeze Panes.', 6000); return; }
-    } else if (how === 'row') rows = 1;
-    else if (how === 'col') cols = 1;
-    // frozen rows are counted from row 1, so freezing far down a long sheet would leave no room to scroll
-    if (!v.roomToFreeze(rows, cols)) { this.host.flash('Freezing here would fill the window with frozen rows and columns. Select a cell nearer the top left, then Freeze Panes, or use Split.', 8000); return; }
-    v.keepPlaceForFreeze();
-    this.host.edit(how === 'off' ? 'Unfreeze Panes' : 'Freeze Panes', (sh) => { sh.setSplit(null); sh.setFrozen(rows, cols); });
+    } else if (how === 'row') {
+      // (as Excel: the top row in view, and the column in view at the left)
+      top = v.viewTopLeft().r;
+      rows = top + 1;
+    } else if (how === 'col') {
+      left = v.viewTopLeft().c;
+      cols = left + 1;
+    }
+    // (a cell out of view above the window freezes from row 1, which may leave no room to scroll)
+    if (!v.roomToFreeze(rows, cols, top, left)) { this.host.flash('Freezing here would fill the window with frozen rows and columns. Scroll so the cell is in view, select a cell higher in the window, then Freeze Panes, or use Split.', 8000); return; }
+    const place = v.keepPlaceForFreeze(rows, cols);
+    this.host.edit(how === 'off' ? 'Unfreeze Panes' : 'Freeze Panes', (sh) => { sh.setSplit(null); sh.setFrozen(rows, cols, top, left); });
+    place();
     if (how === 'off') { this.host.flash('Panes unfrozen.'); return; }
-    const what = [rows ? (rows === 1 ? 'row 1' : `rows 1–${rows}`) : '', cols ? (cols === 1 ? 'column A' : `columns A–${colName(cols - 1)}`) : ''].filter(Boolean).join(' and ');
-    this.host.flash(`Frozen: ${what} stay in view as you scroll.`);
+    const parts = [rows ? (rows - top === 1 ? `row ${top + 1}` : `rows ${top + 1}–${rows}`) : '', cols ? (cols - left === 1 ? `column ${colName(left)}` : `columns ${colName(left)}–${colName(cols - 1)}`) : ''].filter(Boolean);
+    const one = parts.length === 1 && !/^(rows|columns) /.test(parts[0]);
+    this.host.flash(`Frozen: ${parts.join(' and ')} ${one ? 'stays' : 'stay'} in view as you scroll.`);
   }
 
   /** View > Sheet > Split: split the window above and left of the active cell into panes that scroll on their own (again to take it away). */

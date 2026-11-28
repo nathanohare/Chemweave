@@ -1678,11 +1678,15 @@ export function shiftDrawing(doc: Doc, dx: number, dy: number): void {
 
 export type Entity = Atom | Bond | Caption | Arrow | Shape;
 /** One letter per entity type: atom, bond, caption, arrow (r), shape. */
-/** What an undo step can hold: atoms, bonds, captions, arrows, shapes, and 'y' the drawing's settings (its style, and its page as entry PAGE_ENTRY). */
+/** What an undo step can hold: atoms, bonds, captions, arrows, shapes, and 'y' the drawing's settings (its style, its page as entry PAGE_ENTRY and its guides as entry GUIDES_ENTRY). */
 export type Kind = 'a' | 'b' | 'c' | 'r' | 's' | 'y';
 /** The undo entry ('y' kind) that holds the drawing's page. */
 const PAGE_ENTRY = 1;
 const copyPage = (p: PageSetup | null): PageSetup | null => p && { ...p, ...(p.walls ? { walls: { ...p.walls } } : {}) };
+/** The undo entry ('y' kind) that holds the drawing's guides (View ▸ Toolboxes ▸ Guides). */
+const GUIDES_ENTRY = 2;
+type DocGuides = import('./editor/guides').CanvasGuides | null;
+const copyGuides = (g: DocGuides): DocGuides => g && { ...g, list: g.list.map((x) => ({ ...x })) };
 
 /**
  * The CDXML file a drawing was opened from. Saving rewrites only what changed and keeps
@@ -2050,7 +2054,7 @@ export class Doc {
   private snapshot(key: string): Entity | null {
     const kind = key[0] as Kind;
     const id = Number(key.slice(1));
-    if (kind === 'y') return (id === PAGE_ENTRY ? { page: copyPage(this.page) } : clone(this.style)) as unknown as Entity;
+    if (kind === 'y') return (id === PAGE_ENTRY ? { page: copyPage(this.page) } : id === GUIDES_ENTRY ? { guides: copyGuides(this.guides) } : clone(this.style)) as unknown as Entity;
     const e = this.mapOf(kind).get(id);
     return e ? clone(e) : null;
   }
@@ -2076,6 +2080,15 @@ export class Doc {
     this.touch('y', PAGE_ENTRY);
     this.page = copyPage(p);
     this.allDirty = true;
+  }
+
+  /**
+   * Change the drawing's guides (add, move, clear, their ticks, snapping and look), as part of the
+   * edit going on, so each change to them is one step of Undo.
+   */
+  setGuides(g: DocGuides): void {
+    this.touch('y', GUIDES_ENTRY);
+    this.guides = copyGuides(g);
   }
 
   private mapOf(kind: Kind): Map<number, Entity> {
@@ -2138,6 +2151,8 @@ export class Doc {
 
   private rawSet(kind: Kind, id: number, e: Entity | null): void {
     if (kind === 'y') {
+      // (guides are drawn over the drawing: nothing under them needs drawing again)
+      if (e && id === GUIDES_ENTRY) { this.guides = copyGuides((e as unknown as { guides: DocGuides }).guides); return; }
       if (e && id === PAGE_ENTRY) this.page = copyPage((e as unknown as { page: PageSetup | null }).page);
       else if (e) this.style = { ...(e as unknown as DocStyle) };
       this.allDirty = true;
@@ -2523,7 +2538,7 @@ export class Doc {
     this.style = { ...other.style };
     this.background = other.background;
     this.page = other.page && { ...other.page };
-    this.guides = other.guides && { ...other.guides, list: other.guides.list.map((g) => ({ ...g })) };
+    this.guides = copyGuides(other.guides);
     this.source = other.source;
     this.kept = other.kept.slice();
     this.nextId = Math.max(this.nextId, other.nextId);

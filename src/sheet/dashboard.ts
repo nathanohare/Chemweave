@@ -324,11 +324,13 @@ export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggreg
     });
     const out: SeriesData = { ...d, cats: order, xs: order.map((_, j) => j + 1), ys, plus: undefined, minus: undefined };
     if (d.plus && (agg === 'average' || agg === 'median')) {
-      out.plus = order.map((c) => {
+      const sds = order.map((c) => {
         const sd = aggregate('stdev', groups.get(c)!.map((y) => (Number.isFinite(y) ? y : null)));
         return typeof sd === 'number' ? sd : 0;
       });
-      out.minus = out.plus;
+      // (bars one way only stay so: none on the other side)
+      out.plus = d.dir === 'minus' ? sds.map(() => 0) : sds;
+      out.minus = d.dir === 'plus' ? sds.map(() => 0) : sds;
     }
     return out;
   });

@@ -282,3 +282,28 @@ describe('saving after the Format Painter from a whole column, clicked low in a 
     }
   });
 });
+
+describe('which formatting a cell shows', () => {
+  it('its own, else its block\'s, else its row\'s, else its column\'s', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Column', () => s.setColStyle(2, { numFmt: '0.0', fill: '#00ff00' }));
+    wb.edit('Row', () => s.setRowStyle(7, { numFmt: '0.00' }));
+    wb.edit('Block', () => s.setRangeStyle({ r1: 5, c1: 1, r2: 9, c2: 3 }, { numFmt: '0.000' }));
+    wb.edit('Cell', () => s.setCell(7, 3, { style: { numFmt: '0.0000' } }));
+    expect(s.styleAt(7, 3)?.numFmt).toBe('0.0000'); // the cell's own
+    expect(s.styleAt(7, 2)?.numFmt).toBe('0.000'); // in the block, on the row, in the column
+    expect(s.styleAt(7, 4)?.numFmt).toBe('0.00'); // on the row, in no block
+    expect(s.styleAt(3, 2)?.numFmt).toBe('0.0'); // only the column
+    // a cell typed in starts with what it showed
+    wb.edit('Type', () => { s.setInput(7, 2, '1'); s.setInput(7, 5, '1'); s.setInput(20, 2, '1'); });
+    expect(s.shownText(7, 2)).toBe('1.000');
+    expect(s.shownText(7, 5)).toBe('1.00');
+    expect(s.shownText(20, 2)).toBe('1.0');
+    // a format taken off a cell over a formatted row keeps the plain look
+    wb.edit('Row', () => s.setRowStyle(30, { bold: true }));
+    wb.edit('Bold off', () => s.patchStyle({ r1: 30, c1: 4, r2: 30, c2: 4 }, { bold: false }));
+    expect(s.styleAt(30, 4)?.bold).toBeFalsy();
+    expect(s.styleAt(30, 5)?.bold).toBe(true);
+  });
+});

@@ -31,6 +31,8 @@ export interface Field {
   beside?: { name: string; value: string; options: { value: string; label: string }[]; label: string };
   /** Color boxes after a drop-down list, on its row, shown while the list's value is `when` (an orbital's two phase colors); each value comes back under its own name. */
   colors?: { when: string; items: { name: string; value: string; label: string }[] };
+  /** When another field is changed by the person, this field may change with it: gets all the values and the changed field's name, returns this field's new value (or undefined to leave it). The person can still type over it. */
+  follow?: (values: Record<string, string>, changed: string) => string | undefined;
   /** A text box's Insert drop-down: picking an item types its `text` at the caret (Insert Page Number and the like). */
   inserts?: { label: string; items: { text: string; label: string }[] };
 }
@@ -271,6 +273,26 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
       e.preventDefault();
       done(values());
     });
+    // fields that follow another (Method after Program): changed at once, so the person sees it before saving
+    const followers = fields.filter((f) => f.follow);
+    if (followers.length) {
+      const nameOf = new Map<EventTarget, string>();
+      for (const [k, el] of inputs) nameOf.set(el, k);
+      const follow = (e: Event) => {
+        const changed = e.target ? nameOf.get(e.target) : undefined;
+        if (!changed) return;
+        for (const f of followers) {
+          const el = inputs.get(f.name);
+          if (!el || f.name === changed) continue;
+          const v = f.follow!(values(), changed);
+          if (v === undefined || v === el.value || el instanceof HTMLInputElement && el.type === 'checkbox') continue;
+          el.value = v;
+          // (the preview and live listeners hear it as a change by the person)
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      };
+      form.addEventListener('change', follow);
+    }
     if (opts.onInput) {
       const live = () => opts.onInput!(values());
       form.addEventListener('input', live);
@@ -333,7 +355,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
  * have it), and more about it behind an "i" beside the title; resolves with the choice picked.
  * Escape, or closing the window, picks `dismiss`.
  */
-export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean }[], dismiss: T, info?: string): Promise<T> {
+export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean }[], dismiss: T, info?: string): Promise<T> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'ask';
@@ -356,11 +378,13 @@ export function askChoice<T extends string>(title: string, message: string, choi
       resolve(v);
     };
     let primary: HTMLButtonElement | null = null;
+    let focused: HTMLButtonElement | null = null;
     for (const c of choices) {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = c.label;
       if (c.primary) { b.className = 'primary'; primary = b; }
+      if (c.focus) focused = b;
       b.addEventListener('click', () => done(c.value));
       buttons.append(b);
     }
@@ -369,6 +393,6 @@ export function askChoice<T extends string>(title: string, message: string, choi
     d.append(form);
     d.addEventListener('close', () => done(dismiss));
     showDialog(d);
-    primary?.focus();
+    (focused ?? primary)?.focus();
   });
 }

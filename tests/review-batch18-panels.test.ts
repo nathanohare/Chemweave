@@ -345,7 +345,7 @@ describe('F716: the tick boxes go back to the spacing in use on Escape or a bad 
     let g: CanvasGuides | null = null;
     const body = document.createElement('div');
     document.body.append(body);
-    buildGuidesToolbox(body, false, { get: () => g, set: (x) => { g = x; }, centre: () => ({ x: 0, y: 0 }), units: () => 'in' });
+    buildGuidesToolbox(body, false, { get: () => g, set: (x) => { g = x; }, preview: (x) => { g = x; }, centre: () => ({ x: 0, y: 0 }), units: () => 'in' });
     return { box: () => body.querySelector<HTMLInputElement>('input[aria-label="Major tick spacing"]')!, guides: () => g };
   }
   it('Escape puts the old text back while the box still has the keyboard', () => {

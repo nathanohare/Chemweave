@@ -126,7 +126,8 @@ function errBarsXml(e: ErrorBars, scatter: boolean): string {
   const custom = e.kind === 'cells' && e.plus
     ? `<c:plus><c:numRef><c:f>${xml(ref(e.plus))}</c:f></c:numRef></c:plus><c:minus><c:numRef><c:f>${xml(ref(e.minus ?? e.plus))}</c:f></c:numRef></c:minus>`
     : '';
-  return `<c:errBars>${scatter ? v('errDir', 'y') : ''}${v('errBarType', 'both')}${v('errValType', type)}${v('noEndCap', false)}${custom}` +
+  // the bars' direction: errBarType (c:errBarType: both, plus or minus)
+  return `<c:errBars>${scatter ? v('errDir', 'y') : ''}${v('errBarType', e.dir ?? 'both')}${v('errValType', type)}${v('noEndCap', false)}${custom}` +
     `${e.kind !== 'cells' ? v('val', e.value ?? (e.kind === 'percent' ? 5 : 1)) : ''}<c:spPr><a:ln w="9525">${fill('#404040')}</a:ln></c:spPr></c:errBars>`;
 }
 
@@ -526,8 +527,8 @@ const FIT_FROM: Record<string, FitKind> = { linear: 'linear', exp: 'exp', log: '
 const MARKER_FROM: Record<string, MarkerShape> = { circle: 'circle', square: 'square', diamond: 'diamond', triangle: 'triangle', x: 'cross', star: 'cross', plus: 'cross', dash: 'square', dot: 'circle', none: 'none' };
 
 /**
- * One series of a chart. `lost` gathers what of it can't be shown here (standard error bars,
- * one-sided error bars); `scatterStyle` is its scatter chart's (c:scatterStyle).
+ * One series of a chart. `lost` gathers what of it can't be shown here (standard error bars);
+ * `scatterStyle` is its scatter chart's (c:scatterStyle).
  */
 function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterStyle?: string | null): Series {
   const s: Series = { y: '' };
@@ -599,13 +600,15 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
       if (w && Math.abs(w / 9525 - 1.5) > 0.2) s.lineWidth = Math.round((w / 9525) * 10) / 10;
       if (s.marker === 'none') delete s.marker;
     } else if (t === 'cust') {
-      const plus = kid(eb, 'plus', 'numRef', 'f')?.textContent, minus = kid(eb, 'minus', 'numRef', 'f')?.textContent;
+      // (a bar one way may hold only the side it runs to: a minus-only bar's amounts stand for both)
+      const plus = kid(eb, 'plus', 'numRef', 'f')?.textContent || (dir === 'minus' ? kid(eb, 'minus', 'numRef', 'f')?.textContent : null);
+      const minus = kid(eb, 'minus', 'numRef', 'f')?.textContent;
       if (plus) s.errors = { kind: 'cells', plus: `=${plus}`, ...(minus && minus !== plus ? { minus: `=${minus}` } : {}) };
     } else if (t === 'percentage' || t === 'stdDev' || t === 'fixedVal') {
       s.errors = { kind: t === 'percentage' ? 'percent' : t === 'stdDev' ? 'stdev' : 'fixed', value: numVal(eb, 'val') ?? 1 };
     } else if (t) lost.add('standard error bars on charts');
-    // (bars this program draws go both ways: a plus- or minus-only bar is drawn both ways here)
-    if (s.errors && (dir === 'plus' || dir === 'minus')) lost.add('one-sided error bars on charts (drawn both ways here)');
+    // bars up or down only (c:errBarType; unset: both)
+    if (s.errors && (dir === 'plus' || dir === 'minus')) s.errors.dir = dir;
   }
   for (const k of Object.keys(s) as (keyof Series)[]) if (s[k] === undefined) delete s[k];
   return s;

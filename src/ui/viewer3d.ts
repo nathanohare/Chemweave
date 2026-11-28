@@ -818,9 +818,21 @@ export class Viewer3d {
     const q = t.prefs.qm;
     const program: QmProgram = q.program ?? 'orca';
     const { charge, multiplicity } = chargeAndMultiplicity(m);
+    // the Method box's text for each program, while the window is open (see Method's follow)
+    const kept: Partial<Record<QmProgram, string>> = {};
+    let shown: QmProgram = program;
     const got = await ask('Gaussian/ORCA Input', [
       { name: 'program', label: 'Program', value: program, options: [{ value: 'orca', label: 'ORCA (.inp)' }, { value: 'gaussian', label: 'Gaussian (.gjf)' }] },
-      { name: 'method', label: 'Method', value: q.method ?? QM_METHODS[program][0], type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian], help: 'As Chemweave writes it: "B3LYP D3BJ def2-SVP" for ORCA, "B3LYP/def2SVP EmpiricalDispersion=GD3BJ" for Gaussian.' },
+      { name: 'method', label: 'Method', value: q.method ?? QM_METHODS[program][0], type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian],
+        // picking the other program swaps an ORCA spelling for Gaussian's usual method (and back) in the box itself; a method typed by hand after that is left alone
+        follow: (v, changed) => {
+          if (changed !== 'program') return undefined;
+          const now: QmProgram = v.program === 'gaussian' ? 'gaussian' : 'orca';
+          // (what was in the box is kept for the program it was for: going back to that program brings it back)
+          kept[shown] = v.method;
+          shown = now;
+          return methodFor(now, kept[now] ?? v.method);
+        }, help: 'As Chemweave writes it: "B3LYP D3BJ def2-SVP" for ORCA, "B3LYP/def2SVP EmpiricalDispersion=GD3BJ" for Gaussian.' },
       { name: 'job', label: 'Job', value: q.job ?? 'opt freq', options: [{ value: 'opt freq', label: 'Optimize, then frequencies' }, { value: 'opt', label: 'Optimize' }, { value: 'sp', label: 'Single point' }, { value: 'freq', label: 'Frequencies' }] },
       { name: 'solvent', label: 'Solvent (SMD)', value: q.solvent ?? '', type: 'text', placeholder: 'none (gas phase)', suggestions: ['water', 'methanol', 'acetonitrile', 'dichloromethane', 'chloroform', 'thf', 'toluene', 'dmso', 'dmf'] },
       { name: 'charge', label: 'Charge', value: String(charge), type: 'number' },
@@ -833,7 +845,7 @@ export class Viewer3d {
     const prog = got.program === 'gaussian' ? 'gaussian' : 'orca';
     // a method spelled for the other program is swapped for this one's usual one
     const method = methodFor(prog, got.method);
-    // (said, as the Method box can't change under the person: it shows the swapped one next time, and any method can be typed)
+    // (a safety net: the Method box already follows the Program box, so this only catches a method typed in the other program's spelling)
     if (got.method.trim() && method !== got.method.trim()) this.flash(`“${got.method.trim()}” is not spelled for ${prog === 'gaussian' ? 'Gaussian' : 'ORCA'}: wrote ${method} instead. Type another method in Method to change it.`);
     const o: QmOptions = {
       program: prog, method, job: (['opt freq', 'opt', 'sp', 'freq'] as const).find((j) => j === got.job) ?? 'opt freq',

@@ -11,7 +11,7 @@ import { ask } from './ask';
 import { growToMerges, type Sheet, type CellStyle, type Workbook } from '../sheet/workbook';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
 import { WORKBOOK_THEMES, DEFAULT_THEME, themeOf, themePalette, mixTheme, sameTheme, type WorkbookTheme } from '../sheet/themes';
-import { rowOf, colOf } from '../sheet/refs';
+import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 
 export interface LookHost {
   readonly view: SheetView;
@@ -91,15 +91,19 @@ export class SheetLook {
       for (const a of v.areas()) {
         const R = growToMerges(s, a);
         if (typeof patch !== 'function') { s.patchStyle(R, patch); continue; }
+        // whole rows and columns: their own formatting, from each one's own
+        const lines = (R.r1 === 0 && R.r2 >= MAX_ROWS - 1) || (R.c1 === 0 && R.c2 >= MAX_COLS - 1);
+        if (lines) s.patchLineStyles(R, patch);
         // per cell (an indent goes up from each cell's own)
         const keys = s.keysIn(R);
         const first = patch(s.styleAt(R.r1, R.c1) ?? {});
-        if (!keys.length) { s.patchStyle(R, first); continue; }
+        if (!keys.length) { if (!lines) s.patchStyle(R, first); else s.patchEmpty(R, first); continue; }
         for (const k of keys) {
           const r = rowOf(k), c = colOf(k);
           s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, patch(s.styleAt(r, c) ?? {}));
         }
-        // empty cells in the block take the first cell's (as the other looks do)
+        // empty cells in the block take the first cell's (as the other looks do; for whole rows and
+        // columns, the blocks of formatted empty cells they cross, their own formatting changed above)
         if (keys.length < (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1)) s.patchEmpty(R, first);
       }
     });

@@ -120,7 +120,7 @@ export class DocView {
   perRow = 1;
   /** A figure's area being drawn (Insert > Figure), in the document's points. */
   sketch: Rect | null = null;
-  /** Figures proposed for a document's structures (Make Figures' preview): their areas, labelled; those left out greyed. */
+  /** Figures proposed for a document's structures (the figures preview): their areas, labelled; those left out greyed. */
   proposals: { rect: Rect; on: boolean; label: string }[] | null = null;
   /** Where each proposal's label was drawn (the document's points), to click. */
   private labels: Rect[] = [];

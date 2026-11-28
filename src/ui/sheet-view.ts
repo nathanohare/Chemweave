@@ -285,6 +285,8 @@ export class SheetView {
   private alerting = false;
   /** How far the upper and left panes of a split window are scrolled (pixels on the sheet), by sheet. */
   private paneScroll = new Map<Sheet, { top: number; left: number }>();
+  /** Each sheet's frozen panes when last laid out, and where on the sheet they started (see layout). */
+  private frozenSeen = new WeakMap<Sheet, { frozen: Sheet['frozen']; FY: number; FX: number }>();
   /** The width of the row numbers and the height of the column letters, with the outline's buttons beside them (0 when hidden). */
   private HW = HEAD_W;
   private HH = HEAD_H;
@@ -453,9 +455,11 @@ export class SheetView {
   private restoreScroll(): void {
     const p = this.sheet ? this.scrolls.get(this.sheet) : null;
     // room for the place scrolled to (rows are at least as tall as the standard row, so this is enough)
+    // (and for the rows and columns above and left of panes frozen further in, out of sight)
     if (p) {
-      this.extentRows = Math.min(MAX_ROWS, Math.max(this.extentRows, Math.ceil(p.y / (DEFAULT_ROW_H * this.zoom)) + 60));
-      this.extentCols = Math.min(MAX_COLS, Math.max(this.extentCols, Math.ceil(p.x / (DEFAULT_COL_W * this.zoom)) + 12));
+      const f = this.sheet!.frozen;
+      this.extentRows = Math.min(MAX_ROWS, Math.max(this.extentRows, Math.ceil(p.y / (DEFAULT_ROW_H * this.zoom)) + (f.rows ? f.top ?? 0 : 0) + 60));
+      this.extentCols = Math.min(MAX_COLS, Math.max(this.extentCols, Math.ceil(p.x / (DEFAULT_COL_W * this.zoom)) + (f.cols ? f.left ?? 0 : 0) + 12));
     }
     this.layout();
     this.scroller.scrollLeft = p?.x ?? 0;
@@ -580,9 +584,19 @@ export class SheetView {
     this.cols = new Axis(nc, colSize, DEFAULT_COL_W * z, pg ? gaps(pg.colStarts, colSize, pg.paperW, pg.margins.left, pg.margins.right) : undefined);
     this.cols.limit = MAX_COLS;
     // a split window's lower pane is shorter, so it scrolls that much further
-    const { x0, y0 } = this.frozen();
-    this.spacer.style.width = `${x0 + this.cols.total}px`;
-    this.spacer.style.height = `${y0 + this.rows.total}px`;
+    // (frozen from a row further down: the rows above it are out of sight, so the window scrolls that much less)
+    const { x0, y0, FX, FY } = this.frozen();
+    this.spacer.style.width = `${x0 + this.cols.total - FX}px`;
+    this.spacer.style.height = `${y0 + this.rows.total - FY}px`;
+    // panes frozen from another row or column (Freeze Panes, Unfreeze Panes, their Undo and Redo):
+    // scrolled by the difference, so the cells below and right of the frozen part stay where they were
+    const seen = this.frozenSeen.get(s);
+    if (seen && seen.frozen !== s.frozen && !this.pageGrid) {
+      const sc = this.scroller;
+      if (seen.FY !== FY) sc.scrollTop = Math.max(0, sc.scrollTop + seen.FY - FY);
+      if (seen.FX !== FX) sc.scrollLeft = Math.max(0, sc.scrollLeft + seen.FX - FX);
+    }
+    this.frozenSeen.set(s, { frozen: s.frozen, FY, FX });
   }
 
   /** Page Layout view: pages cut from the paper size, margins and page breaks (at 100%, as the cells show). */
@@ -619,9 +633,11 @@ export class SheetView {
    */
   private needed(s: Sheet): { r: number; c: number } {
     const reach = selReach(this.sel), sc = this.scroller;
+    // (panes frozen from a row further down: the window shows that much further down)
+    const { FY, FX } = this.frozen();
     return {
-      r: Math.min(MAX_ROWS, Math.max(s.lastRow + 60, reach.r + 30, this.revealed.r + 30, this.rows.at(sc.scrollTop + sc.clientHeight) + 60)),
-      c: Math.min(MAX_COLS, Math.max(s.lastCol + 12, reach.c + 8, this.revealed.c + 8, this.cols.at(sc.scrollLeft + sc.clientWidth) + 12)),
+      r: Math.min(MAX_ROWS, Math.max(s.lastRow + 60, reach.r + 30, this.revealed.r + 30, this.rows.at(sc.scrollTop + FY + sc.clientHeight) + 60)),
+      c: Math.min(MAX_COLS, Math.max(s.lastCol + 12, reach.c + 8, this.revealed.c + 8, this.cols.at(sc.scrollLeft + FX + sc.clientWidth) + 12)),
     };
   }
 
@@ -629,8 +645,9 @@ export class SheetView {
   private growExtent(): void {
     const sc = this.scroller;
     let grew = false;
-    if (sc.scrollTop + sc.clientHeight > this.rows.total - 200 && this.extentRows < MAX_ROWS) { this.extentRows += 500; grew = true; }
-    if (sc.scrollLeft + sc.clientWidth > this.cols.total - 200 && this.extentCols < MAX_COLS) { this.extentCols += 20; grew = true; }
+    const { FY, FX } = this.sheet ? this.frozen() : { FY: 0, FX: 0 };
+    if (sc.scrollTop + FY + sc.clientHeight > this.rows.total - 200 && this.extentRows < MAX_ROWS) { this.extentRows += 500; grew = true; }
+    if (sc.scrollLeft + FX + sc.clientWidth > this.cols.total - 200 && this.extentCols < MAX_COLS) { this.extentCols += 20; grew = true; }
     if (!grew && this.sheet) {
       const need = this.needed(this.sheet);
       grew = this.extentRows > need.r + 5000 || this.extentCols > need.c + 200;
@@ -650,21 +667,25 @@ export class SheetView {
   }
 
   /**
-   * Where the panes are. Frozen rows and columns (fr, fc; FH, FW pixels) don't scroll. A split
-   * window's upper and left panes (SH, SW pixels) scroll on their own. x0 and y0 are where the
-   * part that scrolls with the scroll bars starts on the screen, before frozen rows and columns.
+   * Where the panes are. Frozen rows and columns (ft to fr − 1 and fl to fc − 1; FH, FW pixels)
+   * don't scroll; FY and FX are where on the sheet they start (the rows and columns before them
+   * are out of sight, as when Excel freezes panes on a sheet scrolled down). A split window's upper
+   * and left panes (SH, SW pixels) scroll on their own. x0 and y0 are where the part that scrolls
+   * with the scroll bars starts on the screen, before frozen rows and columns.
    */
-  private frozen(): { fr: number; fc: number; FH: number; FW: number; SH: number; SW: number; x0: number; y0: number } {
+  private frozen(): { fr: number; fc: number; ft: number; fl: number; FH: number; FW: number; FY: number; FX: number; SH: number; SW: number; x0: number; y0: number } {
     const s = this.sheet!;
     // Page Layout view has no frozen or split panes (as in Excel)
     const paged = s.viewOpts?.layout === 'pageLayout';
     const fr = paged ? 0 : s.frozen.rows, fc = paged ? 0 : s.frozen.cols;
+    const ft = fr ? Math.min(s.frozen.top ?? 0, fr - 1) : 0, fl = fc ? Math.min(s.frozen.left ?? 0, fc - 1) : 0;
+    const FY = this.rows.pos(ft), FX = this.cols.pos(fl);
     const sp = !fr && !fc && !paged ? s.split : null;
     const vw = this.scroller.clientWidth || 800, vh = this.scroller.clientHeight || 600;
     // a split pane takes the height of its rows, but leaves room for the pane below it
     const SH = sp?.rows ? Math.max(8, Math.min(this.rows.pos(sp.rows), vh - this.HH - 60)) : 0;
     const SW = sp?.cols ? Math.max(8, Math.min(this.cols.pos(sp.cols), vw - this.HW - 60)) : 0;
-    return { fr, fc, FH: this.rows.pos(fr), FW: this.cols.pos(fc), SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
+    return { fr, fc, ft, fl, FH: this.rows.pos(fr) - FY, FW: this.cols.pos(fc) - FX, FY, FX, SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
   }
 
   /** How far a split window's upper and left panes are scrolled. */
@@ -679,7 +700,7 @@ export class SheetView {
   private regions(): Region[] {
     const vw = this.scroller.clientWidth, vh = this.scroller.clientHeight;
     const sx = this.scroller.scrollLeft, sy = this.scroller.scrollTop;
-    const { fr, fc, FH, FW, SH, SW, x0, y0 } = this.frozen();
+    const { fr, fc, ft, fl, FH, FW, FY, FX, SH, SW, x0, y0 } = this.frozen();
     const make = (x: number, y: number, w: number, h: number, ox: number, oy: number, rowsFrom: number, rowsTo: number | null, colsFrom: number, colsTo: number | null): Region => {
       const r1 = rowsTo === null ? this.rows.at(oy) : rowsFrom;
       const r2 = rowsTo === null ? this.rows.at(oy + h) : rowsTo;
@@ -689,10 +710,10 @@ export class SheetView {
     };
     const out: Region[] = [];
     const mainW = Math.max(0, vw - x0 - FW), mainH = Math.max(0, vh - y0 - FH);
-    out.push(make(x0 + FW, y0 + FH, mainW, mainH, FW + sx, FH + sy, fr, null, fc, null));
-    if (fr) out.push(make(x0 + FW, y0, mainW, FH, FW + sx, 0, 0, fr - 1, fc, null));
-    if (fc) out.push(make(x0, y0 + FH, FW, mainH, 0, FH + sy, fr, null, 0, fc - 1));
-    if (fr && fc) out.push(make(x0, y0, FW, FH, 0, 0, 0, fr - 1, 0, fc - 1));
+    out.push(make(x0 + FW, y0 + FH, mainW, mainH, FX + FW + sx, FY + FH + sy, fr, null, fc, null));
+    if (fr) out.push(make(x0 + FW, y0, mainW, FH, FX + FW + sx, FY, ft, fr - 1, fc, null));
+    if (fc) out.push(make(x0, y0 + FH, FW, mainH, FX, FY + FH + sy, fr, null, fl, fc - 1));
+    if (fr && fc) out.push(make(x0, y0, FW, FH, FX, FY, ft, fr - 1, fl, fc - 1));
     // a split: panes in a row scroll up and down together, panes in a column across together
     if (SH || SW) {
       const p = this.panes();
@@ -752,16 +773,16 @@ export class SheetView {
     this.revealed = { r: Math.max(this.revealed.r, r), c: Math.max(this.revealed.c, c) };
     if (r + 30 > this.extentRows || c + 8 > this.extentCols) this.metricsKey = '';
     this.layout();
-    const { fr, fc, FH, FW, x0, y0 } = this.frozen();
+    const { fr, fc, FH, FW, FY, FX, x0, y0 } = this.frozen();
     const sc = this.scroller;
     const vw = sc.clientWidth - x0 - FW, vh = sc.clientHeight - y0 - FH;
     if (r >= fr) {
-      const top = this.rows.pos(r) - FH, bottom = this.rows.pos(r + 1) - FH;
+      const top = this.rows.pos(r) - FH - FY, bottom = this.rows.pos(r + 1) - FH - FY;
       if (top < sc.scrollTop) sc.scrollTop = top;
       else if (bottom > sc.scrollTop + vh) sc.scrollTop = Math.min(top, bottom - vh);
     }
     if (c >= fc) {
-      const left = this.cols.pos(c) - FW, right = this.cols.pos(c + 1) - FW;
+      const left = this.cols.pos(c) - FW - FX, right = this.cols.pos(c + 1) - FW - FX;
       if (left < sc.scrollLeft) sc.scrollLeft = left;
       else if (right > sc.scrollLeft + vw) sc.scrollLeft = Math.min(left, right - vw);
     }
@@ -881,11 +902,11 @@ export class SheetView {
   /** Where a chart (or a picture, shape or text box) is on the screen (view coordinates). */
   chartBox(c: Floating): Box {
     this.layout();
-    const { fr, fc, x0, y0 } = this.frozen();
+    const { fr, fc, FX, FY, x0, y0 } = this.frozen();
     const z = this.zoom;
     // (in a split window, charts show in the lower right pane)
-    const x = (c.at.col < fc ? this.HW : x0 - this.scroller.scrollLeft) + this.cols.pos(c.at.col) + c.at.dx * z;
-    const y = (c.at.row < fr ? this.HH : y0 - this.scroller.scrollTop) + this.rows.pos(c.at.row) + c.at.dy * z;
+    const x = (c.at.col < fc ? this.HW : x0 - this.scroller.scrollLeft) - FX + this.cols.pos(c.at.col) + c.at.dx * z;
+    const y = (c.at.row < fr ? this.HH : y0 - this.scroller.scrollTop) - FY + this.rows.pos(c.at.row) + c.at.dy * z;
     return { x, y, w: c.w * z, h: c.h * z };
   }
 
@@ -1014,10 +1035,10 @@ export class SheetView {
     if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
     d.moved = true;
     const box = this.chartBox(o);
-    const { fr, fc, x0, y0 } = this.frozen();
+    const { fr, fc, FX, FY, x0, y0 } = this.frozen();
     const toSheet = (vx: number, vy: number) => ({
-      x: o.at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft,
-      y: o.at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop,
+      x: FX + (o.at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft),
+      y: FY + (o.at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop),
     });
     let next: Chart;
     if (d.how === 'label') {
@@ -1073,9 +1094,9 @@ export class SheetView {
       e.preventDefault();
       const step = e.shiftKey ? 10 : 1;
       const b = this.chartBox(c);
-      const { fr, fc, x0, y0 } = this.frozen();
-      const sx = (c.at.col < fc ? b.x - this.HW : b.x - x0 + this.scroller.scrollLeft) + arrows[k][0] * step * this.zoom;
-      const sy = (c.at.row < fr ? b.y - this.HH : b.y - y0 + this.scroller.scrollTop) + arrows[k][1] * step * this.zoom;
+      const { fr, fc, FX, FY, x0, y0 } = this.frozen();
+      const sx = FX + (c.at.col < fc ? b.x - this.HW : b.x - x0 + this.scroller.scrollLeft) + arrows[k][0] * step * this.zoom;
+      const sy = FY + (c.at.row < fr ? b.y - this.HH : b.y - y0 + this.scroller.scrollTop) + arrows[k][1] * step * this.zoom;
       this.replaceChart({ ...c, at: this.anchorAt(sx, sy) }, 'Move chart');
       return true;
     }
@@ -1249,8 +1270,8 @@ export class SheetView {
 
   /** A view point as a point on the sheet (pixels at this zoom), for an object at `at`. */
   private toSheet(at: Chart['at'], vx: number, vy: number): { x: number; y: number } {
-    const { fr, fc, x0, y0 } = this.frozen();
-    return { x: at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft, y: at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop };
+    const { fr, fc, FX, FY, x0, y0 } = this.frozen();
+    return { x: FX + (at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft), y: FY + (at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop) };
   }
 
   private dragObject(d: Extract<Drag, { kind: 'object' }>, x: number, y: number, shift: boolean): void {
@@ -3334,11 +3355,13 @@ export class SheetView {
   }
 
   private firstVisibleRow(): number {
-    return this.rows.at(this.scroller.scrollTop + this.frozen().FH);
+    const f = this.frozen();
+    return this.rows.at(this.scroller.scrollTop + f.FH + f.FY);
   }
 
   private firstVisibleCol(): number {
-    return this.cols.at(this.scroller.scrollLeft + this.frozen().FW);
+    const f = this.frozen();
+    return this.cols.at(this.scroller.scrollLeft + f.FW + f.FX);
   }
 
   private onMove(e: PointerEvent): void {
@@ -3727,7 +3750,10 @@ export class SheetView {
   splitAt(rows: number, cols: number): void {
     const s = this.sheet, wb = this.wb;
     if (!s || !wb) return;
-    const keepTop = this.scroller.scrollTop, keepLeft = this.scroller.scrollLeft;
+    this.layout();
+    // (with panes frozen from a row further down, the window showed from there)
+    const f = this.frozen();
+    const keepTop = this.scroller.scrollTop + f.FY, keepLeft = this.scroller.scrollLeft + f.FX;
     // (frozen panes and a split don't go together: freezing is undone in the same step)
     wb.edit(rows || cols ? 'Split' : 'Remove split', () => { if (rows || cols) s.setFrozen(0, 0); s.setSplit(rows || cols ? { rows, cols } : null); }, this.place());
     this.metricsKey = '';
@@ -3739,21 +3765,74 @@ export class SheetView {
     this.render();
   }
 
-  /** Whether this many frozen rows and columns leave room in the window for the part that scrolls. */
-  roomToFreeze(rows: number, cols: number): boolean {
+  /**
+   * Where Freeze Panes freezes from, as Excel does: the top left cell in view (of a split window's
+   * upper and left panes, or of the frozen part when panes are frozen already). Rows and columns
+   * from there to the active cell (or a split's bars) stay in view. A cell at the top (left) edge
+   * of the window freezes no rows (columns); one out of view above or left of it freezes from row 1
+   * or column A instead.
+   */
+  freezePlace(): { rows: number; cols: number; top: number; left: number } {
+    const s = this.sheet!;
+    this.layout();
+    const f = this.frozen();
+    const sp = !f.fr && !f.fc ? s.split : null;
+    if (sp) {
+      // the rows and columns showing in the upper and left panes
+      const p = this.panes();
+      const top = sp.rows ? this.rows.at(p.top) : 0, left = sp.cols ? this.cols.at(p.left) : 0;
+      return {
+        rows: sp.rows ? Math.max(top + 1, this.rows.at(p.top + f.SH)) : 0,
+        cols: sp.cols ? Math.max(left + 1, this.cols.at(p.left + f.SW)) : 0,
+        top, left,
+      };
+    }
+    const vt = f.fr ? f.ft : this.firstVisibleRow(), vl = f.fc ? f.fl : this.firstVisibleCol();
+    const { r, c } = this.sel.active;
+    // (a cell at the top edge of the window, with rows above it out of view: no rows frozen; likewise columns)
+    return { rows: r === vt ? 0 : r, cols: c === vl ? 0 : c, top: r > vt ? vt : 0, left: c > vl ? vl : 0 };
+  }
+
+  /** The first row and column of the part that scrolls, as in view now (to freeze from). */
+  viewTopLeft(): { r: number; c: number } {
+    this.layout();
+    const f = this.frozen();
+    return { r: f.fr ? f.ft : this.firstVisibleRow(), c: f.fc ? f.fl : this.firstVisibleCol() };
+  }
+
+  /** Whether this many frozen rows and columns, from row `top` and column `left`, leave room in the window for the part that scrolls. */
+  roomToFreeze(rows: number, cols: number, top = 0, left = 0): boolean {
     const vh = this.scroller.clientHeight, vw = this.scroller.clientWidth;
     // (a window with no size yet, as before it is shown, has no limit)
     if (!vh || !vw) return true;
-    return this.rows.pos(rows) <= vh - this.HH - 60 && this.cols.pos(cols) <= vw - this.HW - 60;
+    this.layout();
+    const t = rows ? Math.min(top, rows - 1) : 0, l = cols ? Math.min(left, cols - 1) : 0;
+    return this.rows.pos(rows) - this.rows.pos(t) <= vh - this.HH - 60 && this.cols.pos(cols) - this.cols.pos(l) <= vw - this.HW - 60;
   }
 
-  /** Before a split window's panes are frozen: scroll back by the split's rows and columns, so the cells below and right of them stay where they were. */
-  keepPlaceForFreeze(): void {
-    const sp = this.sheet?.split;
-    if (!sp) return;
+  /**
+   * Before panes are frozen (up to row `rows` and column `cols`, see freezePlace) or unfrozen: what
+   * keeps the cells below and right of the frozen part where they were on the screen. Call what it
+   * returns once the panes are changed.
+   */
+  keepPlaceForFreeze(rows = 0, cols = 0): () => void {
+    const s = this.sheet;
+    if (!s) return () => undefined;
     this.layout();
-    if (sp.rows) this.scroller.scrollTop = Math.max(0, this.scroller.scrollTop - this.rows.pos(sp.rows));
-    if (sp.cols) this.scroller.scrollLeft = Math.max(0, this.scroller.scrollLeft - this.cols.pos(sp.cols));
+    const f = this.frozen();
+    const sp = !f.fr && !f.fc ? s.split : null;
+    const sc = this.scroller;
+    // a split window's lower and right panes go on from where the frozen part ends (without a split,
+    // layout scrolls by the change in where the frozen part starts, Undo and Redo included)
+    const y = sp?.rows ? Math.max(0, sc.scrollTop - this.rows.pos(rows || sp.rows)) : null;
+    const x = sp?.cols ? Math.max(0, sc.scrollLeft - this.cols.pos(cols || sp.cols)) : null;
+    return () => {
+      this.metricsKey = '';
+      this.layout();
+      if (y !== null) sc.scrollTop = y;
+      if (x !== null) sc.scrollLeft = x;
+      this.render();
+    };
   }
 
   /** Told when the zoom changes (the status bar's slider and percent). */

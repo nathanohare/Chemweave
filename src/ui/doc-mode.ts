@@ -1834,9 +1834,8 @@ export class DocumentMode {
       if (pd?.kind === 'drawing') {
         cmd('Edit Drawing', 'edit-figure');
         if (pd.frame) cmd('Fit Figure to Structure', 'figure-fit', 'Its area just around what is drawn in it (the text around it moves to fit)');
-        else cmd('Make Figure', 'make-figure', 'Give the structure an area of its own on the page: drawing in it never moves the text around it, and text wraps around the area, even an empty one');
-        if (pd.frame) cmd('Remove Figure', 'remove-figure', 'Back to a plain structure, sized by what is drawn');
-        cmd('Make All Structures Figures…', 'make-figures', 'Every structure in the document a figure: see how they would be grouped and change their areas first');
+        else cmd('Convert Structure to Figure', 'make-figure', 'Give the structure an area of its own on the page: drawing in it never moves the text around it, and text wraps around the area, even an empty one');
+        if (pd.frame) cmd('Convert Figure to Structure', 'remove-figure', 'Back to a plain structure, sized by what is drawn');
       }
       const po = this.file?.t.objects[picked];
       if (po?.kind === 'picture' && po.chart) cmd('Edit Chart…', 'edit-chart');
@@ -3112,7 +3111,7 @@ export class DocumentMode {
         return;
       }
     }
-    // Make Figures' preview: only its figures' edges and labels take clicks
+    // the figures preview: only its figures' edges and labels take clicks
     if (this.figureOffer.previewing) {
       this.figureOffer.down(p);
       this.dragging = { kind: 'offer' };
@@ -3949,7 +3948,7 @@ export class DocumentMode {
     this.editFigure(id);
   }
 
-  /** Make Figure: the structure gets an area of its own, just round it (resize it with its corner handle). */
+  /** Convert Structure to Figure: the structure gets an area of its own, just round it (resize it with its corner handle). */
   private makeFigure(id: number): void {
     const f = this.file!;
     const o = f.t.objects[id];
@@ -3957,11 +3956,11 @@ export class DocumentMode {
     const b = figures.record(o.contents, f.t.drawingStyle).pic?.box;
     if (!b) return;
     const r = (x: number) => Math.round(x * 100) / 100;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, frame: { x: r(b.x1), y: r(b.y1), w: r(b.x2 - b.x1), h: r(b.y2 - b.y1) } } } } as DocText, 'Make figure');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, frame: { x: r(b.x1), y: r(b.y1), w: r(b.x2 - b.x1), h: r(b.y2 - b.y1) } } } } as DocText, 'Convert structure to figure');
     this.host.flash('It is a figure now: drag its corner handle to give it room, and drawing in it won\'t move the text around it.', 6000);
   }
 
-  /** Fit Figure to Structure (its area just round what is drawn), or Remove Figure (a plain structure again). */
+  /** Fit Figure to Structure (its area just round what is drawn), or Convert Figure to Structure (a plain structure again). */
   private fitFigure(id: number, remove: boolean): void {
     const f = this.file!;
     const o = f.t.objects[id];
@@ -3975,7 +3974,7 @@ export class DocumentMode {
     const at = f.layout().objects.find((x) => x.id === id);
     const k = at ? at.w / Math.max(1e-6, fr.w) : 1;
     if (o.float && next.kind === 'drawing') next.float = { ...o.float, x: o.float.x + (b.x1 - fr.x) * k, y: o.float.y + (b.y1 - fr.y) * k };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, remove ? 'Remove figure' : 'Fit figure');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, remove ? 'Convert figure to structure' : 'Fit figure');
   }
 
   // ---------------------------------------------------------------- commands
