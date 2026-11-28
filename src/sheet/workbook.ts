@@ -253,6 +253,8 @@ export interface CellBlock {
    * take it). `cells` then holds only the rows in use; the rows past them are empty.
    */
   colStyles?: (CellStyle | undefined)[];
+  /** Whole columns copied: the formatting kept for blocks of empty cells past the rows in use (relative to the block). */
+  blocks?: RangeStyle[];
 }
 
 /**
@@ -375,11 +377,10 @@ export const SMALL_BLOCK = 50_000;
 
 /**
  * The formatting of every empty cell of a block, kept as one for the block (as Excel keeps a format
- * on each cell of a block formatted, however large): what an empty cell there shows, and what a cell
+ * on each cell of a block formatted): what an empty cell there shows, and what a cell
  * typed in there starts with. It is all of the cell's format, as a cell's own is ({} is the plain
  * look, over its column's). A cell with formatting of its own shows that instead. When blocks
- * overlap, the later one in the sheet's list is on top. A whole row's formatting can be one too
- * (the row's cells, every column).
+ * overlap, the later one in the sheet's list is on top.
  */
 export interface RangeStyle { range: Range; style: CellStyle }
 
@@ -791,7 +792,7 @@ export class Sheet {
       for (let col = used.c1; col <= used.c2; col++) {
         const c = this.cell(row, col);
         if (!c && !small && !(whole && ('fill' in patch || 'borders' in patch)) && !this.defAt(row, col)) continue;
-        this.setCell(row, col, { ...c, style: patchStyleWith(this.baseStyle(row, col), patch) });
+        this.setCell(row, col, { ...c, style: this.ownStyle(row, col, patchStyleWith(this.baseStyle(row, col), patch)) });
       }
     }
   }
@@ -802,7 +803,7 @@ export class Sheet {
    */
   patchEmpty(r: Range, patch: Partial<CellStyle>): void {
     if (this.smallBlock(r)) {
-      for (let row = r.r1; row <= r.r2; row++) for (let col = r.c1; col <= r.c2; col++) if (!this.cell(row, col)) this.setCell(row, col, { style: patchStyleWith(this.baseStyle(row, col), patch) });
+      for (let row = r.r1; row <= r.r2; row++) for (let col = r.c1; col <= r.c2; col++) if (!this.cell(row, col)) this.setCell(row, col, { style: this.ownStyle(row, col, patchStyleWith(this.baseStyle(row, col), patch)) });
       return;
     }
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, wholeRows = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
@@ -818,7 +819,72 @@ export class Sheet {
     const R: Range = { r1: r.r1, c1: r.c1, r2: Math.min(r.r2, MAX_ROWS - 1), c2: Math.min(r.c2, MAX_COLS - 1) };
     if (R.r2 < R.r1 || R.c2 < R.c1) return;
     this.cutLayer(R);
-    this.setRangeStyles([...this.rangeStyles, { range: R, style: style ?? {} }]);
+    // (the plain look where nothing lies under it is what the cells show already)
+    const under = !!this.wb.normalStyle || [...this.colStyles.keys()].some((c) => c >= R.c1 && c <= R.c2);
+    if (style || under) this.setRangeStyles([...this.rangeStyles, { range: R, style: style ?? {} }]);
+  }
+
+  /**
+   * The formatting a cell keeps as its own after a change: the plain look ({}) when the change
+   * takes everything off but a block's, its column's or the Normal style would otherwise show.
+   */
+  private ownStyle(row: number, col: number, st: CellStyle | undefined): CellStyle | undefined {
+    return st ?? (this.rangeStyleAt(row, col) || this.colStyles.has(col) || this.wb.normalStyle ? {} : undefined);
+  }
+
+  /**
+   * Change a whole column's own formatting, and the formatting kept for blocks of empty cells in
+   * it with it, so the change shows there too (the cells in use keep theirs).
+   */
+  patchColumn(col: number, patch: Partial<CellStyle>): void {
+    this.put('colStyles', this.colStyles, col, patchStyleWith(this.colStyles.get(col), patch));
+    this.layRange({ r1: 0, c1: col, r2: MAX_ROWS - 1, c2: col }, (st) => patchStyleWith(st, patch), true);
+  }
+
+  /** Blocks of a copied block put back at a place (relative to it, as copy keeps them), clipped to the sheet, on top. */
+  private layBlocks(list: RangeStyle[] | undefined, at: { row: number; col: number }, clip?: Range): void {
+    if (!list?.length) return;
+    const add: RangeStyle[] = [];
+    for (const b of list) {
+      let R: Range = { r1: b.range.r1 + at.row, c1: b.range.c1 + at.col, r2: Math.min(b.range.r2 + at.row, MAX_ROWS - 1), c2: Math.min(b.range.c2 + at.col, MAX_COLS - 1) };
+      if (clip) R = { r1: Math.max(R.r1, clip.r1), c1: Math.max(R.c1, clip.c1), r2: Math.min(R.r2, clip.r2), c2: Math.min(R.c2, clip.c2) };
+      if (R.r1 <= R.r2 && R.c1 <= R.c2) add.push({ range: R, style: b.style });
+    }
+    if (add.length) this.setRangeStyles([...this.rangeStyles, ...add]);
+  }
+
+  /**
+   * Whole columns copied, put onto columns from a row down (the Format Painter clicked below the
+   * first row): the copied column's first row goes to that row, its second to the next and so on,
+   * the rest down to the end of the sheet taking the copied column's own formatting; the rows above
+   * keep theirs. Only the rows in use are visited: the column's own formatting changes,
+   * with the rows above held as they were, or (from far down) the rows below keep it as a block.
+   */
+  pasteColumnsFrom(row: number, col: number, block: CellBlock): void {
+    const n = MAX_ROWS - row;
+    for (let j = 0; j < block.cols && col + j < MAX_COLS; j++) {
+      const C = col + j;
+      const next = block.colStyles?.[j];
+      const below: Range = { r1: row, c1: C, r2: MAX_ROWS - 1, c2: C };
+      const cells = block.cells.slice(0, n).map((line) => [line[j]]);
+      // the rows above stay as they look (the fewer rows of the two are kept as a block)
+      const fromTop = row <= MAX_ROWS / 2;
+      if (fromTop && JSON.stringify(next) !== JSON.stringify(this.colStyles.get(C))) {
+        const above: Range = { r1: 0, c1: C, r2: row - 1, c2: C };
+        for (const k of this.keysIn(above)) {
+          const c = this.cells.get(k)!;
+          const st = this.baseStyle(rowOf(k), C);
+          if (!c.style && st) this.setCell(rowOf(k), C, { ...c, style: st });
+        }
+        const old = this.colStyles.get(C) ?? this.wb.normalStyle;
+        // (under any blocks there, which stay on top)
+        if (old || next) this.setRangeStyles([{ range: above, style: old ?? {} }, ...this.rangeStyles]);
+        this.setColStyle(C, next);
+      }
+      this.paste({ row, col: C }, { rows: n, cols: 1, cells, origin: null }, 'formats');
+      if (!fromTop) this.setRangeStyle(below, next ?? this.wb.normalStyle);
+      this.layBlocks(block.blocks?.filter((b) => b.range.c1 <= j && b.range.c2 >= j).map((b) => ({ ...b, range: { ...b.range, c1: 0, c2: 0 } })), { row, col: C }, below);
+    }
   }
 
   /** Put the formatting kept for blocks of empty cells (the last on top). */
@@ -944,7 +1010,7 @@ export class Sheet {
     const one = (row: number, col: number) => {
       const sides = sidesAt(row, col);
       if (!Object.keys(sides).length) return;
-      this.setCell(row, col, { ...this.cell(row, col), style: withSides(this.baseStyle(row, col), sides) });
+      this.setCell(row, col, { ...this.cell(row, col), style: this.ownStyle(row, col, withSides(this.baseStyle(row, col), sides)) });
     };
     if (!small && !wholeCols && !wholeRows) {
       for (const k of this.keysIn(r)) one(rowOf(k), colOf(k));
@@ -1155,6 +1221,7 @@ export class Sheet {
       const rest: Range = { r1: at.row + held, c1: at.col, r2: Math.min(target.r2, MAX_ROWS - 1), c2: Math.min(target.c2, MAX_COLS - 1) };
       if (rest.r1 <= rest.r2) for (const k of this.keysIn(rest)) one(rowOf(k) - at.row, colOf(k) - at.col);
     }
+    if (what !== 'values') this.layBlocks(block.blocks, at, target);
     return target;
   }
 
@@ -1227,7 +1294,13 @@ export class Sheet {
     }
     const noted = notes.some((line) => line.some(Boolean));
     const colStyles = wholeCols ? Array.from({ length: r.c2 - r.c1 + 1 }, (_, j) => this.colStyles.get(r.c1 + j)) : undefined;
-    return { rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, cells, origin: { row: r.r1, col: r.c1 }, ...(formulas ? { shown } : {}), ...(noted ? { notes } : {}), ...(colStyles ? { colStyles } : {}) };
+    // (past the rows read, the blocks of formatted empty cells there, clipped to what is copied)
+    const past: Range = { r1: last + 1, c1: r.c1, r2: r.r2, c2: r.c2 };
+    const blocks = wholeCols && past.r1 <= past.r2 ? this.rangeStyles.filter((x) => rangesOverlap(x.range, past)).map((x) => ({
+      range: { r1: Math.max(x.range.r1, past.r1) - r.r1, c1: Math.max(x.range.c1, past.c1) - r.c1, r2: Math.min(x.range.r2, past.r2) - r.r1, c2: Math.min(x.range.c2, past.c2) - r.c1 },
+      style: x.style,
+    })) : [];
+    return { rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, cells, origin: { row: r.r1, col: r.c1 }, ...(formulas ? { shown } : {}), ...(noted ? { notes } : {}), ...(colStyles ? { colStyles } : {}), ...(blocks.length ? { blocks } : {}) };
   }
 
   /** The used part of a range (null when it holds nothing). */
@@ -1368,7 +1441,11 @@ export class Sheet {
     }
     // formatted blocks move and stretch with their cells too
     if (this.rangeStyles.length) {
-      const rs = this.rangeStyles.map((x) => ({ ...x, range: moveRange(x.range)! })).filter((x) => x.range);
+      // (clipped to the sheet: rows or columns pushed past its end are gone, as in Excel)
+      const rs = this.rangeStyles.map((x) => {
+        const m = moveRange(x.range);
+        return m && m.r1 < MAX_ROWS && m.c1 < MAX_COLS ? { ...x, range: { ...m, r2: Math.min(m.r2, MAX_ROWS - 1), c2: Math.min(m.c2, MAX_COLS - 1) } } : null;
+      }).filter((x): x is RangeStyle => !!x);
       if (JSON.stringify(rs) !== JSON.stringify(this.rangeStyles)) this.setRangeStyles(rs);
     }
     if (this.tables.length) {

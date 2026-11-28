@@ -176,14 +176,109 @@ describe('Format Painter from a whole column', () => {
     expect(s.styleAt(5, 3)?.numFmt).toBe('0.0');
     expect(s.styleAt(7, 3)?.numFmt).toBe('0.0');
     expect(s.styleAt(MAX_ROWS - 1, 3)?.numFmt).toBe('0.0');
-    // the rows above, and the column itself, stay as they were
+    // the rows above stay as they were (the column takes the format, the few rows above hold theirs)
     expect(s.styleAt(0, 3)?.numFmt).toBeUndefined();
     expect(s.styleAt(3, 3)?.numFmt).toBeUndefined();
-    expect(s.colStyles.has(3)).toBe(false);
     wb.undo();
     expect(s.styleAt(500, 3)?.numFmt).toBeUndefined();
     // clicked in the first row: the whole column, as before
     wb.edit('Format Painter', () => paintCells(s, block, { r1: 0, c1: 3, r2: 0, c2: 3 }));
     expect(s.colStyles.get(3)?.numFmt).toBe('0.0');
+  });
+});
+
+describe('changes inside a kept block', () => {
+  it('taking a format off part of the block takes it off there (empty and typed cells)', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Type', () => s.setInput(5, 0, 'typed'));
+    wb.edit('Bold', () => s.patchStyle(BIG, { bold: true }));
+    wb.edit('Bold off', () => s.patchStyle({ r1: 10, c1: 1, r2: 20, c2: 1 }, { bold: false }));
+    expect(s.styleAt(15, 1)?.bold).toBeFalsy();
+    expect(s.styleAt(21, 1)?.bold).toBe(true);
+    wb.edit('Bold off', () => s.patchStyle({ r1: 5, c1: 0, r2: 5, c2: 0 }, { bold: false }));
+    expect(s.styleAt(5, 0)?.bold).toBeFalsy();
+    wb.edit('Border', () => s.setBorders(BIG, 'all'));
+    wb.edit('No Border', () => s.setBorders({ r1: 30, c1: 2, r2: 30, c2: 2 }, 'none'));
+    expect(s.styleAt(30, 2)?.borders).toBeUndefined();
+    expect(s.styleAt(31, 2)?.borders?.top).toBeTruthy();
+  });
+
+  it('a column format set over a block (a unit column\'s number format) shows in it', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Bold', () => s.patchStyle(BIG, { bold: true }));
+    wb.edit('Format', () => s.patchColumn(4, { numFmt: '0.0' }));
+    expect(s.styleAt(2000, 4)).toMatchObject({ bold: true, numFmt: '0.0' });
+    expect(s.styleAt(9000, 4)?.numFmt).toBe('0.0');
+    expect(s.styleAt(2000, 5)?.numFmt).toBeUndefined();
+  });
+
+  it('a block reaching the last row stays inside the sheet when rows go in, and deleting rows shortens it', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Bold', () => s.patchStyle({ r1: MAX_ROWS - 100000, c1: 0, r2: MAX_ROWS - 1, c2: 0 }, { bold: true }));
+    wb.edit('Insert Rows', () => s.insertRows(0, 10));
+    expect(s.rangeStyles[0].range).toEqual({ r1: MAX_ROWS - 99990, c1: 0, r2: MAX_ROWS - 1, c2: 0 });
+    wb.edit('Delete Rows', () => s.deleteRows(0, 10));
+    expect(s.rangeStyles[0].range).toEqual({ r1: MAX_ROWS - 100000, c1: 0, r2: MAX_ROWS - 11, c2: 0 });
+    // (formatting the whole of it again replaces it, rather than piling up)
+    wb.edit('Italic', () => s.patchStyle({ r1: MAX_ROWS - 100000, c1: 0, r2: MAX_ROWS - 1, c2: 0 }, { italic: true }));
+    expect(s.rangeStyles.length).toBe(2);
+  });
+
+  it('the plain look set over nothing keeps no block', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Format', () => s.setRangeStyle({ r1: 0, c1: 0, r2: 99999, c2: 0 }, undefined));
+    expect(s.rangeStyles).toEqual([]);
+  });
+});
+
+describe('copying whole columns with a kept block', () => {
+  it('Paste and the Format Painter carry the block past the rows in use', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    const colA = { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 };
+    wb.edit('Type', () => s.setInput(0, 0, 'head'));
+    wb.edit('Bold', () => s.patchStyle({ r1: 0, c1: 0, r2: 99999, c2: 0 }, { bold: true }));
+    const block = s.copy(colA);
+    expect(block.cells.length).toBeLessThan(10);
+    wb.edit('Paste Formatting', () => s.paste({ row: 0, col: 2 }, block, 'formats'));
+    expect(s.styleAt(50000, 2)?.bold).toBe(true);
+    expect(s.styleAt(100000, 2)?.bold).toBeFalsy();
+    wb.edit('Format Painter', () => paintCells(s, block, { r1: 0, c1: 4, r2: 0, c2: 4 }));
+    expect(s.styleAt(50000, 4)?.bold).toBe(true);
+    // from a row down: the block moves down with the picked column's first row
+    wb.edit('Format Painter', () => paintCells(s, block, { r1: 10, c1: 6, r2: 10, c2: 6 }));
+    expect(s.styleAt(100009, 6)?.bold).toBe(true);
+    expect(s.styleAt(100010, 6)?.bold).toBeFalsy();
+    expect(s.styleAt(9, 6)?.bold).toBeFalsy();
+  });
+});
+
+describe('saving after the Format Painter from a whole column, clicked low in a column', () => {
+  it('keeps the sheet small: the column takes the format, the few rows above keep theirs', async () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    const colA = { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 };
+    wb.edit('Type', () => { s.setInput(0, 0, 'head'); s.setInput(0, 3, 'top'); s.setInput(2, 3, 'x'); });
+    wb.edit('Format', () => { s.patchStyle(colA, { numFmt: '0.0' }); s.patchStyle({ r1: 0, c1: 3, r2: MAX_ROWS - 1, c2: 3 }, { italic: true }); });
+    const block = s.copy(colA);
+    wb.edit('Format Painter', () => paintCells(s, block, { r1: 4, c1: 3, r2: 4, c2: 3 }));
+    expect(s.styleAt(1, 3)?.italic).toBe(true);
+    expect(s.styleAt(2, 3)?.italic).toBe(true);
+    expect(s.styleAt(1, 3)?.numFmt).toBeUndefined();
+    expect(s.styleAt(5000, 3)?.numFmt).toBe('0.0');
+    expect(s.styleAt(5000, 3)?.italic).toBeFalsy();
+    wb.recalc();
+    const bytes = await writeXlsx(wb, pictures);
+    const xml = part(bytes, 'xl/worksheets/sheet1.xml');
+    expect(xml.length).toBeLessThan(20000);
+    const { book } = await readXlsx(bytes);
+    for (const r of [0, 1, 2, 3, 4, 5, 5000, MAX_ROWS - 1]) {
+      expect(book.sheet.styleAt(r, 3)?.numFmt, String(r)).toBe(s.styleAt(r, 3)?.numFmt);
+      expect(!!book.sheet.styleAt(r, 3)?.italic, String(r)).toBe(!!s.styleAt(r, 3)?.italic);
+    }
   });
 });

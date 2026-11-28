@@ -252,7 +252,6 @@ describe('F296: copying whole columns', () => {
     expect(s.styleAt(4, 5)?.bold).toBe(true);
     expect(s.styleAt(MAX_ROWS - 1, 5)?.bold).toBe(true);
     expect(s.styleAt(3, 5)?.bold).toBeFalsy();
-    expect(s.colStyles.has(5)).toBe(false);
   });
 });
 

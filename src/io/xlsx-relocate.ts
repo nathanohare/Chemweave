@@ -189,7 +189,7 @@ export function restoreSheet(
   const out: Restored = { structures: 0, changed: 0 };
   for (const col of ms.chemCols) {
     const c = m.col(col);
-    if (c !== null) s.setColStyle(c, { ...s.colStyles.get(c), chem: true });
+    if (c !== null) s.patchColumn(c, { chem: true });
   }
   // cells with formatting of their own in a chemistry column are chemistry too
   const chemCols = new Set(ms.chemCols.map((col) => m.col(col)).filter((c): c is number => c !== null));

@@ -9,8 +9,8 @@
 
 import * as rt from './richtext';
 import { isDataFrame, type Arrow, type Atom, type Bond, type Caption, type Doc, type ParaStyle, type Shape, type TextRun } from './model';
-import type { Sheet, CellBlock, CellStyle } from './sheet/workbook';
-import { MAX_ROWS, type Range } from './sheet/refs';
+import type { Sheet, CellBlock } from './sheet/workbook';
+import type { Range } from './sheet/refs';
 import { wordAt } from './text/layout';
 import { paraAt, paraRange } from './text/paragraphs';
 
@@ -232,6 +232,12 @@ export function cellPaintTarget(block: { rows: number; cols: number; colStyles?:
   return target;
 }
 
+/** The first n columns of whole columns copied. */
+function columnsOf(block: CellBlock, n: number): CellBlock {
+  const blocks = block.blocks?.filter((b) => b.range.c1 < n).map((b) => ({ ...b, range: { ...b.range, c2: Math.min(b.range.c2, n - 1) } }));
+  return { rows: block.rows, cols: n, cells: block.cells.map((line) => line.slice(0, n)), origin: null, colStyles: block.colStyles?.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
+}
+
 /** Give a range the formats of a copied block, repeating the block across it (call inside an undo step). */
 export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range {
   const to = cellPaintTarget(block, target);
@@ -241,25 +247,17 @@ export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range
     sheet.paste({ row: to.r1, col: to.c1 }, { ...block, origin: null }, 'formats');
     return to;
   }
-  // whole columns from a row down: the picked cells from that row on, and the empty cells below
-  // them the picked columns' own formatting, kept as one block (only the rows in use are visited)
+  // whole columns from a row down: the picked column's first row goes to the clicked one, the next
+  // below it and so on to the end of the sheet; the rows above stay as they were (only the rows in
+  // use are visited)
   if (block.colStyles && to.r1 > 0) {
-    const n = MAX_ROWS - to.r1;
-    for (let c = to.c1; c <= to.c2; c += block.cols) {
-      const w = Math.min(block.cols, to.c2 - c + 1);
-      sheet.paste({ row: to.r1, col: c }, { rows: n, cols: w, cells: block.cells.slice(0, n).map((line) => line.slice(0, w)), origin: null }, 'formats');
-      for (let j = 0; j < w; j++) sheet.setRangeStyle({ r1: to.r1, c1: c + j, r2: MAX_ROWS - 1, c2: c + j }, block.colStyles[j] as CellStyle | undefined);
-    }
+    for (let c = to.c1; c <= to.c2; c += block.cols) sheet.pasteColumnsFrom(to.r1, c, columnsOf(block, Math.min(block.cols, to.c2 - c + 1)));
     return to;
   }
   // whole columns over more columns: the block once for each group of its columns, so each column
   // takes the picked column's own formatting and only the rows in use are visited
   if (block.colStyles && to.r1 === 0 && rows === block.rows) {
-    for (let c = to.c1; c <= to.c2; c += block.cols) {
-      const n = Math.min(block.cols, to.c2 - c + 1);
-      const part: CellBlock = { rows: block.rows, cols: n, cells: block.cells.map((line) => line.slice(0, n)), origin: null, colStyles: block.colStyles.slice(0, n) };
-      sheet.paste({ row: 0, col: c }, part, 'formats');
-    }
+    for (let c = to.c1; c <= to.c2; c += block.cols) sheet.paste({ row: 0, col: c }, columnsOf(block, Math.min(block.cols, to.c2 - c + 1)), 'formats');
     return to;
   }
   const cells = Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => block.cells[i % block.rows]?.[j % block.cols]));

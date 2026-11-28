@@ -1,5 +1,5 @@
 // Empty cells with only a format, read from an Excel file. Excel writes one for each cell of a
-// block that was formatted, however large; a sheet with many of them keeps the large blocks they
+// block that was formatted; a sheet with many of them keeps the large blocks they
 // make as formatted blocks (RangeStyle), not a cell each, so a block of a million formatted empty
 // cells opens without a million cells.
 
