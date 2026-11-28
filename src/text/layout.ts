@@ -95,6 +95,8 @@ export interface TextFrame {
   fit?: 'shrink' | 'fixed';
   /** Automatic hyphenation (documents): words that don't fit are broken where the hyphenation patterns allow. */
   hyphenate?: Hyphenation;
+  /** How far apart the default tab stops are (points): DEFAULT_TAB when not given (a document's own, from Paragraph > Tabs). */
+  defaultTab?: number;
 }
 
 /** How words are hyphenated at the ends of lines, as Word's Hyphenation Options. */
@@ -558,6 +560,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     const stops = (ps.tabs ?? []).filter((x) => x.pos > 0).sort((x, y) => x.pos - y.pos);
     const lastStop = stops.length ? stops[stops.length - 1].pos : 0;
     const hasTabs = pSegs.some((s) => s.tab);
+    const every = f.defaultTab && f.defaultTab > 0 ? f.defaultTab : DEFAULT_TAB;
     /** Set the widths of the tabs between two offsets of the paragraph, the first at `lineLeft` from the margin. Gives how much wider they made the line. */
     const fitTabs = (a: number, b: number, lineLeft: number, hang: number | null): number => {
       let x = 0, delta = 0;
@@ -571,7 +574,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         // a hanging indent is a tab stop too (a list's or a reference's number, then a tab)
         if (hang !== null && hang > at + 0.01 && (!stop || hang < stop.pos)) stop = { pos: hang, kind: 'left' };
         if (!stop) {
-          stop = { pos: (Math.floor(Math.max(at, lastStop) / DEFAULT_TAB) + 1) * DEFAULT_TAB, kind: 'left' };
+          stop = { pos: (Math.floor(Math.max(at, lastStop) / every + 1e-9) + 1) * every, kind: 'left' };
           // (in a document, a tab with no stop before the right margin goes only as far as the
           // margin, as in Word, so a tab after the last words doesn't push them onto a new line)
           const edge = f.boxes && f.wrap ? f.wrap - (ps.indentRight ?? 0) : Infinity;
@@ -706,9 +709,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       return { start: at, end: w.end, body: widthOf(at, be), spaces: w.spaces };
     };
     for (let w of words) {
-      // (a loop: the rest of a broken word starts a line and may still be too wide for it; pushed:
-      // the word was moved whole to a new line)
-      let pushed = false;
+      // (a loop: the rest of a broken word starts a line and may still be too wide for it)
       for (;;) {
         const lineRoom = (pLines.length ? room : room - firstLine) - cut.left - cut.right;
         // a word fits when it and the space after it do (ChemDraw counts that space too; Word doesn't)
@@ -723,12 +724,13 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
             cur.width = cur.full + hb.width;
             emit(hb.hyphen);
             w = restOf(w, hb.at);
-          } else { emit(); pushed = true; }
+          } else emit();
           continue;
         }
-        if (!pushed && !cur && w.body + trailing(w) > lineRoom + 1e-6) {
-          // the rest of a broken word, or the first word of the paragraph, wider than its line: broken
-          // at the last point that fits (a word moved whole to a new line stays whole, as it always has)
+        if (!cur && w.body + trailing(w) > lineRoom + 1e-6) {
+          // a word wider than the whole line (the rest of a broken word, the first word of the
+          // paragraph, or a word moved whole to a new line): broken at the last soft hyphen or
+          // hyphenation point that fits there, so it doesn't run past the edge
           const hb = hyphenBreak(w, lineRoom);
           if (hb) {
             cur = { start: w.start, end: hb.at, width: hb.width, full: hb.width, spc: 0 };
@@ -970,20 +972,55 @@ export function placeX(lay: TextLayout, g: Glyphs, k: number): number {
   return g.rtl ? g.w - pieceX(lay, g, k) : pieceX(lay, g, k);
 }
 
-/** The line a place in the text is on (a place where a line wraps belongs to the next line). */
-export function lineOf(lay: TextLayout, offset: number): number {
+/**
+ * Whether a wrapped line ends in spaces: they hang past its end, so the caret goes at the end of
+ * its text, before them. A line broken after a hyphen, a slash, a dash or at a hyphenation point
+ * doesn't: the caret can go after its last character.
+ */
+export function endsInSpace(l: LaidLine): boolean {
+  if (l.end <= l.start) return false;
+  for (const g of textPieces(l)) {
+    const k = l.end - 1 - g.start;
+    if (k >= 0 && k < g.text.length) return /\s/.test(g.text[k]);
+  }
+  return false;
+}
+
+/**
+ * Where End puts the caret on a line: the end of its text (before the spaces a wrapped line ends
+ * with, which hang past it).
+ */
+export function lineEndCaret(l: LaidLine): number {
+  return l.last || !endsInSpace(l) ? l.end : Math.max(l.start, l.end - 1);
+}
+
+/**
+ * Whether a place is the end of a wrapped line that the caret can sit at (one not ending in
+ * spaces): the same place is the start of the next line, so the caret remembers which it is on.
+ */
+export function wrapEnd(lay: TextLayout, offset: number): boolean {
+  return lay.lines.some((l) => !l.last && l.end === offset && l.end > l.start && !endsInSpace(l));
+}
+
+/**
+ * The line a place in the text is on. A place where a line wraps belongs to the next line, unless
+ * `upstream` (the caret was put after the last character of the line before, by End, a click past
+ * its end or typing) and that line doesn't end in spaces.
+ */
+export function lineOf(lay: TextLayout, offset: number, upstream = false): number {
   const ls = lay.lines;
   for (let i = 0; i < ls.length; i++) {
     const l = ls[i];
     if (offset < l.start) return Math.max(0, i - 1);
     if (offset < l.end || (offset === l.end && (l.last || i === ls.length - 1))) return i;
+    if (upstream && offset === l.end && l.end > l.start && !endsInSpace(l)) return i;
   }
   return ls.length - 1;
 }
 
-/** Where the caret goes for a place in the text: x and the line it is on. */
-export function caretPos(lay: TextLayout, offset: number): { x: number; line: number } {
-  const li = lineOf(lay, offset);
+/** Where the caret goes for a place in the text: x and the line it is on (`upstream`: see lineOf). */
+export function caretPos(lay: TextLayout, offset: number, upstream = false): { x: number; line: number } {
+  const li = lineOf(lay, offset, upstream);
   const l = lay.lines[li];
   const pieces = textPieces(l);
   for (const g of pieces) {
@@ -995,8 +1032,16 @@ export function caretPos(lay: TextLayout, offset: number): { x: number; line: nu
   return { x: pieces[0]?.x ?? l.x, line: li };
 }
 
+/** A place for the caret: an offset, and whether it is at the end of the line before (see lineOf). */
+export interface Place { offset: number; upstream: boolean }
+
 /** The place in the text nearest a point (relative to the origin). */
 export function offsetAt(lay: TextLayout, x: number, y: number): number {
+  return placeAt(lay, x, y).offset;
+}
+
+/** The place nearest a point, with the line it is on: past the end of a line broken after a hyphen, at its end, not the next line's start. */
+export function placeAt(lay: TextLayout, x: number, y: number): Place {
   let idx = lay.lines.map((_, i) => i);
   // text in columns: the lines of the column nearest the point (they run down it, page after page)
   if (lay.lines.some((l) => l.band)) {
@@ -1010,25 +1055,31 @@ export function offsetAt(lay: TextLayout, x: number, y: number): number {
   for (let i = 0; i < ls.length; i++) {
     if (y < ls[i].y + ls[i].descent + (i + 1 < ls.length ? (ls[i + 1].y - ls[i + 1].ascent - ls[i].y - ls[i].descent) / 2 : Infinity)) { li = i; break; }
   }
-  return offsetInLine(lay, idx[Math.max(0, li)], x);
+  return placeInLine(lay, idx[Math.max(0, li)], x);
 }
 
 /** The place on a line nearest an x position. */
 export function offsetInLine(lay: TextLayout, li: number, x: number): number {
+  return placeInLine(lay, li, x).offset;
+}
+
+/** The place on a line nearest an x position, with the line it is on (the end of a wrapped line is on that line). */
+export function placeInLine(lay: TextLayout, li: number, x: number): Place {
   const l = lay.lines[li];
-  // a wrapped line's trailing spaces belong to it, but the caret can't sit after them
-  const lastPos = l.last ? l.end : Math.max(l.start, l.end - 1);
+  // a wrapped line's trailing spaces belong to it, but the caret can't sit after them; after a
+  // hyphen, slash or dash it can sit after the last character, on this line
+  const lastPos = lineEndCaret(l);
   let best = l.start, bestD = Infinity;
   const consider = (o: number, ox: number) => {
     const d = Math.abs(ox - x);
     if (d < bestD && o <= lastPos) { bestD = d; best = o; }
   };
   const pieces = textPieces(l);
-  if (!pieces.length) return l.start;
+  if (!pieces.length) return { offset: l.start, upstream: false };
   for (const g of pieces) {
     for (let k = 0; k <= g.text.length; k++) consider(g.start + k, g.x + placeX(lay, g, k));
   }
-  return best;
+  return { offset: best, upstream: !l.last && best === l.end && best > l.start };
 }
 
 /**

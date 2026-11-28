@@ -15,7 +15,7 @@ import type { CommentThread } from './comments';
 import type { Protection } from './protect';
 import type { Contents, Justify, ParaBorders, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import type { RichText } from '../text/editing';
-import type { Measure } from '../text/layout';
+import { DEFAULT_TAB, type Measure } from '../text/layout';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
 import { cleanPara, fitParas, paraCount, paraRange } from '../text/paragraphs';
@@ -634,6 +634,12 @@ export interface DocText extends RichText {
   props?: DocProps;
   /** Layout > Hyphenation: words broken at the ends of lines (settings.xml's autoHyphenation and its options). */
   hyphen?: DocHyphenation;
+  /**
+   * How far apart the default tab stops are, in points (Paragraph > Tabs > Default tab stops;
+   * settings.xml's w:defaultTabStop): tabs after a paragraph's own stops go to the next multiple
+   * of it. Word's 0.5 in (36 pt) when not set.
+   */
+  defaultTab?: number;
   /** Review > Restrict Editing: what can still be changed, and the password that stops it (see protect.ts). */
   protect?: Protection;
   /** Design > Document Formatting: the theme, style set and paragraph spacing chosen (by name; see themes.ts). */
@@ -1428,4 +1434,9 @@ export function documentPlainText(t: Pick<DocText, 'runs' | 'objects'> & Partial
     if (s !== undefined) out += s;
   }
   return out;
+}
+
+/** The document's default tab stops apart, in points (Word's 0.5 in when not set). */
+export function defaultTabOf(t: { defaultTab?: number }): number {
+  return t.defaultTab !== undefined && Number.isFinite(t.defaultTab) && t.defaultTab > 0 ? t.defaultTab : DEFAULT_TAB;
 }

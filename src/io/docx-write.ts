@@ -56,7 +56,7 @@ import { CX_NS, CX1_NS } from './xlsx-chart';
 import { isChartEx } from '../sheet/chart';
 import type { ChartBox } from '../sheet/chart-box';
 import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, writeTree, type ContentControl, type KeptTree } from './kept-parts';
-import { settingsChildren } from './docx-settings';
+import { defaultTabTwips, settingsChildren } from './docx-settings';
 import { cmlGuid, contentsSig, writeCml } from './cml';
 import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
@@ -452,8 +452,8 @@ class DocxWriter {
       ['saveSubsetFonts', embed ? '<w:saveSubsetFonts/>' : ''],
       ['trackRevisions', this.t.track ? '<w:trackRevisions/>' : ''],
       ['documentProtection', protectionXml(this.t.protect)],
-      // (the file's own, kept; else this program's 0.5 in)
-      ['defaultTabStop', `<w:defaultTabStop w:val="${this.t.kept?.settings?.tab ?? 720}"/>`],
+      // (the document's own, from the file or Paragraph > Tabs; else Word's 0.5 in)
+      ['defaultTabStop', `<w:defaultTabStop w:val="${defaultTabTwips(this.t.defaultTab)}"/>`],
       ['autoHyphenation', hyphenXml(this.t.hyphen)],
       ['evenAndOddHeaders', allHf(this.t).some((h) => h.oddEven) ? '<w:evenAndOddHeaders/>' : ''],
       ['characterSpacingControl', '<w:characterSpacingControl w:val="doNotCompress"/>'],

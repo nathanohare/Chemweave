@@ -5931,6 +5931,8 @@ dialog.tabs-dialog { width: min(94vw, 440px); }
 .tabs-left { display: flex; flex-direction: column; gap: 4px; }
 .tabs-pos { display: flex; flex-direction: column; gap: 3px; }
 .tabs-pos > input { width: 100%; box-sizing: border-box; }
+.tabs-default { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
+.tabs-default > input { width: 100%; box-sizing: border-box; }
 .tabs-list { width: 100%; min-height: 8em; font: inherit; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); }
 .tabs-right fieldset { border: 1px solid var(--line); border-radius: var(--r-control); margin: 0 0 8px; padding: 4px 10px 6px; }
 .tabs-right legend { padding: 0 4px; color: var(--muted); font-size: var(--fs-sm); }

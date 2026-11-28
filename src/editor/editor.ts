@@ -8478,7 +8478,7 @@ export class Editor {
     this.captionEdId = id;
     if (click) {
       const q = c?.rot ? turnAbout(click, at, -c.rot) : click;
-      ed.ed.setCaret(ed.ed.offsetAt(q.x - at.x, q.y - at.y));
+      ed.ed.setCaret(ed.ed.placeAt(q.x - at.x, q.y - at.y));
     }
     // the Slides ribbon shows the text's look from the start (a new, empty text box too)
     CaptionEditor.onState?.();
@@ -8753,7 +8753,7 @@ export class Editor {
     this.captionEd = ed;
     // (not a caption: no caption is the one being typed in)
     this.captionEdId = null;
-    if (click) { const q = turnAbout(click, mid, -rot); ed.ed.setCaret(ed.ed.offsetAt(q.x - g.x, q.y - g.y)); }
+    if (click) { const q = turnAbout(click, mid, -rot); ed.ed.setCaret(ed.ed.placeAt(q.x - g.x, q.y - g.y)); }
   }
 
   // ------------------------------------------------------------------ tables
@@ -8882,7 +8882,7 @@ export class Editor {
     this.captionEd = ed;
     // (not a caption: no caption is the one being typed in)
     this.captionEdId = null;
-    if (click) ed.ed.setCaret(ed.ed.offsetAt(click.x - at.x, click.y - at.y));
+    if (click) ed.ed.setCaret(ed.ed.placeAt(click.x - at.x, click.y - at.y));
     else ed.ed.selectAll();
     this.onChange();
   }

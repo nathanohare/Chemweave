@@ -245,10 +245,10 @@ export class CaptionEditor {
     c.n = now - c.time < 450 && Math.hypot(p.x - c.at.x, p.y - c.at.y) < 4 * px ? c.n + 1 : 1;
     c.time = now;
     c.at = p;
-    const o = this.ed.offsetAt(p.x - this.at.x, p.y - this.at.y);
+    const hit = this.ed.placeAt(p.x - this.at.x, p.y - this.at.y), o = hit.offset;
     if (c.n === 2) this.ed.selectWord(o);
     else if (c.n >= 3) this.ed.selectParagraph(o);
-    else this.ed.setCaret(o, shift);
+    else this.ed.setCaret(hit, shift);
     return false;
   }
 
@@ -307,7 +307,7 @@ export class CaptionEditor {
 
   pointerMove(p: Vec): void {
     p = this.local(p);
-    if (this.dragging === 'text' && this.clicks.n === 1) this.ed.setCaret(this.ed.offsetAt(p.x - this.at.x, p.y - this.at.y), true);
+    if (this.dragging === 'text' && this.clicks.n === 1) this.ed.setCaret(this.ed.placeAt(p.x - this.at.x, p.y - this.at.y), true);
     else if (this.dragging === 'wrap') {
       this.ed.setWrap(Math.max(4, p.x - this.at.x), !this.wrapDragged);
       this.wrapDragged = true;

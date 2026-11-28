@@ -22,7 +22,7 @@ import * as rt from '../richtext';
 import type { Move, TextEditing } from '../text/editing';
 import type { ObjectLook, TextLook } from '../format-painter';
 import { BRUSH, IBEAM } from '../editor/cursors';
-import { offsetAt, caretPos, selectionRects, wordAt } from '../text/layout';
+import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
 import { pastedTable, tableHtml, tableTsv } from '../io/table-clip';
@@ -36,7 +36,7 @@ import {
   type DocViewKind, type OutlineOp, type OutlineState, type ScreenView,
 } from '../document/doc-views';
 import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
-import { editTabStops } from './tabs-dialog';
+import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
 import { DocFind } from './doc-find';
@@ -91,7 +91,7 @@ import { DocNav } from './doc-nav';
 import { DocInsertUI } from './doc-insert-ui';
 import { DocParagraphUI } from './doc-paragraph-ui';
 import { DocArrangeUI } from './doc-arrange-ui';
-import type { DocDesign, SiLink } from '../document/document';
+import { defaultTabOf, type DocDesign, type SiLink } from '../document/document';
 import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, PARA_SPACINGS, STYLE_SETS, THEMES, THEME_COLORS, THEME_FONTS } from '../document/themes';
 import { groupOf, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
@@ -666,7 +666,7 @@ export class DocumentMode {
     const ed = f.editBox(id);
     if (!ed) return false;
     ed.onTyped = (typed) => afterTyping(ed, typed);
-    if (at) ed.setCaret(offsetAt(ed.layout(), at.x, at.y));
+    if (at) ed.setCaret(placeAt(ed.layout(), at.x, at.y));
     else ed.setCaret(ed.text.length);
     this.changed('selection');
     return true;
@@ -682,7 +682,7 @@ export class DocumentMode {
     ed.onTyped = (typed) => afterTyping(ed, typed);
     if (at === 'start') ed.setCaret(0);
     else if (at === 'end') ed.setCaret(ed.text.length);
-    else ed.setCaret(offsetAt(ed.layout(), at.x, at.y));
+    else ed.setCaret(placeAt(ed.layout(), at.x, at.y));
     this.changed('selection');
     return true;
   }
@@ -2168,11 +2168,11 @@ export class DocumentMode {
     this.stopBox();
     const ed = this.ed;
     const lay = this.file!.layout().text;
-    const c = caretPos(lay, ed.focus);
+    const c = caretPos(lay, ed.focus, ed.upstream);
     const l = lay.lines[c.line];
     const dy = (this.view.scroller.clientHeight / this.view.zoom) * 0.9 * dir;
     this.view.scroller.scrollTop += dy * this.view.zoom;
-    ed.setCaret(offsetAt(lay, c.x, l.y + dy), extend);
+    ed.setCaret(placeAt(lay, c.x, l.y + dy), extend);
   }
 
   // ---------------------------------------------------------------- clipboard
@@ -2925,7 +2925,7 @@ export class DocumentMode {
         if (this.view.hfAt(e.clientX, e.clientY)) return;
         this.stopBox();
         const p = this.view.toDoc(e.clientX, e.clientY);
-        f.ed.setCaret(offsetAt(f.layout().text, p.x, p.y));
+        f.ed.setCaret(placeAt(f.layout().text, p.x, p.y));
         this.changed('selection');
         this.updateRibbon();
         return;
@@ -3073,10 +3073,10 @@ export class DocumentMode {
       if (!at) return;
       if (at.page !== f.box.hf.page || at.kind !== f.box.hf.kind) this.startHf(at.page, at.kind);
       const bed = f.box!.ed;
-      const o = offsetAt(bed.layout(), p.x, p.y);
+      const hit = placeAt(bed.layout(), p.x, p.y), o = hit.offset;
       if (n === 2) bed.selectWord(o);
       else if (n >= 3) bed.selectParagraph(o);
-      else bed.setCaret(o, e.shiftKey);
+      else bed.setCaret(hit, e.shiftKey);
       this.dragging = { kind: 'box' };
       s.setPointerCapture(e.pointerId);
       return;
@@ -3093,10 +3093,10 @@ export class DocumentMode {
     // Read Mode: text can be picked (to copy) but nothing is moved or typed into
     if (this.reading) {
       Object.assign(c0, { n, time: now0, at: { x: e.clientX, y: e.clientY } });
-      const o = offsetAt(f.layout().text, p.x, p.y);
+      const hit = placeAt(f.layout().text, p.x, p.y), o = hit.offset;
       if (n === 2) f.ed.selectWord(o);
       else if (n >= 3) f.ed.selectParagraph(o);
-      else f.ed.setCaret(o, e.shiftKey);
+      else f.ed.setCaret(hit, e.shiftKey);
       this.dragging = { kind: 'text' };
       s.setPointerCapture(e.pointerId);
       return;
@@ -3172,10 +3172,10 @@ export class DocumentMode {
       const under = this.objectAt(e.clientX, e.clientY);
       const at = under !== null && under !== f.box!.id ? objectOffsets(bed.t.runs).get(under) : undefined;
       if (at !== undefined) { bed.select(at, at + 1); this.changed('selection'); return; }
-      const o = offsetAt(bed.layout(), p.x, p.y);
+      const hit = placeAt(bed.layout(), p.x, p.y), o = hit.offset;
       if (n === 2) bed.selectWord(o);
       else if (n >= 3) bed.selectParagraph(o);
-      else bed.setCaret(o, e.shiftKey);
+      else bed.setCaret(hit, e.shiftKey);
       this.dragging = { kind: 'box' };
       s.setPointerCapture(e.pointerId);
     };
@@ -3231,10 +3231,10 @@ export class DocumentMode {
     c.n = now - c.time < DOUBLE_CLICK_MS && Math.hypot(e.clientX - c.at.x, e.clientY - c.at.y) < 4 ? c.n + 1 : 1;
     c.time = now;
     c.at = { x: e.clientX, y: e.clientY };
-    const o = offsetAt(f.layout().text, p.x, p.y);
+    const hit = placeAt(f.layout().text, p.x, p.y), o = hit.offset;
     if (c.n === 2) ed.selectWord(o);
     else if (c.n >= 3) ed.selectParagraph(o);
-    else ed.setCaret(o, e.shiftKey);
+    else ed.setCaret(hit, e.shiftKey);
     this.dragging = { kind: 'text' };
     s.setPointerCapture(e.pointerId);
   }
@@ -3360,7 +3360,7 @@ export class DocumentMode {
         return;
       }
       if (this.cellRange && here && a && here.r === a.r && here.c === a.c) { this.cellRange = null; this.redraw(); }
-      f.box.ed.setCaret(offsetAt(f.box.ed.layout(), p.x, p.y), true);
+      f.box.ed.setCaret(placeAt(f.box.ed.layout(), p.x, p.y), true);
       return;
     }
     if (this.clicks.n !== 1) return;
@@ -3368,7 +3368,7 @@ export class DocumentMode {
     const r = this.view.scroller.getBoundingClientRect();
     if (e.clientY < r.top + 10) this.view.scroller.scrollTop -= 20;
     else if (e.clientY > r.bottom - 10) this.view.scroller.scrollTop += 20;
-    f.ed.setCaret(offsetAt(f.layout().text, p.x, p.y), true);
+    f.ed.setCaret(placeAt(f.layout().text, p.x, p.y), true);
   }
 
   /** Border Painter: the edge of the cell under a point nearest it gets the pen's line (each edge once a drag; the drag one step of Undo). */
@@ -4336,7 +4336,7 @@ export class DocumentMode {
     const ed = f.editHf(page, kind);
     if (!ed) return false;
     ed.onTyped = (typed) => afterTyping(ed, typed);
-    if (at) ed.setCaret(offsetAt(ed.layout(), at.x, at.y));
+    if (at) ed.setCaret(placeAt(ed.layout(), at.x, at.y));
     const lay = ed.layout();
     if (lay.lines.length && !this.holdView) this.view.reveal(lay.box);
     this.changed('selection');
@@ -5997,10 +5997,20 @@ export class DocumentMode {
   /** Paragraph > Tabs: the tab stops of the selected paragraphs, in Word's Tabs window (G5-09). */
   private async tabsDialog(): Promise<void> {
     const f = this.file!;
-    const tabs = await editTabStops(this.ed.currentPara().tabs ?? []);
+    const ed = this.ed;
+    const got = await editTabs(ed.currentPara().tabs ?? [], defaultTabOf(f.t));
     this.focus();
-    if (!tabs || this.file !== f) return;
-    this.ed.setSelectedParas({ tabs: tabs.length ? tabs : undefined }, 'tabs');
+    if (!got || this.file !== f) return;
+    const before = ed.t;
+    ed.setSelectedParas({ tabs: got.stops.length ? got.stops : undefined }, 'tabs');
+    // Default tab stops: the whole document's, in the same step of Undo as the paragraphs' stops
+    // (in the document's text, that step was made, or held when the stops didn't change; in a text
+    // box or cell, the box's step in the document when its stops changed)
+    if (got.defaultTab !== defaultTabOf(f.t)) {
+      const t = { ...f.t };
+      if (Math.abs(got.defaultTab - DEFAULT_TAB) < 1e-6) delete t.defaultTab; else t.defaultTab = got.defaultTab;
+      f.ed.update(t, ed === f.ed || ed.t !== before ? null : 'tabs');
+    }
   }
 
   /** View > Ruler on or off (remembered). */

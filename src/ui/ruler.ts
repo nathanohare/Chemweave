@@ -8,6 +8,7 @@
 import type { ParaStyle, TabStop } from '../model';
 import { DEFAULT_TAB } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
+import { defaultTabOf } from '../document/document';
 import type { DocView } from './doc-view';
 
 /** Where the paragraph the caret is in sits on screen. */
@@ -20,6 +21,8 @@ export interface RulerGeometry {
   /** Pixels to a point. */
   zoom: number;
   para: ParaStyle;
+  /** How far apart the document's default tab stops are (points): DEFAULT_TAB when not given. */
+  defaultTab?: number;
 }
 
 export interface RulerHost {
@@ -44,7 +47,7 @@ export function rulerGeometryOf(f: DocFile, view: Pick<DocView, 'toScreen' | 'zo
   const sx = (x: number) => view.toScreen(x, y).x;
   const colL = l?.band?.[0] ?? p.x + pg.left;
   const colR = l?.band?.[1] ?? p.x + p.w - pg.right;
-  return { colLeft: sx(colL), colRight: sx(colR), pageLeft: sx(p.x), pageRight: sx(p.x + p.w), zoom: view.zoom, para: f.ed.currentPara() };
+  return { colLeft: sx(colL), colRight: sx(colR), pageLeft: sx(p.x), pageRight: sx(p.x + p.w), zoom: view.zoom, para: f.ed.currentPara(), defaultTab: defaultTabOf(f.t) };
 }
 
 /** Whether the ruler shows (kept in the settings); `changed` saves it. */
@@ -268,7 +271,8 @@ export class Ruler {
     // Word's default tab stops, after the last of the paragraph's own
     const last = Math.max(0, ...m.tabs.map((t) => t.pos));
     ctx.fillStyle = '#9aa0aa';
-    for (let pt = (Math.floor(last / DEFAULT_TAB) + 1) * DEFAULT_TAB; pt < width; pt += DEFAULT_TAB) ctx.fillRect(Math.round(this.xAt(pt)), H - 4, 1, 2);
+    const every = g.defaultTab && g.defaultTab > 0 ? g.defaultTab : DEFAULT_TAB;
+    for (let pt = (Math.floor(last / every + 1e-9) + 1) * every; pt < width; pt += every) ctx.fillRect(Math.round(this.xAt(pt)), H - 4, 1, 2);
     // the tab stops
     ctx.strokeStyle = '#1d2330';
     ctx.lineWidth = 1.5;
