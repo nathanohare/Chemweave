@@ -6190,3 +6190,7 @@ body:not(.one-row) .ribbon > .rb-tabs { flex-wrap: wrap; row-gap: 0; }
 .anw-bar, .anw-bar * { cursor: default !important; }
 .anw-title { font-weight: 600; font-size: var(--fs-md); }
 .anw-count { margin: 0 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Developer ▸ Style Check (src/ui/style-check.ts): red marks, numbered; shares Annotate Window's bar */
+.stc-mark { position: fixed; box-sizing: border-box; border: 2px solid var(--danger); border-radius: var(--r-control); }
+.stc-num { position: absolute; top: -9px; left: -9px; display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--danger); color: #fff; font-size: var(--fs-xs); font-weight: 700; line-height: 16px; pointer-events: auto; cursor: help !important; }

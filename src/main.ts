@@ -368,6 +368,7 @@ import type { KnowledgeBaseHost, KnowledgeBaseWindow } from './ui/knowledge-base
 import { joinAttachment, looksLikeSmiles, type KbLayout } from './kb/tables';
 import { UiInspector, devToolFor } from './ui/ui-inspector';
 import { AnnotateWindow } from './ui/annotate-window';
+import { StyleCheck } from './ui/style-check';
 import type { FindInFilesWindow, FindInFilesHost, ListedFile } from './ui/find-in-files';
 import { later, madeLater } from './lazy';
 
@@ -4514,19 +4515,30 @@ const uiInspector = new UiInspector({
 const MODE_LABEL: Record<string, string> = { drawing: 'Canvas', slides: 'Presentation', sheet: 'Spreadsheet', document: 'Document', design: 'Design', si: 'SI Project' };
 let annotateVersion = '';
 void appVersion().then((v) => { annotateVersion = String(v); }).catch(() => {});
+/** The first line of a copied list: the version, the mode and the window's size. */
+function annotateContext(): string {
+  return `Chemweave${annotateVersion ? ' ' + annotateVersion : ''}, ${MODE_LABEL[enteredMode ?? 'drawing'] ?? enteredMode} mode, window ${innerWidth} × ${innerHeight}`;
+}
 const annotateWindow = new AnnotateWindow({
   copy: (text) => { navigator.clipboard.writeText(text).then(() => flash('Copied the notes. Paste them with your screenshot.', 5000), () => flash('Could not use the clipboard.')); },
   onStop: () => devToolMenuState(),
-  context: () => `Chemweave${annotateVersion ? ' ' + annotateVersion : ''}, ${MODE_LABEL[enteredMode ?? 'drawing'] ?? enteredMode} mode, window ${innerWidth} × ${innerHeight}`,
+  context: () => annotateContext(),
 });
 /**
  * The developer tools' keys, registered before the app's own key handlers so a key they use never
  * also reaches the app; their start keys (Ctrl+Alt+Shift+I, Ctrl+Alt+Shift+N, or as set in
  * Keyboard Shortcuts) also work while a menu, the File page or a window is open.
  */
+/** Developer ▸ Style Check: style guide problems marked in the window as it is (src/ui/style-check.ts). */
+const styleCheck = new StyleCheck({
+  copy: (text) => { navigator.clipboard.writeText(text).then(() => flash('Copied the list of style problems.', 4000), () => flash('Could not use the clipboard.')); },
+  onStop: () => devToolMenuState(),
+  context: () => annotateContext(),
+});
 function devToolKeys(e: KeyboardEvent): void {
   if (uiInspector.on && uiInspector.handleKey(e)) return;
   if (annotateWindow.on && annotateWindow.handleKey(e)) return;
+  if (styleCheck.on && styleCheck.handleKey(e)) return;
   if (e.type !== 'keydown' || !devTools) return;
   const chord = chordOf(e);
   const action = devToolFor(chord ? keymap.lookup('command', chord) : null);
@@ -4541,11 +4553,12 @@ window.addEventListener('keyup', devToolKeys, true);
 const devToolMenuState = (): void => {
   $('[data-cmd="inspect-element"]')?.setAttribute('aria-checked', String(uiInspector.on));
   $('[data-cmd="annotate-window"]')?.setAttribute('aria-checked', String(annotateWindow.on));
+  $('[data-cmd="style-check"]')?.setAttribute('aria-checked', String(styleCheck.on));
 };
 let devTools = false;
 function showDevTools(on: boolean): void {
   devTools = on;
-  if (!on) { uiInspector.stop(); annotateWindow.stop(); }
+  if (!on) { uiInspector.stop(); annotateWindow.stop(); styleCheck.stop(); }
   for (const el of document.querySelectorAll<HTMLElement>('.dev-only')) el.hidden = !on;
   $('[data-cmd="dev-tools"]')?.setAttribute('aria-checked', String(on));
   if (on) { updatePanels(); renderErrorLog(); }
@@ -10635,7 +10648,7 @@ window.addEventListener('keydown', (e) => {
 
 /** Menu commands that work the same whatever shows. */
 const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'insert-compound', 'add-to-compound-library', 'library-location', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
-  'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'pen-sketch', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
+  'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'pen-sketch', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
   'assistant', 'help', 'about', 'user-guide', 'help-here', 'send-feedback', 'report-problem', 'support-project', 'copy-diagnostics', 'copy-ai-guide', 'save-ai-guide', 'open-log-folder', 'open-inspector', 'check-updates', 'whats-new']);
 
 // ---------------------------------------------------------------- accessibility (Review > Check Accessibility, Alt Text…)
@@ -11764,6 +11777,11 @@ for (const p of PICTURE_STYLES) COMMANDS[`picture-style-${p.id}`] = () => setPic
 for (let i = 0; i < 20; i++) COMMANDS[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 // Developer > Stress Test (shown with View > Developer Tools)
 for (const n of STRESS_SIZES) COMMANDS[`stress-${n}`] = () => { void stressTest(n); };
+COMMANDS['style-check'] = () => {
+  if (!devTools && !styleCheck.on) { flash('Style Check is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  styleCheck.toggle();
+  devToolMenuState();
+};
 COMMANDS['annotate-window'] = () => {
   if (!devTools && !annotateWindow.on) { flash('Annotate Window is a developer tool: turn on View ▸ Developer Tools first.'); return; }
   uiInspector.stop();
