@@ -6152,3 +6152,55 @@ body:not(.one-row) .ribbon > .rb-tabs { flex-wrap: wrap; row-gap: 0; }
   footer { flex-wrap: wrap; row-gap: 0; justify-content: flex-end; }
   footer > #hint, footer #slide-zoom-range, footer > #go-buttons { display: none; }
 }
+
+/* Developer ▸ Inspect Element (src/ui/ui-inspector.ts) and Annotate Window (src/ui/annotate-window.ts).
+   The box-model shades follow the colors browsers use for Inspect Element (margin, border, padding,
+   content); the tag is dark in both themes, like a tooltip. */
+.uii { position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; }
+.uii-on, .uii-on * { cursor: crosshair !important; }
+.uii-box { position: fixed; box-sizing: border-box; border-style: solid; border-width: 0; }
+.uii-tag { position: fixed; padding: 2px 6px; border-radius: var(--r-control); background: #1f2329; color: #eceef2; font-size: var(--fs-sm); line-height: 16px; white-space: nowrap; box-shadow: 0 1px 4px rgb(0 0 0 / 0.3); }
+.uii-tag .uii-name { color: #f0b46e; font-weight: 600; }
+.uii-tag .uii-size { color: #9aa3ad; }
+.uii-card { position: fixed; pointer-events: auto; cursor: default !important; width: 300px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel, #fff); color: var(--text); font-size: var(--fs-sm); line-height: 16px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.25); }
+.uii-card * { cursor: default !important; }
+.uii-head { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.uii-title { font-weight: 600; font-size: var(--fs-md); }
+.uii-x { margin-left: auto; padding: 0 4px; border: 0; background: none; color: var(--muted); font-size: var(--fs-lg); line-height: 16px; }
+.uii-rows { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; }
+.uii-k { color: var(--muted); }
+.uii-v { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.uii-crumb { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline dotted; }
+.uii-foot { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+/* Developer ▸ Command Log: a panel at the bottom right; the rest of the window works as usual */
+.uii.cml { inset: auto 12px 36px auto; width: 400px; max-height: 70vh; display: flex; flex-direction: column; pointer-events: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel, #fff); color: var(--text); font-size: var(--fs-sm); line-height: 16px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.25); }
+.cml-sec { font-weight: 600; margin: 4px 0 2px; }
+.cml-list { margin: 0; padding: 0 0 0 4px; list-style: none; overflow: auto; min-height: 32px; max-height: 26vh; font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-xs); }
+.cml-list li { padding: 1px 0; overflow-wrap: anywhere; }
+.cml-bad { color: var(--danger); }
+.cml-muted { color: var(--muted, #6b747c); }
+.cml-next { font-weight: 600; }
+.uii-btn { padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: none; color: var(--text); font: inherit; }
+.uii-btn.uii-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+
+/* Annotate Window: the marks are orange so they stand out on any mode's colors in a screenshot */
+.anw-layer { position: fixed; inset: 0; pointer-events: none; }
+.anw-box, .anw-rubber { position: fixed; box-sizing: border-box; border: 2px solid #e8590c; border-radius: var(--r-control); }
+.anw-rubber { border-style: dashed; background: rgb(232 89 12 / 0.08); }
+.anw-note { position: fixed; display: flex; align-items: center; gap: 4px; padding: 1px 2px 1px 1px; border-radius: var(--r-control); background: #e8590c; color: #fff; font-size: var(--fs-sm); line-height: 16px; white-space: nowrap; pointer-events: auto; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); }
+.anw-note, .anw-note * { cursor: default !important; }
+.anw-num { display: inline-grid; place-items: center; min-width: 16px; height: 16px; border-radius: 50%; background: #fff; color: #e8590c; font-weight: 700; }
+.anw-name { font-weight: 600; }
+.anw-note input { padding: 0 3px; border: 0; border-radius: var(--r-control); background: rgb(255 255 255 / 0.92); color: #1f2329; font: inherit; cursor: text !important; }
+.anw-note input:placeholder-shown { width: 4.5em; }
+.anw-del { padding: 0 3px; border: 0; background: none; color: #fff; font-size: var(--fs-md); line-height: 16px; }
+.anw-bar { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel, #fff); color: var(--text); font-size: var(--fs-sm); line-height: 16px; pointer-events: auto; box-shadow: 0 4px 16px rgb(0 0 0 / 0.25); }
+.anw-bar, .anw-bar * { cursor: default !important; }
+/* Style Check's bar sits at the bottom, clear of the tabs and ribbon it checks */
+.anw-bar.stc-bar { top: auto; bottom: 36px; }
+.anw-title { font-weight: 600; font-size: var(--fs-md); }
+.anw-count { margin: 0 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Developer ▸ Style Check (src/ui/style-check.ts): red marks, numbered; shares Annotate Window's bar */
+.stc-mark { position: fixed; box-sizing: border-box; border: 2px solid var(--danger); border-radius: var(--r-control); }
+.stc-num { position: absolute; top: -9px; left: -9px; display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--danger); color: #fff; font-size: var(--fs-xs); font-weight: 700; line-height: 16px; pointer-events: auto; cursor: help !important; }

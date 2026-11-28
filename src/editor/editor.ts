@@ -924,6 +924,35 @@ export class Editor {
     if (this.r.overlay.title !== tip) this.r.overlay.title = tip;
   }
 
+  /**
+   * Developer ▸ Inspect Element: the drawing object under a point of the screen (client pixels).
+   * Null off the drawing or over nothing.
+   */
+  inspectAt(clientX: number, clientY: number): NonNullable<Hit> | null {
+    const rect = this.r.overlay.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    return this.hitTest(this.r.toDoc(clientX - rect.left, clientY - rect.top)) ?? null;
+  }
+
+  /**
+   * Where one thing in the drawing is on the screen now (Inspect Element), and a selection of just
+   * it, or null when it is gone. A box is at least 4 px each way, centred on the thing.
+   */
+  inspectBox(kind: NonNullable<Hit>['kind'], id: number): { box: { left: number; top: number; width: number; height: number }; sel: Selection } | null {
+    const rect = this.r.overlay.getBoundingClientRect();
+    const sel = emptySel();
+    ({ atom: sel.atoms, bond: sel.bonds, caption: sel.captions, arrow: sel.arrows, shape: sel.shapes })[kind].add(id);
+    // a bond's box takes in its two atoms
+    if (kind === 'bond') { const b = this.doc.bonds.get(id); if (!b) return null; sel.atoms.add(b.a1); sel.atoms.add(b.a2); }
+    const b = selectionBox(this.doc, sel, this.measure());
+    if (kind === 'bond') sel.atoms.clear();
+    if (!b) return null;
+    const p1 = this.r.toScreen({ x: b.x1, y: b.y1 }), p2 = this.r.toScreen({ x: b.x2, y: b.y2 });
+    const w = Math.abs(p2.x - p1.x), h = Math.abs(p2.y - p1.y);
+    const left = rect.left + Math.min(p1.x, p2.x) - Math.max(0, 4 - w) / 2, top = rect.top + Math.min(p1.y, p2.y) - Math.max(0, 4 - h) / 2;
+    return { sel, box: { left, top, width: Math.max(4, w), height: Math.max(4, h) } };
+  }
+
   hitTest(p: Vec): Hit {
     const lh = this.lastHit, scale = this.r.view.scale;
     if (lh && lh.x === p.x && lh.y === p.y && lh.doc === this.doc && lh.version === this.doc.version && lh.scale === scale && lh.locked === this.structuresLocked) return lh.hit;

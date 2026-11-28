@@ -4,6 +4,9 @@
 
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
 import './ui/modal-guard';
+// the developer tools' first look at every pointer and key event: before any other module, so before
+// any pointer or key handler the app registers (modal-guard, above, registers none; src/ui/dev-capture.ts)
+import { onFirst as devToolsFirst } from './ui/dev-capture';
 // the Animations setting on the page before anything shows (Off on the web until settings load)
 import { chosenMotion, enter as motionEnter, holdTransitions, isMotionLevel, motionLevel, scrollBehavior as motionScroll, scrollToItem as motionScrollTo, setMotion } from './ui/motion';
 import { watchRibbonTabs } from './ui/ribbon-glide';
@@ -42,6 +45,9 @@ import { askGridLayout, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
 import { readCdxml, ReadStats, frameName } from './io/cdxml';
+import type { Difference as RtDifference } from './io/round-trip-check';
+import { openRoundTripWindow, type RoundTripResult } from './ui/round-trip-window';
+import { CommandLog, type LoggedCommand } from './ui/command-log';
 import { onFrameRedrawn } from './design/frame-redrawn';
 import { readCml } from './io/cml';
 import { ChemClient } from './chem/client';
@@ -226,7 +232,7 @@ import { buildGuidesToolbox, GUIDES_INFO, type GuidesToolboxHooks } from './ui/g
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
-import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, KeyContext, KeyOverrides } from './editor/keymap';
+import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeyHandler, isTypingField } from './editor/field-keys';
 import { loadSettings, saveSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps } from './chem/mechanism';
@@ -366,6 +372,10 @@ import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
 import type { KnowledgeBaseHost, KnowledgeBaseWindow } from './ui/knowledge-base';
 import { joinAttachment, looksLikeSmiles, type KbLayout } from './kb/tables';
+import { UiInspector, devToolFor, isTypingTarget, setAppKeys, type DrawingObject } from './ui/ui-inspector';
+import { drawingObject, type DrawingKind } from './ui/drawing-object';
+import { AnnotateWindow } from './ui/annotate-window';
+import { StyleCheck } from './ui/style-check';
 import type { FindInFilesWindow, FindInFilesHost, ListedFile } from './ui/find-in-files';
 import { later, madeLater } from './lazy';
 
@@ -4502,10 +4512,151 @@ function toggleOption(key: 'fixedLength' | 'fixedAngles'): void {
   storeSettings();
 }
 
-/** View > Developer Tools: the Speed panel and the stress test, hidden unless switched on. */
+/**
+ * Inspect Element over the drawing: the thing under a point, when the point is on the drawing
+ * itself (not a canvas of a window or panel over it).
+ */
+function drawingObjectAt(x: number, y: number, el: Element): DrawingObject | null {
+  if (el !== renderer.overlay) return null;
+  const hit = editor.inspectAt(x, y);
+  return hit ? drawingObjectById(hit.kind, hit.id, ws.active) : null;
+}
+/** One thing in the drawing as Inspect Element shows it; null once it is gone or another tab shows. */
+function drawingObjectById(kind: DrawingKind, id: number, tab: Tab): DrawingObject | null {
+  if (ws.active !== tab) return null;
+  const at = editor.inspectBox(kind, id);
+  if (!at) return null;
+  // (the drawing and selection as they are now: Copy CDXML never takes another tab's drawing)
+  const d = doc, sel = at.sel;
+  return drawingObject(d, kind, id, at.box,
+    () => writeCdxml(extractDrawing(d, sel), { name: 'Inspected.cdxml', textMeasure: measureText }),
+    () => drawingObjectById(kind, id, tab));
+}
+/** Developer ▸ Inspect Element: name any part of the window (src/ui/ui-inspector.ts). */
+const uiInspector = new UiInspector({
+  drawingAt: (x, y, el) => drawingObjectAt(x, y, el),
+  // a description is short and shown; a file (CDXML) is only named
+  copy: (text, what) => { navigator.clipboard.writeText(text).then(() => flash(what ? `Copied ${what}.` : 'Copied: ' + text, what ? 3000 : 6000), () => flash('Could not use the clipboard.')); },
+  onStop: () => devToolMenuState(),
+});
+/** Developer ▸ Annotate Window: numbered, self-naming marks and notes (src/ui/annotate-window.ts). */
+const MODE_LABEL: Record<string, string> = { drawing: 'Canvas', slides: 'Presentation', sheet: 'Spreadsheet', document: 'Document', design: 'Design', si: 'SI Project' };
+let annotateVersion = '';
+void appVersion().then((v) => { annotateVersion = String(v); }).catch(() => {});
+/** The first line of a copied list: the version, the mode and the window's size. */
+function annotateContext(): string {
+  return `Chemweave${annotateVersion ? ' ' + annotateVersion : ''}, ${MODE_LABEL[enteredMode ?? 'drawing'] ?? enteredMode} mode, window ${innerWidth} × ${innerHeight}`;
+}
+const annotateWindow = new AnnotateWindow({
+  copy: (text) => { navigator.clipboard.writeText(text).then(() => flash('Copied the notes. Paste them with your screenshot.', 5000), () => flash('Could not use the clipboard.')); },
+  onStop: () => devToolMenuState(),
+  context: () => annotateContext(),
+});
+/**
+ * Developer ▸ Round-Trip Check: the tab saved in its own file type and read back, then compared with
+ * what is open (src/io/round-trip-check.ts). Nothing is written to disk.
+ */
+async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
+  const rt = await import('./io/round-trip-check');
+  const { name, data } = await ws.copyOf(tab);
+  const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toUpperCase();
+  const how = `Saved as ${name} (${ext}) and read back`;
+  const done = (diffs: RtDifference[], contents: string): RoundTripResult => ({ how, contents, diffs, text: rt.differencesText(diffs, `Round-Trip Check, ${annotateContext()}. ${how}: ${contents}.`) });
+  if (tab.deck) {
+    const deck = tab.deck;
+    const back = (await import('./io/pptx-read')).readPptx(data);
+    // the deck's own slides, as the file was written from them (not Slide Master view's pages)
+    return deck.outOfView(() => {
+      const diffs: RtDifference[] = [];
+      if (back.slides.length !== deck.slides.length) diffs.push({ what: 'Slides', kind: 'changed', field: 'count', before: String(deck.slides.length), after: String(back.slides.length) });
+      // everything a slide holds but its drawing (compared above) and its numbers in this deck
+      const rest = (x: object): Record<string, unknown> => Object.fromEntries(Object.entries(x).filter(([k]) => !['id', 'doc', 'contents', 'section'].includes(k)));
+      deck.slides.forEach((s, i) => {
+        const r = back.slides[i];
+        if (!r) return;
+        const where = `Slide ${i + 1}`;
+        diffs.push(...rt.compareDrawings(deck.docOf(i), r.contents, where));
+        diffs.push(...rt.compareTrees(rest(s), rest(r), where));
+      });
+      const sections = deck.sections.map((x) => ({ name: x.name, count: deck.slides.filter((s) => s.section === x.id).length }));
+      diffs.push(...rt.compareTrees({ size: deck.size, master: deck.master, settings: deck.settings, sections }, { size: back.size, master: back.master, settings: back.settings, sections: back.sections ?? [] }, 'Presentation'));
+      return done(diffs, `${deck.slides.length} ${deck.slides.length === 1 ? 'slide' : 'slides'}`);
+    });
+  }
+  if (tab.mode === 'sheet' && tab.book) {
+    const { book } = await (await import('./io/sheet-files')).readSheetFile(data, name, sheetFiles);
+    const sheets = tab.book.sheets;
+    const diffs = rt.compareTrees(tab.book, book, 'Workbook', new Set(['wb', 'uid', 'valuesGen', 'chem']));
+    // a cell by its name, as the sheet shows it: "sheets[0].cells.98304.input" → "Sheet1!A7 input"
+    for (const d of diffs) {
+      d.field = d.field?.replace(/^sheets\[(\d+)\]\.cells\.(\d+)\.?/, (_m, i: string, k: string) => `${sheets[Number(i)]?.name ?? `Sheet ${Number(i) + 1}`}!${cellName(rowOf(Number(k)), colOf(Number(k)))} `).trim();
+    }
+    return done(diffs, `${sheets.length} ${sheets.length === 1 ? 'sheet' : 'sheets'}`);
+  }
+  if (tab.mode === 'document' && tab.document) {
+    const { doc: back } = await (await import('./io/doc-files')).readDocumentFile(data, name, docRead);
+    return done(rt.compareTrees(tab.document.t, back, 'Document'), 'the document');
+  }
+  if (tab.mode !== 'drawing') return 'Round-Trip Check works on drawings, slides, documents and sheets.';
+  const d = ws.docOf(tab);
+  const back = readCdxml(new TextDecoder().decode(data)).doc;
+  return done(rt.compareDrawings(d, back), rt.contentsText(d));
+}
+/** Developer ▸ Command Log: commands run and the undo steps they made (src/ui/command-log.ts). */
+const commandLog = new CommandLog({
+  history: () => {
+    const t = ws.active;
+    const list = t.deck ?? (t.mode === 'sheet' || t.mode === 'document' || t.mode === 'si' ? null : doc);
+    return list ? { undo: list.undoLabels(), redo: list.redoLabels() } : null;
+  },
+  copy: (text) => copyText(text, 'Copied the Command Log.'),
+  context: () => annotateContext(),
+  onStop: () => devToolMenuState(),
+});
+/** Developer ▸ Style Check: style guide problems marked in the window as it is (src/ui/style-check.ts). */
+const styleCheck = new StyleCheck({
+  copy: (text) => { navigator.clipboard.writeText(text).then(() => flash('Copied the list of style problems.', 4000), () => flash('Could not use the clipboard.')); },
+  onStop: () => devToolMenuState(),
+  context: () => annotateContext(),
+});
+/**
+ * The developer tools' keys, run before every key handler of the app's (src/ui/dev-capture.ts) so a key they use never
+ * also reaches the app; their start keys (Ctrl+Alt+Shift+I, Ctrl+Alt+Shift+N, or as set in
+ * Keyboard Shortcuts) also work while a menu, the File page or a window is open.
+ */
+setAppKeys((e) => { const c = chordOf(e); return !!c && KEY_CONTEXTS.some((x) => keymap.lookup(x.id, c) !== undefined); });
+function devToolKeys(e: KeyboardEvent): void {
+  // a tool's start key first, so it also stops the tool from inside one of its notes
+  // (not while typing in a field: AltGr is Ctrl+Alt on many keyboards, so AltGr+Shift+N types Ń;
+  // a tool's own note is the exception, so the key also stops the tool from there)
+  const typing = isTypingTarget(e.target) && !(e.target as Element).closest('.uii');
+  if (e.type === 'keydown' && devTools && !e.repeat && !typing && !e.getModifierState?.('AltGraph')) {
+    const chord = chordOf(e);
+    const action = devToolFor(chord ? keymap.lookup('command', chord) : null);
+    if (action) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      // straight to the tool, not through command(): that would close the File page or a menu first
+      void COMMANDS[action]?.();
+      return;
+    }
+  }
+  if (uiInspector.on && uiInspector.handleKey(e)) return;
+  if (annotateWindow.on && annotateWindow.handleKey(e)) return;
+  if (styleCheck.on) styleCheck.handleKey(e);
+}
+devToolsFirst((e) => { if (e instanceof KeyboardEvent) devToolKeys(e); });
+const devToolMenuState = (): void => {
+  $('[data-cmd="inspect-element"]')?.setAttribute('aria-checked', String(uiInspector.on));
+  $('[data-cmd="annotate-window"]')?.setAttribute('aria-checked', String(annotateWindow.on));
+  $('[data-cmd="style-check"]')?.setAttribute('aria-checked', String(styleCheck.on));
+  $('[data-cmd="command-log"]')?.setAttribute('aria-checked', String(commandLog.on));
+};
+/** View > Developer Tools: the Speed panel, the stress test and the Developer menu's tools, hidden unless switched on. */
 let devTools = false;
 function showDevTools(on: boolean): void {
   devTools = on;
+  if (!on) { uiInspector.stop(); annotateWindow.stop(); styleCheck.stop(); commandLog.stop(); }
   for (const el of document.querySelectorAll<HTMLElement>('.dev-only')) el.hidden = !on;
   $('[data-cmd="dev-tools"]')?.setAttribute('aria-checked', String(on));
   if (on) { updatePanels(); renderErrorLog(); }
@@ -10595,7 +10746,7 @@ window.addEventListener('keydown', (e) => {
 
 /** Menu commands that work the same whatever shows. */
 const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'insert-compound', 'add-to-compound-library', 'library-location', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
-  'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'pen-sketch', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
+  'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', 'round-trip-check', 'command-log', 'window-size', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'pen-sketch', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
   'assistant', 'help', 'about', 'user-guide', 'help-here', 'send-feedback', 'report-problem', 'support-project', 'copy-diagnostics', 'copy-ai-guide', 'save-ai-guide', 'open-log-folder', 'open-inspector', 'check-updates', 'whats-new']);
 
 // ---------------------------------------------------------------- accessibility (Review > Check Accessibility, Alt Text…)
@@ -10851,7 +11002,56 @@ async function compareSlides(): Promise<void> {
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
+/**
+ * Run a command by its id (menus, the ribbon, keys, Search). While Developer ▸ Command Log is open,
+ * each one is logged with how it was run, how long it took and the undo steps it made.
+ */
 function command(name: string): boolean {
+  if (!commandLog.on || name === 'command-log') return runCommand(name);
+  const tab = ws.active;
+  // the undo list the command's steps go to: a deck's own (its slides' edits and its slide changes),
+  // the drawing's, or none (sheets and documents keep their own)
+  const list = tab.deck ?? (tab.mode !== 'sheet' && tab.mode !== 'document' && tab.mode !== 'si' ? doc : null);
+  // (a deck counts its own changes: its drawing is swapped for another slide's on going to it)
+  const top = list?.topStep, edits = tab.deck?.edits, ver = doc.version, amends = doc.amends, token = ws.token(tab);
+  const how = commandDepth ? '' : commandLog.howNow();
+  const t0 = performance.now();
+  const depth = commandDepth++;
+  let ran = false, failed: { error: unknown } | null = null;
+  lastCommandResult = undefined;
+  try { ran = runCommand(name); } catch (error) { failed = { error }; } finally { commandDepth--; }
+  // what the command returned: a promise when it finishes later (a window it opens, work it waits for)
+  const result = lastCommandResult;
+  lastCommandResult = undefined;
+  const same = (): boolean => ws.active === tab;
+  const count = (e: LoggedCommand): void => {
+    e.steps = list && same() ? list.stepsSince(top) : null;
+    e.changed ||= (same() && (tab.deck ? tab.deck.edits !== edits : doc.version !== ver)) || ws.token(tab) !== token;
+    e.joined = same() && doc.amends !== amends;
+  };
+  const entry: LoggedCommand = {
+    id: name, name: actionName(`command ${name}`).replace(/^command /, '') || name, how, ms: performance.now() - t0,
+    steps: null, changed: false, ran: ran && !failed, depth, at: new Date(),
+    ...(failed ? { error: failed.error instanceof Error ? failed.error.message : String(failed.error) } : {}),
+  };
+  count(entry);
+  commandLog.record(entry);
+  if (failed) throw failed.error;
+  if (depth > 0) return ran;
+  // counted again when it has finished: (not once another command has run, since an Undo would look
+  // like this one's step going)
+  const again = (): void => { if (same() && commandLog.log[0] === entry) { count(entry); commandLog.update(entry); } };
+  if (result instanceof Promise) void result.then(again, again);
+  // a command that starts work without saying so is counted again a little later, unless a key or a
+  // click came first (an edit by hand then is not this command's)
+  else window.setTimeout(() => { if (commandLog.inputAt <= t0 + entry.ms) again(); }, 500);
+  return ran;
+}
+/** What the last command run from COMMANDS returned (Command Log waits on a promise). */
+let lastCommandResult: unknown;
+let commandDepth = 0;
+
+function runCommand(name: string): boolean {
   // a command run while the File tab's page shows (a shortcut, Search, a file tab) closes the page first
   if (backstage?.isOpen) { backstage.close(false); if (!document.activeElement || document.activeElement === document.body) focusWork(); }
   // View > Toolboxes: one of your own
@@ -10903,7 +11103,9 @@ function command(name: string): boolean {
   // a command that cannot run now says why (the reason its greyed menu item and button show)
   const why = whyCannotRun(name);
   if (why) { flash(why, 6000); return true; }
-  return run() !== false;
+  const result = run();
+  lastCommandResult = result;
+  return result !== false;
 }
 
 /** Where the last right-click menu on the page opened (a gallery picked from it opens there). */
@@ -11724,6 +11926,51 @@ for (const p of PICTURE_STYLES) COMMANDS[`picture-style-${p.id}`] = () => setPic
 for (let i = 0; i < 20; i++) COMMANDS[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 // Developer > Stress Test (shown with View > Developer Tools)
 for (const n of STRESS_SIZES) COMMANDS[`stress-${n}`] = () => { void stressTest(n); };
+COMMANDS['command-log'] = () => {
+  if (!devTools && !commandLog.on) { flash('Command Log is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  commandLog.toggle();
+  devToolMenuState();
+};
+COMMANDS['window-size'] = async () => {
+  if (!devTools) { flash('Window Size is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  const { WINDOW_SIZES, sizeLabel, setWindowSize, sizeBefore } = await import('./ui/window-size');
+  const now = `${innerWidth} × ${innerHeight}`;
+  const was = sizeBefore();
+  // the desktop app's window is never smaller than 800 × 500 (src-tauri/tauri.conf.json)
+  const [minW, minH] = isTauri() ? [800, 500] : [400, 300];
+  const got = await ask('Window Size', [
+    { name: 'preset', label: 'Size', value: '', options: [{ value: '', label: `As typed below (now ${now})` }, ...(was ? [{ value: `${was.width}x${was.height}`, label: `Back to ${was.width} × ${was.height} (the size before)` }] : []), ...WINDOW_SIZES.map((w) => ({ value: `${w.width}x${w.height}`, label: sizeLabel(w) }))] },
+    { name: 'width', label: 'Width', value: String(innerWidth), type: 'number', unit: 'px', min: minW, max: 7680 },
+    { name: 'height', label: 'Height', value: String(innerHeight), type: 'number', unit: 'px', min: minH, max: 4320 },
+  ], { ok: 'Set Size', note: 'See how Chemweave looks in a window of a size people use. The desktop app resizes its window; in a browser, the app opens again in a new window of that size. Sizes are the inside of the window, in CSS pixels.' });
+  if (!got) return;
+  const [w, h] = got.preset ? got.preset.split('x').map(Number) : [Number(got.width), Number(got.height)];
+  if (!(w > 0 && h > 0)) return;
+  flash(await setWindowSize(Math.max(minW, Math.round(w)), Math.max(minH, Math.round(h)), uiScale()).catch((e: unknown) => `Could not set the window size: ${e instanceof Error ? e.message : String(e)}`), 6000);
+};
+COMMANDS['round-trip-check'] = () => {
+  if (!devTools) { flash('Round-Trip Check is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  finishTab();
+  openRoundTripWindow({ run: () => roundTrip(focusTab()), copy: (text) => copyText(text, 'Copied the Round-Trip Check list.') });
+};
+COMMANDS['style-check'] = () => {
+  if (!devTools && !styleCheck.on) { flash('Style Check is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  styleCheck.toggle();
+  devToolMenuState();
+};
+COMMANDS['annotate-window'] = () => {
+  if (!devTools && !annotateWindow.on) { flash('Annotate Window is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  uiInspector.stop();
+  annotateWindow.toggle();
+  devToolMenuState();
+};
+COMMANDS['inspect-element'] = () => {
+  // a developer tool: the shortcut does nothing surprising for someone who never turned them on
+  if (!devTools && !uiInspector.on) { flash('Inspect Element is a developer tool: turn on View ▸ Developer Tools first.'); return; }
+  annotateWindow.stop();
+  uiInspector.toggle();
+  devToolMenuState();
+};
 for (const [i, a] of ANIM_COMMANDS.entries()) {
   const e = EFFECTS[i % EFFECTS.length].id, exit = i >= EFFECTS.length;
   COMMANDS[a.cmd] = () => { if (ws.active.mode !== 'slides') return false; animUi?.applyEffect(e, exit); return true; };

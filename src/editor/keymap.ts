@@ -200,7 +200,7 @@ export const COMMAND_NAMES: Record<string, string> = {
   'add-section': 'Add Section', 'rename-section': 'Rename Section…', 'remove-section': 'Remove Section', 'remove-section-slides': 'Remove Section & Slides', 'remove-all-sections': 'Remove All Sections',
   'section-up': 'Move Section Up', 'section-down': 'Move Section Down', 'collapse-sections': 'Collapse All Sections', 'expand-sections': 'Expand All Sections', 'format-background': 'Format Background…',
   present: 'Present from Beginning', 'present-current': 'Present from This Slide', 'presenter-view': 'Presenter View',
-  'dev-tools': 'Developer Tools',
+  'dev-tools': 'Developer Tools', 'inspect-element': 'Inspect Element', 'annotate-window': 'Annotate Window', 'style-check': 'Style Check', 'round-trip-check': 'Round-Trip Check', 'command-log': 'Command Log', 'window-size': 'Window Size',
   // sheets
   'new-sheet': 'New Spreadsheet', 'insert-sheet': 'Insert a Worksheet',
   'cell-bold': 'Bold (cells)', 'cell-italic': 'Italic (cells)', 'cell-underline': 'Underline (cells)',
@@ -376,7 +376,7 @@ export const DEFAULT_KEYS: Record<KeyContext, Record<string, string>> = {
     'Ctrl+Alt+=': 'ui-scale-in', 'Ctrl+Alt+Shift+=': 'ui-scale-in', 'Ctrl+Alt++': 'ui-scale-in', 'Ctrl+Alt+-': 'ui-scale-out', 'Ctrl+Alt+0': 'ui-scale-reset',
     'Ctrl+0': 'zoom-fit', 'Ctrl+=': 'zoom-in', 'Ctrl+Shift+=': 'zoom-in', 'Ctrl++': 'zoom-in', 'Ctrl+-': 'zoom-out',
     F5: 'zoom-actual', F6: 'zoom-fit', 'Shift+F6': 'zoom-selection', F7: 'zoom-in', F8: 'zoom-out',
-    'Ctrl+W': 'close-tab', 'Ctrl+Tab': 'next-tab', 'Ctrl+Shift+Tab': 'prev-tab', 'Alt+Q': 'command-search', 'Ctrl+/': 'assistant', F1: 'help-here', 'Ctrl+Shift+F1': 'focus-view', 'Ctrl+,': 'preferences', 'Ctrl+P': 'print', 'Ctrl+F6': 'next-region', 'Ctrl+Alt+B': 'fold-side', 'Ctrl+Shift+F6': 'prev-region',
+    'Ctrl+W': 'close-tab', 'Ctrl+Tab': 'next-tab', 'Ctrl+Shift+Tab': 'prev-tab', 'Alt+Q': 'command-search', 'Ctrl+/': 'assistant', F1: 'help-here', 'Ctrl+Shift+F1': 'focus-view', 'Ctrl+,': 'preferences', 'Ctrl+P': 'print', 'Ctrl+F6': 'next-region', 'Ctrl+Alt+B': 'fold-side', 'Ctrl+Alt+Shift+I': 'inspect-element', 'Ctrl+Alt+Shift+N': 'annotate-window', 'Ctrl+Shift+F6': 'prev-region',
   }),
   // PowerPoint's keys
   slides: verbs('command', {
