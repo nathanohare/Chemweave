@@ -58,7 +58,7 @@ export type IdOf = (kind: RefKind, id: number) => number | undefined;
  * animation, a ring fill's atoms, a shape's pin and a frame's members.
  */
 export const REF_FIELDS: Record<RefKind, readonly string[]> = {
-  a: ['ringOf'],
+  a: ['ringOf', 'turnMorph'],
   b: ['crossing'],
   c: ['attach'],
   r: ['step', 'pin', 'from', 'to', 'reagentFor', 'morph'],
@@ -106,7 +106,7 @@ export function remapField(kind: RefKind, field: string, v: unknown, idOf: IdOf,
     case 's.pin': out = pin(v); break;
     case 'r.from': case 'r.to': { const g = v as Glue; const shape = one('s', g.shape); out = shape === undefined ? undefined : { ...g, shape }; break; }
     case 'r.reagentFor': out = one('r', v); break;
-    case 'r.morph': {
+    case 'r.morph': case 'a.turnMorph': {
       const m = v as MorphStep;
       const pairs = (l: number[][] | undefined, n: number) => (l ?? []).map((t) => list('a', t)).filter((t) => t.length === n);
       const o: MorphStep = { ...m };

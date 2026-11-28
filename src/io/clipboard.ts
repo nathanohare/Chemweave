@@ -15,6 +15,7 @@
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
 import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
+import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { frameMembers } from '../editor/frames';
@@ -98,6 +99,8 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
       if (copy.multi) copy.multi = copy.multi.filter((m) => atoms.has(m));
       // (a variable attachment's ring, copied only with its ring; review F108)
       if (copy.ringOf) { copy.ringOf = copy.ringOf.filter((m) => atoms.has(m)); if (copy.ringOf.length < 3) delete copy.ringOf; }
+      // (a turn step's pairing, with the pairs whose atoms are both copied)
+      if (copy.turnMorph) { const m = turnMorphFor(copy.turnMorph, (x) => (atoms.has(x) ? x : undefined)); if (m) copy.turnMorph = m; else delete copy.turnMorph; }
       out.addAtom(a.x, a.y, a.z, copy);
       seen(id);
     }
@@ -198,9 +201,16 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'):
         rest.ringOf = rest.ringOf.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);
         if (rest.ringOf.length < 3) delete rest.ringOf;
       }
+      delete rest.turnMorph;
       const n = doc.addAtom(a.x + dx, a.y + dy, a.z, { ...rest, x: a.x + dx, y: a.y + dy });
       ids.set(id, n.id);
       sel.atoms.add(n.id);
+    }
+    // a turn step's pairing names the copies of its atoms, once they are all there
+    for (const a of atoms) {
+      const to = ids.get(a.id);
+      const m = a.turnMorph && to !== undefined ? turnMorphFor(a.turnMorph, (x) => ids.get(x)) : undefined;
+      if (m && to !== undefined) doc.updateAtom(to, { turnMorph: m });
     }
     const bondIds = new Map<number, number>();
     for (const bd of src.bonds.values()) {

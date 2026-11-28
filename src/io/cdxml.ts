@@ -178,6 +178,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   let refMap: Map<Element, string> | null = null;
   const refOf = () => (refMap ??= new Map([...ord].map(([key, o]) => [all[o], key])));
   const morphTags: [number, string][] = [];
+  /** Turn steps' pairings, from their atoms' tags (set once every atom is read). */
+  const turnMorphTags: [number, string][] = [];
   const pinTags: [number, string][] = [];
   /** Connectors' glue and bends, from their tags (set once the shapes are read). */
   const glueTags: [number, string][] = [];
@@ -509,6 +511,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (n.getAttribute('ShowAtomNumber') === 'yes') extra.showNumber = true;
       const atom = doc.addAtom(x, y, z, extra);
       from('a', id, n);
+      const turnTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TURN_MORPH_TAG)?.getAttribute('Value');
+      if (turnTag) turnMorphTags.push([id, turnTag]);
       nodeIds.set(n.getAttribute('id') ?? '', id);
       stats.atoms++;
       if (t) {
@@ -1575,6 +1579,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
     readSteps(all, refOf, doc);
     if (morphTags.length) readMorphTags(morphTags, refOf(), doc);
+    if (turnMorphTags.length) readMorphTags(turnMorphTags, refOf(), doc, 'atom');
     if (pinTags.length) readPinTags(pinTags, refOf(), doc);
     if (glueTags.length) readGlueTags(glueTags, refOf(), doc);
     readRepeats();
@@ -1709,24 +1714,45 @@ export function ringOfCircle(doc: Doc, c: { x: number; y: number }): boolean {
   return false;
 }
 
-/** Animation settings on arrows, with the file's node ids turned back into atoms (dropped if any is gone). */
-function readMorphTags(tags: [number, string][], refOf: Map<Element, string>, doc: Doc): void {
+/**
+ * Animation settings on arrows (or, `on` 'atom', turn steps' on atoms), with the file's node ids
+ * turned back into atoms: a pair, shift or slide naming an atom that is not there is left out,
+ * the rest kept.
+ */
+function readMorphTags(tags: [number, string][], refOf: Map<Element, string>, doc: Doc, on: 'arrow' | 'atom' = 'arrow'): void {
   if (!tags.length) return;
   const atomOf = new Map<string, number>();
   for (const [el, ref] of refOf) if (ref[0] === 'a') atomOf.set(el.getAttribute('id') ?? '', Number(ref.slice(1)));
   for (const [id, json] of tags) {
-    const r = doc.arrows.get(id);
-    if (!r) continue;
+    const r: { morph?: MorphStep } | undefined = on === 'arrow' ? doc.arrows.get(id) : undefined;
+    const atom = on === 'atom' ? doc.atoms.get(id) : undefined;
+    if (!r && !atom) continue;
     try {
-      const v = JSON.parse(json) as { pairs?: string[][]; exact?: boolean; shifts?: string[][]; slides?: string[][][] };
-      const at = (k: string) => { const a = atomOf.get(String(k)); if (a === undefined) throw new Error('gone'); return a; };
+      const v = JSON.parse(json) as { pairs?: unknown; exact?: boolean; shifts?: unknown; slides?: unknown };
+      /** The atoms an entry names, or null when it isn't a list of n atoms that are all there. */
+      const atoms = (e: unknown, n: number): number[] | null => {
+        if (!Array.isArray(e) || e.length !== n) return null;
+        const ids = e.map((k) => atomOf.get(String(k)));
+        return ids.every((x) => x !== undefined) ? ids as number[] : null;
+      };
+      const list = <T>(l: unknown, read: (e: unknown) => T | null): T[] => (Array.isArray(l) ? l.map(read).filter((x): x is T => x !== null) : []);
       const m: MorphStep = {};
-      if (v.pairs?.length) m.pairs = v.pairs.map(([a, b]) => [at(a), at(b)]);
+      const pairs = list(v.pairs, (e) => atoms(e, 2) as [number, number] | null);
+      const shifts = list(v.shifts, (e) => atoms(e, 3) as [number, number, number] | null);
+      const slides = list(v.slides, (e) => {
+        if (!Array.isArray(e) || e.length !== 2) return null;
+        const p = atoms(e[0], 2), q = atoms(e[1], 2);
+        return p && q ? [p, q] as [[number, number], [number, number]] : null;
+      });
+      if (pairs.length) m.pairs = pairs;
       if (v.exact) m.exact = true;
-      if (v.shifts?.length) m.shifts = v.shifts.map(([u, w, d]) => [at(u), at(w), at(d)]);
-      if (v.slides?.length) m.slides = v.slides.map(([[a, b], [c, d]]) => [[at(a), at(b)], [at(c), at(d)]]);
-      r.morph = m;
-    } catch { /* a pairing naming atoms that are not there is no pairing */ }
+      if (shifts.length) m.shifts = shifts;
+      if (slides.length) m.slides = slides;
+      const any = !!(m.pairs || m.shifts || m.slides);
+      // (an arrow's tag that named atoms, none of them left, is no pairing; one that named none is kept as it was)
+      const named = [v.pairs, v.shifts, v.slides].some((l) => Array.isArray(l) && l.length);
+      if (atom) { if (any) atom.turnMorph = m; } else if (any || !named) r!.morph = m;
+    } catch { /* a tag that isn't JSON is no pairing */ }
   }
 }
 
@@ -2163,6 +2189,8 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
 }
 /** A reaction arrow's animation settings (MorphStep as JSON, atoms by the file's node ids). */
 export const MORPH_TAG = 'Chem Illustrator animation';
+/** The same for a step across an equivalency sign, on one atom of the structure after it (Atom.turnMorph). */
+export const TURN_MORPH_TAG = 'Chem Illustrator turn animation';
 /** An atom that is part of its structure's focal point (Atom.focal), value "yes". */
 export const FOCAL_TAG = 'Chem Illustrator focal point';
 /** A metal's electron count as set by hand (Atom.ecount, as JSON). */

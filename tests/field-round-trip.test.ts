@@ -208,6 +208,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     variable: { v: true, with: (i) => ({ multi: [i.a1, i.a3] }) },
     // (a ring has three atoms at least: the reader takes no shorter one)
     ringOf: { v: (i) => [i.a1, i.a2, i.a3], with: (i) => ({ multi: [i.a1, i.a3], variable: true }) },
+    turnMorph: { v: (i) => ({ pairs: [[i.a1, i.a3]], exact: true }) },
   },
   Bond: {
     order: { v: 2 },

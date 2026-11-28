@@ -7,7 +7,7 @@
 
 import type { Doc, MorphStep } from '../model';
 import type { Rect, Vec } from '../geom';
-import { planOf, buildSteps, stepSummary, Clip, DEFAULT_TIMING, gifDelayMs, type Plan, type Step, type Timing } from '../morph/clip';
+import { planOf, buildSteps, keepsMorph, savedMorph, setTurnMorph, stepSummary, Clip, DEFAULT_TIMING, gifDelayMs, type Plan, type Step, type Timing } from '../morph/clip';
 import { frame } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
@@ -21,6 +21,18 @@ import { encodeMp4, mp4Codec } from '../morph/mp4';
 import { saveFileDialog, openFileDialog, writeFile, showError, withExtension, type FileType, type FileRef } from '../io/files';
 import { zipSync } from 'fflate';
 import { WHY } from '../editor/can-run';
+
+/**
+ * Keep step i's pairing in the drawing, as one Undo step (joining an edit already open): on its
+ * arrow, or for a step across an equivalency sign on the structure after the sign.
+ */
+function keepMorph(hooks: AnimateHooks, plan: Plan, i: number, m: MorphStep | undefined): void {
+  const arrow = plan.arrows[i];
+  if (arrow !== null) { hooks.setMorph(arrow, m); return; }
+  if (!keepsMorph(plan, i)) return;
+  const doc = hooks.doc();
+  doc.edit('Animation Pairing', () => setTurnMorph(doc, plan.groups[i + 1], m, plan.groups[i]));
+}
 
 export interface AnimateHooks {
   doc(): Doc;
@@ -123,7 +135,7 @@ export class AnimateDialog {
         : WHY.animate);
       return;
     }
-    this.morphs = this.plan.arrows.map((a) => (a !== null ? doc.arrows.get(a)?.morph : undefined));
+    this.morphs = this.plan.arrows.map((_, i) => savedMorph(doc, this.plan, i));
     this.nums = atomNumbers(doc);
     this.build();
     this.d!.showModal();
@@ -467,7 +479,8 @@ export class AnimateDialog {
     const actions = el('div', 'ask-buttons');
     const clear = button('Clear My Pairs');
     const cancel = button('Cancel');
-    const save = button(this.plan.arrows[i] !== null ? 'Save Pairing' : 'Use Pairing', this.plan.arrows[i] !== null ? 'Kept with the arrow when the drawing is saved' : 'These structures have no arrow between them, so the pairing lasts while this window is open');
+    const save = button(keepsMorph(this.plan, i) ? 'Save Pairing' : 'Use Pairing', this.plan.arrows[i] !== null ? 'Kept with the arrow when the drawing is saved'
+      : keepsMorph(this.plan, i) ? 'Kept with the structure after the equivalency sign when the drawing is saved' : 'These structures have no arrow between them, so the pairing lasts while this window is open');
     save.classList.add('primary');
     actions.append(clear, el('span', 'spacer'), cancel, save);
     pane.append(withInfo(el('h3', undefined, this.steps.length > 1 ? `Pairing for step ${i + 1}` : 'Pairing'), introText), row, exactRow, shiftRow, slideRow, facts, err, actions);
@@ -635,8 +648,7 @@ export class AnimateDialog {
       }
       const empty = !mm.pairs?.length && !mm.shifts?.length && !mm.slides?.length;
       this.morphs[i] = empty ? undefined : mm;
-      const arrow = this.plan.arrows[i];
-      if (arrow !== null) this.hooks.setMorph(arrow, this.morphs[i]);
+      keepMorph(this.hooks, this.plan, i, this.morphs[i]);
       leave();
       this.rebuild();
     });
@@ -658,7 +670,7 @@ export class AnimateDialog {
     this.morphs = morphs.map((m) => (Object.keys(m).length ? m : undefined));
     // every step's pairing in one undoable step (each hook call joins the one open edit)
     this.hooks.doc().edit('Import Animation Pairing', () => {
-      morphs.forEach((_, i) => { const a = this.plan.arrows[i]; if (a !== null) this.hooks.setMorph(a, this.morphs[i]); });
+      morphs.forEach((_, i) => keepMorph(this.hooks, this.plan, i, this.morphs[i]));
     });
     this.rebuild();
     const bad = this.steps.filter((s) => s.error).length;
