@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The Make Figures offer on opening a document: it shows by default, Don't Ask for This File
+// The Convert to Figures offer on opening a document: it shows by default, Don't Ask for This File
 // keeps it from showing for that document (saved in the .docx, so it holds when reopened, in
 // Word too), and Settings ▸ Preferences can stop it for every document.
 
@@ -50,7 +50,7 @@ function offerOn(allowed = true) {
   return { offer, bar, buttons, click, applied, flashes };
 }
 
-describe('the Make Figures offer', () => {
+describe('the Convert to Figures offer', () => {
   it('shows on opening, with Don\'t Ask for This File beside Not Now', () => {
     const o = offerOn();
     o.offer.opened(new DocFile(withStructure()));
@@ -81,14 +81,14 @@ describe('the Make Figures offer', () => {
     expect(o.bar.hidden).toBe(true);
   });
 
-  it('turned off in Preferences, no document offers; Make Figures from the menu still previews', () => {
+  it('turned off in Preferences, no document offers; Convert All Structures to Figures from the ribbon still previews', () => {
     const o = offerOn(false);
     const f = new DocFile(withStructure());
     o.offer.opened(f);
     expect(o.bar.hidden).toBe(true);
     o.offer.start(f);
     expect(o.bar.hidden).toBe(false);
-    expect(o.buttons()).toEqual(['Make Figures', 'Cancel']);
+    expect(o.buttons()).toEqual(['Convert to Figures', 'Cancel']);
   });
 
   it('the setting is on unless turned off, and is kept', () => {

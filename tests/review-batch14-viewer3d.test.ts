@@ -108,24 +108,96 @@ describe('F181: a method spelled for the other program is swapped', () => {
     expect(methodFor('orca', '  ')).toBe(QM_METHODS.orca[0]);
   });
 
-  it('the input written for Gaussian from the dialog\'s untouched ORCA method has a Gaussian route', async () => {
-    const saveFiles = vi.fn(async () => {});
-    const { v, prefs, flash } = viewer({ saveFiles });
-    (v as unknown as { exportQm(): Promise<void> }).exportQm();
+  const openQm = async (saveFiles = vi.fn(async () => {})) => {
+    const r = viewer({ saveFiles });
+    (r.v as unknown as { exportQm(): Promise<void> }).exportQm();
     await tick(5);
     const d = q('dialog.ask');
     const program = d.querySelector<HTMLSelectElement>('[data-field=program] select')!;
-    program.value = 'gaussian';
-    program.dispatchEvent(new Event('change', { bubbles: true }));
+    const method = d.querySelector<HTMLInputElement>('[data-field=method] input')!;
+    const pick = (p: string) => { program.value = p; program.dispatchEvent(new Event('change', { bubbles: true })); };
+    const written = () => {
+      const files = (saveFiles.mock.calls[0] as unknown as [{ name: string; text: string }[]])[0];
+      return files[0].text.split('\n').find((l) => l.startsWith('#') || l.startsWith('!'))!;
+    };
+    return { ...r, saveFiles, method, pick, written };
+  };
+
+  it('choosing Gaussian changes the untouched ORCA method in the box at once, and the input has a Gaussian route', async () => {
+    const { prefs, flash, method, pick, written } = await openQm();
+    expect(method.value).toBe(QM_METHODS.orca[0]);
+    pick('gaussian');
+    // the person sees the swap before saving
+    expect(method.value).toBe(QM_METHODS.gaussian[0]);
     submitAsk();
     await tick(10);
-    const files = (saveFiles.mock.calls[0] as unknown as [{ name: string; text: string }[]])[0];
-    const route = files[0].text.split('\n').find((l) => l.startsWith('#'))!;
+    const route = written();
     expect(route).toContain('B3LYP/');
     expect(route).not.toContain('def2-SVP');
     expect(prefs.qm.method).toBe(QM_METHODS.gaussian[0]);
-    // the swap is said, not silent
+    // nothing was swapped silently at save, so there is nothing to say
+    expect(flash.mock.calls.some((c) => /not spelled for/.test(String(c[0])))).toBe(false);
+  });
+
+  it('choosing ORCA again swaps a Gaussian method with a slash back, and leaves a method typed by hand alone', async () => {
+    const { method, pick } = await openQm();
+    pick('gaussian');
+    expect(method.value).toBe(QM_METHODS.gaussian[0]);
+    pick('orca');
+    expect(method.value).toBe(QM_METHODS.orca[0]);
+    // a method of the person's own that suits the program stays when the program is picked
+    method.value = 'PBE0 D3BJ def2-QZVP';
+    pick('orca');
+    expect(method.value).toBe('PBE0 D3BJ def2-QZVP');
+    pick('gaussian');
+    expect(method.value).toBe(QM_METHODS.gaussian[0]);
+    method.value = 'G4';
+    pick('orca');
+    // (each program's box comes back as it was left)
+    expect(method.value).toBe('PBE0 D3BJ def2-QZVP');
+    pick('gaussian');
+    expect(method.value).toBe('G4');
+  });
+
+  it('going back to a program brings back the method that was in the box for it', async () => {
+    const { method, pick } = await openQm();
+    method.value = 'PBE0 D3BJ def2-QZVP';
+    pick('gaussian');
+    expect(method.value).toBe(QM_METHODS.gaussian[0]);
+    method.value = 'M062X/def2TZVP';
+    pick('orca');
+    expect(method.value).toBe('PBE0 D3BJ def2-QZVP');
+    pick('gaussian');
+    expect(method.value).toBe('M062X/def2TZVP');
+    // a method kept for a program but spelled for the other one is not brought back
+    pick('orca');
+    method.value = 'B3LYP/6-31G(d)';
+    pick('gaussian');
+    expect(method.value).toBe('M062X/def2TZVP');
+    pick('orca');
+    expect(method.value).toBe(QM_METHODS.orca[0]);
+  });
+
+  it('a method typed in the other program\'s spelling after the program is picked is still swapped at save, with a message', async () => {
+    const { prefs, flash, method, pick, written } = await openQm();
+    pick('gaussian');
+    method.value = 'B3LYP D3BJ def2-SVP';
+    submitAsk();
+    await tick(10);
+    expect(written()).toContain('B3LYP/');
+    expect(prefs.qm.method).toBe(QM_METHODS.gaussian[0]);
     expect(flash.mock.calls.some((c) => /not spelled for Gaussian/.test(String(c[0])))).toBe(true);
+  });
+
+  it('a method typed for the program stays as typed', async () => {
+    const { prefs, flash, method, pick, written } = await openQm();
+    pick('gaussian');
+    method.value = 'M062X/def2TZVP';
+    submitAsk();
+    await tick(10);
+    expect(written()).toContain('M062X/def2TZVP');
+    expect(prefs.qm.method).toBe('M062X/def2TZVP');
+    expect(flash.mock.calls.some((c) => /not spelled for/.test(String(c[0])))).toBe(false);
   });
 });
 
