@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Send Feedback window: Send goes through the relay with who can read it, the email and a
 // picture; a failure keeps the text; without a relay it opens GitHub as before.
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { FeedbackDialog } from '../src/ui/feedback-dialog';
 import type { RelayReport } from '../src/feedback';
 
@@ -63,5 +63,86 @@ describe('Send Feedback', () => {
     expect(opened[0]).toContain('/issues/new?title=');
     expect(sent).toHaveLength(0);
     expect(d.open).toBe(false);
+  });
+
+  describe('an error report while a draft is kept', () => {
+    beforeEach(() => { document.body.innerHTML = ''; });
+    function make(relay = 'https://relay.example') {
+      const copied: string[] = [];
+      const dlg = new FeedbackDialog({
+        openWebPage: () => {},
+        copyText: async (t) => { copied.push(t); },
+        about: () => ({ Version: 'Version 1' }),
+        relay,
+        send: async () => ({ number: 7, visibility: 'private' }),
+      });
+      const dialog = () => document.querySelector<HTMLDialogElement>('dialog.feedback-dialog')!;
+      const field = (sel: string) => dialog().querySelector<HTMLInputElement & HTMLTextAreaElement>(sel)!;
+      // (the Close button, as a person would)
+      const closeIt = () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Close')!.click();
+      // an unsent idea, closed by mistake
+      dlg.open('idea');
+      field('input[type=text]').value = 'Add a ring tool';
+      field('textarea').value = 'A ring with seven atoms.';
+      closeIt();
+      return { dlg, dialog, field, copied, closeIt };
+    }
+    const report = { title: 'Error: boom', extra: 'stack lines' };
+
+    it('opens the report clean and brings the draft back when the report is closed', () => {
+      const { dlg, dialog, field, closeIt } = make();
+      dlg.open('problem', report);
+      expect(field('input[type=text]').value).toBe('Error: boom');
+      expect(field('textarea').value).toBe('');
+      closeIt();
+      dlg.open();
+      expect(field('input[type=text]').value).toBe('Add a ring tool');
+      expect(field('textarea').value).toBe('A ring with seven atoms.');
+      expect(dialog().querySelector<HTMLInputElement>('input[name=feedback-kind]:checked')!.value).toBe('idea');
+      expect(dialog().querySelector<HTMLElement>('.feedback-extra')!.hidden).toBe(true);
+      closeIt();
+    });
+    it('brings the draft back after the report is sent', async () => {
+      const { dlg, dialog, field, closeIt } = make();
+      dlg.open('problem', report);
+      dialog().querySelector<HTMLFormElement>('form')!.requestSubmit();
+      await flush();
+      expect(dialog().querySelector('.feedback-sent')).not.toBeNull();
+      closeIt();
+      dlg.open();
+      expect(field('input[type=text]').value).toBe('Add a ring tool');
+      closeIt();
+    });
+    it('brings the draft back after the report is copied', () => {
+      const { dlg, dialog, field, copied, closeIt } = make();
+      dlg.open('problem', report);
+      dialog().querySelector<HTMLButtonElement>('.feedback-other-ways button:last-child')!.click();
+      expect(copied[0]).toContain('boom');
+      expect(dialog()).toBeNull();
+      dlg.open();
+      expect(field('input[type=text]').value).toBe('Add a ring tool');
+      closeIt();
+    });
+    it('brings the draft back when Send Another starts a new window', async () => {
+      const { dlg, dialog, field, closeIt } = make();
+      dlg.open('problem', report);
+      dialog().querySelector<HTMLFormElement>('form')!.requestSubmit();
+      await flush();
+      const again = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Send Another')!;
+      again.click();
+      expect(field('input[type=text]').value).toBe('Add a ring tool');
+      closeIt();
+    });
+    it('does not put the report in the draft when a second report replaces the first', () => {
+      const { dlg, dialog, field, closeIt } = make();
+      dlg.open('problem', report);
+      closeIt();
+      dlg.open('problem', { title: 'Error: again' });
+      expect(field('input[type=text]').value).toBe('Error: again');
+      closeIt();
+      dlg.open();
+      expect(field('input[type=text]').value).toBe('Add a ring tool');
+      closeIt();
+    });
   });
 });
