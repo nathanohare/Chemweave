@@ -1,0 +1,1 @@
+Added: Developer ▸ Inspect Element (Ctrl+Shift+C, with View ▸ Developer Tools on) names any part of the window you point at, such as Split Button, Ribbon Group or Side Panel, and shows where it sits, its size, padding, margin and font. Click to pin a card; Copy Description puts one sentence on the clipboard that names the part exactly, for reports and change requests.
