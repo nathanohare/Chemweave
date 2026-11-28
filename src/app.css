@@ -405,7 +405,7 @@ html:not(.touch-ui) .toolbox.upright:not(.collapsed) > .tb-head > .tb-grip { let
 .tbp-big { width: 30px; height: 42px; }
 .tbp .tbp-big > svg { width: 24px; height: 24px; }
 .tbp .tbp-btn > svg { width: 14px; height: 14px; }
-.tbp-name { font-size: 10px; color: var(--muted); margin-top: 2px; }
+.tbp-name { font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; }
 /* (the program's icons, not pictures: none of the preview pane's picture frame) */
 .sw-aside .tbp svg { display: inline-block; border: 0; border-radius: 0; background: none; }
 .tbp-blank { width: 12px; height: 12px; border-radius: 2px; background: var(--line); }
@@ -657,7 +657,7 @@ body.slides-mode #canvas-host, body.design-mode #canvas-host { background: var(-
 .edge-arrow:hover { opacity: 1; background: var(--accent-soft); }
 .edge-arrow[hidden] { display: none; }
 .edge-arrow svg { width: 22px; height: 22px; display: block; fill: currentColor; stroke: #fff; stroke-width: 1.2; paint-order: stroke; }
-.edge-count { position: absolute; right: -8px; top: -7px; min-width: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: var(--on-accent); font: 600 9px/14px var(--ui-font); text-align: center; }
+.edge-count { position: absolute; right: -8px; top: -7px; min-width: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: var(--on-accent); font: 600 var(--fs-xs)/14px var(--ui-font); text-align: center; }
 .edge-count[hidden] { display: none; }
 .go-buttons { display: inline-flex; gap: 4px; }
 .go-buttons[hidden] { display: none; }
@@ -791,7 +791,7 @@ body.slides-mode #go-buttons { display: none; }
 .cb-btn { min-width: 26px; height: 24px; padding: 0 5px; border-color: transparent; background: transparent; font: var(--fs-md) var(--ui-font); line-height: 1; }
 .cb-btn:hover { background: var(--accent-soft); border-color: transparent; }
 .cb-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.cb-btn sub, .cb-btn sup { font-size: 9px; }
+.cb-btn sub, .cb-btn sup { font-size: 0.75em; }
 .cb-font { width: 120px; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
 .cb-size { width: 52px; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
 .cb-color { width: 30px; height: 22px; padding: 0 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); }
@@ -2044,7 +2044,7 @@ label.cb-colour input::-webkit-color-swatch { border: 0; }
 /* the ▾ that opens a button's options: after its name too, where the name shows */
 .canvas-ribbon button .cr-drop, .ribbon button .cr-drop { order: 2; font-size: 9px; line-height: 1; padding: 6px 2px; color: var(--muted); border-radius: 2px; }
 .canvas-ribbon button .cr-drop:hover, .ribbon button .cr-drop:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
-.canvas-ribbon button.cr-minor .cr-word { font-size: 10px; color: var(--text); padding: 0 3px; }
+.canvas-ribbon button.cr-minor .cr-word { font-size: var(--fs-xs); color: var(--text); padding: 0 3px; }
 .canvas-ribbon button.cr-minor:has(.cr-word) { width: auto; }
 .canvas-ribbon button.cr-major { grid-row: span 3; justify-content: center; gap: 2px; min-width: 44px; padding: 2px 4px; font-size: var(--fs-sm); line-height: 1.15; text-align: center; }
 .canvas-ribbon button.cr-major .rb-icon { height: 26px; line-height: 26px; }
@@ -2142,7 +2142,7 @@ body.mode-window .cr-warnings .cr-ok { color: #7ddc9a; }
 /* (on the Simplified ribbon's chip in Dark Gray the fill is the darker --bg #b4b8bf: #434956 is 4.5:1 there) */
 :root[data-gray] .canvas-ribbon:not(.cr-classic) .cr-analysis .cr-an-f.muted { color: #434956; }
 .cr-analysis .cr-an-f sub { line-height: 0; }
-.cr-analysis .cr-an-row { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.cr-analysis .cr-an-row { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .cr-analysis .cr-an-v { font-family: var(--mono-font); color: var(--text); }
 .cr-analysis .cr-an-k sup { font-size: 0.75em; line-height: 0; }
 .cr-analysis .cr-chev { margin-left: auto; }
@@ -2160,20 +2160,20 @@ body.mode-window .cr-warnings .cr-ok { color: #7ddc9a; }
 .canvas-ribbon.cr-classic .cr-an-group { padding: 0 6px; }
 .canvas-ribbon.cr-classic button.cr-analysis { flex: 1 1 auto; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 20px; grid-auto-rows: 16px; align-content: center; row-gap: 0; column-gap: 12px; width: 196px; height: auto; min-height: 0; overflow: hidden; padding: 0 4px; border-color: transparent; background: transparent; }
 .canvas-ribbon.cr-classic button.cr-analysis:hover, .canvas-ribbon.cr-classic button.cr-analysis.open { border-color: transparent; background: var(--accent-soft); }
-.canvas-ribbon.cr-classic .cr-analysis .cr-an-f { grid-column: 1 / -1; height: 20px; font-size: 14px; line-height: 18px; }
+.canvas-ribbon.cr-classic .cr-analysis .cr-an-f { grid-column: 1 / -1; height: 20px; font-size: var(--fs-md); line-height: 18px; }
 .canvas-ribbon.cr-classic .cr-analysis .cr-an-row { display: contents; }
 .canvas-ribbon.cr-classic .cr-analysis .cr-an-row:empty { display: none; }
 .canvas-ribbon.cr-classic .cr-analysis .cr-an-k { line-height: 16px; }
 .canvas-ribbon.cr-classic .cr-analysis .cr-an-v { text-align: right; line-height: 16px; overflow: hidden; text-overflow: ellipsis; }
 .canvas-ribbon.cr-classic .cr-analysis .cr-an-k i { font-style: italic; }
-.cr-analysis .cr-an-est { font-size: 10px; opacity: 0.8; }
+.cr-analysis .cr-an-est { font-size: var(--fs-xs); opacity: 0.8; }
 .canvas-ribbon.cr-classic .cr-analysis .cr-an-s { display: none; }
 .canvas-ribbon.cr-classic .cr-analysis .cr-chev { display: none; }
 /* Simplified: one line, formula and weight (MW), no group name */
 .canvas-ribbon.cr-simple .cr-an-label, .canvas-ribbon.cr-simple .cr-analysis .cr-an-r0, .canvas-ribbon.cr-simple .cr-analysis .cr-an-r1, .canvas-ribbon.cr-simple .cr-analysis .cr-an-r2 { display: none; }
 .canvas-ribbon.cr-simple .cr-an-group { justify-content: center; }
 .canvas-ribbon.cr-simple .cr-analysis .cr-an-k { margin-right: 5px; font-size: 0; letter-spacing: 0.03em; }
-.canvas-ribbon.cr-simple .cr-analysis .cr-an-k::before { content: attr(data-short); font-size: 10.5px; }
+.canvas-ribbon.cr-simple .cr-analysis .cr-an-k::before { content: attr(data-short); font-size: var(--fs-xs); }
 .canvas-ribbon.cr-simple .cr-analysis .cr-an-v { color: var(--muted); }
 /* a narrow window: the Classic group slims so it stays inside the ribbon (it was cut off at 1024 px) */
 @media (max-width: 1150px) { .canvas-ribbon.cr-classic button.cr-analysis { width: 168px; column-gap: 6px; } .canvas-ribbon.cr-classic .cr-analysis .cr-an-row, .canvas-ribbon.cr-classic .cr-analysis .cr-an-f { font-size: 11px; } }
@@ -2279,7 +2279,7 @@ dialog.periodic-table { position: fixed; inset: max(64px, var(--dlg-top, 0px)) 1
 #side-content h2 .an-gear, .cr-lent h2 .an-gear { float: right; margin: -2px 0 0; }
 .an-gear[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 /* bench values: where each came from */
-.an-src, .an-est { margin-left: 5px; font-size: 10px; letter-spacing: 0.02em; vertical-align: 1px; }
+.an-src, .an-est { margin-left: 5px; font-size: var(--fs-xs); letter-spacing: 0.02em; vertical-align: 1px; }
 .an-src { padding: 0 3px; border-radius: 2px; background: var(--accent-soft); color: var(--accent); }
 .an-est { color: var(--muted); font-style: italic; }
 /* customize in place: a bar on top, a grip and check box on each row, hidden rows dimmed */
@@ -2872,7 +2872,7 @@ dialog.toolbox-dialog { width: min(96vw, 900px); }
 /* The status bar's step-by-step hint */
 #hint.steps > * { margin-right: 8px; }
 #hint .st-tool { color: var(--text); font-weight: 600; }
-#hint .st-step i { display: inline-block; min-width: 14px; height: 14px; margin-right: 4px; border-radius: 7px; background: var(--line); color: var(--text); font: 600 10px/14px var(--ui-font); text-align: center; font-style: normal; vertical-align: 1px; }
+#hint .st-step i { display: inline-block; min-width: 14px; height: 14px; margin-right: 4px; border-radius: 7px; background: var(--line); color: var(--text); font: 600 var(--fs-xs)/14px var(--ui-font); text-align: center; font-style: normal; vertical-align: 1px; }
 #hint .st-step.now { color: var(--text); }
 #hint .st-step.now i { background: var(--accent); color: #fff; }
 #hint .st-step.done { opacity: 0.6; }
@@ -3130,7 +3130,7 @@ dialog.equation-dialog textarea { width: 100%; box-sizing: border-box; font: var
 .cmt-card.done { opacity: 0.62; border-left-color: var(--muted); }
 .cmt-card.done.active { opacity: 0.85; }
 .cmt-head { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
-.cmt-badge { flex: none; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 9.5px; font-weight: 600; display: grid; place-items: center; letter-spacing: 0.02em; }
+.cmt-badge { flex: none; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: var(--fs-xs); font-weight: 600; display: grid; place-items: center; letter-spacing: 0.02em; }
 .cmt-who { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmt-when { color: var(--muted); font-size: var(--fs-xs); margin-left: auto; white-space: nowrap; }
 .cmt-text { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -3158,7 +3158,7 @@ dialog.equation-dialog textarea { width: 100%; box-sizing: border-box; font: var
 /* an SI flag's card: red edge, as the flag on the SI page */
 .cmt-card.si-flag-card, .cmt-card.si-flag-card.active { border-left-color: #c62828; }
 /* a comment beside its words in a narrow pane (the SI Live Preview): its card opens over the page's edge */
-.doc-comments .cmt-marker { position: absolute; left: 0; pointer-events: auto; min-width: 20px; height: 18px; padding: 0 4px; box-sizing: border-box; border: 0; border-radius: 9px 9px 9px 2px; background: #e0a83a; color: #fff; font: 600 10px/18px var(--ui-font); cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); transition: translate var(--m-std) var(--ease-out); }
+.doc-comments .cmt-marker { position: absolute; left: 0; pointer-events: auto; min-width: 20px; height: 18px; padding: 0 4px; box-sizing: border-box; border: 0; border-radius: 9px 9px 9px 2px; background: #e0a83a; color: #fff; font: 600 var(--fs-xs)/18px var(--ui-font); cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); transition: translate var(--m-std) var(--ease-out); }
 .doc-comments .cmt-marker.si-flag-card { background: #c62828; }
 .doc-comments .cmt-marker.done { opacity: 0.55; }
 .doc-comments .cmt-marker:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -3459,7 +3459,7 @@ button:disabled .rb-eraser, button[data-cant-run] .rb-eraser, fieldset:disabled 
 .mp-wide { display: block; margin: 8px 0 0; padding: 3px 8px; }
 /* the slide list in the view: the master, with its layouts under it and how many slides use each */
 body.master-view #slide-list .sl-layout { padding-left: 16px; }
-.sl-uses { position: absolute; top: 4px; right: 6px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--muted); color: #fff; font: 600 10px/16px var(--ui-font); text-align: center; }
+.sl-uses { position: absolute; top: 4px; right: 6px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--muted); color: #fff; font: 600 var(--fs-xs)/16px var(--ui-font); text-align: center; }
 
 /* ------------------------------------------------------------------ Theme editor and Slide Size */
 dialog.theme-editor { width: min(96vw, 820px); }
@@ -4165,7 +4165,7 @@ dialog.plate-dialog { width: min(96vw, 560px); max-height: 92vh; }
 .mo-rich.empty::before { content: attr(data-placeholder); color: var(--muted); }
 .mo-rich sub, .mo-rich sup { font-size: 0.72em; line-height: 0; }
 .mo-fmt { min-width: 24px; height: 22px; padding: 0 5px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; line-height: 1; font-family: Arial, Arimo, sans-serif; }
-.mo-fmt sub, .mo-fmt sup { font-size: 9px; }
+.mo-fmt sub, .mo-fmt sup { font-size: 0.75em; }
 .mo-fmt:disabled { opacity: 0.45; cursor: default; }
 .mo-fmt[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .mo-bar { display: flex; align-items: center; gap: 2px; margin: 4px 0 2px; }
@@ -4529,7 +4529,7 @@ dialog.hotkeys:not([data-view="board"]) .hk-board { display: none; }
 .kb-key.kb-modkey.on { background: var(--accent); color: #fff; }
 .kb-key:disabled { cursor: default; opacity: 0.6; }
 .kb-cap { font-size: 11px; line-height: 1; color: var(--muted); }
-.kb-act { font-size: 10px; line-height: 1.1; font-weight: 600; color: color-mix(in srgb, var(--kb) 80%, var(--text)); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-act { font-size: var(--fs-xs); line-height: 1.1; font-weight: 600; color: color-mix(in srgb, var(--kb) 80%, var(--text)); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kb-info { min-height: 1.3em; margin: 0; }
 .kb-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .kb-edit:empty { display: none; }
@@ -4558,7 +4558,7 @@ dialog.hotkeys:not([data-view="board"]) .hk-board { display: none; }
 .smart-pane .sp-slot.drop { border-color: var(--accent); background: var(--accent-soft); }
 .smart-pane .sp-slot.dragging { opacity: 0.45; }
 .smart-pane .sp-grip { color: var(--muted); cursor: grab; font-size: 10px; letter-spacing: -2px; padding: 0 2px; }
-.smart-pane .sp-num { min-width: 14px; height: 13px; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 600; text-align: center; line-height: 13px; border-radius: 1px; }
+.smart-pane .sp-num { min-width: 14px; height: 13px; background: var(--accent); color: var(--on-accent); font-size: var(--fs-xs); font-weight: 600; text-align: center; line-height: 13px; border-radius: 1px; }
 .smart-pane .sp-slot input, .smart-pane .sp-fixed { flex: 1; min-width: 0; }
 .smart-pane .sp-fixed { color: var(--muted); font-style: italic; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .smart-pane input[type='text'] { font: inherit; padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); }
@@ -4580,7 +4580,7 @@ dialog.hotkeys:not([data-view="board"]) .hk-board { display: none; }
 .smart-pane .sp-step-fields .sp-rich { font-size: var(--fs-xs); min-height: 18px; }
 .smart-pane .sp-bar { display: flex; align-items: center; gap: 3px; padding: 3px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .smart-pane .sp-fmt { min-width: 24px; height: 22px; padding: 0 5px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; line-height: 1; }
-.smart-pane .sp-fmt sub, .smart-pane .sp-fmt sup { font-size: 9px; }
+.smart-pane .sp-fmt sub, .smart-pane .sp-fmt sup { font-size: 0.75em; }
 .smart-pane .sp-fmt:disabled { opacity: 0.45; cursor: default; }
 .smart-pane .sp-fmt[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .smart-pane .sp-chem { font-weight: 600; }
@@ -4758,7 +4758,7 @@ dialog.newman-settings { width: min(96vw, 600px); max-height: 92vh; }
 .rbs-card:hover { border-color: var(--line); background: var(--accent-soft); }
 .rbs-card[aria-checked='true'] { border-color: var(--accent); }
 .rbs-card .sc-pic { display: flex; align-items: center; justify-content: center; background: #fff; border-radius: 2px; overflow: hidden; }
-.rbs-card .sc-name { font-size: 9px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rbs-card .sc-name { font-size: var(--fs-xs); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rbs-side { display: flex; flex-direction: column; border: 1px solid var(--line); }
 .rbs-side button { flex: 1; width: 16px; padding: 0; font-size: 8px; line-height: 1; background: none; border: none; color: var(--text); cursor: pointer; }
 .rbs-side button:hover { background: var(--accent-soft); }
@@ -4973,7 +4973,7 @@ details.nmr > summary .nmr-solvent { float: right; font: inherit; font-size: var
 .nmr-table td { text-align: right; padding: 0 3px; line-height: 17px; }
 .nmr-table th:first-child, .nmr-table td:first-child { text-align: left; }
 .nmr-table tbody tr:hover td { background: var(--accent-soft); }
-.nmr-src { display: inline-block; min-width: 14px; padding: 0 3px; border-radius: 3px; font-size: 10px; line-height: 13px; text-align: center; background: var(--accent-soft); color: var(--accent); }
+.nmr-src { display: inline-block; min-width: 14px; padding: 0 3px; border-radius: 3px; font-size: var(--fs-xs); line-height: 13px; text-align: center; background: var(--accent-soft); color: var(--accent); }
 .nmr-src.measured { background: var(--accent); color: #fff; }
 .nmr-src.loose { background: color-mix(in srgb, #d99a1e 22%, transparent); color: #8a5a00; }
 details.nmr .an-buttons { margin-top: 3px; }
@@ -5091,7 +5091,7 @@ dialog.analysis-settings .ask-form { display: block; }
 .as-f input[type='number'] { width: 3.2em; padding: 0 2px; }
 .as-f input[type='text'] { width: 10.5em; padding: 0 3px; }
 .as-f button { padding: 0 6px; font-size: var(--fs-xs); }
-.as-tag { margin-left: 5px; padding: 0 3px; border-radius: 2px; background: var(--accent-soft); color: var(--accent); font-size: 10px; }
+.as-tag { margin-left: 5px; padding: 0 3px; border-radius: 2px; background: var(--accent-soft); color: var(--accent); font-size: var(--fs-xs); }
 .as-tag.calc { background: transparent; border: 1px solid var(--accent); }
 .as-btns { display: flex; gap: 4px; margin: 4px 0 6px; }
 .as-btns button { padding: 1px 8px; font-size: var(--fs-sm); }
@@ -5488,7 +5488,7 @@ dialog.si-pick { width: min(92vw, 480px); }
 .si-pick-list > p { margin: 8px; }
 
 /* A list of points in a message (Compile Notes) */
-.ask-points { margin: 4px 0 8px; padding-left: 18px; max-height: 50vh; overflow-y: auto; font-size: 12.5px; line-height: 1.4; }
+.ask-points { margin: 4px 0 8px; padding-left: 18px; max-height: 50vh; overflow-y: auto; font-size: var(--fs-sm); line-height: 1.4; }
 .ask-points li { margin: 2px 0; }
 /* ---- UI audit 2026-11-16 (U3): a window's own buttons stay in view. A window too tall for the
    screen scrolls its body under the button row, which is pinned to the bottom edge; and a window

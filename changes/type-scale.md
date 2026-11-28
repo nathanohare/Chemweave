@@ -1,0 +1,2 @@
+Changed: Small text that was below the smallest standard type size is now 11 px, so it is easier to read. This covers the Analysis panel's source and estimate notes, the Analysis box on the Canvas ribbon, toolbox names in Settings, the keys on the Hotkeys keyboard, count badges such as a comment's number, Smart Scheme step numbers, Format Favorites names, NMR source marks and Settings tags.
+Changed: Subscripts and superscripts on formula buttons, in the MO diagram text and in the Smart Scheme pane now scale with the text around them, including at larger Interface Sizes.
