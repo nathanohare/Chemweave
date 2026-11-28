@@ -11012,7 +11012,8 @@ function command(name: string): boolean {
   // the undo list the command's steps go to: a deck's own (its slides' edits and its slide changes),
   // the drawing's, or none (sheets and documents keep their own)
   const list = tab.deck ?? (tab.mode !== 'sheet' && tab.mode !== 'document' && tab.mode !== 'si' ? doc : null);
-  const top = list?.topStep, ver = doc.version, amends = doc.amends, token = ws.token(tab);
+  // (a deck counts its own changes: its drawing is swapped for another slide's on going to it)
+  const top = list?.topStep, edits = tab.deck?.edits, ver = doc.version, amends = doc.amends, token = ws.token(tab);
   const how = commandDepth ? '' : commandLog.howNow();
   const t0 = performance.now();
   const depth = commandDepth++;
@@ -11025,7 +11026,7 @@ function command(name: string): boolean {
   const same = (): boolean => ws.active === tab;
   const count = (e: LoggedCommand): void => {
     e.steps = list && same() ? list.stepsSince(top) : null;
-    e.changed ||= (same() && doc.version !== ver) || ws.token(tab) !== token;
+    e.changed ||= (same() && (tab.deck ? tab.deck.edits !== edits : doc.version !== ver)) || ws.token(tab) !== token;
     e.joined = same() && doc.amends !== amends;
   };
   const entry: LoggedCommand = {
