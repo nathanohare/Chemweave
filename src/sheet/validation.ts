@@ -27,7 +27,10 @@ export interface Validation {
   value1?: string;
   /** The second limit (between and not between). */
   value2?: string;
-  /** Empty cells pass (Excel's "Ignore blank", on unless turned off). */
+  /**
+   * Excel's "Ignore blank" turned off (on unless this is set): empty cells don't pass, and a
+   * limit that is an empty cell counts as 0 instead of letting every value through.
+   */
   noBlank?: boolean;
   /** A list rule without the drop-down in its cells. */
   noDropDown?: boolean;
@@ -132,16 +135,20 @@ export interface ValidationHost {
 
 const homeOf = (v: Validation) => ({ row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 });
 
+/** What a limit that reads an empty cell is worked out as, to tell it from a limit that is 0. */
+const EMPTY_LIMIT = Symbol('empty limit');
+
 /**
  * A limit worked out for a cell (a formula moves with the cell, as in a copied formula). A
- * formula that reads an empty cell counts it as 0, as a formula does, rather than turning every
- * value away while the cell is empty.
+ * formula that reads an empty cell gives EMPTY_LIMIT: with Ignore Blank on, a rule with an empty
+ * limit lets any value through, as in Excel; with it off, the empty cell counts as 0, as it does
+ * in a formula, rather than turning every value away while the cell is empty.
  */
-function limit(v: Validation, text: string | undefined, host: ValidationHost, row: number, col: number): number | null {
+function limit(v: Validation, text: string | undefined, host: ValidationHost, row: number, col: number): number | null | typeof EMPTY_LIMIT {
   if (text === undefined) return null;
   if (text.trim().startsWith('=')) {
     const got = host.formulaAt(text.trim(), homeOf(v), row, col);
-    if (got === null || got === '') return 0;
+    if (got === null || got === '') return EMPTY_LIMIT;
     return typeof got === 'number' ? got : typeof got === 'boolean' ? Number(got) : null;
   }
   return limitNumber(v.kind, text);
@@ -149,7 +156,11 @@ function limit(v: Validation, text: string | undefined, host: ValidationHost, ro
 
 /** Does x pass a rule's limits? */
 function withinLimits(v: Validation, op: ValidationOp, x: number, host: ValidationHost, row: number, col: number): boolean {
-  return compare(op, x, limit(v, v.value1, host, row, col), twoLimits(v) ? limit(v, v.value2, host, row, col) : null);
+  const a = limit(v, v.value1, host, row, col);
+  const b = twoLimits(v) ? limit(v, v.value2, host, row, col) : null;
+  // Ignore Blank: an empty cell among the limits lets any value through
+  if (!v.noBlank && (a === EMPTY_LIMIT || b === EMPTY_LIMIT)) return true;
+  return compare(op, x, a === EMPTY_LIMIT ? 0 : a, b === EMPTY_LIMIT ? 0 : b);
 }
 
 function compare(op: ValidationOp, x: number, a: number | null, b: number | null): boolean {

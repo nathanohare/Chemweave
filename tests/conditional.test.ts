@@ -88,7 +88,17 @@ describe('each kind of rule', () => {
     expect(hits(looksFor(wb, one({ kind: 'cells', op: 'between', value: 3, value2: 5, look })))).toEqual([3, 4, 5]);
     expect(hits(looksFor(wb, one({ kind: 'cells', op: 'notBetween', value: 2, value2: 9, look })))).toEqual([1, 10]);
     expect(passesOp('Ph', 'eq', 'ph')).toBe(true);
-    expect(passesOp(null, 'lt', 5)).toBe(false);
+    // an empty cell counts as 0 in a Cell Value rule, as in Excel
+    // (https://ablebits.com/office-addins-blog/excel-conditional-formatting-blank-cells)
+    expect(passesOp(null, 'lt', 5)).toBe(true);
+    expect(passesOp(null, 'gt', 5)).toBe(false);
+    expect(passesOp(null, 'ne', 50)).toBe(true);
+    expect(passesOp(null, 'eq', 50)).toBe(false);
+    expect(passesOp(null, 'eq', 0)).toBe(true);
+    expect(passesOp(null, 'between', -1, 1)).toBe(true);
+    expect(passesOp(null, 'notBetween', 3, 5)).toBe(true);
+    // text from a formula (an empty string) is still not a number
+    expect(passesOp('', 'lt', 5)).toBe(false);
   });
   it('finds text, ignoring capitals', () => {
     const wb = book();

@@ -145,15 +145,40 @@ describe('data validation', () => {
     expect(readDate('2028-02-29')).toBe(46812);
   });
 
-  it('a limit reading an empty cell counts it as 0, not as a failed limit (F1128)', () => {
+  it('with Ignore Blank off, a limit reading an empty cell counts as 0, not as a failed limit (F1128)', () => {
     const wb = new Workbook();
     const s = wb.sheet;
     wb.edit('Type', () => s.setInput(1, 3, '10'));
-    const v = newValidation([r(1, 1)], { kind: 'whole', value1: '=$D$1', value2: '=$D$2' });
+    const v = newValidation([r(1, 1)], { kind: 'whole', value1: '=$D$1', value2: '=$D$2', noBlank: true });
     const host = wb.validationHost(s);
     expect(passes(v, 5, '5', s, host, 1, 1)).toBe(true);
     expect(passes(v, 11, '11', s, host, 1, 1)).toBe(false);
     expect(passes(v, -1, '-1', s, host, 1, 1)).toBe(false);
+  });
+
+  it('with Ignore Blank on, a limit reading an empty cell lets any value through', () => {
+    // Excel: Ignore blank "allows the data validation to be ignored if it encounters any blank
+    // cells in the validation criteria" (https://bettersolutions.com/excel/data-validation/ignore-blank.htm)
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Type', () => s.setInput(1, 3, '10'));
+    const host = wb.validationHost(s);
+    const between = newValidation([r(1, 1)], { kind: 'whole', value1: '=$D$1', value2: '=$D$2' });
+    expect(passes(between, 11, '11', s, host, 1, 1)).toBe(true);
+    expect(passes(between, -1, '-1', s, host, 1, 1)).toBe(true);
+    // either limit being empty is enough
+    const high = newValidation([r(1, 1)], { kind: 'decimal', value1: '=$D$2', value2: '=$D$1' });
+    expect(passes(high, 500, '500', s, host, 1, 1)).toBe(true);
+    // a single limit
+    const above = newValidation([r(1, 1)], { kind: 'decimal', op: 'greaterThan', value1: '=$D$1' });
+    expect(passes(above, -5, '-5', s, host, 1, 1)).toBe(true);
+    // a limit with a value in it still holds
+    const filled = newValidation([r(1, 1)], { kind: 'whole', op: 'lessThanOrEqual', value1: '=$D$2' });
+    expect(passes(filled, 11, '11', s, host, 1, 1)).toBe(false);
+    expect(passes(filled, 10, '10', s, host, 1, 1)).toBe(true);
+    // typed limits are not affected
+    const typed = newValidation([r(1, 1)], { kind: 'whole', value1: '1', value2: '10' });
+    expect(passes(typed, 11, '11', s, host, 1, 1)).toBe(false);
   });
 });
 
@@ -222,6 +247,34 @@ describe('conditional formatting', () => {
     // whole columns still stop at the cells in use
     const whole = newCondFormat([r(0, 0, 1048575, 0)], { kind: 'blank', look: { fill: '#ffc7ce' } });
     expect(workOutLooks([whole], host(vals), 4, 2).size).toBe(0);
+  });
+});
+
+describe('Cell Value rules and empty cells', () => {
+  const host = (vals: Record<number, number>): CfHost => ({ value: (row, col) => vals[keyOf(row, col)] ?? null, formulaAt: () => null });
+  // Excel counts an empty cell as 0 in conditional formatting
+  // (https://ablebits.com/office-addins-blog/excel-conditional-formatting-blank-cells)
+  it('"not equal to" and "less than" shade the empty cells of a small range, "greater than" does not', () => {
+    const vals: Record<number, number> = {};
+    for (let rr = 0; rr < 3; rr++) vals[keyOf(rr, 0)] = 50 + rr;
+    const look = { fill: '#ffc7ce' };
+    const ne = newCondFormat([r(0, 0, 5, 1)], { kind: 'cells', op: 'ne', value: 50, look });
+    const lt = newCondFormat([r(0, 0, 5, 1)], { kind: 'cells', op: 'lt', value: 20, look });
+    const gt = newCondFormat([r(0, 0, 5, 1)], { kind: 'cells', op: 'gt', value: 20, look });
+    const eq = newCondFormat([r(0, 0, 5, 1)], { kind: 'cells', op: 'eq', value: 50, look });
+    const lookup = (cf: ReturnType<typeof newCondFormat>) => workOutLooks([cf], host(vals), 2, 0);
+    const a = lookup(ne);
+    expect(a.has(keyOf(0, 0))).toBe(false);
+    expect(a.has(keyOf(1, 0))).toBe(true);
+    expect(a.has(keyOf(5, 1))).toBe(true);
+    expect(lookup(lt).has(keyOf(5, 1))).toBe(true);
+    expect(lookup(lt).has(keyOf(0, 0))).toBe(false);
+    expect(lookup(gt).has(keyOf(5, 1))).toBe(false);
+    expect(lookup(gt).has(keyOf(0, 0))).toBe(true);
+    expect(lookup(eq).has(keyOf(5, 1))).toBe(false);
+    // whole columns still stop at the cells in use
+    const whole = newCondFormat([r(0, 0, 1048575, 0)], { kind: 'cells', op: 'ne', value: 50, look });
+    expect([...lookup(whole).keys()].sort((x, y) => x - y)).toEqual([keyOf(1, 0), keyOf(2, 0)]);
   });
 });
 

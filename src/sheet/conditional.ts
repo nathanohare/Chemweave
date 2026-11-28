@@ -138,9 +138,13 @@ export function scaleColour(x: number, stops: { at: number; color: string }[]): 
   return stops[stops.length - 1].color;
 }
 
-/** Does a value pass a comparison? Text compares as text, ignoring capitals. */
-export function passesOp(v: Value, op: CfOp, a: number | string, b?: number | string): boolean {
-  if (v === null || v === '' || isError(v)) return false;
+/**
+ * Does a value pass a comparison? Text compares as text, ignoring capitals. An empty cell counts
+ * as 0, as Excel does in conditional formatting, so "not equal to 50" and "less than 20" mark it.
+ */
+export function passesOp(value: Value, op: CfOp, a: number | string, b?: number | string): boolean {
+  if (value === '' || isError(value)) return false;
+  const v: Value = value === null ? 0 : value;
   const cmp = (x: number | string) => {
     if (typeof x === 'number' && typeof v === 'number') return sigFigs15(v) - sigFigs15(x);
     if (typeof x === 'number' || typeof v === 'number') return typeof v === 'number' ? -1 : 1; // numbers sort before text
@@ -169,9 +173,9 @@ const truthy = (v: Value): boolean => v === true || (typeof v === 'number' && v 
 
 /**
  * The largest range given cell by cell whose empty cells past the ones in use a rule that can
- * mark an empty cell looks at: Blanks and "does not contain" only read each cell's value, so
- * they take large ranges; a formula rule works its formula out for every cell (on every edit),
- * so it takes small ones only, and a larger one stops at the cells in use as before.
+ * mark an empty cell looks at: Blanks, "does not contain" and Cell Value rules only read each
+ * cell's value, so they take large ranges; a formula rule works its formula out for every cell
+ * (on every edit), so it takes small ones only, and a larger one stops at the cells in use as before.
  */
 const EMPTY_CELLS_CHEAP = 200000;
 const EMPTY_CELLS_FORMULA = 10000;
@@ -206,7 +210,7 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
   const stopped = new Set<number>();
   for (const cf of rules) {
     const rule0 = cf.rule;
-    const empties = (rule0.kind === 'blank' && !rule0.not) || (rule0.kind === 'text' && rule0.op === 'notContains' && rule0.text !== '') ? EMPTY_CELLS_CHEAP
+    const empties = (rule0.kind === 'blank' && !rule0.not) || (rule0.kind === 'text' && rule0.op === 'notContains' && rule0.text !== '') || rule0.kind === 'cells' ? EMPTY_CELLS_CHEAP
       : rule0.kind === 'formula' ? EMPTY_CELLS_FORMULA : 0;
     const cells = [...cellsOf(cf.ranges, lastRow, lastCol, empties)];
     if (!cells.length) continue;

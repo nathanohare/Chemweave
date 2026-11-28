@@ -198,7 +198,7 @@ export class SheetValidation {
     const v2 = el('input');
     v2.value = rule?.value2 ?? '';
     const blank = check('Ignore blank', !rule?.noBlank);
-    addInfo(blank.row.querySelector('span'), 'Empty cells pass.');
+    addInfo(blank.row.querySelector('span'), 'Empty cells pass, and so does any value when a limit is an empty cell. Clear it and an empty limit counts as 0.');
     const drop = check('In-cell drop-down', !rule?.noDropDown);
     const rows = { op: row('Data', op), v1: row('Minimum', v1), v2: row('Maximum', v2) };
     const hint = el('p', 'muted small');
