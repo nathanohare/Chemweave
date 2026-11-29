@@ -15,7 +15,7 @@ import type { Tab } from '../workspace';
 import type { Contents, Doc } from '../model';
 import type { DocStyle } from '../style';
 import { defaultStyles, defaultWatermark, WATERMARKS, type DocText, type Watermark } from '../document/document';
-import { compileSi, compoundBookmark, siMark, objectLabelSets, sectionLandscape, setNewPage, spectraPagesBefore, startsNewPage, type SiPreviewTarget } from '../si/compile-doc';
+import { compileSi, compoundBookmark, siMark, objectLabelSets, sectionLandscape, setNewPage, spectraPagesBefore, startsNewPage, type SiPreviewTarget, type SiTableRef } from '../si/compile-doc';
 import type { FlagChange, SiPreview } from './si-preview';
 import { addFlagComments } from '../si/flag-comments';
 import { mentionPicker, threadCard } from './comment-cards';
@@ -26,7 +26,7 @@ import type { CommentThread } from '../document/comments';
 import { freshBarrier, neighbourPage, pushBarrier, wheelPixels } from '../si/page-barrier';
 import { pageOf, pageSettings, storeHyphenation, storeWatermark } from '../si/page-setup';
 import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from './doc-tables-ui';
-import { PT_PER_CM, textWidthOf } from '../si/table-format';
+import { PT_PER_CM, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
 import { parseLength } from './doc-panel';
 import { siPreviewPrefs } from './mode-prefs';
 import { compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
@@ -401,7 +401,7 @@ const RIBBON = `
       </div>
       <div class="rb-col">
         <button data-si-tbl="fit-contents" title="AutoFit Contents: each column as wide as its text needs (no typed widths)">AutoFit Contents</button>
-        <button data-si-tbl="fit-window" title="AutoFit Window: the table as wide as the text, its columns keeping their shares">AutoFit Window</button>
+        <button data-si-tbl="fit-window" title="AutoFit Window: the table as wide as the text; with no widths typed, the columns share it by how much text each holds">AutoFit Window</button>
       </div>
     </div><div class="rb-label">Cell Size</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -4553,6 +4553,7 @@ export class SiMode {
       contentBox: (src) => import('../render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
       editPicture: (name, b, e) => import('./si-crop').then((m) => m.editedPicture(name, b, e)),
+      cellWidths: (d, t) => import('../document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
     };
   }
 
@@ -4712,6 +4713,39 @@ export class SiMode {
 
   private preview: SiPreview | null = null;
 
+  /**
+   * A table's column border dragged in the Live Preview (every column's new width, points), or
+   * double-clicked (that column fits its text again): the table's file changed, as one step of
+   * Undo, the SI page drawn again with it. A change that changes nothing makes no step.
+   */
+  private async resizeColumns(p: SiProject, ref: SiTableRef, change: { widths: number[] } | { fit: number }): Promise<void> {
+    if (p !== this.project) return;
+    if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    const s = p.sections.find((x) => x.folder === ref.folder);
+    if (!s) { this.host.flash('This table can’t be resized here: change its column widths on its section’s page (Table Layout ▸ Width).'); return; }
+    // (what is being typed in the table on the SI page is saved first, then read back with the new widths)
+    await this.commitAll();
+    const apply = (t: Json): void => {
+      if ('widths' in change) setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM));
+      else setColumnWidthCm(t, change.fit, null, this.tableTextWidth(s));
+    };
+    const now = await p.readTable(s, ref.id);
+    if (now) {
+      const was = JSON.stringify(now);
+      apply(now);
+      if (JSON.stringify(now) === was) {
+        if (!('widths' in change)) this.host.flash('This column already fits its text.');
+        return;
+      }
+    }
+    await this.act(async () => {
+      const t = await p.readTable(s, ref.id);
+      if (!t) throw new SiProjectError(`The table’s file (tables/${ref.id}.json) is missing or could not be read.`);
+      apply(t);
+      await p.writeTable(s, t);
+    }, true, undefined, undefined, 'widths' in change ? 'Column Width' : 'AutoFit Column');
+  }
+
   /** The preview pane's document (made the first time it shows: doc-view loads only with it). */
   private async livePreview(): Promise<SiPreview> {
     if (this.preview) return this.preview;
@@ -4777,6 +4811,7 @@ export class SiMode {
       structureMenu: (id, x, y) => this.structureMenu(id, x, y),
       editStructure: (id) => { const c = this.project?.compounds.find((k) => structureKey(k.id) === id); if (c) this.editStructure(c); },
       linkPlaces: () => this.linkPlaces(),
+      resizeColumns: (table, change, owner) => void this.resizeColumns(asProject(owner), table, change),
       readFormats: (owner) => readPreviewFormats(asProject(owner).folder),
     });
     this.live.view = this.preview.view;
@@ -6193,6 +6228,7 @@ export class SiMode {
         inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
         progress: (done, total, text) => bar.at(done, total, text),
         editPicture: (name, b, e) => import('./si-crop').then((m) => m.editedPicture(name, b, e)),
+        cellWidths: (d, t) => import('../document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
       }, undefined, { flagComments });
     } catch (e) {
       bar.close();

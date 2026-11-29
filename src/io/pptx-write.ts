@@ -37,7 +37,7 @@ import { SLIDE_SIZE_TYPES, hasItems } from '../deck/deck';
 import { masterBoxes } from '../deck/master-view';
 import { notesParagraphs, type NotesLook } from '../deck/notes-look';
 import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, type KeptParts } from './kept-parts';
-import { olePrint, picturePrint, svgWithDrawing, type KeptOle, type KeptPicture } from './ole-kept';
+import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type KeptPicture } from './ole-kept';
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { patternClear, patternInk, shadowLook } from '../render/fills';
@@ -83,6 +83,12 @@ export const TAG = {
    * from ChemDraw): read back as a plain structure, which the setting saves either way next time.
    */
   oleOwn: 'CHEMILLUSTRATOR_OLE_OWN',
+  /**
+   * On a ChemDraw object from PowerPoint kept as the file had it: the ids its things had here
+   * (ole-kept.ts oleIds), with CHEMILLUSTRATOR_OLE_CDX, so they read back with the same ids
+   * while the object is as it was saved.
+   */
+  oleIds: 'CHEMILLUSTRATOR_OLE_IDS',
   text: 'CHEMILLUSTRATOR_TEXT',
   master: 'CHEMILLUSTRATOR_MASTER',
   layout: 'CHEMILLUSTRATOR_LAYOUT',
@@ -1278,7 +1284,7 @@ class Writer {
       if (now.print === keptOle.print) {
         const id = next();
         mark(sel, id);
-        out.push(this.keptChemdraw(path, keptOle, was.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents())));
+        out.push(this.keptChemdraw(path, keptOle, was.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel)));
         return;
       }
     }
@@ -1386,8 +1392,11 @@ class Writer {
       `</a:graphicData></a:graphic></p:graphicFrame>`;
   }
 
-  /** A ChemDraw object as the file read had it (its object and picture), moved by (dx, dy). */
-  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string): string {
+  /**
+   * A ChemDraw object as the file read had it (its object and picture), moved by (dx, dy), with
+   * the ids its things have here (`ids`, ole-kept.ts oleIds) when no drawing of ours is kept with it.
+   */
+  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string, ids?: string): string {
     const kept = this.olePart(k.bin, k);
     const part = kept ?? k.part!;
     if (kept) {
@@ -1398,7 +1407,9 @@ class Writer {
     const box = { x1: k.frame.x1 + dx, y1: k.frame.y1 + dy, x2: k.frame.x2 + dx, y2: k.frame.y2 + dy };
     const png = this.addMedia(path, k.picture, k.pictureExt);
     const svg = k.svg ? this.addMedia(path, k.svg, 'svg') : null;
-    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin) }) : null;
+    // (a drawing of ours kept with it carries its ids; else the ids are written for it)
+    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin) })
+      : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin) }) : null;
     const descr = k.descr || alt;
     return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${xmlAttr(k.name || `Object ${id - 1}`)}"${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       (tags ? `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>') + '</p:nvGraphicFramePr>' +

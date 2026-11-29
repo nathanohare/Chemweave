@@ -109,6 +109,76 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedId
 /** What each thing of a drawing merged into another became there, by kind (old id → new id). */
 export type MergedIds = Record<RefKind, Map<number, number>>;
 
+const KINDS: RefKind[] = ['a', 'b', 'c', 'r', 's'];
+
+/**
+ * The ids a ChemDraw object's things (`sel`) have in `doc`, by kind, in the order a reading of
+ * the object makes them (mergeDrawing: atoms, multicentre points after them, bonds, then the
+ * rest), with runs of ids one after another written as [first, last]. Written beside an object
+ * kept as the file had it, so the slide read again gives its things the same ids, and what the
+ * slide's tags name by id (its links) names the same things. A reading gives them ids in that
+ * order, so each kind goes by id (not by the drawing's order, which an undo can change).
+ */
+export function oleIds(doc: Doc, sel: Selection): string {
+  const pick = <T extends { id: number }>(m: Map<number, T>, keep: Set<number>) => [...m.values()].filter((x) => keep.has(x.id)).sort((p, q) => p.id - q.id);
+  const atoms = pick(doc.atoms, sel.atoms);
+  const lists: Record<RefKind, number[]> = {
+    a: [...atoms.filter((a) => !a.multi), ...atoms.filter((a) => a.multi)].map((a) => a.id),
+    b: pick(doc.bonds, sel.bonds).map((x) => x.id), c: pick(doc.captions, sel.captions).map((x) => x.id),
+    r: pick(doc.arrows, sel.arrows).map((x) => x.id), s: pick(doc.shapes, sel.shapes).map((x) => x.id),
+  };
+  const out: Partial<Record<RefKind, (number | [number, number])[]>> = {};
+  for (const k of KINDS) {
+    const runs: (number | [number, number])[] = [];
+    for (let i = 0; i < lists[k].length;) {
+      let j = i;
+      while (j + 1 < lists[k].length && lists[k][j + 1] === lists[k][j] + 1) j++;
+      runs.push(j > i ? [lists[k][i], lists[k][j]] : lists[k][i]);
+      i = j + 1;
+    }
+    if (runs.length) out[k] = runs;
+  }
+  return JSON.stringify(out);
+}
+
+/** The most ids one object's tag may give (far more than any ChemDraw drawing has). */
+export const OLE_IDS_MOST = 200_000;
+
+/** The ids `oleIds` wrote, by kind (null when the tag can't be read, or gives too many). */
+export function readOleIds(tag: string): Record<RefKind, number[]> | null {
+  let o: unknown;
+  try { o = JSON.parse(tag); } catch { return null; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const out: Record<RefKind, number[]> = { a: [], b: [], c: [], r: [], s: [] };
+  const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+  // (a sensible number of ids in all: a tag can't make a list of millions)
+  let left = OLE_IDS_MOST;
+  for (const k of KINDS) {
+    const runs = (o as Record<string, unknown>)[k];
+    if (runs === undefined) continue;
+    if (!Array.isArray(runs)) return null;
+    for (const r of runs) {
+      if (whole(r)) { if (--left < 0) return null; out[k].push(r); continue; }
+      if (!Array.isArray(r) || r.length !== 2 || !whole(r[0]) || !whole(r[1]) || r[1] < r[0]) return null;
+      left -= r[1] - r[0] + 1;
+      if (left < 0) return null;
+      for (let id = r[0]; id <= r[1]; id++) out[k].push(id);
+    }
+  }
+  return out;
+}
+
+/**
+ * Give what a reading of a ChemDraw object made (`made`, from mergeDrawing) the ids `oleIds`
+ * wrote for them (`save` hears each: kind, id saved, id now). Nothing when the counts differ,
+ * as they would for an object changed in ChemDraw since.
+ */
+export function oleIdsBack(made: MergedIds, ids: Record<RefKind, number[]>, save: (kind: RefKind, saved: number, now: number) => void): void {
+  const now = Object.fromEntries(KINDS.map((k) => [k, [...made[k].values()]])) as Record<RefKind, number[]>;
+  if (KINDS.some((k) => now[k].length !== ids[k].length)) return;
+  for (const k of KINDS) now[k].forEach((id, i) => save(k, ids[k][i], id));
+}
+
 /** A print of a drawing wherever it stands, and where its first thing stood. */
 export function olePrint(doc: Doc, sel: Selection): { print: string; x: number; y: number } {
   // (in the drawing's own order, whatever order the selection was made in)

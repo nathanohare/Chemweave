@@ -14,7 +14,7 @@ import { DocBuilder, headingId } from '../io/doc-build';
 import { OBJECT_CHAR, paraFromStyle, styleOf, type DocObject, type DocText, type NamedStyle } from '../document/document';
 import { citeSuper, formatOf } from '../document/references';
 import type { Reference, RefType } from '../document/references';
-import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TextRun } from '../model';
+import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { RunStyle } from '../richtext';
 import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
@@ -47,7 +47,7 @@ import { TITLE_SRC, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type Sou
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile } from './preview-format';
-import { siTableData } from './table-format';
+import { columnWidthsCm, fitColumnWidths, PT_PER_CM, siTableData, tableFormat, type CellWidthRange } from './table-format';
 import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
 import { figureFrame, figureKey, floatOf as placedFloat, placementOf, structureKey, type Placement } from './placement';
@@ -72,6 +72,12 @@ export interface CompileHost {
   contentBox?(src: string): Promise<Crop | null>;
   /** Where a picture has ink, for a structure box placed on blank paper (auto placement); without it, such a box goes above the spectrum. */
   inkMap?(src: string): Promise<InkMap | null>;
+  /**
+   * How wide each cell of a table can be (its text on one line, and its widest word or picture),
+   * measured as the document lays it out (document/fit-columns.ts): what AutoFit to Contents
+   * shares the text's width out by. Without it, a table fitting its text keeps even shares.
+   */
+  cellWidths?(doc: DocText, tables: TableData[]): Promise<((CellWidthRange | null)[][] | null)[] | null>;
   /** How far along the compile is (Compile's progress window): `done` of `total` compounds, then spectra. A rejection stops the compile. */
   progress?(done: number, total: number, text: string): Promise<void>;
 }
@@ -95,7 +101,12 @@ export interface CompiledSi {
   targets: SiTarget[];
   /** Each compound's structure in the document (its object), for the Live Preview to pick it and change where it goes. */
   structures: SiStructureRef[];
+  /** Each of the SI's own tables in the document (its object), with the folder and id of its file: the Live Preview's column borders are dragged to its widths. */
+  tables: SiTableRef[];
 }
+
+/** A table of a section's (tables/<id>.json in its folder) as an object of the compiled document. */
+export interface SiTableRef { obj: number; folder: string; id: string }
 
 /** A compound's structure in the compiled SI: the document's object showing it. */
 export interface SiStructureRef {
@@ -235,6 +246,10 @@ interface UndrawnPlace { owner: string; field: string; file: string }
 
 class Compiler {
   readonly b = new DocBuilder();
+  /** The SI's tables that fit their text (AutoFit to Contents): their objects, the widths typed for their columns (points) and the text's width they are set in. */
+  readonly fits: { obj: number; typed: (number | null)[]; textW: number; stretch?: boolean }[] = [];
+  /** The SI's own tables, as the document has them (CompiledSi.tables). */
+  readonly tables: SiTableRef[] = [];
   /** Project Settings ▸ Styles ▸ Caption: its alignment and space after win over the captions' own (a figure's own alignment still wins). */
   private captionLook: StyleLooks[string] = {};
   /** The width and height of the text on an upright page (the page's less its margins). */
@@ -798,7 +813,14 @@ class Compiler {
       kind: 'table',
       table: { ...shape, rows: cells, size: 10 },
     };
-    this.b.table(table, this.full({ align: align ?? 'center' }));
+    const obj = this.b.table(table, this.full({ align: align ?? 'center' }));
+    if (owner) this.tables.push({ obj, folder: owner.folder, id });
+    // (fitting its text: its columns AutoFit to Contents once the whole document is made, the typed ones kept)
+    // (the typed widths as the table prints them: shrunk to the text with SI Assistant's fit_width)
+    const typed = columnWidthsCm(data, nCols).map((w, k) => (w === null ? null : shape.cols[k] ?? w * PT_PER_CM));
+    if (shape.autofit) this.fits.push({ obj, typed, textW: this.textW });
+    // (AutoFit to Window with no widths typed: fitted to the text first, then stretched to the text's width, as Word does)
+    else if (tableFormat(data).fit === 'window' && typed.every((w) => w === null)) this.fits.push({ obj, typed, textW: this.textW, stretch: true });
     const notes = list(data.footnotes).map(str).filter((n) => n.trim());
     notes.forEach((n, i) => {
       const ps: ParaStyle = { align: 'left', spaceAfter: i === notes.length - 1 ? 12 : 0, ...(i < notes.length - 1 ? { keepNext: true } : {}) };
@@ -1822,7 +1844,20 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
   const looks = fmt.items;
   const formatted = looks.length ? applyPreviewFormats(put.doc, put.sources, put.blocks, looks) : put.doc;
   const done = options.flagComments ? addFlagComments(formatted, put.sources, put.blocks, p) : formatted;
-  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures };
+  // the tables that fit their text: each column as its cells need, in the text's width (AutoFit to
+  // Contents), measured last, with what was typed and formatted in the Live Preview in their cells
+  const fitted = host.cellWidths ? c.fits.filter((f) => done.objects[f.obj]?.kind === 'table') : [];
+  const ranges = fitted.length ? await host.cellWidths!(done, fitted.map((f) => (done.objects[f.obj] as Extract<DocObject, { kind: 'table' }>).table)) : null;
+  if (ranges) done.objects = { ...done.objects };
+  fitted.forEach((f, i) => {
+    const o = done.objects[f.obj] as Extract<DocObject, { kind: 'table' }>;
+    if (!ranges?.[i]) return;
+    let cols = fitColumnWidths(ranges[i], o.table.cols.length, f.textW, f.typed);
+    const sum = cols.reduce((a, b) => a + b, 0);
+    if (f.stretch && sum > 0) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
+    done.objects[f.obj] = { ...o, table: { ...o.table, cols } };
+  });
+  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables };
 }
 
 
