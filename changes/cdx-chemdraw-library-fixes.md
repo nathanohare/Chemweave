@@ -1,0 +1,1 @@
+Fixed: Canvas: drawings copied to ChemDraw (CDX) keep closed curves closed, shaded fills, atom geometry, annotations, the document's sequence settings, template grid heights and chemical property names, and atom label styles no longer turn on every font style; colors pasted from ChemDraw go back to it in the same shade, and ovals with no style no longer turn into circles.

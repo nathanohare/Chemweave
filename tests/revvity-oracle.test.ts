@@ -105,34 +105,14 @@ function utf8TextDifferences(cdxml: string, fromCdx: string): Difference[] {
 // listed (and, where there is a test, only as described). Fix it in the writer or reader and take
 // it off the list.
 interface Finding { sections: number[]; why: string; test?: (d: Difference) => boolean }
-const SEQ = 'our CDX drops the document\'s sequence settings (AminoAcidTermini, ShowSequenceTermini, ShowSequenceBonds, ShowSequenceUnlinkedBranches, ResidueWrapCount, ResidueBlockCount)';
 const ALL = Array.from({ length: sections.length }, (_, i) => i);
 const missingIn = (d: Difference) => d.b === undefined;
 const addedIn = (d: Difference) => d.a === undefined;
 const was = (a: string, b?: string) => (d: Difference) => d.a === a && d.b === b;
 const FINDINGS: Record<string, Finding> = {
-  'cdx-open:refused: std::bad_alloc': { sections: [22], why: 'our CDX writes a chemicalproperty Name as a styled string (two leading zero bytes for "no style runs"); ChemDraw\'s code (CDXChemicalProperty.cpp) reads it as a plain string, so the name starts with two NUL characters, on which the library then loops until it runs out of memory. The other checks of section 22 leave the names out' },
-  ...Object.fromEntries(['AminoAcidTermini', 'ShowSequenceTermini', 'ShowSequenceBonds', 'ShowSequenceUnlinkedBranches', 'ResidueWrapCount', 'ResidueBlockCount'].flatMap((a) => [
-    [`cdx:CDXML@${a}`, { sections: ALL, why: SEQ, test: missingIn }],
-    [`read:CDXML@${a}`, { sections: ALL, why: `our CDX reader drops ${SEQ.slice(14)}`, test: missingIn }],
-  ])),
-  'cdx:annotation': { sections: [24], why: 'our CDX drops annotation objects', test: (d) => d.line.endsWith('is missing') },
-  'read:annotation': { sections: [24], why: 'our CDX reader drops annotation objects', test: (d) => d.line.endsWith('is missing') },
-  'cdx:arrow@FillType': { sections: [14], why: 'our CDX turns FillType "Shaded" into "Unspecified" (arrows and curves)', test: was('Shaded', 'Unspecified') },
-  'cdx:curve@FillType': { sections: [15], why: 'see cdx:arrow@FillType', test: was('Shaded', 'Unspecified') },
-  'read:arrow@FillType': { sections: [14], why: 'our CDX reader drops FillType "Shaded" (arrows and curves)', test: was('Shaded') },
-  'read:curve@FillType': { sections: [15], why: 'see read:arrow@FillType', test: was('Shaded') },
-  'cdx:curve@Closed': { sections: [15], why: 'our CDX drops Closed="yes" on curves, so a closed outline opens up', test: was('yes') },
-  'read:curve@Closed': { sections: [15], why: 'our CDX reader drops Closed="yes" on curves', test: was('yes') },
   'cdx:graphic@ArrowType': { sections: [11], why: 'our CDX adds ArrowType NoHead to graphic lines that had none (the default, so likely harmless)', test: (d) => addedIn(d) && d.b === 'NoHead' },
-  'cdx:n@Geometry': { sections: [8], why: 'our CDX drops or changes the Geometry of atoms (Linear, Bent, Tetrahedral, ...): its numbers do not match ChemDraw\'s list' },
-  'read:n@Geometry': { sections: [8], why: 'our CDX reader drops or changes the Geometry of atoms (as cdx:n@Geometry)' },
-  'cdx:n@LabelFace': { sections: [5], why: 'a fresh write\'s CDX gives an atom LabelFace 65535 where its CDXML has none', test: (d) => addedIn(d) && d.b === '65535' },
-  'read:n@LabelSize': { sections: [5], why: 'our CDX reader drops LabelSize on an atom', test: missingIn },
-  'read:graphic@OvalType': { sections: [12], why: 'our CDX reader turns an OvalType that the library spells as nothing (a combination such as "Circle Filled") into "Circle"', test: was('', 'Circle') },
-  'cdx:templategrid@PaneHeight': { sections: ALL, why: 'our CDX writes PaneHeight as a coordinate (x 65536); ChemDraw\'s code (CDXTemplateGrid.cpp) reads it as a plain integer', test: was('200', '13107200') },
-  'read:templategrid@PaneHeight': { sections: ALL, why: 'our CDX reader reads PaneHeight as a coordinate (as cdx:templategrid@PaneHeight)', test: was('200', '0') },
-  'cdx:crossreference@CrossReferenceIdentifier': { sections: [22], why: 'our CDX writes the crossreference properties under the wrong CDX tags: Identifier comes back as another of them, and Container and Document appear', test: was('SEQ-1', 'ref-1') },
+  'read:n@LabelSize': { sections: [5], why: 'not ours: ChemDraw\'s code writes an object\'s label style into CDX only when it names a font (CDXGraphicObject.cpp), so a LabelSize alone never reaches the CDX our reader is given', test: missingIn },
+  'cdx:crossreference@CrossReferenceIdentifier': { sections: [22], why: 'not ours: ChemDraw\'s code reads all four crossreference properties from CDXML into Identifier (CDXIndicatorText.cpp, XMLStoreAttribute), so its CDXML of our CDXML keeps only the last; from our CDX it reads all four, under the same tags it writes them', test: was('SEQ-1', 'ref-1') },
   'cdx:crossreference@CrossReferenceContainer': { sections: [22], why: 'see cdx:crossreference@CrossReferenceIdentifier', test: addedIn },
   'cdx:crossreference@CrossReferenceDocument': { sections: [22], why: 'see cdx:crossreference@CrossReferenceIdentifier', test: addedIn },
   'cdx:crossreference@CrossReferenceSequence': { sections: [22], why: 'see cdx:crossreference@CrossReferenceIdentifier', test: addedIn },
@@ -144,21 +124,11 @@ const FINDINGS: Record<string, Finding> = {
   'read:fragment@Weight': { sections: [23], why: 'the library writes Weight into CDX as the raw text it read ("44.1"), not as a number, so our reader (rightly) can\'t read it; not ours', test: (d) => d.a === '|x|34342E31' && d.b === undefined },
   'cdx:constraint@Name': { sections: [22], why: 'our CDX writes a constraint Name as a styled string (two leading zero bytes), as with chemicalproperty Name; the library keeps it as raw bytes, so whether ChemDraw reads it plain is not shown here', test: (d) => !!d.a && !!d.b && d.b === d.a.replace('|x|', '|x|0000') },
   'cdx:chemicalproperty@ChemicalPropertyType': { sections: [22], why: 'our CDX writes a ChemicalPropertyType that the CDXML does not show: the library ignores ChemicalPropertyType in CDXML but reads it in CDX, so which side is right is not shown here', test: addedIn },
-  'cdx:objecttag@PositioningAngle': { sections: [22], why: 'see read:objecttag@PositioningAngle; our CDX drops the overflowed value', test: missingIn },
-  'read:objecttag@PositioningAngle': { sections: [22], why: 'the sampler writes PositioningAngle as 45 x 65536, but ChemDraw\'s code reads CDXML PositioningAngle in degrees (CDXObjectTag.cpp, DegreesToCdxAngle), so the value overflows; the sampler should write 45', test: was('-32768', '352') },
   'cdx:objecttag@Value': { sections: [22], why: 'our CDX writes an empty Value (two zero bytes) for the sampler\'s TagType Unknown tag, which the CDXML has as Value=""', test: (d) => addedIn(d) && d.b === '|x|0000' },
   'cdx:t@UTF8Text': { sections: [10], why: 'line breaks are \\r in our UTF-8 text (CDX 0x0709) where the text has \\n; ChemDraw\'s plain CDX text uses \\r, and whether its UTF-8 text does too is not shown here (a laptop check with ChemDraw 25)', test: (d) => !!d.a && !!d.b && d.a.replace(/\n/g, '\r') === d.b },
   'names:CDXML@NumberResidueBlocks': { sections: ALL, why: 'the sampler\'s document has NumberResidueBlocks, which the library does not know (kept by Save from the file as opened)' },
   'names:CDXML@ResidueZigZag': { sections: ALL, why: 'the sampler\'s document has ResidueZigZag, which the library does not know (kept by Save from the file as opened)' },
-  ...Object.fromEntries(['r', 'g', 'b'].map((c) => [`read:color@${c}`, {
-    sections: ALL,
-    why: 'ChemDraw\'s code reads a CDXML color channel as value x 255 rounded down (CDXMLParser.cpp), so the 4 decimals our CDX reader writes (0.4980 for 127/255) come back one step darker (126); 5 or more decimals would keep it',
-    test: (d: Difference) => !!d.a && !!d.b && Number(d.a) - Number(d.b) > 0 && Number(d.a) - Number(d.b) < 1 / 255 + 1e-4,
-  }])),
 };
-
-/** The file without the Name of each chemicalproperty (see the cdx-open finding). */
-const withoutPropertyNames = (xml: string) => xml.replace(/(<chemicalproperty\b[^>]*?)\sName="[^"]*"/g, '$1');
 
 type Way = 'as built' | 'saved' | 'fresh';
 interface Seen { key: string; section: number; where: string; d?: Difference }
@@ -182,13 +152,8 @@ function collect(): { opens: Seen[]; names: Seen[]; cdx: Seen[]; read: Seen[] } 
       for (const n of unknownNames(xml)) out.names.push({ key: `names:${n}`, section: i, where });
       const whole = oracle(cdxmlToCdx(xml), 'cdx', 'cdxml');
       if (!whole.ok) out.opens.push({ key: `cdx-open:${whole.error}`, section: i, where });
-      // compared without chemicalproperty names, so the finding on them (above) leaves the rest checked
-      const plain = withoutPropertyNames(xml);
-      const rp = plain === xml ? rx : oracle(plain, 'cdxml', 'cdxml');
-      const rc = plain === xml ? whole : oracle(cdxmlToCdx(plain), 'cdx', 'cdxml');
-      if (!rc.ok || !rp.ok) { if (plain !== xml) out.opens.push({ key: `cdx-open:${rc.error || rp.error}`, section: i, where: `${where}, chemicalproperty names left out` }); }
-      else {
-        for (const d of [...cdxmlDifferences(rp.text, rc.text, sameAscii), ...utf8TextDifferences(rp.text, rc.text)]) {
+      if (whole.ok) {
+        for (const d of [...cdxmlDifferences(rx.text, whole.text, sameAscii), ...utf8TextDifferences(rx.text, whole.text)]) {
           if (!libraryOnly(d)) out.cdx.push({ key: `cdx:${d.key}`, section: i, where: `${where}: ${d.line}`, d });
         }
       }

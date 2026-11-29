@@ -662,7 +662,7 @@ section('Groups, alternative group, tags, property, constraint, geometry, sequen
   // tags of every type and positioning, on a fragment, with a registration number
   const tagged = frag(zig(x + 10, y + 145, 3), chainBonds(3), {}, [
     ...SPEC_VALUES.TagType.map((t, i) => tag('objecttag', { id: newId(), Name: `sampler-${t}`, TagType: t, Value: t === 'Double' ? '3.25' : t === 'Long' ? '42' : t === 'String' ? 'hello' : '', Tracking: 'yes', Persistent: 'yes',
-      PositioningType: SPEC_VALUES.PositioningType[i], PositioningAngle: i === 1 ? 45 * 65536 : undefined, PositioningOffset: i === 2 ? '10 -10' : i === 3 ? pt(x + 60, y + 180) : undefined }, [text(x + 10 + i * 30, y + 195, t)])),
+      PositioningType: SPEC_VALUES.PositioningType[i], PositioningAngle: i === 1 ? 45 : undefined, PositioningOffset: i === 2 ? '10 -10' : i === 3 ? pt(x + 60, y + 180) : undefined }, [text(x + 10 + i * 30, y + 195, t)])),
     tag('regnum', { id: newId(), RegistryNumber: 'SAMPLER-0001', RegistryAuthority: 'Chemweave test' }),
   ]);
   out.push(tagged.xml);
