@@ -47,7 +47,7 @@ import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { defaultsJson, captionText, headerParts, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
-import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, projectDefaultFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
+import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, projectDefaultFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
@@ -231,8 +231,6 @@ const ICON: Record<string, string> = {
   flag: '<path d="M5 21V3.5M5 4h11l-2 4 2 4H5"/>',
   open: '<circle cx="12" cy="12" r="5"/>',
   chev: '<path d="M8 10l4 4 4-4"/>',
-  ids: '<rect x="3.5" y="4" width="17" height="16" rx="1.5"/><path d="M9.5 8.5 8.5 15.5M13.5 8.5l-1 7M7.5 10.5h7.5M7 13.5h7.5"/>',
-  fields: '<path d="M4 6.5l1.5 1.5L8 5.5M4 12.5l1.5 1.5L8 11.5M4.5 17.5h3M11 7h9M11 13h9M11 18h9"/>',
   si: '<path d="M6.5 2.75h8l4.5 4.5v12.5a1.5 1.5 0 0 1-1.5 1.5h-11a1.5 1.5 0 0 1-1.5-1.5v-15.5a1.5 1.5 0 0 1 1.5-1.5z"/><text x="12" y="17.2" font-size="7.2" font-weight="700" text-anchor="middle" stroke="none" fill="currentColor">SI</text>',
 };
 const svg = (k: string, s = 14): string => `<svg class="si-ic" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
@@ -5119,8 +5117,14 @@ export class SiMode {
     return this.kept(p).loading || p.compounds.some((c) => !this.warnings.has(c.id));
   }
 
-  /** The tab of each Data section's page shown (by section id; 'project' for the project's Dashboard), while the project is open. */
-  private pageTab = new Map<string, string>();
+  /** The tab of each Data section's page shown (by section id; 'project' for the project's Dashboard), for each project open. */
+  private pageTabsOf = new WeakMap<SiProject, Map<string, string>>();
+  private get pageTab(): Map<string, string> {
+    const p = this.project!;
+    let m = this.pageTabsOf.get(p);
+    if (!m) { m = new Map(); this.pageTabsOf.set(p, m); }
+    return m;
+  }
 
   /** The tabs at the top of a page (a Data section's, the Dashboard's): the one shown, which a click changes. */
   private pageTabs(out: HTMLElement, key: string, tabs: [string, string][]): string {
@@ -5133,7 +5137,17 @@ export class SiMode {
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', String(k === shown));
       b.dataset.tab = k;
-      b.addEventListener('click', () => { if (k === shown) return; this.pageTab.set(key, k); this.shownKey = ''; this.refresh(); });
+      // (one tab in the Tab order, the one shown; ← and → go to the others, as tabs do)
+      b.tabIndex = k === shown ? 0 : -1;
+      b.addEventListener('click', () => { if (k === shown) return; this.pageTab.set(key, k); this.shownKey = ''; this.refresh(); this.page.querySelector<HTMLElement>(`.si-pagetab[data-tab="${k}"]`)?.focus(); });
+      b.addEventListener('keydown', (e) => {
+        const at = tabs.findIndex(([x]) => x === k);
+        const to = e.key === 'ArrowRight' ? at + 1 : e.key === 'ArrowLeft' ? at - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -2;
+        if (to === -2) return;
+        e.preventDefault();
+        const next = tabs[(to + tabs.length) % tabs.length][0];
+        strip.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.click();
+      });
       strip.append(b);
     }
     out.append(strip);
@@ -5188,14 +5202,19 @@ export class SiMode {
     const tidy = (ids: string[]): string[] => { const t = ids.map((x) => x.trim()); while (t.length && !t[t.length - 1]) t.pop(); return t; };
     const saved = groups.map((g) => tidy(g.ids));
     const same = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x, j) => x === b[j]);
-    const body = idTableBody(groups, {
+    // eslint-disable-next-line prefer-const
+    let body: ReturnType<typeof idTableBody>;
+    body = idTableBody(groups, {
       onChange: (tables) => {
         const changed = sections.map((s, i) => [s.id, i, tables[i]] as const).filter(([, i, ids]) => !same(saved[i], ids));
         if (!changed.length) return;
         for (const [, i, ids] of changed) saved[i] = ids;
-        void this.act(async () => { for (const [id, , ids] of changed) await p.setIdTable(id, ids); }, false, undefined, undefined, 'ID Table');
+        // (then the warnings of the IDs as saved now)
+        void this.act(async () => { for (const [id, , ids] of changed) await p.setIdTable(id, ids); }, false, undefined, undefined, 'ID Table').then(() => body.repaint());
       },
     });
+    // (an ID typed but not yet left is saved with everything else: a save, a compile)
+    this.flushers.push(body.flush);
     card.append(body.el);
     out.append(card);
   }
@@ -5208,8 +5227,9 @@ export class SiMode {
     addInfo(h, 'The fields a new compound page of this section gets, in this order (▲ and ▼). Use by default: new pages get it. Required: it counts toward a page being complete. Insert ▸ Field… adds a field to one compound; Project ▸ Apply Section Fields gives these to the compounds already there.');
     card.append(h);
     const body = fieldsBody(defaultFieldsOf(s), {
+      spare: spareFieldsOf(s.data),
       addCustom: (have) => this.askCustomField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')),
-      onChange: (entries) => void this.act(() => p.setDefaultFields(s.id, entries), false, undefined, undefined, 'Default Fields'),
+      onChange: (entries, spare) => void this.act(() => p.setDefaultFields(s.id, entries, spare), false, undefined, undefined, 'Default Fields'),
     });
     card.append(body.el);
     out.append(card);
@@ -5223,12 +5243,16 @@ export class SiMode {
     addInfo(h, 'The fields a new Data section starts with, in this order; each section keeps its own list after that (its Default Fields tab). Use by default: new compound pages get it. Required: it counts toward a page being complete. Apply to Every Data Section gives this list to the sections already there.');
     card.append(h);
     const body = fieldsBody(projectDefaultFieldsOf(p.settings), {
+      spare: spareFieldsOf(p.settings),
       addCustom: (have) => this.askCustomField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')),
-      onChange: (entries) => void this.act(() => p.setProjectDefaultFields(entries, false), false, undefined, undefined, 'Default Fields'),
+      onChange: (entries, spare) => void this.act(() => p.setProjectDefaultFields(entries, false, spare), false, undefined, undefined, 'Default Fields'),
       applyAll: (entries) => {
         if (!p.dataSections.length) { this.host.flash('The project has no Data sections yet.'); return; }
-        void this.act(() => p.setProjectDefaultFields(entries, true), false, undefined, undefined, 'Apply to Every Data Section')
-          .then(() => this.host.flash(`Every Data section (${p.dataSections.length}) has this list of fields now.`));
+        const want = JSON.stringify(entries);
+        void this.act(() => p.setProjectDefaultFields(entries, true, body.spare()), false, undefined, undefined, 'Apply to Every Data Section').then(() => {
+          // (said only when it was saved: a change that failed has said why already)
+          if (this.project === p && p.dataSections.every((s) => JSON.stringify(defaultFieldsOf(s)) === want)) this.host.flash(`Every Data section (${p.dataSections.length}) has this list of fields now.`);
+        });
       },
     });
     card.append(body.el);
@@ -6592,7 +6616,7 @@ export class SiMode {
           if (got) {
             await this.act(() => p.setDefaultFields(data.id, [...entries, { ...got, required: false }]));
             // (not when it could not be saved: the reason is on the screen)
-            if (defaultFieldsOf(data).some((e) => e.key === got.key)) this.host.flash('Added to the section’s Default Fields (its button on the Dashboard).');
+            if (defaultFieldsOf(data).some((e) => e.key === got.key)) this.host.flash('Added to the section’s Default Fields (its tab on the section’s page).');
           }
           return;
         }
@@ -6885,7 +6909,8 @@ export class SiMode {
     ], { ok: 'Add' });
     if (!own || !own.label.trim()) return null;
     const label = own.label.trim();
-    if (haveLabels.some((x) => x.trim().toLowerCase() === label.toLowerCase())) { this.host.flash('There is a field with that name already.'); return null; }
+    // (a custom name is never one of the built-in fields' names either: two fields called Yield can't be told apart)
+    if ([...haveLabels, ...[...ALL_FIELDS.values()].map((d) => d.label)].some((x) => x.trim().toLowerCase() === label.toLowerCase())) { this.host.flash('There is a field with that name already.'); return null; }
     // (the key is made from the letters and digits of the name; a name with none, or one that makes a key a field has already, gets a number after it)
     const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);
     const base = slug || 'field';

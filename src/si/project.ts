@@ -165,6 +165,18 @@ export const projectDefaultFieldsOf = (settings: Json): FieldEntry[] => {
   if (!Array.isArray(own)) return cloneJson(DEFAULT_SECTION_FIELDS) as FieldEntry[];
   return cloneJson(own.filter((e): e is FieldEntry => isObj(e) && typeof e.key === 'string' && !!e.key)) as FieldEntry[];
 };
+/**
+ * Custom fields taken off a list of default fields, kept so they can be ticked again (Chemweave's
+ * key `spare_fields`, on a Data section or in the project's settings).
+ */
+export const spareFieldsOf = (holder: Json): FieldEntry[] => {
+  const own = holder.spare_fields;
+  return Array.isArray(own) ? (cloneJson(own.filter((e) => isObj(e) && typeof e.key === 'string' && !!e.key && isObj(e.custom))) as FieldEntry[]) : [];
+};
+const storeSpare = (holder: Json, spare: FieldEntry[] | undefined): void => {
+  if (!spare) return;
+  if (spare.length) holder.spare_fields = cloneJson(spare); else delete holder.spare_fields;
+};
 /** Every compound of a Data section in order (those of its scheme pages too): IDs follow this order. */
 export const compoundsOf = (s: SiSection): SiCompound[] => s.items.flatMap((i) => (i.kind === 'scheme' ? i.children : [i]));
 
@@ -1158,10 +1170,12 @@ export class SiProject {
     await this.saveSection(s);
   }
 
-  async setDefaultFields(sectionId: string, entries: FieldEntry[]): Promise<void> {
+  /** `spare`: the custom fields not used, kept to be ticked again (left as they are when not given). */
+  async setDefaultFields(sectionId: string, entries: FieldEntry[], spare?: FieldEntry[]): Promise<void> {
     this.checkWritable();
     const s = this.dataSection(sectionId);
     s.data.default_fields = cloneJson(entries);
+    storeSpare(s.data, spare);
     await this.saveSection(s);
   }
 
@@ -1169,9 +1183,10 @@ export class SiProject {
    * The fields new Data sections start with; `everySection`: every Data section gets the list now
    * as well (each still keeps its own list from then on). Saved together, as one change.
    */
-  async setProjectDefaultFields(entries: FieldEntry[], everySection: boolean): Promise<void> {
+  async setProjectDefaultFields(entries: FieldEntry[], everySection: boolean, spare?: FieldEntry[]): Promise<void> {
     this.checkWritable();
     this.settings.default_fields = cloneJson(entries);
+    storeSpare(this.settings, spare);
     if (everySection) for (const s of this.dataSections) { s.data.default_fields = cloneJson(entries); await this.saveSection(s); }
     await this.saveSettings();
   }

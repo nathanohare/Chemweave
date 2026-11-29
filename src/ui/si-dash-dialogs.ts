@@ -1,13 +1,12 @@
-// What the buttons in a dashboard's header open (SI Project tab): the ID table of a Data section,
-// or of every Data section on the project's Dashboard, and the default fields, a section's or the
-// project's. Each is edited in its window and saved when the window is, as one step of Undo.
+// The editors on the tabs of a Data section's page and of the project's Dashboard (SI Project
+// tab): the ID table of a Data section (or of every one), and the default fields, a section's or
+// the project's. Each change is given to the page as it is made; the page saves it.
 
 import { patternIds, type IdPattern } from '../si/compound-ids';
 import { CORE_FIELDS, LIBRARY_FIELDS, fieldDef, type FieldEntry } from '../si/fields';
 import { MENTION } from '../si/markup';
 import { ask } from './ask';
 import { fieldLabelNodes } from './field-label';
-import { MentionTip, type MentionInfo } from './si-mention-tip';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -16,9 +15,9 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
   return e;
 };
 
-/** One Data section's ID table in the window. */
+/** One Data section's ID table in the editor. */
 export interface IdGroup {
-  /** Its heading (the project's window: the section's name; '' for none). */
+  /** Its heading (the project's ID Tables: the section's name; '' for none). */
   title: string;
   ids: string[];
   /** Who has each row: the compound's name (and its Manual ID), '' when no compound has it yet. */
@@ -42,8 +41,6 @@ export async function askPatternIds(count: number): Promise<{ ids: string[] } | 
 }
 
 export interface IdTableOptions {
-  /** A tooltip of its own for a compound's name (its structure): for a window, over the page and its own tooltip. On a page, the page's shows it. */
-  tip?: (compoundId: string) => MentionInfo | null;
   /** Fill from Pattern's question (askPatternIds; a test gives its own answer). */
   pattern?: (count: number) => Promise<{ ids: string[] } | { problem: string } | null>;
   /** Each change made (an ID typed and left, a row moved, put in or taken out, a pattern): the tables as `read()` gives them. */
@@ -56,7 +53,7 @@ export interface IdTableOptions {
  * where they are: an ID moved, put in or taken out changes which compound has which ID. `read()`
  * gives each group's IDs, trimmed, with the empty rows at the end left off.
  */
-export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el: HTMLElement; read(): string[][] } {
+export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el: HTMLElement; read(): string[][]; flush(): void; repaint(): void } {
   const box = el('div', 'si-iddlg');
   const ids = groups.map((g) => g.ids.slice());
   const grids: HTMLElement[] = [];
@@ -66,7 +63,13 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
     while (out.length && !out[out.length - 1]) out.pop();
     return out;
   });
-  const changed = (): void => opts.onChange?.(read());
+  /** The tables as last given to the page (what the warnings are about). */
+  let committed = groups.map((g) => g.ids.map((x) => x.trim()));
+  const changed = (): void => { committed = read(); opts.onChange?.(committed); };
+  /** Shows the warnings again (after the page has checked the IDs saved). */
+  const repaint = (): void => grids.forEach((grid, g) => {
+    for (const r of grid.querySelectorAll<HTMLElement>('.si-idrow')) r.lastElementChild!.replaceWith(chipOf(g, Number(r.dataset.row)));
+  });
   // the commands, over the tables
   const bar = el('div', 'si-iddlg-bar');
   const cmd = (label: string, tip: string, run: () => void | Promise<void>): HTMLButtonElement => {
@@ -105,10 +108,15 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
   });
   bar.append(problem);
   box.append(bar);
+  const tips = new Map([insertBtn, deleteBtn, fillBtn].map((b) => [b, b.title]));
+  /** A button turned off says why in its tooltip (S15). */
+  const able = (b: HTMLButtonElement, on: boolean, why: string): void => { b.disabled = !on; b.title = on ? tips.get(b)! : why; };
   const enable = (): void => {
-    insertBtn.disabled = deleteBtn.disabled = !cur;
+    const why = 'Click a row first (its ID box)';
+    able(insertBtn, !!cur, why);
+    able(deleteBtn, !!cur, why);
     // (with one table there is only one to fill)
-    fillBtn.disabled = !cur && groups.length > 1;
+    able(fillBtn, !!cur || groups.length <= 1, 'Click a row of the table to fill first');
   };
   const pad = (g: number, n: number): void => { while (ids[g].length < n) ids[g].push(''); };
   const move = (g: number, from: number, to: number): void => {
@@ -120,71 +128,79 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
     changed();
   };
   const inputsOf = (g: number): HTMLInputElement[] => [...grids[g].querySelectorAll<HTMLInputElement>('input')];
-  /** Draws a table again from its IDs, with the keys in row `focus` (none: where they were). */
-  const draw = (g: number, focus?: number): void => {
+  /** A row's warning chip: the report's warning about the ID saved in that row, while the row still has it. */
+  const chipOf = (g: number, i: number): HTMLElement => {
+    const v = (ids[g][i] ?? '').trim();
+    const warn = v === (committed[g][i] ?? '') ? groups[g].warn(i) : '';
+    return warn ? el('span', 'si-chip warn', warn) : el('span', 'si-idwarn');
+  };
+  /** Row `i` of table `g`, put at the end of its grid. */
+  const addRow = (g: number, i: number): void => {
     const grp = groups[g];
     const grid = grids[g];
-    grid.replaceChildren();
-    const n = Math.max(ids[g].length + 1, grp.who.length, 3);
-    for (let i = 0; i < n; i++) {
-      const input = el('input');
-      input.value = ids[g][i] ?? '';
-      input.setAttribute('aria-label', `${grp.title ? `${grp.title}: ` : ''}ID for row ${i + 1}`);
-      input.addEventListener('focus', () => { cur = { g, i }; enable(); });
-      input.addEventListener('input', () => {
-        pad(g, i + 1);
-        ids[g][i] = input.value;
-        // (typing in the last row gives one more empty row under it)
-        if (i === grid.querySelectorAll('input').length - 1 && input.value.trim()) {
-          const at = input.selectionStart;
-          draw(g, i);
-          const again = inputsOf(g)[i];
-          again.setSelectionRange(at, at);
-        }
-      });
-      // (a typed ID counts once it is left, or Enter is pressed)
-      input.addEventListener('change', changed);
-      input.addEventListener('keydown', (e) => {
-        if (e.isComposing) return;
-        // (Alt+↑/↓ moves the row's ID, as a drag of its handle does)
-        if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); move(g, i, i + (e.key === 'ArrowUp' ? -1 : 1)); return; }
-        // (Enter goes to the next row, as in a spreadsheet's column, rather than saving the window; Shift+Enter goes back)
-        if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey) return;
-        e.preventDefault();
-        const at = i + (e.shiftKey ? -1 : 1);
-        if (at < 0) return;
-        if (at >= inputsOf(g).length) { pad(g, at); draw(g, at); return; }
-        const next = inputsOf(g)[at];
-        next.focus();
-        next.select();
-      });
-      const grip = el('span', 'si-idgrip', '⠿');
-      grip.title = 'Drag to move this ID to another row (or Alt+↑ and Alt+↓)';
-      grip.setAttribute('aria-hidden', 'true');
-      grip.addEventListener('pointerdown', (e) => dragFrom(e, g, i));
-      const who = el('span', 'si-idwho', grp.who[i] ?? '');
-      const c = grp.compounds?.[i];
-      // (marked as a compound's mention: the page's tooltip, or the one made below, shows its structure)
-      if (c) { who.classList.add('si-mention'); who.dataset.ref = MENTION + c; }
-      // (a warning is about the ID saved in that row: shown while the row still has it)
-      const warn = (ids[g][i] ?? '') === (grp.ids[i] ?? '') ? grp.warn(i) : '';
-      const r = el('div', 'si-idrow');
-      r.append(grip, el('span', 'si-rown', String(i + 1)), input, who, warn ? el('span', 'si-chip warn', warn) : el('span'));
-      grid.append(r);
-    }
+    const input = el('input');
+    input.value = ids[g][i] ?? '';
+    input.setAttribute('aria-label', `${grp.title ? `${grp.title}: ` : ''}ID for row ${i + 1}`);
+    input.addEventListener('focus', () => { cur = { g, i }; enable(); });
+    input.addEventListener('input', () => {
+      pad(g, i + 1);
+      ids[g][i] = input.value;
+      // (typing in the last row gives one more empty row under it; the row typed in stays as it is)
+      if (!e_composing && i === inputsOf(g).length - 1 && input.value.trim()) addRow(g, i + 1);
+    });
+    let e_composing = false;
+    input.addEventListener('compositionstart', () => { e_composing = true; });
+    input.addEventListener('compositionend', () => { e_composing = false; input.dispatchEvent(new Event('input')); });
+    // (a typed ID counts once it is left, or Enter is pressed; the page saves only what differs)
+    input.addEventListener('blur', changed);
+    input.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      // (Alt+↑/↓ moves the row's ID, as a drag of its handle does)
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); move(g, i, i + (e.key === 'ArrowUp' ? -1 : 1)); return; }
+      // (Enter goes to the next row, as in a spreadsheet's column, rather than leaving the table; Shift+Enter goes back)
+      if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      changed();
+      const at = i + (e.shiftKey ? -1 : 1);
+      if (at < 0) return;
+      if (at >= inputsOf(g).length) { pad(g, at); addRow(g, at); }
+      const next = inputsOf(g)[at];
+      next.focus();
+      next.select();
+    });
+    const grip = el('span', 'si-idgrip', '⠿');
+    grip.title = 'Drag to move this ID to another row (or Alt+↑ and Alt+↓)';
+    grip.setAttribute('aria-hidden', 'true');
+    grip.addEventListener('pointerdown', (e) => dragFrom(e, g, i));
+    const who = el('span', 'si-idwho', grp.who[i] ?? '');
+    const c = grp.compounds?.[i];
+    // (marked as a compound's mention: the page's tooltip shows its structure)
+    if (c) { who.classList.add('si-mention'); who.dataset.ref = MENTION + c; }
+    const r = el('div', 'si-idrow');
+    r.dataset.row = String(i);
+    r.append(grip, el('span', 'si-rown', String(i + 1)), input, who, chipOf(g, i));
+    grid.append(r);
+  };
+  /** Draws a table again from its IDs, with the keys in row `focus` (none: where they were). */
+  const draw = (g: number, focus?: number): void => {
+    grids[g].replaceChildren();
+    const n = Math.max(ids[g].length + 1, groups[g].who.length, 3);
+    for (let i = 0; i < n; i++) addRow(g, i);
     if (focus !== undefined) {
-      const f = inputsOf(g)[Math.min(focus, n - 1)];
-      f.focus();
-      cur = { g, i: Math.min(focus, n - 1) };
+      const at = Math.min(focus, n - 1);
+      inputsOf(g)[at].focus();
+      cur = { g, i: at };
     }
     enable();
   };
   /** A row's handle pressed: the row under the pointer when it is let go gets the ID. */
   const dragFrom = (e: PointerEvent, g: number, from: number): void => {
     if (e.button !== 0) return;
+    const rows = inputsOf(g);
+    // (not in a locked table: a project open read-only)
+    if (rows[from]?.disabled) return;
     e.preventDefault();
     const grip = e.currentTarget as HTMLElement;
-    const rows = inputsOf(g);
     let to = from;
     const mark = (): void => rows.forEach((x, k) => {
       x.classList.toggle('si-iddrop-above', k === to && to < from);
@@ -192,11 +208,11 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
     });
     const at = (y: number): number => {
       const k = rows.findIndex((x) => { const r = x.getBoundingClientRect(); return y < r.top + r.height / 2; });
-      // (above a row's middle: that row; past the last: the last)
-      const over = k < 0 ? rows.length - 1 : k;
-      return over > from ? Math.max(from, over - 1) : over;
+      // (the gap the pointer is in: above a row's middle, before that row; past the last row's middle, after it)
+      const gap = k < 0 ? rows.length : k;
+      return gap > from ? gap - 1 : gap;
     };
-    try { grip.setPointerCapture(e.pointerId); } catch { /* (no pointer capture: the moves still come while the button is down over the window) */ }
+    try { grip.setPointerCapture(e.pointerId); } catch { /* (no pointer capture: the moves still come while the button is down over the page) */ }
     grip.classList.add('si-idgrip-moving');
     const moved = (ev: PointerEvent): void => { to = at(ev.clientY); mark(); };
     const done = (ev: PointerEvent): void => {
@@ -219,12 +235,9 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
     box.append(grid);
     draw(gi);
   });
-  if (opts.tip) {
-    // (in the window, so it shows over it)
-    const tip = new MentionTip(box, opts.tip);
-    box.append(tip.el);
-  }
-  return { el: box, read };
+  /** Gives what was typed but not yet left to the page (before a save). */
+  const flush = changed;
+  return { el: box, read, flush, repaint };
 }
 
 /**
@@ -236,24 +249,28 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
 export interface FieldsOptions {
   /** Asks for a field of the person's own (null: canceled). */
   addCustom(have: FieldEntry[]): Promise<FieldEntry | null>;
-  /** Each change made: the fields used, in order, as `read()` gives them. */
-  onChange?: (entries: FieldEntry[]) => void;
+  /** Custom fields not used now, kept so they can be ticked again (they are listed after the others). */
+  spare?: FieldEntry[];
+  /** Each change made: the fields used, in order, as `read()` gives them, and the custom fields not used. */
+  onChange?: (entries: FieldEntry[], spare: FieldEntry[]) => void;
   /** The project's list: Apply to Every Data Section gives the list shown to every Data section. */
   applyAll?: (entries: FieldEntry[]) => void;
 }
 
-export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HTMLElement; read(): FieldEntry[] } {
+export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HTMLElement; read(): FieldEntry[]; spare(): FieldEntry[] } {
   type Row = { e: FieldEntry; use: boolean };
   const known = new Set(entries.map((e) => e.key));
   let list: Row[] = [
     ...entries.map((e) => ({ e: { ...e, required: !!e.required }, use: true })),
     ...[...CORE_FIELDS, ...LIBRARY_FIELDS].filter((f) => !known.has(f.key)).map((f) => ({ e: { key: f.key, required: false }, use: false })),
+    ...(opts.spare ?? []).filter((e) => e.custom && !known.has(e.key)).map((e) => ({ e: { ...e, required: false }, use: false })),
   ];
   const box = el('div', 'si-fielddlg');
   const rows = el('div', 'si-fieldgrid');
   const used = (): Row[] => list.filter((r) => r.use);
   const read = (): FieldEntry[] => used().map((r) => ({ ...r.e }));
-  const changed = (): void => opts.onChange?.(read());
+  const spare = (): FieldEntry[] => list.filter((r) => !r.use && r.e.custom).map((r) => ({ key: r.e.key, custom: { ...r.e.custom } }));
+  const changed = (): void => opts.onChange?.(read(), spare());
   /** Puts a row where it goes (the end of the used ones, or the top of the rest), then draws again with the keys on `focusKey`'s `part`. */
   const place = (row: Row): void => {
     list = list.filter((r) => r !== row);
@@ -263,7 +280,7 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
   const draw = (focusKey = '', part = ''): void => {
     rows.replaceChildren();
     const head = (t: string, cls = ''): HTMLElement => el('span', 'si-fieldgrid-h' + (cls ? ' ' + cls : ''), t);
-    rows.append(head('Field'), head('Use', 'c'), head('Required', 'c'), head(''));
+    rows.append(head('Field'), head('Use by Default', 'c'), head('Required', 'c'), head(''));
     const n = used().length;
     list.forEach((row, i) => {
       const label = fieldDef(row.e)?.label ?? row.e.custom?.label ?? row.e.key;
@@ -279,7 +296,7 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
         b.setAttribute('aria-label', `${label}: ${tip}`);
         return b;
       };
-      const use = check('use', row.use, 'Use by default');
+      const use = check('use', row.use, 'Use by Default');
       const req = check('required', !!row.e.required, 'Required');
       use.addEventListener('change', () => {
         row.use = use.checked;
@@ -344,5 +361,5 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
     more.append(all);
   }
   box.append(more, rows);
-  return { el: box, read };
+  return { el: box, read, spare };
 }

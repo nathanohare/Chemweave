@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { MemoryFolder } from '../src/si/folder';
-import { SiProject, defaultFieldsOf, projectDefaultFieldsOf } from '../src/si/project';
+import { SiProject, defaultFieldsOf, projectDefaultFieldsOf, spareFieldsOf } from '../src/si/project';
 import { DEFAULT_SECTION_FIELDS, type FieldEntry } from '../src/si/fields';
 import { fieldsBody, idTableBody } from '../src/ui/si-dash-dialogs';
 import { pinDashHeads } from '../src/ui/si-dashboard';
@@ -99,7 +99,7 @@ describe('the ID table editor', () => {
     const b0 = boxes(body.el)[0];
     type(b0, '2a');
     expect(seen.length).toBe(2);
-    b0.dispatchEvent(new Event('change'));
+    b0.dispatchEvent(new Event('blur'));
     expect(seen.at(-1)).toEqual([['2a', '1b', '1c']]);
     body.el.remove();
   });
@@ -150,10 +150,70 @@ describe('the ID table editor', () => {
   });
 });
 
+describe('the ID table editor saves', () => {
+  it('a typed ID once it is left, once, and typing in the last row adds a row without drawing again', () => {
+    const seen: string[][][] = [];
+    const body = idTableBody([{ title: '', ids: ['1a'], who: [], warn: () => '' }], { onChange: (t) => seen.push(t) });
+    document.body.append(body.el);
+    const last = [...body.el.querySelectorAll('input')].at(-1)!;
+    last.focus();
+    type(last, '1');
+    type(last, '1c');
+    // (the same input is still there, one more row under it, nothing saved while typing)
+    expect(body.el.contains(last)).toBe(true);
+    expect(body.el.querySelectorAll('input').length).toBe(4);
+    expect(seen.length).toBe(0);
+    last.blur();
+    expect(seen).toEqual([[['1a', '', '1c']]]);
+    body.el.remove();
+  });
+
+  it('a typed ID not yet left, when the page asks (before a save or a command)', () => {
+    const seen: string[][][] = [];
+    const body = idTableBody([{ title: '', ids: ['1a'], who: [], warn: () => '' }], { onChange: (t) => seen.push(t) });
+    type(body.el.querySelectorAll('input')[1], '1b');
+    body.flush();
+    expect(seen).toEqual([[['1a', '1b']]]);
+  });
+
+  it('Alt+↓ moves a row’s ID down, as one change', () => {
+    const seen: string[][][] = [];
+    const body = idTableBody([{ title: '', ids: ['1a', '1b', '1c'], who: [], warn: () => '' }], { onChange: (t) => seen.push(t) });
+    document.body.append(body.el);
+    body.el.querySelectorAll('input')[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }));
+    expect(seen.at(-1)).toEqual([['1b', '1a', '1c']]);
+    body.el.remove();
+  });
+
+  it('a drag of a row’s handle drops it in the gap under the pointer, past the last row too, and not when locked', () => {
+    const seen: string[][][] = [];
+    const body = idTableBody([{ title: '', ids: ['1a', '1b', '1c'], who: [], warn: () => '' }], { onChange: (t) => seen.push(t) });
+    document.body.append(body.el);
+    const inputs = [...body.el.querySelectorAll('input')];
+    // (rows 20 px high from the top: the middles at 10, 30, 50, 70)
+    inputs.forEach((x, k) => { x.getBoundingClientRect = () => ({ top: k * 20, height: 20, bottom: k * 20 + 20, left: 0, right: 0, width: 0, x: 0, y: k * 20, toJSON: () => ({}) }) as DOMRect; });
+    const drag = (row: number, y: number): void => {
+      const grip = body.el.querySelectorAll<HTMLElement>('.si-idgrip')[row];
+      const ev = (t: string, clientY: number): Event => Object.assign(new MouseEvent(t, { button: 0, clientY, bubbles: true, cancelable: true }), { pointerId: 1 });
+      grip.dispatchEvent(ev('pointerdown', 0));
+      grip.dispatchEvent(ev('pointermove', y));
+      grip.dispatchEvent(ev('pointerup', y));
+    };
+    // (the first row dropped below the third row's middle: it goes after it)
+    drag(0, 55);
+    expect(seen.at(-1)).toEqual([['1b', '1c', '1a']]);
+    const n = seen.length;
+    for (const x of body.el.querySelectorAll('input')) x.disabled = true;
+    drag(0, 55);
+    expect(seen.length).toBe(n);
+    body.el.remove();
+  });
+});
+
 describe('the Default Fields editor', () => {
   const start: FieldEntry[] = [{ key: 'name', required: false }, { key: 'yield', required: true }, { key: 'nmr', required: true }];
   const rowsOf = (el: HTMLElement): string[] => [...el.querySelectorAll('.si-fieldgrid-name')].map((n) => n.textContent ?? '');
-  const box = (el: HTMLElement, field: string, part: 'use' | 'required'): HTMLInputElement => el.querySelector<HTMLInputElement>(`input[aria-label="${field}: ${part === 'use' ? 'Use by default' : 'Required'}"]`)!;
+  const box = (el: HTMLElement, field: string, part: 'use' | 'required'): HTMLInputElement => el.querySelector<HTMLInputElement>(`input[aria-label="${field}: ${part === 'use' ? 'Use by Default' : 'Required'}"]`)!;
   const arrow = (el: HTMLElement, field: string, which: 'Move Up' | 'Move Down'): HTMLButtonElement => el.querySelector<HTMLButtonElement>(`button[aria-label="${field}: ${which}"]`)!;
   const click = (b: HTMLInputElement, on: boolean): void => { b.checked = on; b.dispatchEvent(new Event('change')); };
 
@@ -214,6 +274,22 @@ describe('the Default Fields editor', () => {
     expect(rowsOf(body.el)[3]).toBe('Purity (custom)');
   });
 
+  it('a custom field not used is kept, as a spare, and listed again', () => {
+    const purity: FieldEntry = { key: 'custom_purity', custom: { label: 'Purity', type: 'short_text' } };
+    const seen: FieldEntry[][] = [];
+    const body = fieldsBody([...start, { ...purity, required: false }], { addCustom: async () => null, onChange: (_e, spare) => seen.push(spare) });
+    click(box(body.el, 'Purity', 'use'), false);
+    expect(seen.at(-1)).toEqual([purity]);
+    expect(body.read().map((e) => e.key)).toEqual(['name', 'yield', 'nmr']);
+    // (drawn again from what was saved, it is still there, not used)
+    const again = fieldsBody(body.read(), { addCustom: async () => null, spare: body.spare() });
+    expect(rowsOf(again.el)).toContain('Purity (custom)');
+    expect(box(again.el, 'Purity', 'use').checked).toBe(false);
+    click(box(again.el, 'Purity', 'use'), true);
+    expect(again.read().at(-1)?.key).toBe('custom_purity');
+    expect(again.spare()).toEqual([]);
+  });
+
   it('the project’s editor has Apply to Every Data Section', () => {
     let applied: FieldEntry[] | null = null;
     const body = fieldsBody(start, { addCustom: async () => null, applyAll: (e) => { applied = e; } });
@@ -250,6 +326,23 @@ describe('the project’s Default Fields', () => {
     for (const s of again.dataSections) expect(defaultFieldsOf(s)).toEqual([{ key: 'yield', required: true }]);
     const third = await SiProject.open(f);
     for (const s of third.dataSections) expect(defaultFieldsOf(s)).toEqual([{ key: 'yield', required: true }]);
+  });
+});
+
+describe('spare custom fields', () => {
+  it('are kept with the section and the project, and read again', async () => {
+    const f = exampleFolder();
+    const p = await SiProject.open(f);
+    const s = p.dataSections[0];
+    const purity: FieldEntry = { key: 'custom_purity', custom: { label: 'Purity', type: 'short_text' } };
+    await p.setDefaultFields(s.id, [{ key: 'name', required: true }], [purity]);
+    await p.setProjectDefaultFields([{ key: 'name', required: true }], false, [purity]);
+    const again = await SiProject.open(f);
+    expect(spareFieldsOf(again.dataSection(s.id).data)).toEqual([purity]);
+    expect(spareFieldsOf(again.settings)).toEqual([purity]);
+    // (none left: the key goes)
+    await again.setDefaultFields(s.id, [{ key: 'name', required: true }], []);
+    expect('spare_fields' in again.dataSection(s.id).data).toBe(false);
   });
 });
 
