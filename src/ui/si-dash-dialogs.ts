@@ -333,6 +333,7 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
         b.addEventListener('keydown', (e) => {
           if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
           e.preventDefault();
+          e.stopPropagation();
           pick(row.e.key);
           // (the keys stay on the box, in the row's new place)
           moveSel(e.key === 'ArrowUp' ? -1 : 1, part);
@@ -380,6 +381,13 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
     // (the field selected keeps its place: the button is not focused by a mouse press)
     b.addEventListener('mousedown', (e) => e.preventDefault());
     b.addEventListener('click', () => moveSel(by));
+    // (Alt+↑/↓ here moves the selected field too, never the page's own Move Up and Move Down)
+    b.addEventListener('keydown', (e) => {
+      if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      moveSel(e.key === 'ArrowUp' ? -1 : 1);
+    });
   }
   const addBtn = el('button', 'si-btn', 'Add Custom Field…');
   addBtn.type = 'button';

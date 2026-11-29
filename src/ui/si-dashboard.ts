@@ -264,11 +264,6 @@ export function sectionDashboard(o: GridOptions, waiting: boolean): HTMLElement 
 }
 
 /**
- * Keep the column headers of the dashboards in `scroller` in sight while it scrolls: a grid is
- * as tall as its rows (the page scrolls, not the grid), so its headers can't simply stick to the
- * top of their own box; they are moved down with the page instead, until the grid's end.
- */
-/**
  * The grid with a second sideways scroll bar over it: the grid is as tall as its rows, so its own
  * scroll bar is at its foot, often far below. The two move together; the top one shows only
  * while the grid is wider than its box.
@@ -301,13 +296,19 @@ export function withTopScrollbar(wrap: HTMLElement, table: HTMLElement): HTMLEle
   follow(wrap, top);
   top.hidden = true;
   if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(size);
+    // (let go once the grid is drawn again: the old one is out of the page)
+    const ro = new ResizeObserver(() => { if (!box.isConnected) { ro.disconnect(); return; } size(); });
     ro.observe(table);
     ro.observe(wrap);
   }
   return box;
 }
 
+/**
+ * Keep the column headers of the dashboards in `scroller` in sight while it scrolls: a grid is
+ * as tall as its rows (the page scrolls, not the grid), so its headers can't simply stick to the
+ * top of their own box; they are moved down with the page instead, until the grid's end.
+ */
 export function pinDashHeads(scroller: HTMLElement): void {
   const tables = scroller.querySelectorAll<HTMLTableElement>('table.si-dash');
   // (most pages have no dashboard: no layout is read for them)

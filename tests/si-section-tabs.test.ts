@@ -268,6 +268,18 @@ describe('the Default Fields editor', () => {
     expect([...body.el.querySelectorAll('button')].find((b) => b.textContent === 'Add Custom Field…')!.disabled).toBe(true);
   });
 
+  it('Alt+↑ on the ▲ button moves the selected field, and goes no further than the editor', () => {
+    const body = fieldsBody(start, { addCustom: async () => null });
+    let leaked = false;
+    const outer = document.createElement('div');
+    outer.append(body.el);
+    outer.addEventListener('keydown', () => { leaked = true; });
+    pick(body.el, 'Yield');
+    arrow(body.el, 'Move Up').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+    expect(body.read().map((e) => e.key)).toEqual(['yield', 'name', 'nmr']);
+    expect(leaked).toBe(false);
+  });
+
   it('an arrow off at the end of the list says why', () => {
     const body = fieldsBody(start, { addCustom: async () => null });
     pick(body.el, 'Name');
