@@ -5,7 +5,9 @@ import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
-import { genericSites, combinations, buildVariant, copyVariant, splitChoices, gridPlaces, notElements, validPick } from '../src/chem/markush';
+import { genericSites, combinations, buildVariant, copyVariant, drawCopies, splitChoices, gridPlaces, notElements, validPick } from '../src/chem/markush';
+import { POINTS, type Measure } from '../src/editor/arrange';
+import { structureBox } from '../src/editor/attached';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -514,5 +516,42 @@ describe('Expand Generic Structure: review cases', () => {
       }
       expect(v.bondBetween(at, me)).toBeDefined();
     }
+  });
+  /** A measure that gives every labelled atom a box `half` points each side of it, as a long label takes. */
+  const wide = (half: number): Measure => ({
+    atomBoxes: (a) => (a.label ? [{ x1: a.x - half, y1: a.y - 5, x2: a.x + half, y2: a.y + 5 }] : []),
+    captionBox: (c) => ({ x1: c.x, y1: c.y, x2: c.x, y2: c.y }),
+  });
+
+  it('leaves room for long labels between neighbouring copies', () => {
+    // benzene C6H6 (PubChem CID 241) with R at one carbon, made as tert-butyl benzoate (R = CO2tBu, a long
+    // label) and toluene (R = Me): copies are side by side, so the long label must not run into its neighbour
+    const doc = sub('R');
+    const sites = genericSites(doc, doc.atoms.keys());
+    const variants = [['CO2tBu'], ['Me'], ['CO2tBu']].map((p) => buildVariant(doc, doc.atoms.keys(), sites, p));
+    const m = wide(60);
+    let made: number[][] = [];
+    doc.edit('c', () => { made = drawCopies(doc, variants, { right: 40, top: -20 }, L, () => m); });
+    const boxes = made.map((a) => structureBox(doc, new Set(a), m)!);
+    expect(boxes).toHaveLength(3);
+    // (a grid of two columns: the first two share a row)
+    expect(boxes[1].x1).toBeGreaterThan(boxes[0].x2);
+    for (const b of boxes) expect(b.x1).toBeGreaterThan(40);
+    // copies are still all there, once each
+    expect(made.every((a) => a.length === 7)).toBe(true);
+  });
+
+  it('places copies of plain structures as before (atom positions only)', () => {
+    const doc = sub('R');
+    const sites = genericSites(doc, doc.atoms.keys());
+    const variants = [['Me'], ['Et']].map((p) => buildVariant(doc, doc.atoms.keys(), sites, p));
+    let made: number[][] = [];
+    doc.edit('c', () => { made = drawCopies(doc, variants, { right: 40, top: 0 }, L, () => POINTS); });
+    const box = (a: number[]) => ({ x0: Math.min(...a.map((id) => doc.atoms.get(id)!.x)), x1: Math.max(...a.map((id) => doc.atoms.get(id)!.x)), y0: Math.min(...a.map((id) => doc.atoms.get(id)!.y)) });
+    const b = made.map(box);
+    const w = Math.max(...b.map((x) => x.x1 - x.x0));
+    // the grid: the first at right + 4 bond lengths, the next a width and 2.5 bond lengths on, both from the top
+    expect(b[0].x0).toBeCloseTo(40 + L * 4 + (w - (b[0].x1 - b[0].x0)) / 2, 6);
+    expect(b[1].x0 - b[0].x0).toBeCloseTo(w + L * 2.5 + (w - (b[1].x1 - b[1].x0)) / 2 - (w - (b[0].x1 - b[0].x0)) / 2, 6);
   });
 });
