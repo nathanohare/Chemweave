@@ -855,7 +855,7 @@ class Reader {
   private artContents(shapes: { part: Part; el: Element }[], clrMap?: Record<string, string>): Contents {
     const doc = new Doc();
     doc.style = { ...this.masterOut.drawing };
-    const saved = { warnings: this.warnings, clrMap: this.clrMap, curPath: this.curPath, tables: this.tables, placed: this.placed, drawn: this.drawn, highlightPics: this.highlightPics, spidTargets: this.spidTargets };
+    const saved = { warnings: this.warnings, clrMap: this.clrMap, curPath: this.curPath, tables: this.tables, placed: this.placed, drawn: this.drawn, highlightPics: this.highlightPics, spidTargets: this.spidTargets, ownGroups: this.ownGroups };
     this.warnings = new Set();
     if (clrMap) this.clrMap = { ...this.clrMap, ...clrMap };
     this.tables = [];
@@ -867,6 +867,7 @@ class Reader {
     this.drawn = [];
     this.highlightPics = [];
     this.spidTargets = null;
+    this.ownGroups = [];
     try {
       doc.bulk(() => {
         for (const { part, el } of shapes) {
@@ -963,8 +964,10 @@ class Reader {
     this.highlightPics = [];
     this.placed = [];
     this.tableSeq.clear();
+    this.ownGroups = [];
     doc.bulk(() => {
       this.tree(s, layout, s.tree, IDENTITY, doc);
+      ownGroupsAlone(doc, this.ownGroups);
       this.placeTables(doc);
       // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
       this.stackAsPlaced(doc);
@@ -1247,7 +1250,10 @@ class Reader {
         if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows);
         // a group stays a group (one level deep, as ours are: groups in it join it), with its name
         else {
-          groupNew(doc, before);
+          // (a group inside it is now part of it)
+          this.ownGroups = this.ownGroups.filter((g) => g.from < before);
+          const kept = groupNew(doc, before);
+          if (kept !== null) this.ownGroups.push({ grp: kept, from: before, to: doc.idMark });
           const gName = kid(el, 'nvGrpSpPr', 'cNvPr')?.getAttribute('name')?.trim() ?? '';
           // (one PowerPoint names itself, or none: no name, not one saved here before PowerPoint changed the group)
           const own = gName && !PPT_NAME.test(gName) ? gName : undefined;
@@ -1481,6 +1487,8 @@ class Reader {
     }
     return true;
   }
+  /** The slide's groups read so far that kept the number they were saved with (groupNew), and what each holds (ids from, to). */
+  private ownGroups: { grp: number; from: number; to: number }[] = [];
   private oleCount = 0;
   private oleKept = new Map<number, KeptOle>();
   private picKept = new Map<string, KeptPicture>();
@@ -3367,8 +3375,11 @@ function bulletChar(ch: string, font: string): string {
   return c;
 }
 
-/** Everything added to a drawing since `mark` put in one group of its own, when it is two things or more. */
-function groupNew(doc: Doc, mark: number): void {
+/**
+ * Everything added to a drawing since `mark` put in one group of its own, when it is two things or
+ * more. Its number when that is the one it was saved with (else null).
+ */
+function groupNew(doc: Doc, mark: number): number | null {
   const fresh = <T extends { id: number }>(m: Map<number, T>) => [...m.values()].filter((x) => x.id >= mark);
   const atoms = fresh(doc.atoms), captions = fresh(doc.captions), arrows = fresh(doc.arrows), shapes = fresh(doc.shapes);
   // (a structure counts once)
@@ -3379,7 +3390,7 @@ function groupNew(doc: Doc, mark: number): void {
     things++;
     for (const x of doc.fragmentOf(a.id)) seen.add(x);
   }
-  if (things < 2) return;
+  if (things < 2) return null;
   let top = 0;
   for (const m of [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { grp?: number }>[]) for (const e of m.values()) if (e.grp !== undefined && e.grp > top) top = e.grp;
   // (a group saved here keeps its number, which its things' tags have (a structure's drawing may
@@ -3395,6 +3406,27 @@ function groupNew(doc: Doc, mark: number): void {
   for (const c of captions) doc.updateCaption(c.id, { grp });
   for (const r of arrows) doc.updateArrow(r.id, { grp });
   for (const sh of shapes) doc.updateShape(sh.id, { grp });
+  return own ? grp : null;
+}
+
+/**
+ * Groups that kept the number they were saved with (groupNew) where something read after them,
+ * outside them, has that number too (one dragged out of the group in PowerPoint, its tag saying
+ * the group it was in): the group takes a new number, so that thing stays out of it.
+ */
+function ownGroupsAlone(doc: Doc, groups: { grp: number; from: number; to: number }[]): void {
+  const maps = [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[];
+  for (const g of groups) {
+    const inside = (id: number) => id >= g.from && id < g.to;
+    if (!maps.some((m) => [...m.values()].some((e) => e.grp === g.grp && !inside(e.id)))) continue;
+    let top = 0;
+    for (const m of maps) for (const e of m.values()) if (e.grp !== undefined && e.grp > top) top = e.grp;
+    const grp = top + 1;
+    for (const a of [...doc.atoms.values()]) if (a.grp === g.grp && inside(a.id)) doc.updateAtom(a.id, { grp });
+    for (const c of [...doc.captions.values()]) if (c.grp === g.grp && inside(c.id)) doc.updateCaption(c.id, { grp });
+    for (const r of [...doc.arrows.values()]) if (r.grp === g.grp && inside(r.id)) doc.updateArrow(r.id, { grp });
+    for (const sh of [...doc.shapes.values()]) if (sh.grp === g.grp && inside(sh.id)) doc.updateShape(sh.id, { grp });
+  }
 }
 
 /** Whether PowerPoint has cropped, recolored, outlined or put effects on a picture. */
@@ -3540,8 +3572,8 @@ function savedIdsBack(doc: Doc, saved: Record<RefKind, Map<number, number>>): Ma
   let top = 0;
   for (const k of ['a', 'b', 'c', 'r', 's'] as const) {
     for (const [sid, id] of saved[k]) {
-      // (an id saved is a whole number well below READING_IDS, so the new ones after it are too)
-      if (!Number.isSafeInteger(sid) || sid < 1 || sid >= READING_IDS / 2) continue;
+      // (an id saved is a whole number of the size a drawing's ids have, so the new ones after it are too)
+      if (!Number.isSafeInteger(sid) || sid < 1 || sid >= 2 ** 31) continue;
       top = Math.max(top, sid);
       if (!savedOf.has(id)) savedOf.set(id, sid);
     }
@@ -3577,8 +3609,9 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
     for (const [f, v] of Object.entries(e.f as Record<string, unknown>)) {
       if (!REF_FIELDS[k].includes(f)) continue;
       // (what is gone, deleted in PowerPoint, drops out: a frame keeps the members still there)
-      const got = remapField(k, f, v, idOf, true) ?? remapField(k, f, v, idOf, false);
-      if (got !== undefined) patch[f] = got;
+      // (and one naming only what is gone is taken off, not left naming the ids it was saved with,
+      // which something new on the slide can have by now)
+      patch[f] = remapField(k, f, v, idOf, true) ?? remapField(k, f, v, idOf, false);
     }
     if (!Object.keys(patch).length) continue;
     if (k === 'a') doc.updateAtom(id, patch); else if (k === 'b') doc.updateBond(id, patch); else if (k === 'c') doc.updateCaption(id, patch); else if (k === 'r') doc.updateArrow(id, patch); else doc.updateShape(id, patch);

@@ -89,7 +89,7 @@ export const TAG = {
    * while the object is as it was saved.
    */
   oleIds: 'CHEMILLUSTRATOR_OLE_IDS',
-  text:'CHEMILLUSTRATOR_TEXT',
+  text: 'CHEMILLUSTRATOR_TEXT',
   master: 'CHEMILLUSTRATOR_MASTER',
   layout: 'CHEMILLUSTRATOR_LAYOUT',
   table: 'CHEMILLUSTRATOR_TABLE',

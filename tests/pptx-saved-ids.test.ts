@@ -16,7 +16,7 @@ import { readPptx, type PptxRead } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { cdxmlToCdx } from '../src/io/cdx';
 import { chemdrawObject, OLE_REL, CHEMDRAW_PROG } from '../src/io/ole-object';
-import { oleIds, readOleIds } from '../src/io/ole-kept';
+import { oleIds, oleIdsBack, readOleIds, OLE_IDS_MOST, type MergedIds } from '../src/io/ole-kept';
 import { followIds, READING_IDS } from '../src/io/remap-refs';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
@@ -198,6 +198,26 @@ describe('a slide saved here reads back with the ids it was saved with', () => {
     expect(tagsIn(twice)).toEqual(tagsIn(once));
   });
 
+  it('leaves out of a group what was dragged out of it in PowerPoint, its tag saying the group it was in', async () => {
+    const doc = new Doc();
+    doc.style = { ...defaultMaster().drawing } as Doc['style'];
+    doc.edit('make', () => {
+      for (let k = 0; k < 3; k++) doc.addShape({ kind: 'rect', x1: 10 + 100 * k, y1: 10, x2: 50 + 100 * k, y2: 40, grp: 3, name: `Box ${'ABC'[k]}` });
+    });
+    const files = unzipSync(await save(doc));
+    const S = 'ppt/slides/slide1.xml';
+    const xml = strFromU8(files[S]);
+    // the last box taken out of the group, to the front
+    const grp = /<p:grpSp>[\s\S]*<\/p:grpSp>/.exec(xml)![0];
+    const last = [...grp.matchAll(/<p:sp>(?:(?!<p:sp>)[\s\S])*?<\/p:sp>/g)].map((m) => m[0]).find((sp) => sp.includes('Box C'))!;
+    expect(last).toBeDefined();
+    files[S] = strToU8(xml.replace(grp, grp.replace(last, '') + last));
+    const got = readPptx(zipSync(files)).slides[0].contents.shapes;
+    const of = (n: string) => got.find((x) => x.name === n)!.grp;
+    expect(of('Box A')).toBe(of('Box B'));
+    expect(of('Box C')).not.toBe(of('Box A'));
+  });
+
   it('gives a ChemDraw object changed in ChemDraw since new ids', async () => {
     const once = await resave(readPptx(powerPointDeck()));
     const files = unzipSync(once);
@@ -209,6 +229,50 @@ describe('a slide saved here reads back with the ids it was saved with', () => {
     const all = [...got.atoms, ...got.bonds, ...got.captions].map((x) => x.id);
     expect(new Set(all).size).toBe(all.length);
     expect(all.every((id) => id < READING_IDS)).toBe(true);
+  });
+
+  it('gives a ChemDraw object copied in PowerPoint ids of its own, the first keeping those saved', async () => {
+    const once = await resave(readPptx(powerPointDeck()));
+    const was = readPptx(once).slides[0].contents;
+    const files = unzipSync(once);
+    const S = 'ppt/slides/slide1.xml';
+    const xml = strFromU8(files[S]);
+    // (the object's frame and its tags copied, as PowerPoint's Duplicate does, and put after it)
+    const frame = /<p:graphicFrame>[\s\S]*?<\/p:graphicFrame>/.exec(xml)![0];
+    expect(frame).toContain('oleObj');
+    files[S] = strToU8(xml.replace('</p:spTree>', `${frame.replace(/<p:cNvPr id="\d+"/, '<p:cNvPr id="95"')}</p:spTree>`));
+    const got = readPptx(zipSync(files)).slides[0].contents;
+    expect(got.atoms).toHaveLength(2 * was.atoms.length);
+    const all = [...got.atoms, ...got.bonds, ...got.captions, ...got.shapes].map((x) => x.id);
+    expect(new Set(all).size).toBe(all.length);
+    for (const a of was.atoms) expect(got.atoms.map((x) => x.id)).toContain(a.id);
+    const top = Math.max(...[...was.atoms, ...was.bonds, ...was.captions, ...was.shapes].map((x) => x.id));
+    expect(got.atoms.filter((a) => !was.atoms.some((w) => w.id === a.id)).every((a) => a.id > top)).toBe(true);
+  });
+
+  it('names nothing in place of a thing deleted in PowerPoint, though something new now has its id', async () => {
+    const doc = new Doc();
+    doc.style = { ...defaultMaster().drawing } as Doc['style'];
+    let r1 = 0, r2 = 0;
+    doc.edit('make', () => {
+      r1 = doc.addArrow({ tail: { x: 100, y: 100 }, head: { x: 200, y: 150 }, elbow: true }).id;
+      r2 = doc.addArrow({ tail: { x: 100, y: 300 }, head: { x: 200, y: 350 }, elbow: true }).id;
+      doc.updateArrow(r1, { reagentFor: r2 });
+    });
+    expect(r2).toBeGreaterThan(r1);
+    const files = unzipSync(await save(doc));
+    const S = 'ppt/slides/slide1.xml';
+    const xml = strFromU8(files[S]);
+    // in PowerPoint: the second connector deleted, and a line of PowerPoint's own drawn
+    const cxns = [...xml.matchAll(/<p:cxnSp>[\s\S]*?<\/p:cxnSp>/g)].map((m) => m[0]);
+    expect(cxns).toHaveLength(2);
+    const theirs = `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="90" name="Straight Connector 89"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${xf(400, 100, 100, 0)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></p:spPr></p:cxnSp>`;
+    files[S] = strToU8(xml.replace(cxns[1], '').replace('</p:spTree>', `${theirs}</p:spTree>`));
+    const got = readPptx(zipSync(files)).slides[0].contents;
+    expect(got.arrows.map((r) => r.id)).toEqual([r1]);
+    // (PowerPoint's line takes the id after the last one still there, the deleted one's)
+    expect([...got.arrows, ...got.shapes].map((x) => x.id).sort((p, q) => p - q)).toEqual([r1, r2]);
+    expect(got.arrows[0].reagentFor).toBeUndefined();
   });
 });
 
@@ -228,9 +292,33 @@ describe('the ids of a kept ChemDraw object', () => {
     expect(readOleIds(oleIds(doc, sel))).toEqual({ a: [1, 2, 3, 5, 4], b: [6], c: [], r: [], s: [] });
   });
 
+  it('writes them by id, whatever order the drawing has them in (as after an undo)', () => {
+    const doc = new Doc();
+    doc.bulk(() => { doc.addCaption({ id: 9, x: 0, y: 0, runs: [{ text: 'beta' }] }); doc.addCaption({ id: 8, x: 0, y: 20, runs: [{ text: 'alpha' }] }); });
+    expect([...doc.captions.keys()]).toEqual([9, 8]);
+    const sel = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set([8, 9]), arrows: new Set<number>(), shapes: new Set<number>() };
+    expect(JSON.parse(oleIds(doc, sel))).toEqual({ c: [[8, 9]] });
+  });
+
+  it('gives what a reading made the ids only when the counts are the same', () => {
+    const made = (a: number[]): MergedIds => ({ a: new Map(a.map((id, i) => [i + 1, id])), b: new Map(), c: new Map(), r: new Map(), s: new Map() });
+    const ids = { a: [4, 5], b: [], c: [], r: [], s: [] };
+    const got: [string, number, number][] = [];
+    oleIdsBack(made([100, 101]), ids, (k, saved, now) => got.push([k, saved, now]));
+    expect(got).toEqual([['a', 4, 100], ['a', 5, 101]]);
+    got.length = 0;
+    oleIdsBack(made([100, 101, 102]), ids, (k, saved, now) => got.push([k, saved, now]));
+    expect(got).toEqual([]);
+  });
+
   it('reads no ids from a tag it can\'t trust', () => {
     for (const bad of ['', 'nope', '[]', '{"a":5}', '{"a":[[3,1]]}', '{"a":[[1,2000000]]}', '{"a":[0]}', '{"a":[1.5]}', '{"b":["x"]}']) expect(readOleIds(bad), bad).toBeNull();
     expect(readOleIds('{}')).toEqual({ a: [], b: [], c: [], r: [], s: [] });
+    // (nor too many in all, in runs of any length)
+    const many = JSON.stringify({ a: Array.from({ length: 30 }, () => [1, 1_000_000]) });
+    expect(readOleIds(many)).toBeNull();
+    expect(readOleIds(JSON.stringify({ a: [[1, OLE_IDS_MOST]] }))?.a).toHaveLength(OLE_IDS_MOST);
+    expect(readOleIds(JSON.stringify({ a: [[1, OLE_IDS_MOST]], b: [1] }))).toBeNull();
   });
 });
 
@@ -241,17 +329,18 @@ describe('the ids given while reading, followed through', () => {
   it('puts the ids things now have in place of those, wherever they are named', () => {
     const v = {
       id: R, list: [R + 1, 3, R], step: { reactants: [`a${R}`], products: [`c${R + 1}`, 'c3'] },
-      byId: { [String(R + 1)]: 'x', [`a${R}`]: 'y' }, nested: [{ to: { shape: R + 1, port: 2 } }],
+      byId: { [String(R + 1)]: 'x' }, nested: [{ to: { shape: R + 1, port: 2 } }],
     };
     expect(followIds(v, back)).toEqual({
       id: 5, list: [9, 3, 5], step: { reactants: ['a5'], products: ['c9', 'c3'] },
-      byId: { 9: 'x', a5: 'y' }, nested: [{ to: { shape: 9, port: 2 } }],
+      byId: { 9: 'x' }, nested: [{ to: { shape: 9, port: 2 } }],
     });
   });
 
   it('leaves ids as saved, other numbers and text, and what isn\'t a plain value, as they are', () => {
     const bytes = new Uint8Array([1, 2, 3]);
-    const v = { link: { front: 5, back: 6 }, x: 12.5, when: 1764400000000, text: `costs ${R} dollars`, word: 'a12', other: R + 7, bytes };
+    // (text that looks like a step's role is still text: a run's, or a key)
+    const v = { link: { front: 5, back: 6 }, x: 12.5, when: 1764400000000, text: `costs ${R} dollars`, runs: [{ text: `c${R}` }], [`a${R}`]: 1, word: 'a12', other: R + 7, bytes };
     const got = followIds(v, back);
     expect(got).toEqual(v);
     expect(got.bytes).toBe(bytes);
