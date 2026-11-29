@@ -612,8 +612,9 @@ export class Sheet {
     }
     const k = keyOf(row, col);
     const L = this.looks;
-    // (an empty cell past the cells in use, on a rule's whole rows or columns)
-    if (L.past && (row > L.lastRow || col > L.lastCol) && !this.cells.has(k)) {
+    // (an empty cell past the cells in use, on a rule's whole rows or columns: one with only
+    // formatting of its own is still empty)
+    if (L.past && (row > L.lastRow || col > L.lastCol) && this.emptyAt(row, col)) {
       if (L.past.has(k)) return L.past.get(k);
       // (a long scroll down keeps only the latest cells drawn)
       if (L.past.size > 50000) L.past.clear();
@@ -622,6 +623,14 @@ export class Sheet {
       return look;
     }
     return L.map.get(k);
+  }
+
+  /** Whether a cell holds nothing (no input, structure or value; formatting of its own may be there). */
+  private emptyAt(row: number, col: number): boolean {
+    const c = this.cells.get(keyOf(row, col));
+    if (c?.input || c?.structure) return false;
+    const v = this.values.get(keyOf(row, col));
+    return v === undefined || v === null;
   }
 
   /** What conditional formatting reads of this sheet. */

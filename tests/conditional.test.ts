@@ -352,6 +352,24 @@ describe('rules on whole columns and rows shade the empty cells to the end of th
     expect(s.condLook(MAX_ROWS - 1, 0)?.fill).toBe('#ffc7ce');
   });
 
+  it('an empty cell below the data given formatting of its own stays shaded', () => {
+    const wb = book();
+    const s = wb.sheet;
+    wb.edit('Rules', () => s.setCondFormats([newCondFormat([colA], { kind: 'blank', look: pink })]));
+    expect(s.condLook(500, 0)?.fill).toBe('#ffc7ce');
+    wb.edit('Bold', () => s.patchStyle(r(500, 0), { bold: true }));
+    expect(s.cell(500, 0)).toBeDefined();
+    expect(s.condLook(500, 0)?.fill).toBe('#ffc7ce');
+    expect(s.shownStyleAt(500, 0)).toMatchObject({ bold: true, fill: '#ffc7ce' });
+    wb.edit('Fill', () => s.patchStyle(r(501, 0), { fill: '#00b0f0' }));
+    // (the rule's fill over the cell's own, as in Excel)
+    expect(s.shownStyleAt(501, 0)?.fill).toBe('#ffc7ce');
+    wb.undo();
+    wb.undo();
+    expect(s.condLook(500, 0)?.fill).toBe('#ffc7ce');
+    expect(s.shownStyleAt(500, 0)?.bold).toBeFalsy();
+  });
+
   it('whole rows too, out to the last column', () => {
     const wb = book();
     const s = wb.sheet;
@@ -376,11 +394,18 @@ describe('rules on whole columns and rows shade the empty cells to the end of th
     expect(s.condLook(200, 1)).toEqual(s.condLook(4, 1));
   });
 
-  it('a formula rule on a whole column still stops at the cells in use; one on a small range goes on past them', () => {
+  it('a formula rule on a whole column is worked out past the cells in use too, for the cells drawn', () => {
     const wb = book();
     const s = wb.sheet;
     wb.edit('Rules', () => s.setCondFormats([newCondFormat([colA], { kind: 'formula', formula: '=ISBLANK(A1)', look: pink })]));
-    expect(s.condLook(200, 0)).toBeUndefined();
+    expect(s.condLook(200, 0)?.fill).toBe('#ffc7ce');
+    expect(s.condLook(MAX_ROWS - 1, 0)?.fill).toBe('#ffc7ce');
+    expect(s.condLook(5, 0)).toBeUndefined();
+    // (relative to each cell: the row's own column D)
+    wb.edit('Rules', () => s.setCondFormats([newCondFormat([colA], { kind: 'formula', formula: '=$D1="x"', look: pink })]));
+    wb.edit('Type', () => s.setInput(300, 3, 'x'));
+    expect(s.condLook(300, 0)?.fill).toBe('#ffc7ce');
+    expect(s.condLook(299, 0)).toBeUndefined();
     wb.edit('Rules', () => s.setCondFormats([newCondFormat([colA], { kind: 'blank', look: { bold: true } }), newCondFormat([r(0, 0, 19, 0)], { kind: 'formula', formula: '=ISBLANK(A1)', look: pink })]));
     expect(s.condLook(15, 0)).toEqual({ fill: '#ffc7ce', bold: true });
     expect(s.condLook(25, 0)).toEqual({ bold: true });
@@ -398,16 +423,19 @@ describe('rules on whole columns and rows shade the empty cells to the end of th
     const was = wb.formulaAt.bind(wb);
     wb.formulaAt = (...a: Parameters<typeof wb.formulaAt>) => { reads++; return was(...a); };
     expect(s.condLook(0, 0)).toEqual({ italic: true });
-    // (the rules worked out for the cells in use and the small range: the whole-column formula rule only to the data)
+    // (the rules worked out at once for the cells in use and the small range; past them, each cell
+    // drawn works out the two formula rules that reach it, once)
     const before = reads;
     for (let row = 20; row < 30; row++) expect(s.condLook(row, 0)).toEqual({ fill: '#ffc7ce', italic: true });
-    expect(reads).toBe(before + 10);
+    expect(reads).toBe(before + 20);
     for (let row = 20; row < 30; row++) s.condLook(row, 0);
+    expect(reads).toBe(before + 20);
     for (let row = 600000; row < 600040; row++) expect(s.condLook(row, 0)).toEqual({ fill: '#ffc7ce' });
-    expect(reads).toBe(before + 10);
+    for (let row = 600000; row < 600040; row++) s.condLook(row, 0);
+    expect(reads).toBe(before + 60);
     // the values changed: worked out again when next drawn
     wb.edit('Type', () => s.setInput(0, 3, 'x'));
     s.condLook(25, 0);
-    expect(reads).toBeGreaterThan(before + 10);
+    expect(reads).toBeGreaterThan(before + 60);
   });
 });

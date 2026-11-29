@@ -223,30 +223,28 @@ export function emptyCellLookOf(rule: CfRule): CfLook | null {
 }
 
 /**
- * Whether some rule marks empty cells on a range workOutLooks cuts to the cells in use (whole
+ * Whether some rule can mark empty cells on a range workOutLooks cuts to the cells in use (whole
  * rows and columns, and very large ranges): then the empty cells past them are emptyCellLook's.
  */
 export function marksEmptyCellsPastUse(rules: CondFormat[]): boolean {
-  return rules.some((cf) => emptyCellLookOf(cf.rule) && cf.ranges.some((r) => cutToUse(r, EMPTY_CELLS_CHEAP)));
+  return rules.some((cf) => (cf.rule.kind === 'formula' ? cf.ranges.some((r) => cutToUse(r, EMPTY_CELLS_FORMULA)) : emptyCellLookOf(cf.rule) && cf.ranges.some((r) => cutToUse(r, EMPTY_CELLS_CHEAP))));
 }
 
 /**
  * What the rules do to an empty cell past the cells in use (its row past `lastRow` or its column
  * past `lastCol`), as workOutLooks would if it went on to the end of the sheet: so a rule on whole
  * columns shades the empty cells all the way down, as in Excel, while only the cells drawn are
- * worked out. A formula rule works its formula out only where workOutLooks would (a range small
- * enough to be taken whole); on whole columns it still stops at the cells in use.
+ * worked out (a formula rule's formula too, for each cell drawn).
  */
 export function emptyCellLook(rules: CondFormat[], host: CfHost, row: number, col: number): CellLook | undefined {
   let out: CellLook | undefined;
   for (const cf of rules) {
-    const over = cf.ranges.filter((r) => inRange(r, row, col));
-    if (!over.length) continue;
+    if (!cf.ranges.some((r) => inRange(r, row, col))) continue;
     const rule = cf.rule;
     let look: CellLook | null;
     if (rule.kind === 'formula') {
       const home = { row: Math.min(...cf.ranges.map((r) => r.r1)), col: Math.min(...cf.ranges.map((r) => r.c1)) };
-      look = over.some((r) => !cutToUse(r, EMPTY_CELLS_FORMULA)) && truthy(host.formulaAt(rule.formula, home, row, col)) ? rule.look : null;
+      look = truthy(host.formulaAt(rule.formula, home, row, col)) ? rule.look : null;
     } else look = emptyCellLookOf(rule);
     if (!look) continue;
     // earlier rules win where both set the same thing, as in workOutLooks
