@@ -4,7 +4,7 @@
 // the text (Delete, Undo of the insert, Cut, any other edit) the pane closes by itself and writes
 // nothing to a chart that is no longer there. (The document keeps the object itself until the
 // file is saved, so the pane must look at the text, not only at the object list.)
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { docMode, press } from './doc-mode-harness';
 import { closeChartPane, flushChartPane, chartPaneBinding } from '../src/ui/chart-editor';
 import { objectOffsets } from '../src/document/document';
@@ -72,4 +72,33 @@ describe('the chart pane in Document mode', () => {
     expect(chartAt(f)).toBeDefined();
     expect(chartPaneBinding()).toBeNull();
   }, 60000);
+
+  describe('Undo and Redo with a change still waiting in the pane (the 350 ms before it reaches the page)', () => {
+    afterEach(() => { vi.useRealTimers(); });
+    const kindOf = (f: DocFile): string | undefined => {
+      const o = Object.values(f.t.objects).find((x) => x.kind === 'picture' && x.chart);
+      return o?.kind === 'picture' ? o.chart?.chart.kind : undefined;
+    };
+    const click = (k: string) => document.querySelector<HTMLButtonElement>(`#chart-pane .cpane-kinds [data-kind="${k}"]`)!.click();
+
+    for (const how of ['ribbon', 'key'] as const) {
+      it(`${how === 'ribbon' ? 'the ribbon or menu Undo' : 'Ctrl+Z in the page'} puts the waiting change on the page first, so it is one step that is then undone (Redo stays)`, async () => {
+        const { dm, f, ta } = await withChart();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        click('line');
+        vi.advanceTimersByTime(400);
+        expect(kindOf(f)).toBe('line');
+        // a second change, undone before it has reached the page
+        click('area');
+        if (how === 'ribbon') dm.run('undo'); else press(ta, 'z', { ctrlKey: true });
+        expect(kindOf(f)).toBe('line');
+        // (the waiting change must not land after the Undo and take Redo away)
+        vi.advanceTimersByTime(1000);
+        expect(kindOf(f)).toBe('line');
+        expect(dm.canUndo(true)).toBe(true);
+        if (how === 'ribbon') dm.run('redo'); else press(ta, 'y', { ctrlKey: true });
+        expect(kindOf(f)).toBe('area');
+      }, 60000);
+    }
+  });
 });

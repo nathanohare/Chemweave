@@ -13,6 +13,7 @@ import { Workbook, makeStructure } from '../src/sheet/workbook';
 import { MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
 import { SheetCharts } from '../src/ui/sheet-chart-ui';
 import type { Contents } from '../src/model';
+import { settleChartPaneNow } from '../src/ui/chart-pane-hub';
 import { openChartPane, closeChartPane, flushChartPane, chartPaneBinding, boxPrint, type ChartBinding } from '../src/ui/chart-editor';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
@@ -487,6 +488,25 @@ describe('the chart pane', () => {
       expect(document.activeElement).toBe(title);
       expect(title.value).toBe('Yie');
     });
+  });
+
+  it('settles a waiting change onto the page for Undo and Redo to work on (as every Undo of the app does first), once, as a quick one', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    kind('line').click();
+    expect(p.commits).toHaveLength(0);
+    settleChartPaneNow();
+    expect(p.commits.map((c) => c.chart.kind)).toEqual(['line']);
+    expect(p.finals).toEqual([false]);
+    // nothing more waits: the 350 ms timer does not put a second step on the page after the Undo
+    p.b.undo();
+    vi.advanceTimersByTime(1000);
+    expect(p.commits).toHaveLength(1);
+    expect(p.now?.chart.kind).toBe('column');
+    // and with nothing waiting it does nothing
+    settleChartPaneNow();
+    expect(p.commits).toHaveLength(1);
   });
 
   it('makes one grid for its whole life, however often it loads a chart (nothing piles up on the window)', async () => {

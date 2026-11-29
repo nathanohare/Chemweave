@@ -538,7 +538,7 @@ function thePane(flash: (msg: string, ms?: number) => void): ChartPane {
   if (!pane) {
     const made = new ChartPane(flash);
     pane = made;
-    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close(), check: () => made.checkGone() });
+    setChartPaneHandle({ flush: () => made.flush(true), settle: () => made.flush(), close: () => made.close(), check: () => made.checkGone() });
   }
   if (!pane.el.isConnected) (document.getElementById('work') ?? document.body).append(pane.el);
   return pane;
