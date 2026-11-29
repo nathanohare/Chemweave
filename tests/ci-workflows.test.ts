@@ -91,6 +91,31 @@ describe('main-only workflows are tried on their pull request without publishing
     expect(src).toMatch(/deploy:\n\s+needs: build\n(\s+#.*\n)*\s+if: github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'/);
   });
 
+  it('the npm job publishes the downloaded file and picks "latest" only for the newest version', () => {
+    const src = text('desktop.yml');
+    const at = src.indexOf('- name: Publish the command line to npm');
+    expect(at).toBeGreaterThan(0);
+    const end = src.slice(at).search(/\n {0,6}\S/);
+    const step = end < 0 ? src.slice(at) : src.slice(at, at + end);
+    // npm's newest is asked with retries and never guessed: a failed ask must not give "latest"
+    expect(step).toContain('newest=$(node scripts/retry.mjs -- npm view chemweave version)\n');
+    // every npm publish names a file path npm can't take for a GitHub "user/repo" (v0.1.308 failed so)
+    const publishes = [...step.matchAll(/npm publish "([^"]+)"/g)].map((m) => m[1]);
+    expect(publishes.length).toBeGreaterThan(0);
+    for (const p of publishes) expect(p).toMatch(/^\.\//);
+    // the "older" tag test: exit 0 (tag older) only when npm's newest is above this version
+    const js = /node -e '([^']+)' "\$newest" "\$VERSION"/.exec(step)?.[1];
+    expect(js).toBeTruthy();
+    const older = (newest: string, version: string) =>
+      spawnSync(process.execPath, ['-e', js!, newest, version]).status === 0;
+    expect(older('0.1.0', '0.1.308')).toBe(false);
+    expect(older('0.1.309', '0.1.308')).toBe(true);
+    expect(older('0.2.0', '0.1.308')).toBe(true);
+    expect(older('0.1.308', '0.2.0')).toBe(false); // a smaller minor must not count as newer
+    expect(older('0.1.308', '1.0.0')).toBe(false);
+    expect(older('0.1.308', '0.1.308')).toBe(false);
+  });
+
   it('the Desktop app builds on a pull request that changes it, and publishes only from main', () => {
     const src = text('desktop.yml');
     expect(src).toMatch(/pull_request:\n\s+paths:\n\s+- \.github\/workflows\/desktop\.yml/);
