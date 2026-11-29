@@ -1,0 +1,1 @@
+Fixed: Chemistry ▸ Expand Generic Structure: two variable attachments over the same ring can no longer put their groups on the same ring atom, which drew a carbon with too many bonds. A ring atom takes only as many groups as it has hydrogens to give up.

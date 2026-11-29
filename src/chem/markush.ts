@@ -15,8 +15,12 @@ export type GenericSite =
   | { kind: 'rgroup'; label: string; atoms: number[] }
   /** An element list ([Cl, Br, I]) on one atom: each choice is one of the elements. */
   | { kind: 'list'; atom: number; label: string; elements: string[] }
-  /** A variable attachment: the group on `sub` bonded through `bond` to one of `ring`'s atoms. */
-  | { kind: 'position'; point: number; bond: number; sub: number; ring: number[] };
+  /**
+   * A variable attachment: the group on `sub` bonded through `bond` to one of `ring`'s atoms.
+   * `hydrogens[i]` is how many groups `ring[i]` can take (the hydrogens it has to give up), so
+   * groups from every attachment together can be kept from overloading one atom (see `validPick`).
+   */
+  | { kind: 'position'; point: number; bond: number; sub: number; ring: number[]; hydrogens: number[] };
 
 /** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). */
 export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[] {
@@ -39,7 +43,8 @@ export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[]
       const sub = b.a1 === id ? b.a2 : b.a1;
       if (doc.atoms.get(sub)?.multi) continue;
       // only the ring atoms that still have a hydrogen to give up (not one that already carries a group)
-      out.push({ kind: 'position', point: id, bond: bid, sub, ring: a.multi.filter((m) => doc.atoms.has(m) && freeValence(doc, m)) });
+      const ring = a.multi.filter((m) => doc.atoms.has(m) && freeValence(doc, m));
+      out.push({ kind: 'position', point: id, bond: bid, sub, ring, hydrogens: ring.map((m) => freeHydrogens(doc, m)) });
     }
   }
   return out;
@@ -48,15 +53,20 @@ export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[]
 
 /** Whether an unlabelled atom has a hydrogen a group could take the place of. */
 export function freeValence(doc: Doc, id: number): boolean {
+  return freeHydrogens(doc, id) > 0;
+}
+
+/** How many hydrogens an unlabelled atom has that groups could take the place of (0 for a labelled atom or a multicentre point). */
+export function freeHydrogens(doc: Doc, id: number): number {
   const a = doc.atoms.get(id);
-  if (!a || a.label || a.multi) return false;
+  if (!a || a.label || a.multi) return 0;
   let sum = 0;
   for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
     if (doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.multi) continue;
     sum += b.order;
   }
-  return ruleHydrogens(a.z, sum, a.charge, a.radical) > 0;
+  return ruleHydrogens(a.z, sum, a.charge, a.radical);
 }
 
 /** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
@@ -81,14 +91,24 @@ export function combinations(choices: readonly (readonly (string | number)[])[],
   return out;
 }
 
-/** Whether a pick can be drawn: two groups on one variable attachment can't take the same ring atom. */
+/**
+ * Whether a pick can be drawn: two groups on one variable attachment can't take the same ring
+ * atom, and no ring atom takes more groups, from all the attachments together, than it has
+ * hydrogens to give up (a ring CH takes one, a ring CH2 two).
+ */
 export function validPick(sites: readonly GenericSite[], pick: GenericPick): boolean {
   const used = new Set<string>();
+  const taken = new Map<number, number>();
   for (const [i, s] of sites.entries()) {
     if (s.kind !== 'position' || pick[i] === '' || pick[i] === undefined) continue;
     const k = s.point + ':' + pick[i];
     if (used.has(k)) return false;
     used.add(k);
+    const at = Number(pick[i]);
+    const n = (taken.get(at) ?? 0) + 1;
+    taken.set(at, n);
+    const room = s.hydrogens[s.ring.indexOf(at)];
+    if (room !== undefined && n > room) return false;
   }
   return true;
 }

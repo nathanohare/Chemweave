@@ -198,6 +198,52 @@ describe('Expand Generic Structure: review cases', () => {
     expect(m.smiles).not.toContain('.');
   });
 
+  it('never puts groups from two variable attachments on one ring atom with a single hydrogen', () => {
+    // two methyl groups on benzene: o-, m- and p-xylene, C8H10 (PubChem CID 7237, 7929, 7809); an aromatic
+    // ring carbon has one hydrogen, so it can give up for one group only (valence 4, as in any textbook)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = ring(doc);
+      for (const y of [L * 2, -L * 2]) {
+        const p = doc.addAtom(0, y / 2, 0, { multi: r, variable: true, ringOf: r });
+        const me = doc.addAtom(0, y, 0, { label: 'Me' });
+        doc.addBond(p.id, me.id);
+      }
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites.map((s) => s.kind)).toEqual(['position', 'position']);
+    const picks = combinations(sites.map((s) => (s as { ring: number[] }).ring));
+    expect(picks).toHaveLength(36);
+    const ok = picks.filter((p) => validPick(sites, p));
+    // 6 places for the first group, the 5 others for the second
+    expect(ok).toHaveLength(30);
+    expect(ok.every((p) => p[0] !== p[1])).toBe(true);
+    for (const p of ok) expect(mol(buildVariant(doc, doc.atoms.keys(), sites, p)).formula).toBe('C8H10');
+  });
+
+  it('lets a ring atom with two hydrogens take two groups, and no more', () => {
+    // a CH2 in a ring has two hydrogens (methylcyclohexane C7H14, PubChem CID 7962; 1,1-dimethylcyclohexane C8H16, CID 11728)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = Array.from({ length: 6 }, (_, i) => doc.addAtom(Math.cos((i * Math.PI) / 3) * L, Math.sin((i * Math.PI) / 3) * L));
+      r.forEach((a, i) => doc.addBond(a.id, r[(i + 1) % 6].id));
+      const ids = r.map((a) => a.id);
+      for (const y of [L * 2, -L * 2]) {
+        const p = doc.addAtom(0, y / 2, 0, { multi: [ids[1]], variable: true, ringOf: ids });
+        const me = doc.addAtom(0, y, 0, { label: 'Me' });
+        doc.addBond(p.id, me.id);
+      }
+      const p3 = doc.addAtom(L, L * 3, 0, { multi: [ids[1]], variable: true, ringOf: ids });
+      const me3 = doc.addAtom(L, L * 4, 0, { label: 'Me' });
+      doc.addBond(p3.id, me3.id);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites).toHaveLength(3);
+    const at = (sites[0] as { ring: number[] }).ring[0];
+    expect(validPick(sites, [at, at, '' ])).toBe(true);
+    expect(validPick(sites, [at, at, at])).toBe(false);
+  });
+
   it('removes the variable attachment when its group is H', () => {
     const doc = new Doc();
     doc.edit('d', () => {
