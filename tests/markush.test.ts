@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
-import { genericSites, combinations, buildVariant, copyVariant, splitChoices, gridPlaces } from '../src/chem/markush';
+import { genericSites, combinations, buildVariant, copyVariant, splitChoices, gridPlaces, notElements, validPick } from '../src/chem/markush';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -137,5 +137,110 @@ describe('Expand Generic Structure', () => {
   it('lays copies out in a near-square grid', () => {
     const g = gridPlaces(5, 10, 20, 5);
     expect(g).toEqual([{ x: 0, y: 0 }, { x: 15, y: 0 }, { x: 30, y: 0 }, { x: 0, y: 25 }, { x: 15, y: 25 }]);
+  });
+});
+
+describe('Expand Generic Structure: review cases', () => {
+  const sub = (label: string) => {
+    const doc = new Doc();
+    doc.edit('d', () => { const r = ring(doc); const x = doc.addAtom(2 * L, 0, 0, { label }); doc.addBond(r[0], x.id); });
+    return doc;
+  };
+
+  it('reads a choice as a label, so Ac is acetyl and not actinium', () => {
+    // acetophenone C8H8O (PubChem CID 7410)
+    const doc = sub('R');
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(mol(buildVariant(doc, doc.atoms.keys(), sites, ['Ac'])).formula).toBe('C8H8O');
+  });
+
+  it('keeps deuterium and tritium in an element list', () => {
+    const doc = sub('[H,D,T]');
+    const sites = genericSites(doc, doc.atoms.keys());
+    const iso = (v: string) => [...buildVariant(doc, doc.atoms.keys(), sites, [v]).atoms.values()].find((a) => a.z === 1)!.isotope;
+    expect([iso('H'), iso('D'), iso('T')]).toEqual([0, 2, 3]);
+    expect(notElements(['Cl', 'D', 'Me'])).toEqual(['Me']);
+  });
+
+  it('does not take one element in brackets ([Pd]) for a list', () => {
+    expect(genericSites(sub('[Pd]'), sub('[Pd]').atoms.keys())).toEqual([]);
+  });
+
+  it('keeps a drawn H where R = H sits on a wedge, so the stereocentre stays', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const c = doc.addAtom(0, 0);
+      const f = doc.addAtom(L, 0, 9), cl = doc.addAtom(-L / 2, L, 17), me = doc.addAtom(-L / 2, -L);
+      const r = doc.addAtom(L / 2, L / 2, 0, { label: 'R1' });
+      doc.addBond(c.id, f.id); doc.addBond(c.id, cl.id); doc.addBond(c.id, me.id); doc.addBond(c.id, r.id, 1, 'wedge');
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const v = buildVariant(doc, doc.atoms.keys(), sites, ['H']);
+    expect(v.atoms.size).toBe(5);
+    expect([...v.bonds.values()].some((b) => b.display === 'wedge')).toBe(true);
+  });
+
+  it('places two groups on one variable attachment on different ring atoms', () => {
+    // o-xylene C8H10 (PubChem CID 7237)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = ring(doc);
+      const p = doc.addAtom(L * 0.7, L * 0.4, 0, { multi: [r[0], r[1]], variable: true });
+      const a = doc.addAtom(L * 2, L, 0, { label: 'Me' }), b = doc.addAtom(L, L * 2, 0, { label: 'Me' });
+      doc.addBond(p.id, a.id); doc.addBond(p.id, b.id);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites.map((s) => s.kind)).toEqual(['position', 'position']);
+    const picks = combinations(sites.map((s) => (s as { ring: number[] }).ring)).filter((p) => validPick(sites, p));
+    expect(picks).toHaveLength(2);
+    const m = mol(buildVariant(doc, doc.atoms.keys(), sites, picks[0]));
+    expect(m.formula).toBe('C8H10');
+    expect(m.smiles).not.toContain('.');
+  });
+
+  it('removes the variable attachment when its group is H', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = ring(doc);
+      const p = doc.addAtom(0, 0, 0, { multi: r, variable: true, ringOf: r });
+      const x = doc.addAtom(0, L * 2, 0, { label: 'R1' });
+      doc.addBond(p.id, x.id);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const v = buildVariant(doc, doc.atoms.keys(), sites, ['H', '']);
+    expect([...v.atoms.values()].some((a) => a.multi)).toBe(false);
+    expect(v.atoms.size).toBe(6);
+  });
+
+  it('offers only ring atoms with a hydrogen, and points the group out without a ring given', () => {
+    const doc = new Doc();
+    let r: number[] = [];
+    doc.edit('d', () => {
+      r = ring(doc);
+      const o = doc.addAtom(2 * L, 0, 0, { label: 'OMe' });
+      doc.addBond(r[0], o.id);
+      const p = doc.addAtom(L * 0.6, L * 0.4, 0, { multi: [r[0], r[1], r[2]], variable: true });
+      const me = doc.addAtom(L * 1.5, L * 2, 0, { label: 'Me' });
+      doc.addBond(p.id, me.id);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const pos = sites[0] as { ring: number[]; sub: number };
+    expect(pos.ring).toEqual([r[1], r[2]]);
+    for (const at of pos.ring) {
+      const v = buildVariant(doc, doc.atoms.keys(), sites, [at]);
+      const a = v.atoms.get(at)!, m = v.atoms.get(pos.sub)!;
+      // radial from the ring's middle (the origin): the bond and the atom's position point the same way
+      const cos = ((m.x - a.x) * a.x + (m.y - a.y) * a.y) / (Math.hypot(m.x - a.x, m.y - a.y) * Math.hypot(a.x, a.y));
+      expect(cos).toBeCloseTo(1, 3);
+    }
+  });
+
+  it('copies leave out the source\'s group and alt text', () => {
+    const doc = sub('R');
+    doc.edit('g', () => { for (const id of doc.atoms.keys()) doc.updateAtom(id, { grp: 5, alt: 'core' }); });
+    const sites = genericSites(doc, doc.atoms.keys());
+    let made: number[] = [];
+    doc.edit('c', () => { made = copyVariant(doc, buildVariant(doc, doc.atoms.keys(), sites, ['Me']), 50, 0); });
+    expect(made.every((id) => doc.atoms.get(id)!.grp === undefined && doc.atoms.get(id)!.alt === undefined)).toBe(true);
   });
 });
