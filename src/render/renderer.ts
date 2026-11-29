@@ -2910,8 +2910,22 @@ export class Renderer {
     }
     if (glass) { ctx.lineJoin = join; ctx.lineCap = cap; }
     if (s.text && this.geoEdit !== s.id) {
-      const g = this.geoText(s);
-      if (g) drawLayout(ctx, g.lay, g.x, g.y);
+      if (s.flipV) {
+        // PowerPoint turns a vertically flipped shape's text upside down (a vertical flip is a
+        // half turn and a horizontal flip, and text follows turns but not flips): lay it out as
+        // for the half-turned shape and turn it about the shape's middle
+        const g = this.geoText({ ...s, flipH: !s.flipH, flipV: false });
+        if (g) {
+          const mx = (s.x1 + s.x2) / 2, my = (s.y1 + s.y2) / 2;
+          ctx.save();
+          ctx.translate(mx, my); ctx.rotate(Math.PI); ctx.translate(-mx, -my);
+          drawLayout(ctx, g.lay, g.x, g.y);
+          ctx.restore();
+        }
+      } else {
+        const g = this.geoText(s);
+        if (g) drawLayout(ctx, g.lay, g.x, g.y);
+      }
     } else if (s.holder && (this.screen || this.holderHints)) {
       // a Smart Scheme species waiting for its structure says how, on screen only, small
       const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
