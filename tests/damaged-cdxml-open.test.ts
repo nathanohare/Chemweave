@@ -89,8 +89,10 @@ describe('reading what can be read of a damaged CDXML file', () => {
     expect(readableStart('hello')).toBeNull();
     // a DOCTYPE, internal subset and all, is one step; an unclosed one with many "][" is quick (CodeQL #66)
     expect(readableStart(`<!DOCTYPE CDXML [<!ENTITY a "b">]><CDXML><page/>`)).toBe('<!DOCTYPE CDXML [<!ENTITY a "b">]><CDXML><page/></CDXML>');
+    expect(readableStart(`<!DOCTYPE CDXML [<!ENTITY a "b">] [<!ENTITY c "d">]><CDXML>`)).toBe('<!DOCTYPE CDXML [<!ENTITY a "b">] [<!ENTITY c "d">]><CDXML></CDXML>');
     const t0 = performance.now();
     expect(readableStart(`<!DOCTYPE[${'][' .repeat(40000)}<CDXML>`)).toBeNull();
+    expect(readableStart(`${'<!DOCTYPE '.repeat(80000)}<CDXML>`)).toBeNull();
     expect(performance.now() - t0).toBeLessThan(1000);
     // with a test of what reads, the longest start that reads
     const reads = (c: string) => !new DOMParser().parseFromString(c, 'application/xml').getElementsByTagName('parsererror').length;
