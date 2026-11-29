@@ -124,15 +124,17 @@ export function fitNotes(entries, footer = '', limit = NOTES_LIMIT) {
     }
     return renderEntries(shown) + footer;
   };
+  // (measured in UTF-8 bytes, never fewer than characters however GitHub counts them)
+  const size = (s) => Buffer.byteLength(s, 'utf8');
   let text = render();
-  while (text.length > limit) {
+  while (size(text) > limit) {
     // the longest list gives up entries from its end, as many as cover what is over (each counted
     // by its own length, so no more go than need to; the "more" line's own length is made up next time round)
     const t = TYPES.reduce((a, b) => (kept.get(b).length > kept.get(a).length ? b : a));
     const list = kept.get(t);
     if (!list.length) break;
     let n = 0;
-    for (let freed = 0; n < list.length && freed < text.length - limit; n++) freed += renderEntries([list[list.length - 1 - n]]).length - `### ${t}\n\n`.length + 1;
+    for (let freed = 0; n < list.length && freed < size(text) - limit; n++) freed += size(renderEntries([list[list.length - 1 - n]])) - size(`### ${t}\n\n`) + 1;
     list.length -= Math.max(1, n);
     more.set(t, more.get(t) + Math.max(1, n));
     text = render();
@@ -267,9 +269,10 @@ function notes(version) {
   const shown = [];
   let size = 0;
   for (const t of titles) {
-    if (size + t.length + 3 > NOTES_LIMIT - 60) break;
+    const line = Buffer.byteLength(`- ${t}\n`, 'utf8');
+    if (size + line > NOTES_LIMIT - 60) break;
     shown.push(`- ${t}`);
-    size += t.length + 3;
+    size += line;
   }
   if (shown.length < titles.length) shown.push(`- …and ${titles.length - shown.length} more`);
   return shown.join('\n');

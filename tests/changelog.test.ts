@@ -199,4 +199,8 @@ describe('release notes that fit on GitHub', () => {
     // one more entry would not have fit
     expect(text.length).toBeGreaterThan(NOTES_LIMIT - 420);
   });
+  it('counts bytes, so text with many accented letters and dashes fits however GitHub counts', () => {
+    const dashes = Array.from({ length: 1000 }, (_, i) => ({ type: 'Fixed', text: `${i} `.padEnd(400, '—'), pr: 1000 + i }));
+    expect(Buffer.byteLength(fitNotes(dashes), 'utf8')).toBeLessThanOrEqual(NOTES_LIMIT);
+  });
 });
