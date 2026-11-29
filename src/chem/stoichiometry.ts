@@ -1,19 +1,20 @@
 // Chemistry > Stoichiometry Table: the amounts for a reaction step, as a sheet to fill in at the
 // bench. Each starting material, reagent and product of the step is a row of its own (the first
 // column, Reagent, names it) with its formula and molecular weight: reagents written together over
-// the arrow ("NaBH4, MeOH, 0 °C") are a row each, with the temperature, time and atmosphere on
-// one Conditions row. The equivalents and the amount of the first starting material are typed in,
+// the arrow ("NaBH4, MeOH, 0 °C") are a row each. The temperature, time and atmosphere are not
+// species: they go on one Conditions line under the table, outside its rows. The equivalents and the amount of the first starting material are typed in,
 // and the millimoles, masses and volumes follow by formulas, so the sheet works the numbers out
 // again as they are changed. A reagent less than pure (a purity or wt % typed in) is weighed out
 // as more mass; one bought as a solution (n-BuLi 2.5 M, a concentration typed in) is measured
 // by volume of the solution (mmol ÷ M), else a liquid's volume follows from its density.
 //
-// Under the table, the yield follows from the same numbers once the isolated mass is typed in.
+// Under the table (after the conditions), the yield follows from the same numbers once the isolated mass is typed in.
 // There are no green metrics (E-factor, PMI, atom economy): Nate, 2026-11-03 and 2026-11-28, not
 // wanted. Tables made before keep the rows they were saved with.
 
 import { Workbook } from '../sheet/workbook';
 
+/** A species' role; Conditions is the text of the temperature, time and atmosphere, which is not a species. */
 export type StoichRole = 'Starting material' | 'Reagent' | 'Product' | 'Conditions';
 
 export interface StoichRow {
@@ -32,9 +33,13 @@ export interface StoichRow {
 /** The column headings, in order (A to K). */
 export const STOICH_HEADINGS = ['Reagent', 'Role', 'Formula', 'MW (g/mol)', 'Equiv', 'mmol', 'Mass (mg)', 'Purity (%)', 'Density (g/mL)', 'Conc. (M)', 'Volume (µL)'];
 
-/** Where the yield sits (sheet row indexes) under a table of this many species. */
-export function yieldRows(n: number): { isolated: number; yield: number } {
-  return { isolated: n + 2, yield: n + 3 };
+/**
+ * Where the lines under a table of this many species sit (sheet row indexes): the Conditions line
+ * (when there are conditions) after a blank row, then the yield after another.
+ */
+export function yieldRows(n: number, conditions = false): { conditions: number; isolated: number; yield: number } {
+  const at = conditions ? n + 4 : n + 2;
+  return { conditions: n + 2, isolated: at, yield: at + 1 };
 }
 
 /** One thing named in a reagent text box: its name, with any amount written beside it. */
@@ -120,8 +125,11 @@ export function isCondition(text: string): boolean {
  * A workbook with one sheet, "Stoichiometry": a heading row, then a row for each species. The
  * first starting material (or the first row with a weight) is the reference: 1 equivalent and
  * `mmol` millimoles, typed in; every other row's millimoles are its equivalents times that.
+ * Rows given as Conditions are not species: their text goes on one Conditions line under the table.
  */
-export function stoichiometryBook(rows: readonly StoichRow[], mmol = 1): Workbook {
+export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbook {
+  const rows = given.filter((r) => r.role !== 'Conditions');
+  const conditions = given.filter((r) => r.role === 'Conditions').map((r) => r.name.trim()).filter(Boolean).join(', ');
   const wb = new Workbook(['Stoichiometry']);
   const sh = wb.sheets[0];
   wb.edit('Stoichiometry table', () => {
@@ -136,7 +144,6 @@ export function stoichiometryBook(rows: readonly StoichRow[], mmol = 1): Workboo
       sh.setInput(y, 1, r.role);
       if (r.formula) sh.setInput(y, 2, r.formula);
       if (r.conc) sh.setInput(y, 9, String(r.conc));
-      if (r.role === 'Conditions') return;
       const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
       const volume = `IF(${solution},1000*F${n}/J${n},IF(I${n}="","",G${n}/I${n}))`;
@@ -159,10 +166,17 @@ export function stoichiometryBook(rows: readonly StoichRow[], mmol = 1): Workboo
       // from its density (a concentration of 0 or text, as "neat", counts as none given)
       sh.setInput(y, 10, `=${volume}`);
     });
+    const g = yieldRows(rows.length, !!conditions);
+    // the conditions, on a line of their own under the table (not a row of it: they have no amounts)
+    if (conditions) {
+      sh.setInput(g.conditions, 0, 'Conditions');
+      sh.setInput(g.conditions, 1, conditions);
+      sh.patchStyle({ r1: g.conditions, c1: 0, r2: g.conditions, c2: 0 }, { bold: true });
+    }
     // the yield, from the first product
     const p = rows.findIndex((r) => r.role === 'Product' && r.mw);
     if (p >= 0 && rows.length) {
-      const g = yieldRows(rows.length), pr = p + 2;
+      const pr = p + 2;
       const iso = `D${g.isolated + 1}`;
       sh.setInput(g.isolated, 0, 'Product isolated (mg)');
       // (from the product's own theoretical mass, not column G: a purity typed on its row doesn't change the yield)

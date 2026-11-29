@@ -1,5 +1,10 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { isCondition, reagentPieces, stoichiometryBook, yieldRows } from '../src/chem/stoichiometry';
+import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { Workbook } from '../src/sheet/workbook';
+
+const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 
 describe('stoichiometry table', () => {
   it('works out millimoles, masses and volumes from the first starting material', () => {
@@ -18,8 +23,10 @@ describe('stoichiometry table', () => {
     expect(v(2, 5)).toBeCloseTo(3, 6);
     expect(v(2, 6)).toBeCloseTo(113.49, 2);
     expect(v(2, 10)).toBeCloseTo(113.49, 2);
-    expect(sh.value(3, 5) ?? null).toBeNull();
-    expect(v(4, 6)).toBeCloseTo(216.28, 2);
+    // the conditions are not a row of the table: the product follows the reagent
+    expect(sh.value(3, 0)).toBe('C7H8O');
+    expect(v(3, 6)).toBeCloseTo(216.28, 2);
+    expect(sh.value(yieldRows(3, true).conditions, 1)).toBe('MeOH, 0 °C');
   });
 });
 
@@ -82,7 +89,8 @@ describe('a row for each species, named in the first column', () => {
     ], 2);
     const sh = wb.sheets[0];
     expect([0, 1, 2, 3].map((c) => sh.value(0, c))).toEqual(['Reagent', 'Role', 'Formula', 'MW (g/mol)']);
-    expect([1, 2, 3, 4, 5].map((r) => sh.value(r, 0))).toEqual(['benzaldehyde', 'NaBH4', 'n-BuLi', 'Pd/C', '0 °C, 2 h']);
+    expect([1, 2, 3, 4].map((r) => sh.value(r, 0))).toEqual(['benzaldehyde', 'NaBH4', 'n-BuLi', 'Pd/C']);
+    expect(sh.value(5, 0) ?? '').toBe('');
     expect(sh.value(2, 1)).toBe('Reagent');
     // the equivalents written on the drawing, typed in for you (and any can be typed over)
     expect(Number(sh.value(2, 4))).toBe(1.5);
@@ -98,8 +106,10 @@ describe('a row for each species, named in the first column', () => {
     wb.edit('MW', () => { sh.setInput(4, 3, '100'); sh.setInput(4, 4, '0.1'); });
     expect(Number(sh.value(4, 5))).toBeCloseTo(0.2, 6);
     expect(Number(sh.value(4, 6))).toBeCloseTo(20, 6);
-    // the Conditions row has no amounts
-    expect([4, 5, 6, 10].map((c) => sh.value(5, c) ?? '')).toEqual(['', '', '', '']);
+    // the conditions are a line under the table, with no amounts
+    const at = yieldRows(4, true).conditions;
+    expect([0, 1].map((c) => sh.value(at, c))).toEqual(['Conditions', '0 °C, 2 h']);
+    expect([2, 3, 4, 5, 6, 10].map((c) => sh.value(at, c) ?? '')).toEqual(['', '', '', '', '', '']);
     wb.edit('Equiv', () => { sh.setInput(2, 4, '2'); });
     expect(Number(sh.value(2, 5))).toBeCloseTo(4, 6);
   });
@@ -177,5 +187,69 @@ describe('purity typed in any of the usual ways (review F4-R01, F4-R10)', () => 
     // 2 mmol of C7H8O is 216.28 mg; 194.65 mg isolated is 90.0%
     wb.edit('iso', () => { sh.setInput(isolated, 3, '194.65'); sh.setInput(2, 7, '90'); });
     expect(Number(sh.value(yieldRow, 3))).toBeCloseTo(90.0, 1);
+  });
+});
+
+describe('the conditions under the table, not a row of it', () => {
+  // benzaldehyde C7H6O 106.12 (PubChem CID 240, https://pubchem.ncbi.nlm.nih.gov/compound/240),
+  // sodium borohydride BH4Na 37.84 (CID 4311764, https://pubchem.ncbi.nlm.nih.gov/compound/4311764),
+  // benzyl alcohol C7H8O 108.14 (CID 244, https://pubchem.ncbi.nlm.nih.gov/compound/244)
+  const rows = [
+    { role: 'Starting material', name: 'benzaldehyde', formula: 'C7H6O', mw: 106.12 },
+    { role: 'Reagent', name: 'NaBH4', formula: 'BH4Na', mw: 37.84, equiv: 1.5 },
+    { role: 'Conditions', name: '0 °C' },
+    { role: 'Conditions', name: '2 h, under N2' },
+    { role: 'Product', name: 'benzyl alcohol', formula: 'C7H8O', mw: 108.14 },
+  ] as const;
+  it('lists only the species as rows, then the conditions on one line after a blank row, then the yield', () => {
+    const wb = stoichiometryBook(rows, 2);
+    const sh = wb.sheets[0];
+    const g = yieldRows(3, true);
+    expect([1, 2, 3].map((r) => [sh.value(r, 0), sh.value(r, 1)])).toEqual([['benzaldehyde', 'Starting material'], ['NaBH4', 'Reagent'], ['benzyl alcohol', 'Product']]);
+    for (let r = 0; r <= sh.usedRange()!.r2; r++) expect(sh.value(r, 1), String(r)).not.toBe('Conditions');
+    expect(sh.value(4, 0) ?? '').toBe('');
+    expect(g.conditions).toBe(5);
+    expect([sh.value(5, 0), sh.value(5, 1)]).toEqual(['Conditions', '0 °C, 2 h, under N2']);
+    // the table's number formats stop at its last row
+    expect(sh.styleAt(5, 3)?.numFmt).toBeUndefined();
+    expect(sh.value(g.isolated, 0)).toBe('Product isolated (mg)');
+    expect(g.isolated).toBeGreaterThan(g.conditions + 1);
+    // 2 mmol × 108.14 mg/mmol = 216.28 mg in theory; 180 mg isolated is 83.2 %
+    wb.edit('Mass', () => { sh.setInput(g.isolated, 3, '180'); });
+    expect(Number(sh.value(g.yield, 3))).toBeCloseTo((100 * 180) / (2 * 108.14), 6);
+    // NaBH4: 1.5 equiv × 2 mmol = 3 mmol, × 37.84 mg/mmol = 113.52 mg
+    expect(Number(sh.value(2, 6))).toBeCloseTo(3 * 37.84, 6);
+    // the conditions can be typed over like any cell, in one step
+    wb.edit('Type', () => { sh.setInput(5, 1, 'rt, 16 h'); });
+    expect(sh.value(5, 1)).toBe('rt, 16 h');
+    wb.undo();
+    expect(sh.value(5, 1)).toBe('0 °C, 2 h, under N2');
+  });
+  it('without conditions, the yield sits right under the table as before', () => {
+    const sh = stoichiometryBook(rows.filter((r) => r.role !== 'Conditions'), 2).sheets[0];
+    const g = yieldRows(3);
+    expect(g.isolated).toBe(5);
+    expect(sh.value(g.isolated, 0)).toBe('Product isolated (mg)');
+    for (let r = 0; r <= sh.usedRange()!.r2; r++) expect(sh.value(r, 0), String(r)).not.toBe('Conditions');
+  });
+  it('keeps the table, its conditions line and its formulas through an .xlsx file', async () => {
+    const wb = stoichiometryBook(rows, 2);
+    const sh = wb.sheets[0];
+    const g = yieldRows(3, true);
+    wb.edit('Mass', () => { sh.setInput(g.isolated, 3, '180'); });
+    wb.recalc();
+    const { book } = await readXlsx(await writeXlsx(wb, pictures));
+    const back = (book as Workbook).sheets[0];
+    book.recalc();
+    for (let r = 0; r <= g.yield; r++) {
+      for (let c = 0; c < 11; c++) {
+        const was = sh.cell(r, c)?.input ?? '';
+        // (formulas as they were; typed numbers as the same numbers)
+        if (was.startsWith('=')) expect(back.cell(r, c)?.input, `${r},${c}`).toBe(was);
+        expect(String(back.value(r, c) ?? ''), `${r},${c}`).toBe(String(sh.value(r, c) ?? ''));
+      }
+    }
+    expect([back.value(5, 0), back.value(5, 1)]).toEqual(['Conditions', '0 °C, 2 h, under N2']);
+    expect(Number(back.value(g.yield, 3))).toBeCloseTo((100 * 180) / (2 * 108.14), 6);
   });
 });

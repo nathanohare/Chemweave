@@ -49,7 +49,7 @@ describe('the rows of a Stoichiometry Table', () => {
     expect(rows[0].name).toBe('n5');
   });
 
-  it('splits reagent text into species, with the conditions on one row', async () => {
+  it('splits reagent text into species, with the conditions gathered together', async () => {
     const doc = new Doc();
     const cap = caption(doc, 'NaBH4 (1.5 equiv), Pd/C, MeOH, 0 °C, 2 h');
     const rows = await stoichRows(doc, [{ role: 'Conditions', atoms: [], cap, species: [] }], analyze);

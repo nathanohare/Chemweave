@@ -166,14 +166,24 @@ describe('Format Painter from a whole column', () => {
     const s = wb.sheet;
     const colA = { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 };
     wb.edit('Type', () => { s.setInput(0, 0, 'head'); s.setInput(1, 0, '2'); s.setInput(0, 3, 'top'); s.setInput(7, 3, 'below'); });
-    wb.edit('Format', () => { s.patchStyle(colA, { numFmt: '0.0' }); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { bold: true }); });
+    wb.edit('Format', () => {
+      s.patchStyle(colA, { numFmt: '0.0' });
+      s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { bold: true });
+      s.patchStyle({ r1: 5, c1: 0, r2: 5, c2: 0 }, { italic: true });
+    });
     const block = s.copy(colA);
     expect(cellPaintTarget(block, { r1: 4, c1: 3, r2: 4, c2: 3 })).toEqual({ r1: 4, c1: 3, r2: MAX_ROWS - 1, c2: 3 });
     wb.edit('Format Painter', () => paintCells(s, block, { r1: 4, c1: 3, r2: 4, c2: 3 }));
-    // the picked column's first cell goes to the clicked one, and so on down
-    expect(s.styleAt(4, 3)?.bold).toBe(true);
+    // each row from the clicked one down takes the picked column's same row: the bold header
+    // (row 1) stays out of the data, and row 6's italic lands on row 6
+    expect(s.styleAt(4, 3)?.bold).toBeFalsy();
+    expect(s.styleAt(4, 3)?.numFmt).toBe('0.0');
+    expect(s.styleAt(5, 3)?.italic).toBe(true);
+    expect(s.styleAt(4, 3)?.italic).toBeFalsy();
+    expect(s.styleAt(6, 3)?.italic).toBeFalsy();
     expect(s.styleAt(5, 3)?.bold).toBeFalsy();
     expect(s.styleAt(5, 3)?.numFmt).toBe('0.0');
+    expect(s.styleAt(0, 3)?.bold).toBeFalsy();
     expect(s.styleAt(7, 3)?.numFmt).toBe('0.0');
     expect(s.styleAt(MAX_ROWS - 1, 3)?.numFmt).toBe('0.0');
     // the rows above stay as they were (the column takes the format, the few rows above hold theirs)
@@ -184,6 +194,35 @@ describe('Format Painter from a whole column', () => {
     // clicked in the first row: the whole column, as before
     wb.edit('Format Painter', () => paintCells(s, block, { r1: 0, c1: 3, r2: 0, c2: 3 }));
     expect(s.colStyles.get(3)?.numFmt).toBe('0.0');
+  });
+});
+
+describe('Format Painter from a whole column, clicked far down', () => {
+  it('formats the same rows from the clicked one down, in one undo step, and the file stays small', async () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    const colA = { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 };
+    wb.edit('Type', () => { s.setInput(0, 0, 'head'); s.setInput(MAX_ROWS - 3, 0, '1'); });
+    wb.edit('Format', () => { s.patchStyle(colA, { numFmt: '0.0' }); s.patchStyle({ r1: MAX_ROWS - 3, c1: 0, r2: MAX_ROWS - 3, c2: 0 }, { bold: true }); });
+    const block = s.copy(colA);
+    const at = MAX_ROWS - 5;
+    wb.edit('Format Painter', () => paintCells(s, block, { r1: at, c1: 3, r2: at, c2: 3 }));
+    expect(s.styleAt(at - 1, 3)?.numFmt).toBeUndefined();
+    expect(s.styleAt(at, 3)?.numFmt).toBe('0.0');
+    expect(s.styleAt(MAX_ROWS - 3, 3)?.bold).toBe(true);
+    expect(s.styleAt(MAX_ROWS - 4, 3)?.bold).toBeFalsy();
+    expect(s.styleAt(MAX_ROWS - 1, 3)?.numFmt).toBe('0.0');
+    expect(s.styleAt(0, 3)?.bold).toBeFalsy();
+    const bytes = await writeXlsx(wb, pictures);
+    expect(part(bytes, 'xl/worksheets/sheet1.xml').length).toBeLessThan(20000);
+    const { book } = await readXlsx(bytes);
+    for (const r of [0, at - 1, at, MAX_ROWS - 4, MAX_ROWS - 3, MAX_ROWS - 1]) {
+      expect(book.sheet.styleAt(r, 3)?.numFmt, String(r)).toBe(s.styleAt(r, 3)?.numFmt);
+      expect(!!book.sheet.styleAt(r, 3)?.bold, String(r)).toBe(!!s.styleAt(r, 3)?.bold);
+    }
+    wb.undo();
+    expect(s.styleAt(MAX_ROWS - 3, 3)?.bold).toBeFalsy();
+    expect(s.styleAt(at, 3)?.numFmt).toBeUndefined();
   });
 });
 
@@ -249,10 +288,12 @@ describe('copying whole columns with a kept block', () => {
     expect(s.styleAt(100000, 2)?.bold).toBeFalsy();
     wb.edit('Format Painter', () => paintCells(s, block, { r1: 0, c1: 4, r2: 0, c2: 4 }));
     expect(s.styleAt(50000, 4)?.bold).toBe(true);
-    // from a row down: the block moves down with the picked column's first row
+    // from a row down: the block stays on its own rows, from the clicked row down
     wb.edit('Format Painter', () => paintCells(s, block, { r1: 10, c1: 6, r2: 10, c2: 6 }));
-    expect(s.styleAt(100009, 6)?.bold).toBe(true);
-    expect(s.styleAt(100010, 6)?.bold).toBeFalsy();
+    expect(s.styleAt(10, 6)?.bold).toBe(true);
+    expect(s.styleAt(50000, 6)?.bold).toBe(true);
+    expect(s.styleAt(99999, 6)?.bold).toBe(true);
+    expect(s.styleAt(100000, 6)?.bold).toBeFalsy();
     expect(s.styleAt(9, 6)?.bold).toBeFalsy();
   });
 });

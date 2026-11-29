@@ -1,7 +1,8 @@
 // The rows of a reaction step's Stoichiometry Table (Insert ▸ Schemes ▸ Stoichiometry Table),
 // from the step's members: each species on a row of its own. Reagents written together over or
 // under the arrow ("NaBH4 (1.5 equiv), MeOH, 0 °C") are a row each, with the equivalents or
-// molarity written beside them; the temperature, time and atmosphere go on one Conditions row.
+// molarity written beside them; the temperature, time and atmosphere are gathered as Conditions
+// (one line under the table, not a row of it).
 // Separate molecules drawn as one starting material or product are a row each (a salt's ions
 // stay together). Text set to Plain is listed but not read as a compound. The formulas and
 // weights come from the chemistry engine (`analyze`), asked once for every row.
