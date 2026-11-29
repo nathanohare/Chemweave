@@ -8,6 +8,8 @@ import { rGroupsOf } from './rgroup';
 import { isElementList } from './labels';
 import { elementNumber } from './elements';
 import { ruleHydrogens } from './hydrogen-count';
+import { structureBox } from '../editor/attached';
+import type { Measure } from '../editor/arrange';
 
 /** A variable part of a generic structure, and what it can be. */
 export type GenericSite =
@@ -315,6 +317,27 @@ export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number): number[] 
     if (map.has(a1) && map.has(a2)) doc.addBond(map.get(a1)!, map.get(a2)!, order, display, extra);
   }
   return [...map.values()];
+}
+
+/**
+ * Draw the variants side by side in a grid, `where.right` plus four bond lengths to the right and
+ * level with `where.top`, each copy's place worked out from its box with its atom labels (a long
+ * CO2tBu or TBDPS takes the room it needs, so neighbours don't run into it). Call inside an edit:
+ * all the copies are one undo step. Each copy is drawn where its variant was first, measured
+ * there (`measure` is called after the drawing, so it knows the new atoms), then moved into
+ * place. Returns each copy's atom ids, in the order of `variants`.
+ */
+export function drawCopies(doc: Doc, variants: readonly Doc[], where: { right: number; top: number }, L: number, measure: () => Measure): number[][] {
+  const made = variants.map((v) => copyVariant(doc, v, 0, 0));
+  const m = measure();
+  const boxes = made.map((atoms) => structureBox(doc, new Set(atoms), m)!);
+  const w = Math.max(...boxes.map((b) => b.x2 - b.x1)), h = Math.max(...boxes.map((b) => b.y2 - b.y1));
+  const places = gridPlaces(made.length, w, h + L * 1.5, L * 2.5);
+  made.forEach((atoms, k) => {
+    const b = boxes[k];
+    doc.moveAtoms(atoms, where.right + L * 4 + places[k].x + (w - (b.x2 - b.x1)) / 2 - b.x1, where.top + places[k].y + (h - (b.y2 - b.y1)) / 2 - b.y1);
+  });
+  return made;
 }
 
 /** The choices typed for an element list that aren't elements (Me in [Cl, Me]). */

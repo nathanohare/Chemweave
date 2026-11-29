@@ -74,11 +74,11 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type RepeatUnit, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, nearestStructure, placeAttached, structureSig } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, nearestStructure, placeAttached, structureBox, structureSig } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, lipDirection } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, type RowMass } from './chem/rgroup';
-import { genericSites, combinations, buildVariant, copyVariant, splitChoices, gridPlaces, notElements, validPick, type GenericPick } from './chem/markush';
+import { genericSites, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
@@ -16539,23 +16539,18 @@ async function expandGeneric(): Promise<void> {
   if (!keep.length) { flash('Nothing to draw: every choice left the structure empty.'); return; }
   rGroupLast.prefix = got.prefix;
   const L = doc.style.bondLength || 14.4;
-  const box = (pts: { x: number; y: number }[]) => ({ x0: Math.min(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)), x1: Math.max(...pts.map((p) => p.x)), y1: Math.max(...pts.map((p) => p.y)) });
-  const boxes = keep.map((i) => box([...variants[i].atoms.values()]));
-  const w = Math.max(...boxes.map((b) => b.x1 - b.x0)), h = Math.max(...boxes.map((b) => b.y1 - b.y0));
-  const core = box(ids.map((id) => doc.atoms.get(id)!));
+  // the source's box with its labels, so the copies start clear of it and level with its top
+  const coreAtoms = new Set(ids);
+  const coreBox = structureBox(doc, coreAtoms, editor.measure()) ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
   // to the right of everything on the page at the structure's height, so nothing is drawn over
-  const right = Math.max(core.x1, ...[...doc.atoms.values()].map((a) => a.x), ...[...doc.arrows.values()].flatMap((a) => [a.tail.x, a.head.x]), ...[...doc.captions.values()].map((c) => c.x));
-  const places = gridPlaces(keep.length, w, h + L * 1.5, L * 2.5);
+  const right = Math.max(coreBox.x2, ...[...doc.atoms.values()].map((a) => a.x), ...[...doc.arrows.values()].flatMap((a) => [a.tail.x, a.head.x]), ...[...doc.captions.values()].map((c) => c.x));
   const numbers = rowNumbers(keep.length, got.prefix);
-  const m = editor.measure();
-  const made: number[][] = [];
+  let made: number[][] = [];
   doc.edit('Expand Generic Structure', () => {
+    made = drawCopies(doc, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, L, () => editor.measure());
+    const m = editor.measure();
     keep.forEach((vi, k) => {
-      const b = boxes[k];
-      const dx = right + L * 4 + places[k].x + (w - (b.x1 - b.x0)) / 2 - b.x0;
-      const dy = core.y0 + places[k].y + (h - (b.y1 - b.y0)) / 2 - b.y0;
-      const atoms = copyVariant(doc, variants[vi], dx, dy);
-      made.push(atoms);
+      const atoms = made[k];
       const c = doc.addCaption(lookCaption(doc, 'label', atoms.filter((id) => !doc.atoms.get(id)?.multi), [{ text: numberOf(vi) || numbers[k], bold: true }]));
       placeAttached(doc, c, m);
     });
