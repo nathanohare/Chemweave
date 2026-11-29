@@ -560,8 +560,10 @@ section('Polymer and repeat brackets (bracketedgroup)', 130, (x, y) => {
     const f1 = frag([{ x: cx, y: cy }, { x: cx + 25, y: cy }, { x: cx + 45, y: cy - 10 }, { x: cx + 70, y: cy }], [{ b: 0, e: 1 }, { b: 1, e: 2 }, { b: 2, e: 3 }]);
     const g1 = newId(), g2 = newId();
     out.push(f1.xml,
-      tag('graphic', { id: g1, BoundingBox: bbox(cx + 15, cy - 25, cx + 15, cy + 15), GraphicType: 'Bracket', BracketType: 'Square', BracketUsage: a.BracketUsage }),
-      tag('graphic', { id: g2, BoundingBox: bbox(cx + 55, cy + 15, cx + 55, cy - 25), GraphicType: 'Bracket', BracketType: 'Square', BracketUsage: a.BracketUsage },
+      // (a bracket's lips are to the right of its spine's direction: the left one runs up the page, the
+      // right one down, so they face each other; ChemDraw says "Parentheses don't match" otherwise)
+      tag('graphic', { id: g1, BoundingBox: bbox(cx + 15, cy + 15, cx + 15, cy - 25), GraphicType: 'Bracket', BracketType: 'Square', BracketUsage: a.BracketUsage }),
+      tag('graphic', { id: g2, BoundingBox: bbox(cx + 55, cy - 25, cx + 55, cy + 15), GraphicType: 'Bracket', BracketType: 'Square', BracketUsage: a.BracketUsage },
         [text(cx + 58, cy + 20, String(a.SRULabel ?? a.RepeatCount ?? 'co'), {})]),
       tag('bracketedgroup', { id: newId(), BracketedObjectIDs: `${f1.nodes[1]} ${f1.nodes[2]}`, ...a }, [
         tag('bracketattachment', { id: newId(), GraphicID: g1 }, [tag('crossingbond', { id: newId(), BondID: f1.bonds[0], InnerAtomID: f1.nodes[1] })]),

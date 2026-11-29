@@ -78,8 +78,9 @@ describe('CDXML sampler', () => {
     console.log(`CDXML sampler: ${first.stats.atoms} atoms, ${first.stats.bonds} bonds, ${first.stats.captions} captions, ${first.stats.arrows} arrows, ${first.stats.shapes} shapes`);
     console.log(`  not shown on opening: ${JSON.stringify(skipped)}`);
     console.log(`  element and attribute names a CDXML save drops (${drop.length}): ${drop.join(', ')}`);
-    // a table's borders keep their line types (Dashed, Bold), which this program doesn't draw
-    expect(drop).not.toContain('border@LineType');
+    // nothing is dropped (a table's borders keep their line types, which this program doesn't draw;
+    // a polymer bracket pair keeps its SRU label)
+    expect(drop).toEqual([]);
     // saved again as it was read, the same file: table cells keep their ids, and every object its place in the drawing order
     const second = writeCdxml(again.doc, { name: 'cdxml-sampler.cdxml' });
     expect(second).toBe(out);
