@@ -370,7 +370,7 @@ import { freeSpace } from './editor/free-space';
 import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, type ImportHost } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
-import { keepStore, getText, putText } from './keep/store';
+import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
@@ -10812,6 +10812,10 @@ interface SiWebState {
   saving: Promise<boolean> | null;
   discarded: boolean;
   autoPaused: boolean;
+  /** Its recovery copy in the browser's storage is under this name (si-recovery/<id>). */
+  recoveryId: string;
+  /** The change count the recovery copy has (to copy only what changed). */
+  copied: number;
 }
 const siWebStates = new WeakMap<SiProjectT, SiWebState>();
 /** Whether the browser can write back to a file (Chrome and Edge). */
@@ -10840,7 +10844,7 @@ async function mayWrite(handle: FileHandle, ask: boolean): Promise<boolean> {
  * The web version: an SI project opened from a file's bytes (null with `create`: a new project
  * of that title), unpacked into memory. `ref` is the file's handle where the browser gave one.
  */
-async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string): Promise<SiProjectT | null> {
+async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string, unsaved = false, recoveryId?: string): Promise<SiProjectT | null> {
   // the same file again (Chrome and Edge can tell): its tab
   const open = ref.kind === 'handle' ? await siWebTabOf(ref.handle) : undefined;
   if (open) { ws.activate(open); return open.si ?? null; }
@@ -10874,9 +10878,12 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
     await showError(e instanceof SiUnpackError || e instanceof SiProjectError ? e.message : `The SI project could not be opened: ${e instanceof Error ? e.message : String(e)}`);
     return null;
   }
-  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? await stampOf(ref) : null, saving: null, discarded: false, autoPaused: false };
+  // (who made a flag, a comment or a deletion: the desktop app uses the computer's user name; a browser, the name in Edit ▸ Settings)
+  project.authorName = reviewAuthor;
+  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? await stampOf(ref) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1 };
+  holdRecovery(st.recoveryId);
   // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
-  counter.saved = projectFile ? counter.changes : -1;
+  counter.saved = projectFile && !unsaved ? counter.changes : -1;
   siWebStates.set(project, st);
   project.fileName = projectFile ? name : null;
   counter.onChange = () => { const t = siTabOf(project); if (t) ws.noteChange(t); };
@@ -10948,10 +10955,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     }
     const changes = st.counter.changes;
     try {
-      const [{ packMemory }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
       if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
-      const bytes = packMemory(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
-      await writeFile(ref, name, bytes, CHEMSI);
+      await writeFile(ref, name, await packWeb(st), CHEMSI);
     } catch (e) {
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
@@ -10962,6 +10967,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     // (a read-only project's copy is the person's own: this tab stays as it is)
     if (p.readOnly) { flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000); return true; }
     st.counter.saved = changes;
+    if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
+    st.copied = -1;
     if (ref !== st.ref || p.fileName !== name) {
       st.ref = ref;
       tab.ref = ref;
@@ -10983,6 +10990,108 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   let got: boolean | 'save-as';
   try { got = await run; } finally { if (st.saving === plain) st.saving = null; }
   return got === 'save-as' ? saveSiWeb(tab, 'saved', true) : got;
+}
+
+/** The project as a .chemsi, packed from memory (what Save writes, and the recovery copy). */
+async function packWeb(st: SiWebState): Promise<Uint8Array> {
+  const [{ packMemory }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
+  return packMemory(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
+}
+
+// A recovery copy of each web SI project with unsaved changes, in the browser's storage: a few
+// seconds after changes stop (and at least every couple of minutes while they keep coming), when
+// Recovery is on in AutoSave and Recovery Options. After a crash or a closed tab it is offered
+// back at the next start. (A copy is the whole project packed: a big project takes a moment.)
+let siWebStore: KeepStoreT | null = null;
+const siWebKept = async (): Promise<KeepStoreT> => (siWebStore ??= keepStore());
+/** Web Locks held for the page's life, one per project with a recovery copy: another tab of the app sees the copy is in use and leaves it alone. */
+function holdRecovery(id: string): void {
+  try { void navigator.locks?.request(`chemweave-si-recovery:${id}`, () => new Promise<void>(() => {})); } catch { /* (no Web Locks: the copy's age decides) */ }
+}
+/** The recovery copies some tab of the app is working on now. */
+async function heldRecoveries(): Promise<Set<string>> {
+  const out = new Set<string>();
+  try {
+    const q = await navigator.locks?.query();
+    for (const l of q?.held ?? []) if (l.name?.startsWith('chemweave-si-recovery:')) out.add(l.name.slice('chemweave-si-recovery:'.length));
+  } catch { /* (no Web Locks) */ }
+  return out;
+}
+const siWebCopyClock = new AutoSaveClock();
+if (!isTauri()) setInterval(() => {
+  if (keepPrefs.recoveryMinutes <= 0) return;
+  const tabs = ws.tabs.filter((t) => t.si && siWebStates.has(t.si) && !t.si.readOnly);
+  if (!tabs.length) return;
+  const due = siWebCopyClock.due(tabs.map((t) => {
+    const st = siWebStates.get(t.si!)!;
+    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: !st.saving };
+  }), Date.now(), 8000);
+  for (const id of due) {
+    const t = ws.tabs.find((x) => x.id === id);
+    if (t) void copySiWeb(t).finally(() => siWebCopyClock.done(id));
+  }
+}, 2000);
+
+/** Keep a recovery copy of a web SI project's unsaved changes. */
+async function copySiWeb(t: Tab): Promise<void> {
+  const p = t.si;
+  const st = p ? siWebStates.get(p) : undefined;
+  if (!p || !st || !st.counter.dirty || st.copied === st.counter.changes) return;
+  const changes = st.counter.changes;
+  const key = `si-recovery/${st.recoveryId}`;
+  try {
+    // what is being typed is written to the project first
+    await siMode?.saved(p).catch(() => {});
+    const bytes = await packWeb(st);
+    const kept = await siWebKept();
+    // (the note first: a copy with no note is taken for a broken one)
+    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: t.name, title: p.title, at: new Date().toISOString() }));
+    await kept.put(`${key}/project.chemsi`, bytes);
+    // (saved, discarded or closed while this was being written: the copy is not wanted any more)
+    if (!st.counter.dirty || st.discarded || siWebStates.get(p) !== st) { await kept.remove(key).catch(() => {}); return; }
+    st.copied = changes;
+  } catch (e) {
+    // (storage full or blocked: not tried again until the project changes, and said once)
+    st.copied = changes;
+    if (!siWebCopyFailed) { siWebCopyFailed = true; flash(`A recovery copy of the unsaved changes couldn’t be kept in this browser (${e instanceof Error ? e.message : String(e)}). Save to keep them.`, 12000); }
+  }
+}
+let siWebCopyFailed = false;
+
+/** At start: web SI projects left with unsaved changes (a closed tab, a crash) are offered back. */
+async function recoverSiWeb(): Promise<void> {
+  if (isTauri() || keepPrefs.recoveryMinutes <= 0) return;
+  const kept = await siWebKept();
+  const left = (await kept.list('si-recovery').catch(() => [])).filter((e) => e.folder);
+  const found: { id: string; name: string; title: string }[] = [];
+  const held = await heldRecoveries();
+  for (const e of left) {
+    // (another tab of this app may be working on it: its copy is not offered)
+    if (held.has(e.name) || ws.tabs.some((t) => t.si && siWebStates.get(t.si)?.recoveryId === e.name)) continue;
+    const meta = await getText(kept, `si-recovery/${e.name}/meta.json`).then((m) => (m ? JSON.parse(m) as { name?: string; title?: string } : null)).catch(() => null);
+    if (!meta || !(await kept.get(`si-recovery/${e.name}/project.chemsi`))) {
+      // (one being written right now has a note and no project yet: left alone for a minute)
+      if (Date.now() - e.modified > 60_000) await kept.remove(`si-recovery/${e.name}`).catch(() => {});
+      continue;
+    }
+    found.push({ id: e.name, name: meta.name || 'SI Project.chemsi', title: meta.title || meta.name || 'SI Project' });
+  }
+  if (!found.length) return;
+  const names = found.map((f) => `“${f.title}”`).join(', ');
+  const pick = await askChoice('Recover SI Projects', `Chemweave closed before ${found.length === 1 ? 'this SI project was' : 'these SI projects were'} saved: ${names}. Open ${found.length === 1 ? 'it' : 'them'} with the changes, to save or close?`, [
+    { value: 'open', label: 'Open', primary: true },
+    { value: 'later', label: 'Not Now' },
+    { value: 'discard', label: 'Discard Changes' },
+  ], 'later', 'Not Now asks again at the next start. Discard Changes deletes the unsaved changes; the saved files are not touched.');
+  if (pick === 'discard') { for (const f of found) await kept.remove(`si-recovery/${f.id}`).catch(() => {}); return; }
+  if (pick !== 'open') return;
+  for (const f of found) {
+    const bytes = await kept.get(`si-recovery/${f.id}/project.chemsi`);
+    if (!bytes) continue;
+    // (the copy is opened as unsaved: Save asks where to put it, and the copy goes once it is saved or dropped)
+    // (the copy stays, and is the recovered project's own from now on: its next copy goes over it, and a save or a drop removes it)
+    await openSiWeb(bytes, /\.chemsi$/i.test(f.name) ? f.name : `${f.name}.chemsi`, { kind: 'none' }, undefined, true, f.id);
+  }
 }
 
 /** Project ▸ Reload Project in the web version: the file read again through its handle (Chrome and Edge). */
@@ -11259,6 +11368,9 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
     await journalOf(si.folder)?.clear().catch(() => {});
     await si.release().catch(() => {});
   }
+  const web = siWebStates.get(si);
+  // (its recovery copy goes with it unless it holds changes the person didn't choose to drop: offered back at the next start)
+  if (web && (!web.counter.dirty || web.discarded || si.readOnly)) void siWebKept().then((k) => k.remove(`si-recovery/${web.recoveryId}`)).catch(() => {});
   siWebStates.delete(si);
   // a project file's working copy goes, unless it holds changes the person didn't choose to drop (offered back at the next start)
   const st = siFileStates.get(si);
@@ -15109,6 +15221,8 @@ void loadSettings((msg) => flash(msg, 12000)).then((s) => {
   applySettings(s);
   settingsLoaded = true;
   void keeper.start();
+  // (web SI projects left unsaved by a closed tab or a crash: offered back a moment after starting)
+  if (!isTauri()) setTimeout(() => { void recoverSiWeb().catch(() => {}); }, 3000);
   webUpdates.start();
   void lastClose.then((c) => { if (c) unexpectedCloseNotice(c); });
   void openOutsideFiles();
