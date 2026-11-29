@@ -98,6 +98,26 @@ const store = {
   set(k: string, v: string): void { try { localStorage.setItem(k, v); } catch { /* (not kept) */ } },
 };
 
+/** Does this control of the settings take typed text (so that drawing the settings again would take its caret)? */
+function takesText(el: HTMLElement): boolean {
+  if (el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && !['checkbox', 'radio', 'color', 'range', 'button', 'submit', 'reset', 'file', 'image'].includes(el.type);
+}
+
+/** The lists and tick boxes of the settings with a name: the kind of control and its row's name. */
+function controlsNamed(root: HTMLElement, id: string): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('select, input')].filter((c) => controlId(c) === id);
+}
+
+const controlId = (c: HTMLElement): string => `${c.tagName}:${(c as HTMLInputElement).type}:${c.closest('.cp-row')?.firstElementChild?.textContent ?? ''}`;
+
+/** A list or tick box of the settings, named so it can be found again once they are drawn again: its row's name, and which one of that name it is. */
+function controlKey(root: HTMLElement, el: HTMLElement): { id: string; nth: number } | null {
+  if (!(el instanceof HTMLSelectElement || el instanceof HTMLInputElement)) return null;
+  const id = controlId(el);
+  return { id, nth: controlsNamed(root, id).indexOf(el) };
+}
+
 class ChartPane {
   readonly el: HTMLElement;
   private body: HTMLElement;
@@ -447,10 +467,16 @@ class ChartPane {
       const c = this.chart, charts = this.charts;
       if (!c || !charts) return;
       for (const b of this.kinds.querySelectorAll<HTMLButtonElement>('button')) b.setAttribute('aria-checked', String(b.dataset.kind === c.kind));
-      if (this.settings.contains(document.activeElement) && document.activeElement !== this.settings) return;
+      const held = document.activeElement;
+      const inside = held instanceof HTMLElement && held !== this.settings && this.settings.contains(held) ? held : null;
+      // (a box being typed in is never rebuilt: its caret would go; a list, tick box or button is, so what depends on it follows at once)
+      if (inside && takesText(inside)) return;
+      const key = inside ? controlKey(this.settings, inside) : null;
       const top = this.settings.scrollTop;
       this.settings.replaceChildren(...charts.panel(c));
       this.settings.scrollTop = top;
+      // the list or tick box that was changed keeps the keys (found again by its row's name and place)
+      if (key) controlsNamed(this.settings, key.id)[key.nth]?.focus({ preventScroll: true });
     });
   }
 

@@ -424,6 +424,73 @@ describe('the chart pane', () => {
     expect(p.commits).toHaveLength(0);
   });
 
+  describe('the settings are drawn again after a control inside them changes the panel\'s shape', () => {
+    const settings = () => pane().querySelector<HTMLElement>('.cpane-settings')!;
+    const labelled = (t: string) => [...settings().querySelectorAll<HTMLElement>('.cp-chart-row')].filter((r) => r.firstElementChild?.textContent === t);
+    /** Pick a value in a drop-down list of the settings as a person does: focus it, change it. */
+    const pick = (sel: HTMLSelectElement, v: string) => { sel.focus(); sel.value = v; sel.dispatchEvent(new Event('change', { bubbles: true })); };
+
+    it('Type from Column to Scatter shows the scatter settings at once, with the list still focused', () => {
+      const p = page(newChartBox('column'));
+      openChartPane(p.b, () => {});
+      run();
+      expect(labelled('Sticks')).toHaveLength(0);
+      const type = labelled('Type')[0].querySelector('select')!;
+      pick(type, 'scatter');
+      run();
+      expect(labelled('Sticks').length).toBeGreaterThan(0);
+      // (the list was rebuilt, and the new one has the keys)
+      const now = labelled('Type')[0].querySelector('select')!;
+      expect(now.value).toBe('scatter');
+      expect(document.activeElement).toBe(now);
+    });
+
+    it('Fitted line from None to Linear shows its equation and R² boxes', () => {
+      const p = page(newChartBox('scatter'));
+      openChartPane(p.b, () => {});
+      run();
+      const fit = () => labelled('Fitted line')[0].querySelector('select')!;
+      expect(settings().textContent).not.toMatch(/Equation/);
+      pick(fit(), 'linear');
+      run();
+      expect(settings().textContent).toMatch(/Equation/);
+    });
+
+    it('Remove Series takes the removed series\' controls away at once, so none of them can be clicked', () => {
+      const p = page(newChartBox('column'));
+      openChartPane(p.b, () => {});
+      run();
+      const before = settings().querySelectorAll('.cp-chart-row').length;
+      const removes = () => [...settings().querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent === 'Remove Series');
+      const n = removes().length;
+      expect(n).toBe(2);
+      expect(settings().textContent).toMatch(/Series 2/);
+      const first = removes()[0];
+      first.focus();
+      first.click();
+      run();
+      // (one series is left: its Remove Series is gone, and so is the other series' block of controls)
+      expect(removes()).toHaveLength(0);
+      expect(settings().textContent).not.toMatch(/Series 2/);
+      expect(first.isConnected).toBe(false);
+      expect(settings().querySelectorAll('.cp-chart-row').length).toBeLessThan(before);
+    });
+
+    it('never rebuilds while a text box has the keys (typing keeps its caret)', () => {
+      const p = page(newChartBox('column'));
+      openChartPane(p.b, () => {});
+      run();
+      const title = labelled('Title')[0].querySelector('input')!;
+      title.focus();
+      title.value = 'Yie';
+      kind('line').click();
+      run();
+      expect(title.isConnected).toBe(true);
+      expect(document.activeElement).toBe(title);
+      expect(title.value).toBe('Yie');
+    });
+  });
+
   it('has one list of steps: Ctrl+Z in the pane is the page\'s Undo, and the pane follows it', () => {
     const p = page(newChartBox('column'));
     openChartPane(p.b, () => {});

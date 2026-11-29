@@ -1,0 +1,1 @@
+Fixed: Charts: in the chart pane, changing a list, tick box or button in the settings (Type, Fitted line, Error bars, Remove Series) now shows the settings that depend on it at once, instead of leaving the old ones until you click elsewhere. A box you are typing in is still never redrawn under you.
