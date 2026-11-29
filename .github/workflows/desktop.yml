@@ -324,7 +324,7 @@ jobs:
           ( umask 077; printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$key" )
           unset DEPLOY_KEY
           trap 'rm -f "$key"' EXIT
-          if ! ssh-keygen -y -f "$key" > /dev/null; then
+          if ! ssh-keygen -y -P '' -f "$key" > /dev/null; then
             echo "::error::The CHANGELOG_DEPLOY_KEY secret is not a private key without a passphrase; paste the whole private key file again."
             exit 1
           fi
