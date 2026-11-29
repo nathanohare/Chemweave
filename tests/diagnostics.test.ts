@@ -8,8 +8,8 @@ import { feedbackIssue } from '../src/feedback';
 
 describe('the log', () => {
   it('hides the person\'s user name in file paths', () => {
-    expect(redact('at C:\\Users\\npo00\\OneDrive\\x.cdxml')).toBe('at ~\\OneDrive\\x.cdxml');
-    expect(redact('file:///Users/nate/Desktop/a.js /home/lab/b')).toBe('file://~/Desktop/a.js ~/b');
+    expect(redact('at C:\\Users\\jdoe\\OneDrive\\x.cdxml')).toBe('at ~\\OneDrive\\x.cdxml');
+    expect(redact('file:///Users/robin/Desktop/a.js /home/lab/b')).toBe('file://~/Desktop/a.js ~/b');
   });
   it('describes errors, strings and other things thrown', () => {
     const e = new TypeError('x is undefined');
@@ -112,6 +112,12 @@ describe('the report', () => {
     expect(r.extra).toContain('at x (y.js:1:1)');
     const issue = feedbackIssue({ kind: 'problem', title: r.title, details: '', extra: r.extra });
     expect(issue.body).toContain('**Error details**\n\n```\n');
+  });
+  it('does not double the word Error in the report title', () => {
+    const d = new Diagnostics({ store: memoryStore() });
+    expect(errorReport(d, { entry: d.record('error', 'Error: the file could not be read') }).title).toBe('Error: the file could not be read');
+    expect(errorReport(d, { entry: d.record('error', 'Uncaught Error: boom') }).title).toBe('Error: boom');
+    expect(errorReport(d, { entry: d.record('error', 'RangeError: too deep') }).title).toBe('Error: RangeError: too deep');
   });
   it('describes an unexpected close', () => {
     const r = errorReport(new Diagnostics({ store: memoryStore() }), { closed: { started: 0, beat: 1000, version: 'Version 2', panics: ['panicked at a.rs'] } });

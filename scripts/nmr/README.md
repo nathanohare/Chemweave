@@ -27,7 +27,7 @@ Run every script with `python3 -I` from the repository root.
   store's own licence code). Raw SI files are never committed.
 - Test-set records stay out of the public repository until after phase 2, when the CC BY
   set is published as an open benchmark. Private copies: the project's shared files
-  (`nmr-prediction/testset-v1/`) and, for raw SI, `C:\Users\npo00\Documents\SIs for NMR Prediction`.
+  (`nmr-prediction/testset-v1/`) and, for raw SI, `a local folder of SI PDFs`.
 
 ## Phase 0 results (test set v1, 2026-11-02)
 

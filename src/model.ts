@@ -5,7 +5,7 @@
 import type { SectionBreak } from './document/document';
 import { Vec, Rect } from './geom';
 import { DocStyle, ACS_1996 } from './style';
-import { arrowPoints, gluePoint } from './objects';
+import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins } from './chem/pins';
 import { SYMBOLS } from './chem/elements';
 import type { EnergyData } from './design/energy';
@@ -43,6 +43,14 @@ export function outsideValence(b: Pick<Bond, 'display' | 'order'>): boolean {
 /** A bond drawn narrow at a1 and wide at a2: a wedge, hashed, hollow or wavy wedge. */
 export function isWedge(d: BondDisplay): boolean {
   return d === 'wedge' || d === 'hashWedge' || d === 'hollowWedge' || d === 'wavyWedge';
+}
+/**
+ * A wedge turned over to point the other way, as a mirror image needs to keep its stereocentres:
+ * a wedge or a hollow wedge (read as a wedge, toward the viewer) becomes a hashed wedge, a hashed
+ * wedge a wedge. Other bonds, a wavy wedge among them, stay as they are.
+ */
+export function turnedOverWedge(d: BondDisplay): BondDisplay {
+  return d === 'wedge' || d === 'hollowWedge' ? 'hashWedge' : d === 'hashWedge' ? 'wedge' : d;
 }
 export type DoublePos = 'auto' | 'left' | 'right' | 'center';
 
@@ -225,6 +233,12 @@ export interface Atom {
    * in place of the automatic one (chem/electrons.ts). Not set: everything automatic.
    */
   ecount?: ElectronCountSettings;
+  /**
+   * The pairing chosen by hand for a step across an equivalency sign into this structure (Animate
+   * Reaction, a '(turn)' step): the sign is only lines, so it is kept on one atom of the structure
+   * after it. In atom ids, as on an arrow (Arrow.morph).
+   */
+  turnMorph?: MorphStep;
 }
 
 /** A metal's electron count as set by hand (Atom.ecount); each value left out is automatic. */
@@ -293,6 +307,8 @@ export interface StereoLabel {
   offset?: boolean;
   /** From ChemDraw's file: `text` stands until the structure changes, with a warning where the rules work out otherwise. */
   fromFile?: boolean;
+  /** A typed label's text before it was typed (a file's, or one saved with the drawing): it comes back when the typed text is cleared. */
+  typedOver?: { text: string; fromFile?: boolean };
 }
 
 /** R/S and E/Z labels worked out for a drawing: a descriptor, null for none, undefined while not known. */
@@ -386,9 +402,9 @@ export interface TextRun {
   obj?: number;
   /** A line through the text (shown on deleted text while changes are tracked). */
   strike?: boolean;
-  /** Documents with tracked changes: this text was inserted or deleted, by whom and when ("ins|Nate|2026-10-14T21:00:00Z"; see document/revisions). */
+  /** Documents with tracked changes: this text was inserted or deleted, by whom and when ("ins|Robin|2026-10-14T21:00:00Z"; see document/revisions). */
   rev?: string;
-  /** Documents with tracked changes: this text's formatting was changed, by whom and when, and how it looked before ("Nate|2026-10-14T21:00:00Z|{\"bold\":true}"; see document/revisions). */
+  /** Documents with tracked changes: this text's formatting was changed, by whom and when, and how it looked before ("Robin|2026-10-14T21:00:00Z|{\"bold\":true}"; see document/revisions). */
   fmt?: string;
   /** Not shown: laid out with no width (tracked changes hidden by a markup view). Only ever on runs being laid out, never in a file. */
   hide?: boolean;
@@ -1116,6 +1132,12 @@ export interface Shape {
    * clockwise about the middle of x1..y2, as PowerPoint turns shapes. x1..y2 stay the box before it is turned.
    */
   rot?: number;
+  /**
+   * Design shapes and pictures: mirrored left for right (flipH) or top for bottom (flipV) in their
+   * box, before they are turned (PowerPoint's flipH and flipV). Text in a shape is not mirrored.
+   */
+  flipH?: boolean;
+  flipV?: boolean;
   dashed?: boolean;
   /** A dashed outline's dash length from ChemDraw (its HashSpacing); missing, this program's own. */
   hashSpacing?: number;
@@ -1326,6 +1348,17 @@ export const isDataFrame = (s: Pick<Shape, DataFrameKind>): boolean => dataFrame
  */
 export function turnsFreely(s: Pick<Shape, 'kind' | 'chart' | 'table' | 'ring' | 'frame'>): boolean {
   return (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo' || s.kind === 'picture') && !s.chart && !s.frame;
+}
+
+/**
+ * Whether Flip Horizontal and Flip Vertical mirror it (Shape.flipH, flipV): design shapes and plain
+ * pictures. An equation, a ChemDraw object, a TLC plate, gel or crystal structure, a chart, a video
+ * and a zoom are drawn from what they hold, or saved without a flip, so they only move.
+ */
+export function flipsFreely(s: Shape): boolean {
+  if (!turnsFreely(s)) return false;
+  if (s.kind === 'geo') return true;
+  return s.kind === 'picture' && !s.math && !s.cdObject && !s.plate && !s.video && !s.zoom && !s.ole;
 }
 
 /**
@@ -1668,11 +1701,15 @@ export function shiftDrawing(doc: Doc, dx: number, dy: number): void {
 
 export type Entity = Atom | Bond | Caption | Arrow | Shape;
 /** One letter per entity type: atom, bond, caption, arrow (r), shape. */
-/** What an undo step can hold: atoms, bonds, captions, arrows, shapes, and 'y' the drawing's settings (its style, and its page as entry PAGE_ENTRY). */
+/** What an undo step can hold: atoms, bonds, captions, arrows, shapes, and 'y' the drawing's settings (its style, its page as entry PAGE_ENTRY and its guides as entry GUIDES_ENTRY). */
 export type Kind = 'a' | 'b' | 'c' | 'r' | 's' | 'y';
 /** The undo entry ('y' kind) that holds the drawing's page. */
 const PAGE_ENTRY = 1;
 const copyPage = (p: PageSetup | null): PageSetup | null => p && { ...p, ...(p.walls ? { walls: { ...p.walls } } : {}) };
+/** The undo entry ('y' kind) that holds the drawing's guides (View ▸ Toolboxes ▸ Guides). */
+const GUIDES_ENTRY = 2;
+type DocGuides = import('./editor/guides').CanvasGuides | null;
+const copyGuides = (g: DocGuides): DocGuides => g && { ...g, list: g.list.map((x) => ({ ...x })) };
 
 /**
  * The CDXML file a drawing was opened from. Saving rewrites only what changed and keeps
@@ -1784,6 +1821,8 @@ export class Doc {
   centresOf = new Map<number, number[]>();
   /** Incremented on every change; the renderer and analysis use it to know when to redo work. */
   version = 0;
+  /** Changes joined to the last undo step (amend), for Developer ▸ Command Log. */
+  amends = 0;
   /** Atoms and bonds changed since the renderer last looked (it caches layout per atom and bond). */
   dirtyAtoms = new Set<number>();
   dirtyBonds = new Set<number>();
@@ -1933,6 +1972,8 @@ export class Doc {
       this.tx = null;
     }
     if (!tx.before.size) return;
+    // a change made after an undo: what was undone can't be redone over it any more (as commit does)
+    this.redoStack.length = 0;
     if (!last) {
       for (const key of tx.before.keys()) tx.after.set(key, this.snapshot(key));
       this.undoStack.push(tx);
@@ -1943,6 +1984,7 @@ export class Doc {
         last.after.set(key, this.snapshot(key));
       }
       // no new step: a listener counting steps (Slides' undo across slides) must not count one
+      this.amends++;
       this.onAmend?.();
     }
   }
@@ -1976,11 +2018,22 @@ export class Doc {
     if (top && !this.tx) top.marks = { before, after };
   }
 
+  /** A step is still being made (a drag): Undo and Redo wait for it. */
+  get inStep(): boolean { return !!this.tx; }
   canUndo(): boolean { return this.undoStack.length > 0; }
   canRedo(): boolean { return this.redoStack.length > 0; }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   get redoLabel(): string { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }
+  /** Developer ▸ Command Log: the names of the undo steps, newest first, and of the redo steps. */
+  undoLabels(): string[] { return this.undoStack.map((e) => e.label ?? '').reverse(); }
+  redoLabels(): string[] { return this.redoStack.map((e) => e.label ?? '').reverse(); }
+  /** How many undo steps were made since `token` (topStep then) was the newest; -1 when it has gone (undone). */
+  stepsSince(token: object | undefined): number {
+    if (this.undoStack[this.undoStack.length - 1] === token) return 0;
+    for (let i = this.undoStack.length - 1; i >= 0; i--) if (this.undoStack[i] === token) return this.undoStack.length - 1 - i;
+    return token === undefined ? this.undoStack.length : -1;
+  }
 
   undo(): boolean {
     // not while a step is still being made (a drag): it would be undone half-way and lost
@@ -2036,7 +2089,7 @@ export class Doc {
   private snapshot(key: string): Entity | null {
     const kind = key[0] as Kind;
     const id = Number(key.slice(1));
-    if (kind === 'y') return (id === PAGE_ENTRY ? { page: copyPage(this.page) } : clone(this.style)) as unknown as Entity;
+    if (kind === 'y') return (id === PAGE_ENTRY ? { page: copyPage(this.page) } : id === GUIDES_ENTRY ? { guides: copyGuides(this.guides) } : clone(this.style)) as unknown as Entity;
     const e = this.mapOf(kind).get(id);
     return e ? clone(e) : null;
   }
@@ -2062,6 +2115,15 @@ export class Doc {
     this.touch('y', PAGE_ENTRY);
     this.page = copyPage(p);
     this.allDirty = true;
+  }
+
+  /**
+   * Change the drawing's guides (add, move, clear, their ticks, snapping and look), as part of the
+   * edit going on, so each change to them is one step of Undo.
+   */
+  setGuides(g: DocGuides): void {
+    this.touch('y', GUIDES_ENTRY);
+    this.guides = copyGuides(g);
   }
 
   private mapOf(kind: Kind): Map<number, Entity> {
@@ -2107,18 +2169,25 @@ export class Doc {
       const r = e as Arrow;
       const pad = r.sweep || r.bez ? Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y) * (r.bez ? 1.5 : 1) : r.headWidth + 2;
       this.dirtyRects.push({ x1: Math.min(r.tail.x, r.head.x) - pad, y1: Math.min(r.tail.y, r.head.y) - pad, x2: Math.max(r.tail.x, r.head.x) + pad, y2: Math.max(r.tail.y, r.head.y) + pad });
+      // an arc bent far round (past about 250°) reaches further from its chord than that: its own points too
+      if (r.sweep || r.bez) {
+        let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+        for (const q of arrowPoints(r, 24)) { x1 = Math.min(x1, q.x); y1 = Math.min(y1, q.y); x2 = Math.max(x2, q.x); y2 = Math.max(y2, q.y); }
+        const m = (r.headWidth || 0) + (r.lineWidth ?? 1) + 4;
+        if (x1 <= x2) this.dirtyRects.push({ x1: x1 - m, y1: y1 - m, x2: x2 + m, y2: y2 + m });
+      }
     } else {
-      const sh = e as Shape;
-      // its glow, shadow and reflection reach past its box (and a turned shape's corners stick out)
-      const w = Math.abs(sh.x2 - sh.x1), h = Math.abs(sh.y2 - sh.y1);
-      const pad = 4 + Math.max(sh.glow?.size ?? 0, sh.shadow ? (sh.shadowSize ?? 4) + (sh.shadowBlur ?? 0) : 0) + (sh.rot ? Math.max(w, h) / 2 : 0);
-      const below = sh.reflection ? h * sh.reflection.size + sh.reflection.dist + (sh.rot ? Math.max(w, h) : 0) : 0;
-      this.dirtyRects.push({ x1: Math.min(sh.x1, sh.x2) - pad, y1: Math.min(sh.y1, sh.y2) - pad, x2: Math.max(sh.x1, sh.x2) + pad, y2: Math.max(sh.y1, sh.y2) + pad + below });
+      // its glow, shadow and reflection reach past its box (and a turned shape's corners stick out):
+      // all it paints, as the renderer finds what to draw in a tile (paintedBox)
+      const b = paintedBox(e as Shape);
+      this.dirtyRects.push({ x1: b.x1 - 4, y1: b.y1 - 4, x2: b.x2 + 4, y2: b.y2 + 4 });
     }
   }
 
   private rawSet(kind: Kind, id: number, e: Entity | null): void {
     if (kind === 'y') {
+      // (guides are drawn over the drawing: nothing under them needs drawing again)
+      if (e && id === GUIDES_ENTRY) { this.guides = copyGuides((e as unknown as { guides: DocGuides }).guides); return; }
       if (e && id === PAGE_ENTRY) this.page = copyPage((e as unknown as { page: PageSetup | null }).page);
       else if (e) this.style = { ...(e as unknown as DocStyle) };
       this.allDirty = true;
@@ -2147,6 +2216,10 @@ export class Doc {
         if (!this.adj.has(id)) this.adj.set(id, []);
         this.indexAtom(e as Atom);
         if ((e as Atom).multi) this.linkCentre(e as Atom);
+        // (an undo or redo that moves an atom back can make one of its bonds the longest)
+        if (was && ((e as Atom).x !== was.x || (e as Atom).y !== was.y)) {
+          for (const bid of this.adj.get(id) ?? []) { const bd = this.bonds.get(bid); if (bd) this.noteBondLength(bd); }
+        }
       } else {
         this.atoms.delete(id);
         this.unindexAtom(id);
@@ -2500,7 +2573,7 @@ export class Doc {
     this.style = { ...other.style };
     this.background = other.background;
     this.page = other.page && { ...other.page };
-    this.guides = other.guides && { ...other.guides, list: other.guides.list.map((g) => ({ ...g })) };
+    this.guides = copyGuides(other.guides);
     this.source = other.source;
     this.kept = other.kept.slice();
     this.nextId = Math.max(this.nextId, other.nextId);
@@ -2526,14 +2599,15 @@ export class Doc {
   get contentsKey(): object { return this.atoms; }
 
   /**
-   * Exchange everything drawn, with its style, file and undo history, with another document. A
+   * Exchange everything drawn, with its style, file, the ChemDraw objects kept for writing back
+   * (`kept`, so they are saved with their own drawing) and undo history, with another document. A
    * slide deck keeps each slide in a document of its own and swaps the one being edited into
    * this one, so the editor, the checks and the chemistry engine always work on this document.
    * Watchers, live stereo labels and the commit hook stay with this document.
    */
   swap(other: Doc): void {
     if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
-    const fields = ['style', 'background', 'page', 'guides', 'source', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
+    const fields = ['style', 'background', 'page', 'guides', 'source', 'kept', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
       'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'undoStack', 'redoStack', 'born'] as const;
     const a = this as unknown as Record<string, unknown>, b = other as unknown as Record<string, unknown>;
     for (const f of fields) { const t = a[f]; a[f] = b[f]; b[f] = t; }
@@ -2715,16 +2789,31 @@ export class Doc {
   }
 
   private boundsMemo: { version: number; box: Rect | null } | null = null;
+  private extentMemo = new WeakMap<Caption, { size: number; ts: unknown; box: Rect }>();
+
+  /**
+   * The room a caption takes, as bounds() counts it: its text measured (every line of it), at
+   * least the stored width when it has one.
+   */
+  captionExtent(c: Caption): Rect {
+    // (a guess past a short caption at the page's edge adds a page; each caption's layout is kept
+    // while it, the caption size and the text styles stay the same, so a drag doesn't lay out every one)
+    const size = this.style.captionSize, ts = this.textStyles;
+    let memo = this.extentMemo.get(c);
+    if (!memo || memo.size !== size || memo.ts !== ts) {
+      memo = { size, ts, box: layoutText(ts ? { ...c, single: PPT_SINGLE } : c, size, (t, s, _f, st) => arialWidth(t, s, st.includes('bold'))).box };
+      this.extentMemo.set(c, memo);
+    }
+    const b = memo.box;
+    const bottom = Math.max(c.y + 4, c.y + b.y2, c.fit && c.boxH ? c.y + b.y1 + c.boxH : -Infinity);
+    return { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + (c.width === undefined ? b.x2 : c.width), y2: bottom };
+  }
 
   private measureBounds(): Rect | null {
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     const grow = (x: number, y: number) => { if (x < x1) x1 = x; if (y < y1) y1 = y; if (x > x2) x2 = x; if (y > y2) y2 = y; };
     for (const a of this.atoms.values()) grow(a.x, a.y);
-    for (const c of this.captions.values()) {
-      // without a stored width, measure the text (a guess past a short caption at the page's edge adds a page)
-      const b = c.width === undefined ? layoutText(this.textStyles ? { ...c, single: PPT_SINGLE } : c, this.style.captionSize, (t, s, _f, st) => arialWidth(t, s, st.includes('bold'))).box : null;
-      grow(c.x + Math.min(0, b?.x1 ?? 0), c.y - 10); grow(c.x + (b ? b.x2 : c.width!), c.y + 4);
-    }
+    for (const c of this.captions.values()) { const b = this.captionExtent(c); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12)) grow(p.x, p.y);
     for (const s of this.shapes.values()) { grow(s.x1, s.y1); grow(s.x2, s.y2); }
     if (x1 === Infinity) return null;

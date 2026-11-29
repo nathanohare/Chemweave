@@ -18,7 +18,12 @@ describe('which letters are stereodescriptors', () => {
     expect(letters('(2R,3S)-2-amino-3-hydroxybutanoic acid')).toBe('RS');
     expect(letters('(E)-but-2-enal and (2E,4Z)-hexadienal')).toBe('EEZ');
     expect(letters('(1R*,2S*)-1')).toBe('RS');
-    expect(letters("(4aS,8aR)-decalin")).toBe('aSaR');
+    // locants stay upright, their letters too: IUPAC P-93.5.4.1 prints (3aR,7aS)-octahydro-1H-indole
+    // and (11aRa)- with only the descriptor in italics (https://iupac.qmul.ac.uk/BlueBook/P9.html)
+    expect(letters("(4aS,8aR)-decalin")).toBe('SR');
+    expect(letters('(3aR,7aS)-1')).toBe('RS');
+    expect(letters('(11aRa)-1')).toBe('Ra');
+    expect(letters('(aR)-1 and (Sp)-2')).toBe('aRSp');
     expect(letters('(Ra)-BINOL')).toBe('Ra');
   });
   it('takes (R) and (S) anywhere, but not a lone (E) that labels a panel', () => {
@@ -101,11 +106,11 @@ describe('the toolbox: the same bar as above text being typed', () => {
   });
   it('sends every kind of change, and links and symbols', () => {
     const { body, done, typed, links, backs } = make();
-    for (const t of ['Formula', 'Stereodescriptors', 'Center', 'Numbering', 'More indent', 'Link']) btn(body, t).click();
-    btn(body, 'Greek').click();
+    for (const t of ['Formula', 'Stereodescriptors', 'Center', 'Numbering', 'Increase Indent', 'Link']) btn(body, t).click();
+    btn(body, 'Symbol').click();
     expect(body.querySelector<HTMLElement>('.caption-symbols')!.hidden).toBe(false);
     [...body.querySelectorAll<HTMLButtonElement>('.cs-row button')].find((b) => b.textContent === '‡')!.click();
-    btn(body, 'Line and paragraph').click();
+    btn(body, 'Line and Paragraph').click();
     expect(body.querySelector<HTMLElement>('.caption-symbols')!.hidden).toBe(true);
     const field = (label: string, v: string) => { const i = body.querySelector<HTMLInputElement>(`input[aria-label^="${label}"]`)!; i.value = v; i.dispatchEvent(new Event('change')); };
     field('Line spacing', '2');

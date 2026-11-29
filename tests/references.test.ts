@@ -172,7 +172,7 @@ describe('BibTeX and RIS', () => {
   doi = {10.1021/om100106e}
 }
 @book{clayden, author = "Jonathan Clayden and Nick Greeves", title = "Organic Chemistry", publisher = {Oxford University Press}, year = 2012}
-@phdthesis{t, author={Doe, Jane}, title={Things}, school={Auburn University}, date={2024-05-01}}`;
+@phdthesis{t, author={Doe, Jane}, title={Things}, school={Example University}, date={2024-05-01}}`;
     const refs = parseBibtex(bib);
     expect(refs).toHaveLength(3);
     const [a, b, c] = refs;
@@ -187,7 +187,7 @@ describe('BibTeX and RIS', () => {
     expect(b.publisher).toBe('Oxford University Press');
     expect(b.year).toBe('2012');
     expect(c.type).toBe('thesis');
-    expect(c.publisher).toBe('Auburn University');
+    expect(c.publisher).toBe('Example University');
     expect(c.year).toBe('2024');
   });
 
@@ -294,9 +294,9 @@ describe('bibliography styles', () => {
     expect(marked(formatReference(book, 'acs'))).toBe('Clayden, J.; Greeves, N. *Organic Chemistry*; Oxford University Press, 2012.');
     expect(marked(formatReference(book, 'angewandte'))).toBe('J. Clayden, N. Greeves, *Organic Chemistry*, Oxford University Press, 2012.');
     expect(marked(formatReference(book, 'rsc'))).toBe('J. Clayden and N. Greeves, *Organic Chemistry*, Oxford University Press, 2012.');
-    const thesis = ref('t', { type: 'thesis', authors: ['Doe, Jane'], title: 'Things', publisher: 'Auburn University', year: '2024' });
-    expect(piecesText(formatReference(thesis, 'acs'))).toBe('Doe, J. Things. Ph.D. Thesis, Auburn University, 2024.');
-    expect(piecesText(formatReference(thesis, 'angewandte'))).toBe('J. Doe, PhD thesis, Auburn University (2024).');
+    const thesis = ref('t', { type: 'thesis', authors: ['Doe, Jane'], title: 'Things', publisher: 'Example University', year: '2024' });
+    expect(piecesText(formatReference(thesis, 'acs'))).toBe('Doe, J. Things. Ph.D. Thesis, Example University, 2024.');
+    expect(piecesText(formatReference(thesis, 'angewandte'))).toBe('J. Doe, PhD thesis, Example University (2024).');
     const noted = ref('n', { authors: ['Smith, J.'], journal: 'Nature', year: '2001', volume: '1', pages: '2', note: 'Retracted' });
     expect(piecesText(formatReference(noted, 'rsc'))).toBe('J. Smith, Nature, 2001, 1, 2. Retracted.');
   });

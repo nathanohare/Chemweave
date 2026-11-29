@@ -34,6 +34,22 @@ export const SETTINGS_ORDER = [
 const ORDER = new Map(SETTINGS_ORDER.map((n, i) => [n, i]));
 
 /**
+ * The file's default tab stops apart (w:defaultTabStop, twentieths of a point; 17.15.1.25), in
+ * points; null when it has none or Word's 0.5 in.
+ */
+export function readDefaultTab(root: Element | null | undefined): number | null {
+  const el = root ? Array.from(root.children).find((c) => c.namespaceURI === W_NS && c.localName === 'defaultTabStop') : undefined;
+  if (!el) return null;
+  const v = Number(el.getAttributeNS(W_NS, 'val') ?? el.getAttribute('w:val'));
+  return Number.isInteger(v) && v > 0 && v <= 31680 && v !== 720 ? v / 20 : null;
+}
+
+/** The default tab stops as w:defaultTabStop's value (twentieths of a point; 720, Word's 0.5 in, when not set). */
+export function defaultTabTwips(pt: number | undefined): number {
+  return pt !== undefined && Number.isFinite(pt) && pt > 0 ? Math.max(1, Math.min(31680, Math.round(pt * 20))) : 720;
+}
+
+/**
  * Settings written from this program's own (or kept another way: docVars, the document ids),
  * and those that would be wrong once the text is changed here (proofState: spelling checked;
  * a template or mail merge by relationship, not carried).

@@ -7,7 +7,7 @@
 
 import { describe, it, expect, afterEach } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
-import { newDocument, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
+import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
 import { DocLayouter } from '../src/document/doc-layout';
 import { documentMeasure } from '../src/text/font-measure';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
@@ -137,11 +137,11 @@ describe('fields', () => {
   it('works out what each field shows', () => {
     fieldEnv.now = () => fixed;
     fieldEnv.fileName = 'Report.docx';
-    const t = docOf([{ text: 'Results', para: { marks: ['Results'] } }, 'see below'], { props: { title: 'Thesis', author: 'Nate' } });
+    const t = docOf([{ text: 'Results', para: { marks: ['Results'] } }, 'see below'], { props: { title: 'Thesis', author: 'Robin' } });
     const f = (o: Partial<FieldObj>) => fieldText({ kind: 'field', code: 'date', ...o } as FieldObj, t, 1, (p) => String(p + 3), 9);
     expect(f({ code: 'date', format: 'M/d/yyyy' })).toBe('10/22/2026');
     expect(f({ code: 'title' })).toBe('Thesis');
-    expect(f({ code: 'author' })).toBe('Nate');
+    expect(f({ code: 'author' })).toBe('Robin');
     expect(f({ code: 'filename' })).toBe('Report.docx');
     expect(f({ code: 'page' })).toBe('4');
     expect(f({ code: 'numpages' })).toBe('9');
@@ -168,7 +168,7 @@ describe('fields', () => {
     const t = docOf([
       { text: 'Intro', para: { marks: ['Intro'] } },
       { text: '', runs: [{ ...base, text: 'Made ' }, { ...base, obj: 1, text: '￼' }, { ...base, text: ' for ' }, { ...base, obj: 2, text: '￼' }, { ...base, text: ', see ' }, { ...base, obj: 3, text: '￼' }] },
-    ], { objects, props: { title: 'My Thesis', author: 'Nate', company: 'Auburn University' } });
+    ], { objects, props: { title: 'My Thesis', author: 'Robin', company: 'Example University' } });
     const bytes = await writeDocx(t, deps);
     const parts = unzipSync(bytes);
     const xml = strFromU8(parts['word/document.xml']);
@@ -176,11 +176,11 @@ describe('fields', () => {
     expect(xml).toContain('2026-10-22');
     expect(xml).toContain('My Thesis');
     expect(strFromU8(parts['docProps/core.xml'])).toContain('<dc:title>My Thesis</dc:title>');
-    expect(strFromU8(parts['docProps/app.xml'])).toContain('<Company>Auburn University</Company>');
+    expect(strFromU8(parts['docProps/app.xml'])).toContain('<Company>Example University</Company>');
     const { doc } = await readDocx(bytes);
     expect(doc.props?.title).toBe('My Thesis');
-    expect(doc.props?.author).toBe('Nate');
-    expect(doc.props?.company).toBe('Auburn University');
+    expect(doc.props?.author).toBe('Robin');
+    expect(doc.props?.company).toBe('Example University');
     const fields = Object.values(doc.objects).filter((o): o is FieldObj => o.kind === 'field');
     expect(fields.map((o) => o.code).sort()).toEqual(['date', 'ref', 'title']);
     expect(fields.find((o) => o.code === 'date')?.format).toBe('yyyy-MM-dd');
@@ -244,7 +244,7 @@ describe('cover pages and Quick Parts', () => {
   });
 
   it('saves a selection as a Quick Part and reads Quick Parts from the settings', () => {
-    const t = docOf(['Department of Chemistry', { text: 'Auburn University', para: { align: 'center' } }]);
+    const t = docOf(['Department of Chemistry', { text: 'Example University', para: { align: 'center' } }]);
     const part = partFromSelection(t, 0, rt.plainText(t.runs).length, ' Affiliation ');
     expect(part?.name).toBe('Affiliation');
     expect(part?.paras[1].align).toBe('center');
@@ -275,7 +275,8 @@ describe('Go To and Select', () => {
 describe('Word Count and the grammar checks', () => {
   it('counts words, characters, paragraphs; text boxes and notes when asked', () => {
     expect(countText('The yield was 85%.\n\nCH2Cl2 was used')).toEqual({ words: 7, chars: 28, charsWithSpaces: 33, paras: 2 });
-    const t = docOf(['two words'], { objects: { 1: { kind: 'note', runs: [{ text: 'a footnote here' }] } } });
+    // (the footnote's number in the text: one whose number was deleted isn't counted)
+    const t = docOf([{ text: 'two words', runs: [{ text: 'two words' }, objectRun(1, {})] }], { objects: { 1: { kind: 'note', runs: [{ text: 'a footnote here' }] } } });
     expect(countDocument(t, false).words).toBe(2);
     expect(countDocument(t, true).words).toBe(5);
     expect(countDocument(t, true, [0, 3]).words).toBe(1);

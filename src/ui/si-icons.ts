@@ -20,6 +20,8 @@ const spectrumAxis = '<path d="M2.75 19.25h14.5"/>';
 
 /** The SI's own drawings. */
 export const SI_ICONS: Record<string, string> = {
+  // Insert ▸ Import with AI: a page with a four-pointed spark
+  'si:ai-import': page + '<path d="M8 11h5M8 14.5h6M8 18h4"/><path class="f a" d="M17.5 1.75l1.1 2.9 2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9-2.9-1.1 2.9-1.1z"/>',
   // Review ▸ Dictionary: a book with a tick
   'si:dictionary': '<path class="p" d="M5.25 3.75h11a1.5 1.5 0 0 1 1.5 1.5v15h-11a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M5.25 18.25a1.5 1.5 0 0 1 1.5-1.5h11"/>' + check(8.5, 9.5),
   // View ▸ Hide SI Page: two panes, the left one folded away toward the arrow
@@ -48,8 +50,12 @@ export const SI_ICONS: Record<string, string> = {
   'si:to-library': books(13.75) + arrowR(2.75, 10.75, 12),
   'si:name-pubchem': hex(8, 9.5, 5.25) + '<circle class="a" cx="15.5" cy="15" r="3.75"/><path class="a" d="M18.25 17.75l3 3"/>',
   'si:structure-to-name': hex(6.5, 7.75, 4.5) + arrowR(13, 20.5, 7.75) + '<path d="M3.75 15.75h16.5M3.75 19.75h10"/>',
+  // Home ▸ Structure ▸ Structure from Name: a name's lines, an arrow, the structure (Structure to Name the other way)
+  'si:structure-from-name': '<path d="M3.75 4.25h16.5M3.75 8.25h10"/>' + arrowR(3.75, 11, 16.25) + hex(16.5, 16.25, 4.5),
   // Insert ▸ Figures and Schemes
   'si:new-figure-compound': '<rect class="p" x="2.75" y="3.75" width="18.5" height="16.5" rx="2"/>' + hex(12, 11, 4.75, 'a') + '<path d="M8.5 18h7"/>',
+  // Insert ▸ Figures ▸ Structure from Name: a figure, a name above its structure
+  'si:new-figure-name': '<rect class="p" x="2.75" y="3.75" width="18.5" height="16.5" rx="2"/>' + '<path d="M6 7.25h12"/>' + hex(12, 14.25, 4, 'a'),
   'si:to-scheme': hex(5.75, 12, 3.25) + arrowR(10.25, 15.5, 12) + hex(19, 12, 2.75, 'f a'),
   'si:out-of-scheme': '<rect class="p" x="2.75" y="4.75" width="11.5" height="14.5" rx="1.5"/>' + arrowR(8.5, 21.25, 12),
   'si:into-scheme': '<rect class="p" x="9.75" y="4.75" width="11.5" height="14.5" rx="1.5"/>' + arrowR(2.75, 15.5, 12),
@@ -106,10 +112,15 @@ export const SI_ICON_SAME: Record<string, string> = {
   'si-tbl:row-above': 'doc:table-row-above', 'si-tbl:row-below': 'doc:table-row-below', 'si-tbl:col-left': 'doc:table-col-left', 'si-tbl:col-right': 'doc:table-col-right',
   'si-tbl:del-rows': 'doc:table-del-row', 'si-tbl:del-cols': 'doc:table-del-col', 'si-tbl:del-table': 'doc:table-delete',
   'si-tbl:merge': 'doc:table-merge-cells', 'si-tbl:split': 'doc:table-split', 'si-tbl:remove-picture': 'delete',
+  'si-tbl:shade-none': 'doc:table-shade-none', 'si-tbl:borders': 'doc:table-borders', 'si-tbl:painter': 'doc:table-painter',
+  'si-tbl:select-table': 'doc:table-select', 'si-tbl:gridlines': 'doc:table-gridlines', 'si-tbl:cell-margins': 'doc:table-margins',
+  'si-tbl:valign-top': 'doc:table-valign-top', 'si-tbl:valign-center': 'doc:table-valign-center', 'si-tbl:valign-bottom': 'doc:table-valign-bottom',
+  'si-tbl:distribute': 'doc:table-even', 'si-tbl:fit-contents': 'doc:table-fit', 'si-tbl:fit-window': 'doc:table-fill-width',
   'si-xray:copy-svg': 'copy', 'si-xray:copy-picture': 'copy', 'si-xray:copy-table': 'copy', 'si-xray:save-picture': 'export-picture',
   'si:ref-delete': 'delete', 'si-ms:ms-remove': 'delete', 'si-scheme:remove': 'delete', 'si-scheme:remove-step': 'delete',
   'si:cite-library': 'insert-citation', 'si-ms:ms-add': 'insert-object', 'si-ms:ms-check': 'si-check',
   'si-ms:ms-open': 'si:open-compound', 'si-scheme:open-compound': 'si:open-compound',
   'si-dash:refresh': 'refresh-all', 'si-spectrum:up': 'si:move-up', 'si-spectrum:down': 'si:move-down',
   'si:go-to': 'doc:doc-go-to', 'si:select-all': 'doc:doc-select', 'si:view-multiple': 'doc:view-multiple',
+  'si-para:tabs': 'doc:para-tabs', 'si:view-ruler': 'doc:view-ruler',
 };

@@ -164,7 +164,7 @@ describe('SI project folders', () => {
   it('writes a lock SI Assistant understands, and takes it away', async () => {
     const f = exampleFolder();
     const p = await SiProject.open(f);
-    await p.acquireLock('nate', 'NPO-Laptop');
+    await p.acquireLock('robin', 'LAB-LAPTOP');
     const lock = parsePyJson(f.text('.lock')!) as Record<string, string>;
     expect(Object.keys(lock)).toEqual(['user', 'computer', 'opened_at', 'session']);
     expect(await p.lockStillOurs()).toBe(true);

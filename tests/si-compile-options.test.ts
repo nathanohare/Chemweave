@@ -1,4 +1,4 @@
-// The compiled SI's options Lauren added to SI Assistant, rewritten from how they behave:
+// The compiled SI's options a contributor added to SI Assistant, rewritten from how they behave:
 // heading numbers, cover spacing, pictures in table cells and italic prefixes in titles.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';

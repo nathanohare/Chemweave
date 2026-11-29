@@ -1,4 +1,4 @@
-// Document ribbon fixes from Nate's review round 2: the Margins pictures show even margins
+// Document ribbon fixes from the maintainer's review round 2: the Margins pictures show even margins
 // (finding 6), the Borders button is a real split button (finding 2), and the Styles group's
 // corner button opens the Styles pane, not the Style box (finding 4).
 

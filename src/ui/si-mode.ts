@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
 import { MentionTip } from './si-mention-tip';
@@ -14,20 +15,33 @@ import type { Tab } from '../workspace';
 import type { Contents, Doc } from '../model';
 import type { DocStyle } from '../style';
 import { defaultStyles, defaultWatermark, WATERMARKS, type DocText, type Watermark } from '../document/document';
-import { compileSi, objectLabelSets, sectionLandscape, setNewPage, spectraPagesBefore, startsNewPage, type SiPreviewTarget } from '../si/compile-doc';
+import { compileSi, compoundBookmark, siMark, objectLabelSets, sectionLandscape, setNewPage, spectraPagesBefore, startsNewPage, type SiPreviewTarget } from '../si/compile-doc';
 import type { FlagChange, SiPreview } from './si-preview';
 import { addFlagComments } from '../si/flag-comments';
 import { mentionPicker, threadCard } from './comment-cards';
-import { EDIT_KEY, NO_CROP, editRecord, editedName, isPlain, pictureEditOf, shownWidth, turned, type Crop, type PictureEdit, type Turn } from '../si/picture-edit';
+import { EDIT_KEY, NO_CROP, editRecord, isPlain, pictureEditOf, shownWidth, turned, type Crop, type PictureEdit, type Turn } from '../si/picture-edit';
 import { askCrop, editableKind, renderEdited, sourceSize } from './si-crop';
 import { popupHost } from './popup-host';
 import type { CommentThread } from '../document/comments';
 import { freshBarrier, neighbourPage, pushBarrier, wheelPixels } from '../si/page-barrier';
-import { pageSettings, storeHyphenation, storeWatermark } from '../si/page-setup';
+import { pageOf, pageSettings, storeHyphenation, storeWatermark } from '../si/page-setup';
+import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from './doc-tables-ui';
+import { PT_PER_CM, textWidthOf } from '../si/table-format';
+import { parseLength } from './doc-panel';
 import { siPreviewPrefs } from './mode-prefs';
 import { compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
-import { CUSTOM_TEXT_FILE, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
-import { PREVIEW_FORMAT_FILE, previewFormatsJson, readPreviewFormatsToChange, type FormatLook } from '../si/preview-format';
+import { CUSTOM_TEXT_FILE, customShown, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
+import { PREVIEW_FORMAT_FILE, paraLookOf, previewFormatsJson, readPreviewFormats, readPreviewFormatFileToChange, type FormatLook, type RunFormatLook } from '../si/preview-format';
+import { BULLET_LIBRARY, LIST_SCHEMES, indentPatch, listPatch, numberedListRange } from '../text/paragraphs';
+import type { ParaStyle } from '../model';
+import type * as rt from '../richtext';
+import { FontBox } from './font-box';
+import { FloatBox } from './float-box';
+import { Ruler } from './ruler';
+import { PanelFields, buildParaRows } from './para-rows';
+import { editTabStops } from './tabs-dialog';
+import { wordPasteChoices } from './paste-options';
+import { fillListPickers } from './list-pickers';
 import { stepSize } from '../text/format';
 import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
@@ -54,10 +68,12 @@ import { nextMisspelled, setSiDictionary } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
-import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, type Reference } from '../document/references';
+import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable } from '../si/tables';
 import type { Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
+import { askStructureFromName, type ToStructure } from './structure-from-name';
+import type { LinkPlace } from './links-ui';
 import { allWarnings, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ID_KEY, ION_LABEL_KEY, printedIonLabel, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
@@ -134,6 +150,8 @@ export interface SiModeHost {
   openSymbols(): void;
   /** Put text on the clipboard as plain text and HTML. */
   copyRich(text: string, html: string): Promise<void>;
+  /** The app's name reader (Structure from Name or SMILES): a structure for a name, SMILES or CAS RN. */
+  toStructure?: ToStructure;
   /** A structure's systematic name, given only when the name reads back as the same structure. */
   nameStructure(molfile: string): Promise<{ ok: true; name: string } | { ok: false; message: string }>;
   /** The Drawing Style window, for an SI project's style (Project Settings ▸ Structures); null when cancelled. */
@@ -222,7 +240,11 @@ const SYNC_TIP = 'Synchronous Scrolling: scrolling the Live Preview to another c
 
 /** The ribbon: what each button does is its data-si command. */
 /** Why Home ▸ Paragraph is greyed while typing on the SI page. */
+/** What Undo calls the alignment buttons. */
+const ALIGN_NAMES: Record<string, string> = { left: 'Align Left', center: 'Center', right: 'Align Right', justify: 'Justify' };
 const SI_PARA_REASON = 'The SI page’s paragraphs take their alignment, indents and spacing from the journal style (Project Settings ▸ Styles). To change some paragraphs, click in them in the Live Preview.';
+/** Why Insert ▸ Link and Equation are greyed: they work in the Live Preview's text. */
+const SI_PV_REASON = 'Links and equations go in the Live Preview’s text: click where they go there first (the SI page’s fields hold neither).';
 
 const RIBBON = `
   <div class="rb-tabs">
@@ -234,6 +256,7 @@ const RIBBON = `
       <button role="tab" data-si-tab="references" aria-selected="false">References</button>
       <button role="tab" data-si-tab="review" aria-selected="false">Review</button>
       <button role="tab" data-si-tab="view" aria-selected="false">View</button>
+      <button role="tab" data-si-tab="tabledesign" aria-selected="false" class="rb-context" hidden title="Shown while you are in a table">Table Design</button>
       <button role="tab" data-si-tab="table" aria-selected="false" class="rb-context" hidden title="Shown while you are in a table">Table Layout</button>
       <button role="tab" data-si-tab="figure" aria-selected="false" class="rb-context" hidden title="Shown while a figure is selected">Picture Format</button>
       <button role="tab" data-si-tab="place" aria-selected="false" class="rb-context" hidden title="Shown while a compound's structure or a figure is selected in the Live Preview">Picture Format</button>
@@ -252,6 +275,7 @@ const RIBBON = `
     </div><div class="rb-label">Pages</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="import-si" data-ic="get-data" title="Import SI: read a Supporting Information (Word or PDF) and import its general procedures, compounds, sections, figures, tables and references, after checking them in a review window. One step of Undo"><span class="rb-icon">⇩</span>Import SI…</button>
+      <button class="rb-big" data-si="ai-import" title="Import with AI: copy the guide for AI assistants, with a starting message, to paste into your AI's chat, and add a note for AI assistants (AGENTS.md) to this project. Close the project before your AI works on it"><span class="rb-icon">✦</span>Import with AI</button>
     </div><div class="rb-label">Import</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="new-table" data-ic="table" title="Add a table at the end of the Custom section's text (3 × 3, the first row its header); type its caption in the text"><span class="rb-icon">▦</span>Table</button>
@@ -262,6 +286,7 @@ const RIBBON = `
       <div class="rb-col">
         <button data-si="new-figure-paste" title="A figure from the copied picture or drawing (ChemDraw or Chemweave drawings stay vector pictures you can draw again)">Paste Picture</button>
         <button data-si="new-figure-compound" title="A figure of a compound's structure, its caption mentioning the compound">Compound…</button>
+        <button data-si="new-figure-name" title="Structure from Name: a figure of the structure for a name, SMILES or CAS RN (a drawing you can draw again), at the end of the Custom section's text">Structure from Name</button>
       </div>
     </div><div class="rb-label">Figures</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -295,10 +320,39 @@ const RIBBON = `
       </div>
     </div><div class="rb-label">Cover Page</div></div>
     <div class="rb-group"><div class="rb-row">
+      <button class="rb-big" data-si-pv="link" data-ic="link" title="Link (Ctrl+K): the words selected in the Live Preview linked to a web page, DOI, email address or a compound, figure, table or scheme of the SI; a real link in the Word file. Ctrl+click to follow; right-click to edit or remove"><span class="rb-icon">🔗</span>Link</button>
+    </div><div class="rb-label">Links</div></div>
+    <div class="rb-group"><div class="rb-row">
+      <button class="rb-big" data-si-pv="equation" data-ic="equation" title="Equation: an equation typed in LaTeX (x^2, \\frac{a}{b}, \\alpha) at the cursor in the Live Preview, in text of the SI's own; a Word equation in the Word file. Double-click it to change it"><span class="rb-icon">π</span>Equation</button>
       <button class="rb-big" data-si="symbol" data-ic="symbol" title="Type a symbol (°, Å, ±, Greek letters, arrows…) where you are typing"><span class="rb-icon">Ω</span>Symbol</button>
     </div><div class="rb-label">Symbols</div></div>
   </div>
+  <div class="rb-panel" data-si-panel="tabledesign" hidden>
+    <div class="rb-group"><div class="rb-row">
+      <div class="rb-col">
+        <label class="rb-field" title="Shading: the selected cells' background color (Select Table first for every cell)">Shading <input type="color" data-si-field="shade" value="#ffffff" /></label>
+        <button data-si-tbl="shade-none" title="Take the selected cells' shading off">No Shading</button>
+      </div>
+    </div><div class="rb-label">Shading</div></div>
+    <div class="rb-group"><div class="rb-row">
+      <div class="rb-col">
+        <label class="rb-field" title="The line style the Borders menu and the Border Painter draw">Line <select data-si-pen="style"></select></label>
+        <label class="rb-field" title="How thick the line is, in points">Weight <select data-si-pen="width"></select></label>
+        <label class="rb-field" title="The line's color">Pen <input data-si-pen="color" type="color" value="#000000" /><span data-si-pen="swatch" class="pen-swatch"></span></label>
+      </div>
+      <div class="rb-col">
+        <button data-si-tbl="borders" aria-haspopup="true" title="Borders: give the selected cells' edges the line chosen (all, outside, inside, one side, or none); the ACS rules stay where no border is set">Borders ▾</button>
+        <button data-si-tbl="painter" aria-pressed="false" title="Border Painter: click the edges of cells to give them the line chosen; drag along several. Esc stops">Border Painter</button>
+      </div>
+    </div><div class="rb-label">Borders</div></div>
+  </div>
   <div class="rb-panel" data-si-panel="table" hidden>
+    <div class="rb-group"><div class="rb-row">
+      <div class="rb-col">
+        <button data-si-tbl="select-table" title="Select Table: select every cell, so the commands change the whole table">Select Table</button>
+        <button data-si-tbl="gridlines" aria-pressed="false" title="View Gridlines: faint dotted lines in the Live Preview on table edges with no border, to see the cells (they don't print; the SI page always shows its cells)">View Gridlines</button>
+      </div>
+    </div><div class="rb-label">Table</div></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
         <button data-si-tbl="row-above" title="A new row above the selected cells">Insert Above</button>
@@ -331,7 +385,25 @@ const RIBBON = `
         <button data-si-tbl="align-center" data-ic="align-hcenter" title="Center the selected cells' text (a whole column: the column)">Center</button>
         <button data-si-tbl="align-right" data-ic="align-right" title="Align the selected cells' text right (a whole column: the column)">Right</button>
       </div>
+      <div class="rb-col">
+        <button data-si-tbl="valign-top" aria-pressed="false" title="The selected cells' text at the top">Top</button>
+        <button data-si-tbl="valign-center" aria-pressed="false" title="The selected cells' text in the middle of the row (beside a tall structure)">Middle</button>
+        <button data-si-tbl="valign-bottom" aria-pressed="false" title="The selected cells' text at the bottom">Bottom</button>
+      </div>
+      <div class="rb-col">
+        <button data-si-tbl="cell-margins" title="Cell Margins: room between each cell's edge and its text, for the whole table or the selected cell">Cell Margins…</button>
+      </div>
     </div><div class="rb-label">Alignment</div></div>
+    <div class="rb-group"><div class="rb-row">
+      <div class="rb-col">
+        <label class="rb-field" title="Width of the selected cells' columns, in cm (or type in, mm or pt); empty: the column fits its text">Width <input class="rb-text rb-num" data-si-field="col-width" spellcheck="false" /></label>
+        <button data-si-tbl="distribute" title="Distribute Columns: every column the same width">Distribute Columns</button>
+      </div>
+      <div class="rb-col">
+        <button data-si-tbl="fit-contents" title="AutoFit Contents: each column as wide as its text needs (no typed widths)">AutoFit Contents</button>
+        <button data-si-tbl="fit-window" title="AutoFit Window: the table as wide as the text, its columns keeping their shares">AutoFit Window</button>
+      </div>
+    </div><div class="rb-label">Cell Size</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-tbl="picture" data-ic="picture" title="Put a picture file (PNG, JPG, SVG or PDF) in the selected cell, above its text"><span class="rb-icon">▣</span>Picture</button>
       <button class="rb-big" data-si-tbl="draw-structure" data-ic="structure" title="Draw a structure or scheme for the selected cell with the drawing tools (a picture made here is drawn again)"><span class="rb-icon">⌬</span>Draw Structure</button>
@@ -359,10 +431,10 @@ const RIBBON = `
         <button class="rb-labelled" data-si-place="reset" data-ic="picture-reset" title="Back to the Position and Wrap Text of Project Settings ▸ Layout"><span class="rb-lead"></span>Reset to Project Default</button>
         <button class="rb-labelled" data-si-place="apply-all" data-ic="format-painter" title="Use these Position and Wrap Text for every one of its kind (Project Settings ▸ Layout); those with their own go back to it"><span class="rb-lead"></span><span data-si-place-all>Apply to All Structures</span></button>
       </div>
-      <button class="rb-big" data-si-place="rotate" data-si-place-for="figures" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it. Saved as a copy beside the original, so SI Assistant shows the same picture"><span class="rb-icon"></span>Rotate ▾</button>
+      <button class="rb-big" data-si-place="rotate" data-si-place-for="figures" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it (its file is not changed)"><span class="rb-icon"></span>Rotate ▾</button>
     </div><div class="rb-label">Arrange</div></div>
     <div class="rb-group" data-si-place-for="figures"><div class="rb-row">
-      <button class="rb-big" data-si-place="crop" data-ic="crop" title="Crop: cut the picture's sides. Saved as a copy beside the original, so SI Assistant shows it cropped too"><span class="rb-icon"></span>Crop</button>
+      <button class="rb-big" data-si-place="crop" data-ic="crop" title="Crop: cut the picture's sides (its file is not changed)"><span class="rb-icon"></span>Crop</button>
       <button class="rb-big" data-si-place="reset-picture" data-ic="picture-reset" title="Reset Picture: the original picture again, without its crop or rotation"><span class="rb-icon"></span>Reset Picture</button>
     </div><div class="rb-label">Picture</div></div>
   </div>
@@ -376,7 +448,7 @@ const RIBBON = `
       </div>
     </div><div class="rb-label">Picture</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides. Saved as a copy beside the original, so SI Assistant shows it cropped too"><span class="rb-icon"></span>Crop</button>
+      <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides (its file is not changed)"><span class="rb-icon"></span>Crop</button>
       <div class="rb-col">
         <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.1" /> cm</label>
       </div>
@@ -388,7 +460,7 @@ const RIBBON = `
           <option value="square">Square</option>
           <option value="topBottom">Top and Bottom</option>
         </select></div>
-      <button class="rb-big" data-si-fig="rotate" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it. Saved as a copy beside the original, so SI Assistant shows the same picture"><span class="rb-icon"></span>Rotate ▾</button>
+      <button class="rb-big" data-si-fig="rotate" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it (its file is not changed)"><span class="rb-icon"></span>Rotate ▾</button>
     </div><div class="rb-label">Arrange</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-fig="remove-figure" data-ic="delete" title="Take the figure and its caption out of the text (its picture stays in images/)"><span class="rb-icon">✕</span>Delete Figure</button>
@@ -512,6 +584,7 @@ const RIBBON = `
       </div>
       <div class="rb-col">
         <button data-si="page-collapse" aria-pressed="false" title="Hide SI Page: the Live Preview fills the width, for working in it (click again, or the arrow on the divider, to show the page)">Hide SI Page</button>
+        <label class="rb-check" title="Ruler: the indents and tab stops of the paragraph the cursor is in, above the Live Preview, to drag and click"><input type="checkbox" data-si="view-ruler" /> <span>Ruler</span></label>
       </div>
     </div><div class="rb-label">Show</div></div>
   </div>
@@ -625,7 +698,10 @@ const RIBBON = `
   </div>
   <div class="rb-panel" data-si-panel="home">
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si="paste" data-ic="paste" title="Paste (Ctrl+V): the copied text where you are typing, on the SI page or in the Live Preview"><span class="rb-icon">📋</span>Paste</button>
+      <div class="rb-col rb-paste">
+        <button class="rb-big" data-si="paste" data-ic="paste" title="Paste (Ctrl+V): the copied text where you are typing, on the SI page or in the Live Preview, with its bold, italics, underline, sub- and superscripts"><span class="rb-icon">📋</span>Paste</button>
+        <button class="rb-paste-more" data-si-paste-menu aria-haspopup="menu" aria-label="Paste options" title="Paste options: Keep Source Formatting, Keep Text Only (Ctrl+Shift+V), or Paste as Picture (a new figure in the Custom section)"><svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M1.5 3h7L5 7.5z" fill="currentColor"/></svg></button>
+      </div>
       <div class="rb-col">
         <button data-si="cut" data-ic="cut" title="Cut (Ctrl+X): the selected text">Cut</button>
         <button data-si="copy" data-ic="copy" title="Copy (Ctrl+C): the selected text">Copy</button>
@@ -653,14 +729,23 @@ const RIBBON = `
           <button class="rb-sq rb-iconbtn" data-si-para="justify" title="Justify: both edges straight (the paragraphs selected in the Live Preview)" aria-label="Justify">${RIBBON_ICONS['doc-justify']}</button>
         </div>
         <div class="rb-pair">
-          <button class="rb-sq rb-iconbtn" data-si-para="outdent" title="Decrease Indent" aria-label="Decrease Indent">${RIBBON_ICONS['doc-outdent']}</button>
-          <button class="rb-sq rb-iconbtn" data-si-para="indent" title="Increase Indent" aria-label="Increase Indent">${RIBBON_ICONS['doc-indent']}</button>
+          <span class="rb-split">
+            <button class="rb-sq rb-iconbtn" data-si-para="bullets" aria-pressed="false" title="Bullets (the paragraphs selected in the Live Preview; click again to take them off)" aria-label="Bullets">${RIBBON_ICONS['doc-bullets']}</button>
+            <select class="rb-mini rb-drop" data-si-para="bulletlib" data-list-picker="bullets" title="Bullet Library: the bullet for the selected list items" aria-label="Bullet Library"></select>
+          </span>
+          <span class="rb-split">
+            <button class="rb-sq rb-iconbtn" data-si-para="numbering" aria-pressed="false" title="Numbering (the paragraphs selected in the Live Preview; click again to take it off)" aria-label="Numbering">${RIBBON_ICONS['doc-numbering']}</button>
+            <select class="rb-mini rb-drop" data-si-para="multilevel" data-list-picker="multilevel" title="Multilevel List: how each level of the selected numbered list is numbered (Increase and Decrease Indent change the level)" aria-label="Multilevel List"></select>
+          </span>
+          <button class="rb-sq rb-iconbtn" data-si-para="outdent" title="Decrease Indent (a list item: one level out)" aria-label="Decrease Indent">${RIBBON_ICONS['doc-outdent']}</button>
+          <button class="rb-sq rb-iconbtn" data-si-para="indent" title="Increase Indent (a list item: one level in)" aria-label="Increase Indent">${RIBBON_ICONS['doc-indent']}</button>
           <select data-si-para="line" title="Line Spacing (the paragraphs selected in the Live Preview)" aria-label="Line Spacing">
             <option value="" hidden>Line Spacing</option><option value="1">Single</option><option value="1.15">1.15</option><option value="1.5">1.5</option><option value="2">Double</option>
           </select>
+          <button class="rb-sq" data-si-para="tabs" title="Tabs: the tab stops of the paragraphs selected in the Live Preview (left, center, right or decimal, with leaders), or click the ruler (View ▸ Ruler)">Tabs…</button>
         </div>
       </div>
-    </div><div class="rb-label">Paragraph</div></div>
+    </div><div class="rb-label">Paragraph</div><button class="rb-launch" data-si-para="box" title="Paragraph settings: alignment, indents, spacing before and after, line spacing, page breaks, Keep with next and Keep lines together (the paragraphs selected in the Live Preview)" aria-label="Paragraph settings"><svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2.5 2.5l5 5M7.5 3.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
         <button data-si="find" data-ic="find" title="Find (Ctrl+F): words anywhere in the SI, lit up in the Live Preview; Enter goes to the next, and its page is chosen in the list">Find</button>
@@ -674,6 +759,7 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
         <button data-si="paste-structure" data-ic="paste" title="The structure copied in ChemDraw or Chemweave (or a molfile) as the compound's structure. Ctrl+V on the structure picture does the same">Paste Structure</button>
+        <button data-si="structure-from-name" title="Structure from Name: the selected compound's structure from a name, SMILES or CAS RN (asks before replacing a structure it has); one step of Undo">Structure from Name</button>
         <button data-si="structure-to-name" title="Structure to Name: the IUPAC name of the selected compound (or of every compound of the selected Data section that has no name), generated offline. Given only when the name converts back to the same structure; the namer (about 14 MB) downloads on first use">Structure to Name</button>
       </div>
     </div><div class="rb-label">Structure</div></div>
@@ -755,6 +841,22 @@ export class SiMode {
     if (!k) {
       k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), labels: null, projectWarnings: [], stale: true, busy: false, timer: 0 };
       this.keptOf.set(p, k);
+      // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
+      // previewed: the compounds' warnings again, once the compile is done with them (a section's
+      // PDF: the project's own warnings)
+      let soon = 0;
+      p.onUndrawnPages = (id) => {
+        if (!p.compounds.some((c) => c.id === id)) { this.kept(p).stale = true; this.projectChecksSoon(p); }
+        clearTimeout(soon);
+        soon = window.setTimeout(() => {
+          if (this.project !== p) return;
+          this.check();
+          this.renderTree();
+          this.paintWarnings();
+          this.status();
+          this.dashRedraw?.();
+        }, 50);
+      };
     }
     return k;
   }
@@ -818,12 +920,15 @@ export class SiMode {
     this.ribbon.setAttribute('aria-label', 'SI Project');
     this.ribbon.hidden = true;
     this.ribbon.innerHTML = RIBBON;
+    // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
+    fillListPickers(this.ribbon);
     this.viewState();
     // (Wrap Text's gallery, as Document mode's: made here, the SI ribbon coming after the others were)
     buildSelectGalleries(this.ribbon);
     // the shared Font group (G5-26, R13): what SI text cannot hold is greyed with the reason
     paintCanRun(this.ribbon.querySelectorAll<HTMLButtonElement>('.rb-font-group button[data-si-fmt]'), 'siFmt', (c) => (SI_FONT_OFF.includes(c) ? SI_FONT_REASON : null));
-    for (const el of this.ribbon.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('[data-si-para], [data-si-paint]')) el.disabled = true;
+    for (const el of this.ribbon.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('[data-si-para], [data-si-paint], [data-si-pv]')) el.disabled = true;
+    for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-pv]')) { b.dataset.tip = b.title; b.title = `${b.title}\n\n${SI_PV_REASON}`; }
     siFontBoxes(this.ribbon, defaultStyles().Normal);
     // Bold, Italic… show whether the text being typed has them
     document.addEventListener('selectionchange', () => {
@@ -837,20 +942,35 @@ export class SiMode {
     const docRibbon = document.querySelector('#doc-ribbon');
     if (docRibbon) docRibbon.after(this.ribbon); else document.body.prepend(this.ribbon);
     // (the ribbon's buttons leave the typing where it is: formatting and table commands act there)
-    this.ribbon.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('[data-si-fmt], [data-si-tbl], [data-si="symbol"], [data-si="spelling"], [data-si-scheme="align"], [data-si-scheme="insert-structure"], [data-si="paste"], [data-si="cut"], [data-si="copy"], [data-si="select-all"], [data-si-paint], button[data-si-para]')) e.preventDefault(); });
+    this.ribbon.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('[data-si-fmt], [data-si-tbl], [data-si="symbol"], [data-si="spelling"], [data-si-scheme="align"], [data-si-scheme="insert-structure"], [data-si="paste"], [data-si="cut"], [data-si="copy"], [data-si="select-all"], [data-si-paint], [data-si-paste-menu], [data-si-font], button[data-si-para], [data-si-pv]')) e.preventDefault(); });
     this.ribbon.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('[data-si-paint]')) this.formatPainter(true); });
+    // Table Design ▸ Borders: the pen, as Document mode's
+    wirePen(this.penControls(), this.tableUI, () => this.activeTable?.refocus());
+    // (Esc stops Border Painter wherever the typing is: the cells are drawn again after each edge painted)
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !this.tableUI.painting || !this.pane.isConnected || this.pane.offsetParent === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.tableUI.setPainting(false);
+      this.activeTable?.refocus();
+    }, true);
     this.ribbon.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
       const tab = t.closest<HTMLElement>('[data-si-tab]');
       if (tab) { this.showRibbonTab(tab.dataset.siTab!); return; }
       if (t.closest('[data-si-paint]')) { this.formatPainter(false); return; }
+      const pm = t.closest<HTMLElement>('[data-si-paste-menu]');
+      if (pm) { this.pasteMenu(pm); return; }
       const para = t.closest<HTMLButtonElement>('button[data-si-para]');
       if (para) { void this.paragraph(para.dataset.siPara!); return; }
+      const pvc = t.closest<HTMLButtonElement>('button[data-si-pv]');
+      if (pvc) { void this.previewInsert(pvc.dataset.siPv!); return; }
       const fmt = t.closest<HTMLElement>('[data-si-fmt]');
       if (fmt) { if (!(fmt instanceof HTMLInputElement)) this.format(fmt.dataset.siFmt!); return; }
-      if (t.closest('[data-si-font]')) { this.projectSettings('output'); return; }
+      const fl = t.closest<HTMLElement>('[data-si-font]');
+      if (fl) { this.fontLauncher(fl); return; }
       const tbl = t.closest<HTMLElement>('[data-si-tbl]');
-      if (tbl) { void this.activeTable?.command(tbl.dataset.siTbl!); return; }
+      if (tbl) { this.tableCommand(tbl.dataset.siTbl!, tbl); return; }
       const sp = t.closest<HTMLElement>('[data-si-spectrum]');
       if (sp) { void this.spectraPage?.command(sp.dataset.siSpectrum!); return; }
       const sc = t.closest<HTMLElement>('[data-si-scheme]');
@@ -896,6 +1016,14 @@ export class SiMode {
       if (f?.dataset.siField === 'fig-width') { void this.activeFigure?.setWidth(Number(f.value)); return; }
       const t = this.activeTable;
       if (!f || !t) return;
+      if (f.dataset.siField === 'shade') { void t.shade(f.value.toLowerCase() === '#ffffff' ? undefined : f.value.toLowerCase()); return; }
+      if (f.dataset.siField === 'col-width') {
+        const v = f.value.trim();
+        const pt = v ? parseLength(v, 'cm') : null;
+        if (v && (pt === null || pt <= 0)) { this.host.flash('Type a width, such as 2.5 (cm), 1 in or 30 mm; leave it empty for the column to fit its text.'); this.tableState(t); return; }
+        void t.setColumnWidth(pt === null ? null : pt / PT_PER_CM);
+        return;
+      }
       if (f.dataset.siField === 'head') void t.setHeaderRows(Number(f.value));
       else void t.setPictureWidth(Number(f.value));
     });
@@ -1134,9 +1262,11 @@ export class SiMode {
   }
 
   /**
-   * Crop or rotate a figure's picture, or put the original back: the picture is made again from
-   * the original and saved as the figure's copy beside it ("(edited)"), which the figure then uses,
-   * so SI Assistant prints it the same. One step of Undo, named for the command.
+   * Crop or rotate a figure's picture, or put the original back: the figure's entry keeps how its
+   * picture is cropped and turned (si/picture-edit.ts), and the SI page and the compiled SI draw
+   * it so; the picture file is never changed and no copy is written. A figure of an older project
+   * that shows an edited copy goes back to its original, the copy taken away. One step of Undo,
+   * named for the command.
    */
   private async editPicture(id: string, how: Turn | 'crop' | 'reset'): Promise<void> {
     const p = this.project;
@@ -1185,9 +1315,9 @@ export class SiMode {
       const { file, was, original } = stateOf(found.entry);
       if (!original) { say = 'This figure has no picture yet.'; return; }
       const entry: Json = { ...found.entry };
-      // (the copy's name is kept, so the next edit writes over it rather than making another)
-      const copy = was?.copy ?? (was && file !== original ? file : undefined);
-      const plainOf = (): PictureEdit => ({ original, rotate: 0, flip: false, crop: { ...NO_CROP }, ...(copy ? { copy } : {}) });
+      // (an older project's edited copy, shown in place of the original: taken away once the original shows)
+      const copy = was?.copy && file === was.copy ? was.copy : undefined;
+      const plain: PictureEdit = { original, rotate: 0, flip: false, crop: { ...NO_CROP } };
       // (a width set by hand is for the picture as it was: the same scale is kept, so a crop makes it narrower, not bigger)
       const keepScale = async (folder: string, rel: string, from: PictureEdit, to: PictureEdit, data?: Uint8Array | null): Promise<void> => {
         const key = Number(entry.width) > 0 ? 'width' : Number(entry.width_cm) > 0 ? 'width_cm' : '';
@@ -1199,30 +1329,28 @@ export class SiMode {
         if (a > 0 && b > 0 && Math.abs(a - b) > 1e-9) entry[key] = Math.max(0.01, Math.round(Number(entry[key]) * (b / a) * 100) / 100);
       };
       if (how === 'reset') {
-        if (!was || file === original) { say = 'This picture is the original already.'; return; }
-        if (!(await p.folder.exists(pathOf(found.folder, original)))) { say = `The original, ${original.slice(original.lastIndexOf('/') + 1)}, is no longer in the project, so the edited picture stays.`; return; }
-        await keepScale(found.folder, original, was, plainOf());
+        if (!was || (!copy && isPlain(was))) { say = 'This picture is the original already.'; return; }
+        if (copy && !(await p.folder.exists(pathOf(found.folder, original)))) { say = `The original, ${original.slice(original.lastIndexOf('/') + 1)}, is no longer in the project, so the edited picture stays.`; return; }
+        await keepScale(found.folder, original, was, plain);
         entry.file = original;
-        entry[EDIT_KEY] = editRecord(plainOf());
+        delete entry[EDIT_KEY];
       } else {
         if (!editableKind(original)) { say = `A ${kindName(original)} picture can’t be ${how === 'crop' ? 'cropped' : 'rotated'} here: ${how === 'crop' ? 'crop' : 'rotate'} it before adding it, or paste it as a picture.`; return; }
         const bytes = await p.folder.readBytes(pathOf(found.folder, original));
         if (!bytes) { say = `${original.slice(original.lastIndexOf('/') + 1)} is no longer in the project.`; return; }
-        const now = was ?? plainOf();
+        const now = was ? { original, rotate: was.rotate, flip: was.flip, crop: was.crop } : plain;
         const next: PictureEdit = how === 'crop' ? { ...now, crop: crop! } : turned(now, how);
+        // (a picture that can't be drawn cropped is left as it was)
+        if (!isPlain(next) && !(await renderEdited(original, bytes, next, 64))) { say = 'This picture could not be read, so it was left as it was.'; return; }
         await keepScale(found.folder, original, now, next, bytes);
-        if (isPlain(next)) {
-          entry.file = original;
-          entry[EDIT_KEY] = editRecord({ ...plainOf() });
-        } else {
-          const made = await renderEdited(original, bytes, next);
-          if (!made) { say = 'This picture could not be read, so it was left as it was.'; return; }
-          const rel = await p.writeEditedPicture(found.folder, editedName(original, made.mime), made.bytes, copy, original);
-          entry.file = rel;
-          entry[EDIT_KEY] = editRecord({ ...next, copy: rel });
-        }
+        entry.file = original;
+        if (isPlain(next)) delete entry[EDIT_KEY];
+        else entry[EDIT_KEY] = editRecord(next);
       }
       await p.setFigureEntry(found.owner, id, entry);
+      // (an older project's copy, shown or kept from a Reset Picture for the next edit, is not needed now;
+      // moved to the Trash only once the figure no longer points at it)
+      if (was?.copy) await p.removeEditedCopy(found.owner, id, was.copy, original);
     }, !shown, undefined, undefined, LABELS[how]);
     if (say) { this.host.flash(say, 6000); return; }
     shown?.refresh();
@@ -1316,11 +1444,69 @@ export class SiMode {
   /** A table's cell picked (or none): the Table Layout tab shows (or goes), with that table's state. */
   private tableChosen(t: SiTableEditor | null): void {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="table"]')!;
+    const design = this.ribbon.querySelector<HTMLElement>('[data-si-tab="tabledesign"]')!;
     if (t === this.activeTable && !tab.hidden === !!t) { if (t) this.tableState(t); return; }
     this.activeTable = t;
     tab.hidden = !t;
-    if (!t && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
+    design.hidden = !t;
+    if (!t && this.tableUI.painting) this.tableUI.setPainting(false);
+    if (!t && (tab.getAttribute('aria-selected') === 'true' || design.getAttribute('aria-selected') === 'true')) this.showRibbonTab('home');
     if (t) this.tableState(t);
+  }
+
+  /**
+   * Table Design and Table Layout on the table picked: the Borders menu, the pen, Border Painter
+   * and Cell Margins are Document mode's (DocTablesUI), working on the SI table as a document's
+   * table (si/table-format.ts); the rest is the table editor's own.
+   */
+  private readonly tableUI = new DocTablesUI({
+    file: () => null,
+    target: () => {
+      const t = this.activeTable, td = t?.tableData();
+      return t && td ? { id: 0, ...t.at, t: td } : null;
+    },
+    block: () => this.activeTable?.block() ?? null,
+    setTable: (_id, td, kind) => { void this.activeTable?.setData(() => td, kind.replace(/\b[a-z]/g, (x) => x.toUpperCase())); },
+    textW: () => this.activeTable?.textWidth() ?? this.tableTextWidth(null),
+    flash: (m, ms) => this.host.flash(m, ms),
+    focus: () => this.activeTable?.refocus(),
+    leaveCell: () => {},
+    startCell: () => {},
+    changed: () => {
+      // (Border Painter on: the crosshair over every table's cells)
+      for (const x of this.tables) x.showPainting(this.tableUI.painting);
+      if (this.activeTable) this.tableState(this.activeTable);
+    },
+    inCell: () => !!this.activeTable?.oneCell,
+  });
+
+  /** View Gridlines (Table Layout): faint lines in the Live Preview on table edges with no border; off at first, as in Document mode. */
+  private gridlines = false;
+
+  /** The width of the text a section's tables are set in (Project Settings ▸ Page), in points: across the page turned on its side when the section is landscape, as the compiled SI has it. */
+  private tableTextWidth(s: SiSection | null): number {
+    const p = this.project;
+    const page = pageOf(p?.settings ?? {}, { w: 612, h: 792, top: 72, bottom: 72, left: 72, right: 72, header: 36, footer: 36 });
+    return textWidthOf(page, !!s && this.landscapeOf(s));
+  }
+
+  private tableCommand(cmd: string, b: HTMLElement): void {
+    const t = this.activeTable;
+    if (!t) return;
+    if (this.project?.readOnly && cmd !== 'gridlines' && cmd !== 'select-table') { this.host.flash('This SI project is open read-only.'); return; }
+    const r = b.getBoundingClientRect();
+    switch (cmd) {
+      case 'borders': this.tableUI.bordersMenu(r.left, r.bottom + 2, 'ACS Rules Only'); return;
+      case 'painter': this.tableUI.setPainting(!this.tableUI.painting); return;
+      // (in cm, as the Width box)
+      case 'cell-margins': void this.tableUI.cellMarginsDialog('cm'); return;
+      case 'gridlines':
+        this.gridlines = !this.gridlines;
+        if (this.preview) { this.preview.view.gridlines = this.gridlines; this.preview.view.redraw(); }
+        this.tableState(t);
+        return;
+    }
+    void t.command(cmd);
   }
 
   /** An X-ray structure's page shown (or none): the Crystal Structure tab shows (or goes). */
@@ -1604,6 +1790,22 @@ export class SiMode {
     w.value = st.width ? String(st.width) : '';
     w.disabled = st.width === null;
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-tbl="remove-picture"]')) b.disabled = st.width === null;
+    const active = document.activeElement;
+    const cw = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="col-width"]')!;
+    if (cw !== active) cw.value = st.colWidth === null ? '' : String(st.colWidth);
+    cw.placeholder = st.colWidth === null ? 'Auto' : '';
+    const shade = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="shade"]')!;
+    if (shade !== active) shade.value = st.fill ?? '#ffffff';
+    const press = (cmd: string, on: boolean) => { for (const b of this.ribbon.querySelectorAll<HTMLElement>(`[data-si-tbl="${cmd}"]`)) b.setAttribute('aria-pressed', String(on)); };
+    for (const v of ['top', 'center', 'bottom']) press(`valign-${v}`, st.valign === v);
+    press('painter', this.tableUI.painting);
+    press('gridlines', this.gridlines);
+    showPen(this.penControls(), this.tableUI.pen);
+  }
+
+  /** Table Design ▸ Borders: the pen's controls. */
+  private penControls(): PenControls {
+    return penControlsIn(this.ribbon, (k) => `[data-si-pen="${k}"]`);
   }
 
   /** Bold, italic, underline, subscript or superscript on the text being typed (the ribbon's Font buttons). */
@@ -1631,7 +1833,15 @@ export class SiMode {
       case 'clear': look = 'clear'; break;
       case 'font': look = value?.trim() ? { font: value.trim() } : null; break;
       case 'size': { const n = Number(value); look = n > 0 && n <= 400 ? { size: n } : null; break; }
-      case 'grow': case 'shrink': look = { size: stepSize(pv.selectionValue('size') ?? defaultStyles().Normal.size ?? 11, cmd === 'grow' ? 1 : -1) }; break;
+      case 'grow': case 'shrink': {
+        const by = cmd === 'grow' ? 1 : -1, base = defaultStyles().Normal.size ?? 11;
+        const parts = pv.selectionSizes();
+        if (parts.length > 1) {
+          // text of several sizes: each stretch steps from its own size, all in one Undo step
+          await pv.formatEach(parts.map((p) => ({ start: p.start, end: p.end, look: { size: stepSize(p.size ?? base, by) } })), cmd === 'grow' ? 'Grow Font' : 'Shrink Font');
+        } else look = { size: stepSize(pv.selectionValue('size') ?? base, by) };
+        break;
+      }
       case 'color': look = value ? { color: value } : null; break;
       case 'small-caps': look = { smallCaps: !pv.selectionHas('smallCaps') }; break;
       case 'highlight': look = { highlight: pv.selectionHas('highlight') ? '' : '#ffff00' }; break;
@@ -1639,14 +1849,21 @@ export class SiMode {
         this.host.flash('In the Live Preview: Bold, Italic, Underline, Strikethrough, Subscript, Superscript, Small Caps, Highlight, Font, Size, Color and Clear All Formatting. Other changes are made on the SI page.', 7000);
         return;
     }
-    if (look) await pv.format(look);
+    // (Undo names the command)
+    const names: Record<string, string> = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', subscript: 'Subscript', superscript: 'Superscript', clear: 'Clear All Formatting', font: 'Font', size: 'Font Size', grow: 'Grow Font', shrink: 'Shrink Font', color: 'Font Color', 'small-caps': 'Small Caps', highlight: 'Highlight' };
+    if (look) await pv.format(look, names[cmd] ?? 'Format');
     pv.input.focus();
   }
 
   /** The Font group's font, size and color: for the Live Preview's text when that is where the person is typing; greyed (with why) on the SI page. */
   private fontState(): void {
     const on = !!this.previewTyped;
-    for (const el of this.ribbon.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('[data-si-para]')) el.disabled = !on;
+    for (const el of this.ribbon.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('[data-si-para], [data-si-pv]')) el.disabled = !on;
+    // (Link and Equation, greyed, say why in their tooltip)
+    for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-pv]')) {
+      b.dataset.tip ??= b.title;
+      b.title = on ? b.dataset.tip : `${b.dataset.tip}\n\n${SI_PV_REASON}`;
+    }
     const pg = this.ribbon.querySelector<HTMLElement>('.si-para-group');
     if (pg) { if (on) pg.removeAttribute('title'); else pg.title = SI_PARA_REASON; }
     const brush = this.ribbon.querySelector<HTMLButtonElement>('[data-si-paint]');
@@ -1664,16 +1881,189 @@ export class SiMode {
   private async paragraph(cmd: string, value?: string): Promise<void> {
     const pv = this.previewTyped;
     if (!pv) { this.host.flash(SI_PARA_REASON, 6000); return; }
+    if (cmd === 'box') { this.paragraphBox(); return; }
     // (what it toggles or steps from is read from the text shown: the last change shown first)
     if (!(await pv.ready())) return;
     const INDENT = 36;
+    /** A list taken off: its bullet and number format too, so they don't come back with the next list. */
+    const listOff = (patch: Partial<ParaStyle>): Partial<ParaStyle> => ('list' in patch && !patch.list ? { ...patch, bullet: undefined, scheme: undefined } : patch);
     switch (cmd) {
-      case 'left': case 'center': case 'right': case 'justify': await pv.paraFormat({ align: cmd }); break;
-      case 'indent': case 'outdent': await pv.paraFormat({ indent: Math.max(0, (pv.paraValue('indent') ?? 0) + (cmd === 'indent' ? INDENT : -INDENT)) }); break;
-      case 'line': { const n = Number(value); if (n > 0) await pv.paraFormat({ line: n }); break; }
-      case 'page-break': await pv.paraFormat({ pageBreak: !pv.paraValue('pageBreak') }, true); break;
+      case 'left': case 'center': case 'right': case 'justify': await pv.paraFormat({ align: cmd }, ALIGN_NAMES[cmd]); break;
+      // (each paragraph a step from its own indent, a list item a level in or out, as Document mode's Increase and Decrease Indent)
+      case 'indent': case 'outdent': await pv.paraFormat((p) => paraLookOf(indentPatch(p, cmd === 'indent' ? 1 : -1, INDENT)), cmd === 'indent' ? 'Increase Indent' : 'Decrease Indent'); break;
+      // (a height in points taken off too, as Document mode's Line Spacing does; Single kept as 1, over the journal style's)
+      case 'line': { const n = Number(value); if (n > 0) await pv.paraFormat({ line: n, linePt: '', lineRule: '' }, 'Line Spacing'); break; }
+      case 'page-break': await pv.paraFormat({ pageBreak: !pv.paraValue('pageBreak') }, 'Page Break', { one: true }); break;
+      case 'bullets': case 'numbering': await pv.paraFormat(paraLookOf(listOff(listPatch(pv.selectedParas(), cmd === 'bullets' ? 'bullet' : 'number'))), cmd === 'bullets' ? 'Bullets' : 'Numbering'); break;
+      case 'bulletlib': if (value) await pv.paraFormat({ list: 'bullet', bullet: value === 'default' ? '' : BULLET_LIBRARY[Number(value)] ?? '' }, 'Bullets'); break;
+      case 'multilevel': {
+        if (!value) break;
+        // (a number format is for the whole list, as in Document mode: the numbered items next to those selected take it too)
+        const sel = pv.selectedParaRange();
+        if (!sel) break;
+        await pv.paraFormat({ list: 'number', scheme: LIST_SCHEMES.find((x) => x.id === value)?.id ?? '' }, 'Multilevel List', { range: numberedListRange(pv.allParas(), sel[0], sel[1]) });
+        break;
+      }
+      case 'tabs': {
+        // Document mode's Tabs window, on the paragraphs selected
+        const tabs = await editTabStops(pv.currentPara()?.tabs ?? []);
+        pv.input.focus();
+        if (tabs) await pv.paraFormat({ tabs }, 'Tabs');
+        return;
+      }
     }
     pv.input.focus();
+  }
+
+  /** A paragraph change as Document mode makes it (undefined takes a setting off) on the Live Preview's paragraphs, once the last change shows. */
+  private async previewParas(pv: SiPreview, patch: Partial<ParaStyle>, what: string): Promise<boolean> {
+    return (await pv.ready()) && pv.paraFormat(paraLookOf(patch), what);
+  }
+
+  /** Home ▸ Paragraph's corner box: Word's Paragraph settings (Document mode's, para-rows.ts) for the Live Preview's paragraphs. */
+  private paraBox: { box: FloatBox; update: () => void } | null = null;
+
+  private paragraphBox(): void {
+    if (!this.paraBox) {
+      const box = new FloatBox('Paragraph', () => {});
+      box.el.querySelector<HTMLElement>('.fb-pin')?.toggleAttribute('hidden', true);
+      const sec = el('div', 'dp-section si-para-box');
+      box.body.append(sec);
+      const kit = new PanelFields(() => this.preview?.input.focus());
+      const update = buildParaRows(sec, kit, {
+        // (its alignment as it shows: the style's when it has none of its own)
+        para: () => this.previewTyped?.effectivePara() ?? null,
+        apply: (patch) => {
+          const pv = this.previewTyped;
+          // (Left is set as left: the SI's own paragraphs are justified)
+          if (pv) void this.previewParas(pv, 'align' in patch && !patch.align ? { ...patch, align: 'left' } : patch, 'Paragraph');
+        },
+      }, { linesId: 'si-para-lines' });
+      this.paraBox = { box, update };
+    }
+    const { box, update } = this.paraBox;
+    if (box.open) { box.close(); return; }
+    update();
+    box.show(this.ribbon.querySelector<HTMLElement>('[data-si-para="box"]'));
+  }
+
+  /** The Font group's corner button: in the Live Preview, Document mode's Font box without the text effects (an SI doesn't print them); on the SI page, Project Settings ▸ Output. */
+  private fontBox: FontBox | null = null;
+
+  private fontLauncher(at: HTMLElement): void {
+    if (!this.previewTyped) { this.fontBox?.close(); this.projectSettings('output'); return; }
+    this.fontBox ??= new FontBox({
+      look: () => this.previewTyped?.fontLook() ?? null,
+      apply: (patch) => {
+        const pv = this.previewTyped;
+        if (!pv) return;
+        // (undefined takes a look off: as 0 spacing and kerning back on, kept across compiles)
+        const look: RunFormatLook = {};
+        if ('spacing' in patch) look.spacing = patch.spacing ?? 0;
+        if ('noKern' in patch) look.noKern = patch.noKern ?? false;
+        if (Object.keys(look).length) void pv.format(look, 'spacing' in look ? 'Character Spacing' : 'Kerning');
+      },
+      changeCase: (mode: rt.CaseMode) => { void this.previewTyped?.changeCase(mode); },
+      allCaps: () => { const pv = this.previewTyped; if (pv) void pv.format({ allCaps: !pv.selectionHas('allCaps') }, 'All Caps'); },
+    }, { effects: false });
+    this.fontBox.toggle(at);
+  }
+
+  /** The caret moved in the Live Preview: Bullets and Numbering pressed or not, and the Ruler, Paragraph and Font boxes showing its paragraph and words. */
+  private previewParaState(): void {
+    const pv = this.previewTyped;
+    const list = pv?.paraValue('list');
+    this.ribbon.querySelector('[data-si-para="bullets"]')?.setAttribute('aria-pressed', String(list === 'bullet'));
+    this.ribbon.querySelector('[data-si-para="numbering"]')?.setAttribute('aria-pressed', String(list === 'number'));
+    this.ruler?.update();
+    if (this.paraBox?.box.open) this.paraBox.update();
+    if (this.fontBox?.open) this.fontBox.refresh();
+  }
+
+  /** View ▸ Ruler over the Live Preview (Document mode's ruler); dragging its indents and tab stops formats the paragraphs as Home ▸ Paragraph does. */
+  private ruler: Ruler | null = null;
+  /** A change made on the Ruler that the preview doesn't show yet (to the paragraph `para`): the next click builds on it. */
+  private rulerPending: { para: number; patch: Partial<ParaStyle> } | null = null;
+  private rulerFrame = 0;
+
+  private setRuler(on: boolean): void {
+    siPreviewPrefs.ruler = on;
+    siPreviewPrefs.save?.();
+    if (this.ruler) this.ruler.shown = on;
+    this.viewState();
+    requestAnimationFrame(() => this.live.view?.resize());
+  }
+
+  /** Home ▸ Paste ▾: Word's paste options (as Document mode's), where the person was typing. */
+  private pasteMenu(at: HTMLElement): void {
+    const r = at.getBoundingClientRect();
+    const run: Record<string, () => void> = {
+      'paste-keep': () => void this.clipboardCommand('paste'),
+      'paste-text-only': () => void this.pasteTextOnly(),
+      'paste-picture': () => void this.run('new-figure-paste'),
+    };
+    // (Paste as Picture always offered: it says so when the clipboard has no picture or drawing)
+    popupMenu(r.left, r.bottom + 2, wordPasteChoices('si').map((c) => (c ? [c.label, run[c.cmd], c.enabled] : null)));
+  }
+
+  /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
+  private async pasteTextOnly(): Promise<void> {
+    const pv = this.previewTyped;
+    const t = await this.clipboardText();
+    if (t === null) return;
+    if (pv) { pv.pasteText(t); return; }
+    if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
+    document.execCommand('insertText', false, t);
+  }
+
+  /** Insert ▸ Link and Insert ▸ Equation, in the Live Preview's text (greyed on the SI page, whose fields hold neither). */
+  private async previewInsert(cmd: string): Promise<void> {
+    const pv = this.previewTyped;
+    if (!pv) { this.host.flash(SI_PV_REASON, 6000); return; }
+    if (!(await pv.ready())) return;
+    if (cmd === 'link') await pv.editLink();
+    else if (cmd === 'equation') await pv.insertEquation();
+    pv.input.focus();
+  }
+
+  /** The places in the SI a link can go to: each compound (its ID and name) and each figure, table and scheme (its label), by the bookmark the compile puts on it. */
+  private linkPlaces(): LinkPlace[] {
+    const p = this.project;
+    if (!p) return [];
+    const out: LinkPlace[] = [];
+    const cs = p.compounds;
+    if (cs.length) {
+      out.push({ link: '', label: 'Compounds' });
+      for (const c of cs) { const name = compoundName(c); out.push({ link: `#${compoundBookmark(c.id)}`, label: `${this.idOf(c)}${name ? ` ${name.length > 60 ? name.slice(0, 59) + '…' : name}` : ''}`, depth: 1 }); }
+    }
+    const objs = [...this.objLabels].filter(([, l]) => l);
+    if (objs.length) {
+      out.push({ link: '', label: 'Figures, Tables and Schemes' });
+      for (const [id, label] of objs) out.push({ link: `#${siMark(id)}`, label, depth: 1 });
+    }
+    return out;
+  }
+
+  /** A link's place in this SI ("#si_…"): shown in the Live Preview when it is there, else its compound's page chosen; false when it is gone. */
+  goToPlace(link: string): boolean {
+    const p = this.project;
+    if (!p || !link.startsWith('#')) return false;
+    const name = link.slice(1);
+    if (this.preview?.goToMark(name)) return true;
+    const c = p.compounds.find((x) => compoundBookmark(x.id) === name);
+    if (c) { this.go({ kind: 'compound', id: c.id }); return true; }
+    return false;
+  }
+
+  /** A link's place in this SI, named for its tooltip (a compound's ID, a figure's label). */
+  placeName(link: string): string | null {
+    const p = this.project;
+    if (!p || !link.startsWith('#')) return null;
+    const name = link.slice(1);
+    const c = p.compounds.find((x) => compoundBookmark(x.id) === name);
+    if (c) return `Compound ${this.idOf(c)}`;
+    for (const [id, label] of this.objLabels) if (siMark(id) === name) return label;
+    return null;
   }
 
   /** Format Painter (Home ▸ Clipboard): a click paints once, a double-click keeps painting until Esc; pressed again, it stops. */
@@ -1770,11 +2160,14 @@ export class SiMode {
   show(tab: Tab | null): void {
     // (what was being typed in the tab left is saved to its own project, in the background)
     if (this.tab && this.tab !== tab) void this.commitAll();
+    // (the Live Preview's Paragraph and Font boxes are for the tab left: closed, as Document mode's are)
+    if (this.tab !== tab) { this.paraBox?.box.close(); this.fontBox?.close(); }
     this.tab = tab && tab.si ? tab : null;
     this.pane.hidden = this.ribbon.hidden = !this.tab;
     this.mentionTip.hide();
     this.showZoom(!!this.tab);
-    if (!this.tab) return;
+    // (no project shows: no project's words are spelled right, and the next project shown reads its own)
+    if (!this.tab) { setSiDictionary(null); this.dictFor = null; return; }
     this.use(this.tab.si!);
     this.shownKey = '';
     this.refresh();
@@ -1789,7 +2182,8 @@ export class SiMode {
     if (!again && this.dictFor === p) return;
     this.dictFor = p;
     const words = await dictionaryWords(p.folder);
-    if (this.project !== p) return;
+    // (another tab by now: this project's words were not applied, so it is read again when its tab shows)
+    if (this.project !== p) { if (this.dictFor === p) this.dictFor = null; return; }
     setSiDictionary({
       words,
       readOnly: p.readOnly,
@@ -2209,7 +2603,17 @@ export class SiMode {
     this.labelsRead = true;
     try {
       await this.pendingOf(p);
-      const { labels: got, auto } = await objectLabelSets(p);
+      // (the project's files as they are now: while none has been written, moved or put back since the labels were read,
+      // a page drawn again shows those and the whole project is not gone through again)
+      const j = journalOf(p.folder);
+      const stamp = j ? `${p.revision}:${j.changes}` : '';
+      let got: Map<string, string>, auto: Map<string, string>;
+      if (stamp && this.labelsFor === p && this.labelsStamp === stamp) { got = this.objLabels; auto = this.objAutoLabels; } else {
+        ({ labels: got, auto } = await objectLabelSets(p));
+        if (this.project !== p) return;
+        this.labelsFor = p;
+        this.labelsStamp = stamp;
+      }
       if (this.project !== p) return;
       this.objLabels = got;
       this.objAutoLabels = auto;
@@ -2221,6 +2625,9 @@ export class SiMode {
       if (this.labelsAgain) { this.labelsAgain = false; void this.readLabels(); }
     }
   }
+  /** The project the labels in objLabels are of, and the state of its files then ('' when it keeps no history to tell by). */
+  private labelsFor: SiProject | null = null;
+  private labelsStamp = '';
   private labelsAgain = false;
 
   private idOf(c: SiCompound): string { return this.report ? displayId(this.report, c.id) : 'ID?'; }
@@ -2309,10 +2716,13 @@ export class SiMode {
     const row = (depth: number, icon: string, text: string, sel: Pick, more: Partial<RowSpec> = {}): void => { specs.push({ depth, icon, text, sel, ...more }); };
     row(0, svg('si', 16), p.title, { kind: 'project' }, { cls: 'si-root' });
     row(1, svg('grid', 15), 'Dashboard', { kind: 'dashboard' }, { title: 'How far along the project is, and every compound’s data at a glance' });
+    // (the compounds with an open flag, worked out once: not once for each row)
+    const flagInside = new Set<string>();
+    for (const [place, list] of p.openFlagsByPlace()) { const slash = place.indexOf('/'); if (slash > 0 && list.some((x) => x.isFlag)) flagInside.add(place.slice(0, slash)); }
     const compoundRow = (c: SiCompound, depth: number): void => {
       const k = p.completion(c);
       // (SI Assistant's flags and the ones left in the Live Preview)
-      const flagged = Object.keys(flagsOf(c)).length > 0 || [...p.openFlagsByPlace()].some(([k, v]) => k.startsWith(`${c.id}/`) && v.some((x) => x.isFlag));
+      const flagged = Object.keys(flagsOf(c)).length > 0 || flagInside.has(c.id);
       const active = this.activeWarnings(c);
       const tip = active.map((w) => w.message).join('\n').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
       const icon = flagged ? `<span class="si-st flag" title="Flagged for checking">${svg('flag')}</span>` : active.length ? `<span class="si-st warn" title="${tip}">${svg('warn')}</span>`
@@ -2335,7 +2745,7 @@ export class SiMode {
           // each compound with spectra: its spectra page
           for (const c of p.compounds) {
             if (!spectrumItems(c).some(([, i]) => i.file)) continue;
-            row(depth + 1, svg('spectrum', 13), compoundName(c) || 'unnamed compound', { kind: 'spectra', id: c.id, section: s.id }, { cid: this.idOf(c), title: 'This compound’s spectra as they print: drag the structure box, and set this spectrum’s own look' });
+            row(depth + 1, svg('spectrum', 13), compoundName(c) || 'unnamed compound', { kind: 'spectra', id: c.id, section: s.id }, { cid: this.idOf(c), title: 'This compound’s spectra as they print: drag the structure box, and set this spectrum’s own settings' });
           }
         }
         walk(s.children, depth + 1);
@@ -2527,7 +2937,27 @@ export class SiMode {
     this.dashShown();
     this.lockFields(out);
     this.mentionTip.hide();
+    // (a page drawn again after a change made in one of its boxes (Tab out of an ID, a tick): the box the keys had moved on to keeps them, and
+    // what was typed in it meanwhile; never a button, which a second key press (Enter on a ✕) would take again for the next row)
+    const was = document.activeElement;
+    const wasKey = was instanceof HTMLElement && this.page.contains(was) && /^(INPUT|SELECT|TEXTAREA)$/.test(was.tagName) ? [...focusKeys(this.page)].find(([, e]) => e === was)?.[0] ?? '' : '';
+    const wasText = was instanceof HTMLInputElement || was instanceof HTMLTextAreaElement ? { value: was.value, from: was.selectionStart, to: was.selectionEnd } : null;
     this.page.replaceChildren(out);
+    if (wasKey && key0 === JSON.stringify(this.pick)) {
+      const back = focusKeys(this.page).get(wasKey);
+      if (back && !(back as HTMLInputElement).disabled) {
+        back.focus({ preventScroll: true });
+        if ((back instanceof HTMLInputElement && (back.type === 'text' || back.type === 'search')) || back instanceof HTMLTextAreaElement) {
+          try {
+            // (characters typed before the page was drawn again are not lost)
+            if (wasText && back.value !== wasText.value) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
+            // (the caret where it was in the same text, else at its end)
+            const at = wasText && wasText.value === back.value && wasText.from !== null && wasText.to !== null ? [wasText.from, wasText.to] : [back.value.length, back.value.length];
+            back.setSelectionRange(at[0], at[1]);
+          } catch { /* (no caret in this kind of box) */ }
+        }
+      }
+    }
     if (keep && this.ribbon.querySelector<HTMLElement>(`[data-si-tab="${keep}"]`)?.hidden === false) this.showRibbonTab(keep);
     // (the Manuscript Check tab comes forward when its page is first shown: its commands are the page's only ones)
     if (this.pick.kind === 'manuscript' && this.lastPageKind !== 'manuscript') this.showRibbonTab('ms');
@@ -2660,12 +3090,14 @@ export class SiMode {
     };
     if (cmd === 'ref-doi') {
       const got = await ask('Add by DOI', [{ name: 'doi', label: 'DOI', value: '', placeholder: '10.1021/acs.orglett.0c01234, or several on lines of their own', type: 'textarea' }], { ok: 'Add', note: 'Each is filled in from Crossref (needs the internet). Check them on the list after.' });
-      const dois = (got?.doi ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+      const dois = splitDois(got?.doi ?? '');
       if (!dois.length) return;
       this.host.flash(`Looking up ${dois.length === 1 ? 'the DOI' : `${dois.length} DOIs`} on Crossref…`, 15000);
       const found: Reference[] = [];
       const failed: string[] = [];
       for (const d of dois) { try { found.push(await fetchDoi(d)); } catch (e) { failed.push(`${d} (${e instanceof Error ? e.message : String(e)})`); } }
+      // (the tab of another project by now: nothing is added to that one, or put in its queue and Undo history)
+      if (this.project !== p) { this.host.flash('Another project is showing now, so the references were not added. Run Add by DOI again in the project they were for.', 6000); return; }
       if (found.length) await add(found);
       if (failed.length) this.host.flash(`Could not look up ${failed.join('; ')}. Add ${failed.length === 1 ? 'it' : 'them'} by hand with Add Reference.`, 8000);
     } else if (cmd === 'ref-new') {
@@ -2863,6 +3295,10 @@ export class SiMode {
       contentsOf: (m) => this.host.contentsOf(m),
       selectionChanged: (t) => this.tableState(t),
       remove: (t) => this.removeObject(s, 'table', t.id),
+      textWidth: () => this.tableTextWidth(s),
+      painter: () => (this.tableUI.painting ? this.tableUI.pen : null),
+      stopPainting: () => this.tableUI.setPainting(false),
+      step: (label, f) => this.change(p, label, f),
       pickCompound: async () => {
         const list = p.compounds.filter((c) => p.hasStructure(c));
         const [c] = await pickFromList('Compound', list, (x) => this.idOf(x), (x) => compoundName(x), 'No compound has a structure yet.');
@@ -2883,16 +3319,22 @@ export class SiMode {
    * A new figure at the end of a Custom section's text, its picture from a file, the drawing
    * tools, the clipboard or a compound (nothing is made when none is given).
    */
-  private async newFigure(s: SiSection, how: 'picture' | 'draw' | 'paste' | 'compound'): Promise<void> {
+  private async newFigure(s: SiSection, how: 'picture' | 'draw' | 'paste' | 'compound' | 'name'): Promise<void> {
     const p = this.project!;
     await this.commitAll();
-    const pics = new SiPictures(this.tableHost(s));
+    // (the picture is written with the figure, in one step of Undo)
+    const pics = new SiPictures(this.tableHost(s), true);
     let rel: string | null = null, caption = 'Caption of the figure';
+    let notes: string[] = [];
     try {
       if (how === 'picture') rel = await pics.fromFile('Picture for the figure');
       else if (how === 'paste') rel = await pics.fromClipboard();
       else if (how === 'draw') rel = await pics.draw('', 'Figure');
-      else {
+      else if (how === 'name') {
+        // (as Document mode's Structure from Name: a drawing, kept as a picture you can draw again)
+        const got = await this.fromName('The structure becomes a figure at the end of the section’s text.');
+        if (got) { rel = await pics.fromDrawing(got.contents); notes = got.notes; }
+      } else {
         const got = await pics.fromCompound();
         if (got) { rel = got.rel; caption = `Structure of **@{${got.id}}**`; }
       }
@@ -2900,13 +3342,16 @@ export class SiMode {
     if (!rel) return;
     const id = newId('f');
     await this.act(async () => {
+      const file = await pics.writePending();
       const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
-      figs[id] = { file: rel };
+      figs[id] = { file };
       await p.saveSection(s);
       const text = (await p.readSectionText(s)).replace(/\s+$/, '');
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}} ${caption}`);
-    });
+    }, true, undefined, undefined, 'Insert Figure');
     this.focusTable = id;
+    // (the name reader's notes once the figure is in)
+    if (notes.length && (s.data.figures as Json | undefined)?.[id]) this.nameNotes(notes);
   }
 
   /**
@@ -2918,23 +3363,24 @@ export class SiMode {
     if (!p) return;
     // (read while the paste event lasts: its clipboard data is gone after it)
     const reading = this.clipboard(e);
-    const pics = new SiPictures(this.tableHost(s));
+    // (the picture is written with the figure, in one step of Undo)
+    const pics = new SiPictures(this.tableHost(s), true);
     let rel: string | null = null;
     try {
       const got = await reading;
       if (!got) return;
       // (text after all, such as a SMILES with no drawing to be found: typed in as text, as a paste of text is)
-      if (got.kind === 'text') { document.execCommand('insertText', false, got.text); return; }
+      if (got.kind === 'text') { document.execCommand('insertText', false, got.text.replace(/\uFFFC/g, '')); return; }
       rel = await pics.fromPasted(got);
       if (!rel && got.kind !== 'picture') this.host.flash('The clipboard has no picture or drawing. Copy a structure in ChemDraw or Chemweave, or a picture, first.');
     } catch (err) { this.host.flash(`The picture could not be added: ${err instanceof Error ? err.message : String(err)}`); return; }
     if (!rel || this.project !== p) return;
     const id = newId('f');
     const text = place(parseMarkup(`!figure{${id}} Caption of the figure`)[0]);
-    const file = rel;
     // (the figure gets the focus when the page is drawn again with it)
     this.focusTable = id;
     await this.act(async () => {
+      const file = await pics.writePending();
       const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
       figs[id] = { file };
       await p.saveSection(s);
@@ -2981,8 +3427,10 @@ export class SiMode {
       if (go !== 'yes') return;
     }
     if (!this.sameStructure(p, c, mol!)) { this.host.flash('The structure changed (or another project is showing) meanwhile, so PubChem’s name was not used. Look it up again.', 8000); return; }
-    await this.act(() => p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: got.name, from_pubchem: { cid: got.cid, name: got.name, stereo: got.status === 'found' } }));
-    this.host.flash(got.message, 6000);
+    // (said only when the name was written: a save that failed has said so)
+    let done = false;
+    await this.act(async () => { await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: got.name, from_pubchem: { cid: got.cid, name: got.name, stereo: got.status === 'found' } }); done = true; });
+    if (done) this.host.flash(got.message, 6000);
   }
 
   /** Whether a compound in a project still has the structure (molfile) some slow work started from, in the project showing. */
@@ -3024,8 +3472,7 @@ export class SiMode {
       if (!p.compounds.includes(c) || (await p.readStructure(c).catch(() => '')) !== mol) { why = 'The structure changed while it was being named, so the name was not used.'; continue; }
       if (!got.ok) { why = got.message; continue; }
       const v = valuesOf(c).name;
-      await this.act(() => p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }));
-      named++;
+      await this.act(async () => { await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }); named++; });
     }
     if (todo.length === 1) this.host.flash(named ? 'Named from its structure; you can change the name.' : why || 'No name found.', named ? 3000 : 6000);
     else this.host.flash(`Named ${named} of ${todo.length} compounds${named < todo.length ? '; the others have no name the namer could confirm' : ''}.`, 6000);
@@ -3048,9 +3495,9 @@ export class SiMode {
   private focusTable = '';
 
   /**
-   * An X-ray structure section's page: the structure as it prints (SI Assistant's stored view),
-   * the caption it gets and whether its crystal data table prints. The CIF, view and captions are
-   * chosen in Chem SI Assistant for now.
+   * An X-ray structure section's page (src/ui/si-xray.ts): the CIF (Crystal Structure ▸ Choose CIF),
+   * the structure as it prints (double-click it for the crystal structure window, whose view is
+   * saved back to the section), its caption (automatic or typed) and the crystal data table.
    */
   private xrayCard(out: HTMLElement, s: SiSection): void {
     const p = this.project!;
@@ -3074,17 +3521,19 @@ export class SiMode {
 
   /**
    * The Spectra section's page: how spectra are set out when compiled (SI Assistant's defaults,
-   * SPEC §13k.12), saved in its section.json as SI Assistant saves them. A spectrum's own settings
-   * (changed in SI Assistant on its compound's spectra page) win over these.
+   * SPEC §13k.12), saved in its section.json. A spectrum's own settings (set on its compound's
+   * spectra page under this section in the tree, src/ui/si-spectra.ts) win over these.
    */
   private spectraCard(out: HTMLElement, s: SiSection): void {
     const p = this.project!;
     const now = sectionDefaults(s);
+    // (a setting that decides whether other controls are there: the page is drawn again, so they follow it)
+    const SHOWS_OTHERS: (keyof SpectrumLayout)[] = ['spectrum_frame', 'struct_frame', 'caption', 'link_style'];
     const save = (key: keyof SpectrumLayout, value: unknown): void => void this.act(async () => {
       // (every setting, in SI Assistant's order and form, so either program reads the file the same)
       s.data.defaults = defaultsJson({ ...sectionDefaults(s), [key]: value });
       await p.saveSection(s);
-    }, false);
+    }, SHOWS_OTHERS.includes(key));
     const card = el('div', 'si-card');
     const h = el('h3', 'si-sub', 'How spectra are printed');
     addInfo(h, 'Every compound’s spectra (its Spectra field, and Additional files set to “Spectra section”) are printed here, compound by compound, each with its header line and the compound’s structure and ID on it. A spectrum’s own settings, set on its compound’s spectra page (under this section in the list), win over these.');
@@ -3167,7 +3616,7 @@ export class SiMode {
     const links = row('Links');
     tick(links, 'Peak reports to spectra', 'nmr_links', 'In the PDF, Word file and compiled document, “¹H NMR” at the start of a peak report links to the page with the compound’s ¹H NMR spectrum (Ctrl+click in Chemweave and Word).');
     tick(links, 'Spectra back to compounds', 'link_back', 'Each spectrum’s header line links back to the compound’s data.');
-    choice(links, 'Look', 'link_style', [['plain', 'Like normal text'], ['blue', 'Color'], ['blue_underline', 'Color and underline']], 'How these links look (the table of contents’ links keep its own look; Table of contents ▸ Link to sections, on the project’s page, turns them off).');
+    choice(links, 'Link Style', 'link_style', [['plain', 'Like normal text'], ['blue', 'Color'], ['blue_underline', 'Color and underline']], 'How these links are formatted (the table of contents’ links keep their own style; Table of contents ▸ Link to sections, on the project’s page, turns them off).');
     if (now.link_style !== 'plain') color(links, 'Color', 'link_color', 'The links’ color.');
     const hrms = row('HRMS');
     tick(hrms, 'Print HRMS reports', 'hrms_reports', 'Each compound’s HRMS report files (PDFs, pictures and text files), after the spectra in a sub-section “HRMS reports”. A compound can say otherwise in its HRMS field.');
@@ -3240,19 +3689,26 @@ export class SiMode {
       req.type = 'checkbox';
       req.checked = !!e.required;
       req.title = 'Required';
+      // (each change is made to the list as it is when it runs, not as it was when this page was drawn: two quick changes both stay)
       req.addEventListener('change', () => {
-        const next = entries.map((x, j) => (j === i ? { ...x, required: req.checked } : x));
-        void this.act(() => p.setDefaultFields(s.id, next));
+        const on = req.checked;
+        void this.act(() => p.setDefaultFields(s.id, defaultFieldsOf(s).map((x) => (x.key === e.key ? { ...x, required: on } : x))));
       });
       const up = el('button', 'si-mini', '▲');
       up.type = 'button';
       up.title = 'Move up';
       up.disabled = i === 0;
-      up.addEventListener('click', () => { const next = entries.slice(); [next[i - 1], next[i]] = [next[i], next[i - 1]]; void this.act(() => p.setDefaultFields(s.id, next)); });
+      up.addEventListener('click', () => void this.act(() => {
+        const next = defaultFieldsOf(s).slice();
+        const at = next.findIndex((x) => x.key === e.key);
+        if (at < 1) return Promise.resolve();
+        [next[at - 1], next[at]] = [next[at], next[at - 1]];
+        return p.setDefaultFields(s.id, next);
+      }));
       const rm = el('button', 'si-mini', '✕');
       rm.type = 'button';
       rm.title = 'Take off the list';
-      rm.addEventListener('click', () => void this.act(() => p.setDefaultFields(s.id, entries.filter((_, j) => j !== i))));
+      rm.addEventListener('click', () => void this.act(() => p.setDefaultFields(s.id, defaultFieldsOf(s).filter((x) => x.key !== e.key))));
       const lab = el('label', 'si-fieldname');
       lab.append(req, ...fieldLabelNodes(def?.label ?? e.key));
       r.append(lab, up, rm);
@@ -3626,7 +4082,7 @@ export class SiMode {
 
   // ---------------------------------------------------------------- the live preview (SI Assistant §13k.8)
 
-  private live: { el: HTMLElement; host: HTMLElement; state: HTMLElement; empty: HTMLElement; view: DocView | null; shown: string } = null!;
+  private live: { el: HTMLElement; host: HTMLElement; ruler: HTMLElement; state: HTMLElement; empty: HTMLElement; view: DocView | null; shown: string } = null!;
   private liveOn = true;
   /** Compile puts the SI page's flags in as comments (the ribbon's Flags as Comments; remembered on this computer). */
   private liveTimer = 0;
@@ -3692,10 +4148,13 @@ export class SiMode {
     const fold = el('button', 'si-page-fold');
     fold.type = 'button';
     fold.addEventListener('click', () => this.setPageCollapsed(!this.pageCollapsed));
-    wrap.append(strip, grip, fold, head, host, empty);
+    // (View ▸ Ruler, over the pages)
+    const ruler = el('div', 'si-ruler');
+    ruler.hidden = true;
+    wrap.append(strip, grip, fold, head, ruler, host, empty);
     wrap.classList.toggle('off', !this.liveOn);
     this.pane.classList.toggle('si-live-off', !this.liveOn);
-    return { el: wrap, host, state, empty, view: null, shown: '' };
+    return { el: wrap, host, ruler, state, empty, view: null, shown: '' };
   }
 
   /** Synchronous Scrolling: scrolling the Live Preview to another page of the list chooses that page (remembered on this computer). */
@@ -4065,6 +4524,7 @@ export class SiMode {
       pdfPages: (b, n) => import('../render/pdf-page').then((m) => m.pdfPagesKept(b, n ?? most)),
       contentBox: (src) => import('../render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
+      editPicture: (name, b, e) => import('./si-crop').then((m) => m.editedPicture(name, b, e)),
     };
   }
 
@@ -4142,6 +4602,9 @@ export class SiMode {
     } catch (e) {
       L.state.textContent = '⚠ Not updated';
       L.state.title = e instanceof Error ? e.message : String(e);
+      // (what is shown is out of date: the next page chosen compiles again, not only moves over the old one)
+      this.liveDirty = true;
+      L.shown = '';
     } finally {
       this.liveBusy = false;
       if (this.liveAgain) { this.liveAgain = false; this.liveSoon(0, false); }
@@ -4203,43 +4666,77 @@ export class SiMode {
         if (p !== this.project) { await this.change(p, 'Edit in Live Preview', () => a.write(text)); return; }
         await this.act(() => a.write(text), true, c);
       },
-      writeCustom: async (f, owner) => {
+      writeCustom: async (f, owner, label) => {
         const p = asProject(owner);
         const save = async (): Promise<void> => { await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson(f(await readCustomTextToChange(p.folder)))); };
-        if (p !== this.project) { await this.change(p, 'Type in Live Preview', save); return; }
-        await this.act(save, false);
+        if (p !== this.project) { await this.change(p, label ?? 'Type in Live Preview', save); return; }
+        await this.act(save, false, undefined, undefined, label ?? 'Type in Live Preview');
       },
       writeFormat: async (fields, change, owner, what = 'Format') => {
         const p = asProject(owner);
         let done = false;
         const save = async (): Promise<void> => {
           // (everything read first: a file that can't be read, or a field changed since, writes nothing)
-          const items = change ? change(await readPreviewFormatsToChange(p.folder)) : null;
+          const file = change ? await readPreviewFormatFileToChange(p.folder) : null;
+          const items = file && change ? change(file.items) : null;
           const access = fields.map((x) => ({ x, a: sourceAccess(p, x.src) }));
           for (const { a, x } of access) {
             if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
             if ((await a.read()) !== x.from) throw new Error(what === 'Replace' ? 'The text changed meanwhile. Find the words again and replace them.' : 'The text changed while it was being formatted. Select it and try again.');
           }
           for (const { a, x } of access) await a!.write(x.text);
-          if (items) await p.folder.writeText(PREVIEW_FORMAT_FILE, previewFormatsJson(items));
+          if (items) await p.folder.writeText(PREVIEW_FORMAT_FILE, previewFormatsJson(items, file?.version));
           done = true;
         };
-        if (p !== this.project) await this.change(p, what === 'Replace' ? 'Replace in Live Preview' : 'Format in Live Preview', save);
-        else await this.act(save, fields.length > 0);
+        const label = what === 'Replace' ? 'Replace in Live Preview' : what === 'Format' ? 'Format in Live Preview' : what;
+        if (p !== this.project) await this.change(p, label.endsWith('in Live Preview') ? label : `${label} in Live Preview`, save);
+        // (Undo names the command: Bullets, Change Case, Paste…)
+        else await this.act(save, fields.length > 0, undefined, undefined, label);
         // (the reason was said)
         if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
       },
       flag: (anchor, change) => this.flagChange(anchor, change),
       people: () => this.project?.people ?? [],
       undo: (redo) => void this.undo(redo),
+      oneStep: async (label, owner, f) => {
+        // (the steps the writes inside make are part of this one; it waits for an Undo under way, as every step does)
+        const j = journalOf(asProject(owner).folder);
+        await (j ? j.step(label, f) : f());
+      },
       refresh: () => this.liveSoon(0),
       structureChosen: (id) => this.structureChosen(id),
       structureMenu: (id, x, y) => this.structureMenu(id, x, y),
       editStructure: (id) => { const c = this.project?.compounds.find((k) => structureKey(k.id) === id); if (c) this.editStructure(c); },
+      linkPlaces: () => this.linkPlaces(),
+      readFormats: (owner) => readPreviewFormats(asProject(owner).folder),
     });
     this.live.view = this.preview.view;
+    // (Table Layout ▸ View Gridlines: faint lines on the tables' edges with no border)
+    this.preview.view.gridlines = this.gridlines;
     this.preview.onPainting = (on) => this.ribbon.querySelector('[data-si-paint]')?.setAttribute('aria-pressed', String(on));
     this.preview.onScrollSettled = () => this.followPreview();
+    this.preview.onCaret = () => this.previewParaState();
+    const pv = this.preview;
+    // (scrolled or zoomed: the ruler drawn again once a frame)
+    pv.onView = () => { if (!this.rulerFrame) this.rulerFrame = requestAnimationFrame(() => { this.rulerFrame = 0; this.ruler?.update(); }); };
+    this.ruler = new Ruler(this.live.ruler, {
+      geometry: () => {
+        const g = pv.rulerGeometry();
+        const o = this.rulerPending, sel = pv.selectedParaRange();
+        if (!g || !o) return g;
+        // (a change the preview shows by now, or another paragraph: built on what shows)
+        if (!sel || sel[0] !== o.para || Object.entries(o.patch).every(([k, v]) => JSON.stringify(g.para[k as keyof ParaStyle]) === JSON.stringify(v))) { this.rulerPending = null; return g; }
+        return { ...g, para: { ...g.para, ...o.patch } };
+      },
+      setParas: (patch, what) => {
+        const sel = pv.selectedParaRange();
+        if (sel) this.rulerPending = { para: sel[0], patch: { ...(this.rulerPending?.para === sel[0] ? this.rulerPending.patch : {}), ...patch } };
+        this.ruler?.update();
+        void this.previewParas(pv, patch, what === 'tabs' ? 'Tabs' : 'Indent').then((ok) => { if (!ok) { this.rulerPending = null; this.ruler?.update(); } });
+      },
+      focus: () => pv.input.focus(),
+    });
+    this.ruler.shown = siPreviewPrefs.ruler;
     // (the status bar's zoom percent follows a zoom the preview made itself: Page Width kept as the pane is resized)
     const resized = this.preview.view.onResize;
     this.preview.view.onResize = () => { resized(); this.zoomBar?.show(); };
@@ -4448,6 +4945,7 @@ export class SiMode {
       const files = [...(e.dataTransfer?.files ?? [])];
       if (!files.length) return;
       e.preventDefault();
+      markFilesTaken(e);
       void this.addReports(c, files);
     });
     box.addEventListener('paste', (e) => {
@@ -4496,6 +4994,7 @@ export class SiMode {
       const files = [...(e.dataTransfer?.files ?? [])];
       if (!files.length) return;
       e.preventDefault();
+      markFilesTaken(e);
       void this.addStored(c, files);
     });
     box.addEventListener('paste', (e) => {
@@ -4542,9 +5041,10 @@ export class SiMode {
     if (!todo.length) return;
     const big = todo.filter((f) => sizeOf(f) > MAX_REPORT_BYTES && !vendorRawKind(f.name));
     if (big.length) this.host.flash(`${big.map((f) => f.name).join(', ')}: kept, but too large to read numbers from.`, 6000);
-    if (!fieldKeys(c).includes('hrms')) await p.addField(c, { key: 'hrms' });
     const failed: string[] = [];
     await this.act(async () => {
+      // (the field and the reports are one step of Undo)
+      if (!fieldKeys(c).includes('hrms')) await p.addField(c, { key: 'hrms' });
       for (const f of todo) {
         let bytes: Uint8Array;
         try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${e instanceof Error ? e.message : String(e)})`); continue; }
@@ -4911,7 +5411,7 @@ export class SiMode {
       line.type = 'button';
       line.title = gone ? 'Its page is gone: it prints at the end of the SI. Open the SI’s first page' : 'Open its page';
       line.innerHTML = svg('warn', 13);
-      const text = x.text.replace(/\s+/g, ' ').trim();
+      const text = customShown(x).replace(/\s+/g, ' ').trim();
       line.append(el('span', 'si-warn-text', `${where}${gone ? ' (now at the end of the SI)' : ''}: “${text.length > 80 ? text.slice(0, 79) + '…' : text}”`));
       line.addEventListener('click', () => this.go(c ? { kind: 'compound', id: c.id } : sec ? { kind: 'section', id: sec.id } : k ? { kind: 'scheme', id: k.id } : { kind: 'project' }));
       return line;
@@ -5026,7 +5526,12 @@ export class SiMode {
       sel.add(new Option('None (type the procedure)', ''));
       for (const gp of gps) sel.add(new Option(partText(gp.name) || 'General procedure', partText(gp.id)));
       sel.value = gpId;
-      sel.addEventListener('change', () => void this.act(() => p.setValue(c, 'procedure', { ...choice, gp: sel.value, values: (choice.values as Json) ?? {} })));
+      // (from the compound as it is when saved, as the boxes below do: what was typed in them since the page was drawn is kept)
+      sel.addEventListener('change', () => void this.act(() => {
+        const now = valuesOf(c).procedure;
+        const cur = now && typeof now === 'object' && !Array.isArray(now) ? (now as Json) : {};
+        return p.setValue(c, 'procedure', { ...cur, gp: sel.value, values: (cur.values as Json) ?? {} });
+      }));
       r.append(sel);
       body.append(r);
     }
@@ -5097,7 +5602,8 @@ export class SiMode {
       const rm = el('button', 'si-mini', '✕');
       rm.type = 'button';
       rm.title = 'Remove this report';
-      rm.addEventListener('click', () => void this.act(() => { if (!p.readOnly) reports.splice(reports.indexOf(r), 1); return save(); }));
+      // (a second click before the page is drawn again finds the report gone: it removes nothing, not the last one)
+      rm.addEventListener('click', () => void this.act(() => { const at = reports.indexOf(r); if (!p.readOnly && at >= 0) reports.splice(at, 1); return save(); }));
       line.append(sel, box.el, rm);
       body.append(line);
     }
@@ -5265,7 +5771,8 @@ export class SiMode {
       this.tree.querySelector<HTMLElement>('.si-row.on')?.focus();
       return;
     }
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    // (from the tree only: in the page the arrows scroll it, and a button or list there keeps its own keys)
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && this.tree.contains(e.target as Node)) {
       const rows = [...this.tree.querySelectorAll<HTMLElement>('.si-row')];
       const at = rows.findIndex((r) => r.classList.contains('on'));
       const next = rows[Math.max(0, Math.min(rows.length - 1, at + (e.key === 'ArrowUp' ? -1 : 1)))];
@@ -5592,6 +6099,7 @@ export class SiMode {
         contentBox: (src) => import('../render/pdf-page').then((m) => m.pictureContentBox(src)),
         inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
         progress: (done, total, text) => bar.at(done, total, text),
+        editPicture: (name, b, e) => import('./si-crop').then((m) => m.editedPicture(name, b, e)),
       }, undefined, { flagComments });
     } catch (e) {
       bar.close();
@@ -5630,6 +6138,28 @@ export class SiMode {
    */
   /** An SI is being imported (read, reviewed or written): a second import waits for it. */
   private importing = false;
+
+  /** Insert ▸ Import with AI: the guide for an AI assistant copied, and the note for AI assistants (AGENTS.md) written in the project (si/ai-guide.ts). */
+  private async aiImport(p: SiProject): Promise<void> {
+    const { guideToCopy, loadAiGuide, writeAiNotes } = await import('../si/ai-guide');
+    const md = await loadAiGuide();
+    let copied = true;
+    await navigator.clipboard.writeText(guideToCopy(md)).catch(() => { copied = false; });
+    let note = '';
+    if (!p.readOnly) {
+      try {
+        const did = await writeAiNotes(p, md);
+        note = did === 'kept' ? ' The project’s own AGENTS.md was left as it is.'
+          : did === 'updated' ? ' The project’s note for AI assistants (AGENTS.md) was brought up to date (Edit ▸ Undo puts the old one back).'
+          : ' The project has a note for AI assistants (AGENTS.md).';
+      } catch (e) {
+        note = ` The note for AI assistants (AGENTS.md) could not be added: ${e instanceof Error ? e.message : String(e)}.`;
+      }
+    }
+    this.host.flash(copied
+      ? `Copied the guide for AI assistants: paste it into your AI’s chat, then fill in where your files are.${note} Close the project before your AI works on it.`
+      : `Could not use the clipboard: Help ▸ Save Guide for AI Assistants… saves the guide as a file instead.${note}`, 9000);
+  }
 
   private async importSi(): Promise<void> {
     if (this.importing) { this.host.flash('An SI is being imported already. Wait for it to finish, then import the next one.'); return; }
@@ -5748,7 +6278,7 @@ export class SiMode {
   /** Commands that change nothing themselves (Trash… makes a step of each thing done in it). */
   private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
     'paste', 'cut', 'copy', 'find', 'replace', 'go-to', 'select-all', 'cover-page', 'toc', 'manage-references', 'bibliography', 'page-setup', 'header', 'footer', 'page-number',
-    'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary', 'manuscript-check', 'view-multiple', 'show-marks', 'nav-pane', 'page-collapse',
+    'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary', 'manuscript-check', 'view-multiple', 'show-marks', 'nav-pane', 'page-collapse', 'view-ruler',
     'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved']);
 
   /** A ribbon command, as one step of Undo (named as on its button). */
@@ -5859,11 +6389,12 @@ export class SiMode {
       case 'new-figure':
       case 'new-figure-draw':
       case 'new-figure-paste':
-      case 'new-figure-compound': {
+      case 'new-figure-compound':
+      case 'new-figure-name': {
         let sec = s;
         while (sec && sec.type !== 'text' && sec.parentId) sec = p.section(sec.parentId);
         if (sec?.type !== 'text') { this.host.flash('Select a Custom section (one with text) for the figure.'); return; }
-        await this.newFigure(sec, cmd === 'new-figure' ? 'picture' : (cmd.slice(11) as 'draw' | 'paste' | 'compound'));
+        await this.newFigure(sec, cmd === 'new-figure' ? 'picture' : (cmd.slice(11) as 'draw' | 'paste' | 'compound' | 'name'));
         return;
       }
       case 'new-gp': {
@@ -5947,12 +6478,19 @@ export class SiMode {
           if (j < 0 || j >= size) return;
           await this.act(() => p.moveCompound(c.id, sid, step > 0 ? j + 1 : j, kid));
           if (kid && p.position(c)[2] === i) this.host.flash('A scheme page’s compounds follow the order of their boxes: move the box in the scheme instead.', 4000);
-        } else if (s) {
+        } else if (this.pick.kind === 'scheme') {
+          // (the scheme page itself, among the items of its section: not the section that holds it)
+          const k = p.scheme(this.pick.id);
+          const sec = p.section(k.sectionId);
+          const i = sec.items.indexOf(k), j = i + step;
+          if (i < 0 || j < 0 || j >= sec.items.length) return;
+          await this.act(() => p.moveScheme(k.id, sec.id, step > 0 ? j + 1 : j));
+        } else if (s && this.pick.kind === 'section') {
           const list = s.parentId ? p.section(s.parentId).children : p.top;
           const i = list.indexOf(s), j = i + step;
           if (j < 0 || j >= list.length) return;
           await this.act(() => p.moveSection(s.id, step > 0 ? j + 1 : j, s.parentId));
-        }
+        } else this.host.flash('Select a compound, a scheme page or a section to move; a compound’s spectra page moves with its compound.', 5000);
         return;
       }
       case 'id-table': {
@@ -5980,8 +6518,10 @@ export class SiMode {
         if (!d) return;
         const ids = p.idsWithoutPages(d);
         if (!ids.length) { this.host.flash('Every ID in the table has a compound page already.'); return; }
-        await this.act(async () => { for (const _ of ids) await p.addCompound(d.id); });
-        this.host.flash(`Added ${ids.length} compound page${ids.length === 1 ? '' : 's'}: ${ids.join(', ')}.`);
+        let done = false;
+        await this.act(async () => { for (const _ of ids) await p.addCompound(d.id); done = true; });
+        // (when it could not be saved the reason is on the screen: it is not replaced by a success)
+        if (done) this.host.flash(`Added ${ids.length} compound page${ids.length === 1 ? '' : 's'}: ${ids.join(', ')}.`);
         return;
       }
       case 'manual-id': {
@@ -6008,12 +6548,12 @@ export class SiMode {
         // the selected compound gets the field; a Data section picked gets it on its list of fields
         if (!c && data && this.pick.kind === 'section') {
           const entries = defaultFieldsOf(data);
-          const got = await this.chooseField(entries.map((e) => e.key));
+          const got = await this.chooseField(entries.map((e) => e.key), entries.map((e) => e.custom?.label ?? ''));
           if (got) await this.act(() => p.setDefaultFields(data.id, [...entries, { ...got, required: false }]));
           return;
         }
         if (!c) { this.host.flash('Select a compound, or a Data section to change its list of fields.'); return; }
-        const got = await this.chooseField(fieldKeys(c));
+        const got = await this.chooseField(fieldKeys(c), (Array.isArray(c.data.fields) ? (c.data.fields as FieldEntry[]) : []).map((e) => (e && typeof e === 'object' ? e.custom?.label ?? '' : '')));
         if (got) await this.act(() => p.addField(c, got));
         return;
       }
@@ -6075,6 +6615,10 @@ export class SiMode {
         if (!c) { this.host.flash('Select a compound first.'); return; }
         await this.pasteStructure(c);
         return;
+      case 'structure-from-name':
+        if (!c) { this.host.flash('Select a compound first.'); return; }
+        await this.structureFromName(c);
+        return;
       case 'add-nmr-report': {
         if (!c) { this.host.flash('Select a compound first.'); return; }
         const reports = (Array.isArray(valuesOf(c).nmr) ? valuesOf(c).nmr : []) as Json[];
@@ -6087,9 +6631,9 @@ export class SiMode {
       case 'apply-fields': {
         const d = needData();
         if (!d) return;
-        let n = 0;
-        await this.act(async () => { n = await p.applyDefaultFields(d.id); });
-        this.host.flash(n ? `Updated the fields of ${n} compound page${n === 1 ? '' : 's'}.` : 'Every compound page has the section’s fields already.');
+        let n = 0, done = false;
+        await this.act(async () => { n = await p.applyDefaultFields(d.id); done = true; });
+        if (done) this.host.flash(n ? `Updated the fields of ${n} compound page${n === 1 ? '' : 's'}.` : 'Every compound page has the section’s fields already.');
         return;
       }
       case 'warnings':
@@ -6106,6 +6650,7 @@ export class SiMode {
         await this.compile(cmd === 'compile-pdf');
         return;
       case 'import-si': await this.importSi(); return;
+      case 'ai-import': await this.aiImport(p); return;
       case 'reload':
         // a project file: opened again from the file (its unsaved changes dropped, once the person agrees)
         if (p.file !== null && this.host.reloadFile) { this.forgetStructure(); await this.host.reloadFile(p); return; }
@@ -6148,6 +6693,11 @@ export class SiMode {
         this.viewState();
         return;
       }
+      case 'view-ruler':
+        if (!this.liveOn) { this.host.flash('The Ruler is over the Live Preview: turn it on first (View ▸ Live Preview).'); return; }
+        await this.livePreview();
+        this.setRuler(!siPreviewPrefs.ruler);
+        return;
       case 'page-collapse':
         if (!this.liveOn) { this.host.flash('The SI page is hidden for the Live Preview: turn it on first (View ▸ Live Preview).'); return; }
         this.setPageCollapsed(!this.pageCollapsed);
@@ -6168,9 +6718,11 @@ export class SiMode {
     set('view-multiple', !!this.preview?.multiplePages);
     set('nav-pane', !this.pane.classList.contains('si-tree-off'));
     set('page-collapse', this.pageCollapsed);
+    const ru = this.ribbon.querySelector<HTMLInputElement>('input[data-si="view-ruler"]');
+    if (ru) ru.checked = siPreviewPrefs.ruler;
     // (these change the Live Preview: not while it is off)
-    for (const cmd of ['show-marks', 'view-multiple']) {
-      const b = this.ribbon.querySelector<HTMLButtonElement>(`[data-si="${cmd}"]`);
+    for (const cmd of ['show-marks', 'view-multiple', 'view-ruler']) {
+      const b = this.ribbon.querySelector<HTMLButtonElement | HTMLInputElement>(`[data-si="${cmd}"]`);
       if (b) b.disabled = !this.liveOn;
     }
   }
@@ -6181,8 +6733,10 @@ export class SiMode {
     if (pv) {
       if (cmd === 'select-all') { pv.selectAll(); return; }
       if (cmd !== 'paste') { if (!pv.copyOut(cmd === 'cut')) this.host.flash(`Select some text in the Live Preview first, then ${cmd === 'cut' ? 'Cut' : 'Copy'}.`); return; }
-      const t = await this.clipboardText();
-      if (t !== null) pv.pasteText(t);
+      // (Keep Source Formatting, as Ctrl+V: bold, italics, underline, sub- and superscripts kept)
+      const got = await this.clipboardRich();
+      if (got?.html) await pv.pasteFormatted(got.html, got.plain);
+      else if (got?.plain) pv.pasteText(got.plain);
       return;
     }
     if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
@@ -6200,7 +6754,7 @@ export class SiMode {
       at.dispatchEvent(ev);
       if (ev.defaultPrevented) return;
     }
-    document.execCommand('insertText', false, got.plain);
+    document.execCommand('insertText', false, got.plain.replace(/\uFFFC/g, ''));
   }
 
   /** The copied text, with its HTML when there is some; null (said why) when the clipboard can't be read from a button. */
@@ -6270,7 +6824,7 @@ export class SiMode {
   }
 
   /** Pick one of the library's fields (or make one), leaving out those the page has. */
-  private async chooseField(have: string[]): Promise<FieldEntry | null> {
+  private async chooseField(have: string[], haveLabels: string[] = []): Promise<FieldEntry | null> {
     const options = [...CORE_FIELDS, ...LIBRARY_FIELDS].filter((f) => !have.includes(f.key) && f.kind !== 'structure').map((f) => ({ value: f.key, label: f.label }));
     options.push({ value: '+custom', label: 'A custom field…' });
     const got = await ask('Add Field', [{ name: 'key', label: 'Field', value: options[0]?.value ?? '+custom', options }], { ok: 'Add' });
@@ -6281,9 +6835,14 @@ export class SiMode {
       { name: 'type', label: 'Kind', value: 'short_text', options: [{ value: 'short_text', label: 'Short text' }, { value: 'long_text', label: 'Long text' }, { value: 'number_unit', label: 'Number with unit' }, { value: 'file', label: 'File(s)' }] },
     ], { ok: 'Add' });
     if (!own || !own.label.trim()) return null;
-    const key = 'custom_' + own.label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);
-    if (ALL_FIELDS.has(key) || have.includes(key)) { this.host.flash('There is a field with that name already.'); return null; }
-    return { key, custom: { label: own.label.trim(), type: own.type } };
+    const label = own.label.trim();
+    if (haveLabels.some((x) => x.trim().toLowerCase() === label.toLowerCase())) { this.host.flash('There is a field with that name already.'); return null; }
+    // (the key is made from the letters and digits of the name; a name with none, or one that makes a key a field has already, gets a number after it)
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);
+    const base = slug || 'field';
+    let key = `custom_${base}`;
+    for (let n = 2; ALL_FIELDS.has(key) || have.includes(key); n++) key = `custom_${base}_${n}`;
+    return { key, custom: { label, type: own.type } };
   }
 
   private editStructure(c: SiCompound): void {
@@ -6310,8 +6869,10 @@ export class SiMode {
   private async pasteSpectrum(c: SiCompound, e?: ClipboardEvent): Promise<void> {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    // (read at once: a paste event's data is only there while the event is being handled, not after the saves on their way are waited for)
+    const reading = this.clipboard(e);
     await this.commitAll();
-    const got = await this.clipboard(e);
+    const got = await reading;
     if (!got) return;
     let main: { ext: string; bytes: Uint8Array } | null = null;
     let original: Uint8Array | null = null;
@@ -6340,6 +6901,7 @@ export class SiMode {
       [...SPECTRUM_TYPES.map((t) => ({ value: t as string, label: PASTE_TYPE_LABELS[t], primary: t === guess })), { value: '', label: 'Cancel' }], '');
     if (!type) return;
     const m = main;
+    let saved = false;
     await this.act(async () => {
       const def = ALL_FIELDS.get('spectra')!;
       if (!fieldKeys(c).includes('spectra')) await p.addField(c, { key: 'spectra' });
@@ -6361,8 +6923,10 @@ export class SiMode {
       list.push(item);
       await p.saveCompound(c);
       this.forgetThumbs(p);
+      saved = true;
     });
-    this.host.flash(`Pasted a ${PASTE_TYPE_LABELS[type as keyof typeof PASTE_TYPE_LABELS] ?? type} spectrum into ${this.idOf(c)}. ${keptLine(how)}`, 6000);
+    // (act says why when it could not save: that is not covered over)
+    if (saved) this.host.flash(`Pasted a ${PASTE_TYPE_LABELS[type as keyof typeof PASTE_TYPE_LABELS] ?? type} spectrum into ${this.idOf(c)}. ${keptLine(how)}`, 6000);
   }
 
   /** Paste ▸ the copied structure (ChemDraw, Chemweave, or a molfile) as the compound's structure. */
@@ -6387,6 +6951,38 @@ export class SiMode {
     }
     const mol = molblock;
     await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); });
+  }
+
+  /** Structure from Name or SMILES (structure-from-name.ts, as Document mode asks it), in the SI's drawing style; null when cancelled or not read (said). */
+  private fromName(where: string): Promise<{ contents: Contents; notes: string[] } | null> {
+    const to = this.host.toStructure;
+    if (!to) { this.host.flash('Structure from Name works in the app (its name reader isn’t here).'); return Promise.resolve(null); }
+    return askStructureFromName({ toStructure: to, style: this.host.siStyle(), flash: (m, ms) => this.host.flash(m, ms), ok: 'Insert', where });
+  }
+
+  /** The name reader's notes on a structure put in (after it is in, as Document mode says them). */
+  private nameNotes(notes: string[]): void {
+    if (notes.length) this.host.flash(notes.join(' '), 8000);
+  }
+
+  /** Home ▸ Structure ▸ Structure from Name: the compound's structure from a name, SMILES or CAS RN (asked before one it has is replaced); one step of Undo. */
+  private async structureFromName(c: SiCompound): Promise<void> {
+    const p = this.project!;
+    if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    await this.commitAll();
+    const got = await this.fromName(`It becomes ${this.idOf(c)}’s structure.`);
+    if (!got || this.project !== p) return;
+    const m = this.host.molfileOf(got.contents);
+    if (!m.molblock) { this.host.flash(m.problem ?? 'The structure could not be read as one structure.', 6000); return; }
+    if (p.hasStructure(c)) {
+      const go = await askChoice('Structure from Name', `Replace ${this.idOf(c)}’s structure with this one? (Edit ▸ Undo puts it back.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
+      if (go !== 'go' || this.project !== p) return;
+    }
+    const mol = m.molblock;
+    let done = false;
+    await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
+    // (the name reader's notes once the structure is in, never when it couldn't be saved)
+    if (done) this.nameNotes(got.notes);
   }
 
   private async addFiles(c: SiCompound, def: FieldDef): Promise<void> {
@@ -6466,7 +7062,9 @@ export class SiMode {
       }
       if (c) {
         if (!fieldKeys(c).includes('references')) await p.addField(c, { key: 'references' });
-        const v = valuesOf(c).references as Json;
+        // (a value that is missing, or not of the form a references field has, starts as an empty one)
+        const now = valuesOf(c).references;
+        const v: Json = now && typeof now === 'object' && !Array.isArray(now) ? (now as Json) : { text: '', refs: [] };
         const refs = Array.isArray(v.refs) ? (v.refs as string[]) : [];
         await p.setValue(c, 'references', { ...v, refs: [...refs, ...ids.filter((i) => !refs.includes(i))] });
       }
@@ -6509,10 +7107,26 @@ function guessSpectrum(name: string): string {
   return '1H';
 }
 
-/** Check items in a list (searchable); resolves with those checked (none when cancelled). */
+/**
+ * The page's boxes by what tells them apart (kind, label, tip, class and place among
+ * those alike), so the one that had the keys can be found again when the page is drawn again.
+ */
+function focusKeys(root: HTMLElement): Map<string, HTMLElement> {
+  const seen = new Map<string, number>();
+  const out = new Map<string, HTMLElement>();
+  for (const e of root.querySelectorAll<HTMLElement>('input, select, textarea')) {
+    const base = [e.tagName, (e as HTMLInputElement).type ?? '', e.getAttribute('aria-label') ?? '', e.title, e.className].join('|');
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    out.set(`${base}#${n}`, e);
+  }
+  return out;
+}
+
 /** A mention's kind from its id's start, for tables, figures and schemes. */
 const OBJECT_WORDS: Record<string, string> = { 't-': 'Table', 'f-': 'Figure', 'k-': 'Scheme' };
 
+/** Check items in a list (searchable); resolves with those checked (none when cancelled). */
 function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub: (x: T) => string, empty: string): Promise<T[]> {
   return new Promise((resolve) => {
     const d = el('dialog', 'ask si-pick');
@@ -6541,10 +7155,13 @@ function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub:
     search.addEventListener('input', fill);
     const buttons = el('div', 'ask-buttons');
     const ok = el('button', 'primary', 'Add');
+    ok.type = 'submit';
     ok.value = 'ok';
     ok.disabled = true;
+    // (not a submit button: Enter in the Search box takes the form's first one, which would be Cancel and drop the ticked rows)
     const cancel = el('button', '', 'Cancel');
-    cancel.value = 'cancel';
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => d.close('cancel'));
     buttons.append(cancel, ok);
     form.append(search, list, buttons);
     d.append(form);

@@ -56,7 +56,7 @@ describe('which ligands are drawn delocalized', () => {
     expect(look).toEqual({ kind: 'arc', chain: [chain[0], chain[1], chain[2]] });
     for (const id of bonds) expect(piLooksOf(doc, doc.bonds.get(id)!).length).toBe(1);
   });
-  it('an η⁴-butadiene: one arc along all three bonds (Nate, 2026-11-02)', () => {
+  it('an η⁴-butadiene: one arc along all three bonds (maintainer, 2026-11-02)', () => {
     const doc = new Doc();
     const { chain, bonds } = doc.edit('a', () => {
       const ps = [[-18, -14], [-8, -26], [8, -26], [18, -14]].map(([x, y]) => doc.addAtom(x, y).id);

@@ -42,7 +42,7 @@ export type OwnPlacement = Partial<Pick<Placement, 'position' | 'wrap' | 'top'>>
 /** What a placement is for: compound structures, or figures with their captions. */
 export type PlacedKind = 'structures' | 'figures';
 
-/** Compound structures at the left with the text beside them (Nate, 2026-11-24), the title above them. */
+/** Compound structures at the left with the text beside them (maintainer, 2026-11-24), the title above them. */
 export const DEFAULT_PLACEMENT: Placement = { position: 'left', wrap: 'square', top: 'below', gap: 0.3 };
 
 /** How SI Assistant prints a structure, and this program did before (centered in its own paragraph). */

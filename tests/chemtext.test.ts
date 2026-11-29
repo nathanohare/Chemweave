@@ -70,7 +70,7 @@ describe('the chemistry formatting check', () => {
     expect(kinds('N1/N2 ratio; N2-alkylation, Pd1–Cl2 distance')).toEqual([]);
   });
   it('tells ranges from codes and dates', () => {
-    for (const t of ['CAS 7647-01-0', 'B3LYP/6-31G(d) and 6-311+G(d,p)', 'dated 2023-10-04', 'notebook NPO-2-117', 'C2-3 bond']) {
+    for (const t of ['CAS 7647-01-0', 'B3LYP/6-31G(d) and 6-311+G(d,p)', 'dated 2023-10-04', 'notebook AB-2-117', 'C2-3 bond']) {
       expect(kinds(t).filter((k) => k[0] === 'range'), t).toEqual([]);
     }
     expect(kinds('entries 1-3, 2-3 h, pages 123-130.')).toEqual([['range', '1-3', '1–3'], ['range', '2-3', '2–3'], ['range', '123-130', '123–130']]);

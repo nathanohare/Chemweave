@@ -1,6 +1,6 @@
 // The HRMS ion as printed for a salt: [M]⁺ (M = the charged piece) or, for M = the whole salt,
 // [M−Br]⁺ with its counter-ions taken off. The labels and the cases where it does not apply are
-// SI Assistant's SPEC §13f.3 (Nate, 2026-11-16) and its tests/test_hrms_species.py; the counter-ion
+// SI Assistant's SPEC §13f.3 (maintainer, 2026-11-16) and its tests/test_hrms_species.py; the counter-ion
 // names are the usual ones (OTf triflate, BF4 tetrafluoroborate, CF3CO2 trifluoroacetate).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
@@ -50,7 +50,7 @@ describe('printedIonLabel', () => {
   it('follows the project setting and the compound’s typed label', () => {
     const f = facts(SALT);
     const value = { adduct: '[M]+' };
-    // (Chemweave's default is [M−Br]⁺ when it applies: Nate, 2026-11-23)
+    // (Chemweave's default is [M−Br]⁺ when it applies: the maintainer, 2026-11-23)
     expect(printedIonLabel({}, f, value)).toBe('[M-Br]+');
     expect(printedIonLabel({ [SALT_LABEL_KEY]: 'piece' }, f, value)).toBe('[M]+');
     expect(printedIonLabel({ [SALT_LABEL_KEY]: 'whole' }, f, value)).toBe('[M-Br]+');

@@ -15,7 +15,7 @@ import type { TextRun } from '../src/model';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const deps: DocxDeps = { async picture() { return { png: PNG, w: 10, h: 10 }; }, async svgToPng() { return PNG; } };
-const NATE = { author: 'Nate', date: '2026-10-14T21:00:00Z' };
+const ROBIN = { author: 'Robin', date: '2026-10-14T21:00:00Z' };
 const ANA = { author: 'Ana', date: '2026-10-14T22:00:00Z' };
 const plain = (text: string) => ({ runs: [{ text }] as TextRun[], paras: [{}] });
 const text = (t: { runs: TextRun[] }) => rt.plainText(t.runs);
@@ -23,26 +23,26 @@ const shown = (t: { runs: TextRun[] }) => changesIn(t.runs).map((c) => `${c.kind
 
 describe('tracked edits', () => {
   it('keeps deleted text in place, marked, and marks typed text inserted', () => {
-    const got = trackedReplace(plain('stirred for 2 h'), 12, 13, [{ text: '16' }], undefined, NATE);
+    const got = trackedReplace(plain('stirred for 2 h'), 12, 13, [{ text: '16' }], undefined, ROBIN);
     expect(text(got.t)).toBe('stirred for 216 h');
-    expect(shown(got.t)).toEqual(['del:Nate:2', 'ins:Nate:16']);
+    expect(shown(got.t)).toEqual(['del:Robin:2', 'ins:Robin:16']);
     expect(got.caret).toBe(15);
     expect(got.kept).toBe(1);
-    expect(parseRev(got.t.runs[1].rev)).toEqual({ kind: 'del', ...NATE });
+    expect(parseRev(got.t.runs[1].rev)).toEqual({ kind: 'del', ...ROBIN });
   });
 
   it('takes text inserted while tracking away for real, and leaves text already deleted as it was', () => {
-    let t = trackedReplace(plain('add THF'), 4, 4, [{ text: 'dry ' }], undefined, NATE).t;
-    t = trackedReplace(t, 4, 6, [], undefined, NATE).t; // "dr" of the insertion
+    let t = trackedReplace(plain('add THF'), 4, 4, [{ text: 'dry ' }], undefined, ROBIN).t;
+    t = trackedReplace(t, 4, 6, [], undefined, ROBIN).t; // "dr" of the insertion
     expect(text(t)).toBe('add y THF');
     t = trackedReplace(t, 0, 4, [], undefined, ANA).t; // Ana deletes "add "
-    t = trackedReplace(t, 0, 6, [], undefined, NATE).t; // Nate deletes over Ana's deletion and his "y "
+    t = trackedReplace(t, 0, 6, [], undefined, ROBIN).t; // Robin deletes over Ana's deletion and their "y "
     expect(text(t)).toBe('add THF');
     expect(shown(t)).toEqual(['del:Ana:add ']);
   });
 
   it('accepts or rejects changes, all of them or the ones in a range', () => {
-    const t = trackedReplace(plain('stirred for 2 h'), 12, 13, [{ text: '16' }], undefined, NATE).t;
+    const t = trackedReplace(plain('stirred for 2 h'), 12, 13, [{ text: '16' }], undefined, ROBIN).t;
     expect(text(accepted(t))).toBe('stirred for 16 h');
     expect(changesIn(accepted(t).runs)).toEqual([]);
     expect(text(decide(t, false))).toBe('stirred for 2 h');
@@ -50,27 +50,27 @@ describe('tracked edits', () => {
     // only the deletion
     const one = decide(t, true, 12, 13);
     expect(text(one)).toBe('stirred for 16 h');
-    expect(shown(one)).toEqual(['ins:Nate:16']);
+    expect(shown(one)).toEqual(['ins:Robin:16']);
   });
 
   it('keeps paragraph styles in step when a paragraph break is inserted or taken away', () => {
     const d = { runs: [{ text: 'One\nTwo' }] as TextRun[], paras: [{ justify: 'center' as const }, {}] };
-    const ins = trackedReplace(d, 3, 3, [{ text: '\nNew' }], [{ indent: 20 }], NATE).t;
+    const ins = trackedReplace(d, 3, 3, [{ text: '\nNew' }], [{ indent: 20 }], ROBIN).t;
     expect(text(ins)).toBe('One\nNew\nTwo');
     expect(ins.paras).toHaveLength(3);
     expect(decide(ins, false).paras).toHaveLength(2);
-    const del = trackedReplace(d, 3, 4, [], undefined, NATE).t;
+    const del = trackedReplace(d, 3, 4, [], undefined, ROBIN).t;
     expect(text(del)).toBe('One\nTwo');
     expect(accepted(del).paras).toHaveLength(1);
   });
 
   it('gives each person a colour and shows insertions underlined, deletions struck through', () => {
-    let t = trackedReplace(plain('ab'), 0, 1, [], undefined, NATE).t;
+    let t = trackedReplace(plain('ab'), 0, 1, [], undefined, ROBIN).t;
     t = trackedReplace(t, 2, 2, [{ text: 'c' }], undefined, ANA).t;
     const colours = authorColours(t.runs);
-    expect([...colours.keys()]).toEqual(['Nate', 'Ana']);
+    expect([...colours.keys()]).toEqual(['Robin', 'Ana']);
     const m = markedRuns(t.runs, colours);
-    expect(m[0]).toMatchObject({ strike: true, color: colours.get('Nate') });
+    expect(m[0]).toMatchObject({ strike: true, color: colours.get('Robin') });
     expect(m[2]).toMatchObject({ underline: true, color: colours.get('Ana') });
     expect(m[1].strike).toBeUndefined();
   });
@@ -83,7 +83,7 @@ describe('tracked edits', () => {
 });
 
 describe('typing with tracking on', () => {
-  const make = (t: string, who: typeof NATE | null = NATE) => {
+  const make = (t: string, who: typeof ROBIN | null = ROBIN) => {
     const ed = new TextEditing({ runs: [{ text: t }], justify: 'left' }, { size: 10 }, (s, z) => s.length * z * 0.5, 10);
     ed.track = () => who;
     return ed;
@@ -97,7 +97,7 @@ describe('typing with tracking on', () => {
     expect(ed.focus).toBe(0);
     ed.type('16');
     expect(ed.text).toBe('162 h');
-    expect(shown(ed.t)).toEqual(['ins:Nate:16', 'del:Nate:2']);
+    expect(shown(ed.t)).toEqual(['ins:Robin:16', 'del:Robin:2']);
     ed.setCaret(2);
     ed.deleteForward(); // over the struck "2": nothing changes, the caret moves past
     expect(ed.text).toBe('162 h');
@@ -122,7 +122,7 @@ describe('Word files', () => {
     const n = runStyleOf(d.styles.Normal);
     let t: DocText = { ...d, runs: [{ ...n, text: 'The mixture was stirred for 2 h.\nThen filtered.' }], paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {})], track: true };
     const two = text(t).indexOf("2 h");
-    t = trackedReplace(t, two, two + 1, [{ ...n, text: "16" }], undefined, NATE).t;
+    t = trackedReplace(t, two, two + 1, [{ ...n, text: "16" }], undefined, ROBIN).t;
     // Ana joins the two paragraphs (the paragraph mark is deleted)
     const nl = text(t).indexOf('\n');
     t = trackedReplace(t, nl, nl + 1, [], undefined, ANA).t;
@@ -132,8 +132,8 @@ describe('Word files', () => {
   it('saves changes as Word\'s own, with tracking left on', async () => {
     const files = unzipSync(await writeDocx(sample(), deps));
     const body = strFromU8(files['word/document.xml']);
-    expect(body).toMatch(/<w:del w:id="\d+" w:author="Nate" w:date="2026-10-14T21:00:00Z"><w:r>(<w:rPr>.*?<\/w:rPr>)?<w:delText[^>]*>2<\/w:delText><\/w:r><\/w:del>/);
-    expect(body).toMatch(/<w:ins w:id="\d+" w:author="Nate" w:date="2026-10-14T21:00:00Z"><w:r>(<w:rPr>.*?<\/w:rPr>)?<w:t[^>]*>16<\/w:t><\/w:r><\/w:ins>/);
+    expect(body).toMatch(/<w:del w:id="\d+" w:author="Robin" w:date="2026-10-14T21:00:00Z"><w:r>(<w:rPr>.*?<\/w:rPr>)?<w:delText[^>]*>2<\/w:delText><\/w:r><\/w:del>/);
+    expect(body).toMatch(/<w:ins w:id="\d+" w:author="Robin" w:date="2026-10-14T21:00:00Z"><w:r>(<w:rPr>.*?<\/w:rPr>)?<w:t[^>]*>16<\/w:t><\/w:r><\/w:ins>/);
     // the deleted paragraph mark
     expect(body).toMatch(/<w:pPr>.*?<w:rPr><w:del w:id="\d+" w:author="Ana"[^/]*\/><\/w:rPr><\/w:pPr>/);
     expect(strFromU8(files['word/settings.xml'])).toContain('<w:trackRevisions/>');

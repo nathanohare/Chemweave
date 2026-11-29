@@ -7,6 +7,9 @@
 
 import type { ParaStyle, TabStop } from '../model';
 import { DEFAULT_TAB } from '../text/layout';
+import type { DocFile } from '../document/doc-file';
+import { defaultTabOf } from '../document/document';
+import type { DocView } from './doc-view';
 
 /** Where the paragraph the caret is in sits on screen. */
 export interface RulerGeometry {
@@ -18,6 +21,8 @@ export interface RulerGeometry {
   /** Pixels to a point. */
   zoom: number;
   para: ParaStyle;
+  /** How far apart the document's default tab stops are (points): DEFAULT_TAB when not given. */
+  defaultTab?: number;
 }
 
 export interface RulerHost {
@@ -27,12 +32,30 @@ export interface RulerHost {
   focus(): void;
 }
 
+/**
+ * Where the paragraph the caret is in sits on screen in a document's view (Document mode's page,
+ * and the SI's Live Preview), for the ruler.
+ */
+export function rulerGeometryOf(f: DocFile, view: Pick<DocView, 'toScreen' | 'zoom'>): RulerGeometry | null {
+  const lay = f.layout();
+  const c = f.ed.caret();
+  const l = lay.text.lines[c.line];
+  const p = lay.pages.find((pg) => c.line >= pg.first && c.line < pg.end) ?? lay.pages[0];
+  if (!p) return null;
+  const pg = p.setup;
+  const y = l?.y ?? p.top;
+  const sx = (x: number) => view.toScreen(x, y).x;
+  const colL = l?.band?.[0] ?? p.x + pg.left;
+  const colR = l?.band?.[1] ?? p.x + p.w - pg.right;
+  return { colLeft: sx(colL), colRight: sx(colR), pageLeft: sx(p.x), pageRight: sx(p.x + p.w), zoom: view.zoom, para: f.ed.currentPara(), defaultTab: defaultTabOf(f.t) };
+}
+
 /** Whether the ruler shows (kept in the settings); `changed` saves it. */
 export { docRulerPrefs } from './mode-prefs';
 
 const KINDS: TabStop['kind'][] = ['left', 'center', 'right', 'decimal'];
 const KIND_MARK: Record<TabStop['kind'], string> = { left: 'L', center: '⊥', right: '⅃', decimal: '⊥.' };
-const KIND_NAME: Record<TabStop['kind'], string> = { left: 'Left tab', center: 'Center tab', right: 'Right tab', decimal: 'Decimal tab' };
+const KIND_NAME: Record<TabStop['kind'], string> = { left: 'Left Tab', center: 'Center Tab', right: 'Right Tab', decimal: 'Decimal Tab' };
 /** Indents and tab stops land on sixteenths of an inch (hold Alt to place them freely). */
 const SNAP = 72 / 16;
 const H = 24;
@@ -43,7 +66,8 @@ export class Ruler {
   private canvas: HTMLCanvasElement;
   private kindBtn: HTMLButtonElement;
   private tabKind: TabStop['kind'] = 'left';
-  private drag: { grip: Grip; x: number; x0: number; moved: boolean; off: boolean; free: boolean } | null = null;
+  /** `fresh`: the tab stop was put on the ruler by this press (so a press without a move still keeps it). */
+  private drag: { grip: Grip; x: number; x0: number; moved: boolean; off: boolean; free: boolean; fresh: boolean } | null = null;
   private geo: RulerGeometry | null = null;
 
   constructor(readonly el: HTMLElement, private host: RulerHost) {
@@ -61,7 +85,8 @@ export class Ruler {
     this.canvas.addEventListener('pointerdown', (e) => this.down(e));
     this.canvas.addEventListener('pointermove', (e) => this.moveTo(e));
     this.canvas.addEventListener('pointerup', (e) => this.up(e));
-    this.canvas.addEventListener('pointercancel', () => { this.drag = null; this.paint(); });
+    // (the geometry is read again: a new tab stop that was never made is not left drawn)
+    this.canvas.addEventListener('pointercancel', () => { this.drag = null; this.update(); });
     this.canvas.addEventListener('mousemove', (e) => { if (!this.drag) this.canvas.title = this.tipAt(e.offsetX, e.offsetY); });
     new ResizeObserver(() => this.paint()).observe(el);
   }
@@ -77,7 +102,7 @@ export class Ruler {
 
   private showKind(): void {
     this.kindBtn.textContent = KIND_MARK[this.tabKind];
-    this.kindBtn.title = `${KIND_NAME[this.tabKind]}: click the ruler to put one there (click this for the next tab type)`;
+    this.kindBtn.title = `Tab Type: ${KIND_NAME[this.tabKind]} (click for the next type)`;
   }
 
   /** The caret moved, or the view scrolled or zoomed. */
@@ -137,7 +162,7 @@ export class Ruler {
 
   private tipAt(x: number, y: number): string {
     const g = this.gripAt(x, y);
-    if (!g) return 'Click to put a tab stop here (the button at the left chooses which kind)';
+    if (!g) return 'Tab Stop (the button at the left chooses its type)';
     switch (g.kind) {
       case 'first': return 'First Line Indent';
       case 'hang': return 'Hanging Indent';
@@ -155,6 +180,7 @@ export class Ruler {
     if (!this.geo) return;
     e.preventDefault();
     let grip = this.gripAt(e.offsetX, e.offsetY);
+    const fresh = !grip;
     if (!grip) {
       // a new tab stop where the ruler was clicked (inside the text's width)
       const pt = this.ptAt(e.offsetX, e.altKey);
@@ -164,7 +190,7 @@ export class Ruler {
       this.geo = { ...this.geo, para: { ...this.geo.para, tabs } };
       grip = { kind: 'tab', i: tabs.length - 1 };
     }
-    this.drag = { grip, x: e.offsetX, x0: e.offsetX, moved: false, off: false, free: e.altKey };
+    this.drag = { grip, x: e.offsetX, x0: e.offsetX, moved: false, off: false, free: e.altKey, fresh };
     this.canvas.setPointerCapture(e.pointerId);
     this.paint();
   }
@@ -182,9 +208,9 @@ export class Ruler {
   private up(e: PointerEvent): void {
     const d = this.drag;
     if (!d || !this.geo) return;
-    // (an indent grip clicked without moving: left as it is, not snapped to the ruler's steps; a click
-    // on the ruler itself still puts a tab stop there)
-    if (!d.moved && e.offsetX === d.x0 && d.grip.kind !== 'tab') { this.drag = null; this.paint(); return; }
+    // (an indent grip or a tab stop clicked without moving: left as it is, not snapped to the ruler's steps;
+    // a click on the ruler itself still puts a tab stop there)
+    if (!d.moved && e.offsetX === d.x0 && !d.fresh) { this.drag = null; this.paint(); return; }
     d.x = e.offsetX;
     const m = this.marks();
     this.drag = null;
@@ -245,7 +271,9 @@ export class Ruler {
     // Word's default tab stops, after the last of the paragraph's own
     const last = Math.max(0, ...m.tabs.map((t) => t.pos));
     ctx.fillStyle = '#9aa0aa';
-    for (let pt = (Math.floor(last / DEFAULT_TAB) + 1) * DEFAULT_TAB; pt < width; pt += DEFAULT_TAB) ctx.fillRect(Math.round(this.xAt(pt)), H - 4, 1, 2);
+    // (not drawn when closer than 2 pixels apart, and no more than the ruler has room for)
+    const every = g.defaultTab && g.defaultTab > 0 ? g.defaultTab : DEFAULT_TAB;
+    if (every * g.zoom >= 2) for (let pt = (Math.floor(last / every + 1e-9) + 1) * every, k = 0; pt < width && k < 1000; pt += every, k++) ctx.fillRect(Math.round(this.xAt(pt)), H - 4, 1, 2);
     // the tab stops
     ctx.strokeStyle = '#1d2330';
     ctx.lineWidth = 1.5;

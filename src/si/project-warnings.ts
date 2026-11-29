@@ -4,11 +4,13 @@
 // whose figure, table or scheme is gone (a compound's own texts are its check 9), a citation of a
 // reference no longer in the list, a figure's picture or a table's file that is missing, two
 // general procedures with the same name, an X-ray structure that can't be drawn, and an author
-// line that holds several authors. Same texts as SI Assistant. Warnings never block anything.
+// line that holds several authors. Same texts as SI Assistant. Also, as on a compound's page, a PDF
+// placed as a figure, a table's picture or an Attachment section's file with pages that could not
+// be drawn when it was last compiled. Warnings never block anything.
 
 import { safeFilename } from './ids';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
-import { goneText, mentionKind } from './checks';
+import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, tablePath, textObjects, type SiLabels } from './labels';
 import { readCif } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
@@ -16,7 +18,7 @@ import { surname } from '../document/references';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
 
 export interface ProjectWarning {
-  /** 'label', 'mention', 'citation', 'object', 'gp_name', 'reference' or 'xray' (dashboard.ts CHECK_LABELS). */
+  /** 'label', 'mention', 'citation', 'object', 'pdf_pages', 'gp_name', 'reference' or 'xray' (dashboard.ts CHECK_LABELS). */
   check: string;
   message: string;
   /** The tree item to open: ['front', 'general' | 'cover'], ['section', id], ['scheme', id], ['compound', id], ['references', 'references'] (['', ''] when there is none). */
@@ -146,6 +148,46 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   return out;
 }
 
+/**
+ * PDFs placed as figures, as pictures in tables, or as an Attachment section's file, with pages
+ * that could not be drawn when last compiled or previewed (project.undrawnPages), while they are
+ * still placed there: each a warning on its section (or General Information), like a compound's.
+ * What was found about a file no longer placed there is forgotten, as when a compound's
+ * attachment is taken off.
+ */
+async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
+  const out: ProjectWarning[] = [];
+  for (const [id, found] of p.undrawnPages) {
+    const section = id === 'general' ? null : p.sections.find((x) => x.id === id);
+    if (section === undefined) continue;
+    const name = section ? section.name : 'General Information';
+    const place: [string, string] = section ? ['section', id] : ['front', 'general'];
+    // the files placed there now: the figures and pictures in its text, its tables' pictures, its attached file
+    const placed = new Map<string, Set<string>>([['figure', new Set()], ['table', new Set()], ['file', new Set()]]);
+    if (section?.type === 'file') placed.get('file')!.add(text(section.data.file));
+    if (!section || section.type === 'text') {
+      const body = section ? await p.readSectionText(section) : await p.readFrontText('general');
+      const folder = section ? section.folder : 'front';
+      let figures: Json | null = null;
+      for (const obj of textObjects(body)) {
+        if (obj.kind === 'image') placed.get('figure')!.add(obj.id);
+        else if (obj.kind === 'figure') placed.get('figure')!.add(text(dict((figures ??= await p.ownerFigures(section ?? 'general'))[obj.id]).file));
+        else {
+          const t = dict(await readJson(p, tablePath(folder, obj.id)));
+          for (const row of Array.isArray(t.rows) ? t.rows : []) for (const cell of Array.isArray(row) ? row : []) placed.get('table')!.add(text(dict(cell).image));
+        }
+      }
+    }
+    for (const [at, pages] of [...found]) {
+      const [field, file] = at.split('\n');
+      // (no longer placed there: forgotten, so a PDF of the same name placed again starts afresh)
+      if (!file || !placed.get(field)?.has(file)) { p.forgetUndrawnPages(id, { field, file }); continue; }
+      out.push(pw('pdf_pages', `${name}: ${undrawnPagesMessage(file.slice(file.lastIndexOf('/') + 1), pages)}`, place));
+    }
+  }
+  return out;
+}
+
 /** A general procedure's name as names are compared: capitals and spaces ignored ("General Procedure A" = "generalprocedurea"). */
 export const gpNameKey = (name: string): string => name.toLowerCase().replace(/\s+/g, '');
 
@@ -169,8 +211,12 @@ function duplicateGpNames(p: SiProject): ProjectWarning[] {
   return out;
 }
 
-// (a CIF is read again only when it changes, as SI Assistant keeps it)
-const xrayCache = new Map<string, { cif: string; error: string }>();
+// (a CIF is read again only when it changes, as SI Assistant keeps it: one result for each X-ray
+// section, written over when its CIF, file or data block changes; a check of every section in turn
+// then finds them all however many sections the project has)
+const xrayCache = new Map<string, { file: string; wanted: string; cif: string; error: string }>();
+/** A bound on the sections kept, over all the projects opened (the oldest goes first). */
+const XRAY_CACHE_SIZE = 1024;
 
 /** Why an X-ray structure section can't be drawn ('' when it can). */
 export async function xrayError(p: SiProject, s: SiSection): Promise<string> {
@@ -180,9 +226,9 @@ export async function xrayError(p: SiProject, s: SiSection): Promise<string> {
   const cif = await p.folder.readText(join(s.folder, file));
   if (cif === null) return `The CIF file ${name} is missing from the section's folder.`;
   const wanted = text(s.data.block);
-  const key = `${s.folder}/${file}\u0000${wanted}`;
+  const key = `${p.folder.where}\u0000${s.folder}`;
   const hit = xrayCache.get(key);
-  if (hit && hit.cif === cif) return hit.error;
+  if (hit && hit.file === file && hit.wanted === wanted && hit.cif === cif) return hit.error;
   let error = '';
   try {
     const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
@@ -191,8 +237,9 @@ export async function xrayError(p: SiProject, s: SiSection): Promise<string> {
   } catch (e) {
     error = e instanceof CrystalError ? e.message : `${name} could not be read: ${e instanceof Error ? e.message : String(e)}`;
   }
-  if (xrayCache.size > 20) xrayCache.clear();
-  xrayCache.set(key, { cif, error });
+  xrayCache.delete(key);
+  while (xrayCache.size >= XRAY_CACHE_SIZE) xrayCache.delete(xrayCache.keys().next().value!);
+  xrayCache.set(key, { file, wanted, cif, error });
   return error;
 }
 
@@ -214,7 +261,7 @@ function authorsOf(r: Json): string[] {
 
 /** "Fulmer 2010", "Fulmer & Miller 2010", "Smith et al. 2020": how a reference is named in lists. */
 function shortLabel(r: Json): string {
-  const names = (Array.isArray(r.authors) ? r.authors : []).map((a) => surname(String(a ?? ''))).filter(Boolean);
+  const names = authorsOf(r).map(surname).filter(Boolean);
   const who = !names.length ? (text(r.title) || 'Untitled').slice(0, 30) : names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} & ${names[1]}` : `${names[0]} et al.`;
   return `${who} ${text(r.year).trim()}`.trim();
 }
@@ -230,8 +277,8 @@ export function referenceProblems(r: Json): string[] {
 /**
  * Warnings about the project as a whole, as SI Assistant's Warnings panel lists them: duplicate
  * labels, broken mentions and citations in texts that are not a compound's, missing figure and
- * table files, duplicate general-procedure names, X-ray structures that can't be drawn and
- * references that can't be printed as typed. Pass `labels` when they are already worked out.
+ * table files, PDFs placed in sections with pages that can't be drawn, duplicate general-procedure
+ * names, X-ray structures that can't be drawn and references that can't be printed as typed. Pass `labels` when they are already worked out.
  */
 export async function projectWarnings(p: SiProject, labels?: SiLabels): Promise<ProjectWarning[]> {
   labels ??= await computeLabels(p);
@@ -253,6 +300,7 @@ export async function projectWarnings(p: SiProject, labels?: SiLabels): Promise<
     for (let i = 0; i < missing.length; i++) out.push(pw('citation', `${t.where}: cites a reference that is no longer in the References list; it will be left out of the SI.`, target));
   }
   out.push(...(await missingObjects(p)));
+  out.push(...(await undrawnPdfs(p)));
   out.push(...duplicateGpNames(p));
   out.push(...(await xrayProblems(p)));
   for (const r of p.references) {

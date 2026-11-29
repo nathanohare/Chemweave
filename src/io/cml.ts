@@ -87,7 +87,10 @@ export function readCml(text: string): Contents | null {
   let next = 1;
   const hTotal = new Map<number, number>();
   for (const a of all(root, 'atom')) {
-    const x = Number(a.getAttribute('x2')), y = Number(a.getAttribute('y2'));
+    // (an atom without 2D coordinates is left out, not put at 0,0: Number(null) is 0; review F554)
+    const xa = a.getAttribute('x2'), ya = a.getAttribute('y2');
+    if (xa === null || ya === null || !xa.trim() || !ya.trim()) continue;
+    const x = Number(xa), y = Number(ya);
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     const type = a.getAttribute('elementType') ?? 'C';
     const z = elementNumber(type);
@@ -160,7 +163,7 @@ function hydrogenCount(a: Atom, atoms: Atom[], bonds: Bond[]): number | null {
   const rule = aromatic ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
   // a label's count, as it shows: a bonded label that shows another number than the rule (a methyl N
   // labelled "N") means that atom with those hydrogens, as the .cml file and this program's molfile
-  // say too (Nate, 2026-11-23; it was left out before, review F1b-R12)
+  // say too (maintainer, 2026-11-23; it was left out before, review F1b-R12)
   const n = label ? labelHydrogens(label, a.z) : rule;
   return n === null ? null : n + drawn;
 }

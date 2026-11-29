@@ -2,6 +2,7 @@
 // the borders (line kind, width, colour, the Borders menu and the Border Painter), cell
 // margins, and turning text into a table and back.
 
+import { dismissPopupMenu } from './popup-menu';
 import type { BorderLine, CellMargins, TableData, TableLook } from '../model';
 import * as rt from '../richtext';
 import { coveringCell } from '../table';
@@ -16,6 +17,7 @@ import { SEPARATOR_NAMES, guessSeparator, splitTable, tableToText, textToTable, 
 import { ask } from './ask';
 import { popupMenu } from './sheet-view';
 import { parseLength, showLength } from './doc-panel';
+import { popupHost } from './popup-host';
 
 export interface DocTablesHost {
   file(): DocFile | null;
@@ -33,6 +35,8 @@ export interface DocTablesHost {
   /** Type into a table's cell. */
   startCell(id: number, r: number, c: number): void;
   changed(): void;
+  /** Whether one cell is being worked on (Cell Margins then offers its own margins); else whether a cell of the file is typed into. */
+  inCell?(): boolean;
 }
 
 /** The look choices for a table (other than the style), in the order Word lists them. */
@@ -59,14 +63,16 @@ export class DocTablesUI {
   styleGallery(x: number, y: number): void {
     const tg = this.host.target();
     if (!tg) { this.host.flash('Click in a table first.'); return; }
-    document.querySelector('.popup-menu')?.remove();
+    dismissPopupMenu();
     const m = document.createElement('div');
     m.className = 'menu popup-menu table-gallery doc-table-gallery';
     m.setAttribute('role', 'menu');
     const kept = this.host.file()?.t.tableStyles;
     const current = tg.t.style ?? (tg.t.lines === 'grid' ? 'TableGrid' : tg.t.lines === 'acs' ? '@acs' : '@none');
+    // (the gallery taken away by a pick also lets go of the keys and clicks it was watching)
+    let away: () => void = () => m.remove();
     const pick = (id: string) => {
-      m.remove();
+      away();
       const t = this.host.target();
       if (!t) return;
       let table: TableData;
@@ -113,7 +119,7 @@ export class DocTablesUI {
     clear.textContent = 'Clear (Table Grid, no shading)';
     clear.addEventListener('click', () => pick('TableGrid'));
     m.append(clear);
-    placePopup(m, x, y);
+    away = placePopup(m, x, y);
   }
 
   /** Turn one of the Table Style Options on or off. */
@@ -129,15 +135,15 @@ export class DocTablesUI {
 
   // ---------------------------------------------------------------- borders
 
-  /** The Borders menu: which edges of the chosen cells get the pen's line. */
-  bordersMenu(x: number, y: number): void {
+  /** The Borders menu: which edges of the chosen cells get the pen's line (`clearLabel`: what taking the cells' own lines off is called there). */
+  bordersMenu(x: number, y: number, clearLabel = 'Back to the Style\'s Borders'): void {
     const tg = this.host.target();
     const b = this.host.block();
     if (!tg || !b) { this.host.flash('Click in a table first.'); return; }
     popupMenu(x, y, [
       ...BORDER_PICKS.map(([pick, label]): [string, () => void] => [label, () => this.borders(pick)]),
       null,
-      ['Back to the Style\'s Borders', () => { const t = this.host.target(), bl = this.host.block(); if (t && bl) this.host.setTable(t.id, clearBorders(t.t, bl), 'Borders'); }],
+      [clearLabel, () => { const t = this.host.target(), bl = this.host.block(); if (t && bl) this.host.setTable(t.id, clearBorders(t.t, bl), 'Borders'); }],
       [`${this.painting ? '✓ ' : ''}Border Painter`, () => this.setPainting(!this.painting)],
     ]);
   }
@@ -165,34 +171,36 @@ export class DocTablesUI {
 
   // ---------------------------------------------------------------- cell margins
 
-  /** Cell Margins: every cell's (the table's default), and the cell typed into's own. */
-  async cellMarginsDialog(): Promise<void> {
+  /** Cell Margins: every cell's (the table's default), and the cell typed into's own, shown in `unit` (any unit can be typed). */
+  async cellMarginsDialog(unit: 'in' | 'cm' = 'in'): Promise<void> {
     const tg = this.host.target();
     if (!tg) { this.host.flash('Click in a table first.'); return; }
     const f = this.host.file();
     const base = tg.t.pad ?? DEFAULT_MARGINS;
     const own = tg.t.rows[tg.r]?.[tg.c]?.pad;
     const mine = cellMargins(tg.t, tg.r, tg.c);
-    const len = (pt: number) => showLength(pt, 'in');
-    const inCell = !!f?.box?.cell;
+    const len = (pt: number) => showLength(pt, unit);
+    const inCell = this.host.inCell ? this.host.inCell() : !!f?.box?.cell;
     const got = await ask('Cell Margins', [
-      { name: 'top', label: 'Top', value: len(base.top), unit: 'in' },
-      { name: 'bottom', label: 'Bottom', value: len(base.bottom), unit: 'in' },
-      { name: 'left', label: 'Left', value: len(base.left), unit: 'in' },
-      { name: 'right', label: 'Right', value: len(base.right), unit: 'in' },
+      { name: 'top', label: 'Top', value: len(base.top), unit },
+      { name: 'bottom', label: 'Bottom', value: len(base.bottom), unit },
+      { name: 'left', label: 'Left', value: len(base.left), unit },
+      { name: 'right', label: 'Right', value: len(base.right), unit },
       ...(inCell ? [
         { name: 'own', label: 'This cell has its own margins', type: 'checkbox' as const, value: String(!!own) },
-        { name: 'ctop', label: 'This cell: top', value: len(mine.top), unit: 'in' },
-        { name: 'cbottom', label: 'This cell: bottom', value: len(mine.bottom), unit: 'in' },
-        { name: 'cleft', label: 'This cell: left', value: len(mine.left), unit: 'in' },
-        { name: 'cright', label: 'This cell: right', value: len(mine.right), unit: 'in' },
+        { name: 'ctop', label: 'This cell: top', value: len(mine.top), unit },
+        { name: 'cbottom', label: 'This cell: bottom', value: len(mine.bottom), unit },
+        { name: 'cleft', label: 'This cell: left', value: len(mine.left), unit },
+        { name: 'cright', label: 'This cell: right', value: len(mine.right), unit },
       ] : []),
-    ], { ok: 'OK', note: 'Room between each cell\'s edge and its text, for every cell of the table (Word\'s default cell margins). Any unit can be typed (0.1 in, 2 mm, 4 pt).' });
+    ], { ok: 'OK', note: `Room between each cell's edge and its text, for every cell of the table (Word's default cell margins). Any unit can be typed (${unit === 'cm' ? '0.2 cm' : '0.1 in'}, 2 mm, 4 pt).` });
     this.host.focus();
     if (!got) return;
     const t = this.host.target();
     if (!t || t.id !== tg.id) return;
-    const read = (k: string, was: number) => { const v = parseLength(got[k] ?? '', 'in'); return v === null ? was : Math.max(0, Math.min(72, v)); };
+    // (a box left as it was shown keeps the exact value it came from: what is shown is rounded to a hundredth of an inch)
+    const shownAs: Record<string, string> = { top: len(base.top), bottom: len(base.bottom), left: len(base.left), right: len(base.right), ctop: len(mine.top), cbottom: len(mine.bottom), cleft: len(mine.left), cright: len(mine.right) };
+    const read = (k: string, was: number) => { if ((got[k] ?? '') === shownAs[k]) return was; const v = parseLength(got[k] ?? '', unit); return v === null ? was : Math.max(0, Math.min(72, v)); };
     const pad: CellMargins = { top: read('top', base.top), bottom: read('bottom', base.bottom), left: read('left', base.left), right: read('right', base.right) };
     let table: TableData = { ...t.t, pad };
     if (sameMargins(pad, DEFAULT_MARGINS)) delete table.pad;
@@ -209,6 +217,8 @@ export class DocTablesUI {
         })),
       };
     }
+    // nothing changed: no step of Undo
+    if (JSON.stringify(table) === JSON.stringify(t.t)) return;
     this.host.setTable(t.id, table, 'Cell margins');
   }
 
@@ -337,19 +347,62 @@ export function penSwatch(b: BorderLine): string {
 
 export { BORDER_STYLES, BORDER_WIDTHS };
 
-function placePopup(m: HTMLElement, x: number, y: number): void {
+/** A Borders group's pen controls: the line kind, its weight, its color and a swatch of the line. */
+export interface PenControls {
+  style: HTMLSelectElement;
+  width: HTMLSelectElement;
+  color: HTMLInputElement;
+  swatch?: HTMLElement | null;
+}
+
+/** A Borders group's pen controls found in `root`, each by its selector (`sel`: the selector of each part). */
+export function penControlsIn(root: ParentNode, sel: (part: 'style' | 'width' | 'color' | 'swatch') => string): PenControls {
+  return {
+    style: root.querySelector<HTMLSelectElement>(sel('style'))!,
+    width: root.querySelector<HTMLSelectElement>(sel('width'))!,
+    color: root.querySelector<HTMLInputElement>(sel('color'))!,
+    swatch: root.querySelector<HTMLElement>(sel('swatch')),
+  };
+}
+
+/** Fill the pen's line kinds and weights in, and have choosing one set the pen (`done`: after each choice). */
+export function wirePen(c: PenControls, ui: DocTablesUI, done: () => void): void {
+  for (const [v, label] of BORDER_STYLES) c.style.append(new Option(label, v));
+  c.style.addEventListener('change', () => { ui.setPen({ style: c.style.value as BorderLine['style'] }); done(); });
+  for (const w of BORDER_WIDTHS) c.width.append(new Option(`${w} pt`, String(w)));
+  c.width.addEventListener('change', () => { ui.setPen({ w: Number(c.width.value) }); done(); });
+  c.color.addEventListener('change', () => { ui.setPen({ color: c.color.value.toLowerCase() }); done(); });
+}
+
+/** Show the pen in its controls (a control being typed in is left as it is). */
+export function showPen(c: PenControls, pen: BorderLine): void {
+  const active = document.activeElement;
+  for (const [el, v] of [[c.style, pen.style], [c.width, String(pen.w)]] as const) {
+    if (el !== active) el.value = [...el.options].some((o) => o.value === v) ? v : 'other';
+  }
+  if (c.color !== active) c.color.value = pen.color;
+  if (c.swatch) { const svg = penSwatch(pen); if (c.swatch.innerHTML !== svg) c.swatch.innerHTML = svg; }
+}
+
+/** Put a pop-up where it was asked for; it goes away at a click outside it or Escape. Returns what takes it away at once, letting go of the clicks and keys. */
+function placePopup(m: HTMLElement, x: number, y: number): () => void {
   // where the keys went before (the caret's hidden field, in a table cell): Escape goes back there
   const back = document.activeElement;
-  document.body.append(m);
+  popupHost(back).append(m);
   const r = m.getBoundingClientRect();
   m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
   m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
-  const close = (e: Event) => {
-    if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-    if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
+  let gone = false;
+  const away = () => {
+    gone = true;
     m.remove();
     document.removeEventListener('pointerdown', close, true);
     document.removeEventListener('keydown', close, true);
+  };
+  const close = (e: Event) => {
+    if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+    if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
+    away();
     if (e instanceof KeyboardEvent) {
       // Escape only closes the gallery: it doesn't also reach the page, where it leaves the cell and picks the whole table
       e.preventDefault();
@@ -357,5 +410,6 @@ function placePopup(m: HTMLElement, x: number, y: number): void {
       if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
     }
   };
-  setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+  setTimeout(() => { if (gone) return; document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+  return away;
 }

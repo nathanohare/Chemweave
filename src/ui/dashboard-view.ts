@@ -6,12 +6,15 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, shownRows, kpiValue, distinctValues, columnOf, slicerText, AGGREGATE_NAMES, sourceName, groupSeries,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, distinctValues, columnOf, slicerText, AGGREGATE_NAMES, sourceName, groupSeries,
 } from '../sheet/dashboard';
 import { chartData } from '../sheet/chart';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
+
+/** Shown when a bar or slice of a chart with no label column is clicked. */
+export const NO_LABELS_MESSAGE = "This chart can't filter the other tiles: it has no label column (its horizontal axis is 1, 2, 3…). Add it again with a column chosen for Horizontal axis, or set its Labels in the tile's settings.";
 
 export interface DashHost {
   readonly wb: Workbook | null;
@@ -36,6 +39,11 @@ interface Drag {
   /** What the press began on (a chart's canvas, for a click on it). */
   downOn: EventTarget | null;
 }
+
+/** New structure pictures made in one frame at most. */
+const PICTURES_PER_FRAME = 12;
+/** Text sorted the way people read it (item 2 before item 10), one comparer for the whole sort. */
+const NUMERIC_TEXT = new Intl.Collator(undefined, { numeric: true });
 
 export class DashboardView {
   readonly el: HTMLDivElement;
@@ -117,9 +125,19 @@ export class DashboardView {
 
   /** New structure pictures still to be made in this frame. */
   private budget = 0;
+  /**
+   * Canvases on the page waiting for a structure picture not made yet: a few are made each frame
+   * and drawn into their canvas where it is. The dashboard isn't drawn again for them, so a gallery
+   * needing more pictures than the cache keeps (or a picture that can't be made) can't keep
+   * redrawing it every frame.
+   */
+  private waiting: { st: Structure; scale: number; paint(bmp: CanvasImageSource): void }[] = [];
+  private fillQueued = false;
 
   draw(): void {
-    this.budget = 12;
+    this.budget = PICTURES_PER_FRAME;
+    // the canvases waiting are thrown away with the old tiles
+    this.waiting = [];
     const d = this.dashboard, wb = this.host.wb;
     if (!d || !wb || this.el.hidden) return;
     const g = this.grid(d);
@@ -217,9 +235,16 @@ export class DashboardView {
     if (part?.drill) {
       const to = part.drill;
       const { path: _from, ...closed } = t.chart;
-      const label = t.chart.kind === 'decomp' ? (to.length ? 'Expand tree' : 'Collapse tree') : to.length > (t.chart.path?.length ?? 0) ? 'Drill down' : 'Drill up';
+      const label = t.chart.kind === 'decomp' ? (to.length ? 'Expand Tree' : 'Collapse Tree') : to.length > (t.chart.path?.length ?? 0) ? 'Drill Down' : 'Drill Up';
       const pick = to.length ? to.map((value, level) => ({ level, value })) : undefined;
       this.update(t.id, { chart: to.length ? { ...closed, path: to } : closed, pick } as Partial<ChartTile>, label);
+      return;
+    }
+    // a chart over 1, 2, 3… has no labels to match rows by: say so rather than filter nothing (a
+    // pick it still has, from before its labels went, comes off)
+    if (part?.pick.length && !pickCanFilter(t, part.pick)) {
+      if (t.pick?.length) this.update(t.id, { pick: undefined } as Partial<ChartTile>, 'Clear chart filter');
+      else this.host.flash(NO_LABELS_MESSAGE, 8000);
       return;
     }
     const pick = part?.pick.length && !picksEqual(part.pick, t.pick) ? part.pick : undefined;
@@ -257,11 +282,14 @@ export class DashboardView {
     let rows = shownRows(res, mask);
     const sc = columnOf(res, t.sortBy);
     if (sc !== null) {
-      rows = [...rows].sort((a, b) => {
-        const va = res.sheet.value(a, sc), vb = res.sheet.value(b, sc);
-        const k = typeof va === 'number' && typeof vb === 'number' ? va - vb : slicerText(va).localeCompare(slicerText(vb), undefined, { numeric: true });
+      // each row's value (and its text, when needed) is read once, not again at every comparison of the sort
+      const keyed = rows.map((r) => ({ r, v: res.sheet.value(r, sc), s: undefined as string | undefined }));
+      const text = (x: (typeof keyed)[number]) => (x.s ??= slicerText(x.v));
+      keyed.sort((a, b) => {
+        const k = typeof a.v === 'number' && typeof b.v === 'number' ? a.v - b.v : NUMERIC_TEXT.compare(text(a), text(b));
         return t.descending ? -k : k;
       });
+      rows = keyed.map((x) => x.r);
     }
     const max = t.maxRows ?? 200;
     const table = document.createElement('table');
@@ -303,7 +331,7 @@ export class DashboardView {
       clear.className = 'dash-clear';
       clear.textContent = '✕';
       clear.title = 'Show everything again';
-      clear.addEventListener('click', (e) => { e.stopPropagation(); this.update(t.id, { selected: undefined }, 'Clear slicer'); });
+      clear.addEventListener('click', (e) => { e.stopPropagation(); this.update(t.id, { selected: undefined }, 'Clear Slicer'); });
       head.append(clear);
     }
     const box = document.createElement('div');
@@ -373,14 +401,41 @@ export class DashboardView {
     c.style.width = `${w}px`; c.style.height = `${h}px`;
     const box = this.host.structureBox(st);
     const k = Math.min(w / Math.max(1, box.w), h / Math.max(1, box.h), 1.6);
-    // pictures already made are drawn at once; a few new ones are made each time, the rest next frame
-    let bmp = this.host.structureBitmap(st, k * dpr);
-    if (!bmp && this.budget > 0) { this.budget--; bmp = this.host.structureBitmap(st, -k * dpr); }
-    if (!bmp) { this.render(); return c; }
-    const ctx = c.getContext('2d')!;
     const bw = box.w * k * dpr, bh = box.h * k * dpr;
-    ctx.drawImage(bmp, (c.width - bw) / 2, (c.height - bh) / 2, bw, bh);
+    const paint = (bmp: CanvasImageSource) => c.getContext('2d')?.drawImage(bmp, (c.width - bw) / 2, (c.height - bh) / 2, bw, bh);
+    // pictures already made are drawn at once; a few new ones are made each time, the rest are filled in later
+    let bmp = this.host.structureBitmap(st, k * dpr);
+    if (!bmp && this.budget > 0) {
+      this.budget--;
+      bmp = this.host.structureBitmap(st, -k * dpr);
+      if (!bmp) return c; // it can't be made (draws nothing): left blank
+    }
+    if (bmp) paint(bmp);
+    else { this.waiting.push({ st, scale: k * dpr, paint }); this.fillLater(); }
     return c;
+  }
+
+  private fillLater(): void {
+    if (this.fillQueued) return;
+    this.fillQueued = true;
+    requestAnimationFrame(() => {
+      this.fillQueued = false;
+      this.fillWaiting();
+    });
+  }
+
+  /** Make a few of the pictures waiting and draw each into its canvas (no new draw of the dashboard). */
+  private fillWaiting(): void {
+    // a hidden dashboard's canvases are off the page: nothing to make for them
+    if (this.el.hidden) { this.waiting = []; return; }
+    let budget = PICTURES_PER_FRAME;
+    while (this.waiting.length && budget > 0) {
+      const w = this.waiting.shift()!;
+      let bmp = this.host.structureBitmap(w.st, w.scale);
+      if (!bmp) { budget--; bmp = this.host.structureBitmap(w.st, -w.scale); }
+      if (bmp) w.paint(bmp); // one that can't be made is dropped, not tried again
+    }
+    if (this.waiting.length) this.fillLater();
   }
 
   // ---------------------------------------------------------------- changing tiles

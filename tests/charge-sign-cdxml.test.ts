@@ -62,4 +62,24 @@ describe('charge signs in CDXML', () => {
     const out = writeCdxml(doc);
     expect(out.split('SymbolType="Plus"').length - 1).toBe(2);
   });
+
+  it('names Chemweave as the program of a new file, and keeps an older file\'s name and signs on re-save', () => {
+    const { doc } = readCdxml(file('Chem Illustrator', '270.85 150.63 265.09 150.63'));
+    // re-saved after an edit elsewhere (a ring atom not bonded to the charged one), the file keeps its first
+    // program name, so its unedited sign still reads as before
+    const far = [...doc.atoms.values()].find((a) => Math.abs(a.x - 274.83) < 0.01 && Math.abs(a.y - 131.94) < 0.01)!;
+    doc.edit('Move', () => doc.updateAtom(far.id, { x: far.x + 2 }));
+    const again = writeCdxml(doc);
+    expect(again).toContain('p="276.83 131.94"');
+    expect(again).toContain('CreationProgram="Chem Illustrator"');
+    expect(again).toContain('BoundingBox="270.85 150.63 265.09 150.63"');
+    expect(centre(plusOf(again)).x).toBeCloseTo(267.97, 2);
+    expect(centre(plusOf(again)).y).toBeCloseTo(147.75, 2);
+    // written afresh, it names Chemweave and stores the sign as ChemDraw does
+    doc.source = null;
+    const fresh = writeCdxml(doc);
+    expect(fresh).toContain('CreationProgram="Chemweave"');
+    expect(centre(plusOf(fresh)).x).toBeCloseTo(267.97, 2);
+    expect(centre(plusOf(fresh)).y).toBeCloseTo(147.75, 2);
+  });
 });

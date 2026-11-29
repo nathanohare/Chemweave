@@ -230,7 +230,7 @@ describe('the Ligand Library', () => {
   });
 
   it('draws a chelate with the metal out beyond its donors, the same distance from each', () => {
-    // (which side it is on follows the drawings in Nate's inventory: dtbbpy with M below)
+    // (which side it is on follows the drawings in the maintainer's inventory: dtbbpy with M below)
     for (const abbr of ['dtbbpy', 'DPEphos', 'Ph-BOX', 'TMEDA']) {
       const t = templateById(ligandByAbbr(abbr)!.tpl)!;
       const m = t.atoms[t.attach];
@@ -591,7 +591,7 @@ describe('a ligand drawn out on its own (review item 28)', () => {
     expect(labelGraph('C6H11')!.bonds.length).toBe(6);
   });
 
-  describe('groups written short (Nate, 2026-11-02)', () => {
+  describe('groups written short (maintainer, 2026-11-02)', () => {
     type T = { atoms: [number, number, string, number?, string?][]; bonds: [number, number, number, string?][]; attach: number };
     const drawing = (abbr: string) => templateById(ligandByAbbr(abbr)!.tpl) as unknown as T;
     const labels = (abbr: string) => drawing(abbr).atoms.map((a) => a[4]).filter(Boolean);
@@ -676,7 +676,7 @@ describe('a ligand drawn out on its own (review item 28)', () => {
   });
 });
 
-describe('chiral ligands, Et, and Nate\'s layouts (2026-11-02, round 2)', () => {
+describe('chiral ligands, Et, and the maintainer\'s layouts (2026-11-02, round 2)', () => {
   let RDKit: any;
   beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
   type T = { atoms: [number, number, string, number?, string?][]; bonds: [number, number, number, string?][]; attach: number };
@@ -768,7 +768,7 @@ describe('chiral ligands, Et, and Nate\'s layouts (2026-11-02, round 2)', () => 
     expect(et.atoms.filter((a) => a[2] === 'C' && !a[4]).length).toBeGreaterThanOrEqual(14);
   });
 
-  it('Xantphos is drawn upright as in Nate\'s inventory: O above, CMe2 below, both P up', () => {
+  it('Xantphos is drawn upright as in the maintainer\'s inventory: O above, CMe2 below, both P up', () => {
     const t = drawing('Xantphos');
     const y = (el: string, label?: string) => t.atoms.filter((a) => a[2] === el && (label === undefined || a[4] === label)).map((a) => a[1]);
     const o = y('O')[0];

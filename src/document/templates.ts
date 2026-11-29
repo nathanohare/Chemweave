@@ -156,7 +156,7 @@ function thesisChapter(): DocText {
 
 function notebookEntry(): DocText {
   return build([
-    { style: 'Title', text: '[Notebook code, e.g. NO-3-145]: [Short title]' },
+    { style: 'Title', text: '[Notebook code, e.g. AB-3-145]: [Short title]' },
     CENTER('[Your name] · [Date] · Project [name]'),
     H1('Reaction'),
     P('[Draw the scheme: Insert > Structure, or paste from a canvas.]'),

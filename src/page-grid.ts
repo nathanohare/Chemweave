@@ -298,7 +298,7 @@ export interface PageLook {
   /** A faint outline of the pages beyond the grid, where drawing will add pages. */
   ghost: boolean;
   /**
-   * Show the fixed edges (off by default, Nate 2026-11-23: the page boundaries show where the
+   * Show the fixed edges (off by default, the maintainer 2026-11-23: the page boundaries show where the
    * pages are, and the band of room past a fixed edge stays either way).
    */
   edges: boolean;

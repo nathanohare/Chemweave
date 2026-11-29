@@ -11,14 +11,19 @@
 // page), the same words nearest to where they were are formatted; when they are gone, so is the
 // formatting (nothing else is formatted by mistake).
 //
+// A link (Insert ▸ Link in the Live Preview: a web page, a DOI, a place in the SI) is kept here
+// too, as a look (`link`, with the link's blue and underline): SI Assistant's text format has no
+// links of its own, only mentions and citations.
+//
 // Bold, italic, underline, subscript and superscript on a field kept as formatted text (a
 // procedure, a note, an NMR report) go into the field itself instead (preview-edit.ts), so the SI
 // page and SI Assistant show them too.
 
 import type { DocText } from '../document/document';
-import type { Justify, ParaStyle, TextRun } from '../model';
+import type { Justify, ParaStyle, TabStop, TextRun } from '../model';
 import { fitParas, paraCount } from '../text/paragraphs';
 import * as rt from '../richtext';
+import { plainLook } from '../links';
 import type { SiFolder } from './folder';
 import { parseMarkup, writeMarkup, type Run as MarkupRun } from './markup';
 import { lineUp, printedOf } from './preview-edit';
@@ -26,15 +31,69 @@ import type { SourceBlock, SourceSpan } from './source-map';
 
 export const PREVIEW_FORMAT_FILE = 'chemweave-preview-format.json';
 
-/** The looks a piece can set. `false` (or '') takes a look off that the text has from elsewhere. */
-export type RunFormatLook = Partial<Pick<TextRun, 'bold' | 'italic' | 'underline' | 'strike' | 'sub' | 'sup' | 'smallCaps' | 'font' | 'size' | 'color' | 'highlight'>>;
+/** The looks a piece can set. `false` (or '', or 0 for character spacing) takes a look off that the text has from elsewhere. */
+export type RunFormatLook = Partial<Pick<TextRun, 'bold' | 'italic' | 'underline' | 'strike' | 'sub' | 'sup' | 'smallCaps' | 'font' | 'size' | 'color' | 'highlight' | 'allCaps' | 'spacing' | 'noKern' | 'link'>>;
 export type FormatLook = RunFormatLook & ParaLook;
-/** A paragraph's own look (Home ▸ Paragraph): on every paragraph the words are in. */
-export type ParaLook = Partial<Pick<ParaStyle, 'align' | 'indent' | 'spaceBefore' | 'spaceAfter' | 'line' | 'pageBreak'>>;
-export const PARA_KEYS: readonly (keyof ParaLook)[] = ['align', 'indent', 'spaceBefore', 'spaceAfter', 'line', 'pageBreak'];
+/** The paragraph settings a piece can set (Home ▸ Paragraph, its Paragraph box, Bullets and Numbering, Tabs, the Ruler). */
+type ParaKey = 'align' | 'indent' | 'spaceBefore' | 'spaceAfter' | 'line' | 'pageBreak' | 'firstLine' | 'indentRight' | 'linePt' | 'lineRule' | 'keepNext' | 'keepLines' | 'list' | 'level' | 'bullet' | 'scheme' | 'tabs';
+/**
+ * A paragraph's own look: on every paragraph the words are in. '', `false`, 0 or no tab stops
+ * take the paragraph's own setting off, as in a document (text/paragraphs.ts cleanPara), so it
+ * has the style's again (left alignment is set as 'left').
+ */
+export type ParaLook = { [K in ParaKey]?: ParaStyle[K] | '' };
+
+/** A change of paragraph settings as Document mode makes it (undefined takes a setting off) as a look to keep. */
+export function paraLookOf(patch: Partial<ParaStyle>): ParaLook {
+  const out: Record<string, unknown> = {};
+  for (const k of PARA_KEYS) {
+    if (!(k in patch)) continue;
+    const v = patch[k];
+    out[k] = v === undefined ? (k === 'tabs' ? [] : '') : Array.isArray(v) ? v.map((t) => ({ ...t })) : v;
+  }
+  return out as ParaLook;
+}
+export const PARA_KEYS: readonly (keyof ParaLook)[] = ['align', 'indent', 'spaceBefore', 'spaceAfter', 'line', 'pageBreak', 'firstLine', 'indentRight', 'linePt', 'lineRule', 'keepNext', 'keepLines', 'list', 'level', 'bullet', 'scheme', 'tabs'];
 const ALIGNS: readonly Justify[] = ['left', 'center', 'right', 'justify'];
 
-export const LOOK_KEYS: readonly (keyof RunFormatLook)[] = ['bold', 'italic', 'underline', 'strike', 'sub', 'sup', 'smallCaps', 'font', 'size', 'color', 'highlight'];
+export const LOOK_KEYS: readonly (keyof RunFormatLook)[] = ['bold', 'italic', 'underline', 'strike', 'sub', 'sup', 'smallCaps', 'font', 'size', 'color', 'highlight', 'allCaps', 'spacing', 'noKern', 'link'];
+/** The keys a Chemweave reading only version 1 or 2 of the file doesn't know (links, All Caps, spacing, lists, tabs and Word's other paragraph settings) (it would drop them and write over the file). */
+const V3_KEYS: readonly (keyof FormatLook)[] = ['link', 'allCaps', 'spacing', 'noKern', 'firstLine', 'indentRight', 'linePt', 'lineRule', 'keepNext', 'keepLines', 'list', 'level', 'bullet', 'scheme', 'tabs'];
+const V2_KEYS: readonly (keyof FormatLook)[] = ['align', 'indent', 'spaceBefore', 'spaceAfter', 'line', 'pageBreak'];
+const TAB_KINDS: readonly TabStop['kind'][] = ['left', 'center', 'right', 'decimal'];
+const TAB_LEADERS: readonly NonNullable<TabStop['leader']>[] = ['dot', 'hyphen', 'underscore'];
+const num = (v: unknown, lo: number, hi: number): boolean => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+
+/** A paragraph setting read from the file as it can be used, or undefined (dropped). */
+function paraValueOf(k: keyof ParaLook, v: unknown): unknown {
+  if (v === '' && k !== 'tabs') return v;
+  switch (k) {
+    case 'align': return ALIGNS.includes(v as Justify) ? v : undefined;
+    case 'pageBreak': case 'keepNext': case 'keepLines': return typeof v === 'boolean' ? v : undefined;
+    // (an indent may go into the margin, a first line hang out to the left)
+    case 'indent': case 'firstLine': case 'indentRight': return num(v, -1000, 1000) ? v : undefined;
+    case 'linePt': return num(v, 0, 1584) ? v : undefined;
+    case 'lineRule': return v === 'exact' || v === 'atLeast' || v === '' ? v : undefined;
+    case 'list': return v === 'bullet' || v === 'number' || v === '' ? v : undefined;
+    case 'level': return num(v, 0, 8) && Number.isInteger(v) ? v : undefined;
+    case 'bullet': return typeof v === 'string' && v.length <= 4 ? v : undefined;
+    case 'scheme': return typeof v === 'string' && v.length <= 400 ? v : undefined;
+    case 'tabs': {
+      if (!Array.isArray(v) || v.length > 64) return undefined;
+      const out: TabStop[] = [];
+      for (const t of v as Record<string, unknown>[]) {
+        if (!t || !num(t.pos, 0, 2000) || !TAB_KINDS.includes(t.kind as TabStop['kind'])) continue;
+        const stop: TabStop = { pos: t.pos as number, kind: t.kind as TabStop['kind'] };
+        if (TAB_LEADERS.includes(t.leader as NonNullable<TabStop['leader']>)) stop.leader = t.leader as TabStop['leader'];
+        out.push(stop);
+      }
+      return out;
+    }
+    default: return num(v, 0, 1000) ? v : undefined;
+  }
+}
+/** The newest version of the file this Chemweave reads (2: paragraph looks; 3: links, All Caps, spacing, lists, tabs and the rest). */
+const FORMAT_VERSION = 3;
 
 export interface PreviewFormat {
   id: string;
@@ -61,18 +120,46 @@ let counter = 0;
 export const newFormatId = (): string => `pf-${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 export async function readPreviewFormats(folder: SiFolder): Promise<PreviewFormat[]> {
+  return (await readPreviewFormatsForCompile(folder)).items;
+}
+
+/** The file's pieces for a compile, and whether it was written by a newer Chemweave (so isn't used: said in the compile's notes). */
+export async function readPreviewFormatsForCompile(folder: SiFolder): Promise<{ items: PreviewFormat[]; newer: boolean }> {
   const raw = await folder.readText(PREVIEW_FORMAT_FILE).catch(() => null);
-  return (raw && parsePreviewFormats(raw)) || [];
+  if (!raw) return { items: [], newer: false };
+  return { items: parsePreviewFormats(raw) ?? [], newer: newerFile(raw, FORMAT_VERSION) };
+}
+
+/** Whether a side file's text says it is a version newer than `known`. */
+export function newerFile(raw: string, known: number): boolean {
+  try { const v = (JSON.parse(raw) as { version?: unknown })?.version; return typeof v === 'number' && v > known; } catch { return false; }
 }
 
 /** The file's pieces, to change and write back; throws when the file is there but can't be read (it is never written over). */
 export async function readPreviewFormatsToChange(folder: SiFolder): Promise<PreviewFormat[]> {
+  return (await readPreviewFormatFileToChange(folder)).items;
+}
+
+/**
+ * The file's pieces and its version, to change and write back (previewFormatsJson with that
+ * version, so a file a newer look made is never written back as an older version); throws when
+ * the file is there but can't be read (it is never written over).
+ */
+export async function readPreviewFormatFileToChange(folder: SiFolder): Promise<{ items: PreviewFormat[]; version: number }> {
   // (a file that is there but can't be read now throws: it is never written over as if it weren't there)
   const raw = await folder.readText(PREVIEW_FORMAT_FILE);
-  if (!raw || !raw.trim()) return [];
+  if (!raw || !raw.trim()) return { items: [], version: 1 };
   const got = parsePreviewFormats(raw);
   if (!got) throw new Error(`${PREVIEW_FORMAT_FILE} in the project folder can’t be read (half synced, or changed by hand), so it wasn’t saved over. Fix or remove it, then format again`);
-  return got;
+  return { items: got, version: previewFormatVersion(raw) };
+}
+
+/** The version a formatting file says it is (1 when it doesn't say). */
+export function previewFormatVersion(raw: string): number {
+  try {
+    const v = (JSON.parse(raw) as { version?: unknown }).version;
+    return typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : 1;
+  } catch { return 1; }
 }
 
 /** The file's pieces; null when it can't be read (so it is never written over). */
@@ -81,20 +168,25 @@ export function parsePreviewFormats(raw: string): PreviewFormat[] | null {
     const j = JSON.parse(raw) as { items?: unknown; version?: unknown };
     if (!j || !Array.isArray(j.items)) return null;
     // (written by a newer Chemweave: read as far as it goes, but never written over)
-    if (typeof j.version === 'number' && j.version > 2) return null;
+    if (typeof j.version === 'number' && j.version > FORMAT_VERSION) return null;
     const out: PreviewFormat[] = [];
     for (const x of j.items as Record<string, unknown>[]) {
       if (!x || typeof x.src !== 'string' || typeof x.start !== 'number' || typeof x.end !== 'number' || typeof x.text !== 'string' || !x.look || typeof x.look !== 'object') continue;
+      // (looks and keys a newer Chemweave added are kept as they are, so writing the file back keeps them)
       const look: FormatLook = {};
+      for (const [k, v] of Object.entries(x.look as Record<string, unknown>)) if (!(LOOK_KEYS as readonly string[]).includes(k) && !(PARA_KEYS as readonly string[]).includes(k)) (look as Record<string, unknown>)[k] = v;
       for (const k of LOOK_KEYS) {
         const v = (x.look as Record<string, unknown>)[k];
-        if (typeof v === 'boolean' || typeof v === 'string' || typeof v === 'number') (look as Record<string, unknown>)[k] = v;
+        // (All Caps and kerning on or off; character spacing in points, as the Font box takes it; a link is where it goes, or '' to take one off)
+        const ok = k === 'allCaps' || k === 'noKern' ? typeof v === 'boolean' : k === 'spacing' ? num(v, -20, 100) : k === 'link' ? typeof v === 'string' && v.length <= 4000 : typeof v === 'boolean' || typeof v === 'string' || typeof v === 'number';
+        if (ok) (look as Record<string, unknown>)[k] = v;
       }
       for (const k of PARA_KEYS) {
-        const v = (x.look as Record<string, unknown>)[k];
-        if (k === 'align' ? ALIGNS.includes(v as Justify) : k === 'pageBreak' ? typeof v === 'boolean' : typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000) (look as Record<string, unknown>)[k] = v;
+        const v = paraValueOf(k, (x.look as Record<string, unknown>)[k]);
+        if (v !== undefined) (look as Record<string, unknown>)[k] = v;
       }
-      const piece: PreviewFormat = { id: typeof x.id === 'string' ? x.id : newFormatId(), src: x.src, start: x.start, end: x.end, text: x.text, look };
+      const { id: _i, src: _s, start: _a, end: _b, text: _t, before: _bf, after: _af, look: _l, ...other } = x;
+      const piece: PreviewFormat = { ...other, id: typeof x.id === 'string' ? x.id : newFormatId(), src: x.src, start: x.start, end: x.end, text: x.text, look };
       if (typeof x.before === 'string') piece.before = x.before;
       if (typeof x.after === 'string') piece.after = x.after;
       out.push(piece);
@@ -105,9 +197,12 @@ export function parsePreviewFormats(raw: string): PreviewFormat[] | null {
   }
 }
 
-export function previewFormatsJson(items: readonly PreviewFormat[]): string {
-  // (version 2: paragraph looks, which a Chemweave reading only version 1 would drop and write over)
-  const version = items.some((f) => PARA_KEYS.some((k) => f.look[k] !== undefined)) ? 2 : 1;
+export function previewFormatsJson(items: readonly PreviewFormat[], atLeast = 1): string {
+  // (version 2: paragraph looks, which a Chemweave reading only version 1 would drop and write over;
+  // version 3: All Caps, character spacing, lists, tab stops and Word's other paragraph settings, which one reading version 2 would)
+  const has = (keys: readonly (keyof FormatLook)[]): boolean => items.some((f) => keys.some((k) => f.look[k] !== undefined));
+  // (and never lower than the file was: what a newer Chemweave would read it as stays so)
+  const version = Math.max(atLeast, has(V3_KEYS) ? 3 : has(V2_KEYS) ? 2 : 1);
   return JSON.stringify({ version, items }, null, 1) + '\n';
 }
 
@@ -182,7 +277,7 @@ function patchOf(look: FormatLook): Partial<TextRun> {
   for (const k of LOOK_KEYS) {
     const v = look[k];
     if (v === undefined) continue;
-    p[k] = v === false || v === '' ? undefined : v;
+    p[k] = v === false || v === '' || (k === 'spacing' && v === 0) ? undefined : v;
   }
   if (look.sub) p.sup = undefined;
   if (look.sup) p.sub = undefined;
@@ -202,7 +297,10 @@ function paraPatchOf(look: FormatLook): Partial<ParaStyle> | null {
   const keys = PARA_KEYS.filter((k) => look[k] !== undefined);
   if (!keys.length) return null;
   const p: Record<string, unknown> = {};
-  for (const k of keys) p[k] = k === 'align' ? look.align : look[k] || undefined;
+  for (const k of keys) {
+    const v = look[k];
+    p[k] = Array.isArray(v) ? (v.length ? v.map((t) => ({ ...t })) : undefined) : v || undefined;
+  }
   return p as Partial<ParaStyle>;
 }
 
@@ -217,6 +315,8 @@ export function applyPreviewFormats(doc: DocText, sources: readonly SourceSpan[]
   const bySrc = new Map<string, SourceSpan[]>();
   for (const sp of sources) { const l = bySrc.get(sp.src); if (l) l.push(sp); else bySrc.set(sp.src, [sp]); }
   const printedBySrc = new Map<string, string>();
+  // (the looks put on all at once at the end: one pass over the runs, not one for each piece)
+  const edits: { start: number; end: number; patch: Partial<rt.RunStyle> }[] = [];
   for (const f of items) {
     const mine = bySrc.get(f.src) ?? [];
     if (!mine.length && !(f.src.startsWith('b:') && blocks.some((x) => x.node === f.src.slice(2)))) continue;
@@ -227,7 +327,7 @@ export function applyPreviewFormats(doc: DocText, sources: readonly SourceSpan[]
     const patch = patchOf(f.look);
     const para = paraPatchOf(f.look);
     for (const [a, b] of docRanges(text, mine, f.src, at[0], at[1], blocks)) {
-      if (Object.keys(patch).length) runs = rt.applyStyle(runs, a, b, patch);
+      if (Object.keys(patch).length) edits.push({ start: a, end: b, patch });
       if (para) {
         paras ??= fitParas(doc.paras, paraCount(text));
         nls ??= [...text.matchAll(/\n/g)].map((m) => m.index!);
@@ -239,6 +339,7 @@ export function applyPreviewFormats(doc: DocText, sources: readonly SourceSpan[]
       }
     }
   }
+  if (edits.length) runs = rt.applyStyles(runs, edits);
   return runs === doc.runs && !paras ? doc : { ...doc, runs, ...(paras ? { paras } : {}) };
 }
 
@@ -263,7 +364,7 @@ export function addFormat(items: readonly PreviewFormat[], src: string, printed:
     if (covered && restEmpty) continue;
     if (covered) { out.push(pieceAt(src, printed, fa, fb, rest, f.id)); continue; }
     // (overlapping only in part: kept as it is; the new piece comes after it and wins)
-    out.push(pieceAt(src, printed, fa, fb, f.look, f.id));
+    out.push({ ...f, ...pieceAt(src, printed, fa, fb, f.look, f.id) });
   }
   out.push(pieceAt(src, printed, a, b, { ...look }));
   return out;
@@ -280,16 +381,55 @@ export function clearFormats(items: readonly PreviewFormat[], src: string, print
     const at = locateFormat(printed, f);
     if (!at) continue;
     const [fa, fb] = at;
-    if (fb <= a || fa >= b) { out.push(pieceAt(src, printed, fa, fb, f.look, f.id)); continue; }
-    if (keys) {
+    if (fb <= a || fa >= b) { out.push({ ...f, ...pieceAt(src, printed, fa, fb, f.look, f.id) }); continue; }
+    // (Clear All Formatting leaves a link, with the blue and underline it came with, as Word does)
+    if (!keys && f.look.link) {
+      const lo = Math.max(fa, a), hi = Math.min(fb, b);
+      out.push(pieceAt(src, printed, lo, hi, linkLook(f.look)));
+    } else if (keys) {
       const rest: FormatLook = { ...f.look };
       for (const k of keys) delete rest[k];
-      if (Object.keys(rest).length === Object.keys(f.look).length) { out.push(pieceAt(src, printed, fa, fb, f.look, f.id)); continue; }
+      if (Object.keys(rest).length === Object.keys(f.look).length) { out.push({ ...f, ...pieceAt(src, printed, fa, fb, f.look, f.id) }); continue; }
       // (inside [a, b) only the other looks stay)
       const lo = Math.max(fa, a), hi = Math.min(fb, b);
       if (Object.keys(rest).length) out.push(pieceAt(src, printed, lo, hi, rest));
     }
     // the parts of it outside [a, b) stay
+    if (fa < a) out.push(pieceAt(src, printed, fa, a, f.look));
+    if (fb > b) out.push(pieceAt(src, printed, b, fb, f.look));
+  }
+  return out;
+}
+
+/** The link of a look, with the blue and underline that came with it. */
+function linkLook(look: FormatLook): FormatLook {
+  const out: FormatLook = { link: look.link };
+  if (look.color !== undefined) out.color = look.color;
+  if (look.underline !== undefined) out.underline = look.underline;
+  return out;
+}
+
+/** Whether a piece with a link is on the printed text [a, b) of `src`. */
+export function linkPieceOn(items: readonly PreviewFormat[], src: string, printed: string, a: number, b: number): boolean {
+  return items.some((f) => { if (f.src !== src || !f.look.link) return false; const at = locateFormat(printed, f); return !!at && at[0] < b && at[1] > a; });
+}
+
+/**
+ * The pieces after Remove Link on the printed text [a, b) of `src`: the pieces that carry a link
+ * lose it there, and the link's blue and underline with it (Document mode's rule, links.ts
+ * plainLook: a color other than the link blue stays); other pieces are left as they are.
+ */
+export function removeLinks(items: readonly PreviewFormat[], src: string, printed: string, a: number, b: number): PreviewFormat[] {
+  const out: PreviewFormat[] = [];
+  for (const f of items) {
+    if (f.src !== src || !f.look.link) { out.push(f); continue; }
+    const at = locateFormat(printed, f);
+    if (!at) continue;
+    const [fa, fb] = at;
+    if (fb <= a || fa >= b) { out.push({ ...f, ...pieceAt(src, printed, fa, fb, f.look, f.id) }); continue; }
+    const rest = plainLook(f.look as Partial<TextRun>) as FormatLook;
+    const lo = Math.max(fa, a), hi = Math.min(fb, b);
+    if (Object.keys(rest).length) out.push(pieceAt(src, printed, lo, hi, rest));
     if (fa < a) out.push(pieceAt(src, printed, fa, a, f.look));
     if (fb > b) out.push(pieceAt(src, printed, b, fb, f.look));
   }
@@ -354,4 +494,18 @@ export function markupFormat(raw: string, printed: string, a: number, b: number,
     }),
   }));
   return { raw: writeMarkup(next), missed };
+}
+
+/**
+ * The pieces after the words of `src` changed case (Change Case: the same length, the same
+ * places): each piece found in the printed text before is kept on the same characters, with
+ * the words and the characters either side as they are now (locating is case-sensitive).
+ */
+export function reanchorFormats(items: readonly PreviewFormat[], src: string, before: string, after: string): PreviewFormat[] {
+  if (before.length !== after.length) return [...items];
+  return items.map((f) => {
+    if (f.src !== src) return f;
+    const at = locateFormat(before, f);
+    return at ? pieceAt(src, after, at[0], at[1], f.look, f.id) : f;
+  });
 }

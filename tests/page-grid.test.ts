@@ -241,7 +241,7 @@ describe('the page grid settings', () => {
   });
 });
 
-describe('fixed edges shown or not (Nate, 2026-11-23)', () => {
+describe('fixed edges shown or not (maintainer, 2026-11-23)', () => {
   it('are hidden by default, the page boundaries still shown', () => {
     expect(DEFAULT_PAGE_LOOK.edges).toBe(false);
     expect(DEFAULT_PAGE_LOOK.grid).toBe(true);

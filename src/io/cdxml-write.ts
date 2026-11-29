@@ -7,7 +7,7 @@
 // the same form ChemDraw uses, so ChemDraw opens both.
 
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, type HighlightStyle } from '../model';
+import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, type HighlightStyle, type MorphStep } from '../model';
 import { interpretArrow, isReactionArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
@@ -27,13 +27,13 @@ import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../ch
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText } from './cdxml';
+import { BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
 import { macPrintInfo, paperOf, SHEETS } from './cdxml-print';
 import { pageExtent, pageCount, pageTag } from '../page-grid';
-import { geoDef, isPathId, isPenId, moveSteps, outlineParts, textArea, turnSteps, type GeoStep } from '../design/geo';
+import { geoDef, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
 import { FADE, tint } from '../colours';
 import { fillInk, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
 import { shapeShadow } from '../render/highlight-fx';
@@ -43,7 +43,7 @@ import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelS
 import { TABLE_TAG, TABLE_PART_TAG, savedBorders, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
-import { ellipseAxes, isCircleRing, ringBonds, ringCircle, ringsThroughBond } from '../chem/aromatic';
+import { circleIn, ellipseAxes, isCircleRing, ringBonds, ringCircle, ringsThroughBond } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
 import { bondWidths, docMapLook, labelBold } from '../style';
 import { isMapNumber } from '../render/atom-marks';
@@ -180,11 +180,12 @@ class CdxmlWriter {
   write(): string {
     const doc = this.doc;
     const src = doc.source;
-    if (src) this.openSource();
-    else this.newDocument();
+    // (worked out first: opening the file may take an id, for a page the file hasn't got; review F540)
     let maxId = src?.maxId ?? 0;
     for (const m of [doc.atoms, doc.bonds, doc.captions, doc.arrows, doc.shapes] as Map<number, Entity>[]) for (const id of m.keys()) if (id > maxId) maxId = id;
     this.nextId = maxId + 1;
+    if (src) this.openSource();
+    else this.newDocument();
 
     if (src) {
       for (const b of src.orig.values()) {
@@ -264,7 +265,9 @@ class CdxmlWriter {
     this.root = this.x.documentElement;
     const st = this.doc.style;
     const attrs: Record<string, string> = {
-      CreationProgram: 'Chem Illustrator',
+      // new files name Chemweave; older versions wrote Chem Illustrator, which the reader still
+      // looks for because those files stored charge signs differently
+      CreationProgram: 'Chemweave',
       Name: this.opts.name ?? '',
       LabelFont: '3', LabelSize: String(st.labelSize), LabelFace: String((st.labelFace ?? 0) | 96),
       CaptionFont: '3', CaptionSize: String(st.captionSize), CaptionFace: String(st.captionFace),
@@ -473,6 +476,23 @@ class CdxmlWriter {
   }
 
   /**
+   * The element a shape was read from when it was another kind than `name` (a design shape's
+   * <group> now written as a curve or ring fill), taken out of the file, so that `to` is found as
+   * the shape from now on (review F104). `to` takes its place unless `inPlace` is false.
+   */
+  private dropOtherSource(kind: Kind, id: number, name: string, to: Element, inPlace = true): void {
+    const prev = this.source(kind, id, SHAPE_ELEMENTS);
+    if (!prev || prev.nodeName === name) return;
+    if (inPlace && prev.parentNode) this.replaceSource(kind, id, prev, to);
+    else {
+      prev.parentNode?.removeChild(prev);
+      const o = this.doc.source?.ord.get(kind + id);
+      if (o !== undefined && this.all[o] === prev) this.all[o] = to;
+    }
+    this.changed = true;
+  }
+
+  /**
    * Nothing drawn has changed since the file was read: every entity is still the one read, and
    * none has gone. What ChemDraw said then (its layers, its crossing lists, its page) still holds,
    * even where this program would work out something else.
@@ -535,9 +555,13 @@ class CdxmlWriter {
   /** Lines are stored head then tail; arcs head then centre. */
   private updateLegacyArrow(arrow: Element, r: Arrow): void {
     for (const g of this.legacyOf(arrow)) {
-      if (g.getAttribute('GraphicType') === 'Arc') {
-        if (r.sweep) g.setAttribute('BoundingBox', `${pt(r.head)} ${pt(arcCenter(r.tail, r.head, r.sweep).center)}`);
-      } else g.setAttribute('BoundingBox', `${pt(r.head)} ${pt(r.tail)}`);
+      if (g.getAttribute('GraphicType') === 'Arc' && r.sweep) g.setAttribute('BoundingBox', `${pt(r.head)} ${pt(arcCenter(r.tail, r.head, r.sweep).center)}`);
+      else {
+        // an arc made straight: its older copy becomes a line too (CDX spec, Graphic: a Line's
+        // box is its two ends; AngularSize is only an Arc's; review F541)
+        if (g.getAttribute('GraphicType') === 'Arc') { g.setAttribute('GraphicType', 'Line'); g.removeAttribute('AngularSize'); }
+        g.setAttribute('BoundingBox', `${pt(r.head)} ${pt(r.tail)}`);
+      }
     }
   }
 
@@ -829,13 +853,14 @@ class CdxmlWriter {
 
   /** A contracted label keeps the SMILES of its group in a hidden tag (ChemDraw sees the inner fragment). */
   private atomGroup(n: Element, a: Atom): void {
-    for (const c of kids(n)) if (c.nodeName === 'objecttag' && [GROUP_TAG, ALT_TAG, MAP_TAG, FOCAL_TAG, ECOUNT_TAG].includes(c.getAttribute('Name') ?? '')) n.removeChild(c);
+    for (const c of kids(n)) if (c.nodeName === 'objecttag' && [GROUP_TAG, ALT_TAG, MAP_TAG, FOCAL_TAG, ECOUNT_TAG, TURN_MORPH_TAG].includes(c.getAttribute('Name') ?? '')) n.removeChild(c);
     // (with the label it belongs to: a label retyped in ChemDraw no longer takes this group)
     if (a.group && a.label) n.appendChild(this.el('objecttag', { TagType: 'String', Name: GROUP_TAG, Value: JSON.stringify({ label: a.label, smiles: a.group }), Visible: 'no' }));
     if (a.alt) n.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: a.alt, Visible: 'no' }));
     if (a.mapNo) n.appendChild(this.el('objecttag', { TagType: 'String', Name: MAP_TAG, Value: String(a.mapNo), Visible: 'no' }));
     if (a.focal) n.appendChild(this.el('objecttag', { TagType: 'String', Name: FOCAL_TAG, Value: 'yes', Visible: 'no' }));
     if (a.ecount && Object.keys(a.ecount).length) n.appendChild(this.el('objecttag', { TagType: 'String', Name: ECOUNT_TAG, Value: JSON.stringify(a.ecount), Visible: 'no' }));
+    if (a.turnMorph) { const v = this.morphValue(a.turnMorph); if (v) n.appendChild(this.el('objecttag', { TagType: 'String', Name: TURN_MORPH_TAG, Value: v, Visible: 'no' })); }
     this.highlightTag(n, a.highlight, a.hl);
   }
 
@@ -868,6 +893,8 @@ class CdxmlWriter {
       const inner = this.child(n, 'fragment');
       if (inner) shift(inner, dx, dy);
       if (t) this.placeLabel(t, a);
+      // (its bonds may have changed: one left on its own must not read back as text)
+      if (this.doc.degree(a.id) === 0) n.removeAttribute('NeedsClean');
       return;
     }
     if (sameLabel && t && t.textContent === this.autoText(a).text) {
@@ -1000,6 +1027,16 @@ class CdxmlWriter {
     this.set(n, 'xyz', a.xyz ? a.xyz.map(f2).join(' ') : null);
   }
 
+  /**
+   * NeedsClean on a labeled node: not on a label ChemDraw can't interpret, such as (3,4)-MDP
+   * (cleaning it turns it round), nor on a text label with no bonds, since a lone node that needs
+   * cleaning is how ChemDraw saves text it interpreted chemically, which reads back as text (a lone
+   * OMe stays an atom).
+   */
+  private needsClean(n: Element, a: Atom): void {
+    this.set(n, 'NeedsClean', n.getAttribute('NodeType') === 'Unspecified' || (a.label !== null && this.doc.degree(a.id) === 0) ? null : 'yes');
+  }
+
   /** The node's label text and what it stands for (element + H count, abbreviation, R group). */
   private nodeLabel(n: Element, a: Atom, rebuildInner: boolean): void {
     // keep the old label's font and bold/italic style
@@ -1014,8 +1051,7 @@ class CdxmlWriter {
     const { text, hCount } = this.autoText(a);
     if (a.label === null) n.setAttribute('NumHydrogens', String(hCount));
     else if (rebuildInner) this.labelChemistry(n, a);
-    // (not on a label ChemDraw can't interpret, such as (3,4)-MDP: cleaning it turns it round)
-    this.set(n, 'NeedsClean', n.getAttribute('NodeType') === 'Unspecified' ? null : 'yes');
+    this.needsClean(n, a);
     const size = this.doc.style.labelSize * (a.s ?? 1);
     const t = this.el('t', {});
     const color = this.colorAttr(a.color);
@@ -1328,17 +1364,43 @@ class CdxmlWriter {
         const ax = ellipse ? ellipseAxes(ellipse) : { major: { x: r, y: 0 }, minor: { x: 0, y: r } };
         const frag = this.fragOfAtom.get(ring[0]);
         if (!frag) continue;
-        const old = [...have].find((g) => g.parentNode === frag && (([x, y]) => Math.hypot(x - c.x, y - c.y) < 0.3 * L)(pts(g.getAttribute('Center3D'))));
+        // the ring as it was read, where it was (to find its circle where it was, and to tell what changed)
+        const wasAtoms = ring.map((id) => this.orig<Atom>('a', id));
+        const was = wasAtoms.every(Boolean) ? circleIn(wasAtoms as Atom[]) : null;
+        const at = was?.center ?? c;
+        const old = [...have].find((g) => g.parentNode === frag && (([x, y]) => Math.hypot(x - at.x, y - at.y) < 0.3 * L)(pts(g.getAttribute('Center3D'))));
         if (old) {
           have.delete(old);
           const [x, y] = pts(old.getAttribute('Center3D'));
-          if (Math.abs(x - c.x) < 0.01 && Math.abs(y - c.y) < 0.01) continue;
           const [mx, my] = pts(old.getAttribute('MajorAxisEnd3D')), [nx, ny] = pts(old.getAttribute('MinorAxisEnd3D'));
-          const dx = c.x - x, dy = c.y - y;
-          old.setAttribute('Center3D', `${f2(c.x)} ${f2(c.y)} 0`);
+          // the ring's size or shape changed (scaled, or flattened into perspective): the circle is
+          // drawn again at the size it has now (moved only, it keeps the size ChemDraw gave it). Told
+          // from the ring as read where it was read, else from the circle's own axes (review F103)
+          const wasAx = was && (was.ellipse ? ellipseAxes(was.ellipse) : { major: { x: was.radius, y: 0 }, minor: { x: 0, y: was.radius } });
+          const len = (v: Vec) => Math.hypot(v.x, v.y);
+          // (the axes' lengths, and their direction for a real ellipse: a circle's axes may point anywhere)
+          const turned = (p: Vec, q: Vec) => Math.abs(p.x * q.y - p.y * q.x) > 0.01 * len(p) * len(q);
+          const resized = wasAx ? Math.abs(len(wasAx.major) - len(ax.major)) > 0.01 || Math.abs(len(wasAx.minor) - len(ax.minor)) > 0.01
+              || (len(ax.major) - len(ax.minor) > 0.01 && turned(wasAx.major, ax.major))
+            : !Number.isFinite(mx) || !Number.isFinite(nx) || Math.abs(Math.hypot(mx - x, my - y) - len(ax.major)) > 0.01 || Math.abs(Math.hypot(nx - x, ny - y) - len(ax.minor)) > 0.01;
+          if (resized) {
+            old.setAttribute('Center3D', `${f2(c.x)} ${f2(c.y)} 0`);
+            old.setAttribute('MajorAxisEnd3D', `${f2(c.x + ax.major.x)} ${f2(c.y + ax.major.y)} 0`);
+            old.setAttribute('MinorAxisEnd3D', `${f2(c.x + ax.minor.x)} ${f2(c.y + ax.minor.y)} 0`);
+            old.setAttribute('BoundingBox', `${f2(c.x + ax.major.x)} ${f2(c.y + ax.major.y)} ${f2(c.x)} ${f2(c.y)}`);
+            this.changed = true;
+            continue;
+          }
+          // moved with its ring by as much as the ring moved since it was read (a ring not moved
+          // keeps its circle where ChemDraw put it, even a little off the ring's middle; review
+          // of batch 03, F542); without the ring as read, to the ring's middle
+          const d = was ? { x: c.x - was.center.x, y: c.y - was.center.y } : { x: c.x - x, y: c.y - y };
+          if (Math.abs(d.x) < 0.01 && Math.abs(d.y) < 0.01) continue;
+          const dx = d.x, dy = d.y, nc = { x: x + dx, y: y + dy };
+          old.setAttribute('Center3D', `${f2(nc.x)} ${f2(nc.y)} 0`);
           if (Number.isFinite(mx)) old.setAttribute('MajorAxisEnd3D', `${f2(mx + dx)} ${f2(my + dy)} 0`);
           if (Number.isFinite(nx)) old.setAttribute('MinorAxisEnd3D', `${f2(nx + dx)} ${f2(ny + dy)} 0`);
-          old.setAttribute('BoundingBox', `${f2((Number.isFinite(mx) ? mx : x + r) + dx)} ${f2(c.y)} ${f2(c.x)} ${f2(c.y)}`);
+          old.setAttribute('BoundingBox', `${f2((Number.isFinite(mx) ? mx : x + r) + dx)} ${f2(nc.y)} ${f2(nc.x)} ${f2(nc.y)}`);
         } else {
           // as ChemDraw writes it: an s orbital drawn as a plain circle, its box from the rim to the centre
           frag.appendChild(this.el('graphic', {
@@ -1355,6 +1417,8 @@ class CdxmlWriter {
 
   /** ChemDraw paints a fragment's graphics in file order, so a charge sign set inside a ring goes after the ring's circle. */
   private raiseSymbols(): void {
+    // (a file not changed here keeps ChemDraw's own order, and is saved as it was; review F542)
+    if (this.unchangedSinceRead()) return;
     for (const f of new Set(this.fragOfAtom.values())) {
       const gs = kids(f).filter((g) => g.nodeName === 'graphic');
       const last = gs.map((g) => ['Oval', 'Orbital'].includes(g.getAttribute('GraphicType') ?? '')).lastIndexOf(true);
@@ -1777,13 +1841,23 @@ class CdxmlWriter {
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === MORPH_TAG) e.removeChild(c);
     const m = r.morph;
     if (!m) return;
+    e.appendChild(this.el('objecttag', { TagType: 'String', Name: MORPH_TAG, Value: this.morphValue(m, true)!, Visible: 'no' }));
+  }
+
+  /**
+   * A step's pairing as a tag's value, atoms by their nodes' ids: pairs, shifts and slides naming
+   * an atom that is gone are left out (null when nothing is left, unless `always`).
+   */
+  private morphValue(m: MorphStep, always = false): string | null {
     const n = (id: number) => this.nodeId(id);
+    const live = (ids: number[]) => ids.every((id) => this.doc.atoms.has(id));
     const v: Record<string, unknown> = {};
-    if (m.pairs?.length) v.pairs = m.pairs.map(([a, b]) => [n(a), n(b)]);
+    const pairs = (m.pairs ?? []).filter(live), shifts = (m.shifts ?? []).filter(live), slides = (m.slides ?? []).filter((s) => s.every(live));
+    if (pairs.length) v.pairs = pairs.map(([a, b]) => [n(a), n(b)]);
     if (m.exact) v.exact = true;
-    if (m.shifts?.length) v.shifts = m.shifts.map(([a, b, c]) => [n(a), n(b), n(c)]);
-    if (m.slides?.length) v.slides = m.slides.map(([[a, b], [c, d]]) => [[n(a), n(b)], [n(c), n(d)]]);
-    e.appendChild(this.el('objecttag', { TagType: 'String', Name: MORPH_TAG, Value: JSON.stringify(v), Visible: 'no' }));
+    if (shifts.length) v.shifts = shifts.map(([a, b, c]) => [n(a), n(b), n(c)]);
+    if (slides.length) v.slides = slides.map(([[a, b], [c, d]]) => [[n(a), n(b)], [n(c), n(d)]]);
+    return always || v.pairs || v.shifts || v.slides ? JSON.stringify(v) : null;
   }
 
   private fillArrow(e: Element, r: Arrow): void {
@@ -1936,6 +2010,7 @@ class CdxmlWriter {
     }
     if (e && o && sameExcept(s, o, ['poly', 'x1', 'y1', 'x2', 'y2']) && e.parentElement === frag) return true;
     const g = e ?? this.el('ColoredMolecularArea', { id: s.id });
+    if (!e) this.dropOtherSource('s', s.id, 'ColoredMolecularArea', g, false);
     this.set(g, 'bgcolor', this.colorIndex(fillInk(s), true));
     this.set(g, 'BasisObjects', ids.join(' '));
     if (g.parentElement !== frag) frag!.appendChild(g);
@@ -1983,6 +2058,7 @@ class CdxmlWriter {
     const lw = this.doc.style.lineWidth;
     const kinds = (open ? 0 : 1) | (s.dashed ? 2 : 0) | (s.bold ? 4 : 0);
     const c = e ?? this.el('curve', { id: s.id });
+    if (!e) this.dropOtherSource('s', s.id, 'curve', c);
     this.set(c, 'BoundingBox', box({ x1, y1, x2: x1 + w, y2: y1 + h }));
     this.set(c, 'color', this.colorAttr(s.color));
     this.set(c, 'CurvePoints', knots.map((p) => `${f2(p.x)} ${f2(p.y)}`).join(' '));
@@ -2016,7 +2092,7 @@ class CdxmlWriter {
     const ringPts = s.kind === 'ring' ? (s.ring?.every((id) => this.doc.atoms.has(id)) ? s.ring.map((id) => this.doc.atoms.get(id)!) : s.poly ?? []) : null;
     const out: { body: GeoStep[]; lines?: GeoStep[] } = ringPts
       ? { body: [...ringPts.map((p, i): GeoStep => [i ? 'L' : 'M', p.x - b.x1, p.y - b.y1]), ['Z']] }
-      : def.draw(b.x2 - b.x1, b.y2 - b.y1);
+      : shapeOutline(s, b.x2 - b.x1, b.y2 - b.y1);
     const lw = this.doc.style.lineWidth;
     const width = ringPts ? 0 : s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
     // a turned shape (an orbital's lobe, a shape turned on a slide) is turned in ChemDraw too
@@ -2060,7 +2136,7 @@ class CdxmlWriter {
       if (out.lines?.length) curves(out.lines, 'open', s.color ?? '#000000');
     }
     if (s.kind === 'geo' && s.text?.runs.some((r) => r.text)) {
-      const area = textArea(def, b.x1, b.y1, b.x2, b.y2);
+      const area = shapeTextArea(s, b.x1, b.y1, b.x2, b.y2);
       const w = Math.max(4, area.x2 - area.x1);
       const size = this.doc.style.captionSize;
       const justify = s.textAlign ?? 'center';
@@ -2940,7 +3016,8 @@ class CdxmlWriter {
     };
     for (const a of doc.atoms.values()) put('a', a.id, ['n'], a.piece);
     for (const c of doc.captions.values()) put('c', c.id, ['t'], c.piece);
-    for (const r of doc.arrows.values()) put('r', r.id, ['arrow', 'graphic'], r.piece);
+    // (curved and elbow arrows are written as curves; review F105)
+    for (const r of doc.arrows.values()) put('r', r.id, ['arrow', 'graphic', 'curve'], r.piece);
     for (const s of doc.shapes.values()) put('s', s.id, SHAPE_ELEMENTS, s.piece);
     // the two halves of a bracket pair drawn with the bracket tool (a click on one selects both)
     for (const s of doc.shapes.values()) if (s.kind === 'bracket') put('s', s.id, ['graphic'], s.bracketPair, BRACKET_PAIR_TAG, 'bracketPair');
@@ -3017,7 +3094,9 @@ class CdxmlWriter {
       if (!e) continue;
       const t = this.child(e, 't'), own = tagsOf(e), f = fragOf(e);
       if (f) { frags.add(f); atomAt.set(e, a); }
-      put(e, named(atomMore(a, t ? labelSeen(t) : null, t ? labelLookOfText(t, Number(e.getAttribute('Charge')) || undefined) : {}, own.stereo, !!f), a), own.old);
+      // (a direction set by hand that is the way the label runs by itself: ChemDraw is not told, so the tag says it)
+      const just = t && (a.just === 'left' || a.just === 'right') && !a.stacked && !a.centred && !this.forcedDir(a) ? a.just : undefined;
+      put(e, named(atomMore(a, t ? labelSeen(t) : null, t ? labelLookOfText(t, Number(e.getAttribute('Charge')) || undefined) : {}, own.stereo, !!f, just), a), own.old);
     }
     for (const b of doc.bonds.values()) {
       const e = elOf('b', b.id);
@@ -3163,10 +3242,10 @@ function rgbHex(c: Element): string {
   return '#' + h('r') + h('g') + h('b');
 }
 
-/** Move an element and everything inside it. */
+/** Move an element and everything inside it (a curve's CurvePoints too: ChemDraw places a curve by them alone). */
 function shift(e: Element, dx: number, dy: number): void {
   if (!dx && !dy) return;
-  for (const name of POSITION_ATTRS) {
+  for (const name of [...POSITION_ATTRS, 'CurvePoints']) {
     const v = e.getAttribute(name);
     if (v === null) continue;
     const n = nums(v);

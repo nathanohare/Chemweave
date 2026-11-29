@@ -1,4 +1,4 @@
-// Fix phase F8a, item 5 (F2 Needs Nate "formula charges"): Raise Charge Digits. The ions are written
+// Fix phase F8a, item 5 (F2 Needs Owner "formula charges"): Raise Charge Digits. The ions are written
 // as chemists write them (IUPAC Red Book, Nomenclature of Inorganic Chemistry 2005, IR-3.4.2: a
 // charge is a right upper index, the number before the sign; Fe³⁺, SO₄²⁻, [Fe(CN)₆]⁴⁻, B₁₂H₁₂²⁻).
 

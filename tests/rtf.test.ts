@@ -82,7 +82,7 @@ describe('RTF', () => {
 {\colortbl ;\red0\green0\blue255;}
 {\*\generator Riched20 10.0.19041}\viewkind4\uc1
 {\stylesheet{\s0 Normal;}{\s1\outlinelevel0 heading 1;}}
-{\info{\author Nate}}
+{\info{\author Robin}}
 \pard\s1\sa200\sl276\slmult1\b\f1\fs32 Results\b0\par
 \pard\sa200\sl276\slmult1\qj\f0\fs22 The \i ee\i0  was 98\'25 by HPLCUNI see \cf1 SI\cf0 .\par
 {\*\shppict{\pict\pngblip\picw1\pich1\picwgoal720\pichgoal720 89504e470d0a1a0a}}{\nonshppict{\pict\wmetafile8 0102}}\par

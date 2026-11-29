@@ -10,21 +10,29 @@
 //     where no field is is the person's own (custom-text.ts), kept in its place and flagged.
 
 import { BRUSH, IBEAM } from '../editor/cursors';
-import { paraAt } from '../text/paragraphs';
+import { fitParas, paraAt, paraCount, paraRange } from '../text/paragraphs';
 import { DocView, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type TextMarks } from './doc-view';
 import { DocFind } from './doc-find';
 import { DocComments } from './doc-comments';
 import type { ThreadActions } from './comment-cards';
 import { DocFile } from '../document/doc-file';
-import type { DocText } from '../document/document';
+import { OBJECT_CHAR, equationRun, nextObjectId, styleOf, type DocText } from '../document/document';
+import { bookmarkPara } from '../document/bookmarks';
+import { askEquation } from './equation-dialog';
+import { askLink, followLink, linkMenuLines, linkTip, type LinkPlace } from './links-ui';
+import { LINK_COLOUR, linkAt, linkAtPoint } from '../links';
+import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
-import type { TextRun } from '../model';
+import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef } from '../si/compile-doc';
 import { blockAt, editableSrc, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
-import { applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupSrc, printedOf } from '../si/preview-edit';
-import { customAnchor, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
+import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupSrc, printedOf, shiftSpans } from '../si/preview-edit';
+import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
-import { addFormat, blockSrc, clearFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
+import { pastedLooks } from './si-paste-html';
+import { wordAt, type Place } from '../text/layout';
+import { rulerGeometryOf, type RulerGeometry } from './ruler';
+import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 
 /** The SI accent (the bar beside the page chosen, a field's text). */
 const CRIMSON = '#b4234f';
@@ -57,10 +65,12 @@ export interface SiPreviewHost {
   /** Write a field's new stored value: one step of Undo. */
   write(src: string, text: string, owner: unknown): Promise<void>;
   /** Save the person's own text (all of it). */
-  writeCustom(change: (items: CustomText[]) => CustomText[], owner: unknown): Promise<void>;
+  writeCustom(change: (items: CustomText[]) => CustomText[], owner: unknown, label?: string): Promise<void>;
   /** Formatting done here: fields' new formatted text, and the change to the formatting file (preview-format.ts); one step of Undo. */
-  writeFormat(fields: { src: string; text: string; /** The stored text it was made from: if the field has changed since, nothing is written. */ from: string }[], change: ((items: PreviewFormat[]) => PreviewFormat[]) | null, owner: unknown, what?: 'Format' | 'Replace'): Promise<void>;
+  writeFormat(fields: { src: string; text: string; /** The stored text it was made from: if the field has changed since, nothing is written. */ from: string }[], change: ((items: PreviewFormat[]) => PreviewFormat[]) | null, owner: unknown, what?: string): Promise<void>;
   undo(redo: boolean): void;
+  /** `f`'s changes to the project as one step of Undo (a paste whose text and formatting are written one after the other). */
+  oneStep?(label: string, owner: unknown, f: () => Promise<void>): Promise<void>;
   /** Compile again (after a write that failed: the stored text is shown again). */
   refresh(): void;
   /** A compound's structure or a figure picked in the preview, by its placement key (si/placement.ts; null: none now): its Picture Format tab shows. */
@@ -69,6 +79,10 @@ export interface SiPreviewHost {
   structureMenu(key: string, x: number, y: number): void;
   /** Double-click on a compound's structure: the drawing tools open on it. */
   editStructure(key: string): void;
+  /** The formatting file's pieces (preview-format.ts), in the project the text shown was compiled from. */
+  readFormats(owner: unknown): Promise<PreviewFormat[]>;
+  /** The places in the SI a link can go to (Insert ▸ Link's "Place in this SI"): compounds, figures, tables, schemes. */
+  linkPlaces?(): LinkPlace[];
 }
 
 /** What is being shown: the whole SI (which can be typed into), or the Spectra section's pages. */
@@ -132,6 +146,10 @@ export class SiPreview {
   private writtenGen = 0;
   /** Fields being written now: a compile that comes waits. */
   private busy = false;
+  /** A write of the preview's own ended while typing still waited to be written (bumpWritten). */
+  private bumpPending = false;
+  /** The edit the last write that stored something was made at. */
+  private realGen = 0;
   /** Custom text taken out to nothing (and so out of the file): put back where it was if typed again. */
   private gone = new Map<string, CustomText>();
   /** The page chosen in the list. */
@@ -180,7 +198,7 @@ export class SiPreview {
       // (the pane beside the SI page is too narrow for a column of cards beside readable pages)
       narrow: () => host.clientWidth < 900,
     });
-    this.view.onMove = () => this.comments.place();
+    this.view.onMove = () => { this.comments.place(); this.onView(); };
     // Page Width fills the pane, with no grey beside the pages, and is kept as the pane is resized
     this.view.padX = 0;
     this.view.fitSlack = 0;
@@ -334,7 +352,9 @@ export class SiPreview {
     this.findAgain();
     v.redraw();
     this.comments.update();
-    if (this.shownGen >= this.editGen && this.shownWaiters.length) { const w = this.shownWaiters; this.shownWaiters = []; for (const go of w) go(); }
+    this.caretWhere = '';
+    this.onCaret();
+    this.releaseShown();
   }
 
   /** The number of the last page shown (for the spectra's pages to go on from). */
@@ -609,8 +629,12 @@ export class SiPreview {
     }
     // (where: the editor's selection before the change settles a change that could be in more than one place)
     const ed = this.file?.ed;
-    const { start, end, typed } = locateEdit(before, after, ed?.start ?? 0, ed?.end ?? 0);
-    const k = editKind(this.spans, start, end, typed, before);
+    // (an equation put in: where it was put, not where a diff would say, which next to another
+    // equation could be on its far side)
+    const { start, end, typed } = this.equationHere !== null ? { start: this.equationHere, end: this.equationHere, typed: OBJECT_CHAR } : locateEdit(before, after, ed?.start ?? 0, ed?.end ?? 0);
+    let k = editKind(this.spans, start, end, typed, before);
+    // (an equation put in at a field's edge: text of the SI's own, as fields hold no equations)
+    if (this.equationHere !== null && !(k.kind === 'field' && isCustomSrc(k.src))) k = { kind: 'custom', at: start };
     if (k.kind === 'locked') {
       const why = !k.src ? 'Chemweave writes this (a heading, a number, the layout): it can’t be changed here.'
         : typed.includes('\n') && editableSrc(k.src) ? `${this.api.labelOf(k.src)} holds one paragraph.` : `This is made from ${this.api.labelOf(k.src)}: change it there (click it to go to the field).`;
@@ -624,6 +648,10 @@ export class SiPreview {
   }
 
   private pendingEdit: { start: number; end: number; typed: string } | null = null;
+  /** The name of the next write of custom text's step of Undo (Insert Equation), when it isn't typing. */
+  private writeLabel: string | null = null;
+  /** Where an equation is being put in (Insert ▸ Equation): there it is text of the SI's own. */
+  private equationHere: number | null = null;
 
   /** A change let through: the stretches moved along, its field or custom text to write. */
   private changed(kind: string): void {
@@ -653,25 +681,17 @@ export class SiPreview {
     }
     this.caretOn = true;
     this.placeInput();
+    // (the ribbon and boxes follow the selection: told only when it, or the text, changed, not as the view scrolls)
+    const ed = this.file?.ed;
+    const where = ed ? `${ed.start}:${ed.end}` : '';
+    if (kind === 'text' || where !== this.caretWhere) { this.caretWhere = where; this.onCaret(); }
     if (this.finder?.open) { if (kind === 'text') this.findAgain(); else this.finder.showCount(); }
     this.view.redraw();
   }
 
   /** The stretches after an edit of [start, end) by `delta` characters: the one edited (`into`) grows or shrinks. */
   private shift(start: number, end: number, delta: number, into: string | null): void {
-    const out: SourceSpan[] = [];
-    for (const s of this.spans) {
-      if (s.end <= start && !(into && s.src === into && s.end === start && !this.spans.some((x) => x.src === into && x.start <= start && start < x.end))) { out.push(s); continue; }
-      if (s.start >= end && !(into && s.src === into && s.start === end && s.end > end && start === end && !this.spans.some((x) => x.src === into && x.end === start))) {
-        out.push({ ...s, start: s.start + delta, end: s.end + delta });
-        continue;
-      }
-      // the stretch edited (or one the edit reaches into)
-      if (into && s.src === into) out.push({ ...s, end: Math.max(s.start, s.end + delta) });
-      else if (s.start >= start) out.push({ ...s, start: s.start + delta, end: s.end + delta });
-      else out.push({ ...s, end: Math.max(s.start, s.end + (s.end >= end ? delta : 0)) });
-    }
-    this.spans = out.filter((s) => s.end > s.start || isCustomSrc(s.src));
+    this.spans = shiftSpans(this.spans, start, end, delta, into);
     // (the pages' stretches and the custom text's places move along too: the wash and new custom text's places use them)
     const put = end - start + delta;
     const move = (x: number, edge: 'start' | 'end'): number => (x < start || (x === start && (edge === 'start' || end > start)) ? x : x >= end ? x + delta : edge === 'start' ? start : start + put);
@@ -690,15 +710,45 @@ export class SiPreview {
     if (!this.file || (!this.dirty.size && !this.fresh.size)) return;
     // (the text and its stretches as they are now: keys typed while this writes move the live ones)
     const text = this.file.ed.text;
+    const doc = this.file.t;
     const spans = this.spans.map((x) => ({ ...x }));
     const gen = this.editGen;
     const owner = this.owner;
     const srcs = [...this.dirty];
     this.dirty.clear();
     this.busy = true;
-    try { await this.writeEach(text, spans, srcs, owner); } finally { this.busy = false; }
+    let wrote = true;
+    try { wrote = await this.writeEach(text, spans, srcs, owner, doc); } finally { this.busy = false; }
     this.writtenGen = Math.max(this.writtenGen, gen);
+    if (this.bumpPending && !this.dirty.size && !this.fresh.size) { this.bumpPending = false; this.writtenGen = this.editGen; }
+    // (nothing to write, as a letter typed and taken out again: no compile follows, and the text
+    // shown is the stored text already, so commands waiting for it go ahead)
+    if (wrote) this.realGen = gen;
+    if (!wrote && gen === this.editGen && !this.dirty.size && !this.fresh.size) {
+      // (unless an earlier write's compile isn't shown yet: it would be dropped as older, so ask for a new one)
+      if (this.shownGen < this.realGen) this.api.refresh();
+      else { this.shownGen = Math.max(this.shownGen, gen); this.releaseShown(); }
+    }
     this.showWaiting();
+  }
+
+  /**
+   * After a write of the preview's own (formatting, Replace) begun at edit `gen0`: one edit more,
+   * and written, unless there was typing while it was saved (that isn't written yet: the
+   * compile after this write doesn't have it, so it isn't shown until the typing is written too).
+   */
+  private bumpWritten(gen0: number): void {
+    const typed = this.editGen !== gen0;
+    this.editGen++;
+    this.realGen = this.editGen;
+    // (typing already written while this one saved: all written; typing still to write: its write says so)
+    if (!typed || (!this.dirty.size && !this.fresh.size && !this.busy)) this.writtenGen = this.editGen;
+    else this.bumpPending = true;
+  }
+
+  /** Commands waiting for the stored text to be shown (ready()) go ahead, once it is. */
+  private releaseShown(): void {
+    if (this.shownGen >= this.editGen && this.shownWaiters.length) { const w = this.shownWaiters; this.shownWaiters = []; for (const go of w) go(); }
   }
 
   /** A compile that came while typing or writing, shown now (when nothing waits to be written). */
@@ -712,21 +762,31 @@ export class SiPreview {
   /** A write failed since the last compile shown: the next shows the stored text, whenever it was started. */
   private failed = false;
 
-  private async writeEach(text: string, spans: SourceSpan[], srcs: string[], owner: unknown): Promise<void> {
-    const customs: { id: string; text: string }[] = [];
+  /** Whether anything was written (or a write failed). */
+  private async writeEach(text: string, spans: SourceSpan[], srcs: string[], owner: unknown, doc: DocText): Promise<boolean> {
+    const customs: { id: string; text: string; math?: string[] }[] = [];
     let failed = false;
+    let wrote = false;
     for (const src of srcs) {
       if (isCustomSrc(src)) {
-        customs.push({ id: customIdOf(src), text: spans.filter((s) => s.src === src).map((s) => text.slice(s.start, s.end)).join('') });
+        // (its equations with it: the LaTeX of each, from the document's objects)
+        customs.push({ id: customIdOf(src), ...customPiece(doc, spans.filter((s) => s.src === src).map((s): [number, number] => [s.start, s.end])) });
         continue;
       }
-      const before = this.written.get(src) ?? { printed: printedOf(this.base.text, this.base.spans, src).printed, raw: (await this.api.read(src, owner)) ?? '' };
+      let before = this.written.get(src);
+      if (!before) {
+        // (a field that can't be read now: said, and the stored text shown again)
+        let raw: string | null;
+        try { raw = await this.api.read(src, owner); } catch (e) {
+          failed = true;
+          this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
+          continue;
+        }
+        before = { printed: printedOf(this.base.text, this.base.spans, src).printed, raw: raw ?? '' };
+      }
       const now = printedOf(text, spans, src).printed;
-      let pre = 0;
-      while (pre < before.printed.length && pre < now.length && before.printed[pre] === now[pre]) pre++;
-      let suf = 0;
-      while (suf < before.printed.length - pre && suf < now.length - pre && before.printed[before.printed.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
-      const next = applyToRaw(before.raw, before.printed, pre, before.printed.length - suf, now.slice(pre, now.length - suf), markupSrc(src));
+      // (each change on its own: two edits far apart in the field leave what is between them as stored)
+      const next = applyPrintedChange(before.raw, before.printed, now, markupSrc(src));
       if (next === null) {
         this.api.flash(`That change touches words Chemweave writes, so it wasn’t saved to ${this.api.labelOf(src)}. Change it on the SI page.`, 8000);
         failed = true;
@@ -734,6 +794,7 @@ export class SiPreview {
       }
       if (next === before.raw) continue;
       try {
+        wrote = true;
         await this.api.write(src, next, owner);
         this.written.set(src, { printed: now, raw: next });
       } catch (e) {
@@ -742,29 +803,34 @@ export class SiPreview {
       }
     }
     if (customs.length) {
+      wrote = true;
       // (the places of the new pieces written now; one typed since waits for its own write)
       const fresh = new Map([...this.fresh].filter(([id]) => customs.some((c) => c.id === id)));
       for (const id of fresh.keys()) this.fresh.delete(id);
+      const label = this.writeLabel ?? undefined;
+      this.writeLabel = null;
       await this.api.writeCustom((items) => {
         let out = [...items];
         for (const c of customs) {
           const old = out.find((x) => x.id === c.id);
-          if (old && c.text) out = out.map((x) => (x.id === c.id ? { ...x, text: c.text } : x));
+          const put = (x: Omit<CustomText, 'text' | 'math'>): CustomText => { const { math: _m, ...rest } = x as CustomText; return { ...rest, text: c.text, ...(c.math ? { math: c.math } : {}) }; };
+          if (old && c.text) out = out.map((x) => (x.id === c.id ? put(x) : x));
           else if (old) { this.gone.set(c.id, old); out = out.filter((x) => x.id !== c.id); }
           else {
             // (new, or taken out to nothing and typed again: where it was put)
             const at = fresh.get(c.id) ?? this.gone.get(c.id);
-            if (at && c.text) { out.push({ ...at, id: c.id, text: c.text }); this.gone.delete(c.id); }
+            if (at && c.text) { out.push(put({ ...at, id: c.id })); this.gone.delete(c.id); }
           }
         }
         return out;
-      }, owner).catch((e) => { failed = true; this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
+      }, owner, label).catch((e) => { failed = true; this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
     }
     // (after a failure: the stored text again, from the compile waiting or a new one)
     if (failed) {
       this.failed = true;
       if (!this.waiting) this.api.refresh();
     }
+    return wrote || failed;
   }
 
   // ---------------------------------------------------------------- keys, pointer
@@ -780,10 +846,16 @@ export class SiPreview {
     ta.addEventListener('cut', (e) => { if (this.pickedStructure) { e.preventDefault(); this.api.flash(PICKED_TYPING); return; } this.copy(e, true); });
     ta.addEventListener('paste', (e) => {
       e.preventDefault();
+      // (Ctrl+V keeps the copied bold, italics, underline, sub- and superscripts, as Word's Keep Source Formatting; Ctrl+Shift+V just before, the text only)
+      const plain = performance.now() - this.plainPasteAt < 1000;
+      this.plainPasteAt = -Infinity;
       if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return; }
       this.offAnchor();
-      const t = e.clipboardData?.getData('text/plain') ?? '';
-      if (t) this.file?.ed.pastePlain(t);
+      // (an object character pasted as a letter would be an equation's place with no equation: left out)
+      const t = (e.clipboardData?.getData('text/plain') ?? '').replace(/\uFFFC/g, '');
+      const html = e.clipboardData?.getData('text/html') ?? '';
+      if (html && !plain) void this.pasteFormatted(html, t);
+      else if (t) this.file?.ed.pastePlain(t);
     });
     ta.addEventListener('focus', () => { this.startBlink(); v.redraw(); });
     ta.addEventListener('blur', () => { clearInterval(this.blink); v.redraw(); void this.flush(); });
@@ -827,6 +899,9 @@ export class SiPreview {
       const ref = this.structureUnder(e);
       if (ref) { e.preventDefault(); this.api.editStructure(ref.key); return; }
       const at = this.offsetAt(e);
+      // an equation: the equation window on it
+      const eq = at !== null ? this.equationUnder(at) : null;
+      if (eq !== null) { e.preventDefault(); void this.editEquation(eq); return; }
       if (at !== null) this.file?.ed.selectWord(at);
     });
     scroller.addEventListener('contextmenu', (e) => this.contextMenu(e));
@@ -840,9 +915,14 @@ export class SiPreview {
 
   /** The place in the text at a pointer, or null off the pages. */
   private offsetAt(e: PointerEvent | MouseEvent): number | null {
+    return this.placeAt(e)?.offset ?? null;
+  }
+
+  /** The place for the caret at a pointer, with the line it is on, or null off the pages. */
+  private placeAt(e: PointerEvent | MouseEvent): Place | null {
     if (!this.file) return null;
     const p = this.view.toDoc(e.clientX, e.clientY);
-    return this.file.ed.offsetAt(p.x, p.y);
+    return this.file.ed.placeAt(p.x, p.y);
   }
 
   /**
@@ -934,10 +1014,10 @@ export class SiPreview {
     return null;
   }
 
-  /** Right-click: on a structure, it is picked and its menu shows. */
+  /** Right-click: on a structure, it is picked and its menu shows; on a link or an equation, theirs. */
   private contextMenu(e: MouseEvent): void {
     const ref = this.structureUnder(e);
-    if (!ref) return;
+    if (!ref) { this.textMenu(e); return; }
     e.preventDefault();
     this.ta.focus({ preventScroll: true });
     this.pickStructure(ref);
@@ -958,10 +1038,13 @@ export class SiPreview {
     if (this.spaceAt(e)) { e.preventDefault(); return; }
     const at = this.offsetAt(e);
     if (at === null) return;
+    // Ctrl+click (⌘-click) on a link follows it, as in Word
+    const link = (e.ctrlKey || e.metaKey) && !this.brush ? this.linkAtPointer(e) : null;
+    if (link) { e.preventDefault(); void followLink(link); return; }
     e.preventDefault();
     this.unpickStructure();
     this.ta.focus({ preventScroll: true });
-    this.file.ed.setCaret(at, e.shiftKey);
+    this.file.ed.setCaret(this.placeAt(e) ?? at, e.shiftKey);
     this.drag = { from: at };
     const s = this.spanUnder(e);
     this.downAt = { x: e.clientX, y: e.clientY, src: s?.src ?? null };
@@ -970,7 +1053,7 @@ export class SiPreview {
 
   private move(e: PointerEvent): void {
     if (this.drag && this.file && e.buttons & 1) {
-      const at = this.offsetAt(e);
+      const at = this.placeAt(e);
       if (at !== null) this.file.ed.setCaret(at, true);
       return;
     }
@@ -979,6 +1062,9 @@ export class SiPreview {
       return;
     }
     const s = this.spanUnder(e);
+    const link = this.linkAtPointer(e);
+    const tip = link ? linkTip(link, true) : '';
+    if (this.view.scroller.title !== tip) this.view.scroller.title = tip;
     const same = (s?.src ?? null) === (this.hovered?.src ?? null);
     this.hovered = s;
     this.view.scroller.style.cursor = this.brush && (s || this.view.onPage(e.clientX, e.clientY)) ? BRUSH : this.structureUnder(e) ? 'default' : s && this.editable && !editableSrc(s.src) && !isCustomSrc(s.src) ? 'pointer' : s || this.view.onPage(e.clientX, e.clientY) ? IBEAM : '';
@@ -1062,14 +1148,16 @@ export class SiPreview {
       if (k === 'y' || (k === 'z' && shift)) return run(() => void this.flush().then(() => this.api.undo(true)));
       if (k === 'a') return run(() => ed.selectAll());
       if (k === 'f' && !shift) return run(() => this.showFind());
+      if (k === 'k' && !shift) return run(() => void this.editLink());
       if (k === 'backspace') return run(() => ed.backspace(true));
       if (k === 'delete') return run(() => ed.deleteForward(true));
       if (k === 'b' || k === 'i' || k === 'u') {
         const key = k === 'b' ? 'bold' : k === 'i' ? 'italic' : 'underline';
-        return run(() => void this.format({ [key]: !this.selectionHas(key) }));
+        return run(() => void this.format({ [key]: !this.selectionHas(key) }, k === 'b' ? 'Bold' : k === 'i' ? 'Italic' : 'Underline'));
       }
-      if (k === ' ' && !shift) return run(() => void this.format('clear'));
-      if ((k === '=' || k === '+') && !e.altKey) { const key = shift || k === '+' ? 'sup' : 'sub'; return run(() => void this.format({ [key]: !this.selectionHas(key) })); }
+      if (k === ' ' && !shift) return run(() => void this.format('clear', 'Clear All Formatting'));
+      if ((k === '=' || k === '+') && !e.altKey) { const key = shift || k === '+' ? 'sup' : 'sub'; return run(() => void this.format({ [key]: !this.selectionHas(key) }, key === 'sup' ? 'Superscript' : 'Subscript')); }
+      if (k === 'v') this.plainPasteAt = shift ? performance.now() : -Infinity;
       if (k === 'c' || k === 'x' || k === 'v') { e.stopPropagation(); return; }
     }
   }
@@ -1093,7 +1181,8 @@ export class SiPreview {
     const ed = this.file?.ed;
     if (!ed || ed.collapsed) return;
     e.preventDefault();
-    e.clipboardData?.setData('text/plain', ed.text.slice(ed.start, ed.end));
+    // (an equation as its LaTeX, in brackets, never as an object character)
+    e.clipboardData?.setData('text/plain', customShown(customPiece(this.file!.t, [[ed.start, ed.end]])));
     if (cut) ed.replace(ed.start, ed.end, []);
   }
 
@@ -1170,13 +1259,50 @@ export class SiPreview {
     return document.execCommand(cut ? 'cut' : 'copy');
   }
 
-  /** Paste plain text at the caret (the ribbon's Paste), as Ctrl+V does. */
+  /** When Ctrl+Shift+V was pressed: the paste that follows straight after is of the text only. */
+  private plainPasteAt = -Infinity;
+
+  /**
+   * Paste ▸ Keep Source Formatting (and Ctrl+V): the copied text at the caret, with its bold,
+   * italics, underline, sub- and superscripts (si-paste-html.ts) put on it as Home ▸ Font does,
+   * so they are kept across compiles; the text and its formatting are one step of Undo. With
+   * nothing to keep, the copied text/plain goes in as it is (tabs and line breaks kept).
+   */
+  async pasteFormatted(html: string, text: string): Promise<void> {
+    const ed = this.file?.ed;
+    if (!ed) return;
+    if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return; }
+    const got = pastedLooks(html);
+    if (!got.looks.length || !got.text) { this.pasteText(text || got.text); return; }
+    this.ta.focus();
+    const n = got.text.length;
+    const go = async (): Promise<void> => {
+      const before = ed.text, at = ed.start;
+      ed.pastePlain(got.text);
+      // (refused: into words Chemweave writes, said why; or the text came out otherwise than pasted)
+      if (this.file?.ed !== ed || ed.text === before || ed.text.slice(at, at + n) !== got.text) return;
+      const after = ed.start;
+      // (the text written first: its formatting is worked out from the stored text, all at once)
+      if (this.dirty.size || this.fresh.size) await this.writeNow();
+      const f = this.file;
+      if (!f || f.ed.text.slice(at, at + n) !== got.text) {
+        this.api.flash('The text was pasted, but its formatting couldn’t be put on it: the Live Preview changed meanwhile. Format it with Home ▸ Font.', 8000);
+        return;
+      }
+      await this.formatRanges(got.looks.map((l) => ({ s: at + l.a, e: at + l.b, look: l.look })), 'Paste');
+      if (this.file === f) f.ed.setCaret(Math.min(after, f.ed.text.length));
+    };
+    await (this.api.oneStep ? this.api.oneStep('Paste', this.owner, go) : go());
+  }
+
+  /** Paste plain text at the caret (Paste ▸ Keep Text Only, Ctrl+Shift+V). */
   pasteText(text: string): void {
     const ed = this.file?.ed;
     if (!ed) return;
     if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return; }
     this.ta.focus();
-    ed.pastePlain(text);
+    const t = text.replace(/\uFFFC/g, '');
+    if (t) ed.pastePlain(t);
   }
 
   /** Show/Hide ¶ in the preview. */
@@ -1233,11 +1359,16 @@ export class SiPreview {
     if (!this.file) return;
     if (!this.editable) { this.api.flash(this.why); return; }
     const look: RunFormatLook = {};
+    // (a link isn't formatting: Format Painter never copies it, nor the blue and underline it came with, as in Word)
+    const linked = !!this.selectionValue('link');
     for (const k of LOOK_KEYS) {
+      if (k === 'link' || (linked && (k === 'color' || k === 'underline'))) continue;
       const v = this.selectionValue(k);
       // (on or off for each look, so the words painted match; a font, size or color only when it has one)
       // ('' for none: painted words lose a font, size, color or highlight the copied ones don't have)
       if (k === 'font' || k === 'size' || k === 'color' || k === 'highlight') (look as Record<string, unknown>)[k] = v === undefined ? '' : v;
+      // (character spacing in points: 0 for none)
+      else if (k === 'spacing') look.spacing = typeof v === 'number' ? v : 0;
       else (look as Record<string, unknown>)[k] = !!v;
     }
     this.brush = { look, keep };
@@ -1261,11 +1392,11 @@ export class SiPreview {
     // only what differs is changed: words already so get no piece of their own
     const patch: FormatLook = {};
     for (const [k, v] of Object.entries(b.look) as [keyof RunFormatLook, RunFormatLook[keyof RunFormatLook]][]) {
-      const differs = typeof v === 'boolean' ? (v ? !this.selectionHas(k) : this.selectionAny(k)) : v === '' ? this.selectionAny(k) : this.selectionAny(k, v);
+      const differs = typeof v === 'boolean' ? (v ? !this.selectionHas(k) : this.selectionAny(k)) : v === '' || (k === 'spacing' && v === 0) ? this.selectionAny(k) : this.selectionAny(k, v);
       if (differs) (patch as Record<string, unknown>)[k] = v;
     }
     // (one paint after another: a drag while the last is being written waits for it)
-    if (Object.keys(patch).length) this.paints = this.paints.then(() => this.format(patch)).then(() => {}, () => {});
+    if (Object.keys(patch).length) this.paints = this.paints.then(() => this.format(patch, 'Format Painter')).then(() => {}, () => {});
   }
   private paints: Promise<void> = Promise.resolve();
 
@@ -1274,13 +1405,53 @@ export class SiPreview {
    * fields they print from, all in one step of Undo; places in words the program writes (an ID, a
    * heading, a label) are left, and said so.
    */
-  async replaceAt(ranges: readonly [number, number][], with_: string): Promise<number> {
-    if (!this.file || !ranges.length) return 0;
+  replaceAt(ranges: readonly [number, number][], with_: string): Promise<number> {
+    return this.replaceEach(ranges.map(([a, b]) => ({ a, b, with: with_ })), 'Replace');
+  }
+
+  /**
+   * Change Case (Home ▸ Font ▸ Font box): the selection (or the word at the caret) in another
+   * case, written into the fields the words print from as Replace writes them, in one step of
+   * Undo. Words Chemweave writes (an ID, a heading, a label) keep their case, and it says so.
+   */
+  async changeCase(mode: rt.CaseMode): Promise<void> {
+    // (typing not yet shown is shown first: the words changed are the stored ones)
+    if (!(await this.ready())) return;
+    const f = this.file;
+    if (!f) return;
+    if (!this.editable) { this.api.flash(this.why); return; }
+    const ed = f.ed;
+    let a = ed.start, b = ed.end;
+    if (a === b) [a, b] = wordAt(ed.text, a);
+    if (a === b) { this.api.flash('Select the words to change first.'); return; }
+    const was = f.ed.text, now = rt.plainText(rt.changeCase(f.t.runs, a, b, mode));
+    // each stretch of changed letters, cut where the stretch it prints from ends (the stretches walked once, in order)
+    const spans = this.spans.filter((x) => x.end > a && x.start < b).sort((x, y) => x.start - y.start);
+    const edges = [...new Set(spans.flatMap((x) => [x.start, x.end]))].sort((x, y) => x - y);
+    const places: { a: number; b: number; with: string }[] = [];
+    let k = 0;
+    for (let i = a; i < b;) {
+      if (now[i] === was[i]) { i++; continue; }
+      while (k < edges.length && edges[k] <= i) k++;
+      const stop = Math.min(b, k < edges.length ? edges[k] : b);
+      let j = i + 1;
+      while (j < stop && now[j] !== was[j]) j++;
+      places.push({ a: i, b: j, with: now.slice(i, j) });
+      i = j;
+    }
+    if (!places.length) { this.api.flash('Nothing to change: the words are in that case already.'); return; }
+    await this.replaceEach(places, 'Change Case');
+  }
+
+  /** Replace or Change Case: each place [a, b) of the preview's text becomes its own `with` in the field it prints from (one step of Undo). */
+  private async replaceEach(items: readonly { a: number; b: number; with: string }[], what: 'Replace' | 'Change Case'): Promise<number> {
+    if (!this.file || !items.length) return 0;
     if (!this.editable) { this.api.flash(this.why); return 0; }
     // (the places were found in the text shown: it must still be the stored text)
     if (this.dirty.size || this.fresh.size || this.shownGen < this.editGen) { this.api.flash('The Live Preview is still updating. Try again in a moment.'); return 0; }
     const f = this.file;
     const owner = this.owner, text = f.ed.text;
+    const gen0 = this.editGen;
     const spansNow = this.spans.map((x) => ({ ...x }));
     const printedCache = new Map<string, ReturnType<typeof printedOf>>();
     const printedOfSrc = (src: string): ReturnType<typeof printedOf> => {
@@ -1290,74 +1461,146 @@ export class SiPreview {
     };
     // each place by the field it is in; a place across two fields, in a general procedure (every
     // compound using it would change), in text typed in the preview, or in words Chemweave writes, is left
-    const bySrc = new Map<string, [number, number][]>();
+    const bySrc = new Map<string, [number, number, string][]>();
     let left = 0;
-    for (const [a, b] of ranges) {
+    for (const { a, b, with: w } of items) {
       const sp = spansNow.find((x) => x.start <= a && x.end >= b);
       if (!sp || !editableSrc(sp.src) || isCustomSrc(sp.src) || parseSrc(sp.src)?.owner === 'g') { left++; continue; }
       const at = printedOfSrc(sp.src).at(a);
       const l = bySrc.get(sp.src);
-      if (l) l.push([at, at + b - a]); else bySrc.set(sp.src, [[at, at + b - a]]);
+      if (l) l.push([at, at + b - a, w]); else bySrc.set(sp.src, [[at, at + b - a, w]]);
     }
     const fields: { src: string; text: string; from: string }[] = [];
+    // (each field's printed text before and after: Change Case keeps the formatting file's pieces on the same letters)
+    const changedPrinted: [string, string, string][] = [];
     let done = 0;
     for (const [src, places] of bySrc) {
       const raw = await this.api.read(src, owner);
       if (raw === null) { left += places.length; continue; }
       let printed = printedOfSrc(src).printed, out = raw;
       // (from the last place back, each against the printed text as it is by then)
-      for (const [pa, pb] of [...places].sort((x, y) => y[0] - x[0])) {
-        const next = applyToRaw(out, printed, pa, pb, with_, markupSrc(src));
+      for (const [pa, pb, w] of [...places].sort((x, y) => y[0] - x[0])) {
+        const next = applyToRaw(out, printed, pa, pb, w, markupSrc(src));
         if (next === null) { left++; continue; }
         out = next;
-        printed = printed.slice(0, pa) + with_ + printed.slice(pb);
+        printed = printed.slice(0, pa) + w + printed.slice(pb);
         done++;
       }
-      if (out !== raw) fields.push({ src, text: out, from: raw });
+      if (out !== raw) { fields.push({ src, text: out, from: raw }); changedPrinted.push([src, printedOfSrc(src).printed, printed]); }
     }
     if (fields.length) {
       try {
-        await this.api.writeFormat(fields, null, owner, 'Replace');
+        const keep = what === 'Change Case' && changedPrinted.length ? (items: PreviewFormat[]): PreviewFormat[] => changedPrinted.reduce((acc, [src, b4, af]) => reanchorFormats(acc, src, b4, af), items) : null;
+        await this.api.writeFormat(fields, keep, owner, what);
       } catch (err) {
-        if (!(err instanceof Error && err.name === 'SaidAlready')) this.api.flash(`Could not replace: ${err instanceof Error ? err.message : String(err)}`, 8000);
+        if (!(err instanceof Error && err.name === 'SaidAlready')) this.api.flash(`Could not ${what === 'Replace' ? 'replace' : 'change the case'}: ${err instanceof Error ? err.message : String(err)}`, 8000);
         return 0;
       }
+      // (the text shown was the stored text when this began, so the next write starts from the compile shown)
       for (const x of fields) this.written.delete(x.src);
-      this.editGen++; this.writtenGen = this.editGen;
+      this.bumpWritten(gen0);
     }
-    const what = (n: number) => (n === 1 ? 'one place' : `${n} places`);
+    if (what === 'Change Case') {
+      const why = 'words Chemweave writes (an ID, a heading, a label), a general procedure’s words and text typed in the Live Preview keep their case here';
+      if (!done && left) this.api.flash(`Nothing changed: ${why}. Change them where they come from.`, 9000);
+      else if (left) this.api.flash(`Changed the case where the words come from a field; ${why}.`, 9000);
+      return done;
+    }
+    const placesSaid = (n: number) => (n === 1 ? 'one place' : `${n} places`);
     const why = 'in a general procedure, typed in the Live Preview, or written by Chemweave (an ID, a heading)';
     if (!done && left) this.api.flash(`Nothing replaced: ${left === 1 ? 'the place is' : 'the places are'} ${why}. Change ${left === 1 ? 'it' : 'them'} where ${left === 1 ? 'it comes' : 'they come'} from.`, 9000);
-    else if (left) this.api.flash(`Replaced ${what(done)}. ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.`, 9000);
-    else if (done > 1) this.api.flash(`Replaced ${what(done)}. Ctrl+Z restores them.`, 4000);
+    else if (left) this.api.flash(`Replaced ${placesSaid(done)}. ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.`, 9000);
+    else if (done > 1) this.api.flash(`Replaced ${placesSaid(done)}. Ctrl+Z restores them.`, 4000);
     return done;
   }
 
   /** The first selected paragraph's own `key` (its alignment, indent…), or undefined. */
-  paraValue<K extends keyof ParaLook>(key: K): ParaLook[K] | undefined {
-    const f = this.file;
-    if (!f) return undefined;
-    return f.t.paras?.[paraAt(f.ed.text, f.ed.start)]?.[key] as ParaLook[K] | undefined;
+  paraValue<K extends keyof ParaLook>(key: K): ParaStyle[K] | undefined {
+    return this.currentPara()?.[key];
   }
 
-  /** Home ▸ Paragraph on the paragraphs selected (the caret's, when nothing is): kept across compiles as Font's looks are. */
-  async paraFormat(look: ParaLook, one = false): Promise<boolean> {
-    const ed = this.file?.ed;
-    if (!ed) return false;
-    // (one paragraph only: the first selected, as for Page Break)
-    if (one && !ed.collapsed) ed.setCaret(ed.start);
-    if (ed.collapsed) {
-      const t = ed.text, at = ed.start;
-      const a = at === 0 ? 0 : t.lastIndexOf('\n', at - 1) + 1, nl = t.indexOf('\n', at), b = nl < 0 ? t.length : nl;
-      if (b <= a) { this.api.flash('Click in a paragraph with words in it first.'); return false; }
-      // (kept by the paragraph's first words only: typing later in it doesn't lose the look)
-      ed.select(a, Math.min(b, a + PARA_ANCHOR));
-      const done = await this.format(look);
-      this.file?.ed.setCaret(Math.min(at, this.file.ed.text.length));
-      if (!done) this.api.flash('This paragraph can’t take formatting of its own: it has no words of a field or of the SI’s own text (a picture alone, or an empty line).');
-      return done;
+  /** The caret went to another paragraph, or the text shown changed (Bullets, Numbering, the Ruler and the Paragraph and Font boxes follow it). */
+  onCaret: () => void = () => {};
+  /** The view scrolled or zoomed (View ▸ Ruler follows it). */
+  onView: () => void = () => {};
+  private caretWhere = '';
+
+  /** Where the paragraph the caret is in sits on screen, for View ▸ Ruler (as Document mode's). */
+  rulerGeometry(): RulerGeometry | null {
+    return this.file ? rulerGeometryOf(this.file, this.view) : null;
+  }
+
+  /** The settings of each paragraph selected (the caret's, when nothing is): Bullets and Numbering go by them all. */
+  selectedParas(): ParaStyle[] {
+    const f = this.file;
+    if (!f) return [];
+    const a = paraAt(f.ed.text, f.ed.start), b = paraAt(f.ed.text, Math.max(f.ed.start, f.ed.end - (f.ed.collapsed ? 0 : 1)));
+    return Array.from({ length: b - a + 1 }, (_, i) => f.t.paras?.[a + i] ?? {});
+  }
+
+  /** How the words selected look (the Font box shows their All Caps and character spacing), or null with no text shown. */
+  fontLook(): rt.RunStyle | null {
+    if (!this.file) return null;
+    return { allCaps: this.selectionValue('allCaps'), spacing: this.selectionValue('spacing'), noKern: this.selectionValue('noKern') };
+  }
+
+  /** The first selected paragraph's settings (the Paragraph box, Tabs and the Ruler show them), or null with no text shown. */
+  currentPara(): ParaStyle | null {
+    const f = this.file;
+    if (!f) return null;
+    return f.t.paras?.[paraAt(f.ed.text, f.ed.start)] ?? {};
+  }
+
+  /** The first selected paragraph's settings as it shows: its alignment the style's when it has none of its own (the Paragraph box). */
+  effectivePara(): ParaStyle | null {
+    const f = this.file, p = this.currentPara();
+    return f && p ? { ...p, align: p.align ?? styleOf(f.t, p).align } : null;
+  }
+
+  /** The paragraphs selected (the caret's, when nothing is), from 0: [first, last]. */
+  selectedParaRange(): [number, number] | null {
+    const f = this.file;
+    if (!f) return null;
+    const ed = f.ed;
+    return [paraAt(ed.text, ed.start), paraAt(ed.text, Math.max(ed.start, ed.end - (ed.collapsed ? 0 : 1)))];
+  }
+
+  /** Every paragraph's settings as shown (for a list's whole extent). */
+  allParas(): ParaStyle[] {
+    const f = this.file;
+    return f ? fitParas(f.t.paras, paraCount(f.ed.text)) : [];
+  }
+
+  /**
+   * Home ▸ Paragraph on the paragraphs selected (the caret's, when nothing is), or on
+   * [first, last]: kept across compiles as Font's looks are, one piece for each paragraph,
+   * kept by its first words (typing later in it, or in another paragraph, doesn't lose it).
+   * `look` may be worked out from each paragraph's own settings (Increase Indent steps each
+   * from its own). One step of Undo, named `what`.
+   */
+  async paraFormat(look: ParaLook | ((p: ParaStyle) => ParaLook), what = 'Paragraph', opts: { one?: boolean; range?: [number, number] } = {}): Promise<boolean> {
+    const f = this.file;
+    if (!f) return false;
+    const t = f.ed.text;
+    const sel = this.selectedParaRange()!;
+    const [first, last] = opts.range ?? (opts.one ? [sel[0], sel[0]] : sel);
+    const paras = this.allParas();
+    const starts = [0];
+    for (let i = t.indexOf('\n'); i >= 0; i = t.indexOf('\n', i + 1)) starts.push(i + 1);
+    const list: { s: number; e: number; look: FormatLook }[] = [];
+    for (let i = first; i <= last && i < starts.length; i++) {
+      const a = starts[i], b = i + 1 < starts.length ? starts[i + 1] - 1 : t.length;
+      // (an empty line, or a picture alone, has no words to keep it by)
+      if (!t.slice(a, b).replace(/\uFFFC/g, '').trim()) continue;
+      const l = typeof look === 'function' ? look(paras[i] ?? {}) : look;
+      if (Object.keys(l).length) list.push({ s: a, e: Math.min(b, a + PARA_ANCHOR), look: l });
     }
-    return this.format(look);
+    if (!list.length) {
+      if (this.editable) this.api.flash(first === last ? 'This paragraph can’t take formatting of its own: it has no words of a field or of the SI’s own text (a picture alone, or an empty line).' : 'Click in a paragraph with words in it first.');
+      else this.api.flash(this.why);
+      return false;
+    }
+    return this.formatRanges(list, what);
   }
 
   /** Whether any character selected has `key` (with a value other than `but`, when given). */
@@ -1387,6 +1630,33 @@ export class SiPreview {
     return undefined;
   }
 
+  /** The selection as stretches of one size each, in order (undefined: the text's own size). */
+  selectionSizes(): { start: number; end: number; size: number | undefined }[] {
+    const ed = this.file?.ed;
+    const out: { start: number; end: number; size: number | undefined }[] = [];
+    if (!ed || ed.collapsed) return out;
+    let at = 0;
+    for (const run of this.file!.t.runs) {
+      const a = Math.max(at, ed.start), b = Math.min(at + run.text.length, ed.end);
+      at += run.text.length;
+      if (b <= a) { if (at >= ed.end) break; continue; }
+      const last = out[out.length - 1];
+      if (last && last.size === run.size && last.end === a) last.end = b;
+      else out.push({ start: a, end: b, size: run.size });
+      if (at >= ed.end) break;
+    }
+    return out;
+  }
+
+  /**
+   * Format stretches of the selection each its own way (Grow Font on mixed sizes), as one write
+   * (so one Undo step, named `what`). False when there was nothing to do.
+   */
+  async formatEach(stretches: { start: number; end: number; look: FormatLook }[], what = 'Format'): Promise<boolean> {
+    if (!this.file || !stretches.length) return false;
+    return this.formatRanges(stretches.map((x) => ({ s: x.start, e: x.end, look: x.look })), what);
+  }
+
   /** Whether every character selected has `key` (Bold pressed again takes it off). */
   selectionHas(key: keyof RunFormatLook): boolean {
     const ed = this.file?.ed;
@@ -1406,92 +1676,342 @@ export class SiPreview {
    * subscript and superscript on a field kept as formatted text go into the field (SI Assistant
    * shows them too); the rest, and any formatting on words the program writes, go in the
    * formatting file. Either way it is kept across compiles. False when there was nothing to do.
+   * 'unlink' (Remove Link) takes the formatting file's links off, with their blue and underline;
+   * a link Chemweave makes (a mention) is the field's, and stays (said).
    */
-  async format(look: FormatLook | 'clear'): Promise<boolean> {
+  async format(look: FormatLook | 'clear' | 'unlink', what = 'Format'): Promise<boolean> {
     if (!this.file) return false;
     if (!this.editable) { this.api.flash(this.why); return false; }
     if (this.file.ed.collapsed) { this.api.flash('Select the words to format first.'); return false; }
+    return this.formatRanges([{ s: this.file.ed.start, e: this.file.ed.end, look }], what);
+  }
+
+  /**
+   * Format stretches [s, e) of the preview's text, each with its own look, all worked out from
+   * the text as it is now and written at once: one step of Undo, named `what`.
+   */
+  private async formatRanges(list: readonly { s: number; e: number; look: FormatLook | 'clear' | 'unlink' }[], what = 'Format'): Promise<boolean> {
+    if (!this.file) return false;
+    if (!this.editable) { this.api.flash(this.why); return false; }
     // (typing not yet written goes first: what is formatted is what is stored)
     if (this.dirty.size || this.fresh.size) await this.writeNow();
     const f = this.file;
     if (!f) return false;
     const owner = this.owner;
     const text = f.ed.text;
-    const s = f.ed.start, e = f.ed.end;
-    // (the text's sources as they are now: a compile shown while the field is read below doesn't move them)
+    const gen0 = this.editGen;
+    // (the text's sources as they are now: a compile shown while the fields are read below doesn't move them)
     const spansNow = this.spans.map((x) => ({ ...x }));
     const blocksNow = this.blocks.map((x) => ({ ...x }));
-    // the selection as stretches of the printed text of each source
-    const parts = new Map<string, [number, number]>();
-    const put = (src: string, a: number, b: number): void => {
-      const was = parts.get(src);
-      parts.set(src, was ? [Math.min(was[0], a), Math.max(was[1], b)] : [a, b]);
-    };
     const printedCache = new Map<string, ReturnType<typeof printedOf>>();
     const printedOfSrc = (src: string): ReturnType<typeof printedOf> => {
       let x = printedCache.get(src);
       if (!x) { x = printedOf(text, spansNow, src); printedCache.set(src, x); }
       return x;
     };
-    let pos = s;
-    const spans = spansNow.filter((x) => x.end > s && x.start < e).sort((a, b) => a.start - b.start);
-    const gap = (a: number, b: number): void => {
-      for (let i = a; i < b;) {
-        const k = blockAt(blocksNow, i);
-        if (!k) { i++; continue; }
-        const hi = Math.min(b, k.end);
-        // (paragraph marks and the places of pictures alone aren't formatted)
-        if (text.slice(i, hi).replace(/[\n\uFFFC]/g, '').trim()) put(blockSrc(k.node), i - k.start, Math.max(i + 1, hi) - k.start);
-        i = Math.max(i + 1, hi);
+    /** Each stretch as stretches of the printed text of each source. */
+    const partsOf = (s: number, e: number): Map<string, [number, number]> => {
+      const parts = new Map<string, [number, number]>();
+      const put = (src: string, a: number, b: number): void => {
+        const was = parts.get(src);
+        parts.set(src, was ? [Math.min(was[0], a), Math.max(was[1], b)] : [a, b]);
+      };
+      let pos = s;
+      const spans = spansNow.filter((x) => x.end > s && x.start < e).sort((a, b) => a.start - b.start);
+      const gap = (a: number, b: number): void => {
+        for (let i = a; i < b;) {
+          const k = blockAt(blocksNow, i);
+          if (!k) { i++; continue; }
+          const hi = Math.min(b, k.end);
+          // (paragraph marks and the places of pictures alone aren't formatted)
+          if (text.slice(i, hi).replace(/[\n\uFFFC]/g, '').trim()) put(blockSrc(k.node), i - k.start, Math.max(i + 1, hi) - k.start);
+          i = Math.max(i + 1, hi);
+        }
+      };
+      for (const sp of spans) {
+        const lo = Math.max(s, sp.start), hi = Math.min(e, sp.end);
+        if (lo > pos) gap(pos, lo);
+        if (hi > lo) { const a = printedOfSrc(sp.src).at(lo); put(sp.src, a, a + hi - lo); }
+        pos = Math.max(pos, hi);
       }
+      if (pos < e) gap(pos, e);
+      return parts;
     };
-    for (const sp of spans) {
-      const lo = Math.max(s, sp.start), hi = Math.min(e, sp.end);
-      if (lo > pos) gap(pos, lo);
-      if (hi > lo) { const a = printedOfSrc(sp.src).at(lo); put(sp.src, a, a + hi - lo); }
-      pos = Math.max(pos, hi);
-    }
-    if (pos < e) gap(pos, e);
-    if (!parts.size) return false;
-    const fields: { src: string; text: string; from: string }[] = [];
-    const later: ((items: PreviewFormat[]) => PreviewFormat[])[] = [];
-    const sideFile = (src: string, printed: string, a: number, b: number): void => {
-      later.push((items) => (look === 'clear' ? clearFormats(items, src, printed, a, b) : addFormat(items, src, printed, a, b, look)));
-    };
+    const stretches = list.map((x) => ({ ...x, parts: partsOf(x.s, x.e) }));
+    if (!stretches.some((x) => x.parts.size)) return false;
     // (every printed text worked out before the fields are read: nothing below depends on what shows by then)
     const printedNow = new Map<string, string>();
-    for (const src of parts.keys()) printedNow.set(src, src.startsWith('b:') ? printedFor(text, spansNow, blocksNow, src) : printedOfSrc(src).printed);
-    const offKeys = look === 'clear' ? [] : (Object.keys(look) as (keyof FormatLook)[]).filter((k) => look[k] === false);
-    const onKeys = look === 'clear' ? [] : (Object.keys(look) as (keyof FormatLook)[]).filter((k) => look[k] !== false);
-    for (const [src, [a, b]] of parts) {
-      const printed = printedNow.get(src)!;
-      const inField = markupSrc(src) && editableSrc(src) && (look === 'clear' || markupOnly(look));
-      if (!inField) { sideFile(src, printed, a, b); continue; }
-      const raw = await this.api.read(src, owner);
-      if (raw === null) { sideFile(src, printed, a, b); continue; }
-      const got = markupFormat(raw, printed, a, b, look === 'clear' ? 'clear' : look);
-      if (got.raw !== null && got.raw !== raw) fields.push({ src, text: got.raw, from: raw });
-      if (got.raw === null || look === 'clear' || offKeys.length) {
-        // (taking a look off, and Clear All Formatting, also cover what the program put on: a title's bold, the 1 of ¹H)
-        sideFile(src, printed, a, b);
-        continue;
+    for (const { parts } of stretches) for (const src of parts.keys()) if (!printedNow.has(src)) printedNow.set(src, src.startsWith('b:') ? printedFor(text, spansNow, blocksNow, src) : printedOfSrc(src).printed);
+    if (stretches.some((x) => x.look === 'unlink')) {
+      // (only links put on here can be taken off: nothing is written when none is on the words)
+      const items = await this.api.readFormats(owner).catch(() => []);
+      if (!stretches.some((x) => x.look === 'unlink' && [...x.parts].some(([src, [a, b]]) => linkPieceOn(items, src, printedNow.get(src)!, a, b)))) {
+        this.api.flash('This link is made by Chemweave (a mention of a compound, figure or table, or a citation): change the mention on the SI page.', 7000);
+        return false;
       }
-      for (const [ma, mb] of got.missed) sideFile(src, printed, ma, mb);
-      // (a look put back in the field: an earlier piece taking it off there goes)
-      if (onKeys.length) later.push((items) => clearFormats(items, src, printed, a, b, onKeys));
     }
+    // the fields' stored text: read once, then each stretch's formatting on what the last left
+    const stored = new Map<string, { from: string; now: string } | null>();
+    const later: ((items: PreviewFormat[]) => PreviewFormat[])[] = [];
+    for (const { look, parts } of stretches) {
+      const sideFile = (src: string, printed: string, a: number, b: number): void => {
+        later.push((items) => (look === 'clear' ? clearFormats(items, src, printed, a, b) : look === 'unlink' ? removeLinks(items, src, printed, a, b) : addFormat(items, src, printed, a, b, look)));
+      };
+      const offKeys = look === 'clear' || look === 'unlink' ? [] : (Object.keys(look) as (keyof FormatLook)[]).filter((k) => look[k] === false);
+      const onKeys = look === 'clear' || look === 'unlink' ? [] : (Object.keys(look) as (keyof FormatLook)[]).filter((k) => look[k] !== false);
+      for (const [src, [a, b]] of parts) {
+        const printed = printedNow.get(src)!;
+        const inField = look !== 'unlink' && markupSrc(src) && editableSrc(src) && (look === 'clear' || markupOnly(look));
+        if (!inField) { sideFile(src, printed, a, b); continue; }
+        if (!stored.has(src)) { const raw = await this.api.read(src, owner); stored.set(src, raw === null ? null : { from: raw, now: raw }); }
+        const st = stored.get(src);
+        if (!st) { sideFile(src, printed, a, b); continue; }
+        const got = markupFormat(st.now, printed, a, b, look === 'clear' ? 'clear' : look);
+        if (got.raw !== null) st.now = got.raw;
+        if (got.raw === null || look === 'clear' || offKeys.length) {
+          // (taking a look off, and Clear All Formatting, also cover what the program put on: a title's bold, the 1 of ¹H)
+          sideFile(src, printed, a, b);
+          continue;
+        }
+        // (a look put back in the field: an earlier piece taking it off there goes; first, so the
+        // pieces for the words the program writes, put in next, stay)
+        if (onKeys.length) later.push((items) => clearFormats(items, src, printed, a, b, onKeys));
+        for (const [ma, mb] of got.missed) sideFile(src, printed, ma, mb);
+      }
+    }
+    const fields = [...stored].flatMap(([src, st]) => (st && st.now !== st.from ? [{ src, text: st.now, from: st.from }] : []));
     if (!fields.length && !later.length) return false;
     const change = later.length ? (items: PreviewFormat[]): PreviewFormat[] => later.reduce((acc, fn) => fn(acc), items) : null;
     try {
-      await this.api.writeFormat(fields, change, owner);
+      await this.api.writeFormat(fields, change, owner, what);
     } catch (err) {
       if (!(err instanceof Error && err.name === 'SaidAlready')) this.api.flash(`Could not save the formatting: ${err instanceof Error ? err.message : String(err)}`, 8000);
       return false;
     }
-    // (the fields' stored text has changed: typing next starts from it, and a compile started before isn't shown)
-    for (const x of fields) this.written.delete(x.src);
-    if (fields.length) { this.editGen++; this.writtenGen = this.editGen; }
+    // (the fields' stored text has changed: typing next starts from it, and a compile started before
+    // isn't shown; the printed text is as it was, as formatting doesn't change the words)
+    for (const x of fields) this.written.set(x.src, { printed: printedNow.get(x.src)!, raw: x.text });
+    if (fields.length) this.bumpWritten(gen0);
     // (the compile that follows the write shows it)
+    return true;
+  }
+
+  // ---------------------------------------------------------------- equations and links
+
+  /** The link of the words under a pointer (never one beside the end of a line), or null: Document mode's test. */
+  private linkAtPointer(e: MouseEvent): string | null {
+    const f = this.file;
+    if (!f) return null;
+    const p = this.view.toDoc(e.clientX, e.clientY);
+    return linkAtPoint(f.layout().text, f.t.runs, p.x, p.y)?.link ?? null;
+  }
+
+  /** The equation (its object's id) at `at` or just before it, or null. */
+  private equationUnder(at: number): number | null {
+    const f = this.file;
+    if (!f) return null;
+    for (const o of [at, at - 1]) {
+      const id = o >= 0 ? rt.sliceRuns(f.t.runs, o, o + 1)[0]?.obj : undefined;
+      if (id !== undefined && f.t.objects[id]?.kind === 'math') return id;
+    }
+    return null;
+  }
+
+  /** The font of the text at the caret (an equation's letters match it). */
+  private fontHere(): string {
+    const f = this.file!;
+    return this.selectionValue('font') ?? styleOf(f.t, f.t.paras[paraAt(f.ed.text, f.ed.start)]).font;
+  }
+
+  /** Right-click on text: a link's commands, and Edit Equation on an equation (no menu otherwise). */
+  private textMenu(e: MouseEvent): void {
+    const at = this.offsetAt(e);
+    if (at === null || !this.file) return;
+    const link = this.linkAtPointer(e), eq = this.equationUnder(at);
+    if (!link && eq === null) return;
+    e.preventDefault();
+    this.ta.focus({ preventScroll: true });
+    const items: MenuItem[] = [];
+    if (link) {
+      const ed = this.file.ed;
+      const here = linkAt(this.file.t.runs, at);
+      if (here && (ed.collapsed || ed.start > here.start || ed.end < here.end)) ed.select(here.start, here.end);
+      items.push(...linkMenuLines(link, () => void this.editLink(), () => void this.removeLink()));
+    }
+    if (eq !== null) items.push(...(items.length ? [null] : []), { label: 'Edit Equation…', run: () => void this.editEquation(eq), title: 'Change it in the equation window (or double-click it)' });
+    showContextMenu(e.clientX, e.clientY, items, { run: () => {} });
+  }
+
+  /** Why an equation can't go at `at` (it goes in text of the SI's own, never inside a field's words), or null. */
+  private equationBlocked(at: number): string | null {
+    const inside = this.spans.find((s) => s.start < at && at < s.end && !isCustomSrc(s.src));
+    if (!inside) return null;
+    return editableSrc(inside.src)
+      ? `An equation goes in text of the SI’s own, not inside ${this.api.labelOf(inside.src)} (fields hold no equations): click at the end of the field’s text, or in text you typed here, and insert it there.`
+      : 'An equation goes in text of the SI’s own: click at the end of a field’s text, or in text you typed here, and insert it there.';
+  }
+
+  /**
+   * Insert ▸ Equation: an equation typed as LaTeX (the equation window Document mode uses), in
+   * the line at the caret. It is text of the SI's own (custom-text.ts keeps its LaTeX), so it is
+   * in the preview, the compiled document and the Word file (as a Word equation).
+   */
+  insertEquation(): Promise<boolean> { return this.once(false, () => this.insertEquationNow()); }
+
+  /** A window of Link or Equation is open, or about to be (a second Ctrl+K meanwhile opens no second one). */
+  private asking = false;
+  private async once<T>(none: T, f: () => Promise<T>): Promise<T> {
+    if (this.asking) return none;
+    this.asking = true;
+    try { return await f(); } finally { this.asking = false; }
+  }
+
+  private async insertEquationNow(): Promise<boolean> {
+    if (!this.file) return false;
+    if (!this.editable) { this.api.flash(this.why); return false; }
+    if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return false; }
+    if (!(await this.ready())) return false;
+    const f = this.file;
+    if (!f) return false;
+    const at = f.ed.end;
+    const why = this.equationBlocked(at);
+    if (why) { this.api.flash(why, 9000); return false; }
+    const got = await askEquation({ tex: '', font: this.fontHere(), ok: 'Insert' });
+    this.ta.focus({ preventScroll: true });
+    // (a compile shown meanwhile: the place is looked for again in what shows now)
+    if (!got || !this.file) return false;
+    const g = this.file;
+    const place = g === f ? at : g.ed.end;
+    if (g !== f && this.equationBlocked(place)) { this.api.flash(this.equationBlocked(place)!, 9000); return false; }
+    const id = nextObjectId(g.t);
+    // (no link or field on it: the stored text holds only its LaTeX)
+    const run = equationRun(id, { ...rt.typingStyle(g.t.runs, place, place, {}), link: undefined, field: undefined });
+    this.equationHere = place;
+    try {
+      g.ed.update({ ...g.t, objects: { ...g.t.objects, [id]: { kind: 'math', tex: got.tex } }, runs: rt.replaceRange(g.t.runs, place, place, [run]) } as DocText, 'Insert equation', place + 1, place + 1);
+    } finally { this.equationHere = null; }
+    // (written now, as a step of Undo of its own and with its name)
+    this.writeLabel = 'Insert Equation';
+    clearTimeout(this.writeTimer);
+    await this.writeNow();
+    return true;
+  }
+
+  /** Change an equation (double-click it, or Edit Equation): its LaTeX in the equation window; one step of Undo. */
+  editEquation(id: number): Promise<void> { return this.once(undefined, () => this.editEquationNow(id)); }
+
+  private async editEquationNow(id: number): Promise<void> {
+    if (!this.file || this.file.t.objects[id]?.kind !== 'math') return;
+    if (!this.editable) { this.api.flash(this.why); return; }
+    // (what it is is read from the stored text: the last change shown first)
+    const at0 = this.objectOffset(id);
+    if (!(await this.ready()) || at0 === null) return;
+    // the equation by its piece of custom text and its place among that piece's equations, which a compile keeps (its object's id it doesn't)
+    const where = this.equationPlace(this.objectOffset(id) ?? at0);
+    const o = this.file?.t.objects[id];
+    if (!where || o?.kind !== 'math') { this.api.flash('This equation can’t be changed here.'); return; }
+    const got = await askEquation({ tex: o.tex, font: this.fontHere(), ok: 'Apply' });
+    this.ta.focus({ preventScroll: true });
+    if (!got || got.tex === o.tex) return;
+    const f = this.file;
+    const now = f ? this.equationAt(where.src, where.index) : null;
+    if (!f || now === null) { this.api.flash('The equation is gone (deleted, or taken back by Undo) while it was being changed, so the change wasn’t made.', 8000); return; }
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [now]: { kind: 'math', tex: got.tex } } } as DocText, 'Change equation');
+    const span = { src: where.src };
+    // (written as typing is: the piece with its equations)
+    this.writeLabel = 'Change Equation';
+    this.dirty.add(span.src);
+    this.editGen++;
+    clearTimeout(this.writeTimer);
+    await this.writeNow();
+  }
+
+  /** The link the caret is in, selected (with nothing selected); false when there is none and nothing is selected. */
+  private selectLink(): boolean {
+    const ed = this.file?.ed;
+    if (!ed) return false;
+    if (!ed.collapsed) return true;
+    const here = ed.linkHere();
+    if (!here) return false;
+    ed.select(here.start, here.end);
+    return true;
+  }
+
+  /**
+   * Insert ▸ Link (Ctrl+K): the words selected (or the link the caret is in) linked to a web page,
+   * DOI, email address, file or a place in this SI, in the link window Document mode uses. Kept
+   * in the formatting file (preview-format.ts) as a look, so it is a real link in the Word file.
+   */
+  editLink(): Promise<boolean> { return this.once(false, () => this.editLinkNow()); }
+
+  private async editLinkNow(): Promise<boolean> {
+    if (!this.file) return false;
+    if (!this.editable) { this.api.flash(this.why); return false; }
+    // (what is linked is the stored text: the last change shown first)
+    if (!(await this.ready()) || !this.file) return false;
+    if (!this.selectLink()) { this.api.flash('Select the words to link first.'); return false; }
+    const here = this.file.ed.linkHere();
+    const got = await askLink({ text: null, link: here?.link, places: this.api.linkPlaces?.() ?? [], placeTitle: 'Place in this SI' });
+    this.ta.focus({ preventScroll: true });
+    // (a compile shown meanwhile keeps the selection on the same words: it is linked in what shows now)
+    if (!got || !this.file) return false;
+    if ('remove' in got) return this.removeLinkNow();
+    if (this.file.ed.collapsed) { this.api.flash('The words to link are gone. Select them and try again.'); return false; }
+    return this.format({ link: got.link, color: LINK_COLOUR, underline: true }, 'Link');
+  }
+
+  /** Remove Link: the links on the words selected (or the link the caret is in) taken off, with their blue and underline. */
+  removeLink(): Promise<boolean> { return this.once(false, () => this.removeLinkNow()); }
+
+  private async removeLinkNow(): Promise<boolean> {
+    if (!this.file) return false;
+    if (!(await this.ready()) || !this.file) return false;
+    if (!this.selectLink() || !this.selectionAny('link')) { this.api.flash('Put the cursor in a link first.'); return false; }
+    return this.format('unlink', 'Remove Link');
+  }
+
+  /** Where an equation at `at` is: its piece of custom text and its place among that piece's object characters; null when it isn't in custom text. */
+  private equationPlace(at: number): { src: string; index: number } | null {
+    const span = spanAt(this.spans, at);
+    if (!span || !isCustomSrc(span.src) || !this.file) return null;
+    const text = this.file.ed.text;
+    let index = 0;
+    for (const s of this.spans.filter((x) => x.src === span.src).sort((a, b) => a.start - b.start)) {
+      for (let i = s.start; i < s.end; i++) {
+        if (i === at) return { src: span.src, index };
+        if (text[i] === OBJECT_CHAR) index++;
+      }
+    }
+    return null;
+  }
+
+  /** The equation (its object's id) that is the `index`th object character of a piece of custom text in what shows now, or null. */
+  private equationAt(src: string, index: number): number | null {
+    const f = this.file;
+    if (!f) return null;
+    const text = f.ed.text;
+    let k = 0;
+    for (const s of this.spans.filter((x) => x.src === src).sort((a, b) => a.start - b.start)) {
+      for (let i = s.start; i < s.end; i++) {
+        if (text[i] !== OBJECT_CHAR) continue;
+        if (k++ === index) { const id = rt.sliceRuns(f.t.runs, i, i + 1)[0]?.obj; return id !== undefined && f.t.objects[id]?.kind === 'math' ? id : null; }
+      }
+    }
+    return null;
+  }
+
+  /** Go to a bookmark (a link's place, "#si_…") in the text shown; false when it isn't shown. */
+  goToMark(name: string): boolean {
+    const f = this.file;
+    if (!f) return false;
+    const para = bookmarkPara(f.t, name);
+    if (para < 0) return false;
+    const at = paraRange(f.ed.text, para).start;
+    f.ed.setCaret(at);
+    const r = this.view.rangeRects(at, at + 1)[0];
+    if (r) this.view.revealTop(r, 24);
+    this.ta.focus({ preventScroll: true });
+    this.view.redraw();
     return true;
   }
 

@@ -207,7 +207,7 @@ export interface DocxModel {
    * had ("Chemweave drawing 3"), which says which of ours it is.
    */
   floats?: Record<number, { group?: number; name?: string; was?: string }>;
-  /** Don't Ask for This File on the Make Figures offer (see DocText.noFigureOffer). */
+  /** Don't Ask for This File on the Convert to Figures offer (see DocText.noFigureOffer). */
   noFigureOffer?: true;
 }
 

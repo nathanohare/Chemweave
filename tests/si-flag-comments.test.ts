@@ -45,8 +45,8 @@ async function flagged(): Promise<SiProject> {
   const p = await SiProject.open(folder());
   const c = p.compounds.find((x) => x.id === 'c-26c39a99')!;
   c.data.flags = {
-    yield: { comment: 'Mass from the second batch?', by: 'Nate', at: '2026-11-20T10:00:00' },
-    notes: { comment: '', by: 'Nate', at: '2026-11-21T09:30:00' },
+    yield: { comment: 'Mass from the second batch?', by: 'Robin', at: '2026-11-20T10:00:00' },
+    notes: { comment: '', by: 'Robin', at: '2026-11-21T09:30:00' },
   };
   return p;
 }
@@ -57,7 +57,7 @@ describe('flags as comments', () => {
     const text = plainText(got.doc.runs);
     const placed = placedComments(got.doc.runs, got.doc.comments);
     const y = placed.find((x) => x.c.text.includes('Yield'))!;
-    expect(y.c.author).toBe('Nate');
+    expect(y.c.author).toBe('Robin');
     expect(y.c.text).toContain('Mass from the second batch?');
     // (the yield's own words, from the mass to the percent: "69.2 mg, 91%")
     const on = text.slice(y.start, y.end);
@@ -85,7 +85,7 @@ describe('flags as comments', () => {
     const files = unzipSync(await writeDocx({ ...got.doc, drawingStyle: { ...ACS_1996 } }, deps, 'SI'));
     const xml = strFromU8(files['word/comments.xml']);
     expect(xml).toContain('Mass from the second batch?');
-    expect(xml).toContain('w:author="Nate"');
+    expect(xml).toContain('w:author="Robin"');
     expect(strFromU8(files['word/document.xml'])).toContain('w:commentRangeStart');
   });
 });

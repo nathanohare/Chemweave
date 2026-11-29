@@ -231,7 +231,7 @@ function reactionAbove(): Doc {
 /**
  * An RXN file as another program writes one: this program's own, with its header lines naming
  * another program (made up here, never a file another program made: CONTRIBUTING). Its
- * molecules stand where they were drawn (the product above), so they are kept there (F7b Needs Nate 1).
+ * molecules stand where they were drawn (the product above), so they are kept there (F7b Needs Owner 1).
  */
 async function otherRxn(): Promise<Uint8Array> {
   const text = new TextDecoder().decode(await drawingFile('Other.rxn', reactionAbove));

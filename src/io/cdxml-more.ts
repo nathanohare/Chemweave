@@ -10,7 +10,7 @@
 // justification), the tag keeps a print of what it was written beside, and on reading the value
 // is used only while the file still shows that: a file changed in ChemDraw keeps ChemDraw's.
 
-import type { Arrow, Atom, Bond, Caption, Frame, MadeLabel, Pin, Shape, TextRun } from '../model';
+import type { Arrow, Atom, Bond, Caption, Frame, MadeLabel, Pin, Shape, StereoLabel, TextRun } from '../model';
 
 /** The tag's name. */
 export const MORE_TAG = 'Chem Illustrator settings';
@@ -62,9 +62,10 @@ export function labelSeen(t: Element): string {
  * (labelSeen), `look` what the reader will work out from its runs, `stereo` the stereo label's text,
  * `packed` that its depth goes in its structure's tag instead (fragMore).
  * Marks and raised digits set on the atom are kept only where they differ from `look` (not set,
- * the reader works them out from the runs as for any file).
+ * the reader works them out from the runs as for any file). `just` is a label direction set by
+ * hand that the file has no way to say, being the way the label runs by itself.
  */
-export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: string | null, packed = false): Record<string, unknown> | null {
+export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: string | null, packed = false, just?: 'left' | 'right'): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
   if (!packed && a.depth !== undefined && num(a.depth)) v.depth = a.depth;
   if (seen !== null) {
@@ -72,9 +73,11 @@ export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: 
     if (a.asTyped && a.label) { l.asTyped = true; l.label = a.label; }
     if (a.labelMarks !== undefined && a.labelMarks !== look.marks) l.marks = a.labelMarks;
     if (a.supDigits !== undefined && a.supDigits !== look.supDigits) l.supDigits = a.supDigits;
+    // a direction set by hand that the file can't say (it is the way the label runs by itself)
+    if (just) l.just = just;
     if (Object.keys(l).length) v.label = { ...l, seen };
   }
-  if (a.stereoLabel?.manual && stereo !== null) v.stereo = { manual: true, ...(a.stereoLabel.fromFile ? { fromFile: true } : {}), seen: stereo };
+  if (a.stereoLabel?.manual && stereo !== null) v.stereo = { manual: true, ...(a.stereoLabel.fromFile ? { fromFile: true } : {}), ...typedOverOut(a.stereoLabel), seen: stereo };
   return Object.keys(v).length ? v : null;
 }
 
@@ -85,6 +88,8 @@ export function atomMoreIn(a: Atom, v: Record<string, unknown>, seen: string | n
   if (l && typeof l === 'object' && seen !== null && l.seen === seen) {
     if (typeof l.marks === 'string') a.labelMarks = l.marks;
     if (typeof l.supDigits === 'boolean') a.supDigits = l.supDigits;
+    // (not when ChemDraw was told which way it runs: LabelDisplay wins)
+    if ((l.just === 'left' || l.just === 'right') && !a.fixedDir) a.just = l.just;
     // typed on its own, it is shown just as typed until it is bonded (Doc.addBond)
     if (l.asTyped === true && typeof l.label === 'string' && !bonded) { a.asTyped = true; a.label = l.label; delete a.fileLabel; }
   }
@@ -111,7 +116,7 @@ export function zPrint(e: Element, bond: (id: string) => Element | null): string
 export function bondMore(b: Bond, stereo: string | null, fileZ: number | undefined, zAt: string | null, packed = false): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
   if (!packed && b.z !== undefined && num(b.z) && b.z !== fileZ) { v.z = b.z; v.zAt = zAt; }
-  if (b.stereoLabel?.manual && stereo !== null) v.stereo = { manual: true, ...(b.stereoLabel.fromFile ? { fromFile: true } : {}), seen: stereo };
+  if (b.stereoLabel?.manual && stereo !== null) v.stereo = { manual: true, ...(b.stereoLabel.fromFile ? { fromFile: true } : {}), ...typedOverOut(b.stereoLabel), seen: stereo };
   return Object.keys(v).length ? v : null;
 }
 
@@ -174,7 +179,7 @@ export type BondZ = { z: number; at: string | null } | null;
  * One tag for a structure (its <fragment>) with the values its atoms or bonds may carry: 3-D depth
  * for atoms, a place among crossing bonds for bonds (with each one's own print, zPrint). One tag per
  * structure instead of one per atom and bond keeps a file of many 3-D structures small (F7b R09,
- * Nate: fine as long as ChemDraw still draws the file the same; it passes over tags it doesn't know).
+ * The maintainer: fine as long as ChemDraw still draws the file the same; it passes over tags it doesn't know).
  * `depths` and `zs` are in the order of the fragment's <n> and <b> children (null where one has
  * none). Each value is kept with its element's id and its own print (element and neighbours' ids for an
  * atom), and the whole with the structure's print (fragPrint), so on reading (fragMoreIn):
@@ -227,10 +232,18 @@ export function fragMoreIn(v: Record<string, unknown>, f: Element, atomOf: (n: E
 
 /** A stereo label typed by hand stays typed by hand while ChemDraw shows the text it was given. */
 function stereoIn(o: Atom | Bond, s: unknown): void {
-  const st = s as { manual?: unknown; fromFile?: unknown; seen?: unknown } | undefined;
+  const st = s as { manual?: unknown; fromFile?: unknown; seen?: unknown; typedOver?: unknown } | undefined;
   if (!st || st.manual !== true || !o.stereoLabel || o.stereoLabel.text !== st.seen) return;
-  const { fromFile: _f, ...rest } = o.stereoLabel;
-  o.stereoLabel = { ...rest, manual: true, ...(st.fromFile === true ? { fromFile: true } : {}) };
+  const { fromFile: _f, typedOver: _t, ...rest } = o.stereoLabel;
+  // (the text it was typed over, which comes back when the typed text is cleared: review F057)
+  const t = st.typedOver as { text?: unknown; fromFile?: unknown } | undefined;
+  const typedOver = t && typeof t === 'object' && typeof t.text === 'string' ? { typedOver: { text: t.text, ...(t.fromFile === true ? { fromFile: true } : {}) } } : {};
+  o.stereoLabel = { ...rest, manual: true, ...(st.fromFile === true ? { fromFile: true } : {}), ...typedOver };
+}
+
+/** A typed stereo label's typedOver, for its tag. */
+function typedOverOut(l: StereoLabel): Record<string, unknown> {
+  return l.typedOver ? { typedOver: { text: l.typedOver.text, ...(l.typedOver.fromFile ? { fromFile: true } : {}) } } : {};
 }
 
 /**
@@ -269,7 +282,7 @@ export function captionMoreIn(c: Caption, v: Record<string, unknown>, at: string
 /**
  * The print of a text as written: the characters of its runs (<s>) in order. A text's highlight
  * and language (marks) are used again only while ChemDraw shows the same characters, so text
- * edited or replaced there never gets them on the wrong letters (Nate, F8a item 8).
+ * edited or replaced there never gets them on the wrong letters (maintainer, F8a item 8).
  */
 /** A text's print as kept in the tag: a short hash of it and its length. */
 function textPrint(t: string): string {

@@ -6,7 +6,7 @@
 // and a rule marked "stop" keeps the rules below it off the cells it matches.
 
 import type { Range } from './refs';
-import { keyOf, inRange } from './refs';
+import { keyOf, inRange, MAX_ROWS, MAX_COLS } from './refs';
 import { Value, isError, compareValues, sigFigs15 } from './values';
 
 /** How one end (or the middle) of a scale or bar is set. */
@@ -138,9 +138,15 @@ export function scaleColour(x: number, stops: { at: number; color: string }[]): 
   return stops[stops.length - 1].color;
 }
 
-/** Does a value pass a comparison? Text compares as text, ignoring capitals. */
-export function passesOp(v: Value, op: CfOp, a: number | string, b?: number | string): boolean {
-  if (v === null || v === '' || isError(v)) return false;
+/**
+ * Does a value pass a comparison? Text compares as text, ignoring capitals. An empty cell counts
+ * as 0, as Excel does in conditional formatting, so "not equal to 50" and "less than 20" mark it.
+ */
+export function passesOp(value: Value, op: CfOp, a: number | string, b?: number | string): boolean {
+  // a formula's empty string compares as text, which sorts after every number (Excel's order of
+  // text and numbers; still to be confirmed in real Excel for conditional formatting)
+  if (isError(value)) return false;
+  const v: Value = value === null ? 0 : value;
   const cmp = (x: number | string) => {
     if (typeof x === 'number' && typeof v === 'number') return sigFigs15(v) - sigFigs15(x);
     if (typeof x === 'number' || typeof v === 'number') return typeof v === 'number' ? -1 : 1; // numbers sort before text
@@ -167,12 +173,32 @@ const truthy = (v: Value): boolean => v === true || (typeof v === 'number' && v 
 
 // ---------------------------------------------------------------- working it out
 
-/** The cells of a list of ranges, cut to the cells in use. */
-function* cellsOf(ranges: Range[], lastRow: number, lastCol: number): Generator<[number, number]> {
+/**
+ * The largest range given cell by cell whose empty cells past the ones in use a rule that can
+ * mark an empty cell looks at: Blanks, "does not contain" and Cell Value rules only read each
+ * cell's value, so they take large ranges (a Cell Value rule only when an empty cell passes it);
+ * a formula rule works its formula out for every cell (on every edit), so it takes small ones
+ * only, and a larger one stops at the cells in use as before.
+ */
+const EMPTY_CELLS_CHEAP = 200000;
+const EMPTY_CELLS_FORMULA = 10000;
+
+/** Whether workOutLooks cuts a range to the cells in use (see cellsOf). */
+const cutToUse = (r: Range, empties: number): boolean => !empties || r.r2 >= MAX_ROWS - 1 || r.c2 >= MAX_COLS - 1 || (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) > empties;
+
+/**
+ * The cells of a list of ranges, cut to the cells in use. With `empties` (the most cells, for a
+ * rule that can mark an empty cell), a range given cell by cell (A1:E10, not whole rows or
+ * columns) no larger than that is taken whole, so its empty cells past the last one in use count
+ * too. (The empty cells past the cut, on whole rows and columns, are emptyCellLook's.)
+ */
+function* cellsOf(ranges: Range[], lastRow: number, lastCol: number, empties = 0): Generator<[number, number]> {
   const seen = new Set<number>();
   for (const r of ranges) {
-    for (let row = r.r1; row <= Math.min(r.r2, lastRow); row++) {
-      for (let col = r.c1; col <= Math.min(r.c2, lastCol); col++) {
+    const whole = cutToUse(r, empties);
+    const r2 = whole ? Math.min(r.r2, lastRow) : r.r2, c2 = whole ? Math.min(r.c2, lastCol) : r.c2;
+    for (let row = r.r1; row <= r2; row++) {
+      for (let col = r.c1; col <= c2; col++) {
         const k = keyOf(row, col);
         if (seen.has(k)) continue;
         seen.add(k);
@@ -183,14 +209,65 @@ function* cellsOf(ranges: Range[], lastRow: number, lastCol: number): Generator<
 }
 
 /**
+ * The look a rule gives every empty cell alike, or null when it gives an empty cell none (or, for
+ * a formula rule, when that depends on the cell): Empty Cells, "does not contain" and a Cell Value
+ * rule an empty cell passes (an empty cell counts as 0).
+ */
+export function emptyCellLookOf(rule: CfRule): CfLook | null {
+  switch (rule.kind) {
+    case 'blank': return rule.not ? null : rule.look;
+    case 'text': return rule.op === 'notContains' && rule.text !== '' ? rule.look : null;
+    case 'cells': return passesOp(null, rule.op, rule.value, rule.value2) ? rule.look : null;
+    default: return null;
+  }
+}
+
+/**
+ * Whether some rule can mark empty cells on a range workOutLooks cuts to the cells in use (whole
+ * rows and columns, and very large ranges): then the empty cells past them are emptyCellLook's.
+ */
+export function marksEmptyCellsPastUse(rules: CondFormat[]): boolean {
+  return rules.some((cf) => (cf.rule.kind === 'formula' ? cf.ranges.some((r) => cutToUse(r, EMPTY_CELLS_FORMULA)) : emptyCellLookOf(cf.rule) && cf.ranges.some((r) => cutToUse(r, EMPTY_CELLS_CHEAP))));
+}
+
+/**
+ * What the rules do to an empty cell past the cells in use (its row past `lastRow` or its column
+ * past `lastCol`), as workOutLooks would if it went on to the end of the sheet: so a rule on whole
+ * columns shades the empty cells all the way down, as in Excel, while only the cells drawn are
+ * worked out (a formula rule's formula too, for each cell drawn).
+ */
+export function emptyCellLook(rules: CondFormat[], host: CfHost, row: number, col: number): CellLook | undefined {
+  let out: CellLook | undefined;
+  for (const cf of rules) {
+    if (!cf.ranges.some((r) => inRange(r, row, col))) continue;
+    const rule = cf.rule;
+    let look: CellLook | null;
+    if (rule.kind === 'formula') {
+      const home = { row: Math.min(...cf.ranges.map((r) => r.r1)), col: Math.min(...cf.ranges.map((r) => r.c1)) };
+      look = truthy(host.formulaAt(rule.formula, home, row, col)) ? rule.look : null;
+    } else look = emptyCellLookOf(rule);
+    if (!look) continue;
+    // earlier rules win where both set the same thing, as in workOutLooks
+    const merged: CellLook = { ...look };
+    if (out) for (const [name, v] of Object.entries(out)) if (v !== undefined) (merged as Record<string, unknown>)[name] = v;
+    out = merged;
+    if (cf.stop) break;
+  }
+  return out;
+}
+
+/**
  * What every rule does to every cell, worked out once for the sheet's values. Keyed by cell.
- * `lastRow` and `lastCol` bound the cells in use (rules on whole columns stop there).
+ * `lastRow` and `lastCol` bound the cells in use (rules on whole columns stop there; the empty
+ * cells past them are emptyCellLook's).
  */
 export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number, lastCol: number): Map<number, CellLook> {
   const out = new Map<number, CellLook>();
   const stopped = new Set<number>();
   for (const cf of rules) {
-    const cells = [...cellsOf(cf.ranges, lastRow, lastCol)];
+    const rule0 = cf.rule;
+    const empties = emptyCellLookOf(rule0) ? EMPTY_CELLS_CHEAP : rule0.kind === 'formula' ? EMPTY_CELLS_FORMULA : 0;
+    const cells = [...cellsOf(cf.ranges, lastRow, lastCol, empties)];
     if (!cells.length) continue;
     const values = cells.map(([r, c]) => host.value(r, c));
     const nums = values.map(numOf);
@@ -285,8 +362,11 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
       const look = lookFor(i);
       if (!look) return;
       const had = out.get(k);
-      // earlier rules win where both set the same thing
-      out.set(k, had ? { ...look, ...had } : { ...look });
+      // earlier rules win where both set the same thing (a thing an earlier rule left unset,
+      // such as a data bar's hideValue with Show Bar Only off, doesn't take a later rule's)
+      const merged: CellLook = { ...look };
+      if (had) for (const [name, v] of Object.entries(had)) if (v !== undefined) (merged as Record<string, unknown>)[name] = v;
+      out.set(k, merged);
       if (cf.stop) stopped.add(k);
     });
   }
@@ -300,14 +380,13 @@ export function rulesAt(rules: CondFormat[], row: number, col: number): CondForm
 
 // ---------------------------------------------------------------- ready-made rules, as Excel offers them
 
-/** Excel's ready-made highlight looks. */
+/** Excel's ready-made highlight formats, by Excel's names (a red border isn't one of the things a rule can set here). */
 export const PRESET_LOOKS: { name: string; look: CfLook }[] = [
-  { name: 'Light red fill with dark red text', look: { fill: '#ffc7ce', color: '#9c0006' } },
-  { name: 'Yellow fill with dark yellow text', look: { fill: '#ffeb9c', color: '#9c5700' } },
-  { name: 'Green fill with dark green text', look: { fill: '#c6efce', color: '#006100' } },
-  { name: 'Light red fill', look: { fill: '#ffc7ce' } },
-  { name: 'Red text', look: { color: '#9c0006' } },
-  { name: 'Red border-free bold text', look: { color: '#c00000', bold: true } },
+  { name: 'Light Red Fill with Dark Red Text', look: { fill: '#ffc7ce', color: '#9c0006' } },
+  { name: 'Yellow Fill with Dark Yellow Text', look: { fill: '#ffeb9c', color: '#9c5700' } },
+  { name: 'Green Fill with Dark Green Text', look: { fill: '#c6efce', color: '#006100' } },
+  { name: 'Light Red Fill', look: { fill: '#ffc7ce' } },
+  { name: 'Red Text', look: { color: '#9c0006' } },
 ];
 
 /** Excel's ready-made colour scales (low, middle, high). */

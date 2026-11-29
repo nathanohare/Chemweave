@@ -10,7 +10,7 @@
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, generalFitting } from '../sheet/numfmt';
-import { readTyped, isError, CellError, maxOf, minOf } from '../sheet/values';
+import { readTyped, isError, CellError } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { RichInput } from './rich-input';
@@ -33,9 +33,10 @@ import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/pag
 import { defaultPaper } from '../print-layout';
 import { BRUSH } from '../editor/cursors';
 import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
-import { SparklineGroup, sparkShape, sparkSource, sparklineAt } from '../sheet/sparklines';
+import { SparklineGroup, sparkShape, sparkSource, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
+import { MAX_CELLS, lastLine } from './sheet-lines';
 
 /** The row numbers' width and the column letters' height (when shown). */
 const HEAD_W = 44;
@@ -188,16 +189,42 @@ type Drag =
   | { kind: 'object'; pointer: number; id: number; how: Handle; x0: number; y0: number; orig: SheetObject; moved: boolean };
 
 type Handle = 'move' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'start' | 'end';
+/** A box on the grid, in pixels. */
+export interface TintBox { x: number; y: number; w: number; h: number }
+
+/**
+ * The boxes that make up `outer` without `hole` (up to four, none empty), so a selection's tint can
+ * be drawn round the active cell and leave it untinted. A hole that is not inside `outer` is
+ * clipped to it; one that misses it leaves `outer` whole.
+ */
+export function tintPieces(outer: TintBox, hole: TintBox): TintBox[] {
+  const hx1 = Math.max(outer.x, hole.x), hy1 = Math.max(outer.y, hole.y);
+  const hx2 = Math.min(outer.x + outer.w, hole.x + hole.w), hy2 = Math.min(outer.y + outer.h, hole.y + hole.h);
+  if (hx2 <= hx1 || hy2 <= hy1) return outer.w > 0 && outer.h > 0 ? [outer] : [];
+  const out: TintBox[] = [
+    { x: outer.x, y: outer.y, w: outer.w, h: hy1 - outer.y }, // above the hole
+    { x: outer.x, y: hy2, w: outer.w, h: outer.y + outer.h - hy2 }, // below it
+    { x: outer.x, y: hy1, w: hx1 - outer.x, h: hy2 - hy1 }, // left of it
+    { x: hx2, y: hy1, w: outer.x + outer.w - hx2, h: hy2 - hy1 }, // right of it
+  ];
+  return out.filter((b) => b.w > 0 && b.h > 0);
+}
+
 /** Anything floating over the cells: a corner cell and offset, and a size, in pixels at 100%. */
 type Floating = { at: Chart['at']; w: number; h: number };
 
 const HANDLE = 7;
 
+/** How far down and across a selection reaches, for how much of the sheet is laid out: a whole column or row counts by its active cell. */
+function selReach(sel: { range: Range; active: Cursor }): { r: number; c: number } {
+  return { r: sel.range.r2 >= MAX_ROWS - 1 ? sel.active.r : sel.range.r2, c: sel.range.c2 >= MAX_COLS - 1 ? sel.active.c : sel.range.c2 };
+}
+
 export class SheetView {
   wb: Workbook | null = null;
   zoom = 1;
   /** The cell being typed in, if any. 'enter': arrows finish typing (Excel's Enter mode); 'edit': arrows move in the text. */
-  editing: { r: number; c: number; mode: 'enter' | 'edit'; original: string; runs?: TextRun[] } | null = null;
+  editing: { r: number; c: number; mode: 'enter' | 'edit'; original: string; runs?: TextRun[]; /** The sheet it is typed on (what is typed goes there, whichever sheet shows when it is finished). */ sheet: Sheet } | null = null;
   /** Format Painter, while the brush is held (set by the app): called when a click or drag has picked the cells to paint. */
   painter: (() => void) | null = null;
   /** Cells copied (shown with a dashed border until Esc or the next edit). */
@@ -218,6 +245,8 @@ export class SheetView {
   private cols!: Axis;
   private metricsKey = '';
   private extentRows = 200;
+  /** The cell last scrolled to, which the layout makes room for (until the selection changes). */
+  private revealed = { r: 0, c: 0 };
   private extentCols = 40;
   private queued = false;
   private drag: Drag | null = null;
@@ -256,6 +285,8 @@ export class SheetView {
   private alerting = false;
   /** How far the upper and left panes of a split window are scrolled (pixels on the sheet), by sheet. */
   private paneScroll = new Map<Sheet, { top: number; left: number }>();
+  /** Each sheet's frozen panes when last laid out, and where on the sheet they started (see layout). */
+  private frozenSeen = new WeakMap<Sheet, { frozen: Sheet['frozen']; FY: number; FX: number }>();
   /** The width of the row numbers and the height of the column letters, with the outline's buttons beside them (0 when hidden). */
   private HW = HEAD_W;
   private HH = HEAD_H;
@@ -315,6 +346,7 @@ export class SheetView {
     this.scroller.addEventListener('pointermove', (e) => this.onMove(e));
     this.scroller.addEventListener('pointerleave', () => this.setHovered(null));
     this.scroller.addEventListener('pointerup', (e) => this.onUp(e));
+    this.scroller.addEventListener('pointercancel', (e) => this.onCancel(e));
     this.scroller.addEventListener('dblclick', (e) => this.onDouble(e));
     this.scroller.addEventListener('contextmenu', (e) => this.onContext(e));
     this.scroller.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
@@ -363,6 +395,11 @@ export class SheetView {
       this.zoom = 1;
     }
     this.metricsKey = '';
+    // (what an earlier workbook's selection made room for isn't kept)
+    this.extentRows = 200;
+    this.extentCols = 40;
+    this.revealed = { r: 0, c: 0 };
+    this.autoDrag = null;
     this.renderTabs();
     this.restoreScroll();
     this.render();
@@ -398,6 +435,8 @@ export class SheetView {
     const wb = this.wb;
     if (!wb || i < 0 || i >= wb.sheets.length || i === wb.active) return;
     this.commitEdit();
+    // typing that broke its cell's rule stays until its alert is answered
+    if (this.editing) return;
     this.chartSel = null;
     this.saveScroll();
     wb.active = i;
@@ -415,6 +454,13 @@ export class SheetView {
 
   private restoreScroll(): void {
     const p = this.sheet ? this.scrolls.get(this.sheet) : null;
+    // room for the place scrolled to (rows are at least as tall as the standard row, so this is enough)
+    // (and for the rows and columns above and left of panes frozen further in, out of sight)
+    if (p) {
+      const f = this.sheet!.frozen;
+      this.extentRows = Math.min(MAX_ROWS, Math.max(this.extentRows, Math.ceil(p.y / (DEFAULT_ROW_H * this.zoom)) + (f.rows ? f.top ?? 0 : 0) + 60));
+      this.extentCols = Math.min(MAX_COLS, Math.max(this.extentCols, Math.ceil(p.x / (DEFAULT_COL_W * this.zoom)) + (f.cols ? f.left ?? 0 : 0) + 12));
+    }
     this.layout();
     this.scroller.scrollLeft = p?.x ?? 0;
     this.scroller.scrollTop = p?.y ?? 0;
@@ -429,37 +475,68 @@ export class SheetView {
 
   // ---------------------------------------------------------------- sizes and positions
 
+  /**
+   * While a column's or row's border is dragged, the heights the other columns' cells need don't
+   * change: they are worked out once (`base`), and only the dragged column's cells are measured
+   * again for each step.
+   */
+  private autoDrag: { sheet: Sheet; edits: number; col: number; base: Map<number, number>; keys: number[] } | null = null;
+
+  /** The height one cell needs (0 when the standard height does). */
+  private cellAutoHeight(s: Sheet, row: number, col: number, c: { structure?: Structure; input?: string }): number {
+    const style = s.styleAt(row, col);
+    let h = 0;
+    if (c.structure) {
+      // a structure in a column narrower than it shrinks, and needs less height
+      h = structureHeight(this.host.structureBox(c.structure), s.colWidths.get(col) ?? DEFAULT_COL_W);
+    } else if (style?.wrap && c.input) {
+      // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
+      if (s.mergeAt(row, col)) return 0;
+      const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * PAD;
+      const lines = this.wrapLines(s.shownText(row, col), this.font(style, 1), w).length;
+      h = lines * this.lineHeight(style) + 6;
+    } else if (style?.rotate && c.input) {
+      if (s.mergeAt(row, col)) return 0;
+      // turned text: as tall as it reaches
+      const text = s.shownText(row, col);
+      const lh = this.lineHeight(style);
+      if (style.rotate === 255) h = [...text].length * lh + 6;
+      else {
+        const a = (style.rotate * Math.PI) / 180;
+        h = Math.abs(this.textWidth(text, this.font(style, 1)) * Math.sin(a)) + Math.abs(lh * Math.cos(a)) + 6;
+      }
+    } else if (style?.size && style.size > CELL_SIZE) {
+      h = this.lineHeight(style) + 6;
+    }
+    return h;
+  }
+
   /** The height a row needs for its structures and wrapped text (null: the standard height). */
   autoHeights(s: Sheet): Map<number, number> {
     const out = new Map<number, number>();
-    for (const [k, c] of s.cells) {
-      const row = rowOf(k), col = colOf(k);
-      let h = 0;
-      const style = s.styleAt(row, col);
-      if (c.structure) {
-        // a structure in a column narrower than it shrinks, and needs less height
-        h = structureHeight(this.host.structureBox(c.structure), s.colWidths.get(col) ?? DEFAULT_COL_W);
-      } else if (style?.wrap && c.input) {
-        const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * PAD;
-        const lines = this.wrapLines(s.shownText(row, col), this.font(style, 1), w).length;
-        h = lines * this.lineHeight(style) + 6;
-      } else if (style?.rotate && c.input) {
-        // turned text: as tall as it reaches
-        const text = s.shownText(row, col);
-        const lh = this.lineHeight(style);
-        if (style.rotate === 255) h = [...text].length * lh + 6;
-        else {
-          const a = (style.rotate * Math.PI) / 180;
-          h = Math.abs(this.textWidth(text, this.font(style, 1)) * Math.sin(a)) + Math.abs(lh * Math.cos(a)) + 6;
-        }
-      } else if (style?.size && style.size > CELL_SIZE) {
-        h = this.lineHeight(style) + 6;
-      }
-      if (h > DEFAULT_ROW_H) out.set(row, Math.min(MAX_AUTO_ROW, Math.max(out.get(row) ?? 0, Math.ceil(h))));
+    const add = (row: number, h: number) => { if (h > DEFAULT_ROW_H) out.set(row, Math.min(MAX_AUTO_ROW, Math.max(out.get(row) ?? 0, Math.ceil(h)))); };
+    const d = this.autoDrag;
+    if (d && d.sheet === s && d.edits === this.wb!.edits) {
+      for (const [r, h] of d.base) out.set(r, h);
+      for (const k of d.keys) { const c = s.cells.get(k); if (c) add(rowOf(k), this.cellAutoHeight(s, rowOf(k), colOf(k), c)); }
+    } else {
+      for (const [k, c] of s.cells) add(rowOf(k), this.cellAutoHeight(s, rowOf(k), colOf(k), c));
     }
     // rows Excel fitted itself, where nothing here fits them
     for (const [r, px] of s.fittedRows) if (!out.has(r)) out.set(r, px);
     return out;
+  }
+
+  /** A border is being dragged (`col`: the column whose width changes, or -1 for a row, which changes nothing here): remember what the other cells need. */
+  private startAutoDrag(s: Sheet, col: number): void {
+    const base = new Map<number, number>();
+    const keys: number[] = [];
+    for (const [k, c] of s.cells) {
+      if (colOf(k) === col) { keys.push(k); continue; }
+      const h = this.cellAutoHeight(s, rowOf(k), colOf(k), c);
+      if (h > DEFAULT_ROW_H) base.set(rowOf(k), Math.min(MAX_AUTO_ROW, Math.max(base.get(rowOf(k)) ?? 0, Math.ceil(h))));
+    }
+    this.autoDrag = { sheet: s, edits: this.wb!.edits, col, base, keys };
   }
 
   private lineHeight(style: CellStyle | undefined): number {
@@ -474,9 +551,10 @@ export class SheetView {
     if (key === this.metricsKey) return;
     this.metricsKey = key;
     const z = this.zoom;
-    const sel = this.sel;
-    this.extentRows = Math.max(this.extentRows, s.lastRow + 60, sel.range.r2 + 30);
-    this.extentCols = Math.max(this.extentCols, s.lastCol + 12, sel.range.c2 + 8);
+    // room for what is in use, selected, scrolled to or in view; what an earlier trip far down or across made room for goes again
+    const need = this.needed(s);
+    this.extentRows = this.extentRows > need.r + 5000 ? need.r : Math.max(this.extentRows, need.r);
+    this.extentCols = this.extentCols > need.c + 200 ? need.c : Math.max(this.extentCols, need.c);
     const auto = this.autoHeights(s);
     // the row numbers and column letters (unless hidden), and the outline's buttons beside them
     const heads = s.viewOpts?.headings !== false;
@@ -506,9 +584,19 @@ export class SheetView {
     this.cols = new Axis(nc, colSize, DEFAULT_COL_W * z, pg ? gaps(pg.colStarts, colSize, pg.paperW, pg.margins.left, pg.margins.right) : undefined);
     this.cols.limit = MAX_COLS;
     // a split window's lower pane is shorter, so it scrolls that much further
-    const { x0, y0 } = this.frozen();
-    this.spacer.style.width = `${x0 + this.cols.total}px`;
-    this.spacer.style.height = `${y0 + this.rows.total}px`;
+    // (frozen from a row further down: the rows above it are out of sight, so the window scrolls that much less)
+    const { x0, y0, FX, FY } = this.frozen();
+    this.spacer.style.width = `${x0 + this.cols.total - FX}px`;
+    this.spacer.style.height = `${y0 + this.rows.total - FY}px`;
+    // panes frozen from another row or column (Freeze Panes, Unfreeze Panes, their Undo and Redo):
+    // scrolled by the difference, so the cells below and right of the frozen part stay where they were
+    const seen = this.frozenSeen.get(s);
+    if (seen && seen.frozen !== s.frozen && !this.pageGrid) {
+      const sc = this.scroller;
+      if (seen.FY !== FY) sc.scrollTop = Math.max(0, sc.scrollTop + seen.FY - FY);
+      if (seen.FX !== FX) sc.scrollLeft = Math.max(0, sc.scrollLeft + seen.FX - FX);
+    }
+    this.frozenSeen.set(s, { frozen: s.frozen, FY, FX });
   }
 
   /** Page Layout view: pages cut from the paper size, margins and page breaks (at 100%, as the cells show). */
@@ -538,12 +626,32 @@ export class SheetView {
     };
   }
 
-  /** Scrolling near the end makes more rows and columns. */
+  /**
+   * How many rows and columns the grid needs now: those in use, those the selection reaches (a
+   * whole column, row or sheet counts by its active cell: the million rows beyond aren't laid
+   * out), the cell last scrolled to and the place in view.
+   */
+  private needed(s: Sheet): { r: number; c: number } {
+    const reach = selReach(this.sel), sc = this.scroller;
+    // (panes frozen from a row further down: the window shows that much further down)
+    const { FY, FX } = this.frozen();
+    return {
+      r: Math.min(MAX_ROWS, Math.max(s.lastRow + 60, reach.r + 30, this.revealed.r + 30, this.rows.at(sc.scrollTop + FY + sc.clientHeight) + 60)),
+      c: Math.min(MAX_COLS, Math.max(s.lastCol + 12, reach.c + 8, this.revealed.c + 8, this.cols.at(sc.scrollLeft + FX + sc.clientWidth) + 12)),
+    };
+  }
+
+  /** Scrolling near the end makes more rows and columns; back near the start, a trip far down or across is let go. */
   private growExtent(): void {
     const sc = this.scroller;
     let grew = false;
-    if (sc.scrollTop + sc.clientHeight > this.rows.total - 200 && this.extentRows < MAX_ROWS) { this.extentRows += 500; grew = true; }
-    if (sc.scrollLeft + sc.clientWidth > this.cols.total - 200 && this.extentCols < MAX_COLS) { this.extentCols += 20; grew = true; }
+    const { FY, FX } = this.sheet ? this.frozen() : { FY: 0, FX: 0 };
+    if (sc.scrollTop + FY + sc.clientHeight > this.rows.total - 200 && this.extentRows < MAX_ROWS) { this.extentRows += 500; grew = true; }
+    if (sc.scrollLeft + FX + sc.clientWidth > this.cols.total - 200 && this.extentCols < MAX_COLS) { this.extentCols += 20; grew = true; }
+    if (!grew && this.sheet) {
+      const need = this.needed(this.sheet);
+      grew = this.extentRows > need.r + 5000 || this.extentCols > need.c + 200;
+    }
     if (grew) { this.metricsKey = ''; this.layout(); }
   }
 
@@ -559,21 +667,25 @@ export class SheetView {
   }
 
   /**
-   * Where the panes are. Frozen rows and columns (fr, fc; FH, FW pixels) don't scroll. A split
-   * window's upper and left panes (SH, SW pixels) scroll on their own. x0 and y0 are where the
-   * part that scrolls with the scroll bars starts on the screen, before frozen rows and columns.
+   * Where the panes are. Frozen rows and columns (ft to fr − 1 and fl to fc − 1; FH, FW pixels)
+   * don't scroll; FY and FX are where on the sheet they start (the rows and columns before them
+   * are out of sight, as when Excel freezes panes on a sheet scrolled down). A split window's upper
+   * and left panes (SH, SW pixels) scroll on their own. x0 and y0 are where the part that scrolls
+   * with the scroll bars starts on the screen, before frozen rows and columns.
    */
-  private frozen(): { fr: number; fc: number; FH: number; FW: number; SH: number; SW: number; x0: number; y0: number } {
+  private frozen(): { fr: number; fc: number; ft: number; fl: number; FH: number; FW: number; FY: number; FX: number; SH: number; SW: number; x0: number; y0: number } {
     const s = this.sheet!;
     // Page Layout view has no frozen or split panes (as in Excel)
     const paged = s.viewOpts?.layout === 'pageLayout';
     const fr = paged ? 0 : s.frozen.rows, fc = paged ? 0 : s.frozen.cols;
+    const ft = fr ? Math.min(s.frozen.top ?? 0, fr - 1) : 0, fl = fc ? Math.min(s.frozen.left ?? 0, fc - 1) : 0;
+    const FY = this.rows.pos(ft), FX = this.cols.pos(fl);
     const sp = !fr && !fc && !paged ? s.split : null;
     const vw = this.scroller.clientWidth || 800, vh = this.scroller.clientHeight || 600;
     // a split pane takes the height of its rows, but leaves room for the pane below it
     const SH = sp?.rows ? Math.max(8, Math.min(this.rows.pos(sp.rows), vh - this.HH - 60)) : 0;
     const SW = sp?.cols ? Math.max(8, Math.min(this.cols.pos(sp.cols), vw - this.HW - 60)) : 0;
-    return { fr, fc, FH: this.rows.pos(fr), FW: this.cols.pos(fc), SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
+    return { fr, fc, ft, fl, FH: this.rows.pos(fr) - FY, FW: this.cols.pos(fc) - FX, FY, FX, SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
   }
 
   /** How far a split window's upper and left panes are scrolled. */
@@ -588,7 +700,7 @@ export class SheetView {
   private regions(): Region[] {
     const vw = this.scroller.clientWidth, vh = this.scroller.clientHeight;
     const sx = this.scroller.scrollLeft, sy = this.scroller.scrollTop;
-    const { fr, fc, FH, FW, SH, SW, x0, y0 } = this.frozen();
+    const { fr, fc, ft, fl, FH, FW, FY, FX, SH, SW, x0, y0 } = this.frozen();
     const make = (x: number, y: number, w: number, h: number, ox: number, oy: number, rowsFrom: number, rowsTo: number | null, colsFrom: number, colsTo: number | null): Region => {
       const r1 = rowsTo === null ? this.rows.at(oy) : rowsFrom;
       const r2 = rowsTo === null ? this.rows.at(oy + h) : rowsTo;
@@ -598,10 +710,10 @@ export class SheetView {
     };
     const out: Region[] = [];
     const mainW = Math.max(0, vw - x0 - FW), mainH = Math.max(0, vh - y0 - FH);
-    out.push(make(x0 + FW, y0 + FH, mainW, mainH, FW + sx, FH + sy, fr, null, fc, null));
-    if (fr) out.push(make(x0 + FW, y0, mainW, FH, FW + sx, 0, 0, fr - 1, fc, null));
-    if (fc) out.push(make(x0, y0 + FH, FW, mainH, 0, FH + sy, fr, null, 0, fc - 1));
-    if (fr && fc) out.push(make(x0, y0, FW, FH, 0, 0, 0, fr - 1, 0, fc - 1));
+    out.push(make(x0 + FW, y0 + FH, mainW, mainH, FX + FW + sx, FY + FH + sy, fr, null, fc, null));
+    if (fr) out.push(make(x0 + FW, y0, mainW, FH, FX + FW + sx, FY, ft, fr - 1, fc, null));
+    if (fc) out.push(make(x0, y0 + FH, FW, mainH, FX, FY + FH + sy, fr, null, fl, fc - 1));
+    if (fr && fc) out.push(make(x0, y0, FW, FH, FX, FY, ft, fr - 1, fl, fc - 1));
     // a split: panes in a row scroll up and down together, panes in a column across together
     if (SH || SW) {
       const p = this.panes();
@@ -657,17 +769,20 @@ export class SheetView {
 
   /** Scroll so a cell can be seen. */
   reveal(r: number, c: number): void {
+    // (room for the place scrolled to: a selection run to the end of the sheet still scrolls there)
+    this.revealed = { r: Math.max(this.revealed.r, r), c: Math.max(this.revealed.c, c) };
+    if (r + 30 > this.extentRows || c + 8 > this.extentCols) this.metricsKey = '';
     this.layout();
-    const { fr, fc, FH, FW, x0, y0 } = this.frozen();
+    const { fr, fc, FH, FW, FY, FX, x0, y0 } = this.frozen();
     const sc = this.scroller;
     const vw = sc.clientWidth - x0 - FW, vh = sc.clientHeight - y0 - FH;
     if (r >= fr) {
-      const top = this.rows.pos(r) - FH, bottom = this.rows.pos(r + 1) - FH;
+      const top = this.rows.pos(r) - FH - FY, bottom = this.rows.pos(r + 1) - FH - FY;
       if (top < sc.scrollTop) sc.scrollTop = top;
       else if (bottom > sc.scrollTop + vh) sc.scrollTop = Math.min(top, bottom - vh);
     }
     if (c >= fc) {
-      const left = this.cols.pos(c) - FW, right = this.cols.pos(c + 1) - FW;
+      const left = this.cols.pos(c) - FW - FX, right = this.cols.pos(c + 1) - FW - FX;
       if (left < sc.scrollLeft) sc.scrollLeft = left;
       else if (right > sc.scrollLeft + vw) sc.scrollLeft = Math.min(left, right - vw);
     }
@@ -787,11 +902,11 @@ export class SheetView {
   /** Where a chart (or a picture, shape or text box) is on the screen (view coordinates). */
   chartBox(c: Floating): Box {
     this.layout();
-    const { fr, fc, x0, y0 } = this.frozen();
+    const { fr, fc, FX, FY, x0, y0 } = this.frozen();
     const z = this.zoom;
     // (in a split window, charts show in the lower right pane)
-    const x = (c.at.col < fc ? this.HW : x0 - this.scroller.scrollLeft) + this.cols.pos(c.at.col) + c.at.dx * z;
-    const y = (c.at.row < fr ? this.HH : y0 - this.scroller.scrollTop) + this.rows.pos(c.at.row) + c.at.dy * z;
+    const x = (c.at.col < fc ? this.HW : x0 - this.scroller.scrollLeft) - FX + this.cols.pos(c.at.col) + c.at.dx * z;
+    const y = (c.at.row < fr ? this.HH : y0 - this.scroller.scrollTop) - FY + this.rows.pos(c.at.row) + c.at.dy * z;
     return { x, y, w: c.w * z, h: c.h * z };
   }
 
@@ -910,7 +1025,7 @@ export class SheetView {
     const to = drawn ? hitPart(drawn.hits, (x - box.x) / this.zoom, (y - box.y) / this.zoom)?.drill : undefined;
     if (!to) return;
     const { path: _from, ...closed } = c;
-    const label = c.kind === 'decomp' ? (to.length ? 'Expand tree' : 'Collapse tree') : to.length > (c.path?.length ?? 0) ? 'Drill down' : 'Drill up';
+    const label = c.kind === 'decomp' ? (to.length ? 'Expand Tree' : 'Collapse Tree') : to.length > (c.path?.length ?? 0) ? 'Drill Down' : 'Drill Up';
     this.replaceChart(to.length ? { ...closed, path: to } : closed, label);
   }
 
@@ -920,10 +1035,10 @@ export class SheetView {
     if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
     d.moved = true;
     const box = this.chartBox(o);
-    const { fr, fc, x0, y0 } = this.frozen();
+    const { fr, fc, FX, FY, x0, y0 } = this.frozen();
     const toSheet = (vx: number, vy: number) => ({
-      x: o.at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft,
-      y: o.at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop,
+      x: FX + (o.at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft),
+      y: FY + (o.at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop),
     });
     let next: Chart;
     if (d.how === 'label') {
@@ -979,9 +1094,9 @@ export class SheetView {
       e.preventDefault();
       const step = e.shiftKey ? 10 : 1;
       const b = this.chartBox(c);
-      const { fr, fc, x0, y0 } = this.frozen();
-      const sx = (c.at.col < fc ? b.x - this.HW : b.x - x0 + this.scroller.scrollLeft) + arrows[k][0] * step * this.zoom;
-      const sy = (c.at.row < fr ? b.y - this.HH : b.y - y0 + this.scroller.scrollTop) + arrows[k][1] * step * this.zoom;
+      const { fr, fc, FX, FY, x0, y0 } = this.frozen();
+      const sx = FX + (c.at.col < fc ? b.x - this.HW : b.x - x0 + this.scroller.scrollLeft) + arrows[k][0] * step * this.zoom;
+      const sy = FY + (c.at.row < fr ? b.y - this.HH : b.y - y0 + this.scroller.scrollTop) + arrows[k][1] * step * this.zoom;
       this.replaceChart({ ...c, at: this.anchorAt(sx, sy) }, 'Move chart');
       return true;
     }
@@ -1155,8 +1270,8 @@ export class SheetView {
 
   /** A view point as a point on the sheet (pixels at this zoom), for an object at `at`. */
   private toSheet(at: Chart['at'], vx: number, vy: number): { x: number; y: number } {
-    const { fr, fc, x0, y0 } = this.frozen();
-    return { x: at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft, y: at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop };
+    const { fr, fc, FX, FY, x0, y0 } = this.frozen();
+    return { x: FX + (at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft), y: FY + (at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop) };
   }
 
   private dragObject(d: Extract<Drag, { kind: 'object' }>, x: number, y: number, shift: boolean): void {
@@ -1402,14 +1517,28 @@ export class SheetView {
     // merged blocks in view
     const merges = s.merges.filter((m) => m.r2 >= g.r1 && m.r1 <= g.r2 && m.c2 >= g.c1 && m.c1 <= g.c2);
     const inMerge = (r: number, c: number) => merges.find((m) => inRange(m, r, c));
-    // cells: fills, then contents, then borders on top
+    // cells: fills, then contents (text that runs over empty cells shows over their fills), then borders on top
     const filter = s.filter;
     const filterRow = filter ? filter.range.r1 : -1;
     const drawn = new Set<Range>();
     const borders: (() => void)[] = [];
+    const contents: (() => void)[] = [];
     for (let r = g.r1; r <= g.r2; r++) {
       if (s.hiddenRows.has(r)) continue;
       let spillUntil = -1;
+      // text that runs on from a cell left of this part (scrolled out of view, or in the frozen columns beside it) into the empty cells in it
+      const reach = g.c1 === g.clo && g.clo > 0 && this.scroller.scrollLeft === 0 ? 0 : g.clo;
+      for (let c0 = g.c1 - 1; c0 >= Math.max(reach, g.c1 - 60); c0--) {
+        if (s.hiddenCols.has(c0)) continue;
+        const nv = s.values.get(keyOf(r, c0));
+        const here = s.cell(r, c0);
+        if ((nv === undefined || nv === null || nv === '') && !here?.structure && !s.mergeAt(r, c0)) continue;
+        if (typeof nv === 'string' && !here?.structure && !s.mergeAt(r, c0) && !s.condLook(r, c0)?.hideValue) {
+          const x0 = X(c0), y0 = Y(r), w0 = this.cols.size(c0), h0 = this.rows.size(r);
+          contents.push(() => this.drawText(r, c0, x0, y0, w0, h0, s.shownStyleAt(r, c0), g, X));
+        }
+        break;
+      }
       for (let c = g.c1; c <= g.c2; c++) {
         if (s.hiddenCols.has(c)) continue;
         const m = inMerge(r, c);
@@ -1438,6 +1567,7 @@ export class SheetView {
           const sp = sparklineAt(s.sparklines, rr, cc);
           if (sp) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
         }
+        contents.push(() => {
         if (cell?.structure) this.drawStructure(cell.structure, x, y, w, h, style, budget);
         else if (look?.hideValue) { /* only the bar or icon shows */ }
         else if (v !== undefined && v !== null && v !== '' && c > spillUntil) {
@@ -1477,8 +1607,10 @@ export class SheetView {
           ctx.fill();
         }
         if (rr === filterRow && filter && cc >= filter.range.c1 && cc <= filter.range.c2) this.drawFilterButton(x, y, w, h, cc in filter.conditions);
+        });
       }
     }
+    for (const f of contents) f();
     for (const b of borders) b();
     if (pg) ctx.restore();
     // the copied cells
@@ -1611,10 +1743,7 @@ export class SheetView {
       });
       c.values.set(g, values);
       const all = values.flat().filter((v): v is number => v !== null);
-      c.limits.set(g, {
-        min: typeof g.minAxis === 'number' ? g.minAxis : g.minAxis === 'group' && all.length ? minOf(all, g.kind === 'column' ? 0 : Infinity) : undefined,
-        max: typeof g.maxAxis === 'number' ? g.maxAxis : g.maxAxis === 'group' && all.length ? maxOf(all) : undefined,
-      });
+      c.limits.set(g, groupLimits(g, all));
     }
     return { values, ...c.limits.get(g) };
   }
@@ -1624,7 +1753,7 @@ export class SheetView {
     const { values, min, max } = this.sparkValues(s, g);
     const vals = values[g.items.findIndex((i) => i.row === it.row && i.col === it.col)] ?? [];
     const nums = vals.filter((v): v is number => v !== null);
-    const lim = min !== undefined || max !== undefined ? { min: min ?? minOf(nums), max: max ?? maxOf(nums) } : undefined;
+    const lim = sparkLimits(g, nums, { min, max });
     const shape = sparkShape(g, vals, w - 2, h - 2, lim);
     const ctx = this.ctx;
     ctx.save();
@@ -1831,13 +1960,19 @@ export class SheetView {
     const { x: dx, y: dy, w: dw, h: dh } = p;
     const scale = p.k * (window.devicePixelRatio || 1);
     let pic = this.host.structureBitmap(st, scale);
+    let tried = false;
     if (!pic && budget.n > 0) {
       budget.n--;
+      tried = true;
       pic = this.host.structureBitmap(st, -scale); // negative: make it now
     }
     if (pic) this.ctx.drawImage(pic, dx, dy, dw, dh);
     else {
-      this.pendingPictures = true;
+      // left for a later frame only when this frame's budget ran out: one that can't be made isn't
+      // tried again every frame, and gives its turn back (failing costs nothing) so it can't keep
+      // the pictures after it from being made
+      if (tried) budget.n++;
+      else this.pendingPictures = true;
       this.ctx.fillStyle = '#f3f4f6';
       this.ctx.fillRect(dx, dy, dw, dh);
     }
@@ -1931,9 +2066,14 @@ export class SheetView {
         cc++;
       }
       if (last > c) {
-        // hide the grid lines under the text
-        ctx.fillStyle = style?.fill ?? '#ffffff';
-        ctx.fillRect(x + w - 2, y, clipW - w, h - 1);
+        // hide the grid lines under the text (the cells it runs over keep their own fills)
+        for (let k = c + 1; k <= last; k++) {
+          if (s.hiddenCols.has(k) || s.shownStyleAt(r, k)?.fill) continue;
+          // a sparkline, bar or icon in an empty cell was drawn before the text: keep it
+          if ((s.sparklines.length && sparklineAt(s.sparklines, r, k)) || s.condLook(r, k)?.bar || s.condLook(r, k)?.icon) continue;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(X(k) - 1, y, X(k + 1) - X(k), h - 1);
+        }
         ctx.fillStyle = shown.color ?? style?.color ?? '#000000';
       }
     }
@@ -2077,17 +2217,13 @@ export class SheetView {
     }
     const one = !sel.more?.length && (range.r1 === range.r2 && range.c1 === range.c2 || !!(s.mergeAt(sel.active.r, sel.active.c) && sameRange(s.mergeAt(sel.active.r, sel.active.c)!, range)));
     if (!one) {
+      // the active cell (or its merged cell) is left out of the tint, as Excel leaves it white
+      const m = s.mergeAt(sel.active.r, sel.active.c);
+      const ar = m ?? { r1: sel.active.r, c1: sel.active.c, r2: sel.active.r, c2: sel.active.c };
       ctx.save();
       ctx.globalAlpha = 0.12;
       ctx.fillStyle = accent;
-      ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
-      ctx.restore();
-      // the active cell stays white
-      const m = s.mergeAt(sel.active.r, sel.active.c);
-      const ar = m ?? { r1: sel.active.r, c1: sel.active.c, r2: sel.active.r, c2: sel.active.c };
-      ctx.fillStyle = 'rgba(255,255,255,0)';
-      ctx.save();
-      ctx.globalCompositeOperation = 'destination-out';
+      for (const t of tintPieces({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 }, { x: X(ar.c1), y: Y(ar.r1), w: X(ar.c2 + 1) - X(ar.c1), h: Y(ar.r2 + 1) - Y(ar.r1) })) ctx.fillRect(t.x, t.y, t.w, t.h);
       ctx.restore();
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1;
@@ -2323,7 +2459,7 @@ export class SheetView {
   private outlineClick(x: number, y: number): boolean {
     const s = this.sheet, wb = this.wb;
     if (!s || !wb || (!this.OW && !this.OH)) return false;
-    const act = (label: string, fn: () => void) => { this.commitEdit(); wb.edit(label, fn, this.place()); this.refresh(); this.host.changed(); };
+    const act = (label: string, fn: () => void) => { this.commitEdit(); if (this.editing) return; wb.edit(label, fn, this.place()); this.refresh(); this.host.changed(); };
     // level buttons
     if (this.OW && x < this.OW && y >= this.HH - OUTLINE_STEP - 1 && y < this.HH) {
       const n = Math.floor((x - 3) / OUTLINE_STEP) + 1;
@@ -2389,6 +2525,7 @@ export class SheetView {
     const wb = this.wb;
     if (!wb) return;
     this.commitEdit();
+    if (this.editing) return;
     const s = wb.edit('New sheet', () => wb.addSheet(undefined, wb.active + 1), this.place());
     this.goSheet(wb.sheets.indexOf(s));
   }
@@ -2398,6 +2535,7 @@ export class SheetView {
     const wb = this.wb;
     if (!wb) return;
     this.commitEdit();
+    if (this.editing) return;
     let n = 1;
     while (wb.sheetNamed(`Dashboard${n === 1 ? '' : n}`)) n++;
     const s = wb.edit('New dashboard', () => {
@@ -2461,6 +2599,10 @@ export class SheetView {
     if (!wb) return;
     const s = wb.sheet;
     if (wb.sheets.length < 2) { this.host.flash('A workbook needs at least one sheet.'); return; }
+    // what was being typed on the sheet goes with it, and so does what was picked on it
+    this.cancelEdit();
+    this.chartSel = null;
+    this.objSel = null;
     wb.edit('Delete sheet', () => wb.removeSheet(s), this.place());
     this.metricsKey = '';
     this.renderTabs();
@@ -2488,7 +2630,9 @@ export class SheetView {
     if (!s) return;
     const r = normRange({ r1: clampR(range.r1), c1: clampC(range.c1), r2: clampR(range.r2), c2: clampC(range.c2) });
     this.sels.set(s, { active: { r: clampR(active.r), c: clampC(active.c) }, anchor: { r: clampR(anchor.r), c: clampC(anchor.c) }, range: r, ...(more?.length ? { more } : {}) });
-    if (r.r2 + 30 > this.extentRows || r.c2 + 8 > this.extentCols) { this.metricsKey = ''; }
+    const reach = selReach({ range: r, active: { r: clampR(active.r), c: clampC(active.c) } });
+    this.revealed = { r: 0, c: 0 };
+    if (reach.r + 30 > this.extentRows || reach.c + 8 > this.extentCols) { this.metricsKey = ''; }
     if (reveal) this.reveal(active.r, active.c);
     this.render();
     this.host.changed();
@@ -2572,7 +2716,32 @@ export class SheetView {
       if (dc < 0) c = m.c1;
     }
     do { r += dr; c += dc; } while ((dr && s.hiddenRows.has(r)) || (dc && s.hiddenCols.has(c)));
+    // nothing but hidden rows (columns) above (to the left): stay, rather than land on a hidden one
+    if (r < 0 || c < 0) return { r: from.r, c: from.c };
     return { r: clampR(r), c: clampC(c) };
+  }
+
+  /**
+   * Page Down and Page Up: the active cell goes down (up) by the rows that fill the window, as
+   * tall as they really are, and the window scrolls by the same distance, so the cell stays
+   * where it was on the screen.
+   */
+  private pageMove(dir: 1 | -1, extend: boolean): void {
+    this.layout();
+    const sc = this.scroller;
+    const { FH, y0 } = this.frozen();
+    const room = Math.max(this.rows.def, sc.clientHeight - y0 - FH - 40);
+    const sel = this.sel;
+    const from = extend ? (sel.anchor.r === sel.range.r1 ? sel.range.r2 : sel.range.r1) : sel.active.r;
+    const startPos = this.rows.pos(from);
+    let to = dir > 0 ? this.rows.at(startPos + room) : this.rows.at(Math.max(0, startPos - room));
+    // at least one row (the window may be shorter than the row)
+    if (dir > 0 && to <= from) to = from + 1;
+    if (dir < 0 && to >= from) to = from - 1;
+    to = Math.max(0, Math.min(MAX_ROWS - 1, to));
+    const top = sc.scrollTop;
+    this.move(to - from, 0, extend);
+    sc.scrollTop = Math.max(0, top + this.rows.pos(to) - startPos);
   }
 
   /** Ctrl+arrow: to the edge of the block of filled cells, or the next filled cell. */
@@ -2623,7 +2792,7 @@ export class SheetView {
     }
     const original = s.effectiveInput(r, c) ?? '';
     const runs = runsOf(cell);
-    this.editing = { r, c, mode: text === undefined ? 'edit' : 'enter', original, runs };
+    this.editing = { r, c, mode: text === undefined ? 'edit' : 'enter', original, runs, sheet: s };
     this.input.setText(text ?? original, text === undefined ? looksForInput(original, runs) : undefined);
     this.input.hidden = false;
     this.pointRef = null;
@@ -2642,7 +2811,7 @@ export class SheetView {
       const s = this.sheet!;
       if (s.cell(r, c)?.structure) return;
       const runs = runsOf(s.cell(r, c));
-      this.editing = { r, c, mode: 'edit', original: s.effectiveInput(r, c) ?? '', runs };
+      this.editing = { r, c, mode: 'edit', original: s.effectiveInput(r, c) ?? '', runs, sheet: s };
       this.input.setText(this.editing.original, looksForInput(this.editing.original, runs));
       this.input.hidden = false;
       this.placeInput();
@@ -2692,7 +2861,7 @@ export class SheetView {
     const e = this.editing;
     const wb = this.wb;
     if (!e || !wb) return false;
-    const s = wb.sheet;
+    const s = e.sheet;
     const text = this.input.value;
     // part of the text bold, italic… (only typed text holds it)
     const runs = runsForInput(text, this.input.charLooks);
@@ -2709,18 +2878,29 @@ export class SheetView {
       });
       return true;
     }
+    const areas = this.areas();
+    // Ctrl+Enter: every cell of each block (a whole column or row: as far as the cells in use go, and one more)
+    const filled = areas.map((sel) => ({
+      sel,
+      lastR: sel.r2 >= MAX_ROWS - 1 ? Math.min(sel.r2, Math.max(s.lastRow, e.r, sel.r1) + 1) : sel.r2,
+      lastC: sel.c2 >= MAX_COLS - 1 ? Math.min(sel.c2, Math.max(s.lastCol, e.c, sel.c1) + 1) : sel.c2,
+    }));
+    if (allSelected && (text !== e.original || !sameRuns(runs, e.runs))
+      && filled.reduce((n, f) => n + (f.lastR - f.sel.r1 + 1) * (f.lastC - f.sel.c1 + 1), 0) > MAX_CELLS) {
+      this.host.flash(`That is more than ${MAX_CELLS.toLocaleString('en-US')} cells. Select fewer cells, or fill a part at a time.`, 5000);
+      return true; // the typing stays open
+    }
     this.editing = null;
     this.pointRef = null;
     this.input.hidden = true;
     this.copied = null;
     if (text !== e.original || !sameRuns(runs, e.runs)) {
-      const areas = this.areas();
       wb.edit('Typing', () => {
         if (allSelected) {
-          // Ctrl+Enter: the same typing in every selected cell, in every block (formulas move with each cell)
+          // the same typing in every selected cell, in every block (formulas move with each cell)
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
-          for (const sel of areas) {
-            for (let r = sel.r1; r <= Math.min(sel.r2, Math.max(s.lastRow, e.r, sel.r1) + 1); r++) for (let c = sel.c1; c <= Math.min(sel.c2, Math.max(s.lastCol, e.c, sel.c1) + 1); c++) {
+          for (const { sel, lastR, lastC } of filled) {
+            for (let r = sel.r1; r <= lastR; r++) for (let c = sel.c1; c <= lastC; c++) {
               if (text.startsWith('=')) s.paste({ row: r, col: c }, block, 'values');
               else s.setRichInput(r, c, text, runs);
             }
@@ -2956,9 +3136,7 @@ export class SheetView {
     if ((k === 'PageDown' || k === 'PageUp') && !e.altKey) {
       e.preventDefault();
       if (ctrl) { this.goSheet(this.wb.active + (k === 'PageDown' ? 1 : -1)); return; }
-      const page = Math.max(1, Math.floor(this.scroller.clientHeight / (DEFAULT_ROW_H * this.zoom)) - 2);
-      this.move(k === 'PageDown' ? page : -page, 0, e.shiftKey);
-      this.scroller.scrollTop += (k === 'PageDown' ? 1 : -1) * (this.scroller.clientHeight - this.HH - 40);
+      this.pageMove(k === 'PageDown' ? 1 : -1, e.shiftKey);
       return;
     }
     if (k === 'F2' && !e.shiftKey && !ctrl) { e.preventDefault(); this.editCell(); return; }
@@ -3020,7 +3198,7 @@ export class SheetView {
       if (sheetX - left <= 3 && c > 0) {
         let p = c - 1;
         while (p > 0 && this.cols.size(p) === 0) p--;
-        return { kind: 'col', index: p };
+        if (this.cols.size(p) > 0) return { kind: 'col', index: p };
       }
     }
     if (x < this.HW && y > this.HH) {
@@ -3029,7 +3207,12 @@ export class SheetView {
       const r = this.rows.at(sheetY);
       const top = this.rows.pos(r), bottom = top + this.rows.size(r);
       if (bottom - sheetY <= 3) return { kind: 'row', index: r };
-      if (sheetY - top <= 2 && r > 0) return { kind: 'row', index: r - 1 };
+      if (sheetY - top <= 2 && r > 0) {
+        // (the border under a hidden row is the visible row's above it)
+        let p = r - 1;
+        while (p > 0 && this.rows.size(p) === 0) p--;
+        if (this.rows.size(p) > 0) return { kind: 'row', index: p };
+      }
     }
     return null;
   }
@@ -3172,11 +3355,13 @@ export class SheetView {
   }
 
   private firstVisibleRow(): number {
-    return this.rows.at(this.scroller.scrollTop + this.frozen().FH);
+    const f = this.frozen();
+    return this.rows.at(this.scroller.scrollTop + f.FH + f.FY);
   }
 
   private firstVisibleCol(): number {
-    return this.cols.at(this.scroller.scrollLeft + this.frozen().FW);
+    const f = this.frozen();
+    return this.cols.at(this.scroller.scrollLeft + f.FW + f.FX);
   }
 
   private onMove(e: PointerEvent): void {
@@ -3274,6 +3459,7 @@ export class SheetView {
   private previewSize(kind: 'col' | 'row', index: number, size: number): void {
     this.sizePreview = { kind, index, size };
     const s = this.sheet!;
+    if (!this.autoDrag || this.autoDrag.sheet !== s) this.startAutoDrag(s, kind === 'col' ? index : -1);
     // show it at once, without recording each step
     const map = kind === 'col' ? s.colWidths : s.rowHeights;
     map.set(index, Math.round(size));
@@ -3336,16 +3522,18 @@ export class SheetView {
     if ((d.kind === 'resize-col' || d.kind === 'resize-row') && this.sizePreview) {
       const p = this.sizePreview;
       this.sizePreview = null;
+      this.autoDrag = null;
       const map = p.kind === 'col' ? s.colWidths : s.rowHeights;
       // put the old size back so the change is recorded (and undoable)
       if (d.orig === undefined) map.delete(p.index);
       else map.set(p.index, d.orig);
       const sel = this.sel.range;
       const whole = p.kind === 'col' ? sel.r1 === 0 && sel.r2 >= MAX_ROWS - 1 && p.index >= sel.c1 && p.index <= sel.c2 : sel.c1 === 0 && sel.c2 >= MAX_COLS - 1 && p.index >= sel.r1 && p.index <= sel.r2;
-      wb.edit(p.kind === 'col' ? 'Column width' : 'Row height', () => {
+      wb.edit(p.kind === 'col' ? 'Column Width' : 'Row Height', () => {
         // with several whole columns (or rows) selected, they all get the new size
-        const from = whole ? (p.kind === 'col' ? sel.c1 : sel.r1) : p.index, to = whole ? (p.kind === 'col' ? Math.min(sel.c2, s.lastCol + 1) : Math.min(sel.r2, s.lastRow + 1)) : p.index;
-        for (let i = from; i <= Math.max(from, to); i++) {
+        // (as far as the cells in use go, and always as far as the one dragged)
+        const from = whole ? (p.kind === 'col' ? sel.c1 : sel.r1) : p.index, to = whole ? lastLine(sel, p.kind === 'col' ? 'col' : 'row', p.kind === 'col' ? s.lastCol : s.lastRow) : p.index;
+        for (let i = from; i <= Math.max(from, to, p.index); i++) {
           if (p.kind === 'col') s.setColWidth(i, p.size);
           else s.setRowHeight(i, p.size);
         }
@@ -3354,11 +3542,7 @@ export class SheetView {
       this.render();
     } else if (d.kind === 'fill' && !sameRange(d.src, d.to)) {
       const src = d.src;
-      const nums = [];
-      for (let r = src.r1; r <= src.r2; r++) for (let c = src.c1; c <= src.c2; c++) nums.push(readTyped(s.effectiveInput(r, c) ?? '').value);
-      // as in Excel: a single number is copied (Ctrl counts on), anything else counts on (Ctrl copies)
-      const single = nums.length === 1 && typeof nums[0] === 'number';
-      const series = single ? d.ctrl : !d.ctrl;
+      const series = this.fillSeries(s, src, d.ctrl);
       wb.edit('Fill', () => s.fill(src, d.to, series), this.place(), () => ({ sheet: s, sel: d.to }));
       this.select(d.to, this.sel.active, this.sel.anchor, false);
     } else if (d.kind === 'point') {
@@ -3366,6 +3550,29 @@ export class SheetView {
     } else if ((d.kind === 'select' || d.kind === 'rows' || d.kind === 'cols') && this.painter) {
       this.painter();
     }
+    this.render();
+  }
+
+  /** The browser took the pointer over (a touch pan): end the drag as if it had never been, without changing anything. */
+  private onCancel(e: PointerEvent): void {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointer) return;
+    this.drag = null;
+    if (this.scroller.hasPointerCapture?.(e.pointerId)) this.scroller.releasePointerCapture(e.pointerId);
+    // a size shown while dragging goes back to what it was (nothing was recorded for it)
+    const p = this.sizePreview;
+    if (p && (d.kind === 'resize-col' || d.kind === 'resize-row')) {
+      const map = p.kind === 'col' ? this.sheet!.colWidths : this.sheet!.rowHeights;
+      if (d.orig === undefined) map.delete(p.index);
+      else map.set(p.index, d.orig);
+    }
+    this.sizePreview = null;
+    this.autoDrag = null;
+    this.chartPreview = null;
+    this.objPreview = null;
+    this.breakPreview = null;
+    this.splitPreview = null;
+    this.metricsKey = '';
     this.render();
   }
 
@@ -3399,6 +3606,14 @@ export class SheetView {
     else this.editCell();
   }
 
+  /** Does a fill from these cells count on (1, 2 → 3; S1 → S2) or copy? As in Excel: a single number is copied (Ctrl counts on), anything else counts on (Ctrl copies). */
+  private fillSeries(s: Sheet, src: Range, ctrl: boolean): boolean {
+    const nums = [];
+    for (let r = src.r1; r <= src.r2; r++) for (let c = src.c1; c <= src.c2; c++) nums.push(readTyped(s.effectiveInput(r, c) ?? '').value);
+    const single = nums.length === 1 && typeof nums[0] === 'number';
+    return single ? ctrl : !ctrl;
+  }
+
   /** Double-clicking the fill handle fills down as far as the column beside it has data (Excel's). */
   fillToEnd(): void {
     const wb = this.wb!;
@@ -3417,20 +3632,34 @@ export class SheetView {
     }
     if (end === src.r2) return;
     const to = { ...src, r2: end };
-    wb.edit('Fill', () => s.fill(src, to, false), this.place(), () => ({ sheet: s, sel: to }));
+    // as dragging the handle does: numbers and compound numbers count on, a single number is copied
+    const series = this.fillSeries(s, src, false);
+    wb.edit('Fill', () => s.fill(src, to, series), this.place(), () => ({ sheet: s, sel: to }));
     this.select(to, this.sel.active, this.sel.anchor, false);
   }
 
   /** Make a column as wide (or a row as tall) as its contents need. */
   autoFit(kind: 'col' | 'row', index: number): void {
+    this.autoFitLines(kind, index, index);
+  }
+
+  /** Make columns (or rows) `from` to `to` as wide (tall) as their contents need: one step to undo, one drawing. */
+  autoFitLines(kind: 'col' | 'row', from: number, to: number): void {
     const wb = this.wb!;
     const s = wb.sheet;
-    if (kind === 'row') {
-      wb.edit('Row height', () => s.setRowHeight(index, undefined), this.place());
-      this.metricsKey = '';
-      this.render();
-      return;
-    }
+    this.commitEdit();
+    wb.edit(kind === 'row' ? 'Row Height' : 'Column Width', () => {
+      for (let i = from; i <= to; i++) {
+        if (kind === 'row') s.setRowHeight(i, undefined);
+        else s.setColWidth(i, Math.max(24, Math.min(600, this.fittedWidth(s, i) || DEFAULT_COL_W)));
+      }
+    }, this.place());
+    this.metricsKey = '';
+    this.render();
+  }
+
+  /** How wide a column needs to be for what is in it (0 when it holds nothing). */
+  private fittedWidth(s: Sheet, index: number): number {
     let w = 0;
     for (const k of s.keysIn({ r1: 0, c1: index, r2: Math.max(0, s.lastRow), c2: index })) {
       const r = rowOf(k);
@@ -3446,9 +3675,7 @@ export class SheetView {
       const style = s.styleAt(r, index);
       w = Math.max(w, this.textWidth(s.shownText(r, index), this.font(style, 1)) + 10);
     }
-    wb.edit('Column width', () => s.setColWidth(index, Math.max(24, Math.min(600, w || DEFAULT_COL_W))), this.place());
-    this.metricsKey = '';
-    this.render();
+    return w;
   }
 
   private onContext(e: MouseEvent): void {
@@ -3523,8 +3750,12 @@ export class SheetView {
   splitAt(rows: number, cols: number): void {
     const s = this.sheet, wb = this.wb;
     if (!s || !wb) return;
-    const keepTop = this.scroller.scrollTop, keepLeft = this.scroller.scrollLeft;
-    wb.edit(rows || cols ? 'Split' : 'Remove split', () => s.setSplit(rows || cols ? { rows, cols } : null), this.place());
+    this.layout();
+    // (with panes frozen from a row further down, the window showed from there)
+    const f = this.frozen();
+    const keepTop = this.scroller.scrollTop + f.FY, keepLeft = this.scroller.scrollLeft + f.FX;
+    // (frozen panes and a split don't go together: freezing is undone in the same step)
+    wb.edit(rows || cols ? 'Split' : 'Remove split', () => { if (rows || cols) s.setFrozen(0, 0); s.setSplit(rows || cols ? { rows, cols } : null); }, this.place());
     this.metricsKey = '';
     this.layout();
     // the upper and left panes show what showed there; the others go on from them
@@ -3534,21 +3765,90 @@ export class SheetView {
     this.render();
   }
 
-  /** Before a split window's panes are frozen: scroll back by the split's rows and columns, so the cells below and right of them stay where they were. */
-  keepPlaceForFreeze(): void {
-    const sp = this.sheet?.split;
-    if (!sp) return;
+  /**
+   * Where Freeze Panes freezes from, as Excel does: the top left cell in view (of a split window's
+   * upper and left panes, or of the frozen part when panes are frozen already). Rows and columns
+   * from there to the active cell (or a split's bars) stay in view. A cell at the top (left) edge
+   * of the window freezes no rows (columns); one out of view above or left of it freezes from row 1
+   * or column A instead.
+   */
+  freezePlace(): { rows: number; cols: number; top: number; left: number } {
+    const s = this.sheet!;
     this.layout();
-    if (sp.rows) this.scroller.scrollTop = Math.max(0, this.scroller.scrollTop - this.rows.pos(sp.rows));
-    if (sp.cols) this.scroller.scrollLeft = Math.max(0, this.scroller.scrollLeft - this.cols.pos(sp.cols));
+    const f = this.frozen();
+    const sp = !f.fr && !f.fc ? s.split : null;
+    if (sp) {
+      // the rows and columns showing in the upper and left panes
+      const p = this.panes();
+      const top = sp.rows ? this.rows.at(p.top) : 0, left = sp.cols ? this.cols.at(p.left) : 0;
+      return {
+        rows: sp.rows ? Math.max(top + 1, this.rows.at(p.top + f.SH)) : 0,
+        cols: sp.cols ? Math.max(left + 1, this.cols.at(p.left + f.SW)) : 0,
+        top, left,
+      };
+    }
+    const vt = f.fr ? f.ft : this.firstVisibleRow(), vl = f.fc ? f.fl : this.firstVisibleCol();
+    const { r, c } = this.sel.active;
+    // (a cell at the top edge of the window, with rows above it out of view: no rows frozen; likewise columns)
+    return { rows: r === vt ? 0 : r, cols: c === vl ? 0 : c, top: r > vt ? vt : 0, left: c > vl ? vl : 0 };
+  }
+
+  /** The first row and column of the part that scrolls, as in view now (to freeze from). */
+  viewTopLeft(): { r: number; c: number } {
+    this.layout();
+    const f = this.frozen();
+    return { r: f.fr ? f.ft : this.firstVisibleRow(), c: f.fc ? f.fl : this.firstVisibleCol() };
+  }
+
+  /** Whether this many frozen rows and columns, from row `top` and column `left`, leave room in the window for the part that scrolls. */
+  roomToFreeze(rows: number, cols: number, top = 0, left = 0): boolean {
+    const vh = this.scroller.clientHeight, vw = this.scroller.clientWidth;
+    // (a window with no size yet, as before it is shown, has no limit)
+    if (!vh || !vw) return true;
+    this.layout();
+    const t = rows ? Math.min(top, rows - 1) : 0, l = cols ? Math.min(left, cols - 1) : 0;
+    return this.rows.pos(rows) - this.rows.pos(t) <= vh - this.HH - 60 && this.cols.pos(cols) - this.cols.pos(l) <= vw - this.HW - 60;
+  }
+
+  /**
+   * Before panes are frozen (up to row `rows` and column `cols`, see freezePlace) or unfrozen: what
+   * keeps the cells below and right of the frozen part where they were on the screen. Call what it
+   * returns once the panes are changed.
+   */
+  keepPlaceForFreeze(rows = 0, cols = 0): () => void {
+    const s = this.sheet;
+    if (!s) return () => undefined;
+    this.layout();
+    const f = this.frozen();
+    const sp = !f.fr && !f.fc ? s.split : null;
+    const sc = this.scroller;
+    // a split window's lower and right panes go on from where the frozen part ends (without a split,
+    // layout scrolls by the change in where the frozen part starts, Undo and Redo included)
+    const y = sp?.rows ? Math.max(0, sc.scrollTop - this.rows.pos(rows || sp.rows)) : null;
+    const x = sp?.cols ? Math.max(0, sc.scrollLeft - this.cols.pos(cols || sp.cols)) : null;
+    return () => {
+      this.metricsKey = '';
+      this.layout();
+      if (y !== null) sc.scrollTop = y;
+      if (x !== null) sc.scrollLeft = x;
+      this.render();
+    };
   }
 
   /** Told when the zoom changes (the status bar's slider and percent). */
   onZoom?: () => void;
 
   setZoom(z: number): void {
+    const was = this.zoom, sc = this.scroller;
     this.zoom = Math.max(0.25, Math.min(4, Math.round(z * 100) / 100));
     this.metricsKey = '';
+    // the same cells stay at the top left: the scroll is in pixels, and they are bigger or smaller now
+    if (this.sheet && this.zoom !== was) {
+      const top = sc.scrollTop / was, left = sc.scrollLeft / was;
+      this.layout();
+      sc.scrollTop = top * this.zoom;
+      sc.scrollLeft = left * this.zoom;
+    }
     this.render();
     this.onZoom?.();
     this.host.flash(`Zoom ${Math.round(this.zoom * 100)}%`, 900);

@@ -1,0 +1,2 @@
+Fixed: Spreadsheet: a Format Favorite saved from cells with borders gives those borders back when applied to other cells, exactly as they were: each side's style and color (automatic color included), and no border on the sides that had none. A favorite saved from a shape with the default black outline still leaves the cells' borders as they are.
+Changed: Spreadsheet: clicking a bar or slice of a dashboard chart that has no label column (Horizontal axis set to 1, 2, 3…) now says why it can't filter the other tiles and how to give it labels.

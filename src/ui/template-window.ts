@@ -341,7 +341,7 @@ export function showTemplateWindow(o: TemplateWindowOptions): TemplateWindow {
     const all = [...grid.querySelectorAll<HTMLButtonElement>('.tw-card')];
     const stop = all.find((b) => b.dataset.id === o.initialCard) ?? all[0];
     for (const b of all) b.tabIndex = b === stop ? 0 : -1;
-    // another category's templates fade in (Nate's note on Motion Choices); the first ones come with the window's own fade
+    // another category's templates fade in (the maintainer's note on Motion Choices); the first ones come with the window's own fade
     if (another) fadeContent(grid);
     grid.scrollTop = 0;
     // the default choice (the blank file) stands out, and takes the keyboard when the window opens

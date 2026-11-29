@@ -77,7 +77,7 @@ export function motionMs(t: MotionTime, level: MotionLevel = motionLevel()): num
 /** Animations are on (Fast or Normal). */
 export const moving = (): boolean => motionLevel() !== 'off';
 
-/** The ways things arrive, as Nate picked them (Chemweave Motion Choices, 2026-11-26). */
+/** The ways things arrive, as the maintainer picked them (Chemweave Motion Choices, 2026-11-26). */
 export type Entrance = 'fade' | 'rise' | 'slide-in-right' | 'slide-in-left';
 
 const FRAMES: Record<Entrance, Keyframe[]> = {

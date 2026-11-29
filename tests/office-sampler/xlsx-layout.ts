@@ -74,7 +74,7 @@ id = rowItem('Collapsed row group (summary below)', 'supported', '§18.3.1.73 ro
   return isOn(rowAttr(row, 'collapsed')) && [n - 1, n - 2].every((k) => isOn(at2(k)?.getAttribute('hidden')) && at2(k)?.getAttribute('outlineLevel') === '1');
 }, 'xlsx-view.ts:77 outlineAttrs (collapsed recomputed)');
 L.item(id, 'Collapsed row group (summary below)'); L.row(L.next - 1, 'collapsed="1"');
-id = rowItem('Row format (whole row styled: s, customFormat)', 'loss', '§18.3.1.73 row@s, @customFormat; select a row ▸ Format Cells', (v, row) => isOn(rowAttr(row, 'customFormat')) && onX(lookOf(v, row).font, 'b'), 'xlsx.ts:877 (row s not written)');
+id = rowItem('Row format (whole row styled: s, customFormat)', 'supported', '§18.3.1.73 row@s, @customFormat; select a row ▸ Format Cells', (v, row) => isOn(rowAttr(row, 'customFormat')) && onX(lookOf(v, row).font, 'b'), 'xlsx.ts readXlsx (Sheet.rowStyles) and writeBook (row s, customFormat)');
 r = L.item(id, 'Row format (whole row styled: s, customFormat)'); L.row(r, `s="${book.styles.xf({ font: fontOf('<b/>') })}" customFormat="1"`);
 id = rowItem('Thick bottom border flag (thickBot)', 'loss', '§18.3.1.73 row@thickBot', (_, row) => isOn(rowAttr(row, 'thickBot')), 'xlsx.ts:877 (not written)');
 r = L.item(id, 'Thick bottom border flag (thickBot)'); L.row(r, 'thickBot="1"');

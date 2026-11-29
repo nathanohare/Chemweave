@@ -1,0 +1,2 @@
+Changed: Spreadsheet: Cell Value rules in Conditional Formatting count an empty cell as 0, as in Excel's "less than" rules, so "not equal to 50" shades blanks in the range. To keep blanks unshaded, put an Empty Cells rule with Stop If True above it. Rules on whole columns and rows, formula rules too, shade empty cells all the way down or across the sheet, as in Excel.
+Fixed: Spreadsheet: a Data Validation rule whose limit points to an empty cell lets any value through while Ignore Blank is ticked, as in Excel; with it cleared, the empty cell counts as 0.

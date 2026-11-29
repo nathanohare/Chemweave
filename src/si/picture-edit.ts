@@ -1,17 +1,21 @@
-// Picture Format ▸ Crop and Rotate on an SI project's figure. SI Assistant draws a figure from its
-// picture file and knows nothing of cropping or turning, so the edited picture is saved as a file
-// of its own beside the original ("<name> (edited).png"), and the figure points at it: Chemweave
-// and SI Assistant print the same picture. The figure's entry keeps how it was edited, under a
-// key of Chemweave's own that SI Assistant keeps as it is:
+// Picture Format ▸ Crop and Rotate on an SI project's figure. The figure keeps its picture file
+// as it is, and its entry says how the picture is shown, under a key of Chemweave's own:
 //
-//   "chemweave_picture": {"original": "images/photo.jpg", "rotate": 0-3 (quarter turns to the right),
+//   "chemweave_picture": {"original": "images/photo.jpg" (the picture the edit is for),
+//                          "rotate": 0-3 (quarter turns to the right),
 //                          "flip": true (flipped left to right before turning),
 //                          "crop": {"l", "t", "r", "b"} (fractions cut off each side of the turned picture)}
 //
-// Each edit is made again from the original, so cropping, turning and cropping again loses
-// nothing; Reset Picture points the figure back at the original. A picture drawn as SVG stays
-// SVG (its drawing turned in a group, the crop as its view box); a photo is saved as PNG at the
-// original's resolution, so it prints the same size.
+// The SI page and the compiled SI draw the picture cropped and turned from that record, so no
+// second file is written; Reset Picture takes the record away. The record holds only while the
+// figure shows that picture: a figure given another picture starts from scratch.
+//
+// Older projects saved the edited picture as a file of its own beside the original
+// ("<name> (edited).png") and pointed the figure at it, with the copy named in the record
+// ("copy"). Such a figure still shows its copy as it is (it is already cropped and turned); its
+// next Crop, Rotate or Reset Picture points it back at the original and takes the copy away. A
+// picture drawn as SVG stays SVG (its drawing turned in a group, the crop as its view box); a
+// photo is drawn at the original's resolution, so it prints the same size.
 
 export const EDIT_KEY = 'chemweave_picture';
 
@@ -20,7 +24,7 @@ export type Quarter = 0 | 1 | 2 | 3;
 export interface Crop { l: number; t: number; r: number; b: number }
 export interface PictureEdit {
   original: string; rotate: Quarter; flip: boolean; crop: Crop;
-  /** The edited copy this figure writes (made again over the same file on each edit; kept after Reset Picture for the next). */
+  /** An older project's edited copy of the picture (see above): only read, never written now. */
   copy?: string;
 }
 export type Turn = 'right' | 'left' | 'flipH' | 'flipV';
@@ -42,27 +46,43 @@ export function cleanCrop(c: Crop): Crop {
 
 /**
  * How a figure's picture was edited (null: it wasn't, or the record can't be read). The record
- * holds only while the figure shows its original or its edited copy: a picture changed elsewhere
- * (in SI Assistant, or by hand) leaves it behind, and the new picture is edited from scratch.
+ * holds only while the figure shows its original (or an older project's edited copy): a picture
+ * changed elsewhere, or by hand, leaves it behind, and the new picture is edited from scratch.
  */
 export function pictureEditOf(entry: unknown): PictureEdit | null {
   const e = isObj(entry) ? entry[EDIT_KEY] : null;
   if (!isObj(e) || typeof e.original !== 'string' || !e.original) return null;
-  const copy = typeof e.copy === 'string' && e.copy ? e.copy : undefined;
+  const copy = typeof e.copy === 'string' && e.copy && e.copy !== e.original ? e.copy : undefined;
   const file = isObj(entry) && typeof entry.file === 'string' ? entry.file : '';
   if (file !== e.original && file !== copy) return null;
+  // (an older project after Reset Picture: the original shown, nothing applied, whatever the record says)
+  if (copy && file === e.original) return { original: e.original, rotate: 0, flip: false, crop: { ...NO_CROP }, copy };
   const q = Math.round(Number(e.rotate) || 0);
   const c = isObj(e.crop) ? e.crop : {};
-  const out: PictureEdit = { original: e.original, rotate: (((q % 4) + 4) % 4) as Quarter, flip: e.flip === true, crop: cleanCrop({ l: frac(c.l), t: frac(c.t), r: frac(c.r), b: frac(c.b) }) };
-  // (showing the original: Reset Picture, so nothing is applied; the copy's name is kept for the next edit)
-  if (file === e.original) return { original: out.original, rotate: 0, flip: false, crop: { ...NO_CROP }, ...(copy ? { copy } : {}) };
-  return { ...out, ...(copy ? { copy } : {}) };
+  return { original: e.original, rotate: (((q % 4) + 4) % 4) as Quarter, flip: e.flip === true, crop: cleanCrop({ l: frac(c.l), t: frac(c.t), r: frac(c.r), b: frac(c.b) }), ...(copy ? { copy } : {}) };
 }
 
-/** The record kept in the figure's entry (only what differs from the original). */
+/** The figure shows an older project's edited copy (already cropped and turned), not its original. */
+export function showsCopy(entry: unknown): boolean {
+  const e = pictureEditOf(entry);
+  return !!e?.copy && isObj(entry) && entry.file === e.copy;
+}
+
+/**
+ * The crop and turn to draw a figure's picture with: null when it is shown as its file is (not
+ * edited, or an older project's copy that is edited already).
+ */
+export function shownEdit(entry: unknown): PictureEdit | null {
+  const e = pictureEditOf(entry);
+  if (!e || isPlain(e) || showsCopy(entry)) return null;
+  const { copy: _copy, ...rest } = e;
+  return rest;
+}
+
+/** The record kept in the figure's entry (only what differs from the original; never a copy). */
 export function editRecord(e: PictureEdit): Json {
   const c = cleanCrop(e.crop);
-  return { original: e.original, ...(e.copy ? { copy: e.copy } : {}), ...(e.rotate ? { rotate: e.rotate } : {}), ...(e.flip ? { flip: true } : {}), ...(c.l || c.t || c.r || c.b ? { crop: c } : {}) };
+  return { original: e.original, ...(e.rotate ? { rotate: e.rotate } : {}), ...(e.flip ? { flip: true } : {}), ...(c.l || c.t || c.r || c.b ? { crop: c } : {}) };
 }
 
 /** Nothing changed from the original. */
@@ -104,12 +124,6 @@ export function cropRect(w: number, h: number, c: Crop): { x: number; y: number;
   return { x: c.l * w, y: c.t * h, w: Math.max(1e-6, (1 - c.l - c.r) * w), h: Math.max(1e-6, (1 - c.t - c.b) * h) };
 }
 
-/** The edited picture's file name, beside the original ("<name> (edited).<ext>", for its type). */
-export function editedName(original: string, mime: string): string {
-  const name = original.slice(original.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
-  return `${name} (edited).${mime === 'image/svg+xml' ? 'svg' : mime === 'image/jpeg' ? 'jpg' : 'png'}`;
-}
-
 const num = (s: string): number => Number.parseFloat(s);
 /** CSS's pixels in an SVG length (its user units when it has no view box); NaN for a percentage. */
 const PX: Record<string, number> = { '': 1, px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
@@ -120,10 +134,6 @@ function px(v: string): number {
 }
 const fmt = (n: number): string => String(Math.round(n * 1e6) / 1e6);
 
-/**
- * An SVG picture turned and cropped: its drawing in a group that turns it, the crop as the view
- * box, the printed size following. Null when it isn't an SVG whose size can be read.
- */
 /** An SVG's root tag (its place in the text) and its size in pixels as drawn; null when it has none. */
 function svgRoot(text: string): { at: number; tag: string; close: number; attr: (n: string) => string | null; box: { w: number; h: number }; sized: boolean; hasVb: boolean } | null {
   // (the root tag: past the prolog, comments, a DOCTYPE and CDATA; a ">" inside a quoted value is part of it)
@@ -157,6 +167,20 @@ export function shownWidth(w: number, h: number, e: PictureEdit): number {
   return cropRect(o.w, o.h, cleanCrop(e.crop)).w / w;
 }
 
+/** An SVG file's text, read in the encoding it says it is in, its declaration saying UTF-8 (as it is written back). */
+export function svgText(bytes: Uint8Array): string {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
+  const declared = /<\?xml[^>]*encoding\s*=\s*["']([^"']+)["']/i.exec(head)?.[1];
+  const utf16 = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
+  let text: string;
+  try { text = new TextDecoder(utf16 ? 'utf-16' : declared || 'utf-8').decode(bytes); } catch { text = new TextDecoder().decode(bytes); }
+  return text.replace(/^(\uFEFF?<\?xml[^>]*encoding\s*=\s*)(["'])[^"']*\2/i, '$1$2UTF-8$2');
+}
+
+/**
+ * An SVG picture turned and cropped: its drawing in a group that turns it, the crop as the view
+ * box, the printed size following. Null when it isn't an SVG whose size can be read.
+ */
 export function editSvg(text: string, e: PictureEdit): string | null {
   const r = svgRoot(text);
   if (!r) return null;

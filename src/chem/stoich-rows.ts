@@ -1,0 +1,64 @@
+// The rows of a reaction step's Stoichiometry Table (Insert ▸ Schemes ▸ Stoichiometry Table),
+// from the step's members: each species on a row of its own. Reagents written together over or
+// under the arrow ("NaBH4 (1.5 equiv), MeOH, 0 °C") are a row each, with the equivalents or
+// molarity written beside them; the temperature, time and atmosphere are gathered as Conditions
+// (one line under the table, not a row of it).
+// Separate molecules drawn as one starting material or product are a row each (a salt's ions
+// stay together). Text set to Plain is listed but not read as a compound. The formulas and
+// weights come from the chemistry engine (`analyze`), asked once for every row.
+
+import type { Doc } from '../model';
+import { plainText } from '../richtext';
+import { toMolfile } from './molfile';
+import { readSpecies, type StepMember } from './species';
+import { isCondition, reagentPieces, type StoichRow } from './stoichiometry';
+
+/** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
+export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; error?: string } | undefined)[] } | null>;
+
+export async function stoichRows(doc: Doc, members: readonly StepMember[], analyze: StoichAnalyze): Promise<StoichRow[]> {
+  const rows: StoichRow[] = [];
+  const mols: { molblock: string; map: number[] }[] = [];
+  const at: number[] = [];
+  const conditions: string[] = [];
+  const read = (row: StoichRow, ex: { molblock: string; map: number[] }) => { at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row); };
+  for (const w of members) {
+    const name = w.cap ? plainText(w.cap.runs).trim() : '';
+    if (w.role === 'Conditions') {
+      for (const piece of reagentPieces(name)) {
+        if (isCondition(piece.name)) { conditions.push(piece.name); continue; }
+        const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
+        const sp = w.cap?.chem === false ? null : readSpecies(piece.name);
+        if (!sp) { rows.push(row); continue; }
+        read(row, toMolfile(doc, [], piece.name, { species: [{ graph: sp.graph, x: 0, y: 0 }] }));
+      }
+      continue;
+    }
+    // separate molecules drawn together are a row each; ions (a salt) stay as one
+    const frags: number[][] = [];
+    if (!w.species.length) {
+      const mine = new Set(w.atoms), seen = new Set<number>();
+      for (const id of w.atoms) {
+        if (seen.has(id) || !doc.atoms.has(id)) continue;
+        const f = [...doc.fragmentOf(id)].filter((a) => mine.has(a));
+        for (const a of f) seen.add(a);
+        frags.push(f);
+      }
+    }
+    const charged = frags.some((f) => f.some((a) => doc.atoms.get(a)?.charge));
+    if (frags.length > 1 && !charged) {
+      for (const f of frags) read({ role: w.role, name: '' }, toMolfile(doc, new Set(f), ''));
+      continue;
+    }
+    read({ role: w.role, name }, toMolfile(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species }));
+  }
+  if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
+  const res = mols.length ? await analyze(mols).catch(() => null) : null;
+  at.forEach((r, i) => {
+    const one = res?.results[i];
+    if (!one || one.error) return;
+    Object.assign(rows[r], { formula: one.formula, mw: one.mw });
+    if (!rows[r].name) rows[r].name = one.formula;
+  });
+  return rows;
+}

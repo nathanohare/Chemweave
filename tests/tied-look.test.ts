@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// ID labels and linked captions take their look and place from the drawing style (Nate's feature
+// ID labels and linked captions take their look and place from the drawing style (the maintainer's feature
 // list, Captions and IDs): new ones are made in it, linked text is given it as if made as a label,
 // a new style passes it on to labels that still have the old one, and it is saved in CDXML.
 

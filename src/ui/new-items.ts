@@ -1,4 +1,4 @@
-// The New items (Nate's C9, 2026-11-22): File ▸ New, the + button by the file tabs and the start
+// The New items (the maintainer's C9, 2026-11-22): File ▸ New, the + button by the file tabs and the start
 // view all list the same five, worded as Office words them ("Blank document"), with no parentheses.
 // What each holds is in its tooltip. Their former names stay findable in command search
 // (command-search.ts FORMER_NAMES).

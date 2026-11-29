@@ -2,7 +2,7 @@
 // A figure drawn again keeps its own style. A ChemDraw drawing pasted into a figure is kept as
 // CDXML with its document style (here labels of 7 pt on bonds of 10.08 pt, ACS 1996 at 70%);
 // drawing it again in the project's style (10 pt labels) drew its labels too big against its
-// bonds, in the drawing window and in the picture saved after (Nate, 2026-11-23).
+// bonds, in the drawing window and in the picture saved after (maintainer, 2026-11-23).
 
 import { describe, expect, it } from 'vitest';
 import { SiPictures, type SiPictureHost } from '../src/ui/si-picture';

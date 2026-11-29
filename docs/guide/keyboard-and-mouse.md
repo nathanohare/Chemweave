@@ -160,6 +160,7 @@ Start a sequence from a highlight a key set (as above), not from the mouse resti
 | Ctrl+Alt+=, Ctrl+Alt+-, Ctrl+Alt+0 | Interface size: larger, smaller, normal (desktop app) |
 | Alt+Q | Search for a command |
 | F1 | The User Guide, at the part about the tool or kind of tab in use |
+| Ctrl+Alt+Shift+I, Ctrl+Alt+Shift+N | Inspect Element, Annotate Window (with View ▸ Developer Tools on) |
 
 ### While typing text
 

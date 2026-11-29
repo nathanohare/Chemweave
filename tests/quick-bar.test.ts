@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 import { parseQuick, withQuick, QuickBar, QUICK_DEFAULT } from '../src/ui/quick-bar';
 
 describe('quick bar', () => {
-  it('starts with only Save, Undo and Redo, the same in every kind of tab and in both apps (Nate, 2026-11-26)', () => {
+  it('starts with only Save, Undo and Redo, the same in every kind of tab and in both apps (maintainer, 2026-11-26)', () => {
     expect(QUICK_DEFAULT).toEqual(['save', 'undo', 'redo']);
   });
 

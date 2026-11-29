@@ -19,7 +19,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     if (cmd === 'write_lock_file') { await new Promise((r) => setTimeout(r, 5)); disk.set(args.path, new TextEncoder().encode(args.contents)); return; }
     if (cmd === 'remove_lock_file') { disk.delete(args.path); return; }
     if (cmd === 'path_exists') return disk.has(args.path);
-    if (cmd === 'who_am_i') return { user: 'nate', host: 'lab-pc' };
+    if (cmd === 'who_am_i') return { user: 'robin', host: 'lab-pc' };
     if (cmd === 'file_held') return false;
     if (cmd === 'file_stamp') return null;
     throw new Error('unexpected ' + cmd);
@@ -59,7 +59,7 @@ describe('lock files', () => {
     const store = memoryStore();
     const old = new Recovery(store, 'old-session', () => Date.now() - 10 * 60_000);
     const mineLeft = lockPath('/w/CI notes r5.xlsx'), theirs = lockPath('/w/b.xlsx');
-    disk.set(mineLeft, enc(lockText({ user: 'nate', host: 'lab-pc' }, 'old-session')));
+    disk.set(mineLeft, enc(lockText({ user: 'robin', host: 'lab-pc' }, 'old-session')));
     // a lock someone else wrote since, at a path the old session listed, stays
     disk.set(theirs, enc(lockText({ user: 'sam', host: 'other-pc' }, 'their-session')));
     await old.setLocks([mineLeft, theirs]);
@@ -73,7 +73,7 @@ describe('lock files', () => {
 
   it('takes away a stale lock of its own found beside a file being opened', async () => {
     const path = '/w/c.xlsx';
-    disk.set(lockPath(path), enc(lockText({ user: 'nate', host: 'lab-pc' }, 'long-gone')));
+    disk.set(lockPath(path), enc(lockText({ user: 'robin', host: 'lab-pc' }, 'long-gone')));
     const tab = { id: 1, name: 'c.xlsx', ref: { kind: 'path', path } } as unknown as Tab;
     const ws = { tabs: [tab], fileTabs: [tab] } as unknown as Workspace;
     const keeper = keeperFor(ws);

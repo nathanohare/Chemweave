@@ -3,6 +3,7 @@
 // Headings, Total, Input, Output, the Accent styles and the number styles) and the workbook's
 // theme (its colours and fonts, Excel's Themes, Colours and Fonts menus).
 
+import { dismissPopupMenu } from './popup-menu';
 import { textAnglePic } from './select-gallery';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
@@ -10,7 +11,7 @@ import { ask } from './ask';
 import { growToMerges, type Sheet, type CellStyle, type Workbook } from '../sheet/workbook';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
 import { WORKBOOK_THEMES, DEFAULT_THEME, themeOf, themePalette, mixTheme, sameTheme, type WorkbookTheme } from '../sheet/themes';
-import { rowOf, colOf } from '../sheet/refs';
+import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 
 export interface LookHost {
   readonly view: SheetView;
@@ -22,7 +23,7 @@ const GROUPS: CellStyleGroup[] = ['Good, Bad and Neutral', 'Data and Model', 'Ti
 
 /** A menu of pictures (swatches, previews) that closes on a click outside or Escape. */
 export function galleryMenu(x: number, y: number, cls: string, fill: (m: HTMLDivElement, close: () => void) => void): HTMLDivElement {
-  document.querySelector('.popup-menu')?.remove();
+  dismissPopupMenu();
   const m = document.createElement('div');
   m.className = `menu popup-menu ${cls}`;
   m.setAttribute('role', 'menu');
@@ -90,18 +91,22 @@ export class SheetLook {
       for (const a of v.areas()) {
         const R = growToMerges(s, a);
         if (typeof patch !== 'function') { s.patchStyle(R, patch); continue; }
-        // per cell (an indent goes up from each cell's own)
+        // per cell (an indent goes up from each cell's own), each worked out from what the cell shows
+        // before anything changes (a cell with no formatting of its own shows its row's or column's)
         const keys = s.keysIn(R);
-        if (!keys.length || keys.length > 20000) { s.patchStyle(R, patch(s.styleAt(R.r1, R.c1) ?? {})); continue; }
-        for (const k of keys) {
+        const first = patch(s.styleAt(R.r1, R.c1) ?? {});
+        const looks = keys.map((k) => patch(s.styleAt(rowOf(k), colOf(k)) ?? {}));
+        // whole rows and columns: their own formatting, and that of the formatted blocks they cross,
+        // each from its own
+        const lines = (R.r1 === 0 && R.r2 >= MAX_ROWS - 1) || (R.c1 === 0 && R.c2 >= MAX_COLS - 1);
+        if (lines) { s.patchLineStyles(R, patch); s.patchEmpty(R, patch); }
+        if (!keys.length) { if (!lines) s.patchStyle(R, first); continue; }
+        keys.forEach((k, i) => {
           const r = rowOf(k), c = colOf(k);
-          s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, patch(s.styleAt(r, c) ?? {}));
-        }
-        // empty cells in the block take the first cell's
-        if (keys.length < (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1)) {
-          const first = patch(s.styleAt(R.r1, R.c1) ?? {});
-          for (let r = R.r1; r <= Math.min(R.r2, R.r1 + 499); r++) for (let c = R.c1; c <= Math.min(R.c2, R.c1 + 99); c++) if (!s.cell(r, c)) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, first);
-        }
+          s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, looks[i]);
+        });
+        // empty cells in the block take the first cell's (as the other looks do)
+        if (!lines && keys.length < (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1)) s.patchEmpty(R, first);
       }
     });
   }

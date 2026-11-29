@@ -18,7 +18,7 @@ export interface ColourPickerOptions {
  * undefined for the automatic one.
  */
 export function colourButton(doc: Doc, value: string | undefined, on: (v: string | undefined) => void, opts: ColourPickerOptions = {}): HTMLElement {
-  const auto = opts.autoLabel ?? 'Auto (black)';
+  const auto = opts.autoLabel ?? 'Automatic';
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'colour-button';
@@ -87,7 +87,7 @@ function openPalette(btn: HTMLElement, doc: Doc, value: string | undefined, on: 
   inp.dataset.systemPicker = '';
   inp.value = value ?? '#000000';
   inp.addEventListener('change', () => pick(inp.value.toLowerCase()));
-  more.append(document.createTextNode('More colors…'), inp);
+  more.append(document.createTextNode('More Colors…'), inp);
 
   pop.append(autoBtn, grid, paletteRows(value, pick, closePalette), more);
   // a modal dialog sits above the page, so a menu opened from inside one must live in that dialog to be seen

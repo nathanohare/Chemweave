@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-// Review 2026-11-03 (windows and AI Assistant), the low findings and Nate's answers: proved here, kept once fixed.
+// Review 2026-11-03 (windows and AI Assistant), the low findings and the maintainer's answers: proved here, kept once fixed.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseAiPrefs } from '../src/ai/link';
 import { cappedText, TEXT_CAP } from '../src/ai/assistant';
 import { Viewer3d } from '../src/ui/viewer3d';
 import type { Model3d } from '../src/chem/model3d-build';
 
-describe('the Assistant and a whole document (Nate: off unless chosen in Settings)', () => {
+describe('the Assistant and a whole document (maintainer: off unless chosen in Settings)', () => {
   it('is off until chosen, and the choice is kept', () => {
     expect(parseAiPrefs({ provider: 'openai' }).sendDocument).toBeUndefined();
     expect(parseAiPrefs({ provider: 'openai', sendDocument: true }).sendDocument).toBe(true);
@@ -43,10 +43,10 @@ describe('the 3-D Model window\'s method help', () => {
   });
 });
 
-// ---------------------------------------------------------------- Nate 2026-11-03: Dark Gray by default; one place for ribbon group names
+// ---------------------------------------------------------------- the maintainer 2026-11-03: Dark Gray by default; one place for ribbon group names
 import { DEFAULT_SETTINGS, parseSettings } from '../src/settings';
 
-describe('settings Nate asked for', () => {
+describe('settings the maintainer asked for', () => {
   it('Dark Gray is the theme a new install starts with, and a saved choice is kept', () => {
     expect(DEFAULT_SETTINGS.appTheme).toBe('darkgray');
     expect(parseSettings('{}').appTheme).toBe('darkgray');

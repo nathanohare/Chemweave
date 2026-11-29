@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Fix phase F8a, item 6 (F7b Needs Nate 1): an RXN file from any program keeps its molecules where
+// Fix phase F8a, item 6 (F7b Needs Owner 1): an RXN file from any program keeps its molecules where
 // they stand; it is laid out afresh only when it gives no usable places (every atom at 0, 0, or
 // molecules on top of one another). Files typed here in BIOVIA's RXN V2000 layout (CTfile
 // Formats: $RXN, header, counts, then each $MOL); chemistry: methanol CO (PubChem CID 887) to

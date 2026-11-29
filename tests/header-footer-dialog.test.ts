@@ -29,7 +29,7 @@ describe('previewBox', () => {
 
 describe('Header and Footer window', () => {
   it('has no help line of its own; the "i" by the title says what Apply and Apply to All do', async () => {
-    const m = { ...defaultMaster(), footer: 'Smith group' };
+    const m = { ...defaultMaster(), footer: 'Example Lab' };
     const got = editHeaderFooter(m, { layout: 'title-content' }, 3);
     const d = q<HTMLDialogElement>('dialog.hf-dialog');
     expect(d.querySelector('.hf-note')).toBeNull();
@@ -40,7 +40,7 @@ describe('Header and Footer window', () => {
     expect(d.querySelector('h2')!.parentElement!.innerHTML).toContain('the 3 selected slides');
     // the footer typed shows bottom middle; the slide number bottom right when checked
     const boxes = [...d.querySelectorAll<HTMLInputElement>('.hf-page:not(.hf-notes) input[type=checkbox]')];
-    const footText = [...d.querySelectorAll<HTMLInputElement>('input[type=text]')].find((i) => i.value === 'Smith group')!;
+    const footText = [...d.querySelectorAll<HTMLInputElement>('input[type=text]')].find((i) => i.value === 'Example Lab')!;
     footText.value = 'Jones lab';
     footText.dispatchEvent(new Event('input', { bubbles: true }));
     expect(spot('.hf-slide', 'bc').textContent).toBe('Jones lab');

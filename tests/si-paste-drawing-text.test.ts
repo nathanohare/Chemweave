@@ -2,7 +2,7 @@
 //
 // A drawing copied here or in ChemDraw also carries its structure as SMILES text. Ctrl+V of it into
 // an SI Custom section's text makes a figure (as Insert ▸ Paste Picture does), not the SMILES text
-// (Nate, 2026-11-23); plain text, a word from Word and a SMILES typed elsewhere stay text.
+// (maintainer, 2026-11-23); plain text, a word from Word and a SMILES typed elsewhere stay text.
 // Benzene's SMILES c1ccccc1 (PubChem CID 241).
 import { describe, expect, it } from 'vitest';
 import { pasteHoldsDrawing } from '../src/io/clipboard';

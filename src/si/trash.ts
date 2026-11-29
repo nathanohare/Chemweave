@@ -46,7 +46,7 @@ const indexOf = (info: Json, key = 'original_index'): number | null => {
 export const KIND_NAMES: Record<string, string> = {
   section: 'Section', compound: 'Compound', scheme: 'Scheme page', gp: 'General procedure', figure: 'Figure', table: 'Table',
   file: 'Section file', compound_file: 'Compound file', scheme_box: 'Scheme structure', scheme_file: 'Scheme picture',
-  manuscript_file: 'Manuscript file', incomplete: 'Unfinished deletion',
+  manuscript_file: 'Manuscript file', edited_picture: 'Edited picture copy', incomplete: 'Unfinished deletion',
 };
 
 /** Kinds Chemweave puts back; the others are restored in SI Assistant. */
@@ -96,7 +96,7 @@ export async function restoreFromTrash(p: SiProject, id: string): Promise<string
   if (!RESTORABLE.has(entry.kind)) {
     throw new SiProjectError(entry.kind === 'incomplete'
       ? `Chemweave can't tell where these files belong. Move them back by hand from the Trash folder (${folder}).`
-      : `${KIND_NAMES[entry.kind] ?? 'This kind of item'}s can't be put back here. It is still in the Trash folder (${folder}), to move back by hand.`);
+      : `${KIND_NAMES[entry.kind] ? `This ${KIND_NAMES[entry.kind].toLowerCase()}` : 'This kind of item'} can't be put back here. It is still in the Trash folder (${folder}), to move back by hand.`);
   }
   const item = entry.info.item;
   if (!safeName(item)) throw damaged(folder);
@@ -108,6 +108,10 @@ export async function restoreFromTrash(p: SiProject, id: string): Promise<string
     // (its description is set aside, so the Trash shows the rest as an unfinished deletion)
     await p.folder.move(join(folder, 'entry.json'), join(folder, `.restored-${newId('t').slice(2)}`)).catch(() => {});
     return `${message} Some files deleted with it were not put back, because the Trash's description of them is damaged; they are still in the Trash (${left.map((e) => e.name).join(', ')}).`;
+  } else if (!(await p.folder.exists(join(folder, item)))) {
+    // (the item is back but a file deleted with it is not: its description is set aside, so the
+    // Trash shows that file as an unfinished deletion to move back by hand, not an item that can't be restored)
+    await p.folder.move(join(folder, 'entry.json'), join(folder, `.restored-${newId('t').slice(2)}`)).catch(() => {});
   }
   return message;
 }
@@ -283,14 +287,32 @@ const RESTORE: Record<string, Restore> = {
     for (let n = 2; await p.folder.exists(join(c.folder, def.subdir, pick)); n++) pick = `${stem} (${n})${ext}`;
     await p.folder.move(join(folder, item), join(c.folder, def.subdir, pick));
     const newStem = pick.slice(0, pick.length - ext.length);
+    // the companions (the original a spectrum was converted from) beside it, each under a name no
+    // file there has; the entry's "original" follows its new name
+    const renamed = new Map<string, string>();
+    const stuck: string[] = [];
     for (const other of names(e.info, 'companions')) {
+      if (!(await p.folder.exists(join(folder, other)))) continue;
       const oe = other.slice(other.lastIndexOf('.'));
-      if (await p.folder.exists(join(folder, other))) await p.folder.move(join(folder, other), join(c.folder, def.subdir, newStem + oe)).catch(() => {});
+      let to = newStem + oe;
+      for (let n = 2; await p.folder.exists(join(c.folder, def.subdir, to)); n++) to = `${newStem} (${n})${oe}`;
+      try {
+        await p.folder.move(join(folder, other), join(c.folder, def.subdir, to));
+        renamed.set(other, to);
+      } catch {
+        stuck.push(other);
+      }
     }
-    const kept = isObj(e.info.item_values) ? { ...e.info.item_values } : {};
+    const kept: Json = isObj(e.info.item_values) ? { ...e.info.item_values } : {};
+    if (typeof kept.original === 'string' && kept.original) {
+      const was = kept.original;
+      if (renamed.has(was)) kept.original = renamed.get(was)!;
+      else if (names(e.info, 'companions').includes(was)) delete kept.original;   // (not put back beside it)
+    }
     list.push({ ...kept, file: pick });
     await p.saveCompound(c);
-    return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”.`;
+    const left = stuck.length ? ` ${stuck.join(', ')} could not be put back beside it; ${stuck.length === 1 ? 'it is' : 'they are'} still in the Trash (${folder}), to move back by hand.` : '';
+    return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”.${left}`;
   },
 
   async manuscript_file(p, _e, folder, item) {
@@ -361,7 +383,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     const ext = item.slice(item.lastIndexOf('.'));
     const stem = item.slice(0, item.length - ext.length);
     const others: Record<string, Uint8Array> = {};
-    // (a cropped or rotated picture's original, deleted with it: put back beside it, with how it was edited)
+    // (a cropped or rotated picture: shown so again; an older project's edited copy has its original put back beside it)
     const edited = new Set(names(e.info, 'edited_files'));
     for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) others[o.slice(o.lastIndexOf('.') + 1)] = b; }
     const path = await p.addSectionPicture(s, stem + ext, (await p.folder.readBytes(join(folder, item)))!, others);
@@ -376,7 +398,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
         const opath = await p.addSectionPicture(s, orig, bytes, oothers);
         editRec = { ...e.info.edited, original: opath, copy: path };
       }
-    }
+    } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
     const figs = isObj(s.data.figures) ? s.data.figures : (s.data.figures = {});
     figs[id] = { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}) };
     await p.saveSection(s);

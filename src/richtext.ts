@@ -171,6 +171,38 @@ export function applyStyle(runs: TextRun[], start: number, end: number, patch: P
   return normalizeRuns([...sliceRuns(runs, 0, start), ...mid, ...sliceRuns(runs, end, n)]);
 }
 
+/**
+ * applyStyle for many stretches at once, in order (the same runs as applying each in turn): the
+ * runs are cut at every stretch's ends once, so many stretches cost one pass, not one each.
+ */
+export function applyStyles(runs: TextRun[], edits: readonly { start: number; end: number; patch: Partial<RunStyle> }[]): TextRun[] {
+  const todo = edits.filter((e) => e.end > e.start);
+  if (!todo.length) return runs;
+  const cuts = [...new Set(todo.flatMap((e) => [e.start, e.end]))].sort((x, y) => x - y);
+  const segs: TextRun[] = [];
+  const starts: number[] = [];
+  let pos = 0, k = 0;
+  for (const r of runs) {
+    const len = r.text.length;
+    while (k < cuts.length && cuts[k] <= pos) k++;
+    let a = 0;
+    for (let j = k; j < cuts.length && cuts[j] < pos + len; j++) {
+      const c = cuts[j] - pos;
+      for (const piece of sliceRuns([r], a, c)) { starts.push(pos + a); segs.push(piece); }
+      a = c;
+    }
+    for (const piece of sliceRuns([r], a, len)) { starts.push(pos + a); segs.push(piece); }
+    pos += len;
+  }
+  for (const e of todo) {
+    // (the first piece at or after the stretch's start: the cuts make one start there)
+    let lo = 0, hi = starts.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (starts[m] < e.start) lo = m + 1; else hi = m; }
+    for (let i = lo; i < segs.length && starts[i] < e.end; i++) segs[i] = { ...cleanStyle({ ...styleOf(segs[i]), ...e.patch }), text: segs[i].text } as TextRun;
+  }
+  return normalizeRuns(segs);
+}
+
 /** The change a button makes: off if every character already has it, otherwise on. */
 export function togglePatch(current: RunStyle, key: Toggle, base: RunStyle = {}): Partial<RunStyle> {
   const on = !current[key];
@@ -385,6 +417,8 @@ export function toSymbolPieces(text: string, symbolFont?: boolean): { text: stri
 export type CaseMode = 'sentence' | 'lower' | 'upper' | 'title' | 'toggle';
 
 const caseChar = (ch: string, up: boolean): string => {
+  // the micro sign (µL, µmol) is a unit's prefix, not a Greek letter: its capital would be Greek capital Mu
+  if (ch === '\u00b5') return ch;
   const c = up ? ch.toUpperCase() : ch.toLowerCase();
   // a letter whose other case is longer (ß) stays, so the text keeps its length
   return c.length === ch.length ? c : ch;
@@ -397,7 +431,9 @@ const caseChar = (ch: string, up: boolean): string => {
 export function changeCase(runs: TextRun[], start: number, end: number, mode: CaseMode): TextRun[] {
   const text = plainText(runs);
   // where a sentence or a word starts (looking back before the selection, so a word half selected isn't capitalised in the middle)
-  const isLetter = (ch: string | undefined) => !!ch && /[\p{L}\p{N}'’]/u.test(ch);
+  const isLetter = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+  // inside a word: after a letter, or after an apostrophe that follows a letter (don't), but not after an opening quote ('hello')
+  const inWord = (g: number): boolean => isLetter(text[g - 1]) || (/['’]/.test(text[g - 1] ?? '') && isLetter(text[g - 2]));
   const sentenceStart = (i: number): boolean => {
     let k = i - 1;
     while (k >= 0 && /[ \t"“'‘(]/.test(text[k])) k--;
@@ -417,10 +453,10 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
         case 'lower': t += caseChar(ch, false); break;
         case 'upper': t += caseChar(ch, true); break;
         case 'toggle': t += caseChar(ch, ch === ch.toLowerCase()); break;
-        case 'title': t += caseChar(ch, !isLetter(text[g - 1])); break;
+        case 'title': t += caseChar(ch, !inWord(g)); break;
         case 'sentence': {
           // the first letter of a sentence is a capital; the rest are as they were but lower case
-          const first = isLetter(ch) && !isLetter(text[g - 1]) && sentenceStart(g);
+          const first = isLetter(ch) && !inWord(g) && sentenceStart(g);
           t += caseChar(ch, first);
           break;
         }

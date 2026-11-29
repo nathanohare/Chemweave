@@ -27,6 +27,7 @@ import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
 import { formatMz, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
 import { readReportFile } from './report-files';
 import type { MolFacts } from './chem';
+import type { SiFolder } from './folder';
 import { R, formatChemistry, formatNmr, scriptCharacters, type Leave } from './format';
 import { compoundBlock, gpSentence, inlineFigures } from './blocks';
 import { attachmentDir, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, captionText, effective, nmrNucleus, idSizeOf, structureBoxAt, structureBoxSize, GUTTERS, headerParts, HEADER_PT, printKind, printsReports, reportItems, sectionDefaults, shownSize, slotSize, spectrumItems, structureSize, BOX_PAD as SI_BOX_PAD, type Crop, type InkMap, type SpectrumLayout } from './spectra';
@@ -43,9 +44,11 @@ import { siDrawingStyle } from './drawing-style';
 import { countText, headingFormat, headingNumber, type CountStyle } from './heading-format';
 import { coverGaps, tocLists, type TocLists } from './front-layout';
 import { TITLE_SRC, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
-import { placeCustomText, readCustomText, type PlacedCustom } from './custom-text';
+import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
-import { applyPreviewFormats, readPreviewFormats } from './preview-format';
+import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile } from './preview-format';
+import { siTableData } from './table-format';
+import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
 import { figureFrame, figureKey, floatOf as placedFloat, placementOf, structureKey, type Placement } from './placement';
 
@@ -59,6 +62,12 @@ export interface CompileHost {
   facts(mols: string[]): Promise<(MolFacts | null)[]>;
   /** Each page of a PDF (or only its first `most`) as a picture, with its size in points (null when it can't be read). Without it, PDFs are left out. */
   pdfPages?(bytes: Uint8Array, most?: number): Promise<PagePicture[] | null>;
+  /**
+   * A figure's picture cropped and turned (Picture Format ▸ Crop, Rotate) as a picture file, its
+   * type in `mime`; null when it can't be made. Without it, an SVG is still cropped and turned
+   * here, and a photo is printed whole (said in the notes).
+   */
+  editPicture?(name: string, bytes: Uint8Array, e: PictureEdit): Promise<{ bytes: Uint8Array; mime: string } | null>;
   /** Where the content of a picture is, for auto-crop (null: nothing to cut, or it can't be measured). */
   contentBox?(src: string): Promise<Crop | null>;
   /** Where a picture has ink, for a structure box placed on blank paper (auto placement); without it, such a box goes above the spectrum. */
@@ -68,7 +77,7 @@ export interface CompileHost {
 }
 
 /** A page of a PDF drawn as a picture: its data URL, its size in points and in pixels, and how many pages the PDF has. */
-export interface PagePicture { src: string; w: number; h: number; px?: { w: number; h: number }; of?: number }
+export interface PagePicture { src: string; w: number; h: number; px?: { w: number; h: number }; of?: number; /** The page could not be drawn: `src` only says so. */ failed?: boolean }
 
 export interface CompiledSi {
   doc: DocText;
@@ -219,6 +228,8 @@ function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: nu
 // ---------------------------------------------------------------- the compiler
 
 interface Owner { key: string; name: string; folder: string; figures: Json }
+/** A PDF whose undrawable pages are a warning: its owner's id (a compound's, a section's or 'general'), the field ('figure', 'table', 'file' for sections) and the file as stored there. */
+interface UndrawnPlace { owner: string; field: string; file: string }
 
 class Compiler {
   readonly b = new DocBuilder();
@@ -617,16 +628,18 @@ class Compiler {
 
   private async figure(owner: Owner | null, p: Paragraph, label: string, where: string, align?: Justify, key = ''): Promise<void> {
     let file = '', widthCm = 0;
+    let edit: PictureEdit | null = null;
     if (p.figure && owner) {
       const entry = dict(owner.figures[p.figure]);
       file = str(entry.file);
+      edit = shownEdit(entry);
       widthCm = Number(entry.width ?? entry.width_cm ?? 0) || 0;
       if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; left out.`); return; }
     } else if (p.image && owner) file = p.image;
     if (!file || !owner) return;
     // (floating with its caption, at the place chosen for it: Picture Format ▸ Position)
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
-    const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined);
+    const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
     const frame = got && typeof got === 'object' ? got.frame : undefined;
     this.caption(label || 'Figure', p.runs, where, { align, ...(frame ? { frame } : {}) }, { key, kind: 'figure' });
     if (frame) this.clearAtBlock = true;
@@ -635,14 +648,22 @@ class Compiler {
   /**
    * A picture in a paragraph of its own; false when it couldn't be used (said in the notes). A
    * figure placed out of the line (`figure`) floats in a frame, the frame given back for its
-   * caption to be in; a PDF of more than one page stays in the line.
+   * caption to be in; a PDF of more than one page stays in the line. A PDF with pages that can't
+   * be drawn is a warning on `undrawn`'s owner (the compound, the section or General Information).
    */
-  private async pictureBlock(rel: string, room: { w: number; h: number }, where: string, widthPt?: number, align?: Justify, figure?: { place: Placement; key: string }, structure?: { key: string; compound: string }): Promise<boolean | { frame?: ParaFramePlace }> {
-    const bytes = await this.p.folder.readBytes(rel);
-    const name = rel.slice(rel.lastIndexOf('/') + 1);
+  private async pictureBlock(rel: string, room: { w: number; h: number }, where: string, widthPt?: number, align?: Justify, figure?: { place: Placement; key: string }, structure?: { key: string; compound: string }, undrawn?: UndrawnPlace, edit?: PictureEdit | null): Promise<boolean | { frame?: ParaFramePlace }> {
+    let bytes = await this.p.folder.readBytes(rel);
+    let name = rel.slice(rel.lastIndexOf('/') + 1);
     if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; left out.`); return false; }
+    // (a figure cropped or turned: drawn so from its picture, which stays as it is)
+    if (edit && !/\.pdf$/i.test(name)) {
+      const got = await this.editedPicture(name, bytes, edit);
+      if (got) { bytes = got.bytes; name = name.replace(/\.[^.]*$/, '') + (got.mime === 'image/svg+xml' ? '.svg' : got.mime === 'image/jpeg' ? '.jpg' : '.png'); }
+      else this.notes.push(`${where}: ${name} could not be cropped or rotated here, so it is printed whole.`);
+    }
     this.pdfPageCount = null;
     const pics = /\.pdf$/i.test(name) ? await this.pdfPictures(bytes, name, where, room, widthPt) : [pictureObject(name, bytes, room, widthPt)];
+    if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pics.length || !pics[0]) {
       if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`);
       return false;
@@ -660,6 +681,47 @@ class Compiler {
     return figure ? { frame } : true;
   }
 
+  /** A figure's picture cropped and turned: an SVG here, a photo by the host (null when it can't be). */
+  private async editedPicture(name: string, bytes: Uint8Array, e: PictureEdit): Promise<{ bytes: Uint8Array; mime: string } | null> {
+    if (/\.svg$/i.test(name)) {
+      const got = editSvg(svgText(bytes), e);
+      // (one that isn't well-formed after the change is printed whole instead)
+      if (got && typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
+      return got ? { bytes: new TextEncoder().encode(got), mime: 'image/svg+xml' } : null;
+    }
+    return this.host.editPicture ? await this.host.editPicture(name, bytes, e).catch(() => null) : null;
+  }
+
+  /** The pages (numbered from 1) of the PDF drawn last that could not be drawn, and how many pages were drawn. */
+  private lastPdf: { failed: number[] | 'all'; drawn: number } = { failed: [], drawn: 0 };
+  /** The attached PDFs drawn by a full compile, by compound ("field\nfile"): what was found about any other is forgotten at the end. */
+  private undrawnSeen = new Map<string, Set<string>>();
+
+  /**
+   * Note what drawing a PDF found (the warning on its compound's page, or in the project's own
+   * warnings for a section's), from lastPdf: `owner` is the compound's or section's id, or 'general'.
+   */
+  private noteUndrawn(owner: string, field: string, file: string): void {
+    if (!this.preview) {
+      const seen = this.undrawnSeen.get(owner) ?? new Set<string>();
+      seen.add(`${field}\n${file}`);
+      this.undrawnSeen.set(owner, seen);
+    }
+    this.p.noteUndrawnPages(owner, field, file, this.lastPdf.failed, this.lastPdf.drawn, this.preview);
+  }
+
+  /** noteUndrawn for a PDF just drawn by pdfPictures, when it was drawn or could not be read (not when PDFs can't be placed here). */
+  private noteUndrawnAt(at: UndrawnPlace | undefined): void {
+    if (at && (this.lastPdf.drawn || this.lastPdf.failed === 'all')) this.noteUndrawn(at.owner, at.field, at.file);
+  }
+
+  /** A note for the pages of a PDF that could not be drawn (each printed as a box saying so, keeping its place). */
+  private failedPages(pages: PagePicture[], name: string, where: string): void {
+    const bad = pages.flatMap((pg, i) => (pg.failed ? [i + 1] : []));
+    this.lastPdf = { failed: bad, drawn: pages.length };
+    if (bad.length) this.notes.push(`${where}: ${bad.length === 1 ? `page ${bad[0]}` : `pages ${bad.join(', ')}`} of ${name} could not be drawn; a box marks ${bad.length === 1 ? 'its' : 'their'} place.`);
+  }
+
   /**
    * A PDF's pages as pictures fitted to `room` (none when it can't be read, said in the notes);
    * with `most`, only that many (a table cell shows the first). The live preview shows the first
@@ -667,13 +729,15 @@ class Compiler {
    */
   private async pdfPictures(bytes: Uint8Array, name: string, where: string, room: { w: number; h: number }, widthPt?: number, most?: number): Promise<Extract<DocObject, { kind: 'picture' }>[]> {
     if (this.preview && !this.whole) most = 1;
+    this.lastPdf = { failed: [], drawn: 0 };
     const pages = this.host.pdfPages ? await this.host.pdfPages(bytes, most).catch(() => null) : null;
     if (!this.host.pdfPages) { this.notes.push(`${where}: ${name} is a PDF; PDFs are placed only in the desktop app and the web app (left out).`); return []; }
-    if (!pages?.length) { this.notes.push(`${where}: ${unreadablePdf(name)}`); return []; }
+    if (!pages?.length) { this.lastPdf = { failed: 'all', drawn: 0 }; this.notes.push(`${where}: ${unreadablePdf(name)}`); return []; }
     if (most && pages.length > most) pages.length = most;
     const of = pages[0].of ?? pages.length;
     this.pdfPageCount = of;
     if (this.preview && of > pages.length) this.notes.push(`${where}: the live preview shows the first page of ${name} (it has ${of}); Compile prints them all.`);
+    this.failedPages(pages, name, where);
     return pages.map((pg) => {
       let w = pg.w, h = pg.h;
       if (widthPt) { h *= widthPt / w; w = widthPt; }
@@ -688,8 +752,12 @@ class Compiler {
     const nCols = Math.max(0, ...rows.map((r) => r.length));
     if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (tables/${id}.json); left out.`); return; }
     const look: RunStyle = { ...this.b.styleLook({}), size: 10 };
-    const cols = list(data.columns).map(String);
-    // a cell's picture (Lauren's pictures in table cells, rewritten): above its text, at its own
+    // the table as the SI tab's commands see it: its cells' spans, alignment and own look, its
+    // header rows, the ACS rules, the columns' widths and the cell margins (table-format.ts)
+    data.rows = rows;
+    if (Array.isArray(data.columns)) data.columns = data.columns.slice(0, nCols);
+    const shape = siTableData(data, this.textW);
+    // a cell's picture (a contributor's pictures in table cells, rewritten): above its text, at its own
     // size or the width typed for it (image_width, cm), never wider than the text
     const pictures = new Map<string, number>();
     for (const [r, row] of rows.entries()) for (const [k, c] of row.entries()) {
@@ -701,35 +769,26 @@ class Compiler {
       if (!bytes) { this.notes.push(`${where}: the picture ${name} in a table cell is no longer in the project; left out.`); continue; }
       const widthCm = Number(cd.image_width) || 0;
       const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? (widthCm / 2.54) * PT : undefined, 1))[0] : pictureObject(name, bytes, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined);
+      if (/\.pdf$/i.test(name)) this.noteUndrawnAt({ owner: owner.key, field: 'table', file: image });
       if (!pic) { if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: the picture ${name} in a table cell could not be read; left out.`); continue; }
       pictures.set(`${r}:${k}`, this.b.reserve(pic));
     }
-    const cells: TableCell[][] = rows.map((row, r) => Array.from({ length: nCols }, (_, k) => {
-      const c = row[k];
-      if (c === null || c === undefined) return { runs: [] };
+    // each cell: its text (and picture) into its place in the shape
+    const cells: TableCell[][] = shape.rows.map((row, r) => row.map((cell, k) => {
+      const c = rows[r]?.[k];
+      if (c === null || c === undefined) return cell;
       const cd = typeof c === 'string' ? { text: c } : dict(c);
       const text = this.cellRuns(str(cd.text), where, look, true);
       const picId = pictures.get(`${r}:${k}`);
-      const cell: TableCell = { runs: picId !== undefined ? [{ ...look, obj: picId, text: OBJECT_CHAR }, ...(text.length ? [{ ...look, text: '\n' }, ...text] : [])] : text };
-      const span = Math.round(Number(cd.colspan) || 1), rowSpan = Math.round(Number(cd.rowspan) || 1);
-      if (span > 1) cell.span = span;
-      if (rowSpan > 1) cell.rowSpan = rowSpan;
-      const a = str(cd.align);
-      if (a === 'left' || a === 'center' || a === 'right') cell.align = a;
-      return cell;
+      return { ...cell, runs: picId !== undefined ? [{ ...look, obj: picId, text: OBJECT_CHAR }, ...(text.length ? [{ ...look, text: '\n' }, ...text] : [])] : text };
     }));
-    const head = Math.max(0, Math.min(rows.length, Math.round(Number(data.header_rows ?? 1)) || 0));
     // (below a figure floating above it)
     if (this.clearAtBlock) { this.clearAtBlock = false; this.clearNext = true; }
     // the label and caption above, kept with the table
     this.caption(label || 'Table', caption, where, { align, keepNext: true, spaceAfter: 4 }, { key: id, kind: 'table' });
     const table: Extract<DocObject, { kind: 'table' }> = {
       kind: 'table',
-      table: {
-        cols: Array.from({ length: nCols }, () => Math.round((this.textW / nCols) * 100) / 100),
-        rows: cells, head, lines: 'acs', size: 10, width: 'auto', autofit: true,
-        align: Array.from({ length: nCols }, (_, k) => (['left', 'center', 'right'].includes(cols[k]) ? cols[k] : 'center') as Justify),
-      },
+      table: { ...shape, rows: cells, size: 10 },
     };
     this.b.table(table, this.full({ align: align ?? 'center' }));
     const notes = list(data.footnotes).map(str).filter((n) => n.trim());
@@ -800,7 +859,7 @@ class Compiler {
     this.para([R(this.numbered(level) + name)], { style: this.headingStyle(level, listed), ...ps }, name);
   }
 
-  // ---------------------------------------------------------- heading numbers (Lauren's, rewritten)
+  // ---------------------------------------------------------- heading numbers (a contributor's, rewritten)
   // Project Settings ▸ Headings (si/heading-format.ts): as the journal style does (Wiley 1., 1.1.;
   // RSC 1, 1.1; ACS none), SI Assistant's outline (1, A, a, i) or numbers (1, 1.1, 1.1.1), or any
   // format of Chemweave's. Chosen formats can number headings typed in a section's or General
@@ -866,7 +925,7 @@ class Compiler {
     if (heading) this.sectionHeading(level, heading);
     const file = str(s.data.file);
     if (!file) { this.notes.push(`Attachment section “${s.name}” has no file attached.`); return; }
-    const ok = await this.pictureBlock(joinPath(s.folder, file), { w: this.textW, h: this.tallest(ATTACHMENT_MAX_H) }, `Attachment section “${s.name}”`);
+    const ok = await this.pictureBlock(joinPath(s.folder, file), { w: this.textW, h: this.tallest(ATTACHMENT_MAX_H) }, `Attachment section “${s.name}”`, undefined, undefined, undefined, undefined, { owner: s.id, field: 'file', file });
     const caption = str(s.data.caption).trim();
     if (ok && caption) this.para([R(caption)], { align: 'center' }, s.name, { size: 10 });
   }
@@ -921,7 +980,7 @@ class Compiler {
     else if (st && !placed) {
       this.structures.push({ obj: this.b.object(st.o), key: structureKey(c.id), compound: c.id });
       this.b.endPara(this.full({ align: 'center', keepNext: true, spaceBefore: 2, spaceAfter: 8 }));
-    } else if (got && 'file' in got) await this.pictureBlock(got.file, STRUCTURE_MAX, where, undefined, undefined, undefined, { key: structureKey(c.id), compound: c.id });
+    } else if (got && 'file' in got) await this.pictureBlock(joinPath(c.folder, got.file), STRUCTURE_MAX, where, undefined, undefined, undefined, { key: structureKey(c.id), compound: c.id }, { owner: c.id, field: 'structure', file: got.file });
     if (!block.customText) {
       const problems: string[] = [];
       gpSentence(this.p, c, problems);
@@ -941,7 +1000,7 @@ class Compiler {
     for (let i = 0; i < figures.length; i++) {
       const f = figures[i];
       const def = fieldsOfCompound(c).find((d) => d.key === f.field);
-      const ok = await this.pictureBlock(joinPath(c.folder, def?.subdir ?? 'files', f.file), { w: this.textW, h: 4 * PT }, where);
+      const ok = await this.pictureBlock(joinPath(c.folder, def?.subdir ?? 'files', f.file), { w: this.textW, h: 4 * PT }, where, undefined, undefined, undefined, undefined, { owner: c.id, field: f.field, file: f.file });
       if (ok) this.caption(this.labels.at(c.id, i) || 'Figure', [R(f.caption)], where, {}, { key: `${c.id}#${i}`, kind: 'figure' });
     }
     if (id === 'ID?') this.notes.push(`“${name || 'A compound'}” has no ID (printed as “ID?”).`);
@@ -1080,6 +1139,7 @@ class Compiler {
    * title or the line below it (`float`). Null when it has none.
    */
   private async structure(c: SiCompound, where: string): Promise<{ o: DocObject; float: boolean; top: 'title' | 'below' } | { file: string } | null> {
+    // ({ file }: the structure's picture, from the compound's folder, to print in the line)
     const mol = this.p.hasStructure(c) ? await this.p.readStructure(c) : '';
     const contents = mol ? this.host.contentsOf(mol) : null;
     const pl = placementOf(this.p.settings, structureKey(c.id));
@@ -1092,9 +1152,9 @@ class Compiler {
     } else {
       const picture = str(dict(valuesOf(c).structure).image_override);
       // (a picture in the line prints as before, every page of a PDF; floating, its first page)
-      if (picture && pl.position === 'inline') return { file: joinPath(c.folder, picture) };
+      if (picture && pl.position === 'inline') return { file: picture };
       if (picture) {
-        const pic = await this.firstPicture(joinPath(c.folder, picture), STRUCTURE_MAX, where);
+        const pic = await this.firstPicture(joinPath(c.folder, picture), STRUCTURE_MAX, where, { owner: c.id, field: 'structure', file: picture });
         if (pic) { o = pic; w = pic.w; }
       } else if (mol) this.notes.push(`${where}: its structure could not be drawn; left out.`);
     }
@@ -1105,12 +1165,13 @@ class Compiler {
   }
 
   /** A picture file's first picture (a PDF's first page) fitted to `room`; null when it can't be used (said in the notes). */
-  private async firstPicture(rel: string, room: { w: number; h: number }, where: string): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
+  private async firstPicture(rel: string, room: { w: number; h: number }, where: string, undrawn?: UndrawnPlace): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
     const bytes = await this.p.folder.readBytes(rel);
     const name = rel.slice(rel.lastIndexOf('/') + 1);
     if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; left out.`); return null; }
     this.pdfPageCount = null;
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
+    if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`);
     if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first floats beside the text (In Line with Text prints them all).`);
     return pic;
@@ -1133,9 +1194,7 @@ class Compiler {
       for (const [key, item] of spectrumItems(c)) {
         const file = partText(item.file);
         if (!file) continue;
-        const bytes = await this.p.folder.readBytes(joinPath(c.folder, attachmentDir(c, key), file));
-        if (!bytes) continue;
-        const n = /\.pdf$/i.test(file) ? await pagesOf(file, bytes).catch(() => null) : 1;
+        const n = await this.spectrumPages(joinPath(c.folder, attachmentDir(c, key)), file, pagesOf);
         for (let i = 0; i < (n ?? 0); i++) {
           const eff = effective(defaults, item, String(i + 1));
           if (!last || last.orientation !== eff.orientation || last.per !== eff.per_page || last.n >= last.per) { last = { orientation: eff.orientation, per: eff.per_page, n: 0 }; pages++; }
@@ -1146,6 +1205,33 @@ class Compiler {
     return pages;
   }
 
+  /**
+   * How many pages one spectrum file prints in the Spectra section (null or 0: none, as
+   * spectraSection leaves it out): a PDF's pages, or one for a picture that can be read. Counted
+   * once for each file while its size and time of change stay the same (the live preview asks on
+   * each change), so its bytes aren't read again.
+   */
+  private async spectrumPages(dir: string, file: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>): Promise<number | null> {
+    const folder = this.p.folder;
+    const entry = (await folder.entries(dir).catch(() => [])).find((e) => e.name === file && !e.folder);
+    const key = entry?.modified !== undefined && entry.size !== undefined ? `${joinPath(dir, file)}\n${entry.size}\n${entry.modified}` : null;
+    let counts = spectrumPageCounts.get(folder);
+    if (key && counts?.has(key)) return counts.get(key)!;
+    const bytes = await folder.readBytes(joinPath(dir, file));
+    if (!bytes) return null;
+    let n: number | null;
+    if (/\.pdf$/i.test(file)) {
+      let failed = false;
+      n = await pagesOf(file, bytes).catch(() => { failed = true; return null; });
+      if (failed) return null;
+    } else n = pictureObject(file, bytes, { w: 1e6, h: 1e6 }) ? 1 : 0;
+    if (key) {
+      if (!counts) { counts = new Map(); spectrumPageCounts.set(folder, counts); }
+      if (counts.size > 2000) counts.clear();
+      counts.set(key, n);
+    }
+    return n;
+  }
 
   /** The compounds of the Data sections in `sections` (and below) that are printed, in tree order. */
   private includedCompounds(sections: readonly SiSection[]): SiCompound[] {
@@ -1188,12 +1274,16 @@ class Compiler {
         if (/\.pdf$/i.test(file)) {
           if (!this.host.pdfPages) { this.notes.push(`${where}: ${file} is a PDF; PDFs are placed only in the desktop app and the web app (left out).`); continue; }
           pages = (await this.host.pdfPages(bytes).catch(() => null)) ?? [];
-          if (!pages.length) { this.notes.push(`${where}: ${unreadablePdf(file)}`); continue; }
+          // (and a warning on the compound's page, naming the file and the pages, or saying it can't be read)
+          if (!pages.length) { this.notes.push(`${where}: ${unreadablePdf(file)}`); this.lastPdf = { failed: 'all', drawn: 0 }; this.noteUndrawn(c.id, key, file); continue; }
+          this.failedPages(pages, file, where);
+          this.noteUndrawn(c.id, key, file);
         } else {
           const pic = pictureObject(file, bytes, { w: 1e6, h: 1e6 });
           if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`); continue; }
           pages = [{ src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}) }];
         }
+        // (a page that could not be drawn is a box saying so, the pages after it keeping their numbers and settings)
         pages.forEach((page, i) => entries.push({ c, item, page, pageNo: i + 1, eff: effective(defaults, item, String(i + 1)) }));
       }
     }
@@ -1385,6 +1475,7 @@ class Compiler {
     if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; left out.`); return; }
     if (kind === 'pdf') {
       const pics = await this.pdfPictures(bytes, file, where, room);
+      this.noteUndrawnAt({ owner: c.id, field: 'hrms', file });
       pics.forEach((pic, i) => {
         // each page of a report of several on a page of its own (the first under the headings, when it is the first report)
         const first = start();
@@ -1456,21 +1547,60 @@ class Compiler {
       if ((this.texts.get('general') ?? '').trim()) { if (this.included('cover')) this.b.pendingBreak = true; await this.general(); }
     } else if (only.kind === 'compound') {
       const c = p.compounds.find((x) => x.id === only.id);
-      if (c) await this.compound(c, 2);
+      const s = c ? p.sections.find((x) => x.id === c.sectionId) : undefined;
+      if (c) await this.compound(c, s ? this.depthOf(s) + 1 : 2);
     } else if (only.kind === 'scheme') {
       const k = p.schemes.find((x) => x.id === only.id);
       const s = k ? p.sections.find((x) => x.id === k.sectionId) : undefined;
-      if (k && s) { const drawn = await this.scheme(k, s); for (const c of k.children) await this.compound(c, 2, drawn.has(c.id)); }
+      if (k && s) { const drawn = await this.scheme(k, s); for (const c of k.children) await this.compound(c, this.depthOf(s) + 1, drawn.has(c.id)); }
     } else if (only.kind === 'spectra') {
       // a compound's spectra pages, as they print in the Spectra section (without its heading)
       const c = p.compounds.find((x) => x.id === only.id);
       if (c) { this.spectraDone = true; await this.spectraSection(p.sections.find((x) => x.type === 'spectra') ?? null, 1, [c]); }
     } else {
       const s = p.sections.find((x) => x.id === only.id);
-      if (s?.type === 'spectra') { this.excluded.delete(s.id); this.excluded.delete('spectra'); this.spectraDone = true; await this.spectraSection(s, 1); }
+      if (s?.type === 'spectra') { this.excluded.delete(s.id); this.excluded.delete('spectra'); this.spectraDone = true; this.seedCounters(s); await this.spectraSection(s, this.depthOf(s)); }
       // (a section's spectra are left out: Compile shows them)
-      else if (s) { this.excluded.delete(s.id); this.spectraDone = true; await this.section(s, 1); }
+      // (at its own level, numbered on from the headings before it, as Compile prints it)
+      else if (s) { this.excluded.delete(s.id); this.spectraDone = true; this.seedCounters(s); await this.section(s, this.depthOf(s)); }
     }
+  }
+
+  /** A section's heading level in the whole SI: 1 for a top one, 2 for its sub-sections and so on. */
+  private depthOf(s: SiSection): number {
+    let n = 1;
+    for (let at = this.p.parent(s); at && n < 9; at = this.p.parent(at)) n++;
+    return n;
+  }
+
+  /**
+   * The heading numbers counted so far when Compile reaches section `s` (for the live preview of
+   * one section): the sections before it at each of its levels that print a heading, the headings
+   * typed at that level in its parent's text, and General Information's heading before the first
+   * top one when it is numbered. (A Spectra section prints its heading when it prints something:
+   * here, when a compound it shows has a spectrum file or an HRMS report it prints.)
+   */
+  private seedCounters(s: SiSection): void {
+    const path: SiSection[] = [];
+    for (let at: SiSection | null = s; at && path.length < 9; at = this.p.parent(at)) path.unshift(at);
+    const f = this.headingFmt;
+    const info = dict(this.p.settings.general_information);
+    const generalTitle = info.heading === undefined ? 'General Information' : str(info.heading).trim();
+    const general = !!f?.text && this.included('general') && !!(this.texts.get('general') ?? '').trim() && !!generalTitle;
+    const firstSpectra = this.p.sections.find((x) => x.type === 'spectra');
+    const spectraPrints = (x: SiSection): boolean => {
+      const defaults = sectionDefaults(x, this.p.settings);
+      return this.includedCompounds(this.p.top).some((c) => spectrumItems(c).some(([, i]) => !!partText(i.file)) || (!this.excluded.has('hrms_reports') && printsReports(c, defaults)));
+    };
+    const heads = (x: SiSection): boolean => !this.excluded.has(x.id) && (x.type === 'spectra' ? !this.excluded.has('spectra') && x === firstSpectra && spectraPrints(x) : x.type === 'file' ? !!str(x.data.heading).trim() : true);
+    // (headings typed in a text section's text, one level below it, come before its sub-sections)
+    const typed = (x: SiSection | null): number => (x?.type === 'text' && f?.text ? parseMarkup(this.texts.get(x.id) ?? '').filter((q) => q.heading === 1 && q.runs.length && !q.table && !q.figure && !q.image).length : 0);
+    this.counters = path.map((n, i) => {
+      const parent = i ? path[i - 1] : null;
+      const siblings = parent ? parent.children : this.p.top;
+      const before = siblings.slice(0, Math.max(0, siblings.indexOf(n))).filter(heads).length + (i === 0 && general ? 1 : 0) + typed(parent);
+      return before + (n === s ? 0 : 1);
+    });
   }
 
   /** The compounds the document (or the preview's page) prints. */
@@ -1492,20 +1622,24 @@ class Compiler {
     this.progressTotal = this.printedCompounds(only).length;
     await this.prepare(this.printedCompounds(only));
     if (only) await this.buildOnly(only);
-    else await this.buildAll();
+    else {
+      await this.buildAll();
+      // (a full compile drew every PDF it prints: what was found before about any other is stale)
+      for (const id of [...this.p.undrawnPages.keys()]) this.p.forgetUndrawnPages(id, { keep: this.undrawnSeen.get(id) ?? new Set() });
+    }
     const title = str(this.p.settings.title);
     const p = this.b.doc.page;
     const { hf, format } = this.pageLines(p.w - p.left - p.right);
     // (the live preview keeps the links to pages it leaves out, so it shows them as they print)
     const finish = this.preview ? (t: DocText): DocText => t : (t: DocText): DocText => dropDeadLinks(t, this.linkLook);
-    return finish(this.b.finish({
+    return finish(firstSectionOnDoc(this.b.finish({
       styles: this.styles,
       hf,
       ...(format !== 'decimal' ? { numFormat: format } : {}),
       references: this.p.references.map(toReference),
       props: { title: title || this.p.title },
       noFigureOffer: true,
-    }));
+    })));
   }
 
   private async buildAll(): Promise<void> {
@@ -1524,7 +1658,26 @@ class Compiler {
   }
 }
 
+/** Each project folder's spectrum files' page counts, by path, size and time of change (Compiler.spectrumPages). */
+const spectrumPageCounts = new WeakMap<SiFolder, Map<string, number | null>>();
+
 const plainOf = (runs: Run[]): string => runs.map((r) => r.text).join('').trim();
+
+/**
+ * A section break on the document's first paragraph (its first pages turned landscape) made the
+ * document's own page: a document's first section is its page, and a break there is never read.
+ */
+function firstSectionOnDoc(t: DocText): DocText {
+  const sec = t.paras[0]?.section;
+  if (!sec) return t;
+  const { section: _section, ...first } = t.paras[0];
+  const out: DocText = { ...t, paras: [first, ...t.paras.slice(1)] };
+  if (sec.page) out.page = sec.page;
+  if (sec.hf) out.hf = sec.hf;
+  if (sec.format && sec.format !== 'decimal') out.numFormat = sec.format;
+  else delete out.numFormat;
+  return out;
+}
 
 export { coverSpacing } from './front-layout';
 
@@ -1629,10 +1782,15 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
   applyStyleLooks(doc.styles, styleLooks);
   // the text typed in the Live Preview where no field is, back in its places (custom-text.ts)
   const whole = !only || only.kind === 'whole';
-  const items = only?.kind === 'spectra' ? [] : (await readCustomText(p.folder)).filter((x) => whole || c.blocks.some((b) => b.node === x.node));
+  const own = only?.kind === 'spectra' ? { items: [], newer: false } : await readCustomTextForCompile(p.folder);
+  // (a file a newer Chemweave wrote isn't used, and is never written over: said, so the text isn't thought lost)
+  if (own.newer) c.notes.push(`The custom text typed in the Live Preview (${CUSTOM_TEXT_FILE}) was saved by a newer Chemweave and isn’t shown. Update Chemweave to see it.`);
+  const items = own.items.filter((x) => whole || c.blocks.some((b) => b.node === x.node));
   const put = items.length ? placeCustomText(doc, c.sources, c.blocks, items) : { doc, sources: c.sources, blocks: c.blocks, placed: [] };
   // the formatting done in the Live Preview that the fields can't hold, put back (preview-format.ts)
-  const looks = only?.kind === 'spectra' ? [] : await readPreviewFormats(p.folder);
+  const fmt = only?.kind === 'spectra' ? { items: [], newer: false } : await readPreviewFormatsForCompile(p.folder);
+  if (fmt.newer) c.notes.push(`Your formatting and links from the Live Preview (${PREVIEW_FORMAT_FILE}) were saved by a newer Chemweave and aren’t shown. Update Chemweave to see them.`);
+  const looks = fmt.items;
   const formatted = looks.length ? applyPreviewFormats(put.doc, put.sources, put.blocks, looks) : put.doc;
   const done = options.flagComments ? addFlagComments(formatted, put.sources, put.blocks, p) : formatted;
   return { doc: done, notes: [...new Set(c.notes)], targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures };

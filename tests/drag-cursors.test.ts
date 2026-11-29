@@ -1,4 +1,4 @@
-// Nate's requests of 16 October: Shift keeps a drag straight, Shift and Ctrl change how handles
+// The maintainer's requests of 16 October: Shift keeps a drag straight, Shift and Ctrl change how handles
 // resize, and the pointer says what a click or drag will do.
 
 import { describe, it, expect } from 'vitest';

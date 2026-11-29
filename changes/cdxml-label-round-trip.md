@@ -1,0 +1,3 @@
+Fixed: A label that turns by itself to face away from its bonds (OH, NH2) still does so after the drawing is saved as CDXML and opened again. Before, it stayed facing the way it faced when saved. A label direction set by hand stays set, even when it is the way the label would face by itself.
+Fixed: A chemical label drawn on its own with no bonds, such as OMe or Ph, opens again from a CDXML file saved now as an atom label, not as a text box. This includes a label whose bonds were deleted after the file was opened.
+Fixed: The Alt+Q shortcut in the search box at the top of the window uses the standard small type size.

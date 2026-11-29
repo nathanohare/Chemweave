@@ -32,10 +32,23 @@ To keep the project free of other people's rights:
 Changes to what people see follow the [UI style guide](docs/ui-style.md): standard Office command
 names, American spelling, Title Case for commands, formulas with real subscripts and charges.
 
+## Privacy
+
+Nothing in the repository, the app, its templates, samples, tests, docs or change files names a real
+person (other than the owner's author credit and credits for third-party code, listed in
+`CREDITS` in `scripts/privacy-check.mjs`), gives an email address, a username or someone's own
+folder, or names an institution or research group. Nor does it hold anyone's own research: no
+compounds, routes, schemes, data, notebook numbers or project names from a real lab's work, and
+nothing taken from someone's own drawings, slides, screenshots or spreadsheets. Use placeholders
+("Researcher", "Example Lab", "Example University", `jdoe`, `name@example.org`) and textbook or
+made-up chemistry (aspirin, a Suzuki coupling, a Fischer esterification). Office files committed as
+test files keep their author, last-editor and company properties empty. `node scripts/privacy-check.mjs`
+checks this in CI (standing rule R17).
+
 ## Chemistry test values
 
 A test's expected chemistry answer (a mass, a formula, a shift, a name, a hazard, a ranking) comes
-from a cited published source (a paper, a handbook, PubChem, NIST, IUPAC) or from Nate's reference
+from a cited published source (a paper, a handbook, PubChem, NIST, IUPAC) or from the maintainer's reference
 molecules, with the reference in a comment beside it. Never take it from running the code being
 tested, and never from the CHEM21 solvent guide. See "Rules for changes" in
 [docs/developers.md](docs/developers.md#rules-for-changes).

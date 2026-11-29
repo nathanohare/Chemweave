@@ -1,5 +1,9 @@
-// An SI project: the folder Chem SI Assistant keeps a Supporting Information in, read and
-// written here the same way, so one project can be worked on in either program.
+// An SI project: the folder Chem SI Assistant kept a Supporting Information in, read and
+// written here the same way, so folders people already have keep opening.
+//
+// SI Assistant is archived. Notes in src/si and src/ui/si-* that say what SI Assistant keeps,
+// reads, writes or does describe where the file format came from, not a rule to stay compatible
+// with that program.
 //
 //   My SI/
 //   ├── project.json        title, authors, settings, the section tree
@@ -8,12 +12,12 @@
 //   ├── front/              cover text, General Information, their pictures and tables
 //   ├── sections/<id>_<slug>/section.json (+ content.txt, procedures/, tables/, images/)
 //   │       └── compounds/<id>_<slug>/compound.json, structure.mol, <field>.txt, spectra/, files/
-//   ├── trash/              deleted items, restorable in SI Assistant
+//   ├── trash/              deleted items, restorable (Project ▸ Trash)
 //   ├── snapshots/, build/
 //
 // Every file keeps what this program doesn't know about: each JSON file is kept whole in
 // memory and only the values changed here are changed in it, then written back in the same
-// layout SI Assistant writes (pyjson.ts). Nothing here is user interface, so it is tested
+// layout the folder already uses (pyjson.ts). Nothing here is user interface, so it is tested
 // directly (tests/si-project.test.ts).
 
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
@@ -24,7 +28,7 @@ import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFil
 import { checkIds, type IdReport } from './compound-ids';
 import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayout } from './spectra';
 import { newProjectStyleLooks, SI_STYLES_FILE, styleLooksJson } from './si-styles';
-import { EDIT_KEY, pictureEditOf } from './picture-edit';
+import { EDIT_KEY, isPlain, pictureEditOf } from './picture-edit';
 import { compoundAnchor, emptyFlagFile, FLAGS_FILE, flagFileJson, flagRecord, newFlagId, noteAnchor, parseAnchor, parseFlagFile, sectionAnchor, threadOf, type FlagFile, type FlagRecord, type FlagThread } from './flag-threads';
 
 /** A flag or comment as the project lists it (`isFlag` false: a comment only). */
@@ -162,6 +166,46 @@ export class SiProject {
   settings: Json = {};
   /** The top level of the section tree. */
   top: SiSection[] = [];
+
+  /**
+   * Note which pages of a PDF could not be drawn (`failed`, numbered from 1;
+   * 'all' when the PDF could not be read at all) when its first `drawn` pages were drawn. A
+   * `partial` drawing (the Live Preview, which draws only the first page) leaves what an earlier,
+   * fuller drawing found about the pages after those; a full one says it all.
+   */
+  noteUndrawnPages(compoundId: string, field: string, file: string, failed: readonly number[] | 'all', drawn: number, partial = false): void {
+    // (compoundId: whose PDF it is, as undrawnPages keys it)
+    const key = `${field}\n${file}`;
+    const mine = this.undrawnPages.get(compoundId);
+    const was = mine?.get(key);
+    // (an empty list: the whole file can't be drawn)
+    const now = failed === 'all' ? [] : [...new Set([...failed, ...(partial && was ? was.filter((n) => n > drawn) : [])])].sort((a, b) => a - b);
+    const keep = failed === 'all' || now.length > 0;
+    if (keep ? was !== undefined && now.join() === was.join() : was === undefined) return;
+    if (keep) {
+      if (mine) mine.set(key, now); else this.undrawnPages.set(compoundId, new Map([[key, now]]));
+    } else {
+      mine!.delete(key);
+      if (!mine!.size) this.undrawnPages.delete(compoundId);
+    }
+    this.onUndrawnPages?.(compoundId);
+  }
+
+  /**
+   * Forget what was found about drawing a compound's (or section's) PDFs: one file of a field (taken
+   * off), or every file not in `keep` (field "\n" file; a full compile drew all of them again).
+   */
+  forgetUndrawnPages(compoundId: string, which: { field: string; file: string } | { keep: ReadonlySet<string> }): void {
+    const mine = this.undrawnPages.get(compoundId);
+    if (!mine) return;
+    let changed = false;
+    for (const key of [...mine.keys()]) {
+      const drop = 'keep' in which ? !which.keep.has(key) : key === `${which.field}\n${which.file}`;
+      if (drop) { mine.delete(key); changed = true; }
+    }
+    if (!mine.size) this.undrawnPages.delete(compoundId);
+    if (changed) this.onUndrawnPages?.(compoundId);
+  }
   /** X-ray structures shown under a compound (not in the tree): compound id → them. */
   anchored = new Map<string, SiSection[]>();
   references: Json[] = [];
@@ -171,6 +215,17 @@ export class SiProject {
   flagFile: FlagFile = emptyFlagFile();
   /** chemweave-flags.json is there but can't be read: shown empty and never written over. */
   flagFileUnread = false;
+  /**
+   * Pages of PDFs that could not be drawn, found when they were last drawn (Compile or the Live
+   * Preview, which print a box in their place): a compound's attached PDFs (spectra, other
+   * attachments, HRMS reports, a picture of its structure) under its id, and the PDFs placed as
+   * figures, table pictures or an Attachment section's file under the section's id (or 'general'
+   * for General Information), with the field 'figure', 'table' or 'file'. Id → "field\nfile" → the
+   * page numbers (none: the file can't be read at all). Worked out again each time, never saved.
+   */
+  readonly undrawnPages = new Map<string, Map<string, number[]>>();
+  /** Told when undrawnPages changes, with the compound's or section's id (the SI page checks it again). */
+  onUndrawnPages: ((compoundId: string) => void) | null = null;
   savedFormat = FORMAT_VERSION;
   savedBy = '';
   readOnly = false;
@@ -356,7 +411,12 @@ export class SiProject {
     this.flagFileUnread = !flagFile;
     if (!flagFile) this.warnings.push(`${FLAGS_FILE} could not be read; flag replies and resolved flags are shown empty and are not saved over.`);
     // the compounds' texts are small: read now, so whether each is filled in is known
-    const textFiles = files.filter((f) => f.endsWith('.txt') && f.includes(`/${COMPOUNDS_DIR}/`));
+    // (only those directly in a compound's folder: a .txt attached in its spectra/, hrms/ or private/ is a file of its own)
+    const inCompound = (f: string): boolean => {
+      const at = f.lastIndexOf(`/${COMPOUNDS_DIR}/`);
+      return at >= 0 && f.slice(at + COMPOUNDS_DIR.length + 2).split('/').length === 2;
+    };
+    const textFiles = files.filter((f) => f.endsWith('.txt') && inCompound(f));
     await Promise.all(textFiles.map(async (f) => this.texts.set(f, (await this.folder.readText(f)) ?? '')));
     this.settings = settings;
     this.top = top;
@@ -755,9 +815,9 @@ export class SiProject {
   }
 
   /** Files sent to the Trash as one entry, as SI Assistant's Trash shows and restores them. */
-  trashFiles(paths: string[], kind: string, name: string, extra: Json): Promise<void> {
+  async trashFiles(paths: string[], kind: string, name: string, extra: Json): Promise<void> {
     this.checkWritable();
-    return this.moveToTrash(paths, kind, name, extra);
+    await this.moveToTrash(paths, kind, name, extra);
   }
 
   async saveReferences(): Promise<void> {
@@ -866,7 +926,10 @@ export class SiProject {
     const anchoredTo = s.type === 'xray' && s.data.anchored ? str(s.data.compound) : '';
     const list = anchoredTo ? (this.anchored.get(anchoredTo) ?? []) : s.parentId ? this.section(s.parentId).children : this.top;
     const index = list.indexOf(s);
-    const tree = this.mergeTree(this.treeJson([s]), this.savedTree)[0] ?? { id: s.id };
+    // (its own node of the whole tree, with any unreadable sub-sections in their places: merged
+    // alone, an unreadable section elsewhere would be put in front of it)
+    const find = (ns: Json[]): Json | null => { for (const n of ns) { if (n.id === s.id) return n; const got = find((n.children as Json[]) ?? []); if (got) return got; } return null; };
+    const tree = find(this.mergeTree(this.treeJson(this.top), this.savedTree)) ?? this.treeJson([s])[0] ?? { id: s.id };
     await this.moveToTrash(all.map((x) => x.folder), 'section', s.name, {
       section_id: s.id, type: s.type, original_index: index, parent_id: s.parentId ?? '', tree, subsections: all.length - 1,
       ...(anchoredTo ? { anchored_to: anchoredTo } : {}),
@@ -961,10 +1024,10 @@ export class SiProject {
     const clean = safeFilename(name);
     const dot = clean.lastIndexOf('.');
     const stem = dot > 0 ? clean.slice(0, dot) : clean, ext = dot > 0 ? clean.slice(dot) : '';
-    const taken = new Set((await this.folder.list(join(s.folder, 'images'), ['png', 'jpg', 'jpeg', 'svg', 'pdf', 'emf', 'tif', 'tiff', 'gif', 'bmp', 'cdxml', 'cdx'])).map((f) => {
-      const n = f.slice(f.lastIndexOf('/') + 1);
-      const d = n.lastIndexOf('.');
-      return (d > 0 ? n.slice(0, d) : n).toLowerCase();
+    // (every file there, whatever its extension: a .wmf or .webp of the same name is never written over)
+    const taken = new Set((await this.folder.entries(join(s.folder, 'images'))).filter((e) => !e.folder).map((e) => {
+      const d = e.name.lastIndexOf('.');
+      return (d > 0 ? e.name.slice(0, d) : e.name).toLowerCase();
     }));
     let pick = stem;
     for (let n = 2; taken.has(pick.toLowerCase()); n++) pick = `${stem} (${n})`;
@@ -1010,17 +1073,24 @@ export class SiProject {
   }
 
   /**
-   * An edited picture of a figure's (Crop, Rotate) written into the text's images/: over the
-   * figure's own copy (`copy`, from its last edit) when it has one, else as `name`, or under a name
-   * no picture there has, so a picture of the person's own (or another figure's copy) is never
-   * written over. Never over the original.
+   * An older project's edited copy of a figure's picture (Crop and Rotate once saved one beside
+   * the original, "<name> (edited).png") moved to the Trash once the figure shows its original again.
+   * Only a file in the text's images/ that is not the original and that no other figure of the
+   * text, and nothing in its text, shows or names.
    */
-  async writeEditedPicture(folder: string, name: string, bytes: Uint8Array, copy: string | undefined, original: string): Promise<string> {
+  async removeEditedCopy(owner: SiSection | 'general', id: string, copy: string, original: string): Promise<void> {
     this.checkWritable();
-    if (copy && copy !== original && copy.startsWith('images/')) { await this.folder.writeBytes(join(folder, copy), bytes); return copy; }
-    const rel = `images/${safeFilename(name)}`;
-    if (rel !== original && !(await this.folder.exists(join(folder, rel)))) { await this.folder.writeBytes(join(folder, rel), bytes); return rel; }
-    return this.addPictureIn(folder, name, bytes);
+    if (!copy || copy === original || !copy.startsWith('images/') || copy.includes('..')) return;
+    const figs = await this.ownerFigures(owner);
+    const names = (v: unknown): string[] => {
+      if (!isObj(v)) return [];
+      const r = isObj(v[EDIT_KEY]) ? (v[EDIT_KEY] as Json) : {};
+      return [v.file, r.original, r.copy].filter((x): x is string => typeof x === 'string');
+    };
+    if (Object.entries(figs).some(([k, v]) => k !== id && names(v).includes(copy))) return;
+    if (owner !== 'general' && (await this.readSectionText(owner).catch(() => '')).includes(copy)) return;
+    const path = join(owner === 'general' ? 'front' : owner.folder, copy);
+    await this.moveToTrash([path], 'edited_picture', nameOf(copy), { owner: owner === 'general' ? 'general' : owner.id, object_id: id, original });
   }
 
   private async frontData(): Promise<Json> {
@@ -1187,7 +1257,7 @@ export class SiProject {
       const stem = main.replace(/\.[^./]+$/, '');
       const companions = kind === 'figure' && stem !== main ? [`${stem}.cdxml`, `${stem}.emf`].filter((x) => x !== main) : [];
       const plain = parseMarkup(caption).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
-      // (a cropped or rotated picture: its original goes too, with how it was edited, so Restore
+      // (an older project's edited copy: its original goes too, with how it was edited, so Restore
       // brings back both, unless another figure of the section shows that original)
       const edit = kind === 'figure' ? pictureEditOf(fig) : null;
       const origPaths: string[] = [];
@@ -1202,7 +1272,9 @@ export class SiProject {
       await this.moveToTrash([main, ...companions, ...origHere], kind, `${kind === 'figure' ? 'Figure' : 'Table'}: ${plain.slice(0, 40) || nameOf(file)} (${s.name})`, {
         owner: s.id, owner_name: s.name, object_id: id, caption, label: str(fig.label),
         ...(align ? { align } : {}), ...(fig.width ? { width: fig.width } : {}),
-        ...(origHere.length ? { edited_original: nameOf(origHere[0]), edited_files: origHere.map(nameOf), edited: { rotate: edit!.rotate, flip: edit!.flip, crop: edit!.crop } } : {}),
+        ...(origHere.length ? { edited_original: nameOf(origHere[0]), edited_files: origHere.map(nameOf), edited: { rotate: edit!.rotate, flip: edit!.flip, crop: edit!.crop } }
+          // (cropped or turned as it shows: how, to be shown so again when restored)
+          : edit && file === edit.original && !isPlain(edit) ? { edited: { rotate: edit.rotate, flip: edit.flip, crop: edit.crop } } : {}),
       });
     }
     if (at >= 0) { lines.splice(at, 1); await this.writeSectionText(s, lines.join('\n')); }
@@ -1219,8 +1291,9 @@ export class SiProject {
     const old = str(s.data.file);
     const passing = join(s.folder, `.incoming-${newId('t').slice(2)}`);
     await this.folder.writeBytes(passing, bytes);
+    let entry: string | null = null;
     try {
-      if (old) await this.moveToTrash([join(s.folder, old)], 'file', nameOf(old), { section_id: s.id, section_name: s.name });
+      if (old) entry = await this.moveToTrash([join(s.folder, old)], 'file', nameOf(old), { section_id: s.id, section_name: s.name });
     } catch (e) {
       await this.setAside(passing).catch(() => {});
       throw e;
@@ -1229,8 +1302,18 @@ export class SiProject {
     const dot = clean.lastIndexOf('.');
     const stem = dot > 0 ? clean.slice(0, dot) : clean, ext = dot > 0 ? clean.slice(dot) : '';
     let pick = clean;
-    for (let n = 2; await this.folder.exists(join(s.folder, pick)); n++) pick = `${stem} (${n})${ext}`;
-    await this.folder.move(passing, join(s.folder, pick));
+    try {
+      for (let n = 2; await this.folder.exists(join(s.folder, pick)); n++) pick = `${stem} (${n})${ext}`;
+      await this.folder.move(passing, join(s.folder, pick));
+    } catch (e) {
+      // (the old file comes back from the Trash, so the section still has the file it names)
+      if (entry) {
+        const back = await this.folder.move(join(entry, nameOf(old)), join(s.folder, old)).then(() => true, () => false);
+        if (back) await this.folder.removeTrash(entry).catch(() => {});
+      }
+      await this.setAside(passing).catch(() => {});
+      throw e;
+    }
     s.data.file = pick;
     if (s.type === 'xray') Object.assign(s.data, { block: '', view: {}, table_values: {} });
     await this.saveSection(s);
@@ -1242,10 +1325,10 @@ export class SiProject {
    * companions, all or nothing: the entry is described first (marked pending), and anything
    * already moved is put back when one can't be.
    */
-  private async moveToTrash(paths: string[], kind: string, name: string, extra: Json): Promise<void> {
+  private async moveToTrash(paths: string[], kind: string, name: string, extra: Json): Promise<string | null> {
     const present: string[] = [];
     for (const x of paths) if (await this.folder.exists(x)) present.push(x);
-    if (!present.length) return;
+    if (!present.length) return null;
     const now = new Date();
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-`;
     const entry = join(TRASH_DIR, stamp + newId('t').slice(2));
@@ -1261,6 +1344,7 @@ export class SiProject {
       throw new SiProjectError(`“${name}” could not be moved to the Trash, so nothing was deleted. A file in it is probably open in another program or being synced: close it and try again. (${e instanceof Error ? e.message : String(e)})`);
     }
     await this.writeJson(join(entry, 'entry.json'), info);
+    return entry;
   }
 
   /** A Trash entry that was begun and holds nothing but its description (the deletion failed) goes again. */
@@ -1356,7 +1440,7 @@ export class SiProject {
       const extra = fieldsOf(c).filter((e) => !keys.includes(e.key) && e.key !== 'notes');
       const next = keys.filter((k) => by.has(k)).map((k) => by.get(k)!);
       if (!removeOthers) next.push(...extra);
-      if (by.has('notes')) next.push(by.get('notes')!);
+      if (by.has('notes') && !keys.includes('notes')) next.push(by.get('notes')!);   // (notes last, unless the defaults place it)
       c.data.fields = next;
       if (JSON.stringify(next) !== before) { await this.saveCompound(c); changed++; }
     }
@@ -1725,6 +1809,7 @@ export class SiProject {
     }
     await this.moveToTrash([path, ...originals], 'compound_file', file, { compound_id: c.id, field_key: def.key, item: nameOf(path), item_values: cloneJson(item), compound_name: compoundName(c) });
     (items as Json[]).splice((items as Json[]).indexOf(item), 1);
+    this.forgetUndrawnPages(c.id, { field: def.key, file });
     await this.saveCompound(c);
   }
 
@@ -1795,6 +1880,7 @@ export class SiProject {
     await this.moveToTrash([path], 'compound_file', name, { compound_id: c.id, field_key: 'hrms_reports', item: name, item_values: cloneJson(item), compound_name: compoundName(c) });
     items.splice(items.indexOf(item), 1);
     if (!items.length) delete value.reports;
+    this.forgetUndrawnPages(c.id, { field: 'hrms', file: name });
     if (then) await then();
     await this.saveCompound(c);
   }
@@ -1873,23 +1959,29 @@ export class SiProject {
     const src = this.containerOf(c.sectionId, c.schemeId);
     const dst = this.containerOf(sectionId, schemeId);
     const E = await import('./scheme-edit');
-    if (src.scheme && src.scheme !== dst.scheme) await E.compoundLeaving(this, src.scheme, c.id);
     const at = src.list.indexOf(c);
     if (at < 0) throw new SiProjectError('That compound is no longer where it was: nothing was moved.');
-    const before = [...src.list];
-    src.list.splice(at, 1);
+    // (the folder moves first: when it can't, the scheme page's box is left as it was)
+    const was = c.folder;
+    let moved = false;
     if (src.section !== dst.section) {
       // (another section: its folder moves into that section's compounds folder)
       const dest = await this.freeFolder(join(dst.section.folder, COMPOUNDS_DIR), nameOf(c.folder));
-      try {
-        await this.folder.move(c.folder, dest);
-      } catch (e) {
-        src.list.splice(0, src.list.length, ...before);
-        throw e;
-      }
+      await this.folder.move(c.folder, dest);
       this.renameKnown(c.folder, dest);
       c.folder = dest;
-    } else if (src.list === dst.list && index > at) index--;
+      moved = true;
+    }
+    if (src.scheme && src.scheme !== dst.scheme) {
+      try {
+        await E.compoundLeaving(this, src.scheme, c.id);
+      } catch (e) {
+        if (moved && await this.folder.move(c.folder, was).then(() => true, () => false)) { this.renameKnown(c.folder, was); c.folder = was; }
+        throw e;
+      }
+    }
+    src.list.splice(at, 1);
+    if (!moved && src.list === dst.list && index > at) index--;
     c.sectionId = dst.section.id;
     c.schemeId = dst.scheme?.id ?? null;
     dst.list.splice(Math.max(0, Math.min(index, dst.list.length)), 0, c);
@@ -2099,7 +2191,7 @@ export class SiProject {
     return { user: str(d.user) || 'unknown user', computer: str(d.computer) || 'unknown computer', opened_at: str(d.opened_at), session: str(d.session) };
   }
 
-  /** Claim the project (SI Assistant then opens it read-only, saying who has it). */
+  /** Claim the project (another copy of the program then opens it read-only, saying who has it). */
   async acquireLock(user: string, computer: string): Promise<void> {
     const b = new Uint8Array(8);
     crypto.getRandomValues(b);
@@ -2107,7 +2199,7 @@ export class SiProject {
     await this.writeJson(LOCK_FILE, this.lock);
   }
 
-  /** Whether the lock is still ours (someone may have taken the project over in SI Assistant). */
+  /** Whether the lock is still ours (someone may have taken the project over from another computer). */
   async lockStillOurs(): Promise<boolean> {
     if (!this.lock) return false;
     const now = await this.currentLock();

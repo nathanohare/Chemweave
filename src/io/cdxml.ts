@@ -21,7 +21,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addNicknames, labelBonds, labelSpec, layoutLabel } from '../chem/labels';
+import { addNicknames, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsThroughBond } from '../chem/aromatic';
 import { DEG } from '../geom';
@@ -56,6 +56,8 @@ export interface ReadStats {
   skipped: Record<string, number>;
   /** Things to tell the user on opening (a frame's drawing kept as plain objects, G1-13). */
   notes?: string[];
+  /** The file was damaged (cut off, say) and only what could be read is here: set when it was opened anyway (`readCdxml`'s `damaged: 'open'`). */
+  damaged?: boolean;
   parseMs: number;
   buildMs: number;
 }
@@ -72,14 +74,86 @@ const num = (el: Element, name: string, def = 0): number => {
 
 const pts = (v: string | null): number[] => (v ? v.trim().split(/\s+/).map(Number) : []);
 
+/** What reading a CDXML file throws when it is cut off or otherwise damaged (so a caller can offer to open what can be read). */
+export class DamagedCdxml extends Error {
+  constructor() {
+    super("This CDXML file is damaged and can't be read.");
+    this.name = 'DamagedCdxml';
+  }
+}
+
+/**
+ * A damaged file's start that can be read: the text up to a whole tag (the first thing that is not
+ * XML, or a closing tag that doesn't match, ends it), with the elements still open closed. It is
+ * what a file cut off by a failed copy comes to; the part lost is gone. With `reads`, the longest
+ * start that `reads` accepts (a bad entity or stray "<" further on is left off too). Null when no
+ * CDXML element was begun, or nothing reads.
+ */
+export function readableStart(text: string, reads?: (candidate: string) => boolean): string | null {
+  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+  // what XML can't hold (a stretch of NULs from a bad copy), or a "<" that begins no tag
+  const bad = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
+  const open: string[] = [];
+  /** Where each whole tag ends, and what is open there. */
+  const steps: { end: number; open: string[] }[] = [];
+  let from = 0;
+  for (let m = tokens.exec(text); m; m = tokens.exec(text)) {
+    const gap = text.slice(from, m.index);
+    if (bad.test(gap) || gap.includes('<') || bad.test(m[0])) break;
+    from = tokens.lastIndex;
+    const [, closing, name, rest] = m;
+    if (name) {
+      if (closing) { if (open[open.length - 1] !== name) break; open.pop(); } else if (!rest.endsWith('/')) open.push(name);
+    }
+    steps.push({ end: from, open: [...open] });
+    // (the drawing's own end: nothing after it is read)
+    if (name === 'CDXML' && closing && !open.length) break;
+  }
+  const at = (i: number): string => text.slice(0, steps[i].end) + [...steps[i].open].reverse().map((n) => `</${n}>`).join('');
+  // the first CDXML tag
+  const lo0 = steps.findIndex((x) => text.slice(0, x.end).includes('<CDXML'));
+  if (lo0 < 0) return null;
+  if (!reads) return at(steps.length - 1);
+  // what reads is a start of what reads (a shorter start of a start that reads still reads): look for the longest by halving
+  let lo = lo0, hi = steps.length - 1;
+  if (reads(at(hi))) return at(hi);
+  if (!reads(at(lo))) return null;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (reads(at(mid))) lo = mid; else hi = mid;
+  }
+  return at(lo);
+}
+
 /**
  * Reads a CDXML file. `fileIds` says what each element id in the file became (so things a file
  * names by those ids, such as a slide's own references kept beside its drawings, find them again).
+ * A damaged file throws DamagedCdxml, unless `damaged` is 'open': then what could be read is
+ * returned, with `stats.damaged` set.
  */
-export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
+export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
   const t0 = performance.now();
+  let damaged = false;
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
-  const xml = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml');
+  const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
+  const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
+  let xml = parse(text);
+  // (a file that isn't well-formed XML, one cut off by a failed copy: Chromium keeps the part read
+  // before the error with a <parsererror> in it, which would open as part of the drawing; review
+  // F106. Bytes after the drawing's end (an embedded object's stream padded with NULs) are left off.)
+  if (failed(xml)) {
+    const end = text.lastIndexOf('</CDXML>');
+    const whole = end >= 0 && end + 8 < text.length ? parse(text.slice(0, end + 8)) : null;
+    if (whole && !failed(whole)) xml = whole;
+    else if (!text.includes('<CDXML')) throw new Error('This does not look like a CDXML file.');
+    else {
+      // (opened anyway: what could be read, as far as the file goes)
+      const start = opts.damaged === 'open' ? readableStart(text, (c) => !failed(parse(c))) : null;
+      if (start === null) throw new DamagedCdxml();
+      xml = parse(start);
+      damaged = true;
+    }
+  }
   const t1 = performance.now();
   const root = xml.documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('This does not look like a CDXML file.');
@@ -104,6 +178,8 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
   let refMap: Map<Element, string> | null = null;
   const refOf = () => (refMap ??= new Map([...ord].map(([key, o]) => [all[o], key])));
   const morphTags: [number, string][] = [];
+  /** Turn steps' pairings, from their atoms' tags (set once every atom is read). */
+  const turnMorphTags: [number, string][] = [];
   const pinTags: [number, string][] = [];
   /** Connectors' glue and bends, from their tags (set once the shapes are read). */
   const glueTags: [number, string][] = [];
@@ -135,7 +211,7 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
       if (Number.isInteger(pair) && pair > 0) bracketPairs.push([id, pair]);
     }
   };
-  const stats: ReadStats = { atoms: 0, bonds: 0, captions: 0, arrows: 0, shapes: 0, skipped: {}, parseMs: t1 - t0, buildMs: 0 };
+  const stats: ReadStats = { atoms: 0, bonds: 0, captions: 0, arrows: 0, shapes: 0, skipped: {}, parseMs: t1 - t0, buildMs: 0, ...(damaged ? { damaged: true } : {}) };
   const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
   /** Frames' drawings with the texts they drew as written (see takeFrameTexts). */
   const frameTexts = new Map<number, string[]>();
@@ -435,6 +511,8 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
       if (n.getAttribute('ShowAtomNumber') === 'yes') extra.showNumber = true;
       const atom = doc.addAtom(x, y, z, extra);
       from('a', id, n);
+      const turnTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TURN_MORPH_TAG)?.getAttribute('Value');
+      if (turnTag) turnMorphTags.push([id, turnTag]);
       nodeIds.set(n.getAttribute('id') ?? '', id);
       stats.atoms++;
       if (t) {
@@ -450,7 +528,7 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
         if (fontName && !isSymbolFont(fontName) && fontName.toLowerCase() !== (st.labelFont || 'Arial').toLowerCase()) atom.font = fontName;
         let txt = runs.map((r) => r.text).join('');
         // a charge the label doesn't show (no sign, and no circled charge beside it) isn't shown
-        if (atom.charge && !/[+−]|-d*$/.test(txt)) atom.hideCharge = true;
+        if (atom.charge && !/[+−]|-\d*$/.test(txt)) atom.hideCharge = true;
         // the charge is part of the label text ("N+", "O2−"); it is drawn from the charge instead
         txt = withoutCharge(txt, atom.charge);
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)
@@ -664,7 +742,8 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
     // ChemDraw stores where each line starts (as UTF-8 byte offsets). Without a wrap width those
     // are all line breaks; in a text box the lines wrap by themselves.
     const ls = t.getAttribute('LineStarts');
-    if (ls && wrap === undefined) applyLineEnds(runs, ls.trim().split(/\s+/).map(Number).slice(0, -1));
+    // (the whole list, its last entry the text's length, which tells bytes from characters; review F544)
+    if (ls && wrap === undefined) applyLineEnds(runs, ls.trim().split(/\s+/).map(Number));
     // (the line ends count the text as stored, so Symbol-font text is turned into Greek letters afterwards)
     for (const r of runs) {
       if (isSymbolFont(r.font)) { r.text = fromSymbolFont(r.text); delete r.font; if (symbolOnlyByChoice(r.text)) r.symbolFont = true; }
@@ -781,7 +860,8 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
     if (common !== st.captionSize) table.size = common;
     const tagEl = kids(tbl).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_TAG);
     const tag = parseTableTag(tagEl?.getAttribute('Value') ?? null);
-    table = applyTableTag(table, tag, linesFromBorders(grid.rows.map((row) => row.map((c) => c.borders))));
+    const cellBorders = grid.rows.map((row) => row.map((c) => c.borders));
+    table = applyTableTag(table, tag, linesFromBorders(cellBorders), cellBorders);
     // with the tag, cells line up as their columns do unless they were set on their own
     if (tag) table.rows = table.rows.map((row, r) => row.map((cell, c) => {
       const own = tag.cellAlign?.some(([rr, cc]) => rr === r && cc === c);
@@ -1171,7 +1251,8 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
           add({ ...base, kind: 'symbol', symbol: sym, x1: bb[0], y1: bb[1], x2: bb[0], y2: bb[1] });
         } else {
           // charge signs: ChemDraw stores the sign's centre, then a point its width away; this program's
-          // older files stored its width along the bottom edge instead
+          // older files (written as "Chem Illustrator", its first name) stored its width along the bottom
+          // edge instead
           const ours = bb[1] === bb[3] && bb[0] > bb[2] && root.getAttribute('CreationProgram') === 'Chem Illustrator';
           const d = Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) || 6;
           const cx = ours ? (bb[0] + bb[2]) / 2 : bb[0], cy = ours ? bb[1] - d / 2 : bb[1];
@@ -1193,9 +1274,15 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
 
   /** ChemDraw objects not shown here, kept with the things their ids name (see Doc.kept). */
   const keepLater: Element[] = [];
+  // each element by its id (the last of an id), made once when first needed, not once per object
+  // kept (review F545)
+  let byXmlIdMap: Map<string, Element> | null = null;
+  const xmlById = (): Map<string, Element> => {
+    if (!byXmlIdMap) { byXmlIdMap = new Map(); for (const e of all) { const id = e.getAttribute('id'); if (id) byXmlIdMap.set(id, e); } }
+    return byXmlIdMap;
+  };
   const keepXml = (el: Element) => {
-    const byId = new Map<string, Element>();
-    for (const e of all) { const id = e.getAttribute('id'); if (id) byId.set(id, e); }
+    const byId = xmlById();
     const refs: Record<string, string> = {};
     const scan = (e: Element) => {
       for (const at of Array.from(e.attributes)) {
@@ -1240,8 +1327,7 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
   };
   const readRepeats = () => {
     if (pendingRepeats.length) {
-      const byXmlId = new Map<string, Element>();
-      for (const e of all) { const id = e.getAttribute('id'); if (id) byXmlId.set(id, e); }
+      const byXmlId = xmlById();
       for (const g of pendingRepeats) {
         const usage = g.getAttribute('BracketUsage');
         if (usage !== 'SRU' && usage !== 'MultipleGroup') { keepXml(g); continue; }
@@ -1494,6 +1580,7 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
     }
     readSteps(all, refOf, doc);
     if (morphTags.length) readMorphTags(morphTags, refOf(), doc);
+    if (turnMorphTags.length) readMorphTags(turnMorphTags, refOf(), doc, 'atom');
     if (pinTags.length) readPinTags(pinTags, refOf(), doc);
     if (glueTags.length) readGlueTags(glueTags, refOf(), doc);
     readRepeats();
@@ -1530,6 +1617,18 @@ export function readCdxml(text: string): { doc: Doc; stats: ReadStats; fileIds: 
         if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
           atom.label = null;
+        }
+      }
+      // a label the file lets run its own way (the node has no LabelDisplay) that runs the way this
+      // program would run it by itself is automatic, so it turns again when the structure changes:
+      // the justification is then only where the text sat when it was saved
+      if (!atom.fixedDir && !atom.stacked && !atom.centred && (atom.just === 'left' || atom.just === 'right')) {
+        // (one letter is written the same whichever way it runs: the file can't say which)
+        if ([...text].length <= 1) atom.just = 'auto';
+        const spec = labelSpec(atom.z, atom.label, atom.charge, atom.isotope, doc.valenceSum(atom.id), doc.degree(atom.id), !atom.hideCharge, !!atom.showCarbon);
+        if (spec) {
+          const look = { ...spec, ...labelLook(atom) }, dirs = labelBonds(doc, atom);
+          if (atom.just !== 'auto' && labelDir(look, dirs, atom.just) === labelDir(look, dirs, 'auto')) atom.just = 'auto';
         }
       }
     }
@@ -1628,24 +1727,45 @@ export function ringOfCircle(doc: Doc, c: { x: number; y: number }): boolean {
   return false;
 }
 
-/** Animation settings on arrows, with the file's node ids turned back into atoms (dropped if any is gone). */
-function readMorphTags(tags: [number, string][], refOf: Map<Element, string>, doc: Doc): void {
+/**
+ * Animation settings on arrows (or, `on` 'atom', turn steps' on atoms), with the file's node ids
+ * turned back into atoms: a pair, shift or slide naming an atom that is not there is left out,
+ * the rest kept.
+ */
+function readMorphTags(tags: [number, string][], refOf: Map<Element, string>, doc: Doc, on: 'arrow' | 'atom' = 'arrow'): void {
   if (!tags.length) return;
   const atomOf = new Map<string, number>();
   for (const [el, ref] of refOf) if (ref[0] === 'a') atomOf.set(el.getAttribute('id') ?? '', Number(ref.slice(1)));
   for (const [id, json] of tags) {
-    const r = doc.arrows.get(id);
-    if (!r) continue;
+    const r: { morph?: MorphStep } | undefined = on === 'arrow' ? doc.arrows.get(id) : undefined;
+    const atom = on === 'atom' ? doc.atoms.get(id) : undefined;
+    if (!r && !atom) continue;
     try {
-      const v = JSON.parse(json) as { pairs?: string[][]; exact?: boolean; shifts?: string[][]; slides?: string[][][] };
-      const at = (k: string) => { const a = atomOf.get(String(k)); if (a === undefined) throw new Error('gone'); return a; };
+      const v = JSON.parse(json) as { pairs?: unknown; exact?: boolean; shifts?: unknown; slides?: unknown };
+      /** The atoms an entry names, or null when it isn't a list of n atoms that are all there. */
+      const atoms = (e: unknown, n: number): number[] | null => {
+        if (!Array.isArray(e) || e.length !== n) return null;
+        const ids = e.map((k) => atomOf.get(String(k)));
+        return ids.every((x) => x !== undefined) ? ids as number[] : null;
+      };
+      const list = <T>(l: unknown, read: (e: unknown) => T | null): T[] => (Array.isArray(l) ? l.map(read).filter((x): x is T => x !== null) : []);
       const m: MorphStep = {};
-      if (v.pairs?.length) m.pairs = v.pairs.map(([a, b]) => [at(a), at(b)]);
+      const pairs = list(v.pairs, (e) => atoms(e, 2) as [number, number] | null);
+      const shifts = list(v.shifts, (e) => atoms(e, 3) as [number, number, number] | null);
+      const slides = list(v.slides, (e) => {
+        if (!Array.isArray(e) || e.length !== 2) return null;
+        const p = atoms(e[0], 2), q = atoms(e[1], 2);
+        return p && q ? [p, q] as [[number, number], [number, number]] : null;
+      });
+      if (pairs.length) m.pairs = pairs;
       if (v.exact) m.exact = true;
-      if (v.shifts?.length) m.shifts = v.shifts.map(([u, w, d]) => [at(u), at(w), at(d)]);
-      if (v.slides?.length) m.slides = v.slides.map(([[a, b], [c, d]]) => [[at(a), at(b)], [at(c), at(d)]]);
-      r.morph = m;
-    } catch { /* a pairing naming atoms that are not there is no pairing */ }
+      if (shifts.length) m.shifts = shifts;
+      if (slides.length) m.slides = slides;
+      const any = !!(m.pairs || m.shifts || m.slides);
+      // (an arrow's tag that named atoms, none of them left, is no pairing; one that named none is kept as it was)
+      const named = [v.pairs, v.shifts, v.slides].some((l) => Array.isArray(l) && l.length);
+      if (atom) { if (any) atom.turnMorph = m; } else if (any || !named) r!.morph = m;
+    } catch { /* a tag that isn't JSON is no pairing */ }
   }
 }
 
@@ -1781,7 +1901,11 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
   for (const [id, n] of num) { const a = doc.atoms.get(id); if (a) a.mapNo = n; }
 }
 
-/** Insert line breaks into styled runs at the given UTF-8 byte offsets. */
+/**
+ * Insert line breaks into styled runs at the given UTF-8 byte offsets: ChemDraw's LineStarts, whose
+ * last entry is the length of the whole text (CDXML spec, LineStarts), which is what tells offsets
+ * counted in characters (older ChemDraw) from bytes.
+ */
 export function applyLineEnds(runs: TextRun[], ends: number[]): void {
   const want = new Set(ends);
   const chars: { ch: string; run: number }[] = [];
@@ -1791,7 +1915,8 @@ export function applyLineEnds(runs: TextRun[], ends: number[]): void {
   // ChemDraw counts LineStarts in bytes of UTF-8; some older files (ChemDraw 21) count characters
   const byteLen = chars.reduce((n, c) => n + size(c.ch), 0), last = maxOf(ends);
   const inChars = last === chars.length && last !== byteLen;
-  if (!inChars && last > byteLen) return;
+  // (a line that would start past the text's end: offsets that don't fit this text)
+  if (!inChars && maxOf(ends.filter((e) => e < last)) > byteLen) return;
   const hasNewlines = chars.some((c) => c.ch === '\n');
   const word = /[\p{L}\p{N}]/u;
   let at = 0;
@@ -1902,7 +2027,8 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
   for (const t of was) { const i = left.indexOf(t); if (i >= 0) left.splice(i, 1); else removed.push(t); }
   // the same texts in other places (Left and Right swapped round): not something the settings can
   // follow, so the frame is marked rather than drawn the old way round (review F1c-R09)
-  if (!removed.length) return was.length !== now.length || was.every((t, i) => t === now[i]);
+  // (a text added in ChemDraw, with every old one still there, doesn't match either; review F546)
+  if (!removed.length) return was.length === now.length && was.every((t, i) => t === now[i]);
   const sorted = (v: string[]) => JSON.stringify([...v].sort());
   let pairs: [string, string][];
   if (removed.length === 1 && left.length === 1) pairs = [[removed[0], left[0]]];
@@ -2056,7 +2182,7 @@ function lookOk(k: 'headStyle' | 'tailStyle' | 'headType' | 'line' | 'headLength
 const GEO_KINDS: Record<string, 'string' | 'number' | 'boolean'> = {
   kind: 'string', geo: 'string', color: 'string', fillColor: 'string', fill: 'string',
   x1: 'number', y1: 'number', x2: 'number', y2: 'number', z: 'number', rot: 'number', lineWidth: 'number', stack: 'number',
-  filled: 'boolean', dashed: 'boolean', bold: 'boolean', dotted: 'boolean',
+  filled: 'boolean', dashed: 'boolean', bold: 'boolean', dotted: 'boolean', flipH: 'boolean', flipV: 'boolean',
 };
 
 /** A design shape from our tag, without what a shape can't hold (one bad value would stop the drawing saving). */
@@ -2076,6 +2202,8 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
 }
 /** A reaction arrow's animation settings (MorphStep as JSON, atoms by the file's node ids). */
 export const MORPH_TAG = 'Chem Illustrator animation';
+/** The same for a step across an equivalency sign, on one atom of the structure after it (Atom.turnMorph). */
+export const TURN_MORPH_TAG = 'Chem Illustrator turn animation';
 /** An atom that is part of its structure's focal point (Atom.focal), value "yes". */
 export const FOCAL_TAG = 'Chem Illustrator focal point';
 /** A metal's electron count as set by hand (Atom.ecount, as JSON). */
@@ -2288,7 +2416,7 @@ export const PICTURE_FX_TAG = 'Chem Illustrator picture format';
  */
 export const PICTURE_TAG = 'Chem Illustrator picture';
 /** The settings of a picture kept in PICTURE_TAG. */
-export const PICTURE_TAG_FIELDS = ['look', 'transparency', 'name', 'hidden', 'locked', 'link', 'crop', 'video'] as const;
+export const PICTURE_TAG_FIELDS = ['look', 'transparency', 'name', 'hidden', 'locked', 'link', 'crop', 'video', 'flipH', 'flipV'] as const;
 
 /**
  * What a picture element holds: a hash (32-bit FNV-1a of its hex digits, in capitals) of the first
@@ -2329,6 +2457,8 @@ export function pictureSettings(v: Record<string, unknown>): Partial<Shape> {
   if (typeof v.hidden === 'boolean') out.hidden = v.hidden;
   if (typeof v.locked === 'boolean') out.locked = v.locked;
   if (typeof v.link === 'string') out.link = v.link;
+  if (v.flipH === true) out.flipH = true;
+  if (v.flipV === true) out.flipV = true;
   // the parts cut off (fractions of each side), and a video or sound it stands for (Insert ▸ Video)
   const c = v.crop as Record<string, unknown> | undefined;
   const frac = (x: unknown) => n(x) && (x as number) >= 0 && (x as number) < 1;

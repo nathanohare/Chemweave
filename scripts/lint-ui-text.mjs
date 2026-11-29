@@ -34,6 +34,10 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { KNOWN_UI_TEXT } from './lint-ui-text-known.mjs';
+import { BRITISH } from './ui-text-spelling.mjs';
+
+// (in a file of its own so the app's Style Check uses the same list)
+export { BRITISH };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -52,6 +56,8 @@ export const BANNED = [
   // another program ("the program that made it") is fine
   { re: /\bthe program\b(?! (?:that|which) (?:made|wrote|saved|created|exported))/i, rule: 'S70', use: 'Chemweave' },
   { re: /\byour own\b|\bmy own\b/i, rule: 'S70', use: 'custom' },
+  // the separate SI Assistant program is archived: text describes what Chemweave does (S81)
+  { re: /\bSI Assistant\b/i, rule: 'S81', use: 'what Chemweave does, without naming the archived SI Assistant' },
   { re: /\b(?:the|its|their|new|same|default) (?:plain )?looks?\b(?! (?:up|for|at|in|like|right|wrong|broken|different|the same)\b)|\b(?:number format|format|style|colors?|fonts?) and looks?\b|\band look of\b|\blooks? of (?:the|a|its|their|each|every)\b/i, rule: 'S70', use: 'style or formatting, not look' },
   { re: /\btoggl(?:e|es|ed|ing)\b/i, rule: 'S64', use: 'a checkable command named for what it turns on (Snap to Objects)' },
   { re: /\bwork(?:s|ed|ing)? out\b/i, rule: 'S26', use: 'calculate' },
@@ -67,23 +73,7 @@ export function hotkeyMisuse(text) {
 }
 
 
-/**
- * British spellings (UI rule 2, S29). Whole words only, so "colors" passes and a proper name can
- * still be written in KNOWN_UI_TEXT. Chemistry names IUPAC spells the British way (aluminium,
- * caesium) are not listed.
- */
-export const BRITISH = [
-  /\b(colour|behaviour|favour|favourite|flavour|honour|labour|neighbour|harbour|armour|humour|rumour)(s|ed|ing|ite|ites|ful|less)?\b/i,
-  /\b(centre|centred|centres|centring|metre|metres|litre|litres|millilitre|millilitres|fibre|fibres|theatre)\b/i,
-  /\b(grey|greys|greyed|greyish|greyscale|greyscales)\b/i,
-  /\b(organis|italicis|realis|recognis|normalis|optimis|customis|minimis|maximis|initialis|visualis|summaris|prioritis|categoris|standardis|synchronis|authoris|finalis|serialis|capitalis|emphasis|memoris|characteris|utilis|apologis|criticis|specialis|localis|personalis|randomis|parametris|symbolis|digitis|stabilis|neutralis|crystallis|polymeris|ionis|isomeris|racemis|epimeris|aromatis)(e|ed|es|ing|ation|ations|er|ers)\b/i,
-  /\b(analys|catalys|hydrolys|paralys|dialys|electrolys|photolys|pyrolys)(e|ed|es|ing)\b/i,
-  /\bsulph(ur|urs|ate|ates|ide|ides|ite|ites|onyl|onate|onates|oxide|oxides|one|ones|onic|uric|urous|onamide|onamides)\b/i,
-  /\b(judgement|judgements|whilst|amongst|towards)\b/i,
-  /\b(catalogue|catalogues|dialogue|dialogues|programme|programmes|artefact|artefacts|licence|licences|cheque|cheques)\b/i,
-  /\b(labelled|labelling|modelled|modelling|travelled|travelling|cancelled|cancelling|levelled|levelling|signalled|signalling|totalled|totalling)\b/i,
-  /\b(anticlockwise)\b/i,
-];
+
 
 /** The element symbols, for spotting a formula written flat. */
 export const ELEMENTS = new Set(('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr '
@@ -433,10 +423,12 @@ export const ALLOWED = [
   { file: 'src/ui/si-mode.ts', text: 'Select the formula first (CH2Cl2, PF6-)', why: 'the plain typed text that Formula style turns into a formula' },
   { file: 'src/ui/property-dialog.ts', text: 'any adduct can be typed, such as [M+H]+', why: 'the adduct as it is typed into this box' },
   { file: 'src/ui/font-box.ts', text: 'tOGGLE cASE', why: "Office's own name for this Change Case choice (UI rule 1 wins over S64 here)." },
+  { file: 'src/ui/ui-inspector.ts', text: 'Toggle Button', why: 'the standard name of a button that stays pressed in (WAI-ARIA, Fluent ToggleButton), which Inspect Element teaches; not a command name' },
   { file: 'src/editor/editor.ts', text: 'Hotkey', exact: true, why: 'the Undo step for a ChemDraw-style atom or bond key, which S82 calls a hotkey' },
   // Whole files (from the wording lint of 2026-11-16): search words, Excel's own help, and template text a person replaces
   { file: 'src/ui/command-search.ts', re: /./, why: 'former names and other words, so old words still find commands' },
   { file: 'src/text/symbol-table.ts', re: /tick/i, why: "the ✓ symbol's search words" },
+  { file: 'src/ui/guides-toolbox.ts', re: /^(?:Major|Minor) Tick Spacing$/, why: 'Undo names for the ruler\'s tick marks (the spacing of the marks), not check boxes' },
   { file: 'src/sheet/fn-help.ts', re: /./, why: "Excel's own function help" },
   { file: 'src/design/', prefix: true, re: /./, why: 'template text a person replaces' },
   { file: 'src/document/templates.ts', re: /./, why: 'template text a person replaces' },

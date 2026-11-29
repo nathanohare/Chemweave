@@ -1,4 +1,4 @@
-// A catalytic cycle's arrows on one smooth path (Nate, screenshot review 2026-11-06: "the arrows
+// A catalytic cycle's arrows on one smooth path (maintainer, screenshot review 2026-11-06: "the arrows
 // should remain elliptical when an intermediate is moved up ... the main arrows following a smooth
 // path through each of the intermediates"), and Clean Up Cycle, which puts the species back on
 // one ellipse.

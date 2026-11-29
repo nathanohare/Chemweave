@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Rich text boxes in the TLC Plate, Gel and Diagram windows, as the Energy Diagram window has
-// (F3 Needs Nate 1, Nate: yes; F8b item 5): what is typed shows as drawn, bold, italic and
+// (F3 Needs Owner 1, the maintainer: yes; F8b item 5): what is typed shows as drawn, bold, italic and
 // underline are kept, and the drawing uses them while they still spell the words.
 import { afterEach, describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';

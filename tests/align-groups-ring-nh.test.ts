@@ -1,4 +1,4 @@
-// Issues #405 and #407 (Lauren). Align and Distribute treat a group (Format > Group) as one
+// Issues #405 and #407 (from a user). Align and Distribute treat a group (Format > Group) as one
 // object, and a typed "NH" on a ring stacks its H below the N, off the bonds, as an automatic NH does.
 
 import { describe, it, expect } from 'vitest';

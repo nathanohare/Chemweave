@@ -1,4 +1,4 @@
-// The "i" beside a header or label that holds its help text (UI rule 2, Nate 2026-11-02):
+// The "i" beside a header or label that holds its help text (UI rule 2, the maintainer 2026-11-02):
 // explanations never get a line of their own. Rest the pointer on it (or focus it with Tab) to
 // read the tip; click or tap it to pin the tip open, which is how it reads on a touch screen.
 
@@ -17,7 +17,7 @@ function clearTimers(): void {
   showTimer = hideTimer = 0;
 }
 
-function closeTip(): void {
+export function closeTip(): void {
   clearTimers();
   if (!open) return;
   open.pop.remove();
@@ -65,7 +65,7 @@ function placeTip(icon: HTMLElement, pinned: boolean): void {
 }
 
 /** Click, tap, Enter or Space: pin the tip open, or close it if it was already pinned. */
-function toggleTip(icon: HTMLElement): void {
+export function toggleTip(icon: HTMLElement): void {
   if (open?.icon === icon) {
     if (open.pinned) closeTip();
     else {

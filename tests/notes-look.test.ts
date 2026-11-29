@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Speaker notes with formatting (Nate, 2026-11-08): bold, italic and underlined words and bulleted
+// Speaker notes with formatting (maintainer, 2026-11-08): bold, italic and underlined words and bulleted
 // lines, kept beside the plain notes text, shown in the Notes pane and saved to PowerPoint.
 
 import { describe, it, expect } from 'vitest';

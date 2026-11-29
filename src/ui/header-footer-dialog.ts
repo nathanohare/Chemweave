@@ -3,7 +3,7 @@
 // picked (Apply) or every slide (Apply to All), and the header, footer, date and page numbers of
 // notes pages and handouts. Saved as PowerPoint's own date, number and footer placeholders.
 
-import { DATE_FORMATS, dateText, defaultNotesHF, showsDate, showsFooter, showsNumber, type DateFormat, type LayoutId, type Master, type SlideHF } from '../deck/deck';
+import { DATE_FORMATS, dateText, defaultNotesHF, showsDate, showsFooter, showsNumber, type DateFormat, type LayoutId, type Master, type Deck, type NotesHF, type SlideHF } from '../deck/deck';
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 
@@ -11,8 +11,12 @@ export interface HeaderFooterResult {
   master: Master;
   /** What the slides show (for the slides picked, or every slide). */
   show: { number: boolean; footer: boolean; date: boolean };
-  /** Apply (the slides picked) or Apply to All. */
-  scope: 'picked' | 'all';
+  /**
+   * Apply (the slides picked), Apply to All (every slide), or, from the Notes and Handouts tab, 'notes':
+   * only the notes pages and handouts change; the master's slide number, date and footer and each
+   * slide's own settings stay as they were.
+   */
+  scope: 'picked' | 'all' | 'notes';
 }
 
 /** Show the window for a deck with this master; `slide` is the slide being edited (its layout and own say). */
@@ -40,7 +44,9 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
       return b;
     };
     const tabBtns = { slide: tabBtn('slide', 'Slide'), notes: tabBtn('notes', 'Notes and Handouts') };
+    let showing: 'slide' | 'notes' = tab;
     const show = (id: 'slide' | 'notes') => {
+      showing = id;
       for (const k of ['slide', 'notes'] as const) {
         pages[k].hidden = k !== id;
         tabBtns[k].setAttribute('aria-selected', String(k === id));
@@ -89,7 +95,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     const sd = dateBlock('hf-date', showsDate(m, slide.layout, slide.hf), m.dateFormat, m.dateFixed);
     const num = check('Slide number', showsNumber(m, slide.layout, slide.hf), 'The slide\'s number at the bottom right');
     const foot = check('Footer', showsFooter(m, slide.layout, slide.hf), 'Text at the bottom in the middle');
-    const footText = textBox(m.footer, 'e.g. Smith group · Auburn University');
+    const footText = textBox(m.footer, 'e.g. Example Lab · Example University');
     footText.addEventListener('input', () => { if (footText.value.trim()) foot.i.checked = true; });
     const footRow = el('div', 'hf-block');
     footRow.append(foot.l, footText);
@@ -104,13 +110,13 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     // ---- notes pages and handouts
     const n0 = m.notesHF ?? defaultNotesHF();
     const nd = dateBlock('hf-ndate', n0.date, n0.dateFormat, n0.dateFixed);
-    const hdr = check('Header', !!n0.header.trim(), 'Text at the top left of each notes page and handout');
+    const hdr = check('Header', !!n0.header.trim() && !n0.headerOff, 'Text at the top left of each notes page and handout');
     const hdrText = textBox(n0.header);
     hdrText.addEventListener('input', () => { if (hdrText.value.trim()) hdr.i.checked = true; });
     const hdrRow = el('div', 'hf-block');
     hdrRow.append(hdr.l, hdrText);
     const page = check('Page number', n0.pageNumbers, 'The page\'s number at the bottom right');
-    const nfoot = check('Footer', !!n0.footer.trim(), 'Text at the bottom left');
+    const nfoot = check('Footer', !!n0.footer.trim() && !n0.footerOff, 'Text at the bottom left');
     const nfootText = textBox(n0.footer);
     nfootText.addEventListener('input', () => { if (nfootText.value.trim()) nfoot.i.checked = true; });
     const nfootRow = el('div', 'hf-block');
@@ -153,6 +159,10 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     show(tab);
     note();
 
+    let slideTouched = false;
+    pages.slide.addEventListener('input', () => { slideTouched = true; });
+    pages.slide.addEventListener('change', () => { slideTouched = true; });
+
     let finished = false;
     const done = (v: HeaderFooterResult | null) => {
       if (finished) return;
@@ -162,18 +172,27 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
       resolve(v);
     };
     const result = (scope: 'picked' | 'all'): HeaderFooterResult => {
+      const notes: NotesHF = {
+        // (unticked, the header and footer keep their text for later)
+        header: hdrText.value, footer: nfootText.value,
+        ...(!hdr.i.checked && hdrText.value.trim() ? { headerOff: true } : {}),
+        ...(!nfoot.i.checked && nfootText.value.trim() ? { footerOff: true } : {}),
+        date: nd.on.checked, dateFormat: nd.format(), ...(nd.fixed().trim() ? { dateFixed: nd.fixed().trim() } : {}), pageNumbers: page.i.checked,
+      };
+      // confirming on the Notes and Handouts tab changes only the notes pages and handouts, unless something was
+      // changed on the Slide tab first (that goes in too): the slide boxes were filled from the current slide
+      // and, left alone, say nothing
+      if (showing === 'notes' && !slideTouched) {
+        return { master: { ...m, notesHF: notes }, show: { number: showsNumber(m, slide.layout, slide.hf), footer: showsFooter(m, slide.layout, slide.hf), date: showsDate(m, slide.layout, slide.hf) }, scope: 'notes' };
+      }
       const off = offTitle.i.checked;
       const fixed = sd.fixed().trim();
-      const nfixed = nd.fixed().trim();
       const master: Master = {
         ...m,
         footer: footText.value,
         dateFormat: sd.format(),
         numberTitleSlides: !off,
-        notesHF: {
-          header: hdr.i.checked ? hdrText.value : '', footer: nfoot.i.checked ? nfootText.value : '',
-          date: nd.on.checked, dateFormat: nd.format(), ...(nfixed ? { dateFixed: nfixed } : {}), pageNumbers: page.i.checked,
-        },
+        notesHF: notes,
       };
       if (fixed) master.dateFixed = fixed; else delete master.dateFixed;
       if (off) master.footerOffTitle = true; else delete master.footerOffTitle;
@@ -186,6 +205,16 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     d.addEventListener('close', () => done(null));
     showDialog(d);
   });
+}
+
+/**
+ * Put what the window returned into the deck, as one step of Undo. Apply to All changes every slide;
+ * Apply changes the slides picked (`picked`); from the Notes and Handouts tab only the notes pages
+ * and handouts change, so no slide's own setting and none of the master's slide number, date or
+ * footer is touched.
+ */
+export function applyHeaderFooter(d: Pick<Deck, 'setHeaderFooter'>, got: HeaderFooterResult, picked: number[]): void {
+  d.setHeaderFooter(got.master, got.show, got.scope === 'all' ? undefined : got.scope === 'picked' ? picked : []);
 }
 
 type Spot = 'tl' | 'tr' | 'bl' | 'bc' | 'br';

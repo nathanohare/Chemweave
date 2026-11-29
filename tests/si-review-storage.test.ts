@@ -78,7 +78,7 @@ describe('a project that is no longer this program’s to change', () => {
   it('stops saving when someone takes the lock over, and says who', async () => {
     const [p, s] = await project();
     const a = await p.addCompound(s.id, undefined, 'A');
-    await p.acquireLock('nate', 'laptop');
+    await p.acquireLock('robin', 'laptop');
     await p.setPart(a, 'yield', 'percent', '50');           // ours: saved
     const saved = text(p, `${a.folder}/compound.json`);
     await p.folder.writeText('.lock', dumpPyJson({ user: 'Sam', computer: 'lab-pc', opened_at: '2026-11-19T10:00:00', session: 'ffffffffffffffff' }));
@@ -97,7 +97,7 @@ describe('a project that is no longer this program’s to change', () => {
   it('notices on the next save, without being asked', async () => {
     const [p, s] = await project();
     const a = await p.addCompound(s.id, undefined, 'A');
-    await p.acquireLock('nate', 'laptop');
+    await p.acquireLock('robin', 'laptop');
     await p.folder.writeText('.lock', dumpPyJson({ user: 'Sam', computer: 'lab-pc', opened_at: '', session: 'ffffffffffffffff' }));
     const before = text(p, `${a.folder}/compound.json`);
     await expect(p.setIdOverride(a, '9')).rejects.toThrow(/taken this project over.*The last change was not saved/);
@@ -107,7 +107,7 @@ describe('a project that is no longer this program’s to change', () => {
 
   it('a lock that can’t be read just now is "don’t know": the project stays open for editing', async () => {
     const [p, s] = await project();
-    await p.acquireLock('nate', 'laptop');
+    await p.acquireLock('robin', 'laptop');
     const lock = text(p, '.lock');
     (p.folder as MemoryFolder).files.set('.lock', new TextEncoder().encode('{"user": "na'));   // half-synced
     expect(await p.checkLock()).toBe(true);
@@ -120,7 +120,7 @@ describe('a project that is no longer this program’s to change', () => {
   it('a project folder that was renamed or moved is not made again by a save', async () => {
     const [p, s] = await project();
     const a = await p.addCompound(s.id, undefined, 'A');
-    await p.acquireLock('nate', 'laptop');
+    await p.acquireLock('robin', 'laptop');
     const f = p.folder as MemoryFolder;
     f.files.clear();                                           // the folder went elsewhere
     await expect(p.setIdOverride(a, '9')).rejects.toThrow(/no longer at P.*renamed or moved/);
@@ -132,7 +132,7 @@ describe('a project that is no longer this program’s to change', () => {
     const j = new JournalFolder(new MemoryFolder('P'));
     const [p, s] = await project(j);
     const a = await p.addCompound(s.id, undefined, 'A');
-    await p.acquireLock('nate', 'laptop');
+    await p.acquireLock('robin', 'laptop');
     await j.inner.writeText('.lock', dumpPyJson({ user: 'Sam', computer: 'lab-pc', opened_at: '', session: 'ffffffffffffffff' }));
     await expect(p.deleteCompound(a.id)).rejects.toThrow(/taken this project over/);
     expect(files(p).some((x) => x.startsWith('trash/'))).toBe(false);

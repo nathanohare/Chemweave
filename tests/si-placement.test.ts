@@ -78,7 +78,7 @@ function objectAt(t: DocText, para: number): DocObject | undefined {
 }
 
 describe('the project’s and a structure’s own placement', () => {
-  it('starts at the left with the text wrapping square, the title above (Nate, 2026-11-24)', () => {
+  it('starts at the left with the text wrapping square, the title above (maintainer, 2026-11-24)', () => {
     expect(projectPlacement({})).toEqual({ position: 'left', wrap: 'square', top: 'below', gap: 0.3 });
     expect(placementOf({}, structureKey('c-1'))).toEqual(DEFAULT_PLACEMENT);
   });

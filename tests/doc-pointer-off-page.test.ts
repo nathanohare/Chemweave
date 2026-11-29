@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Document mode (Nate's finding of 2026-11-26): the I-beam shows only over the pages. Off the page,
+// Document mode (the maintainer's finding of 2026-11-26): the I-beam shows only over the pages. Off the page,
 // on the grey round it, the pointer is the plain arrow: there is no text there to type into, and
 // the system I-beam (drawn on Windows by inverting what is under it) vanishes into a mid grey such
 // as Dark Gray's.

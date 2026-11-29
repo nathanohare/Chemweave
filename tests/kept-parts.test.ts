@@ -43,7 +43,7 @@ const props = (id: string, ns: string) => `<?xml version="1.0"?><ds:datastoreIte
 function wordFile(): Uint8Array {
   const chem = `<w:sdt><w:sdtPr><w:alias w:val="Chemistry"/><w:tag w:val="${GUID}"/><w:id w:val="99"/><w:lock w:val="contentLocked"/></w:sdtPr><w:sdtContent><w:r><w:drawing><wp:inline><wp:extent cx="508000" cy="508000"/><wp:docPr id="5" name="Group 5"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:sdtContent></w:sdt>`;
   const body = '<w:p><w:r><w:t xml:space="preserve">Prepared by </w:t></w:r>'
-    + '<w:sdt><w:sdtPr><w:alias w:val="Author"/><w:tag w:val="author-field"/><w:id w:val="7"/><w:dataBinding w:storeItemID="{11111111-2222-3333-4444-555555555555}" w:xpath="/p:properties/documentManagement/Project"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>Nate</w:t></w:r></w:sdtContent></w:sdt>'
+    + '<w:sdt><w:sdtPr><w:alias w:val="Author"/><w:tag w:val="author-field"/><w:id w:val="7"/><w:dataBinding w:storeItemID="{11111111-2222-3333-4444-555555555555}" w:xpath="/p:properties/documentManagement/Project"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>Robin</w:t></w:r></w:sdtContent></w:sdt>'
     + '<w:r><w:t>.</w:t></w:r></w:p>'
     + `<w:p>${chem}</w:p>`
     + '<w:sdt><w:sdtPr><w:tag w:val="whole-block"/><w:id w:val="8"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Locked paragraph</w:t></w:r></w:p></w:sdtContent></w:sdt>'
@@ -54,14 +54,14 @@ function wordFile(): Uint8Array {
     '_rels/.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="${R}custom-properties" Target="docProps/custom.xml"/><Relationship Id="rId3" Type="http://schemas.microsoft.com/office/2011/relationships/webextensiontaskpanes" Target="word/webextensions/taskpanes.xml"/></Relationships>`,
     'word/_rels/document.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}customXml" Target="../customXml/item1.xml"/><Relationship Id="rId2" Type="${R}customXml" Target="../customXml/item2.xml"/><Relationship Id="rId3" Type="${R}settings" Target="settings.xml"/></Relationships>`,
     'word/document.xml': `<?xml version="1.0"?><w:document ${W} ${DML}><w:body>${body}</w:body></w:document>`,
-    'word/settings.xml': `<?xml version="1.0"?><w:settings ${W}><w:docVars><w:docVar w:name="LabNotebook" w:val="NPO-2-114"/></w:docVars></w:settings>`,
+    'word/settings.xml': `<?xml version="1.0"?><w:settings ${W}><w:docVars><w:docVar w:name="LabNotebook" w:val="AB-2-114"/></w:docVars></w:settings>`,
     'customXml/item1.xml': OTHER_XML,
     'customXml/_rels/item1.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}customXmlProps" Target="itemProps1.xml"/></Relationships>`,
     'customXml/itemProps1.xml': props('{11111111-2222-3333-4444-555555555555}', 'http://schemas.microsoft.com/office/2006/metadata/properties'),
     'customXml/item2.xml': CML,
     'customXml/_rels/item2.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}customXmlProps" Target="itemProps2.xml"/></Relationships>`,
     'customXml/itemProps2.xml': props('{AAAAAAAA-2222-3333-4444-555555555555}', 'http://www.xml-cml.org/schema'),
-    'docProps/custom.xml': '<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Auburn</vt:lpwstr></property><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="ZOTERO_PREF_1"><vt:lpwstr>&lt;data/&gt;</vt:lpwstr></property></Properties>',
+    'docProps/custom.xml': '<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Example</vt:lpwstr></property><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="ZOTERO_PREF_1"><vt:lpwstr>&lt;data/&gt;</vt:lpwstr></property></Properties>',
     'word/webextensions/taskpanes.xml': '<?xml version="1.0"?><wetp:taskpanes xmlns:wetp="http://schemas.microsoft.com/office/webextensions/taskpanes/2010/11" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><wetp:taskpane dockstate="right" visibility="0" width="350" row="0"><wetp:webextensionref r:id="rId1"/></wetp:taskpane></wetp:taskpanes>',
     'word/webextensions/_rels/taskpanes.xml.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2011/relationships/webextension" Target="webextension1.xml"/></Relationships>',
     'word/webextensions/webextension1.xml': '<?xml version="1.0"?><we:webextension xmlns:we="http://schemas.microsoft.com/office/webextensions/webextension/2010/11" id="{X}"><we:reference id="wa104382081" version="1.0.0.0" store="en-US" storeType="OMEX"/><we:properties><we:property name="citations" value="&quot;stored&quot;"/></we:properties></we:webextension>',
@@ -124,9 +124,9 @@ describe('other programs\u2019 data in Word files', () => {
     const drawing = Object.values(doc.objects).find((o) => o.kind === 'drawing');
     expect(drawing?.kind === 'drawing' && drawing.c4w?.guid).toBe(GUID);
     expect(drawing?.kind === 'drawing' && drawing.contents.atoms.length).toBe(4);
-    // the content controls: round "Nate", round the structure, and round the locked paragraph
+    // the content controls: round "Robin", round the structure, and round the locked paragraph
     expect(Object.keys(doc.controls ?? {})).toHaveLength(3);
-    expect(doc.runs.find((r) => r.text === 'Nate')?.cc).toBeTruthy();
+    expect(doc.runs.find((r) => r.text === 'Robin')?.cc).toBeTruthy();
     expect(doc.runs.find((r) => r.text.includes('Prepared'))?.cc).toBeUndefined();
     expect(doc.paras.filter((p) => p.cc)).toHaveLength(1);
   });
@@ -149,7 +149,7 @@ describe('other programs\u2019 data in Word files', () => {
     expect(out['[Content_Types].xml']).toContain('application/vnd.ms-office.webextension+xml');
     // the content controls round the same things, with fresh ids and the binding kept
     const body = out['word/document.xml'];
-    expect(body).toMatch(/<w:sdt><w:sdtPr><w:alias[^>]*w:val="Author"\/><w:tag[^>]*w:val="author-field"\/><w:id w:val="\d+"\/><w:dataBinding[^>]*\/><w:text[^>]*\/><\/w:sdtPr><w:sdtContent>(?:(?!<\/w:sdtContent>).)*Nate(?:(?!<\/w:sdtContent>).)*<\/w:sdtContent><\/w:sdt>/s);
+    expect(body).toMatch(/<w:sdt><w:sdtPr><w:alias[^>]*w:val="Author"\/><w:tag[^>]*w:val="author-field"\/><w:id w:val="\d+"\/><w:dataBinding[^>]*\/><w:text[^>]*\/><\/w:sdtPr><w:sdtContent>(?:(?!<\/w:sdtContent>).)*Robin(?:(?!<\/w:sdtContent>).)*<\/w:sdtContent><\/w:sdt>/s);
     expect(body).toMatch(new RegExp(`<w:tag[^>]*w:val="${GUID}"/><w:id w:val="\\d+"/><w:lock[^>]*/></w:sdtPr><w:sdtContent>(?:(?!</w:sdtContent>).)*<w:drawing>`, 's'));
     expect(body).toMatch(/<w:sdt><w:sdtPr><w:tag[^>]*w:val="whole-block"\/><w:id w:val="\d+"\/><\/w:sdtPr><w:sdtContent><w:p>(?:(?!<\/w:sdtContent>).)*Locked paragraph(?:(?!<\/w:sdtContent>).)*<\/w:p><\/w:sdtContent><\/w:sdt>/s);
     expect(body).not.toMatch(/whole-block(?:(?!<\/w:sdt>).)*After/s);
@@ -194,7 +194,7 @@ function withOthers(bytes: Uint8Array, main: string): Uint8Array {
   files['customXml/_rels/item9.xml.rels'] = u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}customXmlProps" Target="itemProps9.xml"/></Relationships>`);
   files['customXml/itemProps9.xml'] = u8(props('{11111111-2222-3333-4444-555555555555}', 'http://schemas.microsoft.com/office/2006/metadata/properties'));
   files['_rels/.rels'] = u8(text('_rels/.rels').replace('</Relationships>', `<Relationship Id="rIdCustom" Type="${R}custom-properties" Target="docProps/custom.xml"/></Relationships>`));
-  files['docProps/custom.xml'] = u8('<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Auburn</vt:lpwstr></property></Properties>');
+  files['docProps/custom.xml'] = u8('<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Example</vt:lpwstr></property></Properties>');
   return zipSync(files);
 }
 

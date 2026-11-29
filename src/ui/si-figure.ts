@@ -4,7 +4,7 @@
 // printed size and its label; the ribbon's Figure tab changes its picture (a file, the
 // clipboard, the drawing tools or a compound), its width, or removes it.
 
-import { EDIT_KEY, pictureEditOf } from '../si/picture-edit';
+import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
 import type { Json } from '../si/project';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
@@ -49,7 +49,8 @@ export class SiFigureEditor {
     this.el.append(h, this.pic, lab);
     this.el.addEventListener('focusin', () => this.host.chosen(this));
     this.el.addEventListener('mousedown', () => this.host.chosen(this));
-    this.el.addEventListener('dblclick', () => void this.command('draw-structure'));
+    // (not a double-click on the Label box, to select a word in it, or on the heading's buttons)
+    this.el.addEventListener('dblclick', (e) => { if (!(e.target as Element | null)?.closest?.('input, label, button, textarea, select, .info-icon, .info-pop')) void this.command('draw-structure'); });
     this.paint();
   }
 
@@ -65,7 +66,8 @@ export class SiFigureEditor {
     const e = this.entry;
     const file = typeof e.file === 'string' ? e.file : '';
     const was = pictureEditOf(e);
-    return { file, width: Math.max(0, Number(e.width ?? e.width_cm ?? 0) || 0), edited: !!was && file !== was.original };
+    // (edited: cropped or turned, or an older project's edited copy shown)
+    return { file, width: Math.max(0, Number(e.width ?? e.width_cm ?? 0) || 0), edited: !!was && (!isPlain(was) || showsCopy(e)) };
   }
 
   /** The figure's label as the compiled SI gives it; `auto`: the numbered one it gets without a typed label (the Label box's placeholder). */
@@ -105,7 +107,7 @@ export class SiFigureEditor {
     if (this.gone) return;
     const st = this.state;
     this.labelBox.value = String(this.entry.label ?? '');
-    this.pic.replaceChildren(st.file ? this.pics.preview(st.file, this.urls, { w: 620, h: 420 }, st.width) : el('p', 'muted si-note', 'No picture yet: double-click to draw one, or use the Figure tab’s Change Picture or Paste Picture.'));
+    this.pic.replaceChildren(st.file ? this.pics.preview(st.file, this.urls, { w: 620, h: 420 }, st.width, shownEdit(this.entry)) : el('p', 'muted si-note', 'No picture yet: double-click to draw one, or use the Figure tab’s Change Picture or Paste Picture.'));
   }
 
   /** Change the figure's entry in section.json (a value of undefined takes it out). */
@@ -137,7 +139,12 @@ export class SiFigureEditor {
     else if (cmd === 'draw-structure') rel = await this.pics.draw(pictureEditOf(this.entry)?.original ?? this.state.file, 'Figure');
     else if (cmd === 'compound') rel = (await this.pics.fromCompound())?.rel ?? null;
     else if (cmd === 'remove-figure') { await this.host.remove(this); return; }
-    // (a new picture: the old one's crop and rotation go with it)
-    if (rel) await this.save({ file: rel, [EDIT_KEY]: undefined });
+    // (a new picture: the old one's crop and rotation go with it, and an older project's edited copy to the Trash)
+    if (!rel) return;
+    const was = pictureEditOf(this.entry);
+    await this.save({ file: rel, [EDIT_KEY]: undefined });
+    if (was?.copy && rel !== was.copy) {
+      try { await this.host.project.removeEditedCopy(this.host.section, this.id, was.copy, was.original); } catch { /* left where it is */ }
+    }
   }
 }

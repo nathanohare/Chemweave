@@ -39,14 +39,14 @@ export interface DocStyle {
   scheme?: StyleScheme;
   /**
    * How this drawing's atom-map number boxes look, and its own box format, saved with the file so
-   * a figure looks the same on any computer (Nate, 2026-11-03). Absent: the program's default
+   * a figure looks the same on any computer (maintainer, 2026-11-03). Absent: the program's default
    * (mapLookPrefs), as in files from before.
    */
   mapLook?: MapLook;
   mapBox?: MapBoxStyle;
   /**
    * How new ID labels look and sit beside their structures (absent fields: the usual, which is
-   * bold, in the captions' font and size, centered a third of a bond length below), and how other
+   * bold, in the captions' font and size, centered 30% of a bond length below), and how other
    * text linked to a structure does (captions, names, descriptors; absent: plain). Linking text
    * to a structure gives it this look too (editor/tied-look.ts).
    */
@@ -65,7 +65,7 @@ export interface TiedLook {
   /** Above or below: lined up with the structure's left edge, middle or right edge. */
   align?: 'left' | 'center' | 'right';
   side?: 'below' | 'above' | 'left' | 'right';
-  /** Space from the structure, in points (absent: a third of a bond length, so it scales). */
+  /** Space from the structure, in points (absent: 30% of a bond length, so it scales). */
   gap?: number;
 }
 
@@ -159,14 +159,14 @@ export function wedgeWidth(s: DocStyle): number {
  * reaches past by that fraction of the line's half width with its corners rounded to match.
  * Below 1, lines that meet at an atom are mitred rather than overlapping round ends.
  */
-/** Slightly round: square-cut ends with softened corners (Nate's pick, 2026-10-30). */
+/** Slightly round: square-cut ends with softened corners (the maintainer's pick, 2026-10-30). */
 export const DEFAULT_BOND_ENDS = 0.25;
 export const bondEndPrefs: { round: number } = { round: DEFAULT_BOND_ENDS };
 
 /**
  * How atom-map numbers look (Chemistry ▸ Map Atoms), saved with each drawing (DocStyle.mapLook),
  * with the last one chosen as the default for drawings that have none of their own: a small rounded box beside
- * the atom with ChemDraw's gray outline (Nate's pick, 2026-11-02), a light tint of the number's own
+ * the atom with ChemDraw's gray outline (the maintainer's pick, 2026-11-02), a light tint of the number's own
  * color (so an atom and where it goes match at a glance), or a format of the user's own
  * (Map Number Format…) used for every box.
  */
@@ -191,7 +191,7 @@ export interface MapBoxStyle {
   /** Rounded corners (else square). */
   rounded: boolean;
 }
-/** The custom format to start from: light peach with a dark outline, as in Nate's picture. */
+/** The custom format to start from: light peach with a dark outline, as in the maintainer's picture. */
 export const DEFAULT_MAP_BOX: MapBoxStyle = { fill: '#fbdcc2', pattern: 'none', patternColor: '#c96a2b', border: '#000000', borderWidth: 0.6, text: '#000000', bold: false, shadow: false, rounded: true };
 export const MAP_PATTERNS: { value: MapBoxStyle['pattern']; label: string }[] = [
   { value: 'none', label: 'None' }, { value: 'lines', label: 'Diagonal lines' }, { value: 'cross', label: 'Cross-hatch' }, { value: 'dots', label: 'Dots' },
