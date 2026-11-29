@@ -207,3 +207,29 @@ describe('guards', () => {
     expect(isPictureFile(new TextEncoder().encode('BMS-ethanol\n  Chemweave\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n'))).toBe(false);
   });
 });
+
+describe('pictures changed elsewhere', () => {
+  it('a PNG made another size after export no longer gives the drawing', () => {
+    const out = pngWithDrawing(png(), ethanol());
+    const changed = out.slice();
+    const v = new DataView(changed.buffer);
+    v.setUint32(16, 3); // width 2 → 3
+    v.setUint32(29, crc32(changed.subarray(12, 29)));
+    expect(drawingInPng(out)).not.toBeNull();
+    expect(drawingInPng(changed)).toBeNull();
+  });
+
+  it('a PDF whose attached file has no /Type is still read, through the /EF entry', () => {
+    const cdxml = ethanol();
+    const body = new TextEncoder().encode(cdxml);
+    const pdf = new TextEncoder().encode(`%PDF-1.7\n1 0 obj\n<< /Type /Filespec /F (a.cdxml) /EF << /F 2 0 R >> >>\nendobj\n2 0 obj\n<< /Length ${body.length} >>\nstream\n${cdxml}\nendstream\nendobj\ntrailer\n<< >>\n%%EOF\n`);
+    expect(drawingInPdf(pdf)).toBe(cdxml);
+  });
+
+  it('a PDF full of /EmbeddedFile names with no streams is given up on quickly', () => {
+    const pdf = new TextEncoder().encode('%PDF-1.7\n1 0 obj\n' + '/EmbeddedFile '.repeat(200_000) + '\nendobj\n%%EOF\n');
+    const t0 = performance.now();
+    expect(drawingInPdf(pdf)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+});

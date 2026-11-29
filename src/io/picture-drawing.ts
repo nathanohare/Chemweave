@@ -9,9 +9,12 @@
 // what a saved .cdxml keeps.
 
 import { zlibSync } from 'fflate';
-import { inflateCapped } from './inflate-capped';
+import { MOST_UNPACKED, inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import { drawingInEmf, withDrawing } from '../render/emf';
+
+/** Whether a drawing is small enough to go inside a picture (and be read back: inflate-capped.ts). */
+export const fitsInside = (cdxml: string) => cdxml.length * 3 <= MOST_UNPACKED || new TextEncoder().encode(cdxml).length <= MOST_UNPACKED;
 
 /** The PNG text chunk's keyword (1 to 79 Latin-1 characters). */
 export const PNG_KEYWORD = 'Chemweave CDXML';
@@ -40,7 +43,9 @@ export function pngWithDrawing(png: Uint8Array, cdxml: string): Uint8Array {
   const end = chunks.findIndex((c) => c.type === 'IEND');
   if (end < 0) return png;
   // keyword, 0, compressed (1), method (0: zlib), language "", 0, translated keyword "", 0, text
-  const head = latin1(`${PNG_KEYWORD}\0\x01\x00\0\0`);
+  // (the translated keyword holds the picture's size in pixels, so a picture changed in another
+  // program, which may keep the chunk, isn't taken for the drawing it no longer shows)
+  const head = latin1(`${PNG_KEYWORD}\0\x01\x00\0${pngSize(png)}\0`);
   const text = zlibSync(new TextEncoder().encode(cdxml), { level: 6 });
   const data = new Uint8Array(head.length + text.length);
   data.set(head, 0);
@@ -60,6 +65,13 @@ export function pngWithDrawing(png: Uint8Array, cdxml: string): Uint8Array {
   let at = 0;
   for (const p of parts) { out.set(p, at); at += p.length; }
   return out;
+}
+
+/** A PNG's size in pixels, as "640x480" (from its header). */
+function pngSize(png: Uint8Array): string {
+  if (png.length < 24) return '';
+  const v = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  return `${v.getUint32(16)}x${v.getUint32(20)}`;
 }
 
 /** The chunks of a PNG file (stops at the first one cut short). */
@@ -90,13 +102,16 @@ function ownPngText(png: Uint8Array, c: { at: number; length: number }): string 
   const key = latin1(PNG_KEYWORD);
   if (data.length < key.length + 5 || data[key.length] !== 0 || !key.every((b, i) => data[i] === b)) return null;
   const compressed = data[key.length + 1] === 1;
-  // past the language tag and the translated keyword
+  // past the language tag and the translated keyword (the size the picture had when it was made)
   let at = key.length + 3;
+  let size = '';
   for (let n = 0; n < 2; n++) {
     const z = data.indexOf(0, at);
     if (z < 0) return '';
+    if (n === 1) size = String.fromCharCode(...data.subarray(at, Math.min(z, at + 32)));
     at = z + 1;
   }
+  if (/^\d+x\d+$/.test(size) && size !== pngSize(png)) return '';
   const body = data.subarray(at);
   const bytes = compressed ? unzlibCapped(body) : body;
   return bytes ? new TextDecoder().decode(bytes) : '';
@@ -105,12 +120,10 @@ function ownPngText(png: Uint8Array, c: { at: number; length: number }): string 
 /** The drawing in a PNG made by pngWithDrawing (as CDXML text), or null when there is none. */
 export function drawingInPng(png: Uint8Array): string | null {
   if (!isPng(png)) return null;
-  for (const c of pngChunks(png)) {
-    if (c.type !== 'iTXt') continue;
-    const t = ownPngText(png, c);
-    if (t && looksLikeCdxml(t)) return t;
-  }
-  return null;
+  // (only the first chunk of ours is read, whether it can be or not)
+  const c = pngChunks(png).find((k) => k.type === 'iTXt' && isOwnPngChunk(png, k));
+  const t = c ? ownPngText(png, c) : null;
+  return t && looksLikeCdxml(t) ? t : null;
 }
 
 // ---------------------------------------------------------------- SVG
@@ -167,33 +180,64 @@ export function drawingInSvg(svg: string): string | null {
  */
 export function drawingInPdf(pdf: Uint8Array): string | null {
   if (!isPdf(pdf)) return null;
-  // (Latin-1, one character for each byte, so places in the text are places in the file)
   // (a PDF over 256 MB is a scan or a book, not a drawing exported from here)
   if (pdf.length > 256 * 1024 * 1024) return null;
+  // (Latin-1, one character for each byte, so places in the text are places in the file)
   const text = new TextDecoder('latin1').decode(pdf);
   if (/\/Encrypt\b/.test(text.slice(Math.max(0, text.length - 4096)))) return null;
-  for (let i = text.indexOf('/EmbeddedFile'); i >= 0; i = text.indexOf('/EmbeddedFile', i + 13)) {
+  // where the attached files' streams start: objects marked /Type /EmbeddedFile, then the objects
+  // the file specifications' /EF entries name (/Type is optional on the stream, ISO 32000-1 table 44)
+  const starts: number[] = [];
+  for (let i = text.indexOf('/EmbeddedFile'), k = 0; i >= 0 && k < MOST_CANDIDATES * 4; i = text.indexOf('/EmbeddedFile', i + 13), k++) {
     // (not /EmbeddedFiles, the name tree in the catalog)
     if (/[A-Za-z0-9]/.test(text[i + 13] ?? '')) continue;
-    const objAt = text.lastIndexOf(' obj', i);
-    const streamAt = text.indexOf('stream', i);
-    if (objAt < 0 || streamAt < 0 || text.slice(objAt, streamAt).includes('endobj')) continue;
-    const dict = text.slice(objAt, streamAt);
-    let dataAt = streamAt + 6;
-    if (text[dataAt] === '\r') dataAt++;
-    if (text[dataAt] === '\n') dataAt++;
-    const length = streamLength(text, dict);
-    const endAt = length !== null && text.startsWith('endstream', skipSpace(text, dataAt + length)) ? dataAt + length : text.indexOf('endstream', dataAt);
-    if (endAt < 0) continue;
-    const raw = pdf.subarray(dataAt, endAt);
-    const filter = /\/Filter\s*(\[\s*)?\/(\w+)/.exec(dict)?.[2];
-    if (filter && filter !== 'FlateDecode') continue;
-    const bytes = filter ? unzlibCapped(raw) : raw;
-    if (!bytes) continue;
-    const t = new TextDecoder().decode(bytes);
-    if (looksLikeCdxml(t)) return t;
+    // (" obj" looked for only just before the name)
+    const near = text.slice(Math.max(0, i - WINDOW), i).lastIndexOf(' obj');
+    if (near >= 0) starts.push(Math.max(0, i - WINDOW) + near);
+    if (starts.length >= MOST_CANDIDATES) break;
+  }
+  const ef = /\/EF\s*<<[^>]{0,200}?\/U?F\s+(\d+)\s+(\d+)\s+R/g;
+  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES; m = ef.exec(text), n++) {
+    const at = objectAt(text, m[1], m[2]);
+    if (at >= 0) starts.push(at);
+  }
+  for (const objAt of starts) {
+    const t = streamText(pdf, text, objAt);
+    if (t && looksLikeCdxml(t)) return t;
   }
   return null;
+}
+
+/** At most this many attached-file streams are tried, each looked for this far around where it is named (so a hostile file can't make the search take long). */
+const MOST_CANDIDATES = 32;
+const WINDOW = 64 * 1024;
+
+/** Where object `n g` starts in the file (at " obj"), or -1. */
+function objectAt(text: string, n: string, g: string): number {
+  const name = `${n} ${g} obj`;
+  for (let at = text.indexOf(name), k = 0; at >= 0 && k < 8; at = text.indexOf(name, at + 1), k++) {
+    if (at === 0 || /\s/.test(text[at - 1])) return at + n.length + g.length + 1;
+  }
+  return -1;
+}
+
+/** The stream of the object starting at `objAt` (at its " obj"), unpacked, as text; null when it has none or can't be read. */
+function streamText(pdf: Uint8Array, text: string, objAt: number): string | null {
+  const streamAt = text.indexOf('stream', objAt);
+  if (streamAt < 0 || streamAt - objAt > WINDOW) return null;
+  const dict = text.slice(objAt, streamAt);
+  if (dict.includes('endobj')) return null;
+  let dataAt = streamAt + 6;
+  if (text[dataAt] === '\r') dataAt++;
+  if (text[dataAt] === '\n') dataAt++;
+  const length = streamLength(text, dict);
+  const endAt = length !== null && text.startsWith('endstream', skipSpace(text, dataAt + length)) ? dataAt + length : text.indexOf('endstream', dataAt);
+  if (endAt < 0) return null;
+  const raw = pdf.subarray(dataAt, endAt);
+  const filter = /\/Filter\s*(\[\s*)?\/(\w+)/.exec(dict)?.[2];
+  if (filter && filter !== 'FlateDecode') return null;
+  const bytes = filter ? unzlibCapped(raw) : raw;
+  return bytes ? new TextDecoder().decode(bytes) : null;
 }
 
 const skipSpace = (t: string, at: number) => { while (at < t.length && /\s/.test(t[at])) at++; return at; };
@@ -203,8 +247,8 @@ function streamLength(text: string, dict: string): number | null {
   const m = /\/Length\s+(\d+)(?:\s+(\d+)\s+R)?/.exec(dict);
   if (!m) return null;
   if (!m[2]) return Number(m[1]);
-  const at = text.indexOf(`\n${m[1]} ${m[2]} obj`);
-  const n = at < 0 ? null : /^\s*\d+\s+\d+\s+obj\s*(\d+)/.exec(text.slice(at, at + 64));
+  const at = objectAt(text, m[1], m[2]);
+  const n = at < 0 ? null : /^\s*obj\s*(\d+)/.exec(text.slice(at, at + 64));
   return n ? Number(n[1]) : null;
 }
 

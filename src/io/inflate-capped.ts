@@ -6,7 +6,7 @@
 import { Inflate, Unzlib } from 'fflate';
 
 /** The most a drawing kept inside a file may unpack to. */
-export const MOST_UNPACKED = 256 * 1024 * 1024;
+export const MOST_UNPACKED = 32 * 1024 * 1024;
 /** Input fed in at a time (deflate unpacks at most about 1032 times its input). */
 const SLICE = 1024;
 

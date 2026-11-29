@@ -6,7 +6,7 @@ import { Doc } from '../model';
 import type { DocStyle } from '../style';
 import { readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
-import { pngWithDrawing, svgWithDrawing } from './picture-drawing';
+import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { toMolfile } from '../chem/molfile';
 import { chemFormatOf, readScene, sceneToDoc } from './chem-formats';
@@ -152,18 +152,21 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
  */
 export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false): Promise<Uint8Array | string | null> {
   const d = it.doc;
-  const own = () => writeCdxml(d, { name: `${it.name}.cdxml`, own: true });
+  const own = () => { const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
     case 'mol': return d.atoms.size ? toMolfile(d, d.atoms.keys(), it.name, { species: allSpecies(d) }).molblock : null;
-    case 'svg': { const p = recordPicture(d, 4); return p ? (keep ? svgWithDrawing(pictureSvg(p), own()) : pictureSvg(p)) : null; }
+    case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
+      const inside = keep ? own() : null;
+      return inside ? svgWithDrawing(pictureSvg(p), inside) : pictureSvg(p); }
     case 'png': {
       const p = recordPicture(d, 4);
       if (!p) return null;
       const { canvas, dpi: got } = pictureCanvas(d, p, dpi);
       const png = pngWithDpi(new Uint8Array(await (await canvasPng(canvas)).arrayBuffer()), got);
-      return keep ? pngWithDrawing(png, own()) : png;
+      const inside = keep ? own() : null;
+      return inside ? pngWithDrawing(png, inside) : png;
     }
   }
 }

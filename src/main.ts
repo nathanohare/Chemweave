@@ -118,7 +118,7 @@ import { fxPng } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
-import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
+import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, fitsInside, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
 import { SlideList } from './ui/slide-list';
 import { CanvasKeys } from './ui/canvas-keys';
 import { addKeyframe, insertKeyframe, keyframeAround, keyRect, keysBounds, moveKeyframe, removeKeyframe, unionRect, ZOOM_IN_MAX, TEXTURES, PARALLAX_MAX, type CanvasLook, type CanvasShow, type Texture } from './deck/canvas';
@@ -4598,7 +4598,10 @@ function copySvgOfSelection(): Promise<void> | void {
   let svg = drawingSvg(doc, sel);
   if (!svg) { flash(WHY.copy); return; }
   // (with the drawing inside, so the SVG pastes back here as the drawing)
-  if (keepDrawingInPictures) svg = svgWithDrawing(svg, writeCdxml(extractDrawing(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }));
+  if (keepDrawingInPictures) {
+    const inside = writeCdxml(extractDrawing(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
+    if (fitsInside(inside)) svg = svgWithDrawing(svg, inside);
+  }
   return copySvg(svg).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
@@ -8945,7 +8948,10 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
     // the drawing goes in as an attached file, so Chemweave opens the PDF again as the drawing
-    if (keepDrawingInPictures) attach = () => [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true })) }];
+    if (keepDrawingInPictures) attach = () => {
+      const cdxml = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
+      return fitsInside(cdxml) ? [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(cdxml) }] : [];
+    };
   }
   watch?.hide();
   const target = await saveFileDialog(withExtension(tab.name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
@@ -9160,6 +9166,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   // (written only once a place is chosen)
   if (keepInside) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
   let note = '';
+  // (a drawing too big to read back, with large photos in it, is left out, and the message says so)
+  if (inside && !fitsInside(inside)) { inside = null; note = ' without the drawing inside (it is too big)'; }
   try {
     if (type === SVG) await writeFile(target.ref, target.name, inside ? svgWithDrawing(svg(), inside) : svg(), SVG);
     else if (type === EMF) {
@@ -9168,7 +9176,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       let missed = 0;
       const emf = await itemsToEmfWithPictures(p.items, p.box, async (src) => { const px = await imagePixels(src).catch(() => null); if (!px) missed++; return px; });
       await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
-      if (missed) note = ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
+      if (missed) note += ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
     }
     else if (type === EPS) { const p = items(); await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, tab.name.replace(/\.[^.]+$/, '')), EPS); }
     else {
