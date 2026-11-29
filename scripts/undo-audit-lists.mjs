@@ -37,9 +37,10 @@ export function notUndoable(cmd) {
 }
 
 /**
- * The quick sweep run on every pull request (`npm run undo-audit -- ci`) runs one slice of the
+ * The quick sweep run on the staging-to-main pull request (`npm run undo-audit -- ci`) runs one slice of the
  * commands in each kind of tab, so it fits in about two minutes; the slices take turns by the day
- * (or `--slice k/N`), so every command is run within CI_SLICES (16) days. A command's slice depends
+ * (or `--slice k/N`), so every command is run over any CI_SLICES (16)
+ * days the sweep runs on. A command's slice depends
  * only on its name, so a failure can be run again with the slice it printed.
  */
 export const CI_SLICES = 16;

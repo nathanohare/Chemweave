@@ -52,10 +52,13 @@ jobs:
         env:
           OOXML_SCHEMAS_REQUIRED: '1'
 
-  # type checks, the web build, then the built app in a real browser: start, draw, paste, save and
-  # reopen, every kind of tab, menus that fit a laptop's window (scripts/smoke.mjs), and axe with a
-  # keyboard-only walk in Light and Dark Gray (scripts/a11y-check.mjs, known problems in
-  # scripts/a11y-known.mjs)
+  # the privacy check, type checks and the web build on every pull request; then, only on the pull
+  # request from staging into main (and a run by hand), the built app in a real browser: start,
+  # draw, paste, save and reopen, every kind of tab, menus that fit a laptop's window
+  # (scripts/smoke.mjs), axe with a keyboard-only walk in Light and Dark Gray (scripts/a11y-check.mjs,
+  # known problems in scripts/a11y-known.mjs), and the quick undo sweep. Those two take most of the
+  # job's time, so pull requests into staging skip them (maintainer, 2026-11-29); they still run
+  # before anything reaches main. The job keeps its name: "build" is a required check on staging.
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -79,12 +82,15 @@ jobs:
       # the built scripts must be readable by the oldest engine the app runs on (docs/developers.md)
       - run: node scripts/check-old-webkit.mjs
       # Playwright's headless Chromium is all the smoke test needs (not the full browser)
-      - run: npx playwright install --with-deps --only-shell chromium
-      - run: npm run smoke
+      - if: github.event_name != 'pull_request' || github.base_ref == 'main'
+        run: npx playwright install --with-deps --only-shell chromium
+      - if: github.event_name != 'pull_request' || github.base_ref == 'main'
+        run: npm run smoke
       # the quick undo sweep (standing rule R7): one slice of the commands in each kind of tab, the
       # slice changing each day; it first checks that it catches a planted two-step command and a
       # planted missing undo. A failure prints its slice: `npm run undo-audit -- ci --slice k/16`.
-      - run: npm run undo-audit -- ci
+      - if: github.event_name != 'pull_request' || github.base_ref == 'main'
+        run: npm run undo-audit -- ci
 
   # the work behind each mode (bench/core.bench.ts), timed for this pull request and for the branch
   # it merges into on the same machine: fails when a measure gets more than 40% slower. Skipped

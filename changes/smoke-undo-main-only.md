@@ -1,0 +1,1 @@
+Under the hood: Checks: the browser smoke test and the quick undo sweep now run only on the pull request from staging into main, so pull requests into staging finish sooner; the privacy check, type checks and web build still run on every pull request.

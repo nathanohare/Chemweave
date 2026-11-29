@@ -1,7 +1,8 @@
 // Standing rule R7: every registered command is undone in one step. The undo audit
 // (scripts/undo-audit.mjs, in a real browser) runs each command and checks Undo and Redo: in full
 // by hand (`npm run undo-audit`, about 25 minutes), and as a quick sweep of one slice of the
-// commands on every pull request (`npm run undo-audit -- ci` in the build job, about two minutes,
+// commands on the staging-to-main pull request (`npm run undo-audit -- ci` in the build job,
+// about two minutes,
 // which first checks that it catches a planted two-step command and a planted missing undo).
 // This test checks, without a browser, that the audit's lists are honest: commands are left out
 // only by name and with a reason, nothing that edits is left out, the slices cover every command,
@@ -49,9 +50,9 @@ describe('undo audit covers every command (R7)', () => {
     expect(Math.min(...sizes)).toBeGreaterThan(0);
   }, 60_000); // (reads main.ts three times: slow on a busy machine)
 
-  it('is run on every pull request', () => {
+  it('is run on the pull request into main (and by hand), not skipped there', () => {
     const ci = readFileSync(join(__dirname, '..', '.github/workflows/ci.yml'), 'utf8');
-    expect(ci).toMatch(/npm run undo-audit -- ci\b/);
+    expect(ci).toMatch(/- if: github\.event_name != 'pull_request' \|\| github\.base_ref == 'main'\n\s+run: npm run undo-audit -- ci\b/);
   });
 
   it('can read every entry of the command records, or knows why not', () => {

@@ -1,5 +1,5 @@
-// The browser smoke test run on every pull request (`npm run smoke`, after `npm run build`): starts
-// the built app in Chromium and goes through what everyone does first. It fails on any error the
+// The browser smoke test run on the staging-to-main pull request (`npm run smoke`, after
+// `npm run build`): starts the built app in Chromium and goes through what everyone does first. It fails on any error the
 // page reports, on a step that doesn't do what it should, and on a menu too tall for a laptop's
 // window (each menu must fit in one column at 1280 × 720, and every top menu and right-click menu
 // must fit a 1389 × 700 window without scrolling). Last, the accessibility check of
