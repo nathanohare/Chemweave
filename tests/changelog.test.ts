@@ -191,4 +191,12 @@ describe('release notes that fit on GitHub', () => {
     // the "more" line sits at the end of the Fixed list, before Removed
     expect(text.indexOf(more![0])).toBeLessThan(text.indexOf('### Removed'));
   });
+  it('leaves out no more than it has to, with long entries too', () => {
+    // 400 characters is the longest a change file's entry may be
+    const long = Array.from({ length: 1000 }, (_, i) => ({ type: 'Fixed', text: `${i} `.padEnd(400, 'x'), pr: 1000 + i }));
+    const text = fitNotes(long, '\n\nfooter');
+    expect(text.length).toBeLessThanOrEqual(NOTES_LIMIT);
+    // one more entry would not have fit
+    expect(text.length).toBeGreaterThan(NOTES_LIMIT - 420);
+  });
 });

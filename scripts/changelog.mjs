@@ -103,7 +103,7 @@ export function renderEntries(entries, { links = false, level = 3 } = {}) {
 
 /**
  * The longest release notes GitHub takes is 125,000 characters (a longer body fails the release:
- * 0.1.291, 2026-11-29); this leaves room for how GitHub counts and for the manifest's own text.
+ * 0.1.291, 2026-11-29); this leaves room for how GitHub counts (accented letters, line ends).
  */
 export const NOTES_LIMIT = 110000;
 
@@ -126,13 +126,15 @@ export function fitNotes(entries, footer = '', limit = NOTES_LIMIT) {
   };
   let text = render();
   while (text.length > limit) {
-    // the longest list gives up its last entry (or a tenth of what is over, to be quick)
+    // the longest list gives up entries from its end, as many as cover what is over (each counted
+    // by its own length, so no more go than need to; the "more" line's own length is made up next time round)
     const t = TYPES.reduce((a, b) => (kept.get(b).length > kept.get(a).length ? b : a));
     const list = kept.get(t);
     if (!list.length) break;
-    const n = Math.max(1, Math.min(list.length, Math.floor((text.length - limit) / 200)));
-    list.length -= n;
-    more.set(t, more.get(t) + n);
+    let n = 0;
+    for (let freed = 0; n < list.length && freed < text.length - limit; n++) freed += renderEntries([list[list.length - 1 - n]]).length - `### ${t}\n\n`.length + 1;
+    list.length -= Math.max(1, n);
+    more.set(t, more.get(t) + Math.max(1, n));
     text = render();
   }
   return text;
@@ -260,7 +262,17 @@ function notes(version) {
   if (entries.length) return fitNotes(entries, `\n\nEvery version: [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md)`);
   // no change files: the pull requests' titles, never a merge commit's template text
   const titles = lines(git('log', '--format=%s', range)).filter((s) => prOf(s) && !isRollUp(s) && !/^Merge pull request\b/.test(s));
-  return titles.length ? titles.map((t) => `- ${t}`).join('\n') : 'Small changes; see the commits for this version.';
+  if (!titles.length) return 'Small changes; see the commits for this version.';
+  // (held to the same limit: a line of its own says how many titles are left out)
+  const shown = [];
+  let size = 0;
+  for (const t of titles) {
+    if (size + t.length + 3 > NOTES_LIMIT - 60) break;
+    shown.push(`- ${t}`);
+    size += t.length + 3;
+  }
+  if (shown.length < titles.length) shown.push(`- …and ${titles.length - shown.length} more`);
+  return shown.join('\n');
 }
 
 /**
