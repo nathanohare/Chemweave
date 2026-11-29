@@ -101,8 +101,9 @@ describe('CDXML sampler', () => {
       'objecttag@Tracking', 'objecttag@Persistent', 'page@PageDefinition', 'templategrid@NumRows', 'sequence@SequenceIdentifier', 'crossreference@CrossReferenceSequence'];
     expect(kept.filter((k) => drop.includes(k))).toEqual([]);
     // TLC plates, lanes and spots, and spectra come back attribute for attribute, with a spectrum's data
+    // (a Show setting that is off is left out of CDX, as ChemDraw does: no means not there)
     const of = (x: Document) => ['tlcplate', 'tlclane', 'tlcspot', 'spectrum'].flatMap((n) => Array.from(x.getElementsByTagName(n)))
-      .map((e) => `${e.nodeName} ${Array.from(e.attributes).map((a) => `${a.name}=${Number.isFinite(Number(a.value)) && a.value.trim() ? Number(a.value) : a.value}`).sort().join(' ')} ${e.nodeName === 'spectrum' ? nums(e.textContent ?? '') : ''}`);
+      .map((e) => `${e.nodeName} ${Array.from(e.attributes).filter((a) => a.value !== 'no').map((a) => `${a.name}=${Number.isFinite(Number(a.value)) && a.value.trim() ? Number(a.value) : a.value}`).sort().join(' ')} ${e.nodeName === 'spectrum' ? nums(e.textContent ?? '') : ''}`);
     expect(of(d)).toEqual(of(doc));
   });
 });
