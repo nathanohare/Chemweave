@@ -4,7 +4,7 @@
 // told in the status bar (onRestart), the other requests waiting are sent again, and only the
 // structure to blame is kept back: a batch is worked through one structure at a time to find it.
 
-import type { ChemRequest, ChemResponse, FragmentResult } from '../worker/chem-worker';
+import type { ChemRequest, ChemResponse, FragmentResult, SmilesResult } from '../worker/chem-worker';
 import type { StereoTags } from './stereo';
 import type { MolProps } from '../sheet/properties';
 import type { MassFragment } from './props';
@@ -51,6 +51,7 @@ type Batch = Extract<ChemRequest, { mols: unknown[] }>;
 /** Requests over a list of structures, each answered in `results` in order, and what stands in for a structure left out. */
 const STAND_IN: Partial<Record<ChemRequest['type'], (message: string) => unknown>> = {
   analyze: (message) => ({ formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: message }),
+  smiles: (message) => ({ smiles: '', error: message }),
   stereo: () => ({ ok: false, atoms: [], bonds: [] }),
   props: (message) => ({ error: message }),
   siFacts: (message) => ({ info: null, generic: [], pieces: [], uniqueCarbons: 0, hTotal: 0, hExch: 0, error: message }),
@@ -276,6 +277,11 @@ export class ChemClient {
 
   analyze(mols: { molblock: string; map: number[] }[]): Promise<{ results: FragmentResult[]; ms: number }> {
     return this.request<Extract<ChemResponse, { type: 'analyze' }>>((id) => ({ type: 'analyze', id, mols }));
+  }
+
+  /** Only the SMILES of each molfile, or why it can't be read (for telling structures apart without the analysis). */
+  smiles(mols: { molblock: string }[]): Promise<{ results: SmilesResult[]; ms: number }> {
+    return this.request<Extract<ChemResponse, { type: 'smiles' }>>((id) => ({ type: 'smiles', id, mols }));
   }
 
   /** R/S and E/Z labels for some molfiles (see stereoTags). */
