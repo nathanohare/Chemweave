@@ -126,6 +126,31 @@ export function splitChoices(text: string): string[] {
   return text.split(',').map((s) => s.trim()).filter((s) => s);
 }
 
+/**
+ * The bond length a structure is drawn at: the median of its bonds' lengths, which is the style's
+ * unless the structure was scaled by hand or came from a drawing with longer or shorter bonds
+ * (a bond stretched by hand counts for little). The style's when it has no bonds to go by.
+ */
+export function ownBondLength(doc: Doc, atomIds: Iterable<number>): number {
+  const ids = new Set(atomIds);
+  const lens: number[] = [];
+  const seen = new Set<number>();
+  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
+    if (seen.has(bid)) continue;
+    seen.add(bid);
+    const b = doc.bonds.get(bid)!;
+    const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
+    // (a hapto bond to a multicentre point isn't a bond length, and a conformer's bonds are foreshortened)
+    if (!p || !q || p.multi || q.multi || !ids.has(b.a1) || !ids.has(b.a2) || p.xyz || q.xyz) continue;
+    const d = Math.hypot(p.x - q.x, p.y - q.y);
+    if (d > 1e-6) lens.push(d);
+  }
+  if (!lens.length) return doc.style.bondLength || 14.4;
+  lens.sort((x, y) => x - y);
+  const m = lens.length >> 1;
+  return lens.length % 2 ? lens[m] : (lens[m - 1] + lens[m]) / 2;
+}
+
 const rot = (x: number, y: number, t: number) => ({ x: x * Math.cos(t) - y * Math.sin(t), y: x * Math.sin(t) + y * Math.cos(t) });
 
 /** An element typed for a site (Cl, D, T) as the atom it makes: element number and isotope. */
@@ -164,7 +189,7 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       const { a1, a2, order: o, display, ...rest } = b;
       tmp.addBond(a1, a2, o, display, rest);
     }
-    const L = src.style.bondLength || 14.4;
+    const L = ownBondLength(src, ids);
     // typed as an atom label is read (Cl, Me, Ac, Ts…), as the R-Group Table reads it: Ac is acetyl, not actinium
     const relabel = (id: number, t: string) => tmp.updateAtom(id, { z: 6, isotope: 0, label: t, cdxInner: undefined });
     const points = new Set<number>();
@@ -333,8 +358,9 @@ export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<n
  * is left behind: it names that structure (its formula, its number). Returns each copy's atom
  * ids, in the order of `variants`.
  */
-export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: readonly Doc[], where: { right: number; top: number }, L: number, measure: () => Measure, flagWidth?: (text: string, size: number) => number): number[][] {
+export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: readonly Doc[], where: { right: number; top: number }, measure: () => Measure, flagWidth?: (text: string, size: number) => number): number[][] {
   const src = new Set([...srcAtoms].filter((id) => doc.atoms.has(id)));
+  const L = ownBondLength(doc, src);
   const flag = structureFlag(doc, src);
   // what is stuck to the source, taken before the copies add their own
   const stuck = [...doc.shapes.values()].filter((s) => s !== flag && !isChiralFlag(s) && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => src.has(a)) || (s.pin.on === 'atom' && src.has(s.pin.ref[0])) : !!s.ring?.length && s.ring.every((a) => src.has(a))));
