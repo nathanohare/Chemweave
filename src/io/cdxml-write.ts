@@ -2722,10 +2722,19 @@ class CdxmlWriter {
    * atom and the product atom with the same number (set by hand, so also as the manual map).
    * Left as the file has them while the pairs are the same.
    */
+  /** Each structure's atoms, by its fragment element (worked out once a save, for every step's atom map). */
+  private atomsByFrag: Map<Element, Atom[]> | null = null;
+  private atomsInFrag(): Map<Element, Atom[]> {
+    if (this.atomsByFrag) return this.atomsByFrag;
+    const m = new Map<Element, Atom[]>();
+    for (const a of this.doc.atoms.values()) { const f = this.fragOfAtom.get(a.id); if (!f) continue; const l = m.get(f); if (l) l.push(a); else m.set(f, [a]); }
+    return (this.atomsByFrag = m);
+  }
+
   private fillAtomMap(st: Element, roles: StepRoles): void {
     const atomsOf = (refs: string[]): Atom[] => {
       const frags = new Set(refs.filter((r) => r[0] === 'a').map((r) => this.fragOfAtom.get(Number(r.slice(1)))).filter(Boolean));
-      return frags.size ? [...this.doc.atoms.values()].filter((a) => frags.has(this.fragOfAtom.get(a.id))) : [];
+      return [...frags].flatMap((f) => this.atomsInFrag().get(f!) ?? []);
     };
     const products = new Map<number, Atom>();
     for (const a of atomsOf(roles.products)) if (a.mapNo && !products.has(a.mapNo)) products.set(a.mapNo, a);
@@ -2848,8 +2857,9 @@ class CdxmlWriter {
   /** True when a fragment on the page has a Z of its own but an atom or bond in it has none. */
   private bareFragments(): boolean {
     if (!usesStacking(this.doc)) return false;
-    for (const f of Array.from(this.page.getElementsByTagName('fragment'))) {
-      if (!f.hasAttribute('Z')) continue;
+    // (walked, not a live getElementsByTagName list, which costs as much again for every fragment in a big file)
+    for (const f of descendants(this.page)) {
+      if (f.nodeName !== 'fragment' || !f.hasAttribute('Z')) continue;
       if (kids(f).some((k) => (k.nodeName === 'n' || k.nodeName === 'b') && !k.hasAttribute('Z'))) return true;
     }
     return false;

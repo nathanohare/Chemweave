@@ -29,7 +29,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () => { throw new Error('no disk here'); } }));
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, extname } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import { Doc, type Contents } from '../src/model';
@@ -43,6 +43,20 @@ import * as rt from '../src/richtext';
 import { realFilesMissing } from './real-files';
 
 const DIR = process.env.CHEMWEAVE_CORPUS ?? '';
+/**
+ * CHEMWEAVE_CORPUS_LOG=<file>: each file's steps and their times, written as they finish, so a file
+ * that never finishes shows where it stopped.
+ */
+const LOG = process.env.CHEMWEAVE_CORPUS_LOG ?? '';
+const stepper = (name: string) => {
+  let t = performance.now();
+  return (what: string) => {
+    if (!LOG) return;
+    const now = performance.now();
+    appendFileSync(LOG, `${new Date().toISOString()} ${name}: ${what} (${Math.round(now - t)} ms)\n`);
+    t = now;
+  };
+};
 const KINDS = ['.cdxml', '.cdx', '.pptx', '.docx', '.xlsx'];
 
 /** Every file of the kinds above in the folder and the folders inside it. */
@@ -191,16 +205,22 @@ describe.skipIf(missing)('real-program files (R1)', () => {
       const original = new Uint8Array(readFileSync(file));
       const base = file.replace(/^.*[\\/]/, '');
       const problems: string[] = [];
+      const step = stepper(name);
+      step('starting');
 
       // 1. opens and draws
       const a = await open(original, base);
+      step('opened');
       const before = drawingsOf(a.ws, a.tab);
       problems.push(...drawProblems(before));
+      step('drawn');
 
       // 2. a save keeps what it holds (CDX is saved as CDXML, the way the app saves it by default)
       const saveName = base.replace(/\.cdx$/i, '.cdxml');
       const first = bytesOf((await a.ws.encode(a.tab, saveName)).data);
+      step('saved');
       const b = await open(first, saveName);
+      step('opened again');
       const after = drawingsOf(b.ws, b.tab);
       if (before.length !== after.length) problems.push(`${before.length} drawings before the save, ${after.length} after`);
       before.forEach((c, i) => {
@@ -227,7 +247,9 @@ describe.skipIf(missing)('real-program files (R1)', () => {
       }
 
       // 5. a second save is the same file
+      step('compared');
       const second = bytesOf((await b.ws.encode(b.tab, saveName)).data);
+      step('saved again');
       if (isZip(first)) {
         const z1 = unzipSync(first), z2 = unzipSync(second);
         for (const p of Object.keys(z1)) {
