@@ -1,1 +1,1 @@
-Fixed: Spreadsheet: with Ignore blank on, a data validation limit that is an empty cell no longer lets every value through. It just sets no bound, so the type and the other limit still count, as in Excel.
+Fixed: Spreadsheet: with Ignore blank on, a data validation limit that is an empty cell no longer lets every value through. The limits are skipped but the type still counts, as in Excel (a whole number rule still turns away 5.5 and text).
