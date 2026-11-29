@@ -6,8 +6,10 @@
 
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type OutFormat } from './ops';
+import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type OutFormat, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
+import { picturePng, type PngOptions } from './png';
+import { recordPicture } from '../render/picture';
 
 /** The protocol versions this server speaks, newest first. */
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -17,8 +19,41 @@ interface Tool {
   title: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  run(args: Record<string, unknown>): Promise<string>;
+  /** The tool's answer: text, or MCP content (text and pictures). */
+  run(args: Record<string, unknown>): Promise<string | Content[]>;
 }
+
+type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
+
+/** The longest side, in pixels, of a picture shown to the assistant (bigger ones cost it more and help it little). */
+const VIEW_SIDE = 1200;
+
+/** A drawing as a PNG picture for the assistant to look at: white behind it, at most VIEW_SIDE pixels a side. */
+async function view(d: Drawing): Promise<Content | null> {
+  const p = recordPicture(d.doc, 4);
+  if (!p) return null;
+  const side = Math.max(p.box.x2 - p.box.x1, p.box.y2 - p.box.y1);
+  // (150 dpi, or less so the longest side fits)
+  const dpi = Math.max(10, Math.min(150, (VIEW_SIDE / side) * 72));
+  const { png } = await picturePng(p, { dpi, background: 'white' });
+  return { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' };
+}
+
+/** dpi and background for PNG files, from a tool's arguments. */
+function pngArgs(args: Record<string, unknown>): PngOptions {
+  const o: PngOptions = {};
+  if (typeof args.dpi === 'number') {
+    if (!(args.dpi >= 10 && args.dpi <= 2400)) throw new Error('"dpi" must be from 10 to 2400.');
+    o.dpi = args.dpi;
+  }
+  if (typeof args.background === 'string' && args.background.trim()) o.background = args.background.trim();
+  return o;
+}
+
+const PNG_PROPS = {
+  dpi: { type: 'number', minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
+  background: { type: 'string', description: 'PNG only: a CSS color behind the drawing, such as "white" (default transparent).' },
+};
 
 const FORMAT_LIST = OUT_FORMATS.map((f) => `${f.format} (${f.about})`).join('; ');
 
@@ -85,6 +120,7 @@ const TOOLS: Tool[] = [
         output_dir: { type: 'string', description: 'Instead of "output": the folder to write into, one file per structure for formats that hold one drawing (needs "format").' },
         format: { type: 'string', enum: OUT_FORMATS.map((f) => f.format) },
         overwrite: { type: 'boolean', description: 'Replace output files that exist (default false). The input file is never replaced.' },
+        ...PNG_PROPS,
       },
       required: ['input'],
     },
@@ -93,7 +129,7 @@ const TOOLS: Tool[] = [
       const outArg = str(args, 'output', false), dirArg = str(args, 'output_dir', false);
       if (!outArg === !dirArg) throw new Error('Give either "output" or "output_dir".');
       const format = outFormat(args, outArg);
-      const r = await convertFile(input, { format, ...(outArg ? { output: resolve(outArg) } : { outDir: resolve(dirArg) }), overwrite: args.overwrite === true, used: new Map() });
+      const r = await convertFile(input, { format, ...(outArg ? { output: resolve(outArg) } : { outDir: resolve(dirArg) }), overwrite: args.overwrite === true, used: new Map(), png: pngArgs(args) });
       const lines = [...r.wrote.map((w) => `Wrote ${w} (${format}).`), ...r.notes.map((n) => `Note: ${n}`), ...r.problems.map((p) => p.replace(/\(ask to overwrite to replace it\)/, '(pass "overwrite": true to replace it)'))];
       if (!r.wrote.length) throw new Error(lines.join('\n') || 'Nothing was written.');
       return lines.join('\n');
@@ -111,6 +147,8 @@ const TOOLS: Tool[] = [
         output: { type: 'string', description: 'The file to write; its extension gives the format unless "format" is given.' },
         format: { type: 'string', enum: OUT_FORMATS.map((f) => f.format) },
         overwrite: { type: 'boolean', description: 'Replace the output file if it exists (default false).' },
+        preview: { type: 'boolean', description: 'Also show a picture of the drawing in the answer, to check it (default true).' },
+        ...PNG_PROPS,
       },
       required: ['structures', 'output'],
     },
@@ -120,13 +158,15 @@ const TOOLS: Tool[] = [
       const output = resolve(str(args, 'output'));
       const format = outFormat(args, output);
       const d = await drawingOfMany(list.map((text) => ({ text, kind: kindOf(args) })), 'structures');
-      const written = await writeDrawing(d, format);
+      const written = await writeDrawing(d, format, pngArgs(args));
       try {
         await writeNew(output, written.data, { overwrite: args.overwrite === true, inputs: [] });
       } catch (e) {
         throw e instanceof FileExists ? new Error(`${output} already exists. Pass "overwrite": true to replace it.`) : e;
       }
-      return [`Wrote ${output} (${format}) with ${list.length} structure${list.length === 1 ? '' : 's'}.`, ...d.warnings.map((w) => `Name reader: ${w}`), ...[...written.notes, ...extensionNote(output, format)].map((n) => `Note: ${n}`)].join('\n');
+      const text = [`Wrote ${output} (${format}) with ${list.length} structure${list.length === 1 ? '' : 's'}.`, ...d.warnings.map((w) => `Name reader: ${w}`), ...[...written.notes, ...extensionNote(output, format)].map((n) => `Note: ${n}`)].join('\n');
+      const picture = args.preview === false ? null : await view(d);
+      return picture ? [{ type: 'text', text }, picture] : text;
     },
   },
   {
@@ -144,6 +184,29 @@ const TOOLS: Tool[] = [
     async run(args) {
       const d = await drawingOfMany([{ text: str(args, 'structure'), kind: kindOf(args) }]);
       return JSON.stringify({ warnings: d.warnings, structures: await structures(d) }, null, 1);
+    },
+  },
+  {
+    name: 'view_drawing',
+    title: 'Look at a drawing',
+    description: `Show a picture of a drawing or structure file (${IN_EXTENSIONS.join(', ')}), to check how it looks: the layout, labels, arrows and text. For an SD or SMILES file, the record given by "index".`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The file to look at.' },
+        index: { type: 'integer', minimum: 0, description: 'For a file of several structures: which one, counting from 0 (default 0).' },
+      },
+      required: ['path'],
+    },
+    async run(args) {
+      const path = resolve(str(args, 'path'));
+      const { drawings } = await readDrawings(path, new Uint8Array(await readFile(path)));
+      const i = typeof args.index === 'number' ? Math.floor(args.index) : 0;
+      const d = drawings[i];
+      if (!d) throw new Error(drawings.length ? `${path} has ${drawings.length} drawings; "index" goes from 0 to ${drawings.length - 1}.` : `${path} has nothing to show.`);
+      const picture = await view(d);
+      if (!picture) throw new Error(`${d.name}: the drawing is empty.`);
+      return [{ type: 'text', text: `${d.name}${drawings.length > 1 ? ` (${i + 1} of ${drawings.length})` : ''}` }, picture];
     },
   },
   {
@@ -180,7 +243,7 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
         protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'chemweave', title: 'Chemweave', version },
-        instructions: 'Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, EMF, PDF). Paths are files on this computer; existing files are only replaced when "overwrite" is true, and a file being read is never replaced.',
+        instructions: 'Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer; existing files are only replaced when "overwrite" is true, and a file being read is never replaced.',
       });
     }
     case 'ping': return reply({});
@@ -191,7 +254,8 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
       if (!tool) return fail(-32602, `Unknown tool: ${String(name)}`);
       const args = (isObject(msg.params?.arguments) ? msg.params!.arguments : {}) as Record<string, unknown>;
       try {
-        return reply({ content: [{ type: 'text', text: await tool.run(args) }] });
+        const out = await tool.run(args);
+        return reply({ content: typeof out === 'string' ? [{ type: 'text', text: out }] : out });
       } catch (e) {
         // (a tool's own failure is its result, so the assistant can read why and try again)
         return reply({ content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }], isError: true });

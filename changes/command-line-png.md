@@ -1,0 +1,1 @@
+Added: Command line: PNG pictures (`--to png`, with `--dpi` and `--background`), and the MCP server shows Claude and other AI assistants a picture of what they drew or of any drawing, so they can check it.

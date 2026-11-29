@@ -92,7 +92,8 @@ describe('converting', () => {
   it('tells the format from a file name', () => {
     expect(formatOfName('a/b.CDXML')).toBe('cdxml');
     expect(formatOfName('x.sd')).toBe('sdf');
-    expect(formatOfName('x.png')).toBeNull();
+    expect(formatOfName('x.png')).toBe('png');
+    expect(formatOfName('x.gif')).toBeNull();
   });
 });
 
@@ -105,7 +106,8 @@ describe('command line', () => {
     expect(existsSync(join(dir, 'aspirin.mol'))).toBe(true);
     expect(await run(['convert', cdxml, '--to', 'mol'])).toBe(1);
     expect(await run(['convert', cdxml, '--to', 'mol', '--force'])).toBe(0);
-    expect(await run(['convert', cdxml, '--to', 'png'])).toBe(2);
+    expect(await run(['convert', cdxml, '--to', 'gif'])).toBe(2);
+    expect(await run(['convert', cdxml, '--to', 'png', '--dpi', 'lots'])).toBe(2);
     expect(await run(['nonsense'])).toBe(2);
   });
 
@@ -122,8 +124,9 @@ describe('command line', () => {
   });
 });
 
+const call = (id: number, name: string, args: Record<string, unknown>) => answer({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }, 'test');
+
 describe('MCP server', () => {
-  const call = (id: number, name: string, args: Record<string, unknown>) => answer({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }, 'test');
 
   it('answers initialize with the protocol version asked for, when it speaks it', async () => {
     const r = await answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, 'test') as any;
@@ -136,7 +139,7 @@ describe('MCP server', () => {
   it('lists its tools, each with a schema', async () => {
     const r = await answer({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, 'test') as any;
     const names = r.result.tools.map((t: { name: string }) => t.name);
-    expect(names).toEqual(expect.arrayContaining(['read_drawing', 'convert_file', 'draw_structures', 'structure_info', 'list_formats']));
+    expect(names).toEqual(expect.arrayContaining(['read_drawing', 'convert_file', 'draw_structures', 'structure_info', 'view_drawing', 'list_formats']));
     for (const t of r.result.tools) expect(t.inputSchema.type).toBe('object');
   });
 
@@ -242,5 +245,45 @@ describe('records, names and data fields', () => {
 
   it('describes the inputs it can read when one of them fails', async () => {
     expect(await run(['info', ASPIRIN, 'notachemical', 'missing.mol'])).toBe(1);
+  });
+});
+
+describe('PNG pictures', () => {
+  const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  /** The pixels per meter in a PNG's pHYs chunk (PNG specification, 11.3.5.3), or null. */
+  const physPerMeter = (png: Uint8Array) => {
+    for (let i = 8; i + 8 <= png.length;) {
+      const dv = new DataView(png.buffer, png.byteOffset + i);
+      const len = dv.getUint32(0), type = String.fromCharCode(...png.subarray(i + 4, i + 8));
+      if (type === 'pHYs') return dv.getUint32(8);
+      i += 12 + len;
+    }
+    return null;
+  };
+  const size = (png: Uint8Array) => { const dv = new DataView(png.buffer, png.byteOffset); return [dv.getUint32(16), dv.getUint32(20)]; };
+
+  it('draws a PNG at the dpi asked for, and records it', async () => {
+    const d = await drawingOfMany([{ text: ASPIRIN }]);
+    const at300 = (await writeDrawing(d, 'png')).data as Uint8Array;
+    const at150 = (await writeDrawing(d, 'png', { dpi: 150, background: 'white' })).data as Uint8Array;
+    expect([...at300.subarray(0, 8)]).toEqual(PNG_SIGNATURE);
+    // (300 dpi = 11811 pixels per meter: 300 / 0.0254, rounded)
+    expect(physPerMeter(at300)).toBe(Math.round(300 / 0.0254));
+    const [w3, h3] = size(at300), [w1, h1] = size(at150);
+    expect(Math.abs(w3 - 2 * w1)).toBeLessThanOrEqual(2);
+    expect(Math.abs(h3 - 2 * h1)).toBeLessThanOrEqual(2);
+  });
+
+  it('shows the assistant a picture of what it drew and of a file', async () => {
+    const out = join(dir, 'view.cdxml');
+    const drawn = await call(20, 'draw_structures', { structures: [ASPIRIN], output: out }) as any;
+    const kinds = drawn.result.content.map((c: { type: string }) => c.type);
+    expect(kinds).toEqual(['text', 'image']);
+    expect(drawn.result.content[1].mimeType).toBe('image/png');
+    const seen = await call(21, 'view_drawing', { path: out }) as any;
+    const png = Buffer.from(seen.result.content[1].data, 'base64');
+    expect([...png.subarray(0, 8)]).toEqual(PNG_SIGNATURE);
+    const none = await call(22, 'draw_structures', { structures: [ASPIRIN], output: join(dir, 'view2.cdxml'), preview: false }) as any;
+    expect(none.result.content).toHaveLength(1);
   });
 });
