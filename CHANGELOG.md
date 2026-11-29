@@ -2,7 +2,7 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 172 versions and 700 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 173 versions and 713 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
 
 ## Milestones
 
@@ -20,6 +20,794 @@ Every version of Chemweave, newest first: 172 versions and 700 pull requests so 
 - **2026-10-22**: Office-style Document, Presentation and Spreadsheet modes finished in five waves ([#83](https://github.com/nathanohare/Chemweave/pull/83) to [#126](https://github.com/nathanohare/Chemweave/pull/126)).
 - **2026-10-14**: The first published release, 0.1.72, with installers for Windows, macOS and Linux.
 - **2026-10-12**: The first line of code: a speed prototype, the desktop app, and saving CDXML files ([#1](https://github.com/nathanohare/Chemweave/pull/1), [#2](https://github.com/nathanohare/Chemweave/pull/2)).
+
+## 0.1.292 (2026-11-29)
+
+### Added
+
+- Developer ▸ Inspect Element (Ctrl+Alt+Shift+I, with View ▸ Developer Tools on) names any part of the window you point at, such as Split Button or Side Panel, and shows where it sits, its size, padding, margin and font. Click to pin a card; Copy Description copies a description that names the part exactly. It works over open windows and the File page too. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Annotate Window (Ctrl+Alt+Shift+N) marks parts of the window with numbered boxes that name themselves. Add a note to each mark, take a screenshot with your system's own tool, and Copy Notes for the matching numbered list. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Style Check marks what breaks the style guide in the window as it is now: text cut off, essential controls squeezed or covered, British spellings, commands not in Title Case, and type sizes or corners off the standard sizes. Copy List gives a numbered list with each problem's place. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Inspect Element also names what is drawn: point at an atom, bond, arrow, text or shape to see its id and stored values, and copy just that object as CDXML text. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Round-Trip Check… saves the open drawing, presentation, document or spreadsheet in its own file type, reads it straight back and lists what was lost or changed, without writing anything to disk. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Command Log lists each command as it runs, with how it was run, how long it took and how many undo steps it made, beside the drawing's Undo History. A command that made more than one undo step, or changed the drawing with none, is marked. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Window Size… sets the window to a size people use (a laptop, an iPad, the smallest allowed) or one you type, to see how Chemweave looks there. In a browser it opens a new window of that size. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- SI Project: a PDF page that could not be drawn (a gray box in the SI), or a PDF that can't be read, is also a warning naming the file and pages: on the compound for its attachments, HRMS reports, figures and structure picture, and in the project's warnings for section figures, table pictures and Attachment sections. It goes when the file draws again or is taken off.
+- Canvas: a warning on a text box read as an antiaromatic ring ion (C₅H₅⁺ or C₇H₇⁻), which is seldom what is meant.
+- Canvas: a warning on a listed ion written with a charge of the other sign, such as BF₄⁺ or NH₄⁻ (“listed as an anion (tetrafluoroborate): check the charge”); such text is not counted as that ion.
+- Documents: Paragraph ▸ Tabs has Word's Default tab stops box, setting how far apart the tab stops after a paragraph's own fall. Word, RTF and OpenDocument files keep their own default tab stops, and tabs are laid out with them on the page, in print and PDF, in contents and indexes, and on the ruler.
+- Canvas: text read as the trityl anion (Ph₃C⁻, Tr⁻) gets a warning to check its charge; it is still read as the trityl anion.
+- Spreadsheet: whole rows keep their own formatting: a row formatted in Excel opens with its formatting in every cell, empty ones too, and is saved back, and formatting whole rows here (fill, borders, Increase Indent, the Format Painter) does the same. New cells in the row start with it, and where it crosses a formatted column the cell has both.
+- Charts: error bars can run both ways, or up only (Plus) or down only (Minus), with Direction in the chart's series settings. One-way error bars in Excel, Word and PowerPoint charts open as drawn there and are saved back the same way, also from dashboards.
+- Insert ▸ Import with AI on the SI Project tab copies a guide for AI assistants, with a starting message to paste into your AI's chat, and adds a short note for AI assistants (AGENTS.md) to the project. New SI projects get the note too.
+- Help ▸ Copy Guide for AI Assistants and Help ▸ Save Guide for AI Assistants… give the same guide in any kind of tab, to paste or as a Markdown file.
+- the user guide has a page for AI assistants that import a Supporting Information into an SI project: the file format, the rules for missing and conflicting data, and a script that checks the result.
+- SI Project: Structure from Name makes a compound's structure (Home ▸ Structure) or a new figure (Insert ▸ Figures) from a name, SMILES or CAS RN, read as Document mode reads it; it asks before replacing a structure, and is one step of Undo.
+- SI Project: Insert ▸ Equation puts an equation typed in LaTeX into the Live Preview's text, in Document mode's equation window; double-click it to change it. It shows in the preview and PDF and is a Word equation in the compiled Word file.
+- SI Project: Insert ▸ Link (Ctrl+K) links words selected in the Live Preview to a web page, DOI, email address, file, or a compound, figure, table or scheme of the SI. Ctrl+click follows it, right-click edits or removes it, and the compiled Word file gets a real link.
+- SI Project: Paste ▾ in the Live Preview has Word's Keep Source Formatting (bold, italics, underline, subscripts and superscripts kept across compiles, and what Ctrl+V does now), Keep Text Only (Ctrl+Shift+V) and Paste as Picture (a new figure from a copied picture or drawing).
+- SI Project: the Font group's corner button opens Document mode's Font box for the words selected in the Live Preview: All Caps, character spacing and kerning, and Change Case, which changes the words in the fields they come from as one step of Undo.
+- SI Project: Home ▸ Paragraph has Bullets and Numbering with Document mode's bullet library and number formats, Tabs…, and a corner button for Word's Paragraph settings (indents, first line, spacing, line spacing, Keep with next, Keep lines together); Increase and Decrease Indent move a list item a level.
+- SI Project: View ▸ Ruler shows Document mode's ruler over the Live Preview, to drag indents and set tab stops. Everything set in the Live Preview's paragraphs is kept across compiles and goes into the Word file.
+- Document: the Paragraph settings have Keep lines together, as Word's: a paragraph that won't fit on what is left of the page goes to the next page whole.
+- SI Project: a Table Design tab for SI tables, with Shading and No Shading, and Borders as in Word (line, weight and pen color, the Borders menu and Border Painter) for the selected cells or the whole table; they show on the SI page and in the Live Preview and are in the compiled Word file.
+- SI Project: Table Layout has Select Table, View Gridlines, Top, Middle and Bottom alignment in cells, Cell Margins, a column Width box, AutoFit Contents, AutoFit Window and Distribute Columns. Each is one step of Undo.
+
+### Changed
+
+- Canvas: new CDXML files record Chemweave instead of Chem Illustrator as the program that made them; files saved before keep the name they had. ([#843](https://github.com/nathanohare/Chemweave/pull/843))
+- The example rows on the New Spreadsheet window's template cards, and the Header & Footer window's example footer, now use made-up names, initials and places. ([#839](https://github.com/nathanohare/Chemweave/pull/839))
+- Help ▸ Send Feedback sends reports to the feedback relay's new address. ([#839](https://github.com/nathanohare/Chemweave/pull/839))
+- Reading structures from pictures and PDFs (Import Structures, Make Editable) is about three times faster in the Windows and Linux apps: the slow part now runs natively on all the computer's cores instead of one. Macs keep the earlier speed for now, and a portable copy that updates itself gets the speed-up after downloading the portable zip once more.
+- Slides: opening a deck with many pictures and typing or dragging in Outline View on a long deck are faster.
+- Copy and paste: copying large drawings and opening ChemDraw files with large pictures or many kept objects is faster.
+- Canvas: the Smart Scheme, Arrange and Align previews and the text helpers beside reaction arrows respond faster in large drawings.
+- SI Project: importing spectra matches them to compounds faster, the X-ray checks keep their results for more structures, opening a project no longer reads attached text files, and pasting a large block into a table is quicker.
+- Document: References ▸ Mark Entry's Mark All now says it marks every paragraph with the selected text, or the word at the cursor when nothing is selected (which is what it always did).
+- Newman Projections: a torsion energy chart made before this version keeps its angles with the old, opposite sign (and its projections mirrored for a chiral bond); make the chart again from the Newman Projection window to show them with IUPAC's sign.
+- Document: in long documents, Replace All, Accept All Changes, tracked formatting, Sort, Delete Style, Promote and Demote, dragging headings in the Navigation pane, change bars, formatted headers and footers, typing in a protected document and Zotero's Refresh do their work in one pass over the text instead of once for each change, place or paragraph.
+- Spreadsheet: long running totals over formula columns, long banded tables, filters on long tables or long value lists, DUPLICATE down a long list, and Copy or Format Painter on whole columns are much quicker.
+- Compound Library: clicking, arrowing and typing in a long library are much faster. Pictures are drawn only as their rows scroll into view, and rows are kept as you search.
+- Knowledge Base: typing a structure searches faster, because each row's structure is worked out once, including rows of tables imported later.
+- NMR: an NMR section opened with the panel is predicted once, not twice, and moving over the spectrum strip no longer redraws the structure when the same peak stays under the pointer.
+- Spreadsheet: ribbon menus (Borders, Insert, Delete, Fill Color, filter buttons), the fitted-line names, conditional formatting presets, Data Validation, PivotTable layout, Sparklines, chart panel and Solver buttons use Excel's names in Title Case; Manage Rules has Edit Rule….
+- Spreadsheet, Document, Slides and Canvas: help sentences that sat on a line of their own (Data Table, Remove Duplicates, Outline Settings, Custom Views, Create Sparklines, Charts pane, Dashboard panel, Find and Replace, Equation, Insert Link, Format Background, Picture Format, Theme, Figure and Style panels) now sit behind an "i" tip.
+- Slides and Document: Replace All, Playback options, Decrease Indent and Increase Indent, Picture Format, Style panel table buttons, Link to buttons, Footnote and Endnote and other buttons and window titles use Office's names in Title Case.
+- Slides, Spreadsheet and Document: Edit ▸ Undo and Redo name steps (Add Section, New Slide, Set Up Show, Row Height, Reset to Calculated, Clear Slicer and so on) in Title Case, the same whichever way the command is run.
+- Spreadsheet: formula error tips say "Chemweave" and "Formulas ▸ Name Manager"; Flash Fill says "capitalized"; highlight animations say "gray".
+- Files: old Excel workbooks, and Excel files with many formulas, embedded objects or sorted structure tables, open faster.
+- Slides: Reuse Slides and View ▸ Notes Page open at once and draw their slide pictures a few at a time.
+- Spreadsheet: Insert ▸ All Charts opens at once and draws its charts a few at a time, waiting until you stop changing the selection. Tables on a dashboard sort long text columns faster.
+- Picture Format: moving the Brightness, Contrast, Recolor and Transparency settings on a picture with Remove Background or sharpening is quicker, sharpening and softening use less memory, and a large photo shown small is worked out at about the size it is shown (exports and large views still get the full picture).
+- Canvas, Slides: blurred shadows, dot and line patterns and highlight effects are worked out once rather than for every part of the screen they cross.
+- Spreadsheet: Flash Fill, large PivotTables, box and whisker charts, Circle Invalid Data, Go To Special ▸ Dependents and sheets with many sparklines are faster.
+- Canvas: Animate Reaction plays, scrubs and saves GIF animations of large schemes faster.
+- Canvas: the Stoichiometry Table (Insert ▸ Schemes) has a row for each species, named in its first column, Reagent. Reagents written together on the arrow are a row each, with the equivalents, mol % or molarity written beside them filled in; temperatures, times and the atmosphere go on one Conditions line below the table. A reagent that can't be read works out once its weight is typed in.
+- Text formatting: (R) Stereodescriptors in Italics keeps locants upright, as IUPAC prints them: (4aR,8aS) has only the R and S in italics, not the a of 4a.
+- Canvas: Center alignment stacks the label of an atom with no bond going up or down (a lone atom, or one with level bonds) below it, as before, but above it when a label below would run into a bond, another atom or its label, or text, or sit inside a ring, and less is in the way above. Home ▸ Center and the Style panel's Label alignment now stack a label the same way.
+- Spreadsheet: clicking a bar or slice of a dashboard chart that has no label column (Horizontal axis set to 1, 2, 3…) now says why it can't filter the other tiles and how to give it labels.
+- Documents: Paragraph ▸ Tabs in a text box, table cell, footnote or header sets the tab stops of the paragraphs there, instead of leaving it for the document's text.
+- Spreadsheet: formatting a large block of cells (more than 50,000) now keeps the format in its empty cells too, as smaller blocks already did and as in Excel, so a number typed in later shows it. Large blocks are kept as one formatted block (not a cell each), are undone in one step, move with inserted and deleted rows and columns, and save to and open from .xlsx files as Excel keeps them.
+- Spreadsheet: the Format Painter picked up from a whole column and clicked on one cell formats that column from the clicked cell down, each row taking the look of the same row of the picked column (so a header's look stays in the header row), and leaves the rows above as they were; clicked in the first row it still formats the whole column.
+- Spreadsheet: Cell Value rules in Conditional Formatting count an empty cell as 0, as in Excel's "less than" rules, so "not equal to 50" shades blanks in the range. To keep blanks unshaded, put an Empty Cells rule with Stop If True above it. Rules on whole columns and rows, formula rules too, shade empty cells all the way down or across the sheet, as in Excel.
+- Spreadsheet: View ▸ Freeze Panes on a sheet scrolled down or across freezes from the top left cell in view, as in Excel, instead of counting the frozen rows and columns from row 1 and column A; the rows above stay out of sight until Unfreeze Panes. Freeze Top Row and Freeze First Column freeze the top row and left column in view. Kept in .xlsx files both ways.
+- Canvas: a damaged CDXML file (cut off by a failed copy, say) now says it is damaged and asks Cancel or Open Anyway. Open Anyway shows what could be read as a new, unsaved drawing named "(Recovered)", with a warning that it is incomplete; Save asks for a new name, so it can't replace the original by accident.
+- Canvas ▸ 3-D Model ▸ Export ▸ Gaussian/ORCA Input…: picking the other program changes the Method box at once to that program's usual method, so you see the change before you save. A method typed in the wrong program's spelling is still swapped when saving, with a message.
+- Style: the first choice in every color menu is called Automatic.
+- Document: the figure commands are named alike everywhere (right-click menu, Keyboard Shortcuts and Search): Convert Structure to Figure, Convert Figure to Structure and Convert All Structures to Figures…
+- Document: Convert All Structures to Figures… moved from the right-click menu to the Insert tab (Chemistry group, All Structures to Figures), since it works on the whole document. The bar that offers figures on opening a file now says Convert to Figures.
+- Flip Horizontal and Flip Vertical now mirror design shapes, glassware and pictures as well as structures, in every mode (Canvas, Slides, Design and drawings in documents), and the flips are kept in ChemDraw files and Word files. Equations, ChemDraw objects, TLC plates, gels, crystal structures and videos still only move, so they stay readable.
+- SI Project: Picture Format ▸ Crop and Rotate no longer save a second, edited copy of a figure's picture. The figure keeps how it is cropped and rotated, and the SI page, the Live Preview and the compiled SI show it that way; the picture's file is never changed. ([#844](https://github.com/nathanohare/Chemweave/pull/844))
+- SI Project: a figure from an older project that shows an edited copy (named "(edited)") still opens as it was; its next Crop, Rotate or Reset Picture goes back to the original and moves the copy to the Trash. ([#844](https://github.com/nathanohare/Chemweave/pull/844))
+- SI Live Preview: compiling an SI with much formatting or custom text is faster, and the Word snapshot no longer re-reads every spectrum PDF on the main thread. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Project: Split Cells gives the new cells the merged cell's alignment, text size, shading and the borders of the edges they are on.
+- SI Project: the SI guide no longer mentions an older program that is no longer developed. ([#842](https://github.com/nathanohare/Chemweave/pull/842))
+- Small text that was below the smallest standard type size is now 11 px, so it is easier to read. This covers the Analysis panel's source and estimate notes, toolbox names in Settings, the keys on the Hotkeys keyboard, count badges such as a comment's initials, Smart Scheme step numbers, Format Favorites names, NMR source marks and Settings tags. ([#838](https://github.com/nathanohare/Chemweave/pull/838))
+- The Analysis box on the Classic Canvas ribbon and the Periodic Table window now use the standard type sizes, so the Analysis box's rows and formula are slightly smaller, and the Periodic Table's title and symbols match the rest of the app. ([#838](https://github.com/nathanohare/Chemweave/pull/838))
+- Subscripts and superscripts on formula buttons, in the MO diagram text and in the Smart Scheme pane are now three quarters of the text around them, so they grow with it. ([#838](https://github.com/nathanohare/Chemweave/pull/838))
+
+### Fixed
+
+- A label that turns by itself to face away from its bonds (OH, NH2) still does so after the drawing is saved as CDXML and opened again. Before, it stayed facing the way it faced when saved. A label direction set by hand stays set, even when it is the way the label would face by itself. ([#837](https://github.com/nathanohare/Chemweave/pull/837))
+- A chemical label drawn on its own with no bonds, such as OMe or Ph, opens again from a CDXML file saved now as an atom label, not as a text box. This includes a label whose bonds were deleted after the file was opened. ([#837](https://github.com/nathanohare/Chemweave/pull/837))
+- The Alt+Q shortcut in the search box at the top of the window uses the standard small type size. ([#837](https://github.com/nathanohare/Chemweave/pull/837))
+- Opening a damaged ChemDraw file with a long, broken DOCTYPE no longer freezes the app while it looks for the part that can be read. ([#846](https://github.com/nathanohare/Chemweave/pull/846))
+- Computational chemistry: a species file name ending in a long run of job words glued onto a number (such as 1optfreqoptfreq…) no longer slows the import. ([#846](https://github.com/nathanohare/Chemweave/pull/846))
+- SI Project: a file dropped or pasted on a compound's report box, the manuscript or the attachments is added once, instead of also landing on the hidden drawing or opening in a new tab. A picture dropped elsewhere on the SI Project says where it can go; drawings, documents and other files dropped there still open in a tab.
+- Copy and paste: a pasted reaction stays selected whole, so its arrow and + signs move with it and are kept inside a page's fixed edge, and wrap onto new rows beside its structures.
+- Copy and paste: Cut deletes what it copied, even when something else is clicked or another slide or tab comes up while the copy is made.
+- Copy and paste: CDXML text on the clipboard that can't be read is pasted as text in a document or a spreadsheet, instead of nothing happening.
+- Copy and paste: Copy as Molfile Text on an empty drawing says there is nothing to copy instead of copying an empty molfile.
+- Slides: a guide being dragged, or dragged out of a ruler, is drawn where the pointer takes it.
+- Slides: Fit Keyframe to Selection keeps the keyframe's title, zone color, spotlight and detour.
+- Slides: Slide Show ▸ Clear acts on the slides selected in Slide Sorter.
+- Slides: narration recorded with Record Slide Show is undone with its timings in one step, and is not lost without a word when the presentation is closed while the recording is being kept.
+- Slides: Lock Structures says it works on slides when used elsewhere, instead of claiming a lock it doesn't apply.
+- Slides: Insert ▸ Action Settings is grayed out for the frames of TLC plates, Smart Schemes, Newman projections and torsion charts, which it can't change.
+- Slides: Export Picture works on a canvas slide whose selected keyframe was deleted.
+- Settings: choosing the style that is already the default for new files in File ▸ Drawing Style, with its box left alone, no longer changes that default.
+- Files: Batch Convert to a SMILES list offers a .smi file name instead of .zip, and converting into a folder never writes over a file already there (the new file gets a " (2)" name; a folder that can't be checked stops the save and says why).
+- Canvas: Picture Style shows at once and marks the file as changed.
+- Canvas: the Analysis panel stays cleared when the selection is cleared while a structure is still being analyzed.
+- Canvas: Place on Page in the 3-D Model window works only on the drawing and structure the model was made from, and its check of the stereocenters never undoes an edit made meanwhile.
+- Canvas: a picture waiting to be placed goes away when another tab or slide comes up, and the next click works as usual.
+- Canvas: a linked Newman projection whose slide or tab was left before it was worked out again is worked out when it shows again.
+- Canvas: Expand Label, Contract Label, Number Compounds, Clean Up Structure, Smart Clean, Clean Up Options and Orient Like First are not applied to another drawing that comes up while the chemistry engine works.
+- Canvas: Map Atoms is undone in one step when its number box style was changed, and changes nothing when there is no reaction step to map.
+- Canvas: Name to Structure skips a text box deleted while its name was looked up, and puts the structure where the box is now.
+- Canvas: Scale works when the bond length box is cleared and a size is typed.
+- Canvas: Orient Like First says only that the structures could not be compared when that happens, and Clean Up and Orient Reaction is undone in one step.
+- Canvas: the Undo button shown after a flip that inverts stereocenters undoes only the flip, and says so when something else has changed since.
+- Canvas: Text Guides can be turned off for a plain reaction arrow selected with other straight arrows.
+- Canvas: Chemistry ▸ Check Structure goes to the text box problems the Warnings box lists, such as an ion without its charge.
+- Canvas: changing Outline the rest of a group in Settings ▸ General shows at once.
+- SI Project: Add to SI Project with several structures is undone in one step.
+- Document: documents linked to two SI projects changed close together both follow the changes.
+- Help ▸ Send Feedback: the page picture of a very large drawing keeps to 2000 pixels a side.
+- View ▸ Reading Mode Colors: a palette chosen and saved under a new name keeps that palette's colors.
+- Format Favorites: renaming a favorite to the name of another one is refused instead of deleting the other favorite.
+- Files: AutoSave and recovery copies keep running while a tool window such as Symbol or a PivotTable's fields stays open beside your work.
+- Files: AutoSave no longer stops for a file, with no notice, when a check for changes on disk happens while the app is saving it. On a slow folder (OneDrive, a network drive) the app no longer takes its own save for a change made elsewhere.
+- Files: a recovery copy that can't be reopened at the next start is kept, so File ▸ Versions and Recovery ▸ Recover Unsaved Work can try again. Before, it was deleted.
+- Files: AutoSave and Recovery Options keeps each number within its limits as soon as you press Save. AutoSave can no longer be set to save every 0 seconds, and a field left empty keeps its value.
+- Files: closing a tab no longer closes another tab's notices, such as tab 12's "changed on disk" notice when tab 1 closes.
+- Files: Restore Version stops, and says why, when what the tab has now can't be kept as a version first. Your unsaved changes are no longer replaced.
+- Files: one tab that can't be copied no longer stops the recovery copies of every other tab.
+- Desktop app: after an update's restart, the copy of an unsaved tab is kept until that tab's recovery copy has been made, and then let go.
+- Web version: saving, and listing versions and recovery copies, no longer reads every kept copy into memory.
+- Assistant: an answer that shows a SMILES or a scheme in a block of its own before its proposal keeps the proposal, and Accept is offered.
+- Assistant: an answer cut off at the AI service's length limit now says so, instead of ending without a word.
+- Knowledge Base: Reagent Safety finds harmonized hazard codes written with their EU letter (H360D, H360FD, H350i). DMF, NMP and similar solvents now show "May damage fertility or the unborn child", and nickel salts with H350i get the Carcinogen 1A/1B badge.
+- Knowledge Base: the lowest LD50 for each route compares doses in mg/kg, so 50 mg/kg is shown ahead of 0.2 g/kg.
+- Knowledge Base: nitrobenzene, the nitroanilines, pyridine N-oxide and other neutral compounds with charges written apart now get a skin permeability estimate. Salts and zwitterions such as glycine still get none.
+- Knowledge Base: "Ca" on calcium (the Electronegativity table's symbols, Ca²⁺) no longer shows NIOSH's carcinogen note. "(Ca)" after an IDLH still does.
+- Knowledge Base: Hammett Constants files styryl, (E)-prop-1-enyl, phenylazo and the other groups written with a double bond's geometry under the atom they're attached through, not Other.
+- Knowledge Base: in Hard and Soft Acids and Bases, the negative electron affinities sort before the positive ones, and Copy Table pastes them into Excel as numbers.
+- Library: syncing with Zotero keeps a reference's own collections, PubMed ID and abstract when Zotero has the same paper. A tag taken off in Zotero is taken off here too, and tags you added here stay.
+- Library: changes you make while Sync with Zotero is still reading your Zotero library are no longer undone when it finishes. An item Zotero lists twice no longer makes two references, and a collection deleted in Zotero no longer comes back.
+- Library: the PubMed ID box in References and the Library takes a pasted citation or PubMed link and adds only its PMIDs ("PMID: 31234567", "PMIDs 1, 2 and 3", pubmed.ncbi.nlm.nih.gov/…), not the year, volume and pages. A group author such as "ATLAS Collaboration CERN" stays as written, and a Zotero group's web address with the group's name in it is accepted.
+- Library: an item without an id in the library file no longer appears twice after a save. Changes made to the library on another computer show in the open Library windows. A save that failed is tried again, including when the app closes.
+- Find Structure in Files: a second search of a large folder no longer reads thousands of files again, and "contains" searches check the indexed structures in one go.
+- NMR: a terminal vinyl CH (styrene, 1-hexene) is predicted as dd, not tt.
+- NMR: Check Data stops reading a peak list at the next nucleus's list (19F, 31P) or at HRMS, IR, mp, [α]D or Rf, so those numbers are no longer taken for peaks. A solvent written (CD₃)₂SO or (CD₃)₂CO in the header is recognized.
+- NMR: after a background prediction or simulation fails once, the next one runs in the background again instead of on the main thread.
+- Import From Picture and Make Editable: Ts, Ac, Pr, Ar and Y written as groups stay groups, instead of becoming tennessine, actinium, praseodymium, argon or yttrium atoms. Iodine labels written as a bare I are found.
+- Import From Picture: a reader that stops partway now says so, instead of waiting forever. An AI model's answer in words gives its SMILES, not its first word, and a SMILES with a stereo backslash is read.
+- Make Editable: caption words NaCI and AcCI become NaCl and AcCl, while CIP, CIS, compound labels such as S10, and formulas such as C10H21 and C10H20 are left as written. Boc20, Ag20 and the like still become Boc₂O and Ag₂O.
+- NMR: predicted spectra no longer use 3-D coupling constants for bonds next to a three- or four-membered ring (cyclopropanes, oxetanes), and the two protons of a CH₂ with different shifts share the mean of their couplings, so their multiplets match.
+- Find Structure in Files: hits from files already indexed show at once, before the search reads a file that takes a while.
+- NMR: Check Data also ends a peak list at a melting point written M.p. or Mp.
+- Files: a CDXML file that is damaged or cut short is refused with a message instead of opening as part of its drawing (padding after the drawing's end, as in ChemDraw objects inside PowerPoint files, is still fine), and a file crafted with many unclosed DOCTYPE declarations is refused at once instead of freezing the app.
+- Files: ChemDraw labels that show a negative charge as a hyphen and a number (O-2) keep showing it, and older ChemDraw captions with accented letters break their lines in the right places.
+- Files: a table with a heading joined across most of its columns keeps all its heading rows when reopened, and a one-column table with All Borders keeps its lines.
+- Files: an aromatic ring's circle is resized with its ring when the structure is scaled and moves with its ring where ChemDraw put it, and a ChemDraw file saved without changes is saved exactly as it was.
+- Files: a ring fill or curve that loses its shadow or other effects no longer leaves a second copy of itself in the CDXML file.
+- Files: curved and elbow arrows keep their Auto-Animate piece through CDXML, and an arc arrow made straight takes ChemDraw's older copy of it along.
+- Files: a page added to a CDXML file that had none no longer takes an id another object already has.
+- Files: Marvin files write the reaction's own arrow as its arrow even when another arrow was drawn first, keep wavy bonds and text with "]]>" in it, and Marvin, CML and ChemDoodle saves say when hydrogen or dative bonds are written as single bonds.
+- Copy and paste: pasted variable attachments, glued connectors and reagent arrows point at the pasted copies instead of the originals, and pasted arrows keep their Animate Reaction shifts and slides.
+- Copy and paste: a one-cell table copied here pastes as a table, and a single word, file name or web address copied beside a picture or cells no longer pastes as a structure, in the desktop app and in the browser.
+- Copy and paste: pasted drawings resized to fit keep bold and dashed arrows in proportion, and HTML tables with a table inside a cell keep their joined-down cells in place.
+- Files: CML and Marvin atoms with no coordinates are left out instead of being piled up in one place, and opening such a file says how many were left out.
+- Files: saving a singlet radical as ChemDoodle JSON says that it opens again as a triplet.
+- Files: File ▸ Export ▸ Batch Convert counts damaged SD file records as failed, makes names Windows can use (no CON or NUL, no dot or space at the end), and names many records of the same name quickly.
+- Desktop app: a name with a dot in it, such as "Compound 1.5", gets its file extension when saved.
+- Files: a workspace file with an empty entry opens the right tab and split.
+- Files: two subscripts side by side in a ChemDraw TLC plate's Rf label sit level.
+- Canvas: putting a second finger down while reshaping a curved arrow puts the arrow back, and Undo keeps working.
+- Canvas: clicking a bond with the Partial Bond tool makes it a partial bond, as drawing one with the tool does, not an ordinary dashed bond.
+- Canvas: Arrange in a Row, Column or Grid with nothing selected leaves hidden and locked objects where they are.
+- Slides and Design: Text Direction, Columns and AutoFit while typing in a shape or table cell no longer change the text box typed in before, and no frame shows round that text box.
+- Canvas: structures placed in free space (Import Structures, paste) no longer land on the far part of a long caption or across a long bond.
+- Canvas: 3-D Perspective builds the shape again after a structure is flipped or its double bond turned the other way round, instead of snapping back to the old one.
+- Canvas: Copy as Picture, export and Fit to Window include every line of a caption with several lines.
+- Canvas: dragging the axis handles of an elliptical arc arrow no longer sends its head to the other side of the ellipse.
+- Next File and Previous File go on past a canvas shown beside a document or sheet in split screen.
+- Canvas: the right-click menu opens for a long press, the Menu key or Ctrl+click after a right-button pan.
+- Canvas: a mouse's Back and Forward buttons no longer draw on the canvas.
+- Canvas: clicking an atom again quickly after an Undo no longer undoes an earlier change.
+- Canvas: the Smart Scheme branch marks follow every atom selected, not only the first four.
+- Canvas: a chain of one atom drawn in empty space is one atom.
+- Canvas: Select All leaves out hidden text boxes, and leaves out structures while they are locked.
+- Canvas: Rotate in 3-D and Rotate in Perspective turn a structure changed while its shape was being built as it is then.
+- Canvas: Delete after Select All deletes everything selected, even when a curved arrow's join was pressed before.
+- Canvas: the rotate handle and Flip use the box of the objects selected now, not that of an earlier selection.
+- Canvas: Align Left, Center or Right with atom labels and text selected is undone in one step.
+- Canvas: a frame read from a file keeps following its structure after an atom of it is deleted.
+- Canvas: up to 1,000 guides are kept when a file is opened again (none past the 200th were before); at that number the Guides toolbox's add buttons are turned off, with the reason in their tips.
+- Canvas: pinch-zoom goes on after a third finger touches and lifts.
+- Canvas: Redo no longer brings back an undone change after a paste or other change made since.
+- Canvas: the far side of an arc arrow bent far round is repainted when it moves.
+- Canvas: a long bond can be picked again after an Undo makes it long.
+- Design and Slides: connectors glued to a shape with a shadow or frame end on the shape's sides.
+- Canvas: a half-headed (fishhook) arrow bent through straight to the other side keeps its barb on the outside of the curve.
+- Settings: a damaged settings file that couldn't be moved aside is never written over; the message says how to get settings saved again.
+- Settings: a setting changed just before the window closes or the page is left (such as the file just saved on File ▸ Recent) is saved.
+- Files: opening a file no longer closes an untouched new tab that has another window open, an SI project, or a file opened with a name like a new one's (such as Document 1.docx in a browser).
+- Canvas: saving a drawing on a fixed page that is moved back onto the page leaves the tab saved, and recovery copies no longer move the drawing.
+- Files: Save Workspace leaves a drawing being edited from Word or PowerPoint going back there.
+- Files: Open Workspace restores the split screen with the right tab when a listed file is already open beside a document.
+- Canvas: Distribute Horizontally and Vertically keep the objects reaching furthest out where they are.
+- Canvas: Scale also scales arrows' own line widths and shaft spacing and shapes' line widths.
+- Canvas: Esc during a drag puts what was dragged back where it started.
+- SI Project: a peak report typed with superscript digits ("¹H NMR (400 MHz, CDCl₃) …") no longer gets a second header in the compiled SI; its header is bold and linked to its spectrum as usual.
+- SI Project: the Live Preview of a landscape section, or of a compound's spectra, shows its first page on its side.
+- SI Project: the Live Preview of one section, sub-section or compound uses the heading level and heading number Compile prints.
+- SI Project: the Live Preview numbers a compound's spectra pages without counting spectra that are left out of the SI (such as TIFF pictures), and no longer reads every earlier spectrum file again on each change.
+- SI Project: the automatic X-ray caption names stick, space-filling and wireframe drawings as such, not as a ball-and-stick model.
+- SI Project: the dashboard shows the spectrum type "2D NMR" as typed, not with a superscript 2.
+- SI Project: stereodescriptors with lettered or primed locants, such as (3aR,7aS) or (1′R,2S), are printed in italics in compound titles.
+- SI Project: the residual chloroform peak in CD₃OD is checked at δ 7.90.
+- SI Project: the HRMS field's M can be set to any piece of a very large salt, not only the first.
+- SI Project: the warning about a reference whose authors are typed on one line names the reference by its first author.
+- SI Project: pasting nothing into a table no longer splits a merged cell.
+- SI Project: a label font chosen in Project Settings with the default sizes is saved for SI Assistant too.
+- SI Project: saving page settings keeps settings written by SI Assistant or a later version.
+- SI Project: restoring a spectrum from the Trash when its name is taken again keeps its original file with it, so removing it later can't take another spectrum's original to the Trash; an original that can't be put back stays in the Trash as files to move back by hand.
+- SI Project: deleting a section while another section's file can't be read keeps the deleted section's place and sub-sections for Restore.
+- SI Project: a picture added to a section never writes over a picture of the same name with another extension.
+- SI Project: replacing an X-ray section's CIF file when the new one can't be put in place leaves the old one in place.
+- SI Project: Apply Default Fields lists Notes once when Notes is one of the default fields.
+- SI Project: moving a compound of a scheme page to another section, when its folder can't be moved, leaves the scheme box as it was; drawing a structure over a box's picture, when it can't be saved, keeps the picture.
+- SI Project: Undo waits for a save, move or deletion that is still under way, so it is never recorded into the wrong step.
+- SI Project: Import SI keeps the first letters of numbered sub-headings ending in ":" or ".", such as "2.1 Solvents:".
+- SI Project: Import SI no longer splits plain-numbered reference lists at a year (such as the "2" of "2010"), and still starts an entry at "2 (a)", a lower-case name such as "van der Waals" or a quoted title.
+- SI Project: Import SI no longer turns ring locants in names or reaction orders, such as benzo[d][1,3]dioxole, [3,3]-sigmatropic or a [1,2] shift, into citations.
+- SI Project: Import SI reads an optical rotation written without "=", such as "[α]D20 +12.3 (c 1.0, CHCl₃)", with its whole value, and one measured at a temperature with decimals, such as "[α]D 22.5 = +10.2".
+- SI Project: Import SI gives compounds their structures from drawings labeled with a stereo prefix, such as "(S)-3a", and from unlabeled drawings of a salt; a reagent salt drawn beside a compound, such as AgOTf, is not taken for a compound.
+- SI Project: Import SI keeps pictures and drawings placed in Word tables, and reads the text of tables nested three deep once.
+- SI Project: Import SI reads Word paragraphs marked as body text (outline level 9) as text, not as headings.
+- SI Project: Import SI keeps underlining in text it splits, and keeps short lines above a PDF figure's caption when the figure is cut from below it.
+- SI Project: importing into an existing section keeps typed values of fields taken off a compound's page, and two general procedures of the same name get the right note.
+- SI Project: the manuscript check no longer reports table cells without a value ("–", "n.d.", "trace") as differing from an empty SI value, nor bold numbers in headings and the reference list as compounds.
+- SI Project: the manuscript check reports a compound number linked to an SI compound that was deleted, and manuscript data for a scheme label with no compound page.
+- SI Project: Use SI Value in the manuscript check no longer doubles a sign or a % sign (">>99", "quant.%").
+- SI Project: the Manuscript Check reads "r.t." as room temperature, and tries a structure comparison again after the chemistry engine has restarted.
+- SI Project: an mzXML HRMS report with an empty scan can be read, an Excel listing says how many lines are really left out, and a report whose file name differs only in case is found.
+- SI Project: an HRMS report read in the web version stays readable after its first read.
+- SI Project: a spectra section's Frame, Caption and Look settings now show and hide their Width, Caption Size and Color boxes as you change them.
+- SI Project: choosing a general procedure no longer wipes the placeholder values you had typed.
+- SI Project: a double-click on an NMR report's ✕ removes that report only.
+- SI Project: Move Up and Move Down on a scheme page move the page among its section's pages, not the whole section, and say what to select when nothing movable is picked.
+- SI Project: Enter in the Search box of Cite from My Library adds the ticked references instead of cancelling.
+- SI Project: Cite from My Library works on a compound that had no References value yet.
+- SI Project: Tab through the ID table keeps the keyboard focus, and the characters you type in the next row, after each entry.
+- SI Project: the project's dictionary is read again after you leave the tab before it was read.
+- SI Project: Add by DOI keeps a comma or semicolon that is part of a DOI.
+- SI Project: Add by DOI adds nothing to a project you have left while the DOIs were looked up.
+- SI Project: the browser's spelling check stays on when Chemweave's own speller can't be loaded.
+- SI Project: two changes made quickly to the default fields of a Data section both stay.
+- SI Project: the arrow keys scroll the page when a button on it has the focus; they still move between rows in the tree.
+- SI Project: Add Field ▸ A custom field now gives names with no letters or digits a field each; before, it refused the second one.
+- SI Project: Paste Spectrum reads the clipboard before waiting for earlier saves.
+- SI Project: Paste Spectrum, Structure to Name and Name from PubChem no longer say they changed something when the change could not be saved.
+- SI Project: dropping report files on a compound writes the HRMS field and the report as one step of Undo.
+- SI Project: Live Preview compiles again after a failed compile.
+- SI Project: the numbers of tables, figures and schemes are worked out only when the project's files change, so big projects stay quick.
+- SI Project: the tree looks up the open flags once, not once for each compound.
+- SI Project: Insert Structure in a scheme's conditions is one step of Undo.
+- SI Project: changing an ID or yield on a scheme page no longer redraws the whole strip, so your keys and structures stay put.
+- SI Project: a file dropped on the Attachment preview or the Manuscript Check page is no longer also opened by the window, and the window's dashed drop outline goes away.
+- SI Project: Remove File keeps the file and the section as they were when the section can't be saved.
+- SI Project: a replaced PDF of the same name and size shows its new pages, and a long PDF is not read through again each time the page is drawn.
+- SI Project: Manuscript Check no longer runs two checks at once.
+- SI Project: Manuscript Check says that the check failed, instead of "Reading the manuscript…", when it could not be made.
+- SI Project: on the cover page a Spacing over the most shows the value that was kept.
+- SI Project: a double-click on an author's ✕ on the cover page takes off that author only.
+- SI Project: a double-click on a row in Trash starts one Restore, not two.
+- SI Project: pasted HTML keeps the cells of a table row apart, keeps blank paragraphs, and a list item holding a paragraph stays on one line.
+- SI Project: the progress window no longer waits for animation frames while the window is hidden.
+- SI Project: Move Up and Move Down of a spectrum no longer read and check every file again.
+- SI Project: a structure box made smaller on blank space keeps the place where it is dropped.
+- SI Project: a spectrum set to "(not matched)" in Import SI can be found again.
+- SI Project: what you type in the references of Import SI while Crossref is asked is kept, also in rows still waiting for their turn.
+- SI Project: a section name cleared and left in Import SI comes back in its box.
+- SI Project Settings: a dictionary that can't be read is no longer shown as empty and written over.
+- SI Project Settings: an empty NMR tolerance box keeps the tolerance it had.
+- SI Project Settings: changing Normal moves the styles that follow it without saving the old Normal into them, and a value you typed in one of them stays.
+- SI Project: a double-click in a figure's Label box selects a word instead of opening the drawing tools.
+- SI Project: Paste Picture says so when the clipboard holds only text.
+- Document: Insert ▸ Quick Parts ▸ Field ▸ Time now shows the time (it showed today's date).
+- Document: Make Editable reads a cropped EMF or SVG picture at its own proportions, and a crop that rounds past the picture's edge or reaches outward no longer reads wrong pixels.
+- Document: changing the style of a structure made editable keeps what you corrected by hand (atoms, colors, arrows, shapes and captions), drawn at the other style's bond length, and keeps its size, turn, tracing and cleared alt text, instead of going back to the first reading.
+- Document: right-clicking the body text while typing in a table cell, text box or note now works on the body text clicked, not on the box's text.
+- Document: the Text Highlight Color menu highlights the text in the table cell, text box or note you are typing in, and with Select Text with Similar Formatting it highlights every place found.
+- Document: on a Mac, Option+Left, Option+Right, Option+Backspace and Option+Delete work by word.
+- Document: Paste from the Home tab or the right-click menu brings the structures, citations, fields and tables of text copied in the document, as Ctrl+V does.
+- Document: dragging a structure's top-right corner handle resizes it from the left edge instead of shrinking it to a sliver.
+- Document: the Spelling and Grammar pane no longer changes text at the wrong place after you edit the document or switch documents, and each step is much faster in long documents.
+- Document: the Navigation pane no longer searches the whole document again and rebuilds every result when the caret moves; very long result lists show the first 500 (Enter still goes through all of them), folded headings stay folded when paragraphs are added above them, new searches start at the first result, and Shift+Enter starts at the last.
+- Document: Web Layout, Draft and Outline draw only the part of the document on the screen, so they stay quick in long documents.
+- Document: Use SI Values, linking an SI project and inserting a letter of a compound number are each one step of Undo.
+- Document: Insert ▸ Link to a heading is one step of Undo.
+- Document: Table Design ▸ Cell Margins ▸ OK with nothing changed changes nothing; the table style gallery no longer swallows the next Escape; Sort with "The first row is a heading" unchecked sorts that row too and the table no longer has a heading row.
+- Document: Cross-reference lists a caption that follows a picture on the same line with its own number; Compound Number and Insert Citation in a table cell no longer leave the next text bold or raised.
+- Document: Shift+F3 (Change Case) keeps cycling with the cursor in a word; Insert Table with 0 rows or columns gives 1; the Thesaurus works in table cells and text boxes and keeps the spaces round a selected word; clearing First page number leaves the numbering alone (0 still works, to leave a cover page unnumbered).
+- Document: Read Mode comes back on the page you were reading after switching tabs; a new split window shows View Gridlines as the first one does; Wrap Text keeps a figure where it was in documents whose sections have different page sizes; the figure panel uses the margins of the figure's own section.
+- Document: the Style controls of the Paragraph and Style panels are off while you type in a table cell, text box or note (they used to restyle the paragraph that holds it); the Line Spacing boxes work on the cell's own paragraph.
+- Canvas: Clean Up Structure keeps stereocenters drawn with hollow or wavy wedges as it keeps ones drawn with plain wedges, and Clean Up, Flip, Orient Like, mirrored templates, 3-D placement and Perspective treat a hollow wedge as a wedge (a hollow wedge turned over becomes a hashed wedge).
+- Canvas: Contract Label refuses a selection in more than one piece instead of deleting the atoms that aren't joined to the group.
+- Canvas: Show Terminal Methyls on a selection with no chain end no longer takes every written-out CH₃ and Me off the rest of the drawing.
+- Canvas: the t-Bu or tBu look leaves ligand abbreviations such as tBuDavePhos, ItBu, iPr-MACHO and t-Bu-Xantphos as they are spelled, so they are still read as the ligand, and still restyles labels that read the same either way (CO₂tBu, PnBu₃, P(t-Bu)₃).
+- Canvas: clearing a stereo label typed by hand takes the typed text off the drawing where the rules can't decide a label, and brings back the label a file had before it was typed over.
+- Canvas: Expand Label keeps deuterium in CD₃ and OCD₃ labels and keeps the charge set on the label: PPh₃ with a + on phosphorus, CO₂ and SO₃ with a − on oxygen, as the label is read.
+- Canvas: redrawing a chair flat keeps a wedge that starts at a substituent's own stereocenter as well as the ring's cis or trans, and a substituent's far atoms, and a second chair in it, move in depth with the rest of it.
+- Canvas: Clean Up Structure counts a ring one atom bigger than its limit as a macrocycle, so a 37-membered ring no longer stalls it.
+- Canvas: Kekulize and saving report quickly that a circled ring system has no Kekulé structure (one carbon too many, or carbons that can't be paired off), instead of searching for a long time.
+- Canvas: a two-species catalytic cycle is drawn as a round loop instead of two crossing curves.
+- Newman Projections: torsion angles follow IUPAC's sign, so the projections drawn on a torsion energy chart show the right rotamer for a chiral bond.
+- 3-D Model: finding more conformers by turning a bond, and xTB Refine, keep each conformer's count of equivalent forms in its population.
+- 3-D Model: Place on Page and Best View no longer hold up the window for seconds on large models, nor without end on a damaged model whose atoms are all in one place.
+- Analysis: a saved m/z or exact-mass line with no decimal places set keeps its own default of 4, and vapor pressures from 99.5 to 100 read 100 instead of 1.0e+2.
+- Analysis: deuterated compounds (CDCl₃, DMSO-d₆) get a density estimate.
+- CAS RN lookups stop with a message when PubChem or NCI CACTUS stalls after starting to answer, and the message names the service that failed.
+- Files: a CIF value with an exponent and an uncertainty (1.5e-3(2)) gets the right uncertainty.
+- Files: a crystal structure with contacts longer than 4 Å (cesium salts) draws those bonds, and a molecule written wrapped across a cell face is grown once, without slowing down large structures.
+- Files: a stereocenter that carries a text label keeps its enhanced stereo group (and, or) when saved as MOL or SDF.
+- Files: a damaged nickname SMILES in a settings or ChemDraw file (an unclosed bracket, a ring number before any atom) no longer freezes or breaks label reading.
+- Energy diagrams: Gaussian routes written as #B3LYP or #CBS-QB3, with em=gd3bj, or with scrf(smd,solvent=thf), also where a long route runs on to the next line, give the right level of theory and energy.
+- Energy diagrams: species names keep locants (2-naphthol) and endings such as Ser-Asp, still lose a file's order number (01-int1, 2-TS1 and 3_int become int1, TS1 and int), and lose every job word (INT2_opt_freq and int1opt become INT2 and int1).
+- Lab Calculator: very small values such as a 2 nM concentration show their figures instead of 0.
+- NMR prediction: the methyl protons of fluoromethane couple to fluorine (46.4 Hz).
+- Text and paste: a CXSMILES with its |…| extras is read as a structure.
+- Document: Word files keep more of what Word showed. Cross-references in text boxes, footnotes and headers keep their text, theme-colored text box fills keep their color, percentage table widths, merged cell borders, drop caps set to None, pictures placed from the top margin, emoji under comments, and each section's own first-page and even-page headers all come in as Word shows them.
+- Document: page breaks and section breaks next to tables, and in paragraphs with line breaks, are no longer lost or repeated when a Word file is opened.
+- Document: opening a Word file now says so when pictures, equations or fields such as page numbers in footnotes, sections with more than four columns, or pictures in a format that can't be shown are left out.
+- Document: saving as Word now keeps the file's own default tab stop, saves WebP pictures as PNG, gives each text box's numbered list its own numbering, closes comments over a table of contents in the right place, and shows a watermark in every section's header.
+- Document: saving as RTF keeps tables' titles and notes, merged cells, list numbers (each level counted on its own, Start At and continuation lines), endnotes, and GIF and SVG pictures (saved as PNG), and says so when a picture can't be kept.
+- Document: opening RTF files keeps line breaks inside a paragraph (in a list, the next line stays in its item, with no number of its own), section breaks, endnotes, merged cells, and text in other code pages (Cyrillic, Greek and others).
+- Document: OpenDocument (.odt) files keep merged table cells, lists inside lists, line breaks inside a paragraph (in a list, the next line stays in its item), and an empty first paragraph in a table cell, and open long documents with many tables much faster.
+- Document: old Word (.doc) files show fields in footnotes as their text, keep bold and italic that a heading's style turns off, keep paragraphs whose numbering was taken off out of lists, and open damaged files without hanging.
+- Slides: in PowerPoint files, the right-hand box of a Two Content slide stays on the right, flipped lines read as flipped, shadows with no distance stay right under the shape, links to slides after a canvas slide go to the right slide, and comments on every keyframe of a canvas are kept. Opening one now says when flipped arrows or pictures come in unflipped.
+- Slides: saving to PowerPoint numbers third-level list items i., ii., iii. (not ix., ccxliii.), and keeps every part of a Summary Zoom when one of its pictures can't go in the zoom.
+- Document: typing into a shape's text puts the caret and the typed words in the middle of the shape, where its text is drawn, and a click lands on the letter under it.
+- Document: double-clicking a plain header in a protected document no longer takes away the last step of Undo.
+- Document: Outline view's Promote and Promote to Heading 1 no longer turn body text hidden by Show Level or a folded heading into headings.
+- Document: applying a style or deleting one keeps a paragraph's index entries, marked citations, Set Numbering Value, Shift+Enter lines and content controls; Home ▸ Clear All Formatting keeps its index entries, marked citations and content controls, and the text's language, content control and tracked formatting changes.
+- Document: Select Text with Similar Formatting no longer takes in a single different character, line break or figure between two matching stretches.
+- Document: Remove Cover Page no longer deletes the document's own text after the cover's page break was joined away, and it puts back the first page's header and page number only if the document had them before.
+- Document: Accept All Changes, Reject All Changes and the count of changes now include footnotes and endnotes, and a reviewer can type tracked changes in a footnote of a document protected for tracked changes.
+- Document: Home ▸ Sort changes only the paragraphs sorted: tracked changes, comments and the look of the paragraph breaks elsewhere stay as they were.
+- Document: Sort by Date no longer reads text such as "see note 2" as a date, and the same day written two ways sorts together; Case sensitive puts capitals first, as its label says.
+- Document: Word Count counts each table cell's words and paragraphs on their own, and no longer counts a footnote or text box that was deleted.
+- Document: Save Selection to Quick Part Gallery leaves out words deleted as tracked changes and their marks.
+- Document: Convert to Text keeps a section break, page break or bookmark on the table's paragraph; Split Table no longer copies them to the new table; Merge Cells with an empty first cell no longer starts with an empty line.
+- Document: text in a table cell after a heading takes its own paragraph's font and size.
+- Document: a PAGEREF field in a header or footer shows the bookmark's page, and a table of authorities with nothing marked in its category says how to mark citations.
+- Document: in an exported PDF, links in table cells, footnotes and endnotes can be clicked, and the labels of a flipped structure sit where the screen shows them.
+- References: BibTeX import reads \url, \ce and \underline as commands instead of accents; a RIS record with only an end page has no stray dash, and one with no ER line is no longer lost.
+- References: a damaged file naming a citation style such as "constructor" no longer stops the reference list from showing.
+- Review ▸ Compare keeps characters such as mathematical italic letters and emoji whole.
+- Spreadsheet: a semicolon-separated file whose numbers use decimal commas (1,5;2,5) opens and pastes into the right columns with the separator on Auto.
+- Spreadsheet: a formula that read cells on another sheet that were then deleted shows #REF!, not #NAME?, and still follows later row and column changes.
+- Spreadsheet: references such as AB5 or AA1:AD40 typed without $ work in Solver, Change Data Source and defined names.
+- Spreadsheet: a workbook asking for more than 20,000 chemistry answers no longer keeps working them out again forever.
+- Spreadsheet: a structure filter that can't be finished (the part drawn can't be read, or the chemistry engine can't check some structures) says how many structures it couldn't search and leaves those rows showing, instead of hiding them as if they didn't match.
+- Spreadsheet: Borders reach the empty cells of a selection, so an Outside Border on empty cells draws the whole box; borders on whole rows past the data are drawn, and borders on whole columns show on cells typed there later.
+- Spreadsheet: Clear Formats and Clear All on whole columns clear formatted empty columns past the data too.
+- Spreadsheet: Copy, Cut, Paste, Paste Special and Fill keep a cell's Compound data type and an array formula, and copying a whole array formula pastes it as one array instead of #SPILL!; Fill keeps bold or colored words inside a cell; Clear Formats no longer turns a Compound back into plain text.
+- Spreadsheet: Data ▸ Filter leaves rows you hid yourself, or in a collapsed group, hidden when it is turned on, changed or turned off.
+- Spreadsheet: Format Painter from a whole column onto other whole columns gives them the column's formatting, empty cells included, without a long wait.
+- Spreadsheet: two defined names that use each other no longer stop the sheets from working out; the cells show an error.
+- Spreadsheet: Home ▸ Cell Styles such as Good or Heading 1 keep the cells' number format (dates stay dates); Normal still puts back General.
+- Spreadsheet: formatting a block of up to 50,000 cells keeps the format in its empty cells, so numbers typed there later show in it.
+- Spreadsheet: merging cells over a spilled array shows #SPILL! straight away, and unmerging lets it spill again.
+- Spreadsheet: conditional formatting that reads another sheet updates when a value is typed there.
+- Spreadsheet: STEYX gives 0 for points on a straight line, LOG(1000) is exactly 3, COUNT of one cell skips TRUE and text as a range does, SORT and SORTBY keep empty cells last when sorting largest first, and COUNTIF, SUMIF and AVERAGEIF accept a single cell.
+- Spreadsheet: SUMIF and AVERAGEIF with a smaller sum range use one as large as the range tested, as Excel does, also when the range is a LET name.
+- Spreadsheet: OFFSET and FIELDVALUE on a LET name for cells on another sheet read that sheet; DUPLICATE no longer finds a cell itself when the range names its own sheet.
+- Spreadsheet: WORKDAY with a huge number of days gives #NUM! instead of freezing the program.
+- Spreadsheet: small numbers joined to text are written with two-digit exponents (1E-07), as in Excel.
+- Spreadsheet: Insert Property Column no longer takes a column of names such as Aspirin, THF or Boc, element symbols, or reagent abbreviations such as NBS for SMILES.
+- Spreadsheet: a Total Row goes into the row under the table when it is free, and otherwise makes a whole row so merges, tables, rules and formulas under the table follow; when cells beside the table would have to move, it says so and changes nothing.
+- Spreadsheet: removing a Total Row only clears it when nothing is directly under it, and leaves the cells where they are when others sit beside the table.
+- Spreadsheet: Increase and Decrease Indent reach every empty cell of a block of up to 50,000 cells, say so when a bigger block's empty cells are left as they are, and keep each cell's own level in a long column.
+- Spreadsheet: Fill Down and Fill Right fill the cells selected below or beside the data, and no longer replace the first cell with the one above it.
+- Spreadsheet: unchecking one value in a filter's list of more than 1,000 values no longer hides every row whose value isn't listed, and with (Select all) unchecked only the values checked show; the list says how many it shows.
+- Spreadsheet: Strikethrough and a lowered or raised cell show in copied cells and in printouts.
+- Spreadsheet: Cut then Paste on another sheet moves the cells in one step, and formulas that pointed at them follow.
+- Spreadsheet: Cut then Paste into another workbook pastes there and clears the cells where they were, and says that Undo in each workbook takes back its part.
+- Spreadsheet: Fit Height and Fit Width to Contents on several rows or columns undo in one step.
+- Spreadsheet: Row Height, Column Width, Fit to Contents and Hide work on rows and columns below or right of the data, and on every row that holds data however many, and say when a selection is cut short.
+- Spreadsheet: Delete Rows below the data takes out every row selected, and a cleared size box no longer collapses the rows.
+- Spreadsheet: switching sheet, adding one or deleting one while a cell's data validation alert is waiting, or while typing, no longer puts the typing on the wrong sheet.
+- Spreadsheet: text running over empty cells shows over their fill colors without hiding a sparkline there, and keeps showing when its own cell is scrolled out of view or frozen beside them.
+- Spreadsheet: selecting a whole column or the whole sheet no longer makes the grid lay out a million rows, and Ctrl+Shift+Down or Right to the end of the sheet still scrolls there; later edits and zooming stay quick.
+- Spreadsheet: Ctrl+Enter in a block of more than 500,000 cells says so and keeps what you typed, instead of freezing the app.
+- Spreadsheet: resizing a column or row past the data sets every column or row selected, including those beyond the one you dragged.
+- Spreadsheet: dragging a column border no longer measures every wrapped cell for each step.
+- Spreadsheet: double-clicking the fill handle counts on (1, 2 then 3, 4; S1 then S2), as dragging it does.
+- Spreadsheet: a pasted column of SMILES strings draws at most 500 structures and says so, instead of working through every row.
+- Spreadsheet: structures drawn from pasted SMILES no longer finish the cell you are typing in.
+- Spreadsheet: a Sort, a pasted structure or a pasted SMILES column that finishes after you change sheet goes to the sheet it was started on, and a deleted sheet is left alone.
+- Spreadsheet: Convert Column to Values keeps error results as text (and says so) instead of emptying the cells, and waits for results still being calculated.
+- Spreadsheet: Insert Link links every cell selected.
+- Spreadsheet: Copy leaves hidden rows and columns out of the text for Excel.
+- Spreadsheet: Print Titles refuses columns typed as rows (and rows as columns).
+- Spreadsheet: a picture converted after you change sheet is not put on the wrong sheet.
+- Spreadsheet: Conditional Formatting: the Data Bars preview matches the entry pointed at.
+- Spreadsheet: changing a fill-only Conditional Formatting rule keeps it fill-only and keeps its underline.
+- Spreadsheet: the up and down arrows in Manage Rules move a rule past the next rule shown.
+- Spreadsheet: a touch that the browser takes over no longer leaves a column resize or other drag stuck.
+- Spreadsheet: arrow keys stay put when only hidden rows lie above, and the border under a hidden row resizes the row above it.
+- Spreadsheet: Page Down moves by the rows that fill the window, and zooming keeps the same cells at the top left.
+- Spreadsheet: wrapped text in merged cells doesn't make the row tall.
+- Slides: Accept All Changes in Compare Slides is one step in Undo, the list of changes no longer redraws every picture each time one changes, and closing the window lets go of the two decks it was comparing.
+- Slides: Compare Slides now notices a structure whose atoms or bonds changed without moving (a different isomer, however far from the ends of a chain, a cis double bond turned trans, a wedge turned into a hash, an isotope) and a shape that was resized.
+- Slides: the slide pictures on the left no longer all redraw when one slide is edited, a section you folded stays folded while you edit inside it, and dropping a slide on its own section no longer moves it.
+- Slides: the layout items of a new Summary Zoom, References or Canvas slide are no longer drawn twice, and slides keep their references and the numbering of later slides when a slide is added, removed, replaced or its section is changed (also with Undo).
+- Slides: Slide Size now also scales what is drawn on the slide master and its layouts, and the guides, so they stay where they were relative to the slide.
+- Slides: Undo no longer stops at an entry that cannot be undone, and replacing a slide from another file keeps its place in custom shows and links.
+- Slides: bold in the master's body text is kept (and written to the master's body style in PowerPoint files), shapes drawn on the master follow a change of the master's drawing style, and your own themes keep the footer color of their title slide.
+- Slide Show: a sound that plays across slides goes on playing when the slide changes, stops with the show, and does not start a second copy when you come back to its slide.
+- Slide Show: a custom show that plays a slide twice goes through its whole order and shows the right slide number, a Fade over a part that is already see-through keeps the see-through, and a timed slide after a keyframe fly moves on at the right time.
+- Slide Show: Morph with Show Without Animation keeps the first slide's parts that come in by animation, a link on a shape or in text that has not come in yet is not clickable (and is once its trigger has played, or its paragraph is in), and moving the pointer over text no longer lays all the text out again.
+- Slide Show: the audience window now shows the references of the slides, their own look and layout items.
+- Canvas slides: a table on a canvas slide is the right size on the slide made for each keyframe in PowerPoint and PDF, and so are the shaft spacing and line widths of arrows; Auto-Animate Steps keeps the title, tint and spotlight and never zooms past what the canvas allows; a fly-over after a move that starts by itself moves on after that move's delay.
+- Slides: Compare Slides' Go to it on a slide that goes in first now goes to the first slide, and a slide of your deck that you edit while the window is open gets its picture there redrawn.
+- Slide Show: an animation that makes a part disappear no longer leaves the clipping and position of the drawing changed for what is drawn after it, and a Morph on a big slide no longer freezes for a moment before its first frame.
+- PowerPoint files: the keyframe moves of a canvas slide stay in their places among its animations when an animation of a deleted object is left out of the file.
+- PowerPoint files: how long an entrance or exit animation takes is read correctly, and a motion path with a number after its closing Z no longer freezes the app when opened.
+- Slides: your own reference look on a slide (the same as the presentation's default, or no color over the presentation's color) is kept when the file is saved and opened again.
+- Slides: Slide Size keeps the width when only the height is typed, Esc in the Font or Size box gives up what was typed, black picked on a slide whose text is white stays black, the ruler shows eighths as 2.25 and 1.375, and a guide typed in Grid and Guides is read in the units shown in the window.
+- Slides: speaker notes bullets are put on the right lines when the selection ends at the start of a line or the caret is at the start of an empty first line, a time just under a minute reads 1:00.0 and not 0:60.0, and a narration recording keeps what was said when the microphone stops by itself.
+- Slides: the objects of a ChemDraw object that is only text come in reading order in PowerPoint, and a tiled background with mirrored tiles no longer rebuilds its tile on every redraw.
+- Settings ▸ Analysis: changing which places a lab calculation shows in, or pressing Reset, is no longer undone by a stale read of the form.
+- Settings ▸ Analysis: editing a lab calculation no longer changes its significant figures when it was set to 1 or 6.
+- Analysis: solubility is no longer written with an exponent near 100 mg/mL, and a value just under 1 mg/mL reads as 1.0 mg/mL.
+- Lab Calculator: typing the limiting reagent's amount now works out the equivalents of the others.
+- Compound Library: Enter, Delete and the arrow keys on a focused button press that button instead of inserting, deleting or moving the selection, and Enter no longer inserts while Insert is dimmed. Ctrl+A still selects every compound shown.
+- Ligand Library: Enter on the PubChem link follows the link, and the arrow keys on a family tab no longer step the ligand cards or use the template.
+- Crystal Structure: pressing Enter in the atom Find box searches instead of placing the figure and closing the window.
+- Import Review: Select All no longer ticks the hidden "not a structure" pictures, so they are not placed.
+- Import Review: a SMILES you typed for a row is no longer overwritten when an older reading of that row finishes.
+- Knowledge Base: opening it again starts with an empty search, with every table's rows showing.
+- Knowledge Base: "Looking for compounds containing it" is added once, not again on every scroll, and removing an imported table drops its filters and sort.
+- Newman Projection: an older search for conformers can no longer replace the newest one.
+- Newman Projection: a touch that the system cancels no longer leaves a drag behind that closes the window and inserts the structure on the next move.
+- Energy Diagram: changing the axis quantity or the unit keeps the energies you typed over values from a file, and the zero stays the first file's energy of the kind shown.
+- Energy Diagram: From Name or SMILES asks in the program's own window, naming the species, which works in the desktop app.
+- Energy Diagram: Insert and Redraw say what is missing when no energy has been typed, instead of doing nothing. Flat 2-D structures are laid out once and kept.
+- 3-D Model: Stop during xTB Refine keeps the conformers already refined and says it was stopped. Closing the window with × or Esc stops a running search.
+- 3-D Model: Gaussian input from the window uses a Gaussian method instead of an ORCA one, and says so when it swaps the method.
+- 3-D Model: the method buttons are off while a new model is being built, and the Spin button shows when spinning has stopped.
+- 3-D Model: Copy Picture draws element letters and lines at the same relative size as the window, and a second click on Export no longer leaves a menu behind that swallows Esc.
+- 3-D Model: typing 0 in the count of conformers to refine means one, and the saved count is no longer lowered by a small molecule.
+- NMR: Check Data runs again when the solvent changes, so its note to select the solvent clears, and the list stays on the nucleus you were looking at.
+- NMR: the peak label size in Settings ▸ NMR Prediction now applies on screen and in pictures, and Copy as Picture and Put on Canvas keep the label leader lines.
+- NMR: the panel's list follows a quality change made in the Spectrum window, and dragging the Spectrum window by its title bar ends when the system cancels the pointer.
+- NMR: Copy as Picture says the picture could not be made when that is the problem, not that the copy was refused.
+- Build Step by Step: the Animate Steps offer appears or goes away when you add or remove structures and captions from the selection, not only when the arrows change.
+- Energy Diagram geometry window: fading or hiding an atom of a molecule and then undoing it no longer shows other hidden atoms again.
+- Group tooltips: a drawing that could not be made before the chemistry engine loaded is tried again on the next hover.
+- Group tooltips: a charge such as the 2+ of [Cu(NH3)4]2+ or Ca2+ is shown raised, not as a subscript.
+- Canvas: Undo and Redo name their step in Title Case everywhere (Undo Flip Horizontal, Undo Add Frame, Undo Bend Arrow, Undo Insert Chart and so on), and adding a hapto bond has one name whether you use the tool or the menu.
+- Canvas: choosing Reset on a reaction arrow's Text Guides is now named Reset Text Guides in Undo, not Show Text Guides.
+- Canvas: pressing a sprout key on an atom says Undo Add Bond or Undo Add Group, and a bond key says Undo Change Bond, in place of Undo Hotkey.
+- Settings: Navigation calls the first check box Document Map, like the rest of the page.
+- Canvas: the Show Terminal Methyls question, the style sheet question, the page size windows and the Keep Source Formatting button now use Title Case, and the menu path reads Edit ▸ Settings ▸ General.
+- Design: the Problems box no longer says problems are marked on a slide.
+- Files: the AutoSave message gives the number of seconds from your AutoSave setting instead of "a few seconds", and the "changed on disk" notice has a space before "You also have unsaved changes."
+- Files: saving a Word or PowerPoint file no longer says the structures are pictures when Settings ▸ General saves them as ChemDraw objects.
+- Settings: Keyboard Shortcuts names Zoom In, Interface Size: Smaller, Interface Size: Reset to 100% and Edit Note properly, and the NMR commands write ¹H and ¹³C.
+- Canvas: American spelling in the Wacker cycle, the Block list diagram and the catalyzed energy pathway, and the Bevel menu calls its first choice Circle as PowerPoint does.
+- Canvas: the warning for an ion typed without its charge gives the Settings path in the order you click it.
+- Canvas: negative torsions in Newman Projection, and negative values on the NMR spectrum's axis and cursor, use the minus sign.
+- Canvas: Remove Geometry in the Energy Diagram window removes only the geometry read from a file and keeps a structure you drew, and the × beside a species is dimmed, with the reason, when only two are left.
+- Canvas: Check Balance, Key Views, Geometry View, the Analysis panel's PubChem table, the journal check, the ribbon editing bar, the group name in Customize the Ribbon, Recover Unsaved Work, Version History and the picture import window keep their explanations behind an "i" instead of on a line of their own.
+- Canvas: buttons, window titles and tips in Title Case and plain wording: Attach Descriptors, CAS Caption, Try Again, More Colors…, Edit Palettes…, Standard Key, Reset Colors, Largest Red, Choose an Abbreviation, + Co-Spot Lane, Insert Property Columns, Fade All but the Reacting Atoms, and "rotate" in place of "turn" in the status bar hints, 3-D viewer and Geometry View.
+- Settings: Name structures automatically and Look up measured values on PubChem automatically replace "by themselves", and the Assistant's Settings tip uses ▸.
+- Canvas: the ruler's tooltips name the tab stop command instead of saying where to click.
+- Canvas: a toolbox you rename shows the new name on its close button's tip.
+- SI Project: Status Colors toggles "No color" when you click its words, the HRMS list says a file is too large instead of damaged, messages say Chemweave instead of "this program", the Trash message for items it can't put back reads correctly, the Spectra link setting is called Link Style, the X-ray tip reads correctly, and the spectrum and optical rotation hints show real subscripts.
+- Spreadsheet: the active cell is no longer tinted when several cells are selected, as in Excel.
+- Spreadsheet: a fitted line through the origin reads "y = 2x" instead of "y = 2x + 0".
+- Spreadsheet: Fit Line ▸ Through the Origin shows a check mark when it is on.
+- Spreadsheet: loading a query as Only Create Connection says it is a connection only, not that rows were loaded.
+- Spreadsheet: sorting left to right on one column says "only one column to sort", and a Data Analysis message that ran two words together now has its space.
+- Spreadsheet: the XMATCH help describes match modes −1 and 1 as next smaller and next larger, and explains the search modes.
+- Document: marking a citation again with a new category says "Updated the citation" instead of "Marked".
+- Canvas: the linked-text gap tip says 30% of the bond length, which is what is used.
+- Slides: Compare words added and removed text the same way when the text holds a double quote.
+- Spreadsheet: the "i" beside the Charts pane title opens when clicked or tapped instead of starting to drag the pane.
+- Spreadsheet: number formats that scale by thousands after the decimals (such as 0.0,,"M") show the scaled number, as Excel does.
+- Spreadsheet: Increase Decimal and Decrease Decimal change the number in formats with a currency, locale or condition in brackets (such as [$€-407] #,#[#0](https://github.com/nathanohare/Chemweave/issues/0).00), not the bracketed code.
+- Spreadsheet: formats with the word General in them (such as General" mg") show the number with their text.
+- Spreadsheet: formats with text between digit groups (000-0000, 000-00-0000) put the digits on both sides of the text.
+- Files: OpenDocument spreadsheets keep values in every copy of a row repeated more than 1000 times (rows a file repeats are read up to 2,000,000 cells in all, and the file says what was left out), the height and hiding of repeated empty rows, and the bold, fill and alignment of named cell styles such as Heading 1.
+- Files: in old Excel workbooks (.xls) with a chart sheet, formulas and sheet names point at the right sheet, and references into other workbooks keep their values.
+- Files: Excel charts with Standard Error bars no longer show bars of 1; these are named when the file opens.
+- Files: Excel scatter charts drawn with lines keep their lines, and a chart's text size is no longer taken from one axis title.
+- Files: Excel charts placed at a fixed position on the sheet open, and a chart resized in Excel opens at its new size.
+- Files: shape text colored by an Excel shape style shows in that color instead of white.
+- Files: pictures, shapes and text boxes named "Structure ..." in Excel are kept in workbooks saved here.
+- Files: a filter's range follows rows inserted or deleted inside it in Excel.
+- Files: Contains filters for text with * or ? are saved so Excel matches the characters themselves, and open again as Contains.
+- Files: date cells with a time but no time zone open at the time written, whatever the computer's time zone.
+- Files: links on ranges larger than 1000 rows or 100 columns cover the whole range, and a block of cells with the same link is saved to Excel as one link.
+- Files: names on a sheet stay on that sheet when the hidden sheet of drop-down lists was moved in Excel.
+- Files: sparklines with no empty-cell setting show empty cells as zero, as Excel does, and custom views open the sheet they were made on.
+- Files: freezing panes in a sheet that was saved scrolled down no longer freezes the wrong row in Excel.
+- Files: a structure in a hidden column saved as a ChemDraw object no longer makes a damaged Excel file.
+- Files: in a dashboard saved for Excel, a chart's numbers no longer run into the tile below it, and a short table tile no longer writes a row past its edge.
+- Files: CSV and SD files saved as UTF-16 big-endian open with the right characters.
+- Files: SD files saved from a sheet with a blank row under the header keep the field names, and keep a second column with the same header as the title column.
+- Assistant: turning on an item that starts off under Will Send, such as the whole document's text, now sends it with your question instead of switching it off again.
+- Assistant: asking a second question before the first answer arrives now shows both answers and no longer leaves a Thinking line behind.
+- Assistant: each answer stays under its own question when two are out at once, Accept and Reject can be used again after an Accept that could not be carried out (unless it had already drawn something), and a card's Undo only takes back its own proposal, never a later change.
+- Slides: dragging a picture or shape in the Selection Pane to a new place puts it where you drop it, even when the slide has text boxes, structures and arrows listed above it.
+- Design: the Layers panel no longer rebuilds its whole list on every step of a drag on a page with many shapes.
+- Format: renaming a palette in Edit Palettes keeps the new name when you then change, add or take out a color in that row.
+- Spreadsheet, Document: the first Esc after choosing an item from a right-click menu now reaches the window or edit it opened, instead of being swallowed.
+- View: choosing a smaller grid in Customize Toolboxes and answering Take Them Out now makes the grid smaller for toolboxes and fly-outs that were never customized, and deleting a toolbox of your own no longer says Restore Deleted Toolboxes brings it back.
+- Help: What's New opens after the update notice was dismissed with Later or Skip This Version.
+- Settings: the AI Model window keeps a key you typed when the Other server address is missing, and the Esc key answers the Apply Your Changes question instead of being ignored.
+- Settings: Apps and System no longer saves an empty Open With list when the current list could not be read.
+- Canvas: Arrange in a Grid corrects the Rows box to the number of rows the columns really make.
+- Canvas: Name to Structure no longer draws the structure after you press Cancel while the name is being read.
+- Canvas: the Guides toolbox puts the old tick spacing back when you press Esc or type a value that is not a length.
+- Slides: a keyframe drag no longer writes back the keyframes from before an Undo pressed during the drag, and a drag cancelled by the system lets go cleanly.
+- Document: a plain click on an existing tab stop in the ruler leaves it where it is and adds no Undo step, and a cancelled click on the ruler no longer leaves a new tab stop drawn.
+- Dragging floating boxes, tool windows, rows in lists, Selection Pane rows, toolbox buttons, toolboxes and Knowledge Base columns now stops cleanly when the system cancels the touch or pen, and a cancelled drag no longer moves anything.
+- Customize Ribbon: moving groups in a tab keeps hidden groups where they were instead of sending them to the end of the tab.
+- Customize Quick Access Toolbar: adding a command that is already on the bar puts it right after the selected button.
+- Drop-down lists: pressing a list's scrollbar no longer closes it, and the first key typed after it was closed already narrows it.
+- Search Commands starts on its first row each time it opens.
+- Insert: clicking Shapes or Icons again while its menu is open closes the menu.
+- New spreadsheet: the sample pictures on template cards show drawn structures once the chemistry engine has finished loading.
+- Help: emptying the User Guide's search box keeps the cursor in it, so you can type a new search at once.
+- Help: links in the User Guide to files outside its pages (such as the contributing notes) open the right page on GitHub, and a comment line inside a code block no longer shows up as a search result.
+- Help: following a link to a heading on the page already open no longer adds an extra step to Back.
+- Slides: Apply to All on the Notes and Handouts tab of Header & Footer changes the notes pages and handouts, and no longer rewrites every slide's date, number and footer (unless you also changed the Slide tab, which is then applied too).
+- References: Tags and Collections on several references leaves a collection alone unless you change its box, and renaming a collection keeps it where it is (Collections… starts on "a new one" and has a "keep where it is" choice for its parent).
+- References: a reference deleted or edited in Manage References is no longer left checked in Insert Citation or Insert Reference (also when two open files have the same name), and Add by DOI adds to the file it names even if you click another file while it looks up.
+- References: the keyboard works in the References window (Enter on a button presses that button instead of also running Edit, and the arrow keys and Delete keep working after a button was used), dragging a row that is not selected starts a drag, custom bibliography text can be cleared, and the list reacts faster to clicks and arrow keys in large libraries.
+- Canvas: typing a custom name for a drawing style and clicking Save keeps the style even if you then cancel the window, and a Margin width of 0 is applied.
+- Canvas: Escape in the Font, Size and spacing boxes cancels what you typed, Enter applies it once, and a spacing number that is out of range goes back to what was applied.
+- Canvas: right-clicking a misspelled word or formatting slip in turned text offers the right fix, and the Charge and attachment Number boxes keep whole numbers.
+- Canvas: Expected Count ▸ Other… puts the list back when you press Enter or click away without typing a number, and the count stays on Auto unless you typed one.
+- Smart Scheme: text fields no longer break input-method typing (accents, Chinese, Japanese) and handle emoji and other characters outside the basic plane correctly.
+- Document: the Styles pane's Modify and Delete act on the style highlighted at the cursor, not one clicked earlier (a character style clicked stays the one to modify or delete only while the cursor is still where it was).
+- Comments: bold, italic and other formatting stays on the right words after an emoji, and an empty Reply box that loses focus goes away.
+- Files: Find Structure in Files no longer runs two searches at once when Search is pressed twice, and a long search no longer slows as finds pile up.
+- Links: Edit Link keeps the cc, body and other fields of an email link, and opens for an address containing a stray percent sign.
+- Pictures: a Crop to proportions chosen before the picture finishes loading is applied, and Reset Picture also resets the background tolerance.
+- Insert Symbol: typing a symbol with the keyboard keeps the cursor in the symbol list, and a window drag canceled by the system lets go of the window.
+- Settings: Use the Standard List in Typing and Spelling asks before replacing custom replacements.
+- Slides: changing the effect of an animation picked in the Animation pane keeps its trigger (On Click of …) and its by-paragraph setting. The Animation Painter no longer paints an object onto itself, and clearing the After box under Transitions no longer leaves a 0:00 timing behind.
+- Slides: in Slide Master view the panel shows right away what a click in it changed (Bold, Italic, Align, Own colors, Logo, ↺ buttons), and the ↺ beside Style is one Undo step.
+- Slides: pressing OK in a sound or video's Playback window keeps its narration mark and every other setting the window does not show, so narration is still found by Clear Narration, Show without narration and the Slide Sorter.
+- Slides: in Outline View, Ctrl+Enter and Shift+Tab to a new slide now show the new row and leave every row on its own slide (the old rows could write one slide's text into another). Shift+Tab to a new slide is one Undo step.
+- Slides: in the slide show one scroll of a trackpad (however long it coasts), or one notch of a wheel, moves one slide or animation instead of running through many, and the wheel over rehearsal notes and the show bars scrolls them as before.
+- Slides: Rehearse Timings stops timing the last slide when you go past it, not when you leave the End of Slide Show screen; a slide visited twice keeps the time of its last visit, and the total matches. Stopping a show while the microphone opens, or starting a rehearsal just after another one, no longer leaves a rehearsal clock or Keep Timings question behind.
+- Slides: Repeat on the End of Slide Show screen of a rehearsal does nothing, and a slide shown again from a black or white screen is timed again.
+- Slides: at a kiosk a number then Enter no longer jumps to a slide; only Esc and clicks on links and buttons do anything.
+- Slides: Set Up Show gives back your Loop and Manually choices when you pick another show type after trying Kiosk.
+- Slides: following a link out of a zoomed section no longer plays the zoom back out on the next click; the laser pointer dot goes when the mouse leaves the slide; a pen stroke being drawn when the slide changes stays on the slide it began on.
+- Slides: Presenter View with one screen opens the audience window as a window instead of covering the presenter's own screen when the app can't tell which screen it is on.
+- Slides: editing a theme keeps the title slide's own footer color and picture or gradient background when you leave its colors alone.
+- Slides: Animate Reaction's Import Pairing is one Undo step, and the window no longer says "Saved" when the file could not be written.
+- Canvas: a number typed in Scheme Format is applied when you click on the drawing to close the window; + Add in the Smart Scheme species list no longer uses a row last typed in on another scheme, and dragging its title stops when the drag is cancelled.
+- Spreadsheet: duplicating a chart tile on a dashboard no longer makes both charts save the same data to Excel; typing more than 24 Columns keeps the tiles inside the grid; the last column of a table tile can't be unchecked (that showed every column).
+- Spreadsheet: on stacked column, bar and area charts, data labels and error bars sit at the end of each series' own piece of the stack, not partway down it.
+- Spreadsheet: series names, category labels and data labels in charts are drawn as typed: an underscore or caret (run_1, NJ_023) no longer turns the next letter into a subscript or superscript. Titles still take k_{obs} and s^{-1}.
+- Spreadsheet: a chart axis given the same minimum and maximum (or a maximum below the minimum) still shows its points and bars, on a widened range.
+- Spreadsheet: Scatter with Lines joins the points in the order of the rows, as Excel does, so a loop such as a cyclic voltammogram is drawn as a loop.
+- Spreadsheet: a bubble chart with a very long series draws instead of failing.
+- Spreadsheet: a crowded Sankey column stays inside the chart; a decomposition tree keeps the expanded node (with its lines) when its column is cut short, never draws over its column titles, and a node with nothing under it no longer expands to an empty column.
+- Document, Slides: a chart too big for a full-resolution picture for other programs gets a smaller picture instead of a blank one, and one that can't be drawn at all shows a note saying so.
+- Picture Format: Remove Background on a picture with a see-through background keeps black ink that touches it.
+- Picture Format: pages and slide strips with many pictures with effects no longer work every picture out again on each repaint.
+- Design, Slides: a tall shape's reflection is no longer cut off in a straight line part way down, and the second half of a bracket pair is drawn in every part of the screen it reaches.
+- Design, Slides: Soft Edges on a shape with no fill keeps its outline instead of hiding the shape. On a picture fill it fades the picture on the screen and in bitmap pictures, as it fades a color fill; in copies for other programs the picture keeps its edge and its outline.
+- Design, Slides: Shape Effects ▸ Glow presets, and a new glow in Glow Options, are 60% transparent, as PowerPoint's Glow Variations are.
+- Canvas: drawings are sharp at browser zooms such as 110% and 90%, with no faint seams every few inches.
+- Canvas: long atom labels (and labels on structures scaled up) are no longer cut off at the edge of a part of the screen, or left behind after an edit.
+- Canvas: a curved arrow bent more than half way round is drawn in full when scrolled.
+- Canvas: the charge on a lone carbon (CH₃⁺), or on a carbon with Show Carbon, can be picked up where it is drawn.
+- Canvas: open arrowheads and box corners have the same sharp point wherever they are drawn, and a very short arrow's head no longer reaches back past its tail.
+- Canvas: dot and line patterns on very large shapes spread out instead of disappearing.
+- Document: the picture of an embedded workbook draws merged cells as one cell, and cuts text off at the first filled cell beside it.
+- Pictures: SVG pictures come in at the size their width and height give, in millimeters, points or inches, instead of their drawing units.
+- Canvas: after Draw Next Intermediate, the lone pairs and charges of atoms the curved arrows don't change stay stuck to their atoms, so they move with them.
+- Canvas: Arrange Scheme no longer fails on a catalytic cycle when another structure on the page is in no step; that structure is left where it is and the cycle is not laid over it (a Smart Scheme made of both reads as the cycle).
+- Canvas: a Smart Scheme's own Shortest arrow length no longer carries over to Clean Up Reaction, Arrange Scheme and other schemes for the rest of the session.
+- Canvas: Clean Up Reaction no longer puts a starting material on top of the product of the step before when that product is not the one nearest the arrow; the two sit side by side with a + between them.
+- Canvas: Arrange Scheme, Smart Schemes, catalytic cycles and Clean Up Cycle use the drawing style's own scheme distances, as Clean Up Reaction does, so the commands no longer undo each other's spacing.
+- Canvas: a new species added to a Smart Scheme whose first step is an equilibrium arrow gets an ordinary reaction arrow, not one shaft with half heads at both ends.
+- Canvas: a fused loop can no longer be added along the whole of a cycle; some of the cycle is always left for the loop already there (a cycle of two species can still share its one step).
+- Canvas: a Smart Scheme whose species have all been deleted no longer stops the drawing from being shown when it is selected.
+- Canvas: selection changes no longer slow down on a drawing with a large Smart Scheme and another large structure.
+- Canvas: deleting one atom of a focal bond or ring sends the focal point back to the middle of the box, instead of leaving it on the atoms that are left.
+- Analysis: a metal labeled with its ligands written first (LnPd, L2Pd) is counted in Electron Count, and a metal label that can't be read but starts with a metal ([Pd]) is counted from its drawn bonds, with its note shown; a generic metal (M) is still left out.
+- Analysis: an impossible isotope is flagged on atoms with a partial bond or in a transition state, and on an unlabeled metal it no longer hides the stereo label warning.
+- Analysis: an atom sitting on a bond more than four bond lengths long is flagged.
+- Lab Calculator: amounts that round up to a power of ten show the number of significant figures asked for (10.0 mg, not 10.00 mg).
+- Spreadsheet: in a Stoichiometry Table, a concentration of 0 or text such as "neat" no longer gives an error in Volume (µL); the volume comes from the density instead.
+- Spreadsheet: in a Stoichiometry Table, E-factor and PMI count a row typed just under the table, and the note under the table says how to add solvents and work-up.
+- Slides: exporting or copying a canvas slide, or a slide from a PowerPoint template whose slide size was changed, as a PDF, SVG or picture no longer fails.
+- Document and Slides: pictures flipped with Arrange ▸ Flip stay flipped in SVG pictures, printing and template thumbnails.
+- File ▸ Export ▸ Export Picture as EMF keeps photos and other pictures, cropped, turned, flipped and rounded as they show, at up to 300 dpi, instead of leaving them out; a picture that can't be read is named in the message after saving.
+- Copy and paste: on Windows, photos and other pictures in a copied drawing now come along when it is pasted into Word or PowerPoint, and the picture kept with a structure saved as a ChemDraw object in a Word or PowerPoint file shows them too.
+- Copy and paste: text with No fill and an outline stays hollow in the EMF picture Word and PowerPoint paste, and in EPS files, instead of coming out as solid letters.
+- Export Picture as EPS keeps a picture's rotation, flip and rounded corners.
+- Export ▸ PDF keeps see-through text colors and the rounded corners of pictures, and no longer fails on a link address with a broken character in it.
+- SI Project: the live preview of a project with more than 40 PDF spectra no longer draws every PDF again after each change.
+- SI Project: a PDF with one page that can't be drawn still shows its other pages; the page that failed keeps its place (so the pages after it keep their numbers and settings), is marked by a box in the compiled SI and named in the notes, and is tried again next time. A spectrum PDF that failed to load once is tried again too.
+- Inserting a large-format PDF (a poster) as an object shows its first page instead of a blank picture.
+- Pasted and opened EMF pictures: see-through bitmaps, cropped bitmaps, centered and right-aligned text, outlined text, clip regions and shapes with no outline now show as in the program that made them, and text in a font whose name has an apostrophe keeps its font.
+- Export Picture as TIFF: every strip ends in a way strict TIFF readers accept.
+- Opening a ChemDraw file with a damaged picture inside shows the picture's other copy instead of failing.
+- Desktop app: a portable copy no longer registers file types or changes the ones already set on the computer when it starts.
+- Desktop app: starting the app no longer makes Windows refresh every desktop icon and folder window when the file types have not changed.
+- Desktop app: on Windows, the full screen slide show window is no longer shrunk to the work area, showing the taskbar, when the main window is maximized.
+- Desktop app: opening and saving big files, and loading the structure reader's model file, no longer freezes the window while the disk is read or written.
+- Desktop app: a portable copy that updates itself now restarts reliably instead of sometimes closing and not coming back.
+- Desktop app: on a Mac, choosing Cancel when quitting with unsaved work no longer closes the slide show's audience window.
+- Settings: saved AI keys are written so that only you can read the file from the first moment, and a keys file that cannot be read is never written over: you are told, and a damaged one is kept aside.
+- Settings: for an Other AI model, changing the address no longer leaves the key shown as saved: a key is only sent to the address it was saved for, so you are asked before saving without one.
+- Files: Find Structure in Files now says the list is partial when folders were nested too deeply or the folder held too many items, and stops sooner in a huge tree with few drawings.
+- Data ▸ Get Data ▸ From Web no longer cuts off a big file that is still arriving, and an answer that is too large is refused as it arrives instead of after all of it was received. The same goes for AI and Zotero answers.
+- 3-D Model: when the program chosen for xtb does not answer the check, the message no longer blames a conformer taking 15 minutes.
+- SI Project: a portable copy keeps its working copies of opened projects in its Chemweave Data folder, not on the computer it is plugged into, and still offers back the ones an earlier version left there.
+- Canvas: Format Painter and Format Favorites now take the whole look of drawings, so a plain shape, atom or arrow painted over a colored, filled, dashed or shadowed one makes it plain.
+- Canvas: text in Arial is measured correctly for primes, arrows, math signs, Greek letters and special spaces, and marks that take no room (combining accents, zero-width spaces) add none, so exported pictures, CDXML boxes and centering match Word and PowerPoint.
+- Document: Change Case now capitalizes a word that follows an opening straight quote.
+- Document: a rule under a heading merged across several rows no longer cuts through the merged cell, and inserting or deleting the first column no longer changes the other columns' alignment.
+- Spreadsheet: links, PivotChart series and sparklines on a sheet whose name looks like a cell (S1, Q1, FY2024) are written with the quotes Excel needs.
+- Canvas: the Thicken Lines fix in Check Figure for Journal no longer thickens every bond when two thin arrows or shapes overlap.
+- Canvas: Check Accessibility sees alt text given to a structure that starts with a point of attachment, and is much faster on workbooks with thousands of merged cells.
+- Canvas: choosing U-turn for an arrow whose handles were dragged now puts the U-turn back, and the Shape box shows Own path for it.
+- Canvas: scaling a drawing style as a whole now scales its Results text size, and a drawing in the Elsevier style opens Drawing Style on Elsevier, not Wiley.
+- Help: Send Feedback no longer fails to open a page when long text is cut inside an emoji, gives up when the answer stalls after it starts, and hides account folder names that contain spaces, with the cause of a stalled send said plainly.
+- Help: a problem report for an error that was pushed out of the log by newer entries still includes that error.
+- Files: in the web version, a failed attempt to open the list of recent files is retried instead of failing until the page is reloaded, and a file opened just after another is no longer dropped from Open Recent.
+- Canvas: NMR predictions and PDF export of Hebrew, Arabic, Chinese and Japanese text try again after a failed download instead of staying switched off until restart.
+- Text boxes, captions, Document and the SI Live Preview: Increase Font Size and Decrease Font Size on a selection with text of different sizes now steps each part from its own size, instead of making it all one size, and one Undo takes it back.
+- Typing with an input method (Chinese, Japanese, accents) over selected text now takes one Undo, and the selected text stays in place until the new text is confirmed.
+- Text with both an outline and a shadow: every word now has its shadow in justified text and in text with character spacing, not only the first.
+- Copy and paste: font names with quotes no longer break the copied text's formatting, tabs are copied as tabs, and numbered lists keep their letters and roman numbers (A., I., i., (a)) when pasted into Word.
+- Copy and paste: pasted web text no longer starts the line after a line break with a space, and preformatted text keeps its line breaks and indents.
+- Document: the rest of a long word broken at soft hyphens or by automatic hyphenation is broken again where it still does not fit the line (as is such a word that starts a paragraph), and words with digits after their letters (such as triethylamine-d₁₅) are not hyphenated.
+- Document: Word's character effects (border, emphasis marks, emboss, hollow letters) now show in right-to-left text, glows in a theme color are drawn (in Office's standard theme colors), and the caret and selection after a soft hyphen are in the right place.
+- Typing and Spelling: a locant is no longer made bold after "compound" while a name is typed (compound 4-nitrophenol), and a word finished with Tab gets the same italic and bold formatting as one finished with a space.
+- Typing and Spelling: words left as written or kept in the dictionary are no longer formatted again as you type, an R number after an alkyl dash (t-BuCO₂R¹) is raised, and typing in a very long text with no spaces is no longer slowed down.
+- Spelling and Grammar: Ignore and Leave as Written now count for typing and for every check in Document, captions and SI Project text.
+- Spelling and Grammar: words with a curly apostrophe (O’Neil) can be added to the dictionary or ignored, a failed load of the word lists is tried again later instead of turning the check off until restart, and a label such as the A in "Figure 1A" or "Compound A" is no longer reported as a wrong article.
+- Insert ▸ Symbol: typing a single capital letter in the search box offers that capital, not its small letter.
+- Spreadsheet: Find and Replace no longer fails on ~~ (a literal tilde), and Replace with a * wildcard replaces the whole run it matches, as Excel does ("Pd*" replaced by X turns Pd(OAc)2 into X).
+- Spreadsheet: Go To Special ▸ Notes finds only the notes inside the selection, Row and Column Differences tell apart formulas that point at different cells, and Precedents selects the whole block a formula reads instead of stopping after 5,001 rows.
+- Spreadsheet: Paste Special ▸ Validation puts each copied rule over its own cells instead of the first rule over the whole pasted block.
+- Spreadsheet: Text to Columns takes a quote inside a field (5" pipe) as an ordinary character, and Advanced Filter shows every record when the criteria range has a blank row.
+- Spreadsheet: PivotCharts of PivotTables in Tabular or Outline form leave out the subtotal rows, and Add Series and dashboard filters read all of their categories.
+- Spreadsheet: refreshing a query table that has a Total Row keeps the totals under the new records instead of turning the last record into the totals row, with the Total label in the first column and each total under its own column.
+- Spreadsheet: column sparklines whose values are all negative hang from zero the right way up, right-to-left sparklines mark the first and last points correctly, and sparklines reading a sheet named like a cell (Q1) keep their data when saved to Excel.
+- Spreadsheet: LINEST keeps an x column whose scale is much smaller than another's (time in seconds beside its cube) instead of setting it to 0.
+- Spreadsheet: Data Validation lists whose source is a defined name or formula now work, Text Length and List rules test the value rather than its number format, impossible dates such as 2/31/2026 are not accepted as limits, and a limit reading an empty cell counts it as 0.
+- Spreadsheet: histogram charts that would need more than 1,000 bins use wider bins instead of piling the rest into the last bin, and the Histogram analysis tool no longer puts the largest value under More.
+- Spreadsheet: an icon set with Show Icon Only hides the value even when a data bar rule comes first, and Blanks, Text That Does Not Contain and formula rules on smaller ranges shade empty cells past the last row or column in use.
+- Spreadsheet: dashboard tiles reading a table without a header row keep its first record.
+- Spreadsheet: trendlines no longer draw a meaningless line when every x is the same, and R² for a line with a fixed intercept other than 0 (or a first-order decay with y₀ fixed at 1) is taken about the mean.
+- Spreadsheet: Solver's Answer Report shows the real solution time and the status and slack of constraints whose limit is a formula; a whole-number GRG answer reports its own objective value; Solver no longer saves a blank objective or variable cells as an empty name; the Evolutionary engine keeps to its time limit while it starts.
+- Spreadsheet: Remove All and Replace in Data ▸ Subtotal leave rows hidden by hand hidden, and Go To Special ▸ Precedents counts overlapping blocks once.
+- Spreadsheet: Data Analysis ▸ Moving Average and Exponential Smoothing work when the input is on another sheet, and no longer hang when the whole column is typed as the input range.
+- Spreadsheet: Goal Seek and Solver show their answer while the window is open, and Cancel puts the cells back without touching anything typed meanwhile (Goal Seek leaves nothing to undo; Solver keeps only the model, as one step). OK keeps the answer, model and Answer Report as one step. Solver says "Solving…", cannot be started twice, and refuses a Constraint Precision of 0 or 1 or more.
+- Spreadsheet: undoing a Solver answer while its results show no longer changes what the Answer Report says, and canceling a Goal Seek or Solver answer leaves nothing of it to redo.
+- Spreadsheet: Data Table, Sparklines (Insert and Edit Group) and Subtotal act on the sheet their window was opened on, and Subtotal says so when another sheet is showing; Edit Group no longer leaves two sparklines in one cell.
+- Spreadsheet: Solver's Constraint box follows the Relation of the constraint picked in the list; Number of Samples and Number of Random Numbers typed as words are refused with a message.
+- Spreadsheet: Freeze Panes and Freeze Header Row no longer fill the window with frozen rows when used far down a sheet, and Split on a sheet with frozen panes undoes in one step.
+- Spreadsheet: Data ▸ Clear shows rows an Advanced Filter hid even when the sheet has a filter, and says how many rows show again; Series keeps Step Value open for Date, and Custom Sort starts again on a sensible row or column when Sort Left to Right is ticked.
+- Spreadsheet: Subtotal reads the first row as the headings when no header row is found, and says so (it no longer subtotals that row); it ticks a column of numbers even when its first row is blank, and is not applied to a table that has grown since the window opened.
+- Spreadsheet: Insert Function on a formula with two calls (=IF(…)+IF(…)) opens the function list instead of rewriting the formula and dropping arguments.
+- Spreadsheet: Esc in New Name leaves nothing behind, Enter in the Name Manager's Filter box no longer closes it, renaming a name changes only the formulas that use that name (not a same-named name of another scope), and Create Names from Selection asks before replacing a name.
+- Spreadsheet: Compound look-ups still work for names with a space at the end and say how many cells were made; Refresh Compound Data leaves cells that were changed meanwhile alone.
+- Spreadsheet: a chart of a table of more than 10,000 rows covers all of it and is made quickly; changing a chart to Pie and back keeps its grid lines; the Insert into Cells note lists only what is written.
+- Spreadsheet: Refresh All is one step to undo, lays PivotTables out from the data the queries just brought in, and no longer writes a grown PivotTable over cells without asking; Refresh in Queries & Connections says when the replace question was answered Cancel.
+- Spreadsheet: the PivotTable Fields window stays on when it is replaced by another window, shows the PivotTable as Undo and Redo leave it, and shows a refused change as refused.
+- Spreadsheet: in the Query Editor, Change Source… keeps the delimiter, Records or Item chosen and leaves the editor as it was when the file can't be read, the preview is quicker on big files, and editing a query that is only a connection keeps it a connection.
+- Design: a diagram line that starts with a word in square brackets, such as [Pd] oxidative addition or [M]-H complex, keeps its words in every layout but the icon list, where the brackets still choose the icon; changing an icon list to another layout in the Diagram window takes its icon names out of the text.
+- Design: a structure dropped into a diagram's item stays with that item when a line is added or taken out above it in the Diagram window.
+- Design: an icon list redrawn before its icons have loaded (as when a diagram changed in Word is opened) keeps its icons instead of turning them into plain circles.
+- Design: an energy diagram species whose structure holds two or more separate molecules is no longer drawn again on top of itself each time the diagram is redrawn.
+- Design: in an energy diagram, two pathways' species in one column at different energies, or with different names, each get their structure, and a later pathway's own name for a species at the same energy as another's is written under it.
+- Design: an energy diagram's name shared by two pathways in a column goes under the lower of their levels, levels keep their width when two species are given the same position, dotted curves take the join line width, and the level of theory takes the diagram's font.
+- Design: a sawhorse projection draws Ac (acetyl) and Pr (propyl) as groups instead of actinium and praseodymium atoms, and draws labels in italics when Settings ▸ Newman Projections says so.
+- Design: an MO diagram with orbital pictures, drawn again after a change, has one set of p-orbital and hybrid lobes instead of a new set over the old ones.
+- Design: an MO diagram of lithium or beryllium beside a 2p orbital no longer joins the bonding orbitals to the atom's empty 2p.
+- Design: a TLC or gel spot typed with a word such as "constructor" is read as no color.
+- Design: faded atoms are faded in ORTEP style too, and a very large ORTEP crystal drawing with principal ellipses can be fitted and placed on the page.
+- Canvas: Animate Reaction pairs each product atom once when an atom of a symmetric molecule is paired by hand on an equivalency-sign step, and the rest of the molecule follows the hand pair.
+- Canvas: Animate Reaction finds a group turning about a bond in a starting material drawn beside another molecule, and animates a second reaction drawn apart from the first instead of leaving it out: the first fades out and the second fades in, with no made-up step between them.
+- Canvas: Animate Reaction no longer counts an aromatic bond as a double bond when marking the bonds that break and form in the Whole Scheme style, as for a ring drawn with a circle.
+- Canvas: Animate Reaction and Map Atoms no longer freeze on large steps or on two drawings joined by an equivalency sign that are not the same molecule, and Map Atoms on a large step with a pair chosen by hand uses just the hand pairs.
+- Canvas: Save MP4 shows the video encoder's own error when it fails, and Import Pairing says when a one-step file with only slides or a malformed step can't be used.
+- The problem report filled in after an error no longer starts its title with "Error: Error:".
+- The table Style box in the Side Panel now reads "No style: ACS style" instead of "No style: aCS style".
+- Canvas: each change to a drawing's guides (View ▸ Toolboxes ▸ Guides) is one step of Undo: adding a guide, Clear All Guides, the grid, tick spacing, snapping, color, a drag of the Transparency slider, and a guide moved with the Select tool or dropped off the drawing.
+- Canvas: a text box with a charge is read only as an ion of that sign. NO₂⁺ is now nitronium (not nitrite with a wrong-charge warning), NO⁺ nitrosonium, Ph₃C⁻ or Tr⁻ the trityl anion, C₇H₇⁻ the cycloheptatrienyl anion and C₅H₅⁻ cyclopentadienide, so their formula, mass, SMILES and charge balance are right.
+- Canvas: Chemistry ▸ Animate Reaction: a pairing edited by hand or imported for a step across an equivalency sign (a turn) is kept with the drawing and saved in the file, instead of going back to automatic when the window is closed. It stays with the structure when the atom it is kept on is deleted or the structure is split, and when structures are copied.
+- Spreadsheet: a Format Favorite saved from cells with borders gives those borders back when applied to other cells, exactly as they were: each side's style and color (automatic color included), and no border on the sides that had none. A favorite saved from a shape with the default black outline still leaves the cells' borders as they are.
+- Documents, text boxes and captions: a long word that doesn't fit on its line and is moved to the next one, where it is still wider than the whole line, is broken at its last soft hyphen or hyphenation point that fits, instead of running past the right edge.
+- Documents, text boxes, captions and the SI Live Preview: on a line that breaks after a hyphen, slash or dash, at a soft hyphen or at a hyphenation point, End and a click past the end of the line put the cursor after the line's last character, on that line, instead of one character early; Up and Down keep to the line the cursor is on.
+- Spreadsheet: a Data Validation rule whose limit points to an empty cell lets any value through while Ignore Blank is ticked, as in Excel; with it cleared, the empty cell counts as 0.
+- Spreadsheet: Data ▸ Outline ▸ Show Detail on a group with groups inside it brings the inner groups back as they were: one that was open before Hide Detail shows again instead of staying folded. Which groups are folded is kept in .xlsx files (as Excel's collapsed rows and columns).
+- Help: reporting an error from its notice no longer throws away feedback you had written but not sent. The problem report starts clean, and your earlier text is back when the report is sent, copied or closed.
+- Slides: in Insert ▸ Header & Footer ▸ Notes and Handouts, unticking Header or Footer hides it but keeps what was typed, so ticking it again brings the text back. The text is kept in saved PowerPoint files too, with the header or footer turned off as PowerPoint marks it.
+- Slides: arrows, callouts, other shapes and pictures flipped in PowerPoint open facing the way they did there, with their text in the right part of the shape, and are saved flipped. Cropping a flipped picture cuts the side that is dragged.
+- Document: Insert ▸ Quick Parts ▸ Save Selection to Quick Part Gallery is available when text is selected (it was greyed out exactly then). ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: Previous, Next, Link to Previous, Insert Alignment Tab, Different First Page, Different Odd & Even Pages and Go to Footer on the Header & Footer tab now act on the header being edited instead of closing it. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: pressing Enter again in the Navigation pane's search box goes to the next result instead of replacing the found word with a new paragraph. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: equations, fields and pictures inside text boxes (and inside tables in text boxes) are kept when a document is opened, saved, copied, pasted or compared. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: Find and the Navigation search no longer freeze when the search starts with an emoji or another character outside the basic set. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: citations from Mendeley Desktop of different papers stay separate references instead of all becoming the first paper. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Files: bracketed groups and chemical properties kept from a ChemDraw file are saved again, and are never written into another tab's file. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Files: moving a ChemDraw curve or freeform shape is saved; it no longer jumps back to its old place when the file is reopened. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: an Excel 97-2003 (.xls) sheet with a chart in it is read whole, with its merged cells, and the chart's numbers no longer overwrite the top-left cells. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: chemistry formulas showing #FIELD!, #SPILL!, #CALC! or #BUSY! survive saving as .xlsx and reopening. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: Data ▸ Advanced Filter refuses a "Copy to" place above the list in the same columns, which used to erase the list. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: a dashboard Structure Gallery with hundreds of structures settles instead of redrawing forever and dropping clicks. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- AutoSave: restoring a version while Version History is switched off no longer deletes the other kept versions. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Library: a change made while the Library is being saved is no longer lost. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Design: deleting an arrow of a torsion energy chart works and undoes in one step. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Slides: the Title, References and Title Slide Colors checkboxes in Slide Master view change the layout instead of giving the slide a broken layout. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Touch Mode: after a long press that the browser turns into a scroll, taps and clicks work again. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: a sheet with structures whose pictures can't be made no longer redraws itself on every frame, and the pictures after them fill in. ([#834](https://github.com/nathanohare/Chemweave/pull/834))
+- SI Project: a new figure (Insert ▸ Picture, Draw Structure, Paste Picture, Compound or Structure from Name, or Ctrl+V of a drawing or picture in the text) is one step of Undo with its picture file; before, the picture was saved as a step of its own.
+- SI Project: pasting text copied from a document with a picture or equation in it no longer leaves a hidden character in a box on the SI page.
+- SI Live Preview: pressing Backspace at the start of a field's second paragraph (or Delete at the end of its first) no longer deletes an extra character from the stored text, and what you type right after it is kept. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: a selection that runs over the paragraph mark between two paragraphs of one field can be deleted or typed over (it was refused with "Change one field at a time"). ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: two quick edits in different places of one field no longer remove the subscripts, bold and mentions between them, and a formula retyped over another keeps the subscripts of the letters that stay. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: bold or italic put on words that Chemweave writes inside a procedure or NMR field now stays. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: typing soon after formatting a selection no longer saves the earlier typing into the field twice. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: Replace no longer says "still updating" after a letter was typed and taken out again. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: your own text at the top of a page now belongs to that page only, and text typed after a field printed in two pieces stays after the right piece. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: a "#" or "!image{" at the start of a paragraph, whether typed there or left there by an edit, stays text instead of turning the paragraph into a heading. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: when a field can't be read while your typing is saved, Chemweave says so instead of dropping the typing silently. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI pages: a one-line box holding a value of several lines (from SI Assistant) keeps the extra lines when you edit it, and the Front Matter boxes can't be typed into until their text has loaded. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- Document and SI Project: Change Case leaves the micro sign (µL, µmol) as it is, instead of turning it into a Greek capital letter.
+- SI Project: column widths typed for a table in Chem SI Assistant are now used in the compiled SI, and stay with their columns when columns are added or deleted.
+- Document: a Border Painter drag along several cell edges is one step of Undo, not one step for each edge.
+- The "Search" and "Alt+Q" text in the search box is now vertically centered. ([#838](https://github.com/nathanohare/Chemweave/pull/838))
+
+### Removed
+
+- Spreadsheet: the "Red border-free bold text" highlight format (it is not one of Excel's); Custom Format… still makes red bold text.
+- Canvas: the E-factor and PMI under the Stoichiometry Table. The yield stays, and tables made before keep what they were saved with.
+
+### Under the hood
+
+- A weekly report counts what each automatic check stopped before a merge, so checks that never fire can be reviewed. ([#845](https://github.com/nathanohare/Chemweave/pull/845))
+- Personal names, initials, usernames, home folders and an institution's name are gone from code comments, tests and docs, and a new check stops them coming back. ([#839](https://github.com/nathanohare/Chemweave/pull/839))
+- the Analysis panel asks for a structure's name once when asked twice at once, and a descriptor text box whose structure the engine can't weigh is not sent to it again until the structure changes; Print splits each canvas slide once.
+- the safety-data build script loads the PubChem reader in Node again.
+- the SI engine's Python-style patterns treat "]" in a character class as Python does, and compound IDs in spectrum headers are found by a plain text search.
+- tests for the SI builder findings of the 2026-11-26 code review (batch 05).
+- new tests for the SI tab's pages and windows, and the SI project's Undo history counts its file changes so work done from the folder can be cached.
+- tests for the Document mode review findings in this batch; the split window's view now lets go of its window and picture watchers when it is closed, and a cancelled pointer ends a drag in the page and on the split bar.
+- the chemistry engine's requests are answered with an error when a restarted engine can't start, Knowledge Base substructure searches always search the set they asked about, stereo labels worked out for a structure edited meanwhile are not shown, and a Hammett reference written with 〰 is named as a wavy bond in messages.
+- regression tests for the Word, RTF, OpenDocument, .doc and PowerPoint findings of the 2026-11-26 code review (batch 09), with the files they open built in the tests; the check for lists spread into Math.min and Math.max now follows each call's parentheses, over several lines, and the places it found use the safe helpers.
+- Document: regression tests for the document engine fixes from the November 2026 code review.
+- tests for review batch 11 (spreadsheet engine).
+- the notes layer no longer writes every note out each time the grid is drawn.
+- tests for spreadsheet grid editing.
+- Slides: tests for the presentation review findings (slide list and compare window drawing, the deck's undo and references, the slide show's player, files and the audience window, and the smaller controls).
+- regression tests for each fix in this batch.
+- New tests (tests/review-batch15-*.test.ts) check each of these wordings and behaviors.
+- tests for the wording and logic fixes (review-batch16-*).
+- Tests for the Excel, OpenDocument and number-format fixes of review batch 17.
+- Tests for each of these fixes, from the 2026-11-26 code review.
+- Tests for each of these fixes.
+- new tests check each of these fixes.
+- tests for the rendering, chart and picture fixes from the November 2026 code review.
+- Arrange Scheme lays out a branch of a branching scheme once for each side, not again for every side and slant it might take.
+- Long PDF attachments free each page's memory as soon as its picture is taken, and EMF+ clipping records are read by their published numbers.
+- Added tests for these fixes and for the Rust parts, which now also check the folder listing limits, the AI keys file, the file type refresh and reading oversized answers.
+- More tests for text layout, typing, spelling and clipboard HTML.
+- Spreadsheet: regression tests for the data tool fixes from the November 2026 code review.
+- tests for the spreadsheet analysis, data, formulas, chart, compound, sparkline, PivotTable and query windows; the workbook can take back the preview step of a canceled Goal Seek or Solver without touching earlier steps.
+- tests for code review batch 28 (Design diagrams and the reaction animation).
+- SI Project: code notes no longer say an X-ray structure's view and a spectrum's own page settings must be set in another program; both are set in Chemweave. ([#841](https://github.com/nathanohare/Chemweave/pull/841))
+- The UI style guide's rules each have their own number again (the essential-controls rule is now S100), and a test fails if two rules share one.
 
 ## 0.1.281 (2026-11-26)
 
