@@ -3495,9 +3495,9 @@ export class SiMode {
   private focusTable = '';
 
   /**
-   * An X-ray structure section's page: the structure as it prints (SI Assistant's stored view),
-   * the caption it gets and whether its crystal data table prints. The CIF, view and captions are
-   * chosen in Chem SI Assistant for now.
+   * An X-ray structure section's page (src/ui/si-xray.ts): the CIF (Crystal Structure ▸ Choose CIF),
+   * the structure as it prints (double-click it for the crystal structure window, whose view is
+   * saved back to the section), its caption (automatic or typed) and the crystal data table.
    */
   private xrayCard(out: HTMLElement, s: SiSection): void {
     const p = this.project!;
@@ -3521,8 +3521,8 @@ export class SiMode {
 
   /**
    * The Spectra section's page: how spectra are set out when compiled (SI Assistant's defaults,
-   * SPEC §13k.12), saved in its section.json as SI Assistant saves them. A spectrum's own settings
-   * (changed in SI Assistant on its compound's spectra page) win over these.
+   * SPEC §13k.12), saved in its section.json. A spectrum's own settings (set on its compound's
+   * spectra page under this section in the tree, src/ui/si-spectra.ts) win over these.
    */
   private spectraCard(out: HTMLElement, s: SiSection): void {
     const p = this.project!;
