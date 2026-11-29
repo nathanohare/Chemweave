@@ -535,17 +535,22 @@ fn linux_title_bar(window: tauri::WebviewWindow, own: bool) -> Result<(), String
         window
             .run_on_main_thread(move || {
                 use gtk::prelude::*;
-                let Ok(gw) = w.gtk_window() else { return };
+                let gw = match w.gtk_window() {
+                    Ok(gw) => gw,
+                    Err(e) => return eprintln!("linux_title_bar: no GTK window: {e}"),
+                };
                 if gw.display().type_().name() != "GdkWaylandDisplay" {
                     return;
                 }
-                if own {
-                    gw.set_titlebar(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
-                    gw.set_decorated(false);
-                } else {
-                    gw.set_titlebar(None::<&gtk::Widget>);
-                    gw.set_decorated(true);
+                // (only when it changes: GTK hides and shows a realized window to swap its title bar)
+                if own != gw.titlebar().is_some() {
+                    if own {
+                        gw.set_titlebar(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
+                    } else {
+                        gw.set_titlebar(None::<&gtk::Widget>);
+                    }
                 }
+                gw.set_decorated(!own);
             })
             .map_err(|e| e.to_string())?;
     }
