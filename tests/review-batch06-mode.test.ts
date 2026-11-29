@@ -420,7 +420,7 @@ describe('the Live Preview after a failed compile (F976)', () => {
     const m = priv(mode);
     m.liveOn = true;
     // (a preview that failed: the state line says so and what is shown is the key of the last good compile)
-    m.live = { el: document.createElement('div'), host: document.createElement('div'), state: document.createElement('div'), empty: document.createElement('div'), view: null, shown: '{"kind":"whole"}' };
+    m.live = { el: document.createElement('div'), host: document.createElement('div'), state: document.createElement('div'), empty: document.createElement('div'), notice: document.createElement('div'), view: null, shown: '{"kind":"whole"}' };
     m.liveTarget = (() => ({ kind: 'whole' })) as never;
     m.liveDirty = false;
     m.pendingOf = (async () => { throw new Error('a file could not be read'); }) as never;

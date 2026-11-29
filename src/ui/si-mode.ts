@@ -4666,15 +4666,16 @@ export class SiMode {
     b.title = all ? 'Show only the first spectra, so the preview updates quickly again' : 'Show every spectrum (may be slow)';
     b.addEventListener('click', () => void (async () => {
       // (asked first: every spectrum read and drawn again after each change may be slow)
-      if (!all && await askChoice('Preview All Spectra', 'Every spectrum is read and drawn again after each change, which may be slow with many spectra. Compile prints them all either way.',
-        [{ value: 'all', label: 'Preview All Spectra', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel') !== 'all') return;
-      // (only for the Spectra section still chosen: a bar left from a page just changed does nothing)
+      const proj = this.project;
+      if (!all && await askChoice('Preview All Spectra?', 'Every spectrum is read and drawn again after each change, which may be slow with many spectra. Compile prints them all, whatever the preview shows.',
+        [{ value: 'all', label: 'Preview All Spectra', primary: true }, { value: 'cancel', label: 'Cancel', focus: true }], 'cancel') !== 'all') return;
+      // (only for the Spectra section, of the same project, still chosen: a bar left from a page just changed does nothing)
       const pk = this.pick;
-      if (!this.project || pk.kind !== 'section' || pk.id !== target.id) return;
+      if (!this.project || this.project !== proj || pk.kind !== 'section' || pk.id !== target.id) return;
       this.spectraAllFor = all ? null : { project: this.project, id: target.id };
       this.liveSoon(0);
     })());
-    const text = el('span', 'si-live-notice-text', all ? 'All spectra shown. Updates may be slow.' : `First ${shown} spectra shown. All may be slow.`);
+    const text = el('span', 'si-live-notice-text', all ? 'All spectra shown. Updates may be slow.' : `First ${shown} ${shown === 1 ? 'spectrum' : 'spectra'} shown. Previewing all may be slow.`);
     n.append(text, b);
     addInfo(n, all ? 'Every spectrum is read and drawn again after each change, which may be slow with many spectra. Show First Spectra goes back to the first few; choosing another page does too.'
       : 'The preview shows only the first spectra so it updates quickly; Compile prints them all. Preview All Spectra shows every one, which may be slow with many spectra: each is read and drawn again after every change. It stays on until you choose another page.');
