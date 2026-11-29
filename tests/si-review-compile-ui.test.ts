@@ -91,7 +91,7 @@ describe('the structure box put above a spectrum it fits no blank space on', () 
     // put above the spectrum (as Compile puts it), but not fixed there
     const view = page.el.querySelector<HTMLElement>('.si-spectra-view')!;
     expect(parseFloat(box()!.style.top) + parseFloat(box()!.style.height)).toBeLessThanOrEqual(parseFloat(view.style.top));
-    expect(box()!.classList.contains('si-fixed')).toBe(false);
+    expect(box()!.title).toMatch(/^Drag to move/);
   });
 
   it('can be dragged with any Place, and shows Place as Manual once dragged', async () => {
@@ -118,5 +118,11 @@ describe('the structure box put above a spectrum it fits no blank space on', () 
     // the other, dragged on its page: Manual
     pick('IR');
     expect(placeOf()).toBe('manual');
+    // its × puts the box back where Beside puts it
+    const cell = [...page.el.querySelectorAll('select')].find((x) => x.value === 'manual')!.closest('label')!;
+    cell.querySelector<HTMLButtonElement>('.si-spectra-reset')!.click();
+    for (let i = 0; i < 50 && placeOf() === 'manual'; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(placeOf()).toBe('beside');
+    expect(spectra[1].pages).toBeUndefined();
   });
 });

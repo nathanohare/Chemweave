@@ -121,7 +121,7 @@ The **Spectra** section's page sets how every spectrum prints: one, two or four 
 
 **Links** sets which links the PDF and Word file get: **Peak reports to spectra** (“¹H NMR” at the start of a peak report goes to the compound's spectrum) and **Spectra back to compounds** (each spectrum's header line goes back to the compound's data). **Look** prints them like normal text, in a color, or in a color and underlined.
 
-Under the Spectra section, each compound has a spectra page of its own. Pick a spectrum to see it as it prints. Drag the structure box anywhere on the spectrum and resize it by its corners (a box above or beside the spectrum is resized only; choose another **Place** to drag it). A setting changed here applies to this spectrum only and is shown in bold; click the × beside it to follow the section again. The **Spectrum** tab changes the print order and says whether a setting is for one page or for every page of a PDF.
+Under the Spectra section, each compound has a spectra page of its own. Pick a spectrum to see it as it prints. Drag the structure box anywhere on the spectrum and resize it by its corners, whatever its **Place** (a box above or beside the spectrum goes onto it). A dragged box shows **Place** as **Manual**; choose another place, or click its ×, to put it back. A setting changed here applies to this spectrum only and is shown in bold; click the × beside it to follow the section again. The **Spectrum** tab changes the print order and says whether a setting is for one page or for every page of a PDF.
 
 ## X-ray structures and attachments
 

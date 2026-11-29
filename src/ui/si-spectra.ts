@@ -89,7 +89,7 @@ const SETTINGS: { key: keyof SpectrumLayout; label: string; kind: Kind; group: s
   { key: 'spectrum_frame_width', label: 'Width', kind: 'num', group: 'Page', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The frame’s line width in points.', when: 'spectrum_frame' },
   { key: 'spectrum_frame_color', label: 'Color', kind: 'color', group: 'Page', tip: 'The frame’s color.', when: 'spectrum_frame' },
   { key: 'struct_box', label: 'Show', kind: 'tick', group: 'Structure and ID', tip: 'The compound’s structure and ID on a box over the spectrum.' },
-  { key: 'struct_place', label: 'Place', kind: 'choice', group: 'Structure and ID', options: [['on', 'On the spectrum'], ['auto', 'On blank space'], ['above', 'Above the spectrum'], ['beside', 'Beside the spectrum']], tip: 'On the spectrum: in its corner. On blank space: over the spectrum where it covers only blank paper, as near the corner as it fits (above the spectrum when it fits nowhere). Above or beside: next to the spectrum, which is made smaller to leave it room.' },
+  { key: 'struct_place', label: 'Place', kind: 'choice', group: 'Structure and ID', options: [['on', 'On the spectrum'], ['auto', 'On blank space'], ['above', 'Above the spectrum'], ['beside', 'Beside the spectrum']], tip: 'On the spectrum: in its corner. On blank space: over the spectrum where it covers only blank paper, as near the corner as it fits (above the spectrum when it fits nowhere). Above or beside: next to the spectrum, which is made smaller to leave it room. Manual: the box was dragged on this page; choose another place to put it back.' },
   { key: 'corner', label: 'Corner', kind: 'choice', group: 'Structure and ID', options: [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']], tip: 'The corner the box goes in, until it is dragged somewhere of its own.' },
   { key: 'struct_scale', label: 'Structure', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: '100 % is the structure’s own size, no larger than 1.5 × 1.1 in; the box’s corners resize it too.' },
   { key: 'auto_shrink', label: 'Shrink to fit', kind: 'tick', group: 'Structure and ID', tip: 'On blank space only: when the structure doesn’t fit any blank space at its size, make it smaller step by step, down to the size beside.' },
@@ -205,7 +205,7 @@ export class SiSpectraPage {
   /** What this scope would have without its own: the section's, and the file's when changing a page. */
   private inherited(): SpectrumLayout { return this.scope === 'file' ? this.defaults : { ...this.defaults, ...(this.fileOwn() as Partial<SpectrumLayout>) }; }
   /** The structure box was dragged to a place of its own on this page (Place shows Manual). */
-  private dragged(e = this.current): boolean { const eff = this.effective(e); return eff.x !== undefined && eff.y !== undefined; }
+  private dragged(e = this.current): boolean { const eff = this.effective(e); return eff.struct_box && eff.x !== undefined && eff.y !== undefined; }
   private effective(e = this.current): SpectrumLayout { return e ? effective(this.defaults, e.item, String(e.page)) : this.defaults; }
 
   /** Keep a scope's own settings on the spectrum's entry (an empty one taken off), and save the compound. */
@@ -550,7 +550,10 @@ export class SiSpectraPage {
       if (!row) { row = el('div', 'si-parts si-spectra-row'); row.append(el('span', 'si-spectra-group', s.group)); groups.set(s.group, row); this.settings.append(row); }
       const cell = el('label', 'si-part');
       cell.title = s.tip;
-      const isOwn = s.key in own;
+      // (a box dragged on this page: Place is Manual, its own, × putting it back where the Place puts it;
+      // only for the page: the settings for every page of a PDF show the file's Place)
+      const manual = s.key === 'struct_place' && (this.scope === 'page' || !this.several) && this.dragged();
+      const isOwn = s.key in own || manual;
       cell.classList.toggle('si-own', isOwn);
       const name = el('span', 'si-plabel', s.label);
       let input: HTMLInputElement | HTMLSelectElement;
@@ -558,11 +561,9 @@ export class SiSpectraPage {
       if (s.kind === 'choice') {
         const sel = el('select');
         for (const [val, t] of s.options!) { const o = el('option', '', t); o.value = val; sel.append(o); }
-        // (a box dragged on this page: Manual, until another place is chosen, which takes it back from where it was put)
-        const manual = s.key === 'struct_place' && this.dragged();
+        // (Manual until another place is chosen, which takes the box back from where it was put)
         if (manual) { const o = el('option', '', 'Manual'); o.value = 'manual'; o.title = 'Dragged to where it is on this page'; sel.append(o); }
         sel.value = manual ? 'manual' : String(v);
-        if (manual) cell.classList.add('si-own');
         sel.addEventListener('change', () => { if (sel.value !== 'manual') void this.set(s.key, s.key === 'per_page' ? Number(sel.value) : sel.value); });
         input = sel;
         cell.append(name, sel);
@@ -595,8 +596,8 @@ export class SiSpectraPage {
       if (isOwn && !ro) {
         const x = el('button', 'si-spectra-reset', '×');
         x.type = 'button';
-        x.title = `${s.label}: follow the Spectra section’s again`;
-        x.addEventListener('click', (ev) => { ev.preventDefault(); void this.reset(s.key); });
+        x.title = manual ? 'Place: put the box back where its place puts it (not where it was dragged)' : `${s.label}: follow the Spectra section’s again`;
+        x.addEventListener('click', (ev) => { ev.preventDefault(); void (manual ? this.resetPlace() : this.reset(s.key)); });
         cell.append(x);
       }
       row.append(cell);
