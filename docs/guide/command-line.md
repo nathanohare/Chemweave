@@ -5,7 +5,7 @@ Chemweave has a command line for converting, drawing and describing chemistry fi
 To get it, either:
 
 - **Claude Desktop:** download `chemweave-<version>.mcpb` from the newest release on the [Releases page](https://github.com/nathanohare/Chemweave/releases) and open it; Claude Desktop asks whether to install it, and its tools then appear in Claude (below). Nothing else is needed: Claude Desktop runs it with the Node.js it comes with.
-- **The command line:** with [Node.js](https://nodejs.org) 20.19, 22.12, 24 or newer, download `chemweave-<version>.tgz` from the same release and install it with `npm install -g chemweave-<version>.tgz`; then `chemweave --help`.
+- **The command line:** with [Node.js](https://nodejs.org) 20.19, 22.12, 24 or newer, `npm install -g chemweave`; then `chemweave --help`. To try it without installing, `npx chemweave --help`. (Each release also has `chemweave-<version>.tgz`, which installs the same way: `npm install -g chemweave-<version>.tgz`.)
 - **From the source code:** in a copy of the repository, `npm install`, `npm run build:cli`, then `node dist-cli/chemweave.mjs --help`.
 
 ## Commands
@@ -38,7 +38,7 @@ Names are read by OPSIN, as **Name to Structure** does in the app, and structure
 
 ## MCP server for AI assistants
 
-`chemweave mcp` runs a Model Context Protocol server on standard input and output. In Claude Desktop, the `.mcpb` extension above sets it up. For other assistants, add it to their MCP settings as a command: in Claude Code, `claude mcp add chemweave -- chemweave mcp` once the command line is installed (or, with a copy of the source code, `claude mcp add chemweave -- node /path/to/Chemweave/dist-cli/chemweave.mjs mcp`); in an assistant that reads a JSON settings file:
+`chemweave mcp` runs a Model Context Protocol server on standard input and output. In Claude Desktop, the `.mcpb` extension above sets it up. For other assistants, add it to their MCP settings as a command: in Claude Code, `claude mcp add chemweave -- npx -y chemweave mcp` (or `claude mcp add chemweave -- chemweave mcp` once the command line is installed; or, with a copy of the source code, `claude mcp add chemweave -- node /path/to/Chemweave/dist-cli/chemweave.mjs mcp`); in an assistant that reads a JSON settings file:
 
 ```json
 {
@@ -58,5 +58,20 @@ The assistant then has these tools:
 | `view_drawing` | Shows the assistant a picture of a file, so it can see the layout, labels and arrows. |
 | `structure_info` | Describes a SMILES string or name without saving anything. |
 | `list_formats` | The formats read and written. |
+| `app_list_tabs` | Lists the tabs open in the Chemweave window (live link, below). |
+| `app_read_drawing` | Reads the drawing in an open tab (the one in front unless told otherwise): what is in it, the structures selected there, and a picture. |
+| `app_add_structures` | Draws structures from SMILES or names in the tab in front, or in place of the selected structures. |
+| `app_add_file` | Adds the drawing from a file (such as a scheme it made with `draw_structures`) to the tab in front. |
+| `app_add_text` | Adds text to the tab in front: a text box on a drawing, or after the selection in a document. |
 
 Paths are files on your computer, relative to the folder the server was started in unless they are full paths. The server reads any file it is asked to and writes where it is told, but never replaces an existing file unless the assistant passes `"overwrite": true`, and never replaces the file it is reading, so check what your assistant asks before allowing it.
+
+## Live link: the assistant and the open window
+
+The `app_` tools work with the Chemweave desktop app while it is open, so an assistant can look at what you are drawing and add to it. They are off until you turn on **Edit ▸ Settings ▸ Live Link** (the browser and iPad versions can't do this). Then:
+
+- The first time an assistant sends a request, Chemweave asks: **Allow This Time** (until Chemweave closes or the link is turned off), **Always Allow** (remembered for that assistant; uncheck it on the Live Link page to be asked again), or **Don't Allow** (refused until Chemweave closes or the link is turned off). Enter picks Don't Allow. An assistant is known by the name it gives itself, such as Claude Desktop or Claude Code, which Chemweave can't check; one that gives no name can only be allowed one time. A request still waiting when the question is answered late (after about two minutes) is not carried out; the assistant is told to send it again.
+- It can list your tabs and read the drawing in any Canvas tab, and in a Presentation or Design tab while it is in front. It changes only the tab in front, where you can see it, and not while you are dragging, typing, answering a window or showing slides: each change is one step of **Undo**, its new structures are selected, and a message says which assistant made it. With **replace**, each structure with a selected atom is replaced whole.
+- What it reads (tab names, text, structures) goes to the assistant and the AI service behind it, and text in a drawing can try to steer an assistant that reads it, so use the link with drawings you trust.
+- Chemweave listens on this computer only. Each time the link is turned on it makes a new secret key and writes it, with the port it listens on, to `live-link.json` in its settings folder, which only your user account can read; the MCP server reads the key from there. Requests from web pages are refused. Any program running as you could read that file and use the link under any name, so allow only assistants you expect, and turn the link off when you aren't using it.
+- In a portable copy, the settings are in its **Chemweave Data** folder: set the environment variable `CHEMWEAVE_LIVE_FILE` to the full path of `live-link.json` there, in the MCP server's settings, so it can find the app. Don't turn the link on in a portable copy kept on a shared drive, where other people can read that folder.

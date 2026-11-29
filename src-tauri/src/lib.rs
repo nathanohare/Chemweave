@@ -7,6 +7,7 @@ mod clipboard;
 mod file_types;
 mod folders;
 mod keep;
+mod live;
 #[cfg(target_os = "macos")]
 mod mac_quit;
 mod ole;
@@ -656,6 +657,8 @@ pub fn run() {
             portable_info,
             update_check,
             portable_install_update,
+            live::live_set,
+            live::live_reply,
             keep::keep_folder,
             keep::keep_put,
             keep::keep_get,
@@ -714,6 +717,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running Chemweave")
         .run(|_app, _event| {
+            if matches!(_event, tauri::RunEvent::Exit) {
+                live::stop(_app);
+            }
             // macOS hands over files opened from Finder as an event, not on the command line
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {

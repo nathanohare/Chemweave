@@ -10,6 +10,7 @@ import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, wr
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { picturePng, checkColor, type PngOptions } from './png';
 import { recordPicture } from '../render/picture';
+import { callApp } from './live';
 
 /** The protocol versions this server speaks, newest first. */
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -105,6 +106,33 @@ function outFormat(args: Record<string, unknown>, output: string): OutFormat {
   if (!byName) throw new Error(`The format can't be told from ${output}; give "format".`);
   return byName;
 }
+
+/** The assistant using this server, as its client names itself, shown in Chemweave's window when it asks to connect. */
+let client = '';
+
+/** Names for clients that give only a short id. */
+const CLIENT_NAMES: Record<string, string> = { 'claude-ai': 'Claude Desktop', 'claude-code': 'Claude Code' };
+
+/** The client's name from an initialize request's clientInfo. */
+export function clientName(info: unknown): string {
+  if (!isObject(info)) return '';
+  const name = typeof info.name === 'string' ? info.name.trim() : '';
+  const title = typeof info.title === 'string' ? info.title.trim() : '';
+  return title || CLIENT_NAMES[name] || name;
+}
+
+/** One request to the open Chemweave window (src/cli/live.ts), saying which assistant sends it. */
+const app = (call: Record<string, unknown>) => callApp({ client: client || 'An AI assistant', ...call });
+
+const TAB_PROP = { tab: { type: ['string', 'integer'], description: 'A tab\'s name, or its number from app_list_tabs; leave out for the tab in front.' } };
+
+/** A drawing as CDXML text, to send to the open window. */
+async function cdxmlOf(d: Drawing): Promise<string> {
+  const w = await writeDrawing(d, 'cdxml');
+  return typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data);
+}
+
+const LIVE_NOTE = 'Needs the Chemweave desktop app open with Edit ▸ Settings ▸ Live Link on; the person is asked the first time.';
 
 /** How many drawings read_drawing describes when not told (a big SD file would fill the assistant's context). */
 const READ_LIMIT = 50;
@@ -240,6 +268,86 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'app_list_tabs',
+    title: 'List the tabs open in Chemweave',
+    description: `The tabs open in the Chemweave window: each one's number, name, kind (Canvas, Presentation, Spreadsheet, Document, Design), whether it is in front, has unsaved changes, and can be read with app_read_drawing. ${LIVE_NOTE}`,
+    inputSchema: { type: 'object', properties: {} },
+    async run() {
+      return JSON.stringify((await app({ op: 'tabs' })).tabs ?? [], null, 1);
+    },
+  },
+  {
+    name: 'app_read_drawing',
+    title: 'Read the drawing open in Chemweave',
+    description: `Read the drawing in an open Chemweave tab (the one in front unless "tab" is given): its objects, text and each structure's SMILES, formula, masses, InChI and InChIKey, the structures selected there (front tab only), and a picture of it. Any Canvas tab can be read; a Presentation or Design tab only while in front (its slide or page showing). ${LIVE_NOTE}`,
+    inputSchema: { type: 'object', properties: { ...TAB_PROP, picture: { type: 'boolean', description: 'Show a picture of the drawing too (default true).' } } },
+    async run(args) {
+      const tab = typeof args.tab === 'string' || typeof args.tab === 'number' ? args.tab : undefined;
+      const got = await app({ op: 'read', ...(tab !== undefined ? { tab } : {}) });
+      if (typeof got.cdxml !== 'string') throw new Error('Chemweave sent no drawing.');
+      const name = typeof got.name === 'string' ? got.name : 'drawing';
+      const { drawings } = await readDrawings(`${name.replace(/\.[^.]*$/, '') || 'drawing'}.cdxml`, new TextEncoder().encode(got.cdxml));
+      const d = drawings[0];
+      if (!d) throw new Error(`"${name}" couldn't be read.`);
+      const text = JSON.stringify({ tab: name, kind: got.kind, front: got.front, selected: got.selected ?? [], ...(await describe(d)), text: captionTexts(d.doc) }, null, 1);
+      const picture = args.picture === false ? [] : await view(d);
+      return picture.length ? [{ type: 'text', text }, ...picture] : text;
+    },
+  },
+  {
+    name: 'app_add_structures',
+    title: 'Draw structures in the open Chemweave tab',
+    description: `Draw structures, given as SMILES or chemical names, in the tab in front in Chemweave (a Canvas, slide or Design page), side by side as a paste would be, or in place of the structures selected there ("replace"). It is one Undo step for the person, and the new structures are selected. ${LIVE_NOTE}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        structures: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'SMILES strings or chemical names.' },
+        kind: { type: 'string', enum: ['auto', 'smiles', 'name'], description: 'How to read them: "auto" (default) tries SMILES, then a name.' },
+        replace: { type: 'boolean', description: 'In place of the selected structures: each structure with a selected atom is removed whole (default false: added beside what is there).' },
+      },
+      required: ['structures'],
+    },
+    async run(args) {
+      const list = Array.isArray(args.structures) ? args.structures.filter((s): s is string => typeof s === 'string' && !!s.trim()) : [];
+      if (!list.length) throw new Error('"structures" needs at least one SMILES or name.');
+      const d = await drawingOfMany(list.map((text) => ({ text, kind: kindOf(args) })), 'structures');
+      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true });
+      return [String(got.done ?? 'Done.'), ...d.warnings.map((w) => `Name reader: ${w}`)].join('\n');
+    },
+  },
+  {
+    name: 'app_add_file',
+    title: 'Add a file\'s drawing to the open Chemweave tab',
+    description: `Add the drawing from a file (${IN_EXTENSIONS.join(', ')}), such as a scheme made with draw_structures or convert_file, to the tab in front in Chemweave, or in place of the structures selected there ("replace"). One Undo step for the person. ${LIVE_NOTE}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The file (a full path).' },
+        index: { type: 'integer', minimum: 0, description: 'For a file of several structures: which one, counting from 0 (default 0).' },
+        replace: { type: 'boolean', description: 'In place of the selected structures: each structure with a selected atom is removed whole (default false).' },
+      },
+      required: ['path'],
+    },
+    async run(args) {
+      const path = resolve(str(args, 'path'));
+      const { drawings } = await readDrawings(path, await readInput(path));
+      const i = typeof args.index === 'number' ? Math.floor(args.index) : 0;
+      const d = drawings[i];
+      if (!d) throw new Error(drawings.length ? `${path} holds ${drawings.length} drawing${drawings.length === 1 ? '' : 's'}: "index" goes from 0 to ${drawings.length - 1}.` : `${path} has nothing to add.`);
+      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true });
+      return String(got.done ?? 'Done.');
+    },
+  },
+  {
+    name: 'app_add_text',
+    title: 'Add text to the open Chemweave tab',
+    description: `Add text to the tab in front in Chemweave: a text box on a Canvas, slide or Design page, or after the selection in a Document. One Undo step for the person. ${LIVE_NOTE}`,
+    inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'The text.' } }, required: ['text'] },
+    async run(args) {
+      return String((await app({ op: 'text', text: str(args, 'text') })).done ?? 'Done.');
+    },
+  },
+  {
     name: 'list_formats',
     title: 'List the file formats',
     description: 'The file types Chemweave reads and writes here.',
@@ -269,11 +377,12 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
   switch (msg.method) {
     case 'initialize': {
       const asked = typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '';
+      client = clientName(msg.params?.clientInfo);
       return reply({
         protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'chemweave', title: 'Chemweave', version },
-        instructions: 'Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer: give full paths, since a relative one is taken from the folder the server was started in (in Claude Desktop, not one the user chose). Existing files are only replaced when "overwrite" is true, and a file being read is never replaced.',
+        instructions: 'Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer: give full paths, since a relative one is taken from the folder the server was started in (in Claude Desktop, not one the user chose). Existing files are only replaced when "overwrite" is true, and a file being read is never replaced. The app_ tools work with the Chemweave window the person has open (when its live link is on): read the drawings in its tabs, and add structures, drawings and text to the tab in front, each as one Undo step.',
       });
     }
     case 'ping': return reply({});
