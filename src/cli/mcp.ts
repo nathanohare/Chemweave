@@ -303,7 +303,7 @@ const TOOLS: Tool[] = [
       properties: {
         structures: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'SMILES strings or chemical names.' },
         kind: { type: 'string', enum: ['auto', 'smiles', 'name'], description: 'How to read them: "auto" (default) tries SMILES, then a name.' },
-        replace: { type: 'boolean', description: 'In place of the selected structures (default false: added beside what is there).' },
+        replace: { type: 'boolean', description: 'In place of the selected structures: each structure with a selected atom is removed whole (default false: added beside what is there).' },
       },
       required: ['structures'],
     },
@@ -324,7 +324,7 @@ const TOOLS: Tool[] = [
       properties: {
         path: { type: 'string', description: 'The file (a full path).' },
         index: { type: 'integer', minimum: 0, description: 'For a file of several structures: which one, counting from 0 (default 0).' },
-        replace: { type: 'boolean', description: 'In place of the selected structures (default false).' },
+        replace: { type: 'boolean', description: 'In place of the selected structures: each structure with a selected atom is removed whole (default false).' },
       },
       required: ['path'],
     },

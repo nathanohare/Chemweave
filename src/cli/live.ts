@@ -14,6 +14,9 @@ export const APP_ID = 'io.github.nathanohare.chemillustrator';
 /** How long to wait for the app (it waits up to 120 s for the person to allow an assistant, src-tauri/src/live.rs). */
 const WAIT_MS = 130_000;
 
+/** The largest request the app reads (MAX_BODY in src-tauri/src/live.rs). */
+const MAX_BODY = 16 * 1024 * 1024;
+
 /**
  * Where the app writes live-link.json: its settings folder, as Tauri names it (the system's
  * configuration folder, then the app's identifier), or the file CHEMWEAVE_LIVE_FILE names (for a
@@ -35,9 +38,16 @@ async function linkInfo(file: string): Promise<{ port: number; key: string }> {
   try { text = await readFile(file, 'utf8'); } catch { throw new Error(NOT_ON); }
   let j: unknown;
   try { j = JSON.parse(text); } catch { throw new Error(NOT_ON); }
-  const { port, key } = (j ?? {}) as { port?: unknown; key?: unknown };
+  const { port, key, pid } = (j ?? {}) as { port?: unknown; key?: unknown; pid?: unknown };
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535 || typeof key !== 'string' || !key) throw new Error(NOT_ON);
+  // (a file left by an app that stopped without removing it: nothing is sent to whatever uses that port now)
+  if (typeof pid === 'number' && !running(pid)) throw new Error(NOT_ON);
   return { port, key };
+}
+
+/** Whether a process with this id is running (signal 0 only asks; EPERM means it runs as another user). */
+export function running(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
 }
 
 /** POST one request; the status and the answer's text. */
@@ -59,6 +69,7 @@ function post(port: number, key: string, body: string): Promise<{ status: number
 /** One request to the open app: its answer, or an Error saying why not, in words for the assistant. */
 export async function callApp(call: Record<string, unknown>, file = liveFile()): Promise<Record<string, unknown>> {
   const body = JSON.stringify(call);
+  if (Buffer.byteLength(body) > MAX_BODY) throw new Error('The drawing is too big to send to Chemweave (more than 16 MB as CDXML). Save it to a file and ask the person to open it.');
   // (the key changes each time the link is turned on: read the file again once if it is refused)
   for (let attempt = 0; ; attempt++) {
     const { port, key } = await linkInfo(file);
@@ -67,7 +78,8 @@ export async function callApp(call: Record<string, unknown>, file = liveFile()):
       got = await post(port, key, body);
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
-      if (code === 'ECONNREFUSED' || code === 'ECONNRESET') throw new Error(NOT_ON);
+      if (code === 'ECONNREFUSED') throw new Error(NOT_ON);
+      if (code === 'ECONNRESET' || code === 'EPIPE') throw new Error('Chemweave closed the connection before answering: it may have just closed, or turned the live link off. Try again.');
       if ((e as Error).message === 'timed out') throw new Error('Chemweave didn\'t answer in time. It may be asking the person whether to allow this assistant: ask them to look at the Chemweave window.');
       throw e;
     }

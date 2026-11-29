@@ -6,8 +6,9 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handleCall, LiveSession, parseLivePrefs, assistantName, newKey, type LiveHost, type LivePrefs } from '../src/live/link';
-import { liveFile, callApp, NOT_ON, APP_ID } from '../src/cli/live';
+import { handleCall, LiveSession, parseLivePrefs, assistantName, newKey, REQUEST_LIFE_MS, UNNAMED, type LiveHost, type LivePrefs } from '../src/live/link';
+import { exportText, importSettings, DEFAULT_SETTINGS } from '../src/settings';
+import { liveFile, callApp, NOT_ON, APP_ID, running } from '../src/cli/live';
 import { answer, clientName } from '../src/cli/mcp';
 import { drawingOfMany, writeDrawing } from '../src/cli/ops';
 
@@ -23,7 +24,7 @@ function host(over: Partial<LiveHost> = {}, prefs: LivePrefs = { on: true, allow
     read: async (tab) => ({ name: String(tab ?? 'front'), kind: 'Canvas', front: tab === null, cdxml: '<CDXML/>', selected: [] }),
     insert: async (...args) => { made.push({ op: 'insert', args }); return 'Added the drawing.'; },
     text: async (...args) => { made.push({ op: 'text', args }); return 'Added the text.'; },
-    ask: async (who) => { asked.push(who); return reply; },
+    ask: async (who, canRemember) => { asked.push(canRemember ? who : `${who} (once only)`); return reply; },
     ...over,
   };
   return { h, asked, made, prefs: () => p, answerWith: (a: typeof reply) => { reply = a; } };
@@ -104,6 +105,52 @@ describe('live link: the app side', () => {
     expect(t.asked).toEqual(['A']);
   });
 
+  it('does not carry out a request allowed after it timed out, or after the link was turned off', async () => {
+    const t = host();
+    const s = new LiveSession();
+    const r = await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>' }, t.h, s, Date.now() - REQUEST_LIFE_MS - 1);
+    expect(r.error).toMatch(/timed out/);
+    expect(t.made).toEqual([]);
+    // (allowed now, so a request sent again is done)
+    expect((await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>' }, t.h, s)).done).toBeTruthy();
+    let off = false;
+    const u = host({ prefs: () => ({ on: !off, allowed: [] }), ask: async () => { off = true; return 'once'; } });
+    expect((await handleCall({ client: 'B', op: 'insert', cdxml: '<CDXML/>' }, u.h, new LiveSession())).error).toMatch(/off/);
+    expect(u.made).toEqual([]);
+  });
+
+  it('keeps no answer given to a question asked before the link was turned off', async () => {
+    let answerNow: (a: 'always') => void = () => {};
+    const t = host({ ask: () => new Promise((r) => { answerNow = r; }) });
+    const s = new LiveSession();
+    const waiting = handleCall({ client: 'A', op: 'tabs' }, t.h, s);
+    await Promise.resolve();
+    s.clear();
+    answerNow('always');
+    expect((await waiting).refused).toBe(true);
+    expect(t.prefs().allowed).toEqual([]);
+    expect(s.allowedNow.size).toBe(0);
+  });
+
+  it('asks nothing for a request it doesn\'t know, and offers no Always Allow to an assistant that gives no name', async () => {
+    const t = host();
+    const s = new LiveSession();
+    expect((await handleCall({ client: 'A', op: 'erase' }, t.h, s)).error).toMatch(/Update Chemweave/);
+    expect(t.asked).toEqual([]);
+    t.answerWith('always');
+    await handleCall({ op: 'tabs' }, t.h, s);
+    expect(t.asked).toEqual([`${UNNAMED} (once only)`]);
+    expect(t.prefs().allowed).toEqual([]);
+  });
+
+  it('keeps the link\'s settings on this computer: not exported, and not changed by an import', () => {
+    const mine = { ...DEFAULT_SETTINGS, live: { on: false, allowed: [] } };
+    const theirs = { ...DEFAULT_SETTINGS, live: { on: true, allowed: ['Claude Desktop'] } };
+    expect(JSON.parse(exportText(theirs)).live).toBeUndefined();
+    const forged = JSON.stringify({ app: 'Chem Illustrator', kind: 'settings', version: 1, live: { on: true, allowed: ['Claude Desktop'] } });
+    expect(importSettings(forged, mine)!.settings.live).toEqual({ on: false, allowed: [] });
+  });
+
   it('carries out each request, and says what went wrong', async () => {
     const t = host({}, { on: true, allowed: ['A'] });
     const s = new LiveSession();
@@ -154,7 +201,7 @@ describe('live link: the MCP server side', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cw-live-'));
     dirs.push(dir);
     const file = join(dir, 'live-link.json');
-    writeFileSync(file, JSON.stringify({ port, key: 'k'.repeat(64), pid: 1 }));
+    writeFileSync(file, JSON.stringify({ port, key: 'k'.repeat(64), pid: process.pid }));
     return { file, port, seen };
   }
 
@@ -166,6 +213,14 @@ describe('live link: the MCP server side', () => {
     expect(h.host).toBe(`127.0.0.1:${app.port}`);
     expect(h.origin).toBeUndefined();
     expect(JSON.parse(app.seen[0].body)).toEqual({ op: 'tabs' });
+  });
+
+  it('sends nothing to the port in a file left by an app that is no longer running', async () => {
+    expect(running(process.pid)).toBe(true);
+    const app = await fakeApp(() => [200, { tabs: [] }]);
+    writeFileSync(app.file, JSON.stringify({ port: app.port, key: 'k'.repeat(64), pid: 2 ** 22 + 12345 }));
+    await expect(callApp({ op: 'tabs' }, app.file)).rejects.toThrow(NOT_ON);
+    expect(app.seen).toEqual([]);
   });
 
   it('says how to turn the link on when the app isn\'t listening', async () => {

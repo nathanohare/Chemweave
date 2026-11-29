@@ -550,7 +550,7 @@ export function settingsText(s: Settings): string {
 }
 
 /** Settings that belong to this computer: left out of an export, and kept as they are by an import. */
-export const THIS_COMPUTER = ['recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'welcomed', 'welcomeOff'] as const;
+export const THIS_COMPUTER = ['live', 'recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'welcomed', 'welcomeOff'] as const;
 
 /**
  * Every setting in one file to keep or take to another computer (Edit > Settings File > Export Settings): keys,

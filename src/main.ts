@@ -3546,6 +3546,8 @@ const drawingShowing = (t: Tab) => t === ws.active ? t.mode === 'drawing' || t.m
 
 /** A tab's drawing, when it has one the link can read: a Canvas tab's, or the slide or page in front. */
 function liveDoc(t: Tab): Doc | null {
+  // (the drawing beside a document, while a structure for it is drawn in its place: Workspace.docOf)
+  if (t === ws.pane && t !== ws.active && ws.aside) return ws.aside;
   if (drawingShowing(t)) return doc;
   return t.mode === 'drawing' ? t.stash : null;
 }
@@ -3560,6 +3562,10 @@ function liveTab(which: string | number | null): Tab {
 /** The front tab, when what it shows can be added to; else why not. */
 function liveFront(): Tab {
   const t = ws.active;
+  // (never in the middle of something the person is doing: it would join their step of Undo, or land under a window)
+  if (shows?.presenter.running) throw new Error('A slide show is running in Chemweave. Try again when it has ended.');
+  if (document.querySelector('dialog[open]')) throw new Error('Chemweave has a window open (the person may be answering a question or changing settings). Try again in a moment.');
+  if (doc.editing || editor.dragging || editor.typing) throw new Error('The person is in the middle of an edit in Chemweave (dragging or typing). Try again in a moment.');
   if (t.mode === 'drawing' || t.mode === 'slides' || t.mode === 'design') return t;
   throw new Error(`The tab in front, "${t.name}", is a ${MODE_NAMES[t.mode]}: drawings can be added only to a Canvas, a slide or a Design page. Ask the person to bring one to the front.`);
 }
@@ -3572,24 +3578,26 @@ const liveHost: LiveHost = {
     const t = liveTab(which);
     const d = liveDoc(t);
     if (!d) throw new Error(`"${t.name}" is a ${MODE_NAMES[t.mode]}${t === ws.active ? '' : ' in the background'}: only Canvas tabs, and the slide or page in front, can be read.`);
+    // (written before anything is awaited, while `d` still holds this tab's drawing)
+    const cdxml = writeCdxml(d, { name: t.name, textMeasure: measureText });
+    const mols = d === doc && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
     const selected: string[] = [];
-    if (d === doc && editor.sel.atoms.size && chem.ready) {
-      for (const f of chosenStructures()) {
-        const ex = toMolfile(doc, f, '');
-        const smi = ex.generic.length ? null : await chem.molToSmiles(ex.molblock).catch(() => null);
-        if (smi) selected.push(smi);
-      }
-    }
-    return { name: t.name, kind: MODE_NAMES[t.mode], front: t === ws.active, cdxml: writeCdxml(d, { name: t.name, textMeasure: measureText }), selected };
+    if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
+    return { name: t.name, kind: MODE_NAMES[t.mode], front: t === ws.active, cdxml, selected };
   },
   insert: async (cdxml, replace, who) => {
     const t = liveFront();
     let src: Doc;
     try { src = readCdxml(cdxml).doc; } catch (e) { throw new Error(`The drawing couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
     if (isEmpty(src)) throw new Error('The drawing to add is empty.');
-    finishTyping();
     const deck = deckNow();
     fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    // a scheme too big for the slide's content area is made smaller to fit it, as a paste is
+    const area = slideContentArea(), b = src.bounds(), L = typicalBondLength(src);
+    if (area && b && L) {
+      const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
+      if (k < 0.999) fitPasted(src, doc.style, L * k);
+    }
     // (in place of the selected structures, centred where they were; else where a paste goes)
     const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
     const old = frags.flatMap((f) => [...f]);
@@ -3598,13 +3606,20 @@ const liveHost: LiveHost = {
       const xs = old.map((id) => doc.atoms.get(id)!.x), ys = old.map((id) => doc.atoms.get(id)!.y);
       at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
     }
-    doc.edit(`${old.length ? 'Replace' : 'Add'} (${who})`, () => {
+    // (one step of Undo; anything that fails on the way is taken back whole)
+    doc.begin(`${old.length ? 'Replace' : 'Add'} (${who})`);
+    try {
       for (const id of old) doc.removeAtom(id);
       editor.sel = insertDrawing(doc, src, at);
       if (!old.length) editor.placeClear(placingPage());
-    });
+      doc.commit();
+    } catch (e) {
+      doc.abandon();
+      editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      editor.changed();
+      throw new Error(`The drawing couldn't be added: ${e instanceof Error ? e.message : String(e)}`);
+    }
     editor.changed();
-    await keepPasteInside();
     flash(`${who} changed the drawing. Ctrl+Z undoes it.`, 6000);
     return `${old.length ? (frags.length > 1 ? `Replaced the ${frags.length} selected structures` : 'Replaced the selected structure') : 'Added the drawing'} in "${t.name}" (selected there; one Undo step).`;
   },
@@ -3614,14 +3629,19 @@ const liveHost: LiveHost = {
       if (!docMode?.writeText(text, false)) throw new Error('The document can\'t be typed in now (it may be in Read Mode).');
     } else {
       liveFront();
+      const before = doc.topStep;
       await pasteText(text, undefined, true);
+      if (doc.topStep === before) throw new Error('The text was not added (the drawing in front changed while it was being added). Try again.');
     }
     flash(`${who} changed the ${t.mode === 'document' ? 'document' : 'drawing'}. Ctrl+Z undoes it.`, 6000);
     return `Added the text in "${t.name}".`;
   },
-  ask: async (who) => {
-    const i = await chooseButtons('Live Link', `${who} wants to use Chemweave: to read your open drawings and add to the one in front. Each change it makes is one Undo step. Turn this off in Edit ▸ Settings ▸ Live Link.`, ['Allow This Time', 'Always Allow', 'Don’t Allow'], 0);
-    return i === 0 ? 'once' : i === 1 ? 'always' : i === 2 ? 'deny' : 'closed';
+  ask: async (who, canRemember) => {
+    // (Don’t Allow is the button Enter picks, so a key pressed while typing elsewhere allows nothing)
+    const labels = canRemember ? ['Allow This Time', 'Always Allow', 'Don’t Allow'] : ['Allow This Time', 'Don’t Allow'];
+    const i = await chooseButtons('Live Link', `A program on this computer that calls itself “${who}” wants to use Chemweave: to read your open drawings and add to the one in front. Each change it makes is one Undo step. Turn this off in Edit ▸ Settings ▸ Live Link.`, labels, labels.length - 1);
+    const a = labels[i];
+    return a === 'Allow This Time' ? 'once' : a === 'Always Allow' ? 'always' : i >= 0 ? 'deny' : 'closed';
   },
 };
 const liveLink = new LiveLink(liveHost);
@@ -3631,13 +3651,13 @@ async function liveSettings(): Promise<void> {
   const r = await ask('Live Link', [
     { name: 'on', label: 'Let AI assistants on this computer use the open window', type: 'checkbox', value: String(livePrefs.on),
       help: 'For Claude Desktop or Claude Code with Chemweave\'s MCP server (see Command line and AI assistants in the user guide). Chemweave listens on this computer only, with a secret key that changes each time it starts, and asks the first time each assistant connects.' },
-    ...(livePrefs.allowed.length ? [{ name: 'forget', label: `Ask again before these connect: ${livePrefs.allowed.join(', ')}`, type: 'checkbox' as const, value: 'false',
-      help: 'They were given Always Allow.' }] : []),
-  ], { ok: 'Save', note: 'An assistant can list your open tabs, read the drawing in any Canvas tab, and add structures, drawings and text to the tab in front, where you can see them. Each change is one Undo step.' });
+    ...(livePrefs.allowed.length ? [{ name: 'h', label: 'Always allowed (untick to be asked again)', value: '', type: 'heading' as const }] : []),
+    ...livePrefs.allowed.map((who, i) => ({ name: `allowed${i}`, label: who, type: 'checkbox' as const, value: 'true' })),
+  ], { ok: 'Save', note: 'An assistant can list your open tabs, read the drawing in any Canvas tab, and add structures, drawings and text to the tab in front, where you can see them. Each change is one Undo step. Assistants are known by the name they give, which Chemweave can\'t check.' });
   if (!r) return;
-  livePrefs = { on: r.on === 'true', allowed: r.forget === 'true' ? [] : livePrefs.allowed };
+  livePrefs = { on: r.on === 'true', allowed: livePrefs.allowed.filter((_, i) => r[`allowed${i}`] === 'true') };
   storeSettings();
-  const problem = await liveLink.apply(livePrefs.on);
+  const problem = await liveLink.apply(livePrefs.on && !iPadApp);
   if (problem) flash(problem, 8000);
 }
 
@@ -14796,7 +14816,7 @@ function applySettings(s: Settings): void {
   aiPrefs = s.ai;
   showAssistantMenu();
   livePrefs = s.live;
-  void liveLink.apply(livePrefs.on).then((problem) => { if (problem) flash(problem, 8000); });
+  void liveLink.apply(livePrefs.on && !iPadApp).then((problem) => { if (problem) flash(problem, 8000); });
   docRead.convertChemDraw = s.convertChemDraw;
   officeStructures = { ...s.officeStructures };
   keepDrawingInPictures = s.pictureDrawing;
@@ -18152,7 +18172,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   { id: 'dark', group: 'Appearance', title: 'Reading Mode', words: 'reading mode dark page dark mode night paper ink graphite slate appearance colors', open: darkColours },
   { id: 'online', group: 'Files and Online', title: 'Online', words: 'pubchem internet names lookup updates check version privacy stable latest channel beta', open: onlinePreferences },
   { id: 'ai', group: 'Files and Online', title: 'AI Model', words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model link connect', open: () => aiSettings() },
-  ...LiveLink.available ? [{ id: 'live', group: 'Files and Online', title: 'Live Link', words: 'live link mcp model context protocol claude desktop claude code assistant agent command line extension connect open window allow', open: liveSettings }] : [],
+  ...LiveLink.available && !iPadApp ? [{ id: 'live', group: 'Files and Online', title: 'Live Link', words: 'live link mcp model context protocol claude desktop claude code assistant agent command line extension connect open window allow', open: liveSettings }] : [],
   { id: 'files', group: 'Files and Online', actions: true, title: APPS_PAGE_TITLE, words: 'file types open with default app apps system computer device other programs explorer finder associations cdxml cdx mol sdf docx pptx xlsx double-click word powerpoint excel objects ole make figures offer documents', open: () => fileTypesPage(fileTypesHost) },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing

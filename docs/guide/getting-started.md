@@ -301,6 +301,7 @@ Presentations, spreadsheets, documents and designs save in their own formats; se
 | **Color Palettes**, **Mode Colors**, **Reading Mode** | Your rows of colors, the color of each tab type, and Reading Mode's colors. |
 | **Online** | Looking up names on PubChem (sends the name typed to PubChem; clear it to keep everything on your computer) and the update check and whether to get Stable or Latest updates (desktop app only). |
 | **AI Model** | The AI model the Assistant uses, and its key or link (off until you set one; see [The Assistant](#the-assistant-every-mode-ctrl)). |
+| **Live Link** (desktop app) | Lets an AI assistant on this computer, such as Claude Desktop or Claude Code, read your open drawings and add to the one in front (off until you turn it on), and the assistants you have always allowed (see [Command line and AI assistants](command-line.md#live-link-the-assistant-and-the-open-window)). |
 | **Apps and System** | Which file types Chemweave is offered for under **Open with** in Explorer, and a button to Windows' Default apps page (see [Files and sharing](files-and-sharing.md#opening-files-from-explorer-or-finder-desktop-app)); drawings in Word, PowerPoint and Excel opening here; and the offer to make structures figures when a document is opened. |
 
 Your preferences, keyboard shortcuts, own templates, abbreviations, palettes and toolbox layout are kept in a small settings file, `settings.json`. **Edit ▸ Keyboard Shortcuts…** shows where it is on your computer.

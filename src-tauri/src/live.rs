@@ -11,16 +11,21 @@
 // page), and anything over MAX_BODY. Plain HTTP/1.1, one request per connection.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
 
 /// The largest request read (a drawing sent in as CDXML is well under this).
 const MAX_BODY: usize = 16 * 1024 * 1024;
+/// The longest request line or header line, and all the headers together.
+const MAX_LINE: u64 = 8 * 1024;
+const MAX_HEAD: usize = 64 * 1024;
+/// The most connections served at once (the MCP server sends one request at a time).
+const MAX_OPEN: usize = 8;
 /// How long the page has to answer one request (a picture of a big drawing takes a few seconds).
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
 
@@ -30,6 +35,8 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 /// Bumped each time the link is turned off or on again, so an old listener stops.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static ON: AtomicBool = AtomicBool::new(false);
+/// Connections being served now.
+static OPEN: AtomicUsize = AtomicUsize::new(0);
 
 /// The file that tells the MCP server where the app listens.
 fn link_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -41,12 +48,15 @@ fn link_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("live-link.json"))
 }
 
-/// Write a file only this user can read (on Windows the settings folder is already the user's own).
+/// Write a file only this user can read (on Windows the settings folder in AppData is already the
+/// user's own; a portable copy's folder is as private as the place it is kept). Written beside it
+/// first and then renamed, so the MCP server never reads half a file.
 fn write_private(path: &PathBuf, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let _ = std::fs::remove_file(path);
+    let part = path.with_extension("json.part");
+    let _ = std::fs::remove_file(&part);
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
@@ -54,17 +64,22 @@ fn write_private(path: &PathBuf, text: &str) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    let mut f = o.open(path).map_err(|e| e.to_string())?;
-    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+    let written = o.open(&part).and_then(|mut f| f.write_all(text.as_bytes())).and_then(|_| std::fs::rename(&part, path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 /// Turn the link on with this key (made by the page, 32 random bytes as hex), or off with none.
 /// Returns the port while on.
 #[tauri::command]
 pub fn live_set(app: tauri::AppHandle, key: Option<String>) -> Result<Option<u16>, String> {
-    let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let file = link_file(&app)?;
     let Some(key) = key else {
+        // (also run at start with the link off, so a file left by a crash is removed)
+        GENERATION.fetch_add(1, Ordering::SeqCst);
         ON.store(false, Ordering::SeqCst);
         let _ = std::fs::remove_file(&file);
         return Ok(None);
@@ -72,19 +87,33 @@ pub fn live_set(app: tauri::AppHandle, key: Option<String>) -> Result<Option<u16
     if key.len() < 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("The key must be at least 32 hex digits".into());
     }
+    // (everything that can fail is done before the old listener is stopped and the file replaced)
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("Couldn't listen: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    write_private(&file, &serde_json::json!({ "port": port, "key": key, "pid": std::process::id() }).to_string())?;
-    ON.store(true, Ordering::SeqCst);
     // (accept with a short timeout, so turning the link off stops this thread soon)
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Err(e) = write_private(&file, &serde_json::json!({ "port": port, "key": key, "pid": std::process::id() }).to_string()) {
+        ON.store(false, Ordering::SeqCst);
+        let _ = std::fs::remove_file(&file);
+        return Err(e);
+    }
+    ON.store(true, Ordering::SeqCst);
     std::thread::spawn(move || {
         while GENERATION.load(Ordering::SeqCst) == gen {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    // (more at once than an MCP server sends are closed at once, so they can't use up threads)
+                    if OPEN.fetch_add(1, Ordering::SeqCst) >= MAX_OPEN {
+                        OPEN.fetch_sub(1, Ordering::SeqCst);
+                        continue;
+                    }
                     let app = app.clone();
                     let key = key.clone();
-                    std::thread::spawn(move || serve(app, stream, &key, port));
+                    std::thread::spawn(move || {
+                        serve(app, stream, &key, port);
+                        OPEN.fetch_sub(1, Ordering::SeqCst);
+                    });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
@@ -126,10 +155,19 @@ impl Request {
     }
 }
 
-/// Read one HTTP/1.1 request (headers, then a body of Content-Length bytes).
-pub(crate) fn read_request(r: &mut impl BufRead) -> Result<Request, String> {
+/// One line, at most MAX_LINE bytes (a longer one is refused before it is all read).
+fn read_line_capped(r: &mut impl BufRead, out: &mut String) -> Result<usize, String> {
+    let n = r.by_ref().take(MAX_LINE).read_line(out).map_err(|e| e.to_string())?;
+    if n as u64 == MAX_LINE && !out.ends_with('\n') {
+        return Err("line too long".into());
+    }
+    Ok(n)
+}
+
+/// Read the request line and headers of one HTTP/1.1 request (the body is read after the key is checked).
+pub(crate) fn read_head(r: &mut impl BufRead) -> Result<Request, String> {
     let mut line = String::new();
-    r.read_line(&mut line).map_err(|e| e.to_string())?;
+    read_line_capped(r, &mut line)?;
     let mut parts = line.split_whitespace();
     let method = parts.next().ok_or("empty request")?.to_string();
     let path = parts.next().ok_or("no path")?.to_string();
@@ -137,9 +175,9 @@ pub(crate) fn read_request(r: &mut impl BufRead) -> Result<Request, String> {
     let mut size = 0usize;
     loop {
         let mut h = String::new();
-        let n = r.read_line(&mut h).map_err(|e| e.to_string())?;
+        let n = read_line_capped(r, &mut h)?;
         size += n;
-        if n == 0 || size > 64 * 1024 {
+        if n == 0 || size > MAX_HEAD {
             return Err("bad headers".into());
         }
         let h = h.trim_end();
@@ -149,13 +187,26 @@ pub(crate) fn read_request(r: &mut impl BufRead) -> Result<Request, String> {
         let (k, v) = h.split_once(':').ok_or("bad header")?;
         headers.push((k.trim().to_string(), v.trim().to_string()));
     }
-    let len: usize = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-length")).map(|(_, v)| v.parse().unwrap_or(usize::MAX)).unwrap_or(0);
+    Ok(Request { method, path, headers, body: Vec::new() })
+}
+
+/// Read the body of a request whose head was read (Content-Length bytes, at most MAX_BODY).
+pub(crate) fn read_body(r: &mut impl BufRead, q: &mut Request) -> Result<(), String> {
+    let len: usize = q.header("content-length").map(|v| v.parse().unwrap_or(usize::MAX)).unwrap_or(0);
     if len > MAX_BODY {
         return Err("too big".into());
     }
     let mut body = vec![0; len];
     r.read_exact(&mut body).map_err(|e| e.to_string())?;
-    Ok(Request { method, path, headers, body })
+    q.body = body;
+    Ok(())
+}
+
+#[cfg(test)]
+fn read_request(r: &mut impl BufRead) -> Result<Request, String> {
+    let mut q = read_head(r)?;
+    read_body(r, &mut q)?;
+    Ok(q)
 }
 
 /// Why a request is refused (None: it may go to the page).
@@ -187,14 +238,19 @@ fn respond(s: &mut TcpStream, status: u16, body: &str) {
 fn serve(app: tauri::AppHandle, mut stream: TcpStream, key: &str, port: u16) {
     use tauri::Emitter;
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let Ok(clone) = stream.try_clone() else { return };
-    let q = match read_request(&mut BufReader::new(clone)) {
+    let mut reader = BufReader::new(clone);
+    // (the key is checked from the headers before any body is read)
+    let mut q = match read_head(&mut reader) {
         Ok(q) => q,
         Err(e) => return respond(&mut stream, 400, &serde_json::json!({ "error": e }).to_string()),
     };
     if let Some((status, why)) = refusal(&q, key, port) {
         return respond(&mut stream, status, &serde_json::json!({ "error": why }).to_string());
+    }
+    if let Err(e) = read_body(&mut reader, &mut q) {
+        return respond(&mut stream, 400, &serde_json::json!({ "error": e }).to_string());
     }
     let Ok(call) = serde_json::from_slice::<serde_json::Value>(&q.body) else {
         return respond(&mut stream, 400, "{\"error\":\"not JSON\"}");
@@ -202,7 +258,8 @@ fn serve(app: tauri::AppHandle, mut stream: TcpStream, key: &str, port: u16) {
     let id = NEXT.fetch_add(1, Ordering::SeqCst);
     let (tx, rx) = channel();
     WAITING.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, tx);
-    let _ = app.emit("live-request", serde_json::json!({ "id": id, "call": call }));
+    // (to the main window only: the audience window of a slide show has no business with it)
+    let _ = app.emit_to("main", "live-request", serde_json::json!({ "id": id, "call": call }));
     match rx.recv_timeout(ANSWER_WAIT) {
         Ok(answer) => respond(&mut stream, 200, &answer),
         Err(_) => {
@@ -241,6 +298,25 @@ mod tests {
         assert_eq!(refusal(&req(wrong), &key, 5000).map(|r| r.0), Some(401));
         let none = "POST /call HTTP/1.1\r\nHost: 127.0.0.1:5000\r\nContent-Length: 0\r\n\r\n";
         assert_eq!(refusal(&req(none), &key, 5000).map(|r| r.0), Some(401));
+    }
+
+    #[test]
+    fn refuses_a_line_too_long_before_reading_it_all() {
+        let long = format!("POST /{} HTTP/1.1\r\n\r\n", "a".repeat(MAX_LINE as usize * 4));
+        assert!(read_head(&mut std::io::Cursor::new(long.into_bytes())).is_err());
+        let header = format!("POST /call HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(MAX_LINE as usize * 4));
+        assert!(read_head(&mut std::io::Cursor::new(header.into_bytes())).is_err());
+    }
+
+    #[test]
+    fn reads_no_body_before_the_head_is_checked() {
+        let text = "POST /call HTTP/1.1\r\nHost: 127.0.0.1:5000\r\nContent-Length: 5\r\n\r\nhello";
+        let mut c = std::io::Cursor::new(text.as_bytes().to_vec());
+        let mut q = read_head(&mut c).unwrap();
+        assert!(q.body.is_empty());
+        assert_eq!(refusal(&q, &"ab".repeat(32), 5000).map(|r| r.0), Some(401));
+        read_body(&mut c, &mut q).unwrap();
+        assert_eq!(q.body, b"hello");
     }
 
     #[test]
