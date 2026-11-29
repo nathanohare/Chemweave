@@ -14,6 +14,7 @@
     ]
   },
   "bundle": {
+    "category": "Education",
     "linux": {
       "deb": {
         "files": {
@@ -111,7 +112,7 @@
           "ket"
         ],
         "name": "Ketcher drawing",
-        "mimeType": "application/json",
+        "mimeType": "chemical/x-ket",
         "role": "Editor",
         "rank": "Alternate"
       },
