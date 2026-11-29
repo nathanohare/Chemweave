@@ -1,0 +1,1 @@
+Under the hood: Only the staging branch can merge into main: a pull request into main from any other branch fails a required check and is moved to staging, while repository admins can still bypass it on purpose.

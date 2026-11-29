@@ -1,0 +1,68 @@
+name: Main from staging
+
+# Only staging merges into main (the maintainer, 2026-11-29, after two feature pull requests were
+# merged straight into main by mistake). Every change goes feature -> staging -> main.
+#
+# The "staging only" job passes on a pull request into main whose branch is this repository's
+# staging, and fails on any other. The "main from staging" ruleset on main (Settings > Rules)
+# makes it a required check, so GitHub won't merge such a pull request, and auto-merge never
+# fires on one. Repository admins are on that ruleset's bypass list: to merge a small fix
+# straight into main on purpose, tick "Merge without waiting for requirements to be met (bypass
+# rules)". GitHub Actions is on it too, for the CHANGELOG.md commit desktop.yml pushes to main.
+#
+# Bypass also lets an admin's account merge through the API without ticking anything, and the
+# project's agents work through the maintainer's account. So when such a pull request is first
+# opened, this job also moves it to staging, with a comment, and then passes (it no longer goes
+# into main). Moving the base back to main by hand is left alone: the job then fails, and the
+# merge needs the bypass box.
+on:
+  pull_request:
+    branches: [main]
+    # edited: the base was changed to main after the pull request was opened
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-from-staging-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  staging-only:
+    name: staging only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write # to move a pull request that was opened into main over to staging
+    env:
+      HEAD_REF: ${{ github.head_ref }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      ACTION: ${{ github.event.action }}
+      PR: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # only the retry script (Node's own modules, so no npm ci)
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/retry.mjs
+          sparse-checkout-cone-mode: false
+      - name: Only staging merges into main
+        run: |
+          if [ "$HEAD_REF" = staging ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+            echo "From staging: this pull request may merge into main."
+            exit 0
+          fi
+          from="$HEAD_REF"
+          [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] || from="$HEAD_REPO:$HEAD_REF"
+          if [ "$ACTION" = opened ] || [ "$ACTION" = reopened ]; then
+            # a pull request from a fork gets a read-only token, so this can fail; it then stays red
+            if node scripts/retry.mjs -- gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f base=staging --silent; then
+              node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --silent -f body="Moved to **staging**: every change goes into staging first, and only staging merges into main (\`.github/workflows/main-from-staging.yml\`). To merge this straight into main on purpose, change the base back to main and merge with the bypass box ticked." || true
+              echo "Moved from main to staging."
+              exit 0
+            fi
+          fi
+          echo "::error::Only staging merges into main; this pull request is from $from. Change its base to staging (or, for a deliberate fix straight into main, a repository admin merges it with the bypass box ticked)."
+          exit 1

@@ -12,6 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { parseArgs, run } from '../scripts/retry.mjs';
 import { readFileSync, readdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 
 const DIR = '.github/workflows';
@@ -134,6 +135,75 @@ describe('main-only workflows are tried on their pull request without publishing
     const src = text('workflow-lint.yml');
     expect(src).toContain("paths: ['.github/workflows/**']");
     expect(src).toMatch(/uses: docker:\/\/rhysd\/actionlint:\d+\.\d+\.\d+/);
+  });
+});
+
+describe('only staging merges into main (main-from-staging.yml)', () => {
+  const src = text('main-from-staging.yml');
+  // the step's script: the lines under "run: |", without their indent
+  const lines = src.split('\n');
+  const at = lines.findIndex((l) => /^\s+run: \|$/.test(l));
+  const indent = lines[at + 1].match(/^\s*/)![0].length;
+  const body: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (l.trim() && l.match(/^\s*/)![0].length < indent) break;
+    body.push(l.slice(indent));
+  }
+  const script = body.join('\n');
+
+  /** Runs the step's script with a stand-in `node` that logs each call and exits with `nodeExit`. */
+  function check(env: Record<string, string>, nodeExit = 0) {
+    const dir = mkdtempSync(join(tmpdir(), 'main-from-staging-'));
+    const log = join(dir, 'calls.log');
+    writeFileSync(join(dir, 'node'), `#!/bin/sh\necho "$*" >> "${log}"\nexit ${nodeExit}\n`, { mode: 0o755 });
+    const r = spawnSync('bash', ['-e', '-c', script], {
+      env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app', PR: '7', ...env },
+      encoding: 'utf8',
+    });
+    let calls = '';
+    try { calls = readFileSync(log, 'utf8'); } catch { /* no calls */ }
+    return { code: r.status, out: r.stdout, calls };
+  }
+
+  it('is a required-check-shaped job on pull requests into main', () => {
+    expect(src).toMatch(/pull_request:\n\s+branches: \[main\]\n(\s+#.*\n)*\s+types: \[opened, reopened, synchronize, edited\]/);
+    // the ruleset on main requires the check by this name
+    expect(src).toMatch(/\n    name: staging only\n/);
+    // the head branch reaches the script through env, never pasted into it
+    expect(script).not.toContain('${{');
+  });
+
+  it('passes a pull request from this repository\'s staging', () => {
+    const r = check({ HEAD_REF: 'staging', HEAD_REPO: 'owner/app', ACTION: 'synchronize' });
+    expect(r.code).toBe(0);
+    expect(r.calls).toBe('');
+  });
+
+  it('fails a staging branch from a fork', () => {
+    const r = check({ HEAD_REF: 'staging', HEAD_REPO: 'someone/app', ACTION: 'synchronize' });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('someone/app:staging');
+  });
+
+  it('moves a newly opened pull request from another branch to staging, comments, and passes', () => {
+    const r = check({ HEAD_REF: 'feature', HEAD_REPO: 'owner/app', ACTION: 'opened' });
+    expect(r.code).toBe(0);
+    expect(r.calls).toMatch(/gh api -X PATCH repos\/owner\/app\/pulls\/7 -f base=staging/);
+    expect(r.calls).toMatch(/repos\/owner\/app\/issues\/7\/comments/);
+  });
+
+  it('stays red when the move is refused (a fork\'s read-only token)', () => {
+    const r = check({ HEAD_REF: 'feature', HEAD_REPO: 'owner/app', ACTION: 'reopened' }, 1);
+    expect(r.code).toBe(1);
+    expect(r.calls).not.toMatch(/comments/);
+  });
+
+  it('leaves a base moved back to main by hand, and fails, so the merge needs the bypass box', () => {
+    for (const ACTION of ['edited', 'synchronize']) {
+      const r = check({ HEAD_REF: 'feature', HEAD_REPO: 'owner/app', ACTION });
+      expect(r.code, ACTION).toBe(1);
+      expect(r.calls, ACTION).toBe('');
+    }
   });
 });
 
