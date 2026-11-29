@@ -11,7 +11,7 @@
     <icon name="application-x-chemweave-si"/>
     <glob pattern="*.chemsi"/>
   </mime-type>
-  <!-- The chemistry formats the app opens (fileAssociations in tauri.conf.json). Common Linux
+  <!-- The chemistry formats the app opens (fileAssociations in tauri.linux.conf.json). Common Linux
        systems don't define these types, so without them a .cdxml is just XML and a .mol plain
        text, and the file manager never offers Chemweave for them. -->
   <mime-type type="chemical/x-cdxml">
@@ -49,5 +49,10 @@
     <comment>Chemical Markup Language file</comment>
     <sub-class-of type="application/xml"/>
     <glob pattern="*.cml"/>
+  </mime-type>
+  <mime-type type="chemical/x-ket">
+    <comment>Ketcher drawing</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.ket"/>
   </mime-type>
 </mime-info>

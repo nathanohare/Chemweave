@@ -98,7 +98,7 @@
           "ket"
         ],
         "name": "Ketcher drawing",
-        "mimeType": "application/json",
+        "mimeType": "chemical/x-ket",
         "role": "Editor",
         "rank": "Alternate"
       },

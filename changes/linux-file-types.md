@@ -1,1 +1,1 @@
-Fixed: Linux: file managers now recognize ChemDraw (.cdxml, .cdx), Molfile, SD, RXN, Marvin and CML files and offer Chemweave to open them, and Chemweave is listed under Education in the applications menu.
+Fixed: Linux: file managers now recognize ChemDraw (.cdxml, .cdx), Molfile, SD, RXN, Marvin, CML and Ketcher (.ket) files and offer Chemweave to open them, and Chemweave is listed under Education in the applications menu.
