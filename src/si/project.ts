@@ -24,7 +24,7 @@ import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFil
 import { checkIds, type IdReport } from './compound-ids';
 import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayout } from './spectra';
 import { newProjectStyleLooks, SI_STYLES_FILE, styleLooksJson } from './si-styles';
-import { EDIT_KEY, pictureEditOf } from './picture-edit';
+import { EDIT_KEY, isPlain, pictureEditOf } from './picture-edit';
 import { compoundAnchor, emptyFlagFile, FLAGS_FILE, flagFileJson, flagRecord, newFlagId, noteAnchor, parseAnchor, parseFlagFile, sectionAnchor, threadOf, type FlagFile, type FlagRecord, type FlagThread } from './flag-threads';
 
 /** A flag or comment as the project lists it (`isFlag` false: a comment only). */
@@ -1069,17 +1069,24 @@ export class SiProject {
   }
 
   /**
-   * An edited picture of a figure's (Crop, Rotate) written into the text's images/: over the
-   * figure's own copy (`copy`, from its last edit) when it has one, else as `name`, or under a name
-   * no picture there has, so a picture of the person's own (or another figure's copy) is never
-   * written over. Never over the original.
+   * An older project's edited copy of a figure's picture (Crop and Rotate once saved one beside
+   * the original, "<name> (edited).png") moved to the Trash once the figure shows its original again.
+   * Only a file in the text's images/ that is not the original and that no other figure of the
+   * text, and nothing in its text, shows or names.
    */
-  async writeEditedPicture(folder: string, name: string, bytes: Uint8Array, copy: string | undefined, original: string): Promise<string> {
+  async removeEditedCopy(owner: SiSection | 'general', id: string, copy: string, original: string): Promise<void> {
     this.checkWritable();
-    if (copy && copy !== original && copy.startsWith('images/')) { await this.folder.writeBytes(join(folder, copy), bytes); return copy; }
-    const rel = `images/${safeFilename(name)}`;
-    if (rel !== original && !(await this.folder.exists(join(folder, rel)))) { await this.folder.writeBytes(join(folder, rel), bytes); return rel; }
-    return this.addPictureIn(folder, name, bytes);
+    if (!copy || copy === original || !copy.startsWith('images/') || copy.includes('..')) return;
+    const figs = await this.ownerFigures(owner);
+    const names = (v: unknown): string[] => {
+      if (!isObj(v)) return [];
+      const r = isObj(v[EDIT_KEY]) ? (v[EDIT_KEY] as Json) : {};
+      return [v.file, r.original, r.copy].filter((x): x is string => typeof x === 'string');
+    };
+    if (Object.entries(figs).some(([k, v]) => k !== id && names(v).includes(copy))) return;
+    if (owner !== 'general' && (await this.readSectionText(owner).catch(() => '')).includes(copy)) return;
+    const path = join(owner === 'general' ? 'front' : owner.folder, copy);
+    await this.moveToTrash([path], 'edited_picture', nameOf(copy), { owner: owner === 'general' ? 'general' : owner.id, object_id: id, original });
   }
 
   private async frontData(): Promise<Json> {
@@ -1246,7 +1253,7 @@ export class SiProject {
       const stem = main.replace(/\.[^./]+$/, '');
       const companions = kind === 'figure' && stem !== main ? [`${stem}.cdxml`, `${stem}.emf`].filter((x) => x !== main) : [];
       const plain = parseMarkup(caption).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
-      // (a cropped or rotated picture: its original goes too, with how it was edited, so Restore
+      // (an older project's edited copy: its original goes too, with how it was edited, so Restore
       // brings back both, unless another figure of the section shows that original)
       const edit = kind === 'figure' ? pictureEditOf(fig) : null;
       const origPaths: string[] = [];
@@ -1261,7 +1268,9 @@ export class SiProject {
       await this.moveToTrash([main, ...companions, ...origHere], kind, `${kind === 'figure' ? 'Figure' : 'Table'}: ${plain.slice(0, 40) || nameOf(file)} (${s.name})`, {
         owner: s.id, owner_name: s.name, object_id: id, caption, label: str(fig.label),
         ...(align ? { align } : {}), ...(fig.width ? { width: fig.width } : {}),
-        ...(origHere.length ? { edited_original: nameOf(origHere[0]), edited_files: origHere.map(nameOf), edited: { rotate: edit!.rotate, flip: edit!.flip, crop: edit!.crop } } : {}),
+        ...(origHere.length ? { edited_original: nameOf(origHere[0]), edited_files: origHere.map(nameOf), edited: { rotate: edit!.rotate, flip: edit!.flip, crop: edit!.crop } }
+          // (cropped or turned as it shows: how, to be shown so again when restored)
+          : edit && file === edit.original && !isPlain(edit) ? { edited: { rotate: edit.rotate, flip: edit.flip, crop: edit.crop } } : {}),
       });
     }
     if (at >= 0) { lines.splice(at, 1); await this.writeSectionText(s, lines.join('\n')); }

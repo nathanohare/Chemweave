@@ -48,6 +48,7 @@ import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type Place
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile } from './preview-format';
 import { siTableData } from './table-format';
+import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
 import { figureFrame, figureKey, floatOf as placedFloat, placementOf, structureKey, type Placement } from './placement';
 
@@ -61,6 +62,12 @@ export interface CompileHost {
   facts(mols: string[]): Promise<(MolFacts | null)[]>;
   /** Each page of a PDF (or only its first `most`) as a picture, with its size in points (null when it can't be read). Without it, PDFs are left out. */
   pdfPages?(bytes: Uint8Array, most?: number): Promise<PagePicture[] | null>;
+  /**
+   * A figure's picture cropped and turned (Picture Format ▸ Crop, Rotate) as a picture file, its
+   * type in `mime`; null when it can't be made. Without it, an SVG is still cropped and turned
+   * here, and a photo is printed whole (said in the notes).
+   */
+  editPicture?(name: string, bytes: Uint8Array, e: PictureEdit): Promise<{ bytes: Uint8Array; mime: string } | null>;
   /** Where the content of a picture is, for auto-crop (null: nothing to cut, or it can't be measured). */
   contentBox?(src: string): Promise<Crop | null>;
   /** Where a picture has ink, for a structure box placed on blank paper (auto placement); without it, such a box goes above the spectrum. */
@@ -621,16 +628,18 @@ class Compiler {
 
   private async figure(owner: Owner | null, p: Paragraph, label: string, where: string, align?: Justify, key = ''): Promise<void> {
     let file = '', widthCm = 0;
+    let edit: PictureEdit | null = null;
     if (p.figure && owner) {
       const entry = dict(owner.figures[p.figure]);
       file = str(entry.file);
+      edit = shownEdit(entry);
       widthCm = Number(entry.width ?? entry.width_cm ?? 0) || 0;
       if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; left out.`); return; }
     } else if (p.image && owner) file = p.image;
     if (!file || !owner) return;
     // (floating with its caption, at the place chosen for it: Picture Format ▸ Position)
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
-    const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file });
+    const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
     const frame = got && typeof got === 'object' ? got.frame : undefined;
     this.caption(label || 'Figure', p.runs, where, { align, ...(frame ? { frame } : {}) }, { key, kind: 'figure' });
     if (frame) this.clearAtBlock = true;
@@ -642,10 +651,16 @@ class Compiler {
    * caption to be in; a PDF of more than one page stays in the line. A PDF with pages that can't
    * be drawn is a warning on `undrawn`'s owner (the compound, the section or General Information).
    */
-  private async pictureBlock(rel: string, room: { w: number; h: number }, where: string, widthPt?: number, align?: Justify, figure?: { place: Placement; key: string }, structure?: { key: string; compound: string }, undrawn?: UndrawnPlace): Promise<boolean | { frame?: ParaFramePlace }> {
-    const bytes = await this.p.folder.readBytes(rel);
-    const name = rel.slice(rel.lastIndexOf('/') + 1);
+  private async pictureBlock(rel: string, room: { w: number; h: number }, where: string, widthPt?: number, align?: Justify, figure?: { place: Placement; key: string }, structure?: { key: string; compound: string }, undrawn?: UndrawnPlace, edit?: PictureEdit | null): Promise<boolean | { frame?: ParaFramePlace }> {
+    let bytes = await this.p.folder.readBytes(rel);
+    let name = rel.slice(rel.lastIndexOf('/') + 1);
     if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; left out.`); return false; }
+    // (a figure cropped or turned: drawn so from its picture, which stays as it is)
+    if (edit && !/\.pdf$/i.test(name)) {
+      const got = await this.editedPicture(name, bytes, edit);
+      if (got) { bytes = got.bytes; name = name.replace(/\.[^.]*$/, '') + (got.mime === 'image/svg+xml' ? '.svg' : got.mime === 'image/jpeg' ? '.jpg' : '.png'); }
+      else this.notes.push(`${where}: ${name} could not be cropped or rotated here, so it is printed whole.`);
+    }
     this.pdfPageCount = null;
     const pics = /\.pdf$/i.test(name) ? await this.pdfPictures(bytes, name, where, room, widthPt) : [pictureObject(name, bytes, room, widthPt)];
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
@@ -664,6 +679,17 @@ class Compiler {
       this.b.endPara(this.full({ align: frame ? 'center' : align ?? 'center', keepNext: true, spaceAfter: 4, ...(frame ? { frame } : {}) }, true));
     }
     return figure ? { frame } : true;
+  }
+
+  /** A figure's picture cropped and turned: an SVG here, a photo by the host (null when it can't be). */
+  private async editedPicture(name: string, bytes: Uint8Array, e: PictureEdit): Promise<{ bytes: Uint8Array; mime: string } | null> {
+    if (/\.svg$/i.test(name)) {
+      const got = editSvg(svgText(bytes), e);
+      // (one that isn't well-formed after the change is printed whole instead)
+      if (got && typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
+      return got ? { bytes: new TextEncoder().encode(got), mime: 'image/svg+xml' } : null;
+    }
+    return this.host.editPicture ? await this.host.editPicture(name, bytes, e).catch(() => null) : null;
   }
 
   /** The pages (numbered from 1) of the PDF drawn last that could not be drawn, and how many pages were drawn. */

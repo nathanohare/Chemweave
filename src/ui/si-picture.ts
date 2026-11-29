@@ -8,6 +8,7 @@ import type { Contents, Doc } from '../model';
 import type { Pasted } from '../io/clipboard';
 import type { DocStyle } from '../style';
 import type { SiProject, SiSection } from '../si/project';
+import type { PictureEdit } from '../si/picture-edit';
 
 export interface SiPictureHost {
   project: SiProject;
@@ -128,18 +129,24 @@ export class SiPictures {
     return rel ? { rel, id: got.id } : null;
   }
 
-  /** A preview of a section's picture (an <img>, or its name for a PDF or one that is missing). */
-  preview(rel: string, urls: string[], maxPx?: { w: number; h: number }, widthCm = 0): HTMLElement {
+  /** A preview of a section's picture (an <img>, or its name for a PDF or one that is missing); `edit`: a figure's, shown cropped and turned. */
+  preview(rel: string, urls: string[], maxPx?: { w: number; h: number }, widthCm = 0, edit: PictureEdit | null = null): HTMLElement {
     const box = document.createElement('div');
     box.className = 'si-tpic';
     const name = rel.slice(rel.lastIndexOf('/') + 1);
     const mime = PICTURE_MIME[extOf(rel)];
     if (!mime) { box.textContent = `[${name}]`; return box; }
-    void this.host.project.readSectionFile(this.host.section, rel).then((bytes) => {
+    void this.host.project.readSectionFile(this.host.section, rel).then(async (bytes) => {
       if (!bytes) { box.textContent = `[missing: ${name}]`; box.classList.add('si-missing'); return; }
+      let data: Uint8Array = bytes, type = mime;
+      // (cropped and turned as it prints, at a size the page shows; the whole picture when that can't be done)
+      if (edit) {
+        const got = await (await import('./si-crop')).editedPicture(rel, bytes, edit, Math.max(maxPx?.w ?? 0, maxPx?.h ?? 0, 400) * 2).catch(() => null);
+        if (got) { data = got.bytes; type = got.mime; }
+      }
       // (the editor repainted or left the page while the file was read: no URL is made to be forgotten)
       if (Object.isFrozen(urls)) return;
-      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+      const url = URL.createObjectURL(new Blob([data as BlobPart], { type }));
       urls.push(url);
       const img = document.createElement('img');
       img.src = url;
