@@ -156,38 +156,43 @@ describe('data validation', () => {
     expect(passes(v, -1, '-1', s, host, 1, 1)).toBe(false);
   });
 
-  it('with Ignore Blank on, a limit reading an empty cell lets any value through', () => {
-    // Excel: Ignore blank "allows the data validation to be ignored if it encounters any blank
-    // cells in the validation criteria" (https://bettersolutions.com/excel/data-validation/ignore-blank.htm)
+  it('with Ignore Blank on, a limit reading an empty cell is no bound, and the type still counts', () => {
+    // Checked in Excel 365 (laptop bench run, 0.1.293): whole number between 1 and =C1 with C1
+    // empty and Ignore blank on accepts 5 and 1000000 but turns away 5.5 and "abc".
     const wb = new Workbook();
     const s = wb.sheet;
     wb.edit('Type', () => s.setInput(1, 3, '10'));
     const host = wb.validationHost(s);
-    const between = newValidation([r(1, 1)], { kind: 'whole', value1: '=$D$1', value2: '=$D$2' });
+    // D2 is 10, D1 is empty: between D2 and D1 is "at least 10"
+    const between = newValidation([r(1, 1)], { kind: 'whole', value1: '=$D$2', value2: '=$D$1' });
     expect(passes(between, 11, '11', s, host, 1, 1)).toBe(true);
-    expect(passes(between, -1, '-1', s, host, 1, 1)).toBe(true);
-    // either limit being empty is enough
-    const high = newValidation([r(1, 1)], { kind: 'decimal', value1: '=$D$2', value2: '=$D$1' });
-    expect(passes(high, 500, '500', s, host, 1, 1)).toBe(true);
-    // a single limit
+    expect(passes(between, 1000000, '1000000', s, host, 1, 1)).toBe(true);
+    expect(passes(between, -1, '-1', s, host, 1, 1)).toBe(false);
+    // the minimum empty: between D1 and D2 is "at most 10"
+    const high = newValidation([r(1, 1)], { kind: 'decimal', value1: '=$D$1', value2: '=$D$2' });
+    expect(passes(high, -500, '-500', s, host, 1, 1)).toBe(true);
+    expect(passes(high, 500, '500', s, host, 1, 1)).toBe(false);
+    // a single empty limit leaves only the type
     const above = newValidation([r(1, 1)], { kind: 'decimal', op: 'greaterThan', value1: '=$D$1' });
     expect(passes(above, -5, '-5', s, host, 1, 1)).toBe(true);
+    expect(passes(above, 'abc', 'abc', s, host, 1, 1)).toBe(false);
     // a limit with a value in it still holds
     const filled = newValidation([r(1, 1)], { kind: 'whole', op: 'lessThanOrEqual', value1: '=$D$2' });
     expect(passes(filled, 11, '11', s, host, 1, 1)).toBe(false);
     expect(passes(filled, 10, '10', s, host, 1, 1)).toBe(true);
-    // any value passes, whatever its type
-    expect(passes(between, 'hello', 'hello', s, host, 1, 1)).toBe(true);
-    expect(passes(between, 5.5, '5.5', s, host, 1, 1)).toBe(true);
-    expect(passes(between, true, 'TRUE', s, host, 1, 1)).toBe(true);
+    // the type still counts
+    expect(passes(between, 'abc', 'abc', s, host, 1, 1)).toBe(false);
+    expect(passes(between, 15.5, '15.5', s, host, 1, 1)).toBe(false);
+    expect(passes(between, true, 'TRUE', s, host, 1, 1)).toBe(false);
     const date = newValidation([r(1, 1)], { kind: 'date', value1: '=$D$1', value2: '=$D$2' });
-    expect(passes(date, 'hello', 'hello', s, host, 1, 1)).toBe(true);
+    expect(passes(date, 'hello', 'hello', s, host, 1, 1)).toBe(false);
     const len = newValidation([r(1, 1)], { kind: 'length', op: 'lessThan', value1: '=$D$1' });
     expect(passes(len, 'a very long text', 'a very long text', s, host, 1, 1)).toBe(true);
-    // with Ignore Blank off, the empty limit is 0 and the type still counts
+    // with Ignore Blank off, the empty limit is 0
     const strict = newValidation([r(1, 1)], { kind: 'whole', value1: '=$D$1', value2: '=$D$2', noBlank: true });
     expect(passes(strict, 'hello', 'hello', s, host, 1, 1)).toBe(false);
-    expect(passes(strict, 5.5, '5.5', s, host, 1, 1)).toBe(false);
+    expect(passes(strict, 5, '5', s, host, 1, 1)).toBe(true);
+    expect(passes(strict, 11, '11', s, host, 1, 1)).toBe(false);
     // typed limits are not affected
     const typed = newValidation([r(1, 1)], { kind: 'whole', value1: '1', value2: '10' });
     expect(passes(typed, 11, '11', s, host, 1, 1)).toBe(false);
