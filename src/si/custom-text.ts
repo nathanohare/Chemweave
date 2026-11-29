@@ -37,6 +37,8 @@ export interface CustomText {
    * keeps the text after the piece it was typed after, not after the last.
    */
   afterLen?: number;
+  /** The last words of that piece of the field (up to 16 characters): which piece, when the field's text before it has changed since. */
+  afterTail?: string;
   /** Its text (plain; a paragraph's end as "\n"; an equation as U+FFFC). */
   text: string;
   /** The LaTeX of the equation at each U+FFFC of `text`, in order ('' for none). */
@@ -79,9 +81,10 @@ export function parseCustomText(raw: string): CustomText[] | null {
     return data.items.filter((x): x is CustomText => !!x && typeof x === 'object' && typeof (x as CustomText).id === 'string' && typeof (x as CustomText).text === 'string')
       .map((x) => {
         // (keys a newer Chemweave added are kept as they are, so writing the file back keeps them)
-        const { math: _m, afterLen: _l, ...rest } = x;
+        const { math: _m, afterLen: _l, afterTail: _t, ...rest } = x;
         const item: CustomText = { ...rest, id: x.id, node: String(x.node ?? ''), after: String(x.after ?? ''), gap: String(x.gap ?? ''), text: x.text };
         if (typeof x.afterLen === 'number' && Number.isInteger(x.afterLen) && x.afterLen >= 0) item.afterLen = x.afterLen;
+        if (typeof x.afterTail === 'string' && x.afterTail && x.afterTail.length <= 16) item.afterTail = x.afterTail;
         if (Array.isArray(x.math) && x.math.length) item.math = x.math.map((m) => (typeof m === 'string' ? m : ''));
         return item;
       });
@@ -127,6 +130,8 @@ export function customShown(item: Pick<CustomText, 'text' | 'math'>): string {
 
 export const newCustomId = (): string => `k-${Date.now().toString(16).slice(-6)}${Math.random().toString(16).slice(2, 6)}`;
 
+const TAIL = 16;
+
 /** A place for new text typed at `at`: the page it is on, the field text before it there, and what is between. */
 export function customAnchor(text: string, spans: readonly SourceSpan[], blocks: readonly SourceBlock[], at: number): Omit<CustomText, 'id' | 'text'> {
   let block: SourceBlock | null = null;
@@ -140,6 +145,8 @@ export function customAnchor(text: string, spans: readonly SourceSpan[], blocks:
     let len = 0;
     for (const s of spans) if (s.src === before.src && s.start >= from && s.end <= before.end) len += s.end - s.start;
     out.afterLen = len;
+    const tail = text.slice(Math.max(before.start, before.end - TAIL), before.end);
+    if (tail) out.afterTail = tail;
   }
   return out;
 }
@@ -167,12 +174,20 @@ export function placeCustomText(doc: DocText, sources: SourceSpan[], blocks: Sou
       // the last one followed by what was between them, else the last)
       const pieces = item.after ? srcs.filter((s) => s.src === item.after && inside(s)).sort((a, b) => a.start - b.start) : [];
       let after: SourceSpan | undefined;
-      if (item.afterLen !== undefined && pieces.length > 1) {
-        // (the piece that ends where the field's text before it ended, else the first that reaches that far)
+      if ((item.afterLen !== undefined || item.afterTail) && pieces.length > 1) {
+        // (the pieces ending in the words it was typed after, else all; of those, the one ending
+        // nearest where the field's text before it ended: right after figures and tables are added,
+        // and close when the field's text before it has been changed)
         let len = 0;
         const ends = pieces.map((s) => (len += s.end - s.start));
-        const i = ends.indexOf(item.afterLen);
-        after = pieces[i >= 0 ? i : ends.findIndex((e) => e >= item.afterLen!)];
+        const tail = item.afterTail ?? '';
+        // (what was between it and the field, a citation, kept: the pieces it still follows)
+        const byGap = item.gap ? pieces.filter((s) => text.startsWith(item.gap, s.end)) : [];
+        const from = byGap.length ? byGap : pieces;
+        const byTail = tail ? from.filter((s) => text.slice(Math.max(s.start, s.end - tail.length), s.end) === tail) : [];
+        const cands = byTail.length ? byTail : from;
+        const want = item.afterLen;
+        after = want === undefined ? cands[cands.length - 1] : cands.reduce((best, s) => (Math.abs(ends[pieces.indexOf(s)] - want) < Math.abs(ends[pieces.indexOf(best)] - want) ? s : best));
       }
       after ??= (item.gap ? pieces.filter((s) => text.startsWith(item.gap, s.end)).pop() : undefined) ?? pieces[pieces.length - 1];
       if (item.after && !after) anchored = false;
