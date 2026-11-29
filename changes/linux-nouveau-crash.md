@@ -1,1 +1,1 @@
-Fixed: Linux: on NVIDIA graphics cards using the open-source nouveau driver, maximizing the window no longer freezes or crashes the whole desktop.
+Fixed: Desktop app: on Linux PCs whose NVIDIA graphics card uses the open-source nouveau driver, maximizing the window no longer freezes or crashes the whole desktop. Chemweave draws without the graphics card there, which is slower; the NVIDIA driver avoids this.
