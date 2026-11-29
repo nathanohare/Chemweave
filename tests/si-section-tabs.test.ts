@@ -231,7 +231,7 @@ describe('the Default Fields editor', () => {
     // (one Move Up and Move Down, for the field selected: off until one is, and at the ends of the fields used)
     expect(body.el.querySelectorAll('button[aria-label="Move Up"]').length).toBe(1);
     expect(arrow(body.el, 'Move Up').disabled).toBe(true);
-    expect(arrow(body.el, 'Move Up').title).toBe('Click a field first');
+    expect(arrow(body.el, 'Move Up').title).toBe('Select a field first (its name)');
     pick(body.el, 'Name');
     expect(arrow(body.el, 'Move Up').disabled).toBe(true);
     expect(arrow(body.el, 'Move Down').disabled).toBe(false);
@@ -257,6 +257,21 @@ describe('the Default Fields editor', () => {
     expect(body.read().at(-1)).toEqual({ key: 'yield', required: false });
     expect(seen.length).toBe(4);
     expect(seen[3]).toEqual(body.read());
+  });
+
+  it('read-only: the boxes and buttons stay off, even with a field selected', () => {
+    const body = fieldsBody(start, { addCustom: async () => null, readOnly: true });
+    expect(box(body.el, 'Name', 'use').disabled).toBe(true);
+    pick(body.el, 'Name');
+    expect(arrow(body.el, 'Move Down').disabled).toBe(true);
+    expect(arrow(body.el, 'Move Down').title).toBe('The project is open read-only');
+    expect([...body.el.querySelectorAll('button')].find((b) => b.textContent === 'Add Custom Field…')!.disabled).toBe(true);
+  });
+
+  it('an arrow off at the end of the list says why', () => {
+    const body = fieldsBody(start, { addCustom: async () => null });
+    pick(body.el, 'Name');
+    expect(arrow(body.el, 'Move Up').title).toBe('Already the first field');
   });
 
   it('▲ and ▼ change the order of the fields used', () => {
@@ -399,8 +414,9 @@ describe('the dashboard’s second scroll bar', () => {
     expect(wrap.scrollLeft).toBe(40);
     wrap.scrollLeft = 75;
     wrap.dispatchEvent(new Event('scroll'));
-    // (the first move came back from the grid once, and was let go)
-    wrap.dispatchEvent(new Event('scroll'));
     expect(top.scrollLeft).toBe(75);
+    // (a scroll that comes back with the value already there moves nothing)
+    top.dispatchEvent(new Event('scroll'));
+    expect(wrap.scrollLeft).toBe(75);
   });
 });

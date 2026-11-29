@@ -3212,9 +3212,10 @@ export class SiMode {
       if (users.length) used.title = `Used by ${ids}`;
       foot.append(used);
       if (users.length) {
-        const view = el('button', 'si-btn', `View Compounds (${users.length})…`);
+        // (not locked in a read-only project: it only shows them)
+        const view = el('button', 'si-btn si-gp-view', `View Compounds (${users.length})…`);
         view.type = 'button';
-        view.title = 'List the compounds that use this general procedure; click one to go to its page';
+        view.title = 'List the compounds that use this general procedure, each a link to its page';
         view.addEventListener('click', () => this.gpUsersWindow(partText(gp.name) || 'General Procedure', users));
         foot.append(view);
       }
@@ -3238,7 +3239,7 @@ export class SiMode {
       });
       list.append(b);
     }
-    void ask(`Compounds Using ${gpName}`, [], { ok: 'Close', noCancel: true, body: list, note: 'Each compound whose Experimental procedure uses this general procedure, in the section’s order. Click one to go to its page.' });
+    void ask(`Compounds Using ${gpName}`, [], { ok: 'Close', noCancel: true, body: list, note: 'Each compound whose Experimental procedure uses this general procedure, in the section’s order; each goes to its compound’s page.' });
   }
 
   /**
@@ -5257,6 +5258,7 @@ export class SiMode {
     card.append(h);
     const body = fieldsBody(defaultFieldsOf(s), {
       spare: spareFieldsOf(s.data),
+      readOnly: !!p.readOnly,
       addCustom: (have) => this.askCustomField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')),
       onChange: (entries, spare) => void this.act(() => p.setDefaultFields(s.id, entries, spare), false, undefined, undefined, 'Default Fields'),
     });
@@ -5273,6 +5275,7 @@ export class SiMode {
     card.append(h);
     const body = fieldsBody(projectDefaultFieldsOf(p.settings), {
       spare: spareFieldsOf(p.settings),
+      readOnly: !!p.readOnly,
       addCustom: (have) => this.askCustomField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')),
       onChange: (entries, spare) => void this.act(() => p.setProjectDefaultFields(entries, false, spare), false, undefined, undefined, 'Default Fields'),
       applyAll: (entries) => {
@@ -5832,7 +5835,7 @@ export class SiMode {
   /** A read-only project's fields can be read and copied, not changed. */
   private lockFields(root: HTMLElement): void {
     if (!this.project?.readOnly) return;
-    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-gp input, .si-gp button, .si-spectra-row input, .si-spectra-row select, .si-iddlg input, .si-iddlg button, .si-fielddlg input, .si-fielddlg button')) x.disabled = true;
+    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-gp input, .si-gp button:not(.si-gp-view), .si-spectra-row input, .si-spectra-row select, .si-iddlg input, .si-iddlg button, .si-fielddlg input, .si-fielddlg button')) x.disabled = true;
     for (const x of root.querySelectorAll<HTMLElement>('.si-fields .si-rich, .si-gp .si-rich')) x.contentEditable = 'false';
   }
 

@@ -247,6 +247,8 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
  * the person's own.
  */
 export interface FieldsOptions {
+  /** The project is open read-only: everything shown, nothing changed. */
+  readOnly?: boolean;
   /** Asks for a field of the person's own (null: canceled). */
   addCustom(have: FieldEntry[]): Promise<FieldEntry | null>;
   /** Custom fields not used now, kept so they can be ticked again (they are listed after the others). */
@@ -284,22 +286,28 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
   const moveTips = new Map([[upBtn, 'Move Up: the selected field prints one place earlier (or Alt+↑)'], [downBtn, 'Move Down: the selected field prints one place later (or Alt+↓)']]);
   /** Moves the selected field one place (−1 up, +1 down) among the fields used. */
   const moveSel = (by: number, part = ''): void => {
+    if (opts.readOnly) return;
+    // (the keys stay on the field's box they were on, after the redraw)
+    const on = document.activeElement;
+    if (!part && on instanceof HTMLInputElement && rows.contains(on)) part = on.dataset.part ?? '';
     const i = list.findIndex((r) => r.e.key === sel);
     const to = i + by;
     if (i < 0 || !list[i].use || to < 0 || to >= used().length) return;
     [list[i], list[to]] = [list[to], list[i]];
     draw(sel, part);
+    // (a button turned off now that had the keys gives them to the other one)
+    if (document.activeElement instanceof HTMLButtonElement && document.activeElement.disabled) (document.activeElement === upBtn ? downBtn : upBtn).focus();
     changed();
   };
   /** Move Up and Move Down are on only for a used field that can go that way; off, their tooltip says why (S15). */
   const enableMoves = (): void => {
     const i = list.findIndex((r) => r.e.key === sel);
     const n = used().length;
-    const why = i < 0 ? 'Click a field first' : !list[i].use ? 'Only fields used by default have an order' : '';
-    for (const [b, to] of [[upBtn, i - 1], [downBtn, i + 1]] as const) {
+    const why = opts.readOnly ? 'The project is open read-only' : i < 0 ? 'Select a field first (its name)' : !list[i].use ? 'Only fields used by default have an order' : '';
+    for (const [b, to, end] of [[upBtn, i - 1, 'Already the first field'], [downBtn, i + 1, 'Already the last field used']] as const) {
       const on = !why && to >= 0 && to < n;
       b.disabled = !on;
-      b.title = on || !why ? moveTips.get(b)! : why;
+      b.title = on ? moveTips.get(b)! : why || end;
     }
   };
   const draw = (focusKey = '', part = ''): void => {
@@ -318,8 +326,10 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
         b.title = tip;
         b.dataset.part = part;
         b.setAttribute('aria-label', `${label}: ${tip}`);
-        // (a field's box focused selects the field, for Move Up and Move Down; Alt+↑/↓ moves it)
+        b.disabled = !!opts.readOnly;
+        // (a field's box focused or clicked selects the field (Safari doesn't focus a clicked box), for Move Up and Move Down; Alt+↑/↓ moves it)
         b.addEventListener('focus', () => pick(row.e.key));
+        b.addEventListener('click', () => pick(row.e.key));
         b.addEventListener('keydown', (e) => {
           if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
           e.preventDefault();
@@ -383,11 +393,13 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
     draw(row.e.key, 'use');
     changed();
   }));
+  addBtn.disabled = !!opts.readOnly;
   more.append(addBtn, upBtn, downBtn);
   if (opts.applyAll) {
     const all = el('button', 'si-btn', 'Apply to Every Data Section');
     all.type = 'button';
     all.title = 'Give this list to every Data section now (Undo takes it back); Project ▸ Apply Section Fields then gives the fields to the compounds already there';
+    all.disabled = !!opts.readOnly;
     all.addEventListener('click', () => opts.applyAll!(read()));
     more.append(all);
   }

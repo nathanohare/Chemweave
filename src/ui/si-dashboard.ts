@@ -279,17 +279,23 @@ export function withTopScrollbar(wrap: HTMLElement, table: HTMLElement): HTMLEle
   const inner = el('div');
   top.append(inner);
   top.setAttribute('aria-hidden', 'true');
+  // (the grid's own scroll bar is the one for the keys)
+  top.tabIndex = -1;
   box.append(top, wrap);
   const size = (): void => {
     const over = table.offsetWidth > wrap.clientWidth + 1;
+    const was = top.hidden;
     top.hidden = !over;
-    inner.style.width = `${table.offsetWidth}px`;
+    // (the same scroll range as the grid's: its box has a border the bar has not)
+    inner.style.width = `${wrap.scrollWidth + Math.max(0, top.clientWidth - wrap.clientWidth)}px`;
+    // (the grid moved down or up by the bar: its column headers are pinned again)
+    const page = box.closest<HTMLElement>('.si-page');
+    if (was !== top.hidden && page) pinDashHeads(page);
   };
-  // (each follows the other; the one moved by the other doesn't move it back)
-  let from: HTMLElement | null = null;
+  // (each follows the other; a value already there sends no scroll back, so they never loop, and a
+  // move held at either end, or a fraction of a pixel under scaling, swallows nothing)
   const follow = (a: HTMLElement, b: HTMLElement): void => a.addEventListener('scroll', () => {
-    if (from === b) { from = null; return; }
-    if (b.scrollLeft !== a.scrollLeft) { from = a; b.scrollLeft = a.scrollLeft; }
+    if (Math.abs(b.scrollLeft - a.scrollLeft) > 1) b.scrollLeft = a.scrollLeft;
   }, { passive: true });
   follow(top, wrap);
   follow(wrap, top);
