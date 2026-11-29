@@ -1,0 +1,2 @@
+Added: Command line: a live link (Edit ▸ Settings ▸ Live Link, desktop app) lets an AI assistant such as Claude Desktop or Claude Code see your open tabs, read their drawings with a picture, and add structures, drawings and text to the tab in front, each as one Undo step. It is off until you turn it on, and Chemweave asks before each new assistant connects.
+Changed: Command line: the guide now shows installing it with `npm install -g chemweave` or running it with `npx chemweave`.

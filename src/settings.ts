@@ -37,6 +37,7 @@ import { DEFAULT_KEEP, parseKeepPrefs, type KeepPrefs } from './keep/prefs';
 import { parseThemes, type SlideTemplate } from './deck/templates';
 import { parseRecent } from './text/symbols';
 import { DEFAULT_AI, parseAiPrefs, type AiPrefs } from './ai/link';
+import { DEFAULT_LIVE, parseLivePrefs, type LivePrefs } from './live/link';
 import { clampUiScale } from './ui/ui-scale';
 import { wellFormed } from './io/xml';
 import { DEFAULT_CURSOR_AIDS, parseCursorAids, type CursorAidPrefs } from './editor/cursor-aids';
@@ -329,6 +330,8 @@ export interface Settings {
   keep: KeepPrefs;
   /** The person's own AI model, if they linked one (Edit > Settings > AI Model). Its key is kept apart, never here. */
   ai: AiPrefs;
+  /** Edit > Settings > Live Link: AI assistants on this computer using the open window (desktop app). */
+  live: LivePrefs;
   /** Each Knowledge Base table's columns as the user dragged them (widths, order), by table. */
   kbColumns: Record<string, KbLayout>;
 }
@@ -371,6 +374,7 @@ export const DEFAULT_SETTINGS: Settings = {
   focal: DEFAULT_FOCAL_PREFS,
   keep: DEFAULT_KEEP,
   ai: DEFAULT_AI,
+  live: DEFAULT_LIVE,
   kbColumns: {},
   straightenLinear: true,
   cursorAids: { ...DEFAULT_CURSOR_AIDS },
@@ -392,7 +396,7 @@ const STORAGE_KEY = 'chem-illustrator.settings';
 
 /** Read settings saved as text, keeping only what makes sense. */
 export function parseSettings(text: string | null | undefined): Settings {
-  const s: Settings = { ...DEFAULT_SETTINGS, hotkeys: {}, replacements: DEFAULT_SETTINGS.replacements.map(([a, b]) => [a, b]), dictionary: [], modeColours: { ...DEFAULT_MODE_COLOURS }, nicknames: {}, templates: [], palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null, myStyles: [], modeStyles: {}, darkPalettes: [], guides: { ...DEFAULT_SETTINGS.guides }, orient: { ...DEFAULT_ORIENT }, pageLook: { ...DEFAULT_PAGE_LOOK }, docPins: [], recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], scheme: { ...DEFAULT_SCHEME_PREFS }, analysis: parseAnalysisPrefs(null), newman: parseNewmanPrefs(null), focal: { ...DEFAULT_FOCAL_PREFS }, siPreview: { ...DEFAULT_SI_PREVIEW }, keep: { ...DEFAULT_KEEP }, ai: { ...DEFAULT_AI }, kbColumns: {}, officeStructures: { ...DEFAULT_SETTINGS.officeStructures } };
+  const s: Settings = { ...DEFAULT_SETTINGS, hotkeys: {}, replacements: DEFAULT_SETTINGS.replacements.map(([a, b]) => [a, b]), dictionary: [], modeColours: { ...DEFAULT_MODE_COLOURS }, nicknames: {}, templates: [], palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null, myStyles: [], modeStyles: {}, darkPalettes: [], guides: { ...DEFAULT_SETTINGS.guides }, orient: { ...DEFAULT_ORIENT }, pageLook: { ...DEFAULT_PAGE_LOOK }, docPins: [], recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], scheme: { ...DEFAULT_SCHEME_PREFS }, analysis: parseAnalysisPrefs(null), newman: parseNewmanPrefs(null), focal: { ...DEFAULT_FOCAL_PREFS }, siPreview: { ...DEFAULT_SI_PREVIEW }, keep: { ...DEFAULT_KEEP }, ai: { ...DEFAULT_AI }, live: { ...DEFAULT_LIVE, allowed: [] }, kbColumns: {}, officeStructures: { ...DEFAULT_SETTINGS.officeStructures } };
   if (!text) return s;
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return s; }
@@ -515,6 +519,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   s.newman = parseNewmanPrefs(r.newman);
   s.keep = parseKeepPrefs(r.keep);
   s.ai = parseAiPrefs(r.ai);
+  s.live = parseLivePrefs(r.live);
   s.kbColumns = parseKbLayouts(r.kbColumns);
   if (Array.isArray(r.dictionary)) s.dictionary = r.dictionary.filter((w): w is string => typeof w === 'string' && w.trim() !== '').map((w) => w.trim());
   if (typeof r.straightenLinear === 'boolean') s.straightenLinear = r.straightenLinear;
