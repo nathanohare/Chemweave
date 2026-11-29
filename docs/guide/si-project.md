@@ -4,7 +4,7 @@ An SI Project tab is where you put together the Supporting Information of a pape
 
 ![An SI project: the list of sections and compounds on the left, a compound's data page in the middle and the live preview on the right](../images/si-project.png)
 
-An SI project is **one file** (`.chemsi`), which you can save, move, email or share in OneDrive like any other file, and double-click to open. Inside it is a zip of the project's folder (`project.json`, `sections/` and so on), so renaming a copy to `.zip` and unzipping it shows every file. SI projects need the desktop app; the web version cannot open them.
+An SI project is **one file** (`.chemsi`), which you can save, move, email or share in OneDrive like any other file, and double-click to open. Inside it is a zip of the project's folder (`project.json`, `sections/` and so on), so renaming a copy to `.zip` and unzipping it shows every file. Making and editing SI projects needs the desktop app. The web version opens them **read-only** (**File ▸ Open SI Project…** or **File ▸ Open…**): you can go through every page, see the Live Preview, run the checks and compile the SI to a document or a PDF, but not change or save the project. The file stays on your computer; the browser holds it in memory, so a very large project (many big spectrum PDFs) may be slow there.
 
 ## Making or opening a project
 

@@ -1,0 +1,1 @@
+Added: Web version: SI projects (.chemsi files, or a zip of a project folder) open read-only with File ▸ Open SI Project… or File ▸ Open…. Every page, the Live Preview, the checks and Compile to Document or PDF work as in the desktop app; making, editing and saving SI projects still need the desktop app.

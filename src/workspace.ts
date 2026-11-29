@@ -163,6 +163,8 @@ export interface WorkspaceHooks {
     saveAs(tab: Tab): Promise<boolean>;
     /** Open the SI project file at `path` (File ▸ Open, a file dropped or double-clicked). */
     open(path: string): Promise<void>;
+    /** Open an SI project file from its bytes, read-only (the web version, where a file comes without its place). Whether it opened. */
+    openBytes?(bytes: Uint8Array, name: string): Promise<boolean>;
     /** Write what is being typed in the project to its working copy (before asking whether to save it). */
     flush(tab: Tab): Promise<void>;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
@@ -641,6 +643,7 @@ export class Workspace {
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
     if (ext === CHEMSI.extension && this.hooks.si) {
       if (ref.kind === 'path') { await this.hooks.si.open(ref.path); return true; }
+      if (this.hooks.si.openBytes) return this.hooks.si.openBytes(bytes, name);
       // (a file dropped on the window comes without its place, so it couldn't be saved back)
       this.hooks.flash('Open SI project files with File ▸ Open SI Project…, or by double-clicking them.', 6000);
       return false;

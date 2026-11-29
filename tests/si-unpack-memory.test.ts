@@ -1,0 +1,70 @@
+// The web version opens an SI project file read-only by unpacking it into memory
+// (src/si/unpack-memory.ts), with the desktop app's rules (src-tauri/src/si_file.rs `unpack`).
+import { describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { zipSync, strToU8, type Zippable } from 'fflate';
+import { entryPath, unpackToMemory, SiUnpackError } from '../src/si/unpack-memory';
+import { SiProject, compoundsOf } from '../src/si/project';
+
+const FIXTURE = join(__dirname, 'fixtures', 'si-example');
+
+/** The example project's files, as paths from its folder. */
+function exampleFiles(): Record<string, Uint8Array> {
+  const out: Record<string, Uint8Array> = {};
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (name !== 'README.md') out[relative(FIXTURE, p).split('\\').join('/')] = new Uint8Array(readFileSync(p));
+    }
+  };
+  walk(FIXTURE);
+  return out;
+}
+
+/** A zip of these files, each under `prefix`. */
+function zipOf(files: Record<string, Uint8Array>, prefix = ''): Uint8Array {
+  const z: Zippable = {};
+  for (const [k, v] of Object.entries(files)) z[prefix + k] = v;
+  return zipSync(z);
+}
+
+describe('opening a project file in memory (web version)', () => {
+  it('unpacks a .chemsi into the same files, which open as the project', async () => {
+    const files = exampleFiles();
+    const folder = unpackToMemory(zipOf(files), 'Example.chemsi');
+    expect(folder.where).toBe('Example.chemsi');
+    expect([...folder.files.keys()].sort()).toEqual(Object.keys(files).sort());
+    for (const [k, v] of Object.entries(files)) expect(folder.files.get(k)).toEqual(v);
+    const p = await SiProject.open(folder, { readOnly: true });
+    expect(p.readOnly).toBe(true);
+    expect(p.title).toBeTruthy();
+    expect(p.sections.flatMap((s) => compoundsOf(s)).length).toBeGreaterThan(0);
+  });
+
+  it('opens a zip of the project folder (the one folder inside with a project.json)', () => {
+    const files = exampleFiles();
+    const folder = unpackToMemory(zipOf({ ...files }, 'Example SI/'), 'Example SI.zip');
+    expect(folder.files.has('project.json')).toBe(true);
+    expect([...folder.files.keys()].some((k) => k.startsWith('Example SI/'))).toBe(false);
+  });
+
+  it('leaves out names that would leave the folder', () => {
+    const bytes = zipSync({ 'project.json': strToU8('{"title": "Example"}'), '../evil.txt': strToU8('x'), 'a/../../b.txt': strToU8('x'), 'sections/ok.txt': strToU8('ok') });
+    const folder = unpackToMemory(bytes, 'Example.chemsi');
+    expect([...folder.files.keys()].sort()).toEqual(['project.json', 'sections/ok.txt']);
+    expect(entryPath('/etc/passwd')).toBeNull();
+    expect(entryPath('C:/x.txt')).toBeNull();
+    expect(entryPath('a\\b.txt')).toBe('a/b.txt');
+    expect(entryPath('folder/')).toBeNull();
+    expect(entryPath('./x')).toBeNull();
+  });
+
+  it('refuses a file that is not a zip, or holds no project', () => {
+    expect(() => unpackToMemory(strToU8('not a zip at all'), 'Notes.chemsi')).toThrow(SiUnpackError);
+    expect(() => unpackToMemory(zipSync({ 'readme.txt': strToU8('x') }), 'Other.zip')).toThrow(/has no project\.json/);
+    // two project folders: which one is meant can't be told
+    expect(() => unpackToMemory(zipSync({ 'A/project.json': strToU8('{}'), 'B/project.json': strToU8('{}') }), 'Two.zip')).toThrow(/has no project\.json/);
+  });
+});
