@@ -5,7 +5,7 @@ Chemweave has a command line for converting, drawing and describing chemistry fi
 To get it, either:
 
 - **Claude Desktop:** download `chemweave-<version>.mcpb` from the newest release on the [Releases page](https://github.com/nathanohare/Chemweave/releases) and open it; Claude Desktop asks whether to install it, and its tools then appear in Claude (below). Nothing else is needed: Claude Desktop runs it with the Node.js it comes with.
-- **The command line:** with [Node.js](https://nodejs.org) 20.19 or newer, `npm install -g chemweave`, then `chemweave --help`. (Or `npx chemweave --help` without installing.) Until the first copy is on npm, use one of the other two ways.
+- **The command line:** with [Node.js](https://nodejs.org) 20.19, 22.12, 24 or newer, download `chemweave-<version>.tgz` from the same release and install it with `npm install -g chemweave-<version>.tgz`; then `chemweave --help`.
 - **From the source code:** in a copy of the repository, `npm install`, `npm run build:cli`, then `node dist-cli/chemweave.mjs --help`.
 
 ## Commands
@@ -38,12 +38,12 @@ Names are read by OPSIN, as **Name to Structure** does in the app, and structure
 
 ## MCP server for AI assistants
 
-`chemweave mcp` runs a Model Context Protocol server on standard input and output. In Claude Desktop, the `.mcpb` extension above sets it up. For other assistants, add it to their MCP settings as a command: in Claude Code, `claude mcp add chemweave -- npx -y chemweave mcp` (or, with a copy of the source code, `claude mcp add chemweave -- node /path/to/Chemweave/dist-cli/chemweave.mjs mcp`); in an assistant that reads a JSON settings file:
+`chemweave mcp` runs a Model Context Protocol server on standard input and output. In Claude Desktop, the `.mcpb` extension above sets it up. For other assistants, add it to their MCP settings as a command: in Claude Code, `claude mcp add chemweave -- chemweave mcp` once the command line is installed (or, with a copy of the source code, `claude mcp add chemweave -- node /path/to/Chemweave/dist-cli/chemweave.mjs mcp`); in an assistant that reads a JSON settings file:
 
 ```json
 {
   "mcpServers": {
-    "chemweave": { "command": "npx", "args": ["-y", "chemweave", "mcp"] }
+    "chemweave": { "command": "chemweave", "args": ["mcp"] }
   }
 }
 ```

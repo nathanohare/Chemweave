@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 // @ts-expect-error: a plain JavaScript script
-import { mcpbManifest, npmPackage, runtimeVersions, RUNTIME_PACKAGES, NODE_VERSION } from '../scripts/package-cli.mjs';
+import { mcpbManifest, npmPackage, runtimeVersions, shrinkwrap, RUNTIME_PACKAGES, NODE_VERSION } from '../scripts/package-cli.mjs';
 import { answer } from '../src/cli/mcp';
 
 const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
@@ -23,9 +23,34 @@ describe('command-line packages', () => {
   });
 
   it('asks for a Node that jsdom runs on', () => {
-    // jsdom's own package.json: "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
-    expect(JSON.parse(readFileSync('node_modules/jsdom/package.json', 'utf8')).engines.node).toMatch(/\^20\.19\.0/);
-    expect(NODE_VERSION).toBe('>=20.19.0');
+    expect(NODE_VERSION).toBe(JSON.parse(readFileSync('node_modules/jsdom/package.json', 'utf8')).engines.node);
+  });
+
+  it('locks every package the command line needs, and only those, to the tested versions', () => {
+    const deps = runtimeVersions(lock);
+    const w = shrinkwrap(lock, 'chemweave', '0.1.5', deps);
+    expect(w.lockfileVersion).toBe(3);
+    expect(w.packages['']).toEqual({ name: 'chemweave', version: '0.1.5', dependencies: deps });
+    const paths = Object.keys(w.packages).filter(Boolean);
+    for (const p of paths) {
+      const { dev, devOptional, peer, ...entry } = lock.packages[p];
+      expect(w.packages[p], p).toEqual(entry);
+      expect(w.packages[p].dev, p).toBeUndefined();
+    }
+    // each dependency of each locked package is itself locked, where Node would find it
+    const has = (from: string, dep: string) => {
+      for (let at = from; ;) {
+        if (w.packages[`${at ? `${at}/` : ''}node_modules/${dep}`]) return true;
+        if (!at) return false;
+        const i = at.lastIndexOf('node_modules/');
+        at = i <= 0 ? '' : at.slice(0, i - 1);
+      }
+    };
+    for (const p of paths) for (const d of Object.keys(w.packages[p].dependencies ?? {})) expect(has(p, d), `${p} needs ${d}`).toBe(true);
+    expect(paths).toEqual(expect.arrayContaining(['node_modules/jsdom', 'node_modules/@rdkit/rdkit']));
+    // nothing for building or testing the app comes along
+    expect(paths).not.toContain('node_modules/vite');
+    expect(paths).not.toContain('node_modules/vitest');
   });
 
   it('makes an npm package named chemweave whose command is the built file', () => {
@@ -34,7 +59,7 @@ describe('command-line packages', () => {
     expect(p.version).toBe('0.1.5');
     expect(p.bin).toEqual({ chemweave: 'chemweave.mjs' });
     expect(p.license).toBe('GPL-3.0-or-later');
-    expect(p.files).toEqual(expect.arrayContaining(['chemweave.mjs', 'opsin', 'resvg', 'fonts', 'LICENSE', 'THIRD-PARTY-NOTICES.md']));
+    expect(p.files).toEqual(expect.arrayContaining(['chemweave.mjs', 'opsin', 'resvg', 'fonts', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'npm-shrinkwrap.json']));
   });
 
   it('makes a Claude Desktop manifest with what the specification requires, listing the server\'s own tools', async () => {

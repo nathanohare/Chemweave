@@ -1,1 +1,1 @@
-Added: The command line and MCP server come ready to install: each release has a Claude Desktop extension (`chemweave-<version>.mcpb`; open it to add Chemweave's tools to Claude), and the command line is on npm (`npm install -g chemweave`) once publishing there is set up.
+Added: Command line: each release now has a Claude Desktop extension (open it to add Chemweave's tools to Claude) and a package for installing the command line with Node's `npm install -g`, so it no longer needs a copy of the source code.

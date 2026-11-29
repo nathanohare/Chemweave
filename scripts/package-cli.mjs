@@ -8,13 +8,16 @@
 //   node scripts/package-cli.mjs <version> <out folder>
 //     writes <out>/chemweave-<version>.tgz (for npm publish) and <out>/chemweave-<version>.mcpb
 //
-// The release workflow (desktop.yml) runs it for each release of main: the .mcpb goes on the
-// release beside the installers, and the .tgz is published to npm when the NPM_TOKEN secret is set.
+// Both carry an npm-shrinkwrap.json cut from package-lock.json, so they get exactly the versions
+// of RDKit, jsdom and jsdom's own dependencies that the app is tested with, never newer ones.
+//
+// The release workflow (desktop.yml) runs it for each release of main: both go on the release
+// beside the installers, and the .tgz is published to npm once that is set up (NPM_PUBLISH).
 
-import { readFileSync, writeFileSync, mkdirSync, cpSync, existsSync, mkdtempSync, readdirSync, statSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, cpSync, existsSync, mkdtempSync, readdirSync, statSync, rmSync, realpathSync } from 'node:fs';
 import { join, resolve, relative, sep } from 'node:path';
 import { tmpdir } from 'node:os';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { zipSync } from 'fflate';
 
@@ -33,8 +36,48 @@ export function runtimeVersions(lock) {
   }));
 }
 
-/** The oldest Node the command line runs on: jsdom's (the bundle itself is built for Node 20). */
-export const NODE_VERSION = '>=20.19.0';
+/** The Node versions the command line runs on: jsdom's own (the bundle itself is built for Node 20). */
+export const NODE_VERSION = '^20.19.0 || ^22.12.0 || >=24.0.0';
+
+/**
+ * An npm-shrinkwrap.json for a package that depends on `deps`: the entries of package-lock.json
+ * for those packages and everything they need (found as Node finds them: in a package's own
+ * node_modules, then each folder up), so installing it gets exactly the tested versions.
+ */
+export function shrinkwrap(lock, name, version, deps) {
+  const all = lock.packages ?? {};
+  const packages = { '': { name, version, dependencies: deps } };
+  const visit = (from, dep) => {
+    for (let at = from; ;) {
+      const path = at ? `${at}/node_modules/${dep}` : `node_modules/${dep}`;
+      if (all[path]) {
+        if (!packages[path]) {
+          const { dev, devOptional, peer, ...entry } = all[path];
+          packages[path] = entry;
+          for (const d of Object.keys({ ...entry.dependencies, ...entry.optionalDependencies })) visit(path, d);
+        }
+        return;
+      }
+      if (!at) throw new Error(`${dep} (needed by ${from || name}) is not in package-lock.json`);
+      // one folder up: node_modules/a/node_modules/b → node_modules/a → the top
+      const i = at.lastIndexOf('node_modules/');
+      at = i <= 0 ? '' : at.slice(0, i - 1);
+    }
+  };
+  for (const d of Object.keys(deps)) visit('', d);
+  return { name, version, lockfileVersion: 3, requires: true, packages };
+}
+
+/** Run a command (npm), trying again after a pause when it fails: the registry refuses a request now and then. */
+function run(cmd, args, cwd, tries = 3) {
+  for (let i = 1; ; i++) {
+    const r = spawnSync(cmd, args, { cwd, stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' });
+    if (r.status === 0) return;
+    if (i >= tries) throw new Error(`${cmd} ${args.join(' ')} failed${r.error ? `: ${r.error.message}` : ` (exit ${r.status})`}`);
+    console.error(`${cmd} ${args[0]} failed; trying again in ${15 * i} s`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15000 * i);
+  }
+}
 
 /** package.json of the npm package. */
 export function npmPackage(version, deps) {
@@ -49,7 +92,7 @@ export function npmPackage(version, deps) {
     license: 'GPL-3.0-or-later',
     type: 'module',
     bin: { chemweave: 'chemweave.mjs' },
-    files: ['chemweave.mjs', 'opsin', 'resvg', 'fonts', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md'],
+    files: ['chemweave.mjs', 'opsin', 'resvg', 'fonts', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'npm-shrinkwrap.json'],
     engines: { node: NODE_VERSION },
     dependencies: deps,
   };
@@ -90,9 +133,11 @@ export function serverTools(entry) {
     { jsonrpc: '2.0', id: 2, method: 'tools/list' },
   ].map((m) => JSON.stringify(m)).join('\n') + '\n';
   const r = spawnSync(process.execPath, [entry, 'mcp'], { input, encoding: 'utf8', timeout: 60000 });
+  if (r.error || typeof r.stdout !== 'string') throw new Error(`The server didn't start: ${r.error?.message ?? `exit ${r.status}`}`);
   const list = r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((m) => m.id === 2);
   if (!list?.result?.tools?.length) throw new Error(`The server didn't list its tools: ${r.stderr || r.stdout}`);
-  return list.result.tools;
+  const said = r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((m) => m.id === 1)?.result?.serverInfo?.version;
+  return { tools: list.result.tools, version: said };
 }
 
 const README = (version) => `# Chemweave command line and MCP server
@@ -117,6 +162,8 @@ The libraries and fonts it uses, and their licenses, are listed in THIRD-PARTY-N
 /** Every file under a folder, as zip entries (paths with forward slashes, under `prefix`). */
 function addFolder(entries, folder, prefix) {
   for (const name of readdirSync(folder)) {
+    // (npm's own records and command links, which point at files already there)
+    if (name === '.bin' || name === '.package-lock.json') continue;
     const path = join(folder, name);
     const at = `${prefix}${name}`;
     if (statSync(path).isDirectory()) addFolder(entries, path, `${at}/`);
@@ -130,7 +177,8 @@ function main(version, outDir) {
   if (!existsSync(join(dist, 'chemweave.mjs'))) throw new Error('Build the command line first: npm run build:cli');
   const out = resolve(outDir);
   mkdirSync(out, { recursive: true });
-  const deps = runtimeVersions(JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')));
+  const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'));
+  const deps = runtimeVersions(lock);
   const work = mkdtempSync(join(tmpdir(), 'chemweave-package-'));
   try {
     // the npm package
@@ -140,14 +188,19 @@ function main(version, outDir) {
     writeFileSync(join(pkg, 'README.md'), README(version));
     cpSync(join(ROOT, 'LICENSE'), join(pkg, 'LICENSE'));
     cpSync(join(ROOT, 'THIRD-PARTY-NOTICES.md'), join(pkg, 'THIRD-PARTY-NOTICES.md'));
+    writeFileSync(join(pkg, 'npm-shrinkwrap.json'), JSON.stringify(shrinkwrap(lock, 'chemweave', version, deps), null, 2) + '\n');
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    execFileSync(npm, ['pack', '--pack-destination', out], { cwd: pkg, stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' });
+    // (packed where it is, then copied out: no paths on the command line, which Windows' shell would split at spaces)
+    run(npm, ['pack', '--loglevel=error'], pkg, 1);
+    cpSync(join(pkg, `chemweave-${version}.tgz`), join(out, `chemweave-${version}.tgz`));
+    rmSync(join(pkg, `chemweave-${version}.tgz`));
     // the Claude Desktop extension: the same files with their node_modules, and the manifest
     const bundle = join(work, 'bundle');
     const server = join(bundle, 'server');
     cpSync(pkg, server, { recursive: true });
-    execFileSync(npm, ['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock'], { cwd: server, stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' });
-    const tools = serverTools(join(server, 'chemweave.mjs'));
+    run(npm, ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], server);
+    const { tools, version: built } = serverTools(join(server, 'chemweave.mjs'));
+    if (built !== version) throw new Error(`The command line was built as version ${built}, not ${version}: build it with CHEMWEAVE_VERSION=${version} npm run build:cli`);
     writeFileSync(join(bundle, 'manifest.json'), JSON.stringify(mcpbManifest(version, tools), null, 2) + '\n');
     cpSync(join(ROOT, 'src-tauri', 'icons', '128x128.png'), join(bundle, 'icon.png'));
     const entries = {};
@@ -160,7 +213,8 @@ function main(version, outDir) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// (the real path on both sides: a checkout reached through a link would otherwise do nothing)
+if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     main(process.argv[2], process.argv[3] ?? 'out');
   } catch (e) {
