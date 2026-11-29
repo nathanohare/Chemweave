@@ -25,7 +25,7 @@ import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
 import { formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange } from './refs';
-import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse } from './conditional';
+import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
@@ -606,13 +606,9 @@ export class Sheet {
    */
   condLook(row: number, col: number): CellLook | undefined {
     if (!this.condFormats.length) return undefined;
-    const host = {
-      value: (r: number, c: number) => this.value(r, c),
-      formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
-    };
     if (!this.looks || this.looks.gen !== this.valuesGen || this.looks.rules !== this.condFormats) {
       const lastRow = Math.max(this.lastRow, this.lastDataRow), lastCol = this.lastCol;
-      this.looks = { gen: this.valuesGen, rules: this.condFormats, map: workOutLooks(this.condFormats, host, lastRow, lastCol), lastRow, lastCol, past: marksEmptyCellsPastUse(this.condFormats) ? new Map() : null };
+      this.looks = { gen: this.valuesGen, rules: this.condFormats, map: workOutLooks(this.condFormats, this.cfHost(), lastRow, lastCol), lastRow, lastCol, past: marksEmptyCellsPastUse(this.condFormats) ? new Map() : null };
     }
     const k = keyOf(row, col);
     const L = this.looks;
@@ -621,11 +617,19 @@ export class Sheet {
       if (L.past.has(k)) return L.past.get(k);
       // (a long scroll down keeps only the latest cells drawn)
       if (L.past.size > 50000) L.past.clear();
-      const look = emptyCellLook(this.condFormats, host, row, col);
+      const look = emptyCellLook(this.condFormats, this.cfHost(), row, col);
       L.past.set(k, look);
       return look;
     }
     return L.map.get(k);
+  }
+
+  /** What conditional formatting reads of this sheet. */
+  private cfHost(): CfHost {
+    return {
+      value: (r: number, c: number) => this.value(r, c),
+      formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
+    };
   }
 
   /** The note or comment on a cell. */
