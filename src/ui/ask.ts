@@ -65,9 +65,9 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     const h = document.createElement('h2');
     h.textContent = title;
     form.append(h);
-    // the window's help sits in an "i" beside its title; a window with nothing to fill in is a
-    // message, and its note is the message
-    if (opts.note && fields.length) addInfo(h, opts.note);
+    // the window's help sits in an "i" beside its title; a window with nothing to fill in (no
+    // fields, nothing of the caller's own) is a message, and its note is the message
+    if (opts.note && (fields.length || opts.body)) addInfo(h, opts.note);
     else if (opts.note) {
       const p = document.createElement('p');
       p.className = 'muted';
