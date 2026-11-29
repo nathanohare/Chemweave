@@ -1,0 +1,1 @@
+Fixed: Chemistry ▸ Expand Generic Structure: a group that carries a metal bonded through the middle of a ring (a ferrocenyl group, for example) now moves to the new ring position together with its metal and the metal's other ring, instead of leaving them behind. The ring being varied keeps its own metal where it was drawn.

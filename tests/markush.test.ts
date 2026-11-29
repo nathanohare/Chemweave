@@ -427,4 +427,92 @@ describe('Expand Generic Structure: review cases', () => {
     doc.edit('c', () => { made = copyVariant(doc, buildVariant(doc, doc.atoms.keys(), sites, ['Me']), 50, 0); });
     expect(made.every((id) => doc.atoms.get(id)!.grp === undefined && doc.atoms.get(id)!.alt === undefined)).toBe(true);
   });
+  it('takes the metal and its multicentre points along with a group that carries them', () => {
+    // a ferrocenylmethyl group: CH2 bonded to one cyclopentadienyl (Cp) ring of ferrocene, Fe(C5H5)2
+    // (PubChem CID 7611; the ligand is the cyclopentadienyl anion, CID 5460507). Fe is bonded to the
+    // middle of each Cp ring (a multicentre point each). Moving the CH2 to another benzene position
+    // must carry the whole ferrocenyl unit rigidly, and leave the benzene ring where it was drawn.
+    const doc = new Doc();
+    const cp = (cx: number, cy: number) => {
+      const c = Array.from({ length: 5 }, (_, i) => doc.addAtom(cx + Math.cos((i * 2 * Math.PI) / 5) * L * 0.85, cy + Math.sin((i * 2 * Math.PI) / 5) * L * 0.85).id);
+      c.forEach((a, i) => doc.addBond(a, c[(i + 1) % 5], i % 2 ? 1 : 2));
+      return c;
+    };
+    let r: number[] = [];
+    let unit: number[] = [];
+    doc.edit('d', () => {
+      r = ring(doc);
+      const v = doc.addAtom(0, 0, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      const ch2 = doc.addAtom(L * 0.5, L * 2.2, 6);
+      doc.addBond(v.id, ch2.id);
+      const c1 = cp(L * 0.5, L * 4);
+      doc.addBond(ch2.id, c1[0]);
+      const fe = doc.addAtom(L * 3, L * 4, 26);
+      const c2 = cp(L * 5.5, L * 4);
+      const p1 = doc.addAtom(L * 0.5, L * 4, 0, { multi: c1 });
+      const p2 = doc.addAtom(L * 5.5, L * 4, 0, { multi: c2 });
+      doc.addBond(fe.id, p1.id);
+      doc.addBond(fe.id, p2.id);
+      unit = [ch2.id, ...c1, fe.id, ...c2, p1.id, p2.id];
+    });
+    const before = new Map([...r, ...unit].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites).toHaveLength(1);
+    for (const at of (sites[0] as { ring: number[] }).ring) {
+      const v = buildVariant(doc, doc.atoms.keys(), sites, [at]);
+      // the benzene ring stays
+      for (const id of r) {
+        expect(v.atoms.get(id)!.x).toBeCloseTo(before.get(id)!.x, 9);
+        expect(v.atoms.get(id)!.y).toBeCloseTo(before.get(id)!.y, 9);
+      }
+      // the ferrocenyl unit moves rigidly: every distance inside it is as drawn
+      for (const p of unit) for (const q of unit) {
+        const was = Math.hypot(before.get(p)!.x - before.get(q)!.x, before.get(p)!.y - before.get(q)!.y);
+        const now = Math.hypot(v.atoms.get(p)!.x - v.atoms.get(q)!.x, v.atoms.get(p)!.y - v.atoms.get(q)!.y);
+        expect(now).toBeCloseTo(was, 6);
+      }
+      // the iron is still bonded to both ring middles, which still stand for their five atoms
+      const fe = unit[6];
+      expect([...(v.adj.get(fe) ?? [])]).toHaveLength(2);
+      expect(v.atoms.get(unit[12])!.multi).toHaveLength(5);
+      expect(v.atoms.get(unit[13])!.multi).toHaveLength(5);
+    }
+  });
+  it('leaves the metal of the ring being varied where it is', () => {
+    // a methyl on a variable attachment over one Cp ring of ferrocene (PubChem CID 7611): the iron, the
+    // other ring and both ring middles stay as drawn while the methyl moves to each ring position
+    const doc = new Doc();
+    let c1: number[] = [];
+    let rest: number[] = [];
+    let me = 0;
+    doc.edit('d', () => {
+      const cp = (cx: number) => {
+        const c = Array.from({ length: 5 }, (_, i) => doc.addAtom(cx + Math.cos((i * 2 * Math.PI) / 5) * L * 0.85, Math.sin((i * 2 * Math.PI) / 5) * L * 0.85).id);
+        c.forEach((a, i) => doc.addBond(a, c[(i + 1) % 5], i % 2 ? 1 : 2));
+        return c;
+      };
+      c1 = cp(0);
+      const c2 = cp(L * 5);
+      const fe = doc.addAtom(L * 2.5, 0, 26);
+      const p1 = doc.addAtom(0, 0, 0, { multi: c1 });
+      const p2 = doc.addAtom(L * 5, 0, 0, { multi: c2 });
+      doc.addBond(fe.id, p1.id);
+      doc.addBond(fe.id, p2.id);
+      const v = doc.addAtom(0, 0, 0, { multi: c1, variable: true, ringOf: c1 });
+      me = doc.addAtom(0, -L * 2, 6, { label: 'Me' }).id;
+      doc.addBond(v.id, me);
+      rest = [...c1, ...c2, fe.id, p1.id, p2.id];
+    });
+    const before = new Map(rest.map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites).toHaveLength(1);
+    for (const at of (sites[0] as { ring: number[] }).ring) {
+      const v = buildVariant(doc, doc.atoms.keys(), sites, [at]);
+      for (const id of rest) {
+        expect(v.atoms.get(id)!.x).toBeCloseTo(before.get(id)!.x, 9);
+        expect(v.atoms.get(id)!.y).toBeCloseTo(before.get(id)!.y, 9);
+      }
+      expect(v.bondBetween(at, me)).toBeDefined();
+    }
+  });
 });
