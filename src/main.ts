@@ -1293,19 +1293,25 @@ window.addEventListener('drop', (e) => {
 // no path), so the desktop app catches file drops itself there (tauri.linux.conf.json's
 // dragDropEnabled) and hands over the paths; they open or are placed as page drops are.
 if (isTauri() && /Linux/.test(navigator.platform)) {
+  // (only files: a link dragged in from a browser comes as a web address, not a path)
+  const local = (paths: string[]) => paths.filter((path) => path.startsWith('/'));
   void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent(async ({ payload: p }) => {
-    if (p.type === 'enter' || p.type === 'over') { host.classList.add('drop'); return; }
+    if (p.type === 'enter') { if (local(p.paths).length) host.classList.add('drop'); return; }
+    if (p.type === 'over') return;
     host.classList.remove('drop');
-    if (p.type !== 'drop' || !p.paths.length) return;
+    if (p.type !== 'drop') return;
     const files: File[] = [];
-    for (const path of p.paths) {
+    for (const path of local(p.paths)) {
       try { files.push(new File([(await readPath(path)) as BlobPart], baseName(path))); }
       catch (err) { flash(`Could not open ${baseName(path)}: ${String(err)}`); }
     }
-    // (the position comes in the screen's pixels; the page works in CSS pixels)
-    const dpr = window.devicePixelRatio || 1;
-    await dropFiles(files, { x: p.position.x / dpr, y: p.position.y / dpr });
-  })).catch(() => {});
+    if (!files.length) return;
+    // (WebKitGTK reports the point in the window's own units, though Tauri calls them physical;
+    // only the Interface Size zoom separates them from the page's pixels)
+    const z = uiScale() || 1;
+    try { await dropFiles(files, { x: p.position.x / z, y: p.position.y / z }); }
+    catch (err) { flash(`Could not open the dropped file: ${String(err)}`); }
+  })).catch((err) => console.error('file drops:', err));
 }
 
 async function dropFiles(files: File[], at: { x: number; y: number }): Promise<void> {
