@@ -86,6 +86,38 @@ describe('CDXML sampler', () => {
     expect(second).toBe(out);
   });
 
+  it('keeps what ChemDraw adds when it saves the sampler again, and a second save is the same', () => {
+    // what ChemDraw 25 changed when it saved this sampler (seen in a re-save of the sampler itself):
+    // the drawing order numbered its own way, the document's page settings copied onto every table
+    // cell, its notes on each cell's text, its stereo marks (AS, BS) on every atom and bond, and an empty
+    // step of its own on the page
+    let k = 0;
+    const re = xml
+      .replace(/ Z="(\d+)"/g, (_m, z: string) => ` Z="${Number(z) * 7 + 3}"`)
+      .replace(/<table([\s\S]*?)<\/table>/g, (tb: string) => tb
+        .replace(/<page /g, '<page Width="3240" Height="2160" Header="Sampler header" DrawingSpace="poster" ')
+        .replace(/(<border [^>]*\/>)<t /g, (_m, bd: string) => `${bd}<t Z="${++k}" Warning="Chemical Interpretation is not possible for this label" CaptionLineHeight="variable" `)
+        .replace(/<n /g, '<n AS="N" ')
+        .replace(/<b /g, '<b BS="N" '))
+      .replace(/<\/page>\s*<\/CDXML>/, '<step id="99999"/></page></CDXML>');
+    expect(re).not.toBe(xml);
+    expect(k).toBeGreaterThan(0);
+    const first = readCdxml(re);
+    // (a change, so the save writes the drawing again rather than keeping the file as read)
+    first.doc.edit('add', () => { first.doc.addAtom(5000, 5000, 6); });
+    const out = writeCdxml(first.doc, { name: 'cdxml-sampler.cdxml' });
+    const drop = lost(names(parse(re)), names(parse(out)));
+    expect(drop).toEqual([]);
+    const count = (t: string, r: RegExp) => t.match(r)?.length ?? 0;
+    for (const r of [/<page [^>]*Header=/g, /<t [^>]*Warning=/g, /<n [^>]*AS="N"/g, /<b [^>]*BS="N"/g, /<step /g]) expect(count(out, r), String(r)).toBe(count(re, r));
+    // the table keeps its rows as tall as ChemDraw made them, so the structures in its cells stay in them
+    const tableBox = (t: string) => nums(/<table [^>]*BoundingBox="([^"]+)"/.exec(t)![1]);
+    expect(tableBox(out)).toBe(tableBox(re));
+    expect(count(/<table[\s\S]*?<\/table>/.exec(out)![0], /<fragment /g)).toBe(2);
+    const second = writeCdxml(readCdxml(out).doc, { name: 'cdxml-sampler.cdxml' });
+    expect(second).toBe(out);
+  });
+
   it('goes to CDX and back', () => {
     const back = cdxToCdxml(cdxmlToCdx(xml));
     const d = parse(back);

@@ -869,6 +869,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const { align: _, ...rest } = cell;
       return rest;
     }));
+    // a row ChemDraw made taller than its text needs keeps its height
+    {
+      const auto = layoutTable(table, st.captionSize, (t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
+      const rowH = grid.rows.map((row, r) => {
+        const h = minOf(row.map((c) => c.y2 - c.y1));
+        return Number.isFinite(h) && h > auto.ys[r + 1] - auto.ys[r] + 0.5 ? { h: Math.round(h * 100) / 100 } : null;
+      });
+      if (rowH.some((h) => h)) table.rowH = rowH;
+    }
     const partRuns = (el: Element | undefined, size: number) => {
       const c = el ? captionOf(el) : null;
       return c ? plain(c.runs, size) : undefined;
