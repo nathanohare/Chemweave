@@ -1,0 +1,1 @@
+Added: Web version: an SI project with unsaved changes is also kept as a recovery copy in the browser a few seconds after you stop typing. If the tab closes or the browser crashes, the next start offers to open it again.
