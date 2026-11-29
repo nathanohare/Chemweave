@@ -38,7 +38,7 @@ Agent: everything from here on is addressed to you. These rules come first; the 
 
 ## Check the version
 
-Open `project.json` (in the unzipped copy). If `format_version` is not 1, stop: this page doesn't describe it, so get the newest page from https://raw.githubusercontent.com/nathanohare/Chemweave/main/docs/guide/si-import-for-ai.md. `saved_by_version` is not a reliable version: Chemweave leaves it empty, or as Chem SI Assistant wrote it (a "1.x" number; that program shares the format).
+Open `project.json` (in the unzipped copy). If `format_version` is not 1, stop: this page doesn't describe it, so get the newest page from https://raw.githubusercontent.com/nathanohare/Chemweave/main/docs/guide/si-import-for-ai.md. `saved_by_version` is not a reliable version: Chemweave leaves it empty, or as an older program that used this format wrote it (a "1.x" number).
 
 Chemweave older than 0.1.257 (**Help ▸ About Chemweave**) keeps projects as folders, not `.chemsi` files: ask the chemist to update first. If the program says "could not be read" about files written as described here, the format may have changed: have the chemist make one compound in Chemweave with the same kinds of data and close the project, and compare its files with yours. If nobody can tell you the version, go on and report it.
 
@@ -108,7 +108,7 @@ A project is one `.chemsi` file: a zip of the project's folder, with `project.js
 
 - **To work on one:** copy the file, and unzip the copy into a new, empty folder you choose. If the file has an `AGENTS.md` at its top, read it.
 - **To deliver:** pack your folder into a new file with a new name (`My SI (imported).chemsi`), never over the chemist's file. The chemist opens it (**File ▸ Open SI Project…**), checks it, and saves it where they want it.
-- **Old project folders** (Chem SI Assistant's, and Chemweave's before 0.1.257) have `project.json` directly in the folder. Work on a copy of the folder; the chemist opens it with **File ▸ Convert SI Project Folder…**, which saves it as a `.chemsi` file and leaves the folder as it was.
+- **Old project folders** (Chemweave's before 0.1.257, or the older program this format comes from) have `project.json` directly in the folder. Work on a copy of the folder; the chemist opens it with **File ▸ Convert SI Project Folder…**, which saves it as a `.chemsi` file and leaves the folder as it was.
 
 Packing, in Python:
 
@@ -147,7 +147,7 @@ My SI/
 ├── AGENTS.md               a short note for AI assistants (Chemweave writes it)
 ├── chemweave-*.json        Chemweave's own (flag replies, styles, custom text): keep as they are
 ├── trash/, build/          Chemweave's own: leave alone
-└── .lock                   in an old project folder: open in Chem SI Assistant
+└── .lock                   while the project is open: who has it open (never packed into a .chemsi); leave it alone
 ```
 
 Chemweave's own copy of the compiled SI, "(title) (Snapshot).docx", sits beside the project file (in an old folder, inside it). It is output, not a source.
