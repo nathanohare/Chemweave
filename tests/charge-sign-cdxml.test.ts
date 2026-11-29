@@ -65,9 +65,14 @@ describe('charge signs in CDXML', () => {
 
   it('names Chemweave as the program of a new file, and keeps an older file\'s name and signs on re-save', () => {
     const { doc } = readCdxml(file('Chem Illustrator', '270.85 150.63 265.09 150.63'));
-    // re-saved, the file keeps its first program name, so its unedited sign still reads as before
+    // re-saved after an edit elsewhere (an atom away from the charged one), the file keeps its first
+    // program name, so its unedited sign still reads as before
+    const far = [...doc.atoms.values()].find((a) => Math.abs(a.x - 274.83) < 0.01 && Math.abs(a.y - 131.94) < 0.01)!;
+    doc.edit('Move', () => doc.updateAtom(far.id, { x: far.x + 2 }));
     const again = writeCdxml(doc);
+    expect(again).not.toBe(file('Chem Illustrator', '270.85 150.63 265.09 150.63'));
     expect(again).toContain('CreationProgram="Chem Illustrator"');
+    expect(again).toContain('BoundingBox="270.85 150.63 265.09 150.63"');
     expect(centre(plusOf(again)).y).toBeCloseTo(147.75, 2);
     // written afresh, it names Chemweave and stores the sign as ChemDraw does
     doc.source = null;
