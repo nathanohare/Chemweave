@@ -5033,7 +5033,8 @@ const docRead: DocxReadDeps = {
 const ws: Workspace = new Workspace(doc, {
   remember: (path) => rememberFile(path),
   si: {
-    dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty; },
+    // (a web project open read-only has nothing to save: a write it refused still counts as a change)
+    dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty && !(siWebStates.has(t.si!) && t.si!.readOnly); },
     save: (t, how) => saveSiFile(t, how),
     saveAs: (t) => saveSiFileAs(t),
     open: async (path) => { await openSiProject(false, path); },
@@ -5129,9 +5130,10 @@ const keeper = new Keeper({
 let webReloading = false;
 const webUpdates = new WebUpdates({
   finishTyping: () => finishTyping(),
-  anyDirty: () => ws.anyDirty,
+  anyDirty: () => ws.anyDirty || siWebDirty(),
   recoveryOn: () => keepPrefs.recoveryMinutes > 0,
-  keepForReload: () => keeper.keepForReload(),
+  // (an SI project held in memory has no recovery copy yet: its unsaved changes keep the "Leave site?" question)
+  keepForReload: async () => !siWebDirty() && keeper.keepForReload(),
   reloading: () => { webReloading = true; },
 });
 /** File > AutoSave shows whether the tab showing saves itself. */
@@ -10305,7 +10307,7 @@ async function openSiProject(create: boolean, at?: string): Promise<SiProjectT |
     if (at !== undefined) { flash('Open the SI project file with File ▸ Open SI Project….', 7000); return null; }
     finishTab();
     if (create) {
-      const got = await ask('New SI Project', [{ name: 'title', label: 'Title', value: '', placeholder: 'e.g. NaBH4 Reduction SI' }], { ok: 'Create', note: 'The project is one file (.chemsi) you can share or move like any other. Save (Ctrl+S) chooses where to keep it.' });
+      const got = await ask('New SI Project', [{ name: 'title', label: 'Title', value: '', placeholder: 'e.g. NaBH4 Reduction SI' }], { ok: 'Create', note: `The project is one file (.chemsi) you can share or move like any other. ${canSaveBack() ? 'Save (Ctrl+S) chooses where to keep it.' : 'Save (Ctrl+S) downloads it.'}` });
       if (!got?.title.trim()) return null;
       const { safeFilename } = await import('./si/ids');
       return openSiWeb(null, `${safeFilename(got.title.trim())}.chemsi`, { kind: 'none' }, got.title.trim());
@@ -10420,7 +10422,7 @@ async function convertSiFolder(dir: string): Promise<SiProjectT | null> {
  * Save an SI project's working copy into its file (Ctrl+S, AutoSave, Save As with `to`).
  * `fresh`: the file is new (no change elsewhere to check for).
  */
-/** Why an SI project with no file of its own can't be saved: open read-only in the web version, or kept in memory for trying the tab. */
+/** Why an SI project with no file of its own can't be saved: kept in memory for trying the tab. */
 const siNoSaveWhy = (): string => 'This SI project is kept in memory only (for trying the tab), so it can’t be saved.';
 
 async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): Promise<boolean> {
@@ -10663,6 +10665,16 @@ interface SiWebState {
 const siWebStates = new WeakMap<SiProjectT, SiWebState>();
 /** Whether the browser can write back to a file (Chrome and Edge). */
 const canSaveBack = (): boolean => 'showSaveFilePicker' in window;
+/** Whether an SI project the web version holds has changes not saved (the page asks before it closes). */
+const siWebDirty = (): boolean => ws.tabs.some((t) => !!t.si && siWebStates.has(t.si) && t.dirty);
+/** The tab other than `but` whose web SI project saves to this file (Chrome and Edge can tell). */
+async function siWebTabOf(handle: FileHandle, but?: Tab): Promise<Tab | undefined> {
+  for (const t of ws.tabs) {
+    const had = t !== but && t.si ? siWebStates.get(t.si)?.ref : undefined;
+    if (had?.kind === 'handle' && await (had.handle as FileHandle & { isSameEntry?(o: FileHandle): Promise<boolean> }).isSameEntry?.(handle).catch(() => false)) return t;
+  }
+  return undefined;
+}
 const SI_WEB_NO_SNAPSHOT = 'Snapshots are saved beside the project file, which the web version can’t do: File ▸ Save As saves a copy, and Compile to Document makes the Word file.';
 
 /** Whether the browser lets this page write to the file (asked for when `ask`: only straight after a click or key). */
@@ -10679,13 +10691,8 @@ async function mayWrite(handle: FileHandle, ask: boolean): Promise<boolean> {
  */
 async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string): Promise<SiProjectT | null> {
   // the same file again (Chrome and Edge can tell): its tab
-  if (ref.kind === 'handle') {
-    for (const t of ws.tabs) {
-      const had = t.si ? siWebStates.get(t.si)?.ref : undefined;
-      const same = had?.kind === 'handle' && await (had.handle as FileHandle & { isSameEntry?(o: FileHandle): Promise<boolean> }).isSameEntry?.(ref.handle).catch(() => false);
-      if (same) { ws.activate(t); return t.si ?? null; }
-    }
-  }
+  const open = ref.kind === 'handle' ? await siWebTabOf(ref.handle) : undefined;
+  if (open) { ws.activate(open); return open.si ?? null; }
   const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter }, { MemoryFolder }] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder')]);
   // (unpacking a big project takes a moment, with the page still: said first, and drawn before it starts)
   if (bytes && bytes.length > 20e6) { flash(`Opening ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
@@ -10733,7 +10740,7 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   updateTitle();
   if (project.readOnly) flash(`Opened read-only: ${project.warnings[0] ?? 'it can’t be changed here.'} File ▸ Save As saves a copy.`, 8000);
   else if (project.warnings.length) flash(`Opened with ${project.warnings.length} problem${project.warnings.length === 1 ? '' : 's'}: see the project's page.`, 6000);
-  else if (bytes && st.ref.kind === 'none') flash('Opened. This browser can’t write back to the file, so Save (Ctrl+S) downloads the project as a new file. Chrome and Edge save to the file itself.', 9000);
+  else if (bytes && st.ref.kind === 'none' && !canSaveBack()) flash('Opened. This browser can’t write back to the file, so Save (Ctrl+S) downloads the project as a new file. Chrome and Edge save to the file itself.', 9000);
   return project;
 }
 
@@ -10746,9 +10753,14 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   // where it goes (nothing awaited before the dialog or the browser's question: they show only straight after the click)
   let ref = st.ref;
   let name = tab.name;
-  if (as || (ref.kind === 'none' && p.fileName === null && canSaveBack())) {
+  let asked = false;
+  // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
+  if (as || (ref.kind === 'none' && canSaveBack())) {
     const target = await saveFileDialog(name.replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
+    // (a read-only project's copy can't go over its own file either: that is the file it was opened from)
+    if (target.ref.kind === 'handle' && await siWebTabOf(target.ref.handle, p.readOnly ? undefined : tab)) { await showError(`${target.name} is open in a tab: close it first, or choose another name.`); return false; }
+    asked = true;
     ref = target.ref;
     name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
   } else if (ref.kind === 'handle' && !(await mayWrite(ref.handle, how === 'saved'))) {
@@ -10758,8 +10770,10 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     } else flash(`The browser didn’t allow saving to ${name}. File ▸ Save As saves it elsewhere.`, 8000);
     return false;
   }
-  const fresh = ref !== st.ref;
   while (st.saving) await st.saving.catch(() => false);
+  // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
+  if (!asked) { ref = st.ref; name = tab.name; }
+  const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first
     await siMode?.saved(p).catch(() => {});
@@ -10825,6 +10839,7 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   const tab = siTabOf(p);
   const st = siWebStates.get(p);
   if (!tab || !st) return;
+  while (st.saving) await st.saving.catch(() => false);
   if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again by itself: close the project and open the file again.', 8000); return; }
   await siMode?.saved(p).catch(() => {});
   if (st.counter.dirty) {
@@ -10839,10 +10854,11 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   const bytes = await readRef(ref);
   if (!bytes) { await showError(`${tab.name} could not be read again, so the project was left as it is.`); return; }
   const name = tab.name;
+  const saved = st.counter.saved;
   st.discarded = true;
   st.counter.saved = st.counter.changes;
   ws.noteChange(tab);
-  if (!(await ws.close(tab))) { st.discarded = false; return; }
+  if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; ws.noteChange(tab); return; }
   await openSiWeb(bytes, name, ref);
 }
 
@@ -10998,7 +11014,7 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
 /** What documents get of SI projects (the desktop app, and the in-memory projects of a dev browser). */
 const siAccess: SiAccess = {
   // (not a project the web version opened: it has no place a link could find again)
-  open: () => ws.tabs.filter((t) => t.si && !siWebStates.has(t.si)).map((t) => ({ path: t.si!.key, title: t.si!.title })),
+  open: () => ws.tabs.filter((t) => t.si && !(t.si.readOnly && !t.si.file) && !siWebStates.has(t.si)).map((t) => ({ path: t.si!.key, title: t.si!.title })),
   pick: async () => {
     if (!isTauri()) { flash('SI projects link in the desktop app.', 6000); return null; }
     const path = await pickFilePath([{ name: 'SI projects', extensions: [CHEMSI.extension] }]).catch(async (e) => { await showError(String(e)); return null; });
@@ -15046,8 +15062,8 @@ if (isTauri()) {
     void flushSettings();
     // reloading for a new version: the unsaved tabs were just copied, and are offered when the page is back
     // (anything changed after the copy, and the question asks again)
-    if (webReloading && keeper.workKept()) { void diagnostics.write(); return; }
-    if (ws.anyDirty) e.preventDefault();
+    if (webReloading && keeper.workKept() && !siWebDirty()) { void diagnostics.write(); return; }
+    if (ws.anyDirty || siWebDirty()) e.preventDefault();
     // with nothing unsaved the copies can go; otherwise they stay, in case the page is left
     else void keeper.end();
     void diagnostics.write();
