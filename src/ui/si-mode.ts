@@ -47,7 +47,7 @@ import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { defaultsJson, captionText, headerParts, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
-import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
+import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, projectDefaultFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, patternIds, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
@@ -88,8 +88,9 @@ import { saveSnapshot } from '../si/snapshot';
 import { journalOf } from '../si/journal';
 import { lookupName, PUBCHEM_PAGE } from '../si/pubchem-name';
 import { PASTE_TYPE_LABELS, guessPastedType, keptLine, pastedStem } from '../si/spectrum-paste';
-import { FIXED_COLUMNS, availableColumns, buildRows, chosenColumns, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, isSplit, movedColumns, projectScope, sectionScope, setView, statusColors, storeStatusColors, summarize, summaryText, type DashboardFacts, type FixedColumn, type Row, type Scope } from '../si/dashboard';
-import { dashboardGrid, projectSummaryCard, sectionDashboard, statusColorsBody, type GridOptions } from './si-dashboard';
+import { FIXED_COLUMNS, sectionPath, availableColumns, buildRows, chosenColumns, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, isSplit, movedColumns, projectScope, sectionScope, setView, statusColors, storeStatusColors, summarize, summaryText, type DashboardFacts, type FixedColumn, type Row, type Scope } from '../si/dashboard';
+import { dashButton, dashboardGrid, pinDashHeads, projectSummaryCard, sectionDashboard, statusColorsBody, type GridOptions } from './si-dashboard';
+import { fieldsBody, idTableBody, type IdGroup } from './si-dash-dialogs';
 import { MAX_COPIES, checkCopies, copyableFields, duplicateCompound, duplicateScheme, neverCopiedFields } from '../si/duplicate';
 import { popupMenu } from './popup-menu';
 import { showContextMenu, type MenuItem } from './context-menu';
@@ -230,6 +231,8 @@ const ICON: Record<string, string> = {
   flag: '<path d="M5 21V3.5M5 4h11l-2 4 2 4H5"/>',
   open: '<circle cx="12" cy="12" r="5"/>',
   chev: '<path d="M8 10l4 4 4-4"/>',
+  ids: '<rect x="3.5" y="4" width="17" height="16" rx="1.5"/><path d="M9.5 8.5 8.5 15.5M13.5 8.5l-1 7M7.5 10.5h7.5M7 13.5h7.5"/>',
+  fields: '<path d="M4 6.5l1.5 1.5L8 5.5M4 12.5l1.5 1.5L8 11.5M4.5 17.5h3M11 7h9M11 13h9M11 18h9"/>',
   si: '<path d="M6.5 2.75h8l4.5 4.5v12.5a1.5 1.5 0 0 1-1.5 1.5h-11a1.5 1.5 0 0 1-1.5-1.5v-15.5a1.5 1.5 0 0 1 1.5-1.5z"/><text x="12" y="17.2" font-size="7.2" font-weight="700" text-anchor="middle" stroke="none" fill="currentColor">SI</text>',
 };
 const svg = (k: string, s = 14): string => `<svg class="si-ic" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
@@ -3137,8 +3140,6 @@ export class SiMode {
     out.append(card);
     if (s.type === 'data') {
       this.dashboardCard(out, s);
-      this.idTableCard(out, s);
-      this.fieldsCard(out, s);
       this.gpCard(out, s);
     } else if (s.type === 'text') this.textCard(out, s); else if (s.type === 'spectra') this.spectraCard(out, s);
     else if (s.type === 'xray') this.xrayCard(out, s);
@@ -3639,82 +3640,6 @@ export class SiMode {
       })());
       card.append(reset);
     }
-    out.append(card);
-  }
-
-  private idTableCard(out: HTMLElement, s: SiSection): void {
-    const p = this.project!;
-    const card = el('div', 'si-card');
-    const h = el('h3', 'si-sub', 'ID table');
-    addInfo(h, 'Row 1 is the first compound’s ID, row 2 the second’s, and so on: moving compounds renumbers them. A Manual ID on a compound replaces its ID but still uses up its row.');
-    card.append(h);
-    const table = idTableOf(s);
-    const cs = compoundsOf(s);
-    const grid = el('div', 'si-idgrid');
-    const n = Math.max(table.length + 1, cs.length, 3);
-    for (let i = 0; i < n; i++) {
-      const r = el('div', 'si-idrow');
-      const input = el('input');
-      input.value = table[i] ?? '';
-      input.setAttribute('aria-label', `ID for row ${i + 1}`);
-      this.bind(input, () => {
-        const next = idTableOf(s).slice();
-        while (next.length <= i) next.push('');
-        next[i] = input.value.trim();
-        while (next.length && !next[next.length - 1]) next.pop();
-        void this.act(() => p.setIdTable(s.id, next));
-      }, false);
-      const c = cs[i];
-      const warn = this.report?.tableWarnings.get(cellKey(s.id, i));
-      r.append(el('span', 'si-rown', String(i + 1)), input, el('span', 'si-idwho', c ? `${compoundName(c) || 'unnamed compound'}${idOverride(c) ? ` (Manual ID ${idOverride(c)})` : ''}` : ''));
-      r.append(warn ? el('span', 'si-chip warn', warn) : el('span'));
-      grid.append(r);
-    }
-    card.append(grid);
-    out.append(card);
-  }
-
-  private fieldsCard(out: HTMLElement, s: SiSection): void {
-    const p = this.project!;
-    const card = el('div', 'si-card');
-    const h = el('h3', 'si-sub', 'Fields of new compounds');
-    addInfo(h, 'The fields a new compound page of this section gets, in this order. Required fields count toward a page being complete. Insert ▸ Field… adds one; Project ▸ Apply Section Fields gives them to the compounds already there.');
-    card.append(h);
-    const entries = defaultFieldsOf(s);
-    const list = el('div', 'si-fieldlist');
-    entries.forEach((e, i) => {
-      const def = fieldDef(e);
-      const r = el('div', 'si-fieldrow');
-      const req = el('input');
-      req.type = 'checkbox';
-      req.checked = !!e.required;
-      req.title = 'Required';
-      // (each change is made to the list as it is when it runs, not as it was when this page was drawn: two quick changes both stay)
-      req.addEventListener('change', () => {
-        const on = req.checked;
-        void this.act(() => p.setDefaultFields(s.id, defaultFieldsOf(s).map((x) => (x.key === e.key ? { ...x, required: on } : x))));
-      });
-      const up = el('button', 'si-mini', '▲');
-      up.type = 'button';
-      up.title = 'Move up';
-      up.disabled = i === 0;
-      up.addEventListener('click', () => void this.act(() => {
-        const next = defaultFieldsOf(s).slice();
-        const at = next.findIndex((x) => x.key === e.key);
-        if (at < 1) return Promise.resolve();
-        [next[at - 1], next[at]] = [next[at], next[at - 1]];
-        return p.setDefaultFields(s.id, next);
-      }));
-      const rm = el('button', 'si-mini', '✕');
-      rm.type = 'button';
-      rm.title = 'Take off the list';
-      rm.addEventListener('click', () => void this.act(() => p.setDefaultFields(s.id, defaultFieldsOf(s).filter((x) => x.key !== e.key))));
-      const lab = el('label', 'si-fieldname');
-      lab.append(req, ...fieldLabelNodes(def?.label ?? e.key));
-      r.append(lab, up, rm);
-      list.append(r);
-    });
-    card.append(list);
     out.append(card);
   }
 
@@ -4222,6 +4147,7 @@ export class SiMode {
   private pageUserAt = -Infinity;
   private pagePressed = false;
   private pageAlignQueued = false;
+  private pinQueued = false;
   private touchY: number | null = null;
 
   /**
@@ -4254,6 +4180,7 @@ export class SiMode {
     const up = (): void => { this.pagePressed = false; };
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
+    pg.addEventListener('scroll', () => this.pinHeadsSoon(), { passive: true });
     pg.addEventListener('scroll', () => {
       const now = performance.now();
       if (!this.pagePressed && now - this.pageUserAt > 300) return;
@@ -5197,10 +5124,82 @@ export class SiMode {
     return this.kept(p).loading || p.compounds.some((c) => !this.warnings.has(c.id));
   }
 
+  /** The ID Table and Default Fields buttons of a dashboard's header: a Data section's (`s`), or the project's (null). */
+  private dashButtons(s: SiSection | null): HTMLElement[] {
+    return [
+      dashButton('ID Table', svg('ids'), s ? 'The section’s ID table: compound IDs follow the compounds’ order' : 'The ID table of every Data section', () => void this.editIdTables(s ? [s] : this.project!.dataSections)),
+      dashButton('Default Fields', svg('fields'), s ? 'The fields a new compound page of this section gets, and which are required' : 'The fields new Data sections start with, and which are required', () => void (s ? this.editSectionFields(s) : this.editProjectFields())),
+    ];
+  }
+
+  /** The column headers of the dashboard shown follow the page as it scrolls (once it is laid out). */
+  private pinHeadsSoon(): void {
+    if (this.pinQueued) return;
+    this.pinQueued = true;
+    requestAnimationFrame(() => { this.pinQueued = false; pinDashHeads(this.page); });
+  }
+
+  /** The ID tables of these Data sections, edited in a window and saved together as one step of Undo. */
+  private async editIdTables(sections: SiSection[]): Promise<void> {
+    const p = this.project;
+    if (!p) return;
+    if (!sections.length) { this.host.flash('The project has no Data sections yet: New Section ▸ Data section makes one.'); return; }
+    const groups: IdGroup[] = sections.map((s) => {
+      const cs = compoundsOf(s);
+      return {
+        title: sections.length > 1 ? sectionPath(p, s) : '',
+        ids: idTableOf(s),
+        who: cs.map((c) => `${compoundName(c) || 'unnamed compound'}${idOverride(c) ? ` (Manual ID ${idOverride(c)})` : ''}`),
+        warn: (i) => this.report?.tableWarnings.get(cellKey(s.id, i)) ?? '',
+      };
+    });
+    const body = idTableBody(groups);
+    const got = await ask(sections.length > 1 ? 'ID Tables' : `ID Table: ${sections[0].name}`, [], {
+      ok: 'Save', body: body.el,
+      note: 'Row 1 is the first compound’s ID, row 2 the second’s, and so on: moving compounds renumbers them. A Manual ID on a compound replaces its ID but still uses up its row. Fill from Pattern on the ribbon fills a table at once.',
+    });
+    if (!got) return;
+    const tables = body.read();
+    const changed = sections.map((s, i) => [s, tables[i]] as const).filter(([s, ids]) => { const now = idTableOf(s); return now.length !== ids.length || now.some((x, j) => x !== ids[j]); });
+    if (!changed.length) return;
+    await this.act(async () => { for (const [s, ids] of changed) await p.setIdTable(s.id, ids); }, true, undefined, undefined, 'ID Table');
+  }
+
+  /** A Data section's default fields, edited in a window and saved as one step of Undo. */
+  private async editSectionFields(s: SiSection): Promise<void> {
+    const p = this.project;
+    if (!p) return;
+    const body = fieldsBody(defaultFieldsOf(s), (have) => this.chooseField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')));
+    const got = await ask(`Default Fields: ${s.name}`, [], {
+      ok: 'Save', body: body.el,
+      note: 'The fields a new compound page of this section gets, in this order. Checked fields are required: they count toward a page being complete. Project ▸ Apply Section Fields gives them to the compounds already there.',
+    });
+    if (!got) return;
+    const { entries } = body.read();
+    await this.act(() => p.setDefaultFields(s.id, entries), true, undefined, undefined, 'Default Fields');
+  }
+
+  /** The fields new Data sections start with (and, when chosen, every Data section now), as one step of Undo. */
+  private async editProjectFields(): Promise<void> {
+    const p = this.project;
+    if (!p) return;
+    const body = fieldsBody(projectDefaultFieldsOf(p.settings), (have) => this.chooseField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')), true);
+    const got = await ask('Default Fields', [], {
+      ok: 'Save', body: body.el,
+      note: 'The fields a new Data section starts with, in this order; each section keeps its own list after that (its Default Fields button on its page). Checked fields are required: they count toward a page being complete. Also apply to every Data section replaces every section’s list with this one; Project ▸ Apply Section Fields then gives them to the compounds already there.',
+    });
+    if (!got) return;
+    const { entries, everySection } = body.read();
+    await this.act(() => p.setProjectDefaultFields(entries, everySection), true, undefined, undefined, 'Default Fields');
+  }
+
   /** A Data section's dashboard, at the top of its page. */
   private dashboardCard(out: HTMLElement, s: SiSection): void {
     const slot = el('div', 'si-dash-slot');
-    const draw = (): void => { slot.replaceChildren(sectionDashboard(this.gridOptions(sectionScope(s), false), this.waitingForFacts)); };
+    const draw = (): void => {
+      slot.replaceChildren(sectionDashboard(this.gridOptions(sectionScope(s), false), this.waitingForFacts, this.dashButtons(s)));
+      this.pinHeadsSoon();
+    };
     draw();
     this.dashRedraw = draw;
     out.append(slot);
@@ -5222,7 +5221,9 @@ export class SiMode {
         summary: summarize(p, bySection, this.projectWarningsNow),
         openSection: (s) => this.go({ kind: 'section', id: s.id }),
         openWarnings: () => this.go({ kind: 'warnings' }),
+        actions: this.dashButtons(null),
       }), grid);
+      this.pinHeadsSoon();
     };
     draw();
     this.dashRedraw = draw;
@@ -6495,7 +6496,7 @@ export class SiMode {
       }
       case 'id-table': {
         const d = needData();
-        if (d) this.go({ kind: 'section', id: d.id });
+        if (d) await this.editIdTables([d]);
         return;
       }
       case 'fill-pattern': {
@@ -6549,7 +6550,10 @@ export class SiMode {
         if (!c && data && this.pick.kind === 'section') {
           const entries = defaultFieldsOf(data);
           const got = await this.chooseField(entries.map((e) => e.key), entries.map((e) => e.custom?.label ?? ''));
-          if (got) await this.act(() => p.setDefaultFields(data.id, [...entries, { ...got, required: false }]));
+          if (got) {
+            await this.act(() => p.setDefaultFields(data.id, [...entries, { ...got, required: false }]));
+            this.host.flash('Added to the section’s Default Fields (its button on the Dashboard).');
+          }
           return;
         }
         if (!c) { this.host.flash('Select a compound, or a Data section to change its list of fields.'); return; }

@@ -5755,7 +5755,18 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-dash-card .si-card-head { margin-bottom: 6px; }
 .si-dash-card .si-card-head .si-sub { margin: 0; }
 .si-dash-sum { font-size: var(--fs-xs); }
-.si-dash-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--line); }
+.si-dash-wrap { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); }
+.si-dash-acts { margin-left: auto; display: flex; gap: 4px; flex: none; }
+.si-dash-btn { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; }
+.si-dash-btn:hover { border-color: var(--accent); }
+.si-dash-summary > .si-card-head { margin-bottom: 6px; }
+.si-iddlg { max-height: 60vh; overflow: auto; min-width: 360px; }
+.si-iddlg-sec { margin: 6px 0 2px; font-size: var(--fs-sm); font-weight: 600; }
+.si-iddlg-sec:first-child { margin-top: 0; }
+.si-fielddlg { min-width: 260px; }
+.si-fielddlg .si-fieldlist { max-height: 50vh; overflow: auto; }
+.si-fielddlg-foot { display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); }
+.si-fielddlg-all { display: inline-flex; align-items: center; gap: 4px; }
 .si-dash { border-collapse: collapse; font-size: var(--fs-xs); width: max-content; min-width: 100%; }
 .si-dash th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font-weight: 600; padding: 3px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .si-dash td { padding: 2px 6px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); vertical-align: middle; max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -1,0 +1,3 @@
+Changed: SI Project: a Data section's Dashboard and the project's Dashboard now show every row at full height, so the page scrolls once instead of the grid scrolling inside it; the column headers stay in sight as the page scrolls.
+Changed: SI Project: a Data section's ID table and its default fields moved off the section's page into ID Table and Default Fields buttons at the right of its Dashboard header. Each opens a window, and saving it is one step of Undo.
+Added: SI Project: ID Table and Default Fields buttons on the project's Dashboard: one window with the ID table of every Data section, and the fields new Data sections start with (with Also apply to every Data section to give the list to the sections already there).

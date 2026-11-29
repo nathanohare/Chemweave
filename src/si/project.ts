@@ -155,6 +155,15 @@ export const defaultFieldsOf = (s: SiSection): FieldEntry[] => {
   if (!Array.isArray(s.data.default_fields)) s.data.default_fields = cloneJson(DEFAULT_SECTION_FIELDS) as FieldEntry[];
   return s.data.default_fields as FieldEntry[];
 };
+/**
+ * The fields new Data sections start with (Chemweave's project setting `default_fields`; the
+ * built-in list when the project has none of its own).
+ */
+export const projectDefaultFieldsOf = (settings: Json): FieldEntry[] => {
+  const own = settings.default_fields;
+  const list = Array.isArray(own) ? own.filter((e): e is FieldEntry => isObj(e) && typeof e.key === 'string' && !!e.key) : [];
+  return cloneJson(list.length ? list : DEFAULT_SECTION_FIELDS) as FieldEntry[];
+};
 /** Every compound of a Data section in order (those of its scheme pages too): IDs follow this order. */
 export const compoundsOf = (s: SiSection): SiCompound[] => s.items.flatMap((i) => (i.kind === 'scheme' ? i.children : [i]));
 
@@ -839,7 +848,7 @@ export class SiProject {
     const folder = join(SECTIONS_DIR, `${id}_${slugify(name, SECTION_SLUG)}`);
     const data: Json = { id, type, name };
     if (type === 'file') Object.assign(data, { file: null, heading: '', caption: '' });
-    if (type === 'data') Object.assign(data, { id_table: [], default_fields: cloneJson(DEFAULT_SECTION_FIELDS), compound_order: [] });
+    if (type === 'data') Object.assign(data, { id_table: [], default_fields: projectDefaultFieldsOf(this.settings), compound_order: [] });
     // (as SI Assistant makes one, SPEC §13v: the CIF in "file", the view, the compound it shows, the captions and the crystal data table)
     if (type === 'xray') Object.assign(data, { file: null, block: '', view: {}, compound: '', anchored: false, caption: '', table: true, table_caption: '', table_values: {}, table_hidden: [] });
     const s: SiSection = { id, type, name, folder, data, items: [], children: [], parentId };
@@ -1153,6 +1162,17 @@ export class SiProject {
     const s = this.dataSection(sectionId);
     s.data.default_fields = cloneJson(entries);
     await this.saveSection(s);
+  }
+
+  /**
+   * The fields new Data sections start with; `everySection`: every Data section gets the list now
+   * as well (each still keeps its own list from then on). Saved together, as one change.
+   */
+  async setProjectDefaultFields(entries: FieldEntry[], everySection: boolean): Promise<void> {
+    this.checkWritable();
+    this.settings.default_fields = cloneJson(entries);
+    if (everySection) for (const s of this.dataSections) { s.data.default_fields = cloneJson(entries); await this.saveSection(s); }
+    await this.saveSettings();
   }
 
   /** The general procedures of a Data section: {id, name, title, sentence}. */
