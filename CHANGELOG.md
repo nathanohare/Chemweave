@@ -2,7 +2,7 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 173 versions and 713 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 174 versions and 714 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
 
 ## Milestones
 
@@ -20,6 +20,12 @@ Every version of Chemweave, newest first: 173 versions and 713 pull requests so 
 - **2026-10-22**: Office-style Document, Presentation and Spreadsheet modes finished in five waves ([#83](https://github.com/nathanohare/Chemweave/pull/83) to [#126](https://github.com/nathanohare/Chemweave/pull/126)).
 - **2026-10-14**: The first published release, 0.1.72, with installers for Windows, macOS and Linux.
 - **2026-10-12**: The first line of code: a speed prototype, the desktop app, and saving CDXML files ([#1](https://github.com/nathanohare/Chemweave/pull/1), [#2](https://github.com/nathanohare/Chemweave/pull/2)).
+
+## 0.1.294 (2026-11-29)
+
+### Fixed
+
+- Spreadsheet: with Ignore blank on, a data validation limit that is an empty cell no longer lets every value through. It just sets no bound, so the type and the other limit still count, as in Excel. ([#850](https://github.com/nathanohare/Chemweave/pull/850))
 
 ## 0.1.292 (2026-11-29)
 
