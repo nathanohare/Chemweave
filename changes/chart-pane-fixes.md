@@ -1,1 +1,2 @@
 Fixed: Document: deleting a chart (Delete, Cut, or Undo of its insertion) now closes the chart pane, which used to stay open and keep editing a chart that was gone.
+Fixed: Spreadsheet: Charts ▸ Templates no longer types a template over a cell that holds a structure (or a link, compound card or array formula); it goes below the data instead. At the very end of the sheet it says there is no room, instead of wrapping past the last column.
