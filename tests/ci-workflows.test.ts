@@ -95,7 +95,10 @@ describe('main-only workflows are tried on their pull request without publishing
     const src = text('desktop.yml');
     const at = src.indexOf('- name: Publish the command line to npm');
     expect(at).toBeGreaterThan(0);
-    const step = src.slice(at, src.indexOf('\n  # ', at));
+    const end = src.slice(at).search(/\n {0,6}\S/);
+    const step = end < 0 ? src.slice(at) : src.slice(at, at + end);
+    // npm's newest is asked with retries and never guessed: a failed ask must not give "latest"
+    expect(step).toContain('newest=$(node scripts/retry.mjs -- npm view chemweave version)\n');
     // every npm publish names a file path npm can't take for a GitHub "user/repo" (v0.1.308 failed so)
     const publishes = [...step.matchAll(/npm publish "([^"]+)"/g)].map((m) => m[1]);
     expect(publishes.length).toBeGreaterThan(0);
