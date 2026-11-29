@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 // @ts-expect-error a plain JavaScript script
-import { withoutComments, parseChangeFile, renderEntries, needsEntry, changeFiles, prOf, sortTags, renderChangelog, issuesIn, isRollUp, TYPES } from '../scripts/changelog.mjs';
+import { withoutComments, parseChangeFile, renderEntries, needsEntry, changeFiles, prOf, sortTags, renderChangelog, issuesIn, isRollUp, TYPES, fitNotes, NOTES_LIMIT } from '../scripts/changelog.mjs';
 
 describe('change files', () => {
   it('reads one change per line, with its type', () => {
@@ -163,5 +163,40 @@ describe('withoutComments', () => {
     const { entries, errors } = parseChangeFile('<!<!-- -->-- Fixed: hidden. -->\nFixed: Canvas: undo removes a pasted object in one step.');
     expect(errors).toEqual([]);
     expect(entries.map((e) => e.text)).toEqual(['Canvas: undo removes a pasted object in one step.']);
+  });
+});
+
+describe('release notes that fit on GitHub', () => {
+  const many = (type: string, n: number) => Array.from({ length: n }, (_, i) => ({ type, text: `${type} change number ${i} with some words to make it long enough.`, pr: 1000 + i }));
+  it('leaves notes under the limit as they are', () => {
+    const entries = [...many('Added', 3), ...many('Fixed', 3)];
+    expect(fitNotes(entries, '\n\nfooter')).toBe(renderEntries(entries) + '\n\nfooter');
+  });
+  it('shortens a version with too many changes, keeping every kind and saying how many are left out', () => {
+    // GitHub refuses release notes over 125,000 characters (the 0.1.291 release failed)
+    expect(NOTES_LIMIT).toBeLessThanOrEqual(125000);
+    const entries = [...many('Added', 50), ...many('Fixed', 4000), ...many('Removed', 5)];
+    const text = fitNotes(entries, '\n\nfooter');
+    expect(text.length).toBeLessThanOrEqual(NOTES_LIMIT);
+    expect(text.endsWith('\n\nfooter')).toBe(true);
+    for (const t of ['### Added', '### Fixed', '### Removed']) expect(text).toContain(t);
+    // the longest list gave up its last entries; the short ones are whole
+    expect(text).toContain('Added change number 49 ');
+    expect(text).toContain('Removed change number 4 ');
+    const more = /…and (\d+) more \(every one is in CHANGELOG\.md\)/.exec(text);
+    expect(more).not.toBeNull();
+    const fixedShown = text.split('\n').filter((l) => l.startsWith('- Fixed change number')).length;
+    expect(fixedShown + Number(more![1])).toBe(4000);
+    expect(text).toContain(`Fixed change number ${fixedShown - 1} `);
+    // the "more" line sits at the end of the Fixed list, before Removed
+    expect(text.indexOf(more![0])).toBeLessThan(text.indexOf('### Removed'));
+  });
+  it('leaves out no more than it has to, with long entries too', () => {
+    // 400 characters is the longest a change file's entry may be
+    const long = Array.from({ length: 1000 }, (_, i) => ({ type: 'Fixed', text: `${i} `.padEnd(400, 'x'), pr: 1000 + i }));
+    const text = fitNotes(long, '\n\nfooter');
+    expect(text.length).toBeLessThanOrEqual(NOTES_LIMIT);
+    // one more entry would not have fit
+    expect(text.length).toBeGreaterThan(NOTES_LIMIT - 420);
   });
 });
