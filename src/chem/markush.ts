@@ -17,10 +17,12 @@ export type GenericSite =
   | { kind: 'list'; atom: number; label: string; elements: string[] }
   /**
    * A variable attachment: the group on `sub` bonded through `bond` to one of `ring`'s atoms.
-   * `hydrogens[i]` is how many groups `ring[i]` can take (the hydrogens it has to give up), so
-   * groups from every attachment together can be kept from overloading one atom (see `validPick`).
+   * `hydrogens[i]` is how many hydrogens `ring[i]` has to give up and `order` how many the group
+   * takes (its bond's order: 2 for =O), so groups from every attachment together can be kept from
+   * overloading one atom (see `validPick`). A ring atom the group is already bonded to (a tether)
+   * is not offered.
    */
-  | { kind: 'position'; point: number; bond: number; sub: number; ring: number[]; hydrogens: number[] };
+  | { kind: 'position'; point: number; bond: number; sub: number; ring: number[]; hydrogens: number[]; order: number };
 
 /** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). */
 export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[] {
@@ -43,8 +45,10 @@ export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[]
       const sub = b.a1 === id ? b.a2 : b.a1;
       if (doc.atoms.get(sub)?.multi) continue;
       // only the ring atoms that still have a hydrogen to give up (not one that already carries a group)
-      const ring = a.multi.filter((m) => doc.atoms.has(m) && freeValence(doc, m));
-      out.push({ kind: 'position', point: id, bond: bid, sub, ring, hydrogens: ring.map((m) => freeHydrogens(doc, m)) });
+      // a double bond (=O) takes two hydrogens; an atom the group is already bonded to isn't offered again
+      const order = Math.max(1, Math.round(b.order));
+      const ring = a.multi.filter((m) => doc.atoms.has(m) && freeHydrogens(doc, m) >= order && !doc.bondBetween(m, sub));
+      out.push({ kind: 'position', point: id, bond: bid, sub, ring, hydrogens: ring.map((m) => freeHydrogens(doc, m)), order });
     }
   }
   return out;
@@ -93,8 +97,9 @@ export function combinations(choices: readonly (readonly (string | number)[])[],
 
 /**
  * Whether a pick can be drawn: two groups on one variable attachment can't take the same ring
- * atom, and no ring atom takes more groups, from all the attachments together, than it has
- * hydrogens to give up (a ring CH takes one, a ring CH2 two).
+ * atom, and no ring atom takes more, from all the attachments together, than it has hydrogens
+ * to give up: each group takes as many as its bond's order (a ring CH takes one single-bonded
+ * group, a ring CH2 two, or one =O).
  */
 export function validPick(sites: readonly GenericSite[], pick: GenericPick): boolean {
   const used = new Set<string>();
@@ -105,7 +110,7 @@ export function validPick(sites: readonly GenericSite[], pick: GenericPick): boo
     if (used.has(k)) return false;
     used.add(k);
     const at = Number(pick[i]);
-    const n = (taken.get(at) ?? 0) + 1;
+    const n = (taken.get(at) ?? 0) + s.order;
     taken.set(at, n);
     const room = s.hydrogens[s.ring.indexOf(at)];
     if (room !== undefined && n > room) return false;
@@ -176,7 +181,10 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       // group that is also tied to a ring atom (a tether, a bridge) moves alone: the ring and what
       // hangs on it stay where they were drawn. The tether bond is kept and stretches (or
       // shortens) as the group moves: the structure stays whole and bonded as drawn, and Clean Up
-      // Structure can tidy the length afterwards.
+      // Structure can tidy the length afterwards. Known limitation (the stretch): a tether that
+      // leaves a group atom further from `sub` than `sub` itself splits the group, since that
+      // atom is reached from the ring's side and stays put: only `sub` moves, the ring stays, and
+      // the formula and bonds are right but the bridge is drawn stretched.
       const fixed = new Set<number>([ring, ...(P.multi ?? [])].filter((id) => id !== s.sub));
       const walk = [...fixed];
       while (walk.length) {
