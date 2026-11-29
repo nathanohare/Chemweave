@@ -1,0 +1,1 @@
+Added: Canvas: Expand Generic Structure (Chemistry ▸ Polymers and R-Groups, and Insert ▸ Lab) draws every real structure a generic one stands for, numbered. It takes R groups from typed choices or the R-Group Table, element lists such as [Cl, Br, I], and groups on a variable attachment, drawing duplicates once in one undo step.

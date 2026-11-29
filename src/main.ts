@@ -77,6 +77,7 @@ import { attachedAtoms, attachWhereItIs, nearestStructure, placeAttached, struct
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, lipDirection } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, type RowMass } from './chem/rgroup';
+import { genericSites, combinations, buildVariant, copyVariant, splitChoices, gridPlaces, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
@@ -211,7 +212,7 @@ import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs, ELECTRON_METHODS, type ElectronMethod } from './chem/electrons';
-import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, tokenize as tokenizeLabel } from './chem/labels';
+import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, tokenize as tokenizeLabel, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -3338,6 +3339,11 @@ function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefin
       if (!picked.structure) return 'Select a structure with R groups (R1, R2, X…) first.';
       const r = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited!;
       return rGroupsOf(doc, [...doc.fragmentOf(r)]).length ? null : 'This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.';
+    }
+    case 'expand-generic': {
+      if (!picked.structure) return 'Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).';
+      const r = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited!;
+      return genericSites(doc, [...doc.fragmentOf(r)]).length ? null : 'This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.';
     }
     case 'resolve-comment': case 'delete-comment': return ws.active.mode === 'slides' ? slideCmts?.whyNoComment() ?? null : undefined;
     case 'delete-all-comments': return ws.active.mode === 'slides' ? slideCmts?.whyNoComments() ?? null : undefined;
@@ -12127,6 +12133,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'enhanced-stereo': () => { void setStereoGroup(); },
   'chiral-flag': () => { void setChiralFlag(); },
   'rgroup-table': () => { void rGroupTable(); },
+  'expand-generic': () => { void expandGeneric(); },
   'close-split': () => closeSplit(),
   'repeat-group': () => { void setRepeatGroup(); },
   'name-to-structure': () => nameToStructure(),
@@ -15423,7 +15430,7 @@ async function setRepeatGroup(): Promise<void> {
   }
 }
 
-let rGroupLast: { rows: RGroupRow[]; prefix: string; cols: string; extra: string } = { rows: [], prefix: '', cols: 'formula-mw', extra: 'Yield (%)' };
+let rGroupLast: { rows: RGroupRow[]; prefix: string; cols: string; extra: string; /** The R groups the rows are for (R1, R2…). */ labels?: string[] } = { rows: [], prefix: '', cols: 'formula-mw', extra: 'Yield (%)' };
 
 /**
  * Chemistry > Polymers and R-Groups > R-Group Table: a table under a core structure with R groups (R1, R2…) listing what
@@ -15451,7 +15458,7 @@ async function rGroupTable(): Promise<void> {
   ], { ok: 'Create Table', body: grid.el, onInput: (v) => { if (v.prefix !== prefix) { prefix = v.prefix; grid.refresh(); } } });
   if (!got) return;
   const parsed = grid.read();
-  rGroupLast = { rows: parsed, prefix: got.prefix, cols: got.cols, extra: got.extra };
+  rGroupLast = { rows: parsed, prefix: got.prefix, cols: got.cols, extra: got.extra, labels };
   if (!parsed.length) { flash('Type at least one compound\'s groups.'); return; }
   const numbers = rowNumbers(parsed.length, got.prefix);
   const rows = parsed.map((r, i) => ({ number: r.number ?? numbers[i], values: r.values }));
@@ -15474,6 +15481,143 @@ async function rGroupTable(): Promise<void> {
   flash(cols.formula && bad
     ? `Table created. ${bad} compound${bad === 1 ? '\'s' : 's\''} formula couldn't be determined (an empty or unrecognized group) and shows ?. Double-click the cell to enter it.`
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.', 8000);
+}
+
+/** Expand Generic Structure stops past this many structures (a few lists multiply fast). */
+const EXPAND_MAX = 200;
+
+/**
+ * Chemistry > Polymers and R-Groups > Expand Generic Structure: every real structure a generic one
+ * stands for, drawn in full beside it with a compound number under each. R groups take the
+ * choices typed for them (Me, Et, H), or the R-Group Table's compounds; an element list such as
+ * [Cl, Br, I] takes each element; a group on a variable attachment goes on each ring position.
+ * Structures that come out the same are drawn once. All of it is one undo step.
+ */
+async function expandGeneric(): Promise<void> {
+  const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
+  if (root === null || !doc.atoms.has(root)) { flash('Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).'); return; }
+  const ids = [...doc.fragmentOf(root)];
+  const sites = genericSites(doc, ids);
+  if (!sites.length) { flash('This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.'); return; }
+  const here = sameDrawing('The structures', 'drawn');
+  const step = doc.topStep;
+  const rLabels = sites.flatMap((s) => (s.kind === 'rgroup' ? [s.label] : []));
+  // the R-Group Table's compounds, when it was last made for these same R groups
+  const sameLabels = rGroupLast.labels?.length === rLabels.length && rLabels.every((l) => rGroupLast.labels!.includes(l));
+  const tableRows = sameLabels ? rGroupLast.rows.filter((r) => r.values.length === rLabels.length && r.values.every((v) => v)) : [];
+  const useTable = rLabels.length > 0 && tableRows.length > 0;
+  const tableCol = (label: string) => rGroupLast.labels!.indexOf(label);
+  const fields: Field[] = [];
+  if (useTable) fields.push({ name: 'mode', label: 'R groups', value: 'table', options: [
+    { value: 'table', label: `The R-Group Table's compounds (${tableRows.length})` },
+    { value: 'every', label: 'Every combination of the choices below' },
+  ] });
+  sites.forEach((s, i) => {
+    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.map((r) => r.values[tableCol(s.label)]))].join(', ') : '', placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination; the table\'s compounds use their own rows.' : '') });
+    else if (s.kind === 'list') fields.push({ name: 's' + i, label: s.label, value: s.elements.join(', '), help: 'The elements this atom can be. Take any out to leave them out.' });
+    else fields.push({ name: 's' + i, label: `Position of ${doc.atoms.get(s.sub)?.label ?? 'the group'}`, value: 'all', options: [
+      { value: 'all', label: `Each ring position with a hydrogen (${s.ring.length})` },
+      { value: 'keep', label: 'Keep it as a variable attachment' },
+    ] });
+  });
+  fields.push({ name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…' });
+  fields.push({ name: 'dedupe', label: 'Draw structures that come out the same once', type: 'checkbox', value: 'true' });
+  const got = await ask('Expand Generic Structure', fields, { ok: 'Expand' });
+  if (!got || here.left()) return;
+  const gone = () => doc.topStep !== step || ids.some((id) => !doc.atoms.has(id));
+  if (gone()) { flash('The structure changed while the window was open. Choose Expand Generic Structure again.'); return; }
+  // an element list takes only elements
+  for (const [i, s] of sites.entries()) {
+    if (s.kind !== 'list') continue;
+    const bad = notElements(splitChoices(got['s' + i] ?? ''));
+    if (bad.length) { flash(`${bad.join(', ')} ${bad.length === 1 ? 'is not an element' : 'are not elements'}. An element list takes elements only (use an R group for groups such as Me).`, 8000); return; }
+  }
+  // the choices for each site; with the table's compounds, the R groups go together a row at a time
+  const choiceOf = (s: (typeof sites)[number], i: number): (string | number)[] =>
+    s.kind === 'position' ? (got['s' + i] === 'keep' || !s.ring.length ? [''] : s.ring) : splitChoices(got['s' + i] ?? '').length ? splitChoices(got['s' + i]) : [''];
+  const rIdx = sites.flatMap((s, i) => (s.kind === 'rgroup' ? [i] : []));
+  const otherIdx = sites.flatMap((s, i) => (s.kind === 'rgroup' ? [] : [i]));
+  let picks: GenericPick[];
+  // each compound's number: the table's own (2a, or one typed in it), lettered on when other sites multiply it
+  let numberOf: (k: number) => string = () => '';
+  if (useTable && got.mode === 'table') {
+    const rest = combinations(otherIdx.map((i) => choiceOf(sites[i], i)), EXPAND_MAX);
+    const tableNums = rowNumbers(tableRows.length, got.prefix);
+    const nums: string[] = [];
+    picks = [];
+    tableRows.forEach((row, ri) => rest.forEach((o, oi) => {
+      if (!validPick(otherIdx.map((i) => sites[i]), o)) return;
+      const p: GenericPick = new Array(sites.length);
+      rIdx.forEach((i) => { p[i] = row.values[tableCol((sites[i] as { label: string }).label)]; });
+      otherIdx.forEach((i, k) => { p[i] = o[k]; });
+      picks.push(p);
+      const n = row.number ?? tableNums[ri];
+      nums.push(rest.length > 1 ? n + '-' + (oi + 1) : n);
+    }));
+    numberOf = (k) => nums[k];
+  } else {
+    const raw = combinations(sites.map(choiceOf), EXPAND_MAX * 4);
+    picks = raw.length > EXPAND_MAX * 4 ? raw : raw.filter((p) => validPick(sites, p));
+  }
+  if (picks.length > EXPAND_MAX) { flash(`That makes more than ${EXPAND_MAX} structures. Give fewer choices and expand again.`, 8000); return; }
+  if (picks.every((p) => p.every((v) => v === ''))) { flash('Nothing to expand: type at least one choice.'); return; }
+  const variants = picks.map((p) => buildVariant(doc, ids, sites, p));
+  // structures that come out the same (Me on either of two equivalent positions) are drawn once
+  let keep = variants.map((_, i) => i).filter((i) => variants[i].atoms.size);
+  let unchecked = 0, failed = false;
+  if (got.dedupe === 'true') {
+    const mols = variants.map((v) => toMolfile(v, v.atoms.keys()));
+    const res = await chem.analyze(mols.map((m) => ({ molblock: m.molblock, map: m.map }))).catch(() => null);
+    if (here.left()) return;
+    if (gone()) { flash('The structure changed while the structures were being checked. Choose Expand Generic Structure again.'); return; }
+    failed = !res;
+    const generic = (v: Doc) => [...v.atoms.values()].some((a) => !!a.label && (isGenericLabel(a.label) || isElementList(a.label)));
+    const seen = new Set<string>();
+    keep = keep.filter((i) => {
+      const r = res?.results[i];
+      if (!r || r.error || !r.smiles || mols[i].unknownLabels.length) { if (res) unchecked++; return true; }
+      // a choice left generic (X, Ar) reads as any atom, so it can't be told apart
+      if (generic(variants[i])) return true;
+      if (seen.has(r.smiles)) return false;
+      seen.add(r.smiles);
+      return true;
+    });
+  }
+  if (!keep.length) { flash('Nothing to draw: every choice left the structure empty.'); return; }
+  rGroupLast.prefix = got.prefix;
+  const L = doc.style.bondLength || 14.4;
+  const box = (pts: { x: number; y: number }[]) => ({ x0: Math.min(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)), x1: Math.max(...pts.map((p) => p.x)), y1: Math.max(...pts.map((p) => p.y)) });
+  const boxes = keep.map((i) => box([...variants[i].atoms.values()]));
+  const w = Math.max(...boxes.map((b) => b.x1 - b.x0)), h = Math.max(...boxes.map((b) => b.y1 - b.y0));
+  const core = box(ids.map((id) => doc.atoms.get(id)!));
+  // to the right of everything on the page at the structure's height, so nothing is drawn over
+  const right = Math.max(core.x1, ...[...doc.atoms.values()].map((a) => a.x), ...[...doc.arrows.values()].flatMap((a) => [a.tail.x, a.head.x]), ...[...doc.captions.values()].map((c) => c.x));
+  const places = gridPlaces(keep.length, w, h + L * 1.5, L * 2.5);
+  const numbers = rowNumbers(keep.length, got.prefix);
+  const m = editor.measure();
+  const made: number[][] = [];
+  doc.edit('Expand Generic Structure', () => {
+    keep.forEach((vi, k) => {
+      const b = boxes[k];
+      const dx = right + L * 4 + places[k].x + (w - (b.x1 - b.x0)) / 2 - b.x0;
+      const dy = core.y0 + places[k].y + (h - (b.y1 - b.y0)) / 2 - b.y0;
+      const atoms = copyVariant(doc, variants[vi], dx, dy);
+      made.push(atoms);
+      const c = doc.addCaption(lookCaption(doc, 'label', atoms.filter((id) => !doc.atoms.get(id)?.multi), [{ text: numberOf(vi) || numbers[k], bold: true }]));
+      placeAttached(doc, c, m);
+    });
+  });
+  editor.clearSelection();
+  for (const a of made.flat()) editor.sel.atoms.add(a);
+  editor.changed();
+  if (made[0]?.length) editor.reveal('atom', made[0][0]);
+  const dropped = picks.length - keep.length;
+  const notes = [
+    dropped ? `left out ${dropped} that came out the same as another or empty` : '',
+    unchecked ? `${unchecked} couldn't be checked (an unknown label, or too many bonds to an atom)` : '',
+    failed ? 'the chemistry engine wasn\'t ready, so repeats weren\'t looked for' : '',
+  ].filter((t) => t);
+  flash(`Drew ${keep.length} structure${keep.length === 1 ? '' : 's'}${notes.length ? '; ' + notes.join('; ') : ''}. Undo removes them all.`, 9000);
 }
 
 /**
@@ -16211,7 +16355,7 @@ function drawingMenu(): MenuItem[] {
         { cmd: 'stereo-labels' }, { cmd: 'aromatic-circles' }, { cmd: 'explicit-h' }, null,
         { cmd: 'contract-label' }, { cmd: 'expand-label' }, { cmd: 'expand-label-full' }, { cmd: 'join' }, null,
         { cmd: 'hapto-bond' }, { cmd: 'split-hapto' }, { cmd: 'hapto-kekule' }, null,
-        { cmd: 'enhanced-stereo' }, { cmd: 'chiral-flag' }, { cmd: 'repeat-group' }, { cmd: 'rgroup-table' }, null,
+        { cmd: 'enhanced-stereo' }, { cmd: 'chiral-flag' }, { cmd: 'repeat-group' }, { cmd: 'rgroup-table' }, { cmd: 'expand-generic' }, null,
         { cmd: 'check-structure' }, { cmd: 'save-template' }, { cmd: 'define-nickname' }, null,
         { label: 'Perspective', items: [{ cmd: 'turn-3d' }, { cmd: 'flatten-3d' }, null, { cmd: 'depth-shading', checked: depthShadePrefs.on }, { cmd: 'depth-shading-settings' }] },
       ] },
