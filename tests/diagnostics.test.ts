@@ -8,8 +8,8 @@ import { feedbackIssue } from '../src/feedback';
 
 describe('the log', () => {
   it('hides the person\'s user name in file paths', () => {
-    expect(redact('at C:\\Users\\npo00\\OneDrive\\x.cdxml')).toBe('at ~\\OneDrive\\x.cdxml');
-    expect(redact('file:///Users/nate/Desktop/a.js /home/lab/b')).toBe('file://~/Desktop/a.js ~/b');
+    expect(redact('at C:\\Users\\jdoe\\OneDrive\\x.cdxml')).toBe('at ~\\OneDrive\\x.cdxml');
+    expect(redact('file:///Users/robin/Desktop/a.js /home/lab/b')).toBe('file://~/Desktop/a.js ~/b');
   });
   it('describes errors, strings and other things thrown', () => {
     const e = new TypeError('x is undefined');

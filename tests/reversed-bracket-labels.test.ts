@@ -1,4 +1,4 @@
-// Issue #432 (Lauren): B(OH)2 with its bond on the right reads (HO)2B, the bracket's formula
+// Issue #432 (from a user): B(OH)2 with its bond on the right reads (HO)2B, the bracket's formula
 // reversed too, as ChemDraw writes it; the B stays on the bond.
 
 import { describe, it, expect } from 'vitest';

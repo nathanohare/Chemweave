@@ -1,4 +1,4 @@
-// Undo and Redo in the SI Project tab. Chemweave keeps its own history of an SI project (Nate's
+// Undo and Redo in the SI Project tab. Chemweave keeps its own history of an SI project (the maintainer's
 // choice: SI Assistant's build/undo journal is not shared; the Trash is). The project's folder is
 // wrapped so every change a command makes to its files is recorded, and one command is one step:
 //   a file written:  what it held before (or that it wasn't there)

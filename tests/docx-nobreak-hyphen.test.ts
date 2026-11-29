@@ -36,7 +36,7 @@ describe('a non-breaking hyphen in a header and a comment (from the review)', ()
     '_rels/.rels': strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`),
     'word/_rels/document.xml.rels': strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rH" Type="${R}header" Target="header1.xml"/><Relationship Id="rC" Type="${R}comments" Target="comments.xml"/></Relationships>`),
     'word/header1.xml': strToU8(`<?xml version="1.0"?><w:hdr ${W}><w:p><w:r><w:t>Smith</w:t><w:noBreakHyphen/><w:t>Jones</w:t></w:r></w:p></w:hdr>`),
-    'word/comments.xml': strToU8(`<?xml version="1.0"?><w:comments ${W}><w:comment w:id="0" w:author="Nate" w:date="2026-11-25T00:00:00Z"><w:p><w:r><w:t>see 2</w:t><w:noBreakHyphen/><w:t>methyl</w:t></w:r></w:p></w:comment></w:comments>`),
+    'word/comments.xml': strToU8(`<?xml version="1.0"?><w:comments ${W}><w:comment w:id="0" w:author="Robin" w:date="2026-11-25T00:00:00Z"><w:p><w:r><w:t>see 2</w:t><w:noBreakHyphen/><w:t>methyl</w:t></w:r></w:p></w:comment></w:comments>`),
     'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Body</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rH"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`),
   });
   it('keeps them through two saves', async () => {

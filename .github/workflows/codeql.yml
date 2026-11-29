@@ -1,9 +1,9 @@
 name: CodeQL
 
 # Code scanning on pushes to main, on the staging-to-main pull request (so
-# alerts show before the merge; Nate, 2026-11-26), once a week and by hand.
+# alerts show before the merge; the maintainer, 2026-11-26), once a week and by hand.
 # Pull requests into staging, other pull requests into main, and pushes to
-# staging or feature branches skip it (Nate, 2026-11-25).
+# staging or feature branches skip it (maintainer, 2026-11-25).
 # This replaces GitHub's CodeQL "default setup", which also ran on every
 # pull request into main. Default setup must be off (Settings > Code security
 # > CodeQL analysis > Switch to advanced) or GitHub rejects these results.

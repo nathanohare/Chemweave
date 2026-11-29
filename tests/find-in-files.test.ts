@@ -178,7 +178,7 @@ describe('references from PubMed and Zotero', () => {
     expect(second).toMatchObject({ added: 0, updated: 1, version: 8 });
     expect(second.lib.references[0]).toMatchObject({ id: r.id, title: 'Second', pdf: 'mine.pdf' });
     expect(second.lib.references[0].tags).toEqual(['C–H', 'mine']);
-    expect(fromZotero({ key: 'Z', data: { itemType: 'thesis', title: 'T', university: 'Auburn' } }, new Map()).publisher).toBe('Auburn');
+    expect(fromZotero({ key: 'Z', data: { itemType: 'thesis', title: 'T', university: 'Example' } }, new Map()).publisher).toBe('Example');
   });
 
   it('says plainly when Zotero refuses the key', async () => {

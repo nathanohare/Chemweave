@@ -1,5 +1,5 @@
 // The small window shown while an SI project is compiled (Compile, Compile to PDF): what is
-// being done, how far along it is and Cancel (Nate's SI report 2026-11-23, item 11: a large
+// being done, how far along it is and Cancel (the maintainer's SI report 2026-11-23, item 11: a large
 // SI takes a while, and without it the program looks frozen). Editing meanwhile could mix old
 // and new data into the result, so the window is modal.
 

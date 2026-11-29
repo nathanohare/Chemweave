@@ -79,7 +79,7 @@ describe('Document: moving and sizing objects with the mouse is one undo step', 
     checkUndo(dm, f, () => drag(dm, f, 0.5, 0.5, 40, 30));
   }, 60000);
 
-  it('a floating picture: sized by its corner (as in the SARA SI document)', async () => {
+  it('a floating picture: sized by its corner (as in a real SI document)', async () => {
     const { dm, f } = await withObject({ kind: 'picture', src: PIC, w: 120, h: 80, float: { wrap: 'square', x: 50, y: 20 } });
     checkUndo(dm, f, () => drag(dm, f, 1, 1, 40, 30));
   }, 60000);

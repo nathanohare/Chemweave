@@ -277,7 +277,7 @@ describe('Word comments', () => {
   it('the comments part lists w14 as ignorable where it uses w14 attributes', async () => {
     const d = newDocument();
     const runs = markComment([{ ...runStyleOf(d.styles.Normal), text: 'Stirred for 2 h.' }], 12, 15, 0);
-    const bytes = await writeDocx({ ...d, runs, paras: [paraFromStyle(d.styles.Normal, {})], comments: { 0: { author: 'Nate', date: '2026-10-14T21:00:00Z', text: 'Check the time' } } }, deps);
+    const bytes = await writeDocx({ ...d, runs, paras: [paraFromStyle(d.styles.Normal, {})], comments: { 0: { author: 'Robin', date: '2026-10-14T21:00:00Z', text: 'Check the time' } } }, deps);
     const xml = strFromU8(unzipSync(bytes)['word/comments.xml']);
     expect(xml).toContain('w14:paraId');
     const root = new DOMParser().parseFromString(xml, 'application/xml').documentElement;

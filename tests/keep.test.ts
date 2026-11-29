@@ -191,9 +191,9 @@ describe('shared folders', () => {
   it('writes and reads lock files the way LibreOffice does', () => {
     expect(lockPath('C:\\Lab\\Scheme 1.cdxml')).toBe('C:\\Lab\\.~lock.Scheme 1.cdxml#');
     expect(lockPath('/home/n/a.pptx')).toBe('/home/n/.~lock.a.pptx#');
-    const t = lockText({ user: 'nate', host: 'LAB-PC' }, 'abc-1', new Date(2026, 9, 22, 9, 5));
-    expect(t).toBe('nate,nate,LAB-PC,22.10.2026 09:05,chem-illustrator:abc-1;');
-    expect(parseLock(t)).toEqual({ user: 'nate', host: 'LAB-PC', since: '22.10.2026 09:05', by: 'app', session: 'abc-1' });
+    const t = lockText({ user: 'robin', host: 'LAB-PC' }, 'abc-1', new Date(2026, 9, 22, 9, 5));
+    expect(t).toBe('robin,robin,LAB-PC,22.10.2026 09:05,chem-illustrator:abc-1;');
+    expect(parseLock(t)).toEqual({ user: 'robin', host: 'LAB-PC', since: '22.10.2026 09:05', by: 'app', session: 'abc-1' });
     const lo = parseLock('Sam Smith,sam,OFFICE-3,21.10.2026 16:40,file:///C:/Users/sam/AppData/Roaming/LibreOffice/4;');
     expect(lo).toMatchObject({ user: 'sam', host: 'OFFICE-3', by: 'libreoffice' });
     expect(holderText(lo!)).toBe('sam on OFFICE-3 (in LibreOffice), since 21.10.2026 16:40');
@@ -208,16 +208,16 @@ describe('shared folders', () => {
     expect(officeOwnerPaths('/a/Scheme.cdxml')).toEqual([]);
     // the user name, then again in UTF-16 at byte 55
     const b = new Uint8Array(162);
-    const name = 'Nate';
+    const name = 'Robin';
     b[0] = name.length;
     for (let i = 0; i < name.length; i++) { b[1 + i] = name.charCodeAt(i); b[55 + 2 * i] = name.charCodeAt(i); }
-    expect(parseOfficeOwner(b)).toMatchObject({ user: 'Nate', by: 'office' });
+    expect(parseOfficeOwner(b)).toMatchObject({ user: 'Robin', by: 'office' });
   });
 
   it('names OneDrive’s conflict copies and spots OneDrive folders', () => {
-    expect(oneDriveConflictPath('C:\\Users\\n\\OneDrive - Auburn University\\Scheme 1.cdxml', 'LAB-PC')).toBe('C:\\Users\\n\\OneDrive - Auburn University\\Scheme 1-LAB-PC.cdxml');
+    expect(oneDriveConflictPath('C:\\Users\\n\\OneDrive - Example University\\Scheme 1.cdxml', 'LAB-PC')).toBe('C:\\Users\\n\\OneDrive - Example University\\Scheme 1-LAB-PC.cdxml');
     expect(oneDriveConflictPath('/x/a', '')).toBeNull();
-    expect(inOneDrive('C:\\Users\\n\\OneDrive - Auburn University\\a.cdxml')).toBe(true);
+    expect(inOneDrive('C:\\Users\\n\\OneDrive - Example University\\a.cdxml')).toBe(true);
     expect(inOneDrive('C:\\Users\\n\\OneDrive\\a.cdxml')).toBe(true);
     expect(inOneDrive('C:\\Work\\a.cdxml')).toBe(false);
     expect(sameStamp({ modified: 1000, size: 5 }, { modified: 1400, size: 5 })).toBe(true);

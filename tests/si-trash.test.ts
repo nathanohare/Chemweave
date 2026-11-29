@@ -116,7 +116,7 @@ describe('the Trash', () => {
   it('lists what it can’t restore and leaves it to move back by hand', async () => {
     const f = exampleFolder();
     const p = await SiProject.open(f);
-    f.files.set('trash/20261101-120000-aaaa/entry.json', new TextEncoder().encode('{"kind": "scheme_file", "name": "paper.png", "item": "paper.png", "deleted_at": "2026-11-01T12:00:00", "deleted_by": "Nathan"}'));
+    f.files.set('trash/20261101-120000-aaaa/entry.json', new TextEncoder().encode('{"kind": "scheme_file", "name": "paper.png", "item": "paper.png", "deleted_at": "2026-11-01T12:00:00", "deleted_by": "Robin"}'));
     f.files.set('trash/20261101-120000-aaaa/paper.png', new Uint8Array([1]));
     f.files.set('trash/20261102-090000-bbbb/stray.pdf', new Uint8Array([2]));
     f.files.set('trash/20261103-090000-cccc/entry.json', new TextEncoder().encode('{"kind": "compound", "name": "x", "item": "../project.json", "pending": true}'));
@@ -126,7 +126,7 @@ describe('the Trash', () => {
       ['incomplete', 'Unfinished deletion: stray.pdf'],
       ['scheme_file', 'paper.png'],
     ]);
-    expect(list[2]).toMatchObject({ deletedAt: '2026-11-01T12:00:00', deletedBy: 'Nathan' });
+    expect(list[2]).toMatchObject({ deletedAt: '2026-11-01T12:00:00', deletedBy: 'Robin' });
     await expect(restoreFromTrash(p, list[2].id)).rejects.toThrow(/can't be put back here/);
     await expect(restoreFromTrash(p, list[1].id)).rejects.toThrow(/can't tell where/);
     await expect(restoreFromTrash(p, list[0].id)).rejects.toThrow(/damaged/);

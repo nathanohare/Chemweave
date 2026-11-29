@@ -163,7 +163,7 @@ describe('map number boxes', () => {
     expect(own).toMatchObject({ fill: '', pattern: 'dots', border: '#000000', borderWidth: 5, shadow: true, rounded: true });
   });
 
-  // Nate, 2026-11-03: the box look is saved with the drawing, so a figure looks the same on any
+  // The maintainer, 2026-11-03: the box look is saved with the drawing, so a figure looks the same on any
   // computer; the program's setting is only the default for drawings with none of their own
   it('saves the box look with the drawing, and keeps it on another computer and through a style change', async () => {
     const { docMapLook, mapLookPrefs, ACS_1996 } = await import('../src/style');

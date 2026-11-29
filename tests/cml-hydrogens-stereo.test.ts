@@ -101,7 +101,7 @@ describe('CML files (File > Save As .cml)', () => {
   });
 });
 
-// A methyl N the user labelled "N": Nate (2026-11-23, F1 Needs Nate 12) reads it literally, an N with
+// A methyl N the user labelled "N": the maintainer (2026-11-23, F1 Needs Owner 12) reads it literally, an N with
 // no hydrogens, so both CML writers state hydrogenCount 0 (it was left out before, review F1b-R12)
 describe('a bonded label whose hydrogens differ from the rule', () => {
   const methylN = (label: string) => {

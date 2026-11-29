@@ -41,7 +41,7 @@ function book(withNote: boolean): Uint8Array {
   pkg.add('xl/embeddings/oleObject1.bin', BIN, 'application/vnd.openxmlformats-officedocument.oleObject');
   pkg.add('xl/media/image1.emf', EMF, 'image/x-emf');
   void comRid;
-  if (withNote) pkg.add('xl/comments1.xml', `<comments xmlns="${MAIN}"><authors><author>Nate</author></authors><commentList><comment ref="A1" authorId="0"><text><r><t>dry</t></r></text></comment></commentList></comments>`,
+  if (withNote) pkg.add('xl/comments1.xml', `<comments xmlns="${MAIN}"><authors><author>Robin</author></authors><commentList><comment ref="A1" authorId="0"><text><r><t>dry</t></r></text></comment></commentList></comments>`,
     'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml');
   const anchor = '<anchor moveWithCells="1"><from><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></from>' +
     '<to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>6</xdr:row><xdr:rowOff>0</xdr:rowOff></to></anchor>';

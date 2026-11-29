@@ -15,9 +15,9 @@ const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async (
 const r = (r1: number, c1: number, r2 = r1, c2 = c1) => ({ r1, c1, r2, c2 });
 const parse = (s: string) => new DOMParser().parseFromString(s, 'application/xml');
 
-const note = (text: string, author = 'Nate'): CellNote => ({ kind: 'note', author, date: '', text });
+const note = (text: string, author = 'Robin'): CellNote => ({ kind: 'note', author, date: '', text });
 const thread = (text: string): CellNote => ({
-  kind: 'comment', author: 'Nate', date: '2026-10-22T09:30:00.000Z', text,
+  kind: 'comment', author: 'Robin', date: '2026-10-22T09:30:00.000Z', text,
   replies: [{ author: 'Sam', date: '2026-10-22T10:00:00.000Z', text: 'Run it again at 0 °C' }],
 });
 
@@ -139,7 +139,7 @@ describe('in Excel files', () => {
     expect(sheetXml).toContain('showDropDown="1"');
     expect(sheetXml).toContain('<formula1>46023</formula1><formula2>TODAY()</formula2>');
     const comments = strFromU8(files['xl/comments1.xml']);
-    expect(comments).toContain('<author>Nate</author>');
+    expect(comments).toContain('<author>Robin</author>');
     expect(comments).toMatch(/<author>tc=\{[0-9A-F-]+\}<\/author>/);
     expect(strFromU8(files['xl/threadedComments/threadedComment1.xml'])).toMatch(/done="1"/);
     expect(strFromU8(files['xl/persons/person.xml'])).toContain('displayName="Sam"');
@@ -149,7 +149,7 @@ describe('in Excel files', () => {
 
     const back = (await readXlsx(bytes)).book.sheet;
     const { xl: kept, ...n0 } = back.noteAt(0, 0)!;
-    expect(n0).toEqual({ kind: 'note', author: 'Nate', date: '', text: 'Dried over P2O5\nfor 2 h', shown: true });
+    expect(n0).toEqual({ kind: 'note', author: 'Robin', date: '', text: 'Dried over P2O5\nfor 2 h', shown: true });
     // (with its text element as written, kept for saving again)
     expect(kept?.text).toBe('Dried over P2O5\nfor 2 h');
     const c = back.noteAt(3, 2)!;
@@ -187,8 +187,8 @@ Check the mass</t></r></text></comment></commentList></comments>`);
 describe('formatted notes from Excel (G3-06)', () => {
   // a note as Excel keeps one (ECMA-376 Part 1, 18.7.3 comment, 18.4.4 r, 18.4.7 rPr with
   // b, i and vertAlign): hand-written here from the standard's element names
-  const RICH = `<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>Nate</author></authors><commentList>
-    <comment ref="A1" authorId="0" shapeId="0"><text><r><rPr><b/><sz val="9"/><rFont val="Tahoma"/></rPr><t>Nate:</t></r><r><rPr><sz val="9"/><rFont val="Tahoma"/></rPr><t xml:space="preserve">
+  const RICH = `<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>Robin</author></authors><commentList>
+    <comment ref="A1" authorId="0" shapeId="0"><text><r><rPr><b/><sz val="9"/><rFont val="Tahoma"/></rPr><t>Robin:</t></r><r><rPr><sz val="9"/><rFont val="Tahoma"/></rPr><t xml:space="preserve">
 Dried over Na</t></r><r><rPr><vertAlign val="subscript"/><sz val="9"/><rFont val="Tahoma"/></rPr><t>2</t></r><r><rPr><sz val="9"/><rFont val="Tahoma"/></rPr><t>SO</t></r><r><rPr><vertAlign val="subscript"/><sz val="9"/><rFont val="Tahoma"/></rPr><t>4</t></r><r><rPr><sz val="9"/><rFont val="Tahoma"/></rPr><t xml:space="preserve"> </t></r><r><rPr><i/><sz val="9"/><rFont val="Tahoma"/></rPr><t>in vacuo</t></r></text></comment></commentList></comments>`;
 
   async function roundTrip(change?: (n: CellNote) => CellNote): Promise<string> {
@@ -210,12 +210,12 @@ Dried over Na</t></r><r><rPr><vertAlign val="subscript"/><sz val="9"/><rFont val
     // and reads back the same
     const back = readNotes(parse(xml), new Set(), null, null).values().next().value!;
     expect(back.text).toBe('Dried over Na2SO4 in vacuo');
-    expect(back.author).toBe('Nate');
+    expect(back.author).toBe('Robin');
   });
 
   it('words in a note that look like the namespace stay as they are (only tags lose it)', () => {
     const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-    const x = `<comments xmlns="${NS}"><authors><author>Nate</author></authors><commentList><comment ref="A1" authorId="0"><text><r><rPr><b/></rPr><t>see xmlns="${NS}"</t></r></text></comment></commentList></comments>`;
+    const x = `<comments xmlns="${NS}"><authors><author>Robin</author></authors><commentList><comment ref="A1" authorId="0"><text><r><rPr><b/></rPr><t>see xmlns="${NS}"</t></r></text></comment></commentList></comments>`;
     const n = readNotes(parse(x), new Set(), null, null).values().next().value!;
     expect(n.xl?.xml).toContain(`<t>see xmlns="${NS}"</t>`);
     expect(n.xl?.xml.startsWith('<r>')).toBe(true);
@@ -226,10 +226,10 @@ Dried over Na</t></r><r><rPr><vertAlign val="subscript"/><sz val="9"/><rFont val
     expect(n.runs).toEqual([{ text: 'Dried over Na' }, { text: '2', sub: true }, { text: 'SO' }, { text: '4', sub: true }, { text: ' ' }, { text: 'in vacuo', italic: true }]);
   });
 
-  it('a look changed here (a word made bold) is saved as Excel\'s rich note text (F3 Needs Nate 5, F8b)', async () => {
+  it('a look changed here (a word made bold) is saved as Excel\'s rich note text (F3 Needs Owner 5, F8b)', async () => {
     const xml = await roundTrip((n) => ({ ...n, runs: [{ text: 'Dried over ', bold: true }, ...n.runs!.slice(0).map((x, i) => (i === 0 ? { text: 'Na' } : x))] }));
     // the author line stays bold, then the words with their own looks
-    expect(xml).toContain('<t>Nate:</t>');
+    expect(xml).toContain('<t>Robin:</t>');
     expect(xml).toMatch(/<r><rPr><b\/><sz val="9"\/>[^]*?<t xml:space="preserve">\nDried over <\/t><\/r>/);
     expect(xml).toContain('<vertAlign val="subscript"/>');
     expect(xml).toContain('<i/>');

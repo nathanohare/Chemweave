@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Nate (2026-11-25): clicking outside a window should close it when nothing in it was changed,
+// The maintainer (2026-11-25): clicking outside a window should close it when nothing in it was changed,
 // with no question; when something was changed, ask whether to discard the changes or keep
 // working. Every window opened with showModal() gets this (src/ui/outside-click.ts, through
 // src/ui/modal-guard.ts); windows showing work in progress are left open.

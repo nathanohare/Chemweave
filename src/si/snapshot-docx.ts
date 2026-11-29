@@ -1,4 +1,4 @@
-// The Word snapshot of an SI project (Nate's request): the whole SI compiled, exactly as
+// The Word snapshot of an SI project (the maintainer's request): the whole SI compiled, exactly as
 // Compile to Document makes it, and saved as "<project title> (Snapshot).docx" in the project
 // folder, so that if Chemweave breaks or the project can't be opened, the SI can still be
 // worked on in Word. It is saved

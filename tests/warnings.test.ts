@@ -239,7 +239,7 @@ describe('warnings', () => {
 });
 
 describe('no false valence warnings on common labels', () => {
-  // Nate (2026-11-16): HO, OH and MeO on a pyranose all got red boxes ("the O in OH has 3").
+  // The maintainer (2026-11-16): HO, OH and MeO on a pyranose all got red boxes ("the O in OH has 3").
   /** A ring carbon (with two ring neighbours) carrying this label by a bond drawn this way. */
   function onRing(label: string, display: 'solid' | 'hash' | 'bold' | 'wedge' | 'hashWedge'): { d: Doc; x: Atom } {
     const d = new Doc();
@@ -281,7 +281,7 @@ describe('no false valence warnings on common labels', () => {
     expect(atomWarnings(d, d.atoms.get(2)!)).toEqual([]);
     expect(formulaOf(d)).toBe('C11H11F3O3');
   });
-  // Nate's 2026-11-16 file: a pyranose whose ring and OH/OMe bonds were all Order="1.5" in the
+  // The maintainer's 2026-11-16 file: a pyranose whose ring and OH/OMe bonds were all Order="1.5" in the
   // CDXML (ChemDraw draws them as plain lines). The O labels were counted with an aromatic bond
   // (2) to the ring, and the structure had no formula.
   function oneAndHalfPyranose(): { d: Doc; labels: Atom[] } {

@@ -1,5 +1,5 @@
 // A manuscript (a Chemweave document) linked to its SI project. The manuscript's compound numbers
-// lead (Nate, 2026-11-17): they are Compound Number fields, numbered in order of first mention,
+// lead (maintainer, 2026-11-17): they are Compound Number fields, numbered in order of first mention,
 // with a letter typed after the number for a series (2a, 2b), and each number knows which SI
 // compound each of its letters is (seq.si). renumberPlan gives the SI IDs to change so the SI
 // matches, which the app writes into the SI as Manual IDs (Renumber SI). Labels and pages of the

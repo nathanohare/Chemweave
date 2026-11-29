@@ -1,4 +1,4 @@
-// The hydrogen a pKa belongs to, drawn on its own bond and picked out in red (Nate's pick B,
+// The hydrogen a pKa belongs to, drawn on its own bond and picked out in red (the maintainer's pick B,
 // 2026-11-16): the pKa Values pictures, and any other table that draws an acid.
 
 import type { Template, TemplateAtom } from '../chem/templates';

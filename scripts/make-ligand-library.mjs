@@ -193,9 +193,9 @@ function shortGroups(t, metal, names) {
 // ------------------------------------------------------------------ groups written short
 
 /**
- * Groups every drawing writes short (Nate, 2026-11-02): phenyl as Ph, isopropyl, tert-butyl and
+ * Groups every drawing writes short (maintainer, 2026-11-02): phenyl as Ph, isopropyl, tert-butyl and
  * CF₃ wherever they are; ethyl as Et on a heteroatom or a ring (not the end of a longer chain,
- * nor IPent's 3-pentyls, drawn out as Nate's picture has them); methyls on N and O (NMe₂, NMe, OMe); and on a heteroatom the groups go
+ * nor IPent's 3-pentyls, drawn out as the maintainer's picture has them); methyls on N and O (NMe₂, NMe, OMe); and on a heteroatom the groups go
  * into its label (Oi-Pr, PPh₃, N(i-Pr)₂). Phosphorus and arsenic also take the groups of GROUPS.
  */
 const canOf = (smi) => { const m = RDKit.get_mol(smi); const c = m.get_smiles(); m.delete(); return c; };
@@ -797,9 +797,9 @@ function clearDonorLabel(tp) {
   const room = labelRoom(tp);
   if (room) bestTurn([room]);
 }
-// ------------------------------------------------------------------ laid out as Nate draws them
+// ------------------------------------------------------------------ laid out as the maintainer draws them
 
-// Nate's lab drawings (his ligand inventory, and pictures he sent): each ligand's atoms with their
+// The maintainer's lab drawings (a ligand inventory, and pictures sent in): each ligand's atoms with their
 // places, in bond lengths (atoms only drawn inside a label have no place), and its bonds
 const REFS = JSON.parse(fs.readFileSync(path.join(root, 'scripts', 'ligands', 'reference-layouts.json'), 'utf8'));
 const pad3 = (n) => String(n).padStart(3);
@@ -923,7 +923,7 @@ function adoptReference(tp, ref, loose = false, softM = false) {
   const donors = nbOf(M);
   const keep = A.map((_, i) => i).filter((i) => i !== M);
   const at = new Map(keep.map((i, k) => [i, k]));
-  // (loose: only the donors' elements have to match, for a ligand drawn like its family's one Nate drew)
+  // (loose: only the donors' elements have to match, for a ligand drawn like its family's one the maintainer drew)
   const ours = skeletonMol(keep.map((i) => (loose && !donors.includes(i) ? '*' : A[i][2])), tp.bonds.filter(([a, b]) => at.has(a) && at.has(b)).map(([a, b]) => [at.get(a), at.get(b)]));
   const rk = ref.atoms.map((_, i) => i).filter((i) => ref.atoms[i][2] !== 'M');
   const rat = new Map(rk.map((i, k) => [i, k]));
@@ -953,7 +953,7 @@ function adoptReference(tp, ref, loose = false, softM = false) {
       const gap = angs.length < 2 ? 2 * Math.PI : Math.max(...angs.map((a, k) => (k ? a - angs[k - 1] : a + 2 * Math.PI - angs[angs.length - 1])));
       if (gap < (125 * Math.PI) / 180) { restore(); return false; }
     }
-    // the metal where the donors' lone pairs point (or where Nate drew it), so a P-stereogenic
+    // the metal where the donors' lone pairs point (or where the maintainer drew it), so a P-stereogenic
     // donor's wedges are read with it where it will go
     const refM = ref.atoms.findIndex((p) => p[2] === 'M');
     [A[M][0], A[M][1]] = refM >= 0 && !softM ? [ref.atoms[refM][0], ref.atoms[refM][1]] : lonePairSpot(tp);
@@ -996,7 +996,7 @@ function adoptReference(tp, ref, loose = false, softM = false) {
 
 /**
  * Lengthen the bond to each labelled end atom (a bisphosphine's PPh2) a little at a time while
- * its label overlaps another's: Nate allows bonds stretched so labels don't collide (up to 1.8
+ * its label overlaps another's: the maintainer allows bonds stretched so labels don't collide (up to 1.8
  * bond lengths). Returns whether anything moved.
  */
 function stretchLabels(tp) {
@@ -1136,7 +1136,7 @@ function placeMetal(tp, prefer) {
 
 /**
  * placeMetal, and for a chelate whose donors are labels on one bond each (BINAP's PPh2) the donors
- * also pushed out along those bonds when that gives the metal and the labels room: Nate allows
+ * also pushed out along those bonds when that gives the metal and the labels room: the maintainer allows
  * bisphosphine bonds lengthened (up to 0.8 longer) so labels don't collide. Returns the score.
  */
 function placeMetalStretched(tp, prefer) {
@@ -1181,7 +1181,7 @@ function placeMetalStretched(tp, prefer) {
   return best.f;
 }
 
-// each ligand Nate has drawn laid out as he draws it; one he hasn't drawn laid out like one in its
+// each ligand the maintainer has drawn laid out the same way; one not drawn there laid out like one in its
 // family he has, when it is that drawing with other groups on it (t-Bu-Xantphos, NiXantphos)
 // (each drawing's stereo as RDKit first drew it: nothing after may change it)
 const firstKey = new Map(templates.map((t) => [t, stereoKey(t)]));
@@ -1211,14 +1211,14 @@ const fixed = new Set();
   };
   for (const fam of FAMILIES) {
     const ls = ligands.filter((l) => l.family === fam.id);
-    // first the ones Nate drew
+    // first the ones the maintainer drew
     const drawnHere = [];
     for (const l of ls) {
       const own = REFS[l.id];
       if (!own) continue;
       const { tp, copy } = drawingOf(l);
       if (!flat(tp)) continue;
-      if (adoptReference(tp, own) || adoptReference(tp, own, true)) { use(l, tp, copy); drawnHere.push(tp); } else console.log(`${l.id}: not laid out as Nate draws it (his drawing doesn't fit)`);
+      if (adoptReference(tp, own) || adoptReference(tp, own, true)) { use(l, tp, copy); drawnHere.push(tp); } else console.log(`${l.id}: not laid out as the maintainer draws it (the drawing doesn't fit)`);
     }
     // then the rest of the family, each like the first of those it is (with other groups on it)
     for (const l of ls) {
@@ -1359,7 +1359,7 @@ function alignTo(t, ref, min = 6) {
   }
   return done;
 }
-// each family drawn the same way round (Nate, 2026-11-02): every ligand turned so the part it
+// each family drawn the same way round (maintainer, 2026-11-02): every ligand turned so the part it
 // shares with the family's most alike ligand already placed (its biaryl, its imidazolylidene)
 // lies as it does there; the family's palette ligand (XPhos) or else its first sets the way
 {
@@ -1367,7 +1367,7 @@ function alignTo(t, ref, min = 6) {
   for (const fam of FAMILIES) {
     const ls = ligands.filter((l) => l.family === fam.id);
     const ts = ls.map((l) => byId.get(l.tpl)).filter((t) => t && !t.hapto && !t.z && !t.xyz);
-    // (the ones laid out as Nate draws them set the way, when there are any)
+    // (the ones laid out as the maintainer draws them set the way, when there are any)
     const drawn = ts.filter((t) => fixed.has(t));
     const first = ts.find((t) => ls.find((l) => l.tpl === t.id)?.palette) ?? ts[0];
     if (!first) continue;
@@ -1395,12 +1395,12 @@ function alignTo(t, ref, min = 6) {
       // (a shared part of at least a ring and its donor, and most of the smaller one)
       if (ref && most >= 7 && most >= 0.5 * Math.min(t.atoms.length, ref.atoms.length) - 1 && alignTo(t, ref)) {
         aligned.push(t);
-        // turned to match one Nate drew: its metal then moved (a little) to where its labels have room
+        // turned to match one the maintainer drew: its metal then moved (a little) to where its labels have room
         if (drawn.length) placeMetalStretched(t, [t.atoms[t.attach][0], t.atoms[t.attach][1]]);
       }
       placed.push(t);
     }
-    // then the family's labels made clear together, all turned the same way (with none drawn as Nate does)
+    // then the family's labels made clear together, all turned the same way (with none drawn as the maintainer does)
     const rooms = drawn.length ? [] : aligned.map(labelRoom).filter(Boolean);
     if (rooms.length >= 2) bestTurn(rooms);
   }

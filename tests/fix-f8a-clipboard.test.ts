@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Fix phase F8a, item 4 (F1 Needs Nate 8): a copied reaction scheme's text form is a reaction
+// Fix phase F8a, item 4 (F1 Needs Owner 8): a copied reaction scheme's text form is a reaction
 // SMILES (reactants>agents>products; Daylight Theory Manual, "Reaction SMILES"), not the dotted
 // SMILES of its structures; a plain structure keeps the dotted form.
 // Values: ethanol CCO (PubChem CID 702) to acetaldehyde CC=O (PubChem CID 177), DMSO CS(C)=O

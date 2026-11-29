@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Fix phase F8a, items 1 to 3: Nate's answers of 2026-11-23 on wedges without a chiral flag, an
+// Fix phase F8a, items 1 to 3: the maintainer's answers of 2026-11-23 on wedges without a chiral flag, an
 // unflagged structure beside an Abs one in one molfile, and a bonded label read as written.
 // - Chiral flag and stereo groups: BIOVIA CTfile Formats 2026, Stereochemistry (the chiral flag 1:
 //   the wedges show one enantiomer; 0: "a mixture of the stereoisomer as drawn and its
@@ -44,7 +44,7 @@ function alanineAt(d: Doc, x: number, y: number, flag?: ChiralFlag): number[] {
 }
 const flags = (d: Doc) => [...d.shapes.values()].filter((s) => s.symbol).map((s) => s.symbol);
 
-describe('Preferences: wedges without a flag mean (F1 Needs Nate 10)', () => {
+describe('Preferences: wedges without a flag mean (F1 Needs Owner 10)', () => {
   it('Racemic, the default: an unflagged alanine is saved with the chiral flag 0, and a 0 file opens with no flag', () => {
     expect(chiralPrefs.unflagged).toBe('racemic');
     const d = newDoc();
@@ -109,7 +109,7 @@ describe('Preferences: wedges without a flag mean (F1 Needs Nate 10)', () => {
   });
 });
 
-describe('an unflagged wedged structure beside an Abs one in one MOL file (F1 Needs Nate 13)', () => {
+describe('an unflagged wedged structure beside an Abs one in one MOL file (F1 Needs Owner 13)', () => {
   it('Racemic: its centres go in an and group (STERAC), the Abs one\'s in STEABS, and both come back as drawn', () => {
     const d = newDoc();
     alanineAt(d, 0, 0, 'Absolute');
@@ -154,7 +154,7 @@ describe('an unflagged wedged structure beside an Abs one in one MOL file (F1 Ne
   });
 });
 
-describe('a bonded label read as written: "N" on a methyl (F1 Needs Nate 12)', () => {
+describe('a bonded label read as written: "N" on a methyl (F1 Needs Owner 12)', () => {
   const methylN = () => {
     const d = newDoc();
     let n = 0;

@@ -22,7 +22,7 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const deps: DocxDeps = { async picture() { return { png: PNG, w: 10, h: 10 }; }, async svgToPng() { return PNG; } };
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const layouter = () => new DocLayouter({ measure, drawingSize: () => ({ w: 10, h: 10 }) });
-const who = { author: 'Nate', date: '2026-10-22T20:00:00Z' };
+const who = { author: 'Robin', date: '2026-10-22T20:00:00Z' };
 
 /** Paragraphs of text, with objects at the end of some. */
 function doc(texts: string[], extra: Partial<DocText> = {}, objs: Record<number, { para: number; o: DocObject }> = {}): DocText {
@@ -80,7 +80,7 @@ describe('what each protection allows', () => {
 
   it('comments: comments only', () => {
     const d = { ...base, protect: { edit: 'comments' as const } };
-    const commented = { ...d, runs: markComment(d.runs, 4, 9, 1), comments: { 1: { author: 'Nate', date: who.date, text: 'Which aldol?' } } };
+    const commented = { ...d, runs: markComment(d.runs, 4, 9, 1), comments: { 1: { author: 'Robin', date: who.date, text: 'Which aldol?' } } };
     expect(allowedEdit(d, commented)).toBe(true);
     expect(allowedEdit(d, typed(d))).toBe(false);
     expect(allowedEdit(commented, typed(commented))).toBe(false);

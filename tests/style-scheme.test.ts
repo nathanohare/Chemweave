@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Nate's review of the Drawing Style window: the reaction arrow options (gaps, how the text lines
+// The maintainer's review of the Drawing Style window: the reaction arrow options (gaps, how the text lines
 // up, fitting the arrow to its text) live in the drawing style too. A style's own values win over
 // the app's scheme settings when text is typed by an arrow and in Clean Up Reaction, travel with
 // the style (compared, cleaned, scaled), and are kept in CDXML for this app while ChemDraw sees a
@@ -99,7 +99,7 @@ describe('the values travel with the style', () => {
   });
 });
 
-// Nate, 2026-11-08: the text under a reaction arrow gets its own gap and alignment, and every
+// The maintainer, 2026-11-08: the text under a reaction arrow gets its own gap and alignment, and every
 // scheme distance stays in a sensible range (none below 0, text no more than 30 pt off the line).
 describe('text below the arrow', () => {
   it('follows the text above unless given its own gap and alignment', () => {

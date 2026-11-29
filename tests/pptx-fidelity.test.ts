@@ -49,8 +49,8 @@ function powerPointDeck(m: Made): Uint8Array {
   const sRel = pkg.relate(P, REL.slide, 'slides/slide1.xml');
   pkg.add(P, `${H}<p:presentation ${X}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="${mRel}"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="${sRel}"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`, ct('presentationml.presentation.main'));
   pkg.relate('ppt/slideMasters/slideMaster1.xml', REL.theme, '../theme/theme1.xml');
-  pkg.add('ppt/theme/theme1.xml', m.theme ?? `${H}<a:theme xmlns:a="${NS.a}" name="Auburn"><a:themeElements><a:clrScheme name="Auburn"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="0C2340"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2><a:accent1><a:srgbClr val="E87722"/></a:accent1><a:accent2><a:srgbClr val="0C2340"/></a:accent2></a:clrScheme>` +
-    `<a:fontScheme name="Auburn"><a:majorFont><a:latin typeface="Georgia"/></a:majorFont><a:minorFont><a:latin typeface="Arial"/></a:minorFont></a:fontScheme><a:fmtScheme name="Office"/></a:themeElements></a:theme>`, ct('theme'));
+  pkg.add('ppt/theme/theme1.xml', m.theme ?? `${H}<a:theme xmlns:a="${NS.a}" name="Example"><a:themeElements><a:clrScheme name="Example"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="0C2340"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2><a:accent1><a:srgbClr val="E87722"/></a:accent1><a:accent2><a:srgbClr val="0C2340"/></a:accent2></a:clrScheme>` +
+    `<a:fontScheme name="Example"><a:majorFont><a:latin typeface="Georgia"/></a:majorFont><a:minorFont><a:latin typeface="Arial"/></a:minorFont></a:fontScheme><a:fmtScheme name="Office"/></a:themeElements></a:theme>`, ct('theme'));
   const lRel = pkg.relate('ppt/slideMasters/slideMaster1.xml', REL.slideLayout, '../slideLayouts/slideLayout1.xml');
   pkg.add('ppt/slideMasters/slideMaster1.xml', `${H}<p:sldMaster ${X}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>${GRP}${m.master ?? ''}` +
     `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title Placeholder 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>${xf(40, 20, 880, 80)}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Click</a:t></a:r></a:p></p:txBody></p:sp>` +
@@ -81,7 +81,7 @@ const files = (bytes: Uint8Array) => unzipSync(bytes);
 const part = (bytes: Uint8Array, path: string) => strFromU8(files(bytes)[path]);
 
 describe('a template\'s artwork and theme', () => {
-  // the Auburn-style deck: a navy bar behind the white title on the master, an orange rule on the layout
+  // the Example-style deck: a navy bar behind the white title on the master, an orange rule on the layout
   const deck = powerPointDeck({
     master: box(10, 'Navy Bar', 0, 0, 960, 110, '0C2340'),
     layout: box(11, 'Orange Rule', 0, 110, 960, 6, 'E87722'),
@@ -95,7 +95,7 @@ describe('a template\'s artwork and theme', () => {
     expect(art.master!.xml).toHaveLength(1);
     expect(art.master!.xml[0]).toContain('Navy Bar');
     expect(art.layouts!['title-only']!.xml[0]).toContain('Orange Rule');
-    expect(art.theme!.xml).toContain('name="Auburn"');
+    expect(art.theme!.xml).toContain('name="Example"');
     // drawn as shapes, for the slide view
     const bar = art.master!.contents.shapes[0];
     expect([bar.x1, bar.y1, bar.x2, bar.y2]).toEqual([0, 0, 960, 110]);
@@ -111,7 +111,7 @@ describe('a template\'s artwork and theme', () => {
     expect(master.indexOf('Navy Bar')).toBeLessThan(master.indexOf('type="title"'));
     const layouts = Object.keys(files(back)).filter((k) => /slideLayouts\/slideLayout\d+\.xml$/.test(k)).map((k) => part(back, k));
     expect(layouts.filter((l) => l.includes('Orange Rule'))).toHaveLength(1);
-    expect(part(back, 'ppt/theme/theme1.xml')).toContain('name="Auburn"');
+    expect(part(back, 'ppt/theme/theme1.xml')).toContain('name="Example"');
     // and again: opened and saved a second time, nothing doubles up
     const again = readPptx(back);
     expect(again.master.art!.master!.xml).toHaveLength(1);
@@ -160,7 +160,7 @@ describe('a template\'s artwork and theme', () => {
     const back = await resave({ ...got, master: { ...got.master, titleFont: 'Lato' } });
     const theme = part(back, 'ppt/theme/theme1.xml');
     expect(theme).toMatch(/<a:majorFont><a:latin typeface="Lato"/);
-    expect(theme).toContain('name="Auburn"');
+    expect(theme).toContain('name="Example"');
   });
 });
 

@@ -603,7 +603,7 @@ const dppf = () => ferroBis('PPh2');
  * and, on the carbon beside it at the front, CH(CH₃)PR′₂; both phosphorus atoms bond to M,
  * closing a six-membered chelate ring. The lower ring is plain. Drawn as the (R,Sp) enantiomer
  * Solvias sells (SL-J001-1 and its kin): M on the left, so that going from the PR₂ carbon to
- * the CH carbon runs left to right along the ring's front edge, as in Nate's inventory drawing
+ * the CH carbon runs left to right along the ring's front edge, as in the maintainer's inventory drawing
  * of (R)-(S)-Josiphos, and the methyl on the stereocenter comes forward (wedged) to make it (R).
  */
 function josiphos(ringP = 'PPh2', armP = 'PCy2') {

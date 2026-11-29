@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Presentation (Nate's findings of 2026-11-23, Presentation 1): going to another slide flickered,
+// Presentation (the maintainer's findings of 2026-11-23, Presentation 1): going to another slide flickered,
 // because its picture was painted a few squares (tiles) per frame and the rest of the window
 // showed empty until they came. The slide shown is now painted whole on the next frame.
 import { it, expect } from 'vitest';

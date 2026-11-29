@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // A wedge behind a bond that crosses it is cut where the other passes in front, as ChemDraw
-// draws it (Nate, 2026-11-03: a gray wedge drawn over the black bond it goes behind).
+// draws it (maintainer, 2026-11-03: a gray wedge drawn over the black bond it goes behind).
 
 import { describe, it, expect } from 'vitest';
 import { Renderer } from '../src/render/renderer';

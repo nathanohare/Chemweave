@@ -1,4 +1,4 @@
-// Wordings Nate chose (F8b item 10): the SI ribbon's picture and figure width boxes are
+// Wordings the maintainer chose (F8b item 10): the SI ribbon's picture and figure width boxes are
 // "Custom width" (empty: the picture's own size), the Isotope Pattern window's compound box
 // shows "Formula, such as C10H12N2O", and the guide says "your API key".
 import { describe, it, expect } from 'vitest';

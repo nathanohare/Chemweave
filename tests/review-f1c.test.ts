@@ -101,7 +101,7 @@ describe('several structures in one molfile and its one chiral flag (F1c-R03)', 
     p.bulk(() => { addMolfile(p, mol, 0, 0); });
     expect(flagsLeftToRight(p)).toEqual(['Absolute', 'Absolute']);
   });
-  // Nate, 2026-11-23 (F1 Needs Nate 13): the unflagged neighbour's wedged centres go in an and group
+  // The maintainer, 2026-11-23 (F1 Needs Owner 13): the unflagged neighbour's wedged centres go in an and group
   // of their own, as BIOVIA CTfile Formats 2026 (Stereochemistry) reads wedges without the chiral
   // flag: "a mixture of the stereoisomer as drawn and its enantiomer"; Ketcher issue #56.
   it('an Abs structure beside an unflagged wedged one: written as V3000, the Abs one\'s centre absolute, the other\'s in an and group, and each comes back as drawn (F1d-R04)', () => {

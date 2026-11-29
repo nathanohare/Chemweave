@@ -19,7 +19,7 @@ import { compileSi, compoundBookmark, siMark, objectLabelSets, sectionLandscape,
 import type { FlagChange, SiPreview } from './si-preview';
 import { addFlagComments } from '../si/flag-comments';
 import { mentionPicker, threadCard } from './comment-cards';
-import { EDIT_KEY, NO_CROP, editRecord, editedName, isPlain, pictureEditOf, shownWidth, turned, type Crop, type PictureEdit, type Turn } from '../si/picture-edit';
+import { EDIT_KEY, NO_CROP, editRecord, isPlain, pictureEditOf, shownWidth, turned, type Crop, type PictureEdit, type Turn } from '../si/picture-edit';
 import { askCrop, editableKind, renderEdited, sourceSize } from './si-crop';
 import { popupHost } from './popup-host';
 import type { CommentThread } from '../document/comments';
@@ -431,10 +431,10 @@ const RIBBON = `
         <button class="rb-labelled" data-si-place="reset" data-ic="picture-reset" title="Back to the Position and Wrap Text of Project Settings ▸ Layout"><span class="rb-lead"></span>Reset to Project Default</button>
         <button class="rb-labelled" data-si-place="apply-all" data-ic="format-painter" title="Use these Position and Wrap Text for every one of its kind (Project Settings ▸ Layout); those with their own go back to it"><span class="rb-lead"></span><span data-si-place-all>Apply to All Structures</span></button>
       </div>
-      <button class="rb-big" data-si-place="rotate" data-si-place-for="figures" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it. Saved as a copy beside the original"><span class="rb-icon"></span>Rotate ▾</button>
+      <button class="rb-big" data-si-place="rotate" data-si-place-for="figures" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it (its file is not changed)"><span class="rb-icon"></span>Rotate ▾</button>
     </div><div class="rb-label">Arrange</div></div>
     <div class="rb-group" data-si-place-for="figures"><div class="rb-row">
-      <button class="rb-big" data-si-place="crop" data-ic="crop" title="Crop: cut the picture's sides. Saved as a copy beside the original"><span class="rb-icon"></span>Crop</button>
+      <button class="rb-big" data-si-place="crop" data-ic="crop" title="Crop: cut the picture's sides (its file is not changed)"><span class="rb-icon"></span>Crop</button>
       <button class="rb-big" data-si-place="reset-picture" data-ic="picture-reset" title="Reset Picture: the original picture again, without its crop or rotation"><span class="rb-icon"></span>Reset Picture</button>
     </div><div class="rb-label">Picture</div></div>
   </div>
@@ -448,7 +448,7 @@ const RIBBON = `
       </div>
     </div><div class="rb-label">Picture</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides. Saved as a copy beside the original"><span class="rb-icon"></span>Crop</button>
+      <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides (its file is not changed)"><span class="rb-icon"></span>Crop</button>
       <div class="rb-col">
         <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.1" /> cm</label>
       </div>
@@ -460,7 +460,7 @@ const RIBBON = `
           <option value="square">Square</option>
           <option value="topBottom">Top and Bottom</option>
         </select></div>
-      <button class="rb-big" data-si-fig="rotate" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it. Saved as a copy beside the original"><span class="rb-icon"></span>Rotate ▾</button>
+      <button class="rb-big" data-si-fig="rotate" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it (its file is not changed)"><span class="rb-icon"></span>Rotate ▾</button>
     </div><div class="rb-label">Arrange</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-fig="remove-figure" data-ic="delete" title="Take the figure and its caption out of the text (its picture stays in images/)"><span class="rb-icon">✕</span>Delete Figure</button>
@@ -1262,9 +1262,11 @@ export class SiMode {
   }
 
   /**
-   * Crop or rotate a figure's picture, or put the original back: the picture is made again from
-   * the original and saved as the figure's copy beside it ("(edited)"), which the figure then uses,
-   * so the compiled SI prints it the same. One step of Undo, named for the command.
+   * Crop or rotate a figure's picture, or put the original back: the figure's entry keeps how its
+   * picture is cropped and turned (si/picture-edit.ts), and the SI page and the compiled SI draw
+   * it so; the picture file is never changed and no copy is written. A figure of an older project
+   * that shows an edited copy goes back to its original, the copy taken away. One step of Undo,
+   * named for the command.
    */
   private async editPicture(id: string, how: Turn | 'crop' | 'reset'): Promise<void> {
     const p = this.project;
@@ -1313,9 +1315,9 @@ export class SiMode {
       const { file, was, original } = stateOf(found.entry);
       if (!original) { say = 'This figure has no picture yet.'; return; }
       const entry: Json = { ...found.entry };
-      // (the copy's name is kept, so the next edit writes over it rather than making another)
-      const copy = was?.copy ?? (was && file !== original ? file : undefined);
-      const plainOf = (): PictureEdit => ({ original, rotate: 0, flip: false, crop: { ...NO_CROP }, ...(copy ? { copy } : {}) });
+      // (an older project's edited copy, shown in place of the original: taken away once the original shows)
+      const copy = was?.copy && file === was.copy ? was.copy : undefined;
+      const plain: PictureEdit = { original, rotate: 0, flip: false, crop: { ...NO_CROP } };
       // (a width set by hand is for the picture as it was: the same scale is kept, so a crop makes it narrower, not bigger)
       const keepScale = async (folder: string, rel: string, from: PictureEdit, to: PictureEdit, data?: Uint8Array | null): Promise<void> => {
         const key = Number(entry.width) > 0 ? 'width' : Number(entry.width_cm) > 0 ? 'width_cm' : '';
@@ -1327,30 +1329,28 @@ export class SiMode {
         if (a > 0 && b > 0 && Math.abs(a - b) > 1e-9) entry[key] = Math.max(0.01, Math.round(Number(entry[key]) * (b / a) * 100) / 100);
       };
       if (how === 'reset') {
-        if (!was || file === original) { say = 'This picture is the original already.'; return; }
-        if (!(await p.folder.exists(pathOf(found.folder, original)))) { say = `The original, ${original.slice(original.lastIndexOf('/') + 1)}, is no longer in the project, so the edited picture stays.`; return; }
-        await keepScale(found.folder, original, was, plainOf());
+        if (!was || (!copy && isPlain(was))) { say = 'This picture is the original already.'; return; }
+        if (copy && !(await p.folder.exists(pathOf(found.folder, original)))) { say = `The original, ${original.slice(original.lastIndexOf('/') + 1)}, is no longer in the project, so the edited picture stays.`; return; }
+        await keepScale(found.folder, original, was, plain);
         entry.file = original;
-        entry[EDIT_KEY] = editRecord(plainOf());
+        delete entry[EDIT_KEY];
       } else {
         if (!editableKind(original)) { say = `A ${kindName(original)} picture can’t be ${how === 'crop' ? 'cropped' : 'rotated'} here: ${how === 'crop' ? 'crop' : 'rotate'} it before adding it, or paste it as a picture.`; return; }
         const bytes = await p.folder.readBytes(pathOf(found.folder, original));
         if (!bytes) { say = `${original.slice(original.lastIndexOf('/') + 1)} is no longer in the project.`; return; }
-        const now = was ?? plainOf();
+        const now = was ? { original, rotate: was.rotate, flip: was.flip, crop: was.crop } : plain;
         const next: PictureEdit = how === 'crop' ? { ...now, crop: crop! } : turned(now, how);
+        // (a picture that can't be drawn cropped is left as it was)
+        if (!isPlain(next) && !(await renderEdited(original, bytes, next, 64))) { say = 'This picture could not be read, so it was left as it was.'; return; }
         await keepScale(found.folder, original, now, next, bytes);
-        if (isPlain(next)) {
-          entry.file = original;
-          entry[EDIT_KEY] = editRecord({ ...plainOf() });
-        } else {
-          const made = await renderEdited(original, bytes, next);
-          if (!made) { say = 'This picture could not be read, so it was left as it was.'; return; }
-          const rel = await p.writeEditedPicture(found.folder, editedName(original, made.mime), made.bytes, copy, original);
-          entry.file = rel;
-          entry[EDIT_KEY] = editRecord({ ...next, copy: rel });
-        }
+        entry.file = original;
+        if (isPlain(next)) delete entry[EDIT_KEY];
+        else entry[EDIT_KEY] = editRecord(next);
       }
       await p.setFigureEntry(found.owner, id, entry);
+      // (an older project's copy, shown or kept from a Reset Picture for the next edit, is not needed now;
+      // moved to the Trash only once the figure no longer points at it)
+      if (was?.copy) await p.removeEditedCopy(found.owner, id, was.copy, original);
     }, !shown, undefined, undefined, LABELS[how]);
     if (say) { this.host.flash(say, 6000); return; }
     shown?.refresh();
@@ -3495,9 +3495,9 @@ export class SiMode {
   private focusTable = '';
 
   /**
-   * An X-ray structure section's page: the structure as it prints (SI Assistant's stored view),
-   * the caption it gets and whether its crystal data table prints. The CIF, view and captions are
-   * chosen in Chem SI Assistant for now.
+   * An X-ray structure section's page (src/ui/si-xray.ts): the CIF (Crystal Structure ▸ Choose CIF),
+   * the structure as it prints (double-click it for the crystal structure window, whose view is
+   * saved back to the section), its caption (automatic or typed) and the crystal data table.
    */
   private xrayCard(out: HTMLElement, s: SiSection): void {
     const p = this.project!;
@@ -3521,8 +3521,8 @@ export class SiMode {
 
   /**
    * The Spectra section's page: how spectra are set out when compiled (SI Assistant's defaults,
-   * SPEC §13k.12), saved in its section.json as SI Assistant saves them. A spectrum's own settings
-   * (changed in SI Assistant on its compound's spectra page) win over these.
+   * SPEC §13k.12), saved in its section.json. A spectrum's own settings (set on its compound's
+   * spectra page under this section in the tree, src/ui/si-spectra.ts) win over these.
    */
   private spectraCard(out: HTMLElement, s: SiSection): void {
     const p = this.project!;
@@ -4524,6 +4524,7 @@ export class SiMode {
       pdfPages: (b, n) => import('../render/pdf-page').then((m) => m.pdfPagesKept(b, n ?? most)),
       contentBox: (src) => import('../render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
+      editPicture: (name, b, e) => import('./si-crop').then((m) => m.editedPicture(name, b, e)),
     };
   }
 
@@ -6098,6 +6099,7 @@ export class SiMode {
         contentBox: (src) => import('../render/pdf-page').then((m) => m.pictureContentBox(src)),
         inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
         progress: (done, total, text) => bar.at(done, total, text),
+        editPicture: (name, b, e) => import('./si-crop').then((m) => m.editedPicture(name, b, e)),
       }, undefined, { flagComments });
     } catch (e) {
       bar.close();

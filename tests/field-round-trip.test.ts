@@ -409,14 +409,14 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     // (Word's own run properties, kept as the file had them: by their place in w:rPr)
     wrx: { v: '{"a":"<w:emboss/>"}' },
     // (the formatting before the change: Word writes back every look the text had, so only the one set here is compared)
-    fmt: { v: 'Nate|2026-10-14T21:00:00Z|{"bold":true}', cmp: (w, g) => { const [a, b] = [String(w), String(g ?? '')].map((x) => x.split('|')); return a[0] === b[0] && a[1] === b[1] && same(JSON.parse(a[2]), JSON.parse(b[2] || 'null')); } },
+    fmt: { v: 'Robin|2026-10-14T21:00:00Z|{"bold":true}', cmp: (w, g) => { const [a, b] = [String(w), String(g ?? '')].map((x) => x.split('|')); return a[0] === b[0] && a[1] === b[1] && same(JSON.parse(a[2]), JSON.parse(b[2] || 'null')); } },
     font: { v: 'Times New Roman' },
     obj: { v: null },
     hide: { v: null },
     color: { v: '#ff0000' },
     highlight: { v: '#ffff00' },
     size: { v: 14 },
-    rev: { v: 'ins|Nate|2026-10-14T21:00:00Z' },
+    rev: { v: 'ins|Robin|2026-10-14T21:00:00Z' },
     cmt: { v: '2' },
     link: { v: 'https://example.org/' },
     spacing: { v: 1.5 },
@@ -512,7 +512,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     transition: { v: { kind: 'push', dir: 'up', dur: 1 } },
     background: { v: { kind: 'solid', color: '#ffd966' } },
     // (comments are numbered again on saving; the date is written with its milliseconds)
-    comments: { v: [{ id: 1, x: 10, y: 20, author: 'Nate', date: '2026-10-14T21:00:00.000Z', text: 'Check this' }], label: true },
+    comments: { v: [{ id: 1, x: 10, y: 20, author: 'Robin', date: '2026-10-14T21:00:00.000Z', text: 'Check this' }], label: true },
     notesLook: { v: { text: 'Say this', runs: [{ text: 'Say this', bold: true }] }, with: { notes: 'Say this' } },
     refs: { v: ['r1'] },
     refLook: { v: { form: 'author', numbering: 'deck', place: 'top-right', size: 9 } },

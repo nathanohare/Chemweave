@@ -532,7 +532,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       qAt = negativeChargeSite(g.atoms, used, 0, q);
     }
     // A bonded label that is its element with the hydrogens it shows (N, NH on a methyl) means that
-    // atom with those hydrogens, whatever the valence rule gives (Nate, 2026-11-23): its valence is
+    // atom with those hydrogens, whatever the valence rule gives (maintainer, 2026-11-23): its valence is
     // written (V2000 vvv, V3000 VAL=; BIOVIA CTfile Formats), so the engine and every reader take
     // the count as shown ([N] in SMILES). Check Structure warns when that valence is unusual.
     const val = g.atoms.length === 1 ? shownValence(doc, id, a.label!, a.z, a.charge + (charged.get(id) ?? 0), dative) : undefined;
@@ -618,7 +618,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // reading the file's flag 0 its own way: BIOVIA CTfile Formats 2026, Stereochemistry, gives
   // wedges without the chiral flag as "a mixture of the stereoisomer as drawn and its enantiomer",
   // which is what an and group says, and Ketcher, for one, reads such centres otherwise (Ketcher
-  // issue #56). Nate's decision, 2026-11-23. This program's reader turns the group back into an
+  // issue #56). The maintainer's decision, 2026-11-23. This program's reader turns the group back into an
   // unflagged structure.)
   const unflagged = (k: number) => map[k] >= 0 && !flagOf.has(map[k]) && !atoms[k].enh;
   const mixedAbs = files && hasAbs && bonds.some((b) => (b.stereo === 1 || b.stereo === 6) && unflagged(b.a)) ? 'structures with and without an Abs chiral flag' : null;

@@ -1,6 +1,6 @@
 // Two bench tables: which common solvents mix (Miscibility), and the strength of concentrated acids
 // and ammonia with the pH of 0.1 M solutions (Acids and Bases). Both are plain facts, entered here
-// from the charts Nate uses; the concentrated reagents' molarities agree with % × density ÷ molar
+// from the charts the maintainer uses; the concentrated reagents' molarities agree with % × density ÷ molar
 // mass (tests/kb-lab-tables.test.ts checks them).
 
 import type { Cell, KbTable } from './tables';
@@ -59,7 +59,7 @@ export const MISCIBILITY_TABLE: KbTable = {
     other: 'Miscible',
   },
   sources: [
-    { label: 'Common solvent miscibility chart (HPLC solvent suppliers), as supplied by Nate' },
+    { label: 'Common solvent miscibility chart (HPLC solvent suppliers), as supplied by the maintainer' },
     { label: 'Nath, J.; Dubey, S. J. Phys. Chem. 1981, 85, 886 (trichloroethylene + p-xylene mix in all proportions; the chart shaded the pair)', url: 'https://doi.org/10.1021/j150607a030' },
   ],
 };
@@ -123,7 +123,7 @@ export const ACIDS_TABLE: KbTable = {
     ...SOLUTION_PH.map(([name, conc, ph]): Record<string, Cell> => ({ part: 'ph', name, conc, ph: ph.toFixed(1) })),
   ],
   sources: [
-    { label: 'Common laboratory reference values, as supplied by Nate; molarities checked against % × density ÷ molar mass' },
+    { label: 'Common laboratory reference values, as supplied by the maintainer; molarities checked against % × density ÷ molar mass' },
     { label: 'CRC Handbook of Chemistry and Physics, Concentrative Properties of Aqueous Solutions: 36.0% HCl, 1.1791 g/mL at 20 °C (the chart printed 1.19)' },
   ],
 };

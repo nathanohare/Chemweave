@@ -6805,7 +6805,7 @@ function fitTabs(): void {
  * The open files' tabs, in the one row (menus in the File tab) or in the menu bar: they keep at least
  * the list of them (▾), New Tab (+) and the open file's tab, and nothing in the row runs off the
  * window (the window's buttons in the desktop app, Search…). Short of room, the row's words go
- * first (row-tight); then the file tabs take a line of their own (row-wrap, header-wrap). Nate,
+ * first (row-tight); then the file tabs take a line of their own (row-wrap, header-wrap). The maintainer,
  * 2026-11-26: essential controls compact, but are never covered or pushed off the window.
  * Measured each time with none of those classes on, and without anything that depends on what the
  * tabs show now (narrow or not, the ‹ › or not), so the same window always gets the same answer
@@ -9904,6 +9904,7 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
       facts: (mols) => chem.siFacts(mols),
       pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
       contentBox: (src) => import('./render/pdf-page').then((m) => m.pictureContentBox(src)),
+      editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
     }),
     docx: async (doc, p) => (await import('./io/docx-write')).writeDocx({ ...doc, drawingStyle: { ...siStyleOf(p) } }, docFiles, `${p.title} SI`),
     // (a timer's snapshot leaves what is being typed alone: it is in the next one)
@@ -10650,6 +10651,7 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
     contentsOf: (mol) => { const scene = readScene('mol', mol); return scene ? sceneToDoc(scene, siStyleOf(p)).doc.contents() : null; },
     sizeOf: (c) => figures.size(c, siStyleOf(p)),
     facts: (mols) => chem.siFacts(mols),
+    editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
   });
   const doc = { ...got.doc, drawingStyle: { ...siStyleOf(p) } };
   const lay = new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) }).layout(doc);
@@ -12224,7 +12226,7 @@ function openSub(item: HTMLButtonElement, focus: boolean): void {
   if (focus) menuItems(sub)[0]?.focus();
 }
 /** Keep an open menu inside the window: one taller than the room below its button stays one
- * column and scrolls (app.css caps its height; Nate's rule: menus are never laid out in columns),
+ * column and scrolls (app.css caps its height; the maintainer's rule: menus are never laid out in columns),
  * and one that would run past the right edge is moved left. */
 function fitMenu(list: HTMLElement): void {
   list.style.removeProperty('translate');
@@ -12382,7 +12384,7 @@ function setMenusInFile(on: boolean): void {
   fitRibbons();
 }
 
-// With the menus in the File tab there is no title row (Nate, 2026-11-25; the web app as it comes,
+// With the menus in the File tab there is no title row (maintainer, 2026-11-25; the web app as it comes,
 // the desktop app when Menu Bar is cleared): Quick Access, the file tabs and Search go after the
 // ribbon's tabs in the ribbon's row, and in the desktop app the window's buttons go at its end, the
 // row's empty parts moving the window (title-bar.ts). In Focus View, with no ribbon, the title row is back.
@@ -12403,7 +12405,7 @@ function placeOneRow(): void {
     qaHome.after(qa);
     searchHome.after(search);
   } else {
-    // File, the ribbon's tabs, then Save, Undo and Redo just after them (Nate, 2026-11-25), the open files and Search
+    // File, the ribbon's tabs, then Save, Undo and Redo just after them (maintainer, 2026-11-25), the open files and Search
     const tablist = row.querySelector(':scope > .rb-tablist')!;
     // (its ribbon's tabs coming and going, an object's own among them, fit the row again)
     watchFit(row);
@@ -18309,7 +18311,7 @@ function setShapesInk(ink: Settings['shapeInk']): void {
 
 /** The space round the drawing's pages in the dark and Dark Gray themes (app.css --surround), or null in the light theme, where the page grid's light shading shows. */
 let darkSurround: string | null = null;
-/** Dark Gray: the room to add pages is a light grey against its dark surround (Nate's pick, 2026-11-25). */
+/** Dark Gray: the room to add pages is a light grey against its dark surround (the maintainer's pick, 2026-11-25). */
 let graySurround = false;
 const darkScheme = matchMedia('(prefers-color-scheme: dark)');
 function themeChanged(): void {

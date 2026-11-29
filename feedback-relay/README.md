@@ -57,7 +57,7 @@ The relay's address looks like `https://chemweave-feedback.<your-account>.worker
 
 ### 4. Point the app at it
 
-The app's relay is `https://chemweave-feedback.npo0001.workers.dev`. A new address goes in `RELAY_URL` in `src/feedback.ts` and in `connect-src` in `src-tauri/tauri.conf.json` (the desktop app may only reach addresses listed there).
+The app's relay is `https://chemweave-feedback.chemweave.workers.dev`. A new address goes in `RELAY_URL` in `src/feedback.ts` and in `connect-src` in `src-tauri/tauri.conf.json` (the desktop app may only reach addresses listed there).
 
 ## Tests
 

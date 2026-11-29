@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Document mode (Nate's findings of 2026-11-23, Document 1 and 2): the window doesn't scroll when
+// Document mode (the maintainer's findings of 2026-11-23, Document 1 and 2): the window doesn't scroll when
 // a picture is clicked (even one only partly on screen), nor when typing in a header or footer
 // ends after scrolling elsewhere. Moving the caret with the keys still brings it into view.
 import { describe, it, expect, beforeAll } from 'vitest';

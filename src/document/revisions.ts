@@ -4,7 +4,7 @@
 // change and when. The marks are saved as Word's own (w:ins and w:del), so Word shows them as
 // tracked changes too, and Word's come back here the same way.
 //
-// A mark is stored on the text run as a short string, "ins|Nate|2026-10-14T21:00:00Z", so runs
+// A mark is stored on the text run as a short string, "ins|Robin|2026-10-14T21:00:00Z", so runs
 // with the same mark join up and compare simply.
 
 import type { ParaStyle, TextRun } from '../model';

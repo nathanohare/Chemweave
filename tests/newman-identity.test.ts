@@ -28,7 +28,7 @@ beforeAll(async () => {
 interface Sub { z?: number; label?: string; display: BondDisplay }
 
 /**
- * Two stereocenters A–B drawn as in Nate's figure: A with a group back-left, one up and one down,
+ * Two stereocenters A–B drawn as in the maintainer's figure: A with a group back-left, one up and one down,
  * B with one up, one up-right and one down-right; each list in that order.
  */
 function drawPair(a: Sub[], b: Sub[]) {
@@ -137,7 +137,7 @@ function checkAll(doc: Doc, A: number, B: number, expectA: string[], expectB: st
 const flip = (d: BondDisplay): BondDisplay => (d === 'wedge' ? 'hashWedge' : d === 'hashWedge' ? 'wedge' : d);
 
 describe('Newman projections show every group as itself, the right way round', () => {
-  // Nate's figure: 3-bromo-4-methylhexane with Et and Me as labels and both H drawn on wedges
+  // The maintainer's figure: 3-bromo-4-methylhexane with Et and Me as labels and both H drawn on wedges
   it('3-bromo-4-methylhexane drawn with labels and wedged H: all four stereoisomers', () => {
     const baseA: Sub[] = [{ label: 'Et', display: 'hashWedge' }, { z: 1, display: 'wedge' }, { z: 35, display: 'solid' }];
     const baseB: Sub[] = [{ label: 'Me', display: 'wedge' }, { z: 1, display: 'hashWedge' }, { label: 'Et', display: 'solid' }];

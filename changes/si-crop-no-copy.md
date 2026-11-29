@@ -1,0 +1,2 @@
+Changed: SI Project: Picture Format ▸ Crop and Rotate no longer save a second, edited copy of a figure's picture. The figure keeps how it is cropped and rotated, and the SI page, the Live Preview and the compiled SI show it that way; the picture's file is never changed.
+Changed: SI Project: a figure from an older project that shows an edited copy (named "(edited)") still opens as it was; its next Crop, Rotate or Reset Picture goes back to the original and moves the copy to the Trash.

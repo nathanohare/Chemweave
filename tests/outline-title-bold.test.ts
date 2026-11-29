@@ -1,4 +1,4 @@
-// Outline View shows every slide title in bold, as PowerPoint does (F3 Needs Nate 7, F8b item 7).
+// Outline View shows every slide title in bold, as PowerPoint does (F3 Needs Owner 7, F8b item 7).
 // Source: Microsoft Support, "Create and print a presentation in Outline view": "The first text you
 // type will be a title, indicated by boldface type."
 // https://support.microsoft.com/en-US/PowerPoint/create-and-print-a-presentation-in-outline-view

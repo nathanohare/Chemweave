@@ -25,7 +25,7 @@ const CT = '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org
 
 function wordFile(): Uint8Array {
   const body = '<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Dissolve in DCM</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>';
-  const comment = `<w:comment w:id="0" w:author="Nate" w:date="2026-10-14T16:00:00Z" w:initials="N"><w:p w14:paraId="1A2B3C4D" w14:textId="77777777"><w:pPr><w:pStyle w:val="CommentText"/></w:pPr><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:annotationRef/></w:r>`
+  const comment = `<w:comment w:id="0" w:author="Robin" w:date="2026-10-14T16:00:00Z" w:initials="N"><w:p w14:paraId="1A2B3C4D" w14:textId="77777777"><w:pPr><w:pStyle w:val="CommentText"/></w:pPr><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:annotationRef/></w:r>`
     + '<w:r><w:t xml:space="preserve">Use </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>CH</w:t></w:r><w:r><w:rPr><w:b/><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Cl</w:t></w:r><w:r><w:rPr><w:b/><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r></w:p></w:comment>';
   return zipSync({
     '[Content_Types].xml': u8(CT),
@@ -41,7 +41,7 @@ function wordFile(): Uint8Array {
     'word/comments.xml': u8(`<?xml version="1.0"?><w:comments ${W} ${W14}>${comment}</w:comments>`),
     'word/commentsIds.xml': u8('<w16cid:commentsIds xmlns:w16cid="http://schemas.microsoft.com/office/word/2016/wordml/cid"><w16cid:commentId w16cid:paraId="1A2B3C4D" w16cid:durableId="5E6F7A8B"/></w16cid:commentsIds>'),
     'word/commentsExtensible.xml': u8('<w16cex:commentsExtensible xmlns:w16cex="http://schemas.microsoft.com/office/word/2018/wordml/cex"><w16cex:commentExtensible w16cex:durableId="5E6F7A8B" w16cex:dateUtc="2026-10-14T21:00:00Z"/></w16cex:commentsExtensible>'),
-    'word/people.xml': u8('<w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:person w15:author="Nate"><w15:presenceInfo w15:providerId="None" w15:userId="Nate"/></w15:person></w15:people>'),
+    'word/people.xml': u8('<w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:person w15:author="Robin"><w15:presenceInfo w15:providerId="None" w15:userId="Robin"/></w15:person></w15:people>'),
     'word/glossary/_rels/document.xml.rels': u8(rels([['rId3', `${R}styles`, 'styles.xml'], ['rId9', `${R}image`, 'media/image1.png']])),
     'word/glossary/document.xml': u8(`<?xml version="1.0"?><w:glossaryDocument ${W}><w:docParts><w:docPart><w:docPartPr><w:name w:val="Lab header"/></w:docPartPr><w:docPartBody><w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="rId9"/></w:drawing></w:r></w:p></w:docPartBody></w:docPart></w:docParts></w:glossaryDocument>`),
     'word/glossary/styles.xml': u8(`<?xml version="1.0"?><w:styles ${W}/>`),
@@ -61,7 +61,7 @@ describe('Word comments keep what Word wrote', () => {
     const para = /<w:comment [^>]*><w:p w14:paraId="([0-9A-F]{8})"/.exec(comments)?.[1];
     expect(strFromU8(files['word/commentsIds.xml'])).toContain(`w16cid:paraId="${para}" w16cid:durableId="5E6F7A8B"`);
     expect(strFromU8(files['word/commentsExtensible.xml'])).toContain('w16cex:durableId="5E6F7A8B" w16cex:dateUtc="2026-10-14T21:00:00Z"');
-    expect(strFromU8(files['word/people.xml'])).toContain('w15:author="Nate"');
+    expect(strFromU8(files['word/people.xml'])).toContain('w15:author="Robin"');
     const docRels = strFromU8(files['word/_rels/document.xml.rels']);
     expect(docRels).toContain('relationships/commentsIds" Target="commentsIds.xml"');
     expect(docRels).toContain('relationships/people" Target="people.xml"');
@@ -88,7 +88,7 @@ describe('Word comment threads', () => {
       + '<w:r><w:t xml:space="preserve"> and </w:t></w:r><w:commentRangeStart w:id="2"/><w:r><w:t>stir</w:t></w:r><w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r></w:p>';
     // (the first with a run style straight in its paragraph's properties, as some programs write it)
     const para = (id: string, runs: string) => `<w:p w14:paraId="${id}" w14:textId="77777777"><w:pPr><w:pStyle w:val="CommentText"/>${id === '1A2B3C4D' ? '<w:rStyle w:val="Strong"/>' : ''}</w:pPr><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:annotationRef/></w:r>${runs}</w:p>`;
-    const comments = `<w:comment w:id="0" w:author="Nate O'Hare" w:date="2026-10-14T16:00:00Z" w:initials="NOH">${para('1A2B3C4D', '<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Dry</w:t></w:r><w:r><w:t xml:space="preserve"> it first, see </w:t></w:r><w:hyperlink r:id="rId3" w:history="1"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>the SOP</w:t></w:r></w:hyperlink>')}</w:comment>`
+    const comments = `<w:comment w:id="0" w:author="Robin Ortiz" w:date="2026-10-14T16:00:00Z" w:initials="ROR">${para('1A2B3C4D', '<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Dry</w:t></w:r><w:r><w:t xml:space="preserve"> it first, see </w:t></w:r><w:hyperlink r:id="rId3" w:history="1"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>the SOP</w:t></w:r></w:hyperlink>')}</w:comment>`
       + `<w:comment w:id="1" w:author="Ana Lee" w:date="2026-10-14T17:00:00Z" w:initials="AmL">${para('2B3C4D5E', '<w:r><w:t>Done.</w:t></w:r>')}</w:comment>`
       + `<w:comment w:id="2" w:author="Ana Lee" w:date="2026-10-14T18:00:00Z" w:initials="AmL">${para('3C4D5E6F', '<w:r><w:t>How long?</w:t></w:r>')}</w:comment>`;
     return zipSync({
@@ -108,7 +108,7 @@ describe('Word comment threads', () => {
     const comments = strFromU8(files['word/comments.xml']);
     // each comment in the order of the text, its reply right after it, with the initials it came with
     const heads = [...comments.matchAll(/<w:comment w:id="(\d+)" w:author="([^"]+)"[^>]* w:initials="([^"]+)">/g)].map((m) => [m[1], m[2], m[3]]);
-    expect(heads).toEqual([['0', "Nate O'Hare", 'NOH'], ['1', 'Ana Lee', 'AmL'], ['2', 'Ana Lee', 'AmL']]);
+    expect(heads).toEqual([['0', "Robin Ortiz", 'ROR'], ['1', 'Ana Lee', 'AmL'], ['2', 'Ana Lee', 'AmL']]);
     // the first comment's bold text and its link, related to the comments part
     const first = /<w:comment w:id="0"[^]*?<\/w:comment>/.exec(comments)![0];
     expect(first).toContain('<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Dry</w:t></w:r>');
@@ -130,8 +130,8 @@ describe('Word comment threads', () => {
     expect(strFromU8(files['word/_rels/document.xml.rels'])).toContain('relationships/commentsIds" Target="commentsIds.xml"');
     // it opens again the same: the reply under its comment, the link and initials kept
     const again = (await readDocx(zipSync(files))).doc;
-    const top = Object.values(again.comments ?? {}).find((c) => c.author === "Nate O'Hare")!;
-    expect(top).toMatchObject({ text: 'Dry it first, see the SOP', word: { initials: 'NOH', links: ['https://example.org/sop.pdf'] } });
+    const top = Object.values(again.comments ?? {}).find((c) => c.author === "Robin Ortiz")!;
+    expect(top).toMatchObject({ text: 'Dry it first, see the SOP', word: { initials: 'ROR', links: ['https://example.org/sop.pdf'] } });
     expect(top.replies?.map((r) => r.text)).toEqual(['Done.']);
     expect(Object.keys(again.comments ?? {}).length).toBe(2);
   });
