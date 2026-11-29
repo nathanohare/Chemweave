@@ -212,7 +212,11 @@ export async function placeTitleBar(where: TitleBarPlace): Promise<void> {
   setModalTitleStrip(own ? modalStrip : null, own ? stripHeight(header) : 0);
   watchScreen();
   if (mac) await invoke('mac_title_bar', { own }).catch(() => {});
-  else await getCurrentWindow().setDecorations(!own).catch(() => {});
+  else {
+    await getCurrentWindow().setDecorations(!own).catch(() => {});
+    // (KDE Plasma under Wayland still draws its own title bar until the window takes over its decorations)
+    if (/Linux/.test(navigator.platform)) await invoke('linux_title_bar', { own }).catch(() => {});
+  }
 }
 
 export const titleBarPlace = (): TitleBarPlace => place;

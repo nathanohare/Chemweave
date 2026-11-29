@@ -1,5 +1,20 @@
 {
+  "app": {
+    "windows": [
+      {
+        "title": "Chemweave",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 800,
+        "minHeight": 500,
+        "center": true,
+        "resizable": true,
+        "dragDropEnabled": true
+      }
+    ]
+  },
   "bundle": {
+    "category": "Education",
     "linux": {
       "deb": {
         "files": {
@@ -97,7 +112,7 @@
           "ket"
         ],
         "name": "Ketcher drawing",
-        "mimeType": "application/json",
+        "mimeType": "chemical/x-ket",
         "role": "Editor",
         "rank": "Alternate"
       },

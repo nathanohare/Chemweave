@@ -117,3 +117,22 @@ describe('Title Bar in Menu Bar on a Mac', () => {
     }
   });
 });
+
+describe('Title Bar in Menu Bar on Linux', () => {
+  it("asks the desktop app to take over the window's decorations, so KDE Plasma under Wayland drops its own title bar", async () => {
+    const platform = Object.getOwnPropertyDescriptor(Navigator.prototype, 'platform');
+    Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64', configurable: true });
+    try {
+      const { placeTitleBar } = await import('../src/ui/title-bar');
+      invoked.length = 0;
+      await placeTitleBar('app');
+      expect(invoked).toContainEqual(['linux_title_bar', { own: true }]);
+      expect(invoked).not.toContainEqual(['mac_title_bar', { own: true }]);
+      await placeTitleBar('system');
+      expect(invoked).toContainEqual(['linux_title_bar', { own: false }]);
+    } finally {
+      delete (navigator as { platform?: string }).platform;
+      if (platform) Object.defineProperty(Navigator.prototype, 'platform', platform);
+    }
+  });
+});
