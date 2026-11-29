@@ -1,8 +1,8 @@
 // Standing rule R7: every registered command is undone in one step. The undo audit
 // (scripts/undo-audit.mjs, in a real browser) runs each command and checks Undo and Redo: in full
 // by hand (`npm run undo-audit`, about 25 minutes), and as a quick sweep of one slice of the
-// commands on every pull request (`npm run undo-audit -- ci` in the build job, about two minutes,
-// which first checks that it catches a planted two-step command and a planted missing undo).
+// commands on the staging-to-main pull request (`npm run undo-audit -- ci` in the build job,
+// about two minutes, which first checks that it catches a planted two-step command and a planted missing undo).
 // This test checks, without a browser, that the audit's lists are honest: commands are left out
 // only by name and with a reason, nothing that edits is left out, the slices cover every command,
 // CI runs the quick sweep, and the problems it already knows are named by command.
@@ -44,14 +44,19 @@ describe('undo audit covers every command (R7)', () => {
     const sizes = Array.from({ length: CI_SLICES }, () => 0);
     for (const c of swept) sizes[sliceOf(c)]++;
     const mean = swept.size / CI_SLICES;
-    // an even split keeps each pull request's sweep near two minutes
+    // an even split keeps each sweep near two minutes
     expect(Math.max(...sizes), `slice sizes ${sizes.join(' ')}`).toBeLessThan(mean * 1.5);
     expect(Math.min(...sizes)).toBeGreaterThan(0);
   }, 60_000); // (reads main.ts three times: slow on a busy machine)
 
-  it('is run on every pull request', () => {
+  it('is run on the pull request into main (and by hand), not skipped there', () => {
     const ci = readFileSync(join(__dirname, '..', '.github/workflows/ci.yml'), 'utf8');
-    expect(ci).toMatch(/npm run undo-audit -- ci\b/);
+    // the sweep and the smoke test are skipped only on pull requests into staging
+    for (const cmd of ['npm run undo-audit -- ci', 'npm run smoke']) {
+      const step = ci.split(/\r?\n\s+- /).find((s) => s.includes(`run: ${cmd}`));
+      expect(step, cmd).toBeDefined();
+      expect(step!.replace(/\s+/g, ' '), cmd).toMatch(/^if: github\.event_name != 'pull_request' \|\| github\.base_ref == 'main' run: /);
+    }
   });
 
   it('can read every entry of the command records, or knows why not', () => {
