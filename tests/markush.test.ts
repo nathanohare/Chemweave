@@ -1,0 +1,141 @@
+// Expand Generic Structure: finding the variable parts, every combination, and each structure drawn.
+
+import { describe, it, expect, beforeAll } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc } from '../src/model';
+import { toMolfile } from '../src/chem/molfile';
+import { formulaFromJson } from '../src/chem/formula';
+import { genericSites, combinations, buildVariant, copyVariant, splitChoices, gridPlaces } from '../src/chem/markush';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => {
+  RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
+}, 30000);
+
+const L = 14;
+/** A benzene ring centred on the origin, atom 0 on the right, going round anticlockwise. */
+function ring(doc: Doc): number[] {
+  const r = Array.from({ length: 6 }, (_, i) => doc.addAtom(Math.cos((i * Math.PI) / 3) * L, Math.sin((i * Math.PI) / 3) * L));
+  r.forEach((a, i) => doc.addBond(a.id, r[(i + 1) % 6].id, i % 2 ? 1 : 2));
+  return r.map((a) => a.id);
+}
+
+function mol(doc: Doc): { formula: string; smiles: string } {
+  const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock);
+  try { return { formula: formulaFromJson(m.get_json()).formula, smiles: m.get_smiles() }; } finally { m.delete(); }
+}
+
+describe('Expand Generic Structure', () => {
+  it('reads choices typed with commas', () => {
+    expect(splitChoices(' Me, Et ,, Ph ')).toEqual(['Me', 'Et', 'Ph']);
+  });
+
+  it('makes every combination, first site slowest, and stops past the cap', () => {
+    expect(combinations([['a', 'b'], [1, 2]])).toEqual([['a', 1], ['a', 2], ['b', 1], ['b', 2]]);
+    expect(combinations([['a'], []])).toEqual([]);
+    expect(combinations([['a', 'b', 'c'], ['x', 'y', 'z']], 4)).toHaveLength(5);
+  });
+
+  it('finds R groups, element lists and variable attachments', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = ring(doc);
+      const x = doc.addAtom(2 * L, 0, 0, { label: '[Cl,Br,I]' });
+      doc.addBond(r[0], x.id);
+      const r1 = doc.addAtom(-2 * L, 0, 0, { label: 'R1' });
+      doc.addBond(r[3], r1.id);
+      const p = doc.addAtom(0, L * 0.6, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      const me = doc.addAtom(0, L * 2, 0, { label: 'Me' });
+      doc.addBond(p.id, me.id);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites.map((s) => s.kind)).toEqual(['rgroup', 'list', 'position']);
+    const list = sites[1];
+    expect(list.kind === 'list' && list.elements).toEqual(['Cl', 'Br', 'I']);
+    const pos = sites[2];
+    expect(pos.kind === 'position' && pos.ring).toHaveLength(2);
+  });
+
+  it('draws each element of a list as that element', () => {
+    // chlorobenzene C6H5Cl (PubChem CID 7964), bromobenzene C6H5Br (CID 7961), iodobenzene C6H5I (CID 11575)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = ring(doc);
+      const x = doc.addAtom(2 * L, 0, 0, { label: '[Cl,Br,I]' });
+      doc.addBond(r[0], x.id);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const got = combinations([(sites[0] as { elements: string[] }).elements]).map((p) => mol(buildVariant(doc, doc.atoms.keys(), sites, p)).formula);
+    expect(got).toEqual(['C6H5Cl', 'C6H5Br', 'C6H5I']);
+  });
+
+  it('puts R groups in place, H leaving an implicit hydrogen', () => {
+    // anisole C7H8O (PubChem CID 7519); 4-chloroanisole C7H7ClO (CID 12167); 4-methylanisole C8H10O (CID 7731)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = ring(doc);
+      const o = doc.addAtom(2 * L, 0, 0, { label: 'OMe' });
+      doc.addBond(r[0], o.id);
+      const r1 = doc.addAtom(-2 * L, 0, 0, { label: 'R1' });
+      doc.addBond(r[3], r1.id);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const f = (v: string) => mol(buildVariant(doc, doc.atoms.keys(), sites, [v])).formula;
+    expect(f('H')).toBe('C7H8O');
+    expect(f('Cl')).toBe('C7H7ClO');
+    expect(f('Me')).toBe('C8H10O');
+    // an empty choice leaves the R label as drawn
+    expect(buildVariant(doc, doc.atoms.keys(), sites, ['']).atoms.size).toBe(doc.atoms.size);
+  });
+
+  it('bonds a variable attachment to each ring position, pointing out of the ring', () => {
+    // 2-, 3- and 4-methylanisole: three different structures, each C8H10O (PubChem CIDs 33637, 7530, 7731)
+    const doc = new Doc();
+    let r: number[] = [];
+    let me = 0;
+    doc.edit('d', () => {
+      r = ring(doc);
+      const o = doc.addAtom(2 * L, 0, 0, { label: 'OMe' });
+      doc.addBond(r[0], o.id);
+      const p = doc.addAtom(0, 0, 0, { multi: [r[1], r[2], r[3]], variable: true, ringOf: r });
+      me = doc.addAtom(-L, -L, 0, { label: 'Me' }).id;
+      doc.addBond(p.id, me);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const pos = sites[0];
+    expect(pos.kind).toBe('position');
+    const variants = combinations([(pos as { ring: number[] }).ring]).map((p) => buildVariant(doc, doc.atoms.keys(), sites, p));
+    const mols = variants.map(mol);
+    expect(mols.map((m) => m.formula)).toEqual(['C8H10O', 'C8H10O', 'C8H10O']);
+    expect(new Set(mols.map((m) => m.smiles)).size).toBe(3);
+    variants.forEach((v, i) => {
+      const at = r[i + 1];
+      expect([...v.atoms.values()].some((a) => a.multi)).toBe(false);
+      expect([...v.bonds.values()].some((b) => (b.a1 === at && b.a2 === me) || (b.a2 === at && b.a1 === me))).toBe(true);
+      // the group sits one bond length out from its ring atom, away from the ring's middle
+      const a = v.atoms.get(at)!, m = v.atoms.get(me)!;
+      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(v.style.bondLength || 14.4, 3);
+      expect(Math.hypot(m.x, m.y)).toBeGreaterThan(Math.hypot(a.x, a.y));
+    });
+  });
+
+  it('copies a variant into a drawing with new ids, moved', () => {
+    const doc = new Doc();
+    doc.edit('d', () => { const r = ring(doc); const x = doc.addAtom(2 * L, 0, 0, { label: 'R' }); doc.addBond(r[0], x.id); });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const v = buildVariant(doc, doc.atoms.keys(), sites, ['Br']);
+    const before = doc.atoms.size;
+    let made: number[] = [];
+    doc.edit('copy', () => { made = copyVariant(doc, v, 100, 0); });
+    expect(made).toHaveLength(7);
+    expect(doc.atoms.size).toBe(before + 7);
+    expect(Math.min(...made.map((id) => doc.atoms.get(id)!.x))).toBeGreaterThan(80);
+    expect(doc.bonds.size).toBe(14);
+  });
+
+  it('lays copies out in a near-square grid', () => {
+    const g = gridPlaces(5, 10, 20, 5);
+    expect(g).toEqual([{ x: 0, y: 0 }, { x: 15, y: 0 }, { x: 30, y: 0 }, { x: 0, y: 25 }, { x: 15, y: 25 }]);
+  });
+});

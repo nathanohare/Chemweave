@@ -38,6 +38,7 @@ export const COMMAND_ICONS: Record<string, string> = {
   'model-3d': svg('<circle cx="7" cy="15" r="3.2"/><circle cx="17" cy="7" r="2.6" fill="currentColor" fill-opacity=".35"/><circle cx="17.5" cy="17.5" r="2"/><path d="M9.6 13.2l5.3-4.2M10 16l5.6 1"/>'),
   'tlc-plate': svg('<rect x="6" y="2.5" width="12" height="19"/><path d="M6 18h12" stroke-dasharray="1.5 1.3"/><circle cx="10" cy="13" r="1.4" fill="currentColor"/><circle cx="14" cy="7" r="1.4" fill="currentColor"/>'),
   'rgroup-table': svg('<rect x="3" y="5" width="18" height="14"/><path d="M3 10h18M10 5v14" stroke-width="1.1"/><text x="6.5" y="9" font-size="5" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">R</text>'),
+  'expand-generic': svg('<rect x="2.5" y="8" width="7" height="8"/><text x="6" y="14" font-size="6" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">R</text><path d="M10.5 12h3M14 5h7v4h-7zM14 10h7v4h-7zM14 15h7v4h-7z"/>'),
   'insert-table': svg('<rect x="3" y="5" width="18" height="14"/><path d="M3 10h18M9 5v14"/>'),
   'arrow-shape-u': svg('<path d="M5 18V10a7 7 0 0 1 14 0v4"/><path d="M19 19l-2.9-5.4h5.8z" fill="currentColor" stroke="none"/>'),
   'arrow-shape-loop': svg('<path d="M4 18c0-9 14-12 14-4 0 4-6 4-6 0 0-3 4-5 8-3"/><path d="M21 12.8l-4.3-.5 2.4-4z" fill="currentColor" stroke="none"/>'),
