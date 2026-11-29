@@ -21,8 +21,9 @@ export interface SpeciesEntry {
    */
   needsSign?: boolean;
   /**
-   * Shown as a warning on a text box read as this entry, after its name ("…, which is
-   * antiaromatic: …"): for ions that exist but are seldom what is meant.
+   * Shown as a warning on a text box read as this entry, right after its name and starting with
+   * its own punctuation (", which is antiaromatic: …", ": check its charge"): for ions that exist
+   * but are seldom what is meant, or whose charge is worth a second look.
    */
   caution?: string;
 }
@@ -32,14 +33,15 @@ const C6F5 = 'c1c(F)c(F)c(F)c(F)c1F';
 const PH = 'c1ccccc1';
 
 /** The caution for a 4n π-electron ring ion (C₅H₅⁺, C₇H₇⁻). */
-const ANTIAROMATIC = (pi: number) => `which is antiaromatic (${pi} π electrons in its ring), so it is seldom what is meant: check its charge`;
+const ANTIAROMATIC = (pi: number) => `, which is antiaromatic (${pi} π electrons in its ring), so it is seldom what is meant: check its charge`;
 
 /**
- * The caution for the trityl anion (Ph₃C⁻), or undefined to read it without one. It is a real
- * carbanion, not antiaromatic (its charged carbon is not in a ring): triphenylmethylsodium,
- * Org. Synth. 1939, 19, 83, https://doi.org/10.15227/orgsyn.019.0083.
+ * The caution for the trityl anion (Ph₃C⁻), or undefined to read it without one. It is read, but
+ * the charge is worth a second look (Ph₃C⁺ and Ph₃C⁻ differ by one sign). The caution doesn't call
+ * it antiaromatic: it is a real carbanion whose charged carbon is not in a ring,
+ * triphenylmethylsodium, Org. Synth. 1939, 19, 83, https://doi.org/10.15227/orgsyn.019.0083.
  */
-const TRITYL_ANION_CAUTION: string | undefined = undefined;
+const TRITYL_ANION_CAUTION: string | undefined = ': check its charge';
 
 /**
  * Counterions and other common ions. A name can be here twice with charges of opposite signs

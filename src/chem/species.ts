@@ -32,7 +32,7 @@ export interface Species {
   kind: SpeciesKind | 'formula' | 'ion' | 'radical' | 'atom';
   /** An ion written without its charge (or with the wrong one): the charge it should carry. */
   expected?: number;
-  /** Why the ion read is seldom what is meant (an antiaromatic ring ion), shown as a warning. */
+  /** Why the ion read is worth a second look (an antiaromatic ring ion), shown as a warning after its name. */
   caution?: string;
 }
 
@@ -536,7 +536,7 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
     const has = sp.written ? `is written ${chargeSign(sp.written)}` : 'has no charge written';
     return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Settings ▸ Preferences ▸ Counterions Typed as Text ▸ Add their charges.`;
   }
-  if (sp?.caution) return `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}, ${sp.caution}.`;
+  if (sp?.caution) return `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}${sp.caution}.`;
   if (!r.species && r.why === 'unread') {
     const e = wrongSignEntry(plainText(c.runs));
     if (e) {

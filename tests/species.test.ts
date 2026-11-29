@@ -135,7 +135,19 @@ describe('reading a text box', () => {
     const doc = new Doc();
     expect(captionChemWarning(doc, text(doc, 'C7H7−'))).toMatch(/“C₇H₇⁻” is read as the cycloheptatrienyl anion, which is antiaromatic \(8 π electrons/);
     expect(captionChemWarning(doc, text(doc, 'C5H5+', 200))).toMatch(/cyclopentadienyl cation, which is antiaromatic \(4 π electrons/);
-    for (const [t, x] of [['C7H7+', 300], ['C5H5−', 400], ['NO2+', 500], ['Ph3C−', 600]] as const) expect(captionChemWarning(doc, text(doc, t, x)), t).toBeNull();
+    for (const [t, x] of [['C7H7+', 300], ['C5H5−', 400], ['NO2+', 500]] as const) expect(captionChemWarning(doc, text(doc, t, x)), t).toBeNull();
+  });
+  it('reads the trityl anion but asks for its charge to be checked, without calling it antiaromatic', () => {
+    // Ph3C− is a real carbanion (triphenylmethylsodium, Org. Synth. 1939, 19, 83,
+    // https://doi.org/10.15227/orgsyn.019.0083); C19H15−, PubChem CID 5247854
+    const doc = new Doc();
+    for (const [t, x, shown] of [['Ph3C−', 100, 'Ph₃C⁻'], ['Tr−', 200, 'Tr⁻'], ['Trt−', 300, 'Trt⁻'], ['CPh3−', 400, 'CPh₃⁻']] as const) {
+      const w = captionChemWarning(doc, text(doc, t, x));
+      expect(w, t).toBe(`“${shown}” is read as the trityl anion (triphenylmethanide): check its charge.`);
+      expect(readSpecies(t)!.name, t).toBe('trityl anion (triphenylmethanide)');
+    }
+    // the trityl cation still reads quietly
+    expect(captionChemWarning(doc, text(doc, 'Ph3C+', 500))).toBeNull();
   });
   it('reads reagents, solvents and ligands written as abbreviations', () => {
     for (const [t, f] of [['DMAP', 'C7H10N2'], ['THF', 'C4H8O'], ['mCPBA', 'C7H5ClO3'], ['DIPEA', 'C8H19N'], ['n-BuLi', 'C4H9Li'], ['PPh3', 'C18H15P'],
