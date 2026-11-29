@@ -47,6 +47,21 @@ describe('the ID Table window', () => {
     expect(body.read()[0]).toEqual(['1a', '', '1c']);
   });
 
+  it('Enter goes to the next row (adding one after the last), Shift+Enter back, instead of saving', () => {
+    const body = idTableBody([{ title: '', ids: ['1a', '1b'], who: [], warn: () => '' }]);
+    document.body.append(body.el);
+    const inputs = (): HTMLInputElement[] => [...body.el.querySelectorAll('input')];
+    const enter = (i: HTMLInputElement, shiftKey = false): boolean => i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true, cancelable: true }));
+    expect(enter(inputs()[0])).toBe(false);
+    expect(document.activeElement).toBe(inputs()[1]);
+    enter(inputs()[2]);
+    expect(inputs().length).toBe(4);
+    expect(document.activeElement).toBe(inputs()[3]);
+    enter(inputs()[3], true);
+    expect(document.activeElement).toBe(inputs()[2]);
+    body.el.remove();
+  });
+
   it('gives one more empty row when the last is typed in', () => {
     const body = idTableBody([{ title: '', ids: [], who: [], warn: () => '' }]);
     expect(body.el.querySelector('h3')).toBeNull();
@@ -72,8 +87,12 @@ describe('the Default Fields window', () => {
     box.dispatchEvent(new Event('change'));
     rows()[2].querySelectorAll('button')[0].click(); // NMR up, above yield
     rows()[0].querySelectorAll('button')[1].click(); // name removed
+    let answered!: () => void;
+    const done = new Promise<void>((ok) => { answered = ok; });
+    const asking = body.el;
+    asking.addEventListener('click', () => setTimeout(answered, 0));
     [...body.el.querySelectorAll('button')].find((b) => b.textContent === 'Add Field…')!.click();
-    await Promise.resolve(); await Promise.resolve();
+    await done;
     expect(asked).toEqual(['nmr', 'yield']);
     expect(body.read()).toEqual({ entries: [{ key: 'nmr', required: true }, { key: 'yield', required: true }, { key: 'rf', required: false }], everySection: false });
     // (the list given is never changed itself)
@@ -99,7 +118,8 @@ describe('the Default Fields window', () => {
 describe('the project’s Default Fields', () => {
   it('are the built-in list until the project has its own, and leave out entries that aren’t fields', () => {
     expect(projectDefaultFieldsOf({})).toEqual(DEFAULT_SECTION_FIELDS);
-    expect(projectDefaultFieldsOf({ default_fields: [] })).toEqual(DEFAULT_SECTION_FIELDS);
+    // (an empty list of its own is kept: new sections start with no fields)
+    expect(projectDefaultFieldsOf({ default_fields: [] })).toEqual([]);
     expect(projectDefaultFieldsOf({ default_fields: [{ key: 'name' }, 'yield', { required: true }, null] })).toEqual([{ key: 'name' }]);
   });
 

@@ -128,4 +128,14 @@ describe('info tips', () => {
     expect(d.querySelector('p.muted')?.textContent).toBe('The file was saved.');
     expect(d.querySelector('.info-icon')).toBeNull();
   });
+
+  it('ask() with something of the caller\'s own to fill in puts its note beside the title', () => {
+    const body = document.createElement('div');
+    body.className = 'own-body';
+    void ask('Status Colors', [], { note: 'The color of each kind of cell.', body });
+    const d = [...document.querySelectorAll('dialog.ask')].find((x) => x.querySelector('.own-body'))!;
+    expect(d.querySelector('h2 .info-icon')?.getAttribute('data-tip')).toBe('The color of each kind of cell.');
+    expect(d.querySelector('p.muted')).toBeNull();
+    d.querySelector<HTMLButtonElement>('.ask-buttons button')!.click();
+  });
 });

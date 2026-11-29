@@ -157,12 +157,13 @@ export const defaultFieldsOf = (s: SiSection): FieldEntry[] => {
 };
 /**
  * The fields new Data sections start with (Chemweave's project setting `default_fields`; the
- * built-in list when the project has none of its own).
+ * built-in list when the project has no list of its own).
  */
 export const projectDefaultFieldsOf = (settings: Json): FieldEntry[] => {
   const own = settings.default_fields;
-  const list = Array.isArray(own) ? own.filter((e): e is FieldEntry => isObj(e) && typeof e.key === 'string' && !!e.key) : [];
-  return cloneJson(list.length ? list : DEFAULT_SECTION_FIELDS) as FieldEntry[];
+  // (a list of its own, even an empty one, is kept: only a project without one gets the built-in list)
+  if (!Array.isArray(own)) return cloneJson(DEFAULT_SECTION_FIELDS) as FieldEntry[];
+  return cloneJson(own.filter((e): e is FieldEntry => isObj(e) && typeof e.key === 'string' && !!e.key)) as FieldEntry[];
 };
 /** Every compound of a Data section in order (those of its scheme pages too): IDs follow this order. */
 export const compoundsOf = (s: SiSection): SiCompound[] => s.items.flatMap((i) => (i.kind === 'scheme' ? i.children : [i]));

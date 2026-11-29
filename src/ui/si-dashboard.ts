@@ -287,8 +287,11 @@ export function dashButton(label: string, icon: string, tip: string, run: () => 
  * top of their own box; they are moved down with the page instead, until the grid's end.
  */
 export function pinDashHeads(scroller: HTMLElement): void {
+  const tables = scroller.querySelectorAll<HTMLTableElement>('table.si-dash');
+  // (most pages have no dashboard: no layout is read for them)
+  if (!tables.length) return;
   const top = scroller.getBoundingClientRect().top;
-  for (const table of scroller.querySelectorAll<HTMLTableElement>('table.si-dash')) {
+  for (const table of tables) {
     const row = table.tHead?.rows[0];
     if (!row) continue;
     const r = table.getBoundingClientRect();

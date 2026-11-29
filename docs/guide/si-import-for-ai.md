@@ -532,7 +532,7 @@ This project opens with no reading problems and one warning that it should have:
 
 ### Fields
 
-**`fields` decides what exists.** A value whose key is not in `fields` is kept but never shown or printed. Their order is the printing order; `notes` goes last. Every value's parts are **strings**. A section's `default_fields` are what new pages get and, with `required`, what the Dashboard wants filled; each compound still lists its own `fields`. Keep a required field that has no data (empty, flagged), and add others only where there are data.
+**`fields` decides what exists.** A value whose key is not in `fields` is kept but never shown or printed. Their order is the printing order; `notes` goes last. Every value's parts are **strings**. A section's `default_fields` are what new pages get and, with `required`, what the Dashboard wants filled; each compound still lists its own `fields`. The project's own `default_fields` (in `project.json`, optional) is only the list a new Data section starts with. Keep a required field that has no data (empty, flagged), and add others only where there are data.
 
 | Key | Value |
 |---|---|

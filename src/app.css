@@ -5755,6 +5755,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-dash-card .si-card-head { margin-bottom: 6px; }
 .si-dash-card .si-card-head .si-sub { margin: 0; }
 .si-dash-sum { font-size: var(--fs-xs); }
+/* (as tall as its rows: the page scrolls, not the grid; its headers are kept in sight by pinDashHeads, since sticky can't stick inside a box that scrolls sideways) */
 .si-dash-wrap { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); }
 .si-dash-acts { margin-left: auto; display: flex; gap: 4px; flex: none; }
 .si-dash-btn { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; }

@@ -38,6 +38,15 @@ export function idTableBody(groups: IdGroup[]): { el: HTMLElement; read(): strin
       input.setAttribute('aria-label', `${g.title ? `${g.title}: ` : ''}ID for row ${i + 1}`);
       // (typing in the last row gives one more empty row under it)
       input.addEventListener('input', () => { if (list[list.length - 1] === input && input.value.trim()) addRow(list.length); });
+      // (Enter goes to the next row, as in a spreadsheet's column, rather than saving the window; Shift+Enter goes back)
+      input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+        e.preventDefault();
+        const at = list.indexOf(input) + (e.shiftKey ? -1 : 1);
+        if (at >= 0 && at === list.length) addRow(at);
+        list[at]?.focus();
+        list[at]?.select();
+      });
       list.push(input);
       const r = el('div', 'si-idrow');
       const warn = g.warn(i);
@@ -84,12 +93,26 @@ export function fieldsBody(entries: FieldEntry[], add: (have: FieldEntry[]) => P
       up.title = 'Move Up';
       up.setAttribute('aria-label', 'Move Up');
       up.disabled = i === 0;
-      up.addEventListener('click', () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; draw(); rows.querySelectorAll<HTMLElement>('.si-fieldrow')[i - 1]?.querySelector<HTMLButtonElement>('button')?.focus(); });
+      up.addEventListener('click', () => {
+        [list[i - 1], list[i]] = [list[i], list[i - 1]];
+        draw();
+        // (the keys stay with the row moved: its ▲, or its box when it is first now and its ▲ is off)
+        const moved = rows.querySelectorAll<HTMLElement>('.si-fieldrow')[i - 1];
+        const upNow = moved?.querySelector<HTMLButtonElement>('button');
+        (upNow && !upNow.disabled ? upNow : moved?.querySelector('input'))?.focus();
+      });
       const rm = el('button', 'si-mini', '✕');
       rm.type = 'button';
       rm.title = 'Remove';
       rm.setAttribute('aria-label', 'Remove');
-      rm.addEventListener('click', () => { list = list.filter((_, j) => j !== i); draw(); });
+      rm.addEventListener('click', () => {
+        list = list.filter((_, j) => j !== i);
+        draw();
+        // (the keys go to the row that took its place, or the one above when it was last, or Add Field…)
+        const all = rows.querySelectorAll<HTMLElement>('.si-fieldrow');
+        const next = all[Math.min(i, all.length - 1)];
+        (next?.querySelectorAll<HTMLButtonElement>('button')[1] ?? addBtn).focus();
+      });
       r.append(lab, up, rm);
       rows.append(r);
     });

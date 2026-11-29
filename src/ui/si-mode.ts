@@ -5126,8 +5126,12 @@ export class SiMode {
 
   /** The ID Table and Default Fields buttons of a dashboard's header: a Data section's (`s`), or the project's (null). */
   private dashButtons(s: SiSection | null): HTMLElement[] {
+    const p = this.project!;
+    const ids = dashButton('ID Table', svg('ids'), s ? 'The section’s ID table: compound IDs follow the compounds’ order' : 'The ID table of every Data section', () => void this.editIdTables(s ? [s] : p.dataSections));
+    // (nothing to show yet: the button says why, S15)
+    if (!s && !p.dataSections.length) { ids.disabled = true; ids.title = 'The project has no Data sections yet: New Section ▸ Data section makes one.'; }
     return [
-      dashButton('ID Table', svg('ids'), s ? 'The section’s ID table: compound IDs follow the compounds’ order' : 'The ID table of every Data section', () => void this.editIdTables(s ? [s] : this.project!.dataSections)),
+      ids,
       dashButton('Default Fields', svg('fields'), s ? 'The fields a new compound page of this section gets, and which are required' : 'The fields new Data sections start with, and which are required', () => void (s ? this.editSectionFields(s) : this.editProjectFields())),
     ];
   }
@@ -5139,43 +5143,63 @@ export class SiMode {
     requestAnimationFrame(() => { this.pinQueued = false; pinDashHeads(this.page); });
   }
 
+  /**
+   * A window of the dashboard's header: `ask` with the body to edit, or, for a project open
+   * read-only, the same body locked with only Close. Gives false when it is closed without saving,
+   * or when the project shown or its files changed while it was open (said, so it is made again).
+   */
+  private async dashWindow(p: SiProject, title: string, note: string, body: HTMLElement): Promise<boolean> {
+    const rev = p.revision;
+    if (p.readOnly) {
+      for (const x of body.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) x.disabled = true;
+      await ask(title, [], { ok: 'Close', noCancel: true, body, note: `${note} This SI project is open read-only, so nothing here can be changed.` });
+      return false;
+    }
+    const got = await ask(title, [], { ok: 'Save', body, note });
+    if (!got) return false;
+    if (this.project !== p || p.revision !== rev) { this.host.flash(READ_AGAIN, 8000); return false; }
+    return true;
+  }
+
   /** The ID tables of these Data sections, edited in a window and saved together as one step of Undo. */
   private async editIdTables(sections: SiSection[]): Promise<void> {
     const p = this.project;
     if (!p) return;
     if (!sections.length) { this.host.flash('The project has no Data sections yet: New Section ▸ Data section makes one.'); return; }
+    // (as the window gives them back: trimmed, no empty rows at the end)
+    const tidy = (ids: string[]): string[] => { const t = ids.map((x) => x.trim()); while (t.length && !t[t.length - 1]) t.pop(); return t; };
     const groups: IdGroup[] = sections.map((s) => {
       const cs = compoundsOf(s);
       return {
         title: sections.length > 1 ? sectionPath(p, s) : '',
-        ids: idTableOf(s),
+        ids: idTableOf(s).slice(),
         who: cs.map((c) => `${compoundName(c) || 'unnamed compound'}${idOverride(c) ? ` (Manual ID ${idOverride(c)})` : ''}`),
         warn: (i) => this.report?.tableWarnings.get(cellKey(s.id, i)) ?? '',
       };
     });
     const body = idTableBody(groups);
-    const got = await ask(sections.length > 1 ? 'ID Tables' : `ID Table: ${sections[0].name}`, [], {
-      ok: 'Save', body: body.el,
-      note: 'Row 1 is the first compound’s ID, row 2 the second’s, and so on: moving compounds renumbers them. A Manual ID on a compound replaces its ID but still uses up its row. Fill from Pattern on the ribbon fills a table at once.',
-    });
-    if (!got) return;
+    const ok = await this.dashWindow(p, sections.length > 1 ? 'ID Tables' : `ID Table: ${sections[0].name}`,
+      'Row 1 is the first compound’s ID, row 2 the second’s, and so on: moving compounds renumbers them. A Manual ID on a compound replaces its ID but still uses up its row. Enter goes to the next row. Fill from Pattern on the ribbon fills a table at once.', body.el);
+    if (!ok) return;
     const tables = body.read();
-    const changed = sections.map((s, i) => [s, tables[i]] as const).filter(([s, ids]) => { const now = idTableOf(s); return now.length !== ids.length || now.some((x, j) => x !== ids[j]); });
+    // (only the tables changed in the window are saved)
+    const same = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x, j) => x === b[j]);
+    const changed = sections.map((s, i) => [s.id, tables[i]] as const).filter(([, ids], i) => !same(tidy(groups[i].ids), ids));
     if (!changed.length) return;
-    await this.act(async () => { for (const [s, ids] of changed) await p.setIdTable(s.id, ids); }, true, undefined, undefined, 'ID Table');
+    await this.act(async () => { for (const [id, ids] of changed) await p.setIdTable(id, ids); }, true, undefined, undefined, 'ID Table');
   }
 
   /** A Data section's default fields, edited in a window and saved as one step of Undo. */
   private async editSectionFields(s: SiSection): Promise<void> {
     const p = this.project;
     if (!p) return;
-    const body = fieldsBody(defaultFieldsOf(s), (have) => this.chooseField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')));
-    const got = await ask(`Default Fields: ${s.name}`, [], {
-      ok: 'Save', body: body.el,
-      note: 'The fields a new compound page of this section gets, in this order. Checked fields are required: they count toward a page being complete. Project ▸ Apply Section Fields gives them to the compounds already there.',
-    });
-    if (!got) return;
+    const before = defaultFieldsOf(s).map((e) => ({ ...e }));
+    const body = fieldsBody(before, (have) => this.chooseField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')));
+    const ok = await this.dashWindow(p, `Default Fields: ${s.name}`,
+      'The fields a new compound page of this section gets, in this order. Checked fields are required: they count toward a page being complete. Project ▸ Apply Section Fields gives them to the compounds already there.', body.el);
+    if (!ok) return;
     const { entries } = body.read();
+    if (JSON.stringify(entries) === JSON.stringify(before)) return;
     await this.act(() => p.setDefaultFields(s.id, entries), true, undefined, undefined, 'Default Fields');
   }
 
@@ -5183,13 +5207,13 @@ export class SiMode {
   private async editProjectFields(): Promise<void> {
     const p = this.project;
     if (!p) return;
-    const body = fieldsBody(projectDefaultFieldsOf(p.settings), (have) => this.chooseField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')), true);
-    const got = await ask('Default Fields', [], {
-      ok: 'Save', body: body.el,
-      note: 'The fields a new Data section starts with, in this order; each section keeps its own list after that (its Default Fields button on its page). Checked fields are required: they count toward a page being complete. Also apply to every Data section replaces every section’s list with this one; Project ▸ Apply Section Fields then gives them to the compounds already there.',
-    });
-    if (!got) return;
+    const before = projectDefaultFieldsOf(p.settings);
+    const body = fieldsBody(before, (have) => this.chooseField(have.map((e) => e.key), have.map((e) => e.custom?.label ?? '')), true);
+    const ok = await this.dashWindow(p, 'Default Fields',
+      'The fields a new Data section starts with, in this order; each section keeps its own list after that (its Default Fields button on its page). Checked fields are required: they count toward a page being complete. Also apply to every Data section replaces every section’s list with this one; Project ▸ Apply Section Fields then gives them to the compounds already there.', body.el);
+    if (!ok) return;
     const { entries, everySection } = body.read();
+    if (!everySection && JSON.stringify(entries) === JSON.stringify(before)) return;
     await this.act(() => p.setProjectDefaultFields(entries, everySection), true, undefined, undefined, 'Default Fields');
   }
 
@@ -5198,7 +5222,8 @@ export class SiMode {
     const slot = el('div', 'si-dash-slot');
     const draw = (): void => {
       slot.replaceChildren(sectionDashboard(this.gridOptions(sectionScope(s), false), this.waitingForFacts, this.dashButtons(s)));
-      this.pinHeadsSoon();
+      // (at once when the page is scrolled down: the headers drawn again don't show at the top for a frame)
+      if (slot.isConnected) pinDashHeads(this.page); else this.pinHeadsSoon();
     };
     draw();
     this.dashRedraw = draw;
@@ -5223,7 +5248,7 @@ export class SiMode {
         openWarnings: () => this.go({ kind: 'warnings' }),
         actions: this.dashButtons(null),
       }), grid);
-      this.pinHeadsSoon();
+      if (slot.isConnected) pinDashHeads(this.page); else this.pinHeadsSoon();
     };
     draw();
     this.dashRedraw = draw;
@@ -5734,7 +5759,7 @@ export class SiMode {
   /** A read-only project's fields can be read and copied, not changed. */
   private lockFields(root: HTMLElement): void {
     if (!this.project?.readOnly) return;
-    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-idgrid input, .si-fieldlist input, .si-fieldlist button, .si-gp input, .si-gp button, .si-spectra-row input, .si-spectra-row select')) x.disabled = true;
+    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-gp input, .si-gp button, .si-spectra-row input, .si-spectra-row select')) x.disabled = true;
     for (const x of root.querySelectorAll<HTMLElement>('.si-fields .si-rich, .si-gp .si-rich')) x.contentEditable = 'false';
   }
 
@@ -6552,7 +6577,8 @@ export class SiMode {
           const got = await this.chooseField(entries.map((e) => e.key), entries.map((e) => e.custom?.label ?? ''));
           if (got) {
             await this.act(() => p.setDefaultFields(data.id, [...entries, { ...got, required: false }]));
-            this.host.flash('Added to the section’s Default Fields (its button on the Dashboard).');
+            // (not when it could not be saved: the reason is on the screen)
+            if (defaultFieldsOf(data).some((e) => e.key === got.key)) this.host.flash('Added to the section’s Default Fields (its button on the Dashboard).');
           }
           return;
         }
