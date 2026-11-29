@@ -54,7 +54,7 @@ export function pngWithDrawing(png: Uint8Array, cdxml: string): Uint8Array {
   const parts: Uint8Array[] = [png.subarray(0, 8)];
   chunks.forEach((c, i) => {
     if (i === end) parts.push(chunk);
-    if (!(c.type === 'iTXt' && ownPngText(png, c) !== null)) parts.push(png.subarray(c.at, c.at + 12 + c.length));
+    if (!(c.type === 'iTXt' && isOwnPngChunk(png, c))) parts.push(png.subarray(c.at, c.at + 12 + c.length));
   });
   const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
   let at = 0;
@@ -75,6 +75,13 @@ function pngChunks(png: Uint8Array): { type: string; at: number; length: number 
     at += 12 + length;
   }
   return out;
+}
+
+/** Whether an iTXt chunk is one of ours (by its keyword only, without unpacking it). */
+function isOwnPngChunk(png: Uint8Array, c: { at: number; length: number }): boolean {
+  const data = png.subarray(c.at + 8, c.at + 8 + c.length);
+  const key = latin1(PNG_KEYWORD);
+  return data.length > key.length && data[key.length] === 0 && key.every((b, i) => data[i] === b);
 }
 
 /** The text of one of our iTXt chunks, '' when it is ours but can't be read, null when it isn't ours. */
@@ -116,13 +123,16 @@ function base64(bytes: Uint8Array): string {
 
 /** The SVG with the drawing in a <metadata> element just inside its root element. */
 export function svgWithDrawing(svg: string, cdxml: string): string {
-  const open = /<svg\b[^>]*>/.exec(svg);
+  // the root's start tag, with any ">" inside quoted attribute values skipped
+  const open = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(svg);
   if (!open) return svg;
   const data = base64(zlibSync(new TextEncoder().encode(cdxml), { level: 6 }));
   // (wrapped at 76 characters, as MIME's base64 is, so editors that show the text stay quick)
   const lines = data.match(/.{1,76}/g) ?? [];
   const meta = `<metadata><cw:drawing xmlns:cw="${SVG_NS}" id="${SVG_ID}" encoding="zlib-base64">\n${lines.join('\n')}\n</cw:drawing></metadata>`;
   const at = open.index + open[0].length;
+  // an empty root written <svg …/>: opened and closed around the metadata
+  if (open[0].endsWith('/>')) return `${svg.slice(0, at - 2)}>${meta}</svg>${svg.slice(at)}`;
   return svg.slice(0, at) + meta + svg.slice(at);
 }
 
@@ -158,8 +168,9 @@ export function drawingInSvg(svg: string): string | null {
 export function drawingInPdf(pdf: Uint8Array): string | null {
   if (!isPdf(pdf)) return null;
   // (Latin-1, one character for each byte, so places in the text are places in the file)
-  let text = '';
-  for (let i = 0; i < pdf.length; i += 0x8000) text += String.fromCharCode(...pdf.subarray(i, i + 0x8000));
+  // (a PDF over 256 MB is a scan or a book, not a drawing exported from here)
+  if (pdf.length > 256 * 1024 * 1024) return null;
+  const text = new TextDecoder('latin1').decode(pdf);
   if (/\/Encrypt\b/.test(text.slice(Math.max(0, text.length - 4096)))) return null;
   for (let i = text.indexOf('/EmbeddedFile'); i >= 0; i = text.indexOf('/EmbeddedFile', i + 13)) {
     // (not /EmbeddedFiles, the name tree in the catalog)
@@ -223,8 +234,17 @@ export function isPictureFile(b: Uint8Array, ext = ''): boolean {
   if (isPng(b) || isPdf(b) || isEmf(b)) return true;
   const at = (s: string, i = 0) => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
   if ((b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || at('GIF8') || (at('BM') && b.length > 26 && !b[6] && !b[7] && !b[8] && !b[9]) || (at('RIFF') && at('WEBP', 8)) || at('II*\0') || at('MM\0*')) return true;
-  if (ext === 'svg' || ext === 'svgz') return true;
-  return /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[^>]*>\s*)?<svg\b/i.test(new TextDecoder().decode(b.subarray(0, 4096)));
+  if (ext === 'svg') return true;
+  // the XML declaration, comments and a DOCTYPE skipped one by one (no pattern that can backtrack), then <svg
+  const t = new TextDecoder().decode(b.subarray(0, 4096));
+  let pos = 0;
+  for (;;) {
+    while (pos < t.length && /\s/.test(t[pos])) pos++;
+    const end = t.startsWith('<?', pos) ? t.indexOf('?>', pos) + 2 : t.startsWith('<!--', pos) ? t.indexOf('-->', pos) + 3 : t.startsWith('<!DOCTYPE', pos) ? t.indexOf('>', pos) + 1 : -1;
+    if (end <= pos) break;
+    pos = end;
+  }
+  return /^<svg\b/i.test(t.slice(pos, pos + 5));
 }
 
 export const isPdf = (b: Uint8Array) => b.length >= 5 && String.fromCharCode(...b.subarray(0, 5)) === '%PDF-';

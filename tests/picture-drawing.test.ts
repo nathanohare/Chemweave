@@ -175,6 +175,23 @@ describe('guards', () => {
     expect(inflateCapped(deflateSync(new Uint8Array(5000)), { raw: true })?.length).toBe(5000);
   });
 
+  it('keeps an SVG well formed when its root is empty or has ">" in an attribute', () => {
+    for (const svg of ['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', '<svg xmlns="http://www.w3.org/2000/svg" data-x="a>b"><path d="M0 0"/></svg>']) {
+      const out = svgWithDrawing(svg, ethanol());
+      const parsed = new DOMParser().parseFromString(out, 'image/svg+xml');
+      expect(parsed.getElementsByTagName('parsererror')).toHaveLength(0);
+      expect(parsed.documentElement.firstElementChild?.localName).toBe('metadata');
+      expect(counts(drawingInSvg(out)!).atoms).toBe(3);
+    }
+  });
+
+  it('decides quickly whether text with many comments is an SVG', () => {
+    const t0 = performance.now();
+    expect(isPictureFile(new TextEncoder().encode('<!---->'.repeat(500) + 'x'))).toBe(false);
+    expect(isPictureFile(new TextEncoder().encode('<?xml version="1.0"?><!-- a --><!DOCTYPE svg><svg/>'))).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
   it('finds the drawing in an SVG written with single quotes', () => {
     const out = svgWithDrawing('<svg xmlns="http://www.w3.org/2000/svg"></svg>', ethanol()).replace(/"/g, "'");
     expect(counts(drawingInSvg(out)!).atoms).toBe(3);

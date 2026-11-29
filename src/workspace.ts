@@ -659,7 +659,11 @@ export class Workspace {
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file);
       else if (ext === 'docx' || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file);
       else if (ext === 'pptx' || zip) ok = await this.openSlides(bytes, name, ref);
-      else if (isPictureFile(bytes, ext)) ok = (await this.openPicture(bytes, name)).ok;
+      else if (isPictureFile(bytes, ext)) {
+        // (opened as a new drawing: the picture's place isn't its file, so not in Recent and no stamp)
+        ok = (await this.openPicture(bytes, name)).ok;
+        recovered = true;
+      }
       else if (isCdx(bytes)) ({ ok, recovered } = await this.openDrawing(cdxToCdxml(bytes), name, ref));
       else {
         const text = new TextDecoder().decode(bytes);

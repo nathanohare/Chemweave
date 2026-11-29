@@ -8922,7 +8922,8 @@ interface PdfWatch { hide(): void; show(): void; progress(done: number, total: n
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   const tab = ws.active, deck = tab.deck;
   let pages: PdfPage[];
-  let attachments: PdfAttachment[] = [];
+  // (the drawing to attach, written once a place is chosen)
+  let attach: (() => PdfAttachment[]) | null = null;
   // (hidden slides left out, to say so)
   let left = 0;
   const docFile = docActive() ? tab.document : null;
@@ -8944,14 +8945,14 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
     // the drawing goes in as an attached file, so Chemweave opens the PDF again as the drawing
-    if (keepDrawingInPictures) attachments = [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true })) }];
+    if (keepDrawingInPictures) attach = () => [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true })) }];
   }
   watch?.hide();
   const target = await saveFileDialog(withExtension(tab.name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   watch?.show();
   try {
-    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attachments.length ? { attachments } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
+    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach() } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
     if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }
@@ -9150,12 +9151,14 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   if (!deck) {
     const keep = v.keep === 'true';
     if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
-    // (TIFF and EPS pictures don't keep it)
-    if (keep && ['png', 'svg', 'emf'].includes(v.format)) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
   }
+  // (TIFF and EPS pictures don't keep it)
+  const keepInside = !deck && keepDrawingInPictures && ['png', 'svg', 'emf'].includes(v.format);
   const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
   const target = await saveFileDialog(withExtension(tab.name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
+  // (written only once a place is chosen)
+  if (keepInside) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
   let note = '';
   try {
     if (type === SVG) await writeFile(target.ref, target.name, inside ? svgWithDrawing(svg(), inside) : svg(), SVG);
