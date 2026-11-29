@@ -25,7 +25,7 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef } from '../si/compile-doc';
-import { blockAt, editableSrc, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
+import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
 import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupSrc, printedOf, shiftSpans } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
@@ -396,8 +396,28 @@ export class SiPreview {
   alignSource(src: string, at: number): boolean {
     const b = this.focusNode ? this.block(this.focusNode) : null;
     const s = this.spans.find((x) => this.isOf(x.src, src) && (!b || (x.start >= b.start && x.start < b.end)));
-    if (!s) return false;
-    const r = this.view.rangeRects(s.start, Math.min(s.end, s.start + 1))[0];
+    return s ? this.alignAt(s.start, Math.min(s.end, s.start + 1), at, b) : false;
+  }
+
+  /**
+   * The preview scrolled so a table's, figure's or scheme's caption (the paragraph the compile
+   * marked with `mark`, siMark of its id) is `at` (0 to 1) of the way down the window: Synchronous
+   * Scrolling over its card on the SI page, or the card picked. False when it isn't shown.
+   */
+  alignMark(mark: string, at: number): boolean {
+    const t = this.file?.t;
+    if (!t) return false;
+    const b = this.focusNode ? this.block(this.focusNode) : null;
+    const text = this.file!.ed.text;
+    const inPage = markedPara(text, t.paras, mark, b);
+    // (the preview a compile behind the page chosen: found anywhere, not kept to that page)
+    const got = inPage ?? markedPara(text, t.paras, mark);
+    return got ? this.alignAt(got.start, got.end, at, inPage ? b : null) : false;
+  }
+
+  /** The preview scrolled so the text from `start` to `end` is `at` of the way down, keeping to the page chosen (`b`) when it fits. */
+  private alignAt(start: number, end: number, at: number, b: SourceBlock | null): boolean {
+    const r = this.view.rangeRects(start, Math.min(end, start + 1))[0];
     if (!r) return false;
     const sc = this.view.scroller;
     this.selfScroll(() => {
