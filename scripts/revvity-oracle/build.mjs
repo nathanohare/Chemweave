@@ -15,7 +15,8 @@
 // this script replaces Glysade's own version of that header, which garbles every text attribute
 // the library writes (the header says how).
 //
-// Needs git, a C++17 compiler (c++, g++ or clang++; or set CXX), libexpat and Boost.Locale:
+// Needs git, a C++17 compiler (c++, g++ or clang++; or set CXX), libexpat and the Boost headers
+// (the library's code includes Boost.Locale's; nothing of Boost is linked):
 //   Ubuntu/Debian: sudo apt-get install g++ libexpat1-dev libboost-locale-dev
 //   macOS:         brew install boost expat   (with Xcode's command line tools)
 //   Windows:       run it in WSL (Ubuntu); the test then needs to run in WSL too.
@@ -36,10 +37,10 @@ export const OUT = join(HERE, '..', '..', '.cache', 'revvity-chemdraw');
 export const ORACLE = join(OUT, 'cdx-oracle');
 const SRC = join(OUT, 'src');
 const BUILD = join(OUT, 'build');
-const OURS = ['cdx-oracle.cpp', 'expatpp.h', 'UTF8Iterator.h'];
+const OURS = ['cdx-oracle.cpp', 'expatpp.h', 'UTF8Iterator.h', 'build.mjs'];
 // the definitions the library's own CMakeLists.txt gives a non-Windows build, plus NDEBUG so its
 // debugging checks are off, as in the ChemDraw people use
-const FLAGS = ['-std=c++17', '-O2', '-w', '-DNDEBUG', '-DTARGET_API_LIB', '-D__linux', '-DHAVE_EXPAT_CONFIG_H', '-DPLATFORM_LITTLEENDIAN'];
+const FLAGS = ['-std=c++17', '-O2', '-w', '-DNDEBUG', '-DTARGET_API_LIB', '-D__linux', '-DPLATFORM_LITTLEENDIAN'];
 
 function run(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { stdio: 'inherit', ...opts });
@@ -49,14 +50,18 @@ function run(cmd, args, opts = {}) {
 const headOf = (dir) => spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
 
 function fetchLibrary() {
-  if (existsSync(join(SRC, '.git')) && headOf(SRC) === COMMIT) return;
+  if (existsSync(join(SRC, '.git')) && headOf(SRC) === COMMIT && !existsSync(join(SRC, 'expatpp'))) return;
   rmSync(SRC, { recursive: true, force: true });
   mkdirSync(SRC, { recursive: true });
   run('git', ['-C', SRC, 'init', '-q']);
-  run('git', ['-C', SRC, 'fetch', '-q', '--depth', '1', REPO, COMMIT]);
+  // only chemdraw/ and CMakeLists.txt, and only their files are downloaded (a partial clone):
+  // the library's expatpp/ folder (Mozilla Public License) never reaches this computer
+  run('git', ['-C', SRC, 'sparse-checkout', 'set', '--no-cone', '/chemdraw/', '/CMakeLists.txt']);
+  run('git', ['-C', SRC, 'fetch', '-q', '--depth', '1', '--filter=blob:none', REPO, COMMIT]);
   run('git', ['-C', SRC, 'checkout', '-q', '--detach', 'FETCH_HEAD']);
   const head = headOf(SRC);
   if (head !== COMMIT) throw new Error(`${REPO} gave commit ${head}, not ${COMMIT} (${TAG})`);
+  if (existsSync(join(SRC, 'expatpp'))) throw new Error(`${SRC}/expatpp was checked out; it must not be`);
 }
 
 /** The .cpp files the library's CMakeLists.txt builds into its ChemDraw library. */
@@ -105,13 +110,20 @@ async function compileAll(cxx, sources, extra) {
   if (failures.length) throw new Error(`could not compile ${failures.join(', ')}`);
 }
 
+const hash = (files) => createHash('sha256').update([COMMIT, ...FLAGS, ...files.map((f) => readFileSync(join(HERE, f), 'utf8'))].join('\n')).digest('hex');
+
+/** Whether cdx-oracle is built from the library and the files beside this script as they are now. */
+export function isCurrent() {
+  const file = join(OUT, 'stamp');
+  return existsSync(ORACLE) && existsSync(file) && readFileSync(file, 'utf8') === hash(OURS);
+}
+
 async function build() {
   if (process.platform === 'win32') {
     throw new Error('building the ChemDraw library check needs Linux or macOS; on Windows run it in WSL (see the top of this file)');
   }
-  const hash = (files) => createHash('sha256').update([COMMIT, ...FLAGS, ...files.map((f) => readFileSync(join(HERE, f), 'utf8'))].join('\n')).digest('hex');
   const stamp = hash(OURS);
-  if (existsSync(ORACLE) && existsSync(join(OUT, 'stamp')) && readFileSync(join(OUT, 'stamp'), 'utf8') === stamp) {
+  if (isCurrent()) {
     console.log(`cdx-oracle is already built: ${ORACLE}`);
     return;
   }
@@ -139,7 +151,7 @@ async function build() {
     writeFileSync(libStampFile, libStamp);
   }
   run(cxx, [...FLAGS, ...extra, `-I${join(BUILD, 'chemdraw')}`, join(HERE, 'cdx-oracle.cpp'),
-    ...sources.map((f) => join(BUILD, f.replace(/\.cpp$/, '.o'))), '-lexpat', '-lboost_locale', '-o', ORACLE]);
+    ...sources.map((f) => join(BUILD, f.replace(/\.cpp$/, '.o'))), '-lexpat', '-o', ORACLE]);
   writeFileSync(join(OUT, 'stamp'), stamp);
   console.log(`Built ${ORACLE}`);
 }

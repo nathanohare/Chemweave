@@ -12,7 +12,7 @@ export const haveOracle = () => existsSync(ORACLE);
 
 export type Ext = 'cdx' | 'cdxml';
 /** A file takes the library a few milliseconds; one it loops on is given up after this. */
-const TIMEOUT_MS = 10_000;
+const TIMEOUT_MS = 3_000;
 export interface OracleResult { ok: boolean; timedOut: boolean; error: string; text: string; bytes: Uint8Array }
 
 /** Reads `data` (a .cdx or .cdxml file) with the ChemDraw library and writes it out as `to`. */
@@ -62,31 +62,44 @@ const parse = (text: string) => {
   return doc.documentElement;
 };
 
-interface Entry { el: Element; text: string }
+interface Entry { el: Element; text: string | null }
 
-/** Every element by its path: ids where an element has one, else its place among same-named siblings. */
-function index(root: Element): Map<string, Entry> {
-  const out = new Map<string, Entry>();
+/** Every element by its path: ids where an element has one, else its place among same-named
+ *  siblings. A path seen twice (two siblings with one id) gets "~2", "~3"... and is listed. */
+function index(root: Element): { all: Map<string, Entry>; twice: string[] } {
+  const all = new Map<string, Entry>();
+  const twice: string[] = [];
   const visit = (e: Element, path: string) => {
-    const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent ?? '').join('').trim();
-    out.set(path, { el: e, text: own });
+    let at = path;
+    for (let k = 2; all.has(at); k++) at = `${path}~${k}`;
+    if (at !== path) twice.push(at);
+    // text only where an element holds nothing else (a style run); elsewhere it is layout
+    const text = e.firstElementChild ? null : [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent ?? '').join('');
+    all.set(at, { el: e, text });
     const seen = new Map<string, number>();
     for (let c = e.firstElementChild; c; c = c.nextElementSibling) {
       const id = c.getAttribute('id');
       const n = (seen.get(c.nodeName) ?? 0) + 1;
       seen.set(c.nodeName, n);
-      visit(c, `${path}/${c.nodeName}${id ? `#${id}` : `[${n}]`}`);
+      visit(c, `${at}/${c.nodeName}${id ? `#${id}` : `[${n}]`}`);
     }
   };
   visit(root, root.nodeName);
-  return out;
+  return { all, twice };
+}
+
+/** Every element of a CDXML file by the same path cdxmlDifferences matches elements on. */
+export function elementsByPath(text: string): Map<string, Element> {
+  return new Map([...index(parse(text)).all].map(([k, v]) => [k, v.el]));
 }
 
 /** Differences between two CDXML files that the ChemDraw library wrote (so both use its spelling
- *  of every value): elements in one only, attributes missing, added or changed, and changed text. */
-export function cdxmlDifferences(want: string, got: string, text: (s: string) => string = (s) => s): Difference[] {
-  const a = index(parse(want)), b = index(parse(got));
+ *  of every value): elements in one only, attributes missing, added or changed, changed text, and
+ *  an id used twice by siblings in the second. `sameText` says whether two texts count as equal. */
+export function cdxmlDifferences(want: string, got: string, sameText: (want: string, got: string) => boolean = (x, y) => x === y): Difference[] {
+  const { all: a } = index(parse(want)), { all: b, twice } = index(parse(got));
   const out: Difference[] = [];
+  for (const path of twice) out.push({ key: `${b.get(path)!.el.nodeName}#twice`, line: `${path}: the same id twice among siblings` });
   for (const [path, x] of a) {
     const y = b.get(path);
     const name = x.el.nodeName;
@@ -99,7 +112,7 @@ export function cdxmlDifferences(want: string, got: string, text: (s: string) =>
     for (const at of [...y.el.attributes]) {
       if (!x.el.hasAttribute(at.name)) out.push({ key: `${name}@${at.name}`, line: `${path} @${at.name}="${at.value}" is added`, b: at.value });
     }
-    if (text(x.text) !== text(y.text)) out.push({ key: `${name}#text`, line: `${path} text "${x.text}" became "${y.text}"`, a: x.text, b: y.text });
+    if (x.text !== null && y.text !== null && !sameText(x.text, y.text)) out.push({ key: `${name}#text`, line: `${path} text "${x.text}" became "${y.text}"`, a: x.text, b: y.text });
   }
   for (const path of b.keys()) {
     if (!a.has(path)) out.push({ key: b.get(path)!.el.nodeName, line: `${path} is added` });

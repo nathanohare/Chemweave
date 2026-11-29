@@ -47,13 +47,16 @@ private:
     else if ((b & 0xE0) == 0xC0) { cp_ = b & 0x1F; n = 2; }
     else if ((b & 0xF0) == 0xE0) { cp_ = b & 0x0F; n = 3; }
     else if ((b & 0xF8) == 0xF0) { cp_ = b & 0x07; n = 4; }
-    else throw std::runtime_error("Invalid UTF-8 sequence.");
-    if (start_ + n > data_.size()) throw std::runtime_error("Truncated UTF-8 sequence.");
-    for (size_t k = 1; k < n; ++k) {
+    else n = 0;
+    // a byte that does not start a whole UTF-8 sequence counts as one character of its own value,
+    // as ChemDraw's code expects (MakeStringSafe maps such bytes, or drops them)
+    bool whole = n > 0 && start_ + n <= data_.size();
+    for (size_t k = 1; whole && k < n; ++k) {
       const unsigned char c = static_cast<unsigned char>(data_[start_ + k]);
-      if ((c & 0xC0) != 0x80) throw std::runtime_error("Invalid UTF-8 sequence.");
-      cp_ = (cp_ << 6) | (c & 0x3F);
+      if ((c & 0xC0) != 0x80) whole = false;
+      else cp_ = (cp_ << 6) | (c & 0x3F);
     }
+    if (!whole) { cp_ = b; n = 1; }
     len_ = n;
   }
 

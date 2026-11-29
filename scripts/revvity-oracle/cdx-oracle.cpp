@@ -15,7 +15,10 @@
 #include <stdexcept>
 #include <set>
 #include <string>
+#include <cctype>
+#include <clocale>
 #include <cstring>
+#include <sys/resource.h>
 
 #include "CDXMLParser.h"
 #include "CDXStdObjects.h"
@@ -23,7 +26,11 @@
 #include "CDXConstants.h"
 
 static bool endsWith(const std::string &s, const std::string &tail) {
-  return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+  if (s.size() < tail.size()) return false;
+  for (size_t i = 0; i < tail.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(s[s.size() - tail.size() + i])) != tail[i]) return false;
+  }
+  return true;
 }
 
 static std::unique_ptr<CDXDocument> readDoc(const std::string &path) {
@@ -109,6 +116,15 @@ static int listUnknownNames(const std::string &path) {
 }
 
 int main(int argc, char **argv) {
+  // a file the library loops on fails here at 1 GB instead of filling the computer's memory
+  struct rlimit cap = {1UL << 30, 1UL << 30};
+  setrlimit(RLIMIT_AS, &cap);
+  // The library turns text to UTF-8 with mbrtowc, which in the default "C" locale stops at the
+  // first byte above 0x7F and drops the rest of the text. ChemDraw's text is UTF-8 here.
+  if (!std::setlocale(LC_ALL, "C.UTF-8") && !std::setlocale(LC_ALL, "en_US.UTF-8")) {
+    std::cerr << "no UTF-8 locale (C.UTF-8 or en_US.UTF-8) on this computer\n";
+    return 2;
+  }
   if (argc == 3 && std::strcmp(argv[1], "--names") == 0) return listUnknownNames(argv[2]);
   if (argc != 3) {
     std::cerr << "usage: cdx-oracle <input.cdx|.cdxml> <output.cdx|.cdxml>, or cdx-oracle --names <input.cdxml>\n";
