@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
 // Chemweave's own tags in a PowerPoint file are written the same way on a second save: text box
-// positions as the reader takes them (no float noise), the tag objects' fields in one order and
-// no chart id that a read renews (office sampler F-P-001; the sid numbers are still to do).
+// positions as the reader takes them (no float noise), the tag objects' fields in one order, no
+// chart id that a read renews, and the same sid numbers, as a slide saved here reads back with the
+// ids it was saved with (office sampler F-P-001).
 
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
@@ -26,9 +27,9 @@ async function again(bytes: Uint8Array): Promise<Uint8Array> {
   return writePptx({ size: back.size, master: back.master, slides: [{ layout: 'blank', doc, notes: '' }] }, opts);
 }
 
-/** The slide's tag parts' text, sid numbers left out. */
+/** The slide's tag parts' text. */
 const tags = (bytes: Uint8Array) => Object.entries(unzipSync(bytes)).filter(([n]) => /^ppt\/tags\/tag\d+\.xml$/.test(n)).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
-  .map(([, b]) => strFromU8(b).replace(/&quot;sid&quot;:\d+/g, 'sid'));
+  .map(([, b]) => strFromU8(b));
 
 describe('Chemweave\'s tags on a second save (F-P-001)', () => {
   it('writes a text box\'s place and a shape\'s fields the same way', async () => {
