@@ -39,7 +39,7 @@ import { fillInk, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../r
 import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
-import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
+import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
 import { TABLE_TAG, TABLE_PART_TAG, savedBorders, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
@@ -160,7 +160,7 @@ class CdxmlWriter {
   /** Each table as written this time (its table, or the group holding its parts). */
   private tableEls = new Map<number, Element>();
   /** The ids a table's cell pages gave their structures before it was written again. */
-  private cellFragIds = new Map<Element, string[]>();
+  private cellFrags = new Map<Element, Element[]>();
   /** The element written for each bond. */
   private bondEls = new Map<number, Element>();
   /** Neighbours of each atom as read from the file. */
@@ -211,10 +211,11 @@ class CdxmlWriter {
     this.writeSteps();
     this.writeGroups();
     this.writePieces();
-    this.writeMore();
     // (structures go into their table cells first, so the page's order is worked out without them)
     this.raiseTableFigures();
     if (this.writeStack()) this.changed = true;
+    // (after the drawing order, so a bond's place among crossing bonds is checked against the Z it is saved with)
+    this.writeMore();
     if (src) this.cleanUp();
 
     // the file name stored inside; an untouched file is not rewritten just for a rename
@@ -1460,8 +1461,15 @@ class CdxmlWriter {
         shift(f, -(s.x1 + lay.xs[part.c]), -(s.y1 + lay.ys[part.r]));
         cell.insertBefore(f, kids(cell).find((k) => k.nodeName === 'border') ?? null);
         // (with the id it had there before, while no one else has taken it, so a second save is the same)
-        const was = this.cellFragIds.get(cell)?.shift();
+        const old = this.cellFrags.get(cell)?.shift(), was = old?.getAttribute('id');
         if (was && was !== f.getAttribute('id') && !this.root.querySelector(`[id="${was}"]`)) f.setAttribute('id', was);
+        // ChemDraw's own stereo marks (AS, BS) on the structure's atoms and bonds, while it is the same structure
+        if (old && fragPrint(old) === fragPrint(f)) {
+          const { ns, bs } = fragParts(old), now = fragParts(f);
+          const keep = (to: Element[], from: Element[], name: string) => to.forEach((e, i) => { const v = from[i]?.getAttribute(name); if (v !== null && v !== undefined && !e.hasAttribute(name)) e.setAttribute(name, v); });
+          keep(now.ns, ns, 'AS');
+          keep(now.bs, bs, 'BS');
+        }
         this.changed = true;
       }
     }
@@ -2209,10 +2217,13 @@ class CdxmlWriter {
       const old = pa[i];
       const keepId = (to: Element, from: Element | undefined) => { const id = from?.getAttribute('id'); if (id) to.setAttribute('id', id); };
       keepId(page, old);
-      const frags = kids(old).filter((k) => k.nodeName === 'fragment').map((k) => k.getAttribute('id')).filter((x): x is string => !!x);
-      if (frags.length) this.cellFragIds.set(page, frags);
+      // what ChemDraw copies onto each cell from the document (page size, header, footer) is kept
+      const fill = (to: Element, from: Element) => { for (const at of [...from.attributes]) if (!to.hasAttribute(at.name)) to.setAttribute(at.name, at.value); };
+      fill(page, old);
+      const frags = kids(old).filter((k) => k.nodeName === 'fragment');
+      if (frags.length) this.cellFrags.set(page, frags);
       const ta = kids(old).filter((k) => k.nodeName === 't'), tb = kids(page).filter((k) => k.nodeName === 't');
-      tb.forEach((t, j) => keepId(t, ta[j]));
+      tb.forEach((t, j) => { keepId(t, ta[j]); if (same && ta[j]) fill(t, ta[j]); });
       for (const bd of kids(page).filter((k) => k.nodeName === 'border')) {
         const from = kids(old).find((k) => k.nodeName === 'border' && k.getAttribute('Side') === bd.getAttribute('Side'));
         if (!from) continue;
@@ -3142,6 +3153,8 @@ class CdxmlWriter {
     const refs = named('step').length + named('represent').length + named('crossingbond').length + named('chemicalproperty').length + named('bracketedgroup').length;
     const ids = new Set<string>();
     if (refs) for (const e of all) { const id = e.getAttribute('id'); if (id) ids.add(id); }
+    // (a step ChemDraw wrote with no arrows at all is its own and stays)
+    const hadArrows = new Set(named('step').filter((st) => (st.getAttribute('ReactionStepArrows') ?? '').trim()));
     for (const st of named('step')) {
       for (const at of Array.from(st.attributes)) {
         if (!at.name.startsWith('ReactionStep')) continue;
@@ -3152,7 +3165,7 @@ class CdxmlWriter {
       }
     }
     // a step whose arrow is gone, and a scheme with no steps left
-    for (const st of named('step')) if (!(st.getAttribute('ReactionStepArrows') ?? '').trim()) st.parentNode?.removeChild(st);
+    for (const st of named('step')) if (hadArrows.has(st) && !(st.getAttribute('ReactionStepArrows') ?? '').trim()) st.parentNode?.removeChild(st);
     for (const sc of named('scheme')) if (!sc.firstElementChild) sc.parentNode?.removeChild(sc);
     for (const r of named('represent')) if (!ids.has(r.getAttribute('object') ?? '')) r.parentNode?.removeChild(r);
     for (const c of named('crossingbond')) if (!ids.has(c.getAttribute('BondID') ?? '')) c.parentNode?.removeChild(c);

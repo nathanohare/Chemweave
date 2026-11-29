@@ -127,7 +127,7 @@ export function bondMoreIn(b: Bond, v: Record<string, unknown>, zAt: string | nu
 }
 
 /** A structure's atoms (<n>) and bonds (<b>) in the order they stand in its <fragment>. */
-function fragParts(f: Element): { ns: Element[]; bs: Element[] } {
+export function fragParts(f: Element): { ns: Element[]; bs: Element[] } {
   const ns: Element[] = [], bs: Element[] = [];
   for (let k = f.firstElementChild; k; k = k.nextElementSibling) {
     if (k.nodeName === 'n') ns.push(k);

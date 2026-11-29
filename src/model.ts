@@ -1597,7 +1597,7 @@ export interface TableData {
   look?: TableLook;
   /** Documents: the margins of every cell (Word's default cell margins), when not the standard ones. */
   pad?: CellMargins;
-  /** Documents: each row's height, row by row (Word's row height); a row without one is as tall as its text. */
+  /** Each row's height, row by row (Word's row height; in drawings a ChemDraw table's row taller than its text); a row without one is as tall as its text. */
   rowH?: (RowHeight | null)[];
   /** Documents: the heading rows only look like headings; they aren't repeated at the top of each page (Word's Repeat Header Rows off). */
   noRepeat?: boolean;
