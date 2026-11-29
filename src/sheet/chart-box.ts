@@ -4,9 +4,9 @@
 // formulas, pasting from Excel and everything else a sheet does work there too. Saved in Word and
 // PowerPoint files as their own charts, with the workbook embedded for their Edit Data.
 
-import { Workbook, type Sheet } from './workbook';
+import { Workbook, type Sheet, type Cell } from './workbook';
 import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels } from './chart';
-import { MAX_COLS, colName, colIndex, quoteSheet } from './refs';
+import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet } from './refs';
 import { renameSheetInFormula } from './formula';
 
 export interface ChartBox {
@@ -252,6 +252,34 @@ export const CHART_PRESETS: ChartPreset[] = [
     make: (w, h) => sensitivityScreenBox(w, h),
   },
 ];
+
+/** Does the cell itself hold anything a template typed over it would replace (text, a structure, a link, a compound card, an array formula)? */
+const holdsContent = (c: Cell | undefined): boolean =>
+  !!c && (!!c.input || !!c.structure || !!c.link || !!c.compound || !!c.array);
+
+/**
+ * Where a ready-made chart's table of `rows` × `cols` cells goes in the sheet (Spreadsheet mode's
+ * Templates), with its chart one column to the right of it: at the selected cell when everything
+ * there is empty, else below everything the sheet holds, in column A. A cell is taken when it
+ * holds text, a structure, a link, a compound card or an array formula, or shows a value that a
+ * formula's array filled it with (the rest of a spill, or of an old-style array formula's block:
+ * those cells hold nothing of their own, but typing over one turns the formula into #SPILL!).
+ * Null when it fits nowhere on the sheet (the end of the sheet, row 1,048,576 or column XFD, is
+ * never passed).
+ */
+export function presetSpot(s: Pick<Sheet, 'cell' | 'values' | 'lastRow' | 'lastDataRow'>, row: number, col: number, rows: number, cols: number): { row: number; col: number } | null {
+  // (the chart sits one column past the table: it has to be on the sheet as well)
+  const fits = (r: number, c: number) => r >= 0 && c >= 0 && r + rows <= MAX_ROWS && c + cols + 1 < MAX_COLS;
+  const taken = (y: number, x: number) => holdsContent(s.cell(y, x)) || s.values.has(keyOf(y, x));
+  const free = (r: number, c: number) => {
+    for (let y = r; y < r + rows; y++) for (let x = c; x < c + cols; x++) if (taken(y, x)) return false;
+    return true;
+  };
+  if (fits(row, col) && free(row, col)) return { row, col };
+  const below = Math.max(s.lastRow, s.lastDataRow) + 2;
+  if (fits(below, 0) && free(below, 0)) return { row: below, col: 0 };
+  return null;
+}
 
 /**
  * A box's chart charting the box's cells once they are typed into the sheet `sheet` with their

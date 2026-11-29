@@ -9,7 +9,7 @@ import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { colName, parseCellRef } from '../sheet/refs';
-import { placeBoxChart, type ChartPreset } from '../sheet/chart-box';
+import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
   chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId,
@@ -102,12 +102,9 @@ export class SheetCharts {
     const s = this.sheet;
     const box = p.make(300, 300);
     const rows = box.cells.length, cols = Math.max(...box.cells.map((r) => r.length));
-    let { r: r0, c: c0 } = v.sel.active;
-    const free = (r1: number, c1: number) => {
-      for (let r = r1; r < r1 + rows; r++) for (let c = c1; c < c1 + cols; c++) if (s.cell(r, c)?.input) return false;
-      return true;
-    };
-    if (!free(r0, c0)) { r0 = s.lastRow + 2; c0 = 0; }
+    const spot = presetSpot(s, v.sel.active.r, v.sel.active.c, rows, cols);
+    if (!spot) { this.host.flash('There is no room left on the sheet for this template.', 6000); return; }
+    const { row: r0, col: c0 } = spot;
     // (its references, to its own sheet from A1, moved to where its data goes)
     const moved = placeBoxChart(box, s.name, r0, c0);
     const chart = v.clearOfCharts({ ...moved, id: newChartId(), at: { row: r0, col: c0 + cols + 1, dx: 0, dy: 0 } });

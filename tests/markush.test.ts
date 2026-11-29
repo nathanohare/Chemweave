@@ -198,6 +198,190 @@ describe('Expand Generic Structure: review cases', () => {
     expect(m.smiles).not.toContain('.');
   });
 
+  it('never puts groups from two variable attachments on one ring atom with a single hydrogen', () => {
+    // two methyl groups on benzene: o-, m- and p-xylene, C8H10 (PubChem CID 7237, 7929, 7809); an aromatic
+    // ring carbon has one hydrogen, so it can give up for one group only (valence 4, as in any textbook)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = ring(doc);
+      for (const y of [L * 2, -L * 2]) {
+        const p = doc.addAtom(0, y / 2, 0, { multi: r, variable: true, ringOf: r });
+        const me = doc.addAtom(0, y, 0, { label: 'Me' });
+        doc.addBond(p.id, me.id);
+      }
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites.map((s) => s.kind)).toEqual(['position', 'position']);
+    const picks = combinations(sites.map((s) => (s as { ring: number[] }).ring));
+    expect(picks).toHaveLength(36);
+    const ok = picks.filter((p) => validPick(sites, p));
+    // 6 places for the first group, the 5 others for the second
+    expect(ok).toHaveLength(30);
+    expect(ok.every((p) => p[0] !== p[1])).toBe(true);
+    for (const p of ok) expect(mol(buildVariant(doc, doc.atoms.keys(), sites, p)).formula).toBe('C8H10');
+  });
+
+  it('lets a ring atom with two hydrogens take two groups, and no more', () => {
+    // a CH2 in a ring has two hydrogens (methylcyclohexane C7H14, PubChem CID 7962; 1,1-dimethylcyclohexane C8H16, CID 11549)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = Array.from({ length: 6 }, (_, i) => doc.addAtom(Math.cos((i * Math.PI) / 3) * L, Math.sin((i * Math.PI) / 3) * L));
+      r.forEach((a, i) => doc.addBond(a.id, r[(i + 1) % 6].id));
+      const ids = r.map((a) => a.id);
+      for (const y of [L * 2, -L * 2]) {
+        const p = doc.addAtom(0, y / 2, 0, { multi: [ids[1]], variable: true, ringOf: ids });
+        const me = doc.addAtom(0, y, 0, { label: 'Me' });
+        doc.addBond(p.id, me.id);
+      }
+      const p3 = doc.addAtom(L, L * 3, 0, { multi: [ids[1]], variable: true, ringOf: ids });
+      const me3 = doc.addAtom(L, L * 4, 0, { label: 'Me' });
+      doc.addBond(p3.id, me3.id);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites).toHaveLength(3);
+    const at = (sites[0] as { ring: number[] }).ring[0];
+    expect(validPick(sites, [at, at, '' ])).toBe(true);
+    expect(validPick(sites, [at, at, at])).toBe(false);
+  });
+
+  it('moves only the group, not the ring, when the group is also tied to a ring atom', () => {
+    // a bridge to the para carbon: the group (an OMe) sits on a variable attachment over two positions
+    // and is also bonded to r[4], like the end of a tether; the ring (benzene C6H6, PubChem CID 241)
+    // must stay exactly where it was drawn, and the molecule stay whole
+    const doc = new Doc();
+    let r: number[] = [];
+    let me = 0;
+    doc.edit('d', () => {
+      r = ring(doc);
+      const p = doc.addAtom(0, 0, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      me = doc.addAtom(L * 0.5, L * 2.2, 0, { label: 'OMe' }).id;
+      doc.addBond(p.id, me);
+      doc.addBond(me, r[4]);
+    });
+    const before = r.map((id) => ({ ...doc.atoms.get(id)! }));
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites).toHaveLength(1);
+    for (const at of (sites[0] as { ring: number[] }).ring) {
+      const v = buildVariant(doc, doc.atoms.keys(), sites, [at]);
+      r.forEach((id, i) => {
+        expect(v.atoms.get(id)!.x).toBeCloseTo(before[i].x, 9);
+        expect(v.atoms.get(id)!.y).toBeCloseTo(before[i].y, 9);
+      });
+      // the group is on the chosen atom, one bond length out, and the tether is still a bond
+      const a = v.atoms.get(at)!, m = v.atoms.get(me)!;
+      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(v.style.bondLength || 14.4, 3);
+      expect(v.bondBetween(at, me)).toBeDefined();
+      expect(v.bondBetween(me, r[4])).toBeDefined();
+      expect([...v.atoms.values()].some((x) => x.multi)).toBe(false);
+      for (const x of v.atoms.values()) { expect(Number.isFinite(x.x)).toBe(true); expect(Number.isFinite(x.y)).toBe(true); }
+    }
+  });
+
+  it('does not offer the ring atom a tethered group is already bonded to', () => {
+    // a saturated ring (cyclohexane carbons, each CH2) with a CH2 group that is bonded to ring atom r[2]
+    // and sits on a variable attachment over r[1], r[2] and r[4]. Offered: r[1] and r[4] only, giving
+    // bicyclo[4.1.0]heptane (PubChem CID 9245) and bicyclo[3.1.1]heptane (CID 638057), both C7H12;
+    // had r[2] been taken, the group would lose its bond and the result would be methylcyclohexane C7H14
+    const doc = new Doc();
+    let r: number[] = [];
+    let g = 0;
+    doc.edit('d', () => {
+      r = Array.from({ length: 6 }, (_, i) => doc.addAtom(Math.cos((i * Math.PI) / 3) * L, Math.sin((i * Math.PI) / 3) * L).id);
+      r.forEach((a, i) => doc.addBond(a, r[(i + 1) % 6]));
+      const p = doc.addAtom(0, 0, 0, { multi: [r[1], r[2], r[4]], variable: true, ringOf: r });
+      g = doc.addAtom(-L * 0.5, L * 2.2, 6).id;
+      doc.addBond(p.id, g);
+      doc.addBond(g, r[2]);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites).toHaveLength(1);
+    const pos = sites[0] as { ring: number[]; hydrogens: number[] };
+    expect(pos.ring).toEqual([r[1], r[4]]);
+    expect(pos.hydrogens).toEqual([2, 2]);
+    const picks = combinations(sites.map((x) => (x as { ring: number[] }).ring)).filter((pk) => validPick(sites, pk));
+    expect(picks).toEqual([[r[1]], [r[4]]]);
+    for (const pk of picks) {
+      const v = buildVariant(doc, doc.atoms.keys(), sites, pk);
+      expect(v.atoms.size).toBe(7);
+      expect(v.bondBetween(g, r[2])).toBeDefined();
+      expect(v.bondBetween(g, Number(pk[0]))).toBeDefined();
+      expect(mol(v).formula).toBe('C7H12');
+    }
+  });
+
+  it('counts a double-bonded group as two hydrogens, so =O and Me never share a CH2 with too many bonds', () => {
+    // cyclohexane with =O and Me attachments, each over r[1] and r[2]: only the two mixed picks are possible,
+    // both 2-methylcyclohexan-1-one, C7H12O (PubChem CID 11419; cyclohexanone C6H10O, CID 7967)
+    const doc = new Doc();
+    let r: number[] = [];
+    doc.edit('d', () => {
+      r = Array.from({ length: 6 }, (_, i) => doc.addAtom(Math.cos((i * Math.PI) / 3) * L, Math.sin((i * Math.PI) / 3) * L).id);
+      r.forEach((a, i) => doc.addBond(a, r[(i + 1) % 6]));
+      const p1 = doc.addAtom(0, L * 2, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      const o = doc.addAtom(0, L * 3, 8).id;
+      doc.addBond(p1.id, o, 2);
+      const p2 = doc.addAtom(0, -L * 2, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      const me = doc.addAtom(0, -L * 3, 0, { label: 'Me' }).id;
+      doc.addBond(p2.id, me);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites.map((x) => (x as { order: number }).order)).toEqual([2, 1]);
+    const all = combinations(sites.map((x) => (x as { ring: number[] }).ring));
+    expect(all).toHaveLength(4);
+    // =O and Me both on r[1] (or both on r[2]) would be bond-order 5 on a carbon
+    expect(validPick(sites, [r[1], r[1]])).toBe(false);
+    expect(validPick(sites, [r[2], r[2]])).toBe(false);
+    const picks = all.filter((pk) => validPick(sites, pk));
+    expect(picks).toEqual([[r[1], r[2]], [r[2], r[1]]]);
+    for (const pk of picks) expect(mol(buildVariant(doc, doc.atoms.keys(), sites, pk)).formula).toBe('C7H12O');
+  });
+
+  it('offers a double-bonded group only a ring atom with two hydrogens', () => {
+    // an aromatic CH has one hydrogen: it can't take =O (cyclohexanone needs a CH2)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const r = ring(doc);
+      const p = doc.addAtom(0, L * 2, 0, { multi: r, variable: true, ringOf: r });
+      const o = doc.addAtom(0, L * 3, 8).id;
+      doc.addBond(p.id, o, 2);
+    });
+    expect((genericSites(doc, doc.atoms.keys())[0] as { ring: number[] }).ring).toEqual([]);
+  });
+
+  it('keeps the molecule whole and the ring still when a tether leaves a group atom beyond the first', () => {
+    // known limitation: the group's second atom g is bonded to the ring (r[4]), so it stays where it was
+    // drawn and only the first atom moves; the bridge is drawn stretched. Atoms: benzene ring carbons r[1]
+    // and r[4] substituted (C6H4) plus a two-carbon bridge CH2CH2 = C8H8 (counted by atoms, not looked up)
+    const doc = new Doc();
+    let r: number[] = [];
+    let s1 = 0, g = 0;
+    doc.edit('d', () => {
+      r = ring(doc);
+      const p = doc.addAtom(0, 0, 0, { multi: [r[1]], variable: true, ringOf: r });
+      s1 = doc.addAtom(L * 0.5, L * 2.2, 6).id;
+      g = doc.addAtom(-L * 0.5, -L * 2.2, 6).id;
+      doc.addBond(p.id, s1);
+      doc.addBond(s1, g);
+      doc.addBond(g, r[4]);
+    });
+    const before = r.map((id) => ({ ...doc.atoms.get(id)! }));
+    const gBefore = { ...doc.atoms.get(g)! };
+    const sites = genericSites(doc, doc.atoms.keys());
+    const v = buildVariant(doc, doc.atoms.keys(), sites, [r[1]]);
+    r.forEach((id, i) => {
+      expect(v.atoms.get(id)!.x).toBeCloseTo(before[i].x, 9);
+      expect(v.atoms.get(id)!.y).toBeCloseTo(before[i].y, 9);
+    });
+    expect(v.atoms.get(g)!.x).toBeCloseTo(gBefore.x, 9);
+    expect(v.atoms.get(g)!.y).toBeCloseTo(gBefore.y, 9);
+    const m = mol(v);
+    expect(m.formula).toBe('C8H8');
+    expect(m.smiles).not.toContain('.');
+    expect(v.bondBetween(s1, r[1])).toBeDefined();
+    expect(v.bondBetween(s1, g)).toBeDefined();
+    expect(v.bondBetween(g, r[4])).toBeDefined();
+  });
+
   it('removes the variable attachment when its group is H', () => {
     const doc = new Doc();
     doc.edit('d', () => {

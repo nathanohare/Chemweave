@@ -994,9 +994,6 @@ dialog ul { margin: 0; padding-left: 16px; }
     grid-template-areas: 'top top' 'tabs tabs' 'ribbon ribbon' 'dockt dockt' 'dockl canvas' 'dockb dockb' 'dockr dockr' 'side side' 'status status';
   }
   #work { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto auto auto; grid-template-areas: 'list' 'host' 'notes' 'split' 'cdata' 'mpanel'; }
-  #chart-pane { width: auto; height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
-  #chart-pane.folded { height: auto; }
-  #chart-pane.folded > .cpane-strip { writing-mode: horizontal-tb; }
   #master-panel { width: auto; max-height: 32vh; border-left: 0; border-top: 1px solid var(--line); }
   #split-pane, body.split-flip #split-pane { width: auto; max-width: none; height: 45vh; border-left: 0; border-right: 0; border-top: 1px solid var(--line); }
   body.split-flip #work { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'list' 'host' 'notes' 'split' 'cdata' 'mpanel'; }
@@ -1151,6 +1148,17 @@ dialog.energy-dialog { width: min(96vw, 680px); max-height: 92vh; }
 .cpane-settings p { margin: 3px 0; }
 .cpane-settings .small { font-size: var(--fs-xs); }
 .cpane-settings .cp-head { margin: 10px 0 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--text); border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+/* A narrow window: the pane goes under the page, its folded strip lies along it. These come after the
+   pane's ordinary rules above (the same weight, so the later one wins); tests/chart-pane-css.test.ts. */
+@media (max-width: 760px) {
+  #chart-pane { width: auto; height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
+  #chart-pane.folded { width: auto; height: auto; }
+  #chart-pane.folded > .cpane-strip { writing-mode: horizontal-tb; }
+  #chart-pane > .cpane-grip { display: none; }
+  /* (with the Split pane on the right, the later rule for `body.split-flip #work` brings back its five columns, which have no
+     room under the page: the pane is put across all of them in the row below, where it is as wide as the page) */
+  body.split-flip #chart-pane { grid-area: 3 / 1 / 4 / -1; }
+}
 /* Help > Send Feedback */
 dialog.feedback-dialog { width: min(92vw, 560px); }
 dialog.feedback-dialog .muted { margin: 4px 0 10px; max-width: 62ch; }

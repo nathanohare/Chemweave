@@ -16185,7 +16185,8 @@ async function expandGeneric(): Promise<void> {
   let unchecked = 0, failed = false;
   if (got.dedupe === 'true') {
     const mols = variants.map((v) => toMolfile(v, v.atoms.keys()));
-    const res = await chem.analyze(mols.map((m) => ({ molblock: m.molblock, map: m.map }))).catch(() => null);
+    // (only the SMILES are needed, not the analysis's properties)
+    const res = await chem.smiles(mols.map((m) => ({ molblock: m.molblock }))).catch(() => null);
     if (here.left()) return;
     if (gone()) { flash('The structure changed while the structures were being checked. Choose Expand Generic Structure again.'); return; }
     failed = !res;

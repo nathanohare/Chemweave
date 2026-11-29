@@ -7,9 +7,12 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
-import { ChartBox, boxData, newChartBox, sizedBox, CHART_PRESETS, sensitivityScreenBox, SENSITIVITY_CONDITIONS, placeBoxChart } from '../src/sheet/chart-box';
+import { ChartBox, boxData, newChartBox, sizedBox, CHART_PRESETS, sensitivityScreenBox, SENSITIVITY_CONDITIONS, placeBoxChart, presetSpot } from '../src/sheet/chart-box';
 import { chartData } from '../src/sheet/chart';
-import { Workbook } from '../src/sheet/workbook';
+import { Workbook, makeStructure } from '../src/sheet/workbook';
+import { MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
+import { SheetCharts } from '../src/ui/sheet-chart-ui';
+import type { Contents } from '../src/model';
 import { openChartPane, closeChartPane, flushChartPane, chartPaneBinding, boxPrint, type ChartBinding } from '../src/ui/chart-editor';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
@@ -71,6 +74,108 @@ describe('the Sensitivity Screen template', () => {
     expect(d[0].cats).toEqual([...SENSITIVITY_CONDITIONS]);
     // a sheet name that needs quotes
     expect(placeBoxChart(b, "Day's runs", 0, 0).series[0].y).toBe("='Day''s runs'!$B$2:$B$11");
+  });
+
+  describe('put in Spreadsheet mode over cells that hold something', () => {
+    const empty: Contents = { atoms: [], bonds: [], arrows: [], shapes: [], captions: [] };
+    const sens = CHART_PRESETS.find((p) => p.id === 'sensitivity')!;
+    /** A sheet with a structure in B2 (the cell's only content), and a stand-in view and host that record what the template does. */
+    function sheetWith(fill: (s: Workbook['sheet']) => void) {
+      const wb = new Workbook(['Sheet1']);
+      const s = wb.sheet;
+      wb.build(() => fill(s));
+      const flashed: string[] = [];
+      let at = { r: 1, c: 1 };
+      const view = { sheet: s, sel: { get active() { return at; } }, clearOfCharts: (c: unknown) => c, pickChart: () => {}, focus: () => {} };
+      const charts = new SheetCharts({ view: view as never, edit: (label, fn) => wb.edit(label, () => fn(s)), flash: (m) => { flashed.push(m); } });
+      return { wb, s, charts, flashed, select: (r: number, c: number) => { at = { r, c }; } };
+    }
+
+    it('finds a place clear of cells with a structure or a link', () => {
+      const rows = sensitivityScreenBox().cells.length, cols = sensitivityScreenBox().cells[0].length;
+      const { s } = sheetWith((x) => {
+        x.setCell(1, 1, { structure: makeStructure(empty) });
+        x.setCell(5, 4, { link: 'https://example.org' });
+      });
+      // the template does not fit on the structure's cell, nor on a range that holds the link
+      expect(presetSpot(s, 1, 1, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      expect(presetSpot(s, 0, 3, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      // and it goes where the selected cell is when everything there is empty
+      expect(presetSpot(s, 20, 5, rows, cols)).toEqual({ row: 20, col: 5 });
+    });
+
+    it('keeps off the rest of a spill: A1 =SEQUENCE(20) fills A2:A20 with cells that hold nothing of their own', () => {
+      const rows = sensitivityScreenBox().cells.length, cols = sensitivityScreenBox().cells[0].length;
+      const { s } = sheetWith((x) => x.setInput(0, 0, '=SEQUENCE(20)'));
+      // (the spilled cells are not cells of the sheet: they have a value and no content)
+      expect(s.cell(5, 0)).toBeUndefined();
+      expect(s.value(5, 0)).toBe(6);
+      // the selection at A6 is inside the spill: the template goes below it, not over it
+      expect(presetSpot(s, 5, 0, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      // a spot that only touches the spill's end is taken as well, one clear of it is not
+      expect(presetSpot(s, 19, 0, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      expect(presetSpot(s, 20, 0, rows, cols)).toEqual({ row: 20, col: 0 });
+    });
+
+    it('keeps off a legacy array formula\'s block, the selection inside it', () => {
+      const rows = sensitivityScreenBox().cells.length, cols = sensitivityScreenBox().cells[0].length;
+      // (as Ctrl+Shift+Enter in Excel made one: the formula is in the block's first cell, the rest show its answers)
+      const { s } = sheetWith((x) => x.setCell(3, 3, { input: '={1,2;3,4}', array: { rows: 2, cols: 2 } }));
+      expect(s.cell(4, 4)).toBeUndefined();
+      expect(s.value(4, 4)).toBe(4);
+      expect(presetSpot(s, 4, 4, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      expect(presetSpot(s, 4, 3, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      expect(presetSpot(s, 5, 3, rows, cols)).toEqual({ row: 5, col: 3 });
+    });
+
+    it('Templates with the selection in a spill leaves the formula working', () => {
+      const { s, charts, select } = sheetWith((x) => x.setInput(0, 0, '=SEQUENCE(20)'));
+      select(5, 0);
+      charts.insertPreset(sens);
+      expect(s.cell(0, 0)?.input).toBe('=SEQUENCE(20)');
+      expect(s.value(19, 0)).toBe(20);
+      expect(s.value(0, 0)).toBe(1);
+      expect(s.cell(21, 0)?.input).toBe('Condition');
+    });
+
+    it('refuses a spot that would pass the last row or the last column (XFD)', () => {
+      const wb = new Workbook(['Sheet1']);
+      const s = wb.sheet;
+      // an empty sheet: a column too far right falls back to the start of the sheet (below its empty top, as before), never wraps past XFD
+      expect(presetSpot(s, 0, MAX_COLS - 3, 11, 3)).toEqual({ row: 1, col: 0 });
+      expect(presetSpot(s, MAX_ROWS - 5, 0, 11, 3)).toEqual({ row: 1, col: 0 });
+      // a table that is wider or taller than the sheet fits nowhere
+      expect(presetSpot(s, 0, 0, 11, MAX_COLS)).toBeNull();
+      expect(presetSpot(s, 0, 0, MAX_ROWS + 1, 3)).toBeNull();
+      // and the free place under the data being past the last row is refused too
+      const full = { cell: () => undefined, values: new Map(), lastRow: MAX_ROWS - 3, lastDataRow: -1 };
+      expect(presetSpot(full, MAX_ROWS - 3, 0, 11, 3)).toBeNull();
+    });
+
+    it('leaves the structure where it is: the template goes below, in one step of Undo', () => {
+      const st = makeStructure(empty);
+      const { wb, s, charts, select } = sheetWith((x) => x.setCell(1, 1, { structure: st }));
+      select(1, 1);
+      charts.insertPreset(sens);
+      expect(s.cell(1, 1)?.structure).toBe(st);
+      expect(s.cell(1, 1)?.input).toBeUndefined();
+      // the table's header is typed below the structure, from column A
+      expect(s.cell(3, 0)?.input).toBe('Condition');
+      expect(s.charts).toHaveLength(1);
+      wb.undo();
+      expect(s.cell(3, 0)?.input).toBeUndefined();
+      expect(s.charts).toHaveLength(0);
+      expect(s.cell(1, 1)?.structure).toBe(st);
+    });
+
+    it('says so, and changes nothing, when there is no room on the sheet', () => {
+      const { s, charts, flashed, select } = sheetWith((x) => x.setCell(1, 1, { structure: makeStructure(empty) }));
+      s.lastRow = MAX_ROWS - 2;
+      select(1, 1);
+      charts.insertPreset(sens);
+      expect(flashed.join(' ')).toMatch(/no room/i);
+      expect(s.charts).toHaveLength(0);
+    });
   });
 
   it('is saved in Word, PowerPoint and CDXML files and comes back the same', async () => {
@@ -335,5 +440,92 @@ describe('the chart pane', () => {
     pane().querySelector<HTMLElement>('.sh-scroll')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
     expect(p.undos).toBe(2);
     expect(p.commits).toHaveLength(1);
+  });
+
+  describe('its width grip tells the toolboxes at the corners to move clear', () => {
+    // (toolboxes.ts listens for 'chrome-moved' and places a corner toolbox left of the pane's edge)
+    let moves = 0;
+    const count = () => { moves++; };
+    beforeEach(() => {
+      moves = 0;
+      document.addEventListener('chrome-moved', count);
+      // (jsdom has no pointer capture; the pane is 400 px wide, ending at x = 1000)
+      (HTMLElement.prototype as unknown as { setPointerCapture: () => void }).setPointerCapture = () => {};
+    });
+    afterEach(() => { document.removeEventListener('chrome-moved', count); });
+    const grip = () => pane().querySelector<HTMLElement>('.cpane-grip')!;
+    const drag = (x: number, type = 'pointermove') => grip().dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientX: x }), { pointerId: 1 }));
+
+    it('during the drag (a frame at a time) and when it lets go', () => {
+      const p = page(newChartBox('column'));
+      openChartPane(p.b, () => {});
+      run();
+      const opened = moves;
+      expect(opened).toBeGreaterThan(0);
+      pane().getBoundingClientRect = () => new DOMRect(600, 0, 400, 500);
+      grip().dispatchEvent(Object.assign(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }), { pointerId: 1 }));
+      drag(500);
+      expect(pane().style.getPropertyValue('--cpane-w')).toBe('500px');
+      run();
+      expect(moves).toBe(opened + 1);
+      // many moves in one frame make one call
+      drag(450); drag(420); drag(400);
+      run();
+      expect(moves).toBe(opened + 2);
+      expect(pane().style.getPropertyValue('--cpane-w')).toBe('600px');
+      // letting go: the last width is told too, even with no move since the last frame
+      drag(380);
+      drag(380, 'pointerup');
+      run();
+      expect(moves).toBe(opened + 3);
+      // and a move after letting go changes nothing
+      drag(300);
+      expect(pane().style.getPropertyValue('--cpane-w')).toBe('620px');
+    });
+
+    it('when the width is reset to the usual one (double-click)', () => {
+      const p = page(newChartBox('column'));
+      openChartPane(p.b, () => {});
+      run();
+      const before = moves;
+      grip().dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      run();
+      expect(moves).toBe(before + 1);
+    });
+
+    // (a fresh copy of the pane, as at start-up; whatever a test does, the width saved and the page are put back)
+    const fresh = async () => { vi.resetModules(); document.body.innerHTML = '<main id="work"></main>'; return import('../src/ui/chart-editor'); };
+    afterEach(() => {
+      try { localStorage.removeItem('chart.paneWidth'); } catch { /* (no storage) */ }
+      document.body.innerHTML = '<main id="work"></main>';
+    });
+
+    it('when the pane opens at the width it was left at', async () => {
+      closeChartPane();
+      localStorage.setItem('chart.paneWidth', '520px');
+      const m = await fresh();
+      try {
+        moves = 0;
+        m.openChartPane(page(newChartBox('column')).b, () => {});
+        run();
+        expect(pane().style.getPropertyValue('--cpane-w')).toBe('520px');
+        expect(moves).toBeGreaterThan(0);
+      } finally { m.closeChartPane(); }
+    });
+
+    for (const [narrow, arrow, where] of [[false, '▸', 'right'], [true, '▾', 'bottom']] as const) {
+      it(`the fold button says the strip goes along the ${where} ${narrow ? 'in a narrow window' : 'beside the page'}`, async () => {
+        closeChartPane();
+        vi.stubGlobal('matchMedia', (q: string) => ({ matches: narrow && q === '(max-width: 760px)', media: q, addEventListener() {}, removeEventListener() {} }));
+        const m = await fresh();
+        try {
+          m.openChartPane(page(newChartBox('column')).b, () => {});
+          run();
+          const fold = pane().querySelector<HTMLElement>('[data-act=fold]')!;
+          expect(fold.textContent).toBe(arrow);
+          expect(fold.title).toBe(`Fold the pane to a strip along the ${where}`);
+        } finally { m.closeChartPane(); }
+      });
+    }
   });
 });
