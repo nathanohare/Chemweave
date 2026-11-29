@@ -307,20 +307,28 @@ jobs:
           echo "Latest release: $newest"
       # CHANGELOG.md on main, made again from changes/ with this version's section; the only commit
       # this workflow makes (marked [skip ci], so it doesn't start another build).
-      # main's ruleset (main from staging) lets only admins and the CHANGELOG_DEPLOY_KEY deploy key
-      # push to main; GitHub Actions' own token can't be on its bypass list in a personal repository.
-      # So the push goes over SSH with that key (docs/developers.md, Only staging merges into main),
-      # pinned to GitHub's published host key. Without the secret it pushes with the workflow's token
-      # as before, which the ruleset refuses.
+      # main's ruleset (main from staging) lets only admins and deploy keys push to main; GitHub
+      # Actions' own token can't be on its bypass list in a personal repository. So the push goes
+      # over SSH with the CHANGELOG_DEPLOY_KEY key (docs/developers.md, Only staging merges into
+      # main), pinned to GitHub's published host key. The key is checked first, so a missing or
+      # badly pasted secret fails at once with a clear message rather than after the retries.
       - name: Update CHANGELOG.md
         env:
           DEPLOY_KEY: ${{ secrets.CHANGELOG_DEPLOY_KEY }}
         run: |
-          if [ -n "$DEPLOY_KEY" ]; then
-            key="$RUNNER_TEMP/changelog_key"
-            ( umask 077; printf '%s\n' "$DEPLOY_KEY" > "$key" )
-            echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
-            git remote set-url --push origin "git@github.com:${GITHUB_REPOSITORY}.git"
-            export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::The CHANGELOG_DEPLOY_KEY secret is not set, so CHANGELOG.md can't be pushed to main (docs/developers.md, Only staging merges into main)."
+            exit 1
           fi
+          key="$RUNNER_TEMP/changelog_key"
+          ( umask 077; printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$key" )
+          unset DEPLOY_KEY
+          trap 'rm -f "$key"' EXIT
+          if ! ssh-keygen -y -f "$key" > /dev/null; then
+            echo "::error::The CHANGELOG_DEPLOY_KEY secret is not a private key without a passphrase; paste the whole private key file again."
+            exit 1
+          fi
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
+          git remote set-url --push origin "git@github.com:${GITHUB_REPOSITORY}.git"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
           node scripts/retry.mjs -- node scripts/changelog.mjs push "$VERSION"
