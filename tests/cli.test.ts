@@ -14,6 +14,9 @@ import { join } from 'node:path';
 import { drawingOfMany, readDrawings, writeDrawing, structures, formatOfName, smilesLines, readStructureText } from '../src/cli/ops';
 import { answer } from '../src/cli/mcp';
 import { run } from '../src/cli/main';
+import { fitFonts, renamed, packageOf } from '../src/cli/png-fonts';
+import { checkColor } from '../src/cli/png';
+import { woffToSfnt, fontInfo } from '../src/io/font-embed';
 
 const ASPIRIN = 'CC(=O)Oc1ccccc1C(=O)O';
 let dir = '';
@@ -92,7 +95,8 @@ describe('converting', () => {
   it('tells the format from a file name', () => {
     expect(formatOfName('a/b.CDXML')).toBe('cdxml');
     expect(formatOfName('x.sd')).toBe('sdf');
-    expect(formatOfName('x.png')).toBeNull();
+    expect(formatOfName('x.png')).toBe('png');
+    expect(formatOfName('x.gif')).toBeNull();
   });
 });
 
@@ -105,7 +109,8 @@ describe('command line', () => {
     expect(existsSync(join(dir, 'aspirin.mol'))).toBe(true);
     expect(await run(['convert', cdxml, '--to', 'mol'])).toBe(1);
     expect(await run(['convert', cdxml, '--to', 'mol', '--force'])).toBe(0);
-    expect(await run(['convert', cdxml, '--to', 'png'])).toBe(2);
+    expect(await run(['convert', cdxml, '--to', 'gif'])).toBe(2);
+    expect(await run(['convert', cdxml, '--to', 'png', '--dpi', 'lots'])).toBe(2);
     expect(await run(['nonsense'])).toBe(2);
   });
 
@@ -122,8 +127,9 @@ describe('command line', () => {
   });
 });
 
+const call = (id: number, name: string, args: Record<string, unknown>) => answer({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }, 'test');
+
 describe('MCP server', () => {
-  const call = (id: number, name: string, args: Record<string, unknown>) => answer({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }, 'test');
 
   it('answers initialize with the protocol version asked for, when it speaks it', async () => {
     const r = await answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, 'test') as any;
@@ -136,7 +142,7 @@ describe('MCP server', () => {
   it('lists its tools, each with a schema', async () => {
     const r = await answer({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, 'test') as any;
     const names = r.result.tools.map((t: { name: string }) => t.name);
-    expect(names).toEqual(expect.arrayContaining(['read_drawing', 'convert_file', 'draw_structures', 'structure_info', 'list_formats']));
+    expect(names).toEqual(expect.arrayContaining(['read_drawing', 'convert_file', 'draw_structures', 'structure_info', 'view_drawing', 'list_formats']));
     for (const t of r.result.tools) expect(t.inputSchema.type).toBe('object');
   });
 
@@ -242,5 +248,95 @@ describe('records, names and data fields', () => {
 
   it('describes the inputs it can read when one of them fails', async () => {
     expect(await run(['info', ASPIRIN, 'notachemical', 'missing.mol'])).toBe(1);
+  });
+});
+
+describe('PNG pictures', () => {
+  const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  /** The pixels per meter in a PNG's pHYs chunk (PNG specification, 11.3.5.3), or null. */
+  const physPerMeter = (png: Uint8Array) => {
+    for (let i = 8; i + 8 <= png.length;) {
+      const dv = new DataView(png.buffer, png.byteOffset + i);
+      const len = dv.getUint32(0), type = String.fromCharCode(...png.subarray(i + 4, i + 8));
+      if (type === 'pHYs') return dv.getUint32(8);
+      i += 12 + len;
+    }
+    return null;
+  };
+  const size = (png: Uint8Array) => { const dv = new DataView(png.buffer, png.byteOffset); return [dv.getUint32(16), dv.getUint32(20)]; };
+
+  it('draws a PNG at the dpi asked for, and records it', async () => {
+    const d = await drawingOfMany([{ text: ASPIRIN }]);
+    const at300 = (await writeDrawing(d, 'png')).data as Uint8Array;
+    const at150 = (await writeDrawing(d, 'png', { dpi: 150, background: 'white' })).data as Uint8Array;
+    expect([...at300.subarray(0, 8)]).toEqual(PNG_SIGNATURE);
+    // (300 dpi = 11811 pixels per meter: 300 / 0.0254, rounded)
+    expect(physPerMeter(at300)).toBe(Math.round(300 / 0.0254));
+    const [w3, h3] = size(at300), [w1, h1] = size(at150);
+    expect(Math.abs(w3 - 2 * w1)).toBeLessThanOrEqual(2);
+    expect(Math.abs(h3 - 2 * h1)).toBeLessThanOrEqual(2);
+  });
+
+  it('shows the assistant a picture of what it drew and of a file', async () => {
+    const out = join(dir, 'view.cdxml');
+    const drawn = await call(20, 'draw_structures', { structures: [ASPIRIN], output: out }) as any;
+    const kinds = drawn.result.content.map((c: { type: string }) => c.type);
+    expect(kinds).toEqual(['text', 'image']);
+    expect(drawn.result.content[1].mimeType).toBe('image/png');
+    const seen = await call(21, 'view_drawing', { path: out }) as any;
+    const png = Buffer.from(seen.result.content[1].data, 'base64');
+    expect([...png.subarray(0, 8)]).toEqual(PNG_SIGNATURE);
+    const none = await call(22, 'draw_structures', { structures: [ASPIRIN], output: join(dir, 'view2.cdxml'), preview: false }) as any;
+    expect(none.result.content).toHaveLength(1);
+    const past = await call(23, 'view_drawing', { path: out, index: 1 }) as any;
+    expect(past.result.content[0].text).toMatch(/holds one drawing/);
+    const gone = await call(24, 'view_drawing', { path: join(dir, 'nowhere.cdxml') }) as any;
+    expect(gone.result.content[0].text).toMatch(/is not there/);
+    const bad = await call(25, 'draw_structures', { structures: [ASPIRIN], output: join(dir, 'view3.png'), dpi: 'lots' }) as any;
+    expect(bad.result.isError).toBe(true);
+  });
+});
+
+describe('PNG fonts', () => {
+  /** The family each run of a text is drawn in, and its characters (as the SVG names them). */
+  const runs = (svg: string) => [...svg.matchAll(/font-family="([^"]*)">([^<]*)</g)].map((m) => [m[1], m[2]]);
+  const text = (family: string, t: string, extra = '') => `<svg xmlns="http://www.w3.org/2000/svg"><text x="0" y="10" font-family="'${family}', Arial, Helvetica, sans-serif" font-size="12"${extra}>${t}</text></svg>`;
+
+  it('draws Times and Courier in their free stand-ins, and fonts that come with the app as they are', () => {
+    expect(packageOf('Times New Roman')).toBe('tinos');
+    expect(packageOf('Courier New')).toBe('cousine');
+    expect(packageOf('Helvetica')).toBe('arimo');
+    expect(packageOf('Calibri')).toBe('carlito');
+    expect(packageOf('Source Serif 4')).toBe('source-serif-4');
+    expect(packageOf('../../etc')).toBe('arimo');
+    expect(runs(fitFonts(text('Times New Roman', 'yield')).svg)).toEqual([['Chemweave tinos latin', 'yield']]);
+  });
+
+  it('takes each character from a font that has it: Greek from the font, arrows and signs from the Noto fonts', () => {
+    // (U+03A9 Omega, U+2192 rightwards arrow, U+2265 greater-than or equal to: Unicode 15.1 code charts)
+    const f = fitFonts(text('Times New Roman', 'A Ω → ≥ &amp; B'));
+    const r = runs(f.svg);
+    // (the first is the text's own font; a space goes with the character before it)
+    expect(r).toEqual([['Chemweave tinos latin', ''], ['Chemweave tinos latin', 'A '], ['Chemweave tinos greek', '\u03a9 '], ['Chemweave noto-sans-symbols symbols', '\u2192 '], ['Chemweave noto-sans-sc 102', '\u2265 '], ['Chemweave tinos latin', '&amp; B']]);
+    expect(f.missing).toEqual([]);
+  });
+
+  it('names characters no font here has', () => {
+    // (U+2082 subscript two: in none of the bundled fonts' files)
+    expect(fitFonts(text('Arial', 'CO₂')).missing).toEqual(['₂']);
+  });
+
+  it('loads a font under a name of its own, keeping its style', () => {
+    const woff = new Uint8Array(readFileSync('node_modules/@fontsource/tinos/files/tinos-latin-700-italic.woff'));
+    const info = fontInfo(renamed(woffToSfnt(woff), 'Chemweave tinos latin'));
+    expect(info.family).toBe('Chemweave tinos latin');
+    expect(info.weight).toBe(700);
+    expect(info.italic).toBe(true);
+  });
+
+  it('refuses a background that is not a color', async () => {
+    await expect(checkColor('notacolor')).rejects.toThrow(/not a color/);
+    await expect(checkColor('#ffffff')).resolves.toBeUndefined();
+    expect(await run(['draw', ASPIRIN, '-o', join(dir, 'bg.png'), '--background', 'notacolor'])).toBe(2);
   });
 });

@@ -24,13 +24,14 @@ Files that already exist are never replaced unless you add `--force`, and the fi
 
 **Reads:** ChemDraw (.cdxml, .cdx), molfiles (.mol), SD files (.sdf), SMILES lists (.smi), reaction files (.rxn), Marvin (.mrv), Ketcher (.ket), CML (.cml) and ChemDoodle JSON (.json).
 
-**Writes:** the same chemistry formats, plus SVG, EMF and PDF pictures cut to the drawing. PNG pictures need the app's window and can't be made here yet. Each record of an SD file or line of a SMILES file is its own structure (a salt or mixture on one line, such as `[Na+].[Cl-]`, is one compound): converting one to a drawing format writes one file per structure, named after the record (`--out-dir` says where), while converting to .sdf or .smi keeps them in one file. SD files keep each record's name and its data fields (such as `> <CAS>`) when written as SD files again; other formats leave the data fields out.
+**Writes:** the same chemistry formats, plus SVG, PNG, EMF and PDF pictures cut to the drawing. PNG pictures are 300 dpi with a transparent background unless you add `--dpi` or `--background white`; they are drawn from the SVG picture with the fonts the app puts in PDFs: its own free fonts, the stand-ins with the same letter widths for Arial, Times New Roman, Courier New, Calibri and Cambria (Arimo, Tinos, Cousine, Carlito, Caladea), and the Noto fonts for arrows, signs and other scripts. A character none of these has (such as the subscript digits ₂ and ₃, which drawings normally make as small letters instead) is drawn as an empty box, and the command says which. Fonts installed on your computer are not used, so a picture can differ slightly from **File ▸ Export** in the app. Each record of an SD file or line of a SMILES file is its own structure (a salt or mixture on one line, such as `[Na+].[Cl-]`, is one compound): converting one to a drawing format writes one file per structure, named after the record (`--out-dir` says where), while converting to .sdf or .smi keeps them in one file. SD files keep each record's name and its data fields (such as `> <CAS>`) when written as SD files again; other formats leave the data fields out.
 
 Examples:
 
 ```
 chemweave convert scheme.cdx --to cdxml
 chemweave convert library.sdf --to svg --out-dir pictures
+chemweave convert scheme.cdxml --to png --dpi 600 --background white
 chemweave draw "CC(=O)Oc1ccccc1C(=O)O" "ethyl acetate" -o compounds.cdxml
 chemweave info scheme.cdxml
 ```
@@ -57,7 +58,8 @@ The assistant then has these tools:
 |---|---|
 | `read_drawing` | Reads a file and reports each drawing's objects, text, and each structure's SMILES, formula, masses, InChI and InChIKey (50 drawings at a time; `offset` pages through a big file). |
 | `convert_file` | Converts a file to another format: into one file (`output`), or one file per structure in a folder (`output_dir`). |
-| `draw_structures` | Draws structures from SMILES or names into one drawing and saves it. |
+| `draw_structures` | Draws structures from SMILES or names into one drawing, saves it, and shows the assistant a picture of it to check. |
+| `view_drawing` | Shows the assistant a picture of a file, so it can see the layout, labels and arrows. |
 | `structure_info` | Describes a SMILES string or name without saving anything. |
 | `list_formats` | The formats read and written. |
 

@@ -14,6 +14,7 @@ import { toMolfile } from '../chem/molfile';
 import { recordPicture, pictureSvg, pictureEmf } from '../render/picture';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName } from '../chem/names';
+import { picturePng, type PngOptions } from './png';
 import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask } from './engine';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
@@ -29,7 +30,7 @@ export interface Drawing {
   fields?: string;
 }
 
-export type OutFormat = 'cdxml' | 'cdx' | 'mol' | 'sdf' | 'rxn' | 'mrv' | 'cml' | 'ket' | 'smi' | 'svg' | 'emf' | 'pdf';
+export type OutFormat = 'cdxml' | 'cdx' | 'mol' | 'sdf' | 'rxn' | 'mrv' | 'cml' | 'ket' | 'smi' | 'svg' | 'png' | 'emf' | 'pdf';
 
 /** The formats written, with what each is (for `chemweave formats` and the MCP tools' descriptions). */
 export const OUT_FORMATS: { format: OutFormat; about: string }[] = [
@@ -43,6 +44,7 @@ export const OUT_FORMATS: { format: OutFormat; about: string }[] = [
   { format: 'ket', about: 'Ketcher file' },
   { format: 'smi', about: 'SMILES, one structure per line with its name' },
   { format: 'svg', about: 'SVG picture' },
+  { format: 'png', about: 'PNG picture (300 dpi unless told otherwise, transparent background)' },
   { format: 'emf', about: 'Windows enhanced metafile picture (for Word and PowerPoint)' },
   { format: 'pdf', about: 'PDF picture, the page cut to the drawing' },
 ];
@@ -265,7 +267,7 @@ export function sdFile(drawings: Drawing[]): Written {
 }
 
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
-export async function writeDrawing(d: Drawing, format: OutFormat): Promise<Written> {
+export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}): Promise<Written> {
   installDom();
   const doc = d.doc;
   const chem = (w: { text: string; unknown: string[]; notes?: string[] }): Written => ({ data: w.text, notes: [...unknownNote(w.unknown), ...(w.notes ?? [])] });
@@ -286,17 +288,22 @@ export async function writeDrawing(d: Drawing, format: OutFormat): Promise<Writt
     case 'ket': return chem(writeKetFile(doc));
     case 'smi': return smilesLines([d]);
     case 'svg': return { data: pictureSvg(picture()), notes: [] };
+    case 'png': {
+      const want = png.dpi ?? 300;
+      const r = await picturePng(picture(), png);
+      return { data: r.png, notes: [...(r.dpi < want ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
+    }
     case 'emf': return { data: pictureEmf(picture()), notes: [] };
     case 'pdf': { picture(); return { data: (await pdfOf(doc, d.name))!, notes: [] }; }
   }
 }
 
 /** Drawings in a format that holds many in one file (sdf, smi), or one drawing in any format. */
-export async function writeAll(drawings: Drawing[], format: OutFormat): Promise<Written> {
+export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}): Promise<Written> {
   if (format === 'smi') return smilesLines(drawings);
   if (format === 'sdf') return sdFile(drawings);
   if (drawings.length !== 1) throw new Error(`a ${format} file holds one drawing, not ${drawings.length}`);
-  return writeDrawing(drawings[0], format);
+  return writeDrawing(drawings[0], format, png);
 }
 
 /** What is known about one structure of a drawing. */

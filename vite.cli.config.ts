@@ -1,10 +1,10 @@
 // The command line and MCP server (src/cli/), built for Node into dist-cli/chemweave.mjs:
 //   npm run build:cli
 //   node dist-cli/chemweave.mjs --help
-// RDKit and jsdom stay outside the bundle (they are loaded from node_modules), and OPSIN's data
-// file is copied beside it.
+// RDKit and jsdom stay outside the bundle (they are loaded from node_modules); OPSIN's data file,
+// resvg's WebAssembly and the fonts for PNG pictures are copied beside it.
 import { defineConfig } from 'vite';
-import { readFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
 
 const version = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).version as string;
 
@@ -28,6 +28,22 @@ export default defineConfig({
     closeBundle() {
       mkdirSync('dist-cli/opsin', { recursive: true });
       copyFileSync('public/opsin/opsin-data.dat', 'dist-cli/opsin/opsin-data.dat');
+      // (resvg's WebAssembly and the fonts for PNG pictures, so the command line finds them beside itself)
+      mkdirSync('dist-cli/resvg', { recursive: true });
+      copyFileSync('node_modules/@resvg/resvg-wasm/index_bg.wasm', 'dist-cli/resvg/index_bg.wasm');
+      // (as the app bundles them: each font's Latin, Latin-extended and Greek files, and the Noto
+      // fonts the PDF falls back on with the ranges each file holds; src/cli/png-fonts.ts)
+      for (const pkg of readdirSync('node_modules/@fontsource')) {
+        const from = `node_modules/@fontsource/${pkg}`, to = `dist-cli/fonts/@fontsource/${pkg}`;
+        const noto = pkg.startsWith('noto-sans-');
+        const keep = noto ? /-400-normal\.woff$/ : /-(latin|latin-ext|greek)-(400|700)-(normal|italic)\.woff$/;
+        const files = existsSync(`${from}/files`) ? readdirSync(`${from}/files`).filter((f) => keep.test(f)) : [];
+        if (!files.length) continue;
+        mkdirSync(`${to}/files`, { recursive: true });
+        for (const f of files) copyFileSync(`${from}/files/${f}`, `${to}/files/${f}`);
+        if (noto) copyFileSync(`${from}/unicode.json`, `${to}/unicode.json`);
+        if (existsSync(`${from}/LICENSE`)) copyFileSync(`${from}/LICENSE`, `${to}/LICENSE`);
+      }
     },
   }],
 });

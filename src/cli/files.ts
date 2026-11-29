@@ -6,6 +6,7 @@ import { readFile, writeFile, mkdir, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { uniqueName } from '../io/batch-convert';
 import { readDrawings, unreadNote, writeAll, writeDrawing, formatOfName, safeStem, type OutFormat, type Drawing } from './ops';
+import type { PngOptions } from './png';
 
 /** A file that is there already, not replaced because replacing wasn't asked for. */
 export class FileExists extends Error {}
@@ -50,7 +51,7 @@ export interface Converted { wrote: string[]; notes: string[]; problems: string[
  * after it, or, for several structures in a format that holds one drawing, one file per structure.
  * `used` holds the names written so far in this run in each folder, so two inputs named alike don't share one.
  */
-export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>> }): Promise<Converted> {
+export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; png?: PngOptions }): Promise<Converted> {
   const { drawings, unread } = await readDrawings(input, new Uint8Array(await readFile(input)));
   const out: Converted = { wrote: [], notes: [], problems: [] };
   const left = unreadNote(input, unread);
@@ -58,7 +59,7 @@ export async function convertFile(input: string, o: { format: OutFormat; output?
   if (!drawings.length) { if (!left) out.problems.push(`${input}: nothing to convert in it.`); return out; }
   const save = async (path: string, ds: Drawing[], one?: Drawing) => {
     try {
-      const w = one ? await writeDrawing(one, o.format) : await writeAll(ds, o.format);
+      const w = one ? await writeDrawing(one, o.format, o.png) : await writeAll(ds, o.format, o.png);
       await writeNew(path, w.data, { overwrite: o.overwrite, inputs: [input] });
       out.wrote.push(path);
       out.notes.push(...w.notes.map((n) => `${path}: ${n}`), ...extensionNote(path, o.format));

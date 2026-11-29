@@ -1,0 +1,1 @@
+Added: Command line: PNG pictures (`--to png`, with `--dpi` and `--background`), drawn with the same fonts the app puts in PDFs (Times New Roman and Courier New text keeps its look, and arrows, signs and Greek letters come out right), and the MCP server shows Claude and other AI assistants a picture of what they drew or of any drawing, so they can check it.

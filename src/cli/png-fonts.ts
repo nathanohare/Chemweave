@@ -1,0 +1,213 @@
+// The fonts for PNG pictures on the command line, chosen as the app's PDF export chooses them
+// (fonts.ts and pdf-fallback.ts): a font that comes with the app is used as it is, any other
+// font gets its free stand-in with the same letter widths (Tinos for Times New Roman, Cousine for
+// Courier New, Arimo for Arial, Carlito for Calibri...), and a character none of those has comes
+// from the Noto fonts the PDF falls back on (symbols, arrows, Chinese and Japanese, Hebrew, Arabic).
+//
+// resvg, which draws the picture, knows a font only by the name inside it, and gives each
+// character the first font in the list that has it only for some characters, so the choice is
+// made here: each file is loaded under a name of its own ("Chemweave tinos greek"), and each
+// text of the SVG is cut into runs, each naming the file that has its characters. The files on
+// disk are not changed; the new names are made in memory for each picture.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { woffToSfnt, fontInfo } from '../io/font-embed';
+import { TrueType } from '../io/pdf-fonts';
+import { FALLBACK_PACKAGES, fallbackFamily, fallbackPicks, type FallbackFamily } from '../io/pdf-fallback';
+import { standInFont } from '../text/font-standins';
+
+const require = createRequire(import.meta.url);
+const here = dirname(fileURLToPath(import.meta.url));
+
+let root: string | null = null;
+
+/** The folder that holds @fontsource: dist-cli/fonts beside the built command line, else node_modules. */
+function fontRoot(): string {
+  if (root) return root;
+  const beside = join(here, 'fonts');
+  // (a package's main file is node_modules/@fontsource/arimo/index.css: three folders up is node_modules)
+  root = existsSync(join(beside, '@fontsource')) ? beside : dirname(dirname(dirname(require.resolve('@fontsource/arimo'))));
+  return root;
+}
+
+const pkgPath = (pkg: string, file: string) => join(fontRoot(), '@fontsource', pkg, file);
+
+/** The subsets each bundled font comes in, as the app bundles them (fonts.ts). */
+const SUBSETS = ['latin', 'latin-ext', 'greek'];
+
+/** One font file, under the name it is loaded under. */
+export interface Face {
+  family: string;
+  font: TrueType;
+  /** The TrueType file with its new name, for resvg. */
+  data: Uint8Array;
+}
+
+const faces = new Map<string, Face | null>();
+
+/** A font file of a package (null when it isn't there), loaded under the name `family`. */
+function face(pkg: string, file: string, family: string): Face | null {
+  const k = `${pkg}/${file}`;
+  if (faces.has(k)) return faces.get(k)!;
+  const path = pkgPath(pkg, `files/${file}`);
+  let f: Face | null = null;
+  if (existsSync(path)) {
+    const sfnt = woffToSfnt(new Uint8Array(readFileSync(path)));
+    f = { family, font: new TrueType(sfnt), data: renamed(sfnt, family) };
+  }
+  faces.set(k, f);
+  return f;
+}
+
+/** The package of a font that comes with the app, or of the free stand-in for any other font. */
+export function packageOf(family: string): string {
+  const pkg = family.trim().toLowerCase().replace(/\s+/g, '-');
+  if (/^[a-z0-9-]+$/.test(pkg) && !pkg.startsWith('noto-sans-') && existsSync(pkgPath(pkg, `files/${pkg}-latin-400-normal.woff`))) return pkg;
+  return standInFont(family).toLowerCase();
+}
+
+/** A font's files, Latin first, each the nearest face to the one asked for (a font without bold or italic uses the one it has). */
+function familyFaces(pkg: string, bold: boolean, italic: boolean): Face[] {
+  const out: Face[] = [];
+  for (const sub of SUBSETS) {
+    for (const [b, i] of [[bold, italic], [false, italic], [bold, false], [false, false]] as const) {
+      const f = face(pkg, `${pkg}-${sub}-${b ? 700 : 400}-${i ? 'italic' : 'normal'}.woff`, `Chemweave ${pkg} ${sub}`);
+      if (f) { out.push(f); break; }
+    }
+  }
+  return out;
+}
+
+let fallbacks: FallbackFamily[] | null = null;
+
+/** The fonts to fall back on, as the PDF has them (each package's own script's files and the characters each holds). */
+function fallbackFamilies(): FallbackFamily[] {
+  if (!fallbacks) {
+    fallbacks = FALLBACK_PACKAGES.flatMap((pkg) => {
+      const path = pkgPath(pkg, 'unicode.json');
+      return existsSync(path) ? [fallbackFamily(pkg, JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>)] : [];
+    });
+  }
+  return fallbacks;
+}
+
+/** The faces to try for one character, in order: the font's own, Arimo's, then the fallback files whose range takes it in. */
+function* candidates(own: Face[], plain: Face[], ch: string, text: string): Generator<Face> {
+  yield* own;
+  yield* plain;
+  for (const { pkg, subset } of fallbackPicks(fallbackFamilies(), [ch], text)) {
+    const f = face(pkg, `${pkg}-${subset}-400-normal.woff`, `Chemweave ${pkg} ${subset}`);
+    if (f) yield f;
+  }
+}
+
+const unescape = (t: string) => t.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, e: string) => {
+  const k = e.toLowerCase();
+  if (k[0] === '#') return String.fromCodePoint(k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10));
+  return ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[k];
+});
+const escape = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const attr = (t: string) => escape(t).replace(/"/g, '&quot;');
+
+/** Characters drawn with whatever font is next to them (spaces and accents put on the letter before). */
+const FOLLOWS = /^[\s\p{M}‌‍︎️]$/u;
+
+/** An SVG picture with each text cut into runs of the font files that have their characters. */
+export interface FittedSvg {
+  svg: string;
+  /** The font files the picture uses, renamed, for resvg. */
+  fonts: Uint8Array[];
+  /** The family to fall back on when nothing else is named. */
+  defaultFamily: string;
+  /** Characters no font here has (drawn as an empty box). */
+  missing: string[];
+}
+
+/** Give each text of an SVG picture (as svg.ts writes it) the font files that have its characters. */
+export function fitFonts(svg: string): FittedSvg {
+  const used = new Map<string, Face>();
+  const missing = new Set<string>();
+  const plainRegular = familyFaces('arimo', false, false);
+  for (const f of plainRegular.slice(0, 1)) used.set(f.family + '|r', f);
+  const out = svg.replace(/<text\b([^>]*)>([^<]*)<\/text>/g, (_all, attrs: string, body: string) => {
+    const fam = /\bfont-family="([^"]*)"/.exec(attrs)?.[1] ?? '';
+    const first = /^\s*'((?:[^'\\]|\\.)*)'/.exec(unescape(fam))?.[1]?.replace(/\\(.)/g, '$1') ?? unescape(fam).split(',')[0]?.trim() ?? 'Arial';
+    const bold = /\bfont-weight="(bold|[6-9]00)"/.test(attrs), italic = /\bfont-style="(italic|oblique)"/.test(attrs);
+    const pkg = packageOf(first);
+    const own = familyFaces(pkg, bold, italic);
+    const plain = pkg === 'arimo' ? [] : familyFaces('arimo', bold, italic);
+    const text = unescape(body);
+    const runs: { face: Face; text: string }[] = [];
+    for (const ch of text) {
+      const c = ch.codePointAt(0)!;
+      const last = runs[runs.length - 1];
+      let pick: Face | undefined;
+      if (last && FOLLOWS.test(ch)) pick = last.face;
+      else {
+        for (const f of candidates(own, plain, ch, text)) if (f.font.glyph(c)) { pick = f; break; }
+        if (!pick) {
+          if (!FOLLOWS.test(ch)) missing.add(ch);
+          pick = last?.face ?? own[0] ?? plain[0];
+        }
+      }
+      if (!pick) continue;
+      used.set(pick.family + '|' + pick.font.postScriptName, pick);
+      if (last && last.face.family === pick.family) last.text += ch;
+      else runs.push({ face: pick, text: ch });
+    }
+    const rest = attrs.replace(/\s*\bfont-family="[^"]*"/, '');
+    if (runs.length <= 1) return `<text${rest} font-family="${attr(runs[0]?.face.family ?? own[0]?.family ?? 'Chemweave arimo latin')}">${escape(runs[0]?.text ?? text)}</text>`;
+    return `<text${rest} font-family="${attr(runs[0].face.family)}">${runs.map((r) => `<tspan font-family="${attr(r.face.family)}">${escape(r.text)}</tspan>`).join('')}</text>`;
+  });
+  // (bold and italic faces of a file share its name, and resvg picks between them by the text's weight and style)
+  return { svg: out, fonts: [...used.values()].map((f) => f.data), defaultFamily: plainRegular[0]?.family ?? 'Chemweave arimo latin', missing: [...missing] };
+}
+
+/**
+ * A TrueType file under another family name: its 'name' table replaced by one that says only
+ * the family, the style (kept), the full name and the PostScript name (Windows Unicode English
+ * records, which resvg's font list reads). The table goes at the end and the directory points at it.
+ */
+export function renamed(ttf: Uint8Array, family: string): Uint8Array {
+  const v = new DataView(ttf.buffer, ttf.byteOffset, ttf.byteLength);
+  const n = v.getUint16(4);
+  let entry = -1;
+  for (let i = 0; i < n; i++) {
+    const d = 12 + i * 16;
+    if (String.fromCharCode(ttf[d], ttf[d + 1], ttf[d + 2], ttf[d + 3]) === 'name') entry = d;
+  }
+  if (entry < 0) throw new Error('Font has no name table');
+  const style = fontInfo(ttf).style || 'Regular';
+  const ps = `${family}-${style}`.replace(/[^A-Za-z0-9-]/g, '');
+  const records: [number, string][] = [[1, family], [2, style], [4, `${family} ${style}`], [6, ps], [16, family], [17, style]];
+  const strings = records.map(([, s]) => s);
+  const head = 6 + records.length * 12;
+  const size = head + strings.reduce((a, s) => a + s.length * 2, 0);
+  const table = new Uint8Array(size);
+  const t = new DataView(table.buffer);
+  t.setUint16(0, 0);
+  t.setUint16(2, records.length);
+  t.setUint16(4, head);
+  let off = 0;
+  records.forEach(([id, s], i) => {
+    const r = 6 + i * 12;
+    t.setUint16(r, 3); t.setUint16(r + 2, 1); t.setUint16(r + 4, 0x409); t.setUint16(r + 6, id);
+    t.setUint16(r + 8, s.length * 2); t.setUint16(r + 10, off);
+    for (let k = 0; k < s.length; k++) t.setUint16(head + off + k * 2, s.charCodeAt(k));
+    off += s.length * 2;
+  });
+  const start = (ttf.length + 3) & ~3;
+  const out = new Uint8Array(start + ((size + 3) & ~3));
+  out.set(ttf);
+  out.set(table, start);
+  const o = new DataView(out.buffer);
+  let sum = 0;
+  for (let k = 0; k < size; k += 4) sum = (sum + o.getUint32(start + k)) >>> 0;
+  o.setUint32(entry + 4, sum);
+  o.setUint32(entry + 8, start);
+  o.setUint32(entry + 12, size);
+  return out;
+}
