@@ -52,7 +52,7 @@ type Kind =
   | 'bool' | 'implied' | 'hex' | 'elemlist' | 'genlist'
   | 'x10' | 'deg65536' // INT16 stored ×10 (bond spacing, arc angles); INT32 angle × 65536
   | 'x20' // line heights: UINT16 in 1/20 pt, with 0 and 1 kept for "variable" and "auto"
-  | 'enum8' | 'enum16' | 'bits16'
+  | 'enum8' | 'enum16' | 'bits16' | 'bits8'
   | 'side'; // the side of a double bond's second line (see DoublePosition below)
 
 interface Prop { tag: number; kind: Kind; values?: Record<string, number> }
@@ -251,7 +251,8 @@ const P: Record<string, Prop> = {
   HeadSize: { tag: 0x0a20, kind: 'i16' },
   AngularSize: { tag: 0x0a21, kind: 'x10' },
   LipSize: { tag: 0x0a22, kind: 'i16' },
-  BracketUsage: { tag: 0x0a24, kind: 'enum8', values: list('Unspecified', 'Unused1', 'Unused2', 'SRU', 'Monomer', 'Mer', 'Copolymer',
+  // two bytes on a bracketed group in ChemDraw 25's files (one on a graphic: OWN_KIND)
+  BracketUsage: { tag: 0x0a24, kind: 'enum16', values: list('Unspecified', 'Unused1', 'Unused2', 'SRU', 'Monomer', 'Mer', 'Copolymer',
     'CopolymerAlternating', 'CopolymerRandom', 'CopolymerBlock', 'Crosslink', 'Graft', 'Modification', 'Component',
     'MixtureUnordered', 'MixtureOrdered', 'MultipleGroup', 'Generic', 'Anypolymer') },
   PolymerRepeatPattern: { tag: 0x0a25, kind: 'enum8', values: list('HeadToTail', 'HeadToHead', 'EitherUnknown') },
@@ -321,7 +322,7 @@ const P: Record<string, Prop> = {
   WinPrintInfo: { tag: 0x0801, kind: 'hex' },
   ChemicalPropertyType: { tag: 0x0bb0, kind: 'u32', values: list('Unspecified', 'ChemicalName') },
   ChemicalPropertyDisplayID: { tag: 0x0bb1, kind: 'id' },
-  ChemicalPropertyIsActive: { tag: 0x0bb2, kind: 'bool' },
+  ChemicalPropertyIsActive: { tag: 0x0bb2, kind: 'implied' }, // no data in ChemDraw 25's files
   // query and reaction settings of atoms and bonds, with their numbers, from the CDX specification
   RingBondCount: { tag: 0x0425, kind: 'i8', values: { Unspecified: -1, NoRingBonds: 0, AsDrawn: 1, SimpleRing: 2, Fusion: 3, SpiroOrHigher: 4 } },
   UnsaturatedBonds: { tag: 0x0426, kind: 'i8', values: list('Unspecified', 'MustBeAbsent', 'MustBePresent') },
@@ -345,20 +346,22 @@ const P: Record<string, Prop> = {
   // TLC plates and spots
   OriginFraction: { tag: 0x0aa0, kind: 'f64' },
   SolventFrontFraction: { tag: 0x0aa1, kind: 'f64' },
-  ShowOrigin: { tag: 0x0aa2, kind: 'bool' },
-  ShowSolventFront: { tag: 0x0aa3, kind: 'bool' },
-  ShowBorders: { tag: 0x0aa4, kind: 'bool' },
-  ShowSideTicks: { tag: 0x0aa5, kind: 'bool' },
+  // (the documentation says CDXBoolean; ChemDraw 25 writes these with no data, and won't open a file with a byte here)
+  ShowOrigin: { tag: 0x0aa2, kind: 'implied' },
+  ShowSolventFront: { tag: 0x0aa3, kind: 'implied' },
+  ShowBorders: { tag: 0x0aa4, kind: 'implied' },
+  ShowSideTicks: { tag: 0x0aa5, kind: 'implied' },
   Rf: { tag: 0x0ab0, kind: 'f64' },
   Tail: { tag: 0x0ab1, kind: 'coord' },
-  ShowRf: { tag: 0x0ab2, kind: 'bool' },
+  ShowRf: { tag: 0x0ab2, kind: 'implied' },
   // named alternative groups
   TextFrame: { tag: 0x0b00, kind: 'rect' },
   GroupFrame: { tag: 0x0b01, kind: 'rect' },
   Valence: { tag: 0x0b02, kind: 'i16' },
   // 3D query geometry and constraints
   GeometricFeature: { tag: 0x0b80, kind: 'i8', values: list('Undefined', 'PointFromPointPointDistance', 'PointFromPointPointPercentage', 'PointFromPointNormalDistance', 'LineFromPoints', 'PlaneFromPoints', 'PlaneFromPointLine', 'CentroidFromPoints', 'NormalFromPointPlane') },
-  RelationValue: { tag: 0x0b81, kind: 'i8' },
+  // FLOAT64 in ChemDraw 25's files (1.5, 50), not the documentation's INT8
+  RelationValue: { tag: 0x0b81, kind: 'f64' },
   ConstraintType: { tag: 0x0b83, kind: 'i8', values: list('Undefined', 'Distance', 'Angle', 'ExclusionSphere') },
   ConstraintMin: { tag: 0x0b84, kind: 'f64' },
   ConstraintMax: { tag: 0x0b85, kind: 'f64' },
@@ -389,7 +392,13 @@ const TAG_SPECTRUM_DATA = 0x0a86;
  * Properties an object of one kind keeps in its own units: a TLC spot's size and tail are CDX's
  * integers (1/65536 pt) in CDXML too, as ChemDraw 25 writes them (Width="39321" for a 0.6 pt spot).
  */
-const OWN_KIND: Record<string, Record<string, Kind>> = { tlcspot: { Width: 'i32', Height: 'i32', Tail: 'i32' } };
+const OWN_KIND: Record<string, Record<string, Kind>> = {
+  tlcspot: { Width: 'i32', Height: 'i32', Tail: 'i32' },
+  // a table cell's border keeps its color and line type in one byte each
+  border: { color: 'u8', LineType: 'bits8' },
+  // a bracket's usage is one byte on its graphic, two on its bracketed group
+  graphic: { BracketUsage: 'enum8' },
+};
 const kindFor = (el: string, name: string, p: Prop): Prop => { const k = OWN_KIND[el]?.[name]; return k ? { ...p, kind: k } : p; };
 const BY_TAG = new Map(Object.entries(P).map(([name, p]) => [p.tag, [name, p] as const]));
 BY_TAG.set(TAG_MOLE_FORMULA, ['Formula', P.Formula]);
@@ -585,14 +594,14 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
       b.u16(USER_SIDE | i);
       break;
     }
-    case 'bits16': {
+    case 'bits16': case 'bits8': {
       let bits = 0;
       for (const word of v.split(/\s+/)) {
         const x = p.values![word];
         if (x === undefined) return null;
         bits |= x;
       }
-      b.u16(bits);
+      if (p.kind === 'bits8') b.u8(bits); else b.u16(bits);
       break;
     }
   }
@@ -848,7 +857,7 @@ function decodeValue(p: Prop, d: Uint8Array): string | null {
       const x = int(false);
       return x !== null && x & USER_SIDE ? SIDES[x & 0xff] ?? null : null;
     }
-    case 'bits16': {
+    case 'bits16': case 'bits8': {
       const x = int(false);
       if (x === null || x === 0xffff) return null;
       const vals = Object.entries(p.values!);

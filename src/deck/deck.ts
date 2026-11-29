@@ -908,7 +908,8 @@ export interface Motion { ownItems?: boolean; transition?: Transition; anims?: A
 
 /**
  * Speaker notes as PowerPoint had them, formatting and all (its notes text body, links as kept
- * relationships): saved back as they were while the notes still read `text`.
+ * relationships): saved back as they were while the notes still read `text`. Empty (no text
+ * and no XML): the slide had a notes page with nothing on it, saved again as an empty one.
  */
 export interface NotesKept { text: string; xml: string; rels: KeptRel[] }
 const copyMotion = (m: Motion): Motion => ({

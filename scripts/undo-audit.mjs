@@ -16,11 +16,12 @@
 //                         on a slide (moving, sizing, turning, bending: whatever the point does)
 //   all (the default)     all of the above (about 25 minutes)
 //   --only a,b,c          (with any part) runs only these commands
-//   ci [--slice k/N]      the quick sweep run on every pull request (about two minutes): one slice
-//                         of the commands in each kind of tab (Document with text selected), no
-//                         drags. The slice changes each day, so all commands are run within N days
-//                         (CI_SLICES in undo-audit-lists.mjs); a failure prints its slice, to run it
-//                         again. It first checks itself: a planted command that takes two undo
+//   ci [--slice k/N]      the quick sweep run on the staging-to-main pull request (about two
+//                         minutes): one slice of the commands in each kind of tab (Document with
+//                         text selected), no drags. The slice is the day's number modulo N
+//                         (CI_SLICES in undo-audit-lists.mjs), so runs on different days usually
+//                         sweep different commands; the full sweep before each release covers
+//                         them all. A failure prints its slice, to run it again. It first checks itself: a planted command that takes two undo
 //                         steps and one that makes no undo step must both be caught.
 //
 // Set CHROMIUM_PATH if Playwright's own Chromium is missing; set UNDO_AUDIT_URL (such as

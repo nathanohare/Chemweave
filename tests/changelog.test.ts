@@ -1,6 +1,6 @@
 // The changelog (scripts/changelog.mjs, changes/README.md): change files are read and checked, a
 // pull request that changes the app needs one, and the notes and CHANGELOG.md come out in order.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 // @ts-expect-error a plain JavaScript script
 import { withoutComments, parseChangeFile, renderEntries, needsEntry, changeFiles, prOf, sortTags, renderChangelog, issuesIn, isRollUp, TYPES, fitNotes, NOTES_LIMIT } from '../scripts/changelog.mjs';
@@ -96,6 +96,21 @@ describe('the changelog is part of releases and pull requests', () => {
     expect(wf('desktop.yml')).not.toContain('head_commit.message');
     expect(wf('desktop.yml')).toContain('node scripts/retry.mjs -- node scripts/changelog.mjs push');
   });
+  it('the changelog commit reaches main with the deploy key main\'s ruleset lets through, and starts no build', () => {
+    const step = wf('desktop.yml').split('- name: Update CHANGELOG.md')[1];
+    expect(step).toContain('secrets.CHANGELOG_DEPLOY_KEY');
+    // GitHub's published host key (docs.github.com, GitHub's SSH key fingerprints), never trust-on-first-use
+    expect(step).toContain('github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl');
+    expect(step).toContain('StrictHostKeyChecking=yes');
+    expect(step).toContain('GlobalKnownHostsFile=/dev/null');
+    // a missing or badly pasted key fails at once, not after the retries, and leaves the environment
+    expect(step).toMatch(/if \[ -z "\$DEPLOY_KEY" \]; then\n\s+echo "::error::/);
+    expect(step).toContain("ssh-keygen -y -P '' -f");
+    expect(step).toContain('unset DEPLOY_KEY');
+    expect(step).toContain('git remote set-url --push origin');
+    // a push with a deploy key starts the workflows that run on main, unlike the workflow's own token
+    expect(readFileSync('scripts/changelog.mjs', 'utf8')).toContain('`Changelog for ${version} [skip ci]`');
+  });
   it('every pull request is checked, and a label change runs it again', () => {
     expect(wf('changelog.yml')).toContain('node scripts/changelog.mjs check');
     expect(wf('changelog.yml')).toMatch(/types: \[.*labeled, unlabeled\]/);
@@ -145,6 +160,66 @@ describe('versions and notes from a real history (a throwaway git repository)', 
     const notes = require('node:fs').readFileSync(out, 'utf8') as string;
     expect(notes).toContain('a third change not released yet. (#14)');
     expect(notes).not.toContain('second change');
+  });
+});
+
+describe('CHANGELOG.md in a pull request into staging (a throwaway git repository)', () => {
+  // main has CHANGELOG.md (its release job makes it); staging has none. Merging main into staging,
+  // to settle a conflict on the staging-to-main pull request, brings main's copy as it is: allowed.
+  // Any other CHANGELOG.md, or main's copy changed by hand, still fails.
+  const { execFileSync, spawnSync } = require('node:child_process') as typeof import('node:child_process');
+  const { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, copyFileSync } = require('node:fs') as typeof import('node:fs');
+  const { join } = require('node:path') as typeof import('node:path');
+  const { tmpdir } = require('node:os') as typeof import('node:os');
+  const { rmSync } = require('node:fs') as typeof import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'changelog-check-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
+  // as in CI: HEAD is the pull request merged into staging, checked against its first parent
+  const check = () => {
+    const pr = git('rev-parse', 'HEAD').trim();
+    git('checkout', '-q', '--detach', 'staging'); git('merge', '-q', '--no-ff', pr, '-m', 'Merge pull request');
+    const r = spawnSync('node', ['scripts/changelog.mjs', 'check', 'HEAD^1'], { cwd: dir, encoding: 'utf8' });
+    git('checkout', '-q', pr);
+    return r;
+  };
+  mkdirSync(join(dir, 'scripts')); mkdirSync(join(dir, 'changes'));
+  copyFileSync('scripts/changelog.mjs', join(dir, 'scripts/changelog.mjs'));
+  git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Start');
+  git('checkout', '-q', '-b', 'staging');
+  writeFileSync(join(dir, 'CHANGELOG.md'), '# Changelog\n\n## 0.1.1\n'); git('checkout', '-q', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Changelog for 0.1.1');
+  // the pull request's checkout has main as origin/main
+  git('update-ref', 'refs/remotes/origin/main', 'main');
+  const branch = (name: string) => { git('checkout', '-q', '-B', name, 'staging'); git('merge', '-q', '--no-ff', 'main', '-m', 'Merge main into staging'); };
+
+  it('passes with main\'s own CHANGELOG.md, merged from main', () => {
+    branch('deconflict');
+    expect(check().status).toBe(0);
+  });
+  it('still passes once main has moved on with a newer release', () => {
+    branch('later');
+    git('checkout', '-q', 'main'); writeFileSync(join(dir, 'CHANGELOG.md'), '# Changelog\n\n## 0.1.2\n\n## 0.1.1\n'); git('commit', '-q', '-am', 'Changelog for 0.1.2');
+    git('update-ref', 'refs/remotes/origin/main', 'main');
+    git('checkout', '-q', 'later');
+    expect(check().status).toBe(0);
+  });
+  it('fails with no main to compare with', () => {
+    branch('nomain');
+    git('update-ref', '-d', 'refs/remotes/origin/main');
+    expect(check().status).toBe(1);
+    git('update-ref', 'refs/remotes/origin/main', 'main');
+  });
+  it('fails when main\'s copy is then changed by hand', () => {
+    branch('edited');
+    appendFileSync(join(dir, 'CHANGELOG.md'), '- a line by hand\n'); git('commit', '-q', '-am', 'Edit the changelog');
+    const r = check();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('CHANGELOG.md is made on main');
+  });
+  it('fails for a CHANGELOG.md that does not come from main', () => {
+    git('checkout', '-q', '-B', 'own', 'staging');
+    writeFileSync(join(dir, 'CHANGELOG.md'), '# My own changelog\n'); git('add', '-A'); git('commit', '-q', '-m', 'Own changelog');
+    expect(check().status).toBe(1);
   });
 });
 
@@ -198,5 +273,9 @@ describe('release notes that fit on GitHub', () => {
     expect(text.length).toBeLessThanOrEqual(NOTES_LIMIT);
     // one more entry would not have fit
     expect(text.length).toBeGreaterThan(NOTES_LIMIT - 420);
+  });
+  it('counts bytes, so text with many accented letters and dashes fits however GitHub counts', () => {
+    const dashes = Array.from({ length: 1000 }, (_, i) => ({ type: 'Fixed', text: `${i} `.padEnd(400, '—'), pr: 1000 + i }));
+    expect(Buffer.byteLength(fitNotes(dashes), 'utf8')).toBeLessThanOrEqual(NOTES_LIMIT);
   });
 });

@@ -1,0 +1,69 @@
+name: Main from staging
+
+# Only staging merges into main (the maintainer, 2026-11-29, after two feature pull requests were
+# merged straight into main by mistake). Every change goes feature -> staging -> main.
+#
+# The "staging only" job passes on a pull request into main whose branch is this repository's
+# staging, and fails on any other. The "main from staging" ruleset on main (Settings > Rules)
+# makes it a required check, so GitHub won't merge such a pull request, and auto-merge never
+# fires on one. Repository admins are on that ruleset's bypass list: to merge a small fix
+# straight into main on purpose, tick "Merge without waiting for requirements to be met (bypass
+# rules)". Deploy keys are on it too: GitHub Actions' own token can't be listed in a personal
+# repository, so desktop.yml pushes its CHANGELOG.md commit to main with the CHANGELOG_DEPLOY_KEY key.
+#
+# Bypass also lets an admin's account merge through the API without ticking anything, and the
+# project's agents work through the maintainer's account. So when such a pull request is opened,
+# this job also moves it to staging, with a comment, and then passes (it no longer goes into main).
+# A merge within the few seconds before the job runs still gets through; the project rule that
+# every pull request targets staging stays the real safeguard. Moving the base back to main by
+# hand is left alone (as is a reopen or a re-run of the job): the job then fails, and the merge
+# needs the bypass box. A pull request can also change this file and pass, so this guards
+# against mistakes, not against someone with write access.
+on:
+  pull_request:
+    branches: [main]
+    # edited: the base was changed to main after the pull request was opened
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+# not cancelled: an edit made just after opening (a title, a description) must not stop the move
+concurrency:
+  group: main-from-staging-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  staging-only:
+    name: staging only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write # to move a pull request that was opened into main over to staging
+    env:
+      HEAD_REF: ${{ github.head_ref }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      ACTION: ${{ github.event.action }}
+      PR: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ github.token }}
+    # no checkout: nothing from the pull request's own files runs here
+    steps:
+      - name: Only staging merges into main
+        run: |
+          if [ "$HEAD_REF" = staging ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+            echo "From staging: this pull request may merge into main."
+            exit 0
+          fi
+          from="$HEAD_REF"
+          [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] || from="$HEAD_REPO:$HEAD_REF"
+          # only a fresh open, never a re-run (which repeats the old event) or a fork (read-only token)
+          if [ "$ACTION" = opened ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+            if gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f base=staging --silent; then
+              gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --silent -f body="Moved to **staging**: every change goes into staging first, and only staging merges into main (\`.github/workflows/main-from-staging.yml\`). The other checks ran against main: push a commit so they run against staging. To merge this straight into main on purpose, change the base back to main and merge with the bypass box ticked." || echo "::warning::Moved, but the comment could not be posted."
+              echo "Moved from main to staging."
+              exit 0
+            fi
+          fi
+          echo "::error::Only staging merges into main; this pull request is from $from. Change its base to staging (or, for a deliberate fix straight into main, a repository admin merges it with the bypass box ticked)."
+          exit 1

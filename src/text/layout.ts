@@ -406,7 +406,7 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
  * Documents (`word`) break as Word does: after a hyphen or dash, but not after a slash ("EtOAc/hexanes")
  * or a degree sign.
  */
-function breakPoints(text: string, around: ReadonlySet<number> = new Set(), word = false): number[] {
+export function breakPoints(text: string, around: ReadonlySet<number> = new Set(), word = false): number[] {
   const out: number[] = [];
   for (let i = 1; i < text.length; i++) {
     const prev = text[i - 1], ch = text[i];

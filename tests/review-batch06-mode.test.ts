@@ -232,38 +232,50 @@ describe('Structure to Name when a name can’t be saved (F981)', () => {
   });
 });
 
-describe('the ID table (F230)', () => {
-  it('keeps the keys in the next row after Tab out of a row that was changed', async () => {
-    const { mode } = await open({ kind: 'section', id: DATA });
-    const row = (n: number): HTMLInputElement => document.querySelector<HTMLInputElement>(`input[aria-label="ID for row ${n}"]`)!;
-    row(1).focus();
-    row(1).value = '9z';
-    row(1).dispatchEvent(new Event('change', { bubbles: true }));
-    row(2).focus();
+describe('the ID table (F230; now on the section page\'s ID Table tab)', () => {
+  const idBox = (n: number): HTMLInputElement => document.querySelector<HTMLInputElement>(`input[aria-label="ID for row ${n}"]`)!;
+  const tab = (name: string): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('.si-pagetab')].find((b) => b.textContent === name)!;
+  const defaultIds = (p: { section(id: string): { data: Record<string, unknown> } }): string[] => ((p.section(DATA).data.id_table as unknown[]) ?? []).map(String);
+
+  it('keeps the keys, and what was typed, in the next row while a changed row is saved', async () => {
+    const { p, j, mode } = await open({ kind: 'section', id: DATA });
+    expect(tab('Dashboard').getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('.si-iddlg')).toBeNull();
+    tab('ID Table').click();
+    await tick(10);
+    const was = defaultIds(p);
+    idBox(1).focus();
+    idBox(1).value = '9z';
+    idBox(1).dispatchEvent(new Event('input', { bubbles: true }));
+    idBox(1).dispatchEvent(new Event('change', { bubbles: true }));
+    const two = idBox(2);
+    two.focus();
+    two.value = '3b';
     await mode.saved();
     await tick(30);
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('ID for row 2');
-    expect(document.activeElement?.isConnected).toBe(true);
-    expect(row(1).value).toBe('9z');
+    // (the tab is not drawn again for its own change: the box and what was typed in it stay)
+    expect(document.activeElement).toBe(two);
+    expect(two.value).toBe('3b');
+    expect(defaultIds(p)[0]).toBe('9z');
+    j.settle();
+    expect(j.history(false)).toBe('ID Table');
+    await mode.undo();
+    expect(defaultIds(p)).toEqual(was);
   });
 
-  it('keeps what was typed in that row before the page was drawn again, caret included', async () => {
-    const { mode } = await open({ kind: 'section', id: DATA });
-    const row = (n: number): HTMLInputElement => document.querySelector<HTMLInputElement>(`input[aria-label="ID for row ${n}"]`)!;
-    row(1).focus();
-    row(1).value = '9z';
-    row(1).dispatchEvent(new Event('change', { bubbles: true }));
-    const two = row(2);
-    two.focus();
-    // (typed while the change of row 1 is being saved, before the page is drawn again)
-    two.value = '3b';
-    two.setSelectionRange(1, 1);
-    await mode.saved();
-    await tick(30);
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('ID for row 2');
-    expect(document.activeElement).not.toBe(two);
-    expect((document.activeElement as HTMLInputElement).value).toBe('3b');
-    expect((document.activeElement as HTMLInputElement).selectionStart).toBe(1);
+  it('is locked for a project open read-only', async () => {
+    const proj = await openProject('Example', { readOnly: true });
+    const mode = makeMode();
+    const t = tabOf(proj.p);
+    t.sheetState = { pick: { kind: 'section', id: DATA } };
+    show(mode, t);
+    await tick(60);
+    tab('ID Table').click();
+    await tick(10);
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('.si-iddlg input')];
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(inputs.every((i) => i.disabled)).toBe(true);
+    expect([...document.querySelectorAll<HTMLButtonElement>('.si-iddlg button')].every((b) => b.disabled)).toBe(true);
   });
 
   it('does not give the keys to a button of the page drawn again', async () => {
@@ -320,20 +332,46 @@ describe('Add by DOI (F973)', () => {
   });
 });
 
-describe('the default fields of a Data section (F975)', () => {
-  it('two changes made before the list is drawn again both stay', async () => {
+describe('the default fields of a Data section (F975; now on the Default Fields tab)', () => {
+  it('two changes made one after the other both stay', async () => {
     const { p, mode } = await open({ kind: 'section', id: DATA });
-    const boxes = [...document.querySelectorAll<HTMLInputElement>('.si-fieldrow input[type=checkbox]')];
-    const off = boxes.filter((b) => !b.checked).slice(0, 2);
+    [...document.querySelectorAll<HTMLButtonElement>('.si-pagetab')].find((b) => b.textContent === 'Default Fields')!.click();
+    await tick(10);
+    const before = defaultFieldsOf(p.section(DATA)).filter((e) => e.required).length;
+    const req = (): HTMLInputElement[] => [...document.querySelectorAll<HTMLInputElement>('.si-fieldgrid input[data-part="required"]')];
+    const off = req().filter((b) => !b.checked).slice(0, 2).map((b) => b.getAttribute('aria-label')!);
     expect(off.length).toBe(2);
-    const keysOf = off.map((b) => b.closest('.si-fieldrow')!.textContent);
-    for (const b of off) { b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); }
+    for (const label of off) {
+      const b = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      b.checked = true;
+      b.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     await mode.saved();
     await tick(30);
-    const sec = p.section(DATA);
-    const required = defaultFieldsOf(sec).filter((e) => e.required).length;
-    expect(required).toBe(boxes.filter((b) => b.checked).length);
-    expect(keysOf.length).toBe(2);
+    expect(defaultFieldsOf(p.section(DATA)).filter((e) => e.required).length).toBe(before + 2);
+  });
+});
+
+describe('the General Procedures tab', () => {
+  it('who uses a procedure is one line at the foot, and View Compounds lists them and goes to one', async () => {
+    const { mode } = await open({ kind: 'section', id: DATA });
+    [...document.querySelectorAll<HTMLButtonElement>('.si-pagetab')].find((b) => b.textContent === 'General Procedures')!.click();
+    await tick(10);
+    const gp = document.querySelector<HTMLElement>('.si-gp')!;
+    // (the name, the title and the buttons on the top line; who uses it only at the foot)
+    expect(gp.querySelector('.si-gp-top .si-gp-users')).toBeNull();
+    const foot = gp.lastElementChild as HTMLElement;
+    expect(foot.className).toBe('si-gp-foot');
+    expect(foot.querySelector('.si-gp-users')!.textContent).toMatch(/^Used by /);
+    const view = [...foot.querySelectorAll('button')].find((b) => b.textContent!.startsWith('View Compounds'))!;
+    view.click();
+    await tick(10);
+    const items = [...document.querySelectorAll<HTMLButtonElement>('dialog .si-gp-user')];
+    expect(items.length).toBeGreaterThan(0);
+    items[0].click();
+    await tick(30);
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    expect((mode as unknown as { pick: { kind: string } }).pick.kind).toBe('compound');
   });
 });
 
@@ -420,7 +458,7 @@ describe('the Live Preview after a failed compile (F976)', () => {
     const m = priv(mode);
     m.liveOn = true;
     // (a preview that failed: the state line says so and what is shown is the key of the last good compile)
-    m.live = { el: document.createElement('div'), host: document.createElement('div'), state: document.createElement('div'), empty: document.createElement('div'), view: null, shown: '{"kind":"whole"}' };
+    m.live = { el: document.createElement('div'), host: document.createElement('div'), state: document.createElement('div'), empty: document.createElement('div'), notice: document.createElement('div'), view: null, shown: '{"kind":"whole"}' };
     m.liveTarget = (() => ({ kind: 'whole' })) as never;
     m.liveDirty = false;
     m.pendingOf = (async () => { throw new Error('a file could not be read'); }) as never;

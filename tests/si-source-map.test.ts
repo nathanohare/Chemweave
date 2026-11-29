@@ -148,7 +148,9 @@ describe('text typed where no field is (custom text)', () => {
     // typed after 2a's HRMS sentence and the space after it
     const hrms = first.sources.filter((s) => s.src === compoundSrc(A, 'hrms')).pop()!;
     const anchor = customAnchor(text, first.sources, first.blocks, hrms.end + 1);
-    expect(anchor).toEqual({ node: `compound:${A}`, after: compoundSrc(A, 'hrms'), gap: ' ' });
+    // (afterLen: the HRMS sentence's printed length on the page up to there, all of it)
+    const hrmsLen = first.sources.filter((s) => s.src === compoundSrc(A, 'hrms') && s.end <= hrms.end).reduce((n, s) => n + s.end - s.start, 0);
+    expect(anchor).toEqual({ node: `compound:${A}`, after: compoundSrc(A, 'hrms'), gap: ' ', afterLen: hrmsLen, afterTail: text.slice(Math.max(hrms.start, hrms.end - 16), hrms.end) });
     const typed = 'The ee was not determined. ';
     await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson([{ id: 'k-1', ...anchor, text: typed }]));
     const got = await compile(p);

@@ -54,7 +54,7 @@ export const BUDGETS = {
   'chemistry engine (long chains) / formula, masses and 13C count of a 450-atom chain': 380, // 208
   'chemistry engine (long chains) / 13C symmetry classes of a 1,000-atom chain': 550, // 294
   'slides (100 slides) / save .pptx': 1150, // 314 to 639 (it takes about 320 or about 640 ms from run to run on the same kind of machine)
-  'slides (100 slides) / open .pptx': 3100, // 1688
+  'slides (100 slides) / open .pptx': 900, // 256 on the faster kind (#866, each open parsing with a jsdom window of its own); the other measures there ran 1.3 to 1.9 times faster than in #708, so about 330 to 490 on the slower kind (before #866 it was 1688, every open slowed by the ones before)
   'big drawing (2,000 structures, 14,000 atoms) / save CDXML (2,000 structures)': 1850, // 1007
   'big drawing (2,000 structures, 14,000 atoms) / open CDXML (2,000 structures)': 1350, // 727
   'big drawing (2,000 structures, 14,000 atoms) / edit: move one atom (2,000 structures)': 20, // 0.005 (the floor: under 20 ms is instant)

@@ -250,6 +250,46 @@ describe('the live preview of spectra pages', () => {
     expect(doc.runs.map((r) => r.text).join('')).toContain('Spectra');
   });
 
+  it('numbers the first page of spectra previewed alone, as the compiled SI does (no number only on the cover)', async () => {
+    // (upright spectra: on their side they start a section of their own, which was numbered already)
+    const p = await example({ orientation: 'portrait' });
+    p.settings.page = { ...(p.settings.page as Json ?? {}), number_on_cover: false };
+    const s = p.sections.find((x) => x.type === 'spectra')!;
+    const { DocFile } = await import('../src/document/doc-file');
+    const { hfKeyFor } = await import('../src/document/hf-bodies');
+    // the footer the first page prints: the first page's own (blank) or the usual one, with the page number
+    const first = async (only?: Parameters<typeof compileSi>[2]) => {
+      const pg = new DocFile((await compileSi(p, host(), only)).doc).layout().pages[0];
+      return hfKeyFor(pg.hf, 'footer', pg.starts, pg.n);
+    };
+    // a compound's spectra pages and the Spectra section, each a document of its own: numbered from their first page
+    expect(await first({ kind: 'spectra', id: 'c-26c39a99' })).toBe('footer');
+    expect(await first({ kind: 'section', id: s.id })).toBe('footer');
+    // a compound's data page previewed alone too
+    expect(await first({ kind: 'compound', id: 'c-26c39a99' })).toBe('footer');
+    // the whole SI: its first page is the cover, without a number
+    expect(await first()).toBe('firstFooter');
+    // sideways spectra start a section of their own, numbered from their first page
+    const side = await example({ orientation: 'landscape' });
+    side.settings.page = { ...(side.settings.page as Json ?? {}), number_on_cover: false };
+    const sp = new DocFile((await compileSi(side, host(), { kind: 'spectra', id: 'c-26c39a99' })).doc).layout().pages[0];
+    expect(hfKeyFor(sp.hf, 'footer', sp.starts, sp.n)).toBe('footer');
+  });
+
+  it('counts the pages before the Spectra section without the references printed after it', async () => {
+    // (the example cites references: the compiled SI prints them after the spectra pages)
+    const p = await example();
+    const text = async (only: Parameters<typeof compileSi>[2]) => (await compileSi(p, host(), only)).doc.runs.map((r) => r.text).join('');
+    expect(await text({ kind: 'whole' })).toContain('References');
+    expect(await text({ kind: 'whole', beforeSpectra: true })).not.toContain('References');
+    // a section after the Spectra section prints after its pages too
+    const spectra = p.top.findIndex((x) => x.type === 'spectra');
+    const [first] = p.top.splice(0, 1);
+    p.top.splice(spectra, 0, first);
+    expect(await text({ kind: 'whole', beforeSpectra: true })).not.toContain(first.name);
+    expect(await text({ kind: 'whole' })).toContain(first.name);
+  });
+
   it('shows only the first spectra of a long Spectra section, and says Compile prints them all', async () => {
     const many = Array.from({ length: PREVIEW_SPECTRA }, () => page);
     const p = await example();
@@ -257,8 +297,18 @@ describe('the live preview of spectra pages', () => {
     const prev = await compileSi(p, host({ pdfPages: async () => many }), { kind: 'section', id: s.id });
     expect(spectraPics(Object.values(prev.doc.objects))).toHaveLength(PREVIEW_SPECTRA);
     expect(prev.notes.some((n) => n.includes(`first ${PREVIEW_SPECTRA} spectra; Compile prints them all`))).toBe(true);
+    expect(prev.spectraShown).toBe(PREVIEW_SPECTRA);
     const all = await compileSi(p, host({ pdfPages: async () => many }));
     expect(spectraPics(Object.values(all.doc.objects))).toHaveLength(2 * PREVIEW_SPECTRA);
+    // Preview All Spectra: every spectrum, and nothing said to be left out
+    const every = await compileSi(p, host({ pdfPages: async () => many }), { kind: 'section', id: s.id, all: true });
+    expect(spectraPics(Object.values(every.doc.objects))).toHaveLength(2 * PREVIEW_SPECTRA);
+    expect(every.spectraShown).toBeUndefined();
+    expect(every.notes.some((n) => n.includes('Compile prints them all'))).toBe(false);
+    // one PDF longer than the preview's first spectra: cut at them, and said
+    const one = await compileSi(p, host({ pdfPages: async () => Array.from({ length: PREVIEW_SPECTRA + 3 }, () => page) }), { kind: 'section', id: s.id });
+    expect(spectraPics(Object.values(one.doc.objects))).toHaveLength(PREVIEW_SPECTRA);
+    expect(one.spectraShown).toBe(PREVIEW_SPECTRA);
   });
 });
 

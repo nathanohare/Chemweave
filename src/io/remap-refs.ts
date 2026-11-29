@@ -130,3 +130,47 @@ export function remapRefs(kind: RefKind, o: Record<string, unknown>, idOf: IdOf)
     if (v === undefined) delete o[f]; else o[f] = v;
   }
 }
+
+/**
+ * Ids far above any a drawing has (2^40, still a whole number exactly): a slide saved here is read
+ * with its things numbered from here, so the ids its tags keep (the ids things were saved with,
+ * and what fields kept as saved name) can't be taken for ids given while reading. Once the slide
+ * is read, followIds gives each thing its id for good.
+ */
+export const READING_IDS = 2 ** 40;
+
+const plainObject = (v: unknown): v is Record<string, unknown> => {
+  if (!v || typeof v !== 'object') return false;
+  const p = Object.getPrototypeOf(v);
+  return p === Object.prototype || p === null;
+};
+
+/**
+ * A value (a slide's contents, its animations) with every id given while reading (READING_IDS and
+ * up) that `back` has a new id for put in its place, at any depth: as a number, as a key, and in
+ * a list as a step's role ("a", "c" or "s" and the id; not text, which is never a list's own
+ * string). Ids below READING_IDS (as saved) are left as they are, and so are values other than
+ * arrays and plain objects (a picture's bytes).
+ */
+export function followIds<T>(v: T, back: ReadonlyMap<number, number>): T {
+  const num = (n: number) => (n >= READING_IDS ? back.get(n) ?? n : n);
+  const str = (t: string) => {
+    const m = /^([a-z])(\d{13,16})$/.exec(t);
+    const n = m ? Number(m[2]) : NaN;
+    return m && n >= READING_IDS && back.has(n) ? m[1] + back.get(n) : t;
+  };
+  const walk = (x: unknown): unknown => {
+    if (typeof x === 'number') return num(x);
+    if (Array.isArray(x)) return x.map((y) => (typeof y === 'string' && y.length <= 17 ? str(y) : walk(y)));
+    if (!plainObject(x)) return x;
+    const out: Record<string, unknown> = {};
+    for (const [k, y] of Object.entries(x)) {
+      const key = /^\d{13,16}$/.test(k) && back.has(Number(k)) ? String(back.get(Number(k))) : k;
+      // (a key read from a file as "__proto__" stays a key)
+      if (key === '__proto__') Object.defineProperty(out, key, { value: walk(y), enumerable: true, writable: true, configurable: true });
+      else out[key] = walk(y);
+    }
+    return out;
+  };
+  return walk(v) as T;
+}

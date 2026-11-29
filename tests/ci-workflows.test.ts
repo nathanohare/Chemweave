@@ -10,8 +10,9 @@
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error a plain JavaScript script
 import { parseArgs, run } from '../scripts/retry.mjs';
-import { readFileSync, readdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 
 const DIR = '.github/workflows';
@@ -29,6 +30,7 @@ const NOT_RETRIED: { file: string; match: RegExp; why: string }[] = [
   { file: '*', match: /gh release create\b/, why: 'a create that fails part way can leave the release behind, and creating the same tag again then fails anyway; re-run the job' },
   { file: '*', match: /gh release view\b/, why: 'asks whether a release exists: "no" is a non-zero exit, so trying again would only wait' },
   { file: 'ci.yml', match: /curl -sf http:\/\/localhost/, why: 'the app served on this runner, not an outside service; the loop already waits for it' },
+  { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again' },
   { file: 'ci.yml', match: /gh api\b/, why: 'pull-request checks: a failure shows on the pull request at once and is re-run there (the first call runs before the checkout)' },
 ];
 
@@ -134,6 +136,95 @@ describe('main-only workflows are tried on their pull request without publishing
     const src = text('workflow-lint.yml');
     expect(src).toContain("paths: ['.github/workflows/**']");
     expect(src).toMatch(/uses: docker:\/\/rhysd\/actionlint:\d+\.\d+\.\d+/);
+  });
+});
+
+// a POSIX shell runs the step's script; skipped on Windows, where CI never runs it
+describe.skipIf(process.platform === 'win32')('only staging merges into main (main-from-staging.yml)', () => {
+  const src = text('main-from-staging.yml');
+  // the script of the step named "Only staging merges into main": the lines under its "run: |"
+  const lines = src.split('\n');
+  const step = lines.findIndex((l) => /^\s+- name: Only staging merges into main$/.test(l));
+  const at = lines.findIndex((l, i) => i > step && /^\s+run: \|$/.test(l));
+  const indent = lines[at + 1].match(/^\s*/)![0].length;
+  const body: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (l.trim() && l.match(/^\s*/)![0].length < indent) break;
+    body.push(l.slice(indent));
+  }
+  const script = body.join('\n');
+
+  /** Runs the step's script with a stand-in `gh` that logs each call; the move and the comment
+   * exit with `patch` and `comment`. */
+  function check(env: Record<string, string>, patch = 0, comment = 0) {
+    const dir = mkdtempSync(join(tmpdir(), 'main-from-staging-'));
+    const log = join(dir, 'calls.log');
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in *PATCH*) exit ${patch};; *comments*) exit ${comment};; esac\n`, { mode: 0o755 });
+    const r = spawnSync('bash', ['-e', '-c', script], {
+      env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app', GITHUB_RUN_ATTEMPT: '1', PR: '7', HEAD_REPO: 'owner/app', ...env },
+      encoding: 'utf8',
+    });
+    let calls = '';
+    try { calls = readFileSync(log, 'utf8'); } catch { /* no calls */ }
+    rmSync(dir, { recursive: true, force: true });
+    return { code: r.status, out: r.stdout, calls };
+  }
+
+  it('is a required-check-shaped job on pull requests into main', () => {
+    expect(src).toMatch(/pull_request:\n\s+branches: \[main\]\n(\s+#.*\n)*\s+types: \[opened, reopened, synchronize, edited\]/);
+    // the ruleset on main requires the check by this name
+    expect(src).toMatch(/\n    name: staging only\n/);
+    expect(src).toMatch(/\n      pull-requests: write\b/);
+    expect(src).toMatch(/\n      GH_TOKEN: \$\{\{ github\.token \}\}\n/);
+    // an edit just after opening must not cancel the run that moves the pull request
+    expect(src).toMatch(/cancel-in-progress: false/);
+    // nothing from the pull request runs, and its branch name reaches the script through env only
+    expect(src).not.toMatch(/actions\/checkout/);
+    expect(script).not.toContain('${{');
+  });
+
+  it('passes a pull request from this repository\'s staging, with no calls', () => {
+    for (const ACTION of ['opened', 'reopened', 'synchronize', 'edited']) {
+      const r = check({ HEAD_REF: 'staging', ACTION });
+      expect(r.code, ACTION).toBe(0);
+      expect(r.calls, ACTION).toBe('');
+    }
+  });
+
+  it('fails a staging branch from a fork, or with no repository, without trying to move it', () => {
+    for (const HEAD_REPO of ['someone/app', '']) {
+      const r = check({ HEAD_REF: 'staging', HEAD_REPO, ACTION: 'opened' });
+      expect(r.code, HEAD_REPO).toBe(1);
+      expect(r.calls, HEAD_REPO).toBe('');
+    }
+    expect(check({ HEAD_REF: 'staging', HEAD_REPO: 'someone/app', ACTION: 'opened' }).out).toContain('someone/app:staging');
+  });
+
+  it('moves a newly opened pull request from another branch to staging, comments, and passes', () => {
+    const r = check({ HEAD_REF: 'feature', ACTION: 'opened' });
+    expect(r.code).toBe(0);
+    expect(r.calls).toMatch(/api -X PATCH repos\/owner\/app\/pulls\/7 -f base=staging/);
+    expect(r.calls).toMatch(/repos\/owner\/app\/issues\/7\/comments/);
+  });
+
+  it('still passes once moved when the comment fails', () => {
+    const r = check({ HEAD_REF: 'feature', ACTION: 'opened' }, 0, 1);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('could not be posted');
+  });
+
+  it('stays red when the move is refused', () => {
+    const r = check({ HEAD_REF: 'feature', ACTION: 'opened' }, 1);
+    expect(r.code).toBe(1);
+    expect(r.calls).not.toMatch(/comments/);
+  });
+
+  it('leaves the base alone on a reopen, a re-run, an edit or a push, and fails, so the merge needs the bypass box', () => {
+    for (const [ACTION, GITHUB_RUN_ATTEMPT] of [['reopened', '1'], ['opened', '2'], ['edited', '1'], ['synchronize', '1']]) {
+      const r = check({ HEAD_REF: 'feature', ACTION, GITHUB_RUN_ATTEMPT });
+      expect(r.code, `${ACTION} ${GITHUB_RUN_ATTEMPT}`).toBe(1);
+      expect(r.calls, `${ACTION} ${GITHUB_RUN_ATTEMPT}`).toBe('');
+    }
   });
 });
 

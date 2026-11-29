@@ -14,7 +14,7 @@ import { DocBuilder, headingId } from '../io/doc-build';
 import { OBJECT_CHAR, paraFromStyle, styleOf, type DocObject, type DocText, type NamedStyle } from '../document/document';
 import { citeSuper, formatOf } from '../document/references';
 import type { Reference, RefType } from '../document/references';
-import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TextRun } from '../model';
+import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { RunStyle } from '../richtext';
 import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
@@ -47,7 +47,7 @@ import { TITLE_SRC, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type Sou
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile } from './preview-format';
-import { siTableData } from './table-format';
+import { columnWidthsCm, fitColumnWidths, PT_PER_CM, siTableData, tableFormat, type CellWidthRange } from './table-format';
 import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
 import { figureFrame, figureKey, floatOf as placedFloat, placementOf, structureKey, type Placement } from './placement';
@@ -72,6 +72,12 @@ export interface CompileHost {
   contentBox?(src: string): Promise<Crop | null>;
   /** Where a picture has ink, for a structure box placed on blank paper (auto placement); without it, such a box goes above the spectrum. */
   inkMap?(src: string): Promise<InkMap | null>;
+  /**
+   * How wide each cell of a table can be (its text on one line, and its widest word or picture),
+   * measured as the document lays it out (document/fit-columns.ts): what AutoFit to Contents
+   * shares the text's width out by. Without it, a table fitting its text keeps even shares.
+   */
+  cellWidths?(doc: DocText, tables: TableData[]): Promise<((CellWidthRange | null)[][] | null)[] | null>;
   /** How far along the compile is (Compile's progress window): `done` of `total` compounds, then spectra. A rejection stops the compile. */
   progress?(done: number, total: number, text: string): Promise<void>;
 }
@@ -89,11 +95,18 @@ export interface CompiledSi {
   custom: PlacedCustom[];
   /** Things to know about the result (left out, missing, printed as "??"), in plain words. */
   notes: string[];
+  /** The live preview of the Spectra section shows only its first spectra, this many (Preview All Spectra shows them all). */
+  spectraShown?: number;
   /** What a manuscript can point at: each compound, table, figure and scheme, in the order printed. */
   targets: SiTarget[];
   /** Each compound's structure in the document (its object), for the Live Preview to pick it and change where it goes. */
   structures: SiStructureRef[];
+  /** Each of the SI's own tables in the document (its object), with the folder and id of its file: the Live Preview's column borders are dragged to its widths. */
+  tables: SiTableRef[];
 }
+
+/** A table of a section's (tables/<id>.json in its folder) as an object of the compiled document. */
+export interface SiTableRef { obj: number; folder: string; id: string }
 
 /** A compound's structure in the compiled SI: the document's object showing it. */
 export interface SiStructureRef {
@@ -233,6 +246,10 @@ interface UndrawnPlace { owner: string; field: string; file: string }
 
 class Compiler {
   readonly b = new DocBuilder();
+  /** The SI's tables that fit their text (AutoFit to Contents): their objects, the widths typed for their columns (points) and the text's width they are set in. */
+  readonly fits: { obj: number; typed: (number | null)[]; textW: number; stretch?: boolean }[] = [];
+  /** The SI's own tables, as the document has them (CompiledSi.tables). */
+  readonly tables: SiTableRef[] = [];
   /** Project Settings ▸ Styles ▸ Caption: its alignment and space after win over the captions' own (a figure's own alignment still wins). */
   private captionLook: StyleLooks[string] = {};
   /** The width and height of the text on an upright page (the page's less its margins). */
@@ -261,6 +278,8 @@ class Compiler {
   private facts = new Map<string, MolFacts | null>();
   private texts = new Map<string, string>();
   private cited = false;
+  /** The references list left out (the live preview's count of the pages before the Spectra section). */
+  private noReferences = false;
   /** Citations are raised, as the document's citation style (ACS) has them. */
   private readonly citeSup = citeSuper(formatOf({}));
 
@@ -323,6 +342,10 @@ class Compiler {
   private spectraDone = false;
   /** Compiling one page for the live preview (PDFs show their first page). */
   private preview = false;
+  /** The live preview of the whole Spectra section shows every spectrum (Preview All Spectra), not only its first. */
+  private allSpectra = false;
+  /** The live preview of the Spectra section left spectra out: the number it shows (it stops at the file that reaches PREVIEW_SPECTRA). */
+  spectraShown: number | undefined;
   /** Compiling the whole SI for the live preview (every page of a PDF, as Compile prints it). */
   private whole = false;
 
@@ -790,7 +813,14 @@ class Compiler {
       kind: 'table',
       table: { ...shape, rows: cells, size: 10 },
     };
-    this.b.table(table, this.full({ align: align ?? 'center' }));
+    const obj = this.b.table(table, this.full({ align: align ?? 'center' }));
+    if (owner) this.tables.push({ obj, folder: owner.folder, id });
+    // (fitting its text: its columns AutoFit to Contents once the whole document is made, the typed ones kept)
+    // (the typed widths as the table prints them: shrunk to the text with SI Assistant's fit_width)
+    const typed = columnWidthsCm(data, nCols).map((w, k) => (w === null ? null : shape.cols[k] ?? w * PT_PER_CM));
+    if (shape.autofit) this.fits.push({ obj, typed, textW: this.textW });
+    // (AutoFit to Window with no widths typed: fitted to the text first, then stretched to the text's width, as Word does)
+    else if (tableFormat(data).fit === 'window' && typed.every((w) => w === null)) this.fits.push({ obj, typed, textW: this.textW, stretch: true });
     const notes = list(data.footnotes).map(str).filter((n) => n.trim());
     notes.forEach((n, i) => {
       const ps: ParaStyle = { align: 'left', spaceAfter: i === notes.length - 1 ? 12 : 0, ...(i < notes.length - 1 ? { keepNext: true } : {}) };
@@ -1259,7 +1289,7 @@ class Compiler {
     const files = this.host.progress && !this.preview ? compounds.reduce((n, c) => n + spectrumItems(c).filter(([, i]) => partText(i.file)).length, 0) : 0;
     let read = 0;
     // (the live preview of the whole section: its first spectra only, each read and measured again at every change)
-    const cap = this.preview && !only ? PREVIEW_SPECTRA : Infinity;
+    const cap = this.preview && !only && !this.allSpectra ? PREVIEW_SPECTRA : Infinity;
     let skipped = false;
     for (const c of compounds) {
       for (const [key, item] of spectrumItems(c)) {
@@ -1284,9 +1314,12 @@ class Compiler {
           pages = [{ src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}) }];
         }
         // (a page that could not be drawn is a box saying so, the pages after it keeping their numbers and settings)
+        // (the live preview of the whole section stops at its first spectra: a long PDF's later pages too)
+        if (entries.length + pages.length > cap) { pages = pages.slice(0, cap - entries.length); skipped = true; }
         pages.forEach((page, i) => entries.push({ c, item, page, pageNo: i + 1, eff: effective(defaults, item, String(i + 1)) }));
       }
     }
+    if (skipped) this.spectraShown = entries.length;
     if (skipped) this.notes.push(`${name}: the live preview shows the first ${entries.length} spectra; Compile prints them all.`);
     // pages: a spectrum that needs another layout (number to a page, orientation) starts a new page
     const pages: { orientation: SpectrumLayout['orientation']; per: number; slots: Entry[] }[] = [];
@@ -1525,7 +1558,7 @@ class Compiler {
   }
 
   private references(): void {
-    if (!this.cited) return;
+    if (!this.cited || this.noReferences) return;
     this.para([R('References')], { style: this.headingStyle(1, this.lists.references), pageBreak: true }, 'References');
     this.b.object({ kind: 'bib' });
     this.b.endPara(this.full({}));
@@ -1533,7 +1566,7 @@ class Compiler {
 
   // -------------------------------------------------------------- the whole
 
-  /** One page of the project alone (the live preview), without spectra or the references list; page numbers are placeholders. */
+  /** One page of the project alone (the live preview), or the whole SI without its Spectra section. */
   private async buildOnly(only: SiPreviewTarget): Promise<void> {
     const p = this.p;
     if (only.kind === 'whole') {
@@ -1541,6 +1574,19 @@ class Compiler {
       this.whole = true;
       this.excluded.add('spectra');
       this.spectraDone = true;
+      if (only.beforeSpectra) {
+        // (what prints after the Spectra section left out: the sections after it, and the references)
+        let after = false;
+        const walk = (list: readonly SiSection[]): void => {
+          for (const x of list) {
+            if (after) { this.excluded.add(x.id); continue; }
+            if (x.type === 'spectra') { after = true; continue; }
+            walk(x.children);
+          }
+        };
+        walk(p.top);
+        this.noReferences = true;
+      }
       await this.buildAll();
     } else if (only.kind === 'front') {
       if (this.included('cover')) await this.cover();
@@ -1619,6 +1665,7 @@ class Compiler {
 
   async build(only?: SiPreviewTarget): Promise<DocText> {
     this.preview = !!only;
+    this.allSpectra = only?.kind === 'section' && !!only.all;
     this.progressTotal = this.printedCompounds(only).length;
     await this.prepare(this.printedCompounds(only));
     if (only) await this.buildOnly(only);
@@ -1629,7 +1676,11 @@ class Compiler {
     }
     const title = str(this.p.settings.title);
     const p = this.b.doc.page;
-    const { hf, format } = this.pageLines(p.w - p.left - p.right);
+    // (a page previewed alone, such as a compound's spectra or the Spectra section, is a document of
+    // its own whose first page is not the cover: numbered like every page after it, as it prints in
+    // the compiled SI; undefined, not false, leaves the cover to the project's setting)
+    const alone = !!only && only.kind !== 'whole' && only.kind !== 'front';
+    const { hf, format } = this.pageLines(p.w - p.left - p.right, alone || undefined);
     // (the live preview keeps the links to pages it leaves out, so it shows them as they print)
     const finish = this.preview ? (t: DocText): DocText => t : (t: DocText): DocText => dropDeadLinks(t, this.linkLook);
     return finish(firstSectionOnDoc(this.b.finish({
@@ -1764,7 +1815,7 @@ export async function objectLabelSets(p: SiProject): Promise<{ labels: Map<strin
 /** Compile an SI project into a document. */
 /** What the live preview shows: the front matter (cover and General Information), a section, a scheme page or a compound. */
 /** What the live preview shows: the front pages, a section, a scheme page, a compound, or a compound's spectra pages ('spectra', by the compound's id). */
-export type SiPreviewTarget = { kind: 'front' } | { kind: 'whole' } | { kind: 'section' | 'scheme' | 'compound' | 'spectra'; id: string };
+export type SiPreviewTarget = { kind: 'front' } | { kind: 'whole'; /** only what prints before the Spectra section (its pages are numbered on from it) */ beforeSpectra?: boolean } | { kind: 'section' | 'scheme' | 'compound' | 'spectra'; id: string; /** the Spectra section: every spectrum, not only the first (Preview All Spectra) */ all?: boolean };
 
 /** How many pages the Spectra section prints before compound `id`'s spectra (see Compiler.spectraPagesBefore). */
 export async function spectraPagesBefore(p: SiProject, host: CompileHost, id: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>): Promise<number> {
@@ -1793,7 +1844,20 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
   const looks = fmt.items;
   const formatted = looks.length ? applyPreviewFormats(put.doc, put.sources, put.blocks, looks) : put.doc;
   const done = options.flagComments ? addFlagComments(formatted, put.sources, put.blocks, p) : formatted;
-  return { doc: done, notes: [...new Set(c.notes)], targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures };
+  // the tables that fit their text: each column as its cells need, in the text's width (AutoFit to
+  // Contents), measured last, with what was typed and formatted in the Live Preview in their cells
+  const fitted = host.cellWidths ? c.fits.filter((f) => done.objects[f.obj]?.kind === 'table') : [];
+  const ranges = fitted.length ? await host.cellWidths!(done, fitted.map((f) => (done.objects[f.obj] as Extract<DocObject, { kind: 'table' }>).table)) : null;
+  if (ranges) done.objects = { ...done.objects };
+  fitted.forEach((f, i) => {
+    const o = done.objects[f.obj] as Extract<DocObject, { kind: 'table' }>;
+    if (!ranges?.[i]) return;
+    let cols = fitColumnWidths(ranges[i], o.table.cols.length, f.textW, f.typed);
+    const sum = cols.reduce((a, b) => a + b, 0);
+    if (f.stretch && sum > 0) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
+    done.objects[f.obj] = { ...o, table: { ...o.table, cols } };
+  });
+  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables };
 }
 
 

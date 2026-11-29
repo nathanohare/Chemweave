@@ -78,10 +78,43 @@ describe('CDXML sampler', () => {
     console.log(`CDXML sampler: ${first.stats.atoms} atoms, ${first.stats.bonds} bonds, ${first.stats.captions} captions, ${first.stats.arrows} arrows, ${first.stats.shapes} shapes`);
     console.log(`  not shown on opening: ${JSON.stringify(skipped)}`);
     console.log(`  element and attribute names a CDXML save drops (${drop.length}): ${drop.join(', ')}`);
-    // a table's borders keep their line types (Dashed, Bold), which this program doesn't draw
-    expect(drop).not.toContain('border@LineType');
+    // nothing is dropped (a table's borders keep their line types, which this program doesn't draw;
+    // a polymer bracket pair keeps its SRU label)
+    expect(drop).toEqual([]);
     // saved again as it was read, the same file: table cells keep their ids, and every object its place in the drawing order
     const second = writeCdxml(again.doc, { name: 'cdxml-sampler.cdxml' });
+    expect(second).toBe(out);
+  });
+
+  it('keeps what ChemDraw adds when it saves the sampler again, and a second save is the same', () => {
+    // what ChemDraw 25 changed when it saved this sampler (seen in a re-save of the sampler itself):
+    // the drawing order numbered its own way, the document's page settings copied onto every table
+    // cell, its notes on each cell's text, its stereo marks (AS, BS) on every atom and bond, and an empty
+    // step of its own on the page
+    let k = 0;
+    const re = xml
+      .replace(/ Z="(\d+)"/g, (_m, z: string) => ` Z="${Number(z) * 7 + 3}"`)
+      .replace(/<table([\s\S]*?)<\/table>/g, (tb: string) => tb
+        .replace(/<page /g, '<page Width="3240" Height="2160" Header="Sampler header" DrawingSpace="poster" ')
+        .replace(/(<border [^>]*\/>)<t /g, (_m, bd: string) => `${bd}<t Z="${++k}" Warning="Chemical Interpretation is not possible for this label" CaptionLineHeight="variable" `)
+        .replace(/<n /g, '<n AS="N" ')
+        .replace(/<b /g, '<b BS="N" '))
+      .replace(/<\/page>\s*<\/CDXML>/, '<step id="99999"/></page></CDXML>');
+    expect(re).not.toBe(xml);
+    expect(k).toBeGreaterThan(0);
+    const first = readCdxml(re);
+    // (a change, so the save writes the drawing again rather than keeping the file as read)
+    first.doc.edit('add', () => { first.doc.addAtom(5000, 5000, 6); });
+    const out = writeCdxml(first.doc, { name: 'cdxml-sampler.cdxml' });
+    const drop = lost(names(parse(re)), names(parse(out)));
+    expect(drop).toEqual([]);
+    const count = (t: string, r: RegExp) => t.match(r)?.length ?? 0;
+    for (const r of [/<page [^>]*Header=/g, /<t [^>]*Warning=/g, /<n [^>]*AS="N"/g, /<b [^>]*BS="N"/g, /<step /g]) expect(count(out, r), String(r)).toBe(count(re, r));
+    // the table keeps its rows as tall as ChemDraw made them, so the structures in its cells stay in them
+    const tableBox = (t: string) => nums(/<table [^>]*BoundingBox="([^"]+)"/.exec(t)![1]);
+    expect(tableBox(out)).toBe(tableBox(re));
+    expect(count(/<table[\s\S]*?<\/table>/.exec(out)![0], /<fragment /g)).toBe(2);
+    const second = writeCdxml(readCdxml(out).doc, { name: 'cdxml-sampler.cdxml' });
     expect(second).toBe(out);
   });
 
@@ -101,8 +134,9 @@ describe('CDXML sampler', () => {
       'objecttag@Tracking', 'objecttag@Persistent', 'page@PageDefinition', 'templategrid@NumRows', 'sequence@SequenceIdentifier', 'crossreference@CrossReferenceSequence'];
     expect(kept.filter((k) => drop.includes(k))).toEqual([]);
     // TLC plates, lanes and spots, and spectra come back attribute for attribute, with a spectrum's data
+    // (a Show setting that is off is left out of CDX, as ChemDraw does: no means not there)
     const of = (x: Document) => ['tlcplate', 'tlclane', 'tlcspot', 'spectrum'].flatMap((n) => Array.from(x.getElementsByTagName(n)))
-      .map((e) => `${e.nodeName} ${Array.from(e.attributes).map((a) => `${a.name}=${Number.isFinite(Number(a.value)) && a.value.trim() ? Number(a.value) : a.value}`).sort().join(' ')} ${e.nodeName === 'spectrum' ? nums(e.textContent ?? '') : ''}`);
+      .map((e) => `${e.nodeName} ${Array.from(e.attributes).filter((a) => a.value !== 'no').map((a) => `${a.name}=${Number.isFinite(Number(a.value)) && a.value.trim() ? Number(a.value) : a.value}`).sort().join(' ')} ${e.nodeName === 'spectrum' ? nums(e.textContent ?? '') : ''}`);
     expect(of(d)).toEqual(of(doc));
   });
 });

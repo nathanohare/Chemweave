@@ -1,0 +1,1 @@
+Fixed: SI Project: picking a table or figure on the SI page scrolls the Live Preview to it, and Synchronous Scrolling follows the tables and figures under a section's text instead of staying at the section's top.

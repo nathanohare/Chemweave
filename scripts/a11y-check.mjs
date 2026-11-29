@@ -1,5 +1,5 @@
-// The accessibility check (standing rule R10), run by the browser smoke test on every pull request
-// and on its own: axe (axe-core, WCAG 2.0 and 2.1 A and AA rules) on each kind of tab, an open
+// The accessibility check (standing rule R10), run by the browser smoke test on the pull request
+// from staging into main, and on its own: axe (axe-core, WCAG 2.0 and 2.1 A and AA rules) on each kind of tab, an open
 // menu and an open window, in the Light and Dark Gray looks, and on every ribbon tab and a
 // right-click menu in the Light look; then a keyboard-only walk: the menu
 // bar (F10, arrows, Esc), the toolbox (reached and used with Tab and Enter) and a window (focus goes

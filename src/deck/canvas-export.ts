@@ -30,6 +30,8 @@ export interface SplitSlide {
   layout: LayoutId;
   doc: Doc;
   notes: string;
+  /** Its notes as the file read had them (left off the slides after the first, which have no notes). */
+  notesKept?: unknown;
   transition?: Transition;
   anims?: Anim[];
   comments?: unknown[];
@@ -292,7 +294,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
     if (move && prev && move.move === 'fly') {
       const view = viewBetween(prev, k, 0.5, 'fly', size);
       out.push({
-        ...s, id: undefined, notes: '', anims: [], comments: undefined, canvas: undefined,
+        ...s, id: undefined, notes: '', notesKept: undefined, anims: [], comments: undefined, canvas: undefined,
         ...base(view, hiddenAt(parts, segs, j - 1), prev.title === k.title ? k.title : undefined),
         transition: { kind: 'morph', dur: Math.max(0.1, move.dur / 2), advanceAfter: AT_ONCE },
         part: { uid, index: 0, count: 0, via: true },
@@ -305,7 +307,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
     at.push(out.length);
     out.push({
       ...s,
-      ...(j ? { id: undefined, notes: '', comments: undefined } : {}),
+      ...(j ? { id: undefined, notes: '', notesKept: undefined, comments: undefined } : {}),
       ...base(keyRect(k, size), drop, k.title),
       anims: stop.anims,
       transition: trans,

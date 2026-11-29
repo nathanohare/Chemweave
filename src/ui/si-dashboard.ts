@@ -248,7 +248,7 @@ export function dashboardGrid(o: GridOptions): HTMLElement {
   [...head.cells].forEach((h, i) => { const w = widths[(h as HTMLElement).dataset.col!]; if (w) setWidth(table, i, w); });
   if (o.columns) headerDrags(table, o.columns);
   wrap.append(table);
-  return wrap;
+  return withTopScrollbar(wrap, table);
 }
 
 /** A Data section's dashboard card: its summary line over its grid. */
@@ -261,6 +261,67 @@ export function sectionDashboard(o: GridOptions, waiting: boolean): HTMLElement 
   card.append(head, dashboardGrid(o));
   if (waiting) card.append(el('p', 'muted si-note', 'Still reading some structures…'));
   return card;
+}
+
+/**
+ * The grid with a second sideways scroll bar over it: the grid is as tall as its rows, so its own
+ * scroll bar is at its foot, often far below. The two move together; the top one shows only
+ * while the grid is wider than its box.
+ */
+export function withTopScrollbar(wrap: HTMLElement, table: HTMLElement): HTMLElement {
+  const box = el('div', 'si-dash-box');
+  const top = el('div', 'si-dash-topbar');
+  const inner = el('div');
+  top.append(inner);
+  top.setAttribute('aria-hidden', 'true');
+  // (the grid's own scroll bar is the one for the keys)
+  top.tabIndex = -1;
+  box.append(top, wrap);
+  const size = (): void => {
+    const over = table.offsetWidth > wrap.clientWidth + 1;
+    const was = top.hidden;
+    top.hidden = !over;
+    // (the same scroll range as the grid's: its box has a border the bar has not)
+    inner.style.width = `${wrap.scrollWidth + Math.max(0, top.clientWidth - wrap.clientWidth)}px`;
+    // (the grid moved down or up by the bar: its column headers are pinned again)
+    const page = box.closest<HTMLElement>('.si-page');
+    if (was !== top.hidden && page) pinDashHeads(page);
+  };
+  // (each follows the other; a value already there sends no scroll back, so they never loop, and a
+  // move held at either end, or a fraction of a pixel under scaling, swallows nothing)
+  const follow = (a: HTMLElement, b: HTMLElement): void => a.addEventListener('scroll', () => {
+    if (Math.abs(b.scrollLeft - a.scrollLeft) > 1) b.scrollLeft = a.scrollLeft;
+  }, { passive: true });
+  follow(top, wrap);
+  follow(wrap, top);
+  top.hidden = true;
+  if (typeof ResizeObserver !== 'undefined') {
+    // (let go once the grid is drawn again: the old one is out of the page)
+    const ro = new ResizeObserver(() => { if (!box.isConnected) { ro.disconnect(); return; } size(); });
+    ro.observe(table);
+    ro.observe(wrap);
+  }
+  return box;
+}
+
+/**
+ * Keep the column headers of the dashboards in `scroller` in sight while it scrolls: a grid is
+ * as tall as its rows (the page scrolls, not the grid), so its headers can't simply stick to the
+ * top of their own box; they are moved down with the page instead, until the grid's end.
+ */
+export function pinDashHeads(scroller: HTMLElement): void {
+  const tables = scroller.querySelectorAll<HTMLTableElement>('table.si-dash');
+  // (most pages have no dashboard: no layout is read for them)
+  if (!tables.length) return;
+  const top = scroller.getBoundingClientRect().top;
+  for (const table of tables) {
+    const row = table.tHead?.rows[0];
+    if (!row) continue;
+    const r = table.getBoundingClientRect();
+    const off = Math.round(Math.max(0, Math.min(top - r.top, r.height - row.offsetHeight * 2)));
+    const t = off ? `translateY(${off}px)` : '';
+    for (const th of row.cells) if (th.style.transform !== t) th.style.transform = t;
+  }
 }
 
 function bar(pct: number): HTMLElement {

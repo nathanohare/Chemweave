@@ -2,7 +2,7 @@
 // scrolled to (source-map.ts readingLine, pageToFollow). The blocks are made up here, as the
 // compile makes them: a page's stretch of the compiled SI, a compound's inside its section's.
 import { describe, it, expect } from 'vitest';
-import { pageToFollow, readingLine, type SourceBlock } from '../src/si/source-map';
+import { markedPara, pageToFollow, readingLine, type SourceBlock } from '../src/si/source-map';
 
 const blocks: SourceBlock[] = [
   { start: 0, end: 100, node: 'project' },
@@ -61,5 +61,31 @@ describe('the reading line', () => {
   });
   it('stays a third of the way down when nothing scrolls', () => {
     expect(readingLine(0, 0, 800)).toBe(0.3);
+  });
+});
+
+describe('a table’s or figure’s caption in the preview', () => {
+  // three paragraphs: a section's text, a table's caption (marked) and a figure's caption (marked)
+  const text = 'Some text.\nTable S1. Optimization.\nFigure S1. A scheme.';
+  const paras = [{}, { marks: ['si_t_1'] }, { marks: ['si_f_1'] }];
+  it('is found by the mark its compile gave it', () => {
+    expect(markedPara(text, paras, 'si_t_1')).toEqual({ start: 11, end: 34 });
+    expect(markedPara(text, paras, 'si_f_1')).toEqual({ start: 35, end: text.length });
+  });
+  it('is kept to the page chosen when one is given', () => {
+    expect(markedPara(text, paras, 'si_t_1', { start: 0, end: 11 })).toBeNull();
+    expect(markedPara(text, paras, 'si_t_1', { start: 11, end: 60 })).toEqual({ start: 11, end: 34 });
+  });
+  it('takes the one on the page chosen when two paragraphs have the mark', () => {
+    const two = 'A\nTable.\nB\nTable.';
+    const marked = [{}, { marks: ['m'] }, {}, { marks: ['m'] }];
+    expect(markedPara(two, marked, 'm')).toEqual({ start: 2, end: 8 });
+    expect(markedPara(two, marked, 'm', { start: 9, end: 20 })).toEqual({ start: 11, end: 17 });
+  });
+  it('is null when nothing has the mark', () => {
+    expect(markedPara(text, paras, 'si_missing')).toBeNull();
+  });
+  it('spans at least one character for an empty marked paragraph', () => {
+    expect(markedPara('a\n\nb', [{}, { marks: ['m'] }, {}], 'm')).toEqual({ start: 2, end: 3 });
   });
 });

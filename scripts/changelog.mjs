@@ -13,7 +13,8 @@
 //   node scripts/changelog.mjs write [<version>]
 //     Makes CHANGELOG.md again: every change file under the version it was first published in
 //     (one not published yet goes under <version>, the version being published now, or under
-//     "Unreleased" when no version is given), then the history from before change files (changes/history/), with the milestones at the top.
+//     "Unreleased" when no version is given), then the history from before change files
+//     (changes/history/), with any milestones (changes/history/milestones.md) at the top.
 //   node scripts/changelog.mjs push <version> [--dry-run]
 //     After a release: makes CHANGELOG.md on the newest main, with the new version's tag fetched,
 //     and commits and pushes it to main if it changed (run through scripts/retry.mjs).
@@ -124,15 +125,17 @@ export function fitNotes(entries, footer = '', limit = NOTES_LIMIT) {
     }
     return renderEntries(shown) + footer;
   };
+  // (measured in UTF-8 bytes, never fewer than characters however GitHub counts them)
+  const size = (s) => Buffer.byteLength(s, 'utf8');
   let text = render();
-  while (text.length > limit) {
+  while (size(text) > limit) {
     // the longest list gives up entries from its end, as many as cover what is over (each counted
     // by its own length, so no more go than need to; the "more" line's own length is made up next time round)
     const t = TYPES.reduce((a, b) => (kept.get(b).length > kept.get(a).length ? b : a));
     const list = kept.get(t);
     if (!list.length) break;
     let n = 0;
-    for (let freed = 0; n < list.length && freed < text.length - limit; n++) freed += renderEntries([list[list.length - 1 - n]]).length - `### ${t}\n\n`.length + 1;
+    for (let freed = 0; n < list.length && freed < size(text) - limit; n++) freed += size(renderEntries([list[list.length - 1 - n]])) - size(`### ${t}\n\n`) + 1;
     list.length -= Math.max(1, n);
     more.set(t, more.get(t) + Math.max(1, n));
     text = render();
@@ -267,9 +270,10 @@ function notes(version) {
   const shown = [];
   let size = 0;
   for (const t of titles) {
-    if (size + t.length + 3 > NOTES_LIMIT - 60) break;
+    const line = Buffer.byteLength(`- ${t}\n`, 'utf8');
+    if (size + line > NOTES_LIMIT - 60) break;
     shown.push(`- ${t}`);
-    size += t.length + 3;
+    size += line;
   }
   if (shown.length < titles.length) shown.push(`- …and ${titles.length - shown.length} more`);
   return shown.join('\n');
@@ -323,6 +327,23 @@ function write(version) {
   writeFileSync('CHANGELOG.md', text);
 }
 
+/**
+ * Whether HEAD's CHANGELOG.md is exactly main's own, as main had it where HEAD and main last met:
+ * what merging main into staging brings (to settle a conflict on the staging-to-main pull request),
+ * never an edit by hand, which would differ from it. False when there is no main to compare with.
+ */
+function mainsOwnChangelog() {
+  try {
+    const own = git('rev-parse', 'HEAD:CHANGELOG.md');
+    // every place they met (more than one only in a criss-cross history)
+    return lines(git('merge-base', '--all', 'HEAD', 'origin/main')).some((met) => {
+      try { return git('rev-parse', `${met}:CHANGELOG.md`) === own; } catch { return false; }
+    });
+  } catch {
+    return false;
+  }
+}
+
 function check(base, labels = '') {
   const diff = (filter) => lines(git('diff', '--no-renames', '--name-only', ...(filter ? [`--diff-filter=${filter}`] : []), `${base}...HEAD`));
   const files = diff();
@@ -330,7 +351,7 @@ function check(base, labels = '') {
   const touched = changeFiles(diff('AM'));
   const errors = [];
   for (const f of touched) errors.push(...parseChangeFile(readFileSync(f, 'utf8'), f).errors);
-  if (diff('AM').includes('CHANGELOG.md')) errors.push('CHANGELOG.md is made on main each time a version is published; change the files in changes/ instead.');
+  if (diff('AM').includes('CHANGELOG.md') && !mainsOwnChangelog()) errors.push('CHANGELOG.md is made on main each time a version is published; change the files in changes/ instead.');
   // a change file that a release already holds stays (CHANGELOG.md is made from it); one not
   // released yet can still be taken out
   const released = (f) => !!git('log', '--tags=v*', '-1', '--format=%H', '--', f);
@@ -365,7 +386,8 @@ function push(version, dry = false) {
   write('Unreleased');
   if (!git('status', '--porcelain', '--', 'CHANGELOG.md')) { console.log('CHANGELOG.md is already up to date'); return; }
   git('add', 'CHANGELOG.md');
-  git(...BOT, 'commit', '-q', '-m', `Changelog for ${version}`);
+  // [skip ci]: the deploy key's push would otherwise start every workflow that runs on main again
+  git(...BOT, 'commit', '-q', '-m', `Changelog for ${version} [skip ci]`);
   if (dry) { console.log(`Would push CHANGELOG.md for ${version} (a try-out: nothing pushed)`); return; }
   git('push', 'origin', 'HEAD:main');
   console.log(`Pushed CHANGELOG.md for ${version}`);

@@ -168,7 +168,10 @@ export function layoutTable(t: TableData, defaultSize: number, measure: Measure)
     // every cell's first line starts at the top of its row (under its structure, if it has one)
     out.forEach((p, c) => { if (p) p.y = y + padY + above[c] - p.lay.box.y1; });
     cells.push(out);
-    y += h + 2 * padY;
+    // a row given its own height (Word's row height; a ChemDraw table's row as the file had it) is
+    // at least that tall, or exactly that tall
+    const own = t.rowH?.[r];
+    y += own ? (own.exact ? own.h : Math.max(own.h, h + 2 * padY)) : h + 2 * padY;
     // the last row a merged cell covers grows if the rows together are too short for it
     for (const m of tall) if (m.last === r && y - ys[m.r] < m.need) y = ys[m.r] + m.need;
     ys.push(y);

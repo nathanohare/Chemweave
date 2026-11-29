@@ -13,8 +13,9 @@
 //   2. Save keeps what it holds: saved and opened again, it has the same atoms, bonds, text,
 //      arrows and shapes (counts, and the text itself), the same slides, sheets or paragraphs;
 //   3. an Office file keeps the parts Chemweave doesn't use: every part of the original is still in
-//      the saved file, and every part Chemweave does not write itself (pictures, embedded objects,
-//      fonts, custom XML) is byte for byte the same as the real program's;
+//      the saved file (but those OFFICE_MAY_DROP lists, each with its reason), and every part
+//      Chemweave does not write itself (pictures, embedded objects, fonts, custom XML) is byte for
+//      byte the same as the real program's;
 //   4. a CDXML file keeps what ChemDraw wrote: every element and attribute name in the original
 //      (such as <fragment> or <b Display=…>) is still in the saved file, and names now written
 //      fewer times are listed (printed, not failed, since ChemDraw writes some things more than once);
@@ -29,7 +30,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () => { throw new Error('no disk here'); } }));
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, extname } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import { Doc, type Contents } from '../src/model';
@@ -43,6 +44,20 @@ import * as rt from '../src/richtext';
 import { realFilesMissing } from './real-files';
 
 const DIR = process.env.CHEMWEAVE_CORPUS ?? '';
+/**
+ * CHEMWEAVE_CORPUS_LOG=<file>: each file's steps and their times, written as they finish, so a file
+ * that never finishes shows where it stopped.
+ */
+const LOG = process.env.CHEMWEAVE_CORPUS_LOG ?? '';
+const stepper = (name: string) => {
+  let t = performance.now();
+  return (what: string) => {
+    if (!LOG) return;
+    const now = performance.now();
+    appendFileSync(LOG, `${new Date().toISOString()} ${name}: ${what} (${Math.round(now - t)} ms)\n`);
+    t = now;
+  };
+};
 const KINDS = ['.cdxml', '.cdx', '.pptx', '.docx', '.xlsx'];
 
 /** Every file of the kinds above in the folder and the folders inside it. */
@@ -70,13 +85,29 @@ const files = missing || noFolder ? [] : corpusFiles(DIR);
  */
 const REWRITTEN = /^(?:\[Content_Types\]\.xml|_rels\/.*|docProps\/(?:app|core)\.xml|docProps\/thumbnail\.\w+|(?:word|ppt|xl)\/(?:.*\/)?[^/]+\.(?:xml|rels))$/;
 
+/**
+ * Parts of an Office file Chemweave leaves out of its save on purpose, each with its reason.
+ * Add one only with a checked reason (what the part is, and why keeping it would be wrong);
+ * every other part of the original must still be in the save.
+ */
+const OFFICE_MAY_DROP: { part: RegExp; why: string }[] = [
+  { part: /^docProps\/thumbnail\.\w+$/, why: 'the preview picture of the first slide or page, made again for the save' },
+  {
+    part: /^ppt\/changesInfos\/[^/]+\.xml$/,
+    why: "PowerPoint's co-authoring history (who changed which slide in which session): out of date once the deck is changed here, and PowerPoint starts it again",
+  },
+  { part: /^ppt\/revisionInfo\.xml$/, why: "PowerPoint's list of the co-authoring sessions that history refers to, left out with it" },
+];
+
 /** How many times each element and each element@attribute name appears in an XML text. */
 function xmlNames(xml: string): Map<string, number> {
   const out = new Map<string, number>();
   const bump = (k: string) => out.set(k, (out.get(k) ?? 0) + 1);
   for (const m of xml.matchAll(/<([A-Za-z_][\w:.-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>/g)) {
     bump(`<${m[1]}>`);
-    for (const a of m[2].matchAll(/([\w:.-]+)\s*=/g)) bump(`<${m[1]} ${a[1]}>`);
+    // (each value taken whole: a name pattern alone retries at every character of a long value, such
+    // as a picture's hexadecimal data, and never finished on a 5 MB file)
+    for (const a of m[2].matchAll(/([\w:.-]+)\s*=\s*(?:"[^"]*"|'[^']*')/g)) bump(`<${m[1]} ${a[1]}>`);
   }
   return out;
 }
@@ -191,16 +222,22 @@ describe.skipIf(missing)('real-program files (R1)', () => {
       const original = new Uint8Array(readFileSync(file));
       const base = file.replace(/^.*[\\/]/, '');
       const problems: string[] = [];
+      const step = stepper(name);
+      step('starting');
 
       // 1. opens and draws
       const a = await open(original, base);
+      step('opened');
       const before = drawingsOf(a.ws, a.tab);
       problems.push(...drawProblems(before));
+      step('drawn');
 
       // 2. a save keeps what it holds (CDX is saved as CDXML, the way the app saves it by default)
       const saveName = base.replace(/\.cdx$/i, '.cdxml');
       const first = bytesOf((await a.ws.encode(a.tab, saveName)).data);
+      step('saved');
       const b = await open(first, saveName);
+      step('opened again');
       const after = drawingsOf(b.ws, b.tab);
       if (before.length !== after.length) problems.push(`${before.length} drawings before the save, ${after.length} after`);
       before.forEach((c, i) => {
@@ -212,7 +249,7 @@ describe.skipIf(missing)('real-program files (R1)', () => {
       // 3. an Office file's parts are all still there, and the ones Chemweave doesn't write are untouched
       if (isZip(original) && isZip(first)) {
         const zo = unzipSync(original), zf = unzipSync(first);
-        const lost = Object.keys(zo).filter((p) => !zf[p] && !/^docProps\/thumbnail\./.test(p));
+        const lost = Object.keys(zo).filter((p) => !zf[p] && !OFFICE_MAY_DROP.some((d) => d.part.test(p)));
         if (lost.length) problems.push(`parts not kept: ${lost.join(', ')}`);
         const changed = Object.keys(zo).filter((p) => zf[p] && !REWRITTEN.test(p) && (zo[p].length !== zf[p].length || zo[p].some((x, i) => x !== zf[p][i])));
         if (changed.length) problems.push(`parts Chemweave doesn't write that changed (they should come back byte for byte): ${changed.join(', ')}`);
@@ -227,7 +264,9 @@ describe.skipIf(missing)('real-program files (R1)', () => {
       }
 
       // 5. a second save is the same file
+      step('compared');
       const second = bytesOf((await b.ws.encode(b.tab, saveName)).data);
+      step('saved again');
       if (isZip(first)) {
         const z1 = unzipSync(first), z2 = unzipSync(second);
         for (const p of Object.keys(z1)) {
@@ -254,10 +293,27 @@ describe('the corpus comparisons', () => {
     expect(cdxmlDropped(chemdraw, chemdraw)).toEqual({ gone: [], fewer: [] });
   });
 
+  it('counts names in a file with a long value (a picture\'s data) in one pass', () => {
+    // (2 MB of hexadecimal took hours with a pattern that retried at every character)
+    const big = `<CDXML><page><embeddedobject id="1" PNG="${'0A'.repeat(1_000_000)}" Z="2"/></page></CDXML>`;
+    const t = performance.now();
+    const { gone } = cdxmlDropped(big, '<CDXML><page><embeddedobject id="1"/></page></CDXML>');
+    expect(gone).toEqual(['<embeddedobject PNG> (1 in the original)', '<embeddedobject Z> (1 in the original)']);
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
+
   it('expects the parts Chemweave does not write to come back byte for byte', () => {
     for (const p of ['word/document.xml', 'word/_rels/document.xml.rels', 'ppt/slides/slide3.xml', 'xl/worksheets/sheet1.xml', '[Content_Types].xml', 'docProps/core.xml'])
       expect(REWRITTEN.test(p), p).toBe(true);
     for (const p of ['word/media/image1.png', 'ppt/embeddings/oleObject1.bin', 'customXml/item1.xml', 'docProps/custom.xml', 'xl/vbaProject.bin', 'word/fonts/font1.odttf'])
       expect(REWRITTEN.test(p), p).toBe(false);
+  });
+
+  it('lets a save leave out only the parts listed with a reason', () => {
+    const dropped = (p: string) => OFFICE_MAY_DROP.some((d) => d.part.test(p));
+    for (const p of ['docProps/thumbnail.jpeg', 'ppt/changesInfos/changesInfo1.xml', 'ppt/revisionInfo.xml']) expect(dropped(p), p).toBe(true);
+    for (const p of ['ppt/slideLayouts/slideLayout6.xml', 'ppt/notesSlides/notesSlide1.xml', 'ppt/embeddings/oleObject1.bin', 'ppt/commentAuthors.xml', 'word/people.xml', 'xl/revisions/revisionHeaders.xml', 'ppt/changesInfos/x/y.xml'])
+      expect(dropped(p), p).toBe(false);
+    for (const d of OFFICE_MAY_DROP) expect(d.why.length, String(d.part)).toBeGreaterThan(20);
   });
 });
