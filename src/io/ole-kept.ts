@@ -13,6 +13,11 @@ import type { Selection } from '../editor/arrange';
 export interface KeptOle {
   /** The object's part. */
   bin: Uint8Array;
+  /**
+   * The part's name in the file (ppt/embeddings/oleObject5.bin): saved under it again, and once
+   * where two slides showed the same object (as PowerPoint writes a duplicated slide's).
+   */
+  part?: string;
   /** The picture PowerPoint shows, and its file's extension (usually an EMF). */
   picture: Uint8Array;
   pictureExt: string;

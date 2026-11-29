@@ -32,7 +32,7 @@ import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, OLE
 import { extractDrawing } from './clipboard';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
-import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash } from './ooxml';
+import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems } from '../deck/deck';
 import { masterBoxes } from '../deck/master-view';
 import { notesParagraphs, type NotesLook } from '../deck/notes-look';
@@ -783,7 +783,7 @@ class Writer {
     const { pkg, deck } = this;
     const n = deck.slides.length;
     // (a notes master too when notes pages have a look of their own, and a handout master for handouts')
-    const hasNotes = deck.slides.some((s) => s.notes.trim()) || !!deck.master.notesHF || !!deck.master.notesPage;
+    const hasNotes = deck.slides.some(hasNotesPage) || !!deck.master.notesHF || !!deck.master.notesPage;
     const hasHandout = !!deck.master.handout || !!deck.master.notesHF;
     pkg.add('ppt/presentation.xml', '', CT.presentation); // filled in below, once the ids are known
     pkg.relate('', REL.officeDocument, 'ppt/presentation.xml');
@@ -792,7 +792,7 @@ class Writer {
     // the deck's properties (File > Info) as the file had them, brought up to date; a new deck is titled by its name
     pkg.add('docProps/core.xml', corePropsXml(deck.kept?.docProps, { fresh: { title: this.opts.title ?? 'Slides', revision: '1' } }), CT.core);
     const format = deck.size.w === 960 && deck.size.h === 540 ? 'Widescreen' : deck.size.w === 720 && deck.size.h === 540 ? 'On-screen Show (4:3)' : 'Custom';
-    pkg.add('docProps/app.xml', appPropsXml(deck.kept?.docProps, `<PresentationFormat>${format}</PresentationFormat><Slides>${n}</Slides><Notes>${deck.slides.filter((s) => s.notes.trim()).length}</Notes><HiddenSlides>${deck.slides.filter((s) => s.hidden).length}</HiddenSlides>`), CT.app);
+    pkg.add('docProps/app.xml', appPropsXml(deck.kept?.docProps, `<PresentationFormat>${format}</PresentationFormat><Slides>${n}</Slides><Notes>${deck.slides.filter(hasNotesPage).length}</Notes><HiddenSlides>${deck.slides.filter((s) => s.hidden).length}</HiddenSlides>`), CT.app);
 
     const P = 'ppt/presentation.xml';
     const masterRel = pkg.relate(P, REL.slideMaster, 'slideMasters/slideMaster1.xml');
@@ -849,7 +849,7 @@ class Writer {
         pkg.add(`ppt/comments/comment${i + 1}.xml`, cm, COMMENT_CT.comments);
         pkg.relate(path, COMMENT_REL.comments, `../comments/comment${i + 1}.xml`);
       }
-      if (s.notes.trim()) {
+      if (hasNotesPage(s)) {
         const np = `ppt/notesSlides/notesSlide${i + 1}.xml`;
         pkg.add(np, this.notesSlide(s.notes, np, s.notesKept, s.notesLook), CT.notes);
         pkg.relate(np, REL.notesMaster, '../notesMasters/notesMaster1.xml');
@@ -1340,15 +1340,40 @@ class Writer {
     return { svg: new TextDecoder().decode(k.svg), png: k.png, box: { x1: k.frame.x1 + dx, y1: k.frame.y1 + dy, x2: k.frame.x2 + dx, y2: k.frame.y2 + dy } };
   }
 
+  private oleObjects = 0;
+  /** The objects' parts written so far, with what each holds. */
+  private oleParts = new Map<string, Uint8Array>();
+  /** The parts ChemDraw objects from the file had (kept for them, so a new object takes another name). */
+  private oleOwn: Set<string> | null = null;
+
+  /**
+   * The part an object goes in: a ChemDraw object from the file in the part it had there (one
+   * part for slides that showed the same object), a new one in the next part no object from
+   * the file had. Null when the part is written already, for an object it holds.
+   */
+  private olePart(bin: Uint8Array, k?: KeptOle): string | null {
+    this.oleOwn ??= new Set([...(this.deck.oleKept?.values() ?? [])].flatMap((o) => (o.part ? [o.part] : [])));
+    const own = k?.part;
+    if (own && /^ppt\/embeddings\/[^/]+\.bin$/i.test(own)) {
+      const had = this.oleParts.get(own);
+      if (!had) { this.oleParts.set(own, bin); return own; }
+      if (sameBytes(had, bin)) return null;
+    }
+    let part: string;
+    do part = `ppt/embeddings/oleObject${++this.oleObjects}.bin`; while (this.oleOwn.has(part) || this.oleParts.has(part));
+    this.oleParts.set(part, bin);
+    return part;
+  }
+
   /**
    * A ChemDraw object (an OLE object holding the drawing's CDX), as PowerPoint writes one: a
    * double-click in PowerPoint opens it in ChemDraw; until then PowerPoint shows its picture.
    */
-  private oleObjects = 0;
   private chemdrawObject(path: string, cdx: Uint8Array, prog: string, id: number, png: string, svg: string, box: Rect, tags: string, alt?: string, emf?: Uint8Array): string {
-    const part = `ppt/embeddings/oleObject${++this.oleObjects}.bin`;
+    const bin = chemdrawObject(cdx, prog, emf ? { emf, w: box.x2 - box.x1, h: box.y2 - box.y1 } : null);
+    const part = this.olePart(bin)!;
     this.pkg.defaultType('bin', OLE_TYPE);
-    this.pkg.add(part, chemdrawObject(cdx, prog, emf ? { emf, w: box.x2 - box.x1, h: box.y2 - box.y1 } : null));
+    this.pkg.add(part, bin);
     const rid = this.pkg.relate(path, OLE_REL, fromPpt(path, part));
     const w = emu(box.x2 - box.x1), h = emu(box.y2 - box.y1);
     return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Object ${id - 1}"${alt ? ` descr="${xmlAttr(alt)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
@@ -1361,9 +1386,12 @@ class Writer {
 
   /** A ChemDraw object as the file read had it (its object and picture), moved by (dx, dy). */
   private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string): string {
-    const part = `ppt/embeddings/oleObject${++this.oleObjects}.bin`;
-    this.pkg.defaultType('bin', OLE_TYPE);
-    this.pkg.add(part, k.bin);
+    const kept = this.olePart(k.bin, k);
+    const part = kept ?? k.part!;
+    if (kept) {
+      this.pkg.defaultType('bin', OLE_TYPE);
+      this.pkg.add(part, k.bin);
+    }
     const rid = this.pkg.relate(path, OLE_REL, fromPpt(path, part));
     const box = { x1: k.frame.x1 + dx, y1: k.frame.y1 + dy, x2: k.frame.x2 + dx, y2: k.frame.y2 + dy };
     const png = this.addMedia(path, k.picture, k.pictureExt);
@@ -1920,7 +1948,7 @@ class Writer {
 
   /** A slide's notes page: its notes as PowerPoint had them while they are unchanged, else as plain paragraphs. */
   private notesSlide(text: string, path: string, kept?: NotesKept, look?: NotesLook): string {
-    const body = kept && kept.text === text ? kept.xml.replace(/__REL_(\d+)__/g, (_m, n: string) => (kept.rels[Number(n)] ? this.keptRel(path, kept.rels[Number(n)]) : '')) : null;
+    const body = kept && kept.text === text && kept.xml ? kept.xml.replace(/__REL_(\d+)__/g, (_m, n: string) => (kept.rels[Number(n)] ? this.keptRel(path, kept.rels[Number(n)]) : '')) : null;
     const paras = notesParagraphs(text, look).map((p) => {
       const pPr = p.bullet ? '<a:pPr marL="171450" indent="-171450"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>' : '';
       const runs = p.runs.map((r) => {
@@ -1934,6 +1962,14 @@ class Writer {
       `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>` +
       `${body ?? `<p:txBody><a:bodyPr/><a:lstStyle/>${paras}</p:txBody>`}</p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
   }
+}
+
+/**
+ * Whether a slide gets a notes page: it has notes, or it had a notes page in the file read (one
+ * with no notes on it too, as PowerPoint makes when its notes pane is clicked).
+ */
+function hasNotesPage(s: { notes: string; notesKept?: NotesKept }): boolean {
+  return !!s.notes.trim() || !!s.notesKept;
 }
 
 /** One of a design template's shapes, as a plain PowerPoint shape in a slide layout. */

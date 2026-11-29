@@ -444,6 +444,7 @@ class Reader {
     }
     this.slidePaths = slidePaths;
     let slides = slidePaths.map((p) => this.slide(p));
+    this.unusedLayouts();
     this.finishArt();
     // canvas slides saved as a slide for each keyframe, together again
     const joined = joinCanvases(slides, this.partsRead, this.options.edited ?? 'canvas');
@@ -473,6 +474,8 @@ class Reader {
     // PowerPoint 2013 and later keep the guides in presentation.xml (moved there, they are only there)
     const guides = readSlideGuides(root);
     if (guides) view = { ...(view ?? { showGuides: false, snapToGrid: true, grid: 7.2 }), guides };
+    // (PowerPoint's co-authoring history, ppt/changesInfos and ppt/revisionInfo.xml, is left out:
+    // it is out of date once the deck is changed here, and PowerPoint starts it again)
     const kept = readKeptParts(this.r, { main });
     if (!ours && this.tagsLost()) {
       this.warnings.add(this.recovered
@@ -713,6 +716,38 @@ class Reader {
     });
   }
 
+  /** Our layout for each PowerPoint layout the slides use (by its part). */
+  private layoutOf = new Map<string, LayoutId>();
+
+  /**
+   * The master's layouts no slide uses, as layouts of the deck too (Section Header, Comparison,
+   * a second Title and Content…), so that a save still has every layout the template had (for
+   * New Slide here and in PowerPoint). One of the five's kinds is that one of the five while no
+   * slide's layout stands for it (finishArt gives it its artwork).
+   */
+  private unusedLayouts(): void {
+    if (this.ourMaster) return;
+    const five: Record<string, LayoutId> = { title: 'title', obj: 'title-content', twoObj: 'two-content', titleOnly: 'title-only', blank: 'blank' };
+    const taken = new Set(this.layoutOf.values());
+    const rels = this.r.rels(this.master.path);
+    for (const x of kids(kid(this.master.doc.documentElement, 'sldLayoutIdLst'), 'sldLayoutId')) {
+      const part = this.part(rels.get(rAttr(x, 'id') ?? '')?.target ?? null);
+      if (!part || this.layoutOf.has(part.path)) continue;
+      const builtin = five[part.doc.documentElement.getAttribute('type') ?? ''];
+      if (builtin && !taken.has(builtin)) {
+        taken.add(builtin);
+        this.layoutOf.set(part.path, builtin);
+        continue;
+      }
+      // (another layout of one of the five's kinds is a layout of its own, as artLayout makes one)
+      let id = this.customLayout(part, !!builtin);
+      if (!id || id === 'blank') id = this.customLayout(part, true);
+      if (!id) continue;
+      this.layoutOf.set(part.path, id);
+      if (this.art && !this.artFrom.has(id)) this.claimArt(id, part);
+    }
+  }
+
   /** The deck's master gets the artwork read (and layouts no slide uses keep theirs, for slides added later). */
   private finishArt(): void {
     const art = this.art;
@@ -930,6 +965,7 @@ class Reader {
       fillFrameMembers(doc);
     });
     const id = (tags[TAG.layout] as LayoutId | undefined) ?? this.artLayout(layout, this.layoutId(layout, doc));
+    if (layout && !this.layoutOf.has(layout.path)) this.layoutOf.set(layout.path, id);
     this.clrMap = { ...this.masterClrMap };
     const warn = (w: string) => this.warnings.add(w);
     const transition = readTransition(root, warn);
@@ -1111,7 +1147,8 @@ class Reader {
     const tx = kid(body, 'txBody');
     const { text, looks } = this.notesText(tx);
     const notes = text.replace(/\s+$/, '');
-    if (!notes || !tx) return { notes };
+    // (a notes page with no notes on it, as PowerPoint makes when its notes pane is clicked, is saved again)
+    if (!notes || !tx) return { notes, notesKept: { text: '', xml: '', rels: [] } };
     const look = notesLookOf(notes, looks.slice(0, notes.length));
     const withLook = look ? { notesLook: look } : {};
     // (worth keeping when there is more to it than plain paragraphs)
@@ -1418,7 +1455,7 @@ class Reader {
     if (preview && bin) {
       const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
       this.oleKept.set(mark.id, {
-        bin, ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
+        bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
         name: nv?.getAttribute('name') ?? '', descr: nv?.getAttribute('descr') ?? '',
         ...(tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx) ? { cdxmlTag: tags[TAG.cdxml], boxTag: tags[TAG.box] ?? '' } : {}),
