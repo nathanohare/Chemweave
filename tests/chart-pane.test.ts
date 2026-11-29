@@ -91,18 +91,51 @@ describe('the Sensitivity Screen template', () => {
       return { wb, s, charts, flashed, select: (r: number, c: number) => { at = { r, c }; } };
     }
 
-    it('finds a place clear of cells with a structure, a link, a compound card or an array formula', () => {
+    it('finds a place clear of cells with a structure or a link', () => {
       const rows = sensitivityScreenBox().cells.length, cols = sensitivityScreenBox().cells[0].length;
       const { s } = sheetWith((x) => {
         x.setCell(1, 1, { structure: makeStructure(empty) });
         x.setCell(5, 4, { link: 'https://example.org' });
-        x.setCell(9, 0, { array: { rows: 1, cols: 1 } });
       });
       // the template does not fit on the structure's cell, nor on a range that holds the link
       expect(presetSpot(s, 1, 1, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
       expect(presetSpot(s, 0, 3, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
       // and it goes where the selected cell is when everything there is empty
       expect(presetSpot(s, 20, 5, rows, cols)).toEqual({ row: 20, col: 5 });
+    });
+
+    it('keeps off the rest of a spill: A1 =SEQUENCE(20) fills A2:A20 with cells that hold nothing of their own', () => {
+      const rows = sensitivityScreenBox().cells.length, cols = sensitivityScreenBox().cells[0].length;
+      const { s } = sheetWith((x) => x.setInput(0, 0, '=SEQUENCE(20)'));
+      // (the spilled cells are not cells of the sheet: they have a value and no content)
+      expect(s.cell(5, 0)).toBeUndefined();
+      expect(s.value(5, 0)).toBe(6);
+      // the selection at A6 is inside the spill: the template goes below it, not over it
+      expect(presetSpot(s, 5, 0, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      // a spot that only touches the spill's end is taken as well, one clear of it is not
+      expect(presetSpot(s, 19, 0, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      expect(presetSpot(s, 20, 0, rows, cols)).toEqual({ row: 20, col: 0 });
+    });
+
+    it('keeps off a legacy array formula\'s block, the selection inside it', () => {
+      const rows = sensitivityScreenBox().cells.length, cols = sensitivityScreenBox().cells[0].length;
+      // (as Ctrl+Shift+Enter in Excel made one: the formula is in the block's first cell, the rest show its answers)
+      const { s } = sheetWith((x) => x.setCell(3, 3, { input: '={1,2;3,4}', array: { rows: 2, cols: 2 } }));
+      expect(s.cell(4, 4)).toBeUndefined();
+      expect(s.value(4, 4)).toBe(4);
+      expect(presetSpot(s, 4, 4, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      expect(presetSpot(s, 4, 3, rows, cols)).toEqual({ row: s.lastRow + 2, col: 0 });
+      expect(presetSpot(s, 5, 3, rows, cols)).toEqual({ row: 5, col: 3 });
+    });
+
+    it('Templates with the selection in a spill leaves the formula working', () => {
+      const { s, charts, select } = sheetWith((x) => x.setInput(0, 0, '=SEQUENCE(20)'));
+      select(5, 0);
+      charts.insertPreset(sens);
+      expect(s.cell(0, 0)?.input).toBe('=SEQUENCE(20)');
+      expect(s.value(19, 0)).toBe(20);
+      expect(s.value(0, 0)).toBe(1);
+      expect(s.cell(21, 0)?.input).toBe('Condition');
     });
 
     it('refuses a spot that would pass the last row or the last column (XFD)', () => {
@@ -115,7 +148,7 @@ describe('the Sensitivity Screen template', () => {
       expect(presetSpot(s, 0, 0, 11, MAX_COLS)).toBeNull();
       expect(presetSpot(s, 0, 0, MAX_ROWS + 1, 3)).toBeNull();
       // and the free place under the data being past the last row is refused too
-      const full = { cell: () => undefined, lastRow: MAX_ROWS - 3, lastDataRow: -1 };
+      const full = { cell: () => undefined, values: new Map(), lastRow: MAX_ROWS - 3, lastDataRow: -1 };
       expect(presetSpot(full, MAX_ROWS - 3, 0, 11, 3)).toBeNull();
     });
 
@@ -460,20 +493,39 @@ describe('the chart pane', () => {
       expect(moves).toBe(before + 1);
     });
 
+    // (a fresh copy of the pane, as at start-up; whatever a test does, the width saved and the page are put back)
+    const fresh = async () => { vi.resetModules(); document.body.innerHTML = '<main id="work"></main>'; return import('../src/ui/chart-editor'); };
+    afterEach(() => {
+      try { localStorage.removeItem('chart.paneWidth'); } catch { /* (no storage) */ }
+      document.body.innerHTML = '<main id="work"></main>';
+    });
+
     it('when the pane opens at the width it was left at', async () => {
       closeChartPane();
       localStorage.setItem('chart.paneWidth', '520px');
-      vi.resetModules();
-      const fresh = await import('../src/ui/chart-editor');
-      document.body.innerHTML = '<main id="work"></main>';
-      moves = 0;
-      const p = page(newChartBox('column'));
-      fresh.openChartPane(p.b, () => {});
-      run();
-      expect(pane().style.getPropertyValue('--cpane-w')).toBe('520px');
-      expect(moves).toBeGreaterThan(0);
-      fresh.closeChartPane();
-      localStorage.removeItem('chart.paneWidth');
+      const m = await fresh();
+      try {
+        moves = 0;
+        m.openChartPane(page(newChartBox('column')).b, () => {});
+        run();
+        expect(pane().style.getPropertyValue('--cpane-w')).toBe('520px');
+        expect(moves).toBeGreaterThan(0);
+      } finally { m.closeChartPane(); }
     });
+
+    for (const [narrow, arrow, where] of [[false, '▸', 'right'], [true, '▾', 'bottom']] as const) {
+      it(`the fold button says the strip goes along the ${where} ${narrow ? 'in a narrow window' : 'beside the page'}`, async () => {
+        closeChartPane();
+        vi.stubGlobal('matchMedia', (q: string) => ({ matches: narrow && q === '(max-width: 760px)', media: q, addEventListener() {}, removeEventListener() {} }));
+        const m = await fresh();
+        try {
+          m.openChartPane(page(newChartBox('column')).b, () => {});
+          run();
+          const fold = pane().querySelector<HTMLElement>('[data-act=fold]')!;
+          expect(fold.textContent).toBe(arrow);
+          expect(fold.title).toBe(`Fold the pane to a strip along the ${where}`);
+        } finally { m.closeChartPane(); }
+      });
+    }
   });
 });

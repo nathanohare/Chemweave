@@ -69,6 +69,14 @@ describe('the chart pane in a narrow window', () => {
     expect(last('#chart-pane.folded > .cpane-strip', 'writing-mode')?.decls.get('writing-mode')).toBe('horizontal-tb');
   });
 
+  it('with the Split pane on the right (body.split-flip) the pane is still put across the page, under it', () => {
+    // (the later `body.split-flip #work` rule brings back five columns, and #chart-pane's own `grid-area: cdata`
+    // would then put it in a narrow one: the pane is placed in the row below all of them instead)
+    const flip = rules.filter((r) => r.media === NARROW && r.selector === 'body.split-flip #chart-pane');
+    expect(flip.length).toBe(1);
+    expect(flip[0].decls.get('grid-area')).toBe('3 / 1 / 4 / -1');
+  });
+
   it('the width grip, which only works sideways, is out of the way', () => {
     const grip = rules.filter((r) => r.media === NARROW && r.selector.includes('cpane-grip'));
     expect(grip.some((r) => r.decls.get('display') === 'none')).toBe(true);

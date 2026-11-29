@@ -1155,6 +1155,9 @@ dialog.energy-dialog { width: min(96vw, 680px); max-height: 92vh; }
   #chart-pane.folded { width: auto; height: auto; }
   #chart-pane.folded > .cpane-strip { writing-mode: horizontal-tb; }
   #chart-pane > .cpane-grip { display: none; }
+  /* (with the Split pane on the right, the later rule for `body.split-flip #work` brings back its five columns, which have no
+     room under the page: the pane is put across all of them in the row below, where it is as wide as the page) */
+  body.split-flip #chart-pane { grid-area: 3 / 1 / 4 / -1; }
 }
 /* Help > Send Feedback */
 dialog.feedback-dialog { width: min(92vw, 560px); }

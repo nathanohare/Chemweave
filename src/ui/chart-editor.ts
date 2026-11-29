@@ -72,6 +72,9 @@ export function boxPrint(b: ChartBox): string {
   return JSON.stringify([rest, cells, b.sheet && b.sheet !== 'Sheet1' ? b.sheet : '']);
 }
 
+/** The window width the pane goes under the page at (src/app.css, the pane's narrow-window rules). */
+const NARROW = '(max-width: 760px)';
+
 /** How long after the last change the page's chart is brought up to date (ms). */
 const COMMIT_MS = 350;
 
@@ -148,6 +151,15 @@ class ChartPane {
     this.gridEl = q('.cpane-grid');
     this.settings = q('.cpane-settings');
     this.presetMenu = q('.cpane-menu');
+    // the fold button says where the strip goes: along the right beside the page, along the bottom in a narrow window
+    const fold = q<HTMLButtonElement>('[data-act=fold]');
+    const wording = (): void => {
+      const under = typeof window.matchMedia === 'function' && window.matchMedia(NARROW).matches;
+      fold.textContent = under ? '▾' : '▸';
+      fold.title = `Fold the pane to a strip along the ${under ? 'bottom' : 'right'}`;
+    };
+    wording();
+    if (typeof window.matchMedia === 'function') window.matchMedia(NARROW).addEventListener?.('change', wording);
     addInfo(q('.cpane-title'), 'The chart’s own data and every chart setting, as in Spreadsheet mode. The chart on the page changes as you type; each change is one step of Undo, and Ctrl+Z here undoes on the page. A template replaces the chart’s data and look (Undo brings them back). Its data is saved with it (in Word and PowerPoint files as the chart’s embedded workbook, for their Edit Data).');
     addInfo(q('.cpane-data-head > b'), 'Type over it, or paste from Excel or a sheet. Formulas work. Rows and columns added beside it join the chart.');
 
