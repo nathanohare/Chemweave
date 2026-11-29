@@ -10865,7 +10865,7 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   const st = siWebStates.get(p);
   if (!tab || !st) return;
   while (st.saving) await st.saving.catch(() => false);
-  if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again by itself: close the project and open the file again.', 8000); return; }
+  if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again: close the project and open the file again.', 8000); return; }
   await siMode?.saved(p).catch(() => {});
   if (st.counter.dirty) {
     const pick = await askChoice('Reload Project', `Open ${tab.name} again as it was last saved? The changes made here since are dropped.`, [
