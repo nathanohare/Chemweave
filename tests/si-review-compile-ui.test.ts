@@ -88,7 +88,26 @@ describe('the structure box put above a spectrum it fits no blank space on', () 
     for (let i = 0; i < 100 && !(box() && (page as unknown as { entries: { ink?: unknown }[] }).entries[0]?.ink); i++) await new Promise((r) => setTimeout(r, 5));
     await new Promise((r) => setTimeout(r, 5));
     expect(box()).not.toBeNull();
-    // put above (as Compile puts it), but not fixed there
+    // put above the spectrum (as Compile puts it), but not fixed there
+    const view = page.el.querySelector<HTMLElement>('.si-spectra-view')!;
+    expect(parseFloat(box()!.style.top) + parseFloat(box()!.style.height)).toBeLessThanOrEqual(parseFloat(view.style.top));
     expect(box()!.classList.contains('si-fixed')).toBe(false);
+  });
+
+  it('stays where it is when Above was chosen for it', async () => {
+    const f = fixture();
+    const p = await SiProject.open(f);
+    const c = p.compounds[0];
+    const spectra = (c.data.values as { spectra: Record<string, unknown>[] }).spectra;
+    spectra.splice(0, spectra.length, { file: 'trace.pdf', type: 'HPLC', layout: { struct_place: 'above' } });
+    f.files.set(`${c.folder}/spectra/trace.pdf`, new Uint8Array([37, 80, 68, 70, 4]));
+    const page = new SiSpectraPage({
+      project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
+      pdfPages: async () => [{ src: 'data:image/png;base64,AAAC', w: 792, h: 612 }], contentBox: async () => null, inkMap: async () => null,
+      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {},
+    });
+    const box = (): HTMLElement | null => page.el.querySelector('.si-spectra-box');
+    for (let i = 0; i < 100 && !box(); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(box()!.classList.contains('si-fixed')).toBe(true);
   });
 });

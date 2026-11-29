@@ -425,16 +425,21 @@ export class SiSpectraPage {
     img.alt = '';
     img.draggable = false;
     const [l, t, r, b] = g.crop ?? [0, 0, 1, 1];
-    const iw = (g.spec.w * k) / (r - l), ih = (g.spec.h * k) / (b - t);
-    Object.assign(img.style, { width: `${iw}px`, height: `${ih}px`, left: `${-l * iw}px`, top: `${-t * ih}px` });
+    /** The spectrum drawn at `sp` (its place with the box above it, or on it while that box is dragged there). */
+    const showAt = (sp: { x: number; y: number; w: number; h: number }): void => {
+      Object.assign(view.style, { left: `${sp.x * k}px`, top: `${sp.y * k}px`, width: `${sp.w * k}px`, height: `${sp.h * k}px` });
+      const iw = (sp.w * k) / (r - l), ih = (sp.h * k) / (b - t);
+      Object.assign(img.style, { width: `${iw}px`, height: `${ih}px`, left: `${-l * iw}px`, top: `${-t * ih}px` });
+    };
+    showAt(g.spec);
     view.append(img);
     paper.append(view);
-    if (eff.struct_box) paper.append(this.boxEl(g.eff, g, k));
+    if (eff.struct_box) paper.append(this.boxEl(g.eff, g, k, () => showAt(g.specOn)));
     this.stage.append(paper);
   }
 
   /** The structure box, dragged and resized here. */
-  private boxEl(eff: SpectrumLayout, g: ReturnType<SiSpectraPage['geometry']>, k: number): HTMLElement {
+  private boxEl(eff: SpectrumLayout, g: ReturnType<SiSpectraPage['geometry']>, k: number, onSpectrum: () => void): HTMLElement {
     const box = el('div', 'si-spectra-box');
     const place = (bx: number, by: number, w: number, h: number) => Object.assign(box.style, { left: `${bx * k}px`, top: `${by * k}px`, width: `${w * k}px`, height: `${h * k}px` });
     place(g.box.x, g.box.y, g.box.w, g.box.h);
@@ -497,8 +502,10 @@ export class SiSpectraPage {
           label.style.left = `${(dx + ddx) * k}px`;
           label.style.top = `${(BOX_PAD + g.size.h + dy + ddy) * k}px`;
         } else {
-          // (its place on the spectrum as it is with the box on it: one dragged from above stays where it's dropped)
+          // (its place on the spectrum as it is with the box on it: one dragged from above stays where it's
+          // dropped, the spectrum drawn there from the first move, as it is once dropped)
           const sp = g.specOn;
+          if (g.fellBack) onSpectrum();
           const cx = g.box.x + g.box.w / 2 + ddx, cy = g.box.y + g.box.h / 2 + ddy;
           const x = Math.round(Math.min(1, Math.max(0, (cx - sp.x) / sp.w)) * 10000) / 10000;
           const y = Math.round(Math.min(1, Math.max(0, (cy - sp.y) / sp.h)) * 10000) / 10000;

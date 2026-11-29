@@ -265,8 +265,29 @@ describe('the live preview of spectra pages', () => {
     // a compound's spectra pages and the Spectra section, each a document of its own: numbered from their first page
     expect(await first({ kind: 'spectra', id: 'c-26c39a99' })).toBe('footer');
     expect(await first({ kind: 'section', id: s.id })).toBe('footer');
+    // a compound's data page previewed alone too
+    expect(await first({ kind: 'compound', id: 'c-26c39a99' })).toBe('footer');
     // the whole SI: its first page is the cover, without a number
     expect(await first()).toBe('firstFooter');
+    // sideways spectra start a section of their own, numbered from their first page
+    const side = await example({ orientation: 'landscape' });
+    side.settings.page = { ...(side.settings.page as Json ?? {}), number_on_cover: false };
+    const sp = new DocFile((await compileSi(side, host(), { kind: 'spectra', id: 'c-26c39a99' })).doc).layout().pages[0];
+    expect(hfKeyFor(sp.hf, 'footer', sp.starts, sp.n)).toBe('footer');
+  });
+
+  it('counts the pages before the Spectra section without the references printed after it', async () => {
+    // (the example cites references: the compiled SI prints them after the spectra pages)
+    const p = await example();
+    const text = async (only: Parameters<typeof compileSi>[2]) => (await compileSi(p, host(), only)).doc.runs.map((r) => r.text).join('');
+    expect(await text({ kind: 'whole' })).toContain('References');
+    expect(await text({ kind: 'whole', beforeSpectra: true })).not.toContain('References');
+    // a section after the Spectra section prints after its pages too
+    const spectra = p.top.findIndex((x) => x.type === 'spectra');
+    const [first] = p.top.splice(0, 1);
+    p.top.splice(spectra, 0, first);
+    expect(await text({ kind: 'whole', beforeSpectra: true })).not.toContain(first.name);
+    expect(await text({ kind: 'whole' })).toContain(first.name);
   });
 
   it('shows only the first spectra of a long Spectra section, and says Compile prints them all', async () => {
