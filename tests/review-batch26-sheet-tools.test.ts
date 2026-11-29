@@ -156,22 +156,23 @@ describe('data validation', () => {
     expect(passes(v, -1, '-1', s, host, 1, 1)).toBe(false);
   });
 
-  it('with Ignore Blank on, a limit reading an empty cell is no bound, and the type still counts', () => {
-    // Checked in Excel 365 (laptop bench run, 0.1.293): whole number between 1 and =C1 with C1
-    // empty and Ignore blank on accepts 5 and 1000000 but turns away 5.5 and "abc".
+  it('with Ignore Blank on, a limit reading an empty cell skips the limits, and the type still counts', () => {
+    // Checked in Excel 365 (laptop bench runs, 0.1.293): whole number between 1 and =C1 with C1
+    // empty and Ignore blank on accepts 0, 5 and 1000000 but turns away 5.5 and "abc".
     const wb = new Workbook();
     const s = wb.sheet;
     wb.edit('Type', () => s.setInput(1, 3, '10'));
     const host = wb.validationHost(s);
-    // D2 is 10, D1 is empty: between D2 and D1 is "at least 10"
+    // D2 is 10, D1 is empty: between D2 and D1 checks only the type
     const between = newValidation([r(1, 1)], { kind: 'whole', value1: '=$D$2', value2: '=$D$1' });
     expect(passes(between, 11, '11', s, host, 1, 1)).toBe(true);
     expect(passes(between, 1000000, '1000000', s, host, 1, 1)).toBe(true);
-    expect(passes(between, -1, '-1', s, host, 1, 1)).toBe(false);
-    // the minimum empty: between D1 and D2 is "at most 10"
+    expect(passes(between, -1, '-1', s, host, 1, 1)).toBe(true);
+    expect(passes(between, 0, '0', s, host, 1, 1)).toBe(true);
+    // the minimum empty: the same
     const high = newValidation([r(1, 1)], { kind: 'decimal', value1: '=$D$1', value2: '=$D$2' });
     expect(passes(high, -500, '-500', s, host, 1, 1)).toBe(true);
-    expect(passes(high, 500, '500', s, host, 1, 1)).toBe(false);
+    expect(passes(high, 500, '500', s, host, 1, 1)).toBe(true);
     // a single empty limit leaves only the type
     const above = newValidation([r(1, 1)], { kind: 'decimal', op: 'greaterThan', value1: '=$D$1' });
     expect(passes(above, -5, '-5', s, host, 1, 1)).toBe(true);
