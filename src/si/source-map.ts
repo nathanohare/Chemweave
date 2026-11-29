@@ -206,12 +206,15 @@ function pageAt(blocks: readonly SourceBlock[], at: number): string | null {
  * given (the page chosen). Null when no paragraph has it.
  */
 export function markedPara(text: string, paras: readonly ({ marks?: string[] } | null | undefined)[], mark: string, within?: { start: number; end: number } | null): { start: number; end: number } | null {
-  let start = 0;
-  for (let p = 0; ; p++) {
+  // (the paragraphs first: a mark that isn't there costs no walk through the text)
+  let p = paras.findIndex((x) => x?.marks?.includes(mark));
+  if (p < 0) return null;
+  let start = 0, at = 0;
+  for (;;) {
+    while (at < p) { const nl = text.indexOf('\n', start); if (nl < 0) return null; start = nl + 1; at++; }
     const nl = text.indexOf('\n', start);
-    const stop = nl < 0 ? text.length : nl;
-    if (paras[p]?.marks?.includes(mark) && (!within || (start >= within.start && start < within.end))) return { start, end: Math.max(start + 1, stop) };
-    if (nl < 0) return null;
-    start = nl + 1;
+    if (!within || (start >= within.start && start < within.end)) return { start, end: Math.max(start + 1, nl < 0 ? text.length : nl) };
+    p = paras.findIndex((x, i) => i > p && x?.marks?.includes(mark));
+    if (p < 0) return null;
   }
 }

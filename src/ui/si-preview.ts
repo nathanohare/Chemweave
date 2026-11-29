@@ -422,12 +422,12 @@ export class SiPreview {
     const sc = this.view.scroller;
     this.selfScroll(() => {
       let d = this.view.toScreen(r.x1, r.y1).y - sc.clientHeight * at;
-      // (never above the page's start, nor past its end, when the page fits: the page stays in view)
+      // (never above the page's start, nor past its end: the page stays in view)
       if (b) {
         const top = this.view.rangeRects(b.start, Math.min(b.end, b.start + 1))[0];
-        const end = this.view.rangeRects(Math.max(b.start, b.end - 1), b.end)[0];
+        const last = this.view.rangeRects(Math.max(b.start, b.end - 1), b.end)[0];
         const lo = top ? this.view.toScreen(top.x1, top.y1).y - 24 : -Infinity;
-        const hi = end ? this.view.toScreen(end.x1, end.y2).y + 24 - sc.clientHeight : Infinity;
+        const hi = last ? this.view.toScreen(last.x1, last.y2).y + 24 - sc.clientHeight : Infinity;
         d = Math.max(lo, Math.min(Math.max(lo, hi), d));
       }
       sc.scrollTop += d;

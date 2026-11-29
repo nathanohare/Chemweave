@@ -76,6 +76,12 @@ describe('a table’s or figure’s caption in the preview', () => {
     expect(markedPara(text, paras, 'si_t_1', { start: 0, end: 11 })).toBeNull();
     expect(markedPara(text, paras, 'si_t_1', { start: 11, end: 60 })).toEqual({ start: 11, end: 34 });
   });
+  it('takes the one on the page chosen when two paragraphs have the mark', () => {
+    const two = 'A\nTable.\nB\nTable.';
+    const marked = [{}, { marks: ['m'] }, {}, { marks: ['m'] }];
+    expect(markedPara(two, marked, 'm')).toEqual({ start: 2, end: 8 });
+    expect(markedPara(two, marked, 'm', { start: 9, end: 20 })).toEqual({ start: 11, end: 17 });
+  });
   it('is null when nothing has the mark', () => {
     expect(markedPara(text, paras, 'si_missing')).toBeNull();
   });
