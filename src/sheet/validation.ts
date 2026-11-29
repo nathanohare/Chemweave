@@ -141,8 +141,8 @@ type Limit = number | null | typeof EMPTY_LIMIT;
 
 /**
  * A limit worked out for a cell (a formula moves with the cell, as in a copied formula). A
- * formula that reads an empty cell gives EMPTY_LIMIT: with Ignore Blank on, a rule with an empty
- * limit lets any value through, as in Excel; with it off, the empty cell counts as 0, as it does
+ * formula that reads an empty cell gives EMPTY_LIMIT: with Ignore Blank on, that limit is no
+ * bound (the type and any other limit still count), as in Excel; with it off, the empty cell counts as 0, as it does
  * in a formula, rather than turning every value away while the cell is empty. A formula that
  * gives an empty string is not an empty cell and counts as 0.
  */
@@ -163,7 +163,23 @@ function limitsOf(v: Validation, host: ValidationHost, row: number, col: number)
 }
 
 /** Does x pass a rule's limits? */
-function withinLimits(op: ValidationOp, x: number, [a, b]: [Limit, Limit]): boolean {
+/**
+ * Is x within the limits? `ignoreBlank` (Excel's Ignore blank, on) makes a limit that reads an
+ * empty cell no bound at all: between 1 and an empty cell is "at least 1", and a single empty
+ * limit leaves only the type to check. With it off, an empty limit counts as 0.
+ */
+function withinLimits(op: ValidationOp, x: number, [a, b]: [Limit, Limit], ignoreBlank: boolean): boolean {
+  if (ignoreBlank && (a === EMPTY_LIMIT || b === EMPTY_LIMIT)) {
+    if (op !== 'between' && op !== 'notBetween') return a === EMPTY_LIMIT || compare(op, x, a, null);
+    // between: the limit that has a value still holds (the first is the minimum, the second the maximum)
+    if (op === 'between') {
+      if (a !== EMPTY_LIMIT && (a === null || x < a)) return false;
+      if (b !== EMPTY_LIMIT && (b === null || x > b)) return false;
+      return true;
+    }
+    // not between a range with an open end: there is no range left to be outside of
+    return true;
+  }
   return compare(op, x, a === EMPTY_LIMIT ? 0 : a, b === EMPTY_LIMIT ? 0 : b);
 }
 
@@ -270,24 +286,25 @@ export function passes(v: Validation, value: Value, shown: string, sheet: Sheet,
   if (v.kind === 'any') return true;
   if (value === null || value === '') return !v.noBlank;
   const op = v.op ?? 'between';
-  // Ignore Blank: an empty cell among the limits lets any value through, whatever its type
+  // Ignore Blank: an empty cell among the limits drops that bound only; the type still counts
+  // (as Excel 365 does: whole number between 1 and an empty cell turns 5.5 and text away)
   let limits: [Limit, Limit] | null = null;
   if (v.kind === 'whole' || v.kind === 'decimal' || v.kind === 'date' || v.kind === 'time' || v.kind === 'length') {
     limits = limitsOf(v, host, row, col);
-    if (!v.noBlank && (limits[0] === EMPTY_LIMIT || limits[1] === EMPTY_LIMIT)) return true;
   }
+  const ib = !v.noBlank;
   if (isError(value)) return false;
   switch (v.kind) {
     case 'whole':
-      return typeof value === 'number' && Number.isInteger(value) && withinLimits(op, value, limits!);
+      return typeof value === 'number' && Number.isInteger(value) && withinLimits(op, value, limits!, ib);
     case 'decimal': case 'date':
-      return typeof value === 'number' && withinLimits(op, value, limits!);
+      return typeof value === 'number' && withinLimits(op, value, limits!, ib);
     case 'time':
       // a time compares by its time of day
-      return typeof value === 'number' && withinLimits(op, value - Math.floor(value), limits!);
+      return typeof value === 'number' && withinLimits(op, value - Math.floor(value), limits!, ib);
     case 'length':
       // the length of the value itself, not of how its number format shows it ($1,234.50 is 1234.5)
-      return withinLimits(op, plainText(value).length, limits!);
+      return withinLimits(op, plainText(value).length, limits!, ib);
     case 'list': {
       // Excel matches list items without minding capitals
       let items = lists?.get(v);
