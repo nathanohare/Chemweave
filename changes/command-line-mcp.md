@@ -1,0 +1,2 @@
+Added: Command line: convert ChemDraw, molfile, SD, SMILES, RXN, Marvin, Ketcher and CML files to each other or to SVG, EMF and PDF pictures, draw structures from SMILES or names, and list each structure's formula, masses, SMILES, InChI and InChIKey, without opening the window (run from the source code for now).
+Added: MCP server (`chemweave mcp`), so Claude and other AI assistants can read, convert and draw chemistry files with Chemweave.

@@ -12,5 +12,7 @@
     "isolatedModules": true,
     "types": []
   },
-  "include": ["src"]
+  "include": ["src"],
+  "//": "The command line (src/cli) runs in Node, not the browser: tsconfig.cli.json checks it with Node's types, so app code can't use them by mistake.",
+  "exclude": ["src/cli"]
 }
