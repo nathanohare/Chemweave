@@ -9,7 +9,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
 import { compileSi } from '../src/si/compile-doc';
 import { newTable, insertColumn, deleteColumn, merge, split } from '../src/si/tables';
-import { FORMAT_KEY, autoFitContents, autoFitWindow, cellFormat, columnWidthsCm, distributeColumns, setColumnWidthCm, siColumns, siTableData, storeTableData, tableFormat } from '../src/si/table-format';
+import { FORMAT_KEY, PT_PER_CM, autoFitContents, autoFitWindow, cellFormat, columnWidthsCm, distributeColumns, fitColumnWidths, setColumnWidthCm, setColumnWidthsCm, siColumns, siTableData, storeTableData, tableFormat, type CellWidthRange } from '../src/si/table-format';
 import { PaintDrag, applyBorders, resolveTable } from '../src/document/table-styles';
 import { evenColumns, fillColumns, shadeCells, valignCells } from '../src/table';
 import type { BorderLine, TableData } from '../src/model';
@@ -244,6 +244,43 @@ describe('SI table format in the compiled SI', () => {
     expect(tb.cols[0]).toBeCloseTo(72, 1);
     expect(tb.cols[1]).toBeCloseTo((TEXT_W - 72) / 5, 1);
   });
+  it('AutoFit to Contents: with the cells measured, each column as its text needs', async () => {
+    // (a made-up measure: 5 pt a character on one line; the widest word for the narrowest)
+    const cellWidths = async (_d: unknown, tb: TableData): Promise<(CellWidthRange | null)[][]> => tb.rows.map((row) => row.map((c) => {
+      const text = (c?.runs ?? []).map((r) => r.text).join('');
+      return { max: text.length * 5 + 10, min: Math.max(0, ...text.split(/\s+/).map((w) => w.length * 5)) + 10 };
+    }));
+    const f = folder('si-example');
+    const path = 'sections/s-c1aa3466_reaction-optimizatio/tables/t-1ece4eb2.json';
+    const got = await compileSi(await SiProject.open(f), { contentsOf: () => null, sizeOf: () => null, facts: async (mols) => mols.map(() => null), cellWidths });
+    const table = Object.values(got.doc.objects).find((o) => o.kind === 'table');
+    if (table?.kind !== 'table') throw new Error('no table');
+    const want = fitColumnWidths(await cellWidths(null, table.table), table.table.cols.length, TEXT_W);
+    expect(table.table.cols).toEqual(want);
+    expect(table.table.cols.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(TEXT_W + 0.01);
+    // (the columns differ: not the even shares the table had before it was measured)
+    expect(new Set(table.table.cols).size).toBeGreaterThan(1);
+    expect(got.tables.map((x) => x.id)).toContain('t-1ece4eb2');
+  });
+  it('AutoFit to Window with the cells measured: the columns in proportion to their text, the table as wide as the text', async () => {
+    const cellWidths = async (_d: unknown, tb: TableData): Promise<(CellWidthRange | null)[][]> => tb.rows.map((row) => row.map((c) => {
+      const n = (c?.runs ?? []).map((r) => r.text).join('').length;
+      return { max: n * 2 + 10, min: 20 };
+    }));
+    const f = folder('si-example');
+    const path = 'sections/s-c1aa3466_reaction-optimizatio/tables/t-1ece4eb2.json';
+    const t = JSON.parse(new TextDecoder().decode(f.files.get(path))) as Json;
+    delete t.widths;
+    autoFitWindow(t);
+    f.files.set(path, new TextEncoder().encode(JSON.stringify(t)));
+    const got = await compileSi(await SiProject.open(f), { contentsOf: () => null, sizeOf: () => null, facts: async (mols) => mols.map(() => null), cellWidths });
+    const table = Object.values(got.doc.objects).find((o) => o.kind === 'table');
+    if (table?.kind !== 'table') throw new Error('no table');
+    expect(table.table.cols.reduce((a, b) => a + b, 0)).toBeCloseTo(TEXT_W, 0);
+    const fitted = fitColumnWidths(await cellWidths(null, table.table), table.table.cols.length, TEXT_W);
+    const k = TEXT_W / fitted.reduce((a, b) => a + b, 0);
+    table.table.cols.forEach((w, i) => expect(w).toBeCloseTo(fitted[i] * k, 1));
+  });
   it('AutoFit to Window: the table a hundred percent of the text', async () => {
     const tb = await compiled((t) => { autoFitWindow(t); });
     expect(tb.width).toEqual({ pct: 100 });
@@ -278,5 +315,57 @@ describe('SI table format in the compiled SI', () => {
     expect(tb.rows[2][1].valign).toBeUndefined();
     // (the cells' text is still the table's)
     expect(tb.rows[0][0].runs.map((r) => r.text).join('')).toContain('Entry');
+  });
+});
+
+describe('AutoFit to Contents (fitColumnWidths)', () => {
+  const R = (min: number, max: number): CellWidthRange => ({ min, max });
+  it('gives every column its widest cell on one line when they all fit', () => {
+    expect(fitColumnWidths([[R(20, 30), R(40, 120), R(20, 40)], [R(20, 25), R(60, 200), R(20, 35)]], 3, 468)).toEqual([30, 200, 40]);
+  });
+  it('gives the room left to the columns that want more, so a long name gets it and short columns stay narrow', () => {
+    // one short column (an entry number), one long name, two short values; the text is 300 pt wide
+    const cols = fitColumnWidths([[R(25, 30), R(120, 600), R(30, 40), R(30, 40)]], 4, 300);
+    expect(cols.reduce((a, b) => a + b, 0)).toBeCloseTo(300, 1);
+    expect(cols[0]).toBeLessThan(31);
+    expect(cols[2]).toBeLessThan(41);
+    expect(cols[1]).toBeGreaterThan(200);
+    // (each column at least its widest word)
+    expect(cols[1]).toBeGreaterThanOrEqual(120);
+  });
+  it('shrinks the columns alike when even their widest words don’t fit', () => {
+    const cols = fitColumnWidths([[R(200, 300), R(200, 300)]], 2, 300);
+    expect(cols).toEqual([150, 150]);
+  });
+  it('keeps a typed column and fits the others in what is left', () => {
+    const cols = fitColumnWidths([[R(20, 30), R(100, 400)]], 2, 300, [72, null]);
+    expect(cols).toEqual([72, 228]);
+  });
+  it('leaves out cells spanning columns, and keeps a narrowest width for an empty column', () => {
+    expect(fitColumnWidths([[null, R(10, 50)], [R(0, 0), R(10, 40)]], 2, 468)).toEqual([18, 50]);
+  });
+});
+
+describe('column borders dragged in the Live Preview (setColumnWidthsCm)', () => {
+  it('types every column at once, ending AutoFit to Window', () => {
+    const t = newTable('t-1', 2, 3);
+    autoFitWindow(t);
+    setColumnWidthsCm(t, [72 / PT_PER_CM, 300 / PT_PER_CM, 96 / PT_PER_CM]);
+    expect(columnWidthsCm(t, 3)).toEqual([2.54, 10.58, 3.39]);
+    expect(tableFormat(t).fit).toBeUndefined();
+    expect(siTableData(t, TEXT_W).autofit).toBe(false);
+  });
+  it('changes nothing for the wrong number of columns or a width that isn’t one', () => {
+    const t = newTable('t-1', 2, 3);
+    setColumnWidthsCm(t, [1, 2]);
+    setColumnWidthsCm(t, [1, 0, 2]);
+    expect(t.widths).toBeUndefined();
+  });
+  it('double-click: one column fits its text again, the others keep theirs', () => {
+    const t = newTable('t-1', 2, 3);
+    setColumnWidthsCm(t, [2, 3, 4]);
+    setColumnWidthCm(t, 1, null, TEXT_W);
+    expect(columnWidthsCm(t, 3)).toEqual([2, null, 4]);
+    expect(siTableData(t, TEXT_W).autofit).toBe(true);
   });
 });
