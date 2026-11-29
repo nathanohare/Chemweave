@@ -44,6 +44,8 @@ export interface SiSpectraHost {
   chosen(x: SiSpectraPage): void;
   /** Open the Spectra section's page. */
   openSection(): void;
+  /** Open the compound's data page. */
+  openData(): void;
 }
 
 interface Entry { key: string; item: Json; file: string; page: number; pages: number; src: string | null; aspect: number; crop: Crop | null; problem?: string; /** where the spectrum has ink: null while it's read, false when it can't be */ ink?: InkMap | null | false }
@@ -120,6 +122,12 @@ export class SiSpectraPage {
     const h = el('h2', 'si-title');
     h.append(el('b', 'si-cid', host.idOf(c)), document.createTextNode(' Spectra'));
     addInfo(h, 'This compound’s spectra as they print in the Spectra section. Select one on the left; drag the structure box anywhere on the spectrum and resize it by its corners (its parts move together; Alt-drag moves the ID and caption on their own). Its settings below win over the Spectra section’s; a setting in bold is this spectrum’s own (× follows the section again). The Spectrum tab on the ribbon changes the order and says whether settings are for this page or the whole file.');
+    // (back to the compound's data page: its fields, peak reports and spectra files)
+    const data = el('button', 'si-chip si-chip-btn si-spectra-data', 'Go To Data Page');
+    data.type = 'button';
+    data.title = 'Open this compound’s data page: its fields, peak reports and spectra files';
+    data.addEventListener('click', () => host.openData());
+    h.append(data);
     const body = el('div', 'si-spectra-body');
     const right = el('div', 'si-spectra-right');
     right.append(this.stage, this.settings);

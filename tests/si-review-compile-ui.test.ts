@@ -35,7 +35,7 @@ type Entry = { aspect: number; src: string | null };
 async function shown(p: SiProject, pdfCalls: { n: number }): Promise<Entry[]> {
   const page = new SiSpectraPage({
     project: p, compound: p.compounds[0], section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
-    pdfPages: async () => { pdfCalls.n++; return [{ src: 'data:image/png;base64,AAAA', w: 612, h: 792 }]; }, contentBox: async () => null, act: async (f) => { await f(); }, chosen: () => {}, openSection: () => {},
+    pdfPages: async () => { pdfCalls.n++; return [{ src: 'data:image/png;base64,AAAA', w: 612, h: 792 }]; }, contentBox: async () => null, act: async (f) => { await f(); }, chosen: () => {}, openSection: () => {}, openData: () => {},
   });
   const entries = (): Entry[] => (page as unknown as { entries: Entry[] }).entries;
   for (let i = 0; i < 100 && !entries().length; i++) await new Promise((r) => setTimeout(r, 5));
@@ -82,7 +82,7 @@ describe('the structure box put above a spectrum it fits no blank space on', () 
     const page = new SiSpectraPage({
       project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
       pdfPages: async () => [{ src: 'data:image/png;base64,AAAB', w: 792, h: 612 }], contentBox: async () => null, inkMap: async () => full,
-      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {},
+      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {}, openData: () => {},
     });
     const box = (): HTMLElement | null => page.el.querySelector('.si-spectra-box');
     for (let i = 0; i < 100 && !(box() && (page as unknown as { entries: { ink?: unknown }[] }).entries[0]?.ink); i++) await new Promise((r) => setTimeout(r, 5));
@@ -124,5 +124,20 @@ describe('the structure box put above a spectrum it fits no blank space on', () 
     for (let i = 0; i < 50 && placeOf() === 'manual'; i++) await new Promise((r) => setTimeout(r, 5));
     expect(placeOf()).toBe('beside');
     expect(spectra[1].pages).toBeUndefined();
+  });
+});
+
+describe('the spectra page’s Go To Data Page button', () => {
+  it('opens the compound’s data page', async () => {
+    const p = await SiProject.open(fixture());
+    let opened = 0;
+    const page = new SiSpectraPage({
+      project: p, compound: p.compounds[0], section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
+      pdfPages: async () => null, contentBox: async () => null, inkMap: async () => null,
+      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {}, openData: () => { opened++; },
+    });
+    const b = [...page.el.querySelectorAll('button')].find((x) => x.textContent === 'Go To Data Page')!;
+    b.click();
+    expect(opened).toBe(1);
   });
 });

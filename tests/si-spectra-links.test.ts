@@ -297,8 +297,18 @@ describe('the live preview of spectra pages', () => {
     const prev = await compileSi(p, host({ pdfPages: async () => many }), { kind: 'section', id: s.id });
     expect(spectraPics(Object.values(prev.doc.objects))).toHaveLength(PREVIEW_SPECTRA);
     expect(prev.notes.some((n) => n.includes(`first ${PREVIEW_SPECTRA} spectra; Compile prints them all`))).toBe(true);
+    expect(prev.spectraShown).toBe(PREVIEW_SPECTRA);
     const all = await compileSi(p, host({ pdfPages: async () => many }));
     expect(spectraPics(Object.values(all.doc.objects))).toHaveLength(2 * PREVIEW_SPECTRA);
+    // Preview All Spectra: every spectrum, and nothing said to be left out
+    const every = await compileSi(p, host({ pdfPages: async () => many }), { kind: 'section', id: s.id, all: true });
+    expect(spectraPics(Object.values(every.doc.objects))).toHaveLength(2 * PREVIEW_SPECTRA);
+    expect(every.spectraShown).toBeUndefined();
+    expect(every.notes.some((n) => n.includes('Compile prints them all'))).toBe(false);
+    // one PDF longer than the preview's first spectra: cut at them, and said
+    const one = await compileSi(p, host({ pdfPages: async () => Array.from({ length: PREVIEW_SPECTRA + 3 }, () => page) }), { kind: 'section', id: s.id });
+    expect(spectraPics(Object.values(one.doc.objects))).toHaveLength(PREVIEW_SPECTRA);
+    expect(one.spectraShown).toBe(PREVIEW_SPECTRA);
   });
 });
 
