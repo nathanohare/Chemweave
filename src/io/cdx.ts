@@ -8,11 +8,13 @@
 // properties and child objects, and two zero bytes. A property is a 2-byte tag, a 2-byte length
 // and the data. Numbers are little-endian; coordinates are 1/65536 of a point.
 //
-// CDXML attributes with no known CDX property (chemical-property captions, sequence settings
-// and so on) are left out of CDX; nothing that changes how the drawing looks depends on them.
-// CDX properties not known here (ChemDraw 25's ChemProp label templates, reaction numbering and
-// sequence settings…) are kept as they are (audit G1-08): read into an attribute of ours holding
-// their bytes (CDX_KEEP), and written back from it, so a CDX file opened and saved as CDX keeps them.
+// CDXML attributes with no known CDX property (chemical-property captions and so on) are left
+// out of CDX; nothing that changes how the drawing looks depends on them. Where the documentation
+// is silent or wrong, the numbers follow Revvity's own ChemDraw file library (BSD 3-Clause, read
+// for reference only; tests/revvity-oracle.test.ts checks this file against it).
+// CDX properties not known here (ChemDraw 25's ChemProp label templates, reaction numbering…)
+// are kept as they are (audit G1-08): read into an attribute of ours holding their bytes
+// (CDX_KEEP), and written back from it, so a CDX file opened and saved as CDX keeps them.
 // A CDXML file leaves these attributes out (withoutCdxOnly): they mean nothing to ChemDraw there.
 
 import { withoutDoctype } from './xml';
@@ -38,6 +40,8 @@ const OBJECTS: Record<string, number> = {
   // numbers carry on without the gap: its CDX files store arrows as 0x8021, not 0x8027.
   border: 0x801a, geometry: 0x801b, constraint: 0x801c, tlcplate: 0x801d, tlclane: 0x801e,
   tlcspot: 0x801f, chemicalproperty: 0x8020, arrow: 0x8021,
+  // an annotation (a keyword and a note, nothing drawn): 0x802B in Revvity's ChemDraw library
+  annotation: 0x802b,
   // a ring fill (bonds' enclosed area coloured in): 0x8032 in ChemDraw 25's files, its colour in
   // bgcolor and its ring in BasisObjects (the bonds round it)
   ColoredMolecularArea: 0x8032,
@@ -49,7 +53,7 @@ const OBJECT_NAMES = new Map(Object.entries(OBJECTS).map(([k, v]) => [v, k]));
 type Kind =
   | 'i8' | 'u8' | 'i16' | 'u16' | 'i32' | 'u32' | 'f64'
   | 'coord' | 'pt2' | 'pt3' | 'rect' | 'str' | 'id' | 'ids' | 'idsCounted' | 'i16list' | 'curvepts'
-  | 'bool' | 'implied' | 'hex' | 'elemlist' | 'genlist'
+  | 'bool' | 'boolImplied' | 'implied' | 'hex' | 'elemlist' | 'genlist'
   | 'x10' | 'deg65536' // INT16 stored ×10 (bond spacing, arc angles); INT32 angle × 65536
   | 'x20' // line heights: UINT16 in 1/20 pt, with 0 and 1 kept for "variable" and "auto"
   | 'enum8' | 'enum16' | 'bits16' | 'bits8'
@@ -80,7 +84,9 @@ const USER_SIDE = 0x100;
 // fill None = 1; the other values are a best guess from the order of the names.
 const HEAD = list('Unspecified', 'None', 'Full', 'HalfLeft', 'HalfRight');
 const HEAD_TYPE = list('Unspecified', 'Solid', 'Hollow', 'Angle');
-const FILL = list('Unspecified', 'None', 'Solid', 'Shaded', 'Gradient', 'Pattern');
+// fill types are bits, not a list (CDXConstants.h of Revvity's ChemDraw library, CDXFillType):
+// Shaded is 4, not 3
+const FILL = { Unspecified: 0, None: 1, Solid: 2, Shaded: 4, Gradient: 8, Pattern: 16 };
 const NOGO = list('Unspecified', 'None', 'Cross', 'Hash');
 
 const P: Record<string, Prop> = {
@@ -140,7 +146,13 @@ const P: Record<string, Prop> = {
   // a list of elements (or of generic names, such as R or X), "NOT" first for a list of exclusions
   ElementList: { tag: 0x0403, kind: 'elemlist' },
   GenericList: { tag: 0x0441, kind: 'genlist' },
-  Geometry: { tag: 0x0430, kind: 'enum8', values: { Tetrahedral: 7 } }, // the one value seen in ChemDraw's files
+  // the names and numbers from Revvity's ChemDraw library (CDXNode.cpp; Tetrahedral 7 as in ChemDraw's files)
+  Geometry: {
+    tag: 0x0430, kind: 'enum8', values: {
+      Unknown: 0, '1': 1, Linear: 2, Bent: 3, TrigonalPlanar: 4, TrigonalPyramidal: 5, SquarePlanar: 6, Tetrahedral: 7,
+      TrigonalBipyramidal: 8, SquarePyramidal: 9, '5': 10, Octahedral: 11, '6': 12, '7': 13, '8': 14, '9': 15, '10': 16,
+    },
+  },
   BondOrdering: { tag: 0x0431, kind: 'ids' },
   Attachments: { tag: 0x0432, kind: 'idsCounted' },
   GenericNickname: { tag: 0x0433, kind: 'str' },
@@ -226,6 +238,15 @@ const P: Record<string, Prop> = {
   CaptionColor: { tag: 0x0821, kind: 'i16' },
   BondSpacingAbs: { tag: 0x0822, kind: 'coord' },
   LabelJustification: { tag: 0x0823, kind: 'enum8', values: JUSTIFY },
+  // the document's sequence settings, with the numbers and kinds of Revvity's ChemDraw library
+  // (CDXConstants.h, CDXDocument.cpp): the yes/no ones written as one byte but read as yes when
+  // empty (boolImplied), the counts as one signed byte
+  AminoAcidTermini: { tag: 0x0828, kind: 'enum8', values: { HOH: 1, NH2COOH: 2 } },
+  ShowSequenceTermini: { tag: 0x0829, kind: 'boolImplied' },
+  ShowSequenceBonds: { tag: 0x082a, kind: 'boolImplied' },
+  ResidueWrapCount: { tag: 0x082b, kind: 'i8' },
+  ResidueBlockCount: { tag: 0x082c, kind: 'i8' },
+  ShowSequenceUnlinkedBranches: { tag: 0x0832, kind: 'boolImplied' },
   WindowIsZoomed: { tag: 0x0900, kind: 'implied' },
   WindowPosition: { tag: 0x0901, kind: 'pt2' },
   WindowSize: { tag: 0x0902, kind: 'pt2' },
@@ -234,7 +255,9 @@ const P: Record<string, Prop> = {
   LineType: { tag: 0x0a01, kind: 'bits16', values: { Solid: 0, Dashed: 1, Bold: 2, Wavy: 4 } },
   ArrowType: { tag: 0x0a02, kind: 'bits16', values: { NoHead: 0, HalfHead: 1, FullHead: 2, Resonance: 4, Equilibrium: 8, Hollow: 16, RetroSynthetic: 32, NoGo: 64, Dipole: 128 } },
   RectangleType: { tag: 0x0a03, kind: 'bits16', values: { Plain: 0, RoundEdge: 1, Shadow: 2, Shaded: 4, Filled: 8, Dashed: 16, Bold: 32 } },
-  OvalType: { tag: 0x0a04, kind: 'bits16', values: { Plain: 0, Circle: 1, Shaded: 2, Filled: 4, Dashed: 8, Bold: 16, Shadowed: 32 } },
+  // no name for 0: ChemDraw's code knows none, and reads "Plain" as Circle (CDXGraphic.cpp in
+  // Revvity's ChemDraw library), so an oval with no bits set is written with no OvalType
+  OvalType: { tag: 0x0a04, kind: 'bits16', values: { Circle: 1, Shaded: 2, Filled: 4, Dashed: 8, Bold: 16, Shadowed: 32 } },
   BracketType: { tag: 0x0a06, kind: 'enum16', values: list('RoundPair', 'SquarePair', 'CurlyPair', 'Square', 'Curly', 'Round') },
   SymbolType: { tag: 0x0a07, kind: 'enum16', values: list('LonePair', 'Electron', 'RadicalCation', 'RadicalAnion', 'CirclePlus', 'CircleMinus', 'Dagger', 'DoubleDagger', 'Plus', 'Minus', 'Racemic', 'Absolute', 'Relative', 'LonePairBar') },
   OrbitalType: {
@@ -273,6 +296,8 @@ const P: Record<string, Prop> = {
   ArrowheadHead: { tag: 0x0a35, kind: 'enum16', values: HEAD },
   ArrowheadTail: { tag: 0x0a36, kind: 'enum16', values: HEAD },
   FillType: { tag: 0x0a37, kind: 'enum16', values: FILL },
+  // a curve's outline joins up (no data, as Revvity's ChemDraw library writes it: CDXCurve.cpp)
+  Closed: { tag: 0x0a39, kind: 'implied' },
   Dipole: { tag: 0x0a3a, kind: 'implied' }, // no data in ChemDraw 25's files, and it won't open a file with a byte here
   NoGo: { tag: 0x0a3b, kind: 'enum8', values: NOGO },
   CornerRadius: { tag: 0x0a3c, kind: 'i16' },
@@ -377,8 +402,13 @@ const P: Record<string, Prop> = {
   CrossReferenceDocument: { tag: 0x0f01, kind: 'str' },
   CrossReferenceIdentifier: { tag: 0x0f02, kind: 'str' },
   CrossReferenceSequence: { tag: 0x0f03, kind: 'str' },
+  // annotations: a keyword and its content, as texts (Revvity's ChemDraw library, CDXAnnotation.cpp)
+  Keyword: { tag: 0x1500, kind: 'str' },
+  Content: { tag: 0x1501, kind: 'str' },
   // template grids, groups and page layouts
-  PaneHeight: { tag: 0x1000, kind: 'coord' },
+  // a plain number in CDX as in CDXML, not a coordinate: ChemDraw's code reads both sides as an
+  // integer with no scaling (CDXTemplateGrid.cpp in Revvity's ChemDraw library)
+  PaneHeight: { tag: 0x1000, kind: 'i32' },
   NumRows: { tag: 0x1001, kind: 'i16' },
   NumColumns: { tag: 0x1002, kind: 'i16' },
   Integral: { tag: 0x1100, kind: 'bool' },
@@ -537,7 +567,14 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
   const int = (x: number) => Math.round(x);
   const named = p.values?.[v];
   switch (p.kind) {
-    case 'i8': case 'u8': if (named !== undefined) b.u8(named); else if (Number.isFinite(n[0])) b.u8(int(n[0])); else return null; break;
+    case 'i8': case 'u8': {
+      if (named !== undefined) { b.u8(named); break; }
+      // a number that does not fit in one byte is left out rather than wrapped round
+      const x = Number.isFinite(n[0]) ? int(n[0]) : NaN;
+      if (!(x >= (p.kind === 'i8' ? -128 : 0) && x <= (p.kind === 'i8' ? 127 : 255))) return null;
+      b.u8(x & 0xff);
+      break;
+    }
     case 'i16': case 'u16':
       if (named !== undefined) b.u16(named);
       else if (Number.isFinite(n[0])) b.u16(int(n[0]));
@@ -564,7 +601,7 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
     case 'idsCounted': b.u16(n.length); for (const x of n) b.u32(x); break;
     case 'i16list': b.u16(n.length); for (const x of n) b.u16(x); break;
     case 'curvepts': b.u16(n.length >> 1); for (let i = 0; i + 1 < n.length; i += 2) { b.i32(fix(n[i + 1])); b.i32(fix(n[i])); } break;
-    case 'bool': if (v !== 'yes' && v !== 'no') return null; b.u8(v === 'yes' ? 1 : 0); break;
+    case 'bool': case 'boolImplied': if (v !== 'yes' && v !== 'no') return null; b.u8(v === 'yes' ? 1 : 0); break;
     case 'implied': if (v !== 'yes') return null; break;
     case 'hex': b.bytes(hexBytes(v)); break;
     // a count (negative for a NOT list), then the atomic numbers, or the names each as a text
@@ -649,10 +686,13 @@ function writeAttributes(out: Bytes, e: Element, skip: Set<string> = new Set()):
     let v = a.value;
     if (a.name === 'LineStarts') continue; // written with the text, in CDX's character offsets
     if (a.name === 'Charge' && !Number.isFinite(Number(v))) continue;
-    // ChemDraw stores an object tag's name as plain text, without the style-run count
+    // ChemDraw stores an object tag's name, and a chemical property's name, as plain text, without
+    // the style-run count (CDXObjectTag.cpp and CDXChemicalProperty.cpp in Revvity's ChemDraw
+    // library read them plain)
     const tagType = e.nodeName === 'objecttag' && a.name === 'Value' ? e.getAttribute('TagType') : null;
+    const plain = p.kind === 'str' && ((e.nodeName === 'objecttag' && a.name !== 'Value') || (e.nodeName === 'chemicalproperty' && a.name === 'Name'));
     const data = tagType === 'Double' || tagType === 'Long' ? encodeValue({ ...p, kind: tagType === 'Double' ? 'f64' : 'i32' }, v)
-      : p.kind === 'str' && e.nodeName === 'objecttag' && a.name !== 'Value' ? encode1252(v) : encodeValue(p, v);
+      : plain ? encode1252(v) : encodeValue(p, v);
     if (data) writeProp(out, a.name === 'Formula' && e.nodeName === 'fragment' ? TAG_MOLE_FORMULA : p.tag, data);
   }
 }
@@ -696,9 +736,13 @@ function writeObject(out: Bytes, e: Element): void {
   writeAttributes(out, e);
   // an atom's, bond's or text's own label style, and a text's, graphic's or arrow's own caption style
   // (ChemDraw keeps these on the object, as CDXML does)
+  // A face or size left out is written as 0, which ChemDraw's code reads as not set
+  // (CDXGraphicObject.cpp in Revvity's ChemDraw library); 0xFFFF would be every face bit, and a
+  // 3276.75 pt label.
   const at = (k: string) => e.getAttribute(k);
-  if (['n', 'b', 't'].includes(e.nodeName) && (at('LabelFont') || at('LabelSize') || at('LabelFace'))) writeProp(out, TAG_LABELSTYLE, fontStyle(at('LabelFont'), at('LabelFace'), at('LabelSize'), null));
-  if (['t', 'graphic', 'arrow'].includes(e.nodeName) && (at('CaptionFont') || at('CaptionSize') || at('CaptionFace'))) writeProp(out, TAG_CAPTIONSTYLE, fontStyle(at('CaptionFont'), at('CaptionFace'), at('CaptionSize'), null));
+  const face = (k: string) => at(k) ?? '0';
+  if (['n', 'b', 't'].includes(e.nodeName) && (at('LabelFont') || at('LabelSize') || at('LabelFace'))) writeProp(out, TAG_LABELSTYLE, fontStyle(at('LabelFont'), face('LabelFace'), at('LabelSize') ?? '0', null));
+  if (['t', 'graphic', 'arrow'].includes(e.nodeName) && (at('CaptionFont') || at('CaptionSize') || at('CaptionFace'))) writeProp(out, TAG_CAPTIONSTYLE, fontStyle(at('CaptionFont'), face('CaptionFace'), at('CaptionSize') ?? '0', null));
   if (e.nodeName === 't') writeText(out, e);
   if (e.nodeName === 'spectrum') {
     const ys = Array.from(e.childNodes).filter((c) => c.nodeType === 3).map((c) => c.textContent ?? '').join(' ');
@@ -729,8 +773,9 @@ export function cdxmlToCdx(xml: string): Uint8Array {
   const styles = ['LabelFont', 'LabelSize', 'LabelFace', 'CaptionFont', 'CaptionSize', 'CaptionFace'];
   writeAttributes(out, root, new Set(styles));
   const at = (k: string) => root.getAttribute(k);
-  if (at('LabelFont') || at('LabelSize') || at('LabelFace')) writeProp(out, TAG_LABELSTYLE, fontStyle(at('LabelFont'), at('LabelFace') ?? '0', at('LabelSize'), null));
-  if (at('CaptionFont') || at('CaptionSize') || at('CaptionFace')) writeProp(out, TAG_CAPTIONSTYLE, fontStyle(at('CaptionFont'), at('CaptionFace') ?? '0', at('CaptionSize'), null));
+  // (a size left out as 0, not set: see writeObject)
+  if (at('LabelFont') || at('LabelSize') || at('LabelFace')) writeProp(out, TAG_LABELSTYLE, fontStyle(at('LabelFont'), at('LabelFace') ?? '0', at('LabelSize') ?? '0', null));
+  if (at('CaptionFont') || at('CaptionSize') || at('CaptionFace')) writeProp(out, TAG_CAPTIONSTYLE, fontStyle(at('CaptionFont'), at('CaptionFace') ?? '0', at('CaptionSize') ?? '0', null));
   for (const c of kids(root)) {
     if (c.nodeName === 'colortable') {
       const colors = kids(c).filter((k) => k.nodeName === 'color');
@@ -830,6 +875,7 @@ function decodeValue(p: Prop, d: Uint8Array): string | null {
       return Array.from({ length: n }, (_, i) => v.getUint16(2 + i * 2, true)).join(' ');
     }
     case 'bool': return len ? (d[0] ? 'yes' : 'no') : null;
+    case 'boolImplied': return len && !d[0] ? 'no' : 'yes';
     // present means yes, unless ChemDraw wrote a yes/no byte
     case 'implied': return len && !d[0] ? 'no' : 'yes';
     case 'hex': return hexText(d);
@@ -905,8 +951,11 @@ function readObject(r: Reader, name: string, id: number): Node {
       const pre = tag === TAG_LABELSTYLE ? 'Label' : 'Caption';
       if (s) {
         if (s.font !== 0xffff) node.attrs.push([pre + 'Font', String(s.font)]);
-        if (s.size !== 0xffff) node.attrs.push([pre + 'Size', fmt(s.size / 20)]);
-        if (s.face !== 0xffff) node.attrs.push([pre + 'Face', String(s.face)]);
+        // a size of 0 is not set, and so is an object's face of 0, as ChemDraw's code reads them
+        // (see writeObject); the document's face 0 is kept, as it differs from none in cdxml.ts
+        const own = name !== 'CDXML';
+        if (s.size !== 0xffff && s.size !== 0) node.attrs.push([pre + 'Size', fmt(s.size / 20)]);
+        if (s.face !== 0xffff && !(own && s.face === 0)) node.attrs.push([pre + 'Face', String(s.face)]);
       }
       continue;
     }
@@ -921,7 +970,9 @@ function readObject(r: Reader, name: string, id: number): Node {
       const n = Math.min(v.getUint16(0, true), Math.floor((len - 2) / 6));
       const table: Node = { name: 'colortable', attrs: [], children: [] };
       for (let i = 0; i < n; i++) {
-        const c = (k: number) => String(Math.round((v.getUint16(2 + i * 6 + k * 2, true) / 65535) * 10000) / 10000);
+        // six decimals, rounded up: ChemDraw's code reads a channel as value x 255 rounded down
+        // (CDXMLParser.cpp in Revvity's ChemDraw library), so 0.498 for 127 would come back as 126
+        const c = (k: number) => String(Math.ceil((v.getUint16(2 + i * 6 + k * 2, true) / 65535) * 1e6) / 1e6);
         table.children.push({ name: 'color', attrs: [['r', c(0)], ['g', c(1)], ['b', c(2)]], children: [] });
       }
       node.children.unshift(table);
