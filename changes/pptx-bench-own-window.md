@@ -1,0 +1,1 @@
+Under the hood: the speed check opens its 100-slide deck with a jsdom window of its own for each run, so the "open .pptx" timing no longer climbs from one run to the next (0.6 s rising to 2.7 s over eight) and flags slowdowns nobody made; its budget is lowered to match.
