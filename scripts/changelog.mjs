@@ -13,7 +13,8 @@
 //   node scripts/changelog.mjs write [<version>]
 //     Makes CHANGELOG.md again: every change file under the version it was first published in
 //     (one not published yet goes under <version>, the version being published now, or under
-//     "Unreleased" when no version is given), then the history from before change files (changes/history/), with the milestones at the top.
+//     "Unreleased" when no version is given), then the history from before change files
+//     (changes/history/), with any milestones (changes/history/milestones.md) at the top.
 //   node scripts/changelog.mjs push <version> [--dry-run]
 //     After a release: makes CHANGELOG.md on the newest main, with the new version's tag fetched,
 //     and commits and pushes it to main if it changed (run through scripts/retry.mjs).
@@ -326,6 +327,23 @@ function write(version) {
   writeFileSync('CHANGELOG.md', text);
 }
 
+/**
+ * Whether HEAD's CHANGELOG.md is exactly main's own, as main had it where HEAD and main last met:
+ * what merging main into staging brings (to settle a conflict on the staging-to-main pull request),
+ * never an edit by hand, which would differ from it. False when there is no main to compare with.
+ */
+function mainsOwnChangelog() {
+  try {
+    const own = git('rev-parse', 'HEAD:CHANGELOG.md');
+    // every place they met (more than one only in a criss-cross history)
+    return lines(git('merge-base', '--all', 'HEAD', 'origin/main')).some((met) => {
+      try { return git('rev-parse', `${met}:CHANGELOG.md`) === own; } catch { return false; }
+    });
+  } catch {
+    return false;
+  }
+}
+
 function check(base, labels = '') {
   const diff = (filter) => lines(git('diff', '--no-renames', '--name-only', ...(filter ? [`--diff-filter=${filter}`] : []), `${base}...HEAD`));
   const files = diff();
@@ -333,7 +351,7 @@ function check(base, labels = '') {
   const touched = changeFiles(diff('AM'));
   const errors = [];
   for (const f of touched) errors.push(...parseChangeFile(readFileSync(f, 'utf8'), f).errors);
-  if (diff('AM').includes('CHANGELOG.md')) errors.push('CHANGELOG.md is made on main each time a version is published; change the files in changes/ instead.');
+  if (diff('AM').includes('CHANGELOG.md') && !mainsOwnChangelog()) errors.push('CHANGELOG.md is made on main each time a version is published; change the files in changes/ instead.');
   // a change file that a release already holds stays (CHANGELOG.md is made from it); one not
   // released yet can still be taken out
   const released = (f) => !!git('log', '--tags=v*', '-1', '--format=%H', '--', f);
