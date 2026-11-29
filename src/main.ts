@@ -16204,7 +16204,6 @@ async function expandGeneric(): Promise<void> {
   }
   if (!keep.length) { flash('Nothing to draw: every choice left the structure empty.'); return; }
   rGroupLast.prefix = got.prefix;
-  const L = doc.style.bondLength || 14.4;
   // the source's box with its labels, so the copies start clear of it and level with its top
   const coreAtoms = new Set(ids);
   const coreBox = structureBox(doc, coreAtoms, editor.measure()) ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
@@ -16213,7 +16212,7 @@ async function expandGeneric(): Promise<void> {
   const numbers = rowNumbers(keep.length, got.prefix);
   let made: number[][] = [];
   doc.edit('Expand Generic Structure', () => {
-    made = drawCopies(doc, ids, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, L, () => editor.measure(), (t, size) => measureText(t, size));
+    made = drawCopies(doc, ids, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, () => editor.measure(), (t, size) => measureText(t, size));
     const m = editor.measure();
     keep.forEach((vi, k) => {
       const atoms = made[k];

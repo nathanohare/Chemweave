@@ -6,7 +6,7 @@ import { Doc } from '../src/model';
 import { addChiralFlag, structureFlag } from '../src/chem/chiral-flag';
 import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
-import { genericSites, combinations, buildVariant, copyVariant, drawCopies, splitChoices, gridPlaces, notElements, validPick } from '../src/chem/markush';
+import { genericSites, combinations, buildVariant, copyVariant, drawCopies, ownBondLength, splitChoices, gridPlaces, notElements, validPick } from '../src/chem/markush';
 import { POINTS, type Measure } from '../src/editor/arrange';
 import { structureBox } from '../src/editor/attached';
 
@@ -118,7 +118,7 @@ describe('Expand Generic Structure', () => {
       expect([...v.bonds.values()].some((b) => (b.a1 === at && b.a2 === me) || (b.a2 === at && b.a1 === me))).toBe(true);
       // the group sits one bond length out from its ring atom, away from the ring's middle
       const a = v.atoms.get(at)!, m = v.atoms.get(me)!;
-      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(v.style.bondLength || 14.4, 3);
+      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(L, 3); // (the structure was drawn with bonds of L)
       expect(Math.hypot(m.x, m.y)).toBeGreaterThan(Math.hypot(a.x, a.y));
     });
   });
@@ -272,7 +272,7 @@ describe('Expand Generic Structure: review cases', () => {
       });
       // the group is on the chosen atom, one bond length out, and the tether is still a bond
       const a = v.atoms.get(at)!, m = v.atoms.get(me)!;
-      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(v.style.bondLength || 14.4, 3);
+      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(L, 3); // (the structure was drawn with bonds of L)
       expect(v.bondBetween(at, me)).toBeDefined();
       expect(v.bondBetween(me, r[4])).toBeDefined();
       expect([...v.atoms.values()].some((x) => x.multi)).toBe(false);
@@ -532,7 +532,7 @@ describe('Expand Generic Structure: review cases', () => {
     const variants = [['CO2tBu'], ['Me'], ['CO2tBu']].map((p) => buildVariant(doc, doc.atoms.keys(), sites, p));
     const m = wide(60);
     let made: number[][] = [];
-    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), variants, { right: 40, top: -20 }, L, () => m); });
+    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), variants, { right: 40, top: -20 }, () => m); });
     const boxes = made.map((a) => structureBox(doc, new Set(a), m)!);
     expect(boxes).toHaveLength(3);
     // (a grid of two columns: the first two share a row)
@@ -547,7 +547,7 @@ describe('Expand Generic Structure: review cases', () => {
     const sites = genericSites(doc, doc.atoms.keys());
     const variants = [['Me'], ['Et']].map((p) => buildVariant(doc, doc.atoms.keys(), sites, p));
     let made: number[][] = [];
-    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), variants, { right: 40, top: 0 }, L, () => POINTS); });
+    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), variants, { right: 40, top: 0 }, () => POINTS); });
     const box = (a: number[]) => ({ x0: Math.min(...a.map((id) => doc.atoms.get(id)!.x)), x1: Math.max(...a.map((id) => doc.atoms.get(id)!.x)), y0: Math.min(...a.map((id) => doc.atoms.get(id)!.y)) });
     const b = made.map(box);
     const w = Math.max(...b.map((x) => x.x1 - x.x0));
@@ -575,7 +575,7 @@ describe('Expand Generic Structure: review cases', () => {
     const sites = genericSites(doc, ids);
     const variants = [['Me'], ['Et']].map((p) => buildVariant(doc, ids, sites, p));
     let made: number[][] = [];
-    doc.edit('c', () => { made = drawCopies(doc, ids, variants, { right: 40, top: 0 }, L, () => POINTS); });
+    doc.edit('c', () => { made = drawCopies(doc, ids, variants, { right: 40, top: 0 }, () => POINTS); });
     const circles = [...doc.shapes.values()].filter((s) => s.symbol === 'CirclePlus');
     expect(circles).toHaveLength(3);
     for (const atoms of made) {
@@ -593,5 +593,38 @@ describe('Expand Generic Structure: review cases', () => {
     expect(structureFlag(doc, ids)?.symbol).toBe('Absolute');
     expect([...doc.shapes.values()].filter((s) => s.symbol === 'Absolute')).toHaveLength(3);
     expect(circles.filter((s) => s.pin!.ref[0] === n)).toHaveLength(1);
+  });
+  it('uses the structure\'s own bond length, not the style\'s, for a structure drawn at another scale', () => {
+    // benzene (C6H6, PubChem CID 241) drawn with 28-point bonds in a drawing whose style says 14.4 (as a
+    // structure scaled by hand or pasted from a bigger drawing is): the group goes one of its bonds out
+    // (28), and the copies are spaced by that scale
+    const doc = new Doc();
+    const big = 28;
+    let r: number[] = [];
+    doc.edit('d', () => {
+      r = Array.from({ length: 6 }, (_, i) => doc.addAtom(Math.cos((i * Math.PI) / 3) * big, Math.sin((i * Math.PI) / 3) * big).id);
+      r.forEach((a, i) => doc.addBond(a, r[(i + 1) % 6], i % 2 ? 1 : 2));
+      const p = doc.addAtom(0, 0, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      const me = doc.addAtom(big * 0.5, big * 2.2, 0, { label: 'Me' });
+      doc.addBond(p.id, me.id);
+    });
+    expect(doc.style.bondLength).not.toBeCloseTo(big, 0);
+    expect(ownBondLength(doc, doc.atoms.keys())).toBeCloseTo(big, 6);
+    const sites = genericSites(doc, doc.atoms.keys());
+    const at = (sites[0] as { ring: number[] }).ring[0];
+    const v = buildVariant(doc, doc.atoms.keys(), sites, [at]);
+    const a = v.atoms.get(at)!;
+    const me = [...v.atoms.values()].find((x) => x.label === 'Me')!;
+    expect(Math.hypot(me.x - a.x, me.y - a.y)).toBeCloseTo(big, 6);
+    // the copies start four of the structure's own bond lengths from the right edge
+    let made: number[][] = [];
+    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), [v], { right: 0, top: 0 }, () => POINTS); });
+    expect(Math.min(...made[0].map((id) => doc.atoms.get(id)!.x))).toBeCloseTo(big * 4, 6);
+  });
+
+  it('falls back to the style\'s bond length when a structure has no bonds', () => {
+    const doc = new Doc();
+    doc.edit('d', () => { doc.addAtom(0, 0, 6, { label: 'R' }); });
+    expect(ownBondLength(doc, doc.atoms.keys())).toBe(doc.style.bondLength || 14.4);
   });
 });
