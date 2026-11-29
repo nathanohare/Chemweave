@@ -200,22 +200,30 @@ export interface ChartPreset {
   make(w: number, h: number): ChartBox;
 }
 
-/** The conditions of the sensitivity screen, each changed on its own (see sensitivityScreenBox). */
-export const SENSITIVITY_CONDITIONS = ['High c', 'Low c', 'H₂O', 'O₂', 'High T', 'Low T', 'High I', 'Low I', 'Scale-up'] as const;
+/**
+ * The spokes of the sensitivity screen, in the order of the method's radar diagram (clockwise from
+ * the top): higher and lower concentration, added water, less and more oxygen, lower and higher
+ * temperature, dimmer and brighter light, a larger scale (see sensitivityScreenBox).
+ */
+export const SENSITIVITY_CONDITIONS = ['High C', 'Low C', 'H₂O', 'Low O₂', 'High O₂', 'Low T', 'High T', 'Low I', 'High I', 'Big Scale'] as const;
 
 /**
- * The condition-based sensitivity screen: each condition changed on its own, one at a time, and
- * how far the yield moved from the yield under the standard conditions, as a radar chart.
- * Method and radar diagram: L. Pitzer, F. Schäfers, F. Glorius, Angew. Chem. Int. Ed. 2019, 58,
- * 8572–8576 (doi:10.1002/anie.201901935). Its parameters (concentration, water, oxygen,
- * temperature, light intensity, scale), each raised and lowered where that makes sense, are listed
- * again in F. R. Schäfer, L. Lückemeier, F. Glorius, Chem. Sci. 2024, 15, 14548–14555 (doi:10.1039/d4sc03017f).
- * The numbers are made-up examples to type over, not results from either paper.
+ * The condition-based sensitivity screen: each condition changed on its own, one at a time, and the
+ * deviation of the yield from the yield under the standard conditions, as a radar chart.
+ * Method: L. Pitzer, F. Schäfers, F. Glorius, Angew. Chem. Int. Ed. 2019, 58, 8572–8576
+ * (doi:10.1002/anie.201901935): the parameters and the radar diagram are on p. 8573, the conditions
+ * of each run in its Supporting Information, Table S1 (p. S12), and the deviation, plotted per spoke,
+ * is relative to the standard yield, (yield − standard yield) / standard yield × 100 (SI p. S14 and
+ * its tables). The value axis runs from +50% at the center to −100% (no product) at the rim, every
+ * 25%, so a loss of yield points outward and the 0% ring (the standard conditions) is a third of the
+ * way out. The parameters are listed again in F. R. Schäfer, L. Lückemeier, F. Glorius, Chem. Sci.
+ * 2024, 15, 14548–14555 (doi:10.1039/d4sc03017f). The numbers are made-up examples to type over,
+ * not results from either paper.
  */
 export function sensitivityScreenBox(w = 300, h = 300): ChartBox {
-  const example = ['-4', '-12', '-35', '-80', '-8', '-22', '2', '-30', '-15'];
+  const example = ['-6', '-14', '-38', '-9', '-71', '-25', '4', '-33', '8', '-18'];
   const cells: string[][] = [
-    ['Condition', 'Change in yield (%)', 'Standard conditions'],
+    ['Condition', 'Deviation (%)', 'Standard conditions'],
     ...SENSITIVITY_CONDITIONS.map((c, i) => [c, example[i], '0']),
   ];
   const wb = new Workbook(['Sheet1']);
@@ -226,11 +234,12 @@ export function sensitivityScreenBox(w = 300, h = 300): ChartBox {
   chart.at = { row: 0, col: 0, dx: 0, dy: 0 };
   chart.w = Math.round(w * PX_PER_PT);
   chart.h = Math.round(h * PX_PER_PT);
-  // the center is −100% (no product), the dashed ring the yield under the standard conditions
-  chart.y = { ...chart.y, min: -100, max: 25, step: 25, grid: true };
+  // +50% at the center, −100% (no product) at the rim: a loss of yield points outward
+  chart.y = { ...chart.y, min: -100, max: 50, step: 25, grid: true, reverse: true, numFmt: '+0"%";-0"%";0"%"' };
   chart.legend = 'bottom';
+  // the deviations as a black line, the standard conditions as the dashed 0% ring
   chart.series = chart.series.map((s, i) => (i === 0
-    ? { ...s, color: '#0072b2', marker: 'circle' as const, markerSize: 6, lineWidth: 2 }
+    ? { ...s, color: '#000000', marker: 'none' as const, lineWidth: 2.5 }
     : { ...s, color: '#7f7f7f', marker: 'none' as const, dash: 'dash' as const, lineWidth: 1.5 }));
   return { chart, cells };
 }
@@ -239,7 +248,7 @@ export const CHART_PRESETS: ChartPreset[] = [
   {
     id: 'sensitivity',
     name: 'Sensitivity Screen',
-    about: 'A condition-based sensitivity screen as a radar chart: how far the yield moves from the standard conditions when one condition is changed at a time (higher and lower concentration c, added water, air (O₂), higher and lower temperature T, brighter and dimmer light I, a larger scale). The center is −100% (no product) and the dashed ring is the standard conditions. After L. Pitzer, F. Schäfers and F. Glorius, Angew. Chem. Int. Ed. 2019, 58, 8572. The numbers are examples to type over; rename, add or remove conditions as your reaction needs.',
+    about: 'A condition-based sensitivity screen as a radar chart: one condition changed at a time (higher and lower concentration C, added water, less and more O₂, lower and higher temperature T, dimmer and brighter light I, a bigger scale), each with the deviation of its yield from the standard yield, as a percent of the standard yield. The center is +50% and the rim −100% (no product), so a loss points outward; the dashed ring is the standard conditions (0%). After L. Pitzer, F. Schäfers and F. Glorius, Angew. Chem. Int. Ed. 2019, 58, 8572. The numbers are examples to type over; rename, add or remove conditions as your reaction needs.',
     make: (w, h) => sensitivityScreenBox(w, h),
   },
 ];

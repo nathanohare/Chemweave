@@ -28,29 +28,30 @@ const opts: PptxOptions = { async picture() { return null; }, async svgToPng() {
 
 describe('the Sensitivity Screen template', () => {
   // The condition-based sensitivity screen: L. Pitzer, F. Schäfers, F. Glorius, Angew. Chem. Int.
-  // Ed. 2019, 58, 8572–8576 (doi:10.1002/anie.201901935); its parameters (concentration, water,
-  // oxygen, temperature, light intensity and scale, each raised and lowered where that makes sense)
-  // as listed in F. R. Schäfer, L. Lückemeier, F. Glorius, Chem. Sci. 2024, 15, 14548–14555
-  // (doi:10.1039/d4sc03017f). The numbers in the template are examples, not data from either paper.
+  // Ed. 2019, 58, 8572–8576 (doi:10.1002/anie.201901935). The ten parameters and the radar diagram:
+  // p. 8573 and Supporting Information Table S1 (p. S12); the deviation relative to the standard
+  // yield, with the axis from +50% at the center to −100% at the rim every 25%: SI p. S14 and the
+  // radar template of its SI (p. S38). Listed again in F. R. Schäfer, L. Lückemeier, F. Glorius,
+  // Chem. Sci. 2024, 15, 14548–14555 (doi:10.1039/d4sc03017f). The numbers in the template are
+  // examples, not data from either paper.
   it('is a radar chart of each condition against the standard conditions', () => {
     const b = sensitivityScreenBox();
     expect(b.chart.kind).toBe('radar');
     expect(CHART_PRESETS.map((p) => p.id)).toContain('sensitivity');
     const [change, standard] = boxData(b);
     expect(change.cats).toEqual([...SENSITIVITY_CONDITIONS]);
-    // one condition changed at a time: concentration, water, oxygen, temperature, light, scale
-    expect(SENSITIVITY_CONDITIONS).toEqual(['High c', 'Low c', 'H₂O', 'O₂', 'High T', 'Low T', 'High I', 'Low I', 'Scale-up']);
-    expect(change.ys).toHaveLength(9);
-    // the standard conditions are the ring at no change; the center is no product at all (−100%)
+    // one condition changed at a time, clockwise from the top as in the method's diagram
+    expect(SENSITIVITY_CONDITIONS).toEqual(['High C', 'Low C', 'H₂O', 'Low O₂', 'High O₂', 'Low T', 'High T', 'Low I', 'High I', 'Big Scale']);
+    expect(change.ys).toHaveLength(10);
+    // the standard conditions are the 0% ring; +50% at the center, −100% (no product) at the rim
     expect(standard.ys.every((v) => v === 0)).toBe(true);
-    expect(b.chart.y.min).toBe(-100);
-    expect((b.chart.y.max ?? 0) > 0).toBe(true);
+    expect(b.chart.y).toMatchObject({ min: -100, max: 50, step: 25, reverse: true });
     expect(b.chart.series[1].dash).toBe('dash');
   });
 
   it('can be retyped like any chart: its data are cells', () => {
     const b = sensitivityScreenBox();
-    expect(b.cells[0]).toEqual(['Condition', 'Change in yield (%)', 'Standard conditions']);
+    expect(b.cells[0]).toEqual(['Condition', 'Deviation (%)', 'Standard conditions']);
     const cells = b.cells.map((r) => [...r]);
     cells[4][1] = '-50';
     expect(boxData({ ...b, cells })[0].ys[3]).toBe(-50);
@@ -62,14 +63,14 @@ describe('the Sensitivity Screen template', () => {
     const s = wb.sheet;
     wb.build(() => b.cells.forEach((row, r) => row.forEach((t, c) => s.setInput(5 + r, 3 + c, t))));
     const chart = placeBoxChart(b, 'Results', 5, 3);
-    expect(chart.series[0].y).toBe('=Results!$E$7:$E$15');
-    expect(chart.series[0].x).toBe('=Results!$D$7:$D$15');
+    expect(chart.series[0].y).toBe('=Results!$E$7:$E$16');
+    expect(chart.series[0].x).toBe('=Results!$D$7:$D$16');
     expect(chart.series[0].name).toBe('=Results!$E$6');
     const d = chartData(wb, s, chart);
     expect(d[0].ys).toEqual(boxData(b)[0].ys);
     expect(d[0].cats).toEqual([...SENSITIVITY_CONDITIONS]);
     // a sheet name that needs quotes
-    expect(placeBoxChart(b, "Day's runs", 0, 0).series[0].y).toBe("='Day''s runs'!$B$2:$B$10");
+    expect(placeBoxChart(b, "Day's runs", 0, 0).series[0].y).toBe("='Day''s runs'!$B$2:$B$11");
   });
 
   it('is saved in Word, PowerPoint and CDXML files and comes back the same', async () => {
@@ -85,7 +86,7 @@ describe('the Sensitivity Screen template', () => {
     const o = Object.values((await readDocx(docx)).doc.objects).find((x) => x.kind === 'picture');
     if (o?.kind !== 'picture' || !o.chart) throw new Error('no chart in the Word file');
     expect(o.chart.cells).toEqual(box.cells);
-    expect(o.chart.chart.y).toMatchObject({ min: -100, max: 25 });
+    expect(o.chart.chart.y).toMatchObject({ min: -100, max: 50, reverse: true });
     expect(o.chart.chart.series[1].dash).toBe('dash');
     // PowerPoint
     const deck = Deck.design(new Doc(), { w: 960, h: 540 });
@@ -113,7 +114,7 @@ describe('the Sensitivity Screen template', () => {
     const { book } = await readXlsx(await writeXlsx(wb, { box: () => ({ w: 60, h: 40 }), picture: async () => null }));
     const got = book.sheet.charts[0];
     expect(got.kind).toBe('radar');
-    expect(got.y).toMatchObject({ min: -100, max: 25 });
+    expect(got.y).toMatchObject({ min: -100, max: 50, reverse: true });
     expect(chartData(book, book.sheet, got)[0].ys).toEqual(boxData(b)[0].ys);
   });
 });
