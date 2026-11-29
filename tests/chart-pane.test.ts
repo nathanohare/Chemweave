@@ -489,6 +489,35 @@ describe('the chart pane', () => {
     });
   });
 
+  it('makes one grid for its whole life, however often it loads a chart (nothing piles up on the window)', async () => {
+    // (a fresh copy of the pane, so that its first grid is made while the observers are counted)
+    closeChartPane();
+    vi.resetModules();
+    document.body.innerHTML = '<main id="work"></main>';
+    const m = await import('../src/ui/chart-editor');
+    let made = 0, live = 0;
+    vi.stubGlobal('ResizeObserver', class { constructor() { made++; live++; } observe() {} unobserve() {} disconnect() { live--; } });
+    const a = page(newChartBox('column'));
+    const b = page(newChartBox('pie'));
+    m.openChartPane(a.b, () => {});
+    run();
+    // (the grid watches its own size, and so does its dashboard: that many, and no more however it is loaded)
+    const first = made;
+    expect(first).toBeGreaterThan(0);
+    // a template, a change from the page (Undo there), and another chart each load the data again
+    pane().querySelector<HTMLButtonElement>('.cpane-menu [role=menuitem]')!.click();
+    vi.advanceTimersByTime(400);
+    a.set(newChartBox('area'));
+    pane().dispatchEvent(new Event('pointerenter'));
+    run();
+    m.openChartPane(b.b, () => {});
+    run();
+    expect(pane().querySelectorAll('.cpane-grid-host')).toHaveLength(1);
+    expect(made).toBe(first);
+    expect(live).toBe(first);
+    m.closeChartPane();
+  });
+
   it('has one list of steps: Ctrl+Z in the pane is the page\'s Undo, and the pane follows it', () => {
     const p = page(newChartBox('column'));
     openChartPane(p.b, () => {});
