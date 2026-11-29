@@ -1364,7 +1364,7 @@ window.addEventListener('paste', (e) => {
   else void pasteFrom(() => readPasteEvent(e));
 });
 
-async function pasteFrom(read: () => Pasted | Promise<Pasted>): Promise<void> {
+async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number; y: number } | null): Promise<void> {
   const here = sameDrawing('The paste');
   let got: Pasted;
   try {
@@ -1389,7 +1389,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>): Promise<void> {
       if (k < 0.999) fitPasted(got.doc, doc.style, L * k);
     }
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, pastePoint, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined));
+    const done = await pasteDrawing(doc, got.doc, () => at ?? pastePoint(), (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined));
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     if (done.note) flash(done.note, 8000);
@@ -7875,13 +7875,14 @@ async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: numb
   try { d = readCdxml(cdxml).doc; } catch { return false; }
   if (isEmpty(d)) return false;
   const into = doc, before = into.topStep;
-  await pasteFrom(() => ({ kind: 'drawing', doc: d }));
+  await pasteFrom(() => ({ kind: 'drawing', doc: d }), at);
   const pasted = into.topStep;
   if (pasted === before) return false;
   flash('Placed the drawing kept inside the picture, ready to edit.', 8000, { label: 'Insert as Picture', run: () => {
-    // (the paste undone first, when it is still the last thing done here)
-    if (doc !== into) return;
-    if (doc.topStep === pasted) undo();
+    // (the paste undone first, with the move clear of other things that may follow it, when they
+    // are still the last things done here)
+    if (doc !== into || doc.topStep !== pasted) return;
+    for (let n = 0; n < 3 && doc.topStep !== before && doc.canUndo(); n++) undo();
     placePicture(bytes, mime, at);
   } });
   return true;
@@ -9149,7 +9150,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   if (!deck) {
     const keep = v.keep === 'true';
     if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
-    if (keep) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
+    // (TIFF and EPS pictures don't keep it)
+    if (keep && ['png', 'svg', 'emf'].includes(v.format)) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
   }
   const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
   const target = await saveFileDialog(withExtension(tab.name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });

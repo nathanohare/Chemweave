@@ -6,7 +6,8 @@
 // without one, a damaged one or one that unpacks to too much gives nothing back.
 
 import { describe, it, expect } from 'vitest';
-import { zlibSync } from 'fflate';
+import { zlibSync, deflateSync } from 'fflate';
+import { inflateCapped } from '../src/io/inflate-capped';
 import { Doc } from '../src/model';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -162,6 +163,21 @@ describe('guards', () => {
     expect(unzlibCapped(big, 1000)).toBeNull();
     expect(unzlibCapped(big)?.length).toBe(100_000);
     expect(unzlibCapped(new Uint8Array([1, 2, 3]))).toBeNull();
+  });
+
+  it('stops a small file that unpacks to a lot before it is all unpacked', () => {
+    // 64 MB of zeros packs to about 64 KB; one push would hand all 64 MB over at once
+    const bomb = zlibSync(new Uint8Array(64 * 1024 * 1024));
+    const out = inflateCapped(bomb, { most: 1024 * 1024 });
+    expect(out).toBeNull();
+    // (the same through raw deflate, as the EMF comment record packs it)
+    expect(inflateCapped(deflateSync(new Uint8Array(8 * 1024 * 1024)), { raw: true, most: 1024 * 1024 })).toBeNull();
+    expect(inflateCapped(deflateSync(new Uint8Array(5000)), { raw: true })?.length).toBe(5000);
+  });
+
+  it('finds the drawing in an SVG written with single quotes', () => {
+    const out = svgWithDrawing('<svg xmlns="http://www.w3.org/2000/svg"></svg>', ethanol()).replace(/"/g, "'");
+    expect(counts(drawingInSvg(out)!).atoms).toBe(3);
   });
 
   it('tells pictures from drawings', () => {

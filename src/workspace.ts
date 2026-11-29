@@ -17,7 +17,7 @@ import type { View } from './render/renderer';
 import { readCdxml, DamagedCdxml } from './io/cdxml';
 import { writeCdxml, WriteOptions } from './io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx, isCdx } from './io/cdx';
-import { PICTURE_OPEN_ONLY, drawingInPicture, isPictureFile } from './io/picture-drawing';
+import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/picture-drawing';
 import { chemFormatOf, FOREIGN_EXTENSIONS, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
@@ -770,7 +770,7 @@ export class Workspace {
    */
   private async openPicture(bytes: Uint8Array, name: string): Promise<{ ok: boolean }> {
     const cdxml = drawingInPicture(bytes);
-    const pdf = bytes[0] === 0x25 && bytes[1] === 0x50;
+    const pdf = isPdf(bytes);
     if (!cdxml) {
       throw new Error(pdf
         ? 'this PDF holds no Chemweave drawing (only PDFs exported from the Canvas do). To read the structures in it, use File ▸ Import ▸ Import Structures from PDF'

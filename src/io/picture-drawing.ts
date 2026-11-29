@@ -8,7 +8,8 @@
 // The drawing is our own CDXML, the same text File ▸ Save writes, so a picture opened again keeps
 // what a saved .cdxml keeps.
 
-import { Unzlib, zlibSync } from 'fflate';
+import { zlibSync } from 'fflate';
+import { inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import { drawingInEmf, withDrawing } from '../render/emf';
 
@@ -20,32 +21,10 @@ export const SVG_NS = 'urn:x-chemweave:drawing';
 /** The PDF attachment's file name. */
 export const PDF_FILE_NAME = 'Chemweave drawing.cdxml';
 
-/** The most text a drawing inside a picture may unpack to (a damaged or hostile file can't fill memory). */
-const MOST = 256 * 1024 * 1024;
-
 const latin1 = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
 
-/** zlib data unpacked, or null when it is damaged or would unpack to more than MOST bytes. */
-export function unzlibCapped(data: Uint8Array, most = MOST): Uint8Array | null {
-  const parts: Uint8Array[] = [];
-  let total = 0, over = false, done = false;
-  try {
-    const u = new Unzlib((chunk, final) => {
-      total += chunk.length;
-      if (total > most) { over = true; throw new Error('too big'); }
-      parts.push(chunk);
-      if (final) done = true;
-    });
-    u.push(data, true);
-  } catch {
-    return null;
-  }
-  if (over || !done) return null;
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  return out;
-}
+/** zlib data unpacked, or null when it is damaged or would unpack to more than `most` bytes (inflate-capped.ts). */
+export const unzlibCapped = (data: Uint8Array, most?: number) => inflateCapped(data, most === undefined ? {} : { most });
 
 const looksLikeCdxml = (t: string) => /^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML\b/i.test(t);
 
@@ -62,7 +41,7 @@ export function pngWithDrawing(png: Uint8Array, cdxml: string): Uint8Array {
   if (end < 0) return png;
   // keyword, 0, compressed (1), method (0: zlib), language "", 0, translated keyword "", 0, text
   const head = latin1(`${PNG_KEYWORD}\0\x01\x00\0\0`);
-  const text = zlibSync(new TextEncoder().encode(cdxml), { level: 9 });
+  const text = zlibSync(new TextEncoder().encode(cdxml), { level: 6 });
   const data = new Uint8Array(head.length + text.length);
   data.set(head, 0);
   data.set(text, head.length);
@@ -139,7 +118,7 @@ function base64(bytes: Uint8Array): string {
 export function svgWithDrawing(svg: string, cdxml: string): string {
   const open = /<svg\b[^>]*>/.exec(svg);
   if (!open) return svg;
-  const data = base64(zlibSync(new TextEncoder().encode(cdxml), { level: 9 }));
+  const data = base64(zlibSync(new TextEncoder().encode(cdxml), { level: 6 }));
   // (wrapped at 76 characters, as MIME's base64 is, so editors that show the text stay quick)
   const lines = data.match(/.{1,76}/g) ?? [];
   const meta = `<metadata><cw:drawing xmlns:cw="${SVG_NS}" id="${SVG_ID}" encoding="zlib-base64">\n${lines.join('\n')}\n</cw:drawing></metadata>`;
@@ -149,7 +128,9 @@ export function svgWithDrawing(svg: string, cdxml: string): string {
 
 /** The drawing in an SVG made by svgWithDrawing (as CDXML text), or null when there is none. */
 export function drawingInSvg(svg: string): string | null {
-  const id = svg.indexOf(`"${SVG_ID}"`);
+  // (in double or single quotes, as an editor saving the SVG again may write it)
+  let id = svg.indexOf(`"${SVG_ID}"`);
+  if (id < 0) id = svg.indexOf(`'${SVG_ID}'`);
   if (id < 0) return null;
   const start = svg.indexOf('>', id), end = start < 0 ? -1 : svg.indexOf('<', start);
   if (end < 0) return null;
@@ -246,7 +227,7 @@ export function isPictureFile(b: Uint8Array, ext = ''): boolean {
   return /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[^>]*>\s*)?<svg\b/i.test(new TextDecoder().decode(b.subarray(0, 4096)));
 }
 
-const isPdf = (b: Uint8Array) => b.length >= 5 && String.fromCharCode(...b.subarray(0, 5)) === '%PDF-';
+export const isPdf = (b: Uint8Array) => b.length >= 5 && String.fromCharCode(...b.subarray(0, 5)) === '%PDF-';
 const isEmf = (b: Uint8Array) => b.length >= 44 && b[0] === 1 && b[1] === 0 && b[2] === 0 && b[3] === 0 && b[40] === 0x20 && b[41] === 0x45 && b[42] === 0x4d && b[43] === 0x46;
 
 /** The EMF with the drawing inside (a private comment record: src/render/emf.ts). */
