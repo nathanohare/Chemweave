@@ -51,6 +51,9 @@ describe('check-catches tally', () => {
     const t = tally([]);
     expect(t).toMatchObject({ runs: 0, prs: 0, neverFired: [] });
     expect(toMarkdown(t, 30)).toContain('No check failed.');
+    // a check's name with a backslash or a bar keeps the table's columns (CodeQL #74)
+    const odd = toMarkdown(tally([run(3, 'b', '2026-11-01T10:00:00Z', 'failure', ['lint: a\\|b'])]), 30);
+    expect(odd).toContain('| lint: a\\\\\\|b | 1 |');
     const same = '2026-11-01T10:00:00Z';
     const tied = tally([run(2, 'a', same, 'success'), run(1, 'a', same, 'failure', ['build: smoke'])]);
     expect(tied.rows[0].caught).toBe(1);

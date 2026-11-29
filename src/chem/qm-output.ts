@@ -457,7 +457,7 @@ export function speciesName(r: QmResult): string {
   }
   // job words go after a separator, as many as there are (INT2_opt_freq), or glued straight onto
   // a number (int1opt, 7opt); not from inside a name (Ser-Asp, adopt)
-  n = n.replace(/(?:[_-](?:opt|freq|optfreq|sp|ts-?opt|final))+$/i, '').replace(/(\d)(?:opt|freq|optfreq|final)+$/i, '$1').replace(/^ts(\d*)$/i, (_, d: string) => `TS${d}`);
+  n = n.replace(/(?:[_-](?:opt|freq|optfreq|sp|ts-?opt|final))+$/i, '').replace(/(\d)(?:opt|freq|final)+$/i, '$1').replace(/^ts(\d*)$/i, (_, d: string) => `TS${d}`);
   if (!n) n = r.name;
   return r.imaginary === 1 && !n.endsWith('‡') ? n + '‡' : n;
 }

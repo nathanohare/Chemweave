@@ -170,7 +170,12 @@ function main(argv) {
     if (key && known.has(key)) { used.add(key); return false; }
     return true;
   });
-  for (const k of known) if (!used.has(k)) fresh.push(`${k.replace('|', ': known problem ')} is gone: take it off KNOWN in scripts/privacy-check.mjs`);
+  for (const k of known) {
+    if (used.has(k)) continue;
+    // (the key is "file|hash"; a hash has no "|", so the last one splits it)
+    const bar = k.lastIndexOf('|');
+    fresh.push(`${k.slice(0, bar)}: known problem ${k.slice(bar + 1)} is gone: take it off KNOWN in scripts/privacy-check.mjs`);
+  }
   problems.length = 0;
   problems.push(...fresh);
   for (const p of problems) console.log(p);

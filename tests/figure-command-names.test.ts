@@ -52,7 +52,10 @@ describe('figure commands', () => {
     expect(html.slice(html.indexOf('<div class="rb-label">', at), at + 3000)).toMatch(/^<div class="rb-label">Chemistry</);
     // the label people see (no ellipsis on a ribbon button, S90), and the full command name in its tooltip
     const button = html.slice(at, html.indexOf('</button>', at));
-    expect(button.replace(/<svg[\s\S]*?<\/svg>/, '').replace(/<[^>]+>/g, '').replace(/^[^>]*>/, '')).toContain('All Structures to Figures');
+    // (read as HTML, not by stripping tags with a pattern: the button's text without its icon)
+    const shown = new DOMParser().parseFromString(html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at) + 9), 'text/html').body;
+    shown.querySelectorAll('svg').forEach((s) => s.remove());
+    expect(shown.textContent).toContain('All Structures to Figures');
     expect(button).toMatch(/<\/span>All Structures to Figures$/);
     expect(button).toContain('title="Convert All Structures to Figures…:');
   });
