@@ -101,6 +101,47 @@ export function renderEntries(entries, { links = false, level = 3 } = {}) {
   return out.join('\n').trim();
 }
 
+/**
+ * The longest release notes GitHub takes is 125,000 characters (a longer body fails the release:
+ * 0.1.291, 2026-11-29); this leaves room for how GitHub counts (accented letters, line ends).
+ */
+export const NOTES_LIMIT = 110000;
+
+/**
+ * The notes for `entries`, with `footer` after them, at most `limit` characters long. A version
+ * with too many changes for that keeps every kind of change, each shortened from its end in turn
+ * (the longest list first) with a line saying how many more there are, which CHANGELOG.md lists.
+ */
+export function fitNotes(entries, footer = '', limit = NOTES_LIMIT) {
+  const kept = new Map(TYPES.map((t) => [t, entries.filter((e) => e.type === t)]));
+  const more = new Map(TYPES.map((t) => [t, 0]));
+  const render = () => {
+    const shown = [];
+    for (const t of TYPES) {
+      shown.push(...kept.get(t));
+      // (an entry of the type's own, so it lands in the type's list)
+      if (more.get(t)) shown.push({ type: t, text: `…and ${more.get(t)} more (every one is in CHANGELOG.md)` });
+    }
+    return renderEntries(shown) + footer;
+  };
+  // (measured in UTF-8 bytes, never fewer than characters however GitHub counts them)
+  const size = (s) => Buffer.byteLength(s, 'utf8');
+  let text = render();
+  while (size(text) > limit) {
+    // the longest list gives up entries from its end, as many as cover what is over (each counted
+    // by its own length, so no more go than need to; the "more" line's own length is made up next time round)
+    const t = TYPES.reduce((a, b) => (kept.get(b).length > kept.get(a).length ? b : a));
+    const list = kept.get(t);
+    if (!list.length) break;
+    let n = 0;
+    for (let freed = 0; n < list.length && freed < size(text) - limit; n++) freed += size(renderEntries([list[list.length - 1 - n]])) - size(`### ${t}\n\n`) + 1;
+    list.length -= Math.max(1, n);
+    more.set(t, more.get(t) + Math.max(1, n));
+    text = render();
+  }
+  return text;
+}
+
 /** Whether a pull request's files need a change file. */
 export function needsEntry(files) {
   return files.some((f) => USER_FACING.test(f));
@@ -220,10 +261,21 @@ function notes(version) {
     if (!existsSync(f)) continue;
     for (const e of readEntries(f)) entries.push({ pr: by.get(f)?.pr, ...e });
   }
-  if (entries.length) return renderEntries(entries) + `\n\nEvery version: [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md)`;
+  if (entries.length) return fitNotes(entries, `\n\nEvery version: [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md)`);
   // no change files: the pull requests' titles, never a merge commit's template text
   const titles = lines(git('log', '--format=%s', range)).filter((s) => prOf(s) && !isRollUp(s) && !/^Merge pull request\b/.test(s));
-  return titles.length ? titles.map((t) => `- ${t}`).join('\n') : 'Small changes; see the commits for this version.';
+  if (!titles.length) return 'Small changes; see the commits for this version.';
+  // (held to the same limit: a line of its own says how many titles are left out)
+  const shown = [];
+  let size = 0;
+  for (const t of titles) {
+    const line = Buffer.byteLength(`- ${t}\n`, 'utf8');
+    if (size + line > NOTES_LIMIT - 60) break;
+    shown.push(`- ${t}`);
+    size += line;
+  }
+  if (shown.length < titles.length) shown.push(`- …and ${titles.length - shown.length} more`);
+  return shown.join('\n');
 }
 
 /**
