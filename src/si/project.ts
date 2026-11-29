@@ -164,12 +164,13 @@ export class SiProject {
   top: SiSection[] = [];
 
   /**
-   * Note which pages of a compound's attached PDF could not be drawn (`failed`, numbered from 1;
+   * Note which pages of a PDF could not be drawn (`failed`, numbered from 1;
    * 'all' when the PDF could not be read at all) when its first `drawn` pages were drawn. A
    * `partial` drawing (the Live Preview, which draws only the first page) leaves what an earlier,
    * fuller drawing found about the pages after those; a full one says it all.
    */
   noteUndrawnPages(compoundId: string, field: string, file: string, failed: readonly number[] | 'all', drawn: number, partial = false): void {
+    // (compoundId: whose PDF it is, as undrawnPages keys it)
     const key = `${field}\n${file}`;
     const mine = this.undrawnPages.get(compoundId);
     const was = mine?.get(key);
@@ -187,7 +188,7 @@ export class SiProject {
   }
 
   /**
-   * Forget what was found about drawing a compound's attached PDFs: one file of a field (taken
+   * Forget what was found about drawing a compound's (or section's) PDFs: one file of a field (taken
    * off), or every file not in `keep` (field "\n" file; a full compile drew all of them again).
    */
   forgetUndrawnPages(compoundId: string, which: { field: string; file: string } | { keep: ReadonlySet<string> }): void {
@@ -211,12 +212,15 @@ export class SiProject {
   /** chemweave-flags.json is there but can't be read: shown empty and never written over. */
   flagFileUnread = false;
   /**
-   * Pages of a compound's attached PDFs (spectra, other attachments, HRMS reports) that could not
-   * be drawn, found when they were last drawn (Compile or the Live Preview, which print a box in
-   * their place): compound id → "field\nfile" → the page numbers. Worked out again each time, never saved.
+   * Pages of PDFs that could not be drawn, found when they were last drawn (Compile or the Live
+   * Preview, which print a box in their place): a compound's attached PDFs (spectra, other
+   * attachments, HRMS reports, a picture of its structure) under its id, and the PDFs placed as
+   * figures, table pictures or an Attachment section's file under the section's id (or 'general'
+   * for General Information), with the field 'figure', 'table' or 'file'. Id → "field\nfile" → the
+   * page numbers (none: the file can't be read at all). Worked out again each time, never saved.
    */
   readonly undrawnPages = new Map<string, Map<string, number[]>>();
-  /** Told when undrawnPages changes (the SI page checks the compound again). */
+  /** Told when undrawnPages changes, with the compound's or section's id (the SI page checks it again). */
   onUndrawnPages: ((compoundId: string) => void) | null = null;
   savedFormat = FORMAT_VERSION;
   savedBy = '';

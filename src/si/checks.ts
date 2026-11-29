@@ -615,7 +615,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   for (const [at, pages] of project.undrawnPages.get(c.id) ?? []) {
     const [field, file] = at.split('\n');
     if (!keys.has(field)) continue;
-    const attached = field === 'hrms' ? reportItems(c) : (Array.isArray(values[field]) ? (values[field] as unknown[]) : []);
+    const attached = field === 'hrms' ? reportItems(c) : field === 'structure' ? [{ file: obj(values.structure).image_override }] : (Array.isArray(values[field]) ? (values[field] as unknown[]) : []);
     if (!attached.some((i) => isObj(i) && i.file === file)) continue;
     out.push(w('pdf_pages', field, undrawnPagesMessage(file, pages), `pdf_pages:${field}:${file}`, later(field, file, pages)));
   }

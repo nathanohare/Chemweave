@@ -221,6 +221,8 @@ function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: nu
 // ---------------------------------------------------------------- the compiler
 
 interface Owner { key: string; name: string; folder: string; figures: Json }
+/** A PDF whose undrawable pages are a warning: its owner's id (a compound's, a section's or 'general'), the field ('figure', 'table', 'file' for sections) and the file as stored there. */
+interface UndrawnPlace { owner: string; field: string; file: string }
 
 class Compiler {
   readonly b = new DocBuilder();
@@ -628,7 +630,7 @@ class Compiler {
     if (!file || !owner) return;
     // (floating with its caption, at the place chosen for it: Picture Format ▸ Position)
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
-    const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined);
+    const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file });
     const frame = got && typeof got === 'object' ? got.frame : undefined;
     this.caption(label || 'Figure', p.runs, where, { align, ...(frame ? { frame } : {}) }, { key, kind: 'figure' });
     if (frame) this.clearAtBlock = true;
@@ -637,14 +639,16 @@ class Compiler {
   /**
    * A picture in a paragraph of its own; false when it couldn't be used (said in the notes). A
    * figure placed out of the line (`figure`) floats in a frame, the frame given back for its
-   * caption to be in; a PDF of more than one page stays in the line.
+   * caption to be in; a PDF of more than one page stays in the line. A PDF with pages that can't
+   * be drawn is a warning on `undrawn`'s owner (the compound, the section or General Information).
    */
-  private async pictureBlock(rel: string, room: { w: number; h: number }, where: string, widthPt?: number, align?: Justify, figure?: { place: Placement; key: string }, structure?: { key: string; compound: string }): Promise<boolean | { frame?: ParaFramePlace }> {
+  private async pictureBlock(rel: string, room: { w: number; h: number }, where: string, widthPt?: number, align?: Justify, figure?: { place: Placement; key: string }, structure?: { key: string; compound: string }, undrawn?: UndrawnPlace): Promise<boolean | { frame?: ParaFramePlace }> {
     const bytes = await this.p.folder.readBytes(rel);
     const name = rel.slice(rel.lastIndexOf('/') + 1);
     if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; left out.`); return false; }
     this.pdfPageCount = null;
     const pics = /\.pdf$/i.test(name) ? await this.pdfPictures(bytes, name, where, room, widthPt) : [pictureObject(name, bytes, room, widthPt)];
+    if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pics.length || !pics[0]) {
       if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`);
       return false;
@@ -667,14 +671,22 @@ class Compiler {
   /** The attached PDFs drawn by a full compile, by compound ("field\nfile"): what was found about any other is forgotten at the end. */
   private undrawnSeen = new Map<string, Set<string>>();
 
-  /** Note what drawing a compound's attached PDF found (the warning on its page), from lastPdf. */
-  private noteUndrawn(c: SiCompound, field: string, file: string): void {
+  /**
+   * Note what drawing a PDF found (the warning on its compound's page, or in the project's own
+   * warnings for a section's), from lastPdf: `owner` is the compound's or section's id, or 'general'.
+   */
+  private noteUndrawn(owner: string, field: string, file: string): void {
     if (!this.preview) {
-      const seen = this.undrawnSeen.get(c.id) ?? new Set<string>();
+      const seen = this.undrawnSeen.get(owner) ?? new Set<string>();
       seen.add(`${field}\n${file}`);
-      this.undrawnSeen.set(c.id, seen);
+      this.undrawnSeen.set(owner, seen);
     }
-    this.p.noteUndrawnPages(c.id, field, file, this.lastPdf.failed, this.lastPdf.drawn, this.preview);
+    this.p.noteUndrawnPages(owner, field, file, this.lastPdf.failed, this.lastPdf.drawn, this.preview);
+  }
+
+  /** noteUndrawn for a PDF just drawn by pdfPictures, when it was drawn or could not be read (not when PDFs can't be placed here). */
+  private noteUndrawnAt(at: UndrawnPlace | undefined): void {
+    if (at && (this.lastPdf.drawn || this.lastPdf.failed === 'all')) this.noteUndrawn(at.owner, at.field, at.file);
   }
 
   /** A note for the pages of a PDF that could not be drawn (each printed as a box saying so, keeping its place). */
@@ -731,6 +743,7 @@ class Compiler {
       if (!bytes) { this.notes.push(`${where}: the picture ${name} in a table cell is no longer in the project; left out.`); continue; }
       const widthCm = Number(cd.image_width) || 0;
       const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? (widthCm / 2.54) * PT : undefined, 1))[0] : pictureObject(name, bytes, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined);
+      if (/\.pdf$/i.test(name)) this.noteUndrawnAt({ owner: owner.key, field: 'table', file: image });
       if (!pic) { if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: the picture ${name} in a table cell could not be read; left out.`); continue; }
       pictures.set(`${r}:${k}`, this.b.reserve(pic));
     }
@@ -886,7 +899,7 @@ class Compiler {
     if (heading) this.sectionHeading(level, heading);
     const file = str(s.data.file);
     if (!file) { this.notes.push(`Attachment section “${s.name}” has no file attached.`); return; }
-    const ok = await this.pictureBlock(joinPath(s.folder, file), { w: this.textW, h: this.tallest(ATTACHMENT_MAX_H) }, `Attachment section “${s.name}”`);
+    const ok = await this.pictureBlock(joinPath(s.folder, file), { w: this.textW, h: this.tallest(ATTACHMENT_MAX_H) }, `Attachment section “${s.name}”`, undefined, undefined, undefined, undefined, { owner: s.id, field: 'file', file });
     const caption = str(s.data.caption).trim();
     if (ok && caption) this.para([R(caption)], { align: 'center' }, s.name, { size: 10 });
   }
@@ -941,7 +954,7 @@ class Compiler {
     else if (st && !placed) {
       this.structures.push({ obj: this.b.object(st.o), key: structureKey(c.id), compound: c.id });
       this.b.endPara(this.full({ align: 'center', keepNext: true, spaceBefore: 2, spaceAfter: 8 }));
-    } else if (got && 'file' in got) await this.pictureBlock(got.file, STRUCTURE_MAX, where, undefined, undefined, undefined, { key: structureKey(c.id), compound: c.id });
+    } else if (got && 'file' in got) await this.pictureBlock(joinPath(c.folder, got.file), STRUCTURE_MAX, where, undefined, undefined, undefined, { key: structureKey(c.id), compound: c.id }, { owner: c.id, field: 'structure', file: got.file });
     if (!block.customText) {
       const problems: string[] = [];
       gpSentence(this.p, c, problems);
@@ -961,7 +974,7 @@ class Compiler {
     for (let i = 0; i < figures.length; i++) {
       const f = figures[i];
       const def = fieldsOfCompound(c).find((d) => d.key === f.field);
-      const ok = await this.pictureBlock(joinPath(c.folder, def?.subdir ?? 'files', f.file), { w: this.textW, h: 4 * PT }, where);
+      const ok = await this.pictureBlock(joinPath(c.folder, def?.subdir ?? 'files', f.file), { w: this.textW, h: 4 * PT }, where, undefined, undefined, undefined, undefined, { owner: c.id, field: f.field, file: f.file });
       if (ok) this.caption(this.labels.at(c.id, i) || 'Figure', [R(f.caption)], where, {}, { key: `${c.id}#${i}`, kind: 'figure' });
     }
     if (id === 'ID?') this.notes.push(`“${name || 'A compound'}” has no ID (printed as “ID?”).`);
@@ -1100,6 +1113,7 @@ class Compiler {
    * title or the line below it (`float`). Null when it has none.
    */
   private async structure(c: SiCompound, where: string): Promise<{ o: DocObject; float: boolean; top: 'title' | 'below' } | { file: string } | null> {
+    // ({ file }: the structure's picture, from the compound's folder, to print in the line)
     const mol = this.p.hasStructure(c) ? await this.p.readStructure(c) : '';
     const contents = mol ? this.host.contentsOf(mol) : null;
     const pl = placementOf(this.p.settings, structureKey(c.id));
@@ -1112,9 +1126,9 @@ class Compiler {
     } else {
       const picture = str(dict(valuesOf(c).structure).image_override);
       // (a picture in the line prints as before, every page of a PDF; floating, its first page)
-      if (picture && pl.position === 'inline') return { file: joinPath(c.folder, picture) };
+      if (picture && pl.position === 'inline') return { file: picture };
       if (picture) {
-        const pic = await this.firstPicture(joinPath(c.folder, picture), STRUCTURE_MAX, where);
+        const pic = await this.firstPicture(joinPath(c.folder, picture), STRUCTURE_MAX, where, { owner: c.id, field: 'structure', file: picture });
         if (pic) { o = pic; w = pic.w; }
       } else if (mol) this.notes.push(`${where}: its structure could not be drawn; left out.`);
     }
@@ -1125,12 +1139,13 @@ class Compiler {
   }
 
   /** A picture file's first picture (a PDF's first page) fitted to `room`; null when it can't be used (said in the notes). */
-  private async firstPicture(rel: string, room: { w: number; h: number }, where: string): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
+  private async firstPicture(rel: string, room: { w: number; h: number }, where: string, undrawn?: UndrawnPlace): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
     const bytes = await this.p.folder.readBytes(rel);
     const name = rel.slice(rel.lastIndexOf('/') + 1);
     if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; left out.`); return null; }
     this.pdfPageCount = null;
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
+    if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`);
     if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first floats beside the text (In Line with Text prints them all).`);
     return pic;
@@ -1234,9 +1249,9 @@ class Compiler {
           if (!this.host.pdfPages) { this.notes.push(`${where}: ${file} is a PDF; PDFs are placed only in the desktop app and the web app (left out).`); continue; }
           pages = (await this.host.pdfPages(bytes).catch(() => null)) ?? [];
           // (and a warning on the compound's page, naming the file and the pages, or saying it can't be read)
-          if (!pages.length) { this.notes.push(`${where}: ${unreadablePdf(file)}`); this.lastPdf = { failed: 'all', drawn: 0 }; this.noteUndrawn(c, key, file); continue; }
+          if (!pages.length) { this.notes.push(`${where}: ${unreadablePdf(file)}`); this.lastPdf = { failed: 'all', drawn: 0 }; this.noteUndrawn(c.id, key, file); continue; }
           this.failedPages(pages, file, where);
-          this.noteUndrawn(c, key, file);
+          this.noteUndrawn(c.id, key, file);
         } else {
           const pic = pictureObject(file, bytes, { w: 1e6, h: 1e6 });
           if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`); continue; }
@@ -1434,7 +1449,7 @@ class Compiler {
     if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; left out.`); return; }
     if (kind === 'pdf') {
       const pics = await this.pdfPictures(bytes, file, where, room);
-      if (this.lastPdf.drawn || this.lastPdf.failed === 'all') this.noteUndrawn(c, 'hrms', file);
+      this.noteUndrawnAt({ owner: c.id, field: 'hrms', file });
       pics.forEach((pic, i) => {
         // each page of a report of several on a page of its own (the first under the headings, when it is the first report)
         const first = start();
@@ -1583,8 +1598,8 @@ class Compiler {
     if (only) await this.buildOnly(only);
     else {
       await this.buildAll();
-      // (a full compile drew every attached PDF it prints: what was found before about any other is stale)
-      for (const c of this.p.compounds) this.p.forgetUndrawnPages(c.id, { keep: this.undrawnSeen.get(c.id) ?? new Set() });
+      // (a full compile drew every PDF it prints: what was found before about any other is stale)
+      for (const id of [...this.p.undrawnPages.keys()]) this.p.forgetUndrawnPages(id, { keep: this.undrawnSeen.get(id) ?? new Set() });
     }
     const title = str(this.p.settings.title);
     const p = this.b.doc.page;
