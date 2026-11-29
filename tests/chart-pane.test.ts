@@ -1,0 +1,253 @@
+// @vitest-environment jsdom
+//
+// One chart everywhere: a chart in Canvas, Presentation, Design and Document modes is edited in
+// the chart pane beside the page (its data in a grid, every setting Spreadsheet mode's chart has),
+// and the page's chart follows each change. Also the Sensitivity Screen template, in the pane and
+// in Spreadsheet mode, saved and read back in every format a chart goes to.
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { unzipSync, strFromU8 } from 'fflate';
+import { ChartBox, boxData, newChartBox, sizedBox, CHART_PRESETS, sensitivityScreenBox, SENSITIVITY_CONDITIONS, placeBoxChart } from '../src/sheet/chart-box';
+import { chartData } from '../src/sheet/chart';
+import { Workbook } from '../src/sheet/workbook';
+import { openChartPane, closeChartPane, flushChartPane, chartPaneBinding, boxPrint, type ChartBinding } from '../src/ui/chart-editor';
+import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
+import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
+import * as rt from '../src/richtext';
+import { Doc, type TextRun } from '../src/model';
+import { Deck } from '../src/deck/deck';
+import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
+import { writeXlsx, readXlsx } from '../src/io/xlsx';
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
+const deps: DocxDeps = { async picture() { return { png: PNG, w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
+const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
+
+describe('the Sensitivity Screen template', () => {
+  // The condition-based sensitivity screen: L. Pitzer, F. Schäfers, F. Glorius, Angew. Chem. Int.
+  // Ed. 2019, 58, 8572–8576 (doi:10.1002/anie.201901935); its parameters (concentration, water,
+  // oxygen, temperature, light intensity and scale, each raised and lowered where that makes sense)
+  // as listed in F. R. Schäfer, L. Lückemeier, F. Glorius, Chem. Sci. 2024, 15, 14548–14555
+  // (doi:10.1039/d4sc03017f). The numbers in the template are examples, not data from either paper.
+  it('is a radar chart of each condition against the standard conditions', () => {
+    const b = sensitivityScreenBox();
+    expect(b.chart.kind).toBe('radar');
+    expect(CHART_PRESETS.map((p) => p.id)).toContain('sensitivity');
+    const [change, standard] = boxData(b);
+    expect(change.cats).toEqual([...SENSITIVITY_CONDITIONS]);
+    // one condition changed at a time: concentration, water, oxygen, temperature, light, scale
+    expect(SENSITIVITY_CONDITIONS).toEqual(['High c', 'Low c', 'H₂O', 'O₂', 'High T', 'Low T', 'High I', 'Low I', 'Scale-up']);
+    expect(change.ys).toHaveLength(9);
+    // the standard conditions are the ring at no change; the center is no product at all (−100%)
+    expect(standard.ys.every((v) => v === 0)).toBe(true);
+    expect(b.chart.y.min).toBe(-100);
+    expect((b.chart.y.max ?? 0) > 0).toBe(true);
+    expect(b.chart.series[1].dash).toBe('dash');
+  });
+
+  it('can be retyped like any chart: its data are cells', () => {
+    const b = sensitivityScreenBox();
+    expect(b.cells[0]).toEqual(['Condition', 'Change in yield (%)', 'Standard conditions']);
+    const cells = b.cells.map((r) => [...r]);
+    cells[4][1] = '-50';
+    expect(boxData({ ...b, cells })[0].ys[3]).toBe(-50);
+  });
+
+  it('goes into a sheet where it is put, its chart charting the cells there', () => {
+    const b = sensitivityScreenBox();
+    const wb = new Workbook(['Results']);
+    const s = wb.sheet;
+    wb.build(() => b.cells.forEach((row, r) => row.forEach((t, c) => s.setInput(5 + r, 3 + c, t))));
+    const chart = placeBoxChart(b, 'Results', 5, 3);
+    expect(chart.series[0].y).toBe('=Results!$E$7:$E$15');
+    expect(chart.series[0].x).toBe('=Results!$D$7:$D$15');
+    expect(chart.series[0].name).toBe('=Results!$E$6');
+    const d = chartData(wb, s, chart);
+    expect(d[0].ys).toEqual(boxData(b)[0].ys);
+    expect(d[0].cats).toEqual([...SENSITIVITY_CONDITIONS]);
+    // a sheet name that needs quotes
+    expect(placeBoxChart(b, "Day's runs", 0, 0).series[0].y).toBe("='Day''s runs'!$B$2:$B$10");
+  });
+
+  it('is saved in Word, PowerPoint and CDXML files and comes back the same', async () => {
+    const box = sensitivityScreenBox(300, 300);
+    // Word
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const runs: TextRun[] = [{ ...n, text: 'Before\n' }, objectRun(1, n), { ...n, text: '\nAfter' }];
+    const N = paraFromStyle(d.styles.Normal, {});
+    const text: DocText = { ...d, runs: rt.normalizeRuns(runs), paras: [N, N, N], objects: { 1: { kind: 'picture', src: 'data:image/png;base64,AA==', w: 300, h: 300, chart: box } } };
+    const docx = await writeDocx(text, deps);
+    expect(strFromU8(unzipSync(docx)['word/charts/chart1.xml'])).toContain('<c:radarChart>');
+    const o = Object.values((await readDocx(docx)).doc.objects).find((x) => x.kind === 'picture');
+    if (o?.kind !== 'picture' || !o.chart) throw new Error('no chart in the Word file');
+    expect(o.chart.cells).toEqual(box.cells);
+    expect(o.chart.chart.y).toMatchObject({ min: -100, max: 25 });
+    expect(o.chart.chart.series[1].dash).toBe('dash');
+    // PowerPoint
+    const deck = Deck.design(new Doc(), { w: 960, h: 540 });
+    const sd = deck.docOf(0);
+    sd.edit('chart', () => sd.addShape({ kind: 'picture', x1: 100, y1: 80, x2: 400, y2: 380, src: 'data:image/png;base64,AA==', chart: box }));
+    const pptx = await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', doc: sd, notes: '' }] }, opts);
+    const shape = readPptx(pptx).slides[0].contents.shapes.find((s) => s.chart);
+    expect(shape?.chart?.chart.kind).toBe('radar');
+    expect(shape?.chart?.cells).toEqual(box.cells);
+    expect(shape?.chart?.chart.title).toBe('Sensitivity Screen');
+    // CDXML
+    const doc = new Doc();
+    doc.edit('chart', () => doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 300, y2: 300, src: `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`, chart: box }));
+    const back = [...readCdxml(writeCdxml(doc, { name: 'x.cdxml' })).doc.shapes.values()].find((x) => x.chart);
+    expect(back?.chart?.chart.kind).toBe('radar');
+    expect(back?.chart?.cells).toEqual(box.cells);
+  });
+
+  it('is saved in an Excel file as Spreadsheet mode puts it in a sheet', async () => {
+    const b = sensitivityScreenBox();
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    const chart = { ...placeBoxChart(b, 'Sheet1', 0, 0), at: { row: 0, col: 4, dx: 0, dy: 0 } };
+    wb.build(() => { b.cells.forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t))); s.setCharts([chart]); });
+    const { book } = await readXlsx(await writeXlsx(wb, { box: () => ({ w: 60, h: 40 }), picture: async () => null }));
+    const got = book.sheet.charts[0];
+    expect(got.kind).toBe('radar');
+    expect(got.y).toMatchObject({ min: -100, max: 25 });
+    expect(chartData(book, book.sheet, got)[0].ys).toEqual(boxData(b)[0].ys);
+  });
+});
+
+describe('the chart pane', () => {
+  let frames: FrameRequestCallback[] = [];
+  const run = () => { for (let n = 0; frames.length && n < 20; n++) { const f = frames; frames = []; for (const cb of f) cb(0); } };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    document.body.innerHTML = '<main id="work"></main>';
+    // (the grid draws on a canvas jsdom does not have)
+    HTMLCanvasElement.prototype.getContext = (() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  });
+  afterEach(() => { closeChartPane(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  /** A chart "on a page" the pane edits, with every change it is given. */
+  function page(start: ChartBox) {
+    let now: ChartBox | null = start;
+    const commits: ChartBox[] = [];
+    let removed = 0, closed = 0;
+    const b: ChartBinding = {
+      current: () => now,
+      commit: (x) => { commits.push(x); now = sizedBox(x, now!.chart.w * 0.75, now!.chart.h * 0.75); },
+      remove: () => { removed++; now = null; },
+      closed: () => { closed++; },
+    };
+    return { b, commits, set: (x: ChartBox | null) => { now = x; }, get removed() { return removed; }, get closed() { return closed; } };
+  }
+  const pane = () => document.getElementById('chart-pane')!;
+  const kind = (k: string) => pane().querySelector<HTMLButtonElement>(`.cpane-kinds [data-kind="${k}"]`)!;
+
+  it('opens beside the page on the chart, with every chart setting', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    expect(pane().hidden).toBe(false);
+    expect(pane().parentElement?.id).toBe('work');
+    expect(chartPaneBinding()).toBe(p.b);
+    expect(kind('column').getAttribute('aria-checked')).toBe('true');
+    // Spreadsheet mode's chart panel: axes, series and the rest
+    expect(pane().querySelector('.cpane-settings')!.textContent).toMatch(/Legend/);
+    expect(pane().querySelectorAll('.cpane-kinds button')).toHaveLength(14);
+  });
+
+  it('puts each change on the page a moment later, as one step', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    kind('line').click();
+    run();
+    expect(p.commits).toHaveLength(0);
+    vi.advanceTimersByTime(400);
+    expect(p.commits).toHaveLength(1);
+    expect(p.commits[0].chart.kind).toBe('line');
+    // nothing changed since: nothing more is put there
+    flushChartPane();
+    expect(p.commits).toHaveLength(1);
+  });
+
+  it('puts a change still waiting on the page when it closes', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    kind('bar').click();
+    closeChartPane();
+    expect(p.commits.map((c) => c.chart.kind)).toEqual(['bar']);
+    expect(pane().hidden).toBe(true);
+    expect(p.closed).toBe(1);
+    expect(chartPaneBinding()).toBeNull();
+  });
+
+  it('takes in a change made on the page (Undo there) on coming back to it', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    const other = newChartBox('pie');
+    p.set(other);
+    pane().dispatchEvent(new Event('pointerenter'));
+    run();
+    expect(kind('pie').getAttribute('aria-checked')).toBe('true');
+    // and the next change is made to that chart, not to the one the pane had
+    kind('area').click();
+    vi.advanceTimersByTime(400);
+    expect(p.commits.at(-1)!.cells).toEqual(other.cells);
+  });
+
+  it('closes when its chart is gone from the page', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    p.set(null);
+    pane().dispatchEvent(new Event('pointerenter'));
+    expect(pane().hidden).toBe(true);
+    expect(chartPaneBinding()).toBeNull();
+  });
+
+  it('starts from the Sensitivity Screen template, keeping the chart and its size', () => {
+    const start = newChartBox('column', 360, 216);
+    const p = page(start);
+    openChartPane(p.b, () => {});
+    run();
+    pane().querySelector<HTMLButtonElement>('.cpane-menu button')!.click();
+    expect(p.commits).toHaveLength(1);
+    const got = p.commits[0];
+    expect(got.chart.kind).toBe('radar');
+    expect(got.chart.id).toBe(start.chart.id);
+    expect([got.chart.w, got.chart.h]).toEqual([start.chart.w, start.chart.h]);
+    expect(boxPrint(got)).toBe(boxPrint({ ...sensitivityScreenBox(), chart: { ...sensitivityScreenBox().chart, id: start.chart.id } }));
+  });
+
+  it('folds to a strip along the right, and Escape closes it', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    pane().querySelector<HTMLButtonElement>('[data-act=fold]')!.click();
+    expect(pane().classList.contains('folded')).toBe(true);
+    pane().querySelector<HTMLButtonElement>('.cpane-strip')!.click();
+    expect(pane().classList.contains('folded')).toBe(false);
+    pane().querySelector('.cpane-head')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(pane().hidden).toBe(true);
+  });
+
+  it('keeps the app\'s hotkeys from firing while typing in it, but lets Save through', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    const seen: string[] = [];
+    document.addEventListener('keydown', (e) => seen.push(e.key));
+    const head = pane().querySelector('.cpane-head')!;
+    head.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    head.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
+    expect(seen).toEqual(['s']);
+  });
+});

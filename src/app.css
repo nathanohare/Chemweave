@@ -586,9 +586,9 @@ body.cells-raised .tb-cells .tool.active { background: var(--accent-soft); borde
 #work {
   grid-area: canvas;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   grid-template-rows: minmax(0, 1fr) auto;
-  grid-template-areas: 'list host split mpanel' 'list notes split mpanel';
+  grid-template-areas: 'list host split cdata mpanel' 'list notes split cdata mpanel';
   min-width: 0;
   min-height: 0;
 }
@@ -993,10 +993,13 @@ dialog ul { margin: 0; padding-left: 16px; }
     grid-template-rows: auto auto auto auto minmax(0, 1fr) auto auto auto auto;
     grid-template-areas: 'top top' 'tabs tabs' 'ribbon ribbon' 'dockt dockt' 'dockl canvas' 'dockb dockb' 'dockr dockr' 'side side' 'status status';
   }
-  #work { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto auto; grid-template-areas: 'list' 'host' 'notes' 'split' 'mpanel'; }
+  #work { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto auto auto; grid-template-areas: 'list' 'host' 'notes' 'split' 'cdata' 'mpanel'; }
+  #chart-pane { width: auto; height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
+  #chart-pane.folded { height: auto; }
+  #chart-pane.folded > .cpane-strip { writing-mode: horizontal-tb; }
   #master-panel { width: auto; max-height: 32vh; border-left: 0; border-top: 1px solid var(--line); }
   #split-pane, body.split-flip #split-pane { width: auto; max-width: none; height: 45vh; border-left: 0; border-right: 0; border-top: 1px solid var(--line); }
-  body.split-flip #work { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'list' 'host' 'notes' 'split' 'mpanel'; }
+  body.split-flip #work { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'list' 'host' 'notes' 'split' 'cdata' 'mpanel'; }
   #split-handle, .pane-handle { display: none; }
   #slide-list, #design-lib { width: auto !important; max-height: 120px; border-right: 0; border-bottom: 1px solid var(--line); }
   .sl-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
@@ -1117,25 +1120,36 @@ dialog.energy-dialog { width: min(96vw, 680px); max-height: 92vh; }
 .energy-pair { display: flex; align-items: center; gap: 6px; }
 .energy-pair input { width: 5em; }
 /* Insert > Chart (Document, Slides and Design modes) */
-dialog.chart-editor { width: min(98vw, 1120px); max-height: 94vh; display: flex; flex-direction: column; }
-dialog.chart-editor[open] { display: flex; }
-.ce-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; min-height: 0; flex: 1 1 auto; }
-.ce-left { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
-.ce-kinds { display: flex; flex-wrap: wrap; gap: 4px; }
-.ce-kinds button { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); padding: 3px 8px; }
-.ce-kinds button[aria-checked='true'] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
-.ce-kind-icon { font-size: var(--fs-lg); line-height: 1; }
-.ce-preview { flex: 1 1 260px; min-height: 200px; display: flex; align-items: center; justify-content: center; background: repeating-conic-gradient(var(--bg) 0 25%, var(--panel) 0 50%) 0 0 / 16px 16px; border: 1px solid var(--line); border-radius: var(--r-tab); overflow: hidden; }
-.ce-preview canvas { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18); }
-.ce-data-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.ce-data-head button { margin-left: auto; font-size: var(--fs-sm); padding: 2px 8px; }
-.ce-grid { position: relative; display: flex; flex-direction: column; height: 210px; flex: none; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
-.ce-grid .sh-tabs { display: none; }
-.ce-settings { overflow-y: auto; min-height: 0; max-height: calc(94vh - 120px); padding-right: 4px; font-size: var(--fs-sm); }
-.ce-settings p { margin: 4px 0; }
-.ce-settings .small { font-size: var(--fs-xs); }
-.ce-settings .cp-head { margin: 14px 0 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--text); border-bottom: 1px solid var(--line); padding-bottom: 2px; }
-@media (max-width: 760px) { .ce-body { grid-template-columns: 1fr; } .ce-settings { max-height: 40vh; } }
+/* the chart pane: a chart's data and settings beside the page (ui/chart-editor.ts), folded to a strip along the right */
+#chart-pane { grid-area: cdata; position: relative; display: flex; width: var(--cpane-w, 420px); min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); font-size: var(--fs-sm); }
+#chart-pane[hidden] { display: none; }
+#chart-pane.folded { width: 22px; }
+.cpane-strip { display: none; }
+#chart-pane.folded > .cpane-strip { display: block; flex: 1; border: 0; border-radius: 0; padding: 8px 0; background: var(--panel); color: var(--muted); font-size: var(--fs-sm); writing-mode: vertical-rl; cursor: pointer; }
+#chart-pane.folded > .cpane-strip:hover { color: var(--text); background: var(--accent-soft); }
+#chart-pane.folded > .cpane-grip, #chart-pane.folded > .cpane-body { display: none; }
+.cpane-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }
+.cpane-grip:hover { background: linear-gradient(to right, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px); }
+.cpane-body { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; position: relative; }
+.cpane-head { display: flex; align-items: center; gap: 2px; padding: 2px 4px 2px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.cpane-gap { flex: 1; }
+.cpane-btn { font-size: var(--fs-sm); padding: 1px 6px; min-height: 20px; }
+.cpane-menu { position: absolute; right: 50px; top: 24px; z-index: 5; display: flex; flex-direction: column; min-width: 180px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
+.cpane-menu[hidden] { display: none; }
+.cpane-menu button { text-align: left; border: 0; background: none; padding: 3px 8px; font-size: var(--fs-sm); }
+.cpane-menu button:hover { background: var(--accent-soft); }
+.cpane-kinds { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px 4px; border-bottom: 1px solid var(--line); }
+.cpane-kinds button { width: 26px; height: 24px; padding: 0; font-size: var(--fs-lg); line-height: 1; }
+.cpane-kinds button[aria-checked='true'] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.cpane-data-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 6px; }
+.cpane-data-head button { margin-left: auto; }
+.cpane-grid { position: relative; display: flex; flex-direction: column; height: 38%; min-height: 120px; flex: none; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; }
+.cpane-grid-host { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.cpane-grid .sh-tabs { display: none; }
+.cpane-settings { flex: 1; overflow-y: auto; min-height: 0; padding: 0 6px 6px; }
+.cpane-settings p { margin: 3px 0; }
+.cpane-settings .small { font-size: var(--fs-xs); }
+.cpane-settings .cp-head { margin: 10px 0 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--text); border-bottom: 1px solid var(--line); padding-bottom: 2px; }
 /* Help > Send Feedback */
 dialog.feedback-dialog { width: min(92vw, 560px); }
 dialog.feedback-dialog .muted { margin: 4px 0 10px; max-width: 62ch; }
@@ -2556,7 +2570,7 @@ dialog.cite-pick .ask-buttons .spacer { flex: 1; }
 }
 #split-pane[hidden] { display: none; }
 /* the tab showing on the right: the other side on its left */
-body.split-flip #work { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: 'split list host mpanel' 'split list notes mpanel'; }
+body.split-flip #work { grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-areas: 'split list host cdata mpanel' 'split list notes cdata mpanel'; }
 body.split-flip #split-pane { border-left: 0; border-right: 1px solid var(--line); }
 #split-bar { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; border-bottom: 1px solid var(--line); min-width: 0; }
 #split-name { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--muted); }

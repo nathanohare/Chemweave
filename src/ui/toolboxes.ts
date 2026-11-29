@@ -619,7 +619,7 @@ export class Toolboxes {
 
   /** Put a floating toolbox at the top right of the drawing (where the side panel starts). */
   private toCorner(f: HTMLElement): void {
-    const w = this.hooks.work().getBoundingClientRect();
+    const w = this.workRect();
     const id = [...this.frames].find(([, g]) => g === f)?.[0];
     const left = id ? this.hooks.get().places[id]?.corner === 'left' : false;
     f.style.left = `${left ? Math.round(w.left + 6) : Math.max(w.left, Math.round(w.right - f.offsetWidth - 6))}px`;
@@ -644,7 +644,7 @@ export class Toolboxes {
     if (!f?.isConnected) return;
     const r = f.getBoundingClientRect();
     const taken = [...this.frames.entries()].filter(([k, g]) => k !== id && g.isConnected && g.classList.contains('floating')).map(([, g]) => g.getBoundingClientRect());
-    const { x, y } = freeSpot(r.width, r.height, this.hooks.work().getBoundingClientRect(), taken);
+    const { x, y } = freeSpot(r.width, r.height, this.workRect(), taken);
     this.place(id, { x, y });
   }
 
@@ -886,6 +886,15 @@ export class Toolboxes {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
+  }
+
+  /** The drawing's area, less the chart pane while it is open beside the page (a toolbox at the corner stays clear of it). */
+  private workRect(): DOMRect {
+    const w = this.hooks.work().getBoundingClientRect();
+    const cp = document.getElementById('chart-pane');
+    if (!cp || cp.hidden || !cp.offsetWidth) return w;
+    const left = cp.getBoundingClientRect().left;
+    return left > w.left && left < w.right ? new DOMRect(w.left, w.top, left - w.left, w.height) : w;
   }
 
   /** Floating toolboxes stay inside the window when it gets smaller. */

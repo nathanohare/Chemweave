@@ -6,7 +6,7 @@
 
 import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels } from './chart';
-import { MAX_COLS } from './refs';
+import { MAX_COLS, colName, colIndex, quoteSheet } from './refs';
 import { renameSheetInFormula } from './formula';
 
 export interface ChartBox {
@@ -190,3 +190,70 @@ export function sameBoxData(a: ChartBox, b: ChartBox): boolean {
   return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && s.cats.join('\u0001') === db[i].cats.join('\u0001'));
 }
 
+
+/** A ready-made chart: its name, where it comes from, and how it is made (at `w` × `h` points). */
+export interface ChartPreset {
+  id: string;
+  name: string;
+  /** What it shows, and the paper it follows (shown behind the "i"). */
+  about: string;
+  make(w: number, h: number): ChartBox;
+}
+
+/**
+ * The condition-based sensitivity screen: each condition changed on its own, one at a time, and
+ * how far the yield moved from the yield under the standard conditions, as a radar chart.
+ * Method and radar diagram: L. Pitzer, F. Schäfers, F. Glorius, Angew. Chem. Int. Ed. 2019, 58,
+ * 8572–8576 (doi:10.1002/anie.201901935). Its parameters (concentration, water, oxygen,
+ * temperature, light intensity, scale), each raised and lowered where that makes sense, are listed
+ * again in F. R. Schäfer, L. Lückemeier, F. Glorius, Chem. Sci. 2024, 15, 14548–14555 (doi:10.1039/d4sc03017f).
+ * The numbers are made-up examples to type over, not results from either paper.
+ */
+export const SENSITIVITY_CONDITIONS = ['High c', 'Low c', 'H₂O', 'O₂', 'High T', 'Low T', 'High I', 'Low I', 'Scale-up'] as const;
+
+export function sensitivityScreenBox(w = 300, h = 300): ChartBox {
+  const example = ['-4', '-12', '-35', '-80', '-8', '-22', '2', '-30', '-15'];
+  const cells: string[][] = [
+    ['Condition', 'Change in yield (%)', 'Standard conditions'],
+    ...SENSITIVITY_CONDITIONS.map((c, i) => [c, example[i], '0']),
+  ];
+  const wb = new Workbook(['Sheet1']);
+  const sheet = wb.sheet;
+  wb.build(() => cells.forEach((row, r) => row.forEach((t, c) => sheet.setInput(r, c, t))));
+  const chart = chartFromRange(sheet, { r1: 0, c1: 0, r2: cells.length - 1, c2: 2 }, 'radar');
+  chart.title = 'Sensitivity Screen';
+  chart.at = { row: 0, col: 0, dx: 0, dy: 0 };
+  chart.w = Math.round(w * PX_PER_PT);
+  chart.h = Math.round(h * PX_PER_PT);
+  // the center is −100% (no product), the dashed ring the yield under the standard conditions
+  chart.y = { ...chart.y, min: -100, max: 25, step: 25, grid: true };
+  chart.legend = 'bottom';
+  chart.series = chart.series.map((s, i) => (i === 0
+    ? { ...s, color: '#0072b2', marker: 'circle' as const, markerSize: 6, lineWidth: 2 }
+    : { ...s, color: '#7f7f7f', marker: 'none' as const, dash: 'dash' as const, lineWidth: 1.5 }));
+  return { chart, cells };
+}
+
+export const CHART_PRESETS: ChartPreset[] = [
+  {
+    id: 'sensitivity',
+    name: 'Sensitivity Screen',
+    about: 'A condition-based sensitivity screen as a radar chart: how far the yield moves from the standard conditions when one condition is changed at a time (higher and lower concentration c, added water, air (O₂), higher and lower temperature T, brighter and dimmer light I, a larger scale). The center is −100% (no product) and the dashed ring is the standard conditions. After L. Pitzer, F. Schäfers and F. Glorius, Angew. Chem. Int. Ed. 2019, 58, 8572. The numbers are examples to type over; rename, add or remove conditions as your reaction needs.',
+    make: (w, h) => sensitivityScreenBox(w, h),
+  },
+];
+
+/**
+ * A box's chart charting the box's cells once they are typed into the sheet `sheet` with their
+ * top-left (A1) at row `r0`, column `c0` (Spreadsheet mode's Templates): each reference to the
+ * box's own sheet moves there; anything else is left as it is.
+ */
+export function placeBoxChart(b: ChartBox, sheet: string, r0: number, c0: number): Chart {
+  const from = boxSheetName(b).toLowerCase();
+  const one = (col: string, row: string) => `$${colName(colIndex(col) + c0)}$${Number(row) + r0}`;
+  const move = (f: string) => f.replace(/('(?:[^']|'')+'|[A-Za-z0-9_.]+)!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?/g, (m: string, sh: string, a: string, r1: string, c?: string, r2?: string) => {
+    if (sh.replace(/^'|'$/g, '').replace(/''/g, "'").toLowerCase() !== from) return m;
+    return `${quoteSheet(sheet)}!${one(a, r1)}${c && r2 ? `:${one(c, r2)}` : ''}`;
+  });
+  return mapChartRefs(b.chart, move);
+}
