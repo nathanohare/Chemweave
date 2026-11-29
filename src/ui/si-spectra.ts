@@ -204,6 +204,8 @@ export class SiSpectraPage {
   own(): Json { return this.scope === 'file' ? this.fileOwn() : this.pageOwn(); }
   /** What this scope would have without its own: the section's, and the file's when changing a page. */
   private inherited(): SpectrumLayout { return this.scope === 'file' ? this.defaults : { ...this.defaults, ...(this.fileOwn() as Partial<SpectrumLayout>) }; }
+  /** The structure box was dragged to a place of its own on this page (Place shows Manual). */
+  private dragged(e = this.current): boolean { const eff = this.effective(e); return eff.x !== undefined && eff.y !== undefined; }
   private effective(e = this.current): SpectrumLayout { return e ? effective(this.defaults, e.item, String(e.page)) : this.defaults; }
 
   /** Keep a scope's own settings on the spectrum's entry (an empty one taken off), and save the compound. */
@@ -368,8 +370,6 @@ export class SiSpectraPage {
     const room = { w: slot.w, h: Math.max(10, slot.h - headH) };
     let eff = eff0;
     let spot = eff0.struct_box ? boxSpot(eff0) : 'on';
-    /** Placed above only because it fits no blank space (Place On blank space): it can still be dragged onto the spectrum. */
-    let fellBack = false;
     if (eff0.struct_box && eff0.struct_place === 'auto' && (eff0.x === undefined || eff0.y === undefined)) {
       // (where the spectrum has ink: read once, then drawn again)
       if (e.ink === undefined && e.src) {
@@ -379,7 +379,7 @@ export class SiSpectraPage {
       const got = e.ink ? autoPlace(cropInk(e.ink, crop), shownSize(room, e.aspect, crop), boxAt, eff0.struct_scale, eff0.corner, eff0.auto_shrink, eff0.auto_min_scale) : null;
       if (got) eff = { ...eff0, x: got.x, y: got.y, struct_scale: got.scale };
       // (fits no blank space, or the spectrum couldn't be read: above it, as Compile puts it)
-      else if (e.ink !== null && e.ink !== undefined) { spot = 'above'; fellBack = true; }
+      else if (e.ink !== null && e.ink !== undefined) spot = 'above';
     }
     const size = structureSize(this.structure?.own ?? null, eff.struct_scale);
     const box = eff.struct_box ? boxAt(eff.struct_scale) : { w: 0, h: 0 };
@@ -390,7 +390,7 @@ export class SiSpectraPage {
     // (where the spectrum is once the box is on it: a box dragged from above lands where it is dropped)
     const shownOn = shownSize(room, e.aspect, crop);
     const specOn = spot === 'on' ? spec : { x: (slot.w - shownOn.w) / 2, y: headH, w: shownOn.w, h: shownOn.h };
-    return { slot, headH, spec, specOn, size, id, idSize, caption, box: { ...box, ...at }, crop, eff, spot, fellBack };
+    return { slot, headH, spec, specOn, size, id, idSize, caption, box: { ...box, ...at }, crop, eff, spot };
   }
 
   private renderStage(): void {
@@ -445,12 +445,8 @@ export class SiSpectraPage {
     place(g.box.x, g.box.y, g.box.w, g.box.h);
     box.style.background = eff.struct_bg;
     if (eff.struct_frame) box.style.outline = `${Math.max(1, eff.struct_frame_width * k)}px solid ${eff.struct_frame_color}`;
-    // (above or beside the spectrum it has a place of its own: Place On the spectrum lets it be dragged)
-    // (one put above because it fits no blank space can be dragged onto the spectrum all the same)
-    const fixed = g.spot !== 'on' && !g.fellBack;
-    box.classList.toggle('si-fixed', fixed);
-    box.title = fixed ? 'Drag a corner to resize; Alt-drag the ID to move it on its own. To drag the box anywhere, set Place to On the spectrum or On blank space'
-      : 'Drag to move the structure, ID and caption together; Alt-drag the ID to move it on its own; drag a corner to resize';
+    // (whatever its Place, a box can be dragged: one above or beside the spectrum goes onto it, and Place shows Manual)
+    box.title = 'Drag to move the structure, ID and caption together (Place becomes Manual); Alt-drag the ID to move it on its own; drag a corner to resize';
     const pic = el('div', 'si-spectra-struct');
     Object.assign(pic.style, { left: `${(g.box.w - g.size.w) / 2 * k}px`, top: `${BOX_PAD * k}px`, width: `${g.size.w * k}px`, height: `${g.size.h * k}px` });
     if (this.structure) pic.innerHTML = this.structure.svg.replace(/<svg([^>]*?)\swidth="[^"]*"/, '<svg$1').replace(/<svg([^>]*?)\sheight="[^"]*"/, '<svg$1').replace('<svg', '<svg width="100%" height="100%"');
@@ -474,7 +470,6 @@ export class SiSpectraPage {
       const x0 = ev.clientX, y0 = ev.clientY;
       const corner = (ev.target as HTMLElement).dataset.corner;
       const labelOnly = !corner && ev.altKey && label.contains(ev.target as Node);
-      if (fixed && !corner && !labelOnly) return;
       box.setPointerCapture(ev.pointerId);
       let moved = false;
       let result: Json = {};
@@ -505,7 +500,7 @@ export class SiSpectraPage {
           // (its place on the spectrum as it is with the box on it: one dragged from above stays where it's
           // dropped, the spectrum drawn there from the first move, as it is once dropped)
           const sp = g.specOn;
-          if (g.fellBack) onSpectrum();
+          if (g.spot !== 'on') onSpectrum();
           const cx = g.box.x + g.box.w / 2 + ddx, cy = g.box.y + g.box.h / 2 + ddy;
           const x = Math.round(Math.min(1, Math.max(0, (cx - sp.x) / sp.w)) * 10000) / 10000;
           const y = Math.round(Math.min(1, Math.max(0, (cy - sp.y) / sp.h)) * 10000) / 10000;
@@ -563,8 +558,12 @@ export class SiSpectraPage {
       if (s.kind === 'choice') {
         const sel = el('select');
         for (const [val, t] of s.options!) { const o = el('option', '', t); o.value = val; sel.append(o); }
-        sel.value = String(v);
-        sel.addEventListener('change', () => void this.set(s.key, s.key === 'per_page' ? Number(sel.value) : sel.value));
+        // (a box dragged on this page: Manual, until another place is chosen, which takes it back from where it was put)
+        const manual = s.key === 'struct_place' && this.dragged();
+        if (manual) { const o = el('option', '', 'Manual'); o.value = 'manual'; o.title = 'Dragged to where it is on this page'; sel.append(o); }
+        sel.value = manual ? 'manual' : String(v);
+        if (manual) cell.classList.add('si-own');
+        sel.addEventListener('change', () => { if (sel.value !== 'manual') void this.set(s.key, s.key === 'per_page' ? Number(sel.value) : sel.value); });
         input = sel;
         cell.append(name, sel);
       } else if (s.kind === 'tick') {

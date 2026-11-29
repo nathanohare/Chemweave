@@ -94,20 +94,29 @@ describe('the structure box put above a spectrum it fits no blank space on', () 
     expect(box()!.classList.contains('si-fixed')).toBe(false);
   });
 
-  it('stays where it is when Above was chosen for it', async () => {
+  it('can be dragged with any Place, and shows Place as Manual once dragged', async () => {
     const f = fixture();
     const p = await SiProject.open(f);
     const c = p.compounds[0];
     const spectra = (c.data.values as { spectra: Record<string, unknown>[] }).spectra;
-    spectra.splice(0, spectra.length, { file: 'trace.pdf', type: 'HPLC', layout: { struct_place: 'above' } });
+    spectra.splice(0, spectra.length, { file: 'trace.pdf', type: 'HPLC', layout: { struct_place: 'above' } }, { file: 'moved.pdf', type: 'IR', layout: { struct_place: 'beside' }, pages: { 1: { x: 0.3, y: 0.4 } } });
     f.files.set(`${c.folder}/spectra/trace.pdf`, new Uint8Array([37, 80, 68, 70, 4]));
+    f.files.set(`${c.folder}/spectra/moved.pdf`, new Uint8Array([37, 80, 68, 70, 5]));
     const page = new SiSpectraPage({
       project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
       pdfPages: async () => [{ src: 'data:image/png;base64,AAAC', w: 792, h: 612 }], contentBox: async () => null, inkMap: async () => null,
-      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {},
+      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {}, openData: () => {},
     });
     const box = (): HTMLElement | null => page.el.querySelector('.si-spectra-box');
     for (let i = 0; i < 100 && !box(); i++) await new Promise((r) => setTimeout(r, 5));
-    expect(box()!.classList.contains('si-fixed')).toBe(true);
+    const placeOf = (): string => [...page.el.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'beside'))!.value;
+    const pick = (type: string): void => [...page.el.querySelectorAll<HTMLButtonElement>('.si-spectra-item')].find((x) => x.textContent?.startsWith(type))!.click();
+    // Above the spectrum, as chosen: still draggable (its title says so), Place as chosen
+    pick('HPLC');
+    expect(box()!.title).toMatch(/^Drag to move/);
+    expect(placeOf()).toBe('above');
+    // the other, dragged on its page: Manual
+    pick('IR');
+    expect(placeOf()).toBe('manual');
   });
 });
