@@ -1629,7 +1629,10 @@ class Compiler {
     }
     const title = str(this.p.settings.title);
     const p = this.b.doc.page;
-    const { hf, format } = this.pageLines(p.w - p.left - p.right);
+    // (spectra previewed alone are a document of their own whose first page is a spectra page, not
+    // the cover: numbered like every page after it, as they print in the compiled SI)
+    const alone = only?.kind === 'spectra' || (only?.kind === 'section' && this.p.sections.find((x) => x.id === only.id)?.type === 'spectra');
+    const { hf, format } = this.pageLines(p.w - p.left - p.right, alone || undefined);
     // (the live preview keeps the links to pages it leaves out, so it shows them as they print)
     const finish = this.preview ? (t: DocText): DocText => t : (t: DocText): DocText => dropDeadLinks(t, this.linkLook);
     return finish(firstSectionOnDoc(this.b.finish({

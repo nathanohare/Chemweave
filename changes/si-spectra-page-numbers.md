@@ -1,0 +1,2 @@
+Fixed: SI Project: the Live Preview of the Spectra section, or of one compound's spectra pages, now numbers its first page as the compiled SI does. Upright spectra pages showed no number on the first page shown, so a compound with one spectra page showed none at all.
+Fixed: SI Project: on a compound's spectra page, a structure box set to go on blank space that fits none (as on an HPLC trace) and so sits above the spectrum can now be dragged onto the spectrum, where it stays as placed.

@@ -368,6 +368,8 @@ export class SiSpectraPage {
     const room = { w: slot.w, h: Math.max(10, slot.h - headH) };
     let eff = eff0;
     let spot = eff0.struct_box ? boxSpot(eff0) : 'on';
+    /** Placed above only because it fits no blank space (Place On blank space): it can still be dragged onto the spectrum. */
+    let fellBack = false;
     if (eff0.struct_box && eff0.struct_place === 'auto' && (eff0.x === undefined || eff0.y === undefined)) {
       // (where the spectrum has ink: read once, then drawn again)
       if (e.ink === undefined && e.src) {
@@ -377,7 +379,7 @@ export class SiSpectraPage {
       const got = e.ink ? autoPlace(cropInk(e.ink, crop), shownSize(room, e.aspect, crop), boxAt, eff0.struct_scale, eff0.corner, eff0.auto_shrink, eff0.auto_min_scale) : null;
       if (got) eff = { ...eff0, x: got.x, y: got.y, struct_scale: got.scale };
       // (fits no blank space, or the spectrum couldn't be read: above it, as Compile puts it)
-      else if (e.ink !== null && e.ink !== undefined) spot = 'above';
+      else if (e.ink !== null && e.ink !== undefined) { spot = 'above'; fellBack = true; }
     }
     const size = structureSize(this.structure?.own ?? null, eff.struct_scale);
     const box = eff.struct_box ? boxAt(eff.struct_scale) : { w: 0, h: 0 };
@@ -385,7 +387,10 @@ export class SiSpectraPage {
     const groupW = spot === 'beside' ? shown.w + PLACE_GAP + box.w : shown.w;
     const spec = { x: (slot.w - groupW) / 2, y: headH + (spot === 'above' ? box.h + PLACE_GAP : 0), w: shown.w, h: shown.h };
     const at = spot === 'above' ? { x: (slot.w - box.w) / 2, y: headH } : spot === 'beside' ? { x: spec.x + shown.w + PLACE_GAP, y: spec.y } : structureBoxAt(eff, spec, box);
-    return { slot, headH, spec, size, id, idSize, caption, box: { ...box, ...at }, crop, eff, spot };
+    // (where the spectrum is once the box is on it: a box dragged from above lands where it is dropped)
+    const shownOn = shownSize(room, e.aspect, crop);
+    const specOn = spot === 'on' ? spec : { x: (slot.w - shownOn.w) / 2, y: headH, w: shownOn.w, h: shownOn.h };
+    return { slot, headH, spec, specOn, size, id, idSize, caption, box: { ...box, ...at }, crop, eff, spot, fellBack };
   }
 
   private renderStage(): void {
@@ -436,7 +441,8 @@ export class SiSpectraPage {
     box.style.background = eff.struct_bg;
     if (eff.struct_frame) box.style.outline = `${Math.max(1, eff.struct_frame_width * k)}px solid ${eff.struct_frame_color}`;
     // (above or beside the spectrum it has a place of its own: Place On the spectrum lets it be dragged)
-    const fixed = g.spot !== 'on';
+    // (one put above because it fits no blank space can be dragged onto the spectrum all the same)
+    const fixed = g.spot !== 'on' && !g.fellBack;
     box.classList.toggle('si-fixed', fixed);
     box.title = fixed ? 'Drag a corner to resize; Alt-drag the ID to move it on its own. To drag the box anywhere, set Place to On the spectrum or On blank space'
       : 'Drag to move the structure, ID and caption together; Alt-drag the ID to move it on its own; drag a corner to resize';
@@ -491,12 +497,14 @@ export class SiSpectraPage {
           label.style.left = `${(dx + ddx) * k}px`;
           label.style.top = `${(BOX_PAD + g.size.h + dy + ddy) * k}px`;
         } else {
+          // (its place on the spectrum as it is with the box on it: one dragged from above stays where it's dropped)
+          const sp = g.specOn;
           const cx = g.box.x + g.box.w / 2 + ddx, cy = g.box.y + g.box.h / 2 + ddy;
-          const x = Math.round(Math.min(1, Math.max(0, (cx - g.spec.x) / g.spec.w)) * 10000) / 10000;
-          const y = Math.round(Math.min(1, Math.max(0, (cy - g.spec.y) / g.spec.h)) * 10000) / 10000;
+          const x = Math.round(Math.min(1, Math.max(0, (cx - sp.x) / sp.w)) * 10000) / 10000;
+          const y = Math.round(Math.min(1, Math.max(0, (cy - sp.y) / sp.h)) * 10000) / 10000;
           // (a box placed on blank space and made smaller there keeps that size where it's dropped)
           result = g.eff.struct_scale !== this.effective().struct_scale ? { x, y, struct_scale: g.eff.struct_scale } : { x, y };
-          place(g.spec.x + x * g.spec.w - g.box.w / 2, g.spec.y + y * g.spec.h - g.box.h / 2, g.box.w, g.box.h);
+          place(sp.x + x * sp.w - g.box.w / 2, sp.y + y * sp.h - g.box.h / 2, g.box.w, g.box.h);
         }
       };
       const up = (): void => {
