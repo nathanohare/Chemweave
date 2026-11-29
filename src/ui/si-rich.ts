@@ -215,6 +215,11 @@ export class SiRichBox {
     });
   }
 
+  /** Whether the box may be typed in once its text is there: not on the page of a project open read-only (si-mode.ts renderPage). */
+  private editable(): 'true' | 'false' {
+    return this.el.closest('.si-read-only') ? 'false' : 'true';
+  }
+
   /** The text as stored. */
   get text(): string {
     if (!this.rest.length) return writeMarkup(read(this.el, this.multiline));
@@ -233,7 +238,7 @@ export class SiRichBox {
   load(text: Promise<string>): void {
     this.el.contentEditable = 'false';
     this.el.setAttribute('aria-busy', 'true');
-    const done = (): void => { this.el.contentEditable = 'true'; this.el.removeAttribute('aria-busy'); };
+    const done = (): void => { this.el.contentEditable = this.editable(); this.el.removeAttribute('aria-busy'); };
     // (text that couldn't be read stays locked: typing into the empty box would save over it)
     void text.then((t) => { done(); this.set(t); }, () => { this.el.removeAttribute('aria-busy'); this.unread = true; this.el.title = 'This text could not be read. Reopen the project to try again.'; });
   }
@@ -241,7 +246,7 @@ export class SiRichBox {
   /** Show other text (the page was changed elsewhere). */
   set(text: string): void {
     // (text read after all: the box can be typed into again)
-    if (this.unread) { this.unread = false; this.el.contentEditable = 'true'; this.el.removeAttribute('title'); }
+    if (this.unread) { this.unread = false; this.el.contentEditable = this.editable(); this.el.removeAttribute('title'); }
     if (text === this.last) return;
     this.show(text);
     this.last = this.text;

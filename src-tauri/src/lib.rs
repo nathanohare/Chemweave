@@ -7,6 +7,7 @@ mod clipboard;
 mod file_types;
 mod folders;
 mod keep;
+mod live;
 #[cfg(target_os = "macos")]
 mod mac_quit;
 mod ole;
@@ -522,6 +523,43 @@ fn mac_title_bar(window: tauri::WebviewWindow, own: bool) -> Result<(), String> 
     Ok(())
 }
 
+/// The page's own title bar on Linux under Wayland (after setDecorations(false) from the page).
+/// KDE Plasma's KWin still draws its title bar around a GTK 3 window that has only been made
+/// undecorated, so the window showed two. An empty title-bar widget turns the window over to
+/// GTK's client-side decorations, which KWin leaves alone; taking it away (the system's title bar
+/// in View > Window and Colors) brings KWin's back. X11 and other systems need nothing.
+#[tauri::command]
+fn linux_title_bar(window: tauri::WebviewWindow, own: bool) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let w = window.clone();
+        window
+            .run_on_main_thread(move || {
+                use gtk::prelude::*;
+                let gw = match w.gtk_window() {
+                    Ok(gw) => gw,
+                    Err(e) => return eprintln!("linux_title_bar: no GTK window: {e}"),
+                };
+                if gw.display().type_().name() != "GdkWaylandDisplay" {
+                    return;
+                }
+                // (only when it changes: GTK hides and shows a realized window to swap its title bar)
+                if own != gw.titlebar().is_some() {
+                    if own {
+                        gw.set_titlebar(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
+                    } else {
+                        gw.set_titlebar(None::<&gtk::Widget>);
+                    }
+                }
+                gw.set_decorated(!own);
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, own);
+    Ok(())
+}
+
 /// View > Developer Tools > Inspector: the web inspector, built into the Windows and Linux apps
 /// (the "devtools" feature in Cargo.toml). Apple doesn't allow it in App Store apps.
 #[tauri::command]
@@ -602,6 +640,7 @@ pub fn run() {
             open_inspector,
             quit_cancelled,
             mac_title_bar,
+            linux_title_bar,
             selftest_report,
             read_text_file,
             write_text_file,
@@ -618,6 +657,8 @@ pub fn run() {
             portable_info,
             update_check,
             portable_install_update,
+            live::live_set,
+            live::live_reply,
             keep::keep_folder,
             keep::keep_put,
             keep::keep_get,
@@ -676,6 +717,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running Chemweave")
         .run(|_app, _event| {
+            if matches!(_event, tauri::RunEvent::Exit) {
+                live::stop(_app);
+            }
             // macOS hands over files opened from Finder as an event, not on the command line
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {

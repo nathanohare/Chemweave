@@ -9,9 +9,10 @@ import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { colName, parseCellRef } from '../sheet/refs';
+import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir,
+  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -90,6 +91,29 @@ export class SheetCharts {
     v.focus();
     if (kind === 'scatter') this.host.flash('Chart tab ▸ Fit Line adds a straight line (or curve) with its equation and R². Drag the chart to move it; the corners resize it.', 7000);
     else if (HINTS[kind]) this.host.flash(HINTS[kind]!, 7000);
+  }
+
+  /**
+   * A ready-made chart (Charts ▸ Templates): its data typed into the sheet at the selected cell
+   * (below the data already there when those cells are taken), and its chart beside it, in one step.
+   */
+  insertPreset(p: ChartPreset): void {
+    const v = this.view;
+    const s = this.sheet;
+    const box = p.make(300, 300);
+    const rows = box.cells.length, cols = Math.max(...box.cells.map((r) => r.length));
+    const spot = presetSpot(s, v.sel.active.r, v.sel.active.c, rows, cols);
+    if (!spot) { this.host.flash('There is no room left on the sheet for this template.', 6000); return; }
+    const { row: r0, col: c0 } = spot;
+    // (its references, to its own sheet from A1, moved to where its data goes)
+    const moved = placeBoxChart(box, s.name, r0, c0);
+    const chart = v.clearOfCharts({ ...moved, id: newChartId(), at: { row: r0, col: c0 + cols + 1, dx: 0, dy: 0 } });
+    this.host.edit(`Insert ${p.name}`, (sh) => {
+      box.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sh.setInput(r0 + r, c0 + c, t); }));
+      sh.setCharts([...sh.charts, chart]);
+    });
+    v.pickChart(chart.id);
+    v.focus();
   }
 
   // ---------------------------------------------------------------- the Chart tab

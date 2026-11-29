@@ -1,0 +1,305 @@
+// Expand Generic Structure: a structure drawn with its variable parts (R groups, an element list
+// such as [Cl, Br, I], a group on one of several ring positions) made into every real structure
+// it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
+// (reshiki.com/developer/generic-structures); no code from it.
+
+import { Doc, type Atom, type Bond } from '../model';
+import { rGroupsOf } from './rgroup';
+import { isElementList } from './labels';
+import { elementNumber } from './elements';
+import { ruleHydrogens } from './hydrogen-count';
+
+/** A variable part of a generic structure, and what it can be. */
+export type GenericSite =
+  /** An R group (R1, X, Ar…) on these atoms: each choice is typed as an atom label is (Me, OMe, H). */
+  | { kind: 'rgroup'; label: string; atoms: number[] }
+  /** An element list ([Cl, Br, I]) on one atom: each choice is one of the elements. */
+  | { kind: 'list'; atom: number; label: string; elements: string[] }
+  /**
+   * A variable attachment: the group on `sub` bonded through `bond` to one of `ring`'s atoms.
+   * `hydrogens[i]` is how many hydrogens `ring[i]` has to give up and `order` how many the group
+   * takes (its bond's order: 2 for =O), so groups from every attachment together can be kept from
+   * overloading one atom (see `validPick`). A ring atom the group is already bonded to (a tether)
+   * is not offered.
+   */
+  | { kind: 'position'; point: number; bond: number; sub: number; ring: number[]; hydrogens: number[]; order: number };
+
+/** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). */
+export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[] {
+  const ids = [...atomIds].filter((id) => doc.atoms.has(id));
+  const out: GenericSite[] = rGroupsOf(doc, ids).map((g) => ({ kind: 'rgroup', label: g.label, atoms: g.atoms }));
+  for (const id of ids) {
+    const a = doc.atoms.get(id)!;
+    if (a.label && !a.multi && isElementList(a.label)) {
+      const elements = a.label.trim().slice(1, -1).split(',').map((s) => s.trim()).filter((s) => s);
+      // [Pd] is one metal written in brackets, not a choice
+      if (elements.length < 2) continue;
+      out.push({ kind: 'list', atom: id, label: a.label.trim(), elements });
+    }
+  }
+  for (const id of ids) {
+    const a = doc.atoms.get(id)!;
+    if (!a.multi || !a.variable) continue;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      const sub = b.a1 === id ? b.a2 : b.a1;
+      if (doc.atoms.get(sub)?.multi) continue;
+      // only the ring atoms that still have a hydrogen to give up (not one that already carries a group)
+      // a double bond (=O) takes two hydrogens; an atom the group is already bonded to isn't offered again
+      const order = Math.max(1, Math.round(b.order));
+      const ring = a.multi.filter((m) => doc.atoms.has(m) && freeHydrogens(doc, m) >= order && !doc.bondBetween(m, sub));
+      out.push({ kind: 'position', point: id, bond: bid, sub, ring, hydrogens: ring.map((m) => freeHydrogens(doc, m)), order });
+    }
+  }
+  return out;
+}
+
+
+/** Whether an unlabelled atom has a hydrogen a group could take the place of. */
+export function freeValence(doc: Doc, id: number): boolean {
+  return freeHydrogens(doc, id) > 0;
+}
+
+/** How many hydrogens an unlabelled atom has that groups could take the place of (0 for a labelled atom or a multicentre point). */
+export function freeHydrogens(doc: Doc, id: number): number {
+  const a = doc.atoms.get(id);
+  if (!a || a.label || a.multi) return 0;
+  let sum = 0;
+  for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.multi) continue;
+    sum += b.order;
+  }
+  return ruleHydrogens(a.z, sum, a.charge, a.radical);
+}
+
+/** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
+const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
+
+/** One choice for every site, in the order of `genericSites`: a label, an element, or a ring atom's id. */
+export type GenericPick = (string | number)[];
+
+/**
+ * Every combination of the choices, the first site changing slowest (R1 = Me with each R2, then
+ * R1 = Et…). Stops at `cap` + 1 so a huge product is noticed without being made.
+ */
+export function combinations(choices: readonly (readonly (string | number)[])[], cap = Infinity): GenericPick[] {
+  if (choices.some((c) => !c.length)) return [];
+  const out: GenericPick[] = [];
+  const walk = (i: number, acc: GenericPick): boolean => {
+    if (i === choices.length) { out.push([...acc]); return out.length <= cap; }
+    for (const c of choices[i]) { acc.push(c); const go = walk(i + 1, acc); acc.pop(); if (!go) return false; }
+    return true;
+  };
+  walk(0, []);
+  return out;
+}
+
+/**
+ * Whether a pick can be drawn: two groups on one variable attachment can't take the same ring
+ * atom, and no ring atom takes more, from all the attachments together, than it has hydrogens
+ * to give up: each group takes as many as its bond's order (a ring CH takes one single-bonded
+ * group, a ring CH2 two, or one =O).
+ */
+export function validPick(sites: readonly GenericSite[], pick: GenericPick): boolean {
+  const used = new Set<string>();
+  const taken = new Map<number, number>();
+  for (const [i, s] of sites.entries()) {
+    if (s.kind !== 'position' || pick[i] === '' || pick[i] === undefined) continue;
+    const k = s.point + ':' + pick[i];
+    if (used.has(k)) return false;
+    used.add(k);
+    const at = Number(pick[i]);
+    const n = (taken.get(at) ?? 0) + s.order;
+    taken.set(at, n);
+    const room = s.hydrogens[s.ring.indexOf(at)];
+    if (room !== undefined && n > room) return false;
+  }
+  return true;
+}
+
+/** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. */
+export function splitChoices(text: string): string[] {
+  return text.split(',').map((s) => s.trim()).filter((s) => s);
+}
+
+const rot = (x: number, y: number, t: number) => ({ x: x * Math.cos(t) - y * Math.sin(t), y: x * Math.sin(t) + y * Math.cos(t) });
+
+/** An element typed for a site (Cl, D, T) as the atom it makes: element number and isotope. */
+function elementAtom(t: string): { z: number; isotope: number } | null {
+  if (t === 'D') return { z: 1, isotope: 2 };
+  if (t === 'T') return { z: 1, isotope: 3 };
+  const z = elementNumber(t);
+  return z !== undefined && z > 0 ? { z, isotope: 0 } : null;
+}
+
+/**
+ * The structure with these choices made, as a Doc of its own with the same atom and bond ids as
+ * the source (so a caller can tell which atoms came from where). An R group typed H at the end of
+ * a plain bond is left out (its place goes back to an implicit hydrogen); one on a wedge, a hash
+ * or inside a chain becomes a drawn H, so the stereo and the structure stay. An empty choice
+ * leaves the site as drawn.
+ */
+export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick): Doc {
+  const ids = new Set([...atomIds].filter((id) => src.atoms.has(id)));
+  const tmp = new Doc();
+  tmp.style = src.style;
+  tmp.edit('expand', () => {
+    // plain atoms first, then multicentre points (they need their atoms in place)
+    const order = [...ids].sort((p, q) => Number(!!src.atoms.get(p)!.multi) - Number(!!src.atoms.get(q)!.multi));
+    for (const id of order) {
+      const a = src.atoms.get(id)!;
+      const { x, y, z, ...rest } = a;
+      tmp.addAtom(x, y, z, { ...rest, ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m)) } : {}), ...(a.ringOf ? { ringOf: a.ringOf.filter((m) => ids.has(m)) } : {}) });
+    }
+    const seen = new Set<number>();
+    for (const id of ids) for (const bid of src.adj.get(id) ?? []) {
+      if (seen.has(bid)) continue;
+      seen.add(bid);
+      const b = src.bonds.get(bid)!;
+      if (!ids.has(b.a1) || !ids.has(b.a2)) continue;
+      const { a1, a2, order: o, display, ...rest } = b;
+      tmp.addBond(a1, a2, o, display, rest);
+    }
+    const L = src.style.bondLength || 14.4;
+    // typed as an atom label is read (Cl, Me, Ac, Ts…), as the R-Group Table reads it: Ac is acetyl, not actinium
+    const relabel = (id: number, t: string) => tmp.updateAtom(id, { z: 6, isotope: 0, label: t, cdxInner: undefined });
+    const points = new Set<number>();
+    // positions first: the group moves to its ring atom while its bond to the point is still there
+    sites.forEach((s, i) => {
+      if (s.kind !== 'position') return;
+      const v = pick[i];
+      if (v === undefined || v === '') return;
+      const ring = Number(v);
+      const P = tmp.atoms.get(s.point), S = tmp.atoms.get(s.sub), R = tmp.atoms.get(ring);
+      if (!P || !S || !R) return;
+      points.add(s.point);
+      const b = tmp.bonds.get(s.bond);
+      // The ring's side: the chosen atom and the point's ring atoms, and all that is bonded to them
+      // without going through the group or the point. The group's side is every atom reached from
+      // `sub` without going back through the point and without entering the ring's side, so a
+      // group that is also tied to a ring atom (a tether, a bridge) moves alone: the ring and what
+      // hangs on it stay where they were drawn. The tether bond is kept and stretches (or
+      // shortens) as the group moves: the structure stays whole and bonded as drawn, and Clean Up
+      // Structure can tidy the length afterwards. Known limitation (the stretch): a tether that
+      // leaves a group atom further from `sub` than `sub` itself splits the group, since that
+      // atom is reached from the ring's side and stays put: only `sub` moves, the ring stays, and
+      // the formula and bonds are right but the bridge is drawn stretched.
+      const fixed = new Set<number>([ring, ...(P.multi ?? [])].filter((id) => id !== s.sub));
+      const walk = [...fixed];
+      while (walk.length) {
+        const at = walk.pop()!;
+        for (const bid of tmp.adj.get(at) ?? []) {
+          const bb = tmp.bonds.get(bid)!;
+          const o = bb.a1 === at ? bb.a2 : bb.a1;
+          if (o === s.point || o === s.sub || fixed.has(o)) continue;
+          fixed.add(o);
+          walk.push(o);
+        }
+      }
+      const side = new Set<number>([s.sub]);
+      const stack = [s.sub];
+      while (stack.length) {
+        const at = stack.pop()!;
+        for (const bid of tmp.adj.get(at) ?? []) {
+          const bb = tmp.bonds.get(bid)!;
+          const o = bb.a1 === at ? bb.a2 : bb.a1;
+          if (o === s.point || side.has(o) || fixed.has(o)) continue;
+          side.add(o);
+          stack.push(o);
+        }
+      }
+      // turn the group about `sub` so its bond points away from the chosen atom's other bonds
+      let ux = 0, uy = 0;
+      for (const bid of tmp.adj.get(ring) ?? []) {
+        const bb = tmp.bonds.get(bid)!;
+        const o = tmp.atoms.get(bb.a1 === ring ? bb.a2 : bb.a1);
+        if (!o || o.multi || side.has(o.id)) continue;
+        const d = Math.hypot(o.x - R.x, o.y - R.y) || 1;
+        ux -= (o.x - R.x) / d; uy -= (o.y - R.y) / d;
+      }
+      if (Math.hypot(ux, uy) < 1e-6) { ux = R.x - P.x; uy = R.y - P.y; }
+      const ul = Math.hypot(ux, uy) || 1;
+      ux /= ul; uy /= ul;
+      const t = Math.atan2(uy, ux) - Math.atan2(S.y - P.y, S.x - P.x);
+      const nx = R.x + ux * L, ny = R.y + uy * L;
+      const old = new Map([...side].map((id) => [id, { x: tmp.atoms.get(id)!.x, y: tmp.atoms.get(id)!.y }]));
+      for (const id of side) {
+        const p = old.get(id)!;
+        const r = rot(p.x - S.x, p.y - S.y, t);
+        tmp.updateAtom(id, { x: nx + r.x, y: ny + r.y });
+      }
+      // the new bond keeps the old one's look and its direction (a wedge still starts where it did)
+      if (b) {
+        const { id: _id, a1, a2: _a2, order: o, display, beginAttach: _b, endAttach: _e, ...rest } = b;
+        tmp.removeBond(b.id);
+        // (a group already bonded straight to the chosen atom keeps that bond: no second one beside it)
+        if (tmp.bondBetween(ring, s.sub)) return;
+        if (a1 === s.sub) tmp.addBond(s.sub, ring, o, display, rest);
+        else tmp.addBond(ring, s.sub, o, display, rest);
+      } else if (!tmp.bondBetween(ring, s.sub)) tmp.addBond(ring, s.sub);
+    });
+    // the points are gone once all their groups are placed
+    for (const p of points) if (tmp.atoms.has(p)) tmp.removeAtom(p);
+    sites.forEach((s, i) => {
+      const v = pick[i];
+      if (v === undefined || v === '' || s.kind === 'position') return;
+      if (s.kind === 'rgroup') {
+        const t = String(v).trim();
+        for (const id of s.atoms) {
+          if (!tmp.atoms.has(id)) continue;
+          if (t !== 'H') { relabel(id, t); continue; }
+          const bonds = [...(tmp.adj.get(id) ?? [])].map((bid) => tmp.bonds.get(bid)!);
+          // left out only at the end of a plain bond; otherwise a drawn H keeps the stereo and the chain
+          if (bonds.length <= 1 && bonds.every((bb) => bb.display === 'solid' && bb.order === 1)) {
+            const pt = [...(tmp.centresOf.get(id) ?? [])];
+            tmp.removeAtom(id);
+            for (const c of pt) if (tmp.atoms.get(c)?.variable && !tmp.degree(c)) tmp.removeAtom(c);
+          } else tmp.updateAtom(id, { z: 1, isotope: 0, label: null, cdxInner: undefined });
+        }
+      } else if (tmp.atoms.has(s.atom)) {
+        const e = elementAtom(String(v));
+        if (e) tmp.updateAtom(s.atom, { z: e.z, isotope: e.isotope, label: null, cdxInner: undefined });
+      }
+    });
+    // a variable attachment whose group was left out (R = H) has nothing to place
+    for (const [id, a] of [...tmp.atoms]) if (a.multi && a.variable && !tmp.degree(id)) tmp.removeAtom(id);
+  });
+  return tmp;
+}
+
+/**
+ * Draw a variant into `doc` moved by (dx, dy), with new ids. Returns the new atoms' ids. Call
+ * inside an edit, so all the copies are one undo step. A copy is a structure of its own: it
+ * isn't in the source's group and doesn't share its alt text, map numbers or atom numbers.
+ */
+export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number): number[] {
+  const map = new Map<number, number>();
+  const atoms = [...v.atoms.values()].sort((p, q) => Number(!!p.multi) - Number(!!q.multi));
+  for (const a of atoms) {
+    const { id, x, y, z, ...rest } = a;
+    const extra: Partial<Atom> = { ...rest };
+    for (const f of OWN_FIELDS) delete extra[f];
+    if (a.multi) extra.multi = a.multi.map((m) => map.get(m)!).filter((m) => m !== undefined);
+    if (a.ringOf) extra.ringOf = a.ringOf.map((m) => map.get(m)!).filter((m) => m !== undefined);
+    map.set(id, doc.addAtom(x + dx, y + dy, z, extra).id);
+  }
+  for (const b of v.bonds.values()) {
+    const { id: _id, a1, a2, order, display, ...rest } = b as Bond;
+    const extra: Partial<Bond> = { ...rest };
+    for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'alt'] as const) delete (extra as Record<string, unknown>)[f];
+    if (map.has(a1) && map.has(a2)) doc.addBond(map.get(a1)!, map.get(a2)!, order, display, extra);
+  }
+  return [...map.values()];
+}
+
+/** The choices typed for an element list that aren't elements (Me in [Cl, Me]). */
+export function notElements(choices: readonly string[]): string[] {
+  return choices.filter((c) => !elementAtom(c));
+}
+
+/** Places for `n` copies of a w × h drawing in a grid of roughly square shape, left to right then down. */
+export function gridPlaces(n: number, w: number, h: number, gap: number): { x: number; y: number }[] {
+  const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+  return Array.from({ length: n }, (_, i) => ({ x: (i % cols) * (w + gap), y: Math.floor(i / cols) * (h + gap) }));
+}

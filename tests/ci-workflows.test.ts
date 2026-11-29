@@ -96,7 +96,9 @@ describe('main-only workflows are tried on their pull request without publishing
     expect(src).toMatch(/pull_request:\n\s+paths:\n\s+- \.github\/workflows\/desktop\.yml/);
     // the release flag is set only for a push to main with the updater key
     expect(src).toContain('if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$SIGNED" = "true" ]; then echo "release=true"');
-    expect(src).toMatch(/publish:\n\s+needs: \[plan, build\]\n\s+if: needs\.plan\.outputs\.release == 'true'/);
+    // (the release and the npm job both wait for the release flag; the release also for every installer)
+    expect(src).toMatch(/publish:\n\s+needs: \[plan, build, command-line\]\n(\s+#.*\n)*\s+if: \$\{\{ !cancelled\(\) && needs\.plan\.outputs\.release == 'true' && needs\.build\.result == 'success' \}\}/);
+    expect(src).toMatch(/npm:\n\s+needs: \[plan, command-line, publish\]\n(\s+#.*\n)*\s+if: \$\{\{ !cancelled\(\) && needs\.plan\.outputs\.release == 'true' && needs\.command-line\.result == 'success' && needs\.publish\.result == 'success' && vars\.NPM_PUBLISH == 'true' \}\}/);
     // code signing and notarization only on main: a pull request builds unsigned (maintainer, 2026-11-24)
     for (const step of ['Get the Windows signing tool from the cache', 'Sign the Windows app and installers', 'Sign and notarise the Mac app']) {
       const at = src.indexOf(`- name: ${step}`);

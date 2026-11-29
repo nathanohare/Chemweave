@@ -36,6 +36,7 @@ import { recordPicture, pictureEmf, pictureEmfWithPictures, pictureSvg, pictureC
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
+import { drawingInPng, drawingInSvg } from './picture-drawing';
 import { imageSize, fromDataUrl } from '../render/images';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
@@ -795,10 +796,15 @@ export function isOwnPicture(bytes: Uint8Array, mime: string): boolean {
   return !!px && px.w === lastPictureSize.w && px.h === lastPictureSize.h;
 }
 
-/** The drawing inside a picture copied from here (a metafile, as Word and PowerPoint copy it), or null. */
+/**
+ * The drawing inside a picture copied or exported from here (a metafile, as Word and PowerPoint
+ * copy it; a PNG or SVG exported with the drawing inside: src/io/picture-drawing.ts), or null.
+ */
 export function pictureDrawing(bytes: Uint8Array, mime: string): Doc | null {
-  if (mime !== 'image/x-emf') return null;
-  const cdxml = drawingInEmf(bytes);
+  const cdxml = mime === 'image/x-emf' ? drawingInEmf(bytes)
+    : mime === 'image/png' ? drawingInPng(bytes)
+    : mime === 'image/svg+xml' ? drawingInSvg(new TextDecoder().decode(bytes))
+    : null;
   if (!cdxml) return null;
   try {
     return ownDrawing(cdxml);
@@ -822,6 +828,11 @@ export function chemdrawObjectDrawing(object: Uint8Array): Doc | null {
   } catch {
     return null;
   }
+}
+
+/** SVG text with a drawing from here inside it: that drawing (null for any other text). */
+function svgTextDrawing(text: string): Doc | null {
+  return /^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(text) ? pictureDrawing(new TextEncoder().encode(text), 'image/svg+xml') : null;
 }
 
 /** A pasted picture: the drawing it came from, when it is a copy of one made here, else the picture. */
@@ -932,8 +943,9 @@ export async function readNativeClipboard(): Promise<Pasted> {
   const pic = await nativeFirst(['PNG', 'image/svg+xml', 'CF_ENHMETAFILE', 'CF_DIB']);
   if (pic) {
     const [name, data] = pic;
-    if (name === 'PNG') return { kind: 'picture', mime: 'image/png', bytes: data };
-    if (name === 'image/svg+xml') return { kind: 'picture', mime: 'image/svg+xml', bytes: data };
+    // (a PNG or SVG exported from here may hold its drawing)
+    if (name === 'PNG') return picturePasted(data, 'image/png');
+    if (name === 'image/svg+xml') return picturePasted(data, 'image/svg+xml');
     if (name === 'CF_ENHMETAFILE') return { kind: 'picture', mime: 'image/x-emf', bytes: data };
     return { kind: 'picture', mime: 'image/bmp', bytes: dibToBmp(data) };
   }
@@ -965,6 +977,9 @@ export async function readPasteEvent(e: ClipboardEvent): Promise<Pasted> {
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   if (looksLikeCdxml(text)) return fromText(text);
+  // an SVG copied from here as text (browsers that can't copy SVG as a picture), with its drawing inside
+  const svgDrawing = svgTextDrawing(text);
+  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   const table = pastedTable(e.clipboardData?.getData('text/html'), text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
@@ -981,6 +996,8 @@ export async function readWebClipboard(): Promise<Pasted> {
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   if (looksLikeCdxml(text) || looksLikeChemistry(text)) return fromText(text);
+  const svgDrawing = svgTextDrawing(text);
+  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   // a picture (when the browser lets the page see it)
   const items = await navigator.clipboard.read?.().catch(() => []) ?? [];
   // our drawing, where the browser kept a format of our own: whole first, then as CDXML

@@ -27,6 +27,7 @@ import './app.css';
 import type { MethylStyle } from './chem/hydrogens';
 import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
+import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
 import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
@@ -77,6 +78,7 @@ import { attachedAtoms, attachWhereItIs, nearestStructure, placeAttached, struct
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, lipDirection } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, type RowMass } from './chem/rgroup';
+import { genericSites, combinations, buildVariant, copyVariant, splitChoices, gridPlaces, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
@@ -98,11 +100,12 @@ import { WORKSPACE, folderOf } from './io/workspace-file';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
-import { Workspace, Tab, type SaveHow } from './workspace';
+import { Workspace, Tab, MODE_NAMES, type SaveHow } from './workspace';
+import { LiveLink, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost } from './live/link';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
@@ -117,7 +120,8 @@ import { pictureFormat } from './ui/picture-dialog';
 import { fxPng } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
-import { writePdf, jpegInfo, PdfPage, PdfImage } from './io/pdf';
+import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
+import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, fitsInside, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
 import { SlideList } from './ui/slide-list';
 import { CanvasKeys } from './ui/canvas-keys';
 import { addKeyframe, insertKeyframe, keyframeAround, keyRect, keysBounds, moveKeyframe, removeKeyframe, unionRect, ZOOM_IN_MAX, TEXTURES, PARALLAX_MAX, type CanvasLook, type CanvasShow, type Texture } from './deck/canvas';
@@ -211,7 +215,7 @@ import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs, ELECTRON_METHODS, type ElectronMethod } from './chem/electrons';
-import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, tokenize as tokenizeLabel } from './chem/labels';
+import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, tokenize as tokenizeLabel, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -307,7 +311,7 @@ import type { SiProject as SiProjectT } from './si/project';
 import { siDrawingStyle } from './si/drawing-style';
 import type { SiView } from './si/manuscript';
 import { JournalFolder, journalOf } from './si/journal';
-import type { SiFolder as SiFolderT } from './si/folder';
+import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/folder';
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
@@ -366,7 +370,7 @@ import { freeSpace } from './editor/free-space';
 import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, type ImportHost } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
-import { keepStore, getText, putText } from './keep/store';
+import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
@@ -407,7 +411,8 @@ const newmanSettings = later(() => import('./ui/newman-settings'), 'newmanSettin
 const askPlate = later(() => import('./ui/plate-dialog'), 'askPlate');
 const askCrystal = later(() => import('./ui/crystal-dialog'), 'askCrystal');
 const askDiagram = later(() => import('./ui/diagram-dialog'), 'askDiagram');
-const editChart = later(() => import('./ui/chart-editor'), 'editChart');
+/** The chart pane (ui/chart-editor.ts), loaded on first use; chart-pane-hub reaches it to close or flush it (leaving a slide or tab, saving). */
+const loadChartPane = () => import('./ui/chart-editor');
 const editMedia = later(() => import('./ui/media-dialog'), 'editMedia');
 const pickReuseSlides = later(() => import('./ui/reuse-slides'), 'pickReuseSlides');
 // and windows most sessions never open
@@ -1266,7 +1271,7 @@ if (isTauri()) {
 
 // Files dropped on the window: pictures go on the drawing or slide, other files open in tabs
 // (the desktop app leaves drops to the page: tauri.conf.json's dragDropEnabled is off, which
-// WebView2 needs for dragging inside the page, such as PivotTable fields, too).
+// WebView2 needs for dragging inside the page, such as PivotTable fields, too; Linux below).
 const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
 window.addEventListener('dragover', (e) => {
   if (!hasFiles(e)) return;
@@ -1285,6 +1290,31 @@ window.addEventListener('drop', (e) => {
   void dropFiles([...(e.dataTransfer?.files ?? [])], { x: e.clientX, y: e.clientY });
 });
 
+// On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
+// no path), so the desktop app catches file drops itself there (tauri.linux.conf.json's
+// dragDropEnabled) and hands over the paths; they open or are placed as page drops are.
+if (isTauri() && /Linux/.test(navigator.platform)) {
+  // (only files: a link dragged in from a browser comes as a web address, not a path)
+  const local = (paths: string[]) => paths.filter((path) => path.startsWith('/'));
+  void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent(async ({ payload: p }) => {
+    if (p.type === 'enter') { if (local(p.paths).length) host.classList.add('drop'); return; }
+    if (p.type === 'over') return;
+    host.classList.remove('drop');
+    if (p.type !== 'drop') return;
+    const files: File[] = [];
+    for (const path of local(p.paths)) {
+      try { files.push(new File([(await readPath(path)) as BlobPart], baseName(path))); }
+      catch (err) { flash(`Could not open ${baseName(path)}: ${String(err)}`); }
+    }
+    if (!files.length) return;
+    // (WebKitGTK reports the point in the window's own units, though Tauri calls them physical;
+    // only the Interface Size zoom separates them from the page's pixels)
+    const z = uiScale() || 1;
+    try { await dropFiles(files, { x: p.position.x / z, y: p.position.y / z }); }
+    catch (err) { flash(`Could not open the dropped file: ${String(err)}`); }
+  })).catch((err) => console.error('file drops:', err));
+}
+
 async function dropFiles(files: File[], at: { x: number; y: number }): Promise<void> {
   const r = host.getBoundingClientRect();
   const inside = at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
@@ -1299,7 +1329,10 @@ async function dropFiles(files: File[], at: { x: number; y: number }): Promise<v
     // (not onto the drawing hidden behind the SI Project)
     else if (act === 'not-in-si') flash('Drop pictures and spectra on a compound’s report box, the manuscript or an attachment.', 6000);
     else if (act === 'doc-picture') docMode.dropPicture(bytes, mime!);
-    else if (act === 'picture') placePicture(bytes, mime!, inside ? renderer.toDoc(at.x - r.left, at.y - r.top) : null);
+    else if (act === 'picture') {
+      const spot = inside ? renderer.toDoc(at.x - r.left, at.y - r.top) : null;
+      if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
+    }
     else await ws.openBytes(bytes, f.name);
   }
 }
@@ -1360,7 +1393,7 @@ window.addEventListener('paste', (e) => {
   else void pasteFrom(() => readPasteEvent(e));
 });
 
-async function pasteFrom(read: () => Pasted | Promise<Pasted>): Promise<void> {
+async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number; y: number } | null): Promise<void> {
   const here = sameDrawing('The paste');
   let got: Pasted;
   try {
@@ -1385,7 +1418,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>): Promise<void> {
       if (k < 0.999) fitPasted(got.doc, doc.style, L * k);
     }
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, pastePoint, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined));
+    const done = await pasteDrawing(doc, got.doc, () => at ?? pastePoint(), (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined));
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     if (done.note) flash(done.note, 8000);
@@ -1964,7 +1997,7 @@ async function documentDiagram(contents: Contents | null): Promise<Contents | nu
   return d.contents();
 }
 
-/** Insert > Chart: a chart with its own data (sample data to type over), in the middle of the slide or window. */
+/** Insert > Chart: a chart with its own data (sample data to type over) in the middle of the slide or window, with the chart pane open on it. */
 async function insertChart(): Promise<void> {
   finishTyping();
   const deck = deckNow();
@@ -1974,33 +2007,58 @@ async function insertChart(): Promise<void> {
   const box = newChartBox('column', 360 * fit, 216 * fit);
   if (slides) box.chart.fontSize = 18;
   const here = sameDrawing('The chart');
-  const got = await editChart(box, true, flash);
-  if (!got || got === 'delete') return;
-  const { w, h } = (await import('./ui/chart-editor')).chartPoints(got.chart);
+  const pane = await loadChartPane();
   if (here.left()) return;
+  const { w, h } = pane.chartPoints(box.chart);
   const c = pasteCentre();
   let made: Shape | null = null;
   doc.edit('Insert Chart', () => {
-    made = doc.addShape({ kind: 'picture', x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2, src: chartBoxPng(got, w, h), px: { w: got.chart.w, h: got.chart.h }, chart: got });
+    made = doc.addShape({ kind: 'picture', x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2, src: chartBoxPng(box, w, h), px: { w: box.chart.w, h: box.chart.h }, chart: box });
   });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([made!.id]) };
   editor.changed();
+  await editChartShape(made!.id);
 }
 
-/** Double-clicking a chart on a slide or drawing: its data and settings. */
+/** Double-clicking a chart on a slide or drawing: its data and settings, in the chart pane beside it. */
 async function editChartShape(id: number): Promise<void> {
   finishTyping();
-  const s = doc.shapes.get(id);
-  if (!s?.chart) return;
-  const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
+  if (!doc.shapes.get(id)?.chart) return;
   const here = sameDrawing('The chart change', 'applied');
-  const got = await editChart(sizedBox(s.chart, Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)), false, flash);
-  if (!got || here.left() || !doc.shapes.get(id)?.chart) return;
-  if (got === 'delete') { doc.edit('Delete Chart', () => doc.removeShape(id)); editor.changed(); return; }
-  const { w, h } = (await import('./ui/chart-editor')).chartPoints(got.chart);
+  const pane = await loadChartPane();
   if (here.left()) return;
-  doc.edit('Change Chart', () => doc.updateShape(id, { chart: got, src: chartBoxPng(got, w, h), px: { w: got.chart.w, h: got.chart.h }, x1: x, y1: y, x2: x + w, y2: y + h, crop: undefined }));
-  editor.changed();
+  const key = doc.contentsKey;
+  // the chart as it is now, at the size it is shown (null: gone, or another drawing is showing)
+  const shape = () => {
+    if (doc.contentsKey !== key) return null;
+    const s = doc.shapes.get(id);
+    return s?.chart ? s : null;
+  };
+  pane.openChartPane({
+    current: () => {
+      const s = shape();
+      return s?.chart ? sizedBox(s.chart, Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) : null;
+    },
+    commit: (b, final, pictureOnly) => {
+      const s = shape();
+      if (!s) return;
+      // (the page keeps the chart's size and place: its corners are dragged there)
+      const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2), w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
+      const got = sizedBox(b, w, h);
+      // (the page draws the chart from its data; the picture is for other programs: a quick one while typing)
+      const put = () => doc.updateShape(id, { chart: got, src: chartBoxPng(got, w, h, final ? 3 : 1), px: { w: got.chart.w, h: got.chart.h }, x1: x, y1: y, x2: x + w, y2: y + h, crop: undefined });
+      // (only the picture made again at full quality: part of the last step, not one of its own)
+      if (pictureOnly) doc.amend('Change Chart', put); else doc.edit('Change Chart', put);
+      editor.changed();
+    },
+    remove: () => {
+      if (!shape()) return;
+      doc.edit('Delete Chart', () => doc.removeShape(id));
+      editor.changed();
+    },
+    undo: () => { if (doc.contentsKey === key) command('undo'); },
+    redo: () => { if (doc.contentsKey === key) command('redo'); },
+  }, flash);
 }
 editor.onChart = (id) => void editChartShape(id);
 
@@ -3339,6 +3397,11 @@ function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefin
       const r = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited!;
       return rGroupsOf(doc, [...doc.fragmentOf(r)]).length ? null : 'This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.';
     }
+    case 'expand-generic': {
+      if (!picked.structure) return 'Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).';
+      const r = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited!;
+      return genericSites(doc, [...doc.fragmentOf(r)]).length ? null : 'This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.';
+    }
     case 'resolve-comment': case 'delete-comment': return ws.active.mode === 'slides' ? slideCmts?.whyNoComment() ?? null : undefined;
     case 'delete-all-comments': return ws.active.mode === 'slides' ? slideCmts?.whyNoComments() ?? null : undefined;
     case 'animate-step': return pickedReactionArrow() === undefined ? 'Select a reaction arrow first, or use Animate Reaction for the whole scheme.' : null;
@@ -3497,6 +3560,131 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   return old.length ? 'Replaced the selected structure.' : a.replace ? 'Drew the structure as a new one (nothing was selected to replace).' : 'Drew the structure.';
 }
 
+
+// ------------------------------------------------------------------ live link (src/live/link.ts)
+
+/** Edit > Settings > Live Link. */
+let livePrefs: LivePrefs = { ...DEFAULT_LIVE, allowed: [] };
+
+/** A tab whose drawing is in the app's document now (the one showing, or the drawing beside a document). */
+const drawingShowing = (t: Tab) => t === ws.active ? t.mode === 'drawing' || t.mode === 'slides' || t.mode === 'design' : t === ws.pane;
+
+/** A tab's drawing, when it has one the link can read: a Canvas tab's, or the slide or page in front. */
+function liveDoc(t: Tab): Doc | null {
+  // (the drawing beside a document, while a structure for it is drawn in its place: Workspace.docOf)
+  if (t === ws.pane && t !== ws.active && ws.aside) return ws.aside;
+  if (drawingShowing(t)) return doc;
+  return t.mode === 'drawing' ? t.stash : null;
+}
+
+function liveTab(which: string | number | null): Tab {
+  if (which === null) return ws.active;
+  const t = typeof which === 'number' ? ws.tabs[Math.floor(which) - 1] : ws.tabs.find((x) => x.name === which) ?? ws.tabs.find((x) => x.name.toLowerCase() === which.toLowerCase());
+  if (!t) throw new Error(`No tab ${typeof which === 'number' ? `number ${which}` : `named "${which}"`} is open. Open tabs: ${ws.tabs.map((x, i) => `${i + 1}. ${x.name}`).join('; ')}.`);
+  return t;
+}
+
+/** The front tab, when what it shows can be added to; else why not. */
+function liveFront(): Tab {
+  const t = ws.active;
+  // (never in the middle of something the person is doing: it would join their step of Undo, or land under a window)
+  if (shows?.presenter.running) throw new Error('A slide show is running in Chemweave. Try again when it has ended.');
+  if (document.querySelector('dialog[open]')) throw new Error('Chemweave has a window open (the person may be answering a question or changing settings). Try again in a moment.');
+  if (doc.editing || editor.dragging || editor.typing) throw new Error('The person is in the middle of an edit in Chemweave (dragging or typing). Try again in a moment.');
+  if (t.mode === 'drawing' || t.mode === 'slides' || t.mode === 'design') return t;
+  throw new Error(`The tab in front, "${t.name}", is a ${MODE_NAMES[t.mode]}: drawings can be added only to a Canvas, a slide or a Design page. Ask the person to bring one to the front.`);
+}
+
+const liveHost: LiveHost = {
+  prefs: () => livePrefs,
+  savePrefs: (p) => { livePrefs = p; storeSettings(); },
+  tabs: (): LiveTab[] => ws.tabs.map((t, i) => ({ index: i + 1, name: t.name, kind: MODE_NAMES[t.mode], front: t === ws.active, unsaved: t.dirty, readable: !!liveDoc(t) })),
+  read: async (which): Promise<LiveDrawing> => {
+    const t = liveTab(which);
+    const d = liveDoc(t);
+    if (!d) throw new Error(`"${t.name}" is a ${MODE_NAMES[t.mode]}${t === ws.active ? '' : ' in the background'}: only Canvas tabs, and the slide or page in front, can be read.`);
+    // (written before anything is awaited, while `d` still holds this tab's drawing)
+    const cdxml = writeCdxml(d, { name: t.name, textMeasure: measureText });
+    const mols = d === doc && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
+    const selected: string[] = [];
+    if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
+    return { name: t.name, kind: MODE_NAMES[t.mode], front: t === ws.active, cdxml, selected };
+  },
+  insert: async (cdxml, replace, who) => {
+    const t = liveFront();
+    let src: Doc;
+    try { src = readCdxml(cdxml).doc; } catch (e) { throw new Error(`The drawing couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
+    if (isEmpty(src)) throw new Error('The drawing to add is empty.');
+    const deck = deckNow();
+    fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    // a scheme too big for the slide's content area is made smaller to fit it, as a paste is
+    const area = slideContentArea(), b = src.bounds(), L = typicalBondLength(src);
+    if (area && b && L) {
+      const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
+      if (k < 0.999) fitPasted(src, doc.style, L * k);
+    }
+    // (in place of the selected structures, centred where they were; else where a paste goes)
+    const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
+    const old = frags.flatMap((f) => [...f]);
+    let at = pastePoint();
+    if (old.length) {
+      const xs = old.map((id) => doc.atoms.get(id)!.x), ys = old.map((id) => doc.atoms.get(id)!.y);
+      at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+    }
+    // (one step of Undo; anything that fails on the way is taken back whole)
+    doc.begin(`${old.length ? 'Replace' : 'Add'} (${who})`);
+    try {
+      for (const id of old) doc.removeAtom(id);
+      editor.sel = insertDrawing(doc, src, at);
+      if (!old.length) editor.placeClear(placingPage());
+      doc.commit();
+    } catch (e) {
+      doc.abandon();
+      editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      editor.changed();
+      throw new Error(`The drawing couldn't be added: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    editor.changed();
+    flash(`${who} changed the drawing. Ctrl+Z undoes it.`, 6000);
+    return `${old.length ? (frags.length > 1 ? `Replaced the ${frags.length} selected structures` : 'Replaced the selected structure') : 'Added the drawing'} in "${t.name}" (selected there; one Undo step).`;
+  },
+  text: async (text, who) => {
+    const t = ws.active;
+    if (t.mode === 'document') {
+      if (!docMode?.writeText(text, false)) throw new Error('The document can\'t be typed in now (it may be in Read Mode).');
+    } else {
+      liveFront();
+      const before = doc.topStep;
+      await pasteText(text, undefined, true);
+      if (doc.topStep === before) throw new Error('The text was not added (the drawing in front changed while it was being added). Try again.');
+    }
+    flash(`${who} changed the ${t.mode === 'document' ? 'document' : 'drawing'}. Ctrl+Z undoes it.`, 6000);
+    return `Added the text in "${t.name}".`;
+  },
+  ask: async (who, canRemember) => {
+    // (Don’t Allow is the button Enter picks, so a key pressed while typing elsewhere allows nothing)
+    const labels = canRemember ? ['Allow This Time', 'Always Allow', 'Don’t Allow'] : ['Allow This Time', 'Don’t Allow'];
+    const i = await chooseButtons('Live Link', `A program on this computer that calls itself “${who}” wants to use Chemweave: to read your open drawings and add to the one in front. Each change it makes is one Undo step. Turn this off in Edit ▸ Settings ▸ Live Link.`, labels, labels.length - 1);
+    const a = labels[i];
+    return a === 'Allow This Time' ? 'once' : a === 'Always Allow' ? 'always' : i >= 0 ? 'deny' : 'closed';
+  },
+};
+const liveLink = new LiveLink(liveHost);
+
+/** Edit > Settings > Live Link (desktop app only). */
+async function liveSettings(): Promise<void> {
+  const r = await ask('Live Link', [
+    { name: 'on', label: 'Let AI assistants on this computer use the open window', type: 'checkbox', value: String(livePrefs.on),
+      help: 'For Claude Desktop or Claude Code with Chemweave\'s MCP server (see Command line and AI assistants in the user guide). Chemweave listens on this computer only, with a secret key that changes each time it starts, and asks the first time each assistant connects.' },
+    ...(livePrefs.allowed.length ? [{ name: 'h', label: 'Always allowed (uncheck one to be asked again)', value: '', type: 'heading' as const }] : []),
+    ...livePrefs.allowed.map((who, i) => ({ name: `allowed${i}`, label: who, type: 'checkbox' as const, value: 'true' })),
+  ], { ok: 'Save', note: 'An assistant can list your open tabs, read the drawing in any Canvas tab, and add structures, drawings and text to the tab in front, where you can see them. Each change is one Undo step. Assistants are known by the name they give, which Chemweave can\'t check.' });
+  if (!r) return;
+  livePrefs = { on: r.on === 'true', allowed: livePrefs.allowed.filter((_, i) => r[`allowed${i}`] === 'true') };
+  storeSettings();
+  const problem = await liveLink.apply(livePrefs.on && !iPadApp);
+  if (problem) flash(problem, 8000);
+}
 
 /** Edit > Assistant is only there once an AI model is linked. */
 function showAssistantMenu(): void {
@@ -4551,7 +4739,7 @@ async function copyAiGuide(): Promise<void> {
     flash(`The guide could not be loaded: ${e instanceof Error ? e.message : String(e)}. Reload Chemweave and try again.`, 8000);
     return;
   }
-  await copyText(text, `Copied the guide for AI assistants: paste it into your AI’s chat, then fill in where your files are.${isTauri() ? '' : ' (SI projects open in the desktop app.)'}`);
+  await copyText(text, `Copied the guide for AI assistants: paste it into your AI’s chat, then fill in where your files are.`);
 }
 
 /** Help ▸ Save Guide for AI Assistants…: the same as a Markdown file, for an AI that takes files. */
@@ -4590,8 +4778,14 @@ function copyCdxmlText(): Promise<void> | void {
 
 /** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
 function copySvgOfSelection(): Promise<void> | void {
-  const svg = drawingSvg(doc, editor.hasSelection() ? editor.sel : null);
+  const sel = editor.hasSelection() ? editor.sel : null;
+  let svg = drawingSvg(doc, sel);
   if (!svg) { flash(WHY.copy); return; }
+  // (with the drawing inside, so the SVG pastes back here as the drawing)
+  if (keepDrawingInPictures) {
+    const inside = writeCdxml(extractDrawing(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
+    if (fitsInside(inside)) svg = svgWithDrawing(svg, inside);
+  }
   return copySvg(svg).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
@@ -4948,6 +5142,9 @@ const docFiles: DocxDeps = {
 
 /** How structures are saved in Word and PowerPoint files (Settings ▸ General): pictures, or ChemDraw objects. */
 let officeStructures: Settings['officeStructures'] = { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' };
+/** Exported pictures and PDFs of a drawing keep the drawing inside (Settings ▸ General, and Export Picture). */
+let keepDrawingInPictures = true;
+const PICTURE_DRAWING_HELP = 'Pictures (PNG, SVG, EMF) and PDFs exported from the Canvas then open in Chemweave as the drawing, ready to edit, and paste back as one. Other programs show the picture as usual, but anyone with the file can read the structures in it.';
 
 /** Opening Word files: ChemDraw objects in them become structures, kept at the size they had. */
 const docRead: DocxReadDeps = {
@@ -4987,17 +5184,25 @@ const docRead: DocxReadDeps = {
 const ws: Workspace = new Workspace(doc, {
   remember: (path) => rememberFile(path),
   si: {
-    dirty: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; return !!st && st.counter.dirty; },
+    // (a web project open read-only has nothing to save: a write it refused still counts as a change)
+    dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty && !(siWebStates.has(t.si!) && t.si!.readOnly); },
     save: (t, how) => saveSiFile(t, how),
     saveAs: (t) => saveSiFileAs(t),
     open: async (path) => { await openSiProject(false, path); },
-    discarded: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) st.discarded = true; },
+    // (the web version: a file opened or dropped is unpacked into memory, and saved back through its handle or as a download)
+    ...(isTauri() ? {} : {
+      openBytes: async (bytes: Uint8Array, name: string, ref: FileRef) => !!(await openSiWeb(bytes, name, ref)),
+      isProjectZip: async (bytes: Uint8Array) => (await import('./si/unpack-memory')).isProjectZip(bytes),
+    }),
+    discarded: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.discarded = true; },
     flush: async (t) => { if (t.si && siMode) await siMode.saved(t.si).catch(() => {}); },
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
   leave: (tab) => {
     // the template window belongs to the new file it opened over
     closeTemplateWindow();
+    // the chart pane's last change goes into this tab's drawing (or document) before it is put away
+    closeChartPaneNow();
     // letters still being written with the pen go into this tab's drawing
     editor.sketcher.flush();
     finishTab();
@@ -5076,9 +5281,10 @@ const keeper = new Keeper({
 let webReloading = false;
 const webUpdates = new WebUpdates({
   finishTyping: () => finishTyping(),
-  anyDirty: () => ws.anyDirty,
+  anyDirty: () => ws.anyDirty || siWebDirty(),
   recoveryOn: () => keepPrefs.recoveryMinutes > 0,
-  keepForReload: () => keeper.keepForReload(),
+  // (an SI project held in memory has no recovery copy yet: its unsaved changes keep the "Leave site?" question)
+  keepForReload: async () => !siWebDirty() && keeper.keepForReload(),
   reloading: () => { webReloading = true; },
 });
 /** File > AutoSave shows whether the tab showing saves itself. */
@@ -5150,6 +5356,8 @@ function finishTyping(): void {
  * finishTyping: they work on the structure being drawn and leave it open.
  */
 function finishTab(): void {
+  // a change still waiting in the chart pane goes onto the page first
+  flushChartPaneNow();
   // a figure's structures reaching past its edges: grown round them (Done would ask; here nothing can wait for an answer)
   if (cellEdit && place?.fitNow) {
     editor.closeCaption();
@@ -5230,7 +5438,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   if (deck) {
     deck.onChange = () => deckChanged(deck);
     deck.onSwitch = () => slideSwitched(deck);
-    deck.onLeave = () => editor.sketcher.flush();
+    deck.onLeave = () => { editor.sketcher.flush(); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
     slideList.show(design ? null : deck);
@@ -7850,7 +8058,32 @@ async function insertReference(): Promise<void> {
 
 async function insertPicture(): Promise<void> {
   const p = await pickPicture();
-  if (p) placePicture(p.bytes, p.mime, null);
+  if (p && !(await placeDrawingInside(p.bytes, p.mime, null))) placePicture(p.bytes, p.mime, null);
+}
+
+/**
+ * A picture or PDF exported from here with its drawing inside (src/io/picture-drawing.ts): that
+ * drawing is placed rather than the picture, and the message offers the picture itself instead.
+ * False when the picture holds no drawing (nothing is done).
+ */
+async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): Promise<boolean> {
+  const cdxml = drawingInPicture(bytes);
+  if (!cdxml) return false;
+  let d: Doc;
+  try { d = readCdxml(cdxml).doc; } catch { return false; }
+  if (isEmpty(d)) return false;
+  const into = doc, before = into.topStep;
+  await pasteFrom(() => ({ kind: 'drawing', doc: d }), at);
+  const pasted = into.topStep;
+  if (pasted === before) return false;
+  flash('Placed the drawing kept inside the picture, ready to edit.', 8000, { label: 'Insert as Picture', run: () => {
+    // (the paste undone first, with the move clear of other things that may follow it, when they
+    // are still the last things done here)
+    if (doc !== into || doc.topStep !== pasted) return;
+    for (let n = 0; n < 3 && doc.topStep !== before && doc.canUndo(); n++) undo();
+    placePicture(bytes, mime, at);
+  } });
+  return true;
 }
 
 /**
@@ -8816,7 +9049,7 @@ async function batchConvert(): Promise<void> {
         continue;
       }
       let data: Uint8Array | string | null;
-      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300))); } catch { failed++; continue; }
+      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures); } catch { failed++; continue; }
       if (data === null) { empty++; continue; }
       out.push({ stem: it.name, bytes: typeof data === 'string' ? enc.encode(data) : data });
       done++;
@@ -8887,6 +9120,8 @@ interface PdfWatch { hide(): void; show(): void; progress(done: number, total: n
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   const tab = ws.active, deck = tab.deck;
   let pages: PdfPage[];
+  // (the drawing to attach, written once a place is chosen)
+  let attach: (() => PdfAttachment[]) | null = null;
   // (hidden slides left out, to say so)
   let left = 0;
   const docFile = docActive() ? tab.document : null;
@@ -8907,13 +9142,18 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     if (!pic) { flash('There is nothing to put in a PDF yet.'); return; }
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
+    // the drawing goes in as an attached file, so Chemweave opens the PDF again as the drawing
+    if (keepDrawingInPictures) attach = () => {
+      const cdxml = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
+      return fitsInside(cdxml) ? [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(cdxml) }] : [];
+    };
   }
   watch?.hide();
   const target = await saveFileDialog(withExtension(tab.name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   watch?.show();
   try {
-    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
+    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach() } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
     if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }
@@ -9061,6 +9301,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       { value: deck ? 'page' : 'white', label: deck ? 'The page color' : 'White' },
       { value: 'clear', label: 'Transparent' },
     ] },
+    ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
   const dpi = Math.max(30, Math.min(2400, Number(v.dpi) || 300));
@@ -9106,19 +9347,31 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       return c;
     };
   }
+  // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
+  let inside: string | null = null;
+  if (!deck) {
+    const keep = v.keep === 'true';
+    if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
+  }
+  // (TIFF and EPS pictures don't keep it)
+  const keepInside = !deck && keepDrawingInPictures && ['png', 'svg', 'emf'].includes(v.format);
   const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
   const target = await saveFileDialog(withExtension(tab.name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
+  // (written only once a place is chosen)
+  if (keepInside) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
   let note = '';
+  // (a drawing too big to read back, with large photos in it, is left out, and the message says so)
+  if (inside && !fitsInside(inside)) { inside = null; note = ' without the drawing inside (it is too big)'; }
   try {
-    if (type === SVG) await writeFile(target.ref, target.name, svg(), SVG);
+    if (type === SVG) await writeFile(target.ref, target.name, inside ? svgWithDrawing(svg(), inside) : svg(), SVG);
     else if (type === EMF) {
       const p = items();
       // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
       let missed = 0;
       const emf = await itemsToEmfWithPictures(p.items, p.box, async (src) => { const px = await imagePixels(src).catch(() => null); if (!px) missed++; return px; });
-      await writeFile(target.ref, target.name, emf, EMF);
-      if (missed) note = ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
+      await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
+      if (missed) note += ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
     }
     else if (type === EPS) { const p = items(); await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, tab.name.replace(/\.[^.]+$/, '')), EPS); }
     else {
@@ -9131,7 +9384,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
         await writeFile(target.ref, target.name, writeTiff(px, c.width, c.height, (c.width / w) * 72, clear), TIFF);
       } else {
         const bytes = new Uint8Array(await (await canvasPng(c)).arrayBuffer());
-        await writeFile(target.ref, target.name, pngWithDpi(bytes, (c.width / w) * 72), PICTURE);
+        const marked = pngWithDpi(bytes, (c.width / w) * 72);
+        await writeFile(target.ref, target.name, inside ? pngWithDrawing(marked, inside) : marked, PICTURE);
       }
       note = `, ${c.width} × ${c.height} pixels` + note;
     }
@@ -9855,13 +10109,14 @@ function loadSiMode(): Promise<SiMode> {
         return { now: lib.now, change: (f) => lib.change(f) };
       },
       pickFiles: (label, exts) => openManyBytesDialog(label, exts).catch(async (e) => { await showError(String(e)); return []; }),
-      newSiProject: isTauri() ? () => openSiProject(true) : null,
+      newSiProject: () => openSiProject(true),
+      noSnapshotWhy: (p) => (siWebStates.has(p) ? SI_WEB_NO_SNAPSHOT : null),
       reloadFile: (p) => reloadSiFile(p),
       siFacts: (mols) => chem.siFacts(mols),
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
       openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: async () => (await import('./io/docx-write')).writeDocx(t.document!.t, docFiles, t.name) })),
-      saveSnapshotDocx: async (p) => { await (await siSnapshotKeeper()).saveNow(p); },
+      saveSnapshotDocx: async (p) => { if (siWebStates.has(p)) flash(SI_WEB_NO_SNAPSHOT, 8000); else await (await siSnapshotKeeper()).saveNow(p); },
       openCompiled: async (doc, name, pdf, watch) => {
         ws.showDocument({ ...doc, drawingStyle: { ...siStyleNow() } }, name.replace(/[\\/:*?"<>|]/g, '-'));
         renderTabs();
@@ -9922,8 +10177,8 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
 
 /** Right-click > Add to SI Project: each open SI project's Data sections (a section whose ID table has the structure's number puts it on that page), then another project. */
 function siMenu(): MenuItem | null {
-  const tabs = ws.tabs.filter((t) => t.si);
-  if (!tabs.length && !isTauri()) return null;
+  // (a project open read-only can't take a structure)
+  const tabs = ws.tabs.filter((t) => t.si && !t.si.readOnly);
   const parts = partsOf(doc, new Set(chosenStructures().flatMap((f) => [...f])));
   const number = parts.length === 1 ? parts[0].label?.trim() : undefined;
   const items: MenuItem[] = [];
@@ -10097,6 +10352,9 @@ const siTabOf = (p: SiProjectT): Tab | undefined => ws.tabs.find((t) => t.si ===
 
 /** Whether an SI tab saves itself with AutoSave (on unless switched off for it). */
 function siAutoSaveOn(t: Tab): boolean {
+  const web = t.si ? siWebStates.get(t.si) : undefined;
+  // (the web version: only a file the browser can write back to, in Chrome and Edge; elsewhere Save downloads it)
+  if (web) return t.autoSave !== false && web.ref.kind === 'handle' && !t.si!.readOnly;
   const st = t.si ? siFileStates.get(t.si) : undefined;
   return !!st && t.autoSave !== false && !!t.si!.file && !t.si!.readOnly;
 }
@@ -10195,7 +10453,20 @@ async function siTarget(chosen: string, tab?: Tab): Promise<string | null> {
 
 /** File ▸ Open SI Project… (`at`: a file or folder given), or File ▸ New ▸ SI Project… (`create`). */
 async function openSiProject(create: boolean, at?: string): Promise<SiProjectT | null> {
-  if (!isTauri()) { flash('SI projects open in the desktop app for now.', 6000); return null; }
+  if (!isTauri()) {
+    // (a project known by where it is, as a document's linked SI: the browser can't open a file by its place)
+    if (at !== undefined) { flash('Open the SI project file with File ▸ Open SI Project….', 7000); return null; }
+    finishTab();
+    if (create) {
+      const got = await ask('New SI Project', [{ name: 'title', label: 'Title', value: '', placeholder: 'e.g. NaBH4 Reduction SI' }], { ok: 'Create', note: `The project is one file (.chemsi) you can share or move like any other. ${canSaveBack() ? 'Save (Ctrl+S) chooses where to keep it.' : 'Save (Ctrl+S) downloads it.'}` });
+      if (!got?.title.trim()) return null;
+      const { safeFilename } = await import('./si/ids');
+      return openSiWeb(null, `${safeFilename(got.title.trim())}.chemsi`, { kind: 'none' }, got.title.trim());
+    }
+    // (nothing awaited before the file picker: a browser shows it only straight after the click)
+    const got = await openBytesDialog('SI projects', [CHEMSI], ['zip']).catch(async (e) => { await showError(String(e)); return null; });
+    return got ? openSiWeb(got.bytes, got.name, got.ref) : null;
+  }
   finishTab();
   const [{ safeFilename }, packed] = await Promise.all([import('./si/ids'), import('./si/packed')]);
   const files = await siFiles();
@@ -10302,10 +10573,14 @@ async function convertSiFolder(dir: string): Promise<SiProjectT | null> {
  * Save an SI project's working copy into its file (Ctrl+S, AutoSave, Save As with `to`).
  * `fresh`: the file is new (no change elsewhere to check for).
  */
+/** Why an SI project with no file of its own can't be saved: kept in memory for trying the tab. */
+const siNoSaveWhy = (): string => 'This SI project is kept in memory only (for trying the tab), so it can’t be saved.';
+
 async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): Promise<boolean> {
   const p = tab.si;
+  if (p && siWebStates.has(p)) return saveSiWeb(tab, how, false);
   const st = p ? siFileStates.get(p) : undefined;
-  if (!p || !st) { if (how === 'saved') flash('This SI project is kept in memory only (for trying the tab), so it can’t be saved.', 6000); return false; }
+  if (!p || !st) { if (how === 'saved') flash(siNoSaveWhy(), 6000); return false; }
   const file = to ?? p.file;
   if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
   if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
@@ -10366,6 +10641,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
 
 /** Project ▸ Reload Project for a project file: its tab closed and the file opened again (unsaved changes dropped, once agreed). */
 async function reloadSiFile(p: SiProjectT): Promise<void> {
+  if (siWebStates.has(p)) return reloadSiWeb(p);
   const tab = siTabOf(p);
   const st = siFileStates.get(p);
   const file = p.file;
@@ -10394,8 +10670,9 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
 /** File ▸ Save As for an SI project: another file, which the project then saves to. */
 async function saveSiFileAs(tab: Tab): Promise<boolean> {
   const p = tab.si;
+  if (p && siWebStates.has(p)) return saveSiWeb(tab, 'saved', true);
   const st = p ? siFileStates.get(p) : undefined;
-  if (!p || !st) { flash('This SI project is kept in memory only (for trying the tab), so it can’t be saved.', 6000); return false; }
+  if (!p || !st) { flash(siNoSaveWhy(), 6000); return false; }
   const packed = await import('./si/packed');
   const { DiskFolder } = await import('./si/folder');
   const { setSnapshotFolder } = await import('./si/snapshot-docx');
@@ -10434,10 +10711,10 @@ async function saveSiFileAs(tab: Tab): Promise<boolean> {
 // delay), and at least every few minutes while they keep coming
 const siAutoClock = new AutoSaveClock();
 setInterval(() => {
-  const tabs = ws.tabs.filter((t) => t.si && siFileStates.has(t.si));
+  const tabs = ws.tabs.filter((t) => t.si && (siFileStates.has(t.si) || siWebStates.has(t.si)));
   if (!tabs.length) return;
   const due = siAutoClock.due(tabs.map((t) => {
-    const st = siFileStates.get(t.si!)!;
+    const st = siFileStates.get(t.si!) ?? siWebStates.get(t.si!)!;
     return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: siAutoSaveOn(t) && !st.autoPaused && !st.saving };
   }), Date.now(), keepPrefs.autoSaveSeconds * 1000);
   for (const id of due) {
@@ -10448,14 +10725,20 @@ setInterval(() => {
 
 /** File ▸ AutoSave in an SI project's tab: on or off for it. */
 async function toggleSiAutoSave(t: Tab): Promise<void> {
-  if (!t.si || !siFileStates.has(t.si)) { flash('This SI project is kept in memory only, so it can’t be saved.', 6000); return; }
+  const web = t.si ? siWebStates.get(t.si) : undefined;
+  if (!t.si || (!siFileStates.has(t.si) && !web)) { flash(siNoSaveWhy(), 6000); return; }
   const on = t.autoSave === false;
-  if (on && !t.si.file) {
+  if (on && web && web.ref.kind !== 'handle') {
+    // (the web version: AutoSave writes back to a file, which only Chrome and Edge can do)
+    if (!canSaveBack()) { flash('This browser can’t write back to a file, so AutoSave isn’t available here: Save (Ctrl+S) downloads a copy. Chrome and Edge save to the file itself.', 8000); return; }
+    flash('Choose where to save the project; AutoSave then keeps it saved.', 5000);
+    if (!(await saveSiFileAs(t))) return;
+  } else if (on && !web && !t.si.file) {
     flash('Choose where to save the project; AutoSave then keeps it saved.', 5000);
     if (!(await saveSiFileAs(t))) return;
   }
   t.autoSave = on;
-  const st = siFileStates.get(t.si)!;
+  const st = siFileStates.get(t.si) ?? siWebStates.get(t.si)!;
   if (on) st.autoPaused = false;
   flash(on ? `AutoSave on for ${t.name}: it saves itself a few seconds after each change.` : `AutoSave off for ${t.name}: press Ctrl+S to save.`, 5000);
   renderTabs();
@@ -10511,6 +10794,333 @@ async function openMemorySi(files: Record<string, string>): Promise<void> {
   ws.openSi(project);
 }
 if (import.meta.env.DEV) (window as unknown as { openMemorySi?: typeof openMemorySi }).openMemorySi = openMemorySi;
+
+// ---------------------------------------------------------------- SI project files in the web version
+// A browser has no folder to unpack a project file into, so the whole project is kept in memory
+// (si/unpack-memory.ts) and Save packs it back into a .chemsi: written to the file itself where
+// the browser can (Chrome and Edge, through the file's handle), else downloaded. The open-elsewhere
+// lock, the Word snapshot beside the file and links from documents stay with the desktop app.
+
+/** An SI project the web version holds in memory, and where Save puts it. */
+interface SiWebState {
+  folder: MemoryFolderT;
+  counter: ChangeCounterT;
+  /** The file it saves to: a handle (Chrome and Edge), or none (Save downloads it, or asks where first). */
+  ref: FileRef;
+  /** The file as it was when opened or last saved here (to tell when it was changed elsewhere). */
+  stamp: FileStamp | null;
+  saving: Promise<boolean> | null;
+  discarded: boolean;
+  autoPaused: boolean;
+  /** Its recovery copy in the browser's storage is under this name (si-recovery/<id>). */
+  recoveryId: string;
+  /** The change count the recovery copy has (to copy only what changed). */
+  copied: number;
+}
+const siWebStates = new WeakMap<SiProjectT, SiWebState>();
+/** Whether the browser can write back to a file (Chrome and Edge). */
+const canSaveBack = (): boolean => 'showSaveFilePicker' in window;
+/** Whether an SI project the web version holds has changes not saved (the page asks before it closes). */
+const siWebDirty = (): boolean => ws.tabs.some((t) => !!t.si && siWebStates.has(t.si) && t.dirty);
+/** The tab other than `but` whose web SI project saves to this file (Chrome and Edge can tell). */
+async function siWebTabOf(handle: FileHandle, but?: Tab): Promise<Tab | undefined> {
+  for (const t of ws.tabs) {
+    const had = t !== but && t.si ? siWebStates.get(t.si)?.ref : undefined;
+    if (had?.kind === 'handle' && await (had.handle as FileHandle & { isSameEntry?(o: FileHandle): Promise<boolean> }).isSameEntry?.(handle).catch(() => false)) return t;
+  }
+  return undefined;
+}
+const SI_WEB_NO_SNAPSHOT = 'Snapshots are saved beside the project file, which the web version can’t do: File ▸ Save As saves a copy, and Compile to Document makes the Word file.';
+
+/** Whether the browser lets this page write to the file (asked for when `ask`: only straight after a click or key). */
+async function mayWrite(handle: FileHandle, ask: boolean): Promise<boolean> {
+  const h = handle as FileHandle & { queryPermission?(o: { mode: 'readwrite' }): Promise<string>; requestPermission?(o: { mode: 'readwrite' }): Promise<string> };
+  if (!h.queryPermission) return true;
+  if ((await h.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt')) === 'granted') return true;
+  return ask && (await h.requestPermission?.({ mode: 'readwrite' }).catch(() => 'denied')) === 'granted';
+}
+
+/**
+ * The web version: an SI project opened from a file's bytes (null with `create`: a new project
+ * of that title), unpacked into memory. `ref` is the file's handle where the browser gave one.
+ */
+async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string, unsaved = false, recoveryId?: string): Promise<SiProjectT | null> {
+  // the same file again (Chrome and Edge can tell): its tab
+  const open = ref.kind === 'handle' ? await siWebTabOf(ref.handle) : undefined;
+  if (open) { ws.activate(open); return open.si ?? null; }
+  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter }, { MemoryFolder }] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder')]);
+  // (unpacking a big project takes a moment, with the page still: said first, and drawn before it starts)
+  if (bytes && bytes.length > 20e6) { flash(`Opening ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
+  // its name in memory: the file's name, made unique (an open project is known by it, and another
+  // file of the same name, from another folder or downloaded again, is another project)
+  const stem = siFileStem(name);
+  const taken = new Set(ws.tabs.map((t) => t.si?.key));
+  let where = stem;
+  for (let n = 2; taken.has(where); n++) where = `${stem} (${n})`;
+  // (a .zip of a project folder opens as a new project: Save asks where, as a .chemsi)
+  const projectFile = bytes !== null && /\.chemsi$/i.test(name);
+  let folder: MemoryFolderT;
+  let counter: ChangeCounterT;
+  let project: SiProjectT;
+  try {
+    folder = bytes ? unpackToMemory(bytes, name, where) : new MemoryFolder(where);
+    counter = new ChangeCounter(folder);
+    project = create !== undefined ? await SiProject.create(siJournal(counter), create) : await SiProject.open(siJournal(counter));
+    if (project.readOnly) {
+      // (saved by a newer version: read-only all the way down)
+      folder.beforeChange = async () => { throw new SiProjectError('This SI project is open read-only.'); };
+    } else {
+      await project.ensureSpectraSection(create !== undefined ? SPECTRA_START : {}).catch((e: unknown) => flash(`The Spectra section could not be added, so the spectra print at the end of the SI as before (${e instanceof Error ? e.message : String(e)}).`, 8000));
+      if (create !== undefined) await import('./si/ai-guide').then(async (g) => g.writeAiNotes(project, await g.loadAiGuide())).catch(() => {});
+      await journalOf(project.folder)?.clear().catch(() => {});
+    }
+  } catch (e) {
+    await showError(e instanceof SiUnpackError || e instanceof SiProjectError ? e.message : `The SI project could not be opened: ${e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
+  // (who made a flag, a comment or a deletion: the desktop app uses the computer's user name; a browser, the name in Edit ▸ Settings)
+  project.authorName = reviewAuthor;
+  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? await stampOf(ref) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1 };
+  holdRecovery(st.recoveryId);
+  // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
+  counter.saved = projectFile && !unsaved ? counter.changes : -1;
+  siWebStates.set(project, st);
+  project.fileName = projectFile ? name : null;
+  counter.onChange = () => { const t = siTabOf(project); if (t) ws.noteChange(t); };
+  await loadSiMode();
+  const tab = ws.openSi(project);
+  tab.name = projectFile ? name : create !== undefined ? name : asSiFile(name);
+  tab.ref = st.ref;
+  ws.noteChange(tab);
+  if (st.ref.kind === 'handle' && canKeepHandles()) void keepHandle(st.ref.handle, recentFiles).then(rememberFile, () => {});
+  siChanged(project.key);
+  renderTabs();
+  updateTitle();
+  if (project.readOnly) flash(`Opened read-only: ${project.warnings[0] ?? 'it can’t be changed here.'} File ▸ Save As saves a copy.`, 8000);
+  else if (project.warnings.length) flash(`Opened with ${project.warnings.length} problem${project.warnings.length === 1 ? '' : 's'}: see the project's page.`, 6000);
+  else if (bytes && st.ref.kind === 'none' && !canSaveBack()) flash('Opened. This browser can’t write back to the file, so Save (Ctrl+S) downloads the project as a new file. Chrome and Edge save to the file itself.', 9000);
+  return project;
+}
+
+/** Save an SI project the web version holds (`as`: File ▸ Save As, asking where first). */
+async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> {
+  const p = tab.si!;
+  const st = siWebStates.get(p)!;
+  if (p.readOnly && !as) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
+  if (how === 'autosaved' && (st.ref.kind !== 'handle' || !st.counter.dirty || st.saving)) return !st.counter.dirty;
+  // where it goes (nothing awaited before the dialog or the browser's question: they show only straight after the click)
+  let ref = st.ref;
+  let name = tab.name;
+  let asked = false;
+  // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
+  if (as || (ref.kind === 'none' && canSaveBack())) {
+    const target = await saveFileDialog(name.replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+    if (!target) return false;
+    // (a read-only project's copy can't go over its own file either: that is the file it was opened from)
+    if (target.ref.kind === 'handle' && await siWebTabOf(target.ref.handle, p.readOnly ? undefined : tab)) { await showError(`${target.name} is open in a tab: close it first, or choose another name.`); return false; }
+    asked = true;
+    ref = target.ref;
+    name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
+  } else if (ref.kind === 'handle' && !(await mayWrite(ref.handle, how === 'saved'))) {
+    if (how === 'autosaved') {
+      if (!st.autoPaused) flash(`AutoSave is waiting for the browser to let it write to ${name}: press Ctrl+S once and allow it.`, 10000);
+      st.autoPaused = true;
+    } else flash(`The browser didn’t allow saving to ${name}. File ▸ Save As saves it elsewhere.`, 8000);
+    return false;
+  }
+  while (st.saving) await st.saving.catch(() => false);
+  // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
+  if (!asked) { ref = st.ref; name = tab.name; }
+  const fresh = asked;
+  const run = (async (): Promise<boolean | 'save-as'> => {
+    // what is being typed is written to the project first
+    await siMode?.saved(p).catch(() => {});
+    // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
+    if (!fresh && ref.kind === 'handle') {
+      const now = await stampOf(ref);
+      if (st.stamp && now && !sameStamp(st.stamp, now)) {
+        if (how === 'autosaved') {
+          if (!st.autoPaused) flash(`${name} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+          st.autoPaused = true;
+          return false;
+        }
+        const pick = await askChoice('SI Project Changed Elsewhere', `${name} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
+          { value: 'copy', label: 'Save As…', primary: true },
+          { value: 'replace', label: 'Replace It' },
+          { value: 'cancel', label: 'Cancel' },
+        ], 'cancel', 'Save As keeps both: yours in a new file, theirs where it is. Open theirs afterwards to compare.');
+        if (pick === 'cancel') return false;
+        if (pick === 'copy') return 'save-as' as const;
+      }
+    }
+    const changes = st.counter.changes;
+    try {
+      if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
+      await writeFile(ref, name, await packWeb(st), CHEMSI);
+    } catch (e) {
+      const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
+      if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
+      else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
+      return false;
+    }
+    st.autoPaused = false;
+    // (a read-only project's copy is the person's own: this tab stays as it is)
+    if (p.readOnly) { flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000); return true; }
+    st.counter.saved = changes;
+    if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
+    st.copied = -1;
+    if (ref !== st.ref || p.fileName !== name) {
+      st.ref = ref;
+      tab.ref = ref;
+      tab.name = name;
+      p.fileName = name;
+      if (ref.kind === 'handle' && canKeepHandles()) void keepHandle(ref.handle, recentFiles).then(rememberFile, () => {});
+    }
+    st.stamp = await stampOf(ref);
+    tab.savedAt = Date.now();
+    tab.savedHow = how;
+    ws.noteChange(tab);
+    renderTabs();
+    updateTitle();
+    if (how === 'saved') flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
+    return true;
+  })();
+  const plain = run.then((r) => r === true);
+  st.saving = plain;
+  let got: boolean | 'save-as';
+  try { got = await run; } finally { if (st.saving === plain) st.saving = null; }
+  return got === 'save-as' ? saveSiWeb(tab, 'saved', true) : got;
+}
+
+/** The project as a .chemsi, packed from memory (what Save writes, and the recovery copy). */
+async function packWeb(st: SiWebState): Promise<Uint8Array> {
+  const [{ packMemory }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
+  return packMemory(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
+}
+
+// A recovery copy of each web SI project with unsaved changes, in the browser's storage: a few
+// seconds after changes stop (and at least every couple of minutes while they keep coming), when
+// Recovery is on in AutoSave and Recovery Options. After a crash or a closed tab it is offered
+// back at the next start. (A copy is the whole project packed: a big project takes a moment.)
+let siWebStore: KeepStoreT | null = null;
+const siWebKept = async (): Promise<KeepStoreT> => (siWebStore ??= keepStore());
+/** Web Locks held for the page's life, one per project with a recovery copy: another tab of the app sees the copy is in use and leaves it alone. */
+function holdRecovery(id: string): void {
+  try { void navigator.locks?.request(`chemweave-si-recovery:${id}`, () => new Promise<void>(() => {})); } catch { /* (no Web Locks: the copy's age decides) */ }
+}
+/** The recovery copies some tab of the app is working on now. */
+async function heldRecoveries(): Promise<Set<string>> {
+  const out = new Set<string>();
+  try {
+    const q = await navigator.locks?.query();
+    for (const l of q?.held ?? []) if (l.name?.startsWith('chemweave-si-recovery:')) out.add(l.name.slice('chemweave-si-recovery:'.length));
+  } catch { /* (no Web Locks) */ }
+  return out;
+}
+const siWebCopyClock = new AutoSaveClock();
+if (!isTauri()) setInterval(() => {
+  if (keepPrefs.recoveryMinutes <= 0) return;
+  const tabs = ws.tabs.filter((t) => t.si && siWebStates.has(t.si) && !t.si.readOnly);
+  if (!tabs.length) return;
+  const due = siWebCopyClock.due(tabs.map((t) => {
+    const st = siWebStates.get(t.si!)!;
+    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: !st.saving };
+  }), Date.now(), 8000);
+  for (const id of due) {
+    const t = ws.tabs.find((x) => x.id === id);
+    if (t) void copySiWeb(t).finally(() => siWebCopyClock.done(id));
+  }
+}, 2000);
+
+/** Keep a recovery copy of a web SI project's unsaved changes. */
+async function copySiWeb(t: Tab): Promise<void> {
+  const p = t.si;
+  const st = p ? siWebStates.get(p) : undefined;
+  if (!p || !st || !st.counter.dirty || st.copied === st.counter.changes) return;
+  const changes = st.counter.changes;
+  const key = `si-recovery/${st.recoveryId}`;
+  try {
+    // what is being typed is written to the project first
+    await siMode?.saved(p).catch(() => {});
+    const bytes = await packWeb(st);
+    const kept = await siWebKept();
+    // (the note first: a copy with no note is taken for a broken one)
+    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: t.name, title: p.title, at: new Date().toISOString() }));
+    await kept.put(`${key}/project.chemsi`, bytes);
+    // (saved, discarded or closed while this was being written: the copy is not wanted any more)
+    if (!st.counter.dirty || st.discarded || siWebStates.get(p) !== st) { await kept.remove(key).catch(() => {}); return; }
+    st.copied = changes;
+  } catch (e) {
+    // (storage full or blocked: not tried again until the project changes, and said once)
+    st.copied = changes;
+    if (!siWebCopyFailed) { siWebCopyFailed = true; flash(`A recovery copy of the unsaved changes couldn’t be kept in this browser (${e instanceof Error ? e.message : String(e)}). Save to keep them.`, 12000); }
+  }
+}
+let siWebCopyFailed = false;
+
+/** At start: web SI projects left with unsaved changes (a closed tab, a crash) are offered back. */
+async function recoverSiWeb(): Promise<void> {
+  if (isTauri() || keepPrefs.recoveryMinutes <= 0) return;
+  const kept = await siWebKept();
+  const left = (await kept.list('si-recovery').catch(() => [])).filter((e) => e.folder);
+  const found: { id: string; name: string; title: string }[] = [];
+  const held = await heldRecoveries();
+  for (const e of left) {
+    // (another tab of this app may be working on it: its copy is not offered)
+    if (held.has(e.name) || ws.tabs.some((t) => t.si && siWebStates.get(t.si)?.recoveryId === e.name)) continue;
+    const meta = await getText(kept, `si-recovery/${e.name}/meta.json`).then((m) => (m ? JSON.parse(m) as { name?: string; title?: string } : null)).catch(() => null);
+    if (!meta || !(await kept.get(`si-recovery/${e.name}/project.chemsi`))) {
+      // (one being written right now has a note and no project yet: left alone for a minute)
+      if (Date.now() - e.modified > 60_000) await kept.remove(`si-recovery/${e.name}`).catch(() => {});
+      continue;
+    }
+    found.push({ id: e.name, name: meta.name || 'SI Project.chemsi', title: meta.title || meta.name || 'SI Project' });
+  }
+  if (!found.length) return;
+  const names = found.map((f) => `“${f.title}”`).join(', ');
+  const pick = await askChoice('Recover SI Projects', `Chemweave closed before ${found.length === 1 ? 'this SI project was' : 'these SI projects were'} saved: ${names}. Open ${found.length === 1 ? 'it' : 'them'} with the changes, to save or close?`, [
+    { value: 'open', label: 'Open', primary: true },
+    { value: 'later', label: 'Not Now' },
+    { value: 'discard', label: 'Discard Changes' },
+  ], 'later', 'Not Now asks again at the next start. Discard Changes deletes the unsaved changes; the saved files are not touched.');
+  if (pick === 'discard') { for (const f of found) await kept.remove(`si-recovery/${f.id}`).catch(() => {}); return; }
+  if (pick !== 'open') return;
+  for (const f of found) {
+    const bytes = await kept.get(`si-recovery/${f.id}/project.chemsi`);
+    if (!bytes) continue;
+    // (the copy is opened as unsaved: Save asks where to put it, and the copy goes once it is saved or dropped)
+    // (the copy stays, and is the recovered project's own from now on: its next copy goes over it, and a save or a drop removes it)
+    await openSiWeb(bytes, /\.chemsi$/i.test(f.name) ? f.name : `${f.name}.chemsi`, { kind: 'none' }, undefined, true, f.id);
+  }
+}
+
+/** Project ▸ Reload Project in the web version: the file read again through its handle (Chrome and Edge). */
+async function reloadSiWeb(p: SiProjectT): Promise<void> {
+  const tab = siTabOf(p);
+  const st = siWebStates.get(p);
+  if (!tab || !st) return;
+  while (st.saving) await st.saving.catch(() => false);
+  if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again: close the project and open the file again.', 8000); return; }
+  await siMode?.saved(p).catch(() => {});
+  if (st.counter.dirty) {
+    const pick = await askChoice('Reload Project', `Open ${tab.name} again as it was last saved? The changes made here since are dropped.`, [
+      { value: 'reload', label: 'Reload' },
+      { value: 'cancel', label: 'Cancel', primary: true },
+    ], 'cancel');
+    if (pick !== 'reload') return;
+  }
+  // the file is read first: if it can't be, the tab stays as it is
+  const ref = st.ref;
+  const bytes = await readRef(ref);
+  if (!bytes) { await showError(`${tab.name} could not be read again, so the project was left as it is.`); return; }
+  const name = tab.name;
+  const saved = st.counter.saved;
+  st.discarded = true;
+  st.counter.saved = st.counter.changes;
+  ws.noteChange(tab);
+  if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; ws.noteChange(tab); return; }
+  await openSiWeb(bytes, name, ref);
+}
 
 // ---------------------------------------------------------------- manuscripts linked to their SI (phase 4)
 // A document linked to an SI project (References ▸ Linked SI) reads the SI compiled: its
@@ -10663,7 +11273,8 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
 
 /** What documents get of SI projects (the desktop app, and the in-memory projects of a dev browser). */
 const siAccess: SiAccess = {
-  open: () => ws.tabs.filter((t) => t.si).map((t) => ({ path: t.si!.key, title: t.si!.title })),
+  // (not a project the web version opened: it has no place a link could find again)
+  open: () => ws.tabs.filter((t) => t.si && !(t.si.readOnly && !t.si.file) && !siWebStates.has(t.si)).map((t) => ({ path: t.si!.key, title: t.si!.title })),
   pick: async () => {
     if (!isTauri()) { flash('SI projects link in the desktop app.', 6000); return null; }
     const path = await pickFilePath([{ name: 'SI projects', extensions: [CHEMSI.extension] }]).catch(async (e) => { await showError(String(e)); return null; });
@@ -10757,6 +11368,10 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
     await journalOf(si.folder)?.clear().catch(() => {});
     await si.release().catch(() => {});
   }
+  const web = siWebStates.get(si);
+  // (its recovery copy goes with it unless it holds changes the person didn't choose to drop: offered back at the next start)
+  if (web && (!web.counter.dirty || web.discarded || si.readOnly)) void siWebKept().then((k) => k.remove(`si-recovery/${web.recoveryId}`)).catch(() => {});
+  siWebStates.delete(si);
   // a project file's working copy goes, unless it holds changes the person didn't choose to drop (offered back at the next start)
   const st = siFileStates.get(si);
   if (st && (!st.counter.dirty || st.discarded)) {
@@ -12127,6 +12742,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'enhanced-stereo': () => { void setStereoGroup(); },
   'chiral-flag': () => { void setChiralFlag(); },
   'rgroup-table': () => { void rGroupTable(); },
+  'expand-generic': () => { void expandGeneric(); },
   'close-split': () => closeSplit(),
   'repeat-group': () => { void setRepeatGroup(); },
   'name-to-structure': () => nameToStructure(),
@@ -13835,6 +14451,7 @@ async function generalPreferences(): Promise<void> {
     { name: 'docxStructures', label: 'Save structures in Word files as', value: officeStructures.docx, options: structuresAsOptions('docx'), help: STRUCTURES_AS_HELP },
     { name: 'pptxStructures', label: 'Save structures in PowerPoint files as', value: officeStructures.pptx, options: structuresAsOptions('pptx'), help: STRUCTURES_AS_HELP },
     { name: 'xlsxStructures', label: 'Save structures in Excel files as', value: officeStructures.xlsx, options: structuresAsOptions('xlsx'), help: STRUCTURES_AS_HELP },
+    { name: 'pictureDrawing', label: 'Keep the drawing inside exported pictures and PDFs', type: 'checkbox', value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP },
     { name: 'reviewer', label: 'User name for tracked changes', value: reviewAuthor() },
     { name: 'startView', label: 'Show the Start screen when Chemweave opens', type: 'checkbox', value: String(startView) },
     ...(isTauri() ? [] : [{ name: 'welcome', label: 'Show the welcome card when Chemweave opens', type: 'checkbox' as const, value: String(!welcomeOff) }]),
@@ -13851,6 +14468,7 @@ async function generalPreferences(): Promise<void> {
   askWholeDrawing = r.ask === 'true';
   docRead.convertChemDraw = r.convertChemDraw === 'true';
   officeStructures = { docx: r.docxStructures === 'chemdraw' ? 'chemdraw' : 'pictures', pptx: r.pptxStructures === 'chemdraw' ? 'chemdraw' : 'pictures', xlsx: r.xlsxStructures === 'chemdraw' ? 'chemdraw' : 'pictures' };
+  keepDrawingInPictures = r.pictureDrawing === 'true';
   matchStructure.on = r.matchStructure === 'true';
   straightenLinear.on = r.straightenLinear === 'true';
   setReviewAuthor(r.reviewer ?? '');
@@ -14294,8 +14912,10 @@ function currentSettings(): Settings {
     updateChannel,
     pubchemNames,
     ai: aiPrefs,
+    live: livePrefs,
     convertChemDraw: !!docRead.convertChemDraw,
     officeStructures: { ...officeStructures },
+    pictureDrawing: keepDrawingInPictures,
     matchStructure: matchStructure.on,
     straightenLinear: straightenLinear.on,
     fileTypesOffered,
@@ -14530,8 +15150,11 @@ function applySettings(s: Settings): void {
   pubchemNames = s.pubchemNames;
   aiPrefs = s.ai;
   showAssistantMenu();
+  livePrefs = s.live;
+  void liveLink.apply(livePrefs.on && !iPadApp).then((problem) => { if (problem) flash(problem, 8000); });
   docRead.convertChemDraw = s.convertChemDraw;
   officeStructures = { ...s.officeStructures };
+  keepDrawingInPictures = s.pictureDrawing;
   matchStructure.on = s.matchStructure;
   straightenLinear.on = s.straightenLinear;
   fileTypesOffered = s.fileTypesOffered;
@@ -14598,6 +15221,8 @@ void loadSettings((msg) => flash(msg, 12000)).then((s) => {
   applySettings(s);
   settingsLoaded = true;
   void keeper.start();
+  // (web SI projects left unsaved by a closed tab or a crash: offered back a moment after starting)
+  if (!isTauri()) setTimeout(() => { void recoverSiWeb().catch(() => {}); }, 3000);
   webUpdates.start();
   void lastClose.then((c) => { if (c) unexpectedCloseNotice(c); });
   void openOutsideFiles();
@@ -14705,8 +15330,8 @@ if (isTauri()) {
     void flushSettings();
     // reloading for a new version: the unsaved tabs were just copied, and are offered when the page is back
     // (anything changed after the copy, and the question asks again)
-    if (webReloading && keeper.workKept()) { void diagnostics.write(); return; }
-    if (ws.anyDirty) e.preventDefault();
+    if (webReloading && keeper.workKept() && !siWebDirty()) { void diagnostics.write(); return; }
+    if (ws.anyDirty || siWebDirty()) e.preventDefault();
     // with nothing unsaved the copies can go; otherwise they stay, in case the page is left
     else void keeper.end();
     void diagnostics.write();
@@ -15423,7 +16048,7 @@ async function setRepeatGroup(): Promise<void> {
   }
 }
 
-let rGroupLast: { rows: RGroupRow[]; prefix: string; cols: string; extra: string } = { rows: [], prefix: '', cols: 'formula-mw', extra: 'Yield (%)' };
+let rGroupLast: { rows: RGroupRow[]; prefix: string; cols: string; extra: string; /** The R groups the rows are for (R1, R2…). */ labels?: string[] } = { rows: [], prefix: '', cols: 'formula-mw', extra: 'Yield (%)' };
 
 /**
  * Chemistry > Polymers and R-Groups > R-Group Table: a table under a core structure with R groups (R1, R2…) listing what
@@ -15451,7 +16076,7 @@ async function rGroupTable(): Promise<void> {
   ], { ok: 'Create Table', body: grid.el, onInput: (v) => { if (v.prefix !== prefix) { prefix = v.prefix; grid.refresh(); } } });
   if (!got) return;
   const parsed = grid.read();
-  rGroupLast = { rows: parsed, prefix: got.prefix, cols: got.cols, extra: got.extra };
+  rGroupLast = { rows: parsed, prefix: got.prefix, cols: got.cols, extra: got.extra, labels };
   if (!parsed.length) { flash('Type at least one compound\'s groups.'); return; }
   const numbers = rowNumbers(parsed.length, got.prefix);
   const rows = parsed.map((r, i) => ({ number: r.number ?? numbers[i], values: r.values }));
@@ -15474,6 +16099,144 @@ async function rGroupTable(): Promise<void> {
   flash(cols.formula && bad
     ? `Table created. ${bad} compound${bad === 1 ? '\'s' : 's\''} formula couldn't be determined (an empty or unrecognized group) and shows ?. Double-click the cell to enter it.`
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.', 8000);
+}
+
+/** Expand Generic Structure stops past this many structures (a few lists multiply fast). */
+const EXPAND_MAX = 200;
+
+/**
+ * Chemistry > Polymers and R-Groups > Expand Generic Structure: every real structure a generic one
+ * stands for, drawn in full beside it with a compound number under each. R groups take the
+ * choices typed for them (Me, Et, H), or the R-Group Table's compounds; an element list such as
+ * [Cl, Br, I] takes each element; a group on a variable attachment goes on each ring position.
+ * Structures that come out the same are drawn once. All of it is one undo step.
+ */
+async function expandGeneric(): Promise<void> {
+  const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
+  if (root === null || !doc.atoms.has(root)) { flash('Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).'); return; }
+  const ids = [...doc.fragmentOf(root)];
+  const sites = genericSites(doc, ids);
+  if (!sites.length) { flash('This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.'); return; }
+  const here = sameDrawing('The structures', 'drawn');
+  const step = doc.topStep;
+  const rLabels = sites.flatMap((s) => (s.kind === 'rgroup' ? [s.label] : []));
+  // the R-Group Table's compounds, when it was last made for these same R groups
+  const sameLabels = rGroupLast.labels?.length === rLabels.length && rLabels.every((l) => rGroupLast.labels!.includes(l));
+  const tableRows = sameLabels ? rGroupLast.rows.filter((r) => r.values.length === rLabels.length && r.values.every((v) => v)) : [];
+  const useTable = rLabels.length > 0 && tableRows.length > 0;
+  const tableCol = (label: string) => rGroupLast.labels!.indexOf(label);
+  const fields: Field[] = [];
+  if (useTable) fields.push({ name: 'mode', label: 'R groups', value: 'table', options: [
+    { value: 'table', label: `The R-Group Table's compounds (${tableRows.length})` },
+    { value: 'every', label: 'Every combination of the choices below' },
+  ] });
+  sites.forEach((s, i) => {
+    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.map((r) => r.values[tableCol(s.label)]))].join(', ') : '', placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination; the table\'s compounds use their own rows.' : '') });
+    else if (s.kind === 'list') fields.push({ name: 's' + i, label: s.label, value: s.elements.join(', '), help: 'The elements this atom can be. Take any out to leave them out.' });
+    else fields.push({ name: 's' + i, label: `Position of ${doc.atoms.get(s.sub)?.label ?? 'the group'}`, value: 'all', options: [
+      { value: 'all', label: `Each ring position with a hydrogen (${s.ring.length})` },
+      { value: 'keep', label: 'Keep it as a variable attachment' },
+    ] });
+  });
+  fields.push({ name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…' });
+  fields.push({ name: 'dedupe', label: 'Draw structures that come out the same once', type: 'checkbox', value: 'true' });
+  const got = await ask('Expand Generic Structure', fields, { ok: 'Expand' });
+  if (!got || here.left()) return;
+  const gone = () => doc.topStep !== step || ids.some((id) => !doc.atoms.has(id));
+  if (gone()) { flash('The structure changed while the window was open. Choose Expand Generic Structure again.'); return; }
+  // an element list takes only elements
+  for (const [i, s] of sites.entries()) {
+    if (s.kind !== 'list') continue;
+    const bad = notElements(splitChoices(got['s' + i] ?? ''));
+    if (bad.length) { flash(`${bad.join(', ')} ${bad.length === 1 ? 'is not an element' : 'are not elements'}. An element list takes elements only (use an R group for groups such as Me).`, 8000); return; }
+  }
+  // the choices for each site; with the table's compounds, the R groups go together a row at a time
+  const choiceOf = (s: (typeof sites)[number], i: number): (string | number)[] =>
+    s.kind === 'position' ? (got['s' + i] === 'keep' || !s.ring.length ? [''] : s.ring) : splitChoices(got['s' + i] ?? '').length ? splitChoices(got['s' + i]) : [''];
+  const rIdx = sites.flatMap((s, i) => (s.kind === 'rgroup' ? [i] : []));
+  const otherIdx = sites.flatMap((s, i) => (s.kind === 'rgroup' ? [] : [i]));
+  let picks: GenericPick[];
+  // each compound's number: the table's own (2a, or one typed in it), lettered on when other sites multiply it
+  let numberOf: (k: number) => string = () => '';
+  if (useTable && got.mode === 'table') {
+    const rest = combinations(otherIdx.map((i) => choiceOf(sites[i], i)), EXPAND_MAX);
+    const tableNums = rowNumbers(tableRows.length, got.prefix);
+    const nums: string[] = [];
+    picks = [];
+    tableRows.forEach((row, ri) => rest.forEach((o, oi) => {
+      if (!validPick(otherIdx.map((i) => sites[i]), o)) return;
+      const p: GenericPick = new Array(sites.length);
+      rIdx.forEach((i) => { p[i] = row.values[tableCol((sites[i] as { label: string }).label)]; });
+      otherIdx.forEach((i, k) => { p[i] = o[k]; });
+      picks.push(p);
+      const n = row.number ?? tableNums[ri];
+      nums.push(rest.length > 1 ? n + '-' + (oi + 1) : n);
+    }));
+    numberOf = (k) => nums[k];
+  } else {
+    const raw = combinations(sites.map(choiceOf), EXPAND_MAX * 4);
+    picks = raw.length > EXPAND_MAX * 4 ? raw : raw.filter((p) => validPick(sites, p));
+  }
+  if (picks.length > EXPAND_MAX) { flash(`That makes more than ${EXPAND_MAX} structures. Give fewer choices and expand again.`, 8000); return; }
+  if (picks.every((p) => p.every((v) => v === ''))) { flash('Nothing to expand: type at least one choice.'); return; }
+  const variants = picks.map((p) => buildVariant(doc, ids, sites, p));
+  // structures that come out the same (Me on either of two equivalent positions) are drawn once
+  let keep = variants.map((_, i) => i).filter((i) => variants[i].atoms.size);
+  let unchecked = 0, failed = false;
+  if (got.dedupe === 'true') {
+    const mols = variants.map((v) => toMolfile(v, v.atoms.keys()));
+    // (only the SMILES are needed, not the analysis's properties)
+    const res = await chem.smiles(mols.map((m) => ({ molblock: m.molblock }))).catch(() => null);
+    if (here.left()) return;
+    if (gone()) { flash('The structure changed while the structures were being checked. Choose Expand Generic Structure again.'); return; }
+    failed = !res;
+    const generic = (v: Doc) => [...v.atoms.values()].some((a) => !!a.label && (isGenericLabel(a.label) || isElementList(a.label)));
+    const seen = new Set<string>();
+    keep = keep.filter((i) => {
+      const r = res?.results[i];
+      if (!r || r.error || !r.smiles || mols[i].unknownLabels.length) { if (res) unchecked++; return true; }
+      // a choice left generic (X, Ar) reads as any atom, so it can't be told apart
+      if (generic(variants[i])) return true;
+      if (seen.has(r.smiles)) return false;
+      seen.add(r.smiles);
+      return true;
+    });
+  }
+  if (!keep.length) { flash('Nothing to draw: every choice left the structure empty.'); return; }
+  rGroupLast.prefix = got.prefix;
+  const L = doc.style.bondLength || 14.4;
+  const box = (pts: { x: number; y: number }[]) => ({ x0: Math.min(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)), x1: Math.max(...pts.map((p) => p.x)), y1: Math.max(...pts.map((p) => p.y)) });
+  const boxes = keep.map((i) => box([...variants[i].atoms.values()]));
+  const w = Math.max(...boxes.map((b) => b.x1 - b.x0)), h = Math.max(...boxes.map((b) => b.y1 - b.y0));
+  const core = box(ids.map((id) => doc.atoms.get(id)!));
+  // to the right of everything on the page at the structure's height, so nothing is drawn over
+  const right = Math.max(core.x1, ...[...doc.atoms.values()].map((a) => a.x), ...[...doc.arrows.values()].flatMap((a) => [a.tail.x, a.head.x]), ...[...doc.captions.values()].map((c) => c.x));
+  const places = gridPlaces(keep.length, w, h + L * 1.5, L * 2.5);
+  const numbers = rowNumbers(keep.length, got.prefix);
+  const m = editor.measure();
+  const made: number[][] = [];
+  doc.edit('Expand Generic Structure', () => {
+    keep.forEach((vi, k) => {
+      const b = boxes[k];
+      const dx = right + L * 4 + places[k].x + (w - (b.x1 - b.x0)) / 2 - b.x0;
+      const dy = core.y0 + places[k].y + (h - (b.y1 - b.y0)) / 2 - b.y0;
+      const atoms = copyVariant(doc, variants[vi], dx, dy);
+      made.push(atoms);
+      const c = doc.addCaption(lookCaption(doc, 'label', atoms.filter((id) => !doc.atoms.get(id)?.multi), [{ text: numberOf(vi) || numbers[k], bold: true }]));
+      placeAttached(doc, c, m);
+    });
+  });
+  editor.clearSelection();
+  for (const a of made.flat()) editor.sel.atoms.add(a);
+  editor.changed();
+  if (made[0]?.length) editor.reveal('atom', made[0][0]);
+  const dropped = picks.length - keep.length;
+  const notes = [
+    dropped ? `left out ${dropped} that came out the same as another or empty` : '',
+    unchecked ? `${unchecked} couldn't be checked (an unknown label, or too many bonds to an atom)` : '',
+    failed ? 'the chemistry engine wasn\'t ready, so repeats weren\'t looked for' : '',
+  ].filter((t) => t);
+  flash(`Drew ${keep.length} structure${keep.length === 1 ? '' : 's'}${notes.length ? '; ' + notes.join('; ') : ''}. Undo removes them all.`, 9000);
 }
 
 /**
@@ -16211,7 +16974,7 @@ function drawingMenu(): MenuItem[] {
         { cmd: 'stereo-labels' }, { cmd: 'aromatic-circles' }, { cmd: 'explicit-h' }, null,
         { cmd: 'contract-label' }, { cmd: 'expand-label' }, { cmd: 'expand-label-full' }, { cmd: 'join' }, null,
         { cmd: 'hapto-bond' }, { cmd: 'split-hapto' }, { cmd: 'hapto-kekule' }, null,
-        { cmd: 'enhanced-stereo' }, { cmd: 'chiral-flag' }, { cmd: 'repeat-group' }, { cmd: 'rgroup-table' }, null,
+        { cmd: 'enhanced-stereo' }, { cmd: 'chiral-flag' }, { cmd: 'repeat-group' }, { cmd: 'rgroup-table' }, { cmd: 'expand-generic' }, null,
         { cmd: 'check-structure' }, { cmd: 'save-template' }, { cmd: 'define-nickname' }, null,
         { label: 'Perspective', items: [{ cmd: 'turn-3d' }, { cmd: 'flatten-3d' }, null, { cmd: 'depth-shading', checked: depthShadePrefs.on }, { cmd: 'depth-shading-settings' }] },
       ] },
@@ -17747,6 +18510,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   { id: 'dark', group: 'Appearance', title: 'Reading Mode', words: 'reading mode dark page dark mode night paper ink graphite slate appearance colors', open: darkColours },
   { id: 'online', group: 'Files and Online', title: 'Online', words: 'pubchem internet names lookup updates check version privacy stable latest channel beta', open: onlinePreferences },
   { id: 'ai', group: 'Files and Online', title: 'AI Model', words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model link connect', open: () => aiSettings() },
+  ...LiveLink.available && !iPadApp ? [{ id: 'live', group: 'Files and Online', title: 'Live Link', words: 'live link mcp model context protocol claude desktop claude code assistant agent command line extension connect open window allow', open: liveSettings }] : [],
   { id: 'files', group: 'Files and Online', actions: true, title: APPS_PAGE_TITLE, words: 'file types open with default app apps system computer device other programs explorer finder associations cdxml cdx mol sdf docx pptx xlsx double-click word powerpoint excel objects ole make figures offer documents', open: () => fileTypesPage(fileTypesHost) },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
@@ -18576,7 +19340,7 @@ requestAnimationFrame(() => {
 });
 
 // Hooks for the automated speed tests.
-(window as any).__app = { splitDrop: (dragged: Tab, side: SplitSide) => splitDrop(dragged, side), openMemorySi, whyCannotRun, assistant: { items: assistantItems, apply: applyAssistantAction, markStep: markAssistantStep }, doc, editor, renderer, settingsWindow, toolboxes, chem, live, command, setRibbonLook, setPageLook, getPageLook: () => ({ ...pageLook }), addMolfile, keeper, cdxml: (name: string) => writeCdxml(doc, { name, textMeasure: measureText }), openText, picture: (dpi = 150) => { const p = recordPicture(doc, 0); if (!p) return null; const c = pictureCanvas(doc, p, dpi); return { url: c.canvas.toDataURL('image/png'), box: p.box, dpi: c.dpi }; }, stressTest, pasteChemistry, smiles: async (loose = false) => chem.molToSmiles(toMolfile(doc, doc.atoms.keys(), '', { species: allSpecies(doc, editor.measure()) }).molblock, loose), placePicture, sample: sampleMolecule, ws, slideList, get presenter() { return shows?.presenter; }, Doc, keymap, names, get sheetMode() { return sheetMode; }, get siMode() { return siMode; }, sheetChem, get docMode() { return docMode; }, loadModes: () => Promise.all([loadSheetMode(), loadDocMode()]), docxBytes: async () => (await import('./io/docx-write')).writeDocx(docMode.file!.t, docFiles),
+(window as any).__app = { liveHost, splitDrop: (dragged: Tab, side: SplitSide) => splitDrop(dragged, side), openMemorySi, whyCannotRun, assistant: { items: assistantItems, apply: applyAssistantAction, markStep: markAssistantStep }, doc, editor, renderer, settingsWindow, toolboxes, chem, live, command, setRibbonLook, setPageLook, getPageLook: () => ({ ...pageLook }), addMolfile, keeper, cdxml: (name: string) => writeCdxml(doc, { name, textMeasure: measureText }), openText, picture: (dpi = 150) => { const p = recordPicture(doc, 0); if (!p) return null; const c = pictureCanvas(doc, p, dpi); return { url: c.canvas.toDataURL('image/png'), box: p.box, dpi: c.dpi }; }, stressTest, pasteChemistry, smiles: async (loose = false) => chem.molToSmiles(toMolfile(doc, doc.atoms.keys(), '', { species: allSpecies(doc, editor.measure()) }).molblock, loose), placePicture, sample: sampleMolecule, ws, slideList, get presenter() { return shows?.presenter; }, Doc, keymap, names, get sheetMode() { return sheetMode; }, get siMode() { return siMode; }, sheetChem, get docMode() { return docMode; }, loadModes: () => Promise.all([loadSheetMode(), loadDocMode()]), docxBytes: async () => (await import('./io/docx-write')).writeDocx(docMode.file!.t, docFiles),
   // (the deck as File > Save writes it, every part of it: audit G2-23)
   pptxBytes: async () => { if (!deckNow()) throw new Error('no deck showing'); return (await ws.encode(ws.active, 'x.pptx')).data as Uint8Array; } };
 

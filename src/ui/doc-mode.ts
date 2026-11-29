@@ -67,7 +67,8 @@ import { OriginalNotes } from './doc-original-notes';
 import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
 import { shownSize, type DocLayout } from '../document/doc-layout';
-import { editChart, chartPoints } from './chart-editor';
+import { openChartPane, chartPoints } from './chart-editor';
+import { checkChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
 import { loadImage } from '../render/images';
 import { PICTURE_SHAPES } from '../render/picture-fx';
@@ -115,7 +116,7 @@ import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
 import {
-  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, inlineMove,
+  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
   WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
@@ -1275,6 +1276,8 @@ export class DocumentMode {
   private changed(kind: 'text' | 'selection'): void {
     const f = this.file;
     if (!f) return;
+    // the chart pane closes when its chart was taken out of the text (Delete, Cut, Undo, Redo)
+    if (kind === 'text') checkChartPaneNow();
     // the Linked SI panel follows the text (soon after typing stops)
     if (kind === 'text' && (f.t.siLink || document.getElementById('msi-section')?.hidden === false)) this.siPanel.refresh(700);
     // text with similar formatting stays selected until the caret moves or the text changes another way
@@ -3494,7 +3497,7 @@ export class DocumentMode {
   editFigure(id: number, tools = false): void {
     const f = this.file;
     const o = f?.t.objects[id];
-    if (o?.kind === 'picture' && o.chart) { void this.editChart(id); return; }
+    if (o?.kind === 'picture' && o.chart) { this.editChart(id); return; }
     if (o?.kind === 'picture' && o.embed) { void this.openEmbedded(id); return; }
     if (!f || !o || o.kind !== 'drawing') return;
     // a diagram opens its text and look (Edit Drawing still opens the drawing tools on it)
@@ -3647,45 +3650,60 @@ export class DocumentMode {
     return place;
   }
 
-  /** Insert > Chart: a chart with its own data, at the caret. */
-  private async insertChart(): Promise<void> {
+  /** Insert > Chart: a chart with its own data (sample data to type over) at the caret, with the chart pane open on it. */
+  private insertChart(): void {
     const f = this.file!;
-    const spot = this.cellSpot();
     const room = f.layout().textW;
     const w = Math.min(360, room), h = w * 0.6;
-    const got = await editChart(newChartBox('column', w, h), true, (m, ms) => this.host.flash(m, ms));
-    if (this.file !== f) return;
-    this.backToCell(spot);
-    if (!got || got === 'delete') { this.focus(); return; }
-    const size = chartPoints(got.chart);
-    this.insertObject({ kind: 'picture', src: chartBoxPng(got, size.w, size.h), w: size.w, h: size.h, px: { w: got.chart.w, h: got.chart.h }, chart: got }, 'Insert chart');
-    this.focus();
+    const box = newChartBox('column', w, h);
+    const size = chartPoints(box.chart);
+    const id = this.insertObject({ kind: 'picture', src: chartBoxPng(box, size.w, size.h), w: size.w, h: size.h, px: { w: box.chart.w, h: box.chart.h }, chart: box }, 'Insert chart');
+    this.editChart(id);
   }
 
-  /** A chart's data and settings (double-click it); it keeps the size it is shown at unless changed there. */
-  private async editChart(id: number): Promise<void> {
+  /** A chart's data and settings (double-click it), in the chart pane beside the page; it keeps the size it is shown at. */
+  private editChart(id: number): void {
     const f = this.file!;
     const o = f.t.objects[id];
     if (o?.kind !== 'picture' || !o.chart) return;
-    const spot = this.cellSpot();
-    const k = o.scale ?? 1;
-    const got = await editChart(sizedBox(o.chart, o.w * k, o.h * k), false, (m, ms) => this.host.flash(m, ms));
-    if (this.file !== f) return;
-    this.backToCell(spot);
-    const cur = f.t.objects[id];
-    if (!got || cur?.kind !== 'picture' || !cur.chart) { this.focus(); return; }
-    if (f.box?.cell) f.box.recorded = false;
-    if (got === 'delete') {
-      const at = objectOffsets(f.t.runs).get(id);
-      if (at !== undefined && !f.box) { f.ed.select(at, at + 1); f.ed.replaceSelection([], undefined, 'Delete chart'); }
-      else this.host.flash('Click the chart and press Delete to remove it.');
-      this.focus();
-      return;
-    }
-    const size = chartPoints(got.chart);
-    const next: DocObject = { ...cur, chart: got, src: chartBoxPng(got, size.w, size.h), w: size.w, h: size.h, px: { w: got.chart.w, h: got.chart.h }, scale: undefined };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit chart');
-    this.focus();
+    // (the file keeps an object after its character is taken out of the text, until it is saved:
+    // a chart that is no longer in the text, in a table cell or in a header counts as gone)
+    const obj = () => {
+      if (this.file !== f) return null;
+      const cur = f.t.objects[id];
+      return cur?.kind === 'picture' && cur.chart && usedObjects(f.t).has(id) ? cur : null;
+    };
+    openChartPane({
+      current: () => {
+        const cur = obj();
+        if (!cur?.chart) return null;
+        const k = cur.scale ?? 1;
+        return sizedBox(cur.chart, cur.w * k, cur.h * k);
+      },
+      commit: (b, final, pictureOnly) => {
+        const cur = obj();
+        if (!cur) return;
+        const k = cur.scale ?? 1;
+        const got = sizedBox(b, cur.w * k, cur.h * k);
+        const size = chartPoints(got.chart);
+        if (f.box?.cell) f.box.recorded = false;
+        // (the page draws the chart from its data; the picture is for other programs: a quick one while typing)
+        const next: DocObject = { ...cur, chart: got, src: chartBoxPng(got, size.w, size.h, final ? 3 : 1), w: size.w, h: size.h, px: { w: got.chart.w, h: got.chart.h }, scale: undefined };
+        // (only the picture made again at full quality: part of the last step, not one of its own)
+        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, pictureOnly ? null : 'Edit chart');
+      },
+      remove: () => {
+        if (!obj()) return;
+        const at = objectOffsets(f.t.runs).get(id);
+        if (at !== undefined && !f.box) { f.ed.select(at, at + 1); f.ed.replaceSelection([], undefined, 'Delete chart'); }
+        else this.host.flash('Click the chart and press Delete to remove it.');
+        this.focus();
+      },
+      undo: () => { if (this.file === f) this.undo(false); },
+      redo: () => { if (this.file === f) this.undo(true); },
+      // (closed with × or Esc: the keys go back to the page; not when the tab is being put away)
+      closed: (byUser) => { if (byUser && this.file === f) this.focus(); },
+    }, (m, ms) => this.host.flash(m, ms));
   }
 
   /**
@@ -4115,8 +4133,8 @@ export class DocumentMode {
         break;
       }
       case 'insert-table': void this.insertTable(); break;
-      case 'insert-chart': void this.insertChart(); break;
-      case 'edit-chart': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.chart) { this.host.flash('Click a chart first (or double-click it).'); break; } void this.editChart(id); break; }
+      case 'insert-chart': this.insertChart(); break;
+      case 'edit-chart': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.chart) { this.host.flash('Click a chart first (or double-click it).'); break; } this.editChart(id); break; }
       case 'pic-remove-bg': { const id = this.formatTarget(); if (id !== null) void this.formatPicture(id); break; }
       // (as Word's Reset Picture: the looks go, the crop and size stay; taking the crop off and
       // leaving the height would stretch a picture cropped to proportions)

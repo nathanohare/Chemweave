@@ -1,0 +1,116 @@
+// The web version opens an SI project file read-only by unpacking it into memory
+// (src/si/unpack-memory.ts), with the desktop app's rules (src-tauri/src/si_file.rs `unpack`).
+import { describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { zipSync, strToU8, type Zippable } from 'fflate';
+import { entryPath, isProjectZip, packMemory, projectRoot, unpackToMemory, SiUnpackError } from '../src/si/unpack-memory';
+import { MemoryFolder } from '../src/si/folder';
+import { unzipSync } from 'fflate';
+import { SiProject, compoundsOf } from '../src/si/project';
+
+const FIXTURE = join(__dirname, 'fixtures', 'si-example');
+
+/** The example project's files, as paths from its folder. */
+function exampleFiles(): Record<string, Uint8Array> {
+  const out: Record<string, Uint8Array> = {};
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (name !== 'README.md') out[relative(FIXTURE, p).split('\\').join('/')] = new Uint8Array(readFileSync(p));
+    }
+  };
+  walk(FIXTURE);
+  return out;
+}
+
+/** A zip of these files, each under `prefix`. */
+function zipOf(files: Record<string, Uint8Array>, prefix = ''): Uint8Array {
+  const z: Zippable = {};
+  for (const [k, v] of Object.entries(files)) z[prefix + k] = v;
+  return zipSync(z);
+}
+
+describe('opening a project file in memory (web version)', () => {
+  it('unpacks a .chemsi into the same files, which open as the project', async () => {
+    const files = exampleFiles();
+    const folder = unpackToMemory(zipOf(files), 'Example.chemsi');
+    expect(folder.where).toBe('Example.chemsi');
+    expect([...folder.files.keys()].sort()).toEqual(Object.keys(files).sort());
+    for (const [k, v] of Object.entries(files)) expect(folder.files.get(k)).toEqual(v);
+    const p = await SiProject.open(folder, { readOnly: true });
+    expect(p.readOnly).toBe(true);
+    expect(p.title).toBeTruthy();
+    expect(p.sections.flatMap((s) => compoundsOf(s)).length).toBeGreaterThan(0);
+  });
+
+  it('opens a zip of the project folder (the one folder inside with a project.json)', () => {
+    const files = exampleFiles();
+    const folder = unpackToMemory(zipOf({ ...files }, 'Example SI/'), 'Example SI.zip');
+    expect(folder.files.has('project.json')).toBe(true);
+    expect([...folder.files.keys()].some((k) => k.startsWith('Example SI/'))).toBe(false);
+  });
+
+  it('leaves out names that would leave the folder', () => {
+    const bytes = zipSync({ 'project.json': strToU8('{"title": "Example"}'), '../evil.txt': strToU8('x'), 'a/../../b.txt': strToU8('x'), 'sections/ok.txt': strToU8('ok') });
+    const folder = unpackToMemory(bytes, 'Example.chemsi');
+    expect([...folder.files.keys()].sort()).toEqual(['project.json', 'sections/ok.txt']);
+    expect(entryPath('/etc/passwd')).toBeNull();
+    expect(entryPath('C:/x.txt')).toBeNull();
+    expect(entryPath('a\\b.txt')).toBe('a/b.txt');
+    expect(entryPath('folder/')).toBeNull();
+    expect(entryPath('./x')).toBeNull();
+  });
+
+  it('refuses a file that is not a zip, or holds no project', () => {
+    expect(() => unpackToMemory(strToU8('not a zip at all'), 'Notes.chemsi')).toThrow(SiUnpackError);
+    expect(() => unpackToMemory(zipSync({ 'readme.txt': strToU8('x') }), 'Other.zip')).toThrow(/has no project\.json/);
+    // two project folders: which one is meant can't be told
+    expect(() => unpackToMemory(zipSync({ 'A/project.json': strToU8('{}'), 'B/project.json': strToU8('{}') }), 'Two.zip')).toThrow(/has no project\.json/);
+  });
+
+  it('refuses too many files, or too much unpacked, before unpacking it', () => {
+    const files = { 'project.json': strToU8('{"title": "Example"}'), 'a.txt': strToU8('x'.repeat(1000)), 'b.txt': strToU8('y') };
+    expect(() => unpackToMemory(zipSync(files), 'Many.chemsi', 'Many', { entries: 2 })).toThrow(/too many files/);
+    expect(() => unpackToMemory(zipSync(files), 'Big.chemsi', 'Big', { bytes: 500 })).toThrow(/too much for the web version/);
+    expect(unpackToMemory(zipSync(files), 'Fine.chemsi', 'Fine', { entries: 3, bytes: 2000 }).files.size).toBe(3);
+  });
+
+  it('finds the project folder named with backslashes, and beside a __MACOSX folder', () => {
+    const back = unpackToMemory(zipSync({ 'Example SI\\project.json': strToU8('{}'), 'Example SI\\sections\\a.txt': strToU8('a') }), 'Back.zip');
+    expect([...back.files.keys()].sort()).toEqual(['project.json', 'sections/a.txt']);
+    const mac = unpackToMemory(zipSync({ 'Example SI/project.json': strToU8('{}'), '__MACOSX/Example SI/._project.json': strToU8('x') }), 'Mac.zip');
+    expect([...mac.files.keys()]).toEqual(['project.json']);
+    expect(projectRoot(['readme.txt'])).toBeNull();
+    expect(projectRoot(['A/project.json'])).toBe('A/');
+  });
+
+  it('tells a zip of a project from any other zip (a .zip opened with File ▸ Open…)', () => {
+    expect(isProjectZip(zipOf(exampleFiles(), 'Example SI/'))).toBe(true);
+    expect(isProjectZip(zipSync({ 'ppt/presentation.xml': strToU8('<p/>') }))).toBe(false);
+    expect(isProjectZip(strToU8('not a zip'))).toBe(false);
+  });
+
+  it('packs a folder in memory back into a project file that unpacks to the same files', () => {
+    const files = exampleFiles();
+    const folder = unpackToMemory(zipOf(files), 'Example.chemsi');
+    const again = unpackToMemory(packMemory(folder), 'Example.chemsi');
+    expect([...again.files.keys()].sort()).toEqual(Object.keys(files).sort());
+    for (const [k, v] of Object.entries(files)) expect(again.files.get(k)).toEqual(v);
+  });
+
+  it('leaves out the lock, Office owner files, build/ and the names skipped (the Word snapshot)', () => {
+    const folder = new MemoryFolder('Example');
+    for (const k of ['project.json', '.lock', 'sections/~$notes.docx', 'sections/.hidden/a.txt', 'build/chemweave-undo/1.json', 'Example (Snapshot).docx', 'sections/a.txt', 'spectra/a.pdf'])
+      folder.files.set(k, strToU8(k));
+    const names = Object.keys(unzipSync(packMemory(folder, ['Example (Snapshot).docx']))).sort();
+    expect(names).toEqual(['project.json', 'sections/a.txt', 'spectra/a.pdf']);
+  });
+
+  it('refuses to pack a folder with no project.json', () => {
+    const folder = new MemoryFolder('Empty');
+    folder.files.set('a.txt', strToU8('x'));
+    expect(() => packMemory(folder)).toThrow(/no project\.json/);
+  });
+});

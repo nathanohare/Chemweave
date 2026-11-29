@@ -1,0 +1,85 @@
+// PNG pictures for the command line and the MCP server. Node has no canvas, so the drawing's own
+// SVG (the app's picture of it) is turned into pixels by resvg (WebAssembly, MPL-2.0), with the
+// fonts the app's PDF export uses (png-fonts.ts): the bundled free fonts and their stand-ins
+// (Arimo for Arial, Tinos for Times New Roman, Cousine for Courier New, same letter widths, SIL
+// Open Font License), then the Noto fonts for symbols, arrows and other scripts.
+
+import { createRequire } from 'node:module';
+import { readFileSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { initWasm, Resvg } from '@resvg/resvg-wasm';
+import { pngWithDpi } from '../render/emf-read';
+import { bitmapScale, pictureSvg, EXPORT_MAX_SIDE, type Picture } from '../render/picture';
+import { fitFonts } from './png-fonts';
+
+const require = createRequire(import.meta.url);
+const here = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * The most pixels in a picture made here: fewer than the app's 64 million, since the command line
+ * and MCP server often run beside other programs (25 million pixels take about 300 MB while drawn).
+ */
+export const CLI_MAX_PIXELS = 25e6;
+
+let wasm: Promise<void> | null = null;
+
+/** resvg's WebAssembly, started once (a failure is not kept: the next picture tries again). */
+function start(): Promise<void> {
+  if (!wasm) {
+    const beside = join(here, 'resvg', 'index_bg.wasm');
+    const made = (async () => initWasm(readFileSync(existsSync(beside) ? beside : join(dirname(require.resolve('@resvg/resvg-wasm')), 'index_bg.wasm'))))();
+    wasm = made;
+    made.catch(() => { if (wasm === made) wasm = null; });
+  }
+  return wasm;
+}
+
+/** Refuses a background that isn't a color resvg can read, with words a person can act on. */
+export async function checkColor(color: string): Promise<void> {
+  await start();
+  try {
+    // (resvg reads the color only when it draws)
+    const r = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', { background: color });
+    try { r.render().free(); } finally { r.free(); }
+  } catch {
+    throw new Error(`"${color}" is not a color: give a name such as white, or #ffffff, or rgb(255, 255, 255).`);
+  }
+}
+
+export interface PngOptions {
+  /** Dots per inch (300 when left out); turned down for very large drawings. */
+  dpi?: number;
+  /** A CSS color behind the drawing; transparent when left out. */
+  background?: string;
+}
+
+/**
+ * A picture of a drawing as PNG, with its resolution recorded in it; the dpi used comes back too,
+ * with notes (characters no font here has).
+ */
+export async function picturePng(p: Picture, o: PngOptions = {}): Promise<{ png: Uint8Array; dpi: number; notes: string[] }> {
+  if (o.background) await checkColor(o.background);
+  await start();
+  const w = p.box.x2 - p.box.x1, h = p.box.y2 - p.box.y1;
+  // (the SVG is sized in points; resvg counts 96 pixels to the inch)
+  const perPoint = bitmapScale(w, h, o.dpi ?? 300, EXPORT_MAX_SIDE, CLI_MAX_PIXELS);
+  const fitted = fitFonts(pictureSvg(p));
+  const r = new Resvg(fitted.svg, {
+    fitTo: { mode: 'zoom', value: perPoint * 72 / 96 },
+    ...(o.background ? { background: o.background } : {}),
+    font: { fontBuffers: fitted.fonts, defaultFontFamily: fitted.defaultFamily, sansSerifFamily: fitted.defaultFamily },
+  });
+  try {
+    const img = r.render();
+    try {
+      const dpi = Math.max(1, Math.round(perPoint * 72));
+      const notes = fitted.missing.length ? [`no font here has ${fitted.missing.map((c) => `${c} (U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')})`).join(', ')}, drawn as an empty box`] : [];
+      return { png: pngWithDpi(img.asPng(), dpi), dpi, notes };
+    } finally {
+      img.free();
+    }
+  } finally {
+    r.free();
+  }
+}

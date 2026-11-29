@@ -6,4 +6,5 @@
 
 - [Importing an SI with an AI assistant](https://raw.githubusercontent.com/nathanohare/Chemweave/main/docs/guide/si-import-for-ai.md): how to put a chemist's existing Supporting Information and data into a Chemweave SI project (a `.chemsi` file, a zip of a folder with `project.json`). Read it in full before writing to a project.
 - [SI Project user guide](https://raw.githubusercontent.com/nathanohare/Chemweave/main/docs/guide/si-project.md): what the SI Project tab does.
+- [Command line and MCP server](https://raw.githubusercontent.com/nathanohare/Chemweave/main/docs/guide/command-line.md): converting, drawing and describing chemistry files without the window, and the `chemweave mcp` server for AI assistants.
 - [User guide](https://github.com/nathanohare/Chemweave/wiki): every mode.

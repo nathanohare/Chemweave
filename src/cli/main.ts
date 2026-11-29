@@ -1,0 +1,230 @@
+// Chemweave's command line: convert, draw and describe chemistry files without opening the
+// window, for scripts and AI assistants. `chemweave mcp` starts the MCP server (mcp.ts).
+// Built with `npm run build:cli` into dist-cli/chemweave.mjs (vite.cli.config.ts).
+
+import { readFile, access } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
+import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, unreadNote, type OutFormat, type Written } from './ops';
+import { writeNew, FileExists, extensionNote, convertFile } from './files';
+import { serve } from './mcp';
+import { checkColor, type PngOptions } from './png';
+
+/** --dpi and --background for PNG pictures. */
+function pngOptions(dpi: string | undefined, background: string | undefined): PngOptions {
+  const o: PngOptions = {};
+  if (dpi !== undefined) {
+    const n = Number(dpi);
+    if (!Number.isFinite(n) || n < 10 || n > 2400) throw new Error(`--dpi must be a number from 10 to 2400, not "${dpi}".`);
+    o.dpi = n;
+  }
+  if (background) o.background = background;
+  return o;
+}
+
+/** A note when --dpi or --background is given for a format they don't change. */
+function pngOnly(format: OutFormat, o: Opts): void {
+  if (format !== 'png' && (o.png.dpi !== undefined || o.png.background)) log(`Note: --dpi and --background change only PNG pictures, not ${format} files.`);
+}
+
+declare const __CHEMWEAVE_VERSION__: string;
+const VERSION = typeof __CHEMWEAVE_VERSION__ === 'string' ? __CHEMWEAVE_VERSION__ : 'development';
+
+const HELP = `Chemweave ${VERSION}: chemistry drawings from the command line
+
+Usage:
+  chemweave convert <file>... (--to <format> | -o <file>) [--out-dir <folder>] [--force]
+      [--dpi <number>] [--background <color>]
+      Convert drawing or structure files. With one input and -o, the format comes from the
+      output's extension unless --to gives it. Without -o, each file is written beside its input
+      (or in --out-dir) with the new extension; an SD or SMILES file's records each become a file
+      of their own unless the format is sdf or smi.
+  chemweave draw <SMILES or name>... -o <file> [--to <format>] [--smiles | --name] [--force]
+      [--dpi <number>] [--background <color>]
+      Draw structures side by side in one drawing and save it. Each is read as SMILES, then as a
+      name (OPSIN) if it isn't SMILES; --smiles or --name reads them only that way.
+  chemweave info <file | SMILES | name>... [--json]
+      Formula, molecular weight, exact mass, SMILES, InChI and InChIKey of each structure.
+  chemweave formats
+      The formats read and written.
+  chemweave mcp
+      Start the MCP server on standard input and output (for Claude and other AI assistants).
+
+Options:
+  -o, --output <file>    The file to write ("-" for standard output).
+  -t, --to <format>      ${OUT_FORMATS.map((f) => f.format).join(', ')}
+  -d, --out-dir <folder> Where to write converted files.
+  -f, --force            Replace files that already exist (they are kept otherwise).
+      --dpi <number>     Resolution of PNG pictures (300 when left out).
+      --background <color>  Color behind PNG pictures (white, #ffffff); transparent when left out.
+      --json             Print info as JSON.
+  -h, --help             This help.
+  -v, --version          The version.
+`;
+
+class UsageError extends Error {}
+
+async function exists(path: string): Promise<boolean> {
+  try { await access(path); return true; } catch { return false; }
+}
+
+const log = (s: string) => process.stderr.write(s + '\n');
+
+/** Write the output of a command that makes one file (draw): to standard output for "-". */
+async function put(path: string, w: Written, force: boolean): Promise<void> {
+  if (path === '-') {
+    process.stdout.write(typeof w.data === 'string' ? w.data : Buffer.from(w.data));
+    for (const n of w.notes) log(`Note: ${n}`);
+    return;
+  }
+  try {
+    await writeNew(path, w.data, { overwrite: force, inputs: [] });
+  } catch (e) {
+    if (e instanceof FileExists) throw new UsageError(`${path} already exists (use --force to replace it).`);
+    throw e;
+  }
+  log(`Wrote ${path}`);
+  for (const n of w.notes) log(`  Note: ${n}`);
+}
+
+function formatFrom(to: string | undefined, output: string | undefined): OutFormat {
+  if (to) {
+    const f = to.toLowerCase().replace(/^\./, '');
+    const g = f === 'sd' ? 'sdf' : f === 'smiles' ? 'smi' : f === 'mdl' ? 'mol' : f;
+    if (!isOutFormat(g)) throw new UsageError(`"${to}" is not a format written here (${OUT_FORMATS.map((o) => o.format).join(', ')}).`);
+    return g;
+  }
+  const f = output && output !== '-' ? formatOfName(output) : null;
+  if (!f) throw new UsageError('Say which format with --to (or give -o a file name with its extension).');
+  return f;
+}
+
+async function convert(files: string[], o: Opts): Promise<number> {
+  if (!files.length) throw new UsageError('Give the files to convert.');
+  const format = formatFrom(o.to, o.output);
+  if (o.output && files.length > 1) throw new UsageError('-o takes one input file; use --out-dir for several.');
+  if (o.output === '-') throw new UsageError('convert writes files; to see a structure, use chemweave info.');
+  pngOnly(format, o);
+  let problems = 0;
+  const used = new Map<string, Set<string>>();
+  for (const file of files) {
+    if (!(await exists(file))) { log(`${file}: not found.`); problems++; continue; }
+    try {
+      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used, png: o.png });
+      for (const w of r.wrote) log(`Wrote ${w}`);
+      for (const n of r.notes) log(`  Note: ${n}`);
+      for (const p of r.problems) log(p.replace(/ \(ask to overwrite to replace it\)\.$/, ' (use --force to replace it).'));
+      problems += r.problems.length;
+    } catch (e) {
+      log(`${file}: ${(e as Error).message}`);
+      problems++;
+    }
+  }
+  return problems ? 1 : 0;
+}
+
+/** --smiles or --name, or neither (try SMILES, then a name). */
+const kindOf = (o: Opts) => (o.smiles ? 'smiles' as const : o.name ? 'name' as const : undefined);
+
+async function draw(inputs: string[], o: Opts): Promise<number> {
+  if (!inputs.length) throw new UsageError('Give the SMILES or names to draw.');
+  if (!o.output) throw new UsageError('Give the file to write with -o.');
+  const format = formatFrom(o.to, o.output);
+  pngOnly(format, o);
+  const d = await drawingOfMany(inputs.map((text) => ({ text, kind: kindOf(o) })), 'structures');
+  for (const w of d.warnings) log(`Name reader: ${w}`);
+  const w = await writeDrawing(d, format, o.png);
+  await put(o.output, o.output === '-' ? w : { ...w, notes: [...w.notes, ...extensionNote(o.output, format)] }, o.force);
+  return 0;
+}
+
+async function info(inputs: string[], o: Opts): Promise<number> {
+  if (!inputs.length) throw new UsageError('Give a file, SMILES or name.');
+  const results = [];
+  let problems = 0;
+  for (const x of inputs) {
+    const ext = /\.([^.\\/]+)$/.exec(x)?.[1].toLowerCase() ?? '';
+    try {
+      if (await exists(x)) {
+        const { drawings, unread } = await readDrawings(x, new Uint8Array(await readFile(x)));
+        const left = unreadNote(x, unread);
+        if (left) { log(left); problems++; }
+        for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
+      } else if (IN_EXTENSIONS.includes(ext)) {
+        // (text ending in a file extension Chemweave reads was meant as a file)
+        throw new Error('file not found.');
+      } else {
+        const d = await drawingOfMany([{ text: x, kind: kindOf(o) }], x);
+        for (const w of d.warnings) log(`Name reader: ${w}`);
+        results.push({ input: x, ...(await describe(d)) });
+      }
+    } catch (e) {
+      log(`${x}: ${(e as Error).message}`);
+      problems++;
+    }
+  }
+  if (o.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return problems ? 1 : 0; }
+  for (const r of results) {
+    process.stdout.write(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}\n`);
+    if (!r.structures.length) process.stdout.write('  No structures.\n');
+    r.structures.forEach((s, i) => {
+      const head = r.structures.length > 1 ? `  Structure ${i + 1}\n` : '';
+      if (s.error) { process.stdout.write(`${head}    ${s.error}\n`); return; }
+      process.stdout.write(head + [
+        `Formula: ${s.formula}${s.charge ? ` (charge ${s.charge > 0 ? '+' : ''}${s.charge})` : ''}`,
+        `Molecular weight: ${s.mw.toFixed(2)} g/mol`,
+        `Exact mass: ${s.exactMass.toFixed(4)}`,
+        `SMILES: ${s.smiles ?? '(not available)'}`,
+        ...(s.inchi ? [`InChI: ${s.inchi}`] : []),
+        ...(s.inchiKey ? [`InChIKey: ${s.inchiKey}`] : []),
+        ...(s.unreadLabels.length ? [`Labels not read as chemistry: ${s.unreadLabels.join(', ')}`] : []),
+      ].map((l) => `  ${l}\n`).join(''));
+    });
+  }
+  return problems ? 1 : 0;
+}
+
+interface Opts { output?: string; to?: string; outDir?: string; force: boolean; json: boolean; smiles: boolean; name: boolean; png: PngOptions }
+
+/** Run the command line with these arguments; the exit code. */
+export async function run(argv: string[]): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        output: { type: 'string', short: 'o' }, to: { type: 'string', short: 't' }, 'out-dir': { type: 'string', short: 'd' },
+        force: { type: 'boolean', short: 'f' }, dpi: { type: 'string' }, background: { type: 'string' }, json: { type: 'boolean' }, smiles: { type: 'boolean' }, name: { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
+      },
+    });
+  } catch (e) {
+    log((e as Error).message + '\n\n' + HELP);
+    return 2;
+  }
+  const v = parsed.values;
+  const [command, ...rest] = parsed.positionals;
+  if (v.version) { process.stdout.write(VERSION + '\n'); return 0; }
+  if (v.help || !command || command === 'help') { process.stdout.write(HELP); return command || v.help ? 0 : 2; }
+  let png: PngOptions;
+  try {
+    png = pngOptions(v.dpi, v.background);
+    if (png.background) await checkColor(png.background);
+  } catch (e) { log((e as Error).message); return 2; }
+  const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, png };
+  try {
+    switch (command) {
+      case 'convert': return await convert(rest, o);
+      case 'draw': return await draw(rest, o);
+      case 'info': return await info(rest, o);
+      case 'formats':
+        process.stdout.write(`Reads: ${IN_EXTENSIONS.join(', ')}\nWrites:\n${OUT_FORMATS.map((f) => `  ${f.format.padEnd(6)} ${f.about}`).join('\n')}\n`);
+        return 0;
+      case 'mcp': await serve(VERSION); return 0;
+      default: throw new UsageError(`"${command}" is not a command. Run chemweave --help for the list.`);
+    }
+  } catch (e) {
+    log(e instanceof Error ? e.message : String(e));
+    return e instanceof UsageError ? 2 : 1;
+  }
+}

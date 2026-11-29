@@ -16,6 +16,8 @@ type InitRDKit = (opts: { locateFile: () => string }) => Promise<any>;
 export type ChemRequest =
   | { type: 'init'; js: string; wasm: string }
   | { type: 'analyze'; id: number; mols: { molblock: string; map: number[] }[] }
+  /** Only the SMILES of each molfile (and why not, for one the engine can't read): `analyze` without the properties, for telling structures apart. */
+  | { type: 'smiles'; id: number; mols: { molblock: string }[] }
   | { type: 'stereo'; id: number; mols: { molblock: string; skip: number[]; generic: [number, string][] }[] }
   | { type: 'smilesToMol'; id: number; smiles: string }
   | { type: 'layouts'; id: number; molblock: string }
@@ -53,6 +55,12 @@ export interface FragmentResult {
   error?: string;
 }
 
+/** One structure's SMILES (empty for a run of atoms too long for it), or the reason it can't be read. */
+export interface SmilesResult {
+  smiles: string;
+  error?: string;
+}
+
 export type ChemResponse =
   | { type: 'ready'; ms: number; version: string }
   /** `fatal`: the engine broke while answering (its WebAssembly module no longer works): the worker must be restarted. */
@@ -60,6 +68,7 @@ export type ChemResponse =
   /** Still working on a long request (so the client's watchdog doesn't take it for a hang). */
   | { type: 'alive' }
   | { type: 'analyze'; id: number; results: FragmentResult[]; ms: number }
+  | { type: 'smiles'; id: number; results: SmilesResult[]; ms: number }
   | { type: 'stereo'; id: number; results: StereoTags[]; ms: number }
   | { type: 'smilesToMol'; id: number; molblock: string | null }
   | { type: 'layouts'; id: number; coords: [number, number][][] }

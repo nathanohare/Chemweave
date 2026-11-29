@@ -37,6 +37,7 @@ import { DEFAULT_KEEP, parseKeepPrefs, type KeepPrefs } from './keep/prefs';
 import { parseThemes, type SlideTemplate } from './deck/templates';
 import { parseRecent } from './text/symbols';
 import { DEFAULT_AI, parseAiPrefs, type AiPrefs } from './ai/link';
+import { DEFAULT_LIVE, parseLivePrefs, type LivePrefs } from './live/link';
 import { clampUiScale } from './ui/ui-scale';
 import { wellFormed } from './io/xml';
 import { DEFAULT_CURSOR_AIDS, parseCursorAids, type CursorAidPrefs } from './editor/cursor-aids';
@@ -279,6 +280,8 @@ export interface Settings {
    * our own drawing goes with them.
    */
   officeStructures: { docx: StructuresAs; pptx: StructuresAs; xlsx: StructuresAs };
+  /** Exported pictures and PDFs of a drawing keep the drawing inside, so Chemweave can open them again for editing (src/io/picture-drawing.ts). */
+  pictureDrawing: boolean;
   /** New bonds, rings and chains on a structure take that structure's own bond length, line widths and colours (off: the drawing style's). */
   matchStructure: boolean;
   /** Straighten an alkyne or allene carbon left bent when a bond to it becomes triple or cumulated. */
@@ -327,6 +330,8 @@ export interface Settings {
   keep: KeepPrefs;
   /** The person's own AI model, if they linked one (Edit > Settings > AI Model). Its key is kept apart, never here. */
   ai: AiPrefs;
+  /** Edit > Settings > Live Link: AI assistants on this computer using the open window (desktop app). */
+  live: LivePrefs;
   /** Each Knowledge Base table's columns as the user dragged them (widths, order), by table. */
   kbColumns: Record<string, KbLayout>;
 }
@@ -357,7 +362,7 @@ export const DEFAULT_SETTINGS: Settings = {
   docWhiteSpace: true,
   siPreview: DEFAULT_SI_PREVIEW,
   sheetFormulaBar: true,
-  updateCheck: true, updateChannel: 'latest', pubchemNames: true, convertChemDraw: false, officeStructures: { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' }, matchStructure: true, fileTypesOffered: false, wordObjectsOffered: false, reviewName: '', skipVersion: null, lastVersion: null, recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], docDesign: null,
+  updateCheck: true, updateChannel: 'latest', pubchemNames: true, convertChemDraw: false, officeStructures: { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' }, pictureDrawing: true, matchStructure: true, fileTypesOffered: false, wordObjectsOffered: false, reviewName: '', skipVersion: null, lastVersion: null, recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], docDesign: null,
   slideRuler: false,
   slidePanes: { warnings: false, analysis: false },
   slideGrid: false,
@@ -369,6 +374,7 @@ export const DEFAULT_SETTINGS: Settings = {
   focal: DEFAULT_FOCAL_PREFS,
   keep: DEFAULT_KEEP,
   ai: DEFAULT_AI,
+  live: DEFAULT_LIVE,
   kbColumns: {},
   straightenLinear: true,
   cursorAids: { ...DEFAULT_CURSOR_AIDS },
@@ -390,14 +396,14 @@ const STORAGE_KEY = 'chem-illustrator.settings';
 
 /** Read settings saved as text, keeping only what makes sense. */
 export function parseSettings(text: string | null | undefined): Settings {
-  const s: Settings = { ...DEFAULT_SETTINGS, hotkeys: {}, replacements: DEFAULT_SETTINGS.replacements.map(([a, b]) => [a, b]), dictionary: [], modeColours: { ...DEFAULT_MODE_COLOURS }, nicknames: {}, templates: [], palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null, myStyles: [], modeStyles: {}, darkPalettes: [], guides: { ...DEFAULT_SETTINGS.guides }, orient: { ...DEFAULT_ORIENT }, pageLook: { ...DEFAULT_PAGE_LOOK }, docPins: [], recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], scheme: { ...DEFAULT_SCHEME_PREFS }, analysis: parseAnalysisPrefs(null), newman: parseNewmanPrefs(null), focal: { ...DEFAULT_FOCAL_PREFS }, siPreview: { ...DEFAULT_SI_PREVIEW }, keep: { ...DEFAULT_KEEP }, ai: { ...DEFAULT_AI }, kbColumns: {}, officeStructures: { ...DEFAULT_SETTINGS.officeStructures } };
+  const s: Settings = { ...DEFAULT_SETTINGS, hotkeys: {}, replacements: DEFAULT_SETTINGS.replacements.map(([a, b]) => [a, b]), dictionary: [], modeColours: { ...DEFAULT_MODE_COLOURS }, nicknames: {}, templates: [], palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null, myStyles: [], modeStyles: {}, darkPalettes: [], guides: { ...DEFAULT_SETTINGS.guides }, orient: { ...DEFAULT_ORIENT }, pageLook: { ...DEFAULT_PAGE_LOOK }, docPins: [], recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], scheme: { ...DEFAULT_SCHEME_PREFS }, analysis: parseAnalysisPrefs(null), newman: parseNewmanPrefs(null), focal: { ...DEFAULT_FOCAL_PREFS }, siPreview: { ...DEFAULT_SI_PREVIEW }, keep: { ...DEFAULT_KEEP }, ai: { ...DEFAULT_AI }, live: { ...DEFAULT_LIVE, allowed: [] }, kbColumns: {}, officeStructures: { ...DEFAULT_SETTINGS.officeStructures } };
   if (!text) return s;
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return s; }
   if (!raw || typeof raw !== 'object') return s;
   const r = raw as Record<string, unknown>;
   if (r.hotkeys && typeof r.hotkeys === 'object' && !Array.isArray(r.hotkeys)) s.hotkeys = r.hotkeys as KeyOverrides;
-  for (const k of ['keepHotspotOnBond', 'stickyHotspot', 'fixedLength', 'fixedAngles', 'devTools', 'showRoles', 'showAllRoles', 'chemTyping', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'scrollBars', 'ribbonCollapsed', 'ribbonAutoFold', 'tabsInMenu', 'menusInFile', 'welcomed', 'welcomeOff', 'groupTips', 'toolTips', 'penSketch', 'askWholeDrawing', 'darkPage', 'circledCharges', 'ionCharges', 'saltGroups', 'groupOutline', 'rerouteArrows', 'arrowProducts', 'superscriptR', 'superscriptRText', 'updateCheck', 'pubchemNames', 'convertChemDraw', 'matchStructure', 'fileTypesOffered', 'wordObjectsOffered'] as const) if (typeof r[k] === 'boolean') s[k] = r[k] as boolean;
+  for (const k of ['keepHotspotOnBond', 'stickyHotspot', 'fixedLength', 'fixedAngles', 'devTools', 'showRoles', 'showAllRoles', 'chemTyping', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'scrollBars', 'ribbonCollapsed', 'ribbonAutoFold', 'tabsInMenu', 'menusInFile', 'welcomed', 'welcomeOff', 'groupTips', 'toolTips', 'penSketch', 'askWholeDrawing', 'darkPage', 'circledCharges', 'ionCharges', 'saltGroups', 'groupOutline', 'rerouteArrows', 'arrowProducts', 'superscriptR', 'superscriptRText', 'updateCheck', 'pubchemNames', 'convertChemDraw', 'pictureDrawing', 'matchStructure', 'fileTypesOffered', 'wordObjectsOffered'] as const) if (typeof r[k] === 'boolean') s[k] = r[k] as boolean;
   for (const k of ['arrowStartGap', 'arrowEndGap'] as const) if (typeof r[k] === 'number' && isFinite(r[k] as number) && (r[k] as number) >= 0) s[k] = Math.min(50, r[k] as number);
   if (typeof r.bondEnds === 'number' && isFinite(r.bondEnds)) s.bondEnds = Math.max(0, Math.min(1, r.bondEnds));
   if (MAP_LOOKS.some((l) => l.value === r.mapLook)) s.mapLook = r.mapLook as MapLook;
@@ -513,6 +519,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   s.newman = parseNewmanPrefs(r.newman);
   s.keep = parseKeepPrefs(r.keep);
   s.ai = parseAiPrefs(r.ai);
+  s.live = parseLivePrefs(r.live);
   s.kbColumns = parseKbLayouts(r.kbColumns);
   if (Array.isArray(r.dictionary)) s.dictionary = r.dictionary.filter((w): w is string => typeof w === 'string' && w.trim() !== '').map((w) => w.trim());
   if (typeof r.straightenLinear === 'boolean') s.straightenLinear = r.straightenLinear;
@@ -543,7 +550,7 @@ export function settingsText(s: Settings): string {
 }
 
 /** Settings that belong to this computer: left out of an export, and kept as they are by an import. */
-export const THIS_COMPUTER = ['recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'welcomed', 'welcomeOff'] as const;
+export const THIS_COMPUTER = ['live', 'recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'welcomed', 'welcomeOff'] as const;
 
 /**
  * Every setting in one file to keep or take to another computer (Edit > Settings File > Export Settings): keys,

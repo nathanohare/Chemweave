@@ -11,4 +11,48 @@
     <icon name="application-x-chemweave-si"/>
     <glob pattern="*.chemsi"/>
   </mime-type>
+  <!-- The chemistry formats the app opens (fileAssociations in tauri.linux.conf.json). Common Linux
+       systems don't define these types, so without them a .cdxml is just XML and a .mol plain
+       text, and the file manager never offers Chemweave for them. -->
+  <mime-type type="chemical/x-cdxml">
+    <comment>ChemDraw XML drawing</comment>
+    <sub-class-of type="application/xml"/>
+    <glob pattern="*.cdxml"/>
+  </mime-type>
+  <mime-type type="chemical/x-cdx">
+    <comment>ChemDraw drawing</comment>
+    <glob pattern="*.cdx"/>
+    <glob pattern="*.cds"/>
+  </mime-type>
+  <mime-type type="chemical/x-mdl-molfile">
+    <comment>MDL Molfile</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.mol"/>
+  </mime-type>
+  <mime-type type="chemical/x-mdl-sdfile">
+    <comment>Structure-data file</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.sdf"/>
+    <glob pattern="*.sd"/>
+  </mime-type>
+  <mime-type type="chemical/x-mdl-rxnfile">
+    <comment>MDL reaction file</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.rxn"/>
+  </mime-type>
+  <mime-type type="chemical/x-mrv">
+    <comment>Marvin document</comment>
+    <sub-class-of type="application/xml"/>
+    <glob pattern="*.mrv"/>
+  </mime-type>
+  <mime-type type="chemical/x-cml">
+    <comment>Chemical Markup Language file</comment>
+    <sub-class-of type="application/xml"/>
+    <glob pattern="*.cml"/>
+  </mime-type>
+  <mime-type type="chemical/x-ket">
+    <comment>Ketcher drawing</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.ket"/>
+  </mime-type>
 </mime-info>

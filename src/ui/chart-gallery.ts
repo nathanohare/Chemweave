@@ -8,7 +8,7 @@ import { addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
 import { CHART_NAMES, chartData, chartFromRange, type ChartKind } from '../sheet/chart';
-import { newChartBox, boxData } from '../sheet/chart-box';
+import { newChartBox, boxData, CHART_PRESETS, type ChartPreset } from '../sheet/chart-box';
 import { chartCanvas } from '../render/chart-draw';
 import type { Range } from '../sheet/refs';
 
@@ -33,11 +33,11 @@ export class ChartGallery {
   private list: HTMLDivElement;
   private note: HTMLParagraphElement;
 
-  constructor(private view: () => SheetView, private insert: (k: ChartKind) => void) {
+  constructor(private view: () => SheetView, private insert: (k: ChartKind) => void, private insertPreset?: (p: ChartPreset) => void) {
     this.box = new FloatBox('Charts', () => {});
     this.box.el.classList.add('chart-gallery');
     this.box.el.querySelector<HTMLElement>('.fb-pin')?.setAttribute('hidden', '');
-    addInfo(this.box.el.querySelector('.fb-title'), 'Each chart is drawn from the cells selected, with their header row. Click one to insert it. With no numbers selected, the charts use example numbers.');
+    addInfo(this.box.el.querySelector('.fb-title'), 'Each chart is drawn from the cells selected, with their header row. Click one to insert it. With no numbers selected, the charts use example numbers. A template puts its own example data in the sheet at the selected cell, with its chart beside it.');
     this.note = document.createElement('p');
     this.note.className = 'cg-note muted';
     this.list = document.createElement('div');
@@ -131,6 +131,34 @@ export class ChartGallery {
             const ex = newChartBox(k, W * 0.75, H * 0.75);
             pic = chartCanvas({ ...ex.chart, w: W, h: H }, boxData(ex), 1);
           }
+          pic.className = 'cg-pic';
+          blank.replaceWith(pic);
+        });
+      }
+      this.list.append(h, row);
+    }
+    // ready-made charts with their own example data (the same templates as the chart pane in the other modes)
+    if (this.insertPreset && CHART_PRESETS.length) {
+      const h = document.createElement('h3');
+      h.textContent = 'Templates';
+      addInfo(h, CHART_PRESETS.map((p) => `${p.name}: ${p.about}`).join(' '));
+      const row = document.createElement('div');
+      row.className = 'cg-row';
+      for (const p of CHART_PRESETS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'cg-item';
+        b.title = `Insert ${p.name}`;
+        const blank = document.createElement('canvas');
+        blank.className = 'cg-pic';
+        const label = document.createElement('span');
+        label.textContent = p.name;
+        b.append(blank, label);
+        b.addEventListener('click', () => this.insertPreset?.(p));
+        row.append(b);
+        todo.push(() => {
+          const ex = p.make(W * 0.75, H * 0.75);
+          const pic = chartCanvas({ ...ex.chart, w: W, h: H }, boxData(ex), 1);
           pic.className = 'cg-pic';
           blank.replaceWith(pic);
         });

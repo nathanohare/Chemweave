@@ -139,6 +139,8 @@ export interface SiModeHost {
   newSiProject?: (() => Promise<SiProject | null>) | null;
   /** Project ▸ Reload Project for a project file: open it again from the file. */
   reloadFile?: ((p: SiProject) => Promise<void>) | null;
+  /** Why snapshots can't be saved for this project (the web version: they go beside the file), or null. */
+  noSnapshotWhy?: ((p: SiProject) => string | null) | null;
   /** What the checks need from structures (molfiles): formula, pieces, distinct carbons, H counts. */
   siFacts(mols: string[]): Promise<(MolFacts | null)[]>;
   /** A drawing's own size in points, in the SI drawing style. */
@@ -2929,6 +2931,19 @@ export class SiMode {
     if (this.pick.kind === 'project') this.projectPage(out);
     this.dashShown();
     this.lockFields(out);
+    // (a project open read-only: every box on its page can be read and copied, none typed in; the
+    // class keeps text boxes still being read locked once their text comes: si-rich.ts)
+    this.readOnlyWatch?.disconnect();
+    if (p.readOnly) {
+      out.classList.add('si-read-only');
+      this.lockAll(out);
+      // (parts of a page drawn a moment later, a scheme's boxes or a table's cells, are locked as they come)
+      this.readOnlyWatch ??= new MutationObserver((records) => {
+        if (!this.project?.readOnly) return;
+        for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) this.lockAll(n);
+      });
+      this.readOnlyWatch.observe(this.page, { childList: true, subtree: true });
+    }
     this.mentionTip.hide();
     // (a page drawn again after a change made in one of its boxes (Tab out of an ID, a tick): the box the keys had moved on to keeps them, and
     // what was typed in it meanwhile; never a button, which a second key press (Enter on a ✕) would take again for the next row)
@@ -2967,7 +2982,7 @@ export class SiMode {
     addInfo(h, 'An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left.');
     card.append(h);
     const rows: [string, string][] = [
-      ['File', p.file ?? 'Not saved yet'],
+      ['File', p.file ?? p.fileName ?? (p.readOnly ? 'Open read-only' : 'Not saved yet')],
       ['Journal style', String(p.settings.journal_style ?? 'ACS')],
       ['Sections', String(p.sections.length)],
       ['Compounds', String(p.compounds.length)],
@@ -2989,6 +3004,8 @@ export class SiMode {
     });
     this.front = front;
     out.append(front.el);
+    // (a read-only project's cover page: its buttons too (move, remove), as its boxes (renderPage))
+    if (p.readOnly) for (const x of front.el.querySelectorAll<HTMLButtonElement>('button')) x.disabled = true;
   }
 
   /** The front matter page shown (Insert ▸ Author and Affiliation add to it). */
@@ -5565,6 +5582,7 @@ export class SiMode {
     const box = el('input');
     box.type = 'checkbox';
     box.checked = this.showDismissed;
+    box.dataset.siView = '';
     box.addEventListener('change', () => { this.showDismissed = box.checked; this.shownKey = ''; this.refresh(); });
     show.append(box, document.createTextNode(' Show dismissed'));
     head.append(h, show);
@@ -5937,8 +5955,23 @@ export class SiMode {
   private lockPage(): void {
     if (!this.project?.readOnly) return;
     this.lockFields(this.page);
-    for (const x of this.page.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')) x.disabled = true;
-    for (const x of this.page.querySelectorAll<HTMLElement>('.si-rich')) x.contentEditable = 'false';
+    this.page.querySelector('.si-sheet')?.classList.add('si-read-only');
+    this.lockAll(this.page);
+  }
+
+  /** Locks what is added to the page of a project open read-only (renderPage). */
+  private readOnlyWatch: MutationObserver | null = null;
+
+  /** Every box under `root` locked (a read-only project), except controls that only change what is shown (`data-si-view`). */
+  private lockAll(root: HTMLElement): void {
+    // (text boxes are read-only rather than disabled, so their text can still be selected and copied, and reached with Tab)
+    const typed = new Set(['text', 'search', 'number', 'email', 'url', 'tel', '']);
+    for (const x of [root, ...root.querySelectorAll<HTMLElement>('input, select, textarea')]) {
+      if (!(x instanceof HTMLInputElement || x instanceof HTMLSelectElement || x instanceof HTMLTextAreaElement) || x.closest('[data-si-view]')) continue;
+      if (x instanceof HTMLTextAreaElement || (x instanceof HTMLInputElement && typed.has(x.getAttribute('type') ?? ''))) x.readOnly = true;
+      else x.disabled = true;
+    }
+    for (const x of [root, ...root.querySelectorAll<HTMLElement>('.si-rich, [contenteditable="true"]')]) if (x.matches('.si-rich, [contenteditable="true"]')) x.contentEditable = 'false';
   }
 
   /**
@@ -6594,10 +6627,14 @@ export class SiMode {
     if (!this.pane.contains(document.activeElement)) (this.tree.querySelector<HTMLElement>('.si-row.on') ?? this.tree).focus({ preventScroll: true });
   }
 
+  /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
+  private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
+    'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse']);
+
   private async command(cmd: string): Promise<void> {
     const p = this.project;
     if (!p) return;
-    if (p.readOnly && !['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved'].includes(cmd)) { this.host.flash('This SI project is open read-only.'); return; }
+    if (p.readOnly && !SiMode.READ_ONLY_OK.has(cmd)) { this.host.flash('This SI project is open read-only.'); return; }
     await this.commitAll();
     if (this.project !== p) return;
     const s = this.currentSection();
@@ -6691,6 +6728,8 @@ export class SiMode {
       case 'to-scheme': await this.toScheme(); return;
       case 'duplicate': await this.duplicate(); return;
       case 'snapshot': {
+        const why = this.host.noSnapshotWhy?.(p);
+        if (why) { this.host.flash(why, 8000); return; }
         const got = await ask('Save Snapshot', [{ name: 'label', label: 'Name', value: '', placeholder: 'e.g. submitted' }], { ok: 'Save Snapshot', note: 'The whole project is zipped into its snapshots folder, named with today’s date and time and this name. Snapshots, the Word snapshot and build files are left out.' });
         if (!got) return;
         this.host.flash('Saving the snapshot…', 1500);
@@ -6883,7 +6922,7 @@ export class SiMode {
       case 'ai-import': await this.aiImport(p); return;
       case 'reload':
         // a project file: opened again from the file (its unsaved changes dropped, once the person agrees)
-        if (p.file !== null && this.host.reloadFile) { this.forgetStructure(); await this.host.reloadFile(p); return; }
+        if ((p.file !== null || p.fileName !== null) && this.host.reloadFile) { this.forgetStructure(); await this.host.reloadFile(p); return; }
         this.forgetStructure();
         await this.act(() => p.reload());
         this.host.changed();

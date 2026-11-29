@@ -17,6 +17,7 @@ import type { View } from './render/renderer';
 import { readCdxml, DamagedCdxml } from './io/cdxml';
 import { writeCdxml, WriteOptions } from './io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx, isCdx } from './io/cdx';
+import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/picture-drawing';
 import { chemFormatOf, FOREIGN_EXTENSIONS, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
@@ -162,6 +163,10 @@ export interface WorkspaceHooks {
     saveAs(tab: Tab): Promise<boolean>;
     /** Open the SI project file at `path` (File ▸ Open, a file dropped or double-clicked). */
     open(path: string): Promise<void>;
+    /** Open an SI project file from its bytes (the web version, which keeps it in memory; `ref` is what Save writes back to). Whether it opened. */
+    openBytes?(bytes: Uint8Array, name: string, ref: FileRef): Promise<boolean>;
+    /** Whether a zip holds an SI project's folder (the web version: a .zip opened or dropped opens as one). */
+    isProjectZip?(bytes: Uint8Array): Promise<boolean>;
     /** Write what is being typed in the project to its working copy (before asking whether to save it). */
     flush(tab: Tab): Promise<void>;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
@@ -619,7 +624,7 @@ export class Workspace {
   async open(): Promise<void> {
     let f;
     try {
-      f = await openBytesDialog('Canvases, presentations, spreadsheets and documents', [CDXML, CDX, CDS, PPTX, XLSX, XLSM, DOCX, RTF, ODT, CSV, SDF, MOL, RXN, MRV, KET, CML, CDJSON, ...(this.hooks.si ? [CHEMSI] : [])], ['sd', 'mdl', ...SLIDES_OPEN_ONLY, ...SHEET_OPEN_ONLY, ...DOC_OPEN_ONLY, ...TABLE_TEXT_EXTENSIONS], this.hooks.si ? [CHEMSI.extension] : []);
+      f = await openBytesDialog('Canvases, presentations, spreadsheets and documents', [CDXML, CDX, CDS, PPTX, XLSX, XLSM, DOCX, RTF, ODT, CSV, SDF, MOL, RXN, MRV, KET, CML, CDJSON, ...(this.hooks.si ? [CHEMSI] : [])], ['sd', 'mdl', ...PICTURE_OPEN_ONLY, ...SLIDES_OPEN_ONLY, ...SHEET_OPEN_ONLY, ...DOC_OPEN_ONLY, ...TABLE_TEXT_EXTENSIONS, ...(this.hooks.si?.openBytes ? ['zip'] : [])], this.hooks.si ? [CHEMSI.extension] : []);
     } catch (e) {
       await showError('Could not open the file: ' + String(e));
       return;
@@ -640,10 +645,13 @@ export class Workspace {
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
     if (ext === CHEMSI.extension && this.hooks.si) {
       if (ref.kind === 'path') { await this.hooks.si.open(ref.path); return true; }
+      if (this.hooks.si.openBytes) return this.hooks.si.openBytes(bytes, name, ref);
       // (a file dropped on the window comes without its place, so it couldn't be saved back)
       this.hooks.flash('Open SI project files with File ▸ Open SI Project…, or by double-clicking them.', 6000);
       return false;
     }
+    // (the web version: a .zip of an SI project's folder opens as a new project, saved as a .chemsi)
+    if (ext === 'zip' && this.hooks.si?.openBytes && await this.hooks.si.isProjectZip?.(bytes)) return this.hooks.si.openBytes(bytes, name, ref);
     if (ext === WORKSPACE.extension) {
       // a workspace lists files by where they are, so it needs its own place on disk
       if (ref.kind === 'path') await this.openWorkspace(new TextDecoder().decode(bytes), ref.path);
@@ -658,6 +666,11 @@ export class Workspace {
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file);
       else if (ext === 'docx' || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file);
       else if (ext === 'pptx' || zip) ok = await this.openSlides(bytes, name, ref);
+      else if (isPictureFile(bytes, ext)) {
+        // (opened as a new drawing: the picture's place isn't its file, so not in Recent and no stamp)
+        ok = (await this.openPicture(bytes, name)).ok;
+        recovered = true;
+      }
       else if (isCdx(bytes)) ({ ok, recovered } = await this.openDrawing(cdxToCdxml(bytes), name, ref));
       else {
         const text = new TextDecoder().decode(bytes);
@@ -759,6 +772,22 @@ export class Workspace {
     }
     this.hooks.flash(`Opened ${name}: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows${sk ? `. Not shown yet: ${sk}` : ''}.${notes}`);
     return { ok: true };
+  }
+
+  /**
+   * A picture or PDF exported from here with the drawing inside (src/io/picture-drawing.ts): that
+   * drawing, as a new drawing named after the picture. It is not the picture file, so Save asks
+   * where to put it (as CDXML) rather than writing a drawing over the picture.
+   */
+  private async openPicture(bytes: Uint8Array, name: string): Promise<{ ok: boolean }> {
+    const cdxml = drawingInPicture(bytes);
+    const pdf = isPdf(bytes);
+    if (!cdxml) {
+      throw new Error(pdf
+        ? 'this PDF holds no Chemweave drawing (only PDFs exported from the Canvas do). To read the structures in it, use File ▸ Import ▸ Import Structures from PDF'
+        : 'this picture holds no Chemweave drawing (only pictures exported from the Canvas do). To read the structures in it, use File ▸ Import ▸ Import Structures from Picture, or Insert ▸ Picture to place it as a picture');
+    }
+    return this.openDrawing(cdxml, `${name.replace(/\.[^.\\/]*$/, '')}.cdxml`, { kind: 'none' });
   }
 
   private async openSlides(bytes: Uint8Array, name: string, ref: FileRef): Promise<boolean> {

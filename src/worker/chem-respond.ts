@@ -11,16 +11,18 @@ import { namerGraph } from '../chem/namer-graph';
 import { hammettSites } from '../chem/hammett-match';
 import { molFacts, unreadableFacts } from '../si/chem';
 import { graphOf, hasMacrocycle, tooDeep, TOO_DEEP } from '../chem/engine-guard';
-import type { ChemRequest, ChemResponse, FragmentResult } from './chem-worker';
+import type { ChemRequest, ChemResponse, FragmentResult, SmilesResult } from './chem-worker';
 
 /** Sets of structures kept for substructure searches, by name (see substructureIn). */
 const libraries = new Map<string, StructureLibrary>();
+
+const UNREADABLE = 'Could not read this structure (check valences).';
 
 function analyzeOne(RDKit: any, molblock: string): FragmentResult {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) {
     mol?.delete?.();
-    return { formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: 'Could not read this structure (check valences).' };
+    return { formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: UNREADABLE };
   }
   try {
     const { formula, charge } = formulaFromJson(mol.get_json());
@@ -34,6 +36,21 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
     }
     // (a run of atoms too long for SMILES: formula, masses and properties without it)
     return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: tooDeep(molblock) ? '' : mol.get_smiles(), props };
+  } finally {
+    mol.delete();
+  }
+}
+
+/** `analyzeOne`'s SMILES and its error for a structure that can't be read, without the formula, masses and properties. */
+function smilesOne(RDKit: any, molblock: string): SmilesResult {
+  const mol = RDKit.get_mol(molblock);
+  if (!mol || !mol.is_valid()) {
+    mol?.delete?.();
+    return { smiles: '', error: UNREADABLE };
+  }
+  try {
+    // (a run of atoms too long for SMILES: none, as in analyzeOne)
+    return { smiles: tooDeep(molblock) ? '' : mol.get_smiles() };
   } finally {
     mol.delete();
   }
@@ -88,6 +105,10 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     const t0 = performance.now();
     const results = mapBeating(m.mols, (x) => analyzeOne(RDKit, x.molblock));
     return { type: 'analyze', id: m.id, results, ms: performance.now() - t0 };
+  } else if (m.type === 'smiles') {
+    const t0 = performance.now();
+    const results = mapBeating(m.mols, (x) => smilesOne(RDKit, x.molblock));
+    return { type: 'smiles', id: m.id, results, ms: performance.now() - t0 };
   } else if (m.type === 'stereo') {
     const t0 = performance.now();
     const results = mapBeating(m.mols, (x) => stereoTags(RDKit, x.molblock, x.skip, undefined, x.generic));

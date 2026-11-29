@@ -5,7 +5,8 @@
 // Coordinates are kept in hundredths of a point, so the picture is exactly the drawing's size
 // (ChemDraw's 14.4 pt bonds come out 14.4 pt long in Word).
 
-import { deflateSync, inflateSync } from 'fflate';
+import { deflateSync } from 'fflate';
+import { inflateCapped } from '../io/inflate-capped';
 import { Item, Seg, ImageItem, outlineOfPrevious, parseColor } from './vector';
 
 const UNIT = 100; // logical units per point
@@ -449,7 +450,8 @@ export function drawingInEmf(emf: Uint8Array): string | null {
           const d = new DataView(data.buffer, data.byteOffset, data.byteLength);
           const n = d.getUint32(DRAWING_MARK.length + 4, true);
           const packed = data.subarray(DRAWING_MARK.length + 8, DRAWING_MARK.length + 8 + n);
-          return new TextDecoder().decode(inflateSync(packed));
+          const text = inflateCapped(packed, { raw: true });
+          return text ? new TextDecoder().decode(text) : null;
         }
       }
       at += size;

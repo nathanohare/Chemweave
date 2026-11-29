@@ -117,6 +117,22 @@ describe('ChemClient', () => {
     expect(chem.error).toBe('');
   });
 
+  it('a SMILES-only batch is sent as one request, and a structure kept back gets a stand-in with the reason', async () => {
+    const chem = make();
+    workers[0].ready();
+    const first = chem.smiles([{ molblock: 'a' }, { molblock: 'bad' }]);
+    expect(workers[0].last()).toMatchObject({ type: 'smiles', mols: [{ molblock: 'a' }, { molblock: 'bad' }] });
+    workers[0].reply({ type: 'error', id: workers[0].last().id, message: 'trap', fatal: true });
+    workers[1].ready();
+    workers[1].reply({ type: 'smiles', id: workers[1].last().id, results: [{ smiles: 'CO' }], ms: 1 });
+    await vi.waitFor(() => expect((workers[1].last() as { mols?: unknown[] }).mols).toEqual([{ molblock: 'bad' }]));
+    workers[1].reply({ type: 'error', id: workers[1].last().id, message: 'trap', fatal: true });
+    workers[2].ready();
+    const got = await first;
+    expect(got.results[0]).toEqual({ smiles: 'CO' });
+    expect(got.results[1]).toEqual({ smiles: '', error: ENGINE_BROKE });
+  });
+
   it('a worker that keeps dying with nothing to blame: stopped after three restarts in a few minutes, and says so', async () => {
     const chem = make();
     const told: string[] = [];

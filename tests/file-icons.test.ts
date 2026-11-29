@@ -121,4 +121,18 @@ describe('SI project file icon', () => {
     expect(type.querySelector('icon')!.getAttribute('name')).toBe(iconName);
     expect(type.querySelector('comment')!.textContent).toBe('Chemweave SI project');
   });
+
+  it('Linux: every chemistry format the app opens is a file type the system knows, by its extensions', () => {
+    const conf = json('tauri.linux.conf.json').bundle;
+    expect(conf.category).toBe('Education');
+    const files = conf.linux.deb.files as Record<string, string>;
+    const xml = new JSDOM(readFileSync(TAURI + files['/usr/share/mime/packages/chemweave.xml'], 'utf8'), { contentType: 'text/xml' }).window.document;
+    const globs = new Map<string, string[]>();
+    for (const t of xml.querySelectorAll('mime-type')) globs.set(t.getAttribute('type')!, [...t.querySelectorAll('glob')].map((g) => g.getAttribute('pattern')!));
+    const assocs = (conf.fileAssociations as Assoc[]).filter((a) => a.mimeType.startsWith('chemical/'));
+    // (Ketcher files too: shared-mime-info knows no *.ket, so plain application/json would never match them)
+    expect(assocs.find((a) => a.ext.includes('ket'))?.mimeType).toBe('chemical/x-ket');
+    expect(assocs.length).toBeGreaterThan(5);
+    for (const a of assocs) for (const ext of a.ext) expect(globs.get(a.mimeType), `${ext} as ${a.mimeType}`).toContain(`*.${ext}`);
+  });
 });

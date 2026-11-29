@@ -6,6 +6,7 @@ import { Doc } from '../model';
 import type { DocStyle } from '../style';
 import { readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
+import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { toMolfile } from '../chem/molfile';
 import { chemFormatOf, readScene, sceneToDoc } from './chem-formats';
@@ -145,19 +146,27 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
   return { items, failed };
 }
 
-/** One drawing in the chosen format. Null when there is nothing to write (an empty drawing). */
-export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300): Promise<Uint8Array | string | null> {
+/**
+ * One drawing in the chosen format. Null when there is nothing to write (an empty drawing).
+ * `keep`: SVG and PNG pictures keep the drawing inside, so Chemweave opens them again as it.
+ */
+export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false): Promise<Uint8Array | string | null> {
   const d = it.doc;
+  const own = () => { const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
     case 'mol': return d.atoms.size ? toMolfile(d, d.atoms.keys(), it.name, { species: allSpecies(d) }).molblock : null;
-    case 'svg': { const p = recordPicture(d, 4); return p ? pictureSvg(p) : null; }
+    case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
+      const inside = keep ? own() : null;
+      return inside ? svgWithDrawing(pictureSvg(p), inside) : pictureSvg(p); }
     case 'png': {
       const p = recordPicture(d, 4);
       if (!p) return null;
       const { canvas, dpi: got } = pictureCanvas(d, p, dpi);
-      return pngWithDpi(new Uint8Array(await (await canvasPng(canvas)).arrayBuffer()), got);
+      const png = pngWithDpi(new Uint8Array(await (await canvasPng(canvas)).arrayBuffer()), got);
+      const inside = keep ? own() : null;
+      return inside ? pngWithDrawing(png, inside) : png;
     }
   }
 }
