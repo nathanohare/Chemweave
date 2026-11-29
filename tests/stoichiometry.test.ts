@@ -191,19 +191,21 @@ describe('purity typed in any of the usual ways (review F4-R01, F4-R10)', () => 
 });
 
 describe('the conditions under the table, not a row of it', () => {
-  // (made-up round weights, not looked up: only the sheet's layout and arithmetic are checked here)
+  // benzaldehyde C7H6O 106.12 (PubChem CID 240, https://pubchem.ncbi.nlm.nih.gov/compound/240),
+  // sodium borohydride BH4Na 37.84 (CID 4311764, https://pubchem.ncbi.nlm.nih.gov/compound/4311764),
+  // benzyl alcohol C7H8O 108.14 (CID 244, https://pubchem.ncbi.nlm.nih.gov/compound/244)
   const rows = [
-    { role: 'Starting material', name: 'A', mw: 100 },
-    { role: 'Reagent', name: 'B', mw: 50, equiv: 1.5 },
+    { role: 'Starting material', name: 'benzaldehyde', formula: 'C7H6O', mw: 106.12 },
+    { role: 'Reagent', name: 'NaBH4', formula: 'BH4Na', mw: 37.84, equiv: 1.5 },
     { role: 'Conditions', name: '0 °C' },
     { role: 'Conditions', name: '2 h, under N2' },
-    { role: 'Product', name: 'C', mw: 120 },
+    { role: 'Product', name: 'benzyl alcohol', formula: 'C7H8O', mw: 108.14 },
   ] as const;
   it('lists only the species as rows, then the conditions on one line after a blank row, then the yield', () => {
     const wb = stoichiometryBook(rows, 2);
     const sh = wb.sheets[0];
     const g = yieldRows(3, true);
-    expect([1, 2, 3].map((r) => [sh.value(r, 0), sh.value(r, 1)])).toEqual([['A', 'Starting material'], ['B', 'Reagent'], ['C', 'Product']]);
+    expect([1, 2, 3].map((r) => [sh.value(r, 0), sh.value(r, 1)])).toEqual([['benzaldehyde', 'Starting material'], ['NaBH4', 'Reagent'], ['benzyl alcohol', 'Product']]);
     for (let r = 0; r <= sh.usedRange()!.r2; r++) expect(sh.value(r, 1), String(r)).not.toBe('Conditions');
     expect(sh.value(4, 0) ?? '').toBe('');
     expect(g.conditions).toBe(5);
@@ -212,9 +214,11 @@ describe('the conditions under the table, not a row of it', () => {
     expect(sh.styleAt(5, 3)?.numFmt).toBeUndefined();
     expect(sh.value(g.isolated, 0)).toBe('Product isolated (mg)');
     expect(g.isolated).toBeGreaterThan(g.conditions + 1);
-    // 2 mmol × 120 mg/mmol = 240 mg in theory; 180 mg isolated is 75 %
+    // 2 mmol × 108.14 mg/mmol = 216.28 mg in theory; 180 mg isolated is 83.2 %
     wb.edit('Mass', () => { sh.setInput(g.isolated, 3, '180'); });
-    expect(Number(sh.value(g.yield, 3))).toBeCloseTo(75, 6);
+    expect(Number(sh.value(g.yield, 3))).toBeCloseTo((100 * 180) / (2 * 108.14), 6);
+    // NaBH4: 1.5 equiv × 2 mmol = 3 mmol, × 37.84 mg/mmol = 113.52 mg
+    expect(Number(sh.value(2, 6))).toBeCloseTo(3 * 37.84, 6);
     // the conditions can be typed over like any cell, in one step
     wb.edit('Type', () => { sh.setInput(5, 1, 'rt, 16 h'); });
     expect(sh.value(5, 1)).toBe('rt, 16 h');
@@ -246,6 +250,6 @@ describe('the conditions under the table, not a row of it', () => {
       }
     }
     expect([back.value(5, 0), back.value(5, 1)]).toEqual(['Conditions', '0 °C, 2 h, under N2']);
-    expect(Number(back.value(g.yield, 3))).toBeCloseTo(75, 6);
+    expect(Number(back.value(g.yield, 3))).toBeCloseTo((100 * 180) / (2 * 108.14), 6);
   });
 });
