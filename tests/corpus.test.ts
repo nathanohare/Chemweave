@@ -90,7 +90,9 @@ function xmlNames(xml: string): Map<string, number> {
   const bump = (k: string) => out.set(k, (out.get(k) ?? 0) + 1);
   for (const m of xml.matchAll(/<([A-Za-z_][\w:.-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>/g)) {
     bump(`<${m[1]}>`);
-    for (const a of m[2].matchAll(/([\w:.-]+)\s*=/g)) bump(`<${m[1]} ${a[1]}>`);
+    // (each value taken whole: a name pattern alone retries at every character of a long value, such
+    // as a picture's hexadecimal data, and never finished on a 5 MB file)
+    for (const a of m[2].matchAll(/([\w:.-]+)\s*=\s*(?:"[^"]*"|'[^']*')/g)) bump(`<${m[1]} ${a[1]}>`);
   }
   return out;
 }
@@ -274,6 +276,15 @@ describe('the corpus comparisons', () => {
     expect(gone).toEqual(['<n Element> (1 in the original)', '<page WidthPages> (1 in the original)', '<t Warning> (1 in the original)', '<t> (1 in the original)']);
     expect(fewer).toEqual(['<n id> 2 → 1', '<n> 2 → 1']);
     expect(cdxmlDropped(chemdraw, chemdraw)).toEqual({ gone: [], fewer: [] });
+  });
+
+  it('counts names in a file with a long value (a picture\'s data) in one pass', () => {
+    // (2 MB of hexadecimal took hours with a pattern that retried at every character)
+    const big = `<CDXML><page><embeddedobject id="1" PNG="${'0A'.repeat(1_000_000)}" Z="2"/></page></CDXML>`;
+    const t = performance.now();
+    const { gone } = cdxmlDropped(big, '<CDXML><page><embeddedobject id="1"/></page></CDXML>');
+    expect(gone).toEqual(['<embeddedobject PNG> (1 in the original)', '<embeddedobject Z> (1 in the original)']);
+    expect(performance.now() - t).toBeLessThan(2000);
   });
 
   it('expects the parts Chemweave does not write to come back byte for byte', () => {
