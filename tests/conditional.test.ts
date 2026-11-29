@@ -6,9 +6,9 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
-import { keyOf } from '../src/sheet/refs';
+import { keyOf, MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
 import {
-  workOutLooks, percentile, scaleColour, passesOp, mixColour, cfPoint, newCondFormat, scaleRule, CfRule, CondFormat,
+  workOutLooks, emptyCellLook, percentile, scaleColour, passesOp, mixColour, cfPoint, newCondFormat, scaleRule, CfRule, CondFormat,
 } from '../src/sheet/conditional';
 import { tableCellLook, tableColumnNames, newTable, TABLE_STYLES, TableDef } from '../src/sheet/table-styles';
 import { writeXlsx, readXlsx, XlsxPictures } from '../src/io/xlsx';
@@ -319,5 +319,95 @@ describe('in Excel files', () => {
     expect(back.tables).toHaveLength(1);
     expect(back.tables[0]).toMatchObject({ name: 'Scope', range: r(0, 0, 11, 1), style: 'TableStyleLight9', totals: true, custom: { band: '#eeeeee' } });
     expect(back.filter?.conditions[0]).toEqual({ kind: 'compare', op: '>', value: 3 });
+  });
+});
+
+describe('rules on whole columns and rows shade the empty cells to the end of the sheet', () => {
+  // Excel counts an empty cell as 0 in conditional formatting, and a rule on a whole column covers
+  // every row of it (https://ablebits.com/office-addins-blog/excel-conditional-formatting-blank-cells)
+  const pink = { fill: '#ffc7ce' };
+  const colA = r(0, 0, MAX_ROWS - 1, 0);
+  it('Empty Cells and a Cell Value rule an empty cell passes, far below the data', () => {
+    const wb = book();
+    const s = wb.sheet;
+    wb.edit('Rules', () => s.setCondFormats([newCondFormat([colA], { kind: 'blank', look: pink }), newCondFormat([r(0, 1, MAX_ROWS - 1, 1)], { kind: 'cells', op: 'lt', value: 5, look: { fill: '#c6efce' } })]));
+    for (const row of [10, 500, 100000, MAX_ROWS - 1]) {
+      expect(s.condLook(row, 0)?.fill, String(row)).toBe('#ffc7ce');
+      expect(s.shownStyleAt(row, 0)?.fill, String(row)).toBe('#ffc7ce');
+      // column B's rule: an empty cell is 0, less than 5
+      expect(s.condLook(row, 1)?.fill, String(row)).toBe('#c6efce');
+      expect(s.condLook(row, 2), String(row)).toBeUndefined();
+    }
+    // the cells in use as before: column A is full
+    expect(s.condLook(3, 0)).toBeUndefined();
+    // a value typed far down: that cell is no longer blank; the rule taken off: nothing
+    wb.edit('Type', () => s.setInput(5000, 0, '7'));
+    expect(s.condLook(5000, 0)).toBeUndefined();
+    expect(s.condLook(5001, 0)?.fill).toBe('#ffc7ce');
+    wb.undo();
+    expect(s.condLook(5000, 0)?.fill).toBe('#ffc7ce');
+    wb.edit('Clear Rules', () => s.setCondFormats([]));
+    expect(s.condLook(MAX_ROWS - 1, 0)).toBeUndefined();
+    wb.undo();
+    expect(s.condLook(MAX_ROWS - 1, 0)?.fill).toBe('#ffc7ce');
+  });
+
+  it('whole rows too, out to the last column', () => {
+    const wb = book();
+    const s = wb.sheet;
+    wb.edit('Rules', () => s.setCondFormats([newCondFormat([r(4, 0, 4, MAX_COLS - 1)], { kind: 'text', op: 'notContains', text: 'Ph', look: pink })]));
+    expect(s.condLook(4, 1)?.fill).toBe('#ffc7ce'); // (B5 is empty text)
+    expect(s.condLook(4, 50)?.fill).toBe('#ffc7ce');
+    expect(s.condLook(4, MAX_COLS - 1)?.fill).toBe('#ffc7ce');
+    expect(s.condLook(5, 50)).toBeUndefined();
+  });
+
+  it('keeps the rules\' order and Stop If True past the data', () => {
+    const wb = book();
+    const s = wb.sheet;
+    const first = newCondFormat([colA], { kind: 'blank', look: { fill: '#ffeb9c' } }, true);
+    const second = newCondFormat([colA], { kind: 'cells', op: 'eq', value: 0, look: { fill: '#ffc7ce', bold: true } });
+    wb.edit('Rules', () => s.setCondFormats([first, second]));
+    expect(s.condLook(200, 0)).toEqual({ fill: '#ffeb9c' });
+    wb.edit('Rules', () => s.setCondFormats([{ ...first, stop: undefined }, second]));
+    expect(s.condLook(200, 0)).toEqual({ fill: '#ffeb9c', bold: true });
+    // (the same as the cells in use get from the same rules: B5 is empty)
+    wb.edit('Rules', () => s.setCondFormats([newCondFormat([r(0, 1, MAX_ROWS - 1, 1)], { kind: 'blank', look: { fill: '#ffeb9c' } }), newCondFormat([r(0, 1, MAX_ROWS - 1, 1)], { kind: 'cells', op: 'eq', value: 0, look: { fill: '#ffc7ce', bold: true } })]));
+    expect(s.condLook(200, 1)).toEqual(s.condLook(4, 1));
+  });
+
+  it('a formula rule on a whole column still stops at the cells in use; one on a small range goes on past them', () => {
+    const wb = book();
+    const s = wb.sheet;
+    wb.edit('Rules', () => s.setCondFormats([newCondFormat([colA], { kind: 'formula', formula: '=ISBLANK(A1)', look: pink })]));
+    expect(s.condLook(200, 0)).toBeUndefined();
+    wb.edit('Rules', () => s.setCondFormats([newCondFormat([colA], { kind: 'blank', look: { bold: true } }), newCondFormat([r(0, 0, 19, 0)], { kind: 'formula', formula: '=ISBLANK(A1)', look: pink })]));
+    expect(s.condLook(15, 0)).toEqual({ fill: '#ffc7ce', bold: true });
+    expect(s.condLook(25, 0)).toEqual({ bold: true });
+  });
+
+  it('works out only the empty cells asked for (the cells drawn), once each until the values change', () => {
+    const wb = book();
+    const s = wb.sheet;
+    let reads = 0;
+    wb.edit('Rules', () => s.setCondFormats([
+      newCondFormat([colA], { kind: 'blank', look: pink }),
+      newCondFormat([colA], { kind: 'formula', formula: '=FALSE', look: { bold: true } }),
+      newCondFormat([r(0, 0, 39, 0)], { kind: 'formula', formula: '=TRUE', look: { italic: true } }),
+    ]));
+    const was = wb.formulaAt.bind(wb);
+    wb.formulaAt = (...a: Parameters<typeof wb.formulaAt>) => { reads++; return was(...a); };
+    expect(s.condLook(0, 0)).toEqual({ italic: true });
+    // (the rules worked out for the cells in use and the small range: the whole-column formula rule only to the data)
+    const before = reads;
+    for (let row = 20; row < 30; row++) expect(s.condLook(row, 0)).toEqual({ fill: '#ffc7ce', italic: true });
+    expect(reads).toBe(before + 10);
+    for (let row = 20; row < 30; row++) s.condLook(row, 0);
+    for (let row = 600000; row < 600040; row++) expect(s.condLook(row, 0)).toEqual({ fill: '#ffc7ce' });
+    expect(reads).toBe(before + 10);
+    // the values changed: worked out again when next drawn
+    wb.edit('Type', () => s.setInput(0, 3, 'x'));
+    s.condLook(25, 0);
+    expect(reads).toBeGreaterThan(before + 10);
   });
 });

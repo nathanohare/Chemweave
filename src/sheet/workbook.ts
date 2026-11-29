@@ -25,7 +25,7 @@ import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
 import { formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange } from './refs';
-import { CondFormat, CellLook, workOutLooks } from './conditional';
+import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse } from './conditional';
 import { TableDef, tableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
@@ -487,7 +487,12 @@ export class Sheet {
   sparklines: SparklineGroup[] = [];
   /** View: Page Layout or Page Break Preview, gridlines and headings shown or hidden (null: Normal, both shown). */
   viewOpts: SheetViewOpts | null = null;
-  private looks: { gen: number; rules: CondFormat[]; map: Map<number, CellLook> } | null = null;
+  /**
+   * Conditional formatting worked out: `map` for the cells in use (to `lastRow`, `lastCol`) and
+   * small ranges; `past`, when a rule marks empty cells on whole rows or columns, the empty cells
+   * past them as they are drawn (kept until the values change).
+   */
+  private looks: { gen: number; rules: CondFormat[]; map: Map<number, CellLook>; lastRow: number; lastCol: number; past: Map<number, CellLook | undefined> | null } | null = null;
   /** Goes up each time the values are worked out again (all of them, or only those an edit changed). */
   valuesGen = 0;
 
@@ -594,17 +599,33 @@ export class Sheet {
     return [...got].sort((a, b) => a[0] - b[0]);
   }
 
-  /** What conditional formatting does to a cell (worked out once per change of values or rules). */
+  /**
+   * What conditional formatting does to a cell (worked out once per change of values or rules).
+   * The empty cells past the cells in use are worked out as they are asked for (the cells drawn),
+   * so a rule on whole columns that marks empty cells shades them down to the end of the sheet.
+   */
   condLook(row: number, col: number): CellLook | undefined {
     if (!this.condFormats.length) return undefined;
+    const host = {
+      value: (r: number, c: number) => this.value(r, c),
+      formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
+    };
     if (!this.looks || this.looks.gen !== this.valuesGen || this.looks.rules !== this.condFormats) {
-      const host = {
-        value: (r: number, c: number) => this.value(r, c),
-        formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
-      };
-      this.looks = { gen: this.valuesGen, rules: this.condFormats, map: workOutLooks(this.condFormats, host, Math.max(this.lastRow, this.lastDataRow), this.lastCol) };
+      const lastRow = Math.max(this.lastRow, this.lastDataRow), lastCol = this.lastCol;
+      this.looks = { gen: this.valuesGen, rules: this.condFormats, map: workOutLooks(this.condFormats, host, lastRow, lastCol), lastRow, lastCol, past: marksEmptyCellsPastUse(this.condFormats) ? new Map() : null };
     }
-    return this.looks.map.get(keyOf(row, col));
+    const k = keyOf(row, col);
+    const L = this.looks;
+    // (an empty cell past the cells in use, on a rule's whole rows or columns)
+    if (L.past && (row > L.lastRow || col > L.lastCol) && !this.cells.has(k)) {
+      if (L.past.has(k)) return L.past.get(k);
+      // (a long scroll down keeps only the latest cells drawn)
+      if (L.past.size > 50000) L.past.clear();
+      const look = emptyCellLook(this.condFormats, host, row, col);
+      L.past.set(k, look);
+      return look;
+    }
+    return L.map.get(k);
   }
 
   /** The note or comment on a cell. */
