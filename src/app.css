@@ -5461,6 +5461,10 @@ dialog.si-import .ask-buttons { margin: 0; }
 .si-rich { position: relative; min-height: 20px; padding: 2px 5px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; outline: none; }
 .si-rich.si-multi { min-height: 44px; }
 .si-rich:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* a project open read-only: its text shows as text, not as boxes to type in */
+.si-read-only .si-rich, .si-read-only .si-rich:focus { border-color: transparent; background: transparent; box-shadow: none; }
+.si-read-only .si-rich.si-empty::before { content: none; }
+.si-read-only input:read-only:not([type=checkbox]):not([type=radio]), .si-read-only textarea:read-only { border-color: transparent; background: transparent; box-shadow: none; }
 .si-rich.si-empty::before { content: attr(data-placeholder); position: absolute; left: 6px; right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); pointer-events: none; }
 .si-rich > div { min-height: 1.45em; }
 .si-rich .si-h1, .si-rich .si-h2, .si-rich .si-h3 { font-weight: 700; }

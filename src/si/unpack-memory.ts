@@ -12,8 +12,8 @@ const PROJECT_FILE = 'project.json';
 
 /** The most files a project file may hold (one with more is not an SI project), as the desktop app. */
 export const MAX_ENTRIES = 200_000;
-/** The most a project file may unpack to in a browser, which holds all of it in memory: 2 GB. */
-export const MAX_UNPACKED = 2 * 1024 ** 3;
+/** The most a project file may unpack to in a browser, which holds all of it in memory (and briefly the file too): 1 GB. */
+export const MAX_UNPACKED = 1024 ** 3;
 
 /** Why a file could not be opened as an SI project (the message is for the person). */
 export class SiUnpackError extends Error {}
@@ -31,7 +31,9 @@ export function entryPath(name: string): string | null {
  * Unpack `bytes` (the file `name`) into a new folder in memory, which shows `where` as its name.
  * Throws SiUnpackError when it is not a zip, holds no project, or is too big.
  */
-export function unpackToMemory(bytes: Uint8Array, name: string, where = name): MemoryFolder {
+export function unpackToMemory(bytes: Uint8Array, name: string, where = name, limits: { entries?: number; bytes?: number } = {}): MemoryFolder {
+  const maxEntries = limits.entries ?? MAX_ENTRIES;
+  const maxBytes = limits.bytes ?? MAX_UNPACKED;
   let count = 0;
   let total = 0;
   let tooBig = false;
@@ -42,27 +44,41 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name): M
         count += 1;
         if (entryPath(f.name) === null) return false;
         total += f.originalSize;
-        if (count > MAX_ENTRIES || total > MAX_UNPACKED) { tooBig = true; return false; }
+        if (count > maxEntries || total > maxBytes) { tooBig = true; return false; }
         return true;
       },
     });
   } catch (e) {
+    // (the browser couldn't find the memory for it)
+    if (e instanceof RangeError) throw new SiUnpackError(`${name} is too big for the web version to hold. Open it in the desktop app.`);
     throw new SiUnpackError(`${name} is not an SI project file (it could not be read as a zip: ${e instanceof Error ? e.message : String(e)}).`);
   }
-  if (count > MAX_ENTRIES) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
-  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than 2 GB, too much for the web version to hold. Open it in the desktop app.`);
-  const paths = Object.keys(files).filter((k) => entryPath(k) !== null);
-  let root = '';
-  if (!paths.includes(PROJECT_FILE)) {
-    // a zip of the project's folder: the one folder at the top with a project.json
-    const tops = [...new Set(paths.filter((p) => p.split('/').length === 2 && p.endsWith('/' + PROJECT_FILE)).map((p) => p.split('/')[0]))];
-    if (tops.length !== 1) throw new SiUnpackError(`${name} is not an SI project file: it has no ${PROJECT_FILE}.`);
-    root = tops[0] + '/';
-  }
+  if (count > maxEntries) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
+  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app.`);
+  // (names as paths, a backslash some zip programs write between folders read as "/"; a name twice keeps the later file)
+  const byPath = new Map<string, Uint8Array>();
+  for (const [k, v] of Object.entries(files)) { const p = entryPath(k); if (p !== null) byPath.set(p, v); }
+  const root = projectRoot([...byPath.keys()]);
+  if (root === null) throw new SiUnpackError(`${name} is not an SI project file: it has no ${PROJECT_FILE}.`);
   const folder = new MemoryFolder(where);
-  for (const p of paths) {
-    if (!p.startsWith(root)) continue;
-    folder.files.set(entryPath(p.slice(root.length))!, files[p]);
-  }
+  for (const [p, v] of byPath) if (p.startsWith(root)) folder.files.set(p.slice(root.length), v);
   return folder;
+}
+
+/** Where the project's folder is among a zip's paths: "" (the top), "<folder>/" (the one folder at the top with a project.json), or null (none). */
+export function projectRoot(paths: readonly string[]): string | null {
+  if (paths.includes(PROJECT_FILE)) return '';
+  const tops = [...new Set(paths.filter((p) => p.split('/').length === 2 && p.endsWith('/' + PROJECT_FILE)).map((p) => p.split('/')[0]))];
+  return tops.length === 1 ? tops[0] + '/' : null;
+}
+
+/** Whether a zip holds an SI project (its names only are read, nothing is unpacked): for a .zip opened with File ▸ Open…. */
+export function isProjectZip(bytes: Uint8Array): boolean {
+  const names: string[] = [];
+  try {
+    unzipSync(bytes, { filter: (f) => { const p = entryPath(f.name); if (p !== null) names.push(p); return false; } });
+  } catch {
+    return false;
+  }
+  return projectRoot(names) !== null;
 }

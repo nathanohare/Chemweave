@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { zipSync, strToU8, type Zippable } from 'fflate';
-import { entryPath, unpackToMemory, SiUnpackError } from '../src/si/unpack-memory';
+import { entryPath, isProjectZip, projectRoot, unpackToMemory, SiUnpackError } from '../src/si/unpack-memory';
 import { SiProject, compoundsOf } from '../src/si/project';
 
 const FIXTURE = join(__dirname, 'fixtures', 'si-example');
@@ -66,5 +66,27 @@ describe('opening a project file in memory (web version)', () => {
     expect(() => unpackToMemory(zipSync({ 'readme.txt': strToU8('x') }), 'Other.zip')).toThrow(/has no project\.json/);
     // two project folders: which one is meant can't be told
     expect(() => unpackToMemory(zipSync({ 'A/project.json': strToU8('{}'), 'B/project.json': strToU8('{}') }), 'Two.zip')).toThrow(/has no project\.json/);
+  });
+
+  it('refuses too many files, or too much unpacked, before unpacking it', () => {
+    const files = { 'project.json': strToU8('{"title": "Example"}'), 'a.txt': strToU8('x'.repeat(1000)), 'b.txt': strToU8('y') };
+    expect(() => unpackToMemory(zipSync(files), 'Many.chemsi', 'Many', { entries: 2 })).toThrow(/too many files/);
+    expect(() => unpackToMemory(zipSync(files), 'Big.chemsi', 'Big', { bytes: 500 })).toThrow(/too much for the web version/);
+    expect(unpackToMemory(zipSync(files), 'Fine.chemsi', 'Fine', { entries: 3, bytes: 2000 }).files.size).toBe(3);
+  });
+
+  it('finds the project folder named with backslashes, and beside a __MACOSX folder', () => {
+    const back = unpackToMemory(zipSync({ 'Example SI\\project.json': strToU8('{}'), 'Example SI\\sections\\a.txt': strToU8('a') }), 'Back.zip');
+    expect([...back.files.keys()].sort()).toEqual(['project.json', 'sections/a.txt']);
+    const mac = unpackToMemory(zipSync({ 'Example SI/project.json': strToU8('{}'), '__MACOSX/Example SI/._project.json': strToU8('x') }), 'Mac.zip');
+    expect([...mac.files.keys()]).toEqual(['project.json']);
+    expect(projectRoot(['readme.txt'])).toBeNull();
+    expect(projectRoot(['A/project.json'])).toBe('A/');
+  });
+
+  it('tells a zip of a project from any other zip (a .zip opened with File ▸ Open…)', () => {
+    expect(isProjectZip(zipOf(exampleFiles(), 'Example SI/'))).toBe(true);
+    expect(isProjectZip(zipSync({ 'ppt/presentation.xml': strToU8('<p/>') }))).toBe(false);
+    expect(isProjectZip(strToU8('not a zip'))).toBe(false);
   });
 });

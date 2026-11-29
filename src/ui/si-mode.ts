@@ -2931,11 +2931,15 @@ export class SiMode {
     this.lockFields(out);
     // (a project open read-only: every box on its page can be read and copied, none typed in; the
     // class keeps text boxes still being read locked once their text comes: si-rich.ts)
+    this.readOnlyWatch?.disconnect();
     if (p.readOnly) {
       out.classList.add('si-read-only');
       this.lockAll(out);
       // (parts of a page drawn a moment later, a scheme's boxes or a table's cells, are locked as they come)
-      this.readOnlyWatch ??= new MutationObserver(() => { if (this.project?.readOnly) this.lockAll(this.page); });
+      this.readOnlyWatch ??= new MutationObserver((records) => {
+        if (!this.project?.readOnly) return;
+        for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) this.lockAll(n);
+      });
       this.readOnlyWatch.observe(this.page, { childList: true, subtree: true });
     }
     this.mentionTip.hide();
@@ -5958,8 +5962,14 @@ export class SiMode {
 
   /** Every box under `root` locked (a read-only project), except controls that only change what is shown (`data-si-view`). */
   private lockAll(root: HTMLElement): void {
-    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')) if (!x.closest('[data-si-view]')) x.disabled = true;
-    for (const x of root.querySelectorAll<HTMLElement>('.si-rich, [contenteditable="true"]')) x.contentEditable = 'false';
+    // (text boxes are read-only rather than disabled, so their text can still be selected and copied, and reached with Tab)
+    const typed = new Set(['text', 'search', 'number', 'email', 'url', 'tel', '']);
+    for (const x of [root, ...root.querySelectorAll<HTMLElement>('input, select, textarea')]) {
+      if (!(x instanceof HTMLInputElement || x instanceof HTMLSelectElement || x instanceof HTMLTextAreaElement) || x.closest('[data-si-view]')) continue;
+      if (x instanceof HTMLTextAreaElement || (x instanceof HTMLInputElement && typed.has(x.getAttribute('type') ?? ''))) x.readOnly = true;
+      else x.disabled = true;
+    }
+    for (const x of [root, ...root.querySelectorAll<HTMLElement>('.si-rich, [contenteditable="true"]')]) if (x.matches('.si-rich, [contenteditable="true"]')) x.contentEditable = 'false';
   }
 
   /**
@@ -6615,10 +6625,14 @@ export class SiMode {
     if (!this.pane.contains(document.activeElement)) (this.tree.querySelector<HTMLElement>('.si-row.on') ?? this.tree).focus({ preventScroll: true });
   }
 
+  /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
+  private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
+    'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse']);
+
   private async command(cmd: string): Promise<void> {
     const p = this.project;
     if (!p) return;
-    if (p.readOnly && !['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved'].includes(cmd)) { this.host.flash('This SI project is open read-only.'); return; }
+    if (p.readOnly && !SiMode.READ_ONLY_OK.has(cmd)) { this.host.flash('This SI project is open read-only.'); return; }
     await this.commitAll();
     if (this.project !== p) return;
     const s = this.currentSection();
