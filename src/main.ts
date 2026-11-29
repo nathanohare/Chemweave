@@ -4588,7 +4588,7 @@ async function copyAiGuide(): Promise<void> {
     flash(`The guide could not be loaded: ${e instanceof Error ? e.message : String(e)}. Reload Chemweave and try again.`, 8000);
     return;
   }
-  await copyText(text, `Copied the guide for AI assistants: paste it into your AI’s chat, then fill in where your files are.${isTauri() ? '' : ' (SI projects open in the desktop app.)'}`);
+  await copyText(text, `Copied the guide for AI assistants: paste it into your AI’s chat, then fill in where your files are.${isTauri() ? '' : ' (SI projects are made and edited in the desktop app.)'}`);
 }
 
 /** Help ▸ Save Guide for AI Assistants…: the same as a Markdown file, for an AI that takes files. */
@@ -5037,6 +5037,11 @@ const ws: Workspace = new Workspace(doc, {
     save: (t, how) => saveSiFile(t, how),
     saveAs: (t) => saveSiFileAs(t),
     open: async (path) => { await openSiProject(false, path); },
+    // (the web version: a file opened or dropped comes without its place, so it opens read-only)
+    ...(isTauri() ? {} : {
+      openBytes: async (bytes: Uint8Array, name: string) => !!(await openSiReadOnly(bytes, name)),
+      isProjectZip: async (bytes: Uint8Array) => (await import('./si/unpack-memory')).isProjectZip(bytes),
+    }),
     discarded: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) st.discarded = true; },
     flush: async (t) => { if (t.si && siMode) await siMode.saved(t.si).catch(() => {}); },
   },
@@ -10018,7 +10023,8 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
 
 /** Right-click > Add to SI Project: each open SI project's Data sections (a section whose ID table has the structure's number puts it on that page), then another project. */
 function siMenu(): MenuItem | null {
-  const tabs = ws.tabs.filter((t) => t.si);
+  // (a project open read-only can't take a structure)
+  const tabs = ws.tabs.filter((t) => t.si && !t.si.readOnly);
   if (!tabs.length && !isTauri()) return null;
   const parts = partsOf(doc, new Set(chosenStructures().flatMap((f) => [...f])));
   const number = parts.length === 1 ? parts[0].label?.trim() : undefined;
@@ -10035,7 +10041,8 @@ function siMenu(): MenuItem | null {
     }
   }
   if (items.length) items.push(null);
-  items.push({ cmd: 'open-si-project', label: 'Other SI Project…' }, { cmd: 'new-si-project', label: 'New SI Project…' });
+  if (!isTauri()) items.pop();
+  else items.push({ cmd: 'open-si-project', label: 'Other SI Project…' }, { cmd: 'new-si-project', label: 'New SI Project…' });
   return { label: 'Add to SI Project', items };
 }
 
@@ -10291,7 +10298,15 @@ async function siTarget(chosen: string, tab?: Tab): Promise<string | null> {
 
 /** File ▸ Open SI Project… (`at`: a file or folder given), or File ▸ New ▸ SI Project… (`create`). */
 async function openSiProject(create: boolean, at?: string): Promise<SiProjectT | null> {
-  if (!isTauri()) { flash('SI projects open in the desktop app for now.', 6000); return null; }
+  if (!isTauri()) {
+    if (create) { flash('New SI projects are made in the desktop app for now. The web version opens them read-only.', 6000); return null; }
+    // (a project known by where it is, as a document's linked SI: the browser can't open a file by its place)
+    if (at !== undefined) { flash('Open the SI project file with File ▸ Open SI Project… (the web version opens it read-only).', 7000); return null; }
+    finishTab();
+    // (nothing awaited before the file picker: a browser shows it only straight after the click)
+    const got = await openBytesDialog('SI projects', [CHEMSI], ['zip']).catch(async (e) => { await showError(String(e)); return null; });
+    return got ? openSiReadOnly(got.bytes, got.name) : null;
+  }
   finishTab();
   const [{ safeFilename }, packed] = await Promise.all([import('./si/ids'), import('./si/packed')]);
   const files = await siFiles();
@@ -10398,10 +10413,15 @@ async function convertSiFolder(dir: string): Promise<SiProjectT | null> {
  * Save an SI project's working copy into its file (Ctrl+S, AutoSave, Save As with `to`).
  * `fresh`: the file is new (no change elsewhere to check for).
  */
+/** Why an SI project with no file of its own can't be saved: open read-only in the web version, or kept in memory for trying the tab. */
+const siNoSaveWhy = (p: SiProjectT | null | undefined): string => (p?.readOnly && !isTauri()
+  ? 'This SI project is open read-only: the web version can’t save SI projects yet. To edit it, open it in the desktop app.'
+  : 'This SI project is kept in memory only (for trying the tab), so it can’t be saved.');
+
 async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): Promise<boolean> {
   const p = tab.si;
   const st = p ? siFileStates.get(p) : undefined;
-  if (!p || !st) { if (how === 'saved') flash('This SI project is kept in memory only (for trying the tab), so it can’t be saved.', 6000); return false; }
+  if (!p || !st) { if (how === 'saved') flash(siNoSaveWhy(p), 6000); return false; }
   const file = to ?? p.file;
   if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
   if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
@@ -10491,7 +10511,7 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
 async function saveSiFileAs(tab: Tab): Promise<boolean> {
   const p = tab.si;
   const st = p ? siFileStates.get(p) : undefined;
-  if (!p || !st) { flash('This SI project is kept in memory only (for trying the tab), so it can’t be saved.', 6000); return false; }
+  if (!p || !st) { flash(siNoSaveWhy(p), 6000); return false; }
   const packed = await import('./si/packed');
   const { DiskFolder } = await import('./si/folder');
   const { setSnapshotFolder } = await import('./si/snapshot-docx');
@@ -10544,7 +10564,7 @@ setInterval(() => {
 
 /** File ▸ AutoSave in an SI project's tab: on or off for it. */
 async function toggleSiAutoSave(t: Tab): Promise<void> {
-  if (!t.si || !siFileStates.has(t.si)) { flash('This SI project is kept in memory only, so it can’t be saved.', 6000); return; }
+  if (!t.si || !siFileStates.has(t.si)) { flash(siNoSaveWhy(t.si), 6000); return; }
   const on = t.autoSave === false;
   if (on && !t.si.file) {
     flash('Choose where to save the project; AutoSave then keeps it saved.', 5000);
@@ -10607,6 +10627,43 @@ async function openMemorySi(files: Record<string, string>): Promise<void> {
   ws.openSi(project);
 }
 if (import.meta.env.DEV) (window as unknown as { openMemorySi?: typeof openMemorySi }).openMemorySi = openMemorySi;
+
+/**
+ * The web version: an SI project file opened read-only, unpacked into memory (there is no folder
+ * to unpack it into, nor a way to save it back yet). Its pages, checks, Live Preview and Compile
+ * work as in the desktop app; nothing in it can be changed.
+ */
+async function openSiReadOnly(bytes: Uint8Array, name: string): Promise<SiProjectT | null> {
+  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem }] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed')]);
+  // (unpacking a big project takes a moment, with the page still: said first, and drawn before it starts)
+  if (bytes.length > 20e6) { flash(`Opening ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
+  // its name in memory: the file's name, made unique (an open project is known by it, and another
+  // file of the same name, from another folder or downloaded again, is another project)
+  const stem = siFileStem(name);
+  const taken = new Set(ws.tabs.map((t) => t.si?.key));
+  let where = stem;
+  for (let n = 2; taken.has(where); n++) where = `${stem} (${n})`;
+  let project: SiProjectT;
+  try {
+    const folder = unpackToMemory(bytes, name, where);
+    // (read-only all the way down: a write that got past the page's own checks is refused here)
+    folder.beforeChange = async () => { throw new SiProjectError('This SI project is open read-only.'); };
+    project = await SiProject.open(siJournal(folder), { readOnly: true });
+  } catch (e) {
+    await showError(e instanceof SiUnpackError || e instanceof SiProjectError ? e.message : `The SI project could not be opened: ${e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
+  await loadSiMode();
+  const tab = ws.openSi(project);
+  tab.name = name;
+  tab.ref = { kind: 'none' };
+  renderTabs();
+  updateTitle();
+  flash(project.warnings.length
+    ? `Opened read-only, with ${project.warnings.length} problem${project.warnings.length === 1 ? '' : 's'}: see the project's page. To edit it, open it in the desktop app.`
+    : 'Opened read-only: the web version shows, checks and compiles SI projects. To edit one, open it in the desktop app.', 8000);
+  return project;
+}
 
 // ---------------------------------------------------------------- manuscripts linked to their SI (phase 4)
 // A document linked to an SI project (References ▸ Linked SI) reads the SI compiled: its
@@ -10759,7 +10816,8 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
 
 /** What documents get of SI projects (the desktop app, and the in-memory projects of a dev browser). */
 const siAccess: SiAccess = {
-  open: () => ws.tabs.filter((t) => t.si).map((t) => ({ path: t.si!.key, title: t.si!.title })),
+  // (not a project the web version opened read-only: it has no place a link could find again)
+  open: () => ws.tabs.filter((t) => t.si && !(t.si.readOnly && !t.si.file)).map((t) => ({ path: t.si!.key, title: t.si!.title })),
   pick: async () => {
     if (!isTauri()) { flash('SI projects link in the desktop app.', 6000); return null; }
     const path = await pickFilePath([{ name: 'SI projects', extensions: [CHEMSI.extension] }]).catch(async (e) => { await showError(String(e)); return null; });
