@@ -1352,16 +1352,18 @@ class Writer {
    * the file had. Null when the part is written already, for an object it holds.
    */
   private olePart(bin: Uint8Array, k?: KeptOle): string | null {
-    this.oleOwn ??= new Set([...(this.deck.oleKept?.values() ?? [])].flatMap((o) => (o.part ? [o.part] : [])));
+    // (part names in either case are the same part)
+    const key = (p: string) => p.toLowerCase();
+    this.oleOwn ??= new Set([...(this.deck.oleKept?.values() ?? [])].flatMap((o) => (o.part ? [key(o.part)] : [])));
     const own = k?.part;
     if (own && /^ppt\/embeddings\/[^/]+\.bin$/i.test(own)) {
-      const had = this.oleParts.get(own);
-      if (!had) { this.oleParts.set(own, bin); return own; }
+      const had = this.oleParts.get(key(own));
+      if (!had) { this.oleParts.set(key(own), bin); return own; }
       if (sameBytes(had, bin)) return null;
     }
     let part: string;
-    do part = `ppt/embeddings/oleObject${++this.oleObjects}.bin`; while (this.oleOwn.has(part) || this.oleParts.has(part));
-    this.oleParts.set(part, bin);
+    do part = `ppt/embeddings/oleObject${++this.oleObjects}.bin`; while (this.oleOwn.has(key(part)) || this.oleParts.has(key(part)));
+    this.oleParts.set(key(part), bin);
     return part;
   }
 
@@ -1965,11 +1967,11 @@ class Writer {
 }
 
 /**
- * Whether a slide gets a notes page: it has notes, or it had a notes page in the file read (one
- * with no notes on it too, as PowerPoint makes when its notes pane is clicked).
+ * Whether a slide gets a notes page: it has notes, or it had a notes page with no notes on it in
+ * the file read (as PowerPoint makes when its notes pane is clicked) and still has none.
  */
 function hasNotesPage(s: { notes: string; notesKept?: NotesKept }): boolean {
-  return !!s.notes.trim() || !!s.notesKept;
+  return !!s.notes.trim() || (!!s.notesKept && !s.notesKept.text && !s.notes);
 }
 
 /** One of a design template's shapes, as a plain PowerPoint shape in a slide layout. */

@@ -723,7 +723,7 @@ class Reader {
    * The master's layouts no slide uses, as layouts of the deck too (Section Header, Comparison,
    * a second Title and Content…), so that a save still has every layout the template had (for
    * New Slide here and in PowerPoint). One of the five's kinds is that one of the five while no
-   * slide's layout stands for it (finishArt gives it its artwork).
+   * slide's layout stands for it, with its artwork.
    */
   private unusedLayouts(): void {
     if (this.ourMaster) return;
@@ -737,12 +737,18 @@ class Reader {
       if (builtin && !taken.has(builtin)) {
         taken.add(builtin);
         this.layoutOf.set(part.path, builtin);
+        // (its artwork, rather than another of its kind's that finishArt might find first)
+        if (this.art && !this.artFrom.has(builtin)) this.claimArt(builtin, part);
         continue;
       }
-      // (another layout of one of the five's kinds is a layout of its own, as artLayout makes one)
+      // (another layout of one of the five's kinds is a layout of its own, as artLayout makes one,
+      // saved as the kind it is)
       let id = this.customLayout(part, !!builtin);
       if (!id || id === 'blank') id = this.customLayout(part, true);
       if (!id) continue;
+      const t = part.doc.documentElement.getAttribute('type') ?? '';
+      const def = this.masterOut.layouts?.find((l) => l.id === id);
+      if (def && !def.pptType && t && t !== 'cust' && /^[A-Za-z]+$/.test(t)) def.pptType = t;
       this.layoutOf.set(part.path, id);
       if (this.art && !this.artFrom.has(id)) this.claimArt(id, part);
     }
@@ -1119,9 +1125,11 @@ class Reader {
       title: 'title', secHead: 'title', obj: 'title-content', tx: 'title-content', txAndObj: 'two-content', objAndTx: 'two-content',
       twoObj: 'two-content', twoTxTwoObj: 'two-content', twoColTx: 'two-content', titleOnly: 'title-only', blank: 'blank',
     };
-    // PowerPoint's own custom layouts, and its layouts of kinds the five here don't stand for
-    // (Picture with Caption), become layouts of the master, with their names and placeholders
-    if (layout && !known[t] && !this.ourMaster) {
+    // PowerPoint's own custom layouts, and its layouts of kinds other than the five here (Picture
+    // with Caption, Section Header, Comparison…), become layouts of the master, with their names,
+    // kinds and placeholders, so a save keeps them as they were (else the nearest of the five)
+    const five = ['title', 'obj', 'twoObj', 'titleOnly', 'blank'];
+    if (layout && !five.includes(t) && !this.ourMaster) {
       const own = this.customLayout(layout);
       if (own) return own;
     }
