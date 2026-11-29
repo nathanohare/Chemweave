@@ -10,7 +10,7 @@ export const REPO_URL = 'https://github.com/nathanohare/Chemweave';
  * Send off: the window then offers Open on GitHub as its main button, as before. A build can point
  * it elsewhere with VITE_FEEDBACK_RELAY.
  */
-export const RELAY_URL: string = (import.meta.env?.VITE_FEEDBACK_RELAY as string | undefined) ?? 'https://chemweave-feedback.npo0001.workers.dev';
+export const RELAY_URL: string = (import.meta.env?.VITE_FEEDBACK_RELAY as string | undefined) ?? 'https://chemweave-feedback.chemweave.workers.dev';
 /** Where Email… addresses the message; empty leaves the To line for the person to fill in. */
 export const FEEDBACK_EMAIL = '';
 /** The user guide on the web: the GitHub wiki, built from docs/ (scripts/build-wiki.mjs). */

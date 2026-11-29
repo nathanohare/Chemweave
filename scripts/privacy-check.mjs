@@ -40,13 +40,7 @@ export const PRIVATE_HASHES = new Set([
  * Problems that were there when the check was added (file and word hash), each with why it stays
  * for now. The check fails on anything else, and says when a known one has gone (take it off then).
  */
-export const KNOWN = [
-  // the feedback relay's address is on the owner's own workers.dev subdomain; it changes when the
-  // relay moves to a new subdomain (feedback-relay/README.md)
-  ['feedback-relay/README.md', '8137c20c15b08b33'],
-  ['src-tauri/tauri.conf.json', '8137c20c15b08b33'],
-  ['src/feedback.ts', '8137c20c15b08b33'],
-];
+export const KNOWN = [];
 
 /**
  * Credit lines that keep the project owner's name, by the owner's decision (2026-11-29): the
