@@ -5161,6 +5161,9 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-part.si-linked input, .si-part.si-linked select { outline: 1px solid var(--tab-si, #b4234f); outline-offset: -1px; }
 .si-field.si-linked-go { transition: none; background: color-mix(in srgb, var(--tab-si, #b4234f) 16%, transparent); }
 .si-live-host[hidden] { display: none; }
+/* a table's column border dragged in the Live Preview: where it goes, and the column's width */
+.si-col-guide { position: absolute; z-index: 3; width: 0; border-left: 1px dashed #b4234f; pointer-events: none; }
+.si-col-tip { position: absolute; z-index: 3; padding: 1px 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; font-size: var(--fs-xs); color: var(--text); pointer-events: none; white-space: nowrap; }
 .si-live-empty { padding: 16px 12px; font-size: var(--fs-sm); }
 .si-live-empty[hidden] { display: none; }
 .si-live-strip { display: none; }

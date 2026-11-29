@@ -126,6 +126,67 @@ export function siColumns(t: Json, n: number, textW: number): Pick<TableData, 'c
 }
 
 /**
+ * How wide a cell can be: `max` its text on one line, `min` its widest word or picture (the
+ * narrowest it goes without breaking a word), in points with its margins; `span`, a cell
+ * spanning that many columns from its own.
+ */
+export interface CellWidthRange { min: number; max: number; span?: number }
+
+/** The narrowest a column fitting its text is made, in points, while there is room (as a column typed: Word's own floor is about this). */
+const FIT_MIN = 18;
+
+/** Up to the next hundredth of a point: a column never a hair narrower than its text (which would wrap it). */
+const up = (w: number): number => Math.ceil(w * 100 - 1e-6) / 100;
+
+/**
+ * AutoFit to Contents, as Word and web browsers fit a table's columns: each column of `ranges`
+ * (cell by cell; null for a covered cell) as wide as its widest cell on one line when they all
+ * fit in `avail` (the text's width); else every column keeps its widest word and the room left
+ * goes to the columns in proportion to how much more they want, so a long name gets the room and
+ * short columns (an entry number, a ratio) stay narrow; when even the words don't fit, the
+ * columns shrink alike to the width (a word then breaks). A cell spanning columns widens them
+ * (in proportion) when they are narrower than it wants and there is room. A column with a width
+ * typed (`typed`, points; null fits) keeps it, the others share what is left.
+ */
+export function fitColumnWidths(ranges: readonly (readonly (CellWidthRange | null)[])[], n: number, avail: number, typed: readonly (number | null)[] = []): number[] {
+  const lo = Array.from({ length: n }, () => FIT_MIN), hi = Array.from({ length: n }, () => FIT_MIN);
+  const spanned: { c: number; span: number; min: number; max: number }[] = [];
+  const num = (v: number): number => (Number.isFinite(v) ? Math.max(0, v) : 0);
+  for (const row of ranges) row.slice(0, n).forEach((x, k) => {
+    if (!x) return;
+    const a = num(x.min), b = Math.max(a, num(x.max));
+    if ((x.span ?? 1) > 1) { spanned.push({ c: k, span: Math.min(x.span!, n - k), min: a, max: b }); return; }
+    lo[k] = Math.max(lo[k], a);
+    hi[k] = Math.max(hi[k], b);
+  });
+  const isTyped = (k: number): boolean => typed[k] !== null && typed[k] !== undefined;
+  const loose = Array.from({ length: n }, (_, k) => k).filter((k) => !isTyped(k));
+  const room = Math.max(0, avail - typed.slice(0, n).reduce<number>((a, w) => a + (w ?? 0), 0));
+  const share = (want: (k: number) => number, extra: number, ks: number[]): void => {
+    const total = ks.reduce((a, k) => a + want(k), 0);
+    for (const k of ks) out[k] += total > 0 ? (extra * want(k)) / total : extra / ks.length;
+  };
+  const out = Array.from({ length: n }, (_, k) => (isTyped(k) ? typed[k]! : 0));
+  const sumLo = loose.reduce((a, k) => a + lo[k], 0), sumHi = loose.reduce((a, k) => a + hi[k], 0);
+  for (const k of loose) {
+    if (sumHi <= room) out[k] = hi[k];
+    // (not even the words fit: all shrink alike, below the floor too, so the table stays in the width)
+    else if (sumLo >= room) out[k] = sumLo > 0 ? (lo[k] * room) / sumLo : room / loose.length;
+    else out[k] = lo[k] + ((hi[k] - lo[k]) * (room - sumLo)) / (sumHi - sumLo);
+  }
+  // a cell across columns: those of them that fit their text widened (by how much they hold) up to what it wants, while there is room
+  for (const x of spanned) {
+    const ks = loose.filter((k) => k >= x.c && k < x.c + x.span);
+    if (!ks.length) continue;
+    const have = out.slice(x.c, x.c + x.span).reduce((a, b) => a + b, 0);
+    const left = avail - out.reduce((a, b) => a + b, 0);
+    const extra = Math.min(x.max - have, left);
+    if (extra > 0) share((k) => out[k], extra, ks);
+  }
+  return out.map((w, k) => (isTyped(k) ? Math.round(w * 100) / 100 : up(w)));
+}
+
+/**
  * A column's width typed (cm), or (null) back to fitting its text. On a table AutoFit to Window
  * the table stays as wide as the text, as in Word: the other columns share what is left, keeping
  * their shares (each at least 18 pt), and from then on every width is typed.
@@ -149,6 +210,17 @@ export function setColumnWidthCm(t: Json, c: number, cm: number | null, textW: n
   storeWidths(t, w);
   // (clearing a width keeps the table as wide as the text)
   if (typed !== null) unfit(t);
+}
+
+/**
+ * Every column's width typed at once (cm), as a column border dragged in the Live Preview leaves
+ * them, as Word does: the columns keep these widths from then on (no longer AutoFit). One fewer
+ * or more than the table's columns: nothing changes.
+ */
+export function setColumnWidthsCm(t: Json, cm: readonly number[]): void {
+  if (cm.length !== colCount(t) || cm.some((w) => !Number.isFinite(w) || w <= 0)) return;
+  storeWidths(t, cm.map((w) => Math.min(999, w)));
+  unfit(t);
 }
 
 function unfit(t: Json): void {

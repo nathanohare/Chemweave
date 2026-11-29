@@ -77,10 +77,11 @@ export class DocBuilder {
   }
 
   /** A table as a paragraph of its own. */
-  table(o: Extract<DocObject, { kind: 'table' }>, ps: ParaStyle = {}): void {
+  table(o: Extract<DocObject, { kind: 'table' }>, ps: ParaStyle = {}): number {
     if (this.open) this.endPara({});
-    this.object(o);
+    const id = this.object(o);
     this.endPara(ps);
+    return id;
   }
 
   get hasText(): boolean {

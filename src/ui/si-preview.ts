@@ -24,7 +24,9 @@ import { LINK_COLOUR, linkAt, linkAtPoint } from '../links';
 import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
-import type { CompiledSi, SiStructureRef } from '../si/compile-doc';
+import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
+import { isCovered, spanOf } from '../table';
+import { PT_PER_CM } from '../si/table-format';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
 import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupSrc, printedOf, shiftSpans } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
@@ -83,11 +85,17 @@ export interface SiPreviewHost {
   readFormats(owner: unknown): Promise<PreviewFormat[]>;
   /** The places in the SI a link can go to (Insert ▸ Link's "Place in this SI"): compounds, figures, tables, schemes. */
   linkPlaces?(): LinkPlace[];
+  /**
+   * A table's column border dragged (`widths`: every column's new width, in points) or
+   * double-clicked (`fit`: that column back to fitting its text), `table` being the table's file:
+   * one step of Undo.
+   */
+  resizeColumns?(table: SiTableRef, change: { widths: number[] } | { fit: number }, owner: unknown): void;
 }
 
 /** What is being shown: the whole SI (which can be typed into), or the Spectra section's pages. */
 export interface ShownSi {
-  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[] };
+  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[]; tables?: SiTableRef[] };
   key: string;
   editable: boolean;
   /** Why it can't be typed into (said when someone tries). */
@@ -167,6 +175,14 @@ export class SiPreview {
   private structures: SiStructureRef[] = [];
   private pickedStructure: string | null = null;
   private downAt: { x: number; y: number; src: string | null } | null = null;
+  /** The SI's own tables in the text shown, by their objects: their column borders can be dragged. */
+  private tableRefs = new Map<number, SiTableRef>();
+  /**
+   * A column border pressed: the table's file, the border (k: the right edge of column k − 1),
+   * the columns' edges and where the border may go (document points), how far from the border it
+   * was grabbed, where the press was, whether it has moved enough to be a drag, and its line on screen.
+   */
+  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
 
   /**
    * Called a little after the person stops scrolling the preview (the wheel, the scrollbar, keys,
@@ -331,6 +347,9 @@ export class SiPreview {
     this.blocks = s.compiled.blocks;
     this.custom = s.compiled.custom;
     this.structures = s.compiled.structures ?? [];
+    this.tableRefs = new Map((s.compiled.tables ?? []).map((x) => [x.obj, x]));
+    // (a border being dragged on the text shown before: let go, nothing changed)
+    this.endColDrag(false);
     // (a structure picked stays picked while it is still there)
     if (this.pickedStructure && !this.structures.some((x) => x.key === this.pickedStructure)) this.unpickStructure();
     this.written.clear();
@@ -911,11 +930,18 @@ export class SiPreview {
     scroller.addEventListener('pointerdown', (e) => this.down(e));
     scroller.addEventListener('pointermove', (e) => this.move(e));
     scroller.addEventListener('pointerup', (e) => this.up(e));
+    // (the drag lost: a column border dragged goes back)
+    scroller.addEventListener('pointercancel', () => this.endColDrag(false));
+    scroller.addEventListener('lostpointercapture', () => this.endColDrag(false));
     scroller.addEventListener('pointerleave', () => { if (this.hovered) { this.hovered = null; this.api.hoverSource(null); v.redraw(); } scroller.style.cursor = ''; scroller.title = ''; });
     scroller.addEventListener('dblclick', (e) => {
       // between pages: the white space hidden, or shown again (Word's double-click)
       const space = this.spaceAt(e);
       if (space) { e.preventDefault(); this.setHideSpace(space === 'hide', e.clientY); this.hoverSpace(e); return; }
+      // a column border: the column to its left fits its text again (Word's double-click on a border)
+      const border = this.editable && !this.brush ? this.colBorderAt(e) : null;
+      const table = border ? this.tableRefs.get(border.obj) : undefined;
+      if (border && table) { e.preventDefault(); this.api.resizeColumns?.(table, { fit: border.k - 1 }, this.owner); return; }
       const ref = this.structureUnder(e);
       if (ref) { e.preventDefault(); this.api.editStructure(ref.key); return; }
       const at = this.offsetAt(e);
@@ -959,6 +985,97 @@ export class SiPreview {
       if (r && p.x >= r.x1 - 1 && p.x <= r.x2 + 1 && p.y >= r.y1 && p.y <= r.y2) return spanAt(this.spans, o);
     }
     return null;
+  }
+
+  // ---------------------------------------------------------------- column borders
+
+  /**
+   * The column border of one of the SI's tables under a pointer (within a few pixels): its table,
+   * which border (k, 1 to the number of columns: the right edge of column k − 1; the table's left
+   * edge isn't one, nor a line inside a cell spanning columns), the columns' edges, and the row's
+   * left in the document. Null elsewhere.
+   */
+  private colBorderAt(e: PointerEvent | MouseEvent): { obj: number; k: number; xs: number[]; left: number; page: number } | null {
+    if (!this.file || !this.tableRefs.size || !this.api.resizeColumns) return null;
+    const p = this.view.toDoc(e.clientX, e.clientY);
+    const lay = this.file.layout();
+    const tol = 4 / Math.max(this.view.zoom, 0.1);
+    for (const [obj, tb] of lay.tables) {
+      if (tb.depth || !this.tableRefs.has(obj)) continue;
+      const o = this.file.t.objects[obj];
+      const td = o?.kind === 'table' ? o.table : null;
+      const n = tb.xs.length - 1;
+      for (const [i, row] of tb.rows.entries()) {
+        if (p.y < row.y || p.y > row.y + (tb.hs[i] ?? 0) || p.x < row.x - tol || p.x > row.x + tb.xs[n] + tol) continue;
+        let best = -1, dist = tol;
+        for (let k = 1; k <= n; k++) { const d = Math.abs(p.x - (row.x + tb.xs[k])); if (d <= dist) { best = k; dist = d; } }
+        // (inside a cell across columns no line is drawn: the click is the cell's)
+        const inside = td && best > 0 && best < n && td.rows[i]?.some((_c, c) => c < best && !isCovered(td, i, c) && c + spanOf(td, i, c) > best);
+        if (best > 0 && !inside) return { obj, k: best, xs: tb.xs, left: row.x, page: row.page };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * A press on a column border: the drag starts once the pointer moves a few pixels (a click or
+   * double-click alone changes nothing), the border keeping its distance from the pointer.
+   */
+  private startColDrag(b: NonNullable<ReturnType<SiPreview['colBorderAt']>>, e: PointerEvent): void {
+    const ref = this.tableRefs.get(b.obj);
+    if (!ref) return;
+    const MIN = 18;
+    const n = b.xs.length - 1;
+    const page = this.file!.layout().pages[b.page];
+    const textW = page ? page.w - page.setup.left - page.setup.right : b.xs[n];
+    // (an inside border between its two columns; the right edge no wider than the text, unless the table already is)
+    const lo = b.left + b.xs[b.k - 1] + MIN;
+    const hi = b.k < n ? b.left + b.xs[b.k + 1] - MIN : Math.max(lo, b.left + Math.max(textW, b.xs[n]));
+    // (Escape, in the preview's keys, puts it back)
+    this.ta.focus({ preventScroll: true });
+    const at = b.left + b.xs[b.k];
+    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, lo, hi, x: at, grab: this.view.toDoc(e.clientX, e.clientY).x - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
+    this.view.scroller.setPointerCapture(e.pointerId);
+  }
+
+  private moveColDrag(e: PointerEvent): void {
+    const d = this.colDrag!;
+    if (!d.started) {
+      if (Math.hypot(e.clientX - d.from.x, e.clientY - d.from.y) < 3) return;
+      d.started = true;
+      d.guide = document.createElement('div');
+      d.guide.className = 'si-col-guide';
+      d.tip = document.createElement('div');
+      d.tip.className = 'si-col-tip';
+      this.host.append(d.guide, d.tip);
+    }
+    const p = this.view.toDoc(e.clientX, e.clientY);
+    d.x = Math.max(d.lo, Math.min(d.hi, p.x - d.grab));
+    const sc = this.view.scroller.getBoundingClientRect(), host = this.host.getBoundingClientRect();
+    const x = sc.left - host.left + this.view.toScreen(d.x, p.y).x;
+    d.guide!.style.left = `${Math.round(x)}px`;
+    d.guide!.style.top = `${sc.top - host.top}px`;
+    d.guide!.style.height = `${sc.height}px`;
+    const w = d.x - d.left - d.xs[d.k - 1];
+    d.tip!.textContent = `${(w / PT_PER_CM).toFixed(2)} cm`;
+    d.tip!.style.left = `${Math.round(x + 6)}px`;
+    d.tip!.style.top = `${Math.round(e.clientY - host.top - 24)}px`;
+  }
+
+  /** Let go of a column border (`keep`), or Escape: the new widths written, as one step of Undo. */
+  private endColDrag(keep: boolean): void {
+    const d = this.colDrag;
+    if (!d) return;
+    this.colDrag = null;
+    d.guide?.remove();
+    d.tip?.remove();
+    const moved = d.x - (d.left + d.xs[d.k]);
+    if (!keep || !d.started || Math.abs(moved) < 0.01) return;
+    const widths = d.xs.slice(1).map((x, i) => x - d.xs[i]);
+    widths[d.k - 1] += moved;
+    // (an inside border: the column to its right gives or takes the same, so the table keeps its width)
+    if (d.k < widths.length) widths[d.k] -= moved;
+    this.api.resizeColumns?.(d.ref, { widths }, this.owner);
   }
 
   // ---------------------------------------------------------------- structures
@@ -1046,6 +1163,9 @@ export class SiPreview {
 
   private down(e: PointerEvent): void {
     if (e.button !== 0 || !this.file) return;
+    // on a table's column border: dragged to a new width, as in Word
+    const border = this.editable && !this.brush ? this.colBorderAt(e) : null;
+    if (border) { e.preventDefault(); this.startColDrag(border, e); return; }
     // a structure clicked: picked (no caret goes beside it)
     const ref = this.structureUnder(e);
     if (ref) {
@@ -1072,12 +1192,21 @@ export class SiPreview {
   }
 
   private move(e: PointerEvent): void {
+    if (this.colDrag) { this.moveColDrag(e); return; }
     if (this.drag && this.file && e.buttons & 1) {
       const at = this.placeAt(e);
       if (at !== null) this.file.ed.setCaret(at, true);
       return;
     }
     if (this.hoverSpace(e)) {
+      if (this.hovered) { this.hovered = null; this.api.hoverSource(null); this.view.redraw(); }
+      return;
+    }
+    // over a table's column border: the pointer says it can be dragged
+    if (this.editable && !this.brush && this.colBorderAt(e)) {
+      this.view.scroller.style.cursor = 'col-resize';
+      const tip = 'Drag to change the column’s width. Double-click to fit the column to its text.';
+      if (this.view.scroller.title !== tip) this.view.scroller.title = tip;
       if (this.hovered) { this.hovered = null; this.api.hoverSource(null); this.view.redraw(); }
       return;
     }
@@ -1108,6 +1237,7 @@ export class SiPreview {
   }
 
   private up(e: PointerEvent): void {
+    if (this.colDrag) { this.endColDrag(true); return; }
     const d = this.downAt;
     this.drag = null;
     this.downAt = null;
@@ -1143,6 +1273,7 @@ export class SiPreview {
     const moves: Record<string, Parameters<typeof ed.move>[0]> = { ArrowLeft: word ? 'wordLeft' : 'left', ArrowRight: word ? 'wordRight' : 'right', ArrowUp: 'up', ArrowDown: 'down', Home: e.ctrlKey ? 'textStart' : 'lineStart', End: e.ctrlKey ? 'textEnd' : 'lineEnd' };
     // a structure or figure picked: Escape lets it go, the arrows go on from it; it can't be deleted
     // or typed over here (its page has it), and nothing is typed, pasted or cut at the caret hidden meanwhile
+    if (this.colDrag && e.key === 'Escape') return run(() => this.endColDrag(false));
     if (this.brush && e.key === 'Escape' && !ctrl) return run(() => this.stopPainting());
     if (this.pickedStructure && !e.altKey) {
       const k = e.key.toLowerCase();
