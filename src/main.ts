@@ -16547,7 +16547,7 @@ async function expandGeneric(): Promise<void> {
   const numbers = rowNumbers(keep.length, got.prefix);
   let made: number[][] = [];
   doc.edit('Expand Generic Structure', () => {
-    made = drawCopies(doc, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, L, () => editor.measure());
+    made = drawCopies(doc, ids, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, L, () => editor.measure(), (t, size) => measureText(t, size));
     const m = editor.measure();
     keep.forEach((vi, k) => {
       const atoms = made[k];

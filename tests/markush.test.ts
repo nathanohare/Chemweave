@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
+import { addChiralFlag, structureFlag } from '../src/chem/chiral-flag';
 import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
 import { genericSites, combinations, buildVariant, copyVariant, drawCopies, splitChoices, gridPlaces, notElements, validPick } from '../src/chem/markush';
@@ -531,7 +532,7 @@ describe('Expand Generic Structure: review cases', () => {
     const variants = [['CO2tBu'], ['Me'], ['CO2tBu']].map((p) => buildVariant(doc, doc.atoms.keys(), sites, p));
     const m = wide(60);
     let made: number[][] = [];
-    doc.edit('c', () => { made = drawCopies(doc, variants, { right: 40, top: -20 }, L, () => m); });
+    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), variants, { right: 40, top: -20 }, L, () => m); });
     const boxes = made.map((a) => structureBox(doc, new Set(a), m)!);
     expect(boxes).toHaveLength(3);
     // (a grid of two columns: the first two share a row)
@@ -546,12 +547,51 @@ describe('Expand Generic Structure: review cases', () => {
     const sites = genericSites(doc, doc.atoms.keys());
     const variants = [['Me'], ['Et']].map((p) => buildVariant(doc, doc.atoms.keys(), sites, p));
     let made: number[][] = [];
-    doc.edit('c', () => { made = drawCopies(doc, variants, { right: 40, top: 0 }, L, () => POINTS); });
+    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), variants, { right: 40, top: 0 }, L, () => POINTS); });
     const box = (a: number[]) => ({ x0: Math.min(...a.map((id) => doc.atoms.get(id)!.x)), x1: Math.max(...a.map((id) => doc.atoms.get(id)!.x)), y0: Math.min(...a.map((id) => doc.atoms.get(id)!.y)) });
     const b = made.map(box);
     const w = Math.max(...b.map((x) => x.x1 - x.x0));
     // the grid: the first at right + 4 bond lengths, the next a width and 2.5 bond lengths on, both from the top
     expect(b[0].x0).toBeCloseTo(40 + L * 4 + (w - (b[0].x1 - b[0].x0)) / 2, 6);
     expect(b[1].x0 - b[0].x0).toBeCloseTo(w + L * 2.5 + (w - (b[1].x1 - b[1].x0)) / 2 - (w - (b[0].x1 - b[0].x0)) / 2, 6);
+  });
+  it('gives each copy its own chiral flag and circled charge', () => {
+    // an anilinium-like cation: benzene (C6H6, PubChem CID 241) with R and an N+ whose plus is a circle
+    // stuck to it (hideCharge), flagged Abs. Each copy carries both, stuck to its own atoms.
+    const doc = new Doc();
+    let n = 0;
+    doc.edit('d', () => {
+      const r = ring(doc);
+      const x = doc.addAtom(2 * L, 0, 0, { label: 'R' });
+      doc.addBond(r[0], x.id);
+      const nn = doc.addAtom(-2 * L, 0, 7, { charge: 1, hideCharge: true });
+      n = nn.id;
+      doc.addBond(r[3], n);
+      const c = { x: nn.x + 6, y: nn.y - 8 };
+      doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: c.x - 3, y1: c.y - 3, x2: c.x + 3, y2: c.y + 3, pin: { on: 'atom', ref: [n], at: { x: c.x - nn.x, y: c.y - nn.y }, hand: 1, was: c } });
+      addChiralFlag(doc, doc.atoms.keys(), 'Absolute');
+    });
+    const ids = [...doc.atoms.keys()];
+    const sites = genericSites(doc, ids);
+    const variants = [['Me'], ['Et']].map((p) => buildVariant(doc, ids, sites, p));
+    let made: number[][] = [];
+    doc.edit('c', () => { made = drawCopies(doc, ids, variants, { right: 40, top: 0 }, L, () => POINTS); });
+    const circles = [...doc.shapes.values()].filter((s) => s.symbol === 'CirclePlus');
+    expect(circles).toHaveLength(3);
+    for (const atoms of made) {
+      const set = new Set(atoms);
+      const mine = circles.filter((s) => s.pin && set.has(s.pin.ref[0]));
+      expect(mine).toHaveLength(1);
+      // the circle sits where it did against its atom, which has moved with its copy
+      const a = doc.atoms.get(mine[0].pin!.ref[0])!;
+      expect((mine[0].x1 + mine[0].x2) / 2 - a.x).toBeCloseTo(6, 6);
+      expect((mine[0].y1 + mine[0].y2) / 2 - a.y).toBeCloseTo(-8, 6);
+      expect(mine[0].pin!.was.x).toBeCloseTo((mine[0].x1 + mine[0].x2) / 2, 6);
+      expect(structureFlag(doc, atoms)?.symbol).toBe('Absolute');
+    }
+    // the source keeps its own, one flag to a structure
+    expect(structureFlag(doc, ids)?.symbol).toBe('Absolute');
+    expect([...doc.shapes.values()].filter((s) => s.symbol === 'Absolute')).toHaveLength(3);
+    expect(circles.filter((s) => s.pin!.ref[0] === n)).toHaveLength(1);
   });
 });

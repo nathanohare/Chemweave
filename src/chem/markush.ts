@@ -10,6 +10,7 @@ import { elementNumber } from './elements';
 import { ruleHydrogens } from './hydrogen-count';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
+import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
 
 /** A variable part of a generic structure, and what it can be. */
 export type GenericSite =
@@ -298,9 +299,10 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
  * Draw a variant into `doc` moved by (dx, dy), with new ids. Returns the new atoms' ids. Call
  * inside an edit, so all the copies are one undo step. A copy is a structure of its own: it
  * isn't in the source's group and doesn't share its alt text, map numbers or atom numbers.
+ * `ids`, when given, is filled with each variant atom's id and the id of its copy.
  */
-export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number): number[] {
-  const map = new Map<number, number>();
+export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<number, number> = new Map()): number[] {
+  const map = ids;
   const atoms = [...v.atoms.values()].sort((p, q) => Number(!!p.multi) - Number(!!q.multi));
   for (const a of atoms) {
     const { id, x, y, z, ...rest } = a;
@@ -325,17 +327,46 @@ export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number): number[] 
  * CO2tBu or TBDPS takes the room it needs, so neighbours don't run into it). Call inside an edit:
  * all the copies are one undo step. Each copy is drawn where its variant was first, measured
  * there (`measure` is called after the drawing, so it knows the new atoms), then moved into
- * place. Returns each copy's atom ids, in the order of `variants`.
+ * place. What belongs to the source structure `srcAtoms` comes with each copy, stuck to the
+ * copy's own atoms: its chiral flag (drawn again below the copy) and the circled charges, lone
+ * pairs, radical dots and orbitals stuck to its atoms, and ring fills. Text tied to the source
+ * is left behind: it names that structure (its formula, its number). Returns each copy's atom
+ * ids, in the order of `variants`.
  */
-export function drawCopies(doc: Doc, variants: readonly Doc[], where: { right: number; top: number }, L: number, measure: () => Measure): number[][] {
-  const made = variants.map((v) => copyVariant(doc, v, 0, 0));
+export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: readonly Doc[], where: { right: number; top: number }, L: number, measure: () => Measure, flagWidth?: (text: string, size: number) => number): number[][] {
+  const src = new Set([...srcAtoms].filter((id) => doc.atoms.has(id)));
+  const flag = structureFlag(doc, src);
+  // what is stuck to the source, taken before the copies add their own
+  const stuck = [...doc.shapes.values()].filter((s) => s !== flag && !isChiralFlag(s) && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => src.has(a)) || (s.pin.on === 'atom' && src.has(s.pin.ref[0])) : !!s.ring?.length && s.ring.every((a) => src.has(a))));
+  const maps = variants.map(() => new Map<number, number>());
+  const made = variants.map((v, k) => copyVariant(doc, v, 0, 0, maps[k]));
   const m = measure();
   const boxes = made.map((atoms) => structureBox(doc, new Set(atoms), m)!);
   const w = Math.max(...boxes.map((b) => b.x2 - b.x1)), h = Math.max(...boxes.map((b) => b.y2 - b.y1));
   const places = gridPlaces(made.length, w, h + L * 1.5, L * 2.5);
   made.forEach((atoms, k) => {
     const b = boxes[k];
-    doc.moveAtoms(atoms, where.right + L * 4 + places[k].x + (w - (b.x2 - b.x1)) / 2 - b.x1, where.top + places[k].y + (h - (b.y2 - b.y1)) / 2 - b.y1);
+    const dx = where.right + L * 4 + places[k].x + (w - (b.x2 - b.x1)) / 2 - b.x1, dy = where.top + places[k].y + (h - (b.y2 - b.y1)) / 2 - b.y1;
+    doc.moveAtoms(atoms, dx, dy);
+    const ids = maps[k];
+    for (const s of stuck) {
+      const { id: _id, ...rest } = structuredClone(s);
+      if (rest.pin) {
+        const ref = rest.pin.ref.map((a) => ids.get(a));
+        // a lone pair or charge whose atom is in the copy keeps its place against it, even when the atoms that gave it a direction aren't there
+        if (ref[0] === undefined || (rest.pin.on !== 'atom' && ref.some((a) => a === undefined))) continue;
+        rest.pin = ref.every((a) => a !== undefined) ? { ...rest.pin, ref: ref as number[], was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : undefined;
+      } else if (rest.ring) {
+        const ring = rest.ring.map((a) => ids.get(a));
+        if (ring.some((a) => a === undefined)) continue;
+        rest.ring = ring as number[];
+        if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+      }
+      // (the copy's group is its own: not the source's)
+      for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'stack'] as const) delete (rest as Record<string, unknown>)[f];
+      doc.addShape({ ...rest, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+    }
+    if (flag && flag.symbol) addChiralFlag(doc, atoms, flag.symbol as ChiralFlag, flagWidth);
   });
   return made;
 }
