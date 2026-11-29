@@ -48,6 +48,10 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri = { version = "2.12", features = ["devtools"] }
 
+# the page's own title bar under Wayland (linux_title_bar in src/lib.rs); the version Tauri uses
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 # quitting a Mac app asks about unsaved work (src/mac_quit.rs); the version Tauri uses
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
