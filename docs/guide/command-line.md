@@ -1,0 +1,64 @@
+# Command line and AI assistants
+
+Chemweave has a command line for converting, drawing and describing chemistry files without opening the window, and an MCP server so that an AI assistant (Claude, or any program that speaks the Model Context Protocol) can do the same. Both use the app's own file readers and writers, so a file made this way is the same as one saved from the app.
+
+The command line is new and is run from a copy of the source code for now (it needs [Node.js](https://nodejs.org) 20 or newer). In a copy of the repository:
+
+```
+npm install
+npm run build:cli
+node dist-cli/chemweave.mjs --help
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `chemweave convert <file>... --to <format>` | Converts files. Each is written beside its input (or in `--out-dir`) with the new extension. With one input, `-o <file>` names the output, and the format comes from its extension. |
+| `chemweave draw <SMILES or name>... -o <file>` | Draws the structures side by side in one drawing and saves it. Each is read as SMILES first, then as a chemical name. `--smiles` or `--name` reads them only one way. |
+| `chemweave info <file, SMILES or name>...` | Each structure's formula, molecular weight, exact mass, SMILES, InChI and InChIKey. `--json` prints them as JSON. |
+| `chemweave formats` | The formats read and written. |
+| `chemweave mcp` | Starts the MCP server (below). |
+
+Files that already exist are never replaced unless you add `--force`. `-o -` writes to the screen (standard output) instead of a file.
+
+**Reads:** ChemDraw (.cdxml, .cdx), molfiles (.mol), SD files (.sdf), SMILES lists (.smi), reaction files (.rxn), Marvin (.mrv), Ketcher (.ket), CML (.cml) and ChemDoodle JSON (.json).
+
+**Writes:** the same chemistry formats, plus SVG, EMF and PDF pictures cut to the drawing. PNG pictures need the app's window and can't be made here yet. Each record of an SD file or line of a SMILES file is its own structure: converting one to a drawing format writes one file per structure (`--out-dir` says where), while converting to .sdf or .smi keeps them in one file.
+
+Examples:
+
+```
+chemweave convert scheme.cdx --to cdxml
+chemweave convert library.sdf --to svg --out-dir pictures
+chemweave draw "CC(=O)Oc1ccccc1C(=O)O" "ethyl acetate" -o compounds.cdxml
+chemweave info scheme.cdxml
+```
+
+Names are read by OPSIN, as **Name to Structure** does in the app, and structures are laid out as pasted SMILES are; the drawing is in the ACS Document 1996 style. Open the file in Chemweave to change anything.
+
+## MCP server for AI assistants
+
+`chemweave mcp` runs a Model Context Protocol server on standard input and output. Add it to your AI assistant's MCP settings as a command, with the full path to the built file. For example, in Claude Desktop's `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "chemweave": { "command": "node", "args": ["/path/to/Chemweave/dist-cli/chemweave.mjs", "mcp"] }
+  }
+}
+```
+
+and in Claude Code: `claude mcp add chemweave -- node /path/to/Chemweave/dist-cli/chemweave.mjs mcp`.
+
+The assistant then has these tools:
+
+| Tool | What it does |
+|---|---|
+| `read_drawing` | Reads a file and reports each drawing's objects, text, and each structure's SMILES, formula, masses, InChI and InChIKey. |
+| `convert_file` | Converts a file to another format. |
+| `draw_structures` | Draws structures from SMILES or names into one drawing and saves it. |
+| `structure_info` | Describes a SMILES string or name without saving anything. |
+| `list_formats` | The formats read and written. |
+
+Paths are files on your computer, relative to the folder the server was started in unless they are full paths. The server reads any file it is asked to and writes where it is told, but never replaces an existing file unless the assistant passes `"overwrite": true`, so check what your assistant asks before allowing it.
