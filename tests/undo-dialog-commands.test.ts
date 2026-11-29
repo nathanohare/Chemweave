@@ -74,7 +74,7 @@ describe('Document: a command through a window is one undo step', () => {
   }, 60000);
 });
 
-describe('Document: a cross-reference typed in a table cell is one undo step (F3 Needs Nate 8)', () => {
+describe('Document: a cross-reference typed in a table cell is one undo step (F3 Needs Owner 8)', () => {
   it('one Ctrl+Z takes out the field and its bookmark; typing after it is a step of its own; Ctrl+Y brings it back', async () => {
     const { dm, f, ta } = await docMode({ runs: [{ text: 'A figure\nTable 1. ' }], paras: [{}, {}], objects: { 9: { kind: 'table', table: { cols: [100, 100], rows: [[{ runs: [{ text: 'Entry' }] }, { runs: [{ text: 'See ' }] }]], head: 1 } } } as never });
     f.ed.setCaret(0);

@@ -26,7 +26,7 @@ function wordFile(body: string): Uint8Array {
 const MOVES = 'Text moved while changes were tracked, without a name for the move, shows as a deletion and an insertion.';
 const deps: DocxDeps = { async picture() { return null; } };
 const PROPS = 'Tracked changes to paragraph, section and table formatting were accepted (changes to text and its formatting are kept).';
-const who = 'w:author="Nate" w:date="2026-10-14T16:00:00Z"';
+const who = 'w:author="Robin" w:date="2026-10-14T16:00:00Z"';
 
 describe('tracked changes kept in part', () => {
   const moveBody = `<w:p><w:moveFromRangeStart w:id="1" ${who} w:name="move1"/><w:moveFrom w:id="2" ${who}><w:r><w:t>Stir. </w:t></w:r></w:moveFrom><w:moveFromRangeEnd w:id="1"/><w:r><w:t>Heat.</w:t></w:r></w:p>`

@@ -36,7 +36,7 @@ const typeInto = (text: string) => {
 };
 
 describe('sheet notes', () => {
-  beforeEach(() => { document.body.replaceChildren(); setReviewAuthor('Nate'); });
+  beforeEach(() => { document.body.replaceChildren(); setReviewAuthor('Robin'); });
 
   it('New Note on another cell keeps the note being typed and opens one on the new cell', async () => {
     const { sheet, view, notes } = setUp();
@@ -61,12 +61,12 @@ describe('sheet notes', () => {
   });
 });
 
-describe('formatting in a note (F3 Needs Nate 5, F8b)', () => {
-  beforeEach(() => { document.body.replaceChildren(); setReviewAuthor('Nate'); });
+describe('formatting in a note (F3 Needs Owner 5, F8b)', () => {
+  beforeEach(() => { document.body.replaceChildren(); setReviewAuthor('Robin'); });
 
   it('shows a note\'s bold and subscripts on its card', () => {
     const { sheet, notes } = setUp();
-    sheet.setNote(0, 0, { kind: 'note', author: 'Nate', date: '', text: 'CH2Cl2 dry', runs: [{ text: 'CH' }, { text: '2', sub: true }, { text: 'Cl' }, { text: '2', sub: true }, { text: ' ' }, { text: 'dry', bold: true }] });
+    sheet.setNote(0, 0, { kind: 'note', author: 'Robin', date: '', text: 'CH2Cl2 dry', runs: [{ text: 'CH' }, { text: '2', sub: true }, { text: 'Cl' }, { text: '2', sub: true }, { text: ' ' }, { text: 'dry', bold: true }] });
     notes.hover({ r: 0, c: 0 }, new DOMRect(44, 22, W, H));
     const text = document.querySelector('.sh-note-text')!;
     expect(text.querySelectorAll('sub')).toHaveLength(2);
@@ -75,7 +75,7 @@ describe('formatting in a note (F3 Needs Nate 5, F8b)', () => {
 
   it('keeps the looks when the note is opened and saved unchanged', async () => {
     const { sheet, notes } = setUp();
-    sheet.setNote(0, 0, { kind: 'note', author: 'Nate', date: '', text: 'Na2SO4', runs: [{ text: 'Na' }, { text: '2', sub: true }, { text: 'SO' }, { text: '4', sub: true }] });
+    sheet.setNote(0, 0, { kind: 'note', author: 'Robin', date: '', text: 'Na2SO4', runs: [{ text: 'Na' }, { text: '2', sub: true }, { text: 'SO' }, { text: '4', sub: true }] });
     notes.edit();
     await Promise.resolve();
     const box = document.querySelector<HTMLElement>('.sh-note-input')!;
@@ -89,7 +89,7 @@ describe('formatting in a note (F3 Needs Nate 5, F8b)', () => {
 
   it('Ctrl+B on selected words in the box makes them bold, saved as the note\'s runs', async () => {
     const { sheet, notes } = setUp();
-    sheet.setNote(0, 0, { kind: 'note', author: 'Nate', date: '', text: 'dry ice' });
+    sheet.setNote(0, 0, { kind: 'note', author: 'Robin', date: '', text: 'dry ice' });
     notes.edit();
     await Promise.resolve();
     const box = document.querySelector<HTMLElement>('.sh-note-input')!;

@@ -3,7 +3,7 @@
 // Installing an update restarts the desktop app: every open tab is kept first (unsaved changes
 // copied into the app's own folder, files on disk left alone) and the first start after the
 // update opens them again as they were, in order, with the tab showing, the split screen, other
-// windows of a document, each tab's zoom and the slide it was on (Nate, 2026-11-26).
+// windows of a document, each tab's zoom and the slide it was on (maintainer, 2026-11-26).
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 

@@ -2204,7 +2204,7 @@ export class Editor {
     const raw = this.fitArea ? this.fitArea() : this.doc.bounds();
     if (!raw) {
       // an empty drawing: its first page at 100% with the top of the page in view, as ChemDraw
-      // opens, so what is drawn or pasted first is readable (Nate, UX audit M1, 2026-11-05)
+      // opens, so what is drawn or pasted first is readable (maintainer, UX audit M1, 2026-11-05)
       const page = this.emptyArea?.();
       if (page) this.showPageTop(page);
       return;

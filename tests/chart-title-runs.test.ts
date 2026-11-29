@@ -146,7 +146,7 @@ function recorder() {
   return { ctx: ctx as unknown as CanvasRenderingContext2D, texts, lines };
 }
 
-describe('chart titles made here (F3 Needs Nate 4, F8b)', () => {
+describe('chart titles made here (F3 Needs Owner 4, F8b)', () => {
   it('Bold and Italic in the Chart Titles window apply to the whole title, and come off again', () => {
     const bold = titleWithLook({ title: 'k_{obs}' }, { bold: true, italic: false }, markupRuns);
     expect(bold).toEqual({ title: 'k_{obs}', titleRuns: [{ text: 'k', bold: true }, { text: 'obs', sub: true, bold: true }] });

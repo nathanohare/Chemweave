@@ -40,7 +40,7 @@ export class RichInput {
     // Ctrl+Z and Ctrl+Y take back and bring again what was typed or set in the box, as a
     // textarea's own Undo does. The browser's own Undo can't: the box is drawn again in its own
     // markup after every change, which leaves the browser's history pointing at markup that has
-    // gone (F3 Needs Nate 9). With nothing to take back here the keys go on to the page, and the
+    // gone (F3 Needs Owner 9). With nothing to take back here the keys go on to the page, and the
     // browser's own Undo is never let through.
     el.addEventListener('keydown', (e) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;

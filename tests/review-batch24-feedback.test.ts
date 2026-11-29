@@ -77,12 +77,12 @@ describe('hiding the person\'s name in paths', () => {
   });
 
   it('does not swallow the words after a folder that has no space', () => {
-    expect(redact('C:\\Users\\nate failed to open D:\\x')).toBe('~ failed to open D:\\x');
-    expect(redact('/home/nate failed at /etc/x')).toBe('~ failed at /etc/x');
-    expect(redact('C:\\Users\\nate: boom')).toBe('~: boom');
+    expect(redact('C:\\Users\\robin failed to open D:\\x')).toBe('~ failed to open D:\\x');
+    expect(redact('/home/robin failed at /etc/x')).toBe('~ failed at /etc/x');
+    expect(redact('C:\\Users\\robin: boom')).toBe('~: boom');
     // (a "/" later in the sentence does not belong to a Windows path)
-    expect(redact('C:\\Users\\nate in src/main.ts')).toBe('~ in src/main.ts');
-    expect(redact('C:\\Users\\nate depends on it')).toBe('~ depends on it');
+    expect(redact('C:\\Users\\robin in src/main.ts')).toBe('~ in src/main.ts');
+    expect(redact('C:\\Users\\robin depends on it')).toBe('~ depends on it');
   });
 });
 

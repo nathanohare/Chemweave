@@ -17,7 +17,7 @@ export interface ActionChoice {
 
 /**
  * The looks a button can have: PowerPoint's own blue, and quieter ones that keep out of the way
- * of the slide (Nate: "some smaller/more subdued ones"). `size` is a single button's side in
+ * of the slide (maintainer: "some smaller/more subdued ones"). `size` is a single button's side in
  * points (the navigation set's are three quarters of it).
  */
 export interface ActionLook { id: string; name: string; fill: string | null; line: string; width: number; size: number }

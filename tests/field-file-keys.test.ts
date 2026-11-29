@@ -81,7 +81,7 @@ describe('the window\'s handler for the file keys (what is typed goes in first)'
     const k = install();
     try {
     const a: ThreadActions = { edit: (t) => { seen.push(`edit ${t} (save run: ${k.ran.length})`); }, reply: () => undefined, removeReply: () => undefined, resolve: () => undefined, remove: () => undefined, focus: () => undefined };
-    const card = threadCard({ author: 'Nate', date: '', text: 'Dry it' }, { active: true, editing: true, actions: a, rich: true });
+    const card = threadCard({ author: 'Robin', date: '', text: 'Dry it' }, { active: true, editing: true, actions: a, rich: true });
     document.body.append(card);
     const box = card.querySelector<HTMLElement>('.cmt-rich')!;
     // (jsdom doesn't give the attribute for the property, nor isContentEditable)

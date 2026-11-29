@@ -8,7 +8,7 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import { moved } from './toolboxes';
 
 /** What the bar has to start with. */
-// (the same in every kind of tab, and in the web and desktop apps: Nate, 2026-11-26)
+// (the same in every kind of tab, and in the web and desktop apps: the maintainer, 2026-11-26)
 export const QUICK_DEFAULT: readonly string[] = ['save', 'undo', 'redo'];
 /** Offered with a tick on the ▾ menu: the commands most people put there. */
 export const QUICK_OFFERED: readonly string[] = ['new', 'open', 'save', 'print', 'undo', 'redo', 'cut', 'copy', 'paste', 'zoom-fit', 'focus-view', 'lock-toolboxes', 'dark-page'];

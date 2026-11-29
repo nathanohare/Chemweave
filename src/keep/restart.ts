@@ -3,7 +3,7 @@
 // canvas's zoom and the slide it was on), and each tab with unsaved changes is copied into the
 // app's own folder (as recovery copies are). The files on disk are not touched. The first start
 // after that opens the tabs again as they were: unsaved tabs come back unsaved, with their files
-// still theirs, so the update loses nothing and asks nothing (Nate, 2026-11-26).
+// still theirs, so the update loses nothing and asks nothing (maintainer, 2026-11-26).
 //
 // The list stays until the tabs are open again and the recovery copies have them, so a crash in
 // between, or an update that failed after the app began closing, loses nothing either.

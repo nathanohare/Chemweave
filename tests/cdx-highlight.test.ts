@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Highlights go through CDX, ChemDraw's clipboard format (tag 0x0308, found by saving one drawing
-// with and without highlights from ChemDraw 25 as CDX and comparing the files; Nate, 2026-11-03).
+// with and without highlights from ChemDraw 25 as CDX and comparing the files; the maintainer, 2026-11-03).
 
 import { describe, it, expect } from 'vitest';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';

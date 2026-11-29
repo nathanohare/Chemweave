@@ -142,7 +142,7 @@ describe('the gap ChemDraw leaves', () => {
   });
 
   it('leaves none for a listed bond that only ends some way off', () => {
-    // the hashed bond to H in Nate's scheme: 7 pt away, and ChemDraw draws every hash
+    // the hashed bond to H in the maintainer's scheme: 7 pt away, and ChemDraw draws every hash
     const { doc, back } = twoBonds([0, 0, 21.6, 0], [18.4, 7, 40, 20]);
     expect(crossingGaps(doc, back, reach)).toEqual([]);
   });

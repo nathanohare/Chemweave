@@ -2,7 +2,7 @@
 //
 // Every mode's Home tab starts with Office's Clipboard group, Paste with its ▾ (Word, PowerPoint
 // and Excel all have the Paste split button), and has Format Favorites just right of its Paragraph
-// group (Nate, F8b item 3). The Spreadsheet has no Paragraph group (Excel's is Alignment), so its
+// group (maintainer, F8b item 3). The Spreadsheet has no Paragraph group (Excel's is Alignment), so its
 // Favorites follow Alignment; Design's Font and Paragraph groups are copied in at its text slot.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

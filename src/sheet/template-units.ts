@@ -5,7 +5,7 @@
 //    fixed number of decimal places (as journal tables are set: "Temp (°C)" over "−78").
 //  - 'cell': the unit moves out of the heading into every cell's format ("Temp" over "−78 °C").
 //  - 'both': the unit in the heading and in every cell ("Temp (°C)" over "−78 °C"), the default
-//    (Nate, 2026-11-21).
+//    (maintainer, 2026-11-21).
 // Either way the cell holds just the number, so it still sorts, filters and works in formulas,
 // and the format is an ordinary Excel one that Excel shows the same way. Any cell's format can
 // be changed afterwards (Home ▸ Number), as with any other.
@@ -19,7 +19,7 @@ export const unitPrefs: { place: UnitPlace } = { place: 'both' };
 
 /**
  * The units the templates' headings use, with the decimal places a column of them gets (chosen
- * by Nate, 2026-11-21: whole hours, one place for M and mL, two for g/mL). The value itself is
+ * by the maintainer, 2026-11-21: whole hours, one place for M and mL, two for g/mL). The value itself is
  * always kept in full; only what shows is rounded, and Home ▸ Number adds places to any column.
  */
 export const UNIT_DECIMALS: Record<string, number> = {

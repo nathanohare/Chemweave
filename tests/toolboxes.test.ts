@@ -193,7 +193,7 @@ describe('Reset Toolboxes', () => {
 
 describe('View ▸ Toolboxes', () => {
   it('leaves out the contextual Smart Scheme Species Table and the Side Panel', () => {
-    // The species table shows by itself when a Smart Scheme is selected (Nate, F8b); the Side Panel has its own command
+    // The species table shows by itself when a Smart Scheme is selected (maintainer, F8b); the Side Panel has its own command
     expect([...NOT_IN_TOOLBOX_MENU].sort()).toEqual(['details', 'smart']);
     const listed = boxIds(defaultToolboxes()).filter((id) => !NOT_IN_TOOLBOX_MENU.includes(id));
     expect(listed).not.toContain('smart');

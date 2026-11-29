@@ -27,7 +27,7 @@ const CT = '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org
 function wordFile(): Uint8Array {
   const body = '<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Dissolve in DCM</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>';
   const p = (id: string, runs: string, first = false) => `<w:p w14:paraId="${id}" w14:textId="77777777"><w:pPr><w:pStyle w:val="CommentText"/></w:pPr>${first ? '<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:annotationRef/></w:r>' : ''}${runs}</w:p>`;
-  const comment = '<w:comment w:id="0" w:author="Nate" w:date="2026-10-14T16:00:00Z" w:initials="N">'
+  const comment = '<w:comment w:id="0" w:author="Robin" w:date="2026-10-14T16:00:00Z" w:initials="N">'
     + p('1A2B3C4D', '<w:r><w:t xml:space="preserve">Use </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>CH</w:t></w:r><w:r><w:rPr><w:b/><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Cl</w:t></w:r><w:r><w:rPr><w:b/><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>', true)
     + p('2B3C4D5E', '<w:r><w:t>then dry it</w:t></w:r>')
     + p('3C4D5E6F', '<w:r><w:rPr><w:i/></w:rPr><w:t>R</w:t></w:r><w:r><w:rPr><w:i/><w:vertAlign w:val="subscript"/></w:rPr><w:t>f</w:t></w:r><w:r><w:t xml:space="preserve"> 0.3</w:t></w:r>')
@@ -162,10 +162,10 @@ describe('comment cards edit the words\' looks (G3-17)', () => {
   });
 
   it('a slide comment\'s looks are kept through a PowerPoint file (in an extension; PowerPoint shows the words)', () => {
-    const c: PinnedComment = withNoteRuns({ id: 0, x: 10, y: 20, author: 'Nate', date: '2026-10-14T16:00:00.000Z', text: '' }, 'Use 3a', [{ text: 'Use ' }, { text: '3a', bold: true }]);
+    const c: PinnedComment = withNoteRuns({ id: 0, x: 10, y: 20, author: 'Robin', date: '2026-10-14T16:00:00.000Z', text: '' }, 'Use 3a', [{ text: 'Use ' }, { text: '3a', bold: true }]);
     const out = writeSlideComments([[c]]);
     expect(out.slides[0]).toContain('<p:text>Use 3a</p:text>');
-    const authors = new Map([['0', 'Nate']]);
+    const authors = new Map([['0', 'Robin']]);
     const back = readLegacyComments(new DOMParser().parseFromString(out.slides[0]!, 'application/xml'), authors);
     expect(back[0].text).toBe('Use 3a');
     expect(back[0].runs).toEqual([{ text: 'Use ' }, { text: '3a', bold: true }]);
@@ -178,7 +178,7 @@ describe('comment cards edit the words\' looks (G3-17)', () => {
     // written by hand from the element names of PowerPoint's modern comments part (p188:cm, p188:txBody, a:p, a:r, a:rPr)
     const x = '<p188:cmLst xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
       + '<p188:cm id="{1}" authorId="{A}" created="2026-10-14T16:00:00.000"><p188:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US"/><a:t>Yield of </a:t></a:r><a:r><a:rPr lang="en-US" b="1"/><a:t>3a</a:t></a:r><a:r><a:rPr lang="en-US" i="1"/><a:t> R</a:t></a:r><a:r><a:rPr lang="en-US" i="1" baseline="-25000"/><a:t>f</a:t></a:r></a:p></p188:txBody></p188:cm></p188:cmLst>';
-    const got = readModernComments(new DOMParser().parseFromString(x, 'application/xml'), new Map([['{A}', 'Nate']]));
+    const got = readModernComments(new DOMParser().parseFromString(x, 'application/xml'), new Map([['{A}', 'Robin']]));
     expect(got[0].text).toBe('Yield of 3a Rf');
     expect(got[0].runs).toEqual([{ text: 'Yield of ' }, { text: '3a', bold: true }, { text: ' R', italic: true }, { text: 'f', italic: true, sub: true }]);
   });
@@ -186,7 +186,7 @@ describe('comment cards edit the words\' looks (G3-17)', () => {
 
 describe('a comment edited and left as it was makes no step (F3-R02)', () => {
   it('the same note back when neither its words nor their looks changed', () => {
-    const plain = { author: 'Nate', date: '', text: 'hello' };
+    const plain = { author: 'Robin', date: '', text: 'hello' };
     expect(withNoteRuns(plain, 'hello', null)).toBe(plain);
     expect(withNoteRuns(plain, 'hello', [{ text: 'hello' }])).toBe(plain);
     const bold = withNoteRuns(plain, 'hello', [{ text: 'hello', bold: true }]);
@@ -195,11 +195,11 @@ describe('a comment edited and left as it was makes no step (F3-R02)', () => {
     // bold taken off: its looks known (none)
     expect(withNoteRuns(bold, 'hello', null).runs).toEqual([]);
     // new words, none set: no looks added
-    expect(withNoteRuns(plain, 'hi', null)).toEqual({ author: 'Nate', date: '', text: 'hi' });
+    expect(withNoteRuns(plain, 'hi', null)).toEqual({ author: 'Robin', date: '', text: 'hi' });
   });
 
   it('Edit then Escape on a slide comment (and a reply) from a plain PowerPoint file changes nothing', () => {
-    const c: PinnedComment = { id: 1, x: 0, y: 0, author: 'Nate', date: '', text: 'hello', replies: [{ author: 'Ana', date: '', text: 'ok' }] };
+    const c: PinnedComment = { id: 1, x: 0, y: 0, author: 'Robin', date: '', text: 'hello', replies: [{ author: 'Ana', date: '', text: 'ok' }] };
     const steps: string[] = [];
     const deck = { current: { id: 7, comments: [c] }, size: { w: 960, h: 540 }, setComments: (_: PinnedComment[], label: string) => { steps.push(label); } } as unknown as Deck;
     const host = document.createElement('div');

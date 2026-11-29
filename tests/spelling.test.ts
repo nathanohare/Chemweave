@@ -19,7 +19,7 @@ describe('which words are checked', () => {
     expect(words('tert-butyl well-known')).toEqual(['tert', 'butyl', 'well', 'known']);
     expect(words('O-benzyl t-butyl')).toEqual([]);
     expect(words('CHROMATOGRAPHY')).toEqual(['CHROMATOGRAPHY']);
-    expect(words("Nathan's")).toEqual(['Nathan']);
+    expect(words("Robin's")).toEqual(['Robin']);
   });
   it.each(['MeCN', 'EtOAc', 'nBuLi', 'iPrOH', 'tBuOK', 'PhMe', 'PhMgBr', 'LiAlH', 'NaOtBu', 'BnBr', 'KOtBu', 'iPrMgCl', 'TBSCl', 'TBDPSCl', 'pTsOH', 'MeOD', 'AcOH', 'BocNH', 'NaHMDS', 'secBuLi', 'PhNTf'])('takes %s as an abbreviation', (w) => {
     expect(isAbbreviation(w)).toBe(true);

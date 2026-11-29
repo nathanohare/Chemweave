@@ -1,7 +1,7 @@
 // Small marks on atoms that aren't part of the label: the atom number shown with the ' key,
 // and the numbered diamond of a point of attachment (the . key).
 //
-// Where ChemDraw 25 puts an atom number was measured on Nate's PC (numbers in type 0.75 times the
+// Where ChemDraw 25 puts an atom number was measured on the maintainer's PC (numbers in type 0.75 times the
 // label size, LS): beside an unlabelled atom the number's near edge is 0.19 LS (left) or 0.24 LS
 // (right) from the atom with its baseline about level with it, or centred 0.31 LS above or below;
 // beside a label it sits at a corner of the label like a superscript or subscript, or centred

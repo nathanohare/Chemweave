@@ -19,7 +19,7 @@ export interface DepthShade {
   thinTo: number;
 }
 
-/** Black in front to 60% grey at the back, evenly, lines kept their width (Nate's defaults, 2026-11-02). */
+/** Black in front to 60% grey at the back, evenly, lines kept their width (the maintainer's defaults, 2026-11-02). */
 export const DEFAULT_DEPTH_SHADE: DepthShade = { on: false, near: '#000000', far: '#999999', curve: 'linear', thin: false, thinTo: 0.6 };
 
 export const depthShadePrefs: DepthShade = { ...DEFAULT_DEPTH_SHADE };

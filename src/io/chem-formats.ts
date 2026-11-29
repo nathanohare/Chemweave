@@ -548,7 +548,7 @@ export function readRxnFile(text: string): FScene | null {
     if (k < nr + np) return null;
   }
   // (every program's molecules are kept where they stand, as this program's are, unless the file
-  // gives them no usable places: Nate, 2026-11-23, F7b Needs Nate 1)
+  // gives them no usable places: the maintainer, 2026-11-23, F7b Needs Owner 1)
   return { mols, arrows: [], pluses: [], texts: [], keepPlaces: true };
 }
 

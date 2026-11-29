@@ -1,6 +1,6 @@
 // Which series each pKa Values row belongs to (src/kb/pka-series.json): substituted benzoic acids
 // under "Benzoic acids", substituted pyridines under "Pyridines", and so on, so the Knowledge Base
-// can fold each series under one heading (Nate's pick A, 2026-11-16).
+// can fold each series under one heading (the maintainer's pick A, 2026-11-16).
 //
 // A compound joins the first series below whose parent structure it contains with the hydrogen the
 // value belongs to on the parent's first atom (from src/kb/pka-acidic.json): 4-nitrobenzoic acid's

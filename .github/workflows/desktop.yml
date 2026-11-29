@@ -6,7 +6,7 @@ name: Desktop app
 # workflow or a script it runs for signing or releases does build here, so the change is tried
 # before it reaches main (2026-11-24); only main is ever published. Code signing (Windows and
 # Mac, with notarization) also happens only on main: a pull request or a run on another branch
-# builds unsigned (Nate, 2026-11-24: signing failures have been rare, so they aren't tried early).
+# builds unsigned (maintainer, 2026-11-24: signing failures have been rare, so they aren't tried early).
 #
 # Each build of main is published as a release (Releases on the repository's page) with a
 # latest.json file, which is what the app's File > Check for Updates reads. The installers are

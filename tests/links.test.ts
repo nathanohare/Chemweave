@@ -20,7 +20,7 @@ describe('what a link goes to', () => {
     expect(normalizeLink('doi:10.1021/ja00001')).toBe('https://doi.org/10.1021/ja00001');
     expect(normalizeLink('https://dx.doi.org/10.1002/anie.1')).toBe('https://doi.org/10.1002/anie.1');
     expect(normalizeLink('www.acs.org')).toBe('https://www.acs.org');
-    expect(normalizeLink('nate@auburn.example')).toBe('mailto:nate@auburn.example');
+    expect(normalizeLink('robin@example.org')).toBe('mailto:robin@example.org');
     expect(normalizeLink('C:\\Data\\run 4.mnova')).toBe('C:\\Data\\run 4.mnova');
     expect(normalizeLink('"C:\\a b.pdf"', 'file')).toBe('C:\\a b.pdf');
     expect(normalizeLink('Results', 'place')).toBe('#Results');

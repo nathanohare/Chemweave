@@ -5,7 +5,7 @@
 // atom and (optionally) the symbol H (e.g., CH3)"; when it is missing, "The number of hydrogens is
 // assumed to be the minimum value necessary to satisfy the valence requirements for the atom." So a bare "N" on a
 // carbon in a ChemDraw file is an amine, CH3NH2 (methylamine, PubChem CID 6329), while a label
-// typed "N" here (Nate, F1 Needs Nate 12) is written with NumHydrogens="0", so ChemDraw and this
+// typed "N" here (maintainer, F1 Needs Owner 12) is written with NumHydrogens="0", so ChemDraw and this
 // program both read N with no hydrogens. The file is typed here in ChemDraw's layout.
 
 import { describe, it, expect } from 'vitest';

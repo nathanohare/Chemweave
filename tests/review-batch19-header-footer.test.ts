@@ -20,7 +20,7 @@ describe('F157: Apply to All on the Notes and Handouts tab', () => {
     d.addSlide('title-content');
     d.addSlide('title-content');
     // slide numbers on for all slides, then slide 3 (index 2) turns its own number off
-    d.setHeaderFooter({ ...d.master, footer: 'Smith group' }, { number: true, footer: true, date: false });
+    d.setHeaderFooter({ ...d.master, footer: 'Example Lab' }, { number: true, footer: true, date: false });
     d.setHeaderFooter(d.master, { number: false, footer: true, date: false }, [2]);
     const slide3 = d.slides[2];
     expect(slide3.hf).toEqual({ number: false, footer: true, date: false });
@@ -77,17 +77,17 @@ describe('F157: Apply to All on the Notes and Handouts tab', () => {
     const got = editHeaderFooter(d.master, d.slides[1], 1, 'slide');
     const dlg = document.querySelector<HTMLDialogElement>('dialog.hf-dialog')!;
     const slidePage = dlg.querySelectorAll<HTMLElement>('.hf-page')[0];
-    const footer = slidePage.querySelector<HTMLInputElement>('input[placeholder^="e.g. Smith"]')!;
-    footer.value = 'Smith group';
+    const footer = slidePage.querySelector<HTMLInputElement>('input[placeholder^="e.g. Example Lab"]')!;
+    footer.value = 'Example Lab';
     footer.dispatchEvent(new Event('input', { bubbles: true }));
     // on to the Notes and Handouts tab, then Apply to All
     [...dlg.querySelectorAll<HTMLButtonElement>('.hf-tabs button')].find((b) => b.textContent === 'Notes and Handouts')!.click();
     dlg.querySelector<HTMLButtonElement>('button.primary')!.click();
     const r = (await got)!;
     expect(r.scope).toBe('all');
-    expect(r.master.footer).toBe('Smith group');
+    expect(r.master.footer).toBe('Example Lab');
     expect(r.show.footer).toBe(true);
     applyHeaderFooter(d, r, [1]);
-    expect(d.master.footer).toBe('Smith group');
+    expect(d.master.footer).toBe('Example Lab');
   });
 });

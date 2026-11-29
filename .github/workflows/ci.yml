@@ -66,6 +66,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # no names, email addresses, home folders or institution in any file (standing rule R17); the
+      # secret adds the names of people that must not appear, without writing them in the repository
+      - run: node scripts/privacy-check.mjs
+        env:
+          PRIVACY_TERMS: ${{ secrets.PRIVACY_TERMS }}
       # tsconfig.strict.json is tsconfig.json plus extra checks, so this covers the type check
       # `npm run build` does as well; the build step below is then only Vite's
       - run: npm run typecheck:strict

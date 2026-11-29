@@ -44,7 +44,7 @@ describe('F712: links above docs/ go to the right place on GitHub', () => {
   });
   it('opens the file at the top of the repository when it is clicked', async () => {
     const { opens, article } = await opened('developers.md');
-    const a = [...article.querySelectorAll('a')].find((x) => x.getAttribute('href')?.startsWith('../CONTRIBUTING.md'))!;
+    const a = [...article.querySelectorAll('a')].find((x) => x.getAttribute('href') === '../CONTRIBUTING.md#what-not-to-contribute')!;
     expect(a).toBeTruthy();
     a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(opens).toHaveLength(1);

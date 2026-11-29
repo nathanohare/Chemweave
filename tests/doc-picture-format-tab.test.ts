@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The Document's Picture Format tab, as Word's (S84; Nate, F8b item 4): its Adjust group holds
+// The Document's Picture Format tab, as Word's (S84; the maintainer, F8b item 4): its Adjust group holds
 // what the Picture Format window had behind one button (Remove Background, Corrections, Color,
 // Transparency, Reset Picture), Size holds Crop, and the Insert tab's Picture Format button is gone.
 import { readFileSync } from 'node:fs';

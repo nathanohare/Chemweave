@@ -164,7 +164,7 @@ describe('the typing box', () => {
     expect(b.runs).toEqual([{ text: 'aZ', bold: true }, { text: 'b' }]);
   });
 
-  // F3 Needs Nate 9: the box is drawn again after every change, so the browser's own Undo can't
+  // F3 Needs Owner 9: the box is drawn again after every change, so the browser's own Undo can't
   // take typing back; the box has its own, as the sheet's cell editor and a note's box use it
   it('Ctrl+Z and Ctrl+Y in the box take back and bring again typing and a look, step by step', () => {
     const b = box();

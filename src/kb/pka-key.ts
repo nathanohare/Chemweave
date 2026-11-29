@@ -1,7 +1,7 @@
 // The Knowledge Base's Key pKa Values: about 120 compounds an organic chemist reaches for, one per
 // functional group or reagent, in water and in DMSO side by side, grouped by the kind of acid. Each
 // structure is drawn with the hydrogen that comes off shown explicitly. Every value names the paper
-// it comes from (Nate, 2026-11-16: no value without a reference); most come from the same checked
+// it comes from (maintainer, 2026-11-16: no value without a reference); most come from the same checked
 // compilations as the pKa Values table (Bordwell's DMSO table as compiled by Reich, Williams'
 // water compilation), the rest from original papers checked against their text. Data in
 // src/kb/pka-key.json, drawings in src/kb/pka-key-pics.json (build kit: the project's

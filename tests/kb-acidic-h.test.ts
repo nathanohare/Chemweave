@@ -1,4 +1,4 @@
-// The hydrogen each pKa belongs to, drawn on its own bond in red (Nate's pick B, 2026-11-16): which
+// The hydrogen each pKa belongs to, drawn on its own bond in red (the maintainer's pick B, 2026-11-16): which
 // atom carries it (scripts/kb/build-pka-acidic.mjs), and how the drawing shows it.
 
 import { describe, expect, it } from 'vitest';

@@ -1,7 +1,7 @@
 // Makes the icon that SI project files (.chemsi) show in Explorer, Finder and Linux file managers,
 // in every size those need.
 //
-// The drawing is the Chem SI Assistant's app icon (Nate's design, from the retired
+// The drawing is the Chem SI Assistant's app icon (the maintainer's design, from the retired
 // nathanohare/chem-si-assistant program, also GPL v3): a page with a structure, a spectrum and
 // colored index tabs on a navy tile. Its master is src-tauri/icons/chemsi.svg. Drawn at 16, 24
 // and 32 pixels it blurs, so those three sizes are the same drawing laid on the pixel grid by hand

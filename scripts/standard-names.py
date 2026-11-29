@@ -233,7 +233,7 @@ def fix_ts(src: str) -> str:
     return new
 
 
-# lines left as written: the one-key atom and bond keys stay "Hotkeys" (Nate, row 66)
+# lines left as written: the one-key atom and bond keys stay "Hotkeys" (maintainer, row 66)
 KEEP_LINES = ("['Hotkeys', 'Change the atom or bond pointed at']",)
 
 

@@ -178,7 +178,7 @@ describe('header and footer', () => {
     d.attach();
     d.addSlide('title-content');
     expect(d.slides).toHaveLength(2);
-    const m = { ...d.master, footer: 'Smith group', dateOn: true, dateFormat: 'datetime3' as const };
+    const m = { ...d.master, footer: 'Example Lab', dateOn: true, dateFormat: 'datetime3' as const };
     d.setHeaderFooter(m, { number: true, footer: true, date: true });
     expect(showsDate(d.master, 'title-content')).toBe(true);
     expect(showsFooter(d.master, 'title-content')).toBe(true);
@@ -199,7 +199,7 @@ describe('header and footer', () => {
     const d = Deck.blank(host);
     d.attach();
     d.addSlide('title-content');
-    d.setHeaderFooter({ ...d.master, footer: 'Smith group', dateFormat: 'datetime2' }, { number: true, footer: true, date: true });
+    d.setHeaderFooter({ ...d.master, footer: 'Example Lab', dateFormat: 'datetime2' }, { number: true, footer: true, date: true });
     d.setHeaderFooter(d.master, { number: false, footer: true, date: false }, [1]);
     const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ layout: s.layout, doc: d.docOf(i), notes: s.notes, hf: s.hf })) }, opts);
     const files = unzipSync(bytes);

@@ -1,4 +1,4 @@
-// The controls nobody can do without stay reachable (Nate, 2026-11-26): at any window size they may
+// The controls nobody can do without stay reachable (maintainer, 2026-11-26): at any window size they may
 // get smaller (a button down to its picture, the file tabs onto a line of their own), but they are
 // never squeezed to nothing, covered by something else or pushed off the window. Used by
 // scripts/smoke.mjs, in every kind of tab, with the menu bar and with the menus in the File tab, in

@@ -16,7 +16,7 @@ describe('the checker', () => {
       'Rotate the selection 90° clockwise',
       'Snap to Objects',
       'Turn on AutoSave', // "turn on" is Office's word for a setting, not a rotation
-      'Next turn: Nate', // and "turn" for a turn in a sequence is fine
+      'Next turn: Robin', // and "turn" for a turn in a sequence is fine
       'Selected structures: 3',
       'Colors and palettes',
       'Center on Page',

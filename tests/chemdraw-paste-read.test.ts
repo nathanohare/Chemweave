@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// A drawing from ChemDraw keeps how it looked (Nate, 2026-11-03: paste must be lossless): ring
+// A drawing from ChemDraw keeps how it looked (maintainer, 2026-11-03: paste must be lossless): ring
 // fills, bold labels, right-justified phosphines (Cy₃P), and the layers of crossing bonds. The test
 // drawing is our own, as ChemDraw 25 saved it (tests/fixtures/chemdraw-clipboard/README.md).
 

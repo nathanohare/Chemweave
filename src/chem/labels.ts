@@ -269,7 +269,7 @@ export type LabelMarks = string;
  * `supDigits`: the label's own choice for the numbers after R groups and abbreviations (R1, Ar2),
  * true raised, false on the line, undefined by the setting (R numbers only). A label's own "on the
  * line" wins over Settings ▸ Drawing, so R1 written flat in a ChemDraw file shows and saves flat
- * (F7b-R13; Nate, 2026-11-23).
+ * (F7b-R13; the maintainer, 2026-11-23).
  */
 function tokenPieces(t: Token, supDigits?: boolean, marks?: LabelMarks): Piece[] {
   // Numbers after R groups and abbreviations (R1, Ar2) can be superscripts; element counts are subscripts.

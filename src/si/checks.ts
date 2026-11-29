@@ -175,7 +175,7 @@ export function hrmsSpecies(facts: MolFacts | null, value: Json): HrmsSpecies | 
  * Project setting: how a salt's ion is labeled when M is its charged piece and the adduct is plain
  * [M]⁺/[M]⁻. "piece" prints the adduct as it is ([M]⁺, M = the cation); "whole" prints it for M =
  * the whole salt with the other pieces taken off ([M−Br]⁺). Chemweave's default, when the project
- * doesn't say, is "whole" (Nate, 2026-11-23); SI Assistant's is "piece", so Chemweave writes the
+ * doesn't say, is "whole" (maintainer, 2026-11-23); SI Assistant's is "piece", so Chemweave writes the
  * choice into project.json whenever it is made.
  */
 export const SALT_LABEL_KEY = 'hrms_salt_ion_label';

@@ -479,7 +479,7 @@ export const FAMILIES = [
  * Each configuration was checked against PubChem's record for that enantiomer (the whole
  * InChIKey, stereo layer and all: PubChem's SMILES and RDKit read a phosphine's lone pair
  * differently, so P-stereogenic SMILES are compared by InChIKey, never by SMILES), a vendor's
- * catalog name, or the enantiomer in Nate's ligand inventory. PubChem keeps no axial stereo, so
+ * catalog name, or the enantiomer in the maintainer's ligand inventory. PubChem keeps no axial stereo, so
  * its record for a biaryl (BINAP, BINOL) stands for both enantiomers.
  */
 export const DRAWN = {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Live R/S and E/Z labels. The expected labels in "matches ChemDraw" are what ChemDraw 25 showed
-// for the same drawings (opened on Nate's computer, 2026-10-13).
+// for the same drawings (opened on the maintainer's computer, 2026-10-13).
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, BondDisplay } from '../src/model';
@@ -403,7 +403,7 @@ describe('where labels go', () => {
     return { doc, id };
   }
 
-  it("puts atom numbers where ChemDraw 25 put them (opened on Nate's computer, 2026-10-13)", () => {
+  it("puts atom numbers where ChemDraw 25 put them (opened on the maintainer's computer, 2026-10-13)", () => {
     const { doc, id } = threonine();
     const placer = new StereoPlacer(doc, W);
     // centre of each number relative to its atom, as ChemDraw saved them

@@ -19,11 +19,11 @@ const deps: DocxDeps = { async picture() { return null; }, async svgToPng() { re
 const look = { font: 'Calibri', size: 11 };
 const ins = (author: string) => revText({ kind: 'ins', author, date: '2026-10-22T10:00:00Z' });
 const del = (author: string) => revText({ kind: 'del', author, date: '2026-10-22T10:00:00Z' });
-const who = { author: 'Nate', date: '2026-10-22T10:00:00Z' };
+const who = { author: 'Robin', date: '2026-10-22T10:00:00Z' };
 
-/** "The old new yield" with "old " deleted by Nate and "new " inserted by Sam. */
+/** "The old new yield" with "old " deleted by Robin and "new " inserted by Sam. */
 function reviewed(): TextRun[] {
-  return [{ ...look, text: 'The ' }, { ...look, text: 'old ', rev: del('Nate') }, { ...look, text: 'new ', rev: ins('Sam') }, { ...look, text: 'yield' }];
+  return [{ ...look, text: 'The ' }, { ...look, text: 'old ', rev: del('Robin') }, { ...look, text: 'new ', rev: ins('Sam') }, { ...look, text: 'yield' }];
 }
 
 function docOf(runs: TextRun[]): DocText {
@@ -106,12 +106,12 @@ describe('formatting changes', () => {
     const runs = trackFormatting(before, rt.applyStyle(before, 0, 5, { italic: true }), 0, 5, who);
     const bytes = await writeDocx(docOf(runs), deps);
     const doc = strFromU8(unzipSync(bytes)['word/document.xml']);
-    expect(doc).toMatch(/<w:rPrChange w:id="\d+" w:author="Nate"/);
+    expect(doc).toMatch(/<w:rPrChange w:id="\d+" w:author="Robin"/);
     const { doc: back } = await readDocx(bytes);
     const r = back.runs.find((x) => x.fmt);
     expect(r?.text).toBe('crude');
     expect(r?.italic).toBe(true);
-    expect(parseFmt(r!.fmt)).toMatchObject({ author: 'Nate', date: '2026-10-22T10:00:00Z' });
+    expect(parseFmt(r!.fmt)).toMatchObject({ author: 'Robin', date: '2026-10-22T10:00:00Z' });
     expect(parseFmt(r!.fmt)?.old.italic).toBeUndefined();
     expect(rt.plainText(decide({ runs: back.runs, paras: back.paras }, false).runs)).toBe('crude product');
     expect(decide({ runs: back.runs, paras: back.paras }, false).runs.some((x) => x.italic)).toBe(false);
