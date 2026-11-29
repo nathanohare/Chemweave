@@ -408,4 +408,72 @@ describe('the chart pane', () => {
     expect(p.undos).toBe(2);
     expect(p.commits).toHaveLength(1);
   });
+
+  describe('its width grip tells the toolboxes at the corners to move clear', () => {
+    // (toolboxes.ts listens for 'chrome-moved' and places a corner toolbox left of the pane's edge)
+    let moves = 0;
+    const count = () => { moves++; };
+    beforeEach(() => {
+      moves = 0;
+      document.addEventListener('chrome-moved', count);
+      // (jsdom has no pointer capture; the pane is 400 px wide, ending at x = 1000)
+      (HTMLElement.prototype as unknown as { setPointerCapture: () => void }).setPointerCapture = () => {};
+    });
+    afterEach(() => { document.removeEventListener('chrome-moved', count); });
+    const grip = () => pane().querySelector<HTMLElement>('.cpane-grip')!;
+    const drag = (x: number, type = 'pointermove') => grip().dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientX: x }), { pointerId: 1 }));
+
+    it('during the drag (a frame at a time) and when it lets go', () => {
+      const p = page(newChartBox('column'));
+      openChartPane(p.b, () => {});
+      run();
+      const opened = moves;
+      expect(opened).toBeGreaterThan(0);
+      pane().getBoundingClientRect = () => new DOMRect(600, 0, 400, 500);
+      grip().dispatchEvent(Object.assign(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }), { pointerId: 1 }));
+      drag(500);
+      expect(pane().style.getPropertyValue('--cpane-w')).toBe('500px');
+      run();
+      expect(moves).toBe(opened + 1);
+      // many moves in one frame make one call
+      drag(450); drag(420); drag(400);
+      run();
+      expect(moves).toBe(opened + 2);
+      expect(pane().style.getPropertyValue('--cpane-w')).toBe('600px');
+      // letting go: the last width is told too, even with no move since the last frame
+      drag(380);
+      drag(380, 'pointerup');
+      run();
+      expect(moves).toBe(opened + 3);
+      // and a move after letting go changes nothing
+      drag(300);
+      expect(pane().style.getPropertyValue('--cpane-w')).toBe('620px');
+    });
+
+    it('when the width is reset to the usual one (double-click)', () => {
+      const p = page(newChartBox('column'));
+      openChartPane(p.b, () => {});
+      run();
+      const before = moves;
+      grip().dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      run();
+      expect(moves).toBe(before + 1);
+    });
+
+    it('when the pane opens at the width it was left at', async () => {
+      closeChartPane();
+      localStorage.setItem('chart.paneWidth', '520px');
+      vi.resetModules();
+      const fresh = await import('../src/ui/chart-editor');
+      document.body.innerHTML = '<main id="work"></main>';
+      moves = 0;
+      const p = page(newChartBox('column'));
+      fresh.openChartPane(p.b, () => {});
+      run();
+      expect(pane().style.getPropertyValue('--cpane-w')).toBe('520px');
+      expect(moves).toBeGreaterThan(0);
+      fresh.closeChartPane();
+      localStorage.removeItem('chart.paneWidth');
+    });
+  });
 });
