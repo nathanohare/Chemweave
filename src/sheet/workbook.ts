@@ -25,7 +25,7 @@ import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
 import { formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange } from './refs';
-import { CondFormat, CellLook, workOutLooks } from './conditional';
+import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
@@ -487,7 +487,12 @@ export class Sheet {
   sparklines: SparklineGroup[] = [];
   /** View: Page Layout or Page Break Preview, gridlines and headings shown or hidden (null: Normal, both shown). */
   viewOpts: SheetViewOpts | null = null;
-  private looks: { gen: number; rules: CondFormat[]; map: Map<number, CellLook> } | null = null;
+  /**
+   * Conditional formatting worked out: `map` for the cells in use (to `lastRow`, `lastCol`) and
+   * small ranges; `past`, when a rule marks empty cells on whole rows or columns, the empty cells
+   * past them as they are drawn (kept until the values change).
+   */
+  private looks: { gen: number; rules: CondFormat[]; map: Map<number, CellLook>; lastRow: number; lastCol: number; past: Map<number, CellLook | undefined> | null } | null = null;
   /** Goes up each time the values are worked out again (all of them, or only those an edit changed). */
   valuesGen = 0;
 
@@ -594,17 +599,46 @@ export class Sheet {
     return [...got].sort((a, b) => a[0] - b[0]);
   }
 
-  /** What conditional formatting does to a cell (worked out once per change of values or rules). */
+  /**
+   * What conditional formatting does to a cell (worked out once per change of values or rules).
+   * The empty cells past the cells in use are worked out as they are asked for (the cells drawn),
+   * so a rule on whole columns that marks empty cells shades them down to the end of the sheet.
+   */
   condLook(row: number, col: number): CellLook | undefined {
     if (!this.condFormats.length) return undefined;
     if (!this.looks || this.looks.gen !== this.valuesGen || this.looks.rules !== this.condFormats) {
-      const host = {
-        value: (r: number, c: number) => this.value(r, c),
-        formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
-      };
-      this.looks = { gen: this.valuesGen, rules: this.condFormats, map: workOutLooks(this.condFormats, host, Math.max(this.lastRow, this.lastDataRow), this.lastCol) };
+      const lastRow = Math.max(this.lastRow, this.lastDataRow), lastCol = this.lastCol;
+      this.looks = { gen: this.valuesGen, rules: this.condFormats, map: workOutLooks(this.condFormats, this.cfHost(), lastRow, lastCol), lastRow, lastCol, past: marksEmptyCellsPastUse(this.condFormats) ? new Map() : null };
     }
-    return this.looks.map.get(keyOf(row, col));
+    const k = keyOf(row, col);
+    const L = this.looks;
+    // (an empty cell past the cells in use, on a rule's whole rows or columns: one with only
+    // formatting of its own is still empty)
+    if (L.past && (row > L.lastRow || col > L.lastCol) && this.emptyAt(row, col)) {
+      if (L.past.has(k)) return L.past.get(k);
+      // (a long scroll down keeps only the latest cells drawn)
+      if (L.past.size > 50000) L.past.clear();
+      const look = emptyCellLook(this.condFormats, this.cfHost(), row, col);
+      L.past.set(k, look);
+      return look;
+    }
+    return L.map.get(k);
+  }
+
+  /** Whether a cell holds nothing (no input, structure or value; formatting of its own may be there). */
+  private emptyAt(row: number, col: number): boolean {
+    const c = this.cells.get(keyOf(row, col));
+    if (c?.input || c?.structure) return false;
+    const v = this.values.get(keyOf(row, col));
+    return v === undefined || v === null;
+  }
+
+  /** What conditional formatting reads of this sheet. */
+  private cfHost(): CfHost {
+    return {
+      value: (r: number, c: number) => this.value(r, c),
+      formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
+    };
   }
 
   /** The note or comment on a cell. */
@@ -922,11 +956,12 @@ export class Sheet {
   }
 
   /**
-   * Whole columns copied, put onto columns from a row down (the Format Painter clicked below the
-   * first row): the copied column's first row goes to that row, its second to the next and so on,
-   * the rest down to the end of the sheet taking the copied column's own formatting; the rows above
-   * keep theirs. Only the rows in use are visited: the column's own formatting changes,
-   * with the rows above held as they were, or (from far down) the rows below keep it as a block.
+   * Whole columns copied (from the top), put onto columns from a row down (the Format Painter
+   * clicked below the first row): each row from that one down takes the copied column's same row,
+   * so a header row's look stays at the top, and the rest down to the end of the sheet takes the
+   * copied column's own formatting; the rows above keep theirs. Only the rows in use are visited:
+   * the column's own formatting changes, with the rows above held as they were, or (from far down)
+   * the rows below keep it as a block.
    */
   pasteColumnsFrom(row: number, col: number, block: CellBlock): void {
     const n = MAX_ROWS - row;
@@ -934,7 +969,7 @@ export class Sheet {
       const C = col + j;
       const next = block.colStyles?.[j];
       const below: Range = { r1: row, c1: C, r2: MAX_ROWS - 1, c2: C };
-      const cells = block.cells.slice(0, n).map((line) => [line[j]]);
+      const cells = block.cells.slice(row, row + n).map((line) => [line[j]]);
       // the rows above stay as they look (the fewer rows of the two are kept as a block)
       const fromTop = row <= MAX_ROWS / 2;
       if (fromTop && JSON.stringify(next) !== JSON.stringify(this.colStyles.get(C))) {
@@ -951,7 +986,8 @@ export class Sheet {
       }
       this.paste({ row, col: C }, { rows: n, cols: 1, cells, origin: null }, 'formats');
       if (!fromTop) for (const part of this.unstyledRows(below)) this.setRangeStyle(part, next ?? this.wb.normalStyle);
-      this.layBlocks(block.blocks?.filter((b) => b.range.c1 <= j && b.range.c2 >= j).map((b) => ({ ...b, range: { ...b.range, c1: 0, c2: 0 } })), { row, col: C }, below);
+      // (the copied blocks stay on their own rows, as far as they reach below the row)
+      this.layBlocks(block.blocks?.filter((b) => b.range.c1 <= j && b.range.c2 >= j).map((b) => ({ ...b, range: { ...b.range, c1: 0, c2: 0 } })), { row: 0, col: C }, below);
     }
   }
 

@@ -10,7 +10,7 @@ import { leastSquares } from '../src/sheet/stats';
 import { newValidation, passes, listItems, invalidCells, readDate } from '../src/sheet/validation';
 import { histogram, boxStats, boxGroups } from '../src/sheet/chart-stats';
 import { autoBins } from '../src/sheet/analysis-tools';
-import { workOutLooks, newCondFormat, type CfHost } from '../src/sheet/conditional';
+import { workOutLooks, emptyCellLook, newCondFormat, type CfHost } from '../src/sheet/conditional';
 import { resolveSource, chartOfColumns } from '../src/sheet/dashboard';
 import { fitPoints } from '../src/sheet/fit';
 import { modelNames, solve, type SolverModel, type Problem } from '../src/sheet/solver';
@@ -269,9 +269,13 @@ describe('conditional formatting', () => {
     expect(looks.get(keyOf(0, 3))?.fill).toBe('#ffc7ce');
     expect(looks.get(keyOf(9, 4))?.fill).toBe('#ffc7ce');
     expect(looks.has(keyOf(0, 0))).toBe(false);
-    // whole columns still stop at the cells in use
+    // a whole column: the cells in use are worked out at once (none is blank), and the empty cells
+    // past them as they are drawn, shaded down to the end of the sheet as in Excel
     const whole = newCondFormat([r(0, 0, 1048575, 0)], { kind: 'blank', look: { fill: '#ffc7ce' } });
     expect(workOutLooks([whole], host(vals), 4, 2).size).toBe(0);
+    expect(emptyCellLook([whole], host(vals), 5, 0)?.fill).toBe('#ffc7ce');
+    expect(emptyCellLook([whole], host(vals), 1048575, 0)?.fill).toBe('#ffc7ce');
+    expect(emptyCellLook([whole], host(vals), 1048575, 1)).toBeUndefined();
   });
 });
 
@@ -308,9 +312,12 @@ describe('Cell Value rules and empty cells', () => {
     const counting: CfHost = { value: (row, col) => { reads++; return vals[keyOf(row, col)] ?? null; }, formulaAt: () => null };
     workOutLooks([newCondFormat([r(0, 0, 99, 99)], { kind: 'cells', op: 'gt', value: 5, look })], counting, 2, 0);
     expect(reads).toBe(3);
-    // whole columns still stop at the cells in use
+    // a whole column: the cells in use at once, and the empty cells past them (as 0, not 50) down to the end of the sheet
     const whole = newCondFormat([r(0, 0, 1048575, 0)], { kind: 'cells', op: 'ne', value: 50, look });
     expect([...lookup(whole).keys()].sort((x, y) => x - y)).toEqual([keyOf(1, 0), keyOf(2, 0)]);
+    expect(emptyCellLook([whole], host(vals), 1048575, 0)?.fill).toBe('#ffc7ce');
+    const wholeGt = newCondFormat([r(0, 0, 1048575, 0)], { kind: 'cells', op: 'gt', value: 20, look });
+    expect(emptyCellLook([wholeGt], host(vals), 1048575, 0)).toBeUndefined();
   });
 });
 

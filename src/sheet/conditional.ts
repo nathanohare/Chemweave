@@ -183,15 +183,19 @@ const truthy = (v: Value): boolean => v === true || (typeof v === 'number' && v 
 const EMPTY_CELLS_CHEAP = 200000;
 const EMPTY_CELLS_FORMULA = 10000;
 
+/** Whether workOutLooks cuts a range to the cells in use (see cellsOf). */
+const cutToUse = (r: Range, empties: number): boolean => !empties || r.r2 >= MAX_ROWS - 1 || r.c2 >= MAX_COLS - 1 || (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) > empties;
+
 /**
  * The cells of a list of ranges, cut to the cells in use. With `empties` (the most cells, for a
  * rule that can mark an empty cell), a range given cell by cell (A1:E10, not whole rows or
- * columns) no larger than that is taken whole, so its empty cells past the last one in use count too.
+ * columns) no larger than that is taken whole, so its empty cells past the last one in use count
+ * too. (The empty cells past the cut, on whole rows and columns, are emptyCellLook's.)
  */
 function* cellsOf(ranges: Range[], lastRow: number, lastCol: number, empties = 0): Generator<[number, number]> {
   const seen = new Set<number>();
   for (const r of ranges) {
-    const whole = !empties || r.r2 >= MAX_ROWS - 1 || r.c2 >= MAX_COLS - 1 || (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) > empties;
+    const whole = cutToUse(r, empties);
     const r2 = whole ? Math.min(r.r2, lastRow) : r.r2, c2 = whole ? Math.min(r.c2, lastCol) : r.c2;
     for (let row = r.r1; row <= r2; row++) {
       for (let col = r.c1; col <= c2; col++) {
@@ -205,16 +209,64 @@ function* cellsOf(ranges: Range[], lastRow: number, lastCol: number, empties = 0
 }
 
 /**
+ * The look a rule gives every empty cell alike, or null when it gives an empty cell none (or, for
+ * a formula rule, when that depends on the cell): Empty Cells, "does not contain" and a Cell Value
+ * rule an empty cell passes (an empty cell counts as 0).
+ */
+export function emptyCellLookOf(rule: CfRule): CfLook | null {
+  switch (rule.kind) {
+    case 'blank': return rule.not ? null : rule.look;
+    case 'text': return rule.op === 'notContains' && rule.text !== '' ? rule.look : null;
+    case 'cells': return passesOp(null, rule.op, rule.value, rule.value2) ? rule.look : null;
+    default: return null;
+  }
+}
+
+/**
+ * Whether some rule can mark empty cells on a range workOutLooks cuts to the cells in use (whole
+ * rows and columns, and very large ranges): then the empty cells past them are emptyCellLook's.
+ */
+export function marksEmptyCellsPastUse(rules: CondFormat[]): boolean {
+  return rules.some((cf) => (cf.rule.kind === 'formula' ? cf.ranges.some((r) => cutToUse(r, EMPTY_CELLS_FORMULA)) : emptyCellLookOf(cf.rule) && cf.ranges.some((r) => cutToUse(r, EMPTY_CELLS_CHEAP))));
+}
+
+/**
+ * What the rules do to an empty cell past the cells in use (its row past `lastRow` or its column
+ * past `lastCol`), as workOutLooks would if it went on to the end of the sheet: so a rule on whole
+ * columns shades the empty cells all the way down, as in Excel, while only the cells drawn are
+ * worked out (a formula rule's formula too, for each cell drawn).
+ */
+export function emptyCellLook(rules: CondFormat[], host: CfHost, row: number, col: number): CellLook | undefined {
+  let out: CellLook | undefined;
+  for (const cf of rules) {
+    if (!cf.ranges.some((r) => inRange(r, row, col))) continue;
+    const rule = cf.rule;
+    let look: CellLook | null;
+    if (rule.kind === 'formula') {
+      const home = { row: Math.min(...cf.ranges.map((r) => r.r1)), col: Math.min(...cf.ranges.map((r) => r.c1)) };
+      look = truthy(host.formulaAt(rule.formula, home, row, col)) ? rule.look : null;
+    } else look = emptyCellLookOf(rule);
+    if (!look) continue;
+    // earlier rules win where both set the same thing, as in workOutLooks
+    const merged: CellLook = { ...look };
+    if (out) for (const [name, v] of Object.entries(out)) if (v !== undefined) (merged as Record<string, unknown>)[name] = v;
+    out = merged;
+    if (cf.stop) break;
+  }
+  return out;
+}
+
+/**
  * What every rule does to every cell, worked out once for the sheet's values. Keyed by cell.
- * `lastRow` and `lastCol` bound the cells in use (rules on whole columns stop there).
+ * `lastRow` and `lastCol` bound the cells in use (rules on whole columns stop there; the empty
+ * cells past them are emptyCellLook's).
  */
 export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number, lastCol: number): Map<number, CellLook> {
   const out = new Map<number, CellLook>();
   const stopped = new Set<number>();
   for (const cf of rules) {
     const rule0 = cf.rule;
-    const empties = (rule0.kind === 'blank' && !rule0.not) || (rule0.kind === 'text' && rule0.op === 'notContains' && rule0.text !== '') || (rule0.kind === 'cells' && passesOp(null, rule0.op, rule0.value, rule0.value2)) ? EMPTY_CELLS_CHEAP
-      : rule0.kind === 'formula' ? EMPTY_CELLS_FORMULA : 0;
+    const empties = emptyCellLookOf(rule0) ? EMPTY_CELLS_CHEAP : rule0.kind === 'formula' ? EMPTY_CELLS_FORMULA : 0;
     const cells = [...cellsOf(cf.ranges, lastRow, lastCol, empties)];
     if (!cells.length) continue;
     const values = cells.map(([r, c]) => host.value(r, c));
