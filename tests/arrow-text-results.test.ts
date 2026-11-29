@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Reaction arrow text, round two (Nate's feature request I.1-I.4): each side's alignment set for
+// Reaction arrow text, round two (the maintainer's feature request I.1-I.4): each side's alignment set for
 // one arrow, numbered lists of steps lined up on the left, the Results line (yield, ee) under the
 // text below, and text guides only on plain reaction arrows unless turned on.
 
@@ -155,7 +155,7 @@ describe('the Results line', () => {
 });
 
 describe('the Results line with no text below the arrow', () => {
-  // Nate's report (2026-11-24): a yield with no conditions under the arrow sat on the arrow. It
+  // The maintainer's report (2026-11-24): a yield with no conditions under the arrow sat on the arrow. It
   // keeps at least one line of the text below the arrow clear of it (single spacing, 1.15 times
   // the size), or the distance set in Settings > Schemes or the drawing style.
   const lowered = (doc: Doc, m = plainMeasure(doc)) => {

@@ -49,7 +49,7 @@ export function editorGuidesHooks(editor: GuidesEditor, o: { canvas(): boolean; 
   };
 }
 
-/** The name of the Guides toolbox's snapping check box (Nate's C10 wording). */
+/** The name of the Guides toolbox's snapping check box (the maintainer's C10 wording). */
 export const SNAP_TO_OBJECTS = 'Snap to Objects';
 
 const SNAP_LABEL: Record<GuideSnap, [string, string]> = {
@@ -150,7 +150,7 @@ export function buildGuidesToolbox(body: HTMLElement, vertical: boolean, h: Guid
   const minor = field('Minor', 'minor');
   body.append(ticks);
 
-  // Snap to Objects (Nate's C10, 2026-11-22: a checkable command, no "Toggle"): onto the guides and their ticks
+  // Snap to Objects (the maintainer's C10, 2026-11-22: a checkable command, no "Toggle"): onto the guides and their ticks
   const snapRow = d.createElement('label');
   snapRow.className = 'gt-row gt-check';
   const box = d.createElement('input');

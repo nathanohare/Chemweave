@@ -1,5 +1,5 @@
 // The front matter's layout choices that Chemweave gives more control over than SI Assistant's
-// one-value settings (Nate's SI report 2026-11-23, item 3):
+// one-value settings (the maintainer's SI report 2026-11-23, item 3):
 //
 // - the cover page's spacing: SI Assistant keeps one factor (cover.spacing: 1, 2 or 3 times
 //   the standard gaps); Chemweave also keeps each gap in points (cover.gaps), and writes the

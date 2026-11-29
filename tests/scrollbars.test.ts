@@ -62,7 +62,7 @@ describe('scrolling stops at the edge', () => {
   });
 });
 
-// Presentation (Nate's findings of 2026-11-23, Presentation 3): a slide scrolls only to its edges
+// Presentation (the maintainer's findings of 2026-11-23, Presentation 3): a slide scrolls only to its edges
 // and a 16 px band past them, and stays in the middle of the window while it fits.
 describe('a slide held tight', () => {
   // a 960 × 540 point slide (16:9) with a 16 px band
@@ -107,7 +107,7 @@ describe('a slide held tight', () => {
   });
 });
 
-// Scroll between slides (Settings ▸ Navigation, Nate's pick 1A of 2026-11-23): PowerPoint's
+// Scroll between slides (Settings ▸ Navigation, the maintainer's pick 1A of 2026-11-23): PowerPoint's
 // Normal view, where the wheel past a slide's edge goes to the next or previous slide.
 describe('scrolling past a slide', () => {
   it('goes one slide on for a notch of the wheel, and back for one the other way', () => {

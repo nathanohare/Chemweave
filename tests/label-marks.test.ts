@@ -45,7 +45,7 @@ describe('label marks', () => {
     expect(up('NR2')).toEqual([]);
     expect(up('PR3')).toEqual([]);
     expect(up('OR2')).toEqual(['2']);
-    // a file that wrote R1 on the line wins over the setting (F7b-R13; Nate, 2026-11-23)
+    // a file that wrote R1 on the line wins over the setting (F7b-R13; the maintainer, 2026-11-23)
     expect(labelLook({ label: 'R1', supDigits: false }).supDigits).toBe(false);
     expect(up('R1', false)).toEqual([]);
     expect(labelLook({ label: 'R1' }).supDigits).toBeUndefined();

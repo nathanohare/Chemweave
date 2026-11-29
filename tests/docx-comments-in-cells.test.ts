@@ -14,7 +14,7 @@ const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
 const deps: DocxDeps = { async picture() { return null; } };
 const u8 = (s: string) => new Uint8Array(strToU8(s));
 const rels = (list: [string, string, string][]) => `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([id, type, target]) => `<Relationship Id="${id}" Type="${type}" Target="${target}"/>`).join('')}</Relationships>`;
-const comment = (id: number, text: string) => `<w:comment w:id="${id}" w:author="Nate" w:date="2026-10-14T16:00:00Z"><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:comment>`;
+const comment = (id: number, text: string) => `<w:comment w:id="${id}" w:author="Robin" w:date="2026-10-14T16:00:00Z"><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:comment>`;
 const MOVED = 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.';
 
 function wordFile(body: string, footnotes = ''): Uint8Array {

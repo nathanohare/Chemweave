@@ -1,4 +1,4 @@
-// The cover page's gaps in points and the table of contents' switches (Nate's SI report
+// The cover page's gaps in points and the table of contents' switches (the maintainer's SI report
 // 2026-11-23, item 3), and the dashboard's columns (item 6): kept beside SI Assistant's one spacing and one depth, which are written
 // as the nearest value; SI Assistant's own later change wins over values set before it.
 import { beforeAll, describe, expect, it } from 'vitest';

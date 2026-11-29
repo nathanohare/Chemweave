@@ -5,7 +5,7 @@
 export const DEFAULT_COL_W = 64;
 /**
  * A row's height when nothing sets it: 22 px (16.5 pt), a little taller than Excel's 20 px so
- * subscripts (K₂CO₃, Pd(PPh₃)₄) aren't cut off at the bottom of the cell (Nate, 2026-11-21).
+ * subscripts (K₂CO₃, Pd(PPh₃)₄) aren't cut off at the bottom of the cell (maintainer, 2026-11-21).
  * Saved to Excel as the sheet's default row height, so the rows are the same height there.
  */
 export const DEFAULT_ROW_H = 22;

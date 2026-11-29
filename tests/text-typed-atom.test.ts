@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Nate (2026-11-06): "N" typed with the Text tool on empty canvas stayed text; set to Chemical it
+// The maintainer (2026-11-06): "N" typed with the Text tool on empty canvas stayed text; set to Chemical it
 // read as NH3 (hydrogens that were never shown) under a dotted "read as chemistry" line that
 // looked like a lone pair, and the benzene ring tool on it drew a ring around it instead of
 // making pyridine. An atom, a one-atom formula or a group typed on its own now becomes an atom

@@ -1,4 +1,4 @@
-// Raise Charge Digits (F8a; Nate's answer to F2 Needs Nate "formula charges"): formula style lowers
+// Raise Charge Digits (F8a; the maintainer's answer to F2 Needs Owner "formula charges"): formula style lowers
 // every number, as ChemDraw does, so Fe3+ shows as Fe₃⁺ and SO42- as SO₄₂⁻; text alone can't always
 // tell a count from a charge. This command, run on selected text, raises the charge's digits before
 // a final + or − sign the way chemists write the ion (Fe³⁺, SO₄²⁻), and the sign with them.

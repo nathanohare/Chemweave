@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Fixes from Nate's Nov 6 list: a radical dot drawn by Draw Next Intermediate lands clear of a
+// Fixes from the maintainer's Nov 6 list: a radical dot drawn by Draw Next Intermediate lands clear of a
 // label that moved (the Cl of a homolysis), a curved arrow's end dragged onto an atom keeps the
 // curve it had (not an S), the ring tool's preview shows the double bonds it will draw, dragging
 // the end of a bond keeps its length (Alt: any length; Shift: straight across or down), and an

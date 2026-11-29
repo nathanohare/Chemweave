@@ -423,7 +423,7 @@ export function aromaticBondInRing(doc: Doc, bondId: number): boolean {
 
 /**
  * The 1½ bonds among these that can only be single. ChemDraw draws a 1½ bond with no ring circle
- * as a plain line, and some files have them where no aromatic ring can be (Nate's 2026-11-16
+ * as a plain line, and some files have them where no aromatic ring can be (the maintainer's 2026-11-16
  * pyranose: the ring and its OH, OMe and anomeric bonds, all Order="1.5"). A 1½ bond is read as
  * single when it is in no ring of 1½ bonds, or when its ring system has no Kekulé structure
  * (its carbons can't each get a double bond). The drawing is not changed, so it saves as it came.

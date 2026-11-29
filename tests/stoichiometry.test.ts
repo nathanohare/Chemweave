@@ -51,7 +51,7 @@ describe('purity and solutions (G4-15)', () => {
   });
 });
 
-describe('no green metrics (Nate, 2026-11-28)', () => {
+describe('no green metrics (maintainer, 2026-11-28)', () => {
   it('has the yield under the table, and no E-factor, PMI or atom economy', () => {
     const wb = stoichiometryBook([
       { role: 'Starting material', name: 'benzaldehyde', formula: 'C7H6O', mw: 106.12 },

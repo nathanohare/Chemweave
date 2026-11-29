@@ -103,7 +103,7 @@ button { transition: background-color var(--m-short), border-color var(--m-short
 body:not(.mode-window) .rb-glide { background: var(--accent); border-radius: 0; }
 .rb-glide-on [role='tab'] { position: relative; z-index: 1; }
 .rb-tabs [role='tab'].rb-gliding { background: transparent !important; box-shadow: none !important; }
-/* check boxes (Nate, 2026-11-26): an outlined box when clear; filled with the mode's accent when ticked,
+/* check boxes (maintainer, 2026-11-26): an outlined box when clear; filled with the mode's accent when ticked,
    its white check mark drawn in from the left (Toggle: a quarter faster than Standard). :where() keeps
    the box's size and place under any control's own styles; the ticked look outranks a control's plain
    background, so ticked and clear always look different */
@@ -2578,7 +2578,7 @@ body.split-drawing #split-name { color: var(--text); }
 #split-handle { position: absolute; left: -4px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 6; }
 body.split-flip #split-handle { left: auto; right: -4px; }
 #split-handle:hover, #split-handle.dragging, #split-handle:focus-visible { background: color-mix(in srgb, var(--accent) 35%, transparent); outline: none; }
-/* the tab beside the one being worked on: shaded halfway between an active and an inactive tab (Nate, 2026-11-26) */
+/* the tab beside the one being worked on: shaded halfway between an active and an inactive tab (maintainer, 2026-11-26) */
 .tab.tab-beside { background: color-mix(in srgb, var(--panel) 50%, transparent); }
 header .tab.tab-beside { background: color-mix(in srgb, var(--bg) 50%, transparent); border-color: color-mix(in srgb, var(--line) 50%, transparent); }
 body.mode-window header .tab.tab-beside { background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.25); }
@@ -4447,7 +4447,7 @@ body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode) #side-content > :is
 header, footer { background: var(--chrome); }
 .ribbon.tabbed, .doc-ribbon { background: var(--chrome); border-bottom: 0; }
 body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
-/* (review round 2, item 24, Nate's pick A) the panel runs the window's full width and meets the page
+/* (review round 2, item 24, the maintainer's pick A) the panel runs the window's full width and meets the page
    directly: no band of the chrome tone under or beside it, only its shadow (kept above the page) */
 .ribbon.tabbed > .rb-panel:not([hidden]), .doc-ribbon > .rb-panel:not([hidden]) { position: relative; z-index: 2; margin: 0; background: var(--rb-surface); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: var(--rb-shadow); }
 .ribbon.tabbed > .rb-panel .rb-group, .doc-ribbon > .rb-panel .rb-group { background: transparent; }
@@ -4596,7 +4596,7 @@ dialog.hotkeys:not([data-view="board"]) .hk-board { display: none; }
 .smart-pane .sp-struct { flex: none; width: 24px; height: 22px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
 .smart-pane .sp-struct[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .smart-pane .sp-holder { flex: 1; min-width: 0; text-align: left; padding: 2px 4px; border: 1px dashed var(--accent); border-radius: var(--r-control); background: none; color: var(--accent); font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* compact (Nate, choice 1): the layouts in the title row, steps' fields side by side; docked, it sits in its toolbox */
+/* compact (maintainer, choice 1): the layouts in the title row, steps' fields side by side; docked, it sits in its toolbox */
 .smart-pane { width: 304px; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 4px 6px 6px; }
 .smart-pane .sp-head { gap: 4px; font-size: var(--fs-sm); }
 .smart-pane .sp-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: move; user-select: none; }

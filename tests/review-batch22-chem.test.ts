@@ -211,7 +211,7 @@ describe('Stoichiometry Table (F419, F420)', () => {
     wb.edit('conc', () => { sh.setInput(1, 9, '0.5'); });
     expect(Number(sh.value(1, 10))).toBeCloseTo(4000, 6);
   });
-  it('has no E-factor or PMI (Nate, 2026-11-28: the green metrics are taken off)', () => {
+  it('has no E-factor or PMI (maintainer, 2026-11-28: the green metrics are taken off)', () => {
     const sh = book().sheets[0];
     const used = sh.usedRange()!;
     for (let r = 0; r <= used.r2; r++) for (let c = 0; c <= used.c2; c++) expect(String(sh.value(r, c) ?? '')).not.toMatch(/E-factor|PMI|green metrics/i);

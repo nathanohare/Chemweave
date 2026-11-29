@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Atom labels' own font and size, structure by structure (Nate, 2026-11-05): set with atoms
+// Atom labels' own font and size, structure by structure (maintainer, 2026-11-05): set with atoms
 // picked (Home ▸ Font, Style panel ▸ Label font and Label size), kept from a ChemDraw file whose
 // labels are in another font than the drawing's, and saved back to ChemDraw in that font.
 

@@ -9,7 +9,7 @@ import { freeSpot } from '../src/ui/slide-comments';
 const actions = (): ThreadActions => ({ edit: vi.fn(), reply: vi.fn(), removeReply: vi.fn(), resolve: vi.fn(), remove: vi.fn(), focus: vi.fn(), cancelNew: vi.fn() });
 
 function typeAndEscape(text: string, typed: string, a: ThreadActions): void {
-  const card = threadCard({ id: 1, author: 'Nate', date: '', text }, { active: true, editing: true, actions: a });
+  const card = threadCard({ id: 1, author: 'Robin', date: '', text }, { active: true, editing: true, actions: a });
   const ta = card.querySelector('textarea')!;
   ta.value = typed;
   ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -40,7 +40,7 @@ describe('rich comment box (Word and PowerPoint comments)', () => {
   // review R01: Shift+Enter is a new line in the shared rich text box; Enter saves
   it('Shift+Enter starts a new line, and Enter saves the comment on two lines', () => {
     const a = actions();
-    const card = threadCard({ id: 1, author: 'Nate', date: '', text: 'ab' }, { active: true, editing: true, actions: a, rich: true });
+    const card = threadCard({ id: 1, author: 'Robin', date: '', text: 'ab' }, { active: true, editing: true, actions: a, rich: true });
     document.body.append(card);
     const box = card.querySelector<HTMLElement>('.cmt-rich')!;
     box.tabIndex = 0;

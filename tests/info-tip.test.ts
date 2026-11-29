@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// UI rule 2 (Nate, 2026-11-02): help text sits behind an "i" beside its header, never on a line
+// UI rule 2 (maintainer, 2026-11-02): help text sits behind an "i" beside its header, never on a line
 // of its own.
 import { describe, expect, it, vi } from 'vitest';
 import { addInfo, foldIntoInfo, infoFromAttrs, setInfo } from '../src/ui/info-tip';

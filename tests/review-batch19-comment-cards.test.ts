@@ -33,7 +33,7 @@ describe('F688: looks after an emoji', () => {
 describe('F689: an empty reply box that loses focus goes away', () => {
   it('takes the box out, brings the buttons back, and a new Reply makes one box', () => {
     const a = actions();
-    const card = threadCard({ id: 1, author: 'Nate', date: '', text: 'Check this' }, { active: true, editing: false, actions: a });
+    const card = threadCard({ id: 1, author: 'Robin', date: '', text: 'Check this' }, { active: true, editing: false, actions: a });
     document.body.replaceChildren(card);
     const reply = () => [...card.querySelectorAll<HTMLButtonElement>('.cmt-bar button')].find((b) => b.textContent === 'Reply')!;
     const bar = card.querySelector<HTMLElement>('.cmt-bar')!;

@@ -140,7 +140,7 @@ async function onCompound(lock = true) {
   return { f, j, p, mode, c, said };
 }
 const partInputs = (): HTMLInputElement[] => [...document.querySelectorAll<HTMLInputElement>('.si-page .si-parts input')];
-const takeOver = (f: { files: Map<string, Uint8Array> }): void => { f.files.set('.lock', new TextEncoder().encode('{"user": "Lauren", "computer": "PC2", "opened_at": "", "session": "other"}')); };
+const takeOver = (f: { files: Map<string, Uint8Array> }): void => { f.files.set('.lock', new TextEncoder().encode('{"user": "Jordan", "computer": "PC2", "opened_at": "", "session": "other"}')); };
 
 describe('the lock is lost while the project is open', () => {
   it('the page shown is locked when the project turns read-only (window focus check)', async () => {
@@ -249,7 +249,7 @@ describe('the lock is found lost while the project is being read again', () => {
     p.onReadOnly = (m) => said.push(m);
     const c = p.compounds[0];
     // someone takes the project over in Chem SI Assistant
-    f.files.set('.lock', new TextEncoder().encode('{"user": "Lauren", "computer": "PC2", "opened_at": "", "session": "other"}'));
+    f.files.set('.lock', new TextEncoder().encode('{"user": "Jordan", "computer": "PC2", "opened_at": "", "session": "other"}'));
     f.ms = 5;
     // back in Chemweave: the person clicks Reload; the window's focus check finds the lock gone while the folder is read
     const reload = p.reload();

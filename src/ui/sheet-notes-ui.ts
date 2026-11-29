@@ -138,7 +138,7 @@ export class SheetNotes {
       return card;
     }
     // a rich text box: Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+= and Ctrl+Shift+= set bold, italic, underline,
-    // sub- and superscript, saved as the note's rich text in Excel (F3 Needs Nate 5, F8b)
+    // sub- and superscript, saved as the note's rich text in Excel (F3 Needs Owner 5, F8b)
     const ri = new RichInput();
     ri.setText(n.text, looksOf(n.text, noteRuns(n)));
     const ta = ri.el;

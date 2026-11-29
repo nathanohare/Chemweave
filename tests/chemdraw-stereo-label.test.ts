@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // A stereo label from ChemDraw's file stands, with a warning where the rules work out otherwise
-// (Nate, 2026-11-03: ChemDraw can't read his (3,4)-MDP label, so its (S) and our (R) differ).
+// (maintainer, 2026-11-03: ChemDraw can't read a (3,4)-MDP label, so its (S) and our (R) differ).
 
 import { describe, it, expect } from 'vitest';
 import { readCdxml } from '../src/io/cdxml';

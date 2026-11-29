@@ -9,7 +9,7 @@
 // by volume of the solution (mmol ÷ M), else a liquid's volume follows from its density.
 //
 // Under the table, the yield follows from the same numbers once the isolated mass is typed in.
-// There are no green metrics (E-factor, PMI, atom economy): Nate, 2026-11-03 and 2026-11-28, not
+// There are no green metrics (E-factor, PMI, atom economy): the maintainer, 2026-11-03 and 2026-11-28, not
 // wanted. Tables made before keep the rows they were saved with.
 
 import { Workbook } from '../sheet/workbook';

@@ -1,7 +1,7 @@
 // Exact simulation of coupled spin-1/2 spectra (1H observed; 19F, 31P, ... as weakly coupled
 // heteronuclei). Ported from Open-NMR's nmrsuite.spin (hamiltonian.py, simulate.py).
 //
-// Copyright (c) 2026, Open-NMR contributors (Lauren Rodriguez). BSD 3-Clause License, full text in
+// Copyright (c) 2026, Open-NMR contributors. BSD 3-Clause License, full text in
 // THIRD-PARTY-NOTICES.md. Ported from github.com/laurennicrodriguez/Open-NMR at commit 2149d6a.
 // Port and changes: Chemweave contributors, same licence for this file.
 //

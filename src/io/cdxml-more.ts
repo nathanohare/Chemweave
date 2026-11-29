@@ -179,7 +179,7 @@ export type BondZ = { z: number; at: string | null } | null;
  * One tag for a structure (its <fragment>) with the values its atoms or bonds may carry: 3-D depth
  * for atoms, a place among crossing bonds for bonds (with each one's own print, zPrint). One tag per
  * structure instead of one per atom and bond keeps a file of many 3-D structures small (F7b R09,
- * Nate: fine as long as ChemDraw still draws the file the same; it passes over tags it doesn't know).
+ * The maintainer: fine as long as ChemDraw still draws the file the same; it passes over tags it doesn't know).
  * `depths` and `zs` are in the order of the fragment's <n> and <b> children (null where one has
  * none). Each value is kept with its element's id and its own print (element and neighbours' ids for an
  * atom), and the whole with the structure's print (fragPrint), so on reading (fragMoreIn):
@@ -282,7 +282,7 @@ export function captionMoreIn(c: Caption, v: Record<string, unknown>, at: string
 /**
  * The print of a text as written: the characters of its runs (<s>) in order. A text's highlight
  * and language (marks) are used again only while ChemDraw shows the same characters, so text
- * edited or replaced there never gets them on the wrong letters (Nate, F8a item 8).
+ * edited or replaced there never gets them on the wrong letters (maintainer, F8a item 8).
  */
 /** A text's print as kept in the tag: a short hash of it and its length. */
 function textPrint(t: string): string {

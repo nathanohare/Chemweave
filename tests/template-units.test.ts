@@ -123,7 +123,7 @@ describe('SMILES typed into a cell', () => {
   it('is tried only for text with ring numbers, bonds or brackets', async () => {
     const { smilesCandidate, smilesPrefs } = await import('../src/sheet/smiles-cells');
     for (const t of ['COc1ccc(Br)cc1', 'C=O', 'OB(O)c1ccccc1', '[BH4-].[Na+]']) expect(smilesCandidate(t), t).toBe(true);
-    for (const t of ['toluene', '12.5', 'Notes on 1a', '=A1*2', "'C=O", 'CCO', 'NO-3-112', '3.76']) expect(smilesCandidate(t), t).toBe(false);
+    for (const t of ['toluene', '12.5', 'Notes on 1a', '=A1*2', "'C=O", 'CCO', 'AB-3-112', '3.76']) expect(smilesCandidate(t), t).toBe(false);
     smilesPrefs.draw = false;
     expect(smilesCandidate('C=O')).toBe(false);
     smilesPrefs.draw = true;

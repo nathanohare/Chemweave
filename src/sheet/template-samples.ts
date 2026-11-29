@@ -25,12 +25,12 @@ export const TEMPLATE_SAMPLES: Record<string, (wb: Workbook) => void> = {
     ['1a', '—', '', '—', 'Cs2CO3', 'dioxane', 0.2, 100, 24, 0, 0, '', '', 'no catalyst'],
   ]),
   'substrate-scope': (wb) => rows(wb.sheets[0], 1, 1, [
-    ['4-MeO', 187.04, '3a', 85, 94, '>20:1', 'NO-3-112', ''],
-    ['4-CF3', 225.01, '3b', 78, 92, '>20:1', 'NO-3-113', ''],
-    ['4-Cl', 191.45, '3c', 81, 95, '>20:1', 'NO-3-114', ''],
-    ['2-Me', 171.04, '3d', 64, 88, '15:1', 'NO-3-115', 'ortho: slower'],
-    ['3-pyridyl', 158.00, '3e', 52, 90, '>20:1', 'NO-3-118', ''],
-    ['2-naphthyl', 207.07, '3f', 88, 96, '>20:1', 'NO-3-120', ''],
+    ['4-MeO', 187.04, '3a', 85, 94, '>20:1', 'AB-3-112', ''],
+    ['4-CF3', 225.01, '3b', 78, 92, '>20:1', 'AB-3-113', ''],
+    ['4-Cl', 191.45, '3c', 81, 95, '>20:1', 'AB-3-114', ''],
+    ['2-Me', 171.04, '3d', 64, 88, '15:1', 'AB-3-115', 'ortho: slower'],
+    ['3-pyridyl', 158.00, '3e', 52, 90, '>20:1', 'AB-3-118', ''],
+    ['2-naphthyl', 207.07, '3f', 88, 96, '>20:1', 'AB-3-120', ''],
   ]),
   'plate-24': (wb) => plateMap(wb, 4, 6),
   'plate-96': (wb) => plateMap(wb, 8, 12),
@@ -45,11 +45,11 @@ export const TEMPLATE_SAMPLES: Record<string, (wb: Workbook) => void> = {
     ]);
   },
   'inventory': (wb) => rows(wb.sheets[0], 1, 0, [
-    ['Triethylamine', 'CCN(CC)CC', 101.19, 500, 'mL', 'Flammables cabinet', 'Flammable, corrosive', 'Sigma-Aldrich', 'T0886', '2026-08-04', '2026-08-11', 'NO', ''],
-    ['Palladium(II) acetate', 'CC(=O)O[Pd]OC(C)=O', 224.51, 1, 'g', 'Desiccator 2', 'Irritant', 'Strem', '46-1780', '2026-07-21', '2026-07-30', 'LR', ''],
-    ['Sodium borohydride', '[BH4-].[Na+]', 37.83, 25, 'g', 'Glove box', 'Water-reactive', 'Oakwood', '094138', '2026-06-02', '', 'NO', 'unopened'],
+    ['Triethylamine', 'CCN(CC)CC', 101.19, 500, 'mL', 'Flammables cabinet', 'Flammable, corrosive', 'Sigma-Aldrich', 'T0886', '2026-08-04', '2026-08-11', 'AB', ''],
+    ['Palladium(II) acetate', 'CC(=O)O[Pd]OC(C)=O', 224.51, 1, 'g', 'Desiccator 2', 'Irritant', 'Strem', '46-1780', '2026-07-21', '2026-07-30', 'CD', ''],
+    ['Sodium borohydride', '[BH4-].[Na+]', 37.83, 25, 'g', 'Glove box', 'Water-reactive', 'Oakwood', '094138', '2026-06-02', '', 'AB', 'unopened'],
     ['Dichloromethane', 'ClCCl', 84.93, 4, 'L', 'Solvent room', 'Toxic', 'Fisher', 'D37-4', '2026-09-15', '2026-09-15', 'Group', ''],
-    ['n-Butyllithium, 2.5 M', '[Li]CCCC', 64.06, 100, 'mL', 'Fridge 1', 'Pyrophoric', 'Sigma-Aldrich', '230707', '2026-10-01', '2026-10-03', 'LR', 'titrated 10-03'],
+    ['n-Butyllithium, 2.5 M', '[Li]CCCC', 64.06, 100, 'mL', 'Fridge 1', 'Pyrophoric', 'Sigma-Aldrich', '230707', '2026-10-01', '2026-10-03', 'CD', 'titrated 10-03'],
   ]),
   'stock-solution': (wb) => {
     const sh = wb.sheets[0];
@@ -59,11 +59,11 @@ export const TEMPLATE_SAMPLES: Record<string, (wb: Workbook) => void> = {
     for (const [r, v] of [[14, '1.0'], [15, '0.1'], [16, '10']] as const) sh.setInput(r, 1, v);
   },
   'solvent-log': (wb) => rows(wb.sheets[0], 1, 0, [
-    ['2026-11-03', 'Argon', 'AR-2211', 'Lab 112, bench 3', 1850, 'No', 'NO', ''],
-    ['2026-11-10', 'Argon', 'AR-2211', 'Lab 112, bench 3', 900, 'No', 'LR', ''],
-    ['2026-11-14', 'Argon', 'AR-2398', 'Lab 112, bench 3', 2200, 'Yes', 'NO', 'old one empty'],
-    ['2026-11-14', 'Nitrogen', 'N2-0874', 'Glove box', 1400, 'No', 'LR', ''],
-    ['2026-11-18', 'Hydrogen', 'H2-0112', 'Hood 4', 1100, 'No', 'NO', 'leak-checked'],
+    ['2026-11-03', 'Argon', 'AR-2211', 'Lab 1, bench 3', 1850, 'No', 'AB', ''],
+    ['2026-11-10', 'Argon', 'AR-2211', 'Lab 1, bench 3', 900, 'No', 'CD', ''],
+    ['2026-11-14', 'Argon', 'AR-2398', 'Lab 1, bench 3', 2200, 'Yes', 'AB', 'old one empty'],
+    ['2026-11-14', 'Nitrogen', 'N2-0874', 'Glove box', 1400, 'No', 'CD', ''],
+    ['2026-11-18', 'Hydrogen', 'H2-0112', 'Hood 4', 1100, 'No', 'AB', 'leak-checked'],
   ]),
   'ee-areas': (wb) => rows(wb.sheets[0], 1, 0, [
     ['rac-3a', 50412, 50188],
@@ -78,10 +78,10 @@ export const TEMPLATE_SAMPLES: Record<string, (wb: Workbook) => void> = {
     sh.setInput(5, 1, '0.20');
     rows(sh, 8, 0, [
       // yields of about 85, 72, 93 and 46%
-      ['NO-3-112, crude', 1.00, 1.70, 3],
-      ['NO-3-113, crude', 1.00, 1.44, 3],
-      ['NO-3-114, crude', 1.00, 1.86, 3],
-      ['NO-3-115, crude', 1.00, 0.92, 3],
+      ['AB-3-112, crude', 1.00, 1.70, 3],
+      ['AB-3-113, crude', 1.00, 1.44, 3],
+      ['AB-3-114, crude', 1.00, 1.86, 3],
+      ['AB-3-115, crude', 1.00, 0.92, 3],
     ]);
   },
   'titration': (wb) => rows(wb.sheets[0], 7, 1, [
@@ -90,20 +90,20 @@ export const TEMPLATE_SAMPLES: Record<string, (wb: Workbook) => void> = {
     [108.1, '', 0.216],
   ]),
   'orders': (wb) => rows(wb.sheets[0], 1, 0, [
-    ['2026-11-02', 'NO', 'XPhos, 1 g', 'Strem', '15-1052', 1, 168, '', 'Startup', 'Received', '2026-11-03', '2026-11-07'],
-    ['2026-11-05', 'LR', 'Celite 545, 1 kg', 'Fisher', 'C212-500', 2, 74.5, '', 'Group', 'Ordered', '2026-11-06', ''],
-    ['2026-11-09', 'NO', 'CDCl3, 100 g', 'Cambridge Isotope', 'DLM-7-100', 3, 96, '', 'NMR', 'Backordered', '2026-11-10', ''],
-    ['2026-11-12', 'JK', 'TLC plates, silica', 'MilliporeSigma', '1.05554', 1, 312, '', 'Group', 'Requested', '', ''],
+    ['2026-11-02', 'AB', 'XPhos, 1 g', 'Strem', '15-1052', 1, 168, '', 'Startup', 'Received', '2026-11-03', '2026-11-07'],
+    ['2026-11-05', 'CD', 'Celite 545, 1 kg', 'Fisher', 'C212-500', 2, 74.5, '', 'Group', 'Ordered', '2026-11-06', ''],
+    ['2026-11-09', 'AB', 'CDCl3, 100 g', 'Cambridge Isotope', 'DLM-7-100', 3, 96, '', 'NMR', 'Backordered', '2026-11-10', ''],
+    ['2026-11-12', 'EF', 'TLC plates, silica', 'MilliporeSigma', '1.05554', 1, 312, '', 'Group', 'Requested', '', ''],
   ]),
   'booking': (wb) => {
     const sh = wb.sheets[0];
     sh.setInput(0, 1, 'NMR 400');
-    const slots: [number, number, string][] = [[4, 1, 'NO'], [5, 1, 'NO'], [6, 2, 'LR'], [8, 3, 'JK'], [9, 3, 'JK'], [4, 4, 'LR'], [10, 5, 'NO'], [17, 2, 'JK: 13C, 2k scans'], [17, 5, 'NO: NOESY']];
+    const slots: [number, number, string][] = [[4, 1, 'AB'], [5, 1, 'AB'], [6, 2, 'CD'], [8, 3, 'EF'], [9, 3, 'EF'], [4, 4, 'CD'], [10, 5, 'AB'], [17, 2, 'EF: 13C, 2k scans'], [17, 5, 'AB: NOESY']];
     for (const [r, c, v] of slots) sh.setInput(r, c, v);
   },
   'rota': (wb) => {
     const sh = wb.sheets[0];
-    const names = ['Nate', 'Lauren', 'Jordan', 'Priya', 'Sam'];
+    const names = ['Alex', 'Jordan', 'Priya', 'Sam', 'Taylor'];
     for (let r = 1; r <= 6; r++) for (let c = 1; c <= 7; c++) sh.setInput(r, c, names[(r + c) % names.length]);
   },
 };
@@ -126,7 +126,7 @@ export function withSample(id: string, wb: Workbook): Workbook {
 /**
  * A note on a template's enlarged picture, drawn as a comment box: on a column (`col`, pointing
  * at its heading) or one cell (`row` too), saying how what is there is worked out. Only worked-out
- * columns and cells get one (what you type is plain from the heading, Nate 2026-11-21), and the
+ * columns and cells get one (what you type is plain from the heading, the maintainer 2026-11-21), and the
  * text never repeats the heading.
  */
 export interface Callout { col: number; row?: number; text: string }

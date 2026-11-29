@@ -1,4 +1,4 @@
-// The "i" beside a header or label that holds its help text (UI rule 2, Nate 2026-11-02):
+// The "i" beside a header or label that holds its help text (UI rule 2, the maintainer 2026-11-02):
 // explanations never get a line of their own. Rest the pointer on it (or focus it with Tab) to
 // read the tip; click or tap it to pin the tip open, which is how it reads on a touch screen.
 

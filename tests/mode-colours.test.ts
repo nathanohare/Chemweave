@@ -22,7 +22,7 @@ describe('mode colours', () => {
     expect(p.accent).toBe('#2b66cd'); // readable on white (4.7:1), not on the chrome (#e9ebef, 3.9:1): a little darker
     expect(p.soft).toBe('#e2ebfb'); // was #e3ecfc
     expect(p.accentDark).toBe('#819ecf'); // muted for the dark theme (was #7babff)
-    expect(modePalette('#0e7c93').accentDark).toBe('#4ea9bc'); // Canvas teal, Nate's pick (was #3fdeff)
+    expect(modePalette('#0e7c93').accentDark).toBe('#4ea9bc'); // Canvas teal, the maintainer's pick (was #3fdeff)
   });
   it('makes every colour readable, however pale or dark it is chosen', () => {
     for (const c of ['#c8572a', '#ffd800', '#00ff66', '#ffffff', '#000000', '#1e8a50', '#7f3fbf', ...Object.values(DEFAULT_MODE_COLOURS).filter((v) => v.startsWith('#'))]) {

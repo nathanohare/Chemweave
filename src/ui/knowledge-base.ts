@@ -1065,7 +1065,7 @@ export class KnowledgeBaseWindow {
       const tr = el('tr', {}, th);
       m.names.forEach((b, j) => {
         const td = el('td');
-        // the full square (Nate's pick): every pair twice, a solvent with itself shaded on the diagonal
+        // the full square (the maintainer's pick): every pair twice, a solvent with itself shaded on the diagonal
         if (j === i) { td.className = 'kb-mx-self'; tr.append(td); return; }
         const two = marked.has(`${a}|${b}`);
         td.className = two ? 'kb-mx-two' : 'kb-mx-one';

@@ -28,7 +28,7 @@ describe('cell addresses', () => {
     expect(rangeName({ r1: 1, c1: 1, r2: 1, c2: 1 })).toBe('B2');
     expect(quoteSheet('Sheet1')).toBe('Sheet1');
     expect(quoteSheet('My data')).toBe("'My data'");
-    expect(quoteSheet("Nate's")).toBe("'Nate''s'");
+    expect(quoteSheet("Robin's")).toBe("'Robin''s'");
   });
 });
 

@@ -47,7 +47,7 @@ const MAX_ENTRIES = 200;
 const MAX_LOG_CHARS = 200_000;
 
 /**
- * File paths name the person (C:\Users\nate\…): shorten the home folder to ~. An account's folder can
+ * File paths name the person (C:\Users\jdoe\…): shorten the home folder to ~. An account's folder can
  * have spaces in its name (C:\Users\Jane van der Berg\…): the whole name goes when a folder follows it
  * (on Windows the same kind of separator, so words and a "/" later in the sentence stay), or at most
  * four words of the Unix form; a name at the end of a path, with nothing after it to show where it

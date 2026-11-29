@@ -719,7 +719,7 @@ class Compiler {
     data.rows = rows;
     if (Array.isArray(data.columns)) data.columns = data.columns.slice(0, nCols);
     const shape = siTableData(data, this.textW);
-    // a cell's picture (Lauren's pictures in table cells, rewritten): above its text, at its own
+    // a cell's picture (a contributor's pictures in table cells, rewritten): above its text, at its own
     // size or the width typed for it (image_width, cm), never wider than the text
     const pictures = new Map<string, number>();
     for (const [r, row] of rows.entries()) for (const [k, c] of row.entries()) {
@@ -820,7 +820,7 @@ class Compiler {
     this.para([R(this.numbered(level) + name)], { style: this.headingStyle(level, listed), ...ps }, name);
   }
 
-  // ---------------------------------------------------------- heading numbers (Lauren's, rewritten)
+  // ---------------------------------------------------------- heading numbers (a contributor's, rewritten)
   // Project Settings ▸ Headings (si/heading-format.ts): as the journal style does (Wiley 1., 1.1.;
   // RSC 1, 1.1; ACS none), SI Assistant's outline (1, A, a, i) or numbers (1, 1.1, 1.1.1), or any
   // format of Chemweave's. Chosen formats can number headings typed in a section's or General

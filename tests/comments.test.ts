@@ -74,14 +74,14 @@ describe('comment marks on the text', () => {
   });
 
   it('gives initials as Word does', () => {
-    expect(initials("Nate O'Hare")).toBe('NO');
+    expect(initials("Robin Ortiz")).toBe('RO');
     expect(initials('ana')).toBe('AN');
     expect(initials('  ')).toBe('');
   });
 });
 
 describe('comments in Word files', () => {
-  const NATE = { author: 'Nate', date: '2026-10-14T21:00:00Z' };
+  const ROBIN = { author: 'Robin', date: '2026-10-14T21:00:00Z' };
   const ANA = { author: 'Ana', date: '2026-10-14T22:00:00Z' };
   function sample(): DocText {
     const d = newDocument();
@@ -94,10 +94,10 @@ describe('comments in Word files', () => {
     return {
       ...d, runs, paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {})],
       comments: {
-        0: { ...NATE, text: 'Check the time\nin the notebook.', replies: [{ ...ANA, text: 'It was 16 h.' }] },
+        0: { ...ROBIN, text: 'Check the time\nin the notebook.', replies: [{ ...ANA, text: 'It was 16 h.' }] },
         1: { ...ANA, text: 'Reword?', done: true },
         // on no text: left out
-        5: { ...NATE, text: 'orphan' },
+        5: { ...ROBIN, text: 'orphan' },
       },
     };
   }
@@ -109,7 +109,7 @@ describe('comments in Word files', () => {
     const ex = strFromU8(files['word/commentsExtended.xml']);
     // numbered in the order of the text, as Word numbers them: the comment over the paragraph
     // break first (Word id 0), then the one on "2 h" (1) and its reply right after it (2)
-    expect([...notes.matchAll(/<w:comment w:id="(\d+)" w:author="(\w+)"/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual(['0 Ana', '1 Nate', '2 Ana']);
+    expect([...notes.matchAll(/<w:comment w:id="(\d+)" w:author="(\w+)"/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual(['0 Ana', '1 Robin', '2 Ana']);
     // the reply shares its comment's range
     expect(body).toContain('<w:commentRangeStart w:id="1"/><w:commentRangeStart w:id="2"/>');
     expect(body).toMatch(/<w:commentRangeEnd w:id="1"\/><w:r><w:commentReference w:id="1"\/><\/w:r><w:commentRangeEnd w:id="2"\/>/);
@@ -118,7 +118,7 @@ describe('comments in Word files', () => {
     // the first comment opens in the first paragraph and closes in the second
     const paras = body.split('</w:p>');
     expect(paras.findIndex((p) => p.includes('commentRangeStart w:id="0"'))).toBeLessThan(paras.findIndex((p) => p.includes('commentRangeEnd w:id="0"')));
-    expect(notes).toContain('w:author="Nate" w:date="2026-10-14T21:00:00Z" w:initials="NA"');
+    expect(notes).toContain('w:author="Robin" w:date="2026-10-14T21:00:00Z" w:initials="RO"');
     expect(notes).toContain('in the notebook.');
     expect(notes).not.toContain('orphan');
     expect(ex).toMatch(/w15:paraIdParent="[0-9A-F]{8}"/);
@@ -137,7 +137,7 @@ describe('comments in Word files', () => {
     expect(byText['Check the time\nin the notebook.']).toBe('2 h');
     expect(byText['Reword?']).toBe('stirred for 2 h.\nThen');
     expect(placed.length).toBe(2);
-    const first = placed.find((p) => p.c.author === 'Nate')!.c;
+    const first = placed.find((p) => p.c.author === 'Robin')!.c;
     // (with the lasting id Word 365 knows it by, given on saving)
     expect(first.replies).toEqual([{ author: 'Ana', date: '2026-10-14T22:00:00.000Z', text: 'It was 16 h.', word: { initials: 'AN', id: expect.stringMatching(/^[0-9A-F]{8}$/) } }]);
     expect(placed.find((p) => p.c.text === 'Reword?')!.c.done).toBe(true);
@@ -157,7 +157,7 @@ describe('comments in Word files', () => {
       // (copied so the zip library takes them as files)
       const u8 = (t: string) => { const b = strToU8(t), out = new Uint8Array(b.length); out.set(b); return out; };
       // (a comment is known by its last paragraph)
-      const first = /<w:comment w:id="\d+" w:author="Nate"[^]*?<\/w:comment>/.exec(strFromU8(files['word/comments.xml']))![0];
+      const first = /<w:comment w:id="\d+" w:author="Robin"[^]*?<\/w:comment>/.exec(strFromU8(files['word/comments.xml']))![0];
       const para = [...first.matchAll(/w14:paraId="([0-9A-F]+)"/g)].pop()![1];
       files['word/commentsIds.xml'] = u8(`<w16cid:commentsIds xmlns:w16cid="http://schemas.microsoft.com/office/word/2016/wordml/cid"><w16cid:commentId w16cid:paraId="${para}" w16cid:durableId="1257A547"/></w16cid:commentsIds>`);
       files['word/commentsExtensible.xml'] = u8('<w16cex:commentsExtensible xmlns:w16cex="http://schemas.microsoft.com/office/word/2018/wordml/cex"><w16cex:commentExtensible w16cex:durableId="1257A547" w16cex:dateUtc="2026-10-14T21:30:00Z"/></w16cex:commentsExtensible>');
@@ -165,7 +165,7 @@ describe('comments in Word files', () => {
         '<Relationship Id="rIdX1" Type="http://schemas.microsoft.com/office/2016/09/relationships/commentsIds" Target="commentsIds.xml"/>' +
         '<Relationship Id="rIdX2" Type="http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible" Target="commentsExtensible.xml"/></Relationships>'));
       const word365 = (await readDocx(zipSync(files))).doc;
-      expect(Object.values(word365.comments ?? {}).find((c) => c.author === 'Nate')?.date).toBe('2026-10-14T21:30:00.000Z');
+      expect(Object.values(word365.comments ?? {}).find((c) => c.author === 'Robin')?.date).toBe('2026-10-14T21:30:00.000Z');
     } finally {
       if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
     }
@@ -183,7 +183,7 @@ describe('comments in Word files', () => {
 
 describe('comments on slides', () => {
   const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
-  const pinned = (over: Partial<PinnedComment> = {}): PinnedComment => ({ id: 0, x: 100, y: 50, author: 'Nate', date: '2026-10-14T21:00:00.000Z', text: 'Bigger structure?', ...over });
+  const pinned = (over: Partial<PinnedComment> = {}): PinnedComment => ({ id: 0, x: 100, y: 50, author: 'Robin', date: '2026-10-14T21:00:00.000Z', text: 'Bigger structure?', ...over });
 
   it('are a step of the deck\'s Undo', () => {
     const d = Deck.blank(new Doc());
@@ -220,7 +220,7 @@ describe('comments on slides', () => {
     ];
     const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ layout: s.layout, doc: d.docOf(i), notes: s.notes, comments: i === 1 ? comments : undefined })) }, opts);
     const files = unzipSync(bytes);
-    expect(strFromU8(files['ppt/commentAuthors.xml'])).toMatch(/<p:cmAuthor id="0" name="Nate" initials="NA" lastIdx="1"/);
+    expect(strFromU8(files['ppt/commentAuthors.xml'])).toMatch(/<p:cmAuthor id="0" name="Robin" initials="RO" lastIdx="1"/);
     const cm = strFromU8(files['ppt/comments/comment2.xml']);
     expect(cm).toContain('<p:pos x="800" y="400"/>');
     expect(cm).toContain('dt="2026-10-14T21:00:00.000"');
@@ -232,7 +232,7 @@ describe('comments on slides', () => {
     const back = readPptx(bytes);
     expect(back.slides[0].comments).toBeUndefined();
     const got = back.slides[1].comments!;
-    expect(got.map((c) => [c.author, c.text, c.x, c.y, !!c.done])).toEqual([['Nate', 'Bigger structure?', 100, 50, false], ['Ana', 'Typo in title', 300.5, 200, true]]);
+    expect(got.map((c) => [c.author, c.text, c.x, c.y, !!c.done])).toEqual([['Robin', 'Bigger structure?', 100, 50, false], ['Ana', 'Typo in title', 300.5, 200, true]]);
     expect(got[0].replies).toEqual([{ author: 'Ana', date: '2026-10-14T22:00:00.000Z', text: 'Agreed.\nWill fix.' }]);
     expect(got[0].date).toBe('2026-10-14T21:00:00.000Z');
   });
@@ -240,7 +240,7 @@ describe('comments on slides', () => {
   it('reads PowerPoint\'s local comment times with their time-zone bias', () => {
     const parse = (x: string) => new DOMParser().parseFromString(x, 'application/xml');
     const P15 = 'http://schemas.microsoft.com/office/powerpoint/2012/main';
-    const authors = readCommentAuthors(parse(`<p:cmAuthorLst xmlns:p="${NS.p}"><p:cmAuthor id="1" name="Nate" initials="N" lastIdx="1" clrIdx="0"/></p:cmAuthorLst>`));
+    const authors = readCommentAuthors(parse(`<p:cmAuthorLst xmlns:p="${NS.p}"><p:cmAuthor id="1" name="Robin" initials="N" lastIdx="1" clrIdx="0"/></p:cmAuthorLst>`));
     const list = readLegacyComments(parse(`<p:cmLst xmlns:p="${NS.p}"><p:cm authorId="1" dt="2026-10-22T02:36:30.459" idx="1"><p:pos x="10" y="10"/><p:text>Hi</p:text>` +
       `<p:extLst><p:ext uri="{C676402C-5697-4E1C-873F-D02D1690AC5C}"><p15:threadingInfo xmlns:p15="${P15}" timeZoneBias="300"/></p:ext></p:extLst></p:cm></p:cmLst>`), authors);
     expect(list[0].date).toBe('2026-10-22T07:36:30.459Z');
@@ -249,12 +249,12 @@ describe('comments on slides', () => {
   it('reads PowerPoint 365\'s newer comments', () => {
     const P188 = 'http://schemas.microsoft.com/office/powerpoint/2018/8/main';
     const parse = (x: string) => new DOMParser().parseFromString(x, 'application/xml');
-    const authors = readCommentAuthors(parse(`<p188:authorLst xmlns:p188="${P188}"><p188:author id="{A1}" name="Nate O'Hare" initials="NO"/><p188:author id="{B2}" name="Ana" initials="A"/></p188:authorLst>`));
+    const authors = readCommentAuthors(parse(`<p188:authorLst xmlns:p188="${P188}"><p188:author id="{A1}" name="Robin Ortiz" initials="NO"/><p188:author id="{B2}" name="Ana" initials="A"/></p188:authorLst>`));
     const body = (t: string) => `<p188:txBody><a:bodyPr xmlns:a="${NS.a}"/><a:p xmlns:a="${NS.a}"><a:r><a:t>${t}</a:t></a:r></a:p></p188:txBody>`;
     const list = readModernComments(parse(`<p188:cmLst xmlns:p188="${P188}"><p188:cm id="{C1}" authorId="{A1}" created="2026-10-14T21:00:00.000" status="resolved">` +
       `<p188:replyLst><p188:reply id="{R1}" authorId="{B2}" created="2026-10-14T22:00:00.000">${body('Done')}</p188:reply></p188:replyLst>${body('Check yield')}</p188:cm></p188:cmLst>`), authors);
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ author: "Nate O'Hare", text: 'Check yield', done: true, date: '2026-10-14T21:00:00.000Z', replies: [{ author: 'Ana', text: 'Done' }] });
+    expect(list[0]).toMatchObject({ author: "Robin Ortiz", text: 'Check yield', done: true, date: '2026-10-14T21:00:00.000Z', replies: [{ author: 'Ana', text: 'Done' }] });
     expect(list[0].x).toBeGreaterThanOrEqual(0);
   });
 

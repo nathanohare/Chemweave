@@ -1,4 +1,4 @@
-// Issue #520 (Lauren): the H of a ring NH stacked above or below (a Center label, or ChemDraw's
+// Issue #520 (from a user): the H of a ring NH stacked above or below (a Center label, or ChemDraw's
 // Above and Below) stays on the side away from the bonds after the structure is turned or
 // flipped, rather than sitting inside the ring.
 

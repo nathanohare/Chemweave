@@ -161,7 +161,7 @@ function webToolboxes(): boolean {
 export function defaultToolboxes(): ToolboxState {
   const places: Record<string, BoxPlace> = {};
   TOOLBOX_IDS.forEach((id, i) => { places[id] = { shown: id === 'main', dock: id === 'main' ? 'left' : 'float', x: 110 + i * 24, y: 90 + i * 64 }; });
-  // the web app's Drawing Tools float at the top left of the drawing, with no dock beside it (Nate, 2026-11-25)
+  // the web app's Drawing Tools float at the top left of the drawing, with no dock beside it (maintainer, 2026-11-25)
   if (webToolboxes()) places.main = { ...places.main, dock: 'float', x: 70, y: 90, corner: 'left' };
   // the side panel (Style, Warnings, Analysis) is always shown, floating at the top right of the drawing to start with
   places.details = { shown: true, dock: 'float', x: 900, y: 90, corner: true };

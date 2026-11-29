@@ -1,4 +1,4 @@
-// The New items (Nate's C9, 2026-11-22; retrospective audit G5-32): File ▸ New, the + by the file
+// The New items (the maintainer's C9, 2026-11-22; retrospective audit G5-32): File ▸ New, the + by the file
 // tabs and the start view list the same five, worded as Office words them, with no parentheses.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 
 describe('New items', () => {
-  it('are Nate\'s five, in his order and wording', () => {
+  it('are the maintainer\'s five, in that order and wording', () => {
     expect(NEW_ITEMS.map((n) => n.label)).toEqual(['Blank canvas', 'Blank document', 'Blank presentation', 'Blank spreadsheet', 'Blank design']);
     expect(NEW_ITEMS.map((n) => n.cmd)).toEqual(['new', 'new-document', 'new-slides', 'new-sheet', 'new-design']);
     for (const n of NEW_ITEMS) expect(`${n.label} ${n.blurb}`).not.toMatch(/[()]/);

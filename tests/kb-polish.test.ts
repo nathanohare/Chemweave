@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Knowledge Base polish from Nate's review: formulas with subscripts and nuclei with superscripts
+// Knowledge Base polish from the maintainer's review: formulas with subscripts and nuclei with superscripts
 // (shown only: the data stays plain text), the NMR solvent the spectrum was taken in (for imported
 // tables), ⓘ notes on rated columns, and pictures of the Hammett groups.
 

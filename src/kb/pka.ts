@@ -1,7 +1,7 @@
 // The Knowledge Base's big pKa table, from two compilations: equilibrium acidities in DMSO measured
 // by Bordwell's group and others (as compiled by H. J. Reich), and values in water and water mixtures
 // from the literature to 1960 (as compiled by R. Williams). Only the values the compilations credit
-// to a paper or book are here (Nate, 2026-11-05), each row with that source, a drawing, the hydrogen
+// to a paper or book are here (maintainer, 2026-11-05), each row with that source, a drawing, the hydrogen
 // that comes off and the kind of compound. The values are in src/kb/pka-dmso.json and
 // src/kb/pka-water.json and the drawings in src/kb/pka-pics.json, all made from our checked
 // transcriptions of the compilations (names, SMILES and drawings our own; build scripts in the

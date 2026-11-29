@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Nate (2026-11-25): with the bottom half of the program off the screen, opening the Orbital window
+// The maintainer (2026-11-25): with the bottom half of the program off the screen, opening the Orbital window
 // left no way to close it: the window covered the program's own title bar, so neither the Close
 // button nor the strip that moves the program could be clicked, and the window's own buttons were
 // below the screen's edge. A window opened with showModal() makes the rest of the page inert, the

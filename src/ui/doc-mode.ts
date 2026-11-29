@@ -3449,7 +3449,7 @@ export class DocumentMode {
    * After a change to the document made while typing in a table cell (a figure, field or
    * cross-reference put in, a paste with figures): the cell's typing starts again from there, with
    * the caret or selection where it was. The change is then one step of Undo, the document's,
-   * rather than a step of the cell's typing plus a step of the document's (F3 Needs Nate 8).
+   * rather than a step of the cell's typing plus a step of the document's (F3 Needs Owner 8).
    */
   private cellAgain(): void {
     const f = this.file;

@@ -3,7 +3,7 @@
 // and Allen's configuration-energy scale). Only facts and numbers are taken; every explanation is
 // written for Chemweave.
 //
-// How the values were found and checked (Claude, for Nate, 2026-11-24):
+// How the values were found and checked (Claude, for the maintainer, 2026-11-24):
 // - Classification: Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed. (Pearson, 2014),
 //   Tables 6.14 and 6.15, which credit R. G. Pearson, J. Chem. Educ. 1968, 45, 581. The paper is
 //   real (Crossref: doi 10.1021/ed045p581, "Hard and soft acids and bases, HSAB, part 1:

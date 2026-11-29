@@ -1,4 +1,4 @@
-// Atom labels' own font, size and bold, structure by structure (Nate, 2026-11-05): with atoms
+// Atom labels' own font, size and bold, structure by structure (maintainer, 2026-11-05): with atoms
 // picked, Home ▸ Font's boxes and the Style panel's Label font and Label size rows set them. A
 // label with no font of its own is set in the drawing's (Drawing Style ▸ Atom labels); a size is
 // kept as the atom's scale (Atom.s), as a structure shrunk in ChemDraw keeps its own.

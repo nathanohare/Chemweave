@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// A compound's ID in SI text shows the compound's structure when the mouse rests on it (Nate,
+// A compound's ID in SI text shows the compound's structure when the mouse rests on it (maintainer,
 // 2026-11-23). Only the tooltip is tested here, with a stand-in picture.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

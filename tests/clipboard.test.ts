@@ -347,7 +347,7 @@ describe('the structures as text on the clipboard (G1-20)', () => {
       const text = written.at(-1)?.['text/plain'] as Promise<Blob> | undefined;
       expect(text).toBeDefined();
       const blob = await text!;
-      // (the sample is a reaction scheme, so its text is a reaction SMILES: F8a, F1 Needs Nate 8)
+      // (the sample is a reaction scheme, so its text is a reaction SMILES: F8a, F1 Needs Owner 8)
       const copied = await new Promise<string>((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.readAsText(blob); });
       expect(copied).toBe('COc1ccccc1.CC[O-]>>COc1ccccc1.CC[O-]');
       const paste = { clipboardData: { getData: (t: string) => (t === 'text/plain' ? copied : ''), files: [] } } as unknown as ClipboardEvent;

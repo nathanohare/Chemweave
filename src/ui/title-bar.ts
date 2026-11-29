@@ -24,7 +24,7 @@ let controls: HTMLElement | null = null;
 /**
  * The Mac desktop app (not an iPad, whose WebKit also says "Mac"): there the window keeps the
  * system's own red, yellow and green buttons at the top left, over the menu bar, instead of
- * drawing Windows-style ones at the right (Nate, 2026-11-26).
+ * drawing Windows-style ones at the right (maintainer, 2026-11-26).
  */
 const macLights = (): boolean => isTauri() && typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) && !(navigator.maxTouchPoints > 1);
 let place: TitleBarPlace = 'system';
