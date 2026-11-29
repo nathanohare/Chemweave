@@ -3538,8 +3538,8 @@ async function stoichiometryTable(): Promise<void> {
   const got = pickedStep('make the table for');
   if (!got) return;
   const rows = await stoichRows(doc, stepMembers(doc, got.step.roles, got.items, got.m), (mols) => chem.analyze(mols));
-  // starting materials, then reagents, then the conditions, then products
-  const order: StoichRole[] = ['Starting material', 'Reagent', 'Conditions', 'Product'];
+  // starting materials, then reagents, then products (the conditions go on a line under the table)
+  const order: StoichRole[] = ['Starting material', 'Reagent', 'Product', 'Conditions'];
   rows.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
   if (!rows.some((r) => r.mw)) { flash('None of this step could be read as a compound.', 6000); return; }
   finishTyping();
