@@ -1,4 +1,6 @@
-Changed: SI Project: a Data section's Dashboard and the project's Dashboard now show every row at full height, so the page scrolls once instead of the grid scrolling inside it; the column headers stay in sight as the page scrolls.
-Changed: SI Project: a Data section's ID table and its default fields moved off the section's page into ID Table and Default Fields buttons at the right of its Dashboard header. Each opens a window, and saving it is one step of Undo.
-Added: SI Project: ID Table and Default Fields buttons on the project's Dashboard: one window with the ID table of every Data section, and the fields new Data sections start with (with Also apply to every Data section to give the list to the sections already there).
+Changed: SI Project: a Data section's page is now in tabs: Dashboard, ID Table, Default Fields and General Procedures. The project's Dashboard has Dashboard, ID Tables (every Data section's) and Default Fields tabs.
+Changed: SI Project: the Dashboard on a Data section's page and on the project's Dashboard shows every row at full height, so the page scrolls once instead of the grid scrolling inside it; the column headers stay in sight as the page scrolls.
+Added: SI Project: in the ID table, drag a row's handle (or press Alt+↑ or Alt+↓) to move its ID to another row, Insert Row and Delete Row, Fill from Pattern, and the compound's structure when the mouse rests on its name.
+Changed: SI Project: Default Fields lists every field with separate Use by Default and Required boxes, ▲ and ▼ to change their order, and Add Custom Field.
+Added: SI Project: the project's Default Fields: the fields new Data sections start with, and Apply to Every Data Section.
 Changed: SI Project: the Status Colors window's explanation is now behind the "i" beside its title, as in other windows.

@@ -5757,17 +5757,27 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-dash-sum { font-size: var(--fs-xs); }
 /* (as tall as its rows: the page scrolls, not the grid; its headers are kept in sight by pinDashHeads, since sticky can't stick inside a box that scrolls sideways) */
 .si-dash-wrap { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); }
-.si-dash-acts { margin-left: auto; display: flex; gap: 4px; flex: none; }
-.si-dash-btn { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; }
-.si-dash-btn:hover { border-color: var(--accent); }
-.si-dash-summary > .si-card-head { margin-bottom: 6px; }
-.si-iddlg { max-height: 60vh; overflow: auto; min-width: 360px; }
-.si-iddlg-sec { margin: 6px 0 2px; font-size: var(--fs-sm); font-weight: 600; }
-.si-iddlg-sec:first-child { margin-top: 0; }
-.si-fielddlg { min-width: 260px; }
-.si-fielddlg .si-fieldlist { max-height: 50vh; overflow: auto; }
-.si-fielddlg-foot { display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); }
-.si-fielddlg-all { display: inline-flex; align-items: center; gap: 4px; }
+.si-pagetabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 0 0 6px; }
+.si-pagetab { padding: 3px 10px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--r-control) var(--r-control) 0 0; background: transparent; color: var(--text); font-size: var(--fs-sm); cursor: pointer; margin-bottom: -1px; }
+.si-pagetab:hover { background: var(--panel); }
+.si-pagetab[aria-selected="true"] { background: var(--panel); color: var(--text); border-color: var(--line); font-weight: 600; }
+.si-pagetab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.si-iddlg-bar { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.si-iddlg-problem { font-size: var(--fs-xs); }
+.si-iddlg-sec { margin: 8px 0 2px; font-size: var(--fs-sm); font-weight: 600; }
+.si-idgrid.si-iddlg-grid { grid-template-columns: 14px 28px 110px minmax(0, 1fr) auto; }
+.si-idgrip { color: var(--muted); cursor: grab; text-align: center; user-select: none; touch-action: none; }
+.si-idgrip:hover, .si-idgrip-moving { color: var(--accent); }
+.si-idgrip-moving { cursor: grabbing; }
+.si-iddlg-grid input.si-iddrop-above { box-shadow: 0 -2px 0 var(--accent); }
+.si-iddlg-grid input.si-iddrop-below { box-shadow: 0 2px 0 var(--accent); }
+.si-iddlg-grid .si-idwho.si-mention { padding: 0; background: none; color: var(--muted); font-weight: normal; user-select: auto; cursor: default; }
+.si-fielddlg-foot { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.si-fieldgrid { display: grid; grid-template-columns: minmax(0, max-content) 70px 70px auto; gap: 1px 8px; align-items: center; font-size: var(--fs-sm); }
+.si-fieldgrid-h { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+.si-fieldgrid-h.c, .si-fieldgrid > input { justify-self: center; }
+.si-fieldgrid-own { font-size: var(--fs-xs); }
+.si-fieldgrid-moves { display: inline-flex; gap: 1px; }
 .si-dash { border-collapse: collapse; font-size: var(--fs-xs); width: max-content; min-width: 100%; }
 .si-dash th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font-weight: 600; padding: 3px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .si-dash td { padding: 2px 6px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); vertical-align: middle; max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

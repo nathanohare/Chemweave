@@ -232,72 +232,51 @@ describe('Structure to Name when a name can’t be saved (F981)', () => {
   });
 });
 
-describe('the ID table (F230; now in the ID Table window of the Dashboard header)', () => {
-  type AskOpts = { body?: HTMLElement; ok?: string; noCancel?: boolean; note?: string };
-  const idBox = (body: HTMLElement, n: number): HTMLInputElement => body.querySelector<HTMLInputElement>(`input[aria-label="ID for row ${n}"]`)!;
-  const button = (name: string): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('.si-dash-btn')].find((b) => b.textContent === name)!;
+describe('the ID table (F230; now on the section page\'s ID Table tab)', () => {
+  const idBox = (n: number): HTMLInputElement => document.querySelector<HTMLInputElement>(`input[aria-label="ID for row ${n}"]`)!;
+  const tab = (name: string): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('.si-pagetab')].find((b) => b.textContent === name)!;
+  const defaultIds = (p: { section(id: string): { data: Record<string, unknown> } }): string[] => ((p.section(DATA).data.id_table as unknown[]) ?? []).map(String);
 
-  it('saves what was typed in several rows as one step of Undo, and nothing when nothing changed', async () => {
+  it('keeps the keys, and what was typed, in the next row while a changed row is saved', async () => {
     const { p, j, mode } = await open({ kind: 'section', id: DATA });
-    expect(document.querySelector('.si-idgrid')).toBeNull();
-    const was = defaultIds(p);
-    vi.mocked(ask).mockImplementationOnce(async (_t, _f, o) => {
-      const body = (o as AskOpts).body!;
-      idBox(body, 1).value = '9z';
-      idBox(body, 2).value = ' 9y ';
-      return {};
-    });
-    button('ID Table').click();
+    expect(tab('Dashboard').getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('.si-iddlg')).toBeNull();
+    tab('ID Table').click();
     await tick(10);
+    const was = defaultIds(p);
+    idBox(1).focus();
+    idBox(1).value = '9z';
+    idBox(1).dispatchEvent(new Event('input', { bubbles: true }));
+    idBox(1).dispatchEvent(new Event('change', { bubbles: true }));
+    const two = idBox(2);
+    two.focus();
+    two.value = '3b';
     await mode.saved();
-    expect(defaultIds(p).slice(0, 2)).toEqual(['9z', '9y']);
+    await tick(30);
+    // (the tab is not drawn again for its own change: the box and what was typed in it stay)
+    expect(document.activeElement).toBe(two);
+    expect(two.value).toBe('3b');
+    expect(defaultIds(p)[0]).toBe('9z');
     j.settle();
     expect(j.history(false)).toBe('ID Table');
     await mode.undo();
     expect(defaultIds(p)).toEqual(was);
-    // (saved again as it is: nothing is written, so no step of Undo)
-    const write = vi.spyOn(mode.project!, 'setIdTable');
-    vi.mocked(ask).mockImplementationOnce(async () => ({}));
-    button('ID Table').click();
-    await tick(10);
-    await mode.saved();
-    expect(write).not.toHaveBeenCalled();
   });
 
-  it('is not saved when the project was read again while the window was open', async () => {
-    const { p, mode } = await open({ kind: 'section', id: DATA });
-    const was = defaultIds(p);
-    vi.mocked(ask).mockImplementationOnce(async (_t, _f, o) => {
-      idBox((o as AskOpts).body!, 1).value = '9z';
-      p.revision++;
-      return {};
-    });
-    button('ID Table').click();
-    await tick(10);
-    await mode.saved();
-    expect(defaultIds(p)).toEqual(was);
-    expect(flashes.some((m) => /read again/.test(m))).toBe(true);
-  });
-
-  it('opens locked, with only Close, for a project open read-only', async () => {
+  it('is locked for a project open read-only', async () => {
     const proj = await openProject('Example', { readOnly: true });
     const mode = makeMode();
-    const tab = tabOf(proj.p);
-    tab.sheetState = { pick: { kind: 'section', id: DATA } };
-    show(mode, tab);
+    const t = tabOf(proj.p);
+    t.sheetState = { pick: { kind: 'section', id: DATA } };
+    show(mode, t);
     await tick(60);
-    let seen: AskOpts = {};
-    vi.mocked(ask).mockImplementationOnce(async (_t, _f, o) => { seen = o as AskOpts; return {}; });
-    button('ID Table').click();
+    tab('ID Table').click();
     await tick(10);
-    expect(seen.ok).toBe('Close');
-    expect(seen.noCancel).toBe(true);
-    expect([...seen.body!.querySelectorAll('input')].every((i) => i.disabled)).toBe(true);
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('.si-iddlg input')];
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(inputs.every((i) => i.disabled)).toBe(true);
+    expect([...document.querySelectorAll<HTMLButtonElement>('.si-iddlg button')].every((b) => b.disabled)).toBe(true);
   });
-
-  function defaultIds(p: { section(id: string): { data: Record<string, unknown> } }): string[] {
-    return ((p.section(DATA).data.id_table as unknown[]) ?? []).map(String);
-  }
 
   it('does not give the keys to a button of the page drawn again', async () => {
     const { mode } = await open({ kind: 'section', id: DATA });
@@ -353,21 +332,22 @@ describe('Add by DOI (F973)', () => {
   });
 });
 
-describe('the default fields of a Data section (F975; now in the Default Fields window)', () => {
-  it('two changes made in the window both stay, saved as one step', async () => {
+describe('the default fields of a Data section (F975; now on the Default Fields tab)', () => {
+  it('two changes made one after the other both stay', async () => {
     const { p, mode } = await open({ kind: 'section', id: DATA });
-    expect(document.querySelector('.si-fieldlist')).toBeNull();
-    const before = defaultFieldsOf(p.section(DATA)).filter((e) => e.required).length;
-    vi.mocked(ask).mockImplementationOnce(async (_t, _f, o) => {
-      const boxes = [...(o as { body: HTMLElement }).body.querySelectorAll<HTMLInputElement>('.si-fieldrow input[type=checkbox]')];
-      const off = boxes.filter((b) => !b.checked).slice(0, 2);
-      expect(off.length).toBe(2);
-      for (const b of off) { b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); }
-      return {};
-    });
-    [...document.querySelectorAll<HTMLButtonElement>('.si-dash-btn')].find((b) => b.textContent === 'Default Fields')!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('.si-pagetab')].find((b) => b.textContent === 'Default Fields')!.click();
     await tick(10);
+    const before = defaultFieldsOf(p.section(DATA)).filter((e) => e.required).length;
+    const req = (): HTMLInputElement[] => [...document.querySelectorAll<HTMLInputElement>('.si-fieldgrid input[data-part="required"]')];
+    const off = req().filter((b) => !b.checked).slice(0, 2).map((b) => b.getAttribute('aria-label')!);
+    expect(off.length).toBe(2);
+    for (const label of off) {
+      const b = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      b.checked = true;
+      b.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     await mode.saved();
+    await tick(30);
     expect(defaultFieldsOf(p.section(DATA)).filter((e) => e.required).length).toBe(before + 2);
   });
 });

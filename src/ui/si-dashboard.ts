@@ -252,33 +252,15 @@ export function dashboardGrid(o: GridOptions): HTMLElement {
 }
 
 /** A Data section's dashboard card: its summary line over its grid. */
-export function sectionDashboard(o: GridOptions, waiting: boolean, actions: HTMLElement[] = []): HTMLElement {
+export function sectionDashboard(o: GridOptions, waiting: boolean): HTMLElement {
   const card = el('div', 'si-card si-dash-card');
   const head = el('div', 'si-card-head');
   const h = el('h3', 'si-sub', 'Dashboard');
   addInfo(h, 'Every compound of the section and how far along its data is. ✔ filled · ○ empty · ✖ empty but required · — field not used · ⚑ flagged · ⚠ a warning. Click a cell to open the compound at that field. The Dashboard tab on the ribbon chooses the columns, filters the rows and sets the colors.');
-  head.append(h, el('span', 'muted si-dash-sum', summaryText(o.rows)), dashActions(actions));
+  head.append(h, el('span', 'muted si-dash-sum', summaryText(o.rows)));
   card.append(head, dashboardGrid(o));
   if (waiting) card.append(el('p', 'muted si-note', 'Still reading some structures…'));
   return card;
-}
-
-/** The buttons at the right end of a dashboard's header (an empty span when there are none). */
-function dashActions(actions: HTMLElement[]): HTMLElement {
-  const box = el('span', 'si-dash-acts');
-  box.append(...actions);
-  return box;
-}
-
-/** A compact icon-and-name button for a dashboard's header (`icon`: an SVG's markup). */
-export function dashButton(label: string, icon: string, tip: string, run: () => void): HTMLButtonElement {
-  const b = el('button', 'si-btn si-dash-btn');
-  b.type = 'button';
-  b.title = tip;
-  b.insertAdjacentHTML('beforeend', icon);
-  b.append(document.createTextNode(label));
-  b.addEventListener('click', run);
-  return b;
 }
 
 /**
@@ -317,8 +299,6 @@ export interface SummaryOptions {
   summary: ProjectSummary;
   openSection(s: SiSection): void;
   openWarnings(): void;
-  /** The buttons at the right end of its header. */
-  actions?: HTMLElement[];
 }
 
 /** The project's progress at a glance: overall, by Data section, what is missing and the warnings by kind. */
@@ -327,9 +307,7 @@ export function projectSummaryCard(o: SummaryOptions): HTMLElement {
   const card = el('div', 'si-card si-dash-summary');
   const h = el('h2', 'si-title', 'Dashboard');
   addInfo(h, 'How far along the project is: compounds with every required field filled in, required fields filled in, by Data section, what is still missing and the warnings by kind. Percentages round down, so 100% shows only when nothing is left.');
-  const head = el('div', 'si-card-head');
-  head.append(h, dashActions(o.actions ?? []));
-  card.append(head);
+  card.append(h);
   const fieldsPct = percent(s.filled, s.required);
   const top = el('div', 'si-dash-top');
   top.append(bar(percent(s.complete, s.compounds)), el('span', '', `${s.complete} / ${s.compounds} compounds complete (${percent(s.complete, s.compounds)}%) · ${s.filled} / ${s.required} required fields filled in (${fieldsPct}%) · ${s.flags} flag${s.flags === 1 ? '' : 's'}`));
