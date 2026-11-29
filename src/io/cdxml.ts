@@ -1251,7 +1251,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           add({ ...base, kind: 'symbol', symbol: sym, x1: bb[0], y1: bb[1], x2: bb[0], y2: bb[1] });
         } else {
           // charge signs: ChemDraw stores the sign's centre, then a point its width away; this program's
-          // older files stored its width along the bottom edge instead
+          // older files (written as "Chem Illustrator", its first name) stored its width along the bottom
+          // edge instead
           const ours = bb[1] === bb[3] && bb[0] > bb[2] && root.getAttribute('CreationProgram') === 'Chem Illustrator';
           const d = Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) || 6;
           const cx = ours ? (bb[0] + bb[2]) / 2 : bb[0], cy = ours ? bb[1] - d / 2 : bb[1];

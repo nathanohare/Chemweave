@@ -62,4 +62,18 @@ describe('charge signs in CDXML', () => {
     const out = writeCdxml(doc);
     expect(out.split('SymbolType="Plus"').length - 1).toBe(2);
   });
+
+  it('names Chemweave as the program of a new file, and keeps an older file\'s name and signs on re-save', () => {
+    const { doc } = readCdxml(file('Chem Illustrator', '270.85 150.63 265.09 150.63'));
+    // re-saved, the file keeps its first program name, so its unedited sign still reads as before
+    const again = writeCdxml(doc);
+    expect(again).toContain('CreationProgram="Chem Illustrator"');
+    expect(centre(plusOf(again)).y).toBeCloseTo(147.75, 2);
+    // written afresh, it names Chemweave and stores the sign as ChemDraw does
+    doc.source = null;
+    const fresh = writeCdxml(doc);
+    expect(fresh).toContain('CreationProgram="Chemweave"');
+    expect(centre(plusOf(fresh)).x).toBeCloseTo(267.97, 2);
+    expect(centre(plusOf(fresh)).y).toBeCloseTo(147.75, 2);
+  });
 });

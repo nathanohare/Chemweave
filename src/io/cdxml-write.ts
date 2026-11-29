@@ -265,7 +265,9 @@ class CdxmlWriter {
     this.root = this.x.documentElement;
     const st = this.doc.style;
     const attrs: Record<string, string> = {
-      CreationProgram: 'Chem Illustrator',
+      // the app's name (older versions wrote its first name, Chem Illustrator, which the
+      // reader still looks for: those files stored charge signs differently)
+      CreationProgram: 'Chemweave',
       Name: this.opts.name ?? '',
       LabelFont: '3', LabelSize: String(st.labelSize), LabelFace: String((st.labelFace ?? 0) | 96),
       CaptionFont: '3', CaptionSize: String(st.captionSize), CaptionFace: String(st.captionFace),
