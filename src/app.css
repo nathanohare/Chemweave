@@ -5148,6 +5148,11 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 #si-pane.si-page-off:not(.si-live-off) .si-live-grip { cursor: default; background: var(--surround); }
 #si-pane.si-page-off:not(.si-live-off) .si-live-grip::after { display: none; }
 .si-live-head { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: var(--fs-sm); white-space: nowrap; }
+.si-live-notice { display: flex; align-items: center; gap: 6px; padding: 2px 6px 2px 16px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: var(--fs-sm); }
+.si-live-notice[hidden] { display: none; }
+.si-live-notice-text { flex: 1; min-width: 0; }
+.si-live-notice .si-btn { white-space: nowrap; }
+.si-title > .si-spectra-data { margin-left: 8px; vertical-align: middle; font-weight: 400; }
 .si-live-title { font-weight: 600; }
 .si-live-state { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .si-live-gap { flex: 1; }

@@ -1561,6 +1561,7 @@ export class SiMode {
       act: (f) => this.act(f, false),
       chosen: (x) => { if (x === this.spectraPage) this.spectraShown(x); },
       openSection: () => this.go({ kind: 'section', id: sectionId }),
+      openData: () => this.go({ kind: 'compound', id: c.id }),
     });
     out.append(page.el);
     this.spectraShown(page);
@@ -3759,6 +3760,17 @@ export class SiMode {
     shown.title = 'Show the warnings dismissed for this compound (with Restore), or hide them again';
     shown.addEventListener('click', () => { this.showDismissed = !this.showDismissed; this.paintWarnings(); });
     chips.append(done, idChip, shown);
+    // (its spectra page, under the Spectra section, when it has spectra: the page that sets out how they print)
+    // (shown while it has spectra: a spectrum added or taken off on this page shows or hides it at once)
+    const spectraSec = (): SiSection | undefined => (spectrumItems(c).some(([, i]) => i.file) ? p.sections.find((x) => x.type === 'spectra') : undefined);
+    const goSpectra = el('button', 'si-chip si-chip-btn', 'Go To Spectra');
+    goSpectra.type = 'button';
+    goSpectra.title = 'Open this compound’s spectra page in the Spectra section: how its spectra print, the structure box on each';
+    goSpectra.addEventListener('click', () => { const sec = spectraSec(); if (sec) this.go({ kind: 'spectra', id: c.id, section: sec.id }); });
+    goSpectra.hidden = !spectraSec();
+    chips.append(goSpectra);
+    const paint = this.headPaint;
+    this.headPaint = (): void => { paint(); goSpectra.hidden = !spectraSec(); };
     if (c.schemeId) {
       // (SI Assistant's scheme note: whether its structure prints with its data or in the scheme)
       const k2 = p.scheme(c.schemeId);
@@ -4082,7 +4094,9 @@ export class SiMode {
 
   // ---------------------------------------------------------------- the live preview (SI Assistant §13k.8)
 
-  private live: { el: HTMLElement; host: HTMLElement; ruler: HTMLElement; state: HTMLElement; empty: HTMLElement; view: DocView | null; shown: string } = null!;
+  private live: { el: HTMLElement; host: HTMLElement; ruler: HTMLElement; state: HTMLElement; empty: HTMLElement; notice: HTMLElement; view: DocView | null; shown: string } = null!;
+  /** The Spectra section whose Live Preview shows every spectrum (Preview All Spectra), until another page is chosen. */
+  private spectraAllFor: { project: SiProject; id: string } | null = null;
   private liveOn = true;
   /** Compile puts the SI page's flags in as comments (the ribbon's Flags as Comments; remembered on this computer). */
   private liveTimer = 0;
@@ -4151,10 +4165,13 @@ export class SiMode {
     // (View ▸ Ruler, over the pages)
     const ruler = el('div', 'si-ruler');
     ruler.hidden = true;
-    wrap.append(strip, grip, fold, head, ruler, host, empty);
+    // (the Spectra section's preview cut short, or showing every spectrum: said, with the button to switch)
+    const notice = el('div', 'si-live-notice');
+    notice.hidden = true;
+    wrap.append(strip, grip, fold, head, ruler, notice, host, empty);
     wrap.classList.toggle('off', !this.liveOn);
     this.pane.classList.toggle('si-live-off', !this.liveOn);
-    return { el: wrap, host, ruler, state, empty, view: null, shown: '' };
+    return { el: wrap, host, ruler, state, empty, notice, view: null, shown: '' };
   }
 
   /** Synchronous Scrolling: scrolling the Live Preview to another page of the list chooses that page (remembered on this computer). */
@@ -4483,7 +4500,7 @@ export class SiMode {
     if (pick.kind === 'scheme' || pick.kind === 'project') return { kind: 'whole' };
     if (pick.kind === 'section') {
       const s = p.sections.find((x) => x.id === pick.id);
-      return !s ? null : s.type === 'spectra' ? { kind: 'section', id: s.id } : { kind: 'whole' };
+      return !s ? null : s.type === 'spectra' ? { kind: 'section', id: s.id, ...(this.spectraAllFor?.project === p && this.spectraAllFor.id === s.id ? { all: true } : {}) } : { kind: 'whole' };
     }
     if (pick.kind === 'spectra') return p.compounds.some((c) => c.id === pick.id) ? { kind: 'spectra', id: pick.id } : null;
     return null;
@@ -4520,6 +4537,8 @@ export class SiMode {
   /** Update the live preview in `ms` (edits close together make one update); `dirty`: something changed, compile again. */
   private liveSoon(ms = 1000, dirty = true): void {
     if (dirty) { this.liveDirty = true; this.wholeLast = null; }
+    // (every spectrum read again: changes close together wait for one another a little longer)
+    if (dirty && this.spectraAllFor && ms > 0) ms = Math.max(ms, 2500);
     if (!this.liveOn || !this.project) return;
     clearTimeout(this.liveTimer);
     this.liveTimer = window.setTimeout(() => void this.liveUpdate(), ms);
@@ -4542,10 +4561,17 @@ export class SiMode {
     if (this.liveBusy) { this.liveAgain = true; return; }
     const p = this.project;
     if (!p || !this.liveOn) return;
+    // (Preview All Spectra lasts while its Spectra section stays chosen, however another page was chosen)
+    const pk = this.pick;
+    if (this.spectraAllFor && !(this.spectraAllFor.project === p && pk.kind === 'section' && pk.id === this.spectraAllFor.id)) this.spectraAllFor = null;
     const target = this.liveTarget();
     const L = this.live;
     const key = JSON.stringify(target);
+    // (the bar over the Spectra section's preview only while it is shown: painted again once compiled)
+    if (target?.kind !== 'section') L.notice.hidden = true;
+    else for (const b of L.notice.querySelectorAll('button')) b.disabled = true;
     if (!target) {
+      L.notice.hidden = true;
       L.shown = '';
       L.host.hidden = true;
       L.empty.hidden = false;
@@ -4572,7 +4598,9 @@ export class SiMode {
       if (this.project !== p) return;
       const spectra = target.kind !== 'whole';
       // (the whole SI shows a PDF's every page, as Compile does; the spectra their first pages, or all of one compound's)
-      const got = await compileSi(p, this.liveHost(spectra ? SPECTRA_PREVIEW_PAGES : 0), target);
+      // (Preview All Spectra: every page of every file, as Compile prints them)
+      const all = target.kind === 'section' && !!target.all;
+      const got = await compileSi(p, this.liveHost(spectra && !all ? SPECTRA_PREVIEW_PAGES : 0), target);
       if (this.project !== p) return;
       let doc: DocText = { ...got.doc, drawingStyle: { ...this.host.siStyle() } };
       if (spectra) {
@@ -4582,6 +4610,8 @@ export class SiMode {
         if (this.project !== p) return;
         if (last !== null) doc = { ...doc, hf: { ...doc.hf, start: last + 1 + before } };
       }
+      // (for the page still chosen: one chosen while this compiled has its own update coming)
+      if (JSON.stringify(this.liveTarget()) === key) this.spectraNotice(target, got.spectraShown);
       const blank = !doc.runs.some((r) => r.text.trim()) && !Object.keys(doc.objects).length;
       L.host.hidden = blank;
       L.empty.hidden = !blank;
@@ -4610,6 +4640,7 @@ export class SiMode {
       L.state.title = [...got.notes, ...(lost ? [`${lost} piece${lost === 1 ? '' : 's'} of text you typed in the preview lost the field ${lost === 1 ? 'it' : 'they'} followed and ${lost === 1 ? 'is' : 'are'} at the end of the SI now (flagged).`] : [])].join('\n');
     } catch (e) {
       L.state.textContent = '⚠ Not updated';
+      L.notice.hidden = true;
       L.state.title = e instanceof Error ? e.message : String(e);
       // (what is shown is out of date: the next page chosen compiles again, not only moves over the old one)
       this.liveDirty = true;
@@ -4618,6 +4649,36 @@ export class SiMode {
       this.liveBusy = false;
       if (this.liveAgain) { this.liveAgain = false; this.liveSoon(0, false); }
     }
+  }
+
+  /**
+   * The bar over the Spectra section's preview: it shows only the first spectra (Preview All
+   * Spectra shows them all, which may be slow), or it shows them all (Show First Spectra goes back).
+   */
+  private spectraNotice(target: SiPreviewTarget, shown: number | undefined): void {
+    const n = this.live.notice;
+    const all = target.kind === 'section' && !!target.all;
+    n.hidden = shown === undefined && !all;
+    if (n.hidden || target.kind !== 'section') return;
+    n.replaceChildren();
+    const b = el('button', 'si-btn', all ? 'Show First Spectra' : 'Preview All Spectra');
+    b.type = 'button';
+    b.title = all ? 'Show only the first spectra, so the preview updates quickly again' : 'Show every spectrum (may be slow)';
+    b.addEventListener('click', () => void (async () => {
+      // (asked first: every spectrum read and drawn again after each change may be slow)
+      const proj = this.project;
+      if (!all && await askChoice('Preview All Spectra?', 'Every spectrum is read and drawn again after each change, which may be slow with many spectra. Compile prints them all, whatever the preview shows.',
+        [{ value: 'all', label: 'Preview All Spectra', primary: true }, { value: 'cancel', label: 'Cancel', focus: true }], 'cancel') !== 'all') return;
+      // (only for the Spectra section, of the same project, still chosen: a bar left from a page just changed does nothing)
+      const pk = this.pick;
+      if (!this.project || this.project !== proj || pk.kind !== 'section' || pk.id !== target.id) return;
+      this.spectraAllFor = all ? null : { project: this.project, id: target.id };
+      this.liveSoon(0);
+    })());
+    const text = el('span', 'si-live-notice-text', all ? 'All spectra shown. Updates may be slow.' : `First ${shown} ${shown === 1 ? 'spectrum' : 'spectra'} shown. Previewing all may be slow.`);
+    n.append(text, b);
+    addInfo(n, all ? 'Every spectrum is read and drawn again after each change, which may be slow with many spectra. Show First Spectra goes back to the first few; choosing another page does too.'
+      : 'The preview shows only the first spectra so it updates quickly; Compile prints them all. Preview All Spectra shows every one, which may be slow with many spectra: each is read and drawn again after every change. It stays on until you choose another page.');
   }
 
   /** The number of the last page before the Spectra section (laid out again when the SI changed since). */

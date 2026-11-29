@@ -362,7 +362,7 @@ describe('a compound’s spectra page', () => {
     const page = new SiSpectraPage({
       project: p, compound: c, section: null, flash, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
       pdfPages: async () => null, contentBox: async () => null, inkMap: async () => ink,
-      act: async (g) => { saves.push(1); await g(); }, chosen: () => {}, openSection: () => {},
+      act: async (g) => { saves.push(1); await g(); }, chosen: () => {}, openSection: () => {}, openData: () => {},
     });
     document.body.append(page.el);
     for (let i = 0; i < 100 && !(page as unknown as { entries: unknown[] }).entries.length; i++) await tick(5);

@@ -95,6 +95,8 @@ export interface CompiledSi {
   custom: PlacedCustom[];
   /** Things to know about the result (left out, missing, printed as "??"), in plain words. */
   notes: string[];
+  /** The live preview of the Spectra section shows only its first spectra, this many (Preview All Spectra shows them all). */
+  spectraShown?: number;
   /** What a manuscript can point at: each compound, table, figure and scheme, in the order printed. */
   targets: SiTarget[];
   /** Each compound's structure in the document (its object), for the Live Preview to pick it and change where it goes. */
@@ -340,6 +342,10 @@ class Compiler {
   private spectraDone = false;
   /** Compiling one page for the live preview (PDFs show their first page). */
   private preview = false;
+  /** The live preview of the whole Spectra section shows every spectrum (Preview All Spectra), not only its first. */
+  private allSpectra = false;
+  /** The live preview of the Spectra section left spectra out: the number it shows (it stops at the file that reaches PREVIEW_SPECTRA). */
+  spectraShown: number | undefined;
   /** Compiling the whole SI for the live preview (every page of a PDF, as Compile prints it). */
   private whole = false;
 
@@ -1283,7 +1289,7 @@ class Compiler {
     const files = this.host.progress && !this.preview ? compounds.reduce((n, c) => n + spectrumItems(c).filter(([, i]) => partText(i.file)).length, 0) : 0;
     let read = 0;
     // (the live preview of the whole section: its first spectra only, each read and measured again at every change)
-    const cap = this.preview && !only ? PREVIEW_SPECTRA : Infinity;
+    const cap = this.preview && !only && !this.allSpectra ? PREVIEW_SPECTRA : Infinity;
     let skipped = false;
     for (const c of compounds) {
       for (const [key, item] of spectrumItems(c)) {
@@ -1308,9 +1314,12 @@ class Compiler {
           pages = [{ src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}) }];
         }
         // (a page that could not be drawn is a box saying so, the pages after it keeping their numbers and settings)
+        // (the live preview of the whole section stops at its first spectra: a long PDF's later pages too)
+        if (entries.length + pages.length > cap) { pages = pages.slice(0, cap - entries.length); skipped = true; }
         pages.forEach((page, i) => entries.push({ c, item, page, pageNo: i + 1, eff: effective(defaults, item, String(i + 1)) }));
       }
     }
+    if (skipped) this.spectraShown = entries.length;
     if (skipped) this.notes.push(`${name}: the live preview shows the first ${entries.length} spectra; Compile prints them all.`);
     // pages: a spectrum that needs another layout (number to a page, orientation) starts a new page
     const pages: { orientation: SpectrumLayout['orientation']; per: number; slots: Entry[] }[] = [];
@@ -1656,6 +1665,7 @@ class Compiler {
 
   async build(only?: SiPreviewTarget): Promise<DocText> {
     this.preview = !!only;
+    this.allSpectra = only?.kind === 'section' && !!only.all;
     this.progressTotal = this.printedCompounds(only).length;
     await this.prepare(this.printedCompounds(only));
     if (only) await this.buildOnly(only);
@@ -1805,7 +1815,7 @@ export async function objectLabelSets(p: SiProject): Promise<{ labels: Map<strin
 /** Compile an SI project into a document. */
 /** What the live preview shows: the front matter (cover and General Information), a section, a scheme page or a compound. */
 /** What the live preview shows: the front pages, a section, a scheme page, a compound, or a compound's spectra pages ('spectra', by the compound's id). */
-export type SiPreviewTarget = { kind: 'front' } | { kind: 'whole'; /** only what prints before the Spectra section (its pages are numbered on from it) */ beforeSpectra?: boolean } | { kind: 'section' | 'scheme' | 'compound' | 'spectra'; id: string };
+export type SiPreviewTarget = { kind: 'front' } | { kind: 'whole'; /** only what prints before the Spectra section (its pages are numbered on from it) */ beforeSpectra?: boolean } | { kind: 'section' | 'scheme' | 'compound' | 'spectra'; id: string; /** the Spectra section: every spectrum, not only the first (Preview All Spectra) */ all?: boolean };
 
 /** How many pages the Spectra section prints before compound `id`'s spectra (see Compiler.spectraPagesBefore). */
 export async function spectraPagesBefore(p: SiProject, host: CompileHost, id: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>): Promise<number> {
@@ -1847,7 +1857,7 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
     if (f.stretch && sum > 0) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
     done.objects[f.obj] = { ...o, table: { ...o.table, cols } };
   });
-  return { doc: done, notes: [...new Set(c.notes)], targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables };
+  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables };
 }
 
 
