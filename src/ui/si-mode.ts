@@ -4321,23 +4321,32 @@ export class SiMode {
    * the field at the page's reading line is at the same height in it (the page's top: the page's
    * own top in the preview).
    */
+  /** When a table or figure picked on the SI page last brought the preview to it. */
+  private pickedAt = -Infinity;
+
   private alignPreviewToPage(): void {
     const pv = this.preview;
     if (!this.syncScroll || !pv || !this.liveOn || this.liveTarget()?.kind !== 'whole') return;
     if (pv.focusedNode !== this.liveNode()) return;
+    if (performance.now() - this.pickedAt < PICK_HOLD) return;
     const pg = this.page;
     if (pg.scrollTop <= 0) { pv.revealFocus(); return; }
     // (a fixed reading line a third of the way down: the preview never jumps as the page starts to
     // move; the preview keeps the page's own text in view, so a short page doesn't drag the page before into it)
     const k = 0.3;
     const line = pg.getBoundingClientRect().top + pg.clientHeight * k;
-    const fields = [...pg.querySelectorAll<HTMLElement>('.si-field[data-key], [data-src]')];
+    // (the tables and figures under a section's text too, by their captions: else the section's text,
+    // above them, would be the field followed, and the preview would stay at the section's top)
+    const fields = [...pg.querySelectorAll<HTMLElement>(`.si-field[data-key], [data-src], ${OBJECT_CARDS}`)];
     if (!fields.length) return;
     let start = fields.findIndex((f) => f.getBoundingClientRect().bottom >= line);
     // (past the last field, as at the page's end: the last one)
     if (start < 0) start = fields.length - 1;
     // (the first few fields from there with text in the preview: an empty field prints nothing)
     for (const f of fields.slice(start, start + 8)) {
+      const mark = objectMarkOf(f);
+      // (a figure's caption lower down: its picture is above it)
+      if (mark) { if (pv.alignMark(mark, f.dataset.figure ? Math.max(k, FIGURE_AT) : k)) return; continue; }
       const src = this.sourceOfElement(f);
       if (src && pv.alignSource(src, k)) return;
     }
@@ -4816,10 +4825,34 @@ export class SiMode {
   /** The SI page's fields, hovered or typed in, light up their text in the preview (once, when it is first made). */
   private wirePageLinks(): void {
     let typed: string | null = null;
+    let lastCard: string | null = null;
     this.page.addEventListener('pointerover', (e) => this.preview?.lightField(this.sourceOfElement(e.target) ?? typed));
     this.page.addEventListener('pointerleave', () => this.preview?.lightField(typed));
-    this.page.addEventListener('focusin', (e) => { typed = this.sourceOfElement(e.target); this.preview?.lightField(typed, true); });
-    this.page.addEventListener('focusout', () => { typed = null; this.preview?.lightField(null); });
+    this.page.addEventListener('focusin', (e) => {
+      typed = this.sourceOfElement(e.target);
+      this.preview?.lightField(typed, true);
+      // a table's cell or a figure picked: the preview brought to its caption (a table's at the top
+      // of the window, under it; a figure's lower down, the picture being above its caption)
+      const card = e.target instanceof Element && this.page.contains(e.target) ? e.target.closest<HTMLElement>(OBJECT_CARDS) : null;
+      const mark = card ? objectMarkOf(card) : null;
+      // (once as it is picked: moving from cell to cell in it leaves the preview where it is)
+      // (kept only when it was brought into view: a preview off, or a compile behind, tries again on the next cell)
+      if (!mark) lastCard = null;
+      else if (mark !== lastCard && this.liveOn && this.preview?.alignMark(mark, card!.dataset.figure ? FIGURE_AT : 0.12)) {
+        lastCard = mark;
+        // (the SI page scrolling the cell into view just after is not followed back to the reading line)
+        this.pickedAt = performance.now();
+      }
+    });
+    this.page.addEventListener('focusout', (e) => {
+      typed = null;
+      this.preview?.lightField(null);
+      // (picked again after the focus went elsewhere, it is brought into view again)
+      // (the ribbon used, another window, the preview clicked: picked again, it stays where the person left it)
+      const next = e.relatedTarget instanceof Element && this.page.contains(e.relatedTarget) ? e.relatedTarget : null;
+      const to = next?.closest<HTMLElement>(OBJECT_CARDS) ?? null;
+      if (next && (!to || objectMarkOf(to) !== lastCard)) lastCard = null;
+    });
   }
 
   // ---------------------------------------------------------------- HRMS report files (§13n.3)
@@ -7173,3 +7206,16 @@ function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub:
   });
 }
 
+/** A table's or figure's card under a section's text on the SI page. */
+const OBJECT_CARDS = '.si-table-card[data-table], .si-figure-card[data-figure]';
+/** How far down the preview's window a figure's caption is put (its picture above it shows). */
+const FIGURE_AT = 0.6;
+/** How long after a table or figure is picked the SI page's own scrolling isn't followed (it brings the cell into view). */
+const PICK_HOLD = 800;
+
+/** The mark the compile gives a table's or figure's caption (siMark of its id), for its card on the SI page; null for anything else. */
+function objectMarkOf(e: HTMLElement): string | null {
+  if (!e.matches(OBJECT_CARDS)) return null;
+  const id = e.dataset.table ?? e.dataset.figure;
+  return id ? siMark(id) : null;
+}

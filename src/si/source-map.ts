@@ -199,3 +199,22 @@ function pageAt(blocks: readonly SourceBlock[], at: number): string | null {
   for (const b of blocks) if (b.end <= at && (!best || b.end > best.end || (b.end === best.end && b.end - b.start < best.end - best.start))) best = b;
   return best?.node ?? null;
 }
+
+/**
+ * Where the paragraph marked `mark` is in the text (a table's, figure's or scheme's caption: the
+ * compile marks it with siMark of its id), its end at least a character on; inside `within` when
+ * given (the page chosen). Null when no paragraph has it.
+ */
+export function markedPara(text: string, paras: readonly ({ marks?: string[] } | null | undefined)[], mark: string, within?: { start: number; end: number } | null): { start: number; end: number } | null {
+  // (the paragraphs first: a mark that isn't there costs no walk through the text)
+  let p = paras.findIndex((x) => x?.marks?.includes(mark));
+  if (p < 0) return null;
+  let start = 0, at = 0;
+  for (;;) {
+    while (at < p) { const nl = text.indexOf('\n', start); if (nl < 0) return null; start = nl + 1; at++; }
+    const nl = text.indexOf('\n', start);
+    if (!within || (start >= within.start && start < within.end)) return { start, end: Math.max(start + 1, nl < 0 ? text.length : nl) };
+    p = paras.findIndex((x, i) => i > p && x?.marks?.includes(mark));
+    if (p < 0) return null;
+  }
+}
