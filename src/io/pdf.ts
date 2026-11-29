@@ -47,7 +47,15 @@ export interface PdfOptions {
   fallback?: PdfFallbackSource;
   /** How far along the writing is (before each page); a rejection stops it. */
   progress?(done: number, total: number): Promise<void>;
+  /**
+   * Files attached to the PDF (ISO 32000-1, 7.11.4: embedded file streams named in the catalog's
+   * EmbeddedFiles tree), such as the drawing a page shows, so it can be opened again for editing.
+   */
+  attachments?: PdfAttachment[];
 }
+
+/** A file attached to a PDF. `mime` is its media type ("application/xml"). */
+export interface PdfAttachment { name: string; mime: string; data: Uint8Array; description?: string }
 
 // ---------------------------------------------------------------- text encodings
 
@@ -284,6 +292,23 @@ class Objects {
     for (const p of this.parts) { out.set(p as Uint8Array, at); at += (p as Uint8Array).length; }
     return out;
   }
+}
+
+/**
+ * The catalog entries for attached files: each an embedded file stream and its file specification
+ * (ISO 32000-1, 7.11.3 and 7.11.4), listed in the EmbeddedFiles name tree (sorted by name, 7.9.6)
+ * and as associated files (/AF, ISO 32000-2, 14.13), as PDF/A-3 has them. '' when there are none.
+ */
+function attachmentsOf(o: Objects, files: PdfAttachment[]): string {
+  if (!files.length) return '';
+  const specs = files.map((f) => {
+    // (the media type as a PDF name: "/" written as #2F, 7.3.5)
+    const subtype = f.mime.replace(/[^A-Za-z0-9.+-]/g, (c) => `#${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+    const ef = o.stream(`/Type /EmbeddedFile /Subtype /${subtype} /Params << /Size ${f.data.length} >>`, f.data);
+    const name = infoString(f.name);
+    return { key: f.name, id: o.put(`<< /Type /Filespec /F ${name} /UF ${name}${f.description ? ` /Desc ${infoString(f.description)}` : ''} /AFRelationship /Source /EF << /F ${ef} 0 R /UF ${ef} 0 R >> >>`) };
+  }).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return ` /Names << /EmbeddedFiles << /Names [${specs.map((s) => `${infoString(s.key)} ${s.id} 0 R`).join(' ')}] >> >> /AF [${specs.map((s) => `${s.id} 0 R`).join(' ')}]`;
 }
 
 /** Characters 0–255 as single bytes (the file's own text is plain ASCII apart from the header comment). */
@@ -610,7 +635,8 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
   }
   o.put(`<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`, pagesId);
   const outline = outlineOf(o, pages, pageIds);
-  o.put(`<< /Type /Catalog /Pages ${pagesId} 0 R${outline ? ` /Outlines ${outline} 0 R` : ''} >>`, catalog);
+  const files = attachmentsOf(o, opts.attachments ?? []);
+  o.put(`<< /Type /Catalog /Pages ${pagesId} 0 R${outline ? ` /Outlines ${outline} 0 R` : ''}${files} >>`, catalog);
   const info = o.put(`<< /Producer (Chemweave)${opts.title ? ` /Title ${infoString(opts.title)}` : ''} >>`);
   return o.finish(catalog, info);
 }

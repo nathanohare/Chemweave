@@ -117,7 +117,8 @@ import { pictureFormat } from './ui/picture-dialog';
 import { fxPng } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
-import { writePdf, jpegInfo, PdfPage, PdfImage } from './io/pdf';
+import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
+import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
 import { SlideList } from './ui/slide-list';
 import { CanvasKeys } from './ui/canvas-keys';
 import { addKeyframe, insertKeyframe, keyframeAround, keyRect, keysBounds, moveKeyframe, removeKeyframe, unionRect, ZOOM_IN_MAX, TEXTURES, PARALLAX_MAX, type CanvasLook, type CanvasShow, type Texture } from './deck/canvas';
@@ -1299,7 +1300,10 @@ async function dropFiles(files: File[], at: { x: number; y: number }): Promise<v
     // (not onto the drawing hidden behind the SI Project)
     else if (act === 'not-in-si') flash('Drop pictures and spectra on a compound’s report box, the manuscript or an attachment.', 6000);
     else if (act === 'doc-picture') docMode.dropPicture(bytes, mime!);
-    else if (act === 'picture') placePicture(bytes, mime!, inside ? renderer.toDoc(at.x - r.left, at.y - r.top) : null);
+    else if (act === 'picture') {
+      const spot = inside ? renderer.toDoc(at.x - r.left, at.y - r.top) : null;
+      if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
+    }
     else await ws.openBytes(bytes, f.name);
   }
 }
@@ -4590,8 +4594,11 @@ function copyCdxmlText(): Promise<void> | void {
 
 /** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
 function copySvgOfSelection(): Promise<void> | void {
-  const svg = drawingSvg(doc, editor.hasSelection() ? editor.sel : null);
+  const sel = editor.hasSelection() ? editor.sel : null;
+  let svg = drawingSvg(doc, sel);
   if (!svg) { flash(WHY.copy); return; }
+  // (with the drawing inside, so the SVG pastes back here as the drawing)
+  if (keepDrawingInPictures) svg = svgWithDrawing(svg, writeCdxml(extractDrawing(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }));
   return copySvg(svg).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
@@ -4948,6 +4955,9 @@ const docFiles: DocxDeps = {
 
 /** How structures are saved in Word and PowerPoint files (Settings ▸ General): pictures, or ChemDraw objects. */
 let officeStructures: Settings['officeStructures'] = { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' };
+/** Exported pictures and PDFs of a drawing keep the drawing inside (Settings ▸ General, and Export Picture). */
+let keepDrawingInPictures = true;
+const PICTURE_DRAWING_HELP = 'Pictures (PNG, SVG, EMF) and PDFs exported from the Canvas then open in Chemweave as the drawing, ready to edit, and paste back as one. Other programs show the picture as usual, but anyone with the file can read the structures in it.';
 
 /** Opening Word files: ChemDraw objects in them become structures, kept at the size they had. */
 const docRead: DocxReadDeps = {
@@ -7850,7 +7860,31 @@ async function insertReference(): Promise<void> {
 
 async function insertPicture(): Promise<void> {
   const p = await pickPicture();
-  if (p) placePicture(p.bytes, p.mime, null);
+  if (p && !(await placeDrawingInside(p.bytes, p.mime, null))) placePicture(p.bytes, p.mime, null);
+}
+
+/**
+ * A picture or PDF exported from here with its drawing inside (src/io/picture-drawing.ts): that
+ * drawing is placed rather than the picture, and the message offers the picture itself instead.
+ * False when the picture holds no drawing (nothing is done).
+ */
+async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): Promise<boolean> {
+  const cdxml = drawingInPicture(bytes);
+  if (!cdxml) return false;
+  let d: Doc;
+  try { d = readCdxml(cdxml).doc; } catch { return false; }
+  if (isEmpty(d)) return false;
+  const into = doc, before = into.topStep;
+  await pasteFrom(() => ({ kind: 'drawing', doc: d }));
+  const pasted = into.topStep;
+  if (pasted === before) return false;
+  flash('Placed the drawing kept inside the picture, ready to edit.', 8000, { label: 'Insert as Picture', run: () => {
+    // (the paste undone first, when it is still the last thing done here)
+    if (doc !== into) return;
+    if (doc.topStep === pasted) undo();
+    placePicture(bytes, mime, at);
+  } });
+  return true;
 }
 
 /**
@@ -8816,7 +8850,7 @@ async function batchConvert(): Promise<void> {
         continue;
       }
       let data: Uint8Array | string | null;
-      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300))); } catch { failed++; continue; }
+      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures); } catch { failed++; continue; }
       if (data === null) { empty++; continue; }
       out.push({ stem: it.name, bytes: typeof data === 'string' ? enc.encode(data) : data });
       done++;
@@ -8887,6 +8921,7 @@ interface PdfWatch { hide(): void; show(): void; progress(done: number, total: n
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   const tab = ws.active, deck = tab.deck;
   let pages: PdfPage[];
+  let attachments: PdfAttachment[] = [];
   // (hidden slides left out, to say so)
   let left = 0;
   const docFile = docActive() ? tab.document : null;
@@ -8907,13 +8942,15 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     if (!pic) { flash('There is nothing to put in a PDF yet.'); return; }
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
+    // the drawing goes in as an attached file, so Chemweave opens the PDF again as the drawing
+    if (keepDrawingInPictures) attachments = [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true })) }];
   }
   watch?.hide();
   const target = await saveFileDialog(withExtension(tab.name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   watch?.show();
   try {
-    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
+    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attachments.length ? { attachments } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
     if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }
@@ -9061,6 +9098,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       { value: deck ? 'page' : 'white', label: deck ? 'The page color' : 'White' },
       { value: 'clear', label: 'Transparent' },
     ] },
+    ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
   const dpi = Math.max(30, Math.min(2400, Number(v.dpi) || 300));
@@ -9106,18 +9144,25 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       return c;
     };
   }
+  // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
+  let inside: string | null = null;
+  if (!deck) {
+    const keep = v.keep === 'true';
+    if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
+    if (keep) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
+  }
   const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
   const target = await saveFileDialog(withExtension(tab.name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   let note = '';
   try {
-    if (type === SVG) await writeFile(target.ref, target.name, svg(), SVG);
+    if (type === SVG) await writeFile(target.ref, target.name, inside ? svgWithDrawing(svg(), inside) : svg(), SVG);
     else if (type === EMF) {
       const p = items();
       // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
       let missed = 0;
       const emf = await itemsToEmfWithPictures(p.items, p.box, async (src) => { const px = await imagePixels(src).catch(() => null); if (!px) missed++; return px; });
-      await writeFile(target.ref, target.name, emf, EMF);
+      await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
       if (missed) note = ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
     }
     else if (type === EPS) { const p = items(); await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, tab.name.replace(/\.[^.]+$/, '')), EPS); }
@@ -9131,7 +9176,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
         await writeFile(target.ref, target.name, writeTiff(px, c.width, c.height, (c.width / w) * 72, clear), TIFF);
       } else {
         const bytes = new Uint8Array(await (await canvasPng(c)).arrayBuffer());
-        await writeFile(target.ref, target.name, pngWithDpi(bytes, (c.width / w) * 72), PICTURE);
+        const marked = pngWithDpi(bytes, (c.width / w) * 72);
+        await writeFile(target.ref, target.name, inside ? pngWithDrawing(marked, inside) : marked, PICTURE);
       }
       note = `, ${c.width} × ${c.height} pixels` + note;
     }
@@ -13835,6 +13881,7 @@ async function generalPreferences(): Promise<void> {
     { name: 'docxStructures', label: 'Save structures in Word files as', value: officeStructures.docx, options: structuresAsOptions('docx'), help: STRUCTURES_AS_HELP },
     { name: 'pptxStructures', label: 'Save structures in PowerPoint files as', value: officeStructures.pptx, options: structuresAsOptions('pptx'), help: STRUCTURES_AS_HELP },
     { name: 'xlsxStructures', label: 'Save structures in Excel files as', value: officeStructures.xlsx, options: structuresAsOptions('xlsx'), help: STRUCTURES_AS_HELP },
+    { name: 'pictureDrawing', label: 'Keep the drawing inside exported pictures and PDFs', type: 'checkbox', value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP },
     { name: 'reviewer', label: 'User name for tracked changes', value: reviewAuthor() },
     { name: 'startView', label: 'Show the Start screen when Chemweave opens', type: 'checkbox', value: String(startView) },
     ...(isTauri() ? [] : [{ name: 'welcome', label: 'Show the welcome card when Chemweave opens', type: 'checkbox' as const, value: String(!welcomeOff) }]),
@@ -13851,6 +13898,7 @@ async function generalPreferences(): Promise<void> {
   askWholeDrawing = r.ask === 'true';
   docRead.convertChemDraw = r.convertChemDraw === 'true';
   officeStructures = { docx: r.docxStructures === 'chemdraw' ? 'chemdraw' : 'pictures', pptx: r.pptxStructures === 'chemdraw' ? 'chemdraw' : 'pictures', xlsx: r.xlsxStructures === 'chemdraw' ? 'chemdraw' : 'pictures' };
+  keepDrawingInPictures = r.pictureDrawing === 'true';
   matchStructure.on = r.matchStructure === 'true';
   straightenLinear.on = r.straightenLinear === 'true';
   setReviewAuthor(r.reviewer ?? '');
@@ -14296,6 +14344,7 @@ function currentSettings(): Settings {
     ai: aiPrefs,
     convertChemDraw: !!docRead.convertChemDraw,
     officeStructures: { ...officeStructures },
+    pictureDrawing: keepDrawingInPictures,
     matchStructure: matchStructure.on,
     straightenLinear: straightenLinear.on,
     fileTypesOffered,
@@ -14532,6 +14581,7 @@ function applySettings(s: Settings): void {
   showAssistantMenu();
   docRead.convertChemDraw = s.convertChemDraw;
   officeStructures = { ...s.officeStructures };
+  keepDrawingInPictures = s.pictureDrawing;
   matchStructure.on = s.matchStructure;
   straightenLinear.on = s.straightenLinear;
   fileTypesOffered = s.fileTypesOffered;

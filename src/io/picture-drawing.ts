@@ -1,0 +1,256 @@
+// The drawing a picture shows, kept inside the picture file, so Chemweave can open or paste the
+// picture again as an editable drawing. Each format keeps it where its own specification lets a
+// program put private data that viewers skip:
+// - PNG: an iTXt chunk (PNG 3rd edition, section 11.3.3.4), keyword PNG_KEYWORD, zlib-compressed.
+// - SVG: a <metadata> element (SVG 1.1, section 5.11) holding the zlib-compressed text in base64.
+// - PDF: an attached file (ISO 32000-1, section 7.11.4, embedded file streams), see pdf.ts `attachments`.
+// - EMF: a private comment record (withDrawing in src/render/emf.ts, already used for copies).
+// The drawing is our own CDXML, the same text File ▸ Save writes, so a picture opened again keeps
+// what a saved .cdxml keeps.
+
+import { Unzlib, zlibSync } from 'fflate';
+import { crc32 } from '../render/emf-read';
+import { drawingInEmf, withDrawing } from '../render/emf';
+
+/** The PNG text chunk's keyword (1 to 79 Latin-1 characters). */
+export const PNG_KEYWORD = 'Chemweave CDXML';
+/** The SVG element's id, and the namespace of its element. */
+export const SVG_ID = 'chemweave-drawing';
+export const SVG_NS = 'urn:x-chemweave:drawing';
+/** The PDF attachment's file name. */
+export const PDF_FILE_NAME = 'Chemweave drawing.cdxml';
+
+/** The most text a drawing inside a picture may unpack to (a damaged or hostile file can't fill memory). */
+const MOST = 256 * 1024 * 1024;
+
+const latin1 = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
+
+/** zlib data unpacked, or null when it is damaged or would unpack to more than MOST bytes. */
+export function unzlibCapped(data: Uint8Array, most = MOST): Uint8Array | null {
+  const parts: Uint8Array[] = [];
+  let total = 0, over = false, done = false;
+  try {
+    const u = new Unzlib((chunk, final) => {
+      total += chunk.length;
+      if (total > most) { over = true; throw new Error('too big'); }
+      parts.push(chunk);
+      if (final) done = true;
+    });
+    u.push(data, true);
+  } catch {
+    return null;
+  }
+  if (over || !done) return null;
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+const looksLikeCdxml = (t: string) => /^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML\b/i.test(t);
+
+// ---------------------------------------------------------------- PNG
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const isPng = (b: Uint8Array) => b.length >= 8 && PNG_SIGNATURE.every((x, i) => b[i] === x);
+
+/** The PNG with the drawing in an iTXt chunk just before IEND (any old one of ours left out). */
+export function pngWithDrawing(png: Uint8Array, cdxml: string): Uint8Array {
+  if (!isPng(png)) return png;
+  const chunks = pngChunks(png);
+  const end = chunks.findIndex((c) => c.type === 'IEND');
+  if (end < 0) return png;
+  // keyword, 0, compressed (1), method (0: zlib), language "", 0, translated keyword "", 0, text
+  const head = latin1(`${PNG_KEYWORD}\0\x01\x00\0\0`);
+  const text = zlibSync(new TextEncoder().encode(cdxml), { level: 9 });
+  const data = new Uint8Array(head.length + text.length);
+  data.set(head, 0);
+  data.set(text, head.length);
+  const chunk = new Uint8Array(12 + data.length);
+  const v = new DataView(chunk.buffer);
+  v.setUint32(0, data.length);
+  chunk.set(latin1('iTXt'), 4);
+  chunk.set(data, 8);
+  v.setUint32(8 + data.length, crc32(chunk.subarray(4, 8 + data.length)));
+  const parts: Uint8Array[] = [png.subarray(0, 8)];
+  chunks.forEach((c, i) => {
+    if (i === end) parts.push(chunk);
+    if (!(c.type === 'iTXt' && ownPngText(png, c) !== null)) parts.push(png.subarray(c.at, c.at + 12 + c.length));
+  });
+  const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+/** The chunks of a PNG file (stops at the first one cut short). */
+function pngChunks(png: Uint8Array): { type: string; at: number; length: number }[] {
+  const v = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const out: { type: string; at: number; length: number }[] = [];
+  for (let at = 8; at + 12 <= png.length;) {
+    const length = v.getUint32(at);
+    if (at + 12 + length > png.length) break;
+    const type = String.fromCharCode(...png.subarray(at + 4, at + 8));
+    out.push({ type, at, length });
+    if (type === 'IEND') break;
+    at += 12 + length;
+  }
+  return out;
+}
+
+/** The text of one of our iTXt chunks, '' when it is ours but can't be read, null when it isn't ours. */
+function ownPngText(png: Uint8Array, c: { at: number; length: number }): string | null {
+  const data = png.subarray(c.at + 8, c.at + 8 + c.length);
+  const key = latin1(PNG_KEYWORD);
+  if (data.length < key.length + 5 || data[key.length] !== 0 || !key.every((b, i) => data[i] === b)) return null;
+  const compressed = data[key.length + 1] === 1;
+  // past the language tag and the translated keyword
+  let at = key.length + 3;
+  for (let n = 0; n < 2; n++) {
+    const z = data.indexOf(0, at);
+    if (z < 0) return '';
+    at = z + 1;
+  }
+  const body = data.subarray(at);
+  const bytes = compressed ? unzlibCapped(body) : body;
+  return bytes ? new TextDecoder().decode(bytes) : '';
+}
+
+/** The drawing in a PNG made by pngWithDrawing (as CDXML text), or null when there is none. */
+export function drawingInPng(png: Uint8Array): string | null {
+  if (!isPng(png)) return null;
+  for (const c of pngChunks(png)) {
+    if (c.type !== 'iTXt') continue;
+    const t = ownPngText(png, c);
+    if (t && looksLikeCdxml(t)) return t;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- SVG
+
+function base64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** The SVG with the drawing in a <metadata> element just inside its root element. */
+export function svgWithDrawing(svg: string, cdxml: string): string {
+  const open = /<svg\b[^>]*>/.exec(svg);
+  if (!open) return svg;
+  const data = base64(zlibSync(new TextEncoder().encode(cdxml), { level: 9 }));
+  // (wrapped at 76 characters, as MIME's base64 is, so editors that show the text stay quick)
+  const lines = data.match(/.{1,76}/g) ?? [];
+  const meta = `<metadata><cw:drawing xmlns:cw="${SVG_NS}" id="${SVG_ID}" encoding="zlib-base64">\n${lines.join('\n')}\n</cw:drawing></metadata>`;
+  const at = open.index + open[0].length;
+  return svg.slice(0, at) + meta + svg.slice(at);
+}
+
+/** The drawing in an SVG made by svgWithDrawing (as CDXML text), or null when there is none. */
+export function drawingInSvg(svg: string): string | null {
+  const id = svg.indexOf(`"${SVG_ID}"`);
+  if (id < 0) return null;
+  const start = svg.indexOf('>', id), end = start < 0 ? -1 : svg.indexOf('<', start);
+  if (end < 0) return null;
+  const text = svg.slice(start + 1, end).replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text) || !text) return null;
+  try {
+    const bin = atob(text);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const out = unzlibCapped(bytes);
+    const t = out ? new TextDecoder().decode(out) : '';
+    return looksLikeCdxml(t) ? t : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------- PDF
+
+/**
+ * The first CDXML file attached to a PDF (ours, or one another program attached), or null. Reads
+ * the embedded file streams (ISO 32000-1, 7.11.4) directly: stream objects are never inside object
+ * streams, so this finds them in files other programs saved again, unless the file is encrypted.
+ */
+export function drawingInPdf(pdf: Uint8Array): string | null {
+  if (!isPdf(pdf)) return null;
+  // (Latin-1, one character for each byte, so places in the text are places in the file)
+  let text = '';
+  for (let i = 0; i < pdf.length; i += 0x8000) text += String.fromCharCode(...pdf.subarray(i, i + 0x8000));
+  if (/\/Encrypt\b/.test(text.slice(Math.max(0, text.length - 4096)))) return null;
+  for (let i = text.indexOf('/EmbeddedFile'); i >= 0; i = text.indexOf('/EmbeddedFile', i + 13)) {
+    // (not /EmbeddedFiles, the name tree in the catalog)
+    if (/[A-Za-z0-9]/.test(text[i + 13] ?? '')) continue;
+    const objAt = text.lastIndexOf(' obj', i);
+    const streamAt = text.indexOf('stream', i);
+    if (objAt < 0 || streamAt < 0 || text.slice(objAt, streamAt).includes('endobj')) continue;
+    const dict = text.slice(objAt, streamAt);
+    let dataAt = streamAt + 6;
+    if (text[dataAt] === '\r') dataAt++;
+    if (text[dataAt] === '\n') dataAt++;
+    const length = streamLength(text, dict);
+    const endAt = length !== null && text.startsWith('endstream', skipSpace(text, dataAt + length)) ? dataAt + length : text.indexOf('endstream', dataAt);
+    if (endAt < 0) continue;
+    const raw = pdf.subarray(dataAt, endAt);
+    const filter = /\/Filter\s*(\[\s*)?\/(\w+)/.exec(dict)?.[2];
+    if (filter && filter !== 'FlateDecode') continue;
+    const bytes = filter ? unzlibCapped(raw) : raw;
+    if (!bytes) continue;
+    const t = new TextDecoder().decode(bytes);
+    if (looksLikeCdxml(t)) return t;
+  }
+  return null;
+}
+
+const skipSpace = (t: string, at: number) => { while (at < t.length && /\s/.test(t[at])) at++; return at; };
+
+/** A stream's /Length, written in its dictionary or as an object of its own (null when it can't be found). */
+function streamLength(text: string, dict: string): number | null {
+  const m = /\/Length\s+(\d+)(?:\s+(\d+)\s+R)?/.exec(dict);
+  if (!m) return null;
+  if (!m[2]) return Number(m[1]);
+  const at = text.indexOf(`\n${m[1]} ${m[2]} obj`);
+  const n = at < 0 ? null : /^\s*\d+\s+\d+\s+obj\s*(\d+)/.exec(text.slice(at, at + 64));
+  return n ? Number(n[1]) : null;
+}
+
+// ---------------------------------------------------------------- any picture
+
+/** The drawing inside a picture or PDF file exported from Chemweave (as CDXML text), or null. */
+export function drawingInPicture(bytes: Uint8Array): string | null {
+  if (isPng(bytes)) return drawingInPng(bytes);
+  if (isPdf(bytes)) return drawingInPdf(bytes);
+  // EMF: record type 1, " EMF" at 40
+  if (isEmf(bytes)) return drawingInEmf(bytes);
+  // SVG (text; TextDecoder drops a byte-order mark): the start decides, unless it is a long XML preamble
+  const head = new TextDecoder().decode(bytes.subarray(0, 2048));
+  if (/<svg\b/i.test(head)) return drawingInSvg(new TextDecoder().decode(bytes));
+  if (/^\s*<(\?xml|!DOCTYPE|!--)/.test(head)) {
+    const all = new TextDecoder().decode(bytes);
+    return /<svg\b/i.test(all) ? drawingInSvg(all) : null;
+  }
+  return null;
+}
+
+/**
+ * Whether a file is a picture or a PDF rather than a drawing (by its first bytes, or an .svg name):
+ * PNG, JPEG, GIF, BMP, WebP, TIFF, EMF, SVG or PDF.
+ */
+export function isPictureFile(b: Uint8Array, ext = ''): boolean {
+  if (isPng(b) || isPdf(b) || isEmf(b)) return true;
+  const at = (s: string, i = 0) => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
+  if ((b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || at('GIF8') || (at('BM') && b.length > 26 && !b[6] && !b[7] && !b[8] && !b[9]) || (at('RIFF') && at('WEBP', 8)) || at('II*\0') || at('MM\0*')) return true;
+  if (ext === 'svg' || ext === 'svgz') return true;
+  return /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[^>]*>\s*)?<svg\b/i.test(new TextDecoder().decode(b.subarray(0, 4096)));
+}
+
+const isPdf = (b: Uint8Array) => b.length >= 5 && String.fromCharCode(...b.subarray(0, 5)) === '%PDF-';
+const isEmf = (b: Uint8Array) => b.length >= 44 && b[0] === 1 && b[1] === 0 && b[2] === 0 && b[3] === 0 && b[40] === 0x20 && b[41] === 0x45 && b[42] === 0x4d && b[43] === 0x46;
+
+/** The EMF with the drawing inside (a private comment record: src/render/emf.ts). */
+export const emfWithDrawing = withDrawing;
+
+/** Picture types File ▸ Open takes, for the drawings exported in them (it opens them as drawings). */
+export const PICTURE_OPEN_ONLY = ['png', 'svg', 'emf', 'pdf'];
