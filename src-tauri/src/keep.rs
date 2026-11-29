@@ -29,7 +29,7 @@ fn key_path(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
     let ok_part = |p: &&str| {
         !p.is_empty() && *p != "." && *p != ".." && p.len() <= 120 && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
     };
-    if parts.is_empty() || parts.len() > 4 || !parts.iter().all(ok_part) || !matches!(parts[0], "recovery" | "versions" | "restart" | "kb" | "diagnostics" | "library") {
+    if parts.is_empty() || parts.len() > 4 || !parts.iter().all(ok_part) || !matches!(parts[0], "recovery" | "versions" | "restart" | "kb" | "diagnostics" | "library" | "si-recovery") {
         return Err(format!("not a place for kept copies: {key}"));
     }
     let mut path = root(app)?;
