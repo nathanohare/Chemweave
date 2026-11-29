@@ -582,6 +582,56 @@ describe('the chart pane', () => {
       } finally { m.closeChartPane(); }
     });
 
+    describe('a width saved on a bigger screen', () => {
+      const width = () => pane().style.getPropertyValue('--cpane-w');
+      const wide = (w: number) => { (window as unknown as { innerWidth: number }).innerWidth = w; };
+      const was = window.innerWidth;
+      afterEach(() => wide(was));
+
+      it('is held to 70% of the window on opening, not left to squeeze the page to nothing', async () => {
+        closeChartPane();
+        wide(1000);
+        localStorage.setItem('chart.paneWidth', '2400px');
+        const m = await fresh();
+        try {
+          m.openChartPane(page(newChartBox('column')).b, () => {});
+          run();
+          expect(width()).toBe('700px');
+        } finally { m.closeChartPane(); }
+        // (and what is saved is a number of pixels: anything else is the usual width)
+        localStorage.setItem('chart.paneWidth', 'wide');
+        const again = await fresh();
+        try {
+          again.openChartPane(page(newChartBox('column')).b, () => {});
+          run();
+          expect(width()).toBe('');
+        } finally { again.closeChartPane(); }
+      });
+
+      it('follows the window as it is made smaller, and goes back to the saved width when it grows again', async () => {
+        closeChartPane();
+        wide(1400);
+        localStorage.setItem('chart.paneWidth', '800px');
+        const m = await fresh();
+        try {
+          moves = 0;
+          m.openChartPane(page(newChartBox('column')).b, () => {});
+          run();
+          expect(width()).toBe('800px');
+          wide(900);
+          window.dispatchEvent(new Event('resize'));
+          run();
+          expect(width()).toBe('630px');
+          expect(moves).toBeGreaterThan(0);
+          wide(1400);
+          window.dispatchEvent(new Event('resize'));
+          expect(width()).toBe('800px');
+          // the saved width itself was not changed by the smaller window
+          expect(localStorage.getItem('chart.paneWidth')).toBe('800px');
+        } finally { m.closeChartPane(); }
+      });
+    });
+
     for (const [narrow, arrow, where] of [[false, '▸', 'right'], [true, '▾', 'bottom']] as const) {
       it(`the fold button says the strip goes along the ${where} ${narrow ? 'in a narrow window' : 'beside the page'}`, async () => {
         closeChartPane();

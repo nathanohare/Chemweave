@@ -93,6 +93,9 @@ const movedPerFrame = (): (() => void) => {
   };
 };
 
+/** The pane's width for a wanted one: at least 300 px, at most 70% of the window. */
+function paneWidth(px: number): number { return Math.round(Math.max(300, Math.min(window.innerWidth * 0.7, px))); }
+
 const store = {
   get(k: string): string | null { try { return localStorage.getItem(k); } catch { return null; } },
   set(k: string, v: string): void { try { localStorage.setItem(k, v); } catch { /* (not kept) */ } },
@@ -140,6 +143,8 @@ class ChartPane {
   /** The last change on the page was a quick one (its picture to be made again at full quality on letting go). */
   private rough = false;
   folded = false;
+  /** The width the pane is set to (px; null: the usual one), as saved; what shows is held to what the window has room for. */
+  private wanted: number | null = null;
 
   constructor(private flash: (msg: string, ms?: number) => void) {
     // (a section, not an aside: the app's own keys, such as Save, are not taken in side panels)
@@ -216,10 +221,18 @@ class ChartPane {
       this.changed();
     });
 
-    // the width: dragged on the grip, remembered on this computer
+    // the width: dragged on the grip, remembered on this computer (held to what the window has room for, when it is
+    // used and as the window changes: a width saved on a big screen would squeeze the page to nothing on a small one)
     const grip = q<HTMLElement>('.cpane-grip');
-    const w = store.get('chart.paneWidth');
-    if (w) el.style.setProperty('--cpane-w', w);
+    const set = (): void => { if (this.wanted === null) el.style.removeProperty('--cpane-w'); else el.style.setProperty('--cpane-w', `${paneWidth(this.wanted)}px`); };
+    const saved = parseFloat(store.get('chart.paneWidth') ?? '');
+    this.wanted = Number.isFinite(saved) && saved > 0 ? saved : null;
+    set();
+    window.addEventListener('resize', () => {
+      const before = el.style.getPropertyValue('--cpane-w');
+      set();
+      if (el.style.getPropertyValue('--cpane-w') !== before) { this.view?.refresh(); moved(); }
+    });
     grip.addEventListener('pointerdown', (e) => {
       if (this.folded) return;
       e.preventDefault();
@@ -227,7 +240,7 @@ class ChartPane {
       const right = el.getBoundingClientRect().right;
       // (a toolbox at a corner of the drawing follows the pane's edge as it is dragged, and where it ends)
       const tell = movedPerFrame();
-      const move = (ev: PointerEvent) => { el.style.setProperty('--cpane-w', `${Math.round(Math.max(300, Math.min(window.innerWidth * 0.7, right - ev.clientX)))}px`); tell(); };
+      const move = (ev: PointerEvent) => { this.wanted = paneWidth(right - ev.clientX); set(); tell(); };
       const up = () => {
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
         store.set('chart.paneWidth', el.style.getPropertyValue('--cpane-w'));
@@ -238,7 +251,7 @@ class ChartPane {
       grip.addEventListener('pointerup', up);
       grip.addEventListener('pointercancel', up);
     });
-    grip.addEventListener('dblclick', () => { el.style.removeProperty('--cpane-w'); store.set('chart.paneWidth', ''); this.view?.refresh(); moved(); });
+    grip.addEventListener('dblclick', () => { this.wanted = null; set(); store.set('chart.paneWidth', ''); this.view?.refresh(); moved(); });
 
     // a change made on the page (Undo there, or the chart deleted) is picked up on coming back to the pane
     el.addEventListener('pointerenter', () => this.checkPage());
