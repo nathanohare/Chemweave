@@ -27,6 +27,7 @@ import './app.css';
 import type { MethylStyle } from './chem/hydrogens';
 import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
+import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
 import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
@@ -409,7 +410,8 @@ const newmanSettings = later(() => import('./ui/newman-settings'), 'newmanSettin
 const askPlate = later(() => import('./ui/plate-dialog'), 'askPlate');
 const askCrystal = later(() => import('./ui/crystal-dialog'), 'askCrystal');
 const askDiagram = later(() => import('./ui/diagram-dialog'), 'askDiagram');
-const editChart = later(() => import('./ui/chart-editor'), 'editChart');
+/** The chart pane (ui/chart-editor.ts), loaded on first use; chart-pane-hub reaches it to close or flush it (leaving a slide or tab, saving). */
+const loadChartPane = () => import('./ui/chart-editor');
 const editMedia = later(() => import('./ui/media-dialog'), 'editMedia');
 const pickReuseSlides = later(() => import('./ui/reuse-slides'), 'pickReuseSlides');
 // and windows most sessions never open
@@ -1969,7 +1971,7 @@ async function documentDiagram(contents: Contents | null): Promise<Contents | nu
   return d.contents();
 }
 
-/** Insert > Chart: a chart with its own data (sample data to type over), in the middle of the slide or window. */
+/** Insert > Chart: a chart with its own data (sample data to type over) in the middle of the slide or window, with the chart pane open on it. */
 async function insertChart(): Promise<void> {
   finishTyping();
   const deck = deckNow();
@@ -1979,33 +1981,58 @@ async function insertChart(): Promise<void> {
   const box = newChartBox('column', 360 * fit, 216 * fit);
   if (slides) box.chart.fontSize = 18;
   const here = sameDrawing('The chart');
-  const got = await editChart(box, true, flash);
-  if (!got || got === 'delete') return;
-  const { w, h } = (await import('./ui/chart-editor')).chartPoints(got.chart);
+  const pane = await loadChartPane();
   if (here.left()) return;
+  const { w, h } = pane.chartPoints(box.chart);
   const c = pasteCentre();
   let made: Shape | null = null;
   doc.edit('Insert Chart', () => {
-    made = doc.addShape({ kind: 'picture', x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2, src: chartBoxPng(got, w, h), px: { w: got.chart.w, h: got.chart.h }, chart: got });
+    made = doc.addShape({ kind: 'picture', x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2, src: chartBoxPng(box, w, h), px: { w: box.chart.w, h: box.chart.h }, chart: box });
   });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([made!.id]) };
   editor.changed();
+  await editChartShape(made!.id);
 }
 
-/** Double-clicking a chart on a slide or drawing: its data and settings. */
+/** Double-clicking a chart on a slide or drawing: its data and settings, in the chart pane beside it. */
 async function editChartShape(id: number): Promise<void> {
   finishTyping();
-  const s = doc.shapes.get(id);
-  if (!s?.chart) return;
-  const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
+  if (!doc.shapes.get(id)?.chart) return;
   const here = sameDrawing('The chart change', 'applied');
-  const got = await editChart(sizedBox(s.chart, Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)), false, flash);
-  if (!got || here.left() || !doc.shapes.get(id)?.chart) return;
-  if (got === 'delete') { doc.edit('Delete Chart', () => doc.removeShape(id)); editor.changed(); return; }
-  const { w, h } = (await import('./ui/chart-editor')).chartPoints(got.chart);
+  const pane = await loadChartPane();
   if (here.left()) return;
-  doc.edit('Change Chart', () => doc.updateShape(id, { chart: got, src: chartBoxPng(got, w, h), px: { w: got.chart.w, h: got.chart.h }, x1: x, y1: y, x2: x + w, y2: y + h, crop: undefined }));
-  editor.changed();
+  const key = doc.contentsKey;
+  // the chart as it is now, at the size it is shown (null: gone, or another drawing is showing)
+  const shape = () => {
+    if (doc.contentsKey !== key) return null;
+    const s = doc.shapes.get(id);
+    return s?.chart ? s : null;
+  };
+  pane.openChartPane({
+    current: () => {
+      const s = shape();
+      return s?.chart ? sizedBox(s.chart, Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) : null;
+    },
+    commit: (b, final, pictureOnly) => {
+      const s = shape();
+      if (!s) return;
+      // (the page keeps the chart's size and place: its corners are dragged there)
+      const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2), w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
+      const got = sizedBox(b, w, h);
+      // (the page draws the chart from its data; the picture is for other programs: a quick one while typing)
+      const put = () => doc.updateShape(id, { chart: got, src: chartBoxPng(got, w, h, final ? 3 : 1), px: { w: got.chart.w, h: got.chart.h }, x1: x, y1: y, x2: x + w, y2: y + h, crop: undefined });
+      // (only the picture made again at full quality: part of the last step, not one of its own)
+      if (pictureOnly) doc.amend('Change Chart', put); else doc.edit('Change Chart', put);
+      editor.changed();
+    },
+    remove: () => {
+      if (!shape()) return;
+      doc.edit('Delete Chart', () => doc.removeShape(id));
+      editor.changed();
+    },
+    undo: () => { if (doc.contentsKey === key) command('undo'); },
+    redo: () => { if (doc.contentsKey === key) command('redo'); },
+  }, flash);
 }
 editor.onChart = (id) => void editChartShape(id);
 
@@ -5017,6 +5044,8 @@ const ws: Workspace = new Workspace(doc, {
   leave: (tab) => {
     // the template window belongs to the new file it opened over
     closeTemplateWindow();
+    // the chart pane's last change goes into this tab's drawing (or document) before it is put away
+    closeChartPaneNow();
     // letters still being written with the pen go into this tab's drawing
     editor.sketcher.flush();
     finishTab();
@@ -5169,6 +5198,8 @@ function finishTyping(): void {
  * finishTyping: they work on the structure being drawn and leave it open.
  */
 function finishTab(): void {
+  // a change still waiting in the chart pane goes onto the page first
+  flushChartPaneNow();
   // a figure's structures reaching past its edges: grown round them (Done would ask; here nothing can wait for an answer)
   if (cellEdit && place?.fitNow) {
     editor.closeCaption();
@@ -5249,7 +5280,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   if (deck) {
     deck.onChange = () => deckChanged(deck);
     deck.onSwitch = () => slideSwitched(deck);
-    deck.onLeave = () => editor.sketcher.flush();
+    deck.onLeave = () => { editor.sketcher.flush(); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
     slideList.show(design ? null : deck);
