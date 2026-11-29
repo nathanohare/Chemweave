@@ -1,6 +1,6 @@
 // The changelog (scripts/changelog.mjs, changes/README.md): change files are read and checked, a
 // pull request that changes the app needs one, and the notes and CHANGELOG.md come out in order.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 // @ts-expect-error a plain JavaScript script
 import { withoutComments, parseChangeFile, renderEntries, needsEntry, changeFiles, prOf, sortTags, renderChangelog, issuesIn, isRollUp, TYPES, fitNotes, NOTES_LIMIT } from '../scripts/changelog.mjs';
@@ -171,9 +171,18 @@ describe('CHANGELOG.md in a pull request into staging (a throwaway git repositor
   const { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, copyFileSync } = require('node:fs') as typeof import('node:fs');
   const { join } = require('node:path') as typeof import('node:path');
   const { tmpdir } = require('node:os') as typeof import('node:os');
+  const { rmSync } = require('node:fs') as typeof import('node:fs');
   const dir = mkdtempSync(join(tmpdir(), 'changelog-check-'));
-  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, encoding: 'utf8' });
-  const check = () => spawnSync('node', ['scripts/changelog.mjs', 'check', 'staging'], { cwd: dir, encoding: 'utf8' });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
+  // as in CI: HEAD is the pull request merged into staging, checked against its first parent
+  const check = () => {
+    const pr = git('rev-parse', 'HEAD').trim();
+    git('checkout', '-q', '--detach', 'staging'); git('merge', '-q', '--no-ff', pr, '-m', 'Merge pull request');
+    const r = spawnSync('node', ['scripts/changelog.mjs', 'check', 'HEAD^1'], { cwd: dir, encoding: 'utf8' });
+    git('checkout', '-q', pr);
+    return r;
+  };
   mkdirSync(join(dir, 'scripts')); mkdirSync(join(dir, 'changes'));
   copyFileSync('scripts/changelog.mjs', join(dir, 'scripts/changelog.mjs'));
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Start');
@@ -186,6 +195,19 @@ describe('CHANGELOG.md in a pull request into staging (a throwaway git repositor
   it('passes with main\'s own CHANGELOG.md, merged from main', () => {
     branch('deconflict');
     expect(check().status).toBe(0);
+  });
+  it('still passes once main has moved on with a newer release', () => {
+    branch('later');
+    git('checkout', '-q', 'main'); writeFileSync(join(dir, 'CHANGELOG.md'), '# Changelog\n\n## 0.1.2\n\n## 0.1.1\n'); git('commit', '-q', '-am', 'Changelog for 0.1.2');
+    git('update-ref', 'refs/remotes/origin/main', 'main');
+    git('checkout', '-q', 'later');
+    expect(check().status).toBe(0);
+  });
+  it('fails with no main to compare with', () => {
+    branch('nomain');
+    git('update-ref', '-d', 'refs/remotes/origin/main');
+    expect(check().status).toBe(1);
+    git('update-ref', 'refs/remotes/origin/main', 'main');
   });
   it('fails when main\'s copy is then changed by hand', () => {
     branch('edited');

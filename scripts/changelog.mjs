@@ -13,7 +13,8 @@
 //   node scripts/changelog.mjs write [<version>]
 //     Makes CHANGELOG.md again: every change file under the version it was first published in
 //     (one not published yet goes under <version>, the version being published now, or under
-//     "Unreleased" when no version is given), then the history from before change files (changes/history/), with any milestones (changes/history/milestones.md) at the top.
+//     "Unreleased" when no version is given), then the history from before change files
+//     (changes/history/), with any milestones (changes/history/milestones.md) at the top.
 //   node scripts/changelog.mjs push <version> [--dry-run]
 //     After a release: makes CHANGELOG.md on the newest main, with the new version's tag fetched,
 //     and commits and pushes it to main if it changed (run through scripts/retry.mjs).
@@ -333,8 +334,11 @@ function write(version) {
  */
 function mainsOwnChangelog() {
   try {
-    const met = git('merge-base', 'HEAD', 'origin/main');
-    return git('rev-parse', 'HEAD:CHANGELOG.md') === git('rev-parse', `${met}:CHANGELOG.md`);
+    const own = git('rev-parse', 'HEAD:CHANGELOG.md');
+    // every place they met (more than one only in a criss-cross history)
+    return lines(git('merge-base', '--all', 'HEAD', 'origin/main')).some((met) => {
+      try { return git('rev-parse', `${met}:CHANGELOG.md`) === own; } catch { return false; }
+    });
   } catch {
     return false;
   }
