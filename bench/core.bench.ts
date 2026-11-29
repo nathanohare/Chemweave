@@ -34,6 +34,7 @@ import { ACS_1996 } from '../src/style';
 import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
+import { JSDOM } from 'jsdom';
 
 const L = 14.4;
 const measure = (t: string, size: number) => t.length * size * 0.5;
@@ -197,9 +198,19 @@ describe('slides (100 slides)', () => {
   const opts: PptxOptions = { async picture() { return { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: { x1: 190, y1: 170, x2: 420, y2: 230 } }; }, async svgToPng() { return PNG; } };
   const data = () => ({ size: deck.size, master: deck.master, slides: deck.slides.map((s) => ({ layout: s.layout, doc: s.doc, notes: s.notes })) });
   let bytes: Uint8Array;
-  // (one warm-up run: under jsdom each open of the same file takes a little longer than the one before)
-  bench('save .pptx', async () => { bytes = await writePptx(data(), opts); }, { iterations: 3, warmupIterations: 1 });
-  bench('open .pptx', async () => { bytes ??= await writePptx(data(), opts); readPptx(bytes); }, { iterations: 3, warmupIterations: 1 });
+  // (each run parses with a window of its own, made beforehand: under jsdom every document parsed
+  // adds listeners to its window that are never taken off, and each one added checks all those
+  // before it, so with one window each open of this deck took longer than the one before, about
+  // 0.6 s rising to 2.7 s over eight. The app has nothing like it: in Chromium twenty opens in a
+  // row take the same time and keep the same memory.)
+  const windows = Array.from({ length: 12 }, () => new JSDOM('').window);
+  const ownWindow = async <T>(f: () => T | Promise<T>): Promise<T> => {
+    const was = globalThis.DOMParser;
+    globalThis.DOMParser = (windows.pop() ?? new JSDOM('').window).DOMParser;
+    try { return await f(); } finally { globalThis.DOMParser = was; }
+  };
+  bench('save .pptx', async () => { bytes = await ownWindow(() => writePptx(data(), opts)); }, { iterations: 3, warmupIterations: 1 });
+  bench('open .pptx', async () => { bytes ??= await writePptx(data(), opts); await ownWindow(() => readPptx(bytes)); }, { iterations: 3, warmupIterations: 1 });
 });
 
 // ---------------------------------------------------------------------------------------------
