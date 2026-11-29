@@ -6,7 +6,8 @@
 import { defineConfig } from 'vite';
 import { readFileSync, readdirSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
 
-const version = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).version as string;
+// (a release build gives its own version, as the desktop app's does: desktop.yml)
+const version = process.env.CHEMWEAVE_VERSION || (JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).version as string);
 
 export default defineConfig({
   publicDir: false,

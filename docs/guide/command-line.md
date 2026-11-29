@@ -2,13 +2,11 @@
 
 Chemweave has a command line for converting, drawing and describing chemistry files without opening the window, and an MCP server so that an AI assistant (Claude, or any program that speaks the Model Context Protocol) can do the same. Both use the app's own file readers and writers, so a file made this way is the same as one saved from the app.
 
-The command line is new and is run from a copy of the source code for now (it needs [Node.js](https://nodejs.org) 20 or newer). In a copy of the repository:
+To get it, either:
 
-```
-npm install
-npm run build:cli
-node dist-cli/chemweave.mjs --help
-```
+- **Claude Desktop:** download `chemweave-<version>.mcpb` from the newest release on the [Releases page](https://github.com/nathanohare/Chemweave/releases) and open it; Claude Desktop asks whether to install it, and its tools then appear in Claude (below). Nothing else is needed: Claude Desktop runs it with the Node.js it comes with.
+- **The command line:** with [Node.js](https://nodejs.org) 20.19 or newer, `npm install -g chemweave`, then `chemweave --help`. (Or `npx chemweave --help` without installing.) Until the first copy is on npm, use one of the other two ways.
+- **From the source code:** in a copy of the repository, `npm install`, `npm run build:cli`, then `node dist-cli/chemweave.mjs --help`.
 
 ## Commands
 
@@ -40,17 +38,15 @@ Names are read by OPSIN, as **Name to Structure** does in the app, and structure
 
 ## MCP server for AI assistants
 
-`chemweave mcp` runs a Model Context Protocol server on standard input and output. Add it to your AI assistant's MCP settings as a command, with the full path to the built file. For example, in Claude Desktop's `claude_desktop_config.json`:
+`chemweave mcp` runs a Model Context Protocol server on standard input and output. In Claude Desktop, the `.mcpb` extension above sets it up. For other assistants, add it to their MCP settings as a command: in Claude Code, `claude mcp add chemweave -- npx -y chemweave mcp` (or, with a copy of the source code, `claude mcp add chemweave -- node /path/to/Chemweave/dist-cli/chemweave.mjs mcp`); in an assistant that reads a JSON settings file:
 
 ```json
 {
   "mcpServers": {
-    "chemweave": { "command": "node", "args": ["/path/to/Chemweave/dist-cli/chemweave.mjs", "mcp"] }
+    "chemweave": { "command": "npx", "args": ["-y", "chemweave", "mcp"] }
   }
 }
 ```
-
-and in Claude Code: `claude mcp add chemweave -- node /path/to/Chemweave/dist-cli/chemweave.mjs mcp`.
 
 The assistant then has these tools:
 

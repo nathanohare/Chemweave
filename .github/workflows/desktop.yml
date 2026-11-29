@@ -32,6 +32,7 @@ on:
       - .github/workflows/desktop.yml
       - scripts/sign-windows.mjs
       - scripts/release.mjs
+      - scripts/package-cli.mjs
       - scripts/retry.mjs
       - scripts/fetch-onnxruntime.mjs
       - src-tauri/tauri.ort.conf.json
@@ -257,11 +258,39 @@ jobs:
           # installers are 10 to 30 MB each; keep them a week so they stay under the free storage
           retention-days: 7
 
+  # The command line and MCP server (src/cli/): a Claude Desktop extension (.mcpb), which goes on
+  # the release beside the installers, and the npm package "chemweave" (scripts/package-cli.mjs).
+  # One build serves every system: RDKit and the picture library are WebAssembly.
+  command-line:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build and package the command line
+        run: |
+          CHEMWEAVE_VERSION="$VERSION" npm run build:cli
+          node scripts/package-cli.mjs "$VERSION" out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chemweave-command-line
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
-    needs: [plan, build]
+    needs: [plan, build, command-line]
     if: needs.plan.outputs.release == 'true'
     permissions:
       contents: write # to publish releases
+      id-token: write # npm trusted publishing: npm takes this workflow's GitHub identity in place of a token
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # One publish at a time, so two merges close together can't both decide which release is
@@ -332,3 +361,21 @@ jobs:
           git remote set-url --push origin "git@github.com:${GITHUB_REPOSITORY}.git"
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
           node scripts/retry.mjs -- node scripts/changelog.mjs push "$VERSION"
+      # the command line on npm ("npm install -g chemweave"), by npm's trusted publishing: npm
+      # takes this workflow's GitHub identity (id-token, above) in place of a password, so there is
+      # no token to keep or replace. It needs setting up once (docs/developers.md, The command line
+      # on npm and in Claude Desktop), and then the NPM_PUBLISH repository variable set to true;
+      # until then this step is skipped. (npm stops granular tokens from publishing in January 2027.)
+      - uses: actions/setup-node@v7
+        if: vars.NPM_PUBLISH == 'true'
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Publish the command line to npm
+        if: vars.NPM_PUBLISH == 'true'
+        # (last, and never failing the release: the installers, "latest" and CHANGELOG.md come first)
+        continue-on-error: true
+        run: |
+          # trusted publishing needs npm 11.5.1 or newer
+          node scripts/retry.mjs -- npm install -g npm@^11.5.1
+          node scripts/retry.mjs -- npm publish "out/chemweave-$VERSION.tgz" --access public
