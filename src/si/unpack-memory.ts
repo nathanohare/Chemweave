@@ -1,10 +1,11 @@
 // An SI project file (.chemsi, or a zip of a project's folder) unpacked into a folder kept in
-// memory: how the web version opens one, as it has no folder of its own to unpack into. It
-// follows the desktop app's unpacking (src-tauri/src/si_file.rs `unpack`): names that would leave
-// the folder are left out, too many files or too much unpacked is refused, and the project's own
-// folder is the top of the zip or the one folder in it that holds a project.json.
+// memory, and packed back from it: how the web version opens and saves one, as it has no folder
+// of its own to unpack into. It follows the desktop app (src-tauri/src/si_file.rs `unpack` and
+// `pack`): names that would leave the folder are left out, too many files or too much unpacked is
+// refused, the project's own folder is the top of the zip or the one folder in it that holds a
+// project.json, and packing leaves out hidden files, Office's owner files and build/.
 
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder } from './folder';
 
 /** The project's own file, by which its folder is known (PROJECT_FILE in project.ts). */
@@ -81,4 +82,25 @@ export function isProjectZip(bytes: Uint8Array): boolean {
     return false;
   }
   return projectRoot(names) !== null;
+}
+
+/** Files that are compressed already are stored as they are (as the desktop app: si_file.rs STORED). */
+const STORED = new Set(['pdf', 'png', 'jpg', 'jpeg', 'gif', 'zip', 'docx', 'xlsx', 'pptx', '7z', 'gz', 'mp4', 'tif', 'tiff', 'webp', 'chemsi', 'cdx']);
+
+/**
+ * The project file for a folder in memory: a zip of its files, leaving out hidden files (the lock),
+ * Office's owner files (~$…), build/ (Chemweave's own working files) and the top names in `skip`
+ * (the Word snapshot: packed.ts packSkips).
+ */
+export function packMemory(folder: MemoryFolder, skip: readonly string[] = []): Uint8Array {
+  if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
+  const z: Zippable = {};
+  for (const path of [...folder.files.keys()].sort()) {
+    const parts = path.split('/');
+    if (parts.some((x) => x.startsWith('.') || x.startsWith('~$'))) continue;
+    if (parts[0] === 'build' || skip.includes(parts[0])) continue;
+    const ext = (/\.([^./]+)$/.exec(path)?.[1] ?? '').toLowerCase();
+    z[path] = [folder.files.get(path)!, { level: STORED.has(ext) ? 0 : 6 }];
+  }
+  return zipSync(z);
 }
