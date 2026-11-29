@@ -1270,7 +1270,7 @@ if (isTauri()) {
 
 // Files dropped on the window: pictures go on the drawing or slide, other files open in tabs
 // (the desktop app leaves drops to the page: tauri.conf.json's dragDropEnabled is off, which
-// WebView2 needs for dragging inside the page, such as PivotTable fields, too).
+// WebView2 needs for dragging inside the page, such as PivotTable fields, too; Linux below).
 const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
 window.addEventListener('dragover', (e) => {
   if (!hasFiles(e)) return;
@@ -1288,6 +1288,25 @@ window.addEventListener('drop', (e) => {
   if (filesTaken(e)) return;
   void dropFiles([...(e.dataTransfer?.files ?? [])], { x: e.clientX, y: e.clientY });
 });
+
+// On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
+// no path), so the desktop app catches file drops itself there (tauri.linux.conf.json's
+// dragDropEnabled) and hands over the paths; they open or are placed as page drops are.
+if (isTauri() && /Linux/.test(navigator.platform)) {
+  void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent(async ({ payload: p }) => {
+    if (p.type === 'enter' || p.type === 'over') { host.classList.add('drop'); return; }
+    host.classList.remove('drop');
+    if (p.type !== 'drop' || !p.paths.length) return;
+    const files: File[] = [];
+    for (const path of p.paths) {
+      try { files.push(new File([await readPath(path)], baseName(path))); }
+      catch (err) { flash(`Could not open ${baseName(path)}: ${String(err)}`); }
+    }
+    // (the position comes in the screen's pixels; the page works in CSS pixels)
+    const dpr = window.devicePixelRatio || 1;
+    await dropFiles(files, { x: p.position.x / dpr, y: p.position.y / dpr });
+  })).catch(() => {});
+}
 
 async function dropFiles(files: File[], at: { x: number; y: number }): Promise<void> {
   const r = host.getBoundingClientRect();
