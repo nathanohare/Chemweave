@@ -522,6 +522,38 @@ fn mac_title_bar(window: tauri::WebviewWindow, own: bool) -> Result<(), String> 
     Ok(())
 }
 
+/// The page's own title bar on Linux under Wayland (after setDecorations(false) from the page).
+/// KDE Plasma's KWin still draws its title bar around a GTK 3 window that has only been made
+/// undecorated, so the window showed two. An empty title-bar widget turns the window over to
+/// GTK's client-side decorations, which KWin leaves alone; taking it away (the system's title bar
+/// in View > Window and Colors) brings KWin's back. X11 and other systems need nothing.
+#[tauri::command]
+fn linux_title_bar(window: tauri::WebviewWindow, own: bool) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let w = window.clone();
+        window
+            .run_on_main_thread(move || {
+                use gtk::prelude::*;
+                let Ok(gw) = w.gtk_window() else { return };
+                if gw.display().type_().name() != "GdkWaylandDisplay" {
+                    return;
+                }
+                if own {
+                    gw.set_titlebar(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
+                    gw.set_decorated(false);
+                } else {
+                    gw.set_titlebar(None::<&gtk::Widget>);
+                    gw.set_decorated(true);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, own);
+    Ok(())
+}
+
 /// View > Developer Tools > Inspector: the web inspector, built into the Windows and Linux apps
 /// (the "devtools" feature in Cargo.toml). Apple doesn't allow it in App Store apps.
 #[tauri::command]
@@ -602,6 +634,7 @@ pub fn run() {
             open_inspector,
             quit_cancelled,
             mac_title_bar,
+            linux_title_bar,
             selftest_report,
             read_text_file,
             write_text_file,
