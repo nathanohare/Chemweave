@@ -352,6 +352,29 @@ describe('the default fields of a Data section (F975; now on the Default Fields 
   });
 });
 
+describe('the General Procedures tab', () => {
+  it('who uses a procedure is one line at the foot, and View Compounds lists them and goes to one', async () => {
+    const { mode } = await open({ kind: 'section', id: DATA });
+    [...document.querySelectorAll<HTMLButtonElement>('.si-pagetab')].find((b) => b.textContent === 'General Procedures')!.click();
+    await tick(10);
+    const gp = document.querySelector<HTMLElement>('.si-gp')!;
+    // (the name, the title and the buttons on the top line; who uses it only at the foot)
+    expect(gp.querySelector('.si-gp-top .si-gp-users')).toBeNull();
+    const foot = gp.lastElementChild as HTMLElement;
+    expect(foot.className).toBe('si-gp-foot');
+    expect(foot.querySelector('.si-gp-users')!.textContent).toMatch(/^Used by /);
+    const view = [...foot.querySelectorAll('button')].find((b) => b.textContent!.startsWith('View Compounds'))!;
+    view.click();
+    await tick(10);
+    const items = [...document.querySelectorAll<HTMLButtonElement>('dialog .si-gp-user')];
+    expect(items.length).toBeGreaterThan(0);
+    items[0].click();
+    await tick(30);
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    expect((mode as unknown as { pick: { kind: string } }).pick.kind).toBe('compound');
+  });
+});
+
 describe('keys on the page (F978)', () => {
   it('Arrow Down on a button of the page scrolls it; on the tree it goes to the next row', async () => {
     const { tab } = await open({ kind: 'compound', id: 'c-26c39a99' });

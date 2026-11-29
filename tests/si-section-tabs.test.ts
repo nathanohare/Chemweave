@@ -11,7 +11,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { SiProject, defaultFieldsOf, projectDefaultFieldsOf, spareFieldsOf } from '../src/si/project';
 import { DEFAULT_SECTION_FIELDS, type FieldEntry } from '../src/si/fields';
 import { fieldsBody, idTableBody } from '../src/ui/si-dash-dialogs';
-import { pinDashHeads } from '../src/ui/si-dashboard';
+import { pinDashHeads, withTopScrollbar } from '../src/ui/si-dashboard';
 
 const FIXTURE = join(__dirname, 'fixtures', 'si-example');
 function exampleFolder(): MemoryFolder {
@@ -214,7 +214,8 @@ describe('the Default Fields editor', () => {
   const start: FieldEntry[] = [{ key: 'name', required: false }, { key: 'yield', required: true }, { key: 'nmr', required: true }];
   const rowsOf = (el: HTMLElement): string[] => [...el.querySelectorAll('.si-fieldgrid-name')].map((n) => n.textContent ?? '');
   const box = (el: HTMLElement, field: string, part: 'use' | 'required'): HTMLInputElement => el.querySelector<HTMLInputElement>(`input[aria-label="${field}: ${part === 'use' ? 'Use by Default' : 'Required'}"]`)!;
-  const arrow = (el: HTMLElement, field: string, which: 'Move Up' | 'Move Down'): HTMLButtonElement => el.querySelector<HTMLButtonElement>(`button[aria-label="${field}: ${which}"]`)!;
+  const arrow = (el: HTMLElement, which: 'Move Up' | 'Move Down'): HTMLButtonElement => el.querySelector<HTMLButtonElement>(`button[aria-label="${which}"]`)!;
+  const pick = (el: HTMLElement, field: string): void => [...el.querySelectorAll<HTMLElement>('.si-fieldgrid-name')].find((n) => n.textContent === field)!.click();
   const click = (b: HTMLInputElement, on: boolean): void => { b.checked = on; b.dispatchEvent(new Event('change')); };
 
   it('lists every field: the ones used first, in their order, each with Use and Required', () => {
@@ -227,9 +228,17 @@ describe('the Default Fields editor', () => {
     expect(box(body.el, 'Yield', 'use').checked).toBe(true);
     expect(box(body.el, 'Yield', 'required').checked).toBe(true);
     expect(box(body.el, 'Name', 'required').checked).toBe(false);
-    expect(arrow(body.el, 'Name', 'Move Up').disabled).toBe(true);
-    expect(arrow(body.el, 'NMR peak reports', 'Move Down').disabled).toBe(true);
-    expect(arrow(body.el, 'Physical state', 'Move Up').disabled).toBe(true);
+    // (one Move Up and Move Down, for the field selected: off until one is, and at the ends of the fields used)
+    expect(body.el.querySelectorAll('button[aria-label="Move Up"]').length).toBe(1);
+    expect(arrow(body.el, 'Move Up').disabled).toBe(true);
+    expect(arrow(body.el, 'Move Up').title).toBe('Click a field first');
+    pick(body.el, 'Name');
+    expect(arrow(body.el, 'Move Up').disabled).toBe(true);
+    expect(arrow(body.el, 'Move Down').disabled).toBe(false);
+    pick(body.el, 'NMR peak reports');
+    expect(arrow(body.el, 'Move Down').disabled).toBe(true);
+    pick(body.el, 'Physical state');
+    expect(arrow(body.el, 'Move Up').disabled).toBe(true);
     expect(body.read()).toEqual(start);
   });
 
@@ -252,8 +261,15 @@ describe('the Default Fields editor', () => {
 
   it('▲ and ▼ change the order of the fields used', () => {
     const body = fieldsBody(start, { addCustom: async () => null });
-    arrow(body.el, 'NMR peak reports', 'Move Up').click();
-    arrow(body.el, 'Name', 'Move Down').click();
+    pick(body.el, 'NMR peak reports');
+    arrow(body.el, 'Move Up').click();
+    pick(body.el, 'Name');
+    arrow(body.el, 'Move Down').click();
+    expect(body.read().map((e) => e.key)).toEqual(['nmr', 'name', 'yield']);
+    // (Alt+↑ on a field's box moves it too)
+    box(body.el, 'Yield', 'use').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+    expect(body.read().map((e) => e.key)).toEqual(['nmr', 'yield', 'name']);
+    arrow(body.el, 'Move Down').click();
     expect(body.read().map((e) => e.key)).toEqual(['nmr', 'name', 'yield']);
     // (the list given is never changed itself)
     expect(start.map((e) => e.key)).toEqual(['name', 'yield', 'nmr']);
@@ -364,5 +380,27 @@ describe('the dashboard’s column headers', () => {
     table.getBoundingClientRect = () => rect(-2000, 1000);
     pinDashHeads(page);
     expect(th[0].style.transform).toBe('translateY(960px)');
+  });
+});
+
+describe('the dashboard’s second scroll bar', () => {
+  it('sits over the grid and moves with the grid’s own, both ways', () => {
+    const wrap = document.createElement('div');
+    const table = document.createElement('table');
+    wrap.append(table);
+    const box = withTopScrollbar(wrap, table);
+    const top = box.firstElementChild as HTMLElement;
+    expect(top.className).toBe('si-dash-topbar');
+    expect(box.lastElementChild).toBe(wrap);
+    // (hidden until the grid is measured wider than its box)
+    expect(top.hidden).toBe(true);
+    top.scrollLeft = 40;
+    top.dispatchEvent(new Event('scroll'));
+    expect(wrap.scrollLeft).toBe(40);
+    wrap.scrollLeft = 75;
+    wrap.dispatchEvent(new Event('scroll'));
+    // (the first move came back from the grid once, and was let go)
+    wrap.dispatchEvent(new Event('scroll'));
+    expect(top.scrollLeft).toBe(75);
   });
 });

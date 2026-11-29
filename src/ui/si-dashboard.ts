@@ -248,7 +248,7 @@ export function dashboardGrid(o: GridOptions): HTMLElement {
   [...head.cells].forEach((h, i) => { const w = widths[(h as HTMLElement).dataset.col!]; if (w) setWidth(table, i, w); });
   if (o.columns) headerDrags(table, o.columns);
   wrap.append(table);
-  return wrap;
+  return withTopScrollbar(wrap, table);
 }
 
 /** A Data section's dashboard card: its summary line over its grid. */
@@ -268,6 +268,40 @@ export function sectionDashboard(o: GridOptions, waiting: boolean): HTMLElement 
  * as tall as its rows (the page scrolls, not the grid), so its headers can't simply stick to the
  * top of their own box; they are moved down with the page instead, until the grid's end.
  */
+/**
+ * The grid with a second sideways scroll bar over it: the grid is as tall as its rows, so its own
+ * scroll bar is at its foot, often far below. The two move together; the top one shows only
+ * while the grid is wider than its box.
+ */
+export function withTopScrollbar(wrap: HTMLElement, table: HTMLElement): HTMLElement {
+  const box = el('div', 'si-dash-box');
+  const top = el('div', 'si-dash-topbar');
+  const inner = el('div');
+  top.append(inner);
+  top.setAttribute('aria-hidden', 'true');
+  box.append(top, wrap);
+  const size = (): void => {
+    const over = table.offsetWidth > wrap.clientWidth + 1;
+    top.hidden = !over;
+    inner.style.width = `${table.offsetWidth}px`;
+  };
+  // (each follows the other; the one moved by the other doesn't move it back)
+  let from: HTMLElement | null = null;
+  const follow = (a: HTMLElement, b: HTMLElement): void => a.addEventListener('scroll', () => {
+    if (from === b) { from = null; return; }
+    if (b.scrollLeft !== a.scrollLeft) { from = a; b.scrollLeft = a.scrollLeft; }
+  }, { passive: true });
+  follow(top, wrap);
+  follow(wrap, top);
+  top.hidden = true;
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(size);
+    ro.observe(table);
+    ro.observe(wrap);
+  }
+  return box;
+}
+
 export function pinDashHeads(scroller: HTMLElement): void {
   const tables = scroller.querySelectorAll<HTMLTableElement>('table.si-dash');
   // (most pages have no dashboard: no layout is read for them)

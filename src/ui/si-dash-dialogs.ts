@@ -277,14 +277,38 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
     const n = used().length;
     list.splice(n, 0, row);
   };
+  /** The row selected (by its key): the one Move Up and Move Down move. */
+  let sel = '';
+  const upBtn = el('button', 'si-btn si-fieldmove', '▲');
+  const downBtn = el('button', 'si-btn si-fieldmove', '▼');
+  const moveTips = new Map([[upBtn, 'Move Up: the selected field prints one place earlier (or Alt+↑)'], [downBtn, 'Move Down: the selected field prints one place later (or Alt+↓)']]);
+  /** Moves the selected field one place (−1 up, +1 down) among the fields used. */
+  const moveSel = (by: number, part = ''): void => {
+    const i = list.findIndex((r) => r.e.key === sel);
+    const to = i + by;
+    if (i < 0 || !list[i].use || to < 0 || to >= used().length) return;
+    [list[i], list[to]] = [list[to], list[i]];
+    draw(sel, part);
+    changed();
+  };
+  /** Move Up and Move Down are on only for a used field that can go that way; off, their tooltip says why (S15). */
+  const enableMoves = (): void => {
+    const i = list.findIndex((r) => r.e.key === sel);
+    const n = used().length;
+    const why = i < 0 ? 'Click a field first' : !list[i].use ? 'Only fields used by default have an order' : '';
+    for (const [b, to] of [[upBtn, i - 1], [downBtn, i + 1]] as const) {
+      const on = !why && to >= 0 && to < n;
+      b.disabled = !on;
+      b.title = on || !why ? moveTips.get(b)! : why;
+    }
+  };
   const draw = (focusKey = '', part = ''): void => {
     rows.replaceChildren();
     const head = (t: string, cls = ''): HTMLElement => el('span', 'si-fieldgrid-h' + (cls ? ' ' + cls : ''), t);
-    rows.append(head('Field'), head('Use by Default', 'c'), head('Required', 'c'), head(''));
-    const n = used().length;
-    list.forEach((row, i) => {
+    rows.append(head('Field'), head('Use by Default', 'c'), head('Required', 'c'));
+    list.forEach((row) => {
       const label = fieldDef(row.e)?.label ?? row.e.custom?.label ?? row.e.key;
-      const name = el('span', 'si-fieldgrid-name' + (row.use ? '' : ' muted'));
+      const name = el('span', 'si-fieldgrid-name' + (row.use ? '' : ' muted') + (row.e.key === sel ? ' sel' : ''));
       name.append(...fieldLabelNodes(label));
       if (row.e.custom) name.append(el('span', 'si-fieldgrid-own muted', ' (custom)'));
       const check = (part: string, on: boolean, tip: string): HTMLInputElement => {
@@ -294,6 +318,15 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
         b.title = tip;
         b.dataset.part = part;
         b.setAttribute('aria-label', `${label}: ${tip}`);
+        // (a field's box focused selects the field, for Move Up and Move Down; Alt+↑/↓ moves it)
+        b.addEventListener('focus', () => pick(row.e.key));
+        b.addEventListener('keydown', (e) => {
+          if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+          e.preventDefault();
+          pick(row.e.key);
+          // (the keys stay on the box, in the row's new place)
+          moveSel(e.key === 'ArrowUp' ? -1 : 1, part);
+        });
         return b;
       };
       const use = check('use', row.use, 'Use by Default');
@@ -311,36 +344,33 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
         if (req.checked && !row.use) { row.use = true; place(row); draw(row.e.key, 'required'); }
         changed();
       });
-      const moves = el('span', 'si-fieldgrid-moves');
-      const arrow = (text: string, tip: string, to: number): HTMLButtonElement => {
-        const b = el('button', 'si-mini', text);
-        b.type = 'button';
-        b.title = tip;
-        b.setAttribute('aria-label', `${label}: ${tip}`);
-        b.dataset.part = tip;
-        b.disabled = !row.use || to < 0 || to >= n;
-        b.addEventListener('click', () => {
-          [list[i], list[to]] = [list[to], list[i]];
-          // (the keys stay with the row moved: on the same arrow, or the other one when this one is off now)
-          draw(row.e.key, tip);
-          changed();
-        });
-        return b;
-      };
-      moves.append(arrow('▲', 'Move Up', i - 1), arrow('▼', 'Move Down', i + 1));
-      rows.append(name, use, req, moves);
+      name.addEventListener('click', () => pick(row.e.key));
+      name.dataset.key = row.e.key;
+      rows.append(name, use, req);
     });
-    if (focusKey) {
+    enableMoves();
+    if (focusKey && part) {
       const at = list.findIndex((r) => r.e.key === focusKey);
-      const cells = [...rows.children].slice(4 + at * 4, 8 + at * 4);
-      const want: (HTMLInputElement | HTMLButtonElement)[] = [];
-      for (const c of cells) if (c instanceof HTMLInputElement) want.push(c); else want.push(...c.querySelectorAll<HTMLButtonElement>('button'));
-      const on = want.filter((x) => !x.disabled);
-      (on.find((x) => x.dataset.part === part) ?? on[0])?.focus();
+      const cells = [...rows.children].slice(3 + at * 3, 6 + at * 3);
+      (cells.find((c) => c instanceof HTMLInputElement && c.dataset.part === part) as HTMLInputElement | undefined)?.focus();
     }
+  };
+  /** Selects a field (shown, and what Move Up and Move Down move). */
+  const pick = (key: string): void => {
+    if (sel === key) return;
+    sel = key;
+    for (const n of rows.querySelectorAll<HTMLElement>('.si-fieldgrid-name')) n.classList.toggle('sel', n.dataset.key === key);
+    enableMoves();
   };
   draw();
   const more = el('div', 'si-fielddlg-foot');
+  for (const [b, by] of [[upBtn, -1], [downBtn, 1]] as const) {
+    b.type = 'button';
+    b.setAttribute('aria-label', by < 0 ? 'Move Up' : 'Move Down');
+    // (the field selected keeps its place: the button is not focused by a mouse press)
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', () => moveSel(by));
+  }
   const addBtn = el('button', 'si-btn', 'Add Custom Field…');
   addBtn.type = 'button';
   addBtn.title = 'A custom field (Purity, for example): short or long text, a number with its unit, or files';
@@ -349,10 +379,11 @@ export function fieldsBody(entries: FieldEntry[], opts: FieldsOptions): { el: HT
     const row = { e: { ...got, required: !!got.required }, use: true };
     list.push(row);
     place(row);
+    sel = row.e.key;
     draw(row.e.key, 'use');
     changed();
   }));
-  more.append(addBtn);
+  more.append(addBtn, upBtn, downBtn);
   if (opts.applyAll) {
     const all = el('button', 'si-btn', 'Apply to Every Data Section');
     all.type = 'button';

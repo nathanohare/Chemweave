@@ -3177,7 +3177,6 @@ export class SiMode {
       title.placeholder = 'Title (optional), e.g. Reduction of aryl methyl ketones';
       this.bind(title, () => void this.act(() => p.updateGeneralProcedure(id, { title: title.value.trim() }), false));
       const users = p.gpUsers(id);
-      const used = el('span', 'muted si-gp-users', users.length ? `Used by ${users.map((c) => this.idOf(c)).join(', ')}` : 'Not used yet');
       const up = el('button', 'si-mini', '▲');
       up.type = 'button';
       up.title = 'Move up (the order they print in)';
@@ -3196,7 +3195,7 @@ export class SiMode {
         const go = await askChoice(`Delete ${partText(gp.name) || 'General Procedure'}`, msg, [{ value: 'go', label: 'Delete', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
         if (go === 'go') await this.act(() => p.deleteGeneralProcedure(id));
       })());
-      top.append(name, title, used, up, down, rm);
+      top.append(name, title, up, down, rm);
       const textLab = el('div', 'si-gp-label', 'Procedure');
       const textBox = new SiRichBox('', { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.writeGpText(id, v), false, undefined, () => textBox) }, true, 'The procedure as it prints under its heading: To a solution of {starting material} in…');
       this.boxes.push(textBox);
@@ -3206,10 +3205,40 @@ export class SiMode {
       addInfo(sentLab, 'What each compound made by this procedure prints at the start of its procedure. {GP} is this procedure’s name; {scale}, {yield}, {product} and {purification} come from the compound’s fields; other {placeholders} are typed on the compound.');
       const sentence = new SiRichBox(partText(gp.sentence), { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.updateGeneralProcedure(id, { sentence: v }), false, undefined, () => sentence) }, false, 'Prepared according to {GP} from {starting material} ({scale}).');
       this.boxes.push(sentence);
-      box.append(top, textLab, textBox.el, sentLab, sentence.el);
+      // (who uses it: one line at the bottom, cut short with "…" when long; View Compounds lists them all)
+      const foot = el('div', 'si-gp-foot');
+      const ids = users.map((c) => this.idOf(c)).join(', ');
+      const used = el('span', 'muted si-gp-users', users.length ? `Used by ${ids}` : 'Not used yet');
+      if (users.length) used.title = `Used by ${ids}`;
+      foot.append(used);
+      if (users.length) {
+        const view = el('button', 'si-btn', `View Compounds (${users.length})…`);
+        view.type = 'button';
+        view.title = 'List the compounds that use this general procedure; click one to go to its page';
+        view.addEventListener('click', () => this.gpUsersWindow(partText(gp.name) || 'General Procedure', users));
+        foot.append(view);
+      }
+      box.append(top, textLab, textBox.el, sentLab, sentence.el, foot);
       card.append(box);
     });
     out.append(card);
+  }
+
+  /** A window listing the compounds that use a general procedure; clicking one goes to its page. */
+  private gpUsersWindow(gpName: string, users: SiCompound[]): void {
+    const list = el('div', 'si-gp-userlist');
+    for (const c of users) {
+      const b = el('button', 'si-gp-user');
+      b.type = 'button';
+      b.append(el('b', '', this.idOf(c)), document.createTextNode(` ${compoundName(c)}`));
+      b.title = 'Go to this compound’s page';
+      b.addEventListener('click', () => {
+        b.closest('dialog')?.close();
+        this.go({ kind: 'compound', id: c.id });
+      });
+      list.append(b);
+    }
+    void ask(`Compounds Using ${gpName}`, [], { ok: 'Close', noCancel: true, body: list, note: 'Each compound whose Experimental procedure uses this general procedure, in the section’s order. Click one to go to its page.' });
   }
 
   /**
