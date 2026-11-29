@@ -6,7 +6,7 @@
 
 import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels } from './chart';
-import { MAX_COLS } from './refs';
+import { MAX_COLS, colName, colIndex, quoteSheet } from './refs';
 import { renameSheetInFormula } from './formula';
 
 export interface ChartBox {
@@ -190,3 +190,80 @@ export function sameBoxData(a: ChartBox, b: ChartBox): boolean {
   return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && s.cats.join('\u0001') === db[i].cats.join('\u0001'));
 }
 
+
+/** A ready-made chart: its name, where it comes from, and how it is made (at `w` × `h` points). */
+export interface ChartPreset {
+  id: string;
+  name: string;
+  /** What it shows, and the paper it follows (shown behind the "i"). */
+  about: string;
+  make(w: number, h: number): ChartBox;
+}
+
+/**
+ * The spokes of the sensitivity screen, in the order of the method's radar diagram (clockwise from
+ * the top): higher and lower concentration, added water, less and more oxygen, lower and higher
+ * temperature, dimmer and brighter light, a larger scale (see sensitivityScreenBox).
+ */
+export const SENSITIVITY_CONDITIONS = ['High C', 'Low C', 'H₂O', 'Low O₂', 'High O₂', 'Low T', 'High T', 'Low I', 'High I', 'Big Scale'] as const;
+
+/**
+ * The condition-based sensitivity screen: each condition changed on its own, one at a time, and the
+ * deviation of the yield from the yield under the standard conditions, as a radar chart.
+ * Method: L. Pitzer, F. Schäfers, F. Glorius, Angew. Chem. Int. Ed. 2019, 58, 8572–8576
+ * (doi:10.1002/anie.201901935): the parameters and the radar diagram are on p. 8573, the conditions
+ * of each run in its Supporting Information, Table S1 (p. S12), and the deviation, plotted per spoke,
+ * is relative to the standard yield, (yield − standard yield) / standard yield × 100 (SI p. S14 and
+ * its tables). The value axis runs from +50% at the center to −100% (no product) at the rim, every
+ * 25%, so a loss of yield points outward and the 0% ring (the standard conditions) is a third of the
+ * way out. The parameters are listed again in F. R. Schäfer, L. Lückemeier, F. Glorius, Chem. Sci.
+ * 2024, 15, 14548–14555 (doi:10.1039/d4sc03017f). The numbers are made-up examples to type over,
+ * not results from either paper.
+ */
+export function sensitivityScreenBox(w = 300, h = 300): ChartBox {
+  const example = ['-6', '-14', '-38', '-9', '-71', '-25', '4', '-33', '8', '-18'];
+  const cells: string[][] = [
+    ['Condition', 'Deviation (%)', 'Standard conditions'],
+    ...SENSITIVITY_CONDITIONS.map((c, i) => [c, example[i], '0']),
+  ];
+  const wb = new Workbook(['Sheet1']);
+  const sheet = wb.sheet;
+  wb.build(() => cells.forEach((row, r) => row.forEach((t, c) => sheet.setInput(r, c, t))));
+  const chart = chartFromRange(sheet, { r1: 0, c1: 0, r2: cells.length - 1, c2: 2 }, 'radar');
+  chart.title = 'Sensitivity Screen';
+  chart.at = { row: 0, col: 0, dx: 0, dy: 0 };
+  chart.w = Math.round(w * PX_PER_PT);
+  chart.h = Math.round(h * PX_PER_PT);
+  // +50% at the center, −100% (no product) at the rim: a loss of yield points outward
+  chart.y = { ...chart.y, min: -100, max: 50, step: 25, grid: true, reverse: true, numFmt: '+0"%";-0"%";0"%"' };
+  chart.legend = 'bottom';
+  // the deviations as a black line, the standard conditions as the dashed 0% ring
+  chart.series = chart.series.map((s, i) => (i === 0
+    ? { ...s, color: '#000000', marker: 'none' as const, lineWidth: 2.5 }
+    : { ...s, color: '#7f7f7f', marker: 'none' as const, dash: 'dash' as const, lineWidth: 1.5 }));
+  return { chart, cells };
+}
+
+export const CHART_PRESETS: ChartPreset[] = [
+  {
+    id: 'sensitivity',
+    name: 'Sensitivity Screen',
+    about: 'A condition-based sensitivity screen as a radar chart: one condition changed at a time (higher and lower concentration C, added water, less and more O₂, lower and higher temperature T, dimmer and brighter light I, a bigger scale), each with the deviation of its yield from the standard yield, as a percent of the standard yield. The center is +50% and the rim −100% (no product), so a loss points outward; the dashed ring is the standard conditions (0%). After L. Pitzer, F. Schäfers and F. Glorius, Angew. Chem. Int. Ed. 2019, 58, 8572. The numbers are examples to type over; rename, add or remove conditions as your reaction needs.',
+    make: (w, h) => sensitivityScreenBox(w, h),
+  },
+];
+
+/**
+ * A box's chart charting the box's cells once they are typed into the sheet `sheet` with their
+ * top-left (A1) at row `r0`, column `c0` (Spreadsheet mode's Templates): each reference to the
+ * box's own sheet moves there; anything else is left as it is.
+ */
+export function placeBoxChart(b: ChartBox, sheet: string, r0: number, c0: number): Chart {
+  const from = boxSheetName(b).toLowerCase();
+  const one = (col: string, row: string) => `$${colName(colIndex(col) + c0)}$${Number(row) + r0}`;
+  const move = (f: string) => f.replace(/('(?:[^']|'')+'|[A-Za-z0-9_.]+)!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?/g, (m: string, sh: string, a: string, r1: string, c?: string, r2?: string) => {
+    if (sh.replace(/^'|'$/g, '').replace(/''/g, "'").toLowerCase() !== from) return m;
+    return `${quoteSheet(sheet)}!${one(a, r1)}${c && r2 ? `:${one(c, r2)}` : ''}`;
+  });
+  return mapChartRefs(b.chart, move);
+}

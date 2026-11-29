@@ -255,7 +255,10 @@ export class SheetMode {
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
     });
-    this.chartGallery = new ChartGallery(() => this.view, (k) => this.run(`chart-${k}`));
+    this.chartGallery = new ChartGallery(() => this.view, (k) => this.run(`chart-${k}`), (p) => {
+      if (this.view.sheet?.dashboard) { this.host.flash('Insert a chart template on a sheet: a dashboard shows charts of data kept on a sheet.', 5000); return; }
+      this.charts.insertPreset(p);
+    });
     this.notes = new SheetNotes({
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),

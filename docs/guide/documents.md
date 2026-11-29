@@ -189,7 +189,7 @@ For a substrate-scope or screening table, put the cursor in a cell and use **Ins
 
 ## Charts
 
-**Insert** ▸ **Chart** puts a chart in the text at the cursor, as Word's Insert Chart does. The chart window shows the chart's own data in a grid: type over the sample numbers or paste from Excel or a spreadsheet, pick the chart type along the top, and change titles, axes, colors, error bars and fitted lines in the panel on the right. Double-click the chart to change it again. Charts sit in the text like pictures (wrap, frame, captions), and are saved in Word files as Word charts with their data inside, so **Edit Data** works in Word. Charts made in Word open here as charts.
+**Insert** ▸ **Chart** puts a chart in the text at the cursor, as Word's Insert Chart does, and opens the chart pane beside the page: the chart's own data in a grid (type over the sample numbers or paste from Excel or a spreadsheet), the chart type along the top, and below the grid every setting Spreadsheet mode's charts have (titles, axes, colors, error bars, fitted lines). The chart on the page changes as you type; each change is one step of Undo. The ▸ at the top folds the pane to a strip along the right, × closes it, and its left edge can be dragged to make it wider. **Templates** starts from a ready-made chart, such as **Sensitivity Screen** (a condition-based sensitivity screen as a radar chart). Double-click the chart to open the pane on it again. Charts sit in the text like pictures (wrap, frame, captions), and are saved in Word files as Word charts with their data inside, so **Edit Data** works in Word. Charts made in Word open here as charts.
 
 ## Objects from other programs
 
