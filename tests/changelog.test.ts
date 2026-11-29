@@ -105,7 +105,7 @@ describe('the changelog is part of releases and pull requests', () => {
     expect(step).toContain('GlobalKnownHostsFile=/dev/null');
     // a missing or badly pasted key fails at once, not after the retries, and leaves the environment
     expect(step).toMatch(/if \[ -z "\$DEPLOY_KEY" \]; then\n\s+echo "::error::/);
-    expect(step).toContain('ssh-keygen -y -f');
+    expect(step).toContain("ssh-keygen -y -P '' -f");
     expect(step).toContain('unset DEPLOY_KEY');
     expect(step).toContain('git remote set-url --push origin');
     // a push with a deploy key starts the workflows that run on main, unlike the workflow's own token
