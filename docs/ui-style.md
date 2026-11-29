@@ -7,6 +7,7 @@ Checks that enforce part of this file:
 - `tests/ui-text-lint.test.ts` fails on banned words, British spellings and flat formulas in user-visible text (S26, S27, S29, S64, S70, S82). Run it alone with `npx vitest run tests/ui-text-lint.test.ts`.
 - `scripts/screenshot-matrix.mjs` shoots changed screens at three window sizes in Light and Dark Gray (S1 to S3, S45, S48), for the pull request and for Nate.
 - `tests/motion.test.ts` fails on an animation that uses its own timing or animates a layout property (S91, S92, S94); the smoke test's motion check (`scripts/motion-check.mjs`) fails on a pulse or a flashing part in the app (S99).
+- `tests/type-scale.test.ts` fails on a font size in `src/app.css` off the five-step type scale (S44). Sizes in em follow the text around them and pass. Symbols (× and ▾), previews (the Styles gallery, pages in miniature), figures sized to read from across a room (Presenter View's timer) and text inside drawings are listed in the test with the reason; a window's ordinary text never goes on that list.
 - The pull request template (`.github/pull_request_template.md`) asks for the mockup pick (S41), the Office model followed (S13 to S25) and what a new control replaces (S25).
 
 ## The five standing UI rules
