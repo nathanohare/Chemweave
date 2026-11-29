@@ -8,6 +8,8 @@ export interface ChartPaneHandle {
   flush(): void;
   /** Close the pane, its last change put on the page first. */
   close(): void;
+  /** The page changed: close the pane, writing nothing, if its chart is gone from the page. */
+  check(): void;
 }
 
 let handle: ChartPaneHandle | null = null;
@@ -19,3 +21,9 @@ export function flushChartPaneNow(): void { handle?.flush(); }
 
 /** Close the chart pane, its last change put on the page first (nothing when it has never been opened). */
 export function closeChartPaneNow(): void { handle?.close(); }
+
+/**
+ * The page changed (a Document's text, say): the chart pane closes, writing nothing, if the chart it
+ * was editing is gone (nothing when it is closed or has never been opened).
+ */
+export function checkChartPaneNow(): void { handle?.check(); }

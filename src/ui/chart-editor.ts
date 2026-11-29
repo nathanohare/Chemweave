@@ -234,6 +234,11 @@ class ChartPane {
     moved();
   }
 
+  /** The page changed: when the chart is gone from it, the pane lets go of it at once (nothing is written to it). */
+  checkGone(): void {
+    if (this.bind && !this.bind.current()) this.hide();
+  }
+
   private hide(): void {
     this.release(false);
     this.el.hidden = true;
@@ -482,7 +487,7 @@ function thePane(flash: (msg: string, ms?: number) => void): ChartPane {
   if (!pane) {
     const made = new ChartPane(flash);
     pane = made;
-    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close() });
+    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close(), check: () => made.checkGone() });
   }
   if (!pane.el.isConnected) (document.getElementById('work') ?? document.body).append(pane.el);
   return pane;
