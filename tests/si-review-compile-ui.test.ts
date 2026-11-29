@@ -68,3 +68,61 @@ describe('the spectra page’s drawn files', () => {
     expect(calls.n).toBe(2);
   });
 });
+
+describe('the structure box put above a spectrum it fits no blank space on', () => {
+  it('can still be dragged onto the spectrum (an HPLC trace has ink everywhere)', async () => {
+    const f = fixture();
+    const p = await SiProject.open(f);
+    const c = p.compounds[0];
+    const spectra = (c.data.values as { spectra: Record<string, unknown>[] }).spectra;
+    spectra.splice(0, spectra.length, { file: 'trace.pdf', type: 'HPLC', layout: { struct_place: 'auto' } });
+    f.files.set(`${c.folder}/spectra/trace.pdf`, new Uint8Array([37, 80, 68, 70, 3]));
+    // ink in every cell: no blank space anywhere
+    const full = { rows: 4, cols: 4, ink: new Uint8Array(16).fill(1) };
+    const page = new SiSpectraPage({
+      project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
+      pdfPages: async () => [{ src: 'data:image/png;base64,AAAB', w: 792, h: 612 }], contentBox: async () => null, inkMap: async () => full,
+      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {},
+    });
+    const box = (): HTMLElement | null => page.el.querySelector('.si-spectra-box');
+    for (let i = 0; i < 100 && !(box() && (page as unknown as { entries: { ink?: unknown }[] }).entries[0]?.ink); i++) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(box()).not.toBeNull();
+    // put above the spectrum (as Compile puts it), but not fixed there
+    const view = page.el.querySelector<HTMLElement>('.si-spectra-view')!;
+    expect(parseFloat(box()!.style.top) + parseFloat(box()!.style.height)).toBeLessThanOrEqual(parseFloat(view.style.top));
+    expect(box()!.title).toMatch(/^Drag to move/);
+  });
+
+  it('can be dragged with any Place, and shows Place as Manual once dragged', async () => {
+    const f = fixture();
+    const p = await SiProject.open(f);
+    const c = p.compounds[0];
+    const spectra = (c.data.values as { spectra: Record<string, unknown>[] }).spectra;
+    spectra.splice(0, spectra.length, { file: 'trace.pdf', type: 'HPLC', layout: { struct_place: 'above' } }, { file: 'moved.pdf', type: 'IR', layout: { struct_place: 'beside' }, pages: { 1: { x: 0.3, y: 0.4 } } });
+    f.files.set(`${c.folder}/spectra/trace.pdf`, new Uint8Array([37, 80, 68, 70, 4]));
+    f.files.set(`${c.folder}/spectra/moved.pdf`, new Uint8Array([37, 80, 68, 70, 5]));
+    const page = new SiSpectraPage({
+      project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
+      pdfPages: async () => [{ src: 'data:image/png;base64,AAAC', w: 792, h: 612 }], contentBox: async () => null, inkMap: async () => null,
+      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {}, openData: () => {},
+    });
+    const box = (): HTMLElement | null => page.el.querySelector('.si-spectra-box');
+    for (let i = 0; i < 100 && !box(); i++) await new Promise((r) => setTimeout(r, 5));
+    const placeOf = (): string => [...page.el.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'beside'))!.value;
+    const pick = (type: string): void => [...page.el.querySelectorAll<HTMLButtonElement>('.si-spectra-item')].find((x) => x.textContent?.startsWith(type))!.click();
+    // Above the spectrum, as chosen: still draggable (its title says so), Place as chosen
+    pick('HPLC');
+    expect(box()!.title).toMatch(/^Drag to move/);
+    expect(placeOf()).toBe('above');
+    // the other, dragged on its page: Manual
+    pick('IR');
+    expect(placeOf()).toBe('manual');
+    // its × puts the box back where Beside puts it
+    const cell = [...page.el.querySelectorAll('select')].find((x) => x.value === 'manual')!.closest('label')!;
+    cell.querySelector<HTMLButtonElement>('.si-spectra-reset')!.click();
+    for (let i = 0; i < 50 && placeOf() === 'manual'; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(placeOf()).toBe('beside');
+    expect(spectra[1].pages).toBeUndefined();
+  });
+});

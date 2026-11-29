@@ -261,6 +261,8 @@ class Compiler {
   private facts = new Map<string, MolFacts | null>();
   private texts = new Map<string, string>();
   private cited = false;
+  /** The references list left out (the live preview's count of the pages before the Spectra section). */
+  private noReferences = false;
   /** Citations are raised, as the document's citation style (ACS) has them. */
   private readonly citeSup = citeSuper(formatOf({}));
 
@@ -1525,7 +1527,7 @@ class Compiler {
   }
 
   private references(): void {
-    if (!this.cited) return;
+    if (!this.cited || this.noReferences) return;
     this.para([R('References')], { style: this.headingStyle(1, this.lists.references), pageBreak: true }, 'References');
     this.b.object({ kind: 'bib' });
     this.b.endPara(this.full({}));
@@ -1533,7 +1535,7 @@ class Compiler {
 
   // -------------------------------------------------------------- the whole
 
-  /** One page of the project alone (the live preview), without spectra or the references list; page numbers are placeholders. */
+  /** One page of the project alone (the live preview), or the whole SI without its Spectra section. */
   private async buildOnly(only: SiPreviewTarget): Promise<void> {
     const p = this.p;
     if (only.kind === 'whole') {
@@ -1541,6 +1543,19 @@ class Compiler {
       this.whole = true;
       this.excluded.add('spectra');
       this.spectraDone = true;
+      if (only.beforeSpectra) {
+        // (what prints after the Spectra section left out: the sections after it, and the references)
+        let after = false;
+        const walk = (list: readonly SiSection[]): void => {
+          for (const x of list) {
+            if (after) { this.excluded.add(x.id); continue; }
+            if (x.type === 'spectra') { after = true; continue; }
+            walk(x.children);
+          }
+        };
+        walk(p.top);
+        this.noReferences = true;
+      }
       await this.buildAll();
     } else if (only.kind === 'front') {
       if (this.included('cover')) await this.cover();
@@ -1629,7 +1644,11 @@ class Compiler {
     }
     const title = str(this.p.settings.title);
     const p = this.b.doc.page;
-    const { hf, format } = this.pageLines(p.w - p.left - p.right);
+    // (a page previewed alone, such as a compound's spectra or the Spectra section, is a document of
+    // its own whose first page is not the cover: numbered like every page after it, as it prints in
+    // the compiled SI; undefined, not false, leaves the cover to the project's setting)
+    const alone = !!only && only.kind !== 'whole' && only.kind !== 'front';
+    const { hf, format } = this.pageLines(p.w - p.left - p.right, alone || undefined);
     // (the live preview keeps the links to pages it leaves out, so it shows them as they print)
     const finish = this.preview ? (t: DocText): DocText => t : (t: DocText): DocText => dropDeadLinks(t, this.linkLook);
     return finish(firstSectionOnDoc(this.b.finish({
@@ -1764,7 +1783,7 @@ export async function objectLabelSets(p: SiProject): Promise<{ labels: Map<strin
 /** Compile an SI project into a document. */
 /** What the live preview shows: the front matter (cover and General Information), a section, a scheme page or a compound. */
 /** What the live preview shows: the front pages, a section, a scheme page, a compound, or a compound's spectra pages ('spectra', by the compound's id). */
-export type SiPreviewTarget = { kind: 'front' } | { kind: 'whole' } | { kind: 'section' | 'scheme' | 'compound' | 'spectra'; id: string };
+export type SiPreviewTarget = { kind: 'front' } | { kind: 'whole'; /** only what prints before the Spectra section (its pages are numbered on from it) */ beforeSpectra?: boolean } | { kind: 'section' | 'scheme' | 'compound' | 'spectra'; id: string };
 
 /** How many pages the Spectra section prints before compound `id`'s spectra (see Compiler.spectraPagesBefore). */
 export async function spectraPagesBefore(p: SiProject, host: CompileHost, id: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>): Promise<number> {

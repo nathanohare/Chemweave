@@ -4512,7 +4512,7 @@ export class SiMode {
   private liveDirty = true;
   /** The next update comes from a click in the preview: it isn't scrolled to the page's top. */
   private liveStay = false;
-  /** The number of the whole SI's last page, as last laid out (null: not since a change): the spectra's go on from it. */
+  /** The number of the last page before the Spectra section, as last laid out (null: not since a change): the spectra's go on from it. */
   private wholeLast: number | null = null;
   /** The pages of each PDF spectrum, by its bytes' fingerprint (counted once). */
   private pdfCounts = new Map<string, Promise<number | null>>();
@@ -4598,7 +4598,6 @@ export class SiMode {
         pv.setFocus(spectra ? null : this.liveNode(), L.shown !== key && !stay);
         // (a comment just added: its card opened, once this compile has it)
         if (this.pendingFlag && [...flags.anchors.values()].includes(this.pendingFlag)) { pv.showFlag(this.pendingFlag); this.pendingFlag = null; }
-        if (!spectra) this.wholeLast = pv.lastPageNumber();
         L.shown = key;
         this.showZoom(!!this.tab);
       }
@@ -4620,10 +4619,11 @@ export class SiMode {
     }
   }
 
-  /** The whole SI's last page number (laid out again when it changed since it was last shown). */
+  /** The number of the last page before the Spectra section (laid out again when the SI changed since). */
   private async wholeLastPage(p: SiProject): Promise<number | null> {
     if (this.wholeLast !== null) return this.wholeLast;
-    const got = await compileSi(p, this.liveHost(0), { kind: 'whole' });
+    // (what prints before the Spectra section: the sections after it and the references print after its pages)
+    const got = await compileSi(p, this.liveHost(0), { kind: 'whole', beforeSpectra: true });
     const { DocFile } = await import('../document/doc-file');
     const lay = new DocFile({ ...got.doc, drawingStyle: { ...this.host.siStyle() } }).layout();
     this.wholeLast = lay.pages[lay.pages.length - 1]?.n ?? null;
