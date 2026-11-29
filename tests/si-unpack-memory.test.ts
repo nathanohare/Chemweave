@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { zipSync, strToU8, type Zippable } from 'fflate';
-import { entryPath, isProjectZip, projectRoot, unpackToMemory, SiUnpackError } from '../src/si/unpack-memory';
+import { entryPath, isProjectZip, packMemory, projectRoot, unpackToMemory, SiUnpackError } from '../src/si/unpack-memory';
+import { MemoryFolder } from '../src/si/folder';
+import { unzipSync } from 'fflate';
 import { SiProject, compoundsOf } from '../src/si/project';
 
 const FIXTURE = join(__dirname, 'fixtures', 'si-example');
@@ -88,5 +90,27 @@ describe('opening a project file in memory (web version)', () => {
     expect(isProjectZip(zipOf(exampleFiles(), 'Example SI/'))).toBe(true);
     expect(isProjectZip(zipSync({ 'ppt/presentation.xml': strToU8('<p/>') }))).toBe(false);
     expect(isProjectZip(strToU8('not a zip'))).toBe(false);
+  });
+
+  it('packs a folder in memory back into a project file that unpacks to the same files', () => {
+    const files = exampleFiles();
+    const folder = unpackToMemory(zipOf(files), 'Example.chemsi');
+    const again = unpackToMemory(packMemory(folder), 'Example.chemsi');
+    expect([...again.files.keys()].sort()).toEqual(Object.keys(files).sort());
+    for (const [k, v] of Object.entries(files)) expect(again.files.get(k)).toEqual(v);
+  });
+
+  it('leaves out the lock, Office owner files, build/ and the names skipped (the Word snapshot)', () => {
+    const folder = new MemoryFolder('Example');
+    for (const k of ['project.json', '.lock', 'sections/~$notes.docx', 'sections/.hidden/a.txt', 'build/chemweave-undo/1.json', 'Example (Snapshot).docx', 'sections/a.txt', 'spectra/a.pdf'])
+      folder.files.set(k, strToU8(k));
+    const names = Object.keys(unzipSync(packMemory(folder, ['Example (Snapshot).docx']))).sort();
+    expect(names).toEqual(['project.json', 'sections/a.txt', 'spectra/a.pdf']);
+  });
+
+  it('refuses to pack a folder with no project.json', () => {
+    const folder = new MemoryFolder('Empty');
+    folder.files.set('a.txt', strToU8('x'));
+    expect(() => packMemory(folder)).toThrow(/no project\.json/);
   });
 });

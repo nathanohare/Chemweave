@@ -139,6 +139,8 @@ export interface SiModeHost {
   newSiProject?: (() => Promise<SiProject | null>) | null;
   /** Project ▸ Reload Project for a project file: open it again from the file. */
   reloadFile?: ((p: SiProject) => Promise<void>) | null;
+  /** Why snapshots can't be saved for this project (the web version: they go beside the file), or null. */
+  noSnapshotWhy?: ((p: SiProject) => string | null) | null;
   /** What the checks need from structures (molfiles): formula, pieces, distinct carbons, H counts. */
   siFacts(mols: string[]): Promise<(MolFacts | null)[]>;
   /** A drawing's own size in points, in the SI drawing style. */
@@ -2980,7 +2982,7 @@ export class SiMode {
     addInfo(h, 'An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left.');
     card.append(h);
     const rows: [string, string][] = [
-      ['File', p.file ?? (p.readOnly ? 'Open read-only' : 'Not saved yet')],
+      ['File', p.file ?? p.fileName ?? (p.readOnly ? 'Open read-only' : 'Not saved yet')],
       ['Journal style', String(p.settings.journal_style ?? 'ACS')],
       ['Sections', String(p.sections.length)],
       ['Compounds', String(p.compounds.length)],
@@ -6726,6 +6728,8 @@ export class SiMode {
       case 'to-scheme': await this.toScheme(); return;
       case 'duplicate': await this.duplicate(); return;
       case 'snapshot': {
+        const why = this.host.noSnapshotWhy?.(p);
+        if (why) { this.host.flash(why, 8000); return; }
         const got = await ask('Save Snapshot', [{ name: 'label', label: 'Name', value: '', placeholder: 'e.g. submitted' }], { ok: 'Save Snapshot', note: 'The whole project is zipped into its snapshots folder, named with today’s date and time and this name. Snapshots, the Word snapshot and build files are left out.' });
         if (!got) return;
         this.host.flash('Saving the snapshot…', 1500);
@@ -6918,7 +6922,7 @@ export class SiMode {
       case 'ai-import': await this.aiImport(p); return;
       case 'reload':
         // a project file: opened again from the file (its unsaved changes dropped, once the person agrees)
-        if (p.file !== null && this.host.reloadFile) { this.forgetStructure(); await this.host.reloadFile(p); return; }
+        if ((p.file !== null || p.fileName !== null) && this.host.reloadFile) { this.forgetStructure(); await this.host.reloadFile(p); return; }
         this.forgetStructure();
         await this.act(() => p.reload());
         this.host.changed();

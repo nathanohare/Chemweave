@@ -287,6 +287,8 @@ export class SiProject {
    * not saved as a file yet.
    */
   file: string | null = null;
+  /** The project file's name when there is no path to show: the web version knows a file by its name only. */
+  fileName: string | null = null;
   /** What the project is known by (linked documents, open tabs): its file, else its folder. */
   get key(): string { return this.file ?? this.folder.where; }
 
