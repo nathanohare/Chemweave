@@ -8,8 +8,8 @@ name: Main from staging
 # makes it a required check, so GitHub won't merge such a pull request, and auto-merge never
 # fires on one. Repository admins are on that ruleset's bypass list: to merge a small fix
 # straight into main on purpose, tick "Merge without waiting for requirements to be met (bypass
-# rules)". GitHub Actions needs to be on it too, for the CHANGELOG.md commit desktop.yml pushes
-# to main; without it that push is refused.
+# rules)". Deploy keys are on it too: GitHub Actions' own token can't be listed in a personal
+# repository, so desktop.yml pushes its CHANGELOG.md commit to main with the CHANGELOG_DEPLOY_KEY key.
 #
 # Bypass also lets an admin's account merge through the API without ticking anything, and the
 # project's agents work through the maintainer's account. So when such a pull request is opened,

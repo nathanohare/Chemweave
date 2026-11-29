@@ -96,6 +96,21 @@ describe('the changelog is part of releases and pull requests', () => {
     expect(wf('desktop.yml')).not.toContain('head_commit.message');
     expect(wf('desktop.yml')).toContain('node scripts/retry.mjs -- node scripts/changelog.mjs push');
   });
+  it('the changelog commit reaches main with the deploy key main\'s ruleset lets through, and starts no build', () => {
+    const step = wf('desktop.yml').split('- name: Update CHANGELOG.md')[1];
+    expect(step).toContain('secrets.CHANGELOG_DEPLOY_KEY');
+    // GitHub's published host key (docs.github.com, GitHub's SSH key fingerprints), never trust-on-first-use
+    expect(step).toContain('github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl');
+    expect(step).toContain('StrictHostKeyChecking=yes');
+    expect(step).toContain('GlobalKnownHostsFile=/dev/null');
+    // a missing or badly pasted key fails at once, not after the retries, and leaves the environment
+    expect(step).toMatch(/if \[ -z "\$DEPLOY_KEY" \]; then\n\s+echo "::error::/);
+    expect(step).toContain("ssh-keygen -y -P '' -f");
+    expect(step).toContain('unset DEPLOY_KEY');
+    expect(step).toContain('git remote set-url --push origin');
+    // a push with a deploy key starts the workflows that run on main, unlike the workflow's own token
+    expect(readFileSync('scripts/changelog.mjs', 'utf8')).toContain('`Changelog for ${version} [skip ci]`');
+  });
   it('every pull request is checked, and a label change runs it again', () => {
     expect(wf('changelog.yml')).toContain('node scripts/changelog.mjs check');
     expect(wf('changelog.yml')).toMatch(/types: \[.*labeled, unlabeled\]/);
