@@ -147,7 +147,7 @@ My SI/
 ├── AGENTS.md               a short note for AI assistants (Chemweave writes it)
 ├── chemweave-*.json        Chemweave's own (flag replies, styles, custom text): keep as they are
 ├── trash/, build/          Chemweave's own: leave alone
-└── .lock                   in an old project folder: open in Chem SI Assistant
+└── .lock                   in an old project folder: who has it open; leave it alone
 ```
 
 Chemweave's own copy of the compiled SI, "(title) (Snapshot).docx", sits beside the project file (in an old folder, inside it). It is output, not a source.

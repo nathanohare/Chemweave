@@ -1,5 +1,8 @@
-// An SI project: the folder Chem SI Assistant keeps a Supporting Information in, read and
-// written here the same way, so one project can be worked on in either program.
+// An SI project: the folder Chem SI Assistant kept a Supporting Information in, read and
+// written here the same way, so folders people already have keep opening.
+//
+// SI Assistant is archived. Notes in src/si and src/ui/si-* that say "as SI Assistant keeps it"
+// describe where the file format came from, not a rule to stay compatible with that program.
 //
 //   My SI/
 //   ├── project.json        title, authors, settings, the section tree

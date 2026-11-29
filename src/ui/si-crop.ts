@@ -28,7 +28,7 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
     d.append(form);
     const head = document.createElement('h2');
     head.textContent = 'Crop';
-    addInfo(head, 'Drag the handles to cut the sides, or drag inside the frame to move it. SI Assistant shows pictures without Chemweave’s crop, so the cropped picture is saved as a copy beside the original (named “(edited)”) and the figure uses it; Reset Picture goes back to the original.');
+    addInfo(head, 'Drag the handles to cut the sides, or drag inside the frame to move it. The cropped picture is saved as a copy beside the original (named “(edited)”) and the figure uses it; Reset Picture goes back to the original.');
     const canvas = document.createElement('canvas');
     canvas.className = 'si-crop-canvas';
     canvas.setAttribute('role', 'img');

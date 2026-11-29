@@ -431,10 +431,10 @@ const RIBBON = `
         <button class="rb-labelled" data-si-place="reset" data-ic="picture-reset" title="Back to the Position and Wrap Text of Project Settings ▸ Layout"><span class="rb-lead"></span>Reset to Project Default</button>
         <button class="rb-labelled" data-si-place="apply-all" data-ic="format-painter" title="Use these Position and Wrap Text for every one of its kind (Project Settings ▸ Layout); those with their own go back to it"><span class="rb-lead"></span><span data-si-place-all>Apply to All Structures</span></button>
       </div>
-      <button class="rb-big" data-si-place="rotate" data-si-place-for="figures" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it. Saved as a copy beside the original, so SI Assistant shows the same picture"><span class="rb-icon"></span>Rotate ▾</button>
+      <button class="rb-big" data-si-place="rotate" data-si-place-for="figures" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it. Saved as a copy beside the original"><span class="rb-icon"></span>Rotate ▾</button>
     </div><div class="rb-label">Arrange</div></div>
     <div class="rb-group" data-si-place-for="figures"><div class="rb-row">
-      <button class="rb-big" data-si-place="crop" data-ic="crop" title="Crop: cut the picture's sides. Saved as a copy beside the original, so SI Assistant shows it cropped too"><span class="rb-icon"></span>Crop</button>
+      <button class="rb-big" data-si-place="crop" data-ic="crop" title="Crop: cut the picture's sides. Saved as a copy beside the original"><span class="rb-icon"></span>Crop</button>
       <button class="rb-big" data-si-place="reset-picture" data-ic="picture-reset" title="Reset Picture: the original picture again, without its crop or rotation"><span class="rb-icon"></span>Reset Picture</button>
     </div><div class="rb-label">Picture</div></div>
   </div>
@@ -448,7 +448,7 @@ const RIBBON = `
       </div>
     </div><div class="rb-label">Picture</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides. Saved as a copy beside the original, so SI Assistant shows it cropped too"><span class="rb-icon"></span>Crop</button>
+      <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides. Saved as a copy beside the original"><span class="rb-icon"></span>Crop</button>
       <div class="rb-col">
         <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.1" /> cm</label>
       </div>
@@ -460,7 +460,7 @@ const RIBBON = `
           <option value="square">Square</option>
           <option value="topBottom">Top and Bottom</option>
         </select></div>
-      <button class="rb-big" data-si-fig="rotate" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it. Saved as a copy beside the original, so SI Assistant shows the same picture"><span class="rb-icon"></span>Rotate ▾</button>
+      <button class="rb-big" data-si-fig="rotate" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it. Saved as a copy beside the original"><span class="rb-icon"></span>Rotate ▾</button>
     </div><div class="rb-label">Arrange</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-fig="remove-figure" data-ic="delete" title="Take the figure and its caption out of the text (its picture stays in images/)"><span class="rb-icon">✕</span>Delete Figure</button>
