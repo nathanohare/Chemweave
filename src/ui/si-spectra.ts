@@ -258,6 +258,14 @@ export class SiSpectraPage {
     await this.write(own);
   }
 
+  /** Take the dragged place off (this page, or every page of the file), the box going where its Place puts it. */
+  private async undrag(): Promise<void> {
+    const own = { ...this.own() };
+    delete own.x; delete own.y;
+    if (this.scope === 'file') this.dropDragged();
+    await this.write(own);
+  }
+
   /** Put the box back in its corner and the ID and caption under the structure. */
   async resetPlace(): Promise<void> {
     const page = { ...this.pageOwn() };
@@ -550,9 +558,9 @@ export class SiSpectraPage {
       if (!row) { row = el('div', 'si-parts si-spectra-row'); row.append(el('span', 'si-spectra-group', s.group)); groups.set(s.group, row); this.settings.append(row); }
       const cell = el('label', 'si-part');
       cell.title = s.tip;
-      // (a box dragged on this page: Place is Manual, its own, × putting it back where the Place puts it;
-      // only for the page: the settings for every page of a PDF show the file's Place)
-      const manual = s.key === 'struct_place' && (this.scope === 'page' || !this.several) && this.dragged();
+      // (a box dragged on this page, or for every page of a PDF on any of its pages: Place is Manual, its
+      // own, × putting it back where the Place puts it, as choosing a place does)
+      const manual = s.key === 'struct_place' && (this.scope === 'file' ? this.entries.some((x) => x.key === e.key && x.file === e.file && this.dragged(x)) : this.dragged());
       const isOwn = s.key in own || manual;
       cell.classList.toggle('si-own', isOwn);
       const name = el('span', 'si-plabel', s.label);
@@ -597,7 +605,7 @@ export class SiSpectraPage {
         const x = el('button', 'si-spectra-reset', '×');
         x.type = 'button';
         x.title = manual ? 'Place: put the box back where its place puts it (not where it was dragged)' : `${s.label}: follow the Spectra section’s again`;
-        x.addEventListener('click', (ev) => { ev.preventDefault(); void (manual ? this.resetPlace() : this.reset(s.key)); });
+        x.addEventListener('click', (ev) => { ev.preventDefault(); void (manual ? this.undrag() : this.reset(s.key)); });
         cell.append(x);
       }
       row.append(cell);
