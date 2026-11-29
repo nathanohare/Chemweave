@@ -68,6 +68,7 @@ import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
 import { shownSize, type DocLayout } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
+import { checkChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
 import { loadImage } from '../render/images';
 import { PICTURE_SHAPES } from '../render/picture-fx';
@@ -115,7 +116,7 @@ import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
 import {
-  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, inlineMove,
+  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
   WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
@@ -1275,6 +1276,8 @@ export class DocumentMode {
   private changed(kind: 'text' | 'selection'): void {
     const f = this.file;
     if (!f) return;
+    // the chart pane closes when its chart was taken out of the text (Delete, Cut, Undo, Redo)
+    if (kind === 'text') checkChartPaneNow();
     // the Linked SI panel follows the text (soon after typing stops)
     if (kind === 'text' && (f.t.siLink || document.getElementById('msi-section')?.hidden === false)) this.siPanel.refresh(700);
     // text with similar formatting stays selected until the caret moves or the text changes another way
@@ -3663,10 +3666,12 @@ export class DocumentMode {
     const f = this.file!;
     const o = f.t.objects[id];
     if (o?.kind !== 'picture' || !o.chart) return;
+    // (the file keeps an object after its character is taken out of the text, until it is saved:
+    // a chart that is no longer in the text, in a table cell or in a header counts as gone)
     const obj = () => {
       if (this.file !== f) return null;
       const cur = f.t.objects[id];
-      return cur?.kind === 'picture' && cur.chart ? cur : null;
+      return cur?.kind === 'picture' && cur.chart && usedObjects(f.t).has(id) ? cur : null;
     };
     openChartPane({
       current: () => {

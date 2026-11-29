@@ -75,8 +75,18 @@ export function boxPrint(b: ChartBox): string {
 /** How long after the last change the page's chart is brought up to date (ms). */
 const COMMIT_MS = 350;
 
-/** The pane opened, closed or folded: toolboxes kept at the drawing's corner move clear of it. */
+/** The pane opened, closed, folded or changed width: toolboxes kept at the drawing's corner move clear of it. */
 const moved = (): void => { requestAnimationFrame(() => document.dispatchEvent(new Event('chrome-moved'))); };
+
+/** The same, for a width being dragged: asked on every move, told once a frame. */
+const movedPerFrame = (): (() => void) => {
+  let asked = false;
+  return () => {
+    if (asked) return;
+    asked = true;
+    requestAnimationFrame(() => { asked = false; document.dispatchEvent(new Event('chrome-moved')); });
+  };
+};
 
 const store = {
   get(k: string): string | null { try { return localStorage.getItem(k); } catch { return null; } },
@@ -181,17 +191,20 @@ class ChartPane {
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
       const right = el.getBoundingClientRect().right;
-      const move = (ev: PointerEvent) => el.style.setProperty('--cpane-w', `${Math.round(Math.max(300, Math.min(window.innerWidth * 0.7, right - ev.clientX)))}px`);
+      // (a toolbox at a corner of the drawing follows the pane's edge as it is dragged, and where it ends)
+      const tell = movedPerFrame();
+      const move = (ev: PointerEvent) => { el.style.setProperty('--cpane-w', `${Math.round(Math.max(300, Math.min(window.innerWidth * 0.7, right - ev.clientX)))}px`); tell(); };
       const up = () => {
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
         store.set('chart.paneWidth', el.style.getPropertyValue('--cpane-w'));
         this.view?.refresh();
+        tell();
       };
       grip.addEventListener('pointermove', move);
       grip.addEventListener('pointerup', up);
       grip.addEventListener('pointercancel', up);
     });
-    grip.addEventListener('dblclick', () => { el.style.removeProperty('--cpane-w'); store.set('chart.paneWidth', ''); this.view?.refresh(); });
+    grip.addEventListener('dblclick', () => { el.style.removeProperty('--cpane-w'); store.set('chart.paneWidth', ''); this.view?.refresh(); moved(); });
 
     // a change made on the page (Undo there, or the chart deleted) is picked up on coming back to the pane
     el.addEventListener('pointerenter', () => this.checkPage());
@@ -232,6 +245,11 @@ class ChartPane {
     this.release(byUser);
     this.el.hidden = true;
     moved();
+  }
+
+  /** The page changed: when the chart is gone from it, the pane lets go of it at once (nothing is written to it). */
+  checkGone(): void {
+    if (this.bind && !this.bind.current()) this.hide();
   }
 
   private hide(): void {
@@ -482,7 +500,7 @@ function thePane(flash: (msg: string, ms?: number) => void): ChartPane {
   if (!pane) {
     const made = new ChartPane(flash);
     pane = made;
-    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close() });
+    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close(), check: () => made.checkGone() });
   }
   if (!pane.el.isConnected) (document.getElementById('work') ?? document.body).append(pane.el);
   return pane;
