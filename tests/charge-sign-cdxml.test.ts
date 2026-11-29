@@ -73,6 +73,7 @@ describe('charge signs in CDXML', () => {
     expect(again).not.toBe(file('Chem Illustrator', '270.85 150.63 265.09 150.63'));
     expect(again).toContain('CreationProgram="Chem Illustrator"');
     expect(again).toContain('BoundingBox="270.85 150.63 265.09 150.63"');
+    expect(centre(plusOf(again)).x).toBeCloseTo(267.97, 2);
     expect(centre(plusOf(again)).y).toBeCloseTo(147.75, 2);
     // written afresh, it names Chemweave and stores the sign as ChemDraw does
     doc.source = null;
