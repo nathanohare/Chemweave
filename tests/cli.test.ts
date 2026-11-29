@@ -14,6 +14,9 @@ import { join } from 'node:path';
 import { drawingOfMany, readDrawings, writeDrawing, structures, formatOfName, smilesLines, readStructureText } from '../src/cli/ops';
 import { answer } from '../src/cli/mcp';
 import { run } from '../src/cli/main';
+import { fitFonts, renamed, packageOf } from '../src/cli/png-fonts';
+import { checkColor } from '../src/cli/png';
+import { woffToSfnt, fontInfo } from '../src/io/font-embed';
 
 const ASPIRIN = 'CC(=O)Oc1ccccc1C(=O)O';
 let dir = '';
@@ -285,5 +288,55 @@ describe('PNG pictures', () => {
     expect([...png.subarray(0, 8)]).toEqual(PNG_SIGNATURE);
     const none = await call(22, 'draw_structures', { structures: [ASPIRIN], output: join(dir, 'view2.cdxml'), preview: false }) as any;
     expect(none.result.content).toHaveLength(1);
+    const past = await call(23, 'view_drawing', { path: out, index: 1 }) as any;
+    expect(past.result.content[0].text).toMatch(/holds one drawing/);
+    const gone = await call(24, 'view_drawing', { path: join(dir, 'nowhere.cdxml') }) as any;
+    expect(gone.result.content[0].text).toMatch(/is not there/);
+    const bad = await call(25, 'draw_structures', { structures: [ASPIRIN], output: join(dir, 'view3.png'), dpi: 'lots' }) as any;
+    expect(bad.result.isError).toBe(true);
+  });
+});
+
+describe('PNG fonts', () => {
+  /** The family each run of a text is drawn in, and its characters (as the SVG names them). */
+  const runs = (svg: string) => [...svg.matchAll(/font-family="([^"]*)">([^<]*)</g)].map((m) => [m[1], m[2]]);
+  const text = (family: string, t: string, extra = '') => `<svg xmlns="http://www.w3.org/2000/svg"><text x="0" y="10" font-family="'${family}', Arial, Helvetica, sans-serif" font-size="12"${extra}>${t}</text></svg>`;
+
+  it('draws Times and Courier in their free stand-ins, and fonts that come with the app as they are', () => {
+    expect(packageOf('Times New Roman')).toBe('tinos');
+    expect(packageOf('Courier New')).toBe('cousine');
+    expect(packageOf('Helvetica')).toBe('arimo');
+    expect(packageOf('Calibri')).toBe('carlito');
+    expect(packageOf('Source Serif 4')).toBe('source-serif-4');
+    expect(packageOf('../../etc')).toBe('arimo');
+    expect(runs(fitFonts(text('Times New Roman', 'yield')).svg)).toEqual([['Chemweave tinos latin', 'yield']]);
+  });
+
+  it('takes each character from a font that has it: Greek from the font, arrows and signs from the Noto fonts', () => {
+    // (U+03A9 Omega, U+2192 rightwards arrow, U+2265 greater-than or equal to: Unicode 15.1 code charts)
+    const f = fitFonts(text('Times New Roman', 'A Ω → ≥ &amp; B'));
+    const r = runs(f.svg);
+    // (the first is the text's own font; a space goes with the character before it)
+    expect(r).toEqual([['Chemweave tinos latin', ''], ['Chemweave tinos latin', 'A '], ['Chemweave tinos greek', '\u03a9 '], ['Chemweave noto-sans-symbols symbols', '\u2192 '], ['Chemweave noto-sans-sc 102', '\u2265 '], ['Chemweave tinos latin', '&amp; B']]);
+    expect(f.missing).toEqual([]);
+  });
+
+  it('names characters no font here has', () => {
+    // (U+2082 subscript two: in none of the bundled fonts' files)
+    expect(fitFonts(text('Arial', 'CO₂')).missing).toEqual(['₂']);
+  });
+
+  it('loads a font under a name of its own, keeping its style', () => {
+    const woff = new Uint8Array(readFileSync('node_modules/@fontsource/tinos/files/tinos-latin-700-italic.woff'));
+    const info = fontInfo(renamed(woffToSfnt(woff), 'Chemweave tinos latin'));
+    expect(info.family).toBe('Chemweave tinos latin');
+    expect(info.weight).toBe(700);
+    expect(info.italic).toBe(true);
+  });
+
+  it('refuses a background that is not a color', async () => {
+    await expect(checkColor('notacolor')).rejects.toThrow(/not a color/);
+    await expect(checkColor('#ffffff')).resolves.toBeUndefined();
+    expect(await run(['draw', ASPIRIN, '-o', join(dir, 'bg.png'), '--background', 'notacolor'])).toBe(2);
   });
 });

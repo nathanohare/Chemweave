@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, unreadNote, type OutFormat, type Written } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { serve } from './mcp';
-import type { PngOptions } from './png';
+import { checkColor, type PngOptions } from './png';
 
 /** --dpi and --background for PNG pictures. */
 function pngOptions(dpi: string | undefined, background: string | undefined): PngOptions {
@@ -21,6 +21,11 @@ function pngOptions(dpi: string | undefined, background: string | undefined): Pn
   return o;
 }
 
+/** A note when --dpi or --background is given for a format they don't change. */
+function pngOnly(format: OutFormat, o: Opts): void {
+  if (format !== 'png' && (o.png.dpi !== undefined || o.png.background)) log(`Note: --dpi and --background change only PNG pictures, not ${format} files.`);
+}
+
 declare const __CHEMWEAVE_VERSION__: string;
 const VERSION = typeof __CHEMWEAVE_VERSION__ === 'string' ? __CHEMWEAVE_VERSION__ : 'development';
 
@@ -28,11 +33,13 @@ const HELP = `Chemweave ${VERSION}: chemistry drawings from the command line
 
 Usage:
   chemweave convert <file>... (--to <format> | -o <file>) [--out-dir <folder>] [--force]
+      [--dpi <number>] [--background <color>]
       Convert drawing or structure files. With one input and -o, the format comes from the
       output's extension unless --to gives it. Without -o, each file is written beside its input
       (or in --out-dir) with the new extension; an SD or SMILES file's records each become a file
       of their own unless the format is sdf or smi.
   chemweave draw <SMILES or name>... -o <file> [--to <format>] [--smiles | --name] [--force]
+      [--dpi <number>] [--background <color>]
       Draw structures side by side in one drawing and save it. Each is read as SMILES, then as a
       name (OPSIN) if it isn't SMILES; --smiles or --name reads them only that way.
   chemweave info <file | SMILES | name>... [--json]
@@ -96,6 +103,7 @@ async function convert(files: string[], o: Opts): Promise<number> {
   const format = formatFrom(o.to, o.output);
   if (o.output && files.length > 1) throw new UsageError('-o takes one input file; use --out-dir for several.');
   if (o.output === '-') throw new UsageError('convert writes files; to see a structure, use chemweave info.');
+  pngOnly(format, o);
   let problems = 0;
   const used = new Map<string, Set<string>>();
   for (const file of files) {
@@ -121,6 +129,7 @@ async function draw(inputs: string[], o: Opts): Promise<number> {
   if (!inputs.length) throw new UsageError('Give the SMILES or names to draw.');
   if (!o.output) throw new UsageError('Give the file to write with -o.');
   const format = formatFrom(o.to, o.output);
+  pngOnly(format, o);
   const d = await drawingOfMany(inputs.map((text) => ({ text, kind: kindOf(o) })), 'structures');
   for (const w of d.warnings) log(`Name reader: ${w}`);
   const w = await writeDrawing(d, format, o.png);
@@ -198,7 +207,10 @@ export async function run(argv: string[]): Promise<number> {
   if (v.version) { process.stdout.write(VERSION + '\n'); return 0; }
   if (v.help || !command || command === 'help') { process.stdout.write(HELP); return command || v.help ? 0 : 2; }
   let png: PngOptions;
-  try { png = pngOptions(v.dpi, v.background); } catch (e) { log((e as Error).message); return 2; }
+  try {
+    png = pngOptions(v.dpi, v.background);
+    if (png.background) await checkColor(png.background);
+  } catch (e) { log((e as Error).message); return 2; }
   const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, png };
   try {
     switch (command) {

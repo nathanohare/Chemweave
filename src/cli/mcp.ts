@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type OutFormat, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
-import { picturePng, type PngOptions } from './png';
+import { picturePng, checkColor, type PngOptions } from './png';
 import { recordPicture } from '../render/picture';
 
 /** The protocol versions this server speaks, newest first. */
@@ -28,26 +28,56 @@ type Content = { type: 'text'; text: string } | { type: 'image'; data: string; m
 /** The longest side, in pixels, of a picture shown to the assistant (bigger ones cost it more and help it little). */
 const VIEW_SIDE = 1200;
 
-/** A drawing as a PNG picture for the assistant to look at: white behind it, at most VIEW_SIDE pixels a side. */
-async function view(d: Drawing): Promise<Content | null> {
-  const p = recordPicture(d.doc, 4);
-  if (!p) return null;
-  const side = Math.max(p.box.x2 - p.box.x1, p.box.y2 - p.box.y1);
-  // (150 dpi, or less so the longest side fits)
-  const dpi = Math.max(10, Math.min(150, (VIEW_SIDE / side) * 72));
-  const { png } = await picturePng(p, { dpi, background: 'white' });
-  return { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' };
+/** Below this many dpi, a picture's small text may not be readable. */
+const READABLE_DPI = 40;
+
+/**
+ * A drawing as a PNG picture for the assistant to look at: white behind it, at most VIEW_SIDE
+ * pixels a side, with a note when it had to be made small or had characters no font has. A
+ * picture that fails gives a note instead (the file it goes with is written already).
+ */
+async function view(d: Drawing): Promise<Content[]> {
+  try {
+    const p = recordPicture(d.doc, 4);
+    if (!p) return [];
+    const side = Math.max(p.box.x2 - p.box.x1, p.box.y2 - p.box.y1, 1);
+    // (150 dpi, or less so the longest side fits)
+    const { png, dpi, notes } = await picturePng(p, { dpi: Math.min(150, (VIEW_SIDE / side) * 72), background: 'white' });
+    const small = dpi < READABLE_DPI ? [`The drawing is large, so this picture is only ${dpi} dpi and small text may not be readable; convert_file to PNG at a higher dpi shows it in detail.`] : [];
+    return [
+      { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' },
+      ...[...small, ...notes.map((n) => `Picture: ${n}.`)].map((text) => ({ type: 'text' as const, text })),
+    ];
+  } catch (e) {
+    return [{ type: 'text', text: `No picture: ${(e as Error).message}` }];
+  }
 }
 
-/** dpi and background for PNG files, from a tool's arguments. */
-function pngArgs(args: Record<string, unknown>): PngOptions {
+/** dpi and background for PNG files, from a tool's arguments (a number given as text is taken too). */
+async function pngArgs(args: Record<string, unknown>): Promise<PngOptions> {
   const o: PngOptions = {};
-  if (typeof args.dpi === 'number') {
-    if (!(args.dpi >= 10 && args.dpi <= 2400)) throw new Error('"dpi" must be from 10 to 2400.');
-    o.dpi = args.dpi;
+  if (args.dpi !== undefined && args.dpi !== null && args.dpi !== '') {
+    const n = typeof args.dpi === 'string' ? Number(args.dpi) : args.dpi;
+    if (typeof n !== 'number' || !(n >= 10 && n <= 2400)) throw new Error(`"dpi" must be a number from 10 to 2400, not ${JSON.stringify(args.dpi)}.`);
+    o.dpi = n;
   }
-  if (typeof args.background === 'string' && args.background.trim()) o.background = args.background.trim();
+  if (typeof args.background === 'string' && args.background.trim()) {
+    o.background = args.background.trim();
+    await checkColor(o.background);
+  }
   return o;
+}
+
+/** A file given to a tool, read, with a plain message when it isn't there. */
+async function readInput(path: string): Promise<Uint8Array> {
+  try {
+    return new Uint8Array(await readFile(path));
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') throw new Error(`${path} is not there.`);
+    if (code === 'EISDIR') throw new Error(`${path} is a folder; give a file.`);
+    throw e;
+  }
 }
 
 const PNG_PROPS = {
@@ -95,7 +125,7 @@ const TOOLS: Tool[] = [
     },
     async run(args) {
       const path = resolve(str(args, 'path'));
-      const { drawings, unread } = await readDrawings(path, new Uint8Array(await readFile(path)));
+      const { drawings, unread } = await readDrawings(path, await readInput(path));
       const limit = typeof args.limit === 'number' && args.limit >= 1 ? Math.floor(args.limit) : READ_LIMIT;
       const offset = typeof args.offset === 'number' && args.offset >= 0 ? Math.floor(args.offset) : 0;
       const shown = [];
@@ -129,7 +159,7 @@ const TOOLS: Tool[] = [
       const outArg = str(args, 'output', false), dirArg = str(args, 'output_dir', false);
       if (!outArg === !dirArg) throw new Error('Give either "output" or "output_dir".');
       const format = outFormat(args, outArg);
-      const r = await convertFile(input, { format, ...(outArg ? { output: resolve(outArg) } : { outDir: resolve(dirArg) }), overwrite: args.overwrite === true, used: new Map(), png: pngArgs(args) });
+      const r = await convertFile(input, { format, ...(outArg ? { output: resolve(outArg) } : { outDir: resolve(dirArg) }), overwrite: args.overwrite === true, used: new Map(), png: await pngArgs(args) });
       const lines = [...r.wrote.map((w) => `Wrote ${w} (${format}).`), ...r.notes.map((n) => `Note: ${n}`), ...r.problems.map((p) => p.replace(/\(ask to overwrite to replace it\)/, '(pass "overwrite": true to replace it)'))];
       if (!r.wrote.length) throw new Error(lines.join('\n') || 'Nothing was written.');
       return lines.join('\n');
@@ -158,15 +188,15 @@ const TOOLS: Tool[] = [
       const output = resolve(str(args, 'output'));
       const format = outFormat(args, output);
       const d = await drawingOfMany(list.map((text) => ({ text, kind: kindOf(args) })), 'structures');
-      const written = await writeDrawing(d, format, pngArgs(args));
+      const written = await writeDrawing(d, format, await pngArgs(args));
       try {
         await writeNew(output, written.data, { overwrite: args.overwrite === true, inputs: [] });
       } catch (e) {
         throw e instanceof FileExists ? new Error(`${output} already exists. Pass "overwrite": true to replace it.`) : e;
       }
       const text = [`Wrote ${output} (${format}) with ${list.length} structure${list.length === 1 ? '' : 's'}.`, ...d.warnings.map((w) => `Name reader: ${w}`), ...[...written.notes, ...extensionNote(output, format)].map((n) => `Note: ${n}`)].join('\n');
-      const picture = args.preview === false ? null : await view(d);
-      return picture ? [{ type: 'text', text }, picture] : text;
+      const picture = args.preview === false ? [] : await view(d);
+      return picture.length ? [{ type: 'text', text }, ...picture] : text;
     },
   },
   {
@@ -200,13 +230,13 @@ const TOOLS: Tool[] = [
     },
     async run(args) {
       const path = resolve(str(args, 'path'));
-      const { drawings } = await readDrawings(path, new Uint8Array(await readFile(path)));
+      const { drawings } = await readDrawings(path, await readInput(path));
       const i = typeof args.index === 'number' ? Math.floor(args.index) : 0;
       const d = drawings[i];
-      if (!d) throw new Error(drawings.length ? `${path} has ${drawings.length} drawings; "index" goes from 0 to ${drawings.length - 1}.` : `${path} has nothing to show.`);
+      if (!d) throw new Error(drawings.length === 1 ? `${path} holds one drawing: leave "index" out, or give 0.` : drawings.length ? `${path} holds ${drawings.length} drawings: "index" goes from 0 to ${drawings.length - 1}.` : `${path} has nothing to show.`);
       const picture = await view(d);
-      if (!picture) throw new Error(`${d.name}: the drawing is empty.`);
-      return [{ type: 'text', text: `${d.name}${drawings.length > 1 ? ` (${i + 1} of ${drawings.length})` : ''}` }, picture];
+      if (!picture.length) throw new Error(`${d.name}: the drawing is empty.`);
+      return [{ type: 'text', text: `${d.name}${drawings.length > 1 ? ` (${i + 1} of ${drawings.length})` : ''}` }, ...picture];
     },
   },
   {

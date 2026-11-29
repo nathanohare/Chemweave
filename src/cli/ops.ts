@@ -291,7 +291,7 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
     case 'png': {
       const want = png.dpi ?? 300;
       const r = await picturePng(picture(), png);
-      return { data: r.png, notes: r.dpi < want ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : [] };
+      return { data: r.png, notes: [...(r.dpi < want ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
     }
     case 'emf': return { data: pictureEmf(picture()), notes: [] };
     case 'pdf': { picture(); return { data: (await pdfOf(doc, d.name))!, notes: [] }; }
