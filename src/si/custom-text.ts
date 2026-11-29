@@ -31,6 +31,12 @@ export interface CustomText {
   after: string;
   /** What is between that text and it, as it was when typed (a space, a citation): kept. */
   gap: string;
+  /**
+   * How much of that field's text on the page is before it (its printed length up to the place):
+   * a field printed in pieces, such as a section's text around its figures' and tables' captions,
+   * keeps the text after the piece it was typed after, not after the last.
+   */
+  afterLen?: number;
   /** Its text (plain; a paragraph's end as "\n"; an equation as U+FFFC). */
   text: string;
   /** The LaTeX of the equation at each U+FFFC of `text`, in order ('' for none). */
@@ -73,8 +79,9 @@ export function parseCustomText(raw: string): CustomText[] | null {
     return data.items.filter((x): x is CustomText => !!x && typeof x === 'object' && typeof (x as CustomText).id === 'string' && typeof (x as CustomText).text === 'string')
       .map((x) => {
         // (keys a newer Chemweave added are kept as they are, so writing the file back keeps them)
-        const { math: _m, ...rest } = x;
+        const { math: _m, afterLen: _l, ...rest } = x;
         const item: CustomText = { ...rest, id: x.id, node: String(x.node ?? ''), after: String(x.after ?? ''), gap: String(x.gap ?? ''), text: x.text };
+        if (typeof x.afterLen === 'number' && Number.isInteger(x.afterLen) && x.afterLen >= 0) item.afterLen = x.afterLen;
         if (Array.isArray(x.math) && x.math.length) item.math = x.math.map((m) => (typeof m === 'string' ? m : ''));
         return item;
       });
@@ -127,7 +134,14 @@ export function customAnchor(text: string, spans: readonly SourceSpan[], blocks:
   const from = block?.start ?? 0;
   let before: SourceSpan | null = null;
   for (const s of spans) if (s.end <= at && s.start >= from && (!before || s.end > before.end)) before = s;
-  return { node: block?.node ?? 'project', after: before?.src ?? '', gap: text.slice(before?.end ?? from, at) };
+  const out: Omit<CustomText, 'id' | 'text'> = { node: block?.node ?? 'project', after: before?.src ?? '', gap: text.slice(before?.end ?? from, at) };
+  if (before) {
+    // (the field's printed length on the page up to the place: which of its pieces it follows)
+    let len = 0;
+    for (const s of spans) if (s.src === before.src && s.start >= from && s.end <= before.end) len += s.end - s.start;
+    out.afterLen = len;
+  }
+  return out;
 }
 
 /**
@@ -151,8 +165,16 @@ export function placeCustomText(doc: DocText, sources: SourceSpan[], blocks: Sou
       const inside = (s: SourceSpan): boolean => s.start >= block.start && s.end <= block.end;
       // (a field printed in more than one piece on the page: the piece the text was typed after,
       // the last one followed by what was between them, else the last)
-      const pieces = item.after ? srcs.filter((s) => s.src === item.after && inside(s)) : [];
-      const after = (item.gap ? pieces.filter((s) => text.startsWith(item.gap, s.end)).pop() : undefined) ?? pieces.pop();
+      const pieces = item.after ? srcs.filter((s) => s.src === item.after && inside(s)).sort((a, b) => a.start - b.start) : [];
+      let after: SourceSpan | undefined;
+      if (item.afterLen !== undefined && pieces.length > 1) {
+        // (the piece that ends where the field's text before it ended, else the first that reaches that far)
+        let len = 0;
+        const ends = pieces.map((s) => (len += s.end - s.start));
+        const i = ends.indexOf(item.afterLen);
+        after = pieces[i >= 0 ? i : ends.findIndex((e) => e >= item.afterLen!)];
+      }
+      after ??= (item.gap ? pieces.filter((s) => text.startsWith(item.gap, s.end)).pop() : undefined) ?? pieces[pieces.length - 1];
       if (item.after && !after) anchored = false;
       at = after ? after.end : block.start;
       // (what was between, kept: the space after a sentence, a citation)
