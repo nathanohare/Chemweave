@@ -368,7 +368,8 @@ function push(version, dry = false) {
   write('Unreleased');
   if (!git('status', '--porcelain', '--', 'CHANGELOG.md')) { console.log('CHANGELOG.md is already up to date'); return; }
   git('add', 'CHANGELOG.md');
-  git(...BOT, 'commit', '-q', '-m', `Changelog for ${version}`);
+  // [skip ci]: the deploy key's push would otherwise start every workflow that runs on main again
+  git(...BOT, 'commit', '-q', '-m', `Changelog for ${version} [skip ci]`);
   if (dry) { console.log(`Would push CHANGELOG.md for ${version} (a try-out: nothing pushed)`); return; }
   git('push', 'origin', 'HEAD:main');
   console.log(`Pushed CHANGELOG.md for ${version}`);
