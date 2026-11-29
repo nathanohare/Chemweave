@@ -251,9 +251,9 @@ export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range
     sheet.paste({ row: to.r1, col: to.c1 }, { ...block, origin: null }, 'formats');
     return to;
   }
-  // whole columns from a row down: the picked column's first row goes to the clicked one, the next
-  // below it and so on to the end of the sheet; the rows above stay as they were (only the rows in
-  // use are visited)
+  // whole columns from a row down: the clicked row and each below it take the picked column's
+  // same row, to the end of the sheet; the rows above stay as they were (only the rows in use are
+  // visited)
   if (block.colStyles && to.r1 > 0) {
     for (let c = to.c1; c <= to.c2; c += block.cols) sheet.pasteColumnsFrom(to.r1, c, columnsOf(block, Math.min(block.cols, to.c2 - c + 1)));
     return to;

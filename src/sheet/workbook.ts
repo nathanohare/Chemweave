@@ -922,11 +922,12 @@ export class Sheet {
   }
 
   /**
-   * Whole columns copied, put onto columns from a row down (the Format Painter clicked below the
-   * first row): the copied column's first row goes to that row, its second to the next and so on,
-   * the rest down to the end of the sheet taking the copied column's own formatting; the rows above
-   * keep theirs. Only the rows in use are visited: the column's own formatting changes,
-   * with the rows above held as they were, or (from far down) the rows below keep it as a block.
+   * Whole columns copied (from the top), put onto columns from a row down (the Format Painter
+   * clicked below the first row): each row from that one down takes the copied column's same row,
+   * so a header row's look stays at the top, and the rest down to the end of the sheet takes the
+   * copied column's own formatting; the rows above keep theirs. Only the rows in use are visited:
+   * the column's own formatting changes, with the rows above held as they were, or (from far down)
+   * the rows below keep it as a block.
    */
   pasteColumnsFrom(row: number, col: number, block: CellBlock): void {
     const n = MAX_ROWS - row;
@@ -934,7 +935,7 @@ export class Sheet {
       const C = col + j;
       const next = block.colStyles?.[j];
       const below: Range = { r1: row, c1: C, r2: MAX_ROWS - 1, c2: C };
-      const cells = block.cells.slice(0, n).map((line) => [line[j]]);
+      const cells = block.cells.slice(row, row + n).map((line) => [line[j]]);
       // the rows above stay as they look (the fewer rows of the two are kept as a block)
       const fromTop = row <= MAX_ROWS / 2;
       if (fromTop && JSON.stringify(next) !== JSON.stringify(this.colStyles.get(C))) {
@@ -951,7 +952,8 @@ export class Sheet {
       }
       this.paste({ row, col: C }, { rows: n, cols: 1, cells, origin: null }, 'formats');
       if (!fromTop) for (const part of this.unstyledRows(below)) this.setRangeStyle(part, next ?? this.wb.normalStyle);
-      this.layBlocks(block.blocks?.filter((b) => b.range.c1 <= j && b.range.c2 >= j).map((b) => ({ ...b, range: { ...b.range, c1: 0, c2: 0 } })), { row, col: C }, below);
+      // (the copied blocks stay on their own rows, as far as they reach below the row)
+      this.layBlocks(block.blocks?.filter((b) => b.range.c1 <= j && b.range.c2 >= j).map((b) => ({ ...b, range: { ...b.range, c1: 0, c2: 0 } })), { row: 0, col: C }, below);
     }
   }
 
