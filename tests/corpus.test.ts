@@ -13,8 +13,9 @@
 //   2. Save keeps what it holds: saved and opened again, it has the same atoms, bonds, text,
 //      arrows and shapes (counts, and the text itself), the same slides, sheets or paragraphs;
 //   3. an Office file keeps the parts Chemweave doesn't use: every part of the original is still in
-//      the saved file, and every part Chemweave does not write itself (pictures, embedded objects,
-//      fonts, custom XML) is byte for byte the same as the real program's;
+//      the saved file (but those OFFICE_MAY_DROP lists, each with its reason), and every part
+//      Chemweave does not write itself (pictures, embedded objects, fonts, custom XML) is byte for
+//      byte the same as the real program's;
 //   4. a CDXML file keeps what ChemDraw wrote: every element and attribute name in the original
 //      (such as <fragment> or <b Display=…>) is still in the saved file, and names now written
 //      fewer times are listed (printed, not failed, since ChemDraw writes some things more than once);
@@ -83,6 +84,20 @@ const files = missing || noFolder ? [] : corpusFiles(DIR);
  * original must come back byte for byte.
  */
 const REWRITTEN = /^(?:\[Content_Types\]\.xml|_rels\/.*|docProps\/(?:app|core)\.xml|docProps\/thumbnail\.\w+|(?:word|ppt|xl)\/(?:.*\/)?[^/]+\.(?:xml|rels))$/;
+
+/**
+ * Parts of an Office file Chemweave leaves out of its save on purpose, each with its reason.
+ * Add one only with a checked reason (what the part is, and why keeping it would be wrong);
+ * every other part of the original must still be in the save.
+ */
+const OFFICE_MAY_DROP: { part: RegExp; why: string }[] = [
+  { part: /^docProps\/thumbnail\.\w+$/, why: 'the preview picture of the first slide or page, made again for the save' },
+  {
+    part: /^ppt\/changesInfos\/[^/]+\.xml$/,
+    why: "PowerPoint's co-authoring history (who changed which slide in which session): out of date once the deck is changed here, and PowerPoint starts it again",
+  },
+  { part: /^ppt\/revisionInfo\.xml$/, why: "PowerPoint's list of the co-authoring sessions that history refers to, left out with it" },
+];
 
 /** How many times each element and each element@attribute name appears in an XML text. */
 function xmlNames(xml: string): Map<string, number> {
@@ -234,7 +249,7 @@ describe.skipIf(missing)('real-program files (R1)', () => {
       // 3. an Office file's parts are all still there, and the ones Chemweave doesn't write are untouched
       if (isZip(original) && isZip(first)) {
         const zo = unzipSync(original), zf = unzipSync(first);
-        const lost = Object.keys(zo).filter((p) => !zf[p] && !/^docProps\/thumbnail\./.test(p));
+        const lost = Object.keys(zo).filter((p) => !zf[p] && !OFFICE_MAY_DROP.some((d) => d.part.test(p)));
         if (lost.length) problems.push(`parts not kept: ${lost.join(', ')}`);
         const changed = Object.keys(zo).filter((p) => zf[p] && !REWRITTEN.test(p) && (zo[p].length !== zf[p].length || zo[p].some((x, i) => x !== zf[p][i])));
         if (changed.length) problems.push(`parts Chemweave doesn't write that changed (they should come back byte for byte): ${changed.join(', ')}`);
@@ -292,5 +307,13 @@ describe('the corpus comparisons', () => {
       expect(REWRITTEN.test(p), p).toBe(true);
     for (const p of ['word/media/image1.png', 'ppt/embeddings/oleObject1.bin', 'customXml/item1.xml', 'docProps/custom.xml', 'xl/vbaProject.bin', 'word/fonts/font1.odttf'])
       expect(REWRITTEN.test(p), p).toBe(false);
+  });
+
+  it('lets a save leave out only the parts listed with a reason', () => {
+    const dropped = (p: string) => OFFICE_MAY_DROP.some((d) => d.part.test(p));
+    for (const p of ['docProps/thumbnail.jpeg', 'ppt/changesInfos/changesInfo1.xml', 'ppt/revisionInfo.xml']) expect(dropped(p), p).toBe(true);
+    for (const p of ['ppt/slideLayouts/slideLayout6.xml', 'ppt/notesSlides/notesSlide1.xml', 'ppt/embeddings/oleObject1.bin', 'ppt/commentAuthors.xml', 'word/people.xml', 'xl/revisions/revisionHeaders.xml', 'ppt/changesInfos/x/y.xml'])
+      expect(dropped(p), p).toBe(false);
+    for (const d of OFFICE_MAY_DROP) expect(d.why.length, String(d.part)).toBeGreaterThan(20);
   });
 });
