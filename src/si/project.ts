@@ -11,12 +11,12 @@
 //   ├── front/              cover text, General Information, their pictures and tables
 //   ├── sections/<id>_<slug>/section.json (+ content.txt, procedures/, tables/, images/)
 //   │       └── compounds/<id>_<slug>/compound.json, structure.mol, <field>.txt, spectra/, files/
-//   ├── trash/              deleted items, restorable in SI Assistant
+//   ├── trash/              deleted items, restorable (Project ▸ Trash)
 //   ├── snapshots/, build/
 //
 // Every file keeps what this program doesn't know about: each JSON file is kept whole in
 // memory and only the values changed here are changed in it, then written back in the same
-// layout SI Assistant writes (pyjson.ts). Nothing here is user interface, so it is tested
+// layout the folder already uses (pyjson.ts). Nothing here is user interface, so it is tested
 // directly (tests/si-project.test.ts).
 
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
@@ -2181,7 +2181,7 @@ export class SiProject {
     return { user: str(d.user) || 'unknown user', computer: str(d.computer) || 'unknown computer', opened_at: str(d.opened_at), session: str(d.session) };
   }
 
-  /** Claim the project (SI Assistant then opens it read-only, saying who has it). */
+  /** Claim the project (another copy of the program then opens it read-only, saying who has it). */
   async acquireLock(user: string, computer: string): Promise<void> {
     const b = new Uint8Array(8);
     crypto.getRandomValues(b);
@@ -2189,7 +2189,7 @@ export class SiProject {
     await this.writeJson(LOCK_FILE, this.lock);
   }
 
-  /** Whether the lock is still ours (someone may have taken the project over in SI Assistant). */
+  /** Whether the lock is still ours (someone may have taken the project over from another computer). */
   async lockStillOurs(): Promise<boolean> {
     if (!this.lock) return false;
     const now = await this.currentLock();

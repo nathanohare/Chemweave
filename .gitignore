@@ -43,3 +43,4 @@ tests/fixtures/chemdraw-private/
 
 # downloaded by scripts/fetch-ooxml-schemas.mjs (the ECMA-376 schemas tests/ooxml-schema.ts checks against)
 .cache/
+__pycache__/

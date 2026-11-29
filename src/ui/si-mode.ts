@@ -1264,7 +1264,7 @@ export class SiMode {
   /**
    * Crop or rotate a figure's picture, or put the original back: the picture is made again from
    * the original and saved as the figure's copy beside it ("(edited)"), which the figure then uses,
-   * so SI Assistant prints it the same. One step of Undo, named for the command.
+   * so the compiled SI prints it the same. One step of Undo, named for the command.
    */
   private async editPicture(id: string, how: Turn | 'crop' | 'reset'): Promise<void> {
     const p = this.project;

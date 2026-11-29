@@ -9785,7 +9785,7 @@ function modeLoaded(mode: 'sheet' | 'document'): void {
 
 // File ▸ Open SI Project: a Supporting Information kept as Chem SI Assistant keeps it (a folder of
 // readable files), worked on in a tab of its own (ui/si-mode.ts). Changes are saved as they are
-// made; the project's .lock tells SI Assistant it is open here.
+// made; the project's .lock tells others it is open here.
 let siMode: SiMode | null = null;
 let siModeLoading: Promise<SiMode> | null = null;
 
