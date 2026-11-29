@@ -3651,7 +3651,7 @@ async function liveSettings(): Promise<void> {
   const r = await ask('Live Link', [
     { name: 'on', label: 'Let AI assistants on this computer use the open window', type: 'checkbox', value: String(livePrefs.on),
       help: 'For Claude Desktop or Claude Code with Chemweave\'s MCP server (see Command line and AI assistants in the user guide). Chemweave listens on this computer only, with a secret key that changes each time it starts, and asks the first time each assistant connects.' },
-    ...(livePrefs.allowed.length ? [{ name: 'h', label: 'Always allowed (untick to be asked again)', value: '', type: 'heading' as const }] : []),
+    ...(livePrefs.allowed.length ? [{ name: 'h', label: 'Always allowed (uncheck one to be asked again)', value: '', type: 'heading' as const }] : []),
     ...livePrefs.allowed.map((who, i) => ({ name: `allowed${i}`, label: who, type: 'checkbox' as const, value: 'true' })),
   ], { ok: 'Save', note: 'An assistant can list your open tabs, read the drawing in any Canvas tab, and add structures, drawings and text to the tab in front, where you can see them. Each change is one Undo step. Assistants are known by the name they give, which Chemweave can\'t check.' });
   if (!r) return;
