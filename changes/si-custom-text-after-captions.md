@@ -1,0 +1,1 @@
+Fixed: SI Project: text or an equation typed in the Live Preview after a section's words now stays where it was typed when figures or tables are added below it, instead of moving to the end of the last caption.
