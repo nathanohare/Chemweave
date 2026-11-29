@@ -1,0 +1,2907 @@
+# Changelog
+
+<!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
+
+Every version of Chemweave, newest first: 175 versions and 715 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+
+## Milestones
+
+- **2026-11-24**: Molecular orbital diagrams, d-orbital splitting and inorganic tables on the page ([#721](https://github.com/nathanohare/Chemweave/pull/721)).
+- **2026-11-22**: Make Editable turns a pasted picture of a structure or scheme into an editable drawing ([#664](https://github.com/nathanohare/Chemweave/pull/664)).
+- **2026-11-20**: SI Projects: supporting information written and compiled inside Chemweave ([#632](https://github.com/nathanohare/Chemweave/pull/632)).
+- **2026-11-18**: Smart Schemes with branching routes and catalytic cycles ([#644](https://github.com/nathanohare/Chemweave/pull/644)).
+- **2026-11-08**: Chem Illustrator becomes **Chemweave** ([#604](https://github.com/nathanohare/Chemweave/pull/604)).
+- **2026-11-05**: NMR prediction: shifts, couplings, spectra and Check Data ([#532](https://github.com/nathanohare/Chemweave/pull/532)).
+- **2026-11-03**: Lossless copy and paste with ChemDraw, and a full CDXML audit ([#499](https://github.com/nathanohare/Chemweave/pull/499)).
+- **2026-11-01**: Knowledge Base window, then the Ligand Library a day later ([#306](https://github.com/nathanohare/Chemweave/pull/306), [#328](https://github.com/nathanohare/Chemweave/pull/328)).
+- **2026-10-30**: Structure to Name (offline IUPAC names), chemical properties and the 3-D model window ([#284](https://github.com/nathanohare/Chemweave/pull/284), [#280](https://github.com/nathanohare/Chemweave/pull/280)).
+- **2026-10-24**: Signed Windows and Mac apps, pen and touch drawing, and the first iPad build ([#173](https://github.com/nathanohare/Chemweave/pull/173), [#174](https://github.com/nathanohare/Chemweave/pull/174), [#170](https://github.com/nathanohare/Chemweave/pull/170)).
+- **2026-10-23**: A web version that runs in the browser ([#150](https://github.com/nathanohare/Chemweave/pull/150)).
+- **2026-10-22**: Office-style Document, Presentation and Spreadsheet modes finished in five waves ([#83](https://github.com/nathanohare/Chemweave/pull/83) to [#126](https://github.com/nathanohare/Chemweave/pull/126)).
+- **2026-10-14**: The first published release, 0.1.72, with installers for Windows, macOS and Linux.
+- **2026-10-12**: The first line of code: a speed prototype, the desktop app, and saving CDXML files ([#1](https://github.com/nathanohare/Chemweave/pull/1), [#2](https://github.com/nathanohare/Chemweave/pull/2)).
+
+## 0.1.295 (2026-11-29)
+
+### Fixed
+
+- Slides and Design: text in a shape flipped vertically is now drawn upside down, as PowerPoint draws it, so a flipped callout looks the same in both programs. ([#852](https://github.com/nathanohare/Chemweave/pull/852))
+
+## 0.1.294 (2026-11-29)
+
+### Fixed
+
+- Spreadsheet: with Ignore blank on, a data validation limit that is an empty cell no longer lets every value through. The limits are skipped but the type still counts, as in Excel (a whole number rule still turns away 5.5 and text). ([#850](https://github.com/nathanohare/Chemweave/pull/850))
+
+## 0.1.292 (2026-11-29)
+
+### Added
+
+- Developer ▸ Inspect Element (Ctrl+Alt+Shift+I, with View ▸ Developer Tools on) names any part of the window you point at, such as Split Button or Side Panel, and shows where it sits, its size, padding, margin and font. Click to pin a card; Copy Description copies a description that names the part exactly. It works over open windows and the File page too. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Annotate Window (Ctrl+Alt+Shift+N) marks parts of the window with numbered boxes that name themselves. Add a note to each mark, take a screenshot with your system's own tool, and Copy Notes for the matching numbered list. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Style Check marks what breaks the style guide in the window as it is now: text cut off, essential controls squeezed or covered, British spellings, commands not in Title Case, and type sizes or corners off the standard sizes. Copy List gives a numbered list with each problem's place. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Inspect Element also names what is drawn: point at an atom, bond, arrow, text or shape to see its id and stored values, and copy just that object as CDXML text. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Round-Trip Check… saves the open drawing, presentation, document or spreadsheet in its own file type, reads it straight back and lists what was lost or changed, without writing anything to disk. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Command Log lists each command as it runs, with how it was run, how long it took and how many undo steps it made, beside the drawing's Undo History. A command that made more than one undo step, or changed the drawing with none, is marked. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- Developer ▸ Window Size… sets the window to a size people use (a laptop, an iPad, the smallest allowed) or one you type, to see how Chemweave looks there. In a browser it opens a new window of that size. ([#836](https://github.com/nathanohare/Chemweave/pull/836))
+- SI Project: a PDF page that could not be drawn (a gray box in the SI), or a PDF that can't be read, is also a warning naming the file and pages: on the compound for its attachments, HRMS reports, figures and structure picture, and in the project's warnings for section figures, table pictures and Attachment sections. It goes when the file draws again or is taken off.
+- Canvas: a warning on a text box read as an antiaromatic ring ion (C₅H₅⁺ or C₇H₇⁻), which is seldom what is meant.
+- Canvas: a warning on a listed ion written with a charge of the other sign, such as BF₄⁺ or NH₄⁻ (“listed as an anion (tetrafluoroborate): check the charge”); such text is not counted as that ion.
+- Documents: Paragraph ▸ Tabs has Word's Default tab stops box, setting how far apart the tab stops after a paragraph's own fall. Word, RTF and OpenDocument files keep their own default tab stops, and tabs are laid out with them on the page, in print and PDF, in contents and indexes, and on the ruler.
+- Canvas: text read as the trityl anion (Ph₃C⁻, Tr⁻) gets a warning to check its charge; it is still read as the trityl anion.
+- Spreadsheet: whole rows keep their own formatting: a row formatted in Excel opens with its formatting in every cell, empty ones too, and is saved back, and formatting whole rows here (fill, borders, Increase Indent, the Format Painter) does the same. New cells in the row start with it, and where it crosses a formatted column the cell has both.
+- Charts: error bars can run both ways, or up only (Plus) or down only (Minus), with Direction in the chart's series settings. One-way error bars in Excel, Word and PowerPoint charts open as drawn there and are saved back the same way, also from dashboards.
+- Insert ▸ Import with AI on the SI Project tab copies a guide for AI assistants, with a starting message to paste into your AI's chat, and adds a short note for AI assistants (AGENTS.md) to the project. New SI projects get the note too.
+- Help ▸ Copy Guide for AI Assistants and Help ▸ Save Guide for AI Assistants… give the same guide in any kind of tab, to paste or as a Markdown file.
+- the user guide has a page for AI assistants that import a Supporting Information into an SI project: the file format, the rules for missing and conflicting data, and a script that checks the result.
+- SI Project: Structure from Name makes a compound's structure (Home ▸ Structure) or a new figure (Insert ▸ Figures) from a name, SMILES or CAS RN, read as Document mode reads it; it asks before replacing a structure, and is one step of Undo.
+- SI Project: Insert ▸ Equation puts an equation typed in LaTeX into the Live Preview's text, in Document mode's equation window; double-click it to change it. It shows in the preview and PDF and is a Word equation in the compiled Word file.
+- SI Project: Insert ▸ Link (Ctrl+K) links words selected in the Live Preview to a web page, DOI, email address, file, or a compound, figure, table or scheme of the SI. Ctrl+click follows it, right-click edits or removes it, and the compiled Word file gets a real link.
+- SI Project: Paste ▾ in the Live Preview has Word's Keep Source Formatting (bold, italics, underline, subscripts and superscripts kept across compiles, and what Ctrl+V does now), Keep Text Only (Ctrl+Shift+V) and Paste as Picture (a new figure from a copied picture or drawing).
+- SI Project: the Font group's corner button opens Document mode's Font box for the words selected in the Live Preview: All Caps, character spacing and kerning, and Change Case, which changes the words in the fields they come from as one step of Undo.
+- SI Project: Home ▸ Paragraph has Bullets and Numbering with Document mode's bullet library and number formats, Tabs…, and a corner button for Word's Paragraph settings (indents, first line, spacing, line spacing, Keep with next, Keep lines together); Increase and Decrease Indent move a list item a level.
+- SI Project: View ▸ Ruler shows Document mode's ruler over the Live Preview, to drag indents and set tab stops. Everything set in the Live Preview's paragraphs is kept across compiles and goes into the Word file.
+- Document: the Paragraph settings have Keep lines together, as Word's: a paragraph that won't fit on what is left of the page goes to the next page whole.
+- SI Project: a Table Design tab for SI tables, with Shading and No Shading, and Borders as in Word (line, weight and pen color, the Borders menu and Border Painter) for the selected cells or the whole table; they show on the SI page and in the Live Preview and are in the compiled Word file.
+- SI Project: Table Layout has Select Table, View Gridlines, Top, Middle and Bottom alignment in cells, Cell Margins, a column Width box, AutoFit Contents, AutoFit Window and Distribute Columns. Each is one step of Undo.
+
+### Changed
+
+- Canvas: new CDXML files record Chemweave instead of Chem Illustrator as the program that made them; files saved before keep the name they had. ([#843](https://github.com/nathanohare/Chemweave/pull/843))
+- The example rows on the New Spreadsheet window's template cards, and the Header & Footer window's example footer, now use made-up names, initials and places. ([#839](https://github.com/nathanohare/Chemweave/pull/839))
+- Help ▸ Send Feedback sends reports to the feedback relay's new address. ([#839](https://github.com/nathanohare/Chemweave/pull/839))
+- Reading structures from pictures and PDFs (Import Structures, Make Editable) is about three times faster in the Windows and Linux apps: the slow part now runs natively on all the computer's cores instead of one. Macs keep the earlier speed for now, and a portable copy that updates itself gets the speed-up after downloading the portable zip once more.
+- Slides: opening a deck with many pictures and typing or dragging in Outline View on a long deck are faster.
+- Copy and paste: copying large drawings and opening ChemDraw files with large pictures or many kept objects is faster.
+- Canvas: the Smart Scheme, Arrange and Align previews and the text helpers beside reaction arrows respond faster in large drawings.
+- SI Project: importing spectra matches them to compounds faster, the X-ray checks keep their results for more structures, opening a project no longer reads attached text files, and pasting a large block into a table is quicker.
+- Document: References ▸ Mark Entry's Mark All now says it marks every paragraph with the selected text, or the word at the cursor when nothing is selected (which is what it always did).
+- Newman Projections: a torsion energy chart made before this version keeps its angles with the old, opposite sign (and its projections mirrored for a chiral bond); make the chart again from the Newman Projection window to show them with IUPAC's sign.
+- Document: in long documents, Replace All, Accept All Changes, tracked formatting, Sort, Delete Style, Promote and Demote, dragging headings in the Navigation pane, change bars, formatted headers and footers, typing in a protected document and Zotero's Refresh do their work in one pass over the text instead of once for each change, place or paragraph.
+- Spreadsheet: long running totals over formula columns, long banded tables, filters on long tables or long value lists, DUPLICATE down a long list, and Copy or Format Painter on whole columns are much quicker.
+- Compound Library: clicking, arrowing and typing in a long library are much faster. Pictures are drawn only as their rows scroll into view, and rows are kept as you search.
+- Knowledge Base: typing a structure searches faster, because each row's structure is worked out once, including rows of tables imported later.
+- NMR: an NMR section opened with the panel is predicted once, not twice, and moving over the spectrum strip no longer redraws the structure when the same peak stays under the pointer.
+- Spreadsheet: ribbon menus (Borders, Insert, Delete, Fill Color, filter buttons), the fitted-line names, conditional formatting presets, Data Validation, PivotTable layout, Sparklines, chart panel and Solver buttons use Excel's names in Title Case; Manage Rules has Edit Rule….
+- Spreadsheet, Document, Slides and Canvas: help sentences that sat on a line of their own (Data Table, Remove Duplicates, Outline Settings, Custom Views, Create Sparklines, Charts pane, Dashboard panel, Find and Replace, Equation, Insert Link, Format Background, Picture Format, Theme, Figure and Style panels) now sit behind an "i" tip.
+- Slides and Document: Replace All, Playback options, Decrease Indent and Increase Indent, Picture Format, Style panel table buttons, Link to buttons, Footnote and Endnote and other buttons and window titles use Office's names in Title Case.
+- Slides, Spreadsheet and Document: Edit ▸ Undo and Redo name steps (Add Section, New Slide, Set Up Show, Row Height, Reset to Calculated, Clear Slicer and so on) in Title Case, the same whichever way the command is run.
+- Spreadsheet: formula error tips say "Chemweave" and "Formulas ▸ Name Manager"; Flash Fill says "capitalized"; highlight animations say "gray".
+- Files: old Excel workbooks, and Excel files with many formulas, embedded objects or sorted structure tables, open faster.
+- Slides: Reuse Slides and View ▸ Notes Page open at once and draw their slide pictures a few at a time.
+- Spreadsheet: Insert ▸ All Charts opens at once and draws its charts a few at a time, waiting until you stop changing the selection. Tables on a dashboard sort long text columns faster.
+- Picture Format: moving the Brightness, Contrast, Recolor and Transparency settings on a picture with Remove Background or sharpening is quicker, sharpening and softening use less memory, and a large photo shown small is worked out at about the size it is shown (exports and large views still get the full picture).
+- Canvas, Slides: blurred shadows, dot and line patterns and highlight effects are worked out once rather than for every part of the screen they cross.
+- Spreadsheet: Flash Fill, large PivotTables, box and whisker charts, Circle Invalid Data, Go To Special ▸ Dependents and sheets with many sparklines are faster.
+- Canvas: Animate Reaction plays, scrubs and saves GIF animations of large schemes faster.
+- Canvas: the Stoichiometry Table (Insert ▸ Schemes) has a row for each species, named in its first column, Reagent. Reagents written together on the arrow are a row each, with the equivalents, mol % or molarity written beside them filled in; temperatures, times and the atmosphere go on one Conditions line below the table. A reagent that can't be read works out once its weight is typed in.
+- Text formatting: (R) Stereodescriptors in Italics keeps locants upright, as IUPAC prints them: (4aR,8aS) has only the R and S in italics, not the a of 4a.
+- Canvas: Center alignment stacks the label of an atom with no bond going up or down (a lone atom, or one with level bonds) below it, as before, but above it when a label below would run into a bond, another atom or its label, or text, or sit inside a ring, and less is in the way above. Home ▸ Center and the Style panel's Label alignment now stack a label the same way.
+- Spreadsheet: clicking a bar or slice of a dashboard chart that has no label column (Horizontal axis set to 1, 2, 3…) now says why it can't filter the other tiles and how to give it labels.
+- Documents: Paragraph ▸ Tabs in a text box, table cell, footnote or header sets the tab stops of the paragraphs there, instead of leaving it for the document's text.
+- Spreadsheet: formatting a large block of cells (more than 50,000) now keeps the format in its empty cells too, as smaller blocks already did and as in Excel, so a number typed in later shows it. Large blocks are kept as one formatted block (not a cell each), are undone in one step, move with inserted and deleted rows and columns, and save to and open from .xlsx files as Excel keeps them.
+- Spreadsheet: the Format Painter picked up from a whole column and clicked on one cell formats that column from the clicked cell down, each row taking the look of the same row of the picked column (so a header's look stays in the header row), and leaves the rows above as they were; clicked in the first row it still formats the whole column.
+- Spreadsheet: Cell Value rules in Conditional Formatting count an empty cell as 0, as in Excel's "less than" rules, so "not equal to 50" shades blanks in the range. To keep blanks unshaded, put an Empty Cells rule with Stop If True above it. Rules on whole columns and rows, formula rules too, shade empty cells all the way down or across the sheet, as in Excel.
+- Spreadsheet: View ▸ Freeze Panes on a sheet scrolled down or across freezes from the top left cell in view, as in Excel, instead of counting the frozen rows and columns from row 1 and column A; the rows above stay out of sight until Unfreeze Panes. Freeze Top Row and Freeze First Column freeze the top row and left column in view. Kept in .xlsx files both ways.
+- Canvas: a damaged CDXML file (cut off by a failed copy, say) now says it is damaged and asks Cancel or Open Anyway. Open Anyway shows what could be read as a new, unsaved drawing named "(Recovered)", with a warning that it is incomplete; Save asks for a new name, so it can't replace the original by accident.
+- Canvas ▸ 3-D Model ▸ Export ▸ Gaussian/ORCA Input…: picking the other program changes the Method box at once to that program's usual method, so you see the change before you save. A method typed in the wrong program's spelling is still swapped when saving, with a message.
+- Style: the first choice in every color menu is called Automatic.
+- Document: the figure commands are named alike everywhere (right-click menu, Keyboard Shortcuts and Search): Convert Structure to Figure, Convert Figure to Structure and Convert All Structures to Figures…
+- Document: Convert All Structures to Figures… moved from the right-click menu to the Insert tab (Chemistry group, All Structures to Figures), since it works on the whole document. The bar that offers figures on opening a file now says Convert to Figures.
+- Flip Horizontal and Flip Vertical now mirror design shapes, glassware and pictures as well as structures, in every mode (Canvas, Slides, Design and drawings in documents), and the flips are kept in ChemDraw files and Word files. Equations, ChemDraw objects, TLC plates, gels, crystal structures and videos still only move, so they stay readable.
+- SI Project: Picture Format ▸ Crop and Rotate no longer save a second, edited copy of a figure's picture. The figure keeps how it is cropped and rotated, and the SI page, the Live Preview and the compiled SI show it that way; the picture's file is never changed. ([#844](https://github.com/nathanohare/Chemweave/pull/844))
+- SI Project: a figure from an older project that shows an edited copy (named "(edited)") still opens as it was; its next Crop, Rotate or Reset Picture goes back to the original and moves the copy to the Trash. ([#844](https://github.com/nathanohare/Chemweave/pull/844))
+- SI Live Preview: compiling an SI with much formatting or custom text is faster, and the Word snapshot no longer re-reads every spectrum PDF on the main thread. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Project: Split Cells gives the new cells the merged cell's alignment, text size, shading and the borders of the edges they are on.
+- SI Project: the SI guide no longer mentions an older program that is no longer developed. ([#842](https://github.com/nathanohare/Chemweave/pull/842))
+- Small text that was below the smallest standard type size is now 11 px, so it is easier to read. This covers the Analysis panel's source and estimate notes, toolbox names in Settings, the keys on the Hotkeys keyboard, count badges such as a comment's initials, Smart Scheme step numbers, Format Favorites names, NMR source marks and Settings tags. ([#838](https://github.com/nathanohare/Chemweave/pull/838))
+- The Analysis box on the Classic Canvas ribbon and the Periodic Table window now use the standard type sizes, so the Analysis box's rows and formula are slightly smaller, and the Periodic Table's title and symbols match the rest of the app. ([#838](https://github.com/nathanohare/Chemweave/pull/838))
+- Subscripts and superscripts on formula buttons, in the MO diagram text and in the Smart Scheme pane are now three quarters of the text around them, so they grow with it. ([#838](https://github.com/nathanohare/Chemweave/pull/838))
+
+### Fixed
+
+- A label that turns by itself to face away from its bonds (OH, NH2) still does so after the drawing is saved as CDXML and opened again. Before, it stayed facing the way it faced when saved. A label direction set by hand stays set, even when it is the way the label would face by itself. ([#837](https://github.com/nathanohare/Chemweave/pull/837))
+- A chemical label drawn on its own with no bonds, such as OMe or Ph, opens again from a CDXML file saved now as an atom label, not as a text box. This includes a label whose bonds were deleted after the file was opened. ([#837](https://github.com/nathanohare/Chemweave/pull/837))
+- The Alt+Q shortcut in the search box at the top of the window uses the standard small type size. ([#837](https://github.com/nathanohare/Chemweave/pull/837))
+- Opening a damaged ChemDraw file with a long, broken DOCTYPE no longer freezes the app while it looks for the part that can be read. ([#846](https://github.com/nathanohare/Chemweave/pull/846))
+- Computational chemistry: a species file name ending in a long run of job words glued onto a number (such as 1optfreqoptfreq…) no longer slows the import. ([#846](https://github.com/nathanohare/Chemweave/pull/846))
+- SI Project: a file dropped or pasted on a compound's report box, the manuscript or the attachments is added once, instead of also landing on the hidden drawing or opening in a new tab. A picture dropped elsewhere on the SI Project says where it can go; drawings, documents and other files dropped there still open in a tab.
+- Copy and paste: a pasted reaction stays selected whole, so its arrow and + signs move with it and are kept inside a page's fixed edge, and wrap onto new rows beside its structures.
+- Copy and paste: Cut deletes what it copied, even when something else is clicked or another slide or tab comes up while the copy is made.
+- Copy and paste: CDXML text on the clipboard that can't be read is pasted as text in a document or a spreadsheet, instead of nothing happening.
+- Copy and paste: Copy as Molfile Text on an empty drawing says there is nothing to copy instead of copying an empty molfile.
+- Slides: a guide being dragged, or dragged out of a ruler, is drawn where the pointer takes it.
+- Slides: Fit Keyframe to Selection keeps the keyframe's title, zone color, spotlight and detour.
+- Slides: Slide Show ▸ Clear acts on the slides selected in Slide Sorter.
+- Slides: narration recorded with Record Slide Show is undone with its timings in one step, and is not lost without a word when the presentation is closed while the recording is being kept.
+- Slides: Lock Structures says it works on slides when used elsewhere, instead of claiming a lock it doesn't apply.
+- Slides: Insert ▸ Action Settings is grayed out for the frames of TLC plates, Smart Schemes, Newman projections and torsion charts, which it can't change.
+- Slides: Export Picture works on a canvas slide whose selected keyframe was deleted.
+- Settings: choosing the style that is already the default for new files in File ▸ Drawing Style, with its box left alone, no longer changes that default.
+- Files: Batch Convert to a SMILES list offers a .smi file name instead of .zip, and converting into a folder never writes over a file already there (the new file gets a " (2)" name; a folder that can't be checked stops the save and says why).
+- Canvas: Picture Style shows at once and marks the file as changed.
+- Canvas: the Analysis panel stays cleared when the selection is cleared while a structure is still being analyzed.
+- Canvas: Place on Page in the 3-D Model window works only on the drawing and structure the model was made from, and its check of the stereocenters never undoes an edit made meanwhile.
+- Canvas: a picture waiting to be placed goes away when another tab or slide comes up, and the next click works as usual.
+- Canvas: a linked Newman projection whose slide or tab was left before it was worked out again is worked out when it shows again.
+- Canvas: Expand Label, Contract Label, Number Compounds, Clean Up Structure, Smart Clean, Clean Up Options and Orient Like First are not applied to another drawing that comes up while the chemistry engine works.
+- Canvas: Map Atoms is undone in one step when its number box style was changed, and changes nothing when there is no reaction step to map.
+- Canvas: Name to Structure skips a text box deleted while its name was looked up, and puts the structure where the box is now.
+- Canvas: Scale works when the bond length box is cleared and a size is typed.
+- Canvas: Orient Like First says only that the structures could not be compared when that happens, and Clean Up and Orient Reaction is undone in one step.
+- Canvas: the Undo button shown after a flip that inverts stereocenters undoes only the flip, and says so when something else has changed since.
+- Canvas: Text Guides can be turned off for a plain reaction arrow selected with other straight arrows.
+- Canvas: Chemistry ▸ Check Structure goes to the text box problems the Warnings box lists, such as an ion without its charge.
+- Canvas: changing Outline the rest of a group in Settings ▸ General shows at once.
+- SI Project: Add to SI Project with several structures is undone in one step.
+- Document: documents linked to two SI projects changed close together both follow the changes.
+- Help ▸ Send Feedback: the page picture of a very large drawing keeps to 2000 pixels a side.
+- View ▸ Reading Mode Colors: a palette chosen and saved under a new name keeps that palette's colors.
+- Format Favorites: renaming a favorite to the name of another one is refused instead of deleting the other favorite.
+- Files: AutoSave and recovery copies keep running while a tool window such as Symbol or a PivotTable's fields stays open beside your work.
+- Files: AutoSave no longer stops for a file, with no notice, when a check for changes on disk happens while the app is saving it. On a slow folder (OneDrive, a network drive) the app no longer takes its own save for a change made elsewhere.
+- Files: a recovery copy that can't be reopened at the next start is kept, so File ▸ Versions and Recovery ▸ Recover Unsaved Work can try again. Before, it was deleted.
+- Files: AutoSave and Recovery Options keeps each number within its limits as soon as you press Save. AutoSave can no longer be set to save every 0 seconds, and a field left empty keeps its value.
+- Files: closing a tab no longer closes another tab's notices, such as tab 12's "changed on disk" notice when tab 1 closes.
+- Files: Restore Version stops, and says why, when what the tab has now can't be kept as a version first. Your unsaved changes are no longer replaced.
+- Files: one tab that can't be copied no longer stops the recovery copies of every other tab.
+- Desktop app: after an update's restart, the copy of an unsaved tab is kept until that tab's recovery copy has been made, and then let go.
+- Web version: saving, and listing versions and recovery copies, no longer reads every kept copy into memory.
+- Assistant: an answer that shows a SMILES or a scheme in a block of its own before its proposal keeps the proposal, and Accept is offered.
+- Assistant: an answer cut off at the AI service's length limit now says so, instead of ending without a word.
+- Knowledge Base: Reagent Safety finds harmonized hazard codes written with their EU letter (H360D, H360FD, H350i). DMF, NMP and similar solvents now show "May damage fertility or the unborn child", and nickel salts with H350i get the Carcinogen 1A/1B badge.
+- Knowledge Base: the lowest LD50 for each route compares doses in mg/kg, so 50 mg/kg is shown ahead of 0.2 g/kg.
+- Knowledge Base: nitrobenzene, the nitroanilines, pyridine N-oxide and other neutral compounds with charges written apart now get a skin permeability estimate. Salts and zwitterions such as glycine still get none.
+- Knowledge Base: "Ca" on calcium (the Electronegativity table's symbols, Ca²⁺) no longer shows NIOSH's carcinogen note. "(Ca)" after an IDLH still does.
+- Knowledge Base: Hammett Constants files styryl, (E)-prop-1-enyl, phenylazo and the other groups written with a double bond's geometry under the atom they're attached through, not Other.
+- Knowledge Base: in Hard and Soft Acids and Bases, the negative electron affinities sort before the positive ones, and Copy Table pastes them into Excel as numbers.
+- Library: syncing with Zotero keeps a reference's own collections, PubMed ID and abstract when Zotero has the same paper. A tag taken off in Zotero is taken off here too, and tags you added here stay.
+- Library: changes you make while Sync with Zotero is still reading your Zotero library are no longer undone when it finishes. An item Zotero lists twice no longer makes two references, and a collection deleted in Zotero no longer comes back.
+- Library: the PubMed ID box in References and the Library takes a pasted citation or PubMed link and adds only its PMIDs ("PMID: 31234567", "PMIDs 1, 2 and 3", pubmed.ncbi.nlm.nih.gov/…), not the year, volume and pages. A group author such as "ATLAS Collaboration CERN" stays as written, and a Zotero group's web address with the group's name in it is accepted.
+- Library: an item without an id in the library file no longer appears twice after a save. Changes made to the library on another computer show in the open Library windows. A save that failed is tried again, including when the app closes.
+- Find Structure in Files: a second search of a large folder no longer reads thousands of files again, and "contains" searches check the indexed structures in one go.
+- NMR: a terminal vinyl CH (styrene, 1-hexene) is predicted as dd, not tt.
+- NMR: Check Data stops reading a peak list at the next nucleus's list (19F, 31P) or at HRMS, IR, mp, [α]D or Rf, so those numbers are no longer taken for peaks. A solvent written (CD₃)₂SO or (CD₃)₂CO in the header is recognized.
+- NMR: after a background prediction or simulation fails once, the next one runs in the background again instead of on the main thread.
+- Import From Picture and Make Editable: Ts, Ac, Pr, Ar and Y written as groups stay groups, instead of becoming tennessine, actinium, praseodymium, argon or yttrium atoms. Iodine labels written as a bare I are found.
+- Import From Picture: a reader that stops partway now says so, instead of waiting forever. An AI model's answer in words gives its SMILES, not its first word, and a SMILES with a stereo backslash is read.
+- Make Editable: caption words NaCI and AcCI become NaCl and AcCl, while CIP, CIS, compound labels such as S10, and formulas such as C10H21 and C10H20 are left as written. Boc20, Ag20 and the like still become Boc₂O and Ag₂O.
+- NMR: predicted spectra no longer use 3-D coupling constants for bonds next to a three- or four-membered ring (cyclopropanes, oxetanes), and the two protons of a CH₂ with different shifts share the mean of their couplings, so their multiplets match.
+- Find Structure in Files: hits from files already indexed show at once, before the search reads a file that takes a while.
+- NMR: Check Data also ends a peak list at a melting point written M.p. or Mp.
+- Files: a CDXML file that is damaged or cut short is refused with a message instead of opening as part of its drawing (padding after the drawing's end, as in ChemDraw objects inside PowerPoint files, is still fine), and a file crafted with many unclosed DOCTYPE declarations is refused at once instead of freezing the app.
+- Files: ChemDraw labels that show a negative charge as a hyphen and a number (O-2) keep showing it, and older ChemDraw captions with accented letters break their lines in the right places.
+- Files: a table with a heading joined across most of its columns keeps all its heading rows when reopened, and a one-column table with All Borders keeps its lines.
+- Files: an aromatic ring's circle is resized with its ring when the structure is scaled and moves with its ring where ChemDraw put it, and a ChemDraw file saved without changes is saved exactly as it was.
+- Files: a ring fill or curve that loses its shadow or other effects no longer leaves a second copy of itself in the CDXML file.
+- Files: curved and elbow arrows keep their Auto-Animate piece through CDXML, and an arc arrow made straight takes ChemDraw's older copy of it along.
+- Files: a page added to a CDXML file that had none no longer takes an id another object already has.
+- Files: Marvin files write the reaction's own arrow as its arrow even when another arrow was drawn first, keep wavy bonds and text with "]]>" in it, and Marvin, CML and ChemDoodle saves say when hydrogen or dative bonds are written as single bonds.
+- Copy and paste: pasted variable attachments, glued connectors and reagent arrows point at the pasted copies instead of the originals, and pasted arrows keep their Animate Reaction shifts and slides.
+- Copy and paste: a one-cell table copied here pastes as a table, and a single word, file name or web address copied beside a picture or cells no longer pastes as a structure, in the desktop app and in the browser.
+- Copy and paste: pasted drawings resized to fit keep bold and dashed arrows in proportion, and HTML tables with a table inside a cell keep their joined-down cells in place.
+- Files: CML and Marvin atoms with no coordinates are left out instead of being piled up in one place, and opening such a file says how many were left out.
+- Files: saving a singlet radical as ChemDoodle JSON says that it opens again as a triplet.
+- Files: File ▸ Export ▸ Batch Convert counts damaged SD file records as failed, makes names Windows can use (no CON or NUL, no dot or space at the end), and names many records of the same name quickly.
+- Desktop app: a name with a dot in it, such as "Compound 1.5", gets its file extension when saved.
+- Files: a workspace file with an empty entry opens the right tab and split.
+- Files: two subscripts side by side in a ChemDraw TLC plate's Rf label sit level.
+- Canvas: putting a second finger down while reshaping a curved arrow puts the arrow back, and Undo keeps working.
+- Canvas: clicking a bond with the Partial Bond tool makes it a partial bond, as drawing one with the tool does, not an ordinary dashed bond.
+- Canvas: Arrange in a Row, Column or Grid with nothing selected leaves hidden and locked objects where they are.
+- Slides and Design: Text Direction, Columns and AutoFit while typing in a shape or table cell no longer change the text box typed in before, and no frame shows round that text box.
+- Canvas: structures placed in free space (Import Structures, paste) no longer land on the far part of a long caption or across a long bond.
+- Canvas: 3-D Perspective builds the shape again after a structure is flipped or its double bond turned the other way round, instead of snapping back to the old one.
+- Canvas: Copy as Picture, export and Fit to Window include every line of a caption with several lines.
+- Canvas: dragging the axis handles of an elliptical arc arrow no longer sends its head to the other side of the ellipse.
+- Next File and Previous File go on past a canvas shown beside a document or sheet in split screen.
+- Canvas: the right-click menu opens for a long press, the Menu key or Ctrl+click after a right-button pan.
+- Canvas: a mouse's Back and Forward buttons no longer draw on the canvas.
+- Canvas: clicking an atom again quickly after an Undo no longer undoes an earlier change.
+- Canvas: the Smart Scheme branch marks follow every atom selected, not only the first four.
+- Canvas: a chain of one atom drawn in empty space is one atom.
+- Canvas: Select All leaves out hidden text boxes, and leaves out structures while they are locked.
+- Canvas: Rotate in 3-D and Rotate in Perspective turn a structure changed while its shape was being built as it is then.
+- Canvas: Delete after Select All deletes everything selected, even when a curved arrow's join was pressed before.
+- Canvas: the rotate handle and Flip use the box of the objects selected now, not that of an earlier selection.
+- Canvas: Align Left, Center or Right with atom labels and text selected is undone in one step.
+- Canvas: a frame read from a file keeps following its structure after an atom of it is deleted.
+- Canvas: up to 1,000 guides are kept when a file is opened again (none past the 200th were before); at that number the Guides toolbox's add buttons are turned off, with the reason in their tips.
+- Canvas: pinch-zoom goes on after a third finger touches and lifts.
+- Canvas: Redo no longer brings back an undone change after a paste or other change made since.
+- Canvas: the far side of an arc arrow bent far round is repainted when it moves.
+- Canvas: a long bond can be picked again after an Undo makes it long.
+- Design and Slides: connectors glued to a shape with a shadow or frame end on the shape's sides.
+- Canvas: a half-headed (fishhook) arrow bent through straight to the other side keeps its barb on the outside of the curve.
+- Settings: a damaged settings file that couldn't be moved aside is never written over; the message says how to get settings saved again.
+- Settings: a setting changed just before the window closes or the page is left (such as the file just saved on File ▸ Recent) is saved.
+- Files: opening a file no longer closes an untouched new tab that has another window open, an SI project, or a file opened with a name like a new one's (such as Document 1.docx in a browser).
+- Canvas: saving a drawing on a fixed page that is moved back onto the page leaves the tab saved, and recovery copies no longer move the drawing.
+- Files: Save Workspace leaves a drawing being edited from Word or PowerPoint going back there.
+- Files: Open Workspace restores the split screen with the right tab when a listed file is already open beside a document.
+- Canvas: Distribute Horizontally and Vertically keep the objects reaching furthest out where they are.
+- Canvas: Scale also scales arrows' own line widths and shaft spacing and shapes' line widths.
+- Canvas: Esc during a drag puts what was dragged back where it started.
+- SI Project: a peak report typed with superscript digits ("¹H NMR (400 MHz, CDCl₃) …") no longer gets a second header in the compiled SI; its header is bold and linked to its spectrum as usual.
+- SI Project: the Live Preview of a landscape section, or of a compound's spectra, shows its first page on its side.
+- SI Project: the Live Preview of one section, sub-section or compound uses the heading level and heading number Compile prints.
+- SI Project: the Live Preview numbers a compound's spectra pages without counting spectra that are left out of the SI (such as TIFF pictures), and no longer reads every earlier spectrum file again on each change.
+- SI Project: the automatic X-ray caption names stick, space-filling and wireframe drawings as such, not as a ball-and-stick model.
+- SI Project: the dashboard shows the spectrum type "2D NMR" as typed, not with a superscript 2.
+- SI Project: stereodescriptors with lettered or primed locants, such as (3aR,7aS) or (1′R,2S), are printed in italics in compound titles.
+- SI Project: the residual chloroform peak in CD₃OD is checked at δ 7.90.
+- SI Project: the HRMS field's M can be set to any piece of a very large salt, not only the first.
+- SI Project: the warning about a reference whose authors are typed on one line names the reference by its first author.
+- SI Project: pasting nothing into a table no longer splits a merged cell.
+- SI Project: a label font chosen in Project Settings with the default sizes is saved for SI Assistant too.
+- SI Project: saving page settings keeps settings written by SI Assistant or a later version.
+- SI Project: restoring a spectrum from the Trash when its name is taken again keeps its original file with it, so removing it later can't take another spectrum's original to the Trash; an original that can't be put back stays in the Trash as files to move back by hand.
+- SI Project: deleting a section while another section's file can't be read keeps the deleted section's place and sub-sections for Restore.
+- SI Project: a picture added to a section never writes over a picture of the same name with another extension.
+- SI Project: replacing an X-ray section's CIF file when the new one can't be put in place leaves the old one in place.
+- SI Project: Apply Default Fields lists Notes once when Notes is one of the default fields.
+- SI Project: moving a compound of a scheme page to another section, when its folder can't be moved, leaves the scheme box as it was; drawing a structure over a box's picture, when it can't be saved, keeps the picture.
+- SI Project: Undo waits for a save, move or deletion that is still under way, so it is never recorded into the wrong step.
+- SI Project: Import SI keeps the first letters of numbered sub-headings ending in ":" or ".", such as "2.1 Solvents:".
+- SI Project: Import SI no longer splits plain-numbered reference lists at a year (such as the "2" of "2010"), and still starts an entry at "2 (a)", a lower-case name such as "van der Waals" or a quoted title.
+- SI Project: Import SI no longer turns ring locants in names or reaction orders, such as benzo[d][1,3]dioxole, [3,3]-sigmatropic or a [1,2] shift, into citations.
+- SI Project: Import SI reads an optical rotation written without "=", such as "[α]D20 +12.3 (c 1.0, CHCl₃)", with its whole value, and one measured at a temperature with decimals, such as "[α]D 22.5 = +10.2".
+- SI Project: Import SI gives compounds their structures from drawings labeled with a stereo prefix, such as "(S)-3a", and from unlabeled drawings of a salt; a reagent salt drawn beside a compound, such as AgOTf, is not taken for a compound.
+- SI Project: Import SI keeps pictures and drawings placed in Word tables, and reads the text of tables nested three deep once.
+- SI Project: Import SI reads Word paragraphs marked as body text (outline level 9) as text, not as headings.
+- SI Project: Import SI keeps underlining in text it splits, and keeps short lines above a PDF figure's caption when the figure is cut from below it.
+- SI Project: importing into an existing section keeps typed values of fields taken off a compound's page, and two general procedures of the same name get the right note.
+- SI Project: the manuscript check no longer reports table cells without a value ("–", "n.d.", "trace") as differing from an empty SI value, nor bold numbers in headings and the reference list as compounds.
+- SI Project: the manuscript check reports a compound number linked to an SI compound that was deleted, and manuscript data for a scheme label with no compound page.
+- SI Project: Use SI Value in the manuscript check no longer doubles a sign or a % sign (">>99", "quant.%").
+- SI Project: the Manuscript Check reads "r.t." as room temperature, and tries a structure comparison again after the chemistry engine has restarted.
+- SI Project: an mzXML HRMS report with an empty scan can be read, an Excel listing says how many lines are really left out, and a report whose file name differs only in case is found.
+- SI Project: an HRMS report read in the web version stays readable after its first read.
+- SI Project: a spectra section's Frame, Caption and Look settings now show and hide their Width, Caption Size and Color boxes as you change them.
+- SI Project: choosing a general procedure no longer wipes the placeholder values you had typed.
+- SI Project: a double-click on an NMR report's ✕ removes that report only.
+- SI Project: Move Up and Move Down on a scheme page move the page among its section's pages, not the whole section, and say what to select when nothing movable is picked.
+- SI Project: Enter in the Search box of Cite from My Library adds the ticked references instead of cancelling.
+- SI Project: Cite from My Library works on a compound that had no References value yet.
+- SI Project: Tab through the ID table keeps the keyboard focus, and the characters you type in the next row, after each entry.
+- SI Project: the project's dictionary is read again after you leave the tab before it was read.
+- SI Project: Add by DOI keeps a comma or semicolon that is part of a DOI.
+- SI Project: Add by DOI adds nothing to a project you have left while the DOIs were looked up.
+- SI Project: the browser's spelling check stays on when Chemweave's own speller can't be loaded.
+- SI Project: two changes made quickly to the default fields of a Data section both stay.
+- SI Project: the arrow keys scroll the page when a button on it has the focus; they still move between rows in the tree.
+- SI Project: Add Field ▸ A custom field now gives names with no letters or digits a field each; before, it refused the second one.
+- SI Project: Paste Spectrum reads the clipboard before waiting for earlier saves.
+- SI Project: Paste Spectrum, Structure to Name and Name from PubChem no longer say they changed something when the change could not be saved.
+- SI Project: dropping report files on a compound writes the HRMS field and the report as one step of Undo.
+- SI Project: Live Preview compiles again after a failed compile.
+- SI Project: the numbers of tables, figures and schemes are worked out only when the project's files change, so big projects stay quick.
+- SI Project: the tree looks up the open flags once, not once for each compound.
+- SI Project: Insert Structure in a scheme's conditions is one step of Undo.
+- SI Project: changing an ID or yield on a scheme page no longer redraws the whole strip, so your keys and structures stay put.
+- SI Project: a file dropped on the Attachment preview or the Manuscript Check page is no longer also opened by the window, and the window's dashed drop outline goes away.
+- SI Project: Remove File keeps the file and the section as they were when the section can't be saved.
+- SI Project: a replaced PDF of the same name and size shows its new pages, and a long PDF is not read through again each time the page is drawn.
+- SI Project: Manuscript Check no longer runs two checks at once.
+- SI Project: Manuscript Check says that the check failed, instead of "Reading the manuscript…", when it could not be made.
+- SI Project: on the cover page a Spacing over the most shows the value that was kept.
+- SI Project: a double-click on an author's ✕ on the cover page takes off that author only.
+- SI Project: a double-click on a row in Trash starts one Restore, not two.
+- SI Project: pasted HTML keeps the cells of a table row apart, keeps blank paragraphs, and a list item holding a paragraph stays on one line.
+- SI Project: the progress window no longer waits for animation frames while the window is hidden.
+- SI Project: Move Up and Move Down of a spectrum no longer read and check every file again.
+- SI Project: a structure box made smaller on blank space keeps the place where it is dropped.
+- SI Project: a spectrum set to "(not matched)" in Import SI can be found again.
+- SI Project: what you type in the references of Import SI while Crossref is asked is kept, also in rows still waiting for their turn.
+- SI Project: a section name cleared and left in Import SI comes back in its box.
+- SI Project Settings: a dictionary that can't be read is no longer shown as empty and written over.
+- SI Project Settings: an empty NMR tolerance box keeps the tolerance it had.
+- SI Project Settings: changing Normal moves the styles that follow it without saving the old Normal into them, and a value you typed in one of them stays.
+- SI Project: a double-click in a figure's Label box selects a word instead of opening the drawing tools.
+- SI Project: Paste Picture says so when the clipboard holds only text.
+- Document: Insert ▸ Quick Parts ▸ Field ▸ Time now shows the time (it showed today's date).
+- Document: Make Editable reads a cropped EMF or SVG picture at its own proportions, and a crop that rounds past the picture's edge or reaches outward no longer reads wrong pixels.
+- Document: changing the style of a structure made editable keeps what you corrected by hand (atoms, colors, arrows, shapes and captions), drawn at the other style's bond length, and keeps its size, turn, tracing and cleared alt text, instead of going back to the first reading.
+- Document: right-clicking the body text while typing in a table cell, text box or note now works on the body text clicked, not on the box's text.
+- Document: the Text Highlight Color menu highlights the text in the table cell, text box or note you are typing in, and with Select Text with Similar Formatting it highlights every place found.
+- Document: on a Mac, Option+Left, Option+Right, Option+Backspace and Option+Delete work by word.
+- Document: Paste from the Home tab or the right-click menu brings the structures, citations, fields and tables of text copied in the document, as Ctrl+V does.
+- Document: dragging a structure's top-right corner handle resizes it from the left edge instead of shrinking it to a sliver.
+- Document: the Spelling and Grammar pane no longer changes text at the wrong place after you edit the document or switch documents, and each step is much faster in long documents.
+- Document: the Navigation pane no longer searches the whole document again and rebuilds every result when the caret moves; very long result lists show the first 500 (Enter still goes through all of them), folded headings stay folded when paragraphs are added above them, new searches start at the first result, and Shift+Enter starts at the last.
+- Document: Web Layout, Draft and Outline draw only the part of the document on the screen, so they stay quick in long documents.
+- Document: Use SI Values, linking an SI project and inserting a letter of a compound number are each one step of Undo.
+- Document: Insert ▸ Link to a heading is one step of Undo.
+- Document: Table Design ▸ Cell Margins ▸ OK with nothing changed changes nothing; the table style gallery no longer swallows the next Escape; Sort with "The first row is a heading" unchecked sorts that row too and the table no longer has a heading row.
+- Document: Cross-reference lists a caption that follows a picture on the same line with its own number; Compound Number and Insert Citation in a table cell no longer leave the next text bold or raised.
+- Document: Shift+F3 (Change Case) keeps cycling with the cursor in a word; Insert Table with 0 rows or columns gives 1; the Thesaurus works in table cells and text boxes and keeps the spaces round a selected word; clearing First page number leaves the numbering alone (0 still works, to leave a cover page unnumbered).
+- Document: Read Mode comes back on the page you were reading after switching tabs; a new split window shows View Gridlines as the first one does; Wrap Text keeps a figure where it was in documents whose sections have different page sizes; the figure panel uses the margins of the figure's own section.
+- Document: the Style controls of the Paragraph and Style panels are off while you type in a table cell, text box or note (they used to restyle the paragraph that holds it); the Line Spacing boxes work on the cell's own paragraph.
+- Canvas: Clean Up Structure keeps stereocenters drawn with hollow or wavy wedges as it keeps ones drawn with plain wedges, and Clean Up, Flip, Orient Like, mirrored templates, 3-D placement and Perspective treat a hollow wedge as a wedge (a hollow wedge turned over becomes a hashed wedge).
+- Canvas: Contract Label refuses a selection in more than one piece instead of deleting the atoms that aren't joined to the group.
+- Canvas: Show Terminal Methyls on a selection with no chain end no longer takes every written-out CH₃ and Me off the rest of the drawing.
+- Canvas: the t-Bu or tBu look leaves ligand abbreviations such as tBuDavePhos, ItBu, iPr-MACHO and t-Bu-Xantphos as they are spelled, so they are still read as the ligand, and still restyles labels that read the same either way (CO₂tBu, PnBu₃, P(t-Bu)₃).
+- Canvas: clearing a stereo label typed by hand takes the typed text off the drawing where the rules can't decide a label, and brings back the label a file had before it was typed over.
+- Canvas: Expand Label keeps deuterium in CD₃ and OCD₃ labels and keeps the charge set on the label: PPh₃ with a + on phosphorus, CO₂ and SO₃ with a − on oxygen, as the label is read.
+- Canvas: redrawing a chair flat keeps a wedge that starts at a substituent's own stereocenter as well as the ring's cis or trans, and a substituent's far atoms, and a second chair in it, move in depth with the rest of it.
+- Canvas: Clean Up Structure counts a ring one atom bigger than its limit as a macrocycle, so a 37-membered ring no longer stalls it.
+- Canvas: Kekulize and saving report quickly that a circled ring system has no Kekulé structure (one carbon too many, or carbons that can't be paired off), instead of searching for a long time.
+- Canvas: a two-species catalytic cycle is drawn as a round loop instead of two crossing curves.
+- Newman Projections: torsion angles follow IUPAC's sign, so the projections drawn on a torsion energy chart show the right rotamer for a chiral bond.
+- 3-D Model: finding more conformers by turning a bond, and xTB Refine, keep each conformer's count of equivalent forms in its population.
+- 3-D Model: Place on Page and Best View no longer hold up the window for seconds on large models, nor without end on a damaged model whose atoms are all in one place.
+- Analysis: a saved m/z or exact-mass line with no decimal places set keeps its own default of 4, and vapor pressures from 99.5 to 100 read 100 instead of 1.0e+2.
+- Analysis: deuterated compounds (CDCl₃, DMSO-d₆) get a density estimate.
+- CAS RN lookups stop with a message when PubChem or NCI CACTUS stalls after starting to answer, and the message names the service that failed.
+- Files: a CIF value with an exponent and an uncertainty (1.5e-3(2)) gets the right uncertainty.
+- Files: a crystal structure with contacts longer than 4 Å (cesium salts) draws those bonds, and a molecule written wrapped across a cell face is grown once, without slowing down large structures.
+- Files: a stereocenter that carries a text label keeps its enhanced stereo group (and, or) when saved as MOL or SDF.
+- Files: a damaged nickname SMILES in a settings or ChemDraw file (an unclosed bracket, a ring number before any atom) no longer freezes or breaks label reading.
+- Energy diagrams: Gaussian routes written as #B3LYP or #CBS-QB3, with em=gd3bj, or with scrf(smd,solvent=thf), also where a long route runs on to the next line, give the right level of theory and energy.
+- Energy diagrams: species names keep locants (2-naphthol) and endings such as Ser-Asp, still lose a file's order number (01-int1, 2-TS1 and 3_int become int1, TS1 and int), and lose every job word (INT2_opt_freq and int1opt become INT2 and int1).
+- Lab Calculator: very small values such as a 2 nM concentration show their figures instead of 0.
+- NMR prediction: the methyl protons of fluoromethane couple to fluorine (46.4 Hz).
+- Text and paste: a CXSMILES with its |…| extras is read as a structure.
+- Document: Word files keep more of what Word showed. Cross-references in text boxes, footnotes and headers keep their text, theme-colored text box fills keep their color, percentage table widths, merged cell borders, drop caps set to None, pictures placed from the top margin, emoji under comments, and each section's own first-page and even-page headers all come in as Word shows them.
+- Document: page breaks and section breaks next to tables, and in paragraphs with line breaks, are no longer lost or repeated when a Word file is opened.
+- Document: opening a Word file now says so when pictures, equations or fields such as page numbers in footnotes, sections with more than four columns, or pictures in a format that can't be shown are left out.
+- Document: saving as Word now keeps the file's own default tab stop, saves WebP pictures as PNG, gives each text box's numbered list its own numbering, closes comments over a table of contents in the right place, and shows a watermark in every section's header.
+- Document: saving as RTF keeps tables' titles and notes, merged cells, list numbers (each level counted on its own, Start At and continuation lines), endnotes, and GIF and SVG pictures (saved as PNG), and says so when a picture can't be kept.
+- Document: opening RTF files keeps line breaks inside a paragraph (in a list, the next line stays in its item, with no number of its own), section breaks, endnotes, merged cells, and text in other code pages (Cyrillic, Greek and others).
+- Document: OpenDocument (.odt) files keep merged table cells, lists inside lists, line breaks inside a paragraph (in a list, the next line stays in its item), and an empty first paragraph in a table cell, and open long documents with many tables much faster.
+- Document: old Word (.doc) files show fields in footnotes as their text, keep bold and italic that a heading's style turns off, keep paragraphs whose numbering was taken off out of lists, and open damaged files without hanging.
+- Slides: in PowerPoint files, the right-hand box of a Two Content slide stays on the right, flipped lines read as flipped, shadows with no distance stay right under the shape, links to slides after a canvas slide go to the right slide, and comments on every keyframe of a canvas are kept. Opening one now says when flipped arrows or pictures come in unflipped.
+- Slides: saving to PowerPoint numbers third-level list items i., ii., iii. (not ix., ccxliii.), and keeps every part of a Summary Zoom when one of its pictures can't go in the zoom.
+- Document: typing into a shape's text puts the caret and the typed words in the middle of the shape, where its text is drawn, and a click lands on the letter under it.
+- Document: double-clicking a plain header in a protected document no longer takes away the last step of Undo.
+- Document: Outline view's Promote and Promote to Heading 1 no longer turn body text hidden by Show Level or a folded heading into headings.
+- Document: applying a style or deleting one keeps a paragraph's index entries, marked citations, Set Numbering Value, Shift+Enter lines and content controls; Home ▸ Clear All Formatting keeps its index entries, marked citations and content controls, and the text's language, content control and tracked formatting changes.
+- Document: Select Text with Similar Formatting no longer takes in a single different character, line break or figure between two matching stretches.
+- Document: Remove Cover Page no longer deletes the document's own text after the cover's page break was joined away, and it puts back the first page's header and page number only if the document had them before.
+- Document: Accept All Changes, Reject All Changes and the count of changes now include footnotes and endnotes, and a reviewer can type tracked changes in a footnote of a document protected for tracked changes.
+- Document: Home ▸ Sort changes only the paragraphs sorted: tracked changes, comments and the look of the paragraph breaks elsewhere stay as they were.
+- Document: Sort by Date no longer reads text such as "see note 2" as a date, and the same day written two ways sorts together; Case sensitive puts capitals first, as its label says.
+- Document: Word Count counts each table cell's words and paragraphs on their own, and no longer counts a footnote or text box that was deleted.
+- Document: Save Selection to Quick Part Gallery leaves out words deleted as tracked changes and their marks.
+- Document: Convert to Text keeps a section break, page break or bookmark on the table's paragraph; Split Table no longer copies them to the new table; Merge Cells with an empty first cell no longer starts with an empty line.
+- Document: text in a table cell after a heading takes its own paragraph's font and size.
+- Document: a PAGEREF field in a header or footer shows the bookmark's page, and a table of authorities with nothing marked in its category says how to mark citations.
+- Document: in an exported PDF, links in table cells, footnotes and endnotes can be clicked, and the labels of a flipped structure sit where the screen shows them.
+- References: BibTeX import reads \url, \ce and \underline as commands instead of accents; a RIS record with only an end page has no stray dash, and one with no ER line is no longer lost.
+- References: a damaged file naming a citation style such as "constructor" no longer stops the reference list from showing.
+- Review ▸ Compare keeps characters such as mathematical italic letters and emoji whole.
+- Spreadsheet: a semicolon-separated file whose numbers use decimal commas (1,5;2,5) opens and pastes into the right columns with the separator on Auto.
+- Spreadsheet: a formula that read cells on another sheet that were then deleted shows #REF!, not #NAME?, and still follows later row and column changes.
+- Spreadsheet: references such as AB5 or AA1:AD40 typed without $ work in Solver, Change Data Source and defined names.
+- Spreadsheet: a workbook asking for more than 20,000 chemistry answers no longer keeps working them out again forever.
+- Spreadsheet: a structure filter that can't be finished (the part drawn can't be read, or the chemistry engine can't check some structures) says how many structures it couldn't search and leaves those rows showing, instead of hiding them as if they didn't match.
+- Spreadsheet: Borders reach the empty cells of a selection, so an Outside Border on empty cells draws the whole box; borders on whole rows past the data are drawn, and borders on whole columns show on cells typed there later.
+- Spreadsheet: Clear Formats and Clear All on whole columns clear formatted empty columns past the data too.
+- Spreadsheet: Copy, Cut, Paste, Paste Special and Fill keep a cell's Compound data type and an array formula, and copying a whole array formula pastes it as one array instead of #SPILL!; Fill keeps bold or colored words inside a cell; Clear Formats no longer turns a Compound back into plain text.
+- Spreadsheet: Data ▸ Filter leaves rows you hid yourself, or in a collapsed group, hidden when it is turned on, changed or turned off.
+- Spreadsheet: Format Painter from a whole column onto other whole columns gives them the column's formatting, empty cells included, without a long wait.
+- Spreadsheet: two defined names that use each other no longer stop the sheets from working out; the cells show an error.
+- Spreadsheet: Home ▸ Cell Styles such as Good or Heading 1 keep the cells' number format (dates stay dates); Normal still puts back General.
+- Spreadsheet: formatting a block of up to 50,000 cells keeps the format in its empty cells, so numbers typed there later show in it.
+- Spreadsheet: merging cells over a spilled array shows #SPILL! straight away, and unmerging lets it spill again.
+- Spreadsheet: conditional formatting that reads another sheet updates when a value is typed there.
+- Spreadsheet: STEYX gives 0 for points on a straight line, LOG(1000) is exactly 3, COUNT of one cell skips TRUE and text as a range does, SORT and SORTBY keep empty cells last when sorting largest first, and COUNTIF, SUMIF and AVERAGEIF accept a single cell.
+- Spreadsheet: SUMIF and AVERAGEIF with a smaller sum range use one as large as the range tested, as Excel does, also when the range is a LET name.
+- Spreadsheet: OFFSET and FIELDVALUE on a LET name for cells on another sheet read that sheet; DUPLICATE no longer finds a cell itself when the range names its own sheet.
+- Spreadsheet: WORKDAY with a huge number of days gives #NUM! instead of freezing the program.
+- Spreadsheet: small numbers joined to text are written with two-digit exponents (1E-07), as in Excel.
+- Spreadsheet: Insert Property Column no longer takes a column of names such as Aspirin, THF or Boc, element symbols, or reagent abbreviations such as NBS for SMILES.
+- Spreadsheet: a Total Row goes into the row under the table when it is free, and otherwise makes a whole row so merges, tables, rules and formulas under the table follow; when cells beside the table would have to move, it says so and changes nothing.
+- Spreadsheet: removing a Total Row only clears it when nothing is directly under it, and leaves the cells where they are when others sit beside the table.
+- Spreadsheet: Increase and Decrease Indent reach every empty cell of a block of up to 50,000 cells, say so when a bigger block's empty cells are left as they are, and keep each cell's own level in a long column.
+- Spreadsheet: Fill Down and Fill Right fill the cells selected below or beside the data, and no longer replace the first cell with the one above it.
+- Spreadsheet: unchecking one value in a filter's list of more than 1,000 values no longer hides every row whose value isn't listed, and with (Select all) unchecked only the values checked show; the list says how many it shows.
+- Spreadsheet: Strikethrough and a lowered or raised cell show in copied cells and in printouts.
+- Spreadsheet: Cut then Paste on another sheet moves the cells in one step, and formulas that pointed at them follow.
+- Spreadsheet: Cut then Paste into another workbook pastes there and clears the cells where they were, and says that Undo in each workbook takes back its part.
+- Spreadsheet: Fit Height and Fit Width to Contents on several rows or columns undo in one step.
+- Spreadsheet: Row Height, Column Width, Fit to Contents and Hide work on rows and columns below or right of the data, and on every row that holds data however many, and say when a selection is cut short.
+- Spreadsheet: Delete Rows below the data takes out every row selected, and a cleared size box no longer collapses the rows.
+- Spreadsheet: switching sheet, adding one or deleting one while a cell's data validation alert is waiting, or while typing, no longer puts the typing on the wrong sheet.
+- Spreadsheet: text running over empty cells shows over their fill colors without hiding a sparkline there, and keeps showing when its own cell is scrolled out of view or frozen beside them.
+- Spreadsheet: selecting a whole column or the whole sheet no longer makes the grid lay out a million rows, and Ctrl+Shift+Down or Right to the end of the sheet still scrolls there; later edits and zooming stay quick.
+- Spreadsheet: Ctrl+Enter in a block of more than 500,000 cells says so and keeps what you typed, instead of freezing the app.
+- Spreadsheet: resizing a column or row past the data sets every column or row selected, including those beyond the one you dragged.
+- Spreadsheet: dragging a column border no longer measures every wrapped cell for each step.
+- Spreadsheet: double-clicking the fill handle counts on (1, 2 then 3, 4; S1 then S2), as dragging it does.
+- Spreadsheet: a pasted column of SMILES strings draws at most 500 structures and says so, instead of working through every row.
+- Spreadsheet: structures drawn from pasted SMILES no longer finish the cell you are typing in.
+- Spreadsheet: a Sort, a pasted structure or a pasted SMILES column that finishes after you change sheet goes to the sheet it was started on, and a deleted sheet is left alone.
+- Spreadsheet: Convert Column to Values keeps error results as text (and says so) instead of emptying the cells, and waits for results still being calculated.
+- Spreadsheet: Insert Link links every cell selected.
+- Spreadsheet: Copy leaves hidden rows and columns out of the text for Excel.
+- Spreadsheet: Print Titles refuses columns typed as rows (and rows as columns).
+- Spreadsheet: a picture converted after you change sheet is not put on the wrong sheet.
+- Spreadsheet: Conditional Formatting: the Data Bars preview matches the entry pointed at.
+- Spreadsheet: changing a fill-only Conditional Formatting rule keeps it fill-only and keeps its underline.
+- Spreadsheet: the up and down arrows in Manage Rules move a rule past the next rule shown.
+- Spreadsheet: a touch that the browser takes over no longer leaves a column resize or other drag stuck.
+- Spreadsheet: arrow keys stay put when only hidden rows lie above, and the border under a hidden row resizes the row above it.
+- Spreadsheet: Page Down moves by the rows that fill the window, and zooming keeps the same cells at the top left.
+- Spreadsheet: wrapped text in merged cells doesn't make the row tall.
+- Slides: Accept All Changes in Compare Slides is one step in Undo, the list of changes no longer redraws every picture each time one changes, and closing the window lets go of the two decks it was comparing.
+- Slides: Compare Slides now notices a structure whose atoms or bonds changed without moving (a different isomer, however far from the ends of a chain, a cis double bond turned trans, a wedge turned into a hash, an isotope) and a shape that was resized.
+- Slides: the slide pictures on the left no longer all redraw when one slide is edited, a section you folded stays folded while you edit inside it, and dropping a slide on its own section no longer moves it.
+- Slides: the layout items of a new Summary Zoom, References or Canvas slide are no longer drawn twice, and slides keep their references and the numbering of later slides when a slide is added, removed, replaced or its section is changed (also with Undo).
+- Slides: Slide Size now also scales what is drawn on the slide master and its layouts, and the guides, so they stay where they were relative to the slide.
+- Slides: Undo no longer stops at an entry that cannot be undone, and replacing a slide from another file keeps its place in custom shows and links.
+- Slides: bold in the master's body text is kept (and written to the master's body style in PowerPoint files), shapes drawn on the master follow a change of the master's drawing style, and your own themes keep the footer color of their title slide.
+- Slide Show: a sound that plays across slides goes on playing when the slide changes, stops with the show, and does not start a second copy when you come back to its slide.
+- Slide Show: a custom show that plays a slide twice goes through its whole order and shows the right slide number, a Fade over a part that is already see-through keeps the see-through, and a timed slide after a keyframe fly moves on at the right time.
+- Slide Show: Morph with Show Without Animation keeps the first slide's parts that come in by animation, a link on a shape or in text that has not come in yet is not clickable (and is once its trigger has played, or its paragraph is in), and moving the pointer over text no longer lays all the text out again.
+- Slide Show: the audience window now shows the references of the slides, their own look and layout items.
+- Canvas slides: a table on a canvas slide is the right size on the slide made for each keyframe in PowerPoint and PDF, and so are the shaft spacing and line widths of arrows; Auto-Animate Steps keeps the title, tint and spotlight and never zooms past what the canvas allows; a fly-over after a move that starts by itself moves on after that move's delay.
+- Slides: Compare Slides' Go to it on a slide that goes in first now goes to the first slide, and a slide of your deck that you edit while the window is open gets its picture there redrawn.
+- Slide Show: an animation that makes a part disappear no longer leaves the clipping and position of the drawing changed for what is drawn after it, and a Morph on a big slide no longer freezes for a moment before its first frame.
+- PowerPoint files: the keyframe moves of a canvas slide stay in their places among its animations when an animation of a deleted object is left out of the file.
+- PowerPoint files: how long an entrance or exit animation takes is read correctly, and a motion path with a number after its closing Z no longer freezes the app when opened.
+- Slides: your own reference look on a slide (the same as the presentation's default, or no color over the presentation's color) is kept when the file is saved and opened again.
+- Slides: Slide Size keeps the width when only the height is typed, Esc in the Font or Size box gives up what was typed, black picked on a slide whose text is white stays black, the ruler shows eighths as 2.25 and 1.375, and a guide typed in Grid and Guides is read in the units shown in the window.
+- Slides: speaker notes bullets are put on the right lines when the selection ends at the start of a line or the caret is at the start of an empty first line, a time just under a minute reads 1:00.0 and not 0:60.0, and a narration recording keeps what was said when the microphone stops by itself.
+- Slides: the objects of a ChemDraw object that is only text come in reading order in PowerPoint, and a tiled background with mirrored tiles no longer rebuilds its tile on every redraw.
+- Settings ▸ Analysis: changing which places a lab calculation shows in, or pressing Reset, is no longer undone by a stale read of the form.
+- Settings ▸ Analysis: editing a lab calculation no longer changes its significant figures when it was set to 1 or 6.
+- Analysis: solubility is no longer written with an exponent near 100 mg/mL, and a value just under 1 mg/mL reads as 1.0 mg/mL.
+- Lab Calculator: typing the limiting reagent's amount now works out the equivalents of the others.
+- Compound Library: Enter, Delete and the arrow keys on a focused button press that button instead of inserting, deleting or moving the selection, and Enter no longer inserts while Insert is dimmed. Ctrl+A still selects every compound shown.
+- Ligand Library: Enter on the PubChem link follows the link, and the arrow keys on a family tab no longer step the ligand cards or use the template.
+- Crystal Structure: pressing Enter in the atom Find box searches instead of placing the figure and closing the window.
+- Import Review: Select All no longer ticks the hidden "not a structure" pictures, so they are not placed.
+- Import Review: a SMILES you typed for a row is no longer overwritten when an older reading of that row finishes.
+- Knowledge Base: opening it again starts with an empty search, with every table's rows showing.
+- Knowledge Base: "Looking for compounds containing it" is added once, not again on every scroll, and removing an imported table drops its filters and sort.
+- Newman Projection: an older search for conformers can no longer replace the newest one.
+- Newman Projection: a touch that the system cancels no longer leaves a drag behind that closes the window and inserts the structure on the next move.
+- Energy Diagram: changing the axis quantity or the unit keeps the energies you typed over values from a file, and the zero stays the first file's energy of the kind shown.
+- Energy Diagram: From Name or SMILES asks in the program's own window, naming the species, which works in the desktop app.
+- Energy Diagram: Insert and Redraw say what is missing when no energy has been typed, instead of doing nothing. Flat 2-D structures are laid out once and kept.
+- 3-D Model: Stop during xTB Refine keeps the conformers already refined and says it was stopped. Closing the window with × or Esc stops a running search.
+- 3-D Model: Gaussian input from the window uses a Gaussian method instead of an ORCA one, and says so when it swaps the method.
+- 3-D Model: the method buttons are off while a new model is being built, and the Spin button shows when spinning has stopped.
+- 3-D Model: Copy Picture draws element letters and lines at the same relative size as the window, and a second click on Export no longer leaves a menu behind that swallows Esc.
+- 3-D Model: typing 0 in the count of conformers to refine means one, and the saved count is no longer lowered by a small molecule.
+- NMR: Check Data runs again when the solvent changes, so its note to select the solvent clears, and the list stays on the nucleus you were looking at.
+- NMR: the peak label size in Settings ▸ NMR Prediction now applies on screen and in pictures, and Copy as Picture and Put on Canvas keep the label leader lines.
+- NMR: the panel's list follows a quality change made in the Spectrum window, and dragging the Spectrum window by its title bar ends when the system cancels the pointer.
+- NMR: Copy as Picture says the picture could not be made when that is the problem, not that the copy was refused.
+- Build Step by Step: the Animate Steps offer appears or goes away when you add or remove structures and captions from the selection, not only when the arrows change.
+- Energy Diagram geometry window: fading or hiding an atom of a molecule and then undoing it no longer shows other hidden atoms again.
+- Group tooltips: a drawing that could not be made before the chemistry engine loaded is tried again on the next hover.
+- Group tooltips: a charge such as the 2+ of [Cu(NH3)4]2+ or Ca2+ is shown raised, not as a subscript.
+- Canvas: Undo and Redo name their step in Title Case everywhere (Undo Flip Horizontal, Undo Add Frame, Undo Bend Arrow, Undo Insert Chart and so on), and adding a hapto bond has one name whether you use the tool or the menu.
+- Canvas: choosing Reset on a reaction arrow's Text Guides is now named Reset Text Guides in Undo, not Show Text Guides.
+- Canvas: pressing a sprout key on an atom says Undo Add Bond or Undo Add Group, and a bond key says Undo Change Bond, in place of Undo Hotkey.
+- Settings: Navigation calls the first check box Document Map, like the rest of the page.
+- Canvas: the Show Terminal Methyls question, the style sheet question, the page size windows and the Keep Source Formatting button now use Title Case, and the menu path reads Edit ▸ Settings ▸ General.
+- Design: the Problems box no longer says problems are marked on a slide.
+- Files: the AutoSave message gives the number of seconds from your AutoSave setting instead of "a few seconds", and the "changed on disk" notice has a space before "You also have unsaved changes."
+- Files: saving a Word or PowerPoint file no longer says the structures are pictures when Settings ▸ General saves them as ChemDraw objects.
+- Settings: Keyboard Shortcuts names Zoom In, Interface Size: Smaller, Interface Size: Reset to 100% and Edit Note properly, and the NMR commands write ¹H and ¹³C.
+- Canvas: American spelling in the Wacker cycle, the Block list diagram and the catalyzed energy pathway, and the Bevel menu calls its first choice Circle as PowerPoint does.
+- Canvas: the warning for an ion typed without its charge gives the Settings path in the order you click it.
+- Canvas: negative torsions in Newman Projection, and negative values on the NMR spectrum's axis and cursor, use the minus sign.
+- Canvas: Remove Geometry in the Energy Diagram window removes only the geometry read from a file and keeps a structure you drew, and the × beside a species is dimmed, with the reason, when only two are left.
+- Canvas: Check Balance, Key Views, Geometry View, the Analysis panel's PubChem table, the journal check, the ribbon editing bar, the group name in Customize the Ribbon, Recover Unsaved Work, Version History and the picture import window keep their explanations behind an "i" instead of on a line of their own.
+- Canvas: buttons, window titles and tips in Title Case and plain wording: Attach Descriptors, CAS Caption, Try Again, More Colors…, Edit Palettes…, Standard Key, Reset Colors, Largest Red, Choose an Abbreviation, + Co-Spot Lane, Insert Property Columns, Fade All but the Reacting Atoms, and "rotate" in place of "turn" in the status bar hints, 3-D viewer and Geometry View.
+- Settings: Name structures automatically and Look up measured values on PubChem automatically replace "by themselves", and the Assistant's Settings tip uses ▸.
+- Canvas: the ruler's tooltips name the tab stop command instead of saying where to click.
+- Canvas: a toolbox you rename shows the new name on its close button's tip.
+- SI Project: Status Colors toggles "No color" when you click its words, the HRMS list says a file is too large instead of damaged, messages say Chemweave instead of "this program", the Trash message for items it can't put back reads correctly, the Spectra link setting is called Link Style, the X-ray tip reads correctly, and the spectrum and optical rotation hints show real subscripts.
+- Spreadsheet: the active cell is no longer tinted when several cells are selected, as in Excel.
+- Spreadsheet: a fitted line through the origin reads "y = 2x" instead of "y = 2x + 0".
+- Spreadsheet: Fit Line ▸ Through the Origin shows a check mark when it is on.
+- Spreadsheet: loading a query as Only Create Connection says it is a connection only, not that rows were loaded.
+- Spreadsheet: sorting left to right on one column says "only one column to sort", and a Data Analysis message that ran two words together now has its space.
+- Spreadsheet: the XMATCH help describes match modes −1 and 1 as next smaller and next larger, and explains the search modes.
+- Document: marking a citation again with a new category says "Updated the citation" instead of "Marked".
+- Canvas: the linked-text gap tip says 30% of the bond length, which is what is used.
+- Slides: Compare words added and removed text the same way when the text holds a double quote.
+- Spreadsheet: the "i" beside the Charts pane title opens when clicked or tapped instead of starting to drag the pane.
+- Spreadsheet: number formats that scale by thousands after the decimals (such as 0.0,,"M") show the scaled number, as Excel does.
+- Spreadsheet: Increase Decimal and Decrease Decimal change the number in formats with a currency, locale or condition in brackets (such as [$€-407] #,#[#0](https://github.com/nathanohare/Chemweave/issues/0).00), not the bracketed code.
+- Spreadsheet: formats with the word General in them (such as General" mg") show the number with their text.
+- Spreadsheet: formats with text between digit groups (000-0000, 000-00-0000) put the digits on both sides of the text.
+- Files: OpenDocument spreadsheets keep values in every copy of a row repeated more than 1000 times (rows a file repeats are read up to 2,000,000 cells in all, and the file says what was left out), the height and hiding of repeated empty rows, and the bold, fill and alignment of named cell styles such as Heading 1.
+- Files: in old Excel workbooks (.xls) with a chart sheet, formulas and sheet names point at the right sheet, and references into other workbooks keep their values.
+- Files: Excel charts with Standard Error bars no longer show bars of 1; these are named when the file opens.
+- Files: Excel scatter charts drawn with lines keep their lines, and a chart's text size is no longer taken from one axis title.
+- Files: Excel charts placed at a fixed position on the sheet open, and a chart resized in Excel opens at its new size.
+- Files: shape text colored by an Excel shape style shows in that color instead of white.
+- Files: pictures, shapes and text boxes named "Structure ..." in Excel are kept in workbooks saved here.
+- Files: a filter's range follows rows inserted or deleted inside it in Excel.
+- Files: Contains filters for text with * or ? are saved so Excel matches the characters themselves, and open again as Contains.
+- Files: date cells with a time but no time zone open at the time written, whatever the computer's time zone.
+- Files: links on ranges larger than 1000 rows or 100 columns cover the whole range, and a block of cells with the same link is saved to Excel as one link.
+- Files: names on a sheet stay on that sheet when the hidden sheet of drop-down lists was moved in Excel.
+- Files: sparklines with no empty-cell setting show empty cells as zero, as Excel does, and custom views open the sheet they were made on.
+- Files: freezing panes in a sheet that was saved scrolled down no longer freezes the wrong row in Excel.
+- Files: a structure in a hidden column saved as a ChemDraw object no longer makes a damaged Excel file.
+- Files: in a dashboard saved for Excel, a chart's numbers no longer run into the tile below it, and a short table tile no longer writes a row past its edge.
+- Files: CSV and SD files saved as UTF-16 big-endian open with the right characters.
+- Files: SD files saved from a sheet with a blank row under the header keep the field names, and keep a second column with the same header as the title column.
+- Assistant: turning on an item that starts off under Will Send, such as the whole document's text, now sends it with your question instead of switching it off again.
+- Assistant: asking a second question before the first answer arrives now shows both answers and no longer leaves a Thinking line behind.
+- Assistant: each answer stays under its own question when two are out at once, Accept and Reject can be used again after an Accept that could not be carried out (unless it had already drawn something), and a card's Undo only takes back its own proposal, never a later change.
+- Slides: dragging a picture or shape in the Selection Pane to a new place puts it where you drop it, even when the slide has text boxes, structures and arrows listed above it.
+- Design: the Layers panel no longer rebuilds its whole list on every step of a drag on a page with many shapes.
+- Format: renaming a palette in Edit Palettes keeps the new name when you then change, add or take out a color in that row.
+- Spreadsheet, Document: the first Esc after choosing an item from a right-click menu now reaches the window or edit it opened, instead of being swallowed.
+- View: choosing a smaller grid in Customize Toolboxes and answering Take Them Out now makes the grid smaller for toolboxes and fly-outs that were never customized, and deleting a toolbox of your own no longer says Restore Deleted Toolboxes brings it back.
+- Help: What's New opens after the update notice was dismissed with Later or Skip This Version.
+- Settings: the AI Model window keeps a key you typed when the Other server address is missing, and the Esc key answers the Apply Your Changes question instead of being ignored.
+- Settings: Apps and System no longer saves an empty Open With list when the current list could not be read.
+- Canvas: Arrange in a Grid corrects the Rows box to the number of rows the columns really make.
+- Canvas: Name to Structure no longer draws the structure after you press Cancel while the name is being read.
+- Canvas: the Guides toolbox puts the old tick spacing back when you press Esc or type a value that is not a length.
+- Slides: a keyframe drag no longer writes back the keyframes from before an Undo pressed during the drag, and a drag cancelled by the system lets go cleanly.
+- Document: a plain click on an existing tab stop in the ruler leaves it where it is and adds no Undo step, and a cancelled click on the ruler no longer leaves a new tab stop drawn.
+- Dragging floating boxes, tool windows, rows in lists, Selection Pane rows, toolbox buttons, toolboxes and Knowledge Base columns now stops cleanly when the system cancels the touch or pen, and a cancelled drag no longer moves anything.
+- Customize Ribbon: moving groups in a tab keeps hidden groups where they were instead of sending them to the end of the tab.
+- Customize Quick Access Toolbar: adding a command that is already on the bar puts it right after the selected button.
+- Drop-down lists: pressing a list's scrollbar no longer closes it, and the first key typed after it was closed already narrows it.
+- Search Commands starts on its first row each time it opens.
+- Insert: clicking Shapes or Icons again while its menu is open closes the menu.
+- New spreadsheet: the sample pictures on template cards show drawn structures once the chemistry engine has finished loading.
+- Help: emptying the User Guide's search box keeps the cursor in it, so you can type a new search at once.
+- Help: links in the User Guide to files outside its pages (such as the contributing notes) open the right page on GitHub, and a comment line inside a code block no longer shows up as a search result.
+- Help: following a link to a heading on the page already open no longer adds an extra step to Back.
+- Slides: Apply to All on the Notes and Handouts tab of Header & Footer changes the notes pages and handouts, and no longer rewrites every slide's date, number and footer (unless you also changed the Slide tab, which is then applied too).
+- References: Tags and Collections on several references leaves a collection alone unless you change its box, and renaming a collection keeps it where it is (Collections… starts on "a new one" and has a "keep where it is" choice for its parent).
+- References: a reference deleted or edited in Manage References is no longer left checked in Insert Citation or Insert Reference (also when two open files have the same name), and Add by DOI adds to the file it names even if you click another file while it looks up.
+- References: the keyboard works in the References window (Enter on a button presses that button instead of also running Edit, and the arrow keys and Delete keep working after a button was used), dragging a row that is not selected starts a drag, custom bibliography text can be cleared, and the list reacts faster to clicks and arrow keys in large libraries.
+- Canvas: typing a custom name for a drawing style and clicking Save keeps the style even if you then cancel the window, and a Margin width of 0 is applied.
+- Canvas: Escape in the Font, Size and spacing boxes cancels what you typed, Enter applies it once, and a spacing number that is out of range goes back to what was applied.
+- Canvas: right-clicking a misspelled word or formatting slip in turned text offers the right fix, and the Charge and attachment Number boxes keep whole numbers.
+- Canvas: Expected Count ▸ Other… puts the list back when you press Enter or click away without typing a number, and the count stays on Auto unless you typed one.
+- Smart Scheme: text fields no longer break input-method typing (accents, Chinese, Japanese) and handle emoji and other characters outside the basic plane correctly.
+- Document: the Styles pane's Modify and Delete act on the style highlighted at the cursor, not one clicked earlier (a character style clicked stays the one to modify or delete only while the cursor is still where it was).
+- Comments: bold, italic and other formatting stays on the right words after an emoji, and an empty Reply box that loses focus goes away.
+- Files: Find Structure in Files no longer runs two searches at once when Search is pressed twice, and a long search no longer slows as finds pile up.
+- Links: Edit Link keeps the cc, body and other fields of an email link, and opens for an address containing a stray percent sign.
+- Pictures: a Crop to proportions chosen before the picture finishes loading is applied, and Reset Picture also resets the background tolerance.
+- Insert Symbol: typing a symbol with the keyboard keeps the cursor in the symbol list, and a window drag canceled by the system lets go of the window.
+- Settings: Use the Standard List in Typing and Spelling asks before replacing custom replacements.
+- Slides: changing the effect of an animation picked in the Animation pane keeps its trigger (On Click of …) and its by-paragraph setting. The Animation Painter no longer paints an object onto itself, and clearing the After box under Transitions no longer leaves a 0:00 timing behind.
+- Slides: in Slide Master view the panel shows right away what a click in it changed (Bold, Italic, Align, Own colors, Logo, ↺ buttons), and the ↺ beside Style is one Undo step.
+- Slides: pressing OK in a sound or video's Playback window keeps its narration mark and every other setting the window does not show, so narration is still found by Clear Narration, Show without narration and the Slide Sorter.
+- Slides: in Outline View, Ctrl+Enter and Shift+Tab to a new slide now show the new row and leave every row on its own slide (the old rows could write one slide's text into another). Shift+Tab to a new slide is one Undo step.
+- Slides: in the slide show one scroll of a trackpad (however long it coasts), or one notch of a wheel, moves one slide or animation instead of running through many, and the wheel over rehearsal notes and the show bars scrolls them as before.
+- Slides: Rehearse Timings stops timing the last slide when you go past it, not when you leave the End of Slide Show screen; a slide visited twice keeps the time of its last visit, and the total matches. Stopping a show while the microphone opens, or starting a rehearsal just after another one, no longer leaves a rehearsal clock or Keep Timings question behind.
+- Slides: Repeat on the End of Slide Show screen of a rehearsal does nothing, and a slide shown again from a black or white screen is timed again.
+- Slides: at a kiosk a number then Enter no longer jumps to a slide; only Esc and clicks on links and buttons do anything.
+- Slides: Set Up Show gives back your Loop and Manually choices when you pick another show type after trying Kiosk.
+- Slides: following a link out of a zoomed section no longer plays the zoom back out on the next click; the laser pointer dot goes when the mouse leaves the slide; a pen stroke being drawn when the slide changes stays on the slide it began on.
+- Slides: Presenter View with one screen opens the audience window as a window instead of covering the presenter's own screen when the app can't tell which screen it is on.
+- Slides: editing a theme keeps the title slide's own footer color and picture or gradient background when you leave its colors alone.
+- Slides: Animate Reaction's Import Pairing is one Undo step, and the window no longer says "Saved" when the file could not be written.
+- Canvas: a number typed in Scheme Format is applied when you click on the drawing to close the window; + Add in the Smart Scheme species list no longer uses a row last typed in on another scheme, and dragging its title stops when the drag is cancelled.
+- Spreadsheet: duplicating a chart tile on a dashboard no longer makes both charts save the same data to Excel; typing more than 24 Columns keeps the tiles inside the grid; the last column of a table tile can't be unchecked (that showed every column).
+- Spreadsheet: on stacked column, bar and area charts, data labels and error bars sit at the end of each series' own piece of the stack, not partway down it.
+- Spreadsheet: series names, category labels and data labels in charts are drawn as typed: an underscore or caret (run_1, NJ_023) no longer turns the next letter into a subscript or superscript. Titles still take k_{obs} and s^{-1}.
+- Spreadsheet: a chart axis given the same minimum and maximum (or a maximum below the minimum) still shows its points and bars, on a widened range.
+- Spreadsheet: Scatter with Lines joins the points in the order of the rows, as Excel does, so a loop such as a cyclic voltammogram is drawn as a loop.
+- Spreadsheet: a bubble chart with a very long series draws instead of failing.
+- Spreadsheet: a crowded Sankey column stays inside the chart; a decomposition tree keeps the expanded node (with its lines) when its column is cut short, never draws over its column titles, and a node with nothing under it no longer expands to an empty column.
+- Document, Slides: a chart too big for a full-resolution picture for other programs gets a smaller picture instead of a blank one, and one that can't be drawn at all shows a note saying so.
+- Picture Format: Remove Background on a picture with a see-through background keeps black ink that touches it.
+- Picture Format: pages and slide strips with many pictures with effects no longer work every picture out again on each repaint.
+- Design, Slides: a tall shape's reflection is no longer cut off in a straight line part way down, and the second half of a bracket pair is drawn in every part of the screen it reaches.
+- Design, Slides: Soft Edges on a shape with no fill keeps its outline instead of hiding the shape. On a picture fill it fades the picture on the screen and in bitmap pictures, as it fades a color fill; in copies for other programs the picture keeps its edge and its outline.
+- Design, Slides: Shape Effects ▸ Glow presets, and a new glow in Glow Options, are 60% transparent, as PowerPoint's Glow Variations are.
+- Canvas: drawings are sharp at browser zooms such as 110% and 90%, with no faint seams every few inches.
+- Canvas: long atom labels (and labels on structures scaled up) are no longer cut off at the edge of a part of the screen, or left behind after an edit.
+- Canvas: a curved arrow bent more than half way round is drawn in full when scrolled.
+- Canvas: the charge on a lone carbon (CH₃⁺), or on a carbon with Show Carbon, can be picked up where it is drawn.
+- Canvas: open arrowheads and box corners have the same sharp point wherever they are drawn, and a very short arrow's head no longer reaches back past its tail.
+- Canvas: dot and line patterns on very large shapes spread out instead of disappearing.
+- Document: the picture of an embedded workbook draws merged cells as one cell, and cuts text off at the first filled cell beside it.
+- Pictures: SVG pictures come in at the size their width and height give, in millimeters, points or inches, instead of their drawing units.
+- Canvas: after Draw Next Intermediate, the lone pairs and charges of atoms the curved arrows don't change stay stuck to their atoms, so they move with them.
+- Canvas: Arrange Scheme no longer fails on a catalytic cycle when another structure on the page is in no step; that structure is left where it is and the cycle is not laid over it (a Smart Scheme made of both reads as the cycle).
+- Canvas: a Smart Scheme's own Shortest arrow length no longer carries over to Clean Up Reaction, Arrange Scheme and other schemes for the rest of the session.
+- Canvas: Clean Up Reaction no longer puts a starting material on top of the product of the step before when that product is not the one nearest the arrow; the two sit side by side with a + between them.
+- Canvas: Arrange Scheme, Smart Schemes, catalytic cycles and Clean Up Cycle use the drawing style's own scheme distances, as Clean Up Reaction does, so the commands no longer undo each other's spacing.
+- Canvas: a new species added to a Smart Scheme whose first step is an equilibrium arrow gets an ordinary reaction arrow, not one shaft with half heads at both ends.
+- Canvas: a fused loop can no longer be added along the whole of a cycle; some of the cycle is always left for the loop already there (a cycle of two species can still share its one step).
+- Canvas: a Smart Scheme whose species have all been deleted no longer stops the drawing from being shown when it is selected.
+- Canvas: selection changes no longer slow down on a drawing with a large Smart Scheme and another large structure.
+- Canvas: deleting one atom of a focal bond or ring sends the focal point back to the middle of the box, instead of leaving it on the atoms that are left.
+- Analysis: a metal labeled with its ligands written first (LnPd, L2Pd) is counted in Electron Count, and a metal label that can't be read but starts with a metal ([Pd]) is counted from its drawn bonds, with its note shown; a generic metal (M) is still left out.
+- Analysis: an impossible isotope is flagged on atoms with a partial bond or in a transition state, and on an unlabeled metal it no longer hides the stereo label warning.
+- Analysis: an atom sitting on a bond more than four bond lengths long is flagged.
+- Lab Calculator: amounts that round up to a power of ten show the number of significant figures asked for (10.0 mg, not 10.00 mg).
+- Spreadsheet: in a Stoichiometry Table, a concentration of 0 or text such as "neat" no longer gives an error in Volume (µL); the volume comes from the density instead.
+- Spreadsheet: in a Stoichiometry Table, E-factor and PMI count a row typed just under the table, and the note under the table says how to add solvents and work-up.
+- Slides: exporting or copying a canvas slide, or a slide from a PowerPoint template whose slide size was changed, as a PDF, SVG or picture no longer fails.
+- Document and Slides: pictures flipped with Arrange ▸ Flip stay flipped in SVG pictures, printing and template thumbnails.
+- File ▸ Export ▸ Export Picture as EMF keeps photos and other pictures, cropped, turned, flipped and rounded as they show, at up to 300 dpi, instead of leaving them out; a picture that can't be read is named in the message after saving.
+- Copy and paste: on Windows, photos and other pictures in a copied drawing now come along when it is pasted into Word or PowerPoint, and the picture kept with a structure saved as a ChemDraw object in a Word or PowerPoint file shows them too.
+- Copy and paste: text with No fill and an outline stays hollow in the EMF picture Word and PowerPoint paste, and in EPS files, instead of coming out as solid letters.
+- Export Picture as EPS keeps a picture's rotation, flip and rounded corners.
+- Export ▸ PDF keeps see-through text colors and the rounded corners of pictures, and no longer fails on a link address with a broken character in it.
+- SI Project: the live preview of a project with more than 40 PDF spectra no longer draws every PDF again after each change.
+- SI Project: a PDF with one page that can't be drawn still shows its other pages; the page that failed keeps its place (so the pages after it keep their numbers and settings), is marked by a box in the compiled SI and named in the notes, and is tried again next time. A spectrum PDF that failed to load once is tried again too.
+- Inserting a large-format PDF (a poster) as an object shows its first page instead of a blank picture.
+- Pasted and opened EMF pictures: see-through bitmaps, cropped bitmaps, centered and right-aligned text, outlined text, clip regions and shapes with no outline now show as in the program that made them, and text in a font whose name has an apostrophe keeps its font.
+- Export Picture as TIFF: every strip ends in a way strict TIFF readers accept.
+- Opening a ChemDraw file with a damaged picture inside shows the picture's other copy instead of failing.
+- Desktop app: a portable copy no longer registers file types or changes the ones already set on the computer when it starts.
+- Desktop app: starting the app no longer makes Windows refresh every desktop icon and folder window when the file types have not changed.
+- Desktop app: on Windows, the full screen slide show window is no longer shrunk to the work area, showing the taskbar, when the main window is maximized.
+- Desktop app: opening and saving big files, and loading the structure reader's model file, no longer freezes the window while the disk is read or written.
+- Desktop app: a portable copy that updates itself now restarts reliably instead of sometimes closing and not coming back.
+- Desktop app: on a Mac, choosing Cancel when quitting with unsaved work no longer closes the slide show's audience window.
+- Settings: saved AI keys are written so that only you can read the file from the first moment, and a keys file that cannot be read is never written over: you are told, and a damaged one is kept aside.
+- Settings: for an Other AI model, changing the address no longer leaves the key shown as saved: a key is only sent to the address it was saved for, so you are asked before saving without one.
+- Files: Find Structure in Files now says the list is partial when folders were nested too deeply or the folder held too many items, and stops sooner in a huge tree with few drawings.
+- Data ▸ Get Data ▸ From Web no longer cuts off a big file that is still arriving, and an answer that is too large is refused as it arrives instead of after all of it was received. The same goes for AI and Zotero answers.
+- 3-D Model: when the program chosen for xtb does not answer the check, the message no longer blames a conformer taking 15 minutes.
+- SI Project: a portable copy keeps its working copies of opened projects in its Chemweave Data folder, not on the computer it is plugged into, and still offers back the ones an earlier version left there.
+- Canvas: Format Painter and Format Favorites now take the whole look of drawings, so a plain shape, atom or arrow painted over a colored, filled, dashed or shadowed one makes it plain.
+- Canvas: text in Arial is measured correctly for primes, arrows, math signs, Greek letters and special spaces, and marks that take no room (combining accents, zero-width spaces) add none, so exported pictures, CDXML boxes and centering match Word and PowerPoint.
+- Document: Change Case now capitalizes a word that follows an opening straight quote.
+- Document: a rule under a heading merged across several rows no longer cuts through the merged cell, and inserting or deleting the first column no longer changes the other columns' alignment.
+- Spreadsheet: links, PivotChart series and sparklines on a sheet whose name looks like a cell (S1, Q1, FY2024) are written with the quotes Excel needs.
+- Canvas: the Thicken Lines fix in Check Figure for Journal no longer thickens every bond when two thin arrows or shapes overlap.
+- Canvas: Check Accessibility sees alt text given to a structure that starts with a point of attachment, and is much faster on workbooks with thousands of merged cells.
+- Canvas: choosing U-turn for an arrow whose handles were dragged now puts the U-turn back, and the Shape box shows Own path for it.
+- Canvas: scaling a drawing style as a whole now scales its Results text size, and a drawing in the Elsevier style opens Drawing Style on Elsevier, not Wiley.
+- Help: Send Feedback no longer fails to open a page when long text is cut inside an emoji, gives up when the answer stalls after it starts, and hides account folder names that contain spaces, with the cause of a stalled send said plainly.
+- Help: a problem report for an error that was pushed out of the log by newer entries still includes that error.
+- Files: in the web version, a failed attempt to open the list of recent files is retried instead of failing until the page is reloaded, and a file opened just after another is no longer dropped from Open Recent.
+- Canvas: NMR predictions and PDF export of Hebrew, Arabic, Chinese and Japanese text try again after a failed download instead of staying switched off until restart.
+- Text boxes, captions, Document and the SI Live Preview: Increase Font Size and Decrease Font Size on a selection with text of different sizes now steps each part from its own size, instead of making it all one size, and one Undo takes it back.
+- Typing with an input method (Chinese, Japanese, accents) over selected text now takes one Undo, and the selected text stays in place until the new text is confirmed.
+- Text with both an outline and a shadow: every word now has its shadow in justified text and in text with character spacing, not only the first.
+- Copy and paste: font names with quotes no longer break the copied text's formatting, tabs are copied as tabs, and numbered lists keep their letters and roman numbers (A., I., i., (a)) when pasted into Word.
+- Copy and paste: pasted web text no longer starts the line after a line break with a space, and preformatted text keeps its line breaks and indents.
+- Document: the rest of a long word broken at soft hyphens or by automatic hyphenation is broken again where it still does not fit the line (as is such a word that starts a paragraph), and words with digits after their letters (such as triethylamine-d₁₅) are not hyphenated.
+- Document: Word's character effects (border, emphasis marks, emboss, hollow letters) now show in right-to-left text, glows in a theme color are drawn (in Office's standard theme colors), and the caret and selection after a soft hyphen are in the right place.
+- Typing and Spelling: a locant is no longer made bold after "compound" while a name is typed (compound 4-nitrophenol), and a word finished with Tab gets the same italic and bold formatting as one finished with a space.
+- Typing and Spelling: words left as written or kept in the dictionary are no longer formatted again as you type, an R number after an alkyl dash (t-BuCO₂R¹) is raised, and typing in a very long text with no spaces is no longer slowed down.
+- Spelling and Grammar: Ignore and Leave as Written now count for typing and for every check in Document, captions and SI Project text.
+- Spelling and Grammar: words with a curly apostrophe (O’Neil) can be added to the dictionary or ignored, a failed load of the word lists is tried again later instead of turning the check off until restart, and a label such as the A in "Figure 1A" or "Compound A" is no longer reported as a wrong article.
+- Insert ▸ Symbol: typing a single capital letter in the search box offers that capital, not its small letter.
+- Spreadsheet: Find and Replace no longer fails on ~~ (a literal tilde), and Replace with a * wildcard replaces the whole run it matches, as Excel does ("Pd*" replaced by X turns Pd(OAc)2 into X).
+- Spreadsheet: Go To Special ▸ Notes finds only the notes inside the selection, Row and Column Differences tell apart formulas that point at different cells, and Precedents selects the whole block a formula reads instead of stopping after 5,001 rows.
+- Spreadsheet: Paste Special ▸ Validation puts each copied rule over its own cells instead of the first rule over the whole pasted block.
+- Spreadsheet: Text to Columns takes a quote inside a field (5" pipe) as an ordinary character, and Advanced Filter shows every record when the criteria range has a blank row.
+- Spreadsheet: PivotCharts of PivotTables in Tabular or Outline form leave out the subtotal rows, and Add Series and dashboard filters read all of their categories.
+- Spreadsheet: refreshing a query table that has a Total Row keeps the totals under the new records instead of turning the last record into the totals row, with the Total label in the first column and each total under its own column.
+- Spreadsheet: column sparklines whose values are all negative hang from zero the right way up, right-to-left sparklines mark the first and last points correctly, and sparklines reading a sheet named like a cell (Q1) keep their data when saved to Excel.
+- Spreadsheet: LINEST keeps an x column whose scale is much smaller than another's (time in seconds beside its cube) instead of setting it to 0.
+- Spreadsheet: Data Validation lists whose source is a defined name or formula now work, Text Length and List rules test the value rather than its number format, impossible dates such as 2/31/2026 are not accepted as limits, and a limit reading an empty cell counts it as 0.
+- Spreadsheet: histogram charts that would need more than 1,000 bins use wider bins instead of piling the rest into the last bin, and the Histogram analysis tool no longer puts the largest value under More.
+- Spreadsheet: an icon set with Show Icon Only hides the value even when a data bar rule comes first, and Blanks, Text That Does Not Contain and formula rules on smaller ranges shade empty cells past the last row or column in use.
+- Spreadsheet: dashboard tiles reading a table without a header row keep its first record.
+- Spreadsheet: trendlines no longer draw a meaningless line when every x is the same, and R² for a line with a fixed intercept other than 0 (or a first-order decay with y₀ fixed at 1) is taken about the mean.
+- Spreadsheet: Solver's Answer Report shows the real solution time and the status and slack of constraints whose limit is a formula; a whole-number GRG answer reports its own objective value; Solver no longer saves a blank objective or variable cells as an empty name; the Evolutionary engine keeps to its time limit while it starts.
+- Spreadsheet: Remove All and Replace in Data ▸ Subtotal leave rows hidden by hand hidden, and Go To Special ▸ Precedents counts overlapping blocks once.
+- Spreadsheet: Data Analysis ▸ Moving Average and Exponential Smoothing work when the input is on another sheet, and no longer hang when the whole column is typed as the input range.
+- Spreadsheet: Goal Seek and Solver show their answer while the window is open, and Cancel puts the cells back without touching anything typed meanwhile (Goal Seek leaves nothing to undo; Solver keeps only the model, as one step). OK keeps the answer, model and Answer Report as one step. Solver says "Solving…", cannot be started twice, and refuses a Constraint Precision of 0 or 1 or more.
+- Spreadsheet: undoing a Solver answer while its results show no longer changes what the Answer Report says, and canceling a Goal Seek or Solver answer leaves nothing of it to redo.
+- Spreadsheet: Data Table, Sparklines (Insert and Edit Group) and Subtotal act on the sheet their window was opened on, and Subtotal says so when another sheet is showing; Edit Group no longer leaves two sparklines in one cell.
+- Spreadsheet: Solver's Constraint box follows the Relation of the constraint picked in the list; Number of Samples and Number of Random Numbers typed as words are refused with a message.
+- Spreadsheet: Freeze Panes and Freeze Header Row no longer fill the window with frozen rows when used far down a sheet, and Split on a sheet with frozen panes undoes in one step.
+- Spreadsheet: Data ▸ Clear shows rows an Advanced Filter hid even when the sheet has a filter, and says how many rows show again; Series keeps Step Value open for Date, and Custom Sort starts again on a sensible row or column when Sort Left to Right is ticked.
+- Spreadsheet: Subtotal reads the first row as the headings when no header row is found, and says so (it no longer subtotals that row); it ticks a column of numbers even when its first row is blank, and is not applied to a table that has grown since the window opened.
+- Spreadsheet: Insert Function on a formula with two calls (=IF(…)+IF(…)) opens the function list instead of rewriting the formula and dropping arguments.
+- Spreadsheet: Esc in New Name leaves nothing behind, Enter in the Name Manager's Filter box no longer closes it, renaming a name changes only the formulas that use that name (not a same-named name of another scope), and Create Names from Selection asks before replacing a name.
+- Spreadsheet: Compound look-ups still work for names with a space at the end and say how many cells were made; Refresh Compound Data leaves cells that were changed meanwhile alone.
+- Spreadsheet: a chart of a table of more than 10,000 rows covers all of it and is made quickly; changing a chart to Pie and back keeps its grid lines; the Insert into Cells note lists only what is written.
+- Spreadsheet: Refresh All is one step to undo, lays PivotTables out from the data the queries just brought in, and no longer writes a grown PivotTable over cells without asking; Refresh in Queries & Connections says when the replace question was answered Cancel.
+- Spreadsheet: the PivotTable Fields window stays on when it is replaced by another window, shows the PivotTable as Undo and Redo leave it, and shows a refused change as refused.
+- Spreadsheet: in the Query Editor, Change Source… keeps the delimiter, Records or Item chosen and leaves the editor as it was when the file can't be read, the preview is quicker on big files, and editing a query that is only a connection keeps it a connection.
+- Design: a diagram line that starts with a word in square brackets, such as [Pd] oxidative addition or [M]-H complex, keeps its words in every layout but the icon list, where the brackets still choose the icon; changing an icon list to another layout in the Diagram window takes its icon names out of the text.
+- Design: a structure dropped into a diagram's item stays with that item when a line is added or taken out above it in the Diagram window.
+- Design: an icon list redrawn before its icons have loaded (as when a diagram changed in Word is opened) keeps its icons instead of turning them into plain circles.
+- Design: an energy diagram species whose structure holds two or more separate molecules is no longer drawn again on top of itself each time the diagram is redrawn.
+- Design: in an energy diagram, two pathways' species in one column at different energies, or with different names, each get their structure, and a later pathway's own name for a species at the same energy as another's is written under it.
+- Design: an energy diagram's name shared by two pathways in a column goes under the lower of their levels, levels keep their width when two species are given the same position, dotted curves take the join line width, and the level of theory takes the diagram's font.
+- Design: a sawhorse projection draws Ac (acetyl) and Pr (propyl) as groups instead of actinium and praseodymium atoms, and draws labels in italics when Settings ▸ Newman Projections says so.
+- Design: an MO diagram with orbital pictures, drawn again after a change, has one set of p-orbital and hybrid lobes instead of a new set over the old ones.
+- Design: an MO diagram of lithium or beryllium beside a 2p orbital no longer joins the bonding orbitals to the atom's empty 2p.
+- Design: a TLC or gel spot typed with a word such as "constructor" is read as no color.
+- Design: faded atoms are faded in ORTEP style too, and a very large ORTEP crystal drawing with principal ellipses can be fitted and placed on the page.
+- Canvas: Animate Reaction pairs each product atom once when an atom of a symmetric molecule is paired by hand on an equivalency-sign step, and the rest of the molecule follows the hand pair.
+- Canvas: Animate Reaction finds a group turning about a bond in a starting material drawn beside another molecule, and animates a second reaction drawn apart from the first instead of leaving it out: the first fades out and the second fades in, with no made-up step between them.
+- Canvas: Animate Reaction no longer counts an aromatic bond as a double bond when marking the bonds that break and form in the Whole Scheme style, as for a ring drawn with a circle.
+- Canvas: Animate Reaction and Map Atoms no longer freeze on large steps or on two drawings joined by an equivalency sign that are not the same molecule, and Map Atoms on a large step with a pair chosen by hand uses just the hand pairs.
+- Canvas: Save MP4 shows the video encoder's own error when it fails, and Import Pairing says when a one-step file with only slides or a malformed step can't be used.
+- The problem report filled in after an error no longer starts its title with "Error: Error:".
+- The table Style box in the Side Panel now reads "No style: ACS style" instead of "No style: aCS style".
+- Canvas: each change to a drawing's guides (View ▸ Toolboxes ▸ Guides) is one step of Undo: adding a guide, Clear All Guides, the grid, tick spacing, snapping, color, a drag of the Transparency slider, and a guide moved with the Select tool or dropped off the drawing.
+- Canvas: a text box with a charge is read only as an ion of that sign. NO₂⁺ is now nitronium (not nitrite with a wrong-charge warning), NO⁺ nitrosonium, Ph₃C⁻ or Tr⁻ the trityl anion, C₇H₇⁻ the cycloheptatrienyl anion and C₅H₅⁻ cyclopentadienide, so their formula, mass, SMILES and charge balance are right.
+- Canvas: Chemistry ▸ Animate Reaction: a pairing edited by hand or imported for a step across an equivalency sign (a turn) is kept with the drawing and saved in the file, instead of going back to automatic when the window is closed. It stays with the structure when the atom it is kept on is deleted or the structure is split, and when structures are copied.
+- Spreadsheet: a Format Favorite saved from cells with borders gives those borders back when applied to other cells, exactly as they were: each side's style and color (automatic color included), and no border on the sides that had none. A favorite saved from a shape with the default black outline still leaves the cells' borders as they are.
+- Documents, text boxes and captions: a long word that doesn't fit on its line and is moved to the next one, where it is still wider than the whole line, is broken at its last soft hyphen or hyphenation point that fits, instead of running past the right edge.
+- Documents, text boxes, captions and the SI Live Preview: on a line that breaks after a hyphen, slash or dash, at a soft hyphen or at a hyphenation point, End and a click past the end of the line put the cursor after the line's last character, on that line, instead of one character early; Up and Down keep to the line the cursor is on.
+- Spreadsheet: a Data Validation rule whose limit points to an empty cell lets any value through while Ignore Blank is ticked, as in Excel; with it cleared, the empty cell counts as 0.
+- Spreadsheet: Data ▸ Outline ▸ Show Detail on a group with groups inside it brings the inner groups back as they were: one that was open before Hide Detail shows again instead of staying folded. Which groups are folded is kept in .xlsx files (as Excel's collapsed rows and columns).
+- Help: reporting an error from its notice no longer throws away feedback you had written but not sent. The problem report starts clean, and your earlier text is back when the report is sent, copied or closed.
+- Slides: in Insert ▸ Header & Footer ▸ Notes and Handouts, unticking Header or Footer hides it but keeps what was typed, so ticking it again brings the text back. The text is kept in saved PowerPoint files too, with the header or footer turned off as PowerPoint marks it.
+- Slides: arrows, callouts, other shapes and pictures flipped in PowerPoint open facing the way they did there, with their text in the right part of the shape, and are saved flipped. Cropping a flipped picture cuts the side that is dragged.
+- Document: Insert ▸ Quick Parts ▸ Save Selection to Quick Part Gallery is available when text is selected (it was greyed out exactly then). ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: Previous, Next, Link to Previous, Insert Alignment Tab, Different First Page, Different Odd & Even Pages and Go to Footer on the Header & Footer tab now act on the header being edited instead of closing it. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: pressing Enter again in the Navigation pane's search box goes to the next result instead of replacing the found word with a new paragraph. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: equations, fields and pictures inside text boxes (and inside tables in text boxes) are kept when a document is opened, saved, copied, pasted or compared. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: Find and the Navigation search no longer freeze when the search starts with an emoji or another character outside the basic set. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Document: citations from Mendeley Desktop of different papers stay separate references instead of all becoming the first paper. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Files: bracketed groups and chemical properties kept from a ChemDraw file are saved again, and are never written into another tab's file. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Files: moving a ChemDraw curve or freeform shape is saved; it no longer jumps back to its old place when the file is reopened. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: an Excel 97-2003 (.xls) sheet with a chart in it is read whole, with its merged cells, and the chart's numbers no longer overwrite the top-left cells. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: chemistry formulas showing #FIELD!, #SPILL!, #CALC! or #BUSY! survive saving as .xlsx and reopening. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: Data ▸ Advanced Filter refuses a "Copy to" place above the list in the same columns, which used to erase the list. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: a dashboard Structure Gallery with hundreds of structures settles instead of redrawing forever and dropping clicks. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- AutoSave: restoring a version while Version History is switched off no longer deletes the other kept versions. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Library: a change made while the Library is being saved is no longer lost. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Design: deleting an arrow of a torsion energy chart works and undoes in one step. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Slides: the Title, References and Title Slide Colors checkboxes in Slide Master view change the layout instead of giving the slide a broken layout. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Touch Mode: after a long press that the browser turns into a scroll, taps and clicks work again. ([#833](https://github.com/nathanohare/Chemweave/pull/833))
+- Spreadsheet: a sheet with structures whose pictures can't be made no longer redraws itself on every frame, and the pictures after them fill in. ([#834](https://github.com/nathanohare/Chemweave/pull/834))
+- SI Project: a new figure (Insert ▸ Picture, Draw Structure, Paste Picture, Compound or Structure from Name, or Ctrl+V of a drawing or picture in the text) is one step of Undo with its picture file; before, the picture was saved as a step of its own.
+- SI Project: pasting text copied from a document with a picture or equation in it no longer leaves a hidden character in a box on the SI page.
+- SI Live Preview: pressing Backspace at the start of a field's second paragraph (or Delete at the end of its first) no longer deletes an extra character from the stored text, and what you type right after it is kept. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: a selection that runs over the paragraph mark between two paragraphs of one field can be deleted or typed over (it was refused with "Change one field at a time"). ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: two quick edits in different places of one field no longer remove the subscripts, bold and mentions between them, and a formula retyped over another keeps the subscripts of the letters that stay. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: bold or italic put on words that Chemweave writes inside a procedure or NMR field now stays. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: typing soon after formatting a selection no longer saves the earlier typing into the field twice. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: Replace no longer says "still updating" after a letter was typed and taken out again. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: your own text at the top of a page now belongs to that page only, and text typed after a field printed in two pieces stays after the right piece. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: a "#" or "!image{" at the start of a paragraph, whether typed there or left there by an edit, stays text instead of turning the paragraph into a heading. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI Live Preview: when a field can't be read while your typing is saved, Chemweave says so instead of dropping the typing silently. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- SI pages: a one-line box holding a value of several lines (from SI Assistant) keeps the extra lines when you edit it, and the Front Matter boxes can't be typed into until their text has loaded. ([#827](https://github.com/nathanohare/Chemweave/pull/827))
+- Document and SI Project: Change Case leaves the micro sign (µL, µmol) as it is, instead of turning it into a Greek capital letter.
+- SI Project: column widths typed for a table in Chem SI Assistant are now used in the compiled SI, and stay with their columns when columns are added or deleted.
+- Document: a Border Painter drag along several cell edges is one step of Undo, not one step for each edge.
+- The "Search" and "Alt+Q" text in the search box is now vertically centered. ([#838](https://github.com/nathanohare/Chemweave/pull/838))
+
+### Removed
+
+- Spreadsheet: the "Red border-free bold text" highlight format (it is not one of Excel's); Custom Format… still makes red bold text.
+- Canvas: the E-factor and PMI under the Stoichiometry Table. The yield stays, and tables made before keep what they were saved with.
+
+### Under the hood
+
+- A weekly report counts what each automatic check stopped before a merge, so checks that never fire can be reviewed. ([#845](https://github.com/nathanohare/Chemweave/pull/845))
+- Personal names, initials, usernames, home folders and an institution's name are gone from code comments, tests and docs, and a new check stops them coming back. ([#839](https://github.com/nathanohare/Chemweave/pull/839))
+- the Analysis panel asks for a structure's name once when asked twice at once, and a descriptor text box whose structure the engine can't weigh is not sent to it again until the structure changes; Print splits each canvas slide once.
+- the safety-data build script loads the PubChem reader in Node again.
+- the SI engine's Python-style patterns treat "]" in a character class as Python does, and compound IDs in spectrum headers are found by a plain text search.
+- tests for the SI builder findings of the 2026-11-26 code review (batch 05).
+- new tests for the SI tab's pages and windows, and the SI project's Undo history counts its file changes so work done from the folder can be cached.
+- tests for the Document mode review findings in this batch; the split window's view now lets go of its window and picture watchers when it is closed, and a cancelled pointer ends a drag in the page and on the split bar.
+- the chemistry engine's requests are answered with an error when a restarted engine can't start, Knowledge Base substructure searches always search the set they asked about, stereo labels worked out for a structure edited meanwhile are not shown, and a Hammett reference written with 〰 is named as a wavy bond in messages.
+- regression tests for the Word, RTF, OpenDocument, .doc and PowerPoint findings of the 2026-11-26 code review (batch 09), with the files they open built in the tests; the check for lists spread into Math.min and Math.max now follows each call's parentheses, over several lines, and the places it found use the safe helpers.
+- Document: regression tests for the document engine fixes from the November 2026 code review.
+- tests for review batch 11 (spreadsheet engine).
+- the notes layer no longer writes every note out each time the grid is drawn.
+- tests for spreadsheet grid editing.
+- Slides: tests for the presentation review findings (slide list and compare window drawing, the deck's undo and references, the slide show's player, files and the audience window, and the smaller controls).
+- regression tests for each fix in this batch.
+- New tests (tests/review-batch15-*.test.ts) check each of these wordings and behaviors.
+- tests for the wording and logic fixes (review-batch16-*).
+- Tests for the Excel, OpenDocument and number-format fixes of review batch 17.
+- Tests for each of these fixes, from the 2026-11-26 code review.
+- Tests for each of these fixes.
+- new tests check each of these fixes.
+- tests for the rendering, chart and picture fixes from the November 2026 code review.
+- Arrange Scheme lays out a branch of a branching scheme once for each side, not again for every side and slant it might take.
+- Long PDF attachments free each page's memory as soon as its picture is taken, and EMF+ clipping records are read by their published numbers.
+- Added tests for these fixes and for the Rust parts, which now also check the folder listing limits, the AI keys file, the file type refresh and reading oversized answers.
+- More tests for text layout, typing, spelling and clipboard HTML.
+- Spreadsheet: regression tests for the data tool fixes from the November 2026 code review.
+- tests for the spreadsheet analysis, data, formulas, chart, compound, sparkline, PivotTable and query windows; the workbook can take back the preview step of a canceled Goal Seek or Solver without touching earlier steps.
+- tests for code review batch 28 (Design diagrams and the reaction animation).
+- SI Project: code notes no longer say an X-ray structure's view and a spectrum's own page settings must be set in another program; both are set in Chemweave. ([#841](https://github.com/nathanohare/Chemweave/pull/841))
+- The UI style guide's rules each have their own number again (the essential-controls rule is now S100), and a test fails if two rules share one.
+
+## 0.1.281 (2026-11-26)
+
+### Added
+
+- SI Assistant projects: flags get replies, @mentions, Resolve and Reopen, and Delete, as Word's comments do; replies and resolved flags are kept beside SI Assistant's own files, which stay as SI Assistant writes them.
+- SI Assistant projects: Review ▸ New Comment puts a comment or a flag (Flag for checking) on the words at the Live Preview's caret: on a field, or on the nearest heading for other text. Review ▸ Previous, Next, Show Comments and Show Resolved go through them.
+- SI Assistant projects: flags and comments show as cards beside the Live Preview (small markers when the pane is narrow), and a field's flag button on the SI page opens its flags and comments to reply or resolve there.
+- SI Assistant projects: compiled documents and Word snapshots carry the flags' and comments' replies, and flags on section headings, as Word comments.
+- SI projects: Layout ▸ Watermark puts words such as DRAFT or CONFIDENTIAL (or your own) across every page of the compiled SI, behind the text, in the Live Preview, Word document and PDF.
+- SI projects: Layout ▸ Hyphenation turns automatic hyphenation of the compiled SI on or off.
+- SI projects: Layout ▸ Orientation turns the pages of one section to landscape, for wide tables and schemes; the pages after it turn back.
+- SI projects: Layout ▸ Breaks ▸ Section: Next Page starts a compound or section on a new page, the same setting as SI Assistant's Start on a new page.
+- SI Assistant projects: Picture Format ▸ Crop, Rotate (Rotate Right or Left 90°, Flip Vertical or Horizontal) and Reset Picture for figures, on the SI page and in the Live Preview. The edited picture is saved as a copy beside the original, so SI Assistant prints it the same way, and each edit is made again from the original.
+- SI Project: format words in the Live Preview with Home ▸ Font or Ctrl+B, Ctrl+I and Ctrl+U. Bold, italics, underline, subscripts and superscripts go into the field itself; the rest, and formatting on words the program writes, is kept in the project folder and comes back every time the SI is compiled. ([#816](https://github.com/nathanohare/Chemweave/pull/816))
+- SI Project: Project Settings ▸ Styles (also Layout ▸ Styles) sets the font, size, color, alignment and spacing of the compiled SI's Normal text, headings, compound titles and captions, with Use for New SI Projects. ([#816](https://github.com/nathanohare/Chemweave/pull/816))
+- SI Project: Project Settings ▸ Page sets the paper size (Letter or A4) and the margins of the compiled SI. ([#816](https://github.com/nathanohare/Chemweave/pull/816))
+- SI Project: Home ▸ Format Painter copies the formatting of words in the Live Preview to the words you click or drag over next; double-click it to keep painting until Esc. ([#818](https://github.com/nathanohare/Chemweave/pull/818))
+- SI Project: Home ▸ Font has Small Caps and Highlight for words selected in the Live Preview. ([#818](https://github.com/nathanohare/Chemweave/pull/818))
+- SI Project: Home ▸ Paragraph aligns, indents and sets the line spacing of paragraphs in the Live Preview, kept every time the SI is compiled. ([#818](https://github.com/nathanohare/Chemweave/pull/818))
+- SI Project: Home ▸ Replace (Ctrl+H) changes found words in the Live Preview in the fields they come from, one place or all, in one step of Undo. ([#818](https://github.com/nathanohare/Chemweave/pull/818))
+- SI Project: Insert ▸ Page Break starts the Live Preview paragraph the cursor is in on a new page, kept every time the SI is compiled. ([#818](https://github.com/nathanohare/Chemweave/pull/818))
+
+### Changed
+
+- Document, Spreadsheet, Presentation and Design: the template window for a new file now opens on All, every template in one scrolling list with a divider before each category, and the blank file at the top, already chosen, so Enter keeps it. The categories on the left still show one category at a time. ([#811](https://github.com/nathanohare/Chemweave/pull/811))
+- Desktop app: on a Mac, Title Bar in Menu Bar keeps the Mac's own red, yellow and green window buttons at the top left, instead of Windows-style buttons at the right. ([#821](https://github.com/nathanohare/Chemweave/pull/821))
+- In the browser, the welcome card now shows each time Chemweave opens on an empty drawing, until you tick "Don't show this again" on it; Settings ▸ Preferences can turn it back on. The desktop app still shows it once. ([#820](https://github.com/nathanohare/Chemweave/pull/820))
+
+### Fixed
+
+- Desktop app: File ▸ Print works again on a Mac; it stopped with "Command plugin:webview|print not allowed by ACL". ([#821](https://github.com/nathanohare/Chemweave/pull/821))
+- Slides: Slide Show ▸ Record asks for the microphone on a Mac (it was refused without asking, so narration could not be recorded). ([#821](https://github.com/nathanohare/Chemweave/pull/821))
+- Slides: ⌘Q quits during a full-screen slide show on a Mac; the show ends first, so the question about unsaved work can be seen. ([#821](https://github.com/nathanohare/Chemweave/pull/821))
+- Desktop app: with Title Bar in Menu Bar on, every empty part of the menu bar moves the window, not just thin strips at its edges. ([#821](https://github.com/nathanohare/Chemweave/pull/821))
+- Slides: narration recorded with Slide Show ▸ Record on a Mac keeps the whole of each slide, not just its first 3 seconds. ([#824](https://github.com/nathanohare/Chemweave/pull/824))
+- Slides: each slide recorded with Slide Show ▸ Record keeps its own narration; later slides no longer get the first slide's sound. ([#824](https://github.com/nathanohare/Chemweave/pull/824))
+- On macOS 12 with "Show scroll bars: Always", scroll bar thumbs are easy to see in every theme (some could not be seen at all). ([#819](https://github.com/nathanohare/Chemweave/pull/819))
+- The welcome card goes away when you switch to another tab, as the Start screen does. ([#820](https://github.com/nathanohare/Chemweave/pull/820))
+
+### Under the hood
+
+- a check that every desktop-app command the app's code can reach is allowed by its permissions and registered. ([#821](https://github.com/nathanohare/Chemweave/pull/821))
+- the Mac installer (.dmg) is notarized and stapled too, not just the app inside it. ([#821](https://github.com/nathanohare/Chemweave/pull/821))
+
+## 0.1.273 (2026-11-26)
+
+### Added
+
+- Desktop app: installing an update reopens every tab afterward as it was: the same tabs in the same order, the tab showing, Split Screen, other windows of a document, each tab's zoom and slide, and SI projects. Tabs with unsaved changes, and ones never saved, come back unsaved, so the update no longer asks you to save or lose them; your files on disk aren't changed. ([#810](https://github.com/nathanohare/Chemweave/pull/810))
+- SI Project: the ribbon has Document mode's Layout, References, Review and View tabs, and Home has Clipboard (Paste, Cut, Copy) and Editing (Find, Go To, Select All). They act on the SI page's boxes or the Live Preview, wherever you were typing. ([#806](https://github.com/nathanohare/Chemweave/pull/806))
+- SI Project: Find lights up every place a word appears in the Live Preview; Go To jumps to a page of the compiled SI or a compound by its ID. ([#806](https://github.com/nathanohare/Chemweave/pull/806))
+- SI Project: View ▸ Multiple Pages, Show/Hide ¶, Navigation Pane and Hide SI Page for the Live Preview and the list of sections and compounds. ([#806](https://github.com/nathanohare/Chemweave/pull/806))
+- SI Project: double-click a compound's structure in the Live Preview to change it with the drawing tools. ([#806](https://github.com/nathanohare/Chemweave/pull/806))
+
+### Changed
+
+- Document, Slides and Design: the I-beam is black with a white outline, so it shows on any page color, shading, picture or gray. ([#813](https://github.com/nathanohare/Chemweave/pull/813))
+- The Quick Access Toolbar starts with Save, Undo and Redo in the desktop app too, the same in every kind of tab. A list you have chosen stays as it is, and the other usual commands (New, Open, Print and more) are one click away on the bar's ▾ button. ([#801](https://github.com/nathanohare/Chemweave/pull/801))
+- In a very short window (under 420 pixels tall) the ribbon folds to its tabs, as Office's does, so the menus, the file tabs and the status bar still fit; click a tab to use its buttons. ([#801](https://github.com/nathanohare/Chemweave/pull/801))
+- SI Project: Spelling is now Review ▸ Review (F7), beside Dictionary, Warnings and Manuscript Check; the reference list's commands moved from their own tab to the References tab. ([#806](https://github.com/nathanohare/Chemweave/pull/806))
+- SI Project: the SI page has half the space around its boxes, and each box has a soft shadow, as the Live Preview's pages do. ([#806](https://github.com/nathanohare/Chemweave/pull/806))
+- SI Project: the Home tab keeps the commands used most, in more groups; the rest (moving pages, the ID table, the libraries, Project Settings, snapshots) are on a new Project tab. Small ribbon buttons are aligned left, as in the other modes. ([#806](https://github.com/nathanohare/Chemweave/pull/806))
+
+### Fixed
+
+- Animations no longer make the window pulse. Switching ribbon tabs or Settings pages fades only what changes, and backgrounds and parts that stay on screen keep still. Switching to another kind of file (canvas, document, presentation, spreadsheet) now shows it at once, ribbon and colors included. ([#814](https://github.com/nathanohare/Chemweave/pull/814))
+- Opening Settings (or any dialog) no longer flashes the window buttons in the wrong place; dialogs now fade in without growing. ([#814](https://github.com/nathanohare/Chemweave/pull/814))
+- Document: the pointer is the I-beam only over the pages; on the gray around them it is the usual arrow again, so it no longer disappears into the Dark Gray background. It is worked out again when the page scrolls under a still mouse. The same goes for the SI Live Preview. ([#813](https://github.com/nathanohare/Chemweave/pull/813))
+- With the menus in the File tab, the open files' tabs, their ▾ list and New Tab no longer get squeezed out of a narrow window, and the desktop app's window buttons are never pushed off it; when the row is too short, the file tabs move onto a line of their own. The same holds for the menu bar. ([#801](https://github.com/nathanohare/Chemweave/pull/801))
+- The open file's tab stays in view when the row of tabs gets narrower, and the side panel no longer ends up off the window's right edge after switching between kinds of tab. ([#801](https://github.com/nathanohare/Chemweave/pull/801))
+- In a narrow window the ribbon's tabs go onto a second line instead of off the edge, and the status bar drops its zoom slider and Go to Selection so its buttons stay in reach. ([#801](https://github.com/nathanohare/Chemweave/pull/801))
+- A floating toolbox no longer hangs over the status bar in a short window (it gets a scroll bar instead), and it keeps its place in the drawing when the ribbon folds or the file tabs move to a line of their own. ([#801](https://github.com/nathanohare/Chemweave/pull/801))
+- With the file tabs on a row of their own, Quick Access, Search and the desktop app's window buttons no longer run off a narrow window or cover one another. ([#801](https://github.com/nathanohare/Chemweave/pull/801))
+- Desktop app: the Knowledge Base's imported tables are kept between sessions (they couldn't be written to the app's data folder). ([#810](https://github.com/nathanohare/Chemweave/pull/810))
+
+### Removed
+
+- SI Project: ribbon commands that only repeated a click, a double-click or another command: Edit Structure and Draw Structure (click or double-click the structure, figure or box), Edit Reference and Open Compound (double-click the row), Header, Footer and Page Number (Page Setup), Bibliography, and Project ▸ Cite from My Library. ([#806](https://github.com/nathanohare/Chemweave/pull/806))
+
+### Under the hood
+
+- the smoke test checks the animations for pulses and flashing parts, and that the fades that should run still do. ([#814](https://github.com/nathanohare/Chemweave/pull/814))
+- Release notes and the changelog remove HTML comments completely, even ones that removing another comment puts together. ([#807](https://github.com/nathanohare/Chemweave/pull/807))
+
+## 0.1.269 (2026-11-26)
+
+### Added
+
+- Equations: matrices (matrix, pmatrix, bmatrix and the other LaTeX matrix environments), drawn in rows and columns. ([#773](https://github.com/nathanohare/Chemweave/pull/773))
+- Settings: a new Animations choice under Settings ▸ Preferences ▸ Interface (Off, Fast or Normal). The desktop app starts on Fast; the web version, and any computer set to reduce motion, starts on Off. ([#800](https://github.com/nathanohare/Chemweave/pull/800))
+- Short, subtle animations throughout: dialogs, menus, tooltips, the Side Panel, toolboxes, ribbon tabs (the selected tab slides to the one clicked), mode changes, the File page, folding sections, status messages and slides being added or reordered. Nothing waits for them: everything is usable at once. ([#800](https://github.com/nathanohare/Chemweave/pull/800))
+- Jumping to an item, such as a link in Help or a field the program points you to, now glides there when animations are on. ([#800](https://github.com/nathanohare/Chemweave/pull/800))
+- SI Project: double-click between two pages of the Live Preview to hide the white space between them (each page's top and bottom margins), as in Word; double-click again to show it. Also in Preferences ▸ SI Live Preview. ([#804](https://github.com/nathanohare/Chemweave/pull/804))
+- SI Project: with Synchronous Scrolling on, scrolling the SI page keeps the Live Preview on the same field, and scrolling on past the end of a page opens the next one (above its start, the one before) after a soft barrier, so you never slip onto another compound by accident. ([#804](https://github.com/nathanohare/Chemweave/pull/804))
+- SI Project: an arrow on the bar beside the Live Preview hides the SI page so the preview takes its width (the list of pages stays); click it again to bring the page back. ([#804](https://github.com/nathanohare/Chemweave/pull/804))
+- Split Screen: drag any tab down from the tab row into the window to show it beside the tab you are working on, as with Snap in Windows; an outline shows the split while you hold the tab there. Any two kinds of tab can go side by side, and the ribbon, Side Panel and status bar follow the side you click. ([#802](https://github.com/nathanohare/Chemweave/pull/802))
+- Split Screen: the two tabs sit next to each other in the tab row, and the other side's tab is shaded. Drag the divider to share the width (double-click it for half each), or right-click a tab for Split Screen Left or Right. ([#802](https://github.com/nathanohare/Chemweave/pull/802))
+
+### Changed
+
+- Slides: File ▸ Export ▸ PDF leaves out hidden slides, as PowerPoint's Save as PDF does. ([#775](https://github.com/nathanohare/Chemweave/pull/775))
+- Check boxes have a clearer checked look (filled with the mode's accent color) and the check mark draws in. ([#800](https://github.com/nathanohare/Chemweave/pull/800))
+- Every existing animation now uses the same timings and follows the Animations setting, including the slide show's buttons, comment cards, the SI progress bar and highlights. ([#800](https://github.com/nathanohare/Chemweave/pull/800))
+- The oldest macOS supported is now 12.3. On macOS 12, Structure to Name and reading structures or text from pictures don't work: that system lacks what they need. ([#797](https://github.com/nathanohare/Chemweave/pull/797))
+- SI Project: Page Width makes the Live Preview's pages fill the whole pane, with no grey at the sides, and keeps them so as the pane is resized. A bar with a grip now sets the preview apart from the SI page; drag it to change the preview's width. ([#804](https://github.com/nathanohare/Chemweave/pull/804))
+- Scroll bars everywhere (the canvas, documents, spreadsheets, SI pages, panels and lists) are a thin line until you use them: they grow while you scroll or move the pointer near them, and go thin again a couple of seconds later or as soon as the pointer leaves that pane. With Animations on, the canvas bars grow smoothly. ([#805](https://github.com/nathanohare/Chemweave/pull/805))
+
+### Fixed
+
+- Documents: paragraph and table borders from a Word file in Word's other line kinds (thick, triple, dot-dash, wave, 3-D...) keep their kind when saved, instead of becoming single, dashed or double. ([#762](https://github.com/nathanohare/Chemweave/pull/762))
+- Documents: a character style from a Word file stays based on the style it was based on when saved, and keeps its underline's kind (dotted, wave...) instead of a single underline. ([#766](https://github.com/nathanohare/Chemweave/pull/766))
+- Document: pictures and structures in a Word file keep the names and hidden marks they have in Word's Selection Pane when saved. ([#738](https://github.com/nathanohare/Chemweave/pull/738))
+- Word: floating pictures, shapes and text boxes keep their front-to-back order numbers, with no two sharing one, and charts are stored the same way, when a file is opened and saved again here. ([#780](https://github.com/nathanohare/Chemweave/pull/780))
+- Documents: a link's words from a Word file keep Word's Hyperlink (or followed link) style when saved, instead of becoming plain blue underlined text. ([#760](https://github.com/nathanohare/Chemweave/pull/760))
+- Word documents: a table of figures, contents or index field in the middle of a paragraph, showing plain text, stays where it was with that text, instead of being moved into a paragraph of its own. ([#789](https://github.com/nathanohare/Chemweave/pull/789))
+- Documents: text from a Word file keeps Word's kerning size (Font ▸ Advanced ▸ Kerning for fonts, from N points) when saved. ([#759](https://github.com/nathanohare/Chemweave/pull/759))
+- Documents: a paragraph style from a Word file stays linked to its character style (Quote and Quote Char) when saved. ([#764](https://github.com/nathanohare/Chemweave/pull/764))
+- Documents and slides: an equation's arrow over its text (Word's group character on top) keeps the text under the arrow when saved, instead of moving it above. ([#772](https://github.com/nathanohare/Chemweave/pull/772))
+- Documents and slides: an equation's matrix from a Word file is kept as a matrix when saved, instead of its entries run together. ([#773](https://github.com/nathanohare/Chemweave/pull/773))
+- Document: a non-breaking hyphen in a Word file is saved as Word's own non-breaking hyphen. ([#751](https://github.com/nathanohare/Chemweave/pull/751))
+- Word documents: a page or column break in the middle of a paragraph is saved back where it was, in the same paragraph, instead of splitting the paragraph in two. ([#788](https://github.com/nathanohare/Chemweave/pull/788))
+- Documents: a paragraph mark's own formatting from a Word file (such as a bold or larger mark) is kept when saved (not yet on list items, or on a document's last paragraph). ([#761](https://github.com/nathanohare/Chemweave/pull/761))
+- Word: a file with a legacy form field, a table of contents, figures, an index or a table of authorities, opened and saved again here, no longer gets a second bookmark for the form field, a rewritten "toc 1" style or the list styles written twice. ([#779](https://github.com/nathanohare/Chemweave/pull/779))
+- Documents: a shape in line with text from a Word file stays in line when saved (until it is moved, hidden, named, grouped or positioned here), and a shape's gradient fill is kept (shown here as its first colour, or none where that shows through) instead of being lost. ([#774](https://github.com/nathanohare/Chemweave/pull/774))
+- Documents: a paragraph style's borders and shading from a Word file stay in the style when saved (and a paragraph put in that style takes them; one changing style trades the old style's for the new one's). ([#763](https://github.com/nathanohare/Chemweave/pull/763))
+- Documents: a paragraph style from a Word file stays based on the style it was based on (a chain of styles) when saved, instead of on Normal. ([#765](https://github.com/nathanohare/Chemweave/pull/765))
+- Documents: a paragraph style's own numbering from a Word file stays in the style when saved (its paragraphs stay numbered; one taken out of the list here isn't numbered by Word), and a list style comes out the same on a second save. ([#767](https://github.com/nathanohare/Chemweave/pull/767))
+- Document: a figure in a Word file keeps the side its text wraps on (left only, right only or both sides) when saved. ([#728](https://github.com/nathanohare/Chemweave/pull/728))
+- Chemweave now starts on macOS 12.3 and later, and in web browsers as old as Safari 15.4 (older iPads and school computers). Before, it showed an empty window there. ([#797](https://github.com/nathanohare/Chemweave/pull/797))
+- On those older systems, toolbar icons now show, PDF files open, and the Drawing Tools box is its normal width. ([#797](https://github.com/nathanohare/Chemweave/pull/797))
+- Mac: quitting (⌘Q, the Quit menu item or the Dock) now asks about unsaved work first. ([#797](https://github.com/nathanohare/Chemweave/pull/797))
+- Mac: the welcome window shows ⌥ where it said Alt. ([#797](https://github.com/nathanohare/Chemweave/pull/797))
+- Reference and SI import no longer hang on text with emoji or italic math letters. ([#797](https://github.com/nathanohare/Chemweave/pull/797))
+- Word and PowerPoint charts show in the file's theme colors (series without their own color take its accents, a series in a theme color shows it), and a chart title keeps its own text size.
+- PDF export: Chinese, Japanese, Hebrew and Arabic text, and symbol bullets and Wingdings characters, are drawn with the free Noto Sans fonts that come with the app instead of printing as "?". Hebrew and Arabic still come out left to right with Arabic letters unjoined (F-V-02). ([#783](https://github.com/nathanohare/Chemweave/pull/783))
+- PDF export: text in a font the PDF stands in for (Georgia, a font missing on this computer) has its letters scaled to the widths it was laid out with, instead of spaced out letter by letter. ([#787](https://github.com/nathanohare/Chemweave/pull/787))
+- Pictures: brightness and contrast from Word and PowerPoint (Picture Format ▸ Corrections) look as Office shows them, not stronger. ([#786](https://github.com/nathanohare/Chemweave/pull/786))
+- Slides: a line or connector from a PowerPoint file keeps its name in the Selection Pane when saved, instead of becoming "Straight Arrow Connector N". ([#768](https://github.com/nathanohare/Chemweave/pull/768))
+- PowerPoint: table cell borders keep their width (2 pt borders were saved at 1.2 pt), and are drawn at that width. ([#791](https://github.com/nathanohare/Chemweave/pull/791))
+- PowerPoint: a text box in a flipped group is saved where PowerPoint shows it. ([#793](https://github.com/nathanohare/Chemweave/pull/793))
+- PowerPoint: text running down or up in a flipped group keeps its direction and frame.
+- PowerPoint: a text box in a group whose inside coordinates differ from its place is saved where it shows on the slide. ([#790](https://github.com/nathanohare/Chemweave/pull/790))
+- Slides: a group from a PowerPoint file keeps its name in the Selection Pane when saved, instead of becoming "Group N". ([#769](https://github.com/nathanohare/Chemweave/pull/769))
+- Slides: a plain box or oval from a PowerPoint file keeps its outline's width and its Round Dot dashes, on the slide and when saved. ([#752](https://github.com/nathanohare/Chemweave/pull/752))
+- Slides: a link on a picture (a click goes to a web page, a file, a slide or the next or previous slide) is kept when the deck is saved; and a link to a slide on the slide master or a layout no longer points at a part that isn't there. ([#770](https://github.com/nathanohare/Chemweave/pull/770))
+- Slides: a rounded rectangle from a PowerPoint file keeps its corner size when saved (and other shapes their adjustments, such as an arrow's head), and a corner dragged in PowerPoint on a shape saved here is kept with the rest of the shape. Chemweave still draws these shapes with their usual corner and head. ([#757](https://github.com/nathanohare/Chemweave/pull/757))
+- Slides: an A4 (or other) slide size from a PowerPoint file is saved exactly, not rounded to whole points. ([#771](https://github.com/nathanohare/Chemweave/pull/771))
+- PowerPoint: saving a deck again writes the same text box positions, shape settings and charts in Chemweave's own tags (the shapes' id numbers still change on the first re-save). ([#792](https://github.com/nathanohare/Chemweave/pull/792))
+- Slides: a PowerPoint text box with vertical or turned text stays where it was when the file is opened and saved again (it moved down a little more with each save before). ([#778](https://github.com/nathanohare/Chemweave/pull/778))
+- Documents: a right-to-left paragraph (Hebrew, Arabic; Word's right-to-left setting) is laid out from the right, with Latin words and numbers in it in their own order, the caret and selection where the letters are, and its PDF letters in the order they are seen, Arabic joined. ([#784](https://github.com/nathanohare/Chemweave/pull/784))
+- Word and Slides: a chart's data workbook inside a saved file is the same each time the file is saved, and every file saved here dates its zip entries as Office does (1 January 1980), not with the time of the save. ([#777](https://github.com/nathanohare/Chemweave/pull/777))
+- Sheets: fraction formats (# ?/?, # ??/16, with units, currency or a negative section) and minutes and seconds with tenths (mm:ss.0, Excel's built-in 47) show and print as Excel shows them; and [h]:mm shows minutes, not the month. ([#776](https://github.com/nathanohare/Chemweave/pull/776))
+- File ▸ New ▸ SI Project, File ▸ Open SI Project, Convert SI Project Folder, the workspace commands, Batch Convert and View ▸ Auto-Collapse on Short Windows now work while a document or spreadsheet is showing, not only a canvas. ([#803](https://github.com/nathanohare/Chemweave/pull/803))
+- Canvas: holding Shift with nothing selected no longer shows "Shift: add to the selection" beside the pointer. ([#803](https://github.com/nathanohare/Chemweave/pull/803))
+- Canvas: no dashed page line is drawn along the top and left edges of the drawing, where scrolling stops. ([#803](https://github.com/nathanohare/Chemweave/pull/803))
+- Documents: Word's hollow (outline), embossed and engraved letters, emphasis marks, character borders and the Word 2010 glow are drawn, and outlined text and shadows show in PDFs and pictures too. ([#785](https://github.com/nathanohare/Chemweave/pull/785))
+- Spreadsheet: a carriage return in an Excel cell's text or a formula's text result (as Windows line breaks are written) stays a carriage return when the file is saved. ([#741](https://github.com/nathanohare/Chemweave/pull/741))
+- Spreadsheet: a line break in a data validation message is kept when the file is saved. ([#741](https://github.com/nathanohare/Chemweave/pull/741))
+- Spreadsheet: a collapsed group of columns stays collapsed in Excel after saving. ([#731](https://github.com/nathanohare/Chemweave/pull/731))
+- Spreadsheet: threaded comments and their people keep the ids an Excel file gave them, so saving the same workbook again doesn't change them. ([#746](https://github.com/nathanohare/Chemweave/pull/746))
+- Spreadsheet: a row Excel fitted to its text keeps its height when the workbook is saved here a second time. ([#748](https://github.com/nathanohare/Chemweave/pull/748))
+- Spreadsheet: every table on a sheet keeps its filter buttons when saved for Excel, and Data ▸ Filter off stays off. ([#730](https://github.com/nathanohare/Chemweave/pull/730))
+
+### Removed
+
+- View ▸ Split View: Canvas Beside, which Split Screen replaces; View ▸ Close Split ends a split. Workspaces saved with a canvas beside a document still open with it beside. ([#802](https://github.com/nathanohare/Chemweave/pull/802))
+
+### Under the hood
+
+- a test checks that every animation uses the shared timings and never animates a size or position; the motion rules are in the UI style guide (S91 to S97). ([#800](https://github.com/nathanohare/Chemweave/pull/800))
+- a check that every File menu command shown in a document or spreadsheet runs there. ([#803](https://github.com/nathanohare/Chemweave/pull/803))
+
+## 0.1.268 (2026-11-25)
+
+### Added
+
+- Settings: Preferences ▸ Electron Counting Method shows the electron count of a metal complex as Both columns, Neutral Ligand only or Donor Pair (Ionic) only, in the Side Panel, the Analysis panel and Insert as Table.
+- Canvas: the Lab Calculator has a button at the right end of the ribbon's tabs, on every tab.
+- Canvas: Chemistry ▸ NMR in the menus (desktop app), with every NMR command (Predict NMR, ¹H and ¹³C, Show on Drawing, Spectrum Window, Solvent…, Check Data… and NMR Settings…).
+- A changelog for every version, from the first line of code to today, linked from the top of the README.
+- NMR: the Spectrum window has a bar at its top with the solvent, Check Data…, NMR Settings, and Decrease Intensity, Increase Intensity and Reset View buttons; dragging up or down on the spectrum's left edge and the Up and Down arrows also change the peak height, for a mouse without a wheel.
+- Settings ▸ NMR Prediction: Spectrum color, Maroon or Blue.
+- Desktop app: SI project files (.chemsi) have their own icon in Explorer, Finder and Linux file managers (.deb and .rpm installs): the page with tabs that was the Chem SI Assistant's icon, redrawn sharp at the small sizes.
+- Web version: when a newer version is published while Chemweave is open, a notice offers to reload; unsaved work is copied first and offered again as soon as the page is back. ([#782](https://github.com/nathanohare/Chemweave/pull/782))
+
+### Changed
+
+- Web version: starts in the Dark Gray theme with the one-row (Simplified) Canvas ribbon. Settings saved in a browser before this move to that look once (a Light or Dark theme you chose is kept); both can still be changed in Settings.
+- Canvas: the ribbon is reorganized into four tabs. Home now has Smart Clean, Number Compounds and four drop-down buttons, Align, Rotate, Order and Focal Point, in place of the Arrange tab; Insert has Structure From…, Schemes, Diagrams, Mechanism and Lab; Chemistry has Structure, Reaction, Predict NMR and Look Up; the 3-D group moved to View.
+- Canvas: Insert ▸ Diagrams opens a pane of pictures (energy diagrams, transition state brackets, torsional energy charts, Newman projections, text diagrams, MO diagrams of two atoms, water and ammonia, d-orbital splitting and orbitals) to look over first; nothing is put on the page until you choose one.
+- Canvas toolboxes: buttons start at the size of the ribbon's small buttons, and Settings ▸ Toolboxes and Ribbon ▸ Toolbox Button Size makes the toolboxes' buttons alone larger or smaller.
+- Canvas toolboxes: a thin gray line frames each toolbox in place of the padding there was, the corners are nearly square, and the fill behind a pressed or pointed-at button is a darker gray.
+- Canvas toolboxes: every toolbox fills its grid with no empty cells, and the Templates toolbox is one button for each family of templates instead of a long scrolling list.
+- Canvas toolboxes: commands that only edit or set up one selected object (Edit Energy Diagram, Depth Shading Settings, Convert Diagram to Shapes and the like) are no longer in the toolboxes; they stay on the right-click menu.
+- Help ▸ What's New lists every change in each version under Added, Changed, Fixed and Removed, and names the issue each fix closes.
+- Web app: the menus (File, Edit, View, Insert, Format, Chemistry, Help) move into a File tab at the start of the ribbon, as in Office. Alt and a menu's letter open its page, Esc closes it, and View ▸ Window and Colors ▸ Menu Bar brings the menu bar back. The desktop app keeps its menu bar; clearing Menu Bar there gives it the same look, with the window's buttons at the end of the ribbon's row. ([#781](https://github.com/nathanohare/Chemweave/pull/781))
+- Web app: the row above the ribbon is gone. Quick Access (just after the ribbon's tabs), the open files' tabs and Search sit in the ribbon's row of tabs. ([#781](https://github.com/nathanohare/Chemweave/pull/781))
+- Web app: the Quick Access Toolbar starts with only Save, Undo and Redo. Its ▾ button still adds others. ([#781](https://github.com/nathanohare/Chemweave/pull/781))
+- Web app: Drawing Tools starts floating at the top left of the Canvas instead of docked down the left side. ([#781](https://github.com/nathanohare/Chemweave/pull/781))
+- Dark Gray: the space around the pages is darker, so the ribbon and the pages stand out from it; on the Canvas, the room to add more pages is a light gray. ([#781](https://github.com/nathanohare/Chemweave/pull/781))
+- NMR: in the Spectrum window, drag across the spectrum to zoom to that range (the tallest peak in it is drawn at about three quarters of the height), double-click to show everything again, and use the mouse wheel or a pinch for the peak height only, keeping the baseline in place. Shift+drag, dragging the ppm scale or the arrow keys move along when zoomed in.
+- NMR: the spectrum is drawn in maroon, slightly thicker and just above the ppm axis so the two no longer overlap.
+- Web version: reloading the page with unsaved work offers the recovery copies straight away, instead of only from File ▸ Versions and Recovery after two minutes. ([#782](https://github.com/nathanohare/Chemweave/pull/782))
+
+### Fixed
+
+- Canvas: selecting a whole MO diagram (or d-Orbital Splitting diagram) shows its settings in the Side Panel.
+- Canvas toolboxes: the Highlight toolbox is laid out properly, with its switches in even columns above the styles. It is no longer rearranged in Customize Toolboxes, so a layout saved for it earlier is not used.
+- Canvas toolboxes: with Button Cells set to Grid Lines, every cell is ruled the same way.
+- Document: a paragraph in a Word file indented into the margin (a negative indent) keeps its indent, shown and saved. ([#750](https://github.com/nathanohare/Chemweave/pull/750))
+- Document: each section of a Word file keeps its own Different First Page and page border when saved. ([#727](https://github.com/nathanohare/Chemweave/pull/727))
+- Document: File ▸ Export ▸ PDF and File ▸ Print work for a document with a Word table row of exact height, which cuts off its text as Word does. ([#725](https://github.com/nathanohare/Chemweave/pull/725))
+- Slides: a flowchart Connector shape (a small circle) in a PowerPoint file stays a circle with its text, instead of becoming a line. ([#736](https://github.com/nathanohare/Chemweave/pull/736))
+- Slides: a placeholder placed by hand in a PowerPoint file keeps its place, size and text anchoring when saved. ([#734](https://github.com/nathanohare/Chemweave/pull/734))
+- Desktop app: uninstalling on Windows now takes Chemweave off every file type it joined, including .cds, .rxn, .mrv, .ket, .cml and .chemsi.
+- Web version: a page left open while a newer version was published could no longer open parts it hadn't used yet (such as Document mode or saving as .docx); it now keeps loading its own version's files, and says so if one is ever missing. ([#782](https://github.com/nathanohare/Chemweave/pull/782))
+- Spreadsheet: Excel formulas that use @, and formulas whose result is empty text, are saved the same way every time. ([#740](https://github.com/nathanohare/Chemweave/pull/740))
+- Spreadsheet: Excel opens a workbook saved here that has a sort by cell or font color (it refused the whole file before). ([#724](https://github.com/nathanohare/Chemweave/pull/724))
+
+### Removed
+
+- Canvas: the ribbon's Arrange tab, and the Rings and Arrows groups on the Chemistry tab. Their commands are still on the right-click menus, in the menus and in Search.
+
+### Under the hood
+
+- Every pull request now adds a short change file, which becomes the release notes, What's New and CHANGELOG.md.
+- The speed check times dragging in a big drawing in a drawing area of the same size on both sides, so a shorter ribbon or narrower toolbox no longer reads as a slower redraw. ([#758](https://github.com/nathanohare/Chemweave/pull/758))
+- Spreadsheet: an Excel file with a filter or a chart, saved twice, comes out the same both times. ([#742](https://github.com/nathanohare/Chemweave/pull/742))
+
+## 0.1.257 (2026-11-24)
+
+### Added
+
+- Canvas: d-Orbital Splitting diagrams and inorganic reference tables. ([#721](https://github.com/nathanohare/Chemweave/pull/721))
+
+### Changed
+
+- SI Project: projects open and save as one .chemsi file, with AutoSave, crash recovery and File ▸ Convert SI Project Folder. ([#717](https://github.com/nathanohare/Chemweave/pull/717))
+- Canvas: the Orbital window's Pointing box is now a plain Rotation box, and both phase colors can be picked. ([#719](https://github.com/nathanohare/Chemweave/pull/719))
+- Canvas: MO diagrams are placed and edited on the page, with ready-made molecules and electron counts. ([#721](https://github.com/nathanohare/Chemweave/pull/721))
+- Interface: clicking outside a window closes it, asking first if something changed. ([#733](https://github.com/nathanohare/Chemweave/pull/733))
+
+### Fixed
+
+- Interface: drop-down lists and right-click menus show over windows instead of under them. ([#718](https://github.com/nathanohare/Chemweave/pull/718))
+- Desktop app: the title bar stays usable and windows stay on the screen while a window is open. ([#732](https://github.com/nathanohare/Chemweave/pull/732))
+
+### Under the hood
+
+- Checks that pop-ups show over windows. ([#720](https://github.com/nathanohare/Chemweave/pull/720))
+- Word, PowerPoint and Excel sampler files with an ECMA-376 schema check. ([#722](https://github.com/nathanohare/Chemweave/pull/722))
+- Tests are type-checked for duplicate, missing or misspelled names. ([#723](https://github.com/nathanohare/Chemweave/pull/723))
+
+## 0.1.256 (2026-11-24)
+
+### Added
+
+- Files: ChemDraw TLC plates and spectra in CDXML files are now shown. ([#713](https://github.com/nathanohare/Chemweave/pull/713))
+
+### Fixed
+
+- Files: CDXML tables keep dashed and bold borders, saving the same file twice gives the same file, and CDX files keep 48 more properties. ([#714](https://github.com/nathanohare/Chemweave/pull/714))
+- Files: spectra with more than about 125,000 points and very large drawings no longer fail to read or save. ([#715](https://github.com/nathanohare/Chemweave/pull/715))
+
+### Under the hood
+
+- A CDXML sampler file covering every object and property. ([#713](https://github.com/nathanohare/Chemweave/pull/713))
+
+## 0.1.255 (2026-11-24)
+
+### Added
+
+- Canvas: Show Reaction Roles shows every step's roles, with quick fixes by click, right-click or Link Steps in Order. ([#706](https://github.com/nathanohare/Chemweave/pull/706))
+
+### Fixed
+
+- Canvas: a Results line stays clear of its arrow when there is no text below, with a settable minimum gap. ([#704](https://github.com/nathanohare/Chemweave/pull/704))
+- Canvas: each reaction arrow is read as its own step, so redrawn ChemDraw schemes get correct roles. ([#706](https://github.com/nathanohare/Chemweave/pull/706))
+
+### Under the hood
+
+- Windows signing retries when the signing service refuses a request. ([#705](https://github.com/nathanohare/Chemweave/pull/705))
+- Build workflows are tried on their pull requests, workflows are linted and outside-service calls are retried. ([#708](https://github.com/nathanohare/Chemweave/pull/708))
+- Tighter speed checks, a redraw timing check for big drawings, and desktop builds signed only on main. ([#709](https://github.com/nathanohare/Chemweave/pull/709))
+- A spreadsheet test checks relationship lines as plain text. ([#710](https://github.com/nathanohare/Chemweave/pull/710))
+- The developer guide says to run CodeQL on a fix's branch before merging. ([#711](https://github.com/nathanohare/Chemweave/pull/711))
+
+## 0.1.244 (2026-11-24)
+
+### Added
+
+- SI Project: Synchronous Scrolling in the Live Preview makes the SI page follow as you scroll. ([#701](https://github.com/nathanohare/Chemweave/pull/701))
+- SI Project: Position and Wrap Text for compound structures and figures, with text wrapping beside structures by default. ([#702](https://github.com/nathanohare/Chemweave/pull/702))
+
+### Fixed
+
+- SI Project: the Live Preview no longer flickers when hovering between lines of a paragraph. ([#700](https://github.com/nathanohare/Chemweave/pull/700))
+
+### Under the hood
+
+- The web version deploys in its own build step. ([#699](https://github.com/nathanohare/Chemweave/pull/699))
+
+## 0.1.243 (2026-11-23)
+
+### Added
+
+- SI Project: resting the mouse on a compound's ID in the text shows its name and structure. ([#696](https://github.com/nathanohare/Chemweave/pull/696))
+- SI Project: the Live Preview shows the whole SI and can be typed into as in Word, with a Word snapshot and flags shown as comments. ([#697](https://github.com/nathanohare/Chemweave/pull/697))
+
+### Fixed
+
+- SI Project: pasting a drawing into section text makes a figure, Undo works in the structure window, and redrawn figures keep their own scale. ([#694](https://github.com/nathanohare/Chemweave/pull/694))
+
+### Under the hood
+
+- Cleared seven code scanning alerts in checks, the wiki build and Gaussian reading. ([#695](https://github.com/nathanohare/Chemweave/pull/695))
+
+## 0.1.242 (2026-11-23)
+
+### Added
+
+- Canvas: Raise Charge Digits (Fe₃⁺ to Fe³⁺), a setting for wedges without a chiral flag, and copied reaction schemes as reaction SMILES. ([#693](https://github.com/nathanohare/Chemweave/pull/693))
+
+### Fixed
+
+- Files: bonded labels are written as drawn, and RXN files from other programs keep their layout. ([#693](https://github.com/nathanohare/Chemweave/pull/693))
+
+## 0.1.241 (2026-11-23)
+
+### Added
+
+- Slides: a setting to scroll between slides, with slides scrolling only to their edges. ([#688](https://github.com/nathanohare/Chemweave/pull/688))
+- SI Project: every project gets a Spectra section, exported PDF and Word files have working links, and salts can print their ion as [M−Br]⁺. ([#690](https://github.com/nathanohare/Chemweave/pull/690))
+- Interface: Paste ▾ on every mode's Home tab, a Picture Format tab in Document, and rich text in the TLC Plate, Gel and Diagram windows. ([#691](https://github.com/nathanohare/Chemweave/pull/691))
+- Spreadsheet: chart titles take bold and italic, Excel notes keep rich text, and undo works inside a cell being typed in. ([#691](https://github.com/nathanohare/Chemweave/pull/691))
+
+### Changed
+
+- SI Project: a resizable, foldable tree, live preview that follows every edit, full-width pages, dashboard columns, cover spacing, contents switches and compile progress. ([#689](https://github.com/nathanohare/Chemweave/pull/689))
+
+### Fixed
+
+- Document and Slides: clicks no longer make the view jump, slides switch without flicker and open fitted to the window. ([#688](https://github.com/nathanohare/Chemweave/pull/688))
+
+## 0.1.240 (2026-11-22)
+
+### Added
+
+- Slides: canvas slides glide back to the previous keyframe in a slide show, and View ▸ Gridlines and snapping work on canvas slides. ([#659](https://github.com/nathanohare/Chemweave/pull/659))
+- Spreadsheet: template cards show the real first sheet, template columns get number formats from their units, and SMILES are drawn as structures in cells. ([#660](https://github.com/nathanohare/Chemweave/pull/660))
+- Document: Show/Hide ¶ (Ctrl+Shift+8) shows spaces, tabs and paragraph marks, and Insert ▸ Cover Page is a picture gallery. ([#663](https://github.com/nathanohare/Chemweave/pull/663))
+- Document: Make Editable turns a pasted picture of a structure or scheme into an editable drawing, with a Compare window and a new Picture Format tab. ([#664](https://github.com/nathanohare/Chemweave/pull/664))
+- Document: double-click a header or footer to edit it on the page, with a Header & Footer ribbon tab, and hide the white space between pages. ([#666](https://github.com/nathanohare/Chemweave/pull/666))
+- Slides: Ctrl+Z and Ctrl+Y work inside Edit Layouts. ([#671](https://github.com/nathanohare/Chemweave/pull/671))
+- Slides: View ▸ Slide Master opens a PowerPoint-style master view, layout items are locked on slides, and a References placeholder lists citations. ([#672](https://github.com/nathanohare/Chemweave/pull/672))
+- Document: Convert to Figure replaces a picture Make Editable can't read with an empty figure beside the original, to draw the structure by hand. ([#678](https://github.com/nathanohare/Chemweave/pull/678))
+- SI Project: add files to Store additional files and folders by Insert, drag or paste, and New Section makes X-ray structure sections. ([#681](https://github.com/nathanohare/Chemweave/pull/681))
+
+### Changed
+
+- Canvas: tilt handles show only while a Perspective tool is in use. ([#659](https://github.com/nathanohare/Chemweave/pull/659))
+- Document: New Document cards show the template's first page as it prints. ([#660](https://github.com/nathanohare/Chemweave/pull/660))
+- Slides: text boxes show PowerPoint's round handles and a move border, including when rotated, with no second box while typing. ([#662](https://github.com/nathanohare/Chemweave/pull/662))
+- Interface: the ribbon runs the full width of the window in every mode. ([#663](https://github.com/nathanohare/Chemweave/pull/663))
+- Interface: one Font group in every mode, greyed commands say why, menus grouped as in Office, and more readable Dark Gray text. ([#680](https://github.com/nathanohare/Chemweave/pull/680))
+- Interface: every known wording and accessibility problem is fixed, including real subscripts in formulas such as CO₂Et and PPh₃. ([#684](https://github.com/nathanohare/Chemweave/pull/684))
+
+### Fixed
+
+- Document: Borders is a real split button, Line Spacing is its normal height, the Styles launcher opens the Styles pane and Margins pictures are drawn correctly. ([#661](https://github.com/nathanohare/Chemweave/pull/661))
+- Help: the built-in User Guide finds the Libraries sections when searching. ([#667](https://github.com/nathanohare/Chemweave/pull/667))
+- Slides: a text box's rotate stem no longer crosses its top handle. ([#668](https://github.com/nathanohare/Chemweave/pull/668))
+- Document: resizing, inserting text boxes and notes, and page breaks each undo in one step, and undoing a delete keeps the drawing order. ([#671](https://github.com/nathanohare/Chemweave/pull/671))
+- SI Project: correct automatic table and figure labels, pasting a drawing into section text, editing caption lines, shorter duplicate-ID warnings and NMR signal counts. ([#675](https://github.com/nathanohare/Chemweave/pull/675))
+- Canvas: diagrams drawn from data keep bold, italic and color set on their labels when redrawn, and Format Painter, the Style panel and Action Settings handle every diagram kind. ([#676](https://github.com/nathanohare/Chemweave/pull/676))
+- Canvas: the chemistry engine recovers from crashes, very large structures no longer hang it, and results stay with the drawing they started on. ([#677](https://github.com/nathanohare/Chemweave/pull/677))
+- Files: Word, PowerPoint and Excel files keep embedded objects, styles, formatting and settings the app does not change, and copied formula text agrees everywhere. ([#679](https://github.com/nathanohare/Chemweave/pull/679))
+- Files: MOL, SDF, RXN and other exchange files and the clipboard keep R-groups, abbreviations, charges, dative bonds, enhanced stereo and chiral flags. ([#682](https://github.com/nathanohare/Chemweave/pull/682))
+- Files: settings ChemDraw has no place for, and links between a slide's parts, are kept through CDXML and PowerPoint, and remaining undo problems are fixed. ([#685](https://github.com/nathanohare/Chemweave/pull/685))
+- Files: large Gaussian logs open as fast as before post-HF energies were added. ([#687](https://github.com/nathanohare/Chemweave/pull/687))
+
+### Under the hood
+
+- The GitHub wiki is built automatically from the user guide. ([#665](https://github.com/nathanohare/Chemweave/pull/665))
+- The README's user guide links point to the wiki. ([#667](https://github.com/nathanohare/Chemweave/pull/667))
+- The user guide's command names, Settings table and spelling are corrected. ([#669](https://github.com/nathanohare/Chemweave/pull/669))
+- The user guide's Reactions and schemes sections have their own headings, and the wiki's A to Z list is fuller. ([#670](https://github.com/nathanohare/Chemweave/pull/670))
+- The user guide covers the current window, missing Design, Presentation and Document features, shortcut tables and new pictures. ([#673](https://github.com/nathanohare/Chemweave/pull/673))
+- The user guide gains an SI Project page and updated Windows install steps for the signed app. ([#674](https://github.com/nathanohare/Chemweave/pull/674))
+- A UI style guide, a wording check, a pull request template and round-trip, undo, accessibility and speed checks. ([#683](https://github.com/nathanohare/Chemweave/pull/683))
+
+## 0.1.239 (2026-11-21)
+
+### Fixed
+
+- Slides: layouts given title slide colors no longer draw a stray template bar across the slide. ([#658](https://github.com/nathanohare/Chemweave/pull/658))
+
+## 0.1.238 (2026-11-21)
+
+### Fixed
+
+- Files: figures in Word documents no longer overlap the text around them, and raised or lowered text makes its line taller as in Word. ([#657](https://github.com/nathanohare/Chemweave/pull/657))
+
+## 0.1.237 (2026-11-20)
+
+### Changed
+
+- Files: Word documents open with Word's line heights, line breaks, justified spacing and table row heights, so pages line up much more closely. ([#656](https://github.com/nathanohare/Chemweave/pull/656))
+
+## 0.1.236 (2026-11-20)
+
+### Under the hood
+
+- Cleared four code scanning alerts in formula matching, SI reading and Word writing. ([#655](https://github.com/nathanohare/Chemweave/pull/655))
+
+## 0.1.235 (2026-11-20)
+
+### Changed
+
+- Files: Word documents open with bold list numbers, kerning, hyphenation of chemical names, embedded fonts and header and footer placement as in Word. ([#654](https://github.com/nathanohare/Chemweave/pull/654))
+
+## 0.1.234 (2026-11-20)
+
+### Changed
+
+- Files: Word documents use matching stand-ins for Calibri and Cambria, keep the file's own and embedded fonts, and keep the contents' look. ([#653](https://github.com/nathanohare/Chemweave/pull/653))
+
+## 0.1.233 (2026-11-20)
+
+### Changed
+
+- Files: Word documents open closer to how Word shows them, including EMF+ pictures, grouped pictures, Word's own numbering, live contents and table cell margins. ([#652](https://github.com/nathanohare/Chemweave/pull/652))
+
+## 0.1.232 (2026-11-20)
+
+### Added
+
+- SI Project: open and edit Chem SI Assistant projects in their own tab, with a tree of sections and compounds, compound pages, ID tables and field editors. ([#632](https://github.com/nathanohare/Chemweave/pull/632))
+
+### Under the hood
+
+- The iPad build uses the newest released Xcode. ([#651](https://github.com/nathanohare/Chemweave/pull/651))
+
+## 0.1.230 (2026-11-20)
+
+### Under the hood
+
+- The feedback relay keeps error details in its log instead of sending them back. ([#650](https://github.com/nathanohare/Chemweave/pull/650))
+
+## 0.1.229 (2026-11-19)
+
+### Fixed
+
+- Files: exported pictures measure Times New Roman and other fonts with their own widths, so caption text no longer spreads apart. ([#649](https://github.com/nathanohare/Chemweave/pull/649))
+
+## 0.1.228 (2026-11-18)
+
+### Fixed
+
+- Canvas: a drawn counterion grouped with its ion counts as one salt in the Analysis panel. ([#647](https://github.com/nathanohare/Chemweave/pull/647))
+
+## 0.1.227 (2026-11-18)
+
+### Added
+
+- Canvas: focal points mark the atom, bond or ring center that Align, Distribute, Arrange and Clean Up line structures up on. ([#636](https://github.com/nathanohare/Chemweave/pull/636))
+- Canvas: the drawing style sets a default font, size, color, side and gap for ID labels and linked captions, and Link Text to Structure applies it. ([#637](https://github.com/nathanohare/Chemweave/pull/637))
+- Canvas: 3-D Rotation opens a live-preview window, selected structures get tilt handles, and Perspective tools are on the Arrange tab and toolboxes. ([#639](https://github.com/nathanohare/Chemweave/pull/639))
+- Canvas: reaction arrows get text alignment, a Results line, Reaction, Mechanism and Plain arrow types, smarter role detection and Smart Clean (Ctrl+Shift+K). ([#641](https://github.com/nathanohare/Chemweave/pull/641))
+- Slides and Design: focal points with hover preview, Distribute options on the ribbon and focal-point Align commands. ([#643](https://github.com/nathanohare/Chemweave/pull/643))
+- Canvas: Smart Schemes can branch (divergent and convergent routes) with a new Tree layout, and the species list is faster to type into. ([#644](https://github.com/nathanohare/Chemweave/pull/644))
+
+### Changed
+
+- Canvas: setting a linked caption to Center moves it back to the middle of its structure. ([#635](https://github.com/nathanohare/Chemweave/pull/635))
+- Canvas: Smart Scheme and catalytic cycles are one tool with a gallery of layouts and ready-made cycles, cycles of any number of joined loops and off-cycle species. ([#638](https://github.com/nathanohare/Chemweave/pull/638))
+- Canvas: Newman projections use textbook angles and labels that stay on their bonds, with a wedged sawhorse drawing and a new Newman window and energy chart layout. ([#640](https://github.com/nathanohare/Chemweave/pull/640))
+- Interface: the side panel has one header row with section tabs that can be stacked, folded and reordered. ([#642](https://github.com/nathanohare/Chemweave/pull/642))
+
+### Removed
+
+- Canvas: the separate Catalytic Cycle command and its table window are removed. ([#638](https://github.com/nathanohare/Chemweave/pull/638))
+
+## 0.1.226 (2026-11-17)
+
+### Changed
+
+- Interface: one status bar layout in every mode, dialogs that keep their buttons in view, tidier Settings, ribbons and right-click menus. ([#633](https://github.com/nathanohare/Chemweave/pull/633))
+- Canvas: a compact two-column Drawing Tools toolbox with fly-outs for bond variants, and a floating side panel. ([#633](https://github.com/nathanohare/Chemweave/pull/633))
+
+## 0.1.225 (2026-11-16)
+
+### Changed
+
+- Desktop app: a new app icon, an interlaced hexagon on a deep teal tile. ([#634](https://github.com/nathanohare/Chemweave/pull/634))
+
+## 0.1.224 (2026-11-16)
+
+### Changed
+
+- Interface: about 1,000 tooltips, messages, labels and user guide texts are reworded to be clearer, shorter and consistent, with one menu path style. ([#631](https://github.com/nathanohare/Chemweave/pull/631))
+
+## 0.1.223 (2026-11-16)
+
+### Changed
+
+- Knowledge Base: the pKa table shows the acidic H in red on its own bond, and table columns can be moved and resized. ([#630](https://github.com/nathanohare/Chemweave/pull/630))
+
+## 0.1.222 (2026-11-16)
+
+### Added
+
+- Knowledge Base: a Key pKa Values table of 121 compounds in water and DMSO, each with its acidic H drawn and a cited source. ([#629](https://github.com/nathanohare/Chemweave/pull/629))
+- Knowledge Base: tables can group rows under foldable headings with Collapse All and Expand All. ([#629](https://github.com/nathanohare/Chemweave/pull/629))
+
+## 0.1.221 (2026-11-16)
+
+### Fixed
+
+- Canvas: numbered R groups, MTPA and ChemDraw's 1.5 bonds no longer give false valence warnings, and warning tooltips are shorter. ([#626](https://github.com/nathanohare/Chemweave/pull/626))
+
+## 0.1.220 (2026-11-16)
+
+### Added
+
+- Slides: the status bar has PowerPoint-style view buttons (Normal, Slide Sorter, Reading View, Slide Show) and a zoom slider. ([#628](https://github.com/nathanohare/Chemweave/pull/628))
+
+## 0.1.219 (2026-11-16)
+
+### Fixed
+
+- Knowledge Base: the structure card beside a compound name no longer stays stuck over the table. ([#625](https://github.com/nathanohare/Chemweave/pull/625))
+
+## 0.1.218 (2026-11-16)
+
+### Fixed
+
+- Slides: the ribbon refits when the Keyframes group appears on a canvas slide, so groups no longer run off the window's edge. ([#627](https://github.com/nathanohare/Chemweave/pull/627))
+
+## 0.1.217 (2026-11-16)
+
+### Fixed
+
+- Canvas: the Select tool's hints beside the pointer are hidden while panning. ([#624](https://github.com/nathanohare/Chemweave/pull/624))
+
+## 0.1.216 (2026-11-08)
+
+### Changed
+
+- Help: links, update checks and feedback point to the renamed Chemweave repository and web address. ([#606](https://github.com/nathanohare/Chemweave/pull/606))
+
+### Fixed
+
+- Files: very large structures and pictures saved in PowerPoint are no longer cut short, and slide text line spacing, theme colors and picture placeholders match PowerPoint. ([#615](https://github.com/nathanohare/Chemweave/pull/615))
+- Files: Excel workbooks keep their row heights, Power Query refresh and charts after a save, and the notice about values in cells counts only pictures. ([#616](https://github.com/nathanohare/Chemweave/pull/616))
+- Files: Word documents keep list start numbers, fields in headers and footers, comments, the Table Grid style and glow effects when saved. ([#617](https://github.com/nathanohare/Chemweave/pull/617))
+
+## 0.1.215 (2026-11-08)
+
+### Fixed
+
+- Files: ChemDraw objects in PowerPoint carry their own picture, so they open at the right size instead of as an empty frame. ([#622](https://github.com/nathanohare/Chemweave/pull/622))
+
+## 0.1.214 (2026-11-08)
+
+### Fixed
+
+- Files: replies to comments in a Word document show as threaded replies in Word 365. ([#621](https://github.com/nathanohare/Chemweave/pull/621))
+
+## 0.1.213 (2026-11-08)
+
+### Fixed
+
+- Files: ChemDraw objects saved in PowerPoint and Word open in the ChemDraw installed on the computer. ([#620](https://github.com/nathanohare/Chemweave/pull/620))
+- Canvas: energy diagrams get more room, ion charges and neater bonds to labels, and Save, Open and Print shortcuts work while typing speaker notes. ([#620](https://github.com/nathanohare/Chemweave/pull/620))
+
+## 0.1.212 (2026-11-08)
+
+### Fixed
+
+- Files: rows that Excel sized to fit keep their height when the workbook is saved here and opened in Excel again. ([#619](https://github.com/nathanohare/Chemweave/pull/619))
+
+## 0.1.211 (2026-11-08)
+
+### Fixed
+
+- Files: re-saving a CDXML file from an older version gives atoms and bonds their drawing order, so ChemDraw no longer draws them at the very back. ([#609](https://github.com/nathanohare/Chemweave/pull/609))
+
+## 0.1.210 (2026-11-08)
+
+### Fixed
+
+- Files: brings the PowerPoint, Excel and Word saving fixes for long tags, line spacing, row heights, list numbering and header fields to the main release. ([#618](https://github.com/nathanohare/Chemweave/pull/618))
+
+## 0.1.209 (2026-11-08)
+
+### Fixed
+
+- Canvas: fixes to energy diagrams, ring SMILES in sheet cells, copying a diagram picked by its frame, cut-off turned axis titles in pictures and printing to a file printer. ([#614](https://github.com/nathanohare/Chemweave/pull/614))
+
+## 0.1.208 (2026-11-08)
+
+### Added
+
+- Slides: speaker notes take bold, italic, underline, strikethrough and bullets, saved to PowerPoint and shown in Presenter View. ([#613](https://github.com/nathanohare/Chemweave/pull/613))
+
+## 0.1.207 (2026-11-08)
+
+### Fixed
+
+- Files: a PowerPoint box or oval with text typed in it comes in and saves back as one shape, and Wingdings bullets are saved in Wingdings. ([#612](https://github.com/nathanohare/Chemweave/pull/612))
+
+## 0.1.206 (2026-11-08)
+
+### Fixed
+
+- Settings: Save structures as ChemDraw objects for PowerPoint takes effect without restarting the app. ([#611](https://github.com/nathanohare/Chemweave/pull/611))
+
+## 0.1.205 (2026-11-08)
+
+### Fixed
+
+- Files: a comment on text in a Word table cell is saved once, so Word opens the file without an unreadable-content error. ([#610](https://github.com/nathanohare/Chemweave/pull/610))
+
+## 0.1.204 (2026-11-08)
+
+### Added
+
+- Help: Help ▸ Send Feedback can send a report without a GitHub account, with a choice of public or private and an optional reply email and picture. ([#608](https://github.com/nathanohare/Chemweave/pull/608))
+
+## 0.1.203 (2026-11-08)
+
+### Under the hood
+
+- Cleared a code scanning alert in the analysis label. ([#607](https://github.com/nathanohare/Chemweave/pull/607))
+
+## 0.1.202 (2026-11-08)
+
+### Under the hood
+
+- Cleared two code scanning alerts in icon switching and the analysis label. ([#605](https://github.com/nathanohare/Chemweave/pull/605))
+
+## 0.1.201 (2026-11-08)
+
+### Added
+
+- Canvas: atom labels and other text can mix formatting within one label. ([#583](https://github.com/nathanohare/Chemweave/pull/583))
+- Design: a template categories window, 113 templates and refined glassware drawings. ([#588](https://github.com/nathanohare/Chemweave/pull/588))
+- Settings: magnifiers on distance settings in the arrow and scheme previews. ([#591](https://github.com/nathanohare/Chemweave/pull/591))
+- Interface: the template window opens over new files, with more document and spreadsheet templates and 30 more slide themes. ([#593](https://github.com/nathanohare/Chemweave/pull/593))
+- Canvas: customize the Analysis panel in place or in Settings ▸ Analysis, with bench values and lab calculations. ([#594](https://github.com/nathanohare/Chemweave/pull/594))
+- Settings: separate settings for text below arrows, allowed ranges, and magnifiers on structure previews. ([#595](https://github.com/nathanohare/Chemweave/pull/595))
+- Help: Help ▸ Support Chemweave and a GitHub Sponsors button. ([#602](https://github.com/nathanohare/Chemweave/pull/602))
+
+### Changed
+
+- Interface: clearer wording for the items in the New menu. ([#585](https://github.com/nathanohare/Chemweave/pull/585))
+- Canvas: the Analysis panel shows the name after the formula and an ion list in the m/z row, drops SMILES, and the Lab Calculator is on the ribbon. ([#586](https://github.com/nathanohare/Chemweave/pull/586))
+- Interface: a new title bar, a ribbon that fits the window, a Problems box in every mode and padlocks on toolboxes. ([#589](https://github.com/nathanohare/Chemweave/pull/589))
+- Canvas: smoother bond joins, a cleaner selection highlight and a tighter selection box around arrows. ([#590](https://github.com/nathanohare/Chemweave/pull/590))
+- Design: New Design opens in the shared template window. ([#596](https://github.com/nathanohare/Chemweave/pull/596))
+- Canvas: the name from the Analysis panel attaches as a descriptor line, replacing the Name caption button. ([#597](https://github.com/nathanohare/Chemweave/pull/597))
+- Interface: a new icon set, with the Classic icons still available in Settings. ([#598](https://github.com/nathanohare/Chemweave/pull/598))
+- Interface: more redrawn icons. ([#599](https://github.com/nathanohare/Chemweave/pull/599))
+- The app is renamed from Chem Illustrator to Chemweave; old files, settings and installs keep working. ([#600](https://github.com/nathanohare/Chemweave/pull/600))
+- Knowledge Base: safety data is looked up by PubChem compound, and CAS number columns are removed; typing a CAS number in search still works. ([#600](https://github.com/nathanohare/Chemweave/pull/600))
+- Interface: redrawn icons for labels, homolysis arrows, shape fill and 3-D models. ([#601](https://github.com/nathanohare/Chemweave/pull/601))
+
+### Fixed
+
+- Design: date ranges such as "3 – 7 Mar 2026" get a bar in timelines, and a treemap box drills in on a single click. ([#581](https://github.com/nathanohare/Chemweave/pull/581))
+- Interface: a folded ribbon group no longer loses its icon after groups are rearranged. ([#584](https://github.com/nathanohare/Chemweave/pull/584))
+- Settings: a round of fixes to layout, wording and previews. ([#587](https://github.com/nathanohare/Chemweave/pull/587))
+- Canvas: bold bonds join without notches in reaction animations. ([#592](https://github.com/nathanohare/Chemweave/pull/592))
+
+### Removed
+
+- Canvas: Chain Ends and Hydrogens taken off the toolboxes. ([#599](https://github.com/nathanohare/Chemweave/pull/599))
+- Web version: the Freeform pen is left out of the web version. ([#603](https://github.com/nathanohare/Chemweave/pull/603))
+
+### Under the hood
+
+- Diagram, timeline, Sankey, treemap and decomposition tree code rewritten, with no change to the look or saved files. ([#581](https://github.com/nathanohare/Chemweave/pull/581))
+
+## 0.1.200 (2026-11-06)
+
+### Added
+
+- Canvas: Animate Reaction has a Whole Scheme style, π-only coloring and colors for breaking and forming bonds. ([#566](https://github.com/nathanohare/Chemweave/pull/566))
+- Canvas: MO diagrams get rich-text orbital names, Autofill, electron arrows, mixing pictures and Fit Width. ([#568](https://github.com/nathanohare/Chemweave/pull/568))
+- Canvas: drag TLC spots to change their Rf, lock spots in place, and edit them in a reworked spots table. ([#569](https://github.com/nathanohare/Chemweave/pull/569))
+- Canvas: catalytic cycle arrows stay on one smooth path, and a Clean Up Cycle command tidies them. ([#571](https://github.com/nathanohare/Chemweave/pull/571))
+- Canvas: crystal structures get an atom list and automatic label placement and are placed as one live picture, and they can be copied as SVG. ([#572](https://github.com/nathanohare/Chemweave/pull/572))
+- Canvas: Space selects the whole molecule and Tab moves to the next one; the Join hint shows only across molecules. ([#576](https://github.com/nathanohare/Chemweave/pull/576))
+
+### Changed
+
+- Interface: the New dialog has icons and colors for each mode, with Open at the bottom left. ([#570](https://github.com/nathanohare/Chemweave/pull/570))
+- Interface: status bar hints follow the current tool, selection and drag. ([#574](https://github.com/nathanohare/Chemweave/pull/574))
+- Canvas: the mode starts on the Select (marquee) tool. ([#578](https://github.com/nathanohare/Chemweave/pull/578))
+
+### Fixed
+
+- Canvas: the three-line Analysis group is back on the full-size ribbon. ([#558](https://github.com/nathanohare/Chemweave/pull/558))
+- Canvas: an element symbol typed on its own with the Text tool becomes a real atom label. ([#559](https://github.com/nathanohare/Chemweave/pull/559))
+- Canvas: several bugs in editing arrows, bonds and orbitals. ([#560](https://github.com/nathanohare/Chemweave/pull/560))
+- Canvas: Newman projection labels on drawn H atoms are fixed, and new diagrams are placed in view. ([#561](https://github.com/nathanohare/Chemweave/pull/561))
+- Canvas: reaction animations start from every starting material, left to right. ([#562](https://github.com/nathanohare/Chemweave/pull/562))
+- Canvas: the My Templates "+" button and Settings ▸ Drawing work and look as they should. ([#564](https://github.com/nathanohare/Chemweave/pull/564))
+- Canvas: fixes to arrows, the stereo toolbox, bracket pairs and the previews in Settings. ([#565](https://github.com/nathanohare/Chemweave/pull/565))
+- 3-D Model: salts with a counterion and conformers with missing energies now work. ([#577](https://github.com/nathanohare/Chemweave/pull/577))
+
+### Removed
+
+- Canvas: the ribbon's contextual tabs. ([#563](https://github.com/nathanohare/Chemweave/pull/563))
+
+## 0.1.199 (2026-11-06)
+
+### Under the hood
+
+- Cleared three code scanning alerts in tests and file reading. ([#580](https://github.com/nathanohare/Chemweave/pull/580))
+
+## 0.1.198 (2026-11-05)
+
+### Fixed
+
+- Canvas: a label tied to a structure, such as a compound number, stays with its own structure when the file is opened again. ([#575](https://github.com/nathanohare/Chemweave/pull/575))
+
+## 0.1.197 (2026-11-05)
+
+### Changed
+
+- Interface: Dark Gray shows the selected ribbon tab, title bar and status bar with readable contrast, and narrow windows fold the ribbon and file tabs more cleanly. ([#557](https://github.com/nathanohare/Chemweave/pull/557))
+
+### Fixed
+
+- Spreadsheet: the Page Layout tab has its Page Setup group again (Margins, Orientation, Size, Print Area, Print Titles). ([#557](https://github.com/nathanohare/Chemweave/pull/557))
+
+## 0.1.196 (2026-11-05)
+
+### Changed
+
+- Interface: tooltips, info tips and messages are rewritten to be clearer and more standard. ([#555](https://github.com/nathanohare/Chemweave/pull/555))
+
+## 0.1.195 (2026-11-05)
+
+### Added
+
+- Files (Word, PowerPoint): choose to save structures as ChemDraw objects or as pictures. ([#545](https://github.com/nathanohare/Chemweave/pull/545))
+- Canvas: atom labels can have their own font and size, structure by structure. ([#552](https://github.com/nathanohare/Chemweave/pull/552))
+
+### Changed
+
+- Canvas: bond gaps, double bond spacing and double bond side match ChemDraw. ([#549](https://github.com/nathanohare/Chemweave/pull/549))
+
+### Fixed
+
+- Files (Word, Excel): tracked moves, comments in table cells, soft hyphens and Excel row heights are handled correctly. ([#551](https://github.com/nathanohare/Chemweave/pull/551))
+- Files (Word): line breaks, kept structure pictures, cropped and recolored pictures, and structures in files saved by LibreOffice are handled correctly. ([#553](https://github.com/nathanohare/Chemweave/pull/553))
+
+### Under the hood
+
+- NMR prediction taken out of test builds too, so they match the released app. ([#550](https://github.com/nathanohare/Chemweave/pull/550))
+
+## 0.1.194 (2026-11-05)
+
+### Removed
+
+- NMR: NMR prediction, spectra, Check Data and NMR data files are taken out of the app while the predictor is re-evaluated. ([#548](https://github.com/nathanohare/Chemweave/pull/548))
+
+## 0.1.193 (2026-11-05)
+
+### Fixed
+
+- NMR: Check Data no longer fails in the Spectrum window when the predicted rows change after a check. ([#547](https://github.com/nathanohare/Chemweave/pull/547))
+
+## 0.1.192 (2026-11-05)
+
+### Added
+
+- Files (Word): on open, choose whether to keep EndNote, Mendeley and Zotero bibliographies as Word had them. ([#535](https://github.com/nathanohare/Chemweave/pull/535))
+
+### Fixed
+
+- Files (Word, PowerPoint, Excel): Strict Open XML files, UTF-16 text, password-protected files, EndNote citations, placeholder pictures, transparency and Excel subscripts are handled correctly. ([#533](https://github.com/nathanohare/Chemweave/pull/533))
+- Files (Excel): saving keeps 1904 dates, external links, legacy array formulas and moved rows intact. ([#534](https://github.com/nathanohare/Chemweave/pull/534))
+- Files (PowerPoint): opened decks keep template artwork, stacking order, groups, structure pictures and text. ([#538](https://github.com/nathanohare/Chemweave/pull/538))
+- Files (Word): tables and floating pictures keep their row heights, widths, cell styles, floating positions and wrap distances. ([#539](https://github.com/nathanohare/Chemweave/pull/539))
+- Files (Word, PowerPoint, Excel): saving keeps structure tags, Excel features, file properties, themes and templates. ([#540](https://github.com/nathanohare/Chemweave/pull/540))
+- Files (Word): saving keeps fields, hidden text, list numbering, comments, building blocks and proofing settings. ([#541](https://github.com/nathanohare/Chemweave/pull/541))
+- Files (Excel): saving keeps cell formats, the Normal style, named styles, row heights and chart positions. ([#542](https://github.com/nathanohare/Chemweave/pull/542))
+- Files (Excel, PowerPoint): newer Excel functions, the Office default theme and more file types in Reuse Slides are handled. ([#543](https://github.com/nathanohare/Chemweave/pull/543))
+
+## 0.1.191 (2026-11-05)
+
+### Added
+
+- NMR: predicted ¹H spectra with coupling constants and exact spin simulation. ([#487](https://github.com/nathanohare/Chemweave/pull/487))
+- NMR: Accurate mode simulates up to 12 coupled protons, and Check Data compares a spectrum with a structure. ([#488](https://github.com/nathanohare/Chemweave/pull/488))
+- NMR: Check Data names extra peaks from imported impurity tables. ([#493](https://github.com/nathanohare/Chemweave/pull/493))
+- NMR: Check Data opens JCAMP-DX and zipped Bruker spectra. ([#496](https://github.com/nathanohare/Chemweave/pull/496))
+- NMR: Accurate mode predicts both shifts of diastereotopic CH₂ protons. ([#521](https://github.com/nathanohare/Chemweave/pull/521))
+
+### Changed
+
+- NMR: OH, NH and SH shifts are left out of the prediction. ([#500](https://github.com/nathanohare/Chemweave/pull/500))
+- NMR: shift predictions use networks retrained on checked reference data. ([#516](https://github.com/nathanohare/Chemweave/pull/516))
+- NMR: Accurate spectra use Karplus couplings from 3-D conformers. ([#517](https://github.com/nathanohare/Chemweave/pull/517))
+- NMR: shift predictions use networks trained with NMRexp peak lists. ([#518](https://github.com/nathanohare/Chemweave/pull/518))
+
+## 0.1.190 (2026-11-05)
+
+### Added
+
+- Knowledge Base: Murov solvent table, a solvent miscibility chart, and Acids and Bases. ([#529](https://github.com/nathanohare/Chemweave/pull/529))
+- Canvas: orbitals can be changed after they are placed, and a single-lobe orbital has its own button. ([#530](https://github.com/nathanohare/Chemweave/pull/530))
+
+### Changed
+
+- Interface: the ribbon has one height in every mode, Canvas Home has Clipboard, Font and Paragraph groups, and the floating toolbox keeps its width. ([#526](https://github.com/nathanohare/Chemweave/pull/526))
+
+### Fixed
+
+- Spreadsheet: a cell's structure box stays white and no longer shows the Document Map, and Insert Structure is readable in the Dark Gray theme. ([#524](https://github.com/nathanohare/Chemweave/pull/524))
+- Canvas: lone pairs and orbitals turn with the atom or bond they sit on. ([#525](https://github.com/nathanohare/Chemweave/pull/525))
+- Canvas: selecting a bond no longer makes the view jump, and guides are kept per canvas. ([#527](https://github.com/nathanohare/Chemweave/pull/527))
+- Settings: settings saved before the Canvas teal color was introduced now show the teal. ([#528](https://github.com/nathanohare/Chemweave/pull/528))
+
+### Removed
+
+- Canvas: the old alignment guides. ([#527](https://github.com/nathanohare/Chemweave/pull/527))
+- Knowledge Base: five little-used tabs removed. ([#529](https://github.com/nathanohare/Chemweave/pull/529))
+
+## 0.1.189 (2026-11-04)
+
+### Fixed
+
+- Canvas: dragging from the cursor in a text box selects text, so Bold, Italic, Font, Size and Color can be applied to it. ([#523](https://github.com/nathanohare/Chemweave/pull/523))
+
+## 0.1.188 (2026-11-04)
+
+### Fixed
+
+- Canvas: the H of a stacked NH label moves to the open side when a structure is rotated or flipped, instead of sitting on its bonds. ([#522](https://github.com/nathanohare/Chemweave/pull/522))
+
+## 0.1.187 (2026-11-03)
+
+### Changed
+
+- Canvas: warning marks are back to a red box. ([#514](https://github.com/nathanohare/Chemweave/pull/514))
+
+### Fixed
+
+- Files (CDXML): custom line widths, dash lengths and placed labels are kept on a new save. ([#513](https://github.com/nathanohare/Chemweave/pull/513))
+- Files (CDXML): filled circles recolored in ChemDraw keep their new color. ([#514](https://github.com/nathanohare/Chemweave/pull/514))
+
+## 0.1.186 (2026-11-03)
+
+### Added
+
+- Canvas: new bond types, and a bond right-click menu organized into groups. ([#490](https://github.com/nathanohare/Chemweave/pull/490))
+- Canvas: radical ion and dagger symbols, lone pair bar, ring-fusion H, shadowed ovals and label alignment options. ([#492](https://github.com/nathanohare/Chemweave/pull/492))
+- Canvas: arrow marks, an arrow right-click menu, elliptical arc arrows and a Freeform pen. ([#495](https://github.com/nathanohare/Chemweave/pull/495))
+- Canvas: stereo labels from ChemDraw are kept, with a warning where the CIP rules give a different answer. ([#509](https://github.com/nathanohare/Chemweave/pull/509))
+- Spreadsheet: bold, italic or underline part of a cell's text. ([#511](https://github.com/nathanohare/Chemweave/pull/511))
+
+### Changed
+
+- Canvas: the side panel no longer shows the Warnings and Analysis panes. ([#458](https://github.com/nathanohare/Chemweave/pull/458))
+- Canvas: symbols and arrow marks are drawn as ChemDraw draws them, and open curves from ChemDraw open as Freeform curves. ([#498](https://github.com/nathanohare/Chemweave/pull/498))
+
+### Fixed
+
+- Copy and paste: frames pasted from ChemDraw keep their line width. ([#452](https://github.com/nathanohare/Chemweave/pull/452))
+- Files (CDX): print settings, bracket usage, per-object styles, orbital and stereo types and atom lists are kept. ([#453](https://github.com/nathanohare/Chemweave/pull/453))
+- Copy and paste: frames keep their own line width when copied to ChemDraw. ([#454](https://github.com/nathanohare/Chemweave/pull/454))
+- Files (CDXML, CDX): saving keeps print settings and margins, repeat groups as ChemDraw listed them, special bond types, dotted lines and non-English characters. ([#455](https://github.com/nathanohare/Chemweave/pull/455))
+- Files (CDXML, CDX): equations and SVG or WebP pictures are saved for ChemDraw as pictures, and formula or bracket links to deleted objects are cleaned up. ([#456](https://github.com/nathanohare/Chemweave/pull/456))
+- Files (CDXML): reading now follows label direction, counter-ion charges, picture order and rotation, and wedge bonds in rings. ([#457](https://github.com/nathanohare/Chemweave/pull/457))
+- Files (CDXML): atom maps are saved as ChemDraw's own map on the reaction step. ([#459](https://github.com/nathanohare/Chemweave/pull/459))
+- Files (CDXML): rotated pictures and label directions are saved the way ChemDraw reads them. ([#460](https://github.com/nathanohare/Chemweave/pull/460))
+- Copy and paste: ChemDraw label expansions (abbreviations) are kept when copied back to ChemDraw. ([#462](https://github.com/nathanohare/Chemweave/pull/462))
+- Copy and paste: Copy Reaction as SMILES reads reagent text written above and below the arrow. ([#463](https://github.com/nathanohare/Chemweave/pull/463))
+- Files (CDXML): saving leaves ChemDraw's nested groups as they were. ([#464](https://github.com/nathanohare/Chemweave/pull/464))
+- Files (CDXML): Chemweave's own page and step information survives a re-save in ChemDraw. ([#465](https://github.com/nathanohare/Chemweave/pull/465))
+- Files (CDXML): nested groups, curves inside structures and aromatic bonds drawn as one line are read correctly. ([#466](https://github.com/nathanohare/Chemweave/pull/466))
+- Copy and paste: nested groups, closed curves and dashed aromatic bonds are kept when copying to ChemDraw. ([#467](https://github.com/nathanohare/Chemweave/pull/467))
+- Files (CDXML): orbital types, plain bracketed groups and ChemDraw's calculated properties are kept. ([#468](https://github.com/nathanohare/Chemweave/pull/468))
+- Copy and paste: orbitals, plain bracketed groups and calculated properties are kept when copying to ChemDraw. ([#469](https://github.com/nathanohare/Chemweave/pull/469))
+- Files (CDXML): arc arrows drawn on an ellipse follow the ellipse. ([#470](https://github.com/nathanohare/Chemweave/pull/470))
+- Copy and paste: arc arrows on an ellipse stay ChemDraw arc arrows when copied. ([#471](https://github.com/nathanohare/Chemweave/pull/471))
+- Files (CDXML): text line starts are read correctly, and carbons written out as labels stay shown. ([#472](https://github.com/nathanohare/Chemweave/pull/472))
+- Files (CDXML): changes made in ChemDraw to shapes, arrows, group labels, rotation and colors now win over the settings Chemweave saved with them. ([#474](https://github.com/nathanohare/Chemweave/pull/474))
+- Copy and paste: copies to ChemDraw record what was written alongside Chemweave's own settings, so later edits in ChemDraw are respected. ([#475](https://github.com/nathanohare/Chemweave/pull/475))
+- Files (CDXML): bonds attach to the right character of a label, lone pairs get the right default and oval shadows the right size. ([#476](https://github.com/nathanohare/Chemweave/pull/476))
+- Canvas: crossed (E or Z) double bonds, radical ion and dagger symbols and oval shadows from ChemDraw are drawn, and bonds meet the label character ChemDraw chose. ([#477](https://github.com/nathanohare/Chemweave/pull/477))
+- Files (CDXML): captions without a stored width are measured, and formula and mass captions refresh when the structure was changed in ChemDraw. ([#477](https://github.com/nathanohare/Chemweave/pull/477))
+- Files (CDXML): stacked labels and poster-size documents from ChemDraw open correctly. ([#478](https://github.com/nathanohare/Chemweave/pull/478))
+- Copy and paste: stacked labels, poster pages and bond attach points stay as they were when copied to ChemDraw. ([#479](https://github.com/nathanohare/Chemweave/pull/479))
+- Files (CDXML): arrowhead notches, hidden charges (Cl instead of Cl⁻) and Arial text runs are read as ChemDraw shows them. ([#480](https://github.com/nathanohare/Chemweave/pull/480))
+- Copy and paste: arrowhead notches, curved-arrow heads and older graphic-only arrows are kept when copying to ChemDraw. ([#481](https://github.com/nathanohare/Chemweave/pull/481))
+- Files (CDXML): arrows in older files that were saved as plain graphics are read as ChemDraw reads them. ([#482](https://github.com/nathanohare/Chemweave/pull/482))
+- Files (CDXML): dashed aromatic bonds and variable line spacing are read as ChemDraw saves them. ([#483](https://github.com/nathanohare/Chemweave/pull/483))
+- Copy and paste: variable caption line spacing is kept, and separate pieces stay in their fragment when copied to ChemDraw. ([#484](https://github.com/nathanohare/Chemweave/pull/484))
+- Files (CDXML): arc arrows keep their ellipse, and curved arrowheads point the way ChemDraw points them. ([#485](https://github.com/nathanohare/Chemweave/pull/485))
+- Copy and paste: elliptical arc arrows stay ChemDraw arc arrows on new saves and copies. ([#486](https://github.com/nathanohare/Chemweave/pull/486))
+- Copy and paste: highlights are kept through CDX, the format ChemDraw uses on the clipboard. ([#489](https://github.com/nathanohare/Chemweave/pull/489))
+- Copy and paste: hollow and wavy wedges, hydrogen and ionic bonds, second-line styles and variable attachments are kept when copying to ChemDraw. ([#491](https://github.com/nathanohare/Chemweave/pull/491))
+- Files (CDXML): the new bond types are read from ChemDraw, and double bonds sit on the same side ChemDraw puts them. ([#494](https://github.com/nathanohare/Chemweave/pull/494))
+- Copy and paste: ring-fusion H, stacked labels, radical ions, lone pair bars, crossed-out arrows, dipole arrows and open curves are kept when copying to ChemDraw. ([#497](https://github.com/nathanohare/Chemweave/pull/497))
+- Files (CDXML): a ChemDraw file is left unchanged when nothing was edited, and grouped arrows are no longer duplicated on save. ([#501](https://github.com/nathanohare/Chemweave/pull/501))
+- Files (CDXML): forced label directions, label sizes, italics, attachment colors and tints are kept on a new save. ([#502](https://github.com/nathanohare/Chemweave/pull/502))
+- Files (CDXML): files record which way their labels ran, in drawing order, so ChemDraw shows them the same way. ([#504](https://github.com/nathanohare/Chemweave/pull/504))
+- Copy and paste: atom number color and weight, faded objects, Symbol-font spaces and stacked line height are kept when copying to ChemDraw. ([#508](https://github.com/nathanohare/Chemweave/pull/508))
+- Copy and paste: labels ChemDraw could not interpret stay as they were, and minus signs keep their own font when copied to ChemDraw. ([#510](https://github.com/nathanohare/Chemweave/pull/510))
+- Files (CDXML): labels with mixed styles and labels set to run left are drawn as ChemDraw draws them. ([#512](https://github.com/nathanohare/Chemweave/pull/512))
+
+### Under the hood
+
+- ChemDraw's own clipboard contents are checked by a test. ([#451](https://github.com/nathanohare/Chemweave/pull/451))
+
+## 0.1.185 (2026-11-03)
+
+### Fixed
+
+- Canvas: the Cloud shape is drawn with rounded bumps instead of a spiky starburst. ([#473](https://github.com/nathanohare/Chemweave/pull/473))
+- Files: compound numbers linked to a structure stay as text when a canvas slide is saved to PowerPoint, keeping their link. ([#473](https://github.com/nathanohare/Chemweave/pull/473))
+
+## 0.1.184 (2026-11-03)
+
+### Fixed
+
+- Files: CDXML files list objects in their drawing order, so ChemDraw shows a structure brought to the front in front of the shapes behind it. ([#461](https://github.com/nathanohare/Chemweave/pull/461))
+
+## 0.1.183 (2026-11-03)
+
+### Added
+
+- Copy and paste: ChemDraw objects pasted from PowerPoint, or found in an opened PowerPoint file, become editable structures. ([#436](https://github.com/nathanohare/Chemweave/pull/436))
+
+### Fixed
+
+- Files (CDXML): bold bond width, hash spacing and bond margin set on single bonds in ChemDraw are kept, and filled rings come through CDX files. ([#435](https://github.com/nathanohare/Chemweave/pull/435))
+- Copy and paste: copying to ChemDraw keeps ring fills, settings on single bonds, bond stacking order and label fonts. ([#437](https://github.com/nathanohare/Chemweave/pull/437))
+- Files (CDXML): ChemDraw drawings open looking the way ChemDraw shows them. ([#438](https://github.com/nathanohare/Chemweave/pull/438))
+- Files (Word, PowerPoint): reagent text inside ChemDraw objects stays text when the file is saved and reopened. ([#439](https://github.com/nathanohare/Chemweave/pull/439))
+- Files (CDXML): ChemDraw's crossing bonds and centered element labels are read correctly. ([#440](https://github.com/nathanohare/Chemweave/pull/440))
+- Copy and paste: crossing bonds and centered element labels are kept when copying to ChemDraw. ([#441](https://github.com/nathanohare/Chemweave/pull/441))
+- Files (CDXML): ChemDraw highlights, faded shapes and shapes drawn over structures open as they look in ChemDraw. ([#442](https://github.com/nathanohare/Chemweave/pull/442))
+- Copy and paste: highlights and faded shapes are kept when copying to ChemDraw. ([#443](https://github.com/nathanohare/Chemweave/pull/443))
+- Files (CDXML): turned boxes (diamonds) and hash and dash bonds are drawn the way ChemDraw draws them. ([#444](https://github.com/nathanohare/Chemweave/pull/444))
+- Copy and paste: turned boxes (diamonds) stay turned when copied to ChemDraw. ([#445](https://github.com/nathanohare/Chemweave/pull/445))
+- Files (CDXML): a stray lone carbon in a ChemDraw drawing no longer shows up as a stray atom. ([#446](https://github.com/nathanohare/Chemweave/pull/446))
+- Copy and paste: a stray lone carbon no longer turns into CH₄ when copied to ChemDraw. ([#447](https://github.com/nathanohare/Chemweave/pull/447))
+- Canvas: the wavy attachment line is sized the way ChemDraw sizes it. ([#448](https://github.com/nathanohare/Chemweave/pull/448))
+
+### Under the hood
+
+- Test drawings for checking what ChemDraw puts on the clipboard. ([#434](https://github.com/nathanohare/Chemweave/pull/434))
+
+## 0.1.182 (2026-11-02)
+
+### Fixed
+
+- Canvas: a B(OH)₂ label joined on the right reads (HO)₂B, as do similar groups like (EtO)₃Si. ([#433](https://github.com/nathanohare/Chemweave/pull/433))
+
+## 0.1.181 (2026-11-02)
+
+### Added
+
+- Slides: Auto-Animate Steps can follow the camera on a copy of a canvas slide that has its own keyframes. ([#419](https://github.com/nathanohare/Chemweave/pull/419))
+- Document: the Make Figures offer has Don't Ask for This File and a Preferences setting. ([#421](https://github.com/nathanohare/Chemweave/pull/421))
+
+### Changed
+
+- Canvas: Bring to Front and Send to Back work on every object as in PowerPoint, and the order is saved in CDXML. ([#410](https://github.com/nathanohare/Chemweave/pull/410))
+- Interface: the app starts faster by drawing the shapes library and loading some windows only when first needed. ([#417](https://github.com/nathanohare/Chemweave/pull/417))
+- Canvas: Clean Up leaves tidy structures alone, \ switches a six-membered ring between flat and chair, and the atom menu is shorter. ([#418](https://github.com/nathanohare/Chemweave/pull/418))
+- Canvas: the map number box look is saved with each drawing. ([#420](https://github.com/nathanohare/Chemweave/pull/420))
+- Assistant: in a browser the request log lasts only until the tab closes, and sending the whole document is off by default. ([#426](https://github.com/nathanohare/Chemweave/pull/426))
+- Interface: new installs start in the Dark Gray theme, and Office ribbons name each group under it again while the Canvas ribbon shows none. ([#430](https://github.com/nathanohare/Chemweave/pull/430))
+
+### Fixed
+
+- Slides: Smart Schemes survive PowerPoint round trips, cycle arcs stay curved, and Turn in 3-D views stay in order. ([#411](https://github.com/nathanohare/Chemweave/pull/411))
+- Files: V3000 SD files open, map numbers and animation pieces are kept when saving, Chem4Word CML reads the right way up and CIF crystals grow faster. ([#412](https://github.com/nathanohare/Chemweave/pull/412))
+- Knowledge Base typing is much faster, the Assistant replaces the right structure, and 3-D Model searches can be stopped cleanly. ([#413](https://github.com/nathanohare/Chemweave/pull/413))
+- Canvas: chiral ligands draw as their named enantiomers, Map Atoms maps every product of a step that splits up, and formulas like Me₂CO read correctly. ([#414](https://github.com/nathanohare/Chemweave/pull/414))
+- Document and Spreadsheet: Esc no longer throws away a structure being drawn in the structure editor. ([#415](https://github.com/nathanohare/Chemweave/pull/415))
+- Canvas: big drawings and Clean Up are much faster, products stay on their arrows, and Copy As on a right-clicked atom copies its whole structure. ([#416](https://github.com/nathanohare/Chemweave/pull/416))
+- Canvas: Check Balance names missing HCl, HBr, HF and SO₂, and Newman projections label a benzoate OBz. ([#422](https://github.com/nathanohare/Chemweave/pull/422))
+- Document and Spreadsheet: Hammett columns stay responsive, figures grow on save, Format Favorites apply to shapes and pictures, and print area fixes. ([#423](https://github.com/nathanohare/Chemweave/pull/423))
+- Files: Find in Files searches MOL, SDF, RXN, MRV, KET and CML files, unreadable labels are kept as aliases, and Zotero leaves no empty citation. ([#424](https://github.com/nathanohare/Chemweave/pull/424))
+- Canvas: Repeat Label goes on just the atom clicked, Space no longer sticks as the free-angle key, and Align is faster on big drawings. ([#425](https://github.com/nathanohare/Chemweave/pull/425))
+- Interface: Strong shadows are deeper than Light in the system dark theme. ([#426](https://github.com/nathanohare/Chemweave/pull/426))
+- Slides: Auto-Animate Steps is one undo step, long Gaussian logs and Turn in 3-D run faster, and the Smart Scheme pane stays live. ([#428](https://github.com/nathanohare/Chemweave/pull/428))
+
+### Removed
+
+- Spreadsheet: atom economy is removed from the Stoichiometry Table. ([#420](https://github.com/nathanohare/Chemweave/pull/420))
+- Settings: the option for where ribbon group names go is removed. ([#430](https://github.com/nathanohare/Chemweave/pull/430))
+
+## 0.1.180 (2026-11-02)
+
+### Fixed
+
+- Canvas: Align and Distribute treat a group as one object, and a typed ring NH puts its H below the N. ([#409](https://github.com/nathanohare/Chemweave/pull/409))
+
+## 0.1.179 (2026-11-02)
+
+### Changed
+
+- Knowledge Base: each table's description moves behind an "i" and the filters sit in the title row. ([#396](https://github.com/nathanohare/Chemweave/pull/396))
+
+### Fixed
+
+- Canvas: saving a big drawing as a molfile is quick again, which also fixes the Windows desktop build. ([#398](https://github.com/nathanohare/Chemweave/pull/398))
+- Canvas: Smart Scheme cycles keep their place on the page when laid out again. ([#403](https://github.com/nathanohare/Chemweave/pull/403))
+
+### Under the hood
+
+- Code scanning runs on pushes to main, weekly and by hand. ([#400](https://github.com/nathanohare/Chemweave/pull/400))
+- Faster automatic checks, a cached signing tool and two tests fixed. ([#401](https://github.com/nathanohare/Chemweave/pull/401))
+
+## 0.1.178 (2026-11-02)
+
+### Added
+
+- Canvas: Chemistry ▸ Mechanism Arrows ▸ Draw Next Intermediate reads curved arrows as moving electrons, checks them and draws the structure they make. ([#296](https://github.com/nathanohare/Chemweave/pull/296))
+- References: My Library keeps one reference library for every file, with collections, tags, attached PDFs, Add by PubMed ID and read-only Zotero sync. ([#301](https://github.com/nathanohare/Chemweave/pull/301))
+- Canvas: a Compound Library (Chemistry ▸ Compound Library) records your compounds and the files they are in, and Find Structure in Files searches your drawings. ([#301](https://github.com/nathanohare/Chemweave/pull/301))
+- Canvas: Chemistry ▸ Reactions and Schemes ▸ Check Balance counts elements and charge on each side and names the likely missing by-product. ([#302](https://github.com/nathanohare/Chemweave/pull/302))
+- Spreadsheet: the Stoichiometry Table adds yield, atom economy, E-factor and PMI, and charts fit first-order, second-order, Arrhenius, Eyring and Hammett data. ([#302](https://github.com/nathanohare/Chemweave/pull/302))
+- Copy and paste: copy reactions as reaction SMILES or RXN, plus a lab calculator and batch file conversion. ([#302](https://github.com/nathanohare/Chemweave/pull/302))
+- Canvas: Format ▸ Align ▸ Arrange in a Row, Arrange in a Column and Arrange in a Grid, and Clean Up evens out rows and schemes. ([#303](https://github.com/nathanohare/Chemweave/pull/303))
+- Knowledge Base: Chemistry ▸ Look Up ▸ Knowledge Base opens a searchable window with NMR impurity shifts, a solvent table, abbreviation tooltips and your own tables. ([#306](https://github.com/nathanohare/Chemweave/pull/306))
+- Canvas: Insert ▸ Lab Figures draws TLC plates with stains and Rf values, gels with ladder markers, orbitals and MO diagrams. ([#307](https://github.com/nathanohare/Chemweave/pull/307))
+- Document: cite live with the Zotero desktop app: Add/Edit Citation, Add/Edit Bibliography, Refresh, Document Preferences and Unlink Citations. ([#308](https://github.com/nathanohare/Chemweave/pull/308))
+- Canvas: Chemistry ▸ Reactions and Schemes ▸ Map Atoms maps atoms across reaction steps and shows bonds made and broken; map numbers are saved in CDXML and molfiles. ([#309](https://github.com/nathanohare/Chemweave/pull/309))
+- Knowledge Base: Reagent Safety (hazard tiers from measured data, incompatibilities) and Physical Constants tables, with online lookups. ([#310](https://github.com/nathanohare/Chemweave/pull/310))
+- Knowledge Base: add your own PDFs and search them page by page in the Knowledge Base window. ([#311](https://github.com/nathanohare/Chemweave/pull/311))
+- Knowledge Base: Purify and Store table (how to purify, dry, store and check 40 common compounds) and a Techniques table. ([#312](https://github.com/nathanohare/Chemweave/pull/312))
+- Canvas: Insert ▸ Lab Figures ▸ Crystal Structure (CIF) shows X-ray structures as ORTEP ellipsoids or ball-and-stick, with the crystal data table, and places them on the page. ([#313](https://github.com/nathanohare/Chemweave/pull/313))
+- Knowledge Base: Solvents (with CHEM21 rankings and properties), pKa in Water, Solubility and skin permeability tables. ([#314](https://github.com/nathanohare/Chemweave/pull/314))
+- Files: open and save MOL, SDF, RXN, Marvin, Ketcher, CML and ChemDoodle JSON files as drawings. ([#315](https://github.com/nathanohare/Chemweave/pull/315))
+- Slides: Insert ▸ Zotero cites live on slides with a Zotero-made References slide, and Zotero note styles put citations in footnotes. ([#316](https://github.com/nathanohare/Chemweave/pull/316))
+- Canvas: Smart Schemes keep a reaction scheme or catalytic cycle as one editable object, with a species pane, + buttons between steps and switchable layouts. ([#318](https://github.com/nathanohare/Chemweave/pull/318))
+- Canvas: an angle readout and Shift, Alt and Ctrl hints appear beside the pointer while drawing, and new arrows can have their own line and head sizes. ([#319](https://github.com/nathanohare/Chemweave/pull/319))
+- Settings: every page has Apply and Set as Default, with previews and a keyboard picture of the hotkeys. ([#319](https://github.com/nathanohare/Chemweave/pull/319))
+- Canvas: look up a structure from a CAS RN (check digit verified), and see a structure's CAS RN in the Analysis panel. ([#320](https://github.com/nathanohare/Chemweave/pull/320))
+- Canvas: the Energy Diagram window imports Gaussian and ORCA output files into a reaction pathway. ([#321](https://github.com/nathanohare/Chemweave/pull/321))
+- Knowledge Base: Hammett Constants table for 124 substituents, ICH Q3C solvent classes, a Not rated safety tier and live PubChem ratings. ([#322](https://github.com/nathanohare/Chemweave/pull/322))
+- 3-D Model: Search Conformers, xTB refining, Gaussian and ORCA input files, and Boltzmann populations for each conformer. ([#324](https://github.com/nathanohare/Chemweave/pull/324))
+- Slides: during a slide show, pan and zoom around a canvas slide, press G for a grid of every slide and M for the canvas map. ([#325](https://github.com/nathanohare/Chemweave/pull/325))
+- Canvas: a Ligand Library of 291 ligands in 17 families, each drawn on a metal, searchable and usable as a template or typed label. ([#328](https://github.com/nathanohare/Chemweave/pull/328))
+- Slides: Animations ▸ Auto-Animate Steps builds a scheme up one arrow and species at a time in the slide show. ([#329](https://github.com/nathanohare/Chemweave/pull/329))
+- Slides: Insert ▸ Action Button shows a gallery of buttons with an action drop-down, and can add a back, home and next set at once. ([#330](https://github.com/nathanohare/Chemweave/pull/330))
+- Files: save V3000 molfiles, SD and RXN files, and the 3-D Model window shows conformers' relative energies. ([#333](https://github.com/nathanohare/Chemweave/pull/333))
+- Canvas: View ▸ Toolboxes ▸ Text Formatting (formulas, italic stereodescriptors, chemists' symbols) and Guides (crosshairs and ruled guides that atoms snap to). ([#334](https://github.com/nathanohare/Chemweave/pull/334))
+- Settings: drawing style presets grouped for journals, presentations, posters and theses, shown as cards with thumbnails. ([#335](https://github.com/nathanohare/Chemweave/pull/335))
+- Canvas: Tab takes a selected cyclohexane through flat, chair, flipped chair and boat, and a chair can be walked round or flipped keeping its stereochemistry. ([#337](https://github.com/nathanohare/Chemweave/pull/337))
+- Slides: the slide show has a right-click menu, L and buttons to look around a canvas slide, and offers a build for a selected scheme. ([#338](https://github.com/nathanohare/Chemweave/pull/338))
+- Canvas: a ligand name on its own expands to its library drawing, and Expand Label Fully draws every group out. ([#339](https://github.com/nathanohare/Chemweave/pull/339))
+- Canvas: Newman projections from a toolbox tool or a bond's right-click menu, linked to the structure, with a Settings page. ([#342](https://github.com/nathanohare/Chemweave/pull/342))
+- Canvas: energy diagrams switch between ΔG, ΔH and ΔE, add brackets between any two species, line styles, 2-D structures and transition-state bond distances. ([#344](https://github.com/nathanohare/Chemweave/pull/344))
+- Interface: resting the pointer on some tools shows a short demo of how to use them. ([#345](https://github.com/nathanohare/Chemweave/pull/345))
+- Slides: Turn in 3-D emphasis effect turns a structure smoothly between key views set in a Key Views window. ([#346](https://github.com/nathanohare/Chemweave/pull/346))
+- Canvas: the Newman Projection window has an Energy Chart tab that plots torsional energy for a bond from a relaxed scan. ([#347](https://github.com/nathanohare/Chemweave/pull/347))
+- Interface: Right-click ▸ Save Format as Favorite keeps a whole look under a name, applied in one click from the Format Favorites gallery on the Home tab. ([#348](https://github.com/nathanohare/Chemweave/pull/348))
+- Assistant: Settings ▸ AI Model gains Local only, shows what will be sent before a request, and keeps a request log. ([#351](https://github.com/nathanohare/Chemweave/pull/351))
+- Knowledge Base: Green Solvents in NMR table of 47 green solvents, acids and bases as trace impurities in eight NMR solvents. ([#352](https://github.com/nathanohare/Chemweave/pull/352))
+- Assistant: Edit ▸ Assistant (Ctrl+/) opens a prompt bar in every mode to ask your own AI model, off until you turn it on. ([#353](https://github.com/nathanohare/Chemweave/pull/353))
+- Document: double-click a structure to edit it in place on the page, and Insert ▸ Figure makes an area for structures that text wraps around. ([#356](https://github.com/nathanohare/Chemweave/pull/356))
+- Settings: Preferences can show alkyl prefixes in italics and with a dash (tBu, t-Bu, iPr) without changing the label's text. ([#357](https://github.com/nathanohare/Chemweave/pull/357))
+- Settings: a new Preferences page, with an option for Enter to finish typing a text box and Alt+Enter for a new line. ([#358](https://github.com/nathanohare/Chemweave/pull/358))
+- Settings: Drawing Style has a Reaction arrows section with a live preview laid out by Clean Up Reaction. ([#363](https://github.com/nathanohare/Chemweave/pull/363))
+- Canvas: the Energy Diagram window has a Structure column for drawing each species, and Smart Scheme panes gain formatting and structure boxes. ([#366](https://github.com/nathanohare/Chemweave/pull/366))
+- Document: new structures can be drawn in place on the page too. ([#371](https://github.com/nathanohare/Chemweave/pull/371))
+- Spreadsheet: the Home tab has the Format Favorites gallery for cells and shapes. ([#373](https://github.com/nathanohare/Chemweave/pull/373))
+- Spreadsheet: Hammett σ, F and R columns filled in from an attachment point, set with Right-click ▸ Attachment Point. ([#374](https://github.com/nathanohare/Chemweave/pull/374))
+- Canvas: guides can have their own color and transparency. ([#378](https://github.com/nathanohare/Chemweave/pull/378))
+- Canvas: Chemistry ▸ Reactions and Schemes ▸ Map Number Format sets your own box look; map numbers use gray outlined boxes by default. ([#380](https://github.com/nathanohare/Chemweave/pull/380))
+- Canvas: a compact ribbon with Arrow, Ring and Bond tabs, Analysis and Warnings boxes, context toolboxes, warning marks and a zooming page edge. ([#381](https://github.com/nathanohare/Chemweave/pull/381))
+- Slides: Insert ▸ Action Button offers four looks, and Smart Scheme cycles can add a second loop. ([#382](https://github.com/nathanohare/Chemweave/pull/382))
+- Canvas: Energy diagrams have a Geometry View for each species' 3-D geometry, with styles, viewing angle and hidden or faded parts. ([#384](https://github.com/nathanohare/Chemweave/pull/384))
+- Interface: soft shadows under the menus and toolboxes, with a Shadows setting to make them stronger or turn them off. ([#386](https://github.com/nathanohare/Chemweave/pull/386))
+
+### Changed
+
+- Canvas: Clean Up Reaction puts following steps on one line, makes arrows pointing the same way equally long and keeps a scheme's wrapped rows. ([#300](https://github.com/nathanohare/Chemweave/pull/300))
+- Canvas: Alt or Space pressed mid-drag frees a bond's or arrow's angle, and Tab skips templates that would make the same molecule. ([#317](https://github.com/nathanohare/Chemweave/pull/317))
+- Document and Spreadsheet: one Insert Structure button replaces the idle drawing tools; a docked side panel along the top or bottom is a short strip. ([#317](https://github.com/nathanohare/Chemweave/pull/317))
+- Interface: View ▸ Navigator is now Document Map and Dark Page is Reading Mode; tooltips show keys and the status bar guides each step. ([#323](https://github.com/nathanohare/Chemweave/pull/323))
+- Spreadsheet: print settings move from the Page Layout tab to File ▸ Print, and a single selected atom no longer shows a rotate handle. ([#331](https://github.com/nathanohare/Chemweave/pull/331))
+- Interface: Office-mode ribbons get a new icon set, a Picture Format tab, an inline chart gallery, editable buttons and groups that shrink to fit. ([#340](https://github.com/nathanohare/Chemweave/pull/340))
+- Knowledge Base: Reagent Safety grows to about 5,500 compounds, each with hazard data from an open source. ([#341](https://github.com/nathanohare/Chemweave/pull/341))
+- 3-D Model: choose Quick, Full Search or xTB Refine, see conformers in a ranked list and a cleaner ball-and-stick view. ([#343](https://github.com/nathanohare/Chemweave/pull/343))
+- Canvas: text set to Chemical reads lone groups and atoms (OH, CH₃, NO₂) and more simple formulas as chemistry. ([#349](https://github.com/nathanohare/Chemweave/pull/349))
+- Interface: tool demos are off by default and can be turned on in Settings ▸ General. ([#350](https://github.com/nathanohare/Chemweave/pull/350))
+- Canvas: Ligand Library drawings write groups short (NMe₂, OMe, Ph, t-Bu), put ring double bonds inside and draw arcs on η³ and η⁴ ligands. ([#354](https://github.com/nathanohare/Chemweave/pull/354))
+- Interface: commands use standard Office and chemistry names (Align Center, Flip Horizontal, Keyboard Shortcuts) and American spelling; search still finds old names. ([#355](https://github.com/nathanohare/Chemweave/pull/355))
+- Settings: finishing typing with Esc or Enter is now a pick list and applies to text from the Text tool in every mode. ([#359](https://github.com/nathanohare/Chemweave/pull/359))
+- Canvas: Newman projection labels stay on their bonds, chart insets sit at ideal angles, and energy barriers can be dragged. ([#360](https://github.com/nathanohare/Chemweave/pull/360))
+- Canvas: Ligand Library drawings follow hand-drawn layouts, write ethyl as Et and draw each chiral ligand as its named enantiomer. ([#362](https://github.com/nathanohare/Chemweave/pull/362))
+- Canvas: Map Atoms draws map numbers in small rounded boxes beside the atoms, with a choice of fill. ([#364](https://github.com/nathanohare/Chemweave/pull/364))
+- Canvas: Arrange in a Grid opens a window with a live preview, structures sharing a ring line up on it, and Clean Up Reaction again fits each arrow to its text. ([#372](https://github.com/nathanohare/Chemweave/pull/372))
+- Canvas: Draw Next Intermediate keeps the starting layout, lines up the reaction center and draws tidier arrows, with a setting. ([#376](https://github.com/nathanohare/Chemweave/pull/376))
+- Canvas: the Smart Scheme species list docks like a toolbox and is more compact; Auto-Animate Steps shows a preview. ([#377](https://github.com/nathanohare/Chemweave/pull/377))
+- Canvas: the Text Formatting toolbox matches the bar shown while typing. ([#378](https://github.com/nathanohare/Chemweave/pull/378))
+- Canvas: Smart Scheme and Energy Diagram windows are clearer, with step text marks and help behind an info icon. ([#385](https://github.com/nathanohare/Chemweave/pull/385))
+- Interface: View ▸ Density offers Compact, Cozy (the new default) and Normal toolbox spacing, changing only the gap between buttons. ([#387](https://github.com/nathanohare/Chemweave/pull/387))
+- Canvas: the Guides toolbox takes units in its boxes and has a snapping checkbox; the Drawing Style preview is wider. ([#388](https://github.com/nathanohare/Chemweave/pull/388))
+- Interface: the dark theme's mode accent colors are muted so they no longer glow against the grays. ([#389](https://github.com/nathanohare/Chemweave/pull/389))
+- Interface: help text in windows moves behind "i" tips, and dialogs are tighter. ([#390](https://github.com/nathanohare/Chemweave/pull/390))
+- Canvas: Map Number Format has a shorter preview and standard names. ([#394](https://github.com/nathanohare/Chemweave/pull/394))
+
+### Fixed
+
+- Files: saving Word, PowerPoint and Excel files keeps data other programs put in them, and Chem4Word structures open as editable drawings. ([#304](https://github.com/nathanohare/Chemweave/pull/304))
+- Interface: words on accent-colored buttons are readable in every mode and theme, and the Shapes and Icons menu uses the current mode's color. ([#317](https://github.com/nathanohare/Chemweave/pull/317))
+- Canvas: Animate Reaction no longer twists a symmetric structure over (propane to acetone). ([#331](https://github.com/nathanohare/Chemweave/pull/331))
+- Canvas: Bring to Front and Send to Back work on bonds, and a selected bond no longer shows a dashed box inside it. ([#336](https://github.com/nathanohare/Chemweave/pull/336))
+- Document and Spreadsheet: the structure editor no longer shows the last structure edited when opened for another. ([#356](https://github.com/nathanohare/Chemweave/pull/356))
+- Canvas: the Newman eye mark's cone now opens toward the bond, with settings for the ring arc and eye style. ([#365](https://github.com/nathanohare/Chemweave/pull/365))
+- Knowledge Base: table fixes, including a picture of each group in Hammett Constants. ([#370](https://github.com/nathanohare/Chemweave/pull/370))
+- Canvas: Check Figure for Journal fixes no longer leave a figure a hair over or under a limit. ([#375](https://github.com/nathanohare/Chemweave/pull/375))
+- Interface: windows no longer open with an info tip already showing. ([#393](https://github.com/nathanohare/Chemweave/pull/393))
+
+### Removed
+
+- Interface: the tool demo clips on a long hover are taken out for now. ([#368](https://github.com/nathanohare/Chemweave/pull/368))
+- Settings: the drawing style preset cards and their new presets are taken out for now. ([#369](https://github.com/nathanohare/Chemweave/pull/369))
+- Knowledge Base: search of your own PDFs is taken out. ([#370](https://github.com/nathanohare/Chemweave/pull/370))
+
+### Under the hood
+
+- Scripts to build an NMR test set and score shift predictors. ([#361](https://github.com/nathanohare/Chemweave/pull/361))
+- Ligand Library pictures are built safely, clearing two code-scanning alerts. ([#379](https://github.com/nathanohare/Chemweave/pull/379))
+- NMR prediction scripts moved to their own branch until complete. ([#383](https://github.com/nathanohare/Chemweave/pull/383))
+- The Windows desktop build passes its self-test again. ([#399](https://github.com/nathanohare/Chemweave/pull/399))
+
+## 0.1.176 (2026-11-02)
+
+### Fixed
+
+- Canvas: right-clicking an atom or bond selects just that atom or bond, and color menus close without an error. ([#332](https://github.com/nathanohare/Chemweave/pull/332))
+
+## 0.1.175 (2026-11-01)
+
+### Changed
+
+- Canvas: Clean Up Structure untangles cages and bridged ring systems pasted from SMILES into regular fused rings, with layout options. ([#298](https://github.com/nathanohare/Chemweave/pull/298))
+
+## 0.1.174 (2026-11-01)
+
+### Added
+
+- Files: File ▸ Check Figure for Journal checks a drawing, design page or slide against ACS, RSC, Elsevier, Nature or Wiley guidelines and lists what to fix. ([#299](https://github.com/nathanohare/Chemweave/pull/299))
+
+### Changed
+
+- Slides: Rehearse Timings and Record are completed. ([#299](https://github.com/nathanohare/Chemweave/pull/299))
+
+## 0.1.173 (2026-11-01)
+
+### Added
+
+- Canvas: Perspective and 3-D Perspective tools turn a structure as a flat sheet or in its real 3-D shape, keeping each stereocenter, with optional depth shading. ([#295](https://github.com/nathanohare/Chemweave/pull/295))
+
+## 0.1.172 (2026-11-01)
+
+### Added
+
+- Canvas: Insert ▸ Structure from Sequence draws a peptide from one- or three-letter codes, alongside new Haworth sugar and nucleotide templates. ([#297](https://github.com/nathanohare/Chemweave/pull/297))
+
+## 0.1.171 (2026-11-01)
+
+### Added
+
+- Canvas: the right-click menu offers to repeat the last typed atom label, for example Repeat “NHAc” Label. ([#294](https://github.com/nathanohare/Chemweave/pull/294))
+
+## 0.1.170 (2026-11-01)
+
+### Fixed
+
+- Interface: rows in the right-click menu no longer stay highlighted after the mouse moves off them. ([#293](https://github.com/nathanohare/Chemweave/pull/293))
+
+## 0.1.169 (2026-11-01)
+
+### Under the hood
+
+- The Windows signing step now actually signs the app. ([#292](https://github.com/nathanohare/Chemweave/pull/292))
+
+## 0.1.166 (2026-11-01)
+
+### Fixed
+
+- Desktop app: the notice after an unexpected close stays until answered and shows even after a quick restart. ([#291](https://github.com/nathanohare/Chemweave/pull/291))
+
+## 0.1.165 (2026-10-31)
+
+### Added
+
+- 3-D Model: a Best View button turns the model to its clearest view. ([#288](https://github.com/nathanohare/Chemweave/pull/288))
+
+### Fixed
+
+- 3-D Model: Place on Page turns the model slightly so atoms don't land on top of each other. ([#288](https://github.com/nathanohare/Chemweave/pull/288))
+
+## 0.1.164 (2026-10-31)
+
+### Changed
+
+- Canvas: Fill Rings opens the Style panel, and the right-click menu has Show Style Panel. ([#290](https://github.com/nathanohare/Chemweave/pull/290))
+
+## 0.1.163 (2026-10-30)
+
+### Added
+
+- Settings: Settings ▸ Drawing ▸ Ends of bond lines chooses Round, Half round, Slightly round (the new default) or Square. ([#287](https://github.com/nathanohare/Chemweave/pull/287))
+
+### Fixed
+
+- Canvas: exocyclic double bonds join the ring with no gap. ([#287](https://github.com/nathanohare/Chemweave/pull/287))
+
+## 0.1.162 (2026-10-30)
+
+### Fixed
+
+- Canvas: the Structure from Name or SMILES window accepts SMILES and molfiles as well as names. ([#286](https://github.com/nathanohare/Chemweave/pull/286))
+
+## 0.1.161 (2026-10-30)
+
+### Changed
+
+- Canvas: alkyne and allene carbons are drawn linear, and a bond made triple straightens its neighbors (a Settings ▸ General option turns this off). ([#285](https://github.com/nathanohare/Chemweave/pull/285))
+
+## 0.1.160 (2026-10-30)
+
+### Changed
+
+- Interface: more room for work: file tabs move into the menu row, Documents and Spreadsheets show a narrow toolbox rail, and the side panel starts folded. ([#283](https://github.com/nathanohare/Chemweave/pull/283))
+- Interface: one accent look for every mode, a teal Canvas, a dark area round the page in dark theme, sharper corners and a quick bar you can customize. ([#283](https://github.com/nathanohare/Chemweave/pull/283))
+
+## 0.1.159 (2026-10-30)
+
+### Added
+
+- Canvas: Chemistry ▸ Look Up ▸ Structure to Name puts an offline IUPAC name under each selected structure, checked by reading it back. ([#284](https://github.com/nathanohare/Chemweave/pull/284))
+
+## 0.1.158 (2026-10-30)
+
+### Changed
+
+- Canvas: after a hotkey edit, the highlight follows the mouse again as soon as it moves. ([#282](https://github.com/nathanohare/Chemweave/pull/282))
+
+## 0.1.157 (2026-10-30)
+
+### Under the hood
+
+- The updater library is updated to clear security alerts. ([#281](https://github.com/nathanohare/Chemweave/pull/281))
+
+## 0.1.156 (2026-10-30)
+
+### Added
+
+- Canvas: the Analysis panel estimates pKa, solubility, critical point, thermochemistry, vapor pressure and Henry's law constant. ([#280](https://github.com/nathanohare/Chemweave/pull/280))
+- 3-D Model: a window shows the structure in 3-D to turn and view. ([#280](https://github.com/nathanohare/Chemweave/pull/280))
+
+## 0.1.155 (2026-10-30)
+
+### Added
+
+- Document: one Reference Manager shows the references of every open file, and copies them between files. ([#279](https://github.com/nathanohare/Chemweave/pull/279))
+- Slides: presentations keep their own references, and References on Slide puts chosen ones at the foot of a slide. ([#279](https://github.com/nathanohare/Chemweave/pull/279))
+
+## 0.1.154 (2026-10-30)
+
+### Changed
+
+- Interface: the modes are renamed Canvas, Presentation, Spreadsheet and Document, and File ▸ New Drawing is now New Canvas. ([#278](https://github.com/nathanohare/Chemweave/pull/278))
+
+## 0.1.153 (2026-10-30)
+
+### Fixed
+
+- Canvas: pages in use show white edge to edge with the page grid, instead of a box round the drawing. ([#277](https://github.com/nathanohare/Chemweave/pull/277))
+
+## 0.1.152 (2026-10-29)
+
+### Added
+
+- Canvas: Page Edges on the right-click menu fixes or frees a page edge, and pasting past a fixed edge offers to add pages or wrap the structures. ([#276](https://github.com/nathanohare/Chemweave/pull/276))
+
+### Changed
+
+- Canvas: the drawing is shown as a grid of whole pages that grows and shrinks with the drawing, like ChemDraw. ([#276](https://github.com/nathanohare/Chemweave/pull/276))
+
+## 0.1.151 (2026-10-29)
+
+### Added
+
+- Slides: canvas slides, endless slides shown through keyframes with camera moves, exported to PowerPoint and PDF as a slide per keyframe. ([#275](https://github.com/nathanohare/Chemweave/pull/275))
+- Slides: show extras for canvas slides: spotlight, detours, a mini-map, compound-number jumps and a keyframe list in Presenter View. ([#275](https://github.com/nathanohare/Chemweave/pull/275))
+
+## 0.1.150 (2026-10-29)
+
+### Fixed
+
+- Canvas: fused ring fills cast one shadow round their outer edge; a Shadow between fused rings checkbox brings back a shadow for each ring. ([#274](https://github.com/nathanohare/Chemweave/pull/274))
+
+## 0.1.149 (2026-10-29)
+
+### Fixed
+
+- Canvas: a hashed wedge's hashes start a step away from the stereocenter, as ChemDraw draws them. ([#273](https://github.com/nathanohare/Chemweave/pull/273))
+
+## 0.1.148 (2026-10-29)
+
+### Changed
+
+- Canvas: a new bond on an alkyne carbon carries straight on instead of zig-zagging. ([#269](https://github.com/nathanohare/Chemweave/pull/269))
+- Canvas: a new bond on an alkyne carbon carries straight on instead of zig-zagging. ([#270](https://github.com/nathanohare/Chemweave/pull/270))
+
+## 0.1.147 (2026-10-27)
+
+### Fixed
+
+- Files: security fixes for CDXML reading, notes pages and chart titles, so crafted files can't cause trouble. ([#268](https://github.com/nathanohare/Chemweave/pull/268))
+
+## 0.1.146 (2026-10-27)
+
+### Fixed
+
+- Files: updated PDF and ZIP libraries close security holes, including one where a harmful PDF could run code when opened. ([#267](https://github.com/nathanohare/Chemweave/pull/267))
+
+## 0.1.145 (2026-10-27)
+
+### Added
+
+- Help: the README and Getting Started explain how to install the iPad test version through TestFlight. ([#264](https://github.com/nathanohare/Chemweave/pull/264))
+
+## 0.1.144 (2026-10-27)
+
+### Under the hood
+
+- Two stray files are removed from the repository. ([#263](https://github.com/nathanohare/Chemweave/pull/263))
+
+## 0.1.143 (2026-10-27)
+
+### Under the hood
+
+- The staging branch is retired. ([#262](https://github.com/nathanohare/Chemweave/pull/262))
+
+## 0.1.142 (2026-10-27)
+
+### Fixed
+
+- Canvas: deleting a charge sign removes the atom's charge with it. ([#253](https://github.com/nathanohare/Chemweave/pull/253))
+- Document: icons in reopened documents draw at their own size, and a cover page saved in Word is recognized again. ([#258](https://github.com/nathanohare/Chemweave/pull/258))
+- Desktop app: a window restored from maximized stays on a screen. ([#259](https://github.com/nathanohare/Chemweave/pull/259))
+- Canvas: deleting a charge sign removes the atom's charge with it. ([#260](https://github.com/nathanohare/Chemweave/pull/260))
+
+## 0.1.141 (2026-10-27)
+
+### Fixed
+
+- Word files: figures named in the Selection Pane keep that name in Word, Escape closes the page's right-click menu, and menus follow Interface Size. ([#254](https://github.com/nathanohare/Chemweave/pull/254))
+- CDXML: rotated text from older files is turned on save, and ChemDraw's page count is kept. ([#255](https://github.com/nathanohare/Chemweave/pull/255))
+- Document: cross-references keep their bookmark after Insert ▸ Cover Page. ([#256](https://github.com/nathanohare/Chemweave/pull/256))
+
+## 0.1.140 (2026-10-26)
+
+### Fixed
+
+- Document: Tab and text fitting in diagrams, the save note, Word themes and scrolling work better. ([#247](https://github.com/nathanohare/Chemweave/pull/247))
+- Spreadsheet: pivot field menus show over the Fields window, stray lock files are cleaned up, and interface text is no longer selected by accident. ([#248](https://github.com/nathanohare/Chemweave/pull/248))
+- Slides: an equation in a line of a text box can be reached, and PowerPoint themed table styles keep their colors and lines. ([#249](https://github.com/nathanohare/Chemweave/pull/249))
+- Slides: guides are saved where PowerPoint 2013 and later keep them, and reused slides keep their placeholders on their template. ([#250](https://github.com/nathanohare/Chemweave/pull/250))
+- Interface: menus in short windows, Ctrl+Alt+0 on Windows, resizing the toolbox grid and arranging icons in documents work properly. ([#251](https://github.com/nathanohare/Chemweave/pull/251))
+
+## 0.1.139 (2026-10-26)
+
+### Added
+
+- Spreadsheet: LAMBDA names can be called as dynamic array formulas, with improved PivotTable Fields menus and dragging and a PivotChart range. ([#235](https://github.com/nathanohare/Chemweave/pull/235))
+- Spreadsheet: Formula Style ▸ Spot Formulas in Typed Text turns formula spotting on or off for each workbook. ([#236](https://github.com/nathanohare/Chemweave/pull/236))
+- Slides: Summary Zoom, video fades and poster frames, Keep Source Formatting, and real elbow connectors. ([#240](https://github.com/nathanohare/Chemweave/pull/240))
+- Slides: handout master and guides. ([#241](https://github.com/nathanohare/Chemweave/pull/241))
+
+### Changed
+
+- Interface: the app starts faster, loading Spreadsheet, Document and Slides only when first used. ([#234](https://github.com/nathanohare/Chemweave/pull/234))
+- Slides: Compare follows Undo and docks on the right, and original pictures survive a trip through PowerPoint. ([#241](https://github.com/nathanohare/Chemweave/pull/241))
+
+### Fixed
+
+- Slides: videos and sounds on slides play in the desktop app. ([#231](https://github.com/nathanohare/Chemweave/pull/231))
+- Spreadsheet: imported text and labels such as Q1 no longer get automatic subscripts, and Save As watches the new file for being open elsewhere. ([#236](https://github.com/nathanohare/Chemweave/pull/236))
+- Slides: text typed beside a PowerPoint equation is kept, and double-click opens what's under the pointer. ([#237](https://github.com/nathanohare/Chemweave/pull/237))
+- Diagrams: elbow lines are saved as shapes so PowerPoint no longer wipes org-chart slides, and diagram menu items are labeled. ([#238](https://github.com/nathanohare/Chemweave/pull/238))
+- Slides: tables restyled in PowerPoint keep PowerPoint's look, the text box stays selected while using the ribbon, and pictures over empty placeholders can be clicked. ([#239](https://github.com/nathanohare/Chemweave/pull/239))
+- Document: Escape in a gallery or drop-down only closes it, instead of leaving the table cell you were typing in. ([#242](https://github.com/nathanohare/Chemweave/pull/242))
+- Document: the figure editor keeps its own right-click menu, double-click selects a word, and structures copy correctly between Word files. ([#243](https://github.com/nathanohare/Chemweave/pull/243))
+- Word files: headings, links and footnote marks in Word 97-2003 .doc files look as they do in Word. ([#244](https://github.com/nathanohare/Chemweave/pull/244))
+- Interface: floating boxes, popups and dialogs fit inside the window. ([#245](https://github.com/nathanohare/Chemweave/pull/245))
+
+## 0.1.138 (2026-10-26)
+
+### Fixed
+
+- Document: Quick Parts and Date & Time are back on the Insert tab. ([#233](https://github.com/nathanohare/Chemweave/pull/233))
+
+## 0.1.137 (2026-10-26)
+
+### Changed
+
+- Help: the user guide is read through and brought up to date with the current app. ([#232](https://github.com/nathanohare/Chemweave/pull/232))
+
+## 0.1.136 (2026-10-26)
+
+### Added
+
+- Canvas: Chemistry ▸ Reactions and Schemes ▸ Stoichiometry Table builds a sheet of amounts for the selected step, and the Select button gains a lasso. ([#215](https://github.com/nathanohare/Chemweave/pull/215))
+- Interface: a start view, View ▸ Focus View, a light or dark theme choice, a What's New card after updates, and recent files in the web version. ([#215](https://github.com/nathanohare/Chemweave/pull/215))
+- Canvas: curved arrows can be drawn through clicked points and reshaped by dragging the line. ([#225](https://github.com/nathanohare/Chemweave/pull/225))
+- Canvas: curved arrow shape presets (single, S, U-turn, loop), Reverse, and Smooth and Simplify for the path. ([#226](https://github.com/nathanohare/Chemweave/pull/226))
+- Canvas: curved arrows can be drawn freehand, and take a longer way round when neither a curve nor an S gets past. ([#229](https://github.com/nathanohare/Chemweave/pull/229))
+
+### Changed
+
+- Interface: menus are regrouped so each fits in one column, pastes land under the mouse clear of other objects, and settings are backed up automatically. ([#215](https://github.com/nathanohare/Chemweave/pull/215))
+- Canvas: curved arrows are paths with smooth joins: add and remove bends, step angles with Shift, set the end gap, with a grab cursor. ([#223](https://github.com/nathanohare/Chemweave/pull/223))
+- Print: on Windows, printing goes through the system's print settings. ([#227](https://github.com/nathanohare/Chemweave/pull/227))
+
+### Fixed
+
+- Document: Insert ▸ Link works in footnotes, endnotes, text boxes and table cells. ([#220](https://github.com/nathanohare/Chemweave/pull/220))
+- Links added in PowerPoint are kept, and Spreadsheet New Note works on another cell. ([#222](https://github.com/nathanohare/Chemweave/pull/222))
+- Desktop app: the app reopens after installing an update, and discarded tabs are no longer offered for recovery. ([#224](https://github.com/nathanohare/Chemweave/pull/224))
+- Help: the Error Console buttons (Inspector, Copy, Log Folder) work. ([#228](https://github.com/nathanohare/Chemweave/pull/228))
+
+## 0.1.135 (2026-10-26)
+
+### Added
+
+- Document: a notice when Word lets go of a file. ([#216](https://github.com/nathanohare/Chemweave/pull/216))
+- Canvas: drag an atom onto another to join them. ([#217](https://github.com/nathanohare/Chemweave/pull/217))
+
+### Changed
+
+- Files: Import Structures places structures in free space, and the web version says first when an AI model is needed. ([#218](https://github.com/nathanohare/Chemweave/pull/218))
+
+### Fixed
+
+- Spreadsheet: headings are readable in a dark window, and Developer Tools are gathered in one menu. ([#216](https://github.com/nathanohare/Chemweave/pull/216))
+- Desktop app: the update installer waits for the app to close. ([#217](https://github.com/nathanohare/Chemweave/pull/217))
+
+## 0.1.134 (2026-10-26)
+
+### Added
+
+- Files: Import Structures from PDF shows each page with the drawings found outlined, and reads only the ones you pick. ([#211](https://github.com/nathanohare/Chemweave/pull/211))
+- Spreadsheet: CEILING, FLOOR, LOOKUP, PMT, NPV, FACT and COMBIN, and a warning when an Excel file uses a function the app lacks. ([#211](https://github.com/nathanohare/Chemweave/pull/211))
+
+### Fixed
+
+- Damaged Word, Excel, OpenDocument and RTF files no longer freeze the app, and long sheets, big drawings, posters and large scans are handled much faster. ([#211](https://github.com/nathanohare/Chemweave/pull/211))
+
+## 0.1.133 (2026-10-26)
+
+### Added
+
+- Document: a notice when a OneDrive file is open in Word. ([#205](https://github.com/nathanohare/Chemweave/pull/205))
+- Crash handling: errors are caught and kept in a local log, the app says when it closed unexpectedly, and an Error Console and Inspector help track problems down. ([#210](https://github.com/nathanohare/Chemweave/pull/210))
+
+### Changed
+
+- Document: comments show beside their own page in Read Mode and Side to Side. ([#206](https://github.com/nathanohare/Chemweave/pull/206))
+
+### Fixed
+
+- Document: pressing Escape keeps a new comment's text. ([#205](https://github.com/nathanohare/Chemweave/pull/205))
+- Interface: fixes to the menu bar and to comments on slides. ([#206](https://github.com/nathanohare/Chemweave/pull/206))
+- Canvas: when building from the keyboard, the highlight stays put while the mouse passes by, and Undo puts it back. ([#207](https://github.com/nathanohare/Chemweave/pull/207))
+
+### Under the hood
+
+- The iPad app is built only from the main branch, and outdated check runs are stopped. ([#209](https://github.com/nathanohare/Chemweave/pull/209))
+
+## 0.1.132 (2026-10-26)
+
+### Changed
+
+- Desktop app: the first window fits the screen. ([#201](https://github.com/nathanohare/Chemweave/pull/201))
+
+### Fixed
+
+- Print: wide pages print landscape on Windows printers. ([#198](https://github.com/nathanohare/Chemweave/pull/198))
+- CDXML: Design shapes keep their fill in ChemDraw, and the energy diagram's axis title stays turned. ([#199](https://github.com/nathanohare/Chemweave/pull/199))
+- CDXML: rotated text, structures in table cells, paper size and text boxes now come through correctly, including files saved back from ChemDraw. ([#200](https://github.com/nathanohare/Chemweave/pull/200))
+- Canvas: the tropylium and cyclopentadienide templates are read as ions in analysis instead of giving valence errors. ([#202](https://github.com/nathanohare/Chemweave/pull/202))
+- CDXML: a structure in a table cell is saved inside ChemDraw's cell. ([#203](https://github.com/nathanohare/Chemweave/pull/203))
+
+## 0.1.131 (2026-10-25)
+
+### Fixed
+
+- Interface: menus laid out in columns close again when you click away. ([#197](https://github.com/nathanohare/Chemweave/pull/197))
+
+## 0.1.130 (2026-10-25)
+
+### Added
+
+- IPad: write into text boxes with Scribble. ([#195](https://github.com/nathanohare/Chemweave/pull/195))
+
+### Fixed
+
+- IPad: in Safari, Pencil sketch strokes are kept, hand-size letters are read, and menus are easier to use by touch. ([#193](https://github.com/nathanohare/Chemweave/pull/193))
+
+### Under the hood
+
+- One-command speed baselines, benchmarks for each mode, test coverage and strict type checking. ([#191](https://github.com/nathanohare/Chemweave/pull/191))
+- IPad builds keep their version and raise only the build number, so testers get each new build sooner. ([#192](https://github.com/nathanohare/Chemweave/pull/192))
+- Pen stroke timings in Developer Tools. ([#195](https://github.com/nathanohare/Chemweave/pull/195))
+
+## 0.1.129 (2026-10-25)
+
+### Changed
+
+- Help: the README and Getting Started say the Mac installer is signed and notarized. ([#194](https://github.com/nathanohare/Chemweave/pull/194))
+
+## 0.1.128 (2026-10-25)
+
+### Added
+
+- Slides: the slide list and speaker notes can be resized, and the notes can be hidden. ([#187](https://github.com/nathanohare/Chemweave/pull/187))
+- IPad: a privacy policy page is published with the web version for TestFlight and the App Store. ([#190](https://github.com/nathanohare/Chemweave/pull/190))
+
+## 0.1.127 (2026-10-25)
+
+### Added
+
+- Canvas: reagents and formulas typed in text boxes are read as chemistry. ([#188](https://github.com/nathanohare/Chemweave/pull/188))
+
+### Fixed
+
+- Interface: the window buttons and menus stay inside the window. ([#186](https://github.com/nathanohare/Chemweave/pull/186))
+
+## 0.1.126 (2026-10-25)
+
+### Changed
+
+- Settings: AI keys are kept more safely, and opening files is better protected against damaged or harmful files. ([#182](https://github.com/nathanohare/Chemweave/pull/182))
+- Web version: AI keys are forgotten when the tab closes unless you choose to remember them. ([#183](https://github.com/nathanohare/Chemweave/pull/183))
+
+### Under the hood
+
+- The iPad app icon has no transparency, so TestFlight accepts the upload. ([#184](https://github.com/nathanohare/Chemweave/pull/184))
+
+## 0.1.125 (2026-10-25)
+
+### Added
+
+- Settings: Settings ▸ AI Model links an AI model of your choice, hosted or local, with your own key. ([#168](https://github.com/nathanohare/Chemweave/pull/168))
+- Files: File ▸ Import Structures from Picture and File ▸ Paste Picture as Structure read structures from pictures and hand drawings, with a review screen to check and correct each one. ([#171](https://github.com/nathanohare/Chemweave/pull/171))
+- Files: File ▸ Import Structures from PDF finds the drawings on each page and opens them on the review screen with the page they came from. ([#172](https://github.com/nathanohare/Chemweave/pull/172))
+- IPad: a test version of the iPad app is built for TestFlight. ([#173](https://github.com/nathanohare/Chemweave/pull/173))
+- Spreadsheet: treemap charts with drill-down, and decomposition trees. ([#178](https://github.com/nathanohare/Chemweave/pull/178))
+- Diagrams: swimlane flowcharts, Gantt charts and timelines with dates. ([#179](https://github.com/nathanohare/Chemweave/pull/179))
+
+### Removed
+
+- Canvas: the Pen tool for Bézier arrows is taken out for now, to be rebuilt; curved and S-shaped arrows keep their own editing. ([#176](https://github.com/nathanohare/Chemweave/pull/176))
+
+### Under the hood
+
+- The Mac app is signed and notarized once the signing keys are set. ([#173](https://github.com/nathanohare/Chemweave/pull/173))
+- The Windows app and installers can be signed with Azure Artifact Signing. ([#174](https://github.com/nathanohare/Chemweave/pull/174))
+- IPad builds are uploaded to TestFlight only when that is switched on. ([#175](https://github.com/nathanohare/Chemweave/pull/175))
+- The iPad build is fixed, with a clear message when the App Store Connect key is missing. ([#180](https://github.com/nathanohare/Chemweave/pull/180))
+
+## 0.1.123 (2026-10-24)
+
+### Added
+
+- Interface: View ▸ Touch Mode gives bigger menus, ribbons and toolboxes, long press and double taps, and an atom keypad for the atom or bond last drawn. ([#169](https://github.com/nathanohare/Chemweave/pull/169))
+- Canvas: the Sketch tool turns pen strokes into bonds, rings and benzene rings, erases with a scribble and reads handwritten atom labels; Pen Always Sketches works with any tool. ([#169](https://github.com/nathanohare/Chemweave/pull/169))
+
+## 0.1.122 (2026-10-24)
+
+### Added
+
+- Canvas: pen and touch: two fingers pan and zoom, a finger pans once a pen has been used, and a long press opens the right-click menu. ([#166](https://github.com/nathanohare/Chemweave/pull/166))
+
+### Changed
+
+- Canvas: wheel scrolling stops at the edge of the drawing. ([#165](https://github.com/nathanohare/Chemweave/pull/165))
+
+## 0.1.121 (2026-10-24)
+
+### Added
+
+- Files: ChemDraw style sheets (.cds) can be opened. ([#162](https://github.com/nathanohare/Chemweave/pull/162))
+- Desktop app: View ▸ Interface Size zooms the whole window from 80% to 150%, with Ctrl+Alt+=, Ctrl+Alt+- and Ctrl+Alt+0. ([#163](https://github.com/nathanohare/Chemweave/pull/163))
+
+### Changed
+
+- Interface: the drawing toolbox looks the same in every mode, without the hint line that widened it in Spreadsheet and Document. ([#163](https://github.com/nathanohare/Chemweave/pull/163))
+
+## 0.1.120 (2026-10-24)
+
+### Added
+
+- Diagrams: diagram items can hold chemical structures, and there are four new diagram layouts. ([#153](https://github.com/nathanohare/Chemweave/pull/153))
+- Spreadsheet: Sankey charts, and clicking a chart on a dashboard filters the dashboard by what was clicked. ([#155](https://github.com/nathanohare/Chemweave/pull/155))
+- Settings: Settings ▸ General ▸ Redraw ChemDraw objects in Word files as they open brings back the old redrawing. ([#157](https://github.com/nathanohare/Chemweave/pull/157))
+
+### Changed
+
+- Canvas: bold bonds and wedges join cleanly, and half arrowheads blend into their line. ([#156](https://github.com/nathanohare/Chemweave/pull/156))
+- Word files: ChemDraw objects in a .docx keep their look and are saved back unchanged until you double-click one (or use Edit Drawing) to edit it. ([#157](https://github.com/nathanohare/Chemweave/pull/157))
+- Word files: new bonds drawn on a ChemDraw structure from Word match that structure's style. ([#160](https://github.com/nathanohare/Chemweave/pull/160))
+
+### Fixed
+
+- Interface: toolboxes no longer keep empty cells where retired template palettes used to be. ([#158](https://github.com/nathanohare/Chemweave/pull/158))
+- CDXML: saving no longer fails on a structure that has a charge sign but no ring circle. ([#159](https://github.com/nathanohare/Chemweave/pull/159))
+
+## 0.1.119 (2026-10-23)
+
+### Under the hood
+
+- The README shows a Diels–Alder mechanism, an energy diagram, navigation and the dark interface, with links to the web version. ([#154](https://github.com/nathanohare/Chemweave/pull/154))
+
+## 0.1.118 (2026-10-23)
+
+### Changed
+
+- Canvas: the 3-D template palettes are trimmed down. ([#151](https://github.com/nathanohare/Chemweave/pull/151))
+
+## 0.1.117 (2026-10-23)
+
+### Added
+
+- Canvas: new ways to find your way around a drawing: a navigator, arrows at the edge pointing to what's off screen, a dot grid, a tint outside the page and Go to Selection. ([#146](https://github.com/nathanohare/Chemweave/pull/146))
+- Canvas: a Pen tool draws and edits Bézier arrows. ([#148](https://github.com/nathanohare/Chemweave/pull/148))
+- Web version: the browser version is published on GitHub Pages, so it runs without installing anything. ([#149](https://github.com/nathanohare/Chemweave/pull/149))
+
+## 0.1.116 (2026-10-22)
+
+### Changed
+
+- Canvas: drawings are back on an endless canvas, with no page edge shown on screen. ([#144](https://github.com/nathanohare/Chemweave/pull/144))
+
+### Fixed
+
+- Word files: a Word file saved after editing a chart opens as a document, not as a spreadsheet. ([#141](https://github.com/nathanohare/Chemweave/pull/141))
+- Files: histogram and box charts are saved with their chart style and color parts, as Office expects. ([#142](https://github.com/nathanohare/Chemweave/pull/142))
+- Files: axis titles of histogram and box charts are saved in the form Office expects. ([#143](https://github.com/nathanohare/Chemweave/pull/143))
+
+## 0.1.115 (2026-10-22)
+
+### Changed
+
+- Canvas: faster dragging, opening and saving of big drawings. ([#134](https://github.com/nathanohare/Chemweave/pull/134))
+- Spreadsheet: changing the Drawing Style redraws every structure cell as one undo step. ([#136](https://github.com/nathanohare/Chemweave/pull/136))
+- Interface: Customize Toolboxes shows each toolbox as a grid, cell by cell. ([#139](https://github.com/nathanohare/Chemweave/pull/139))
+
+### Fixed
+
+- Interface: editing a structure in a document or sheet beside a drawing no longer changes that drawing, and split view works beside a Design. ([#133](https://github.com/nathanohare/Chemweave/pull/133))
+- Copy and paste: tables, text and structures paste correctly between Documents, Sheets and Slides, and copied charts and pictures paste as pictures. ([#133](https://github.com/nathanohare/Chemweave/pull/133))
+- Slides: Undo and Redo name the step, and a Slide Master drawing-style change restyles existing structures. ([#133](https://github.com/nathanohare/Chemweave/pull/133))
+- Files: a tropylium plus shows in ChemDraw, PowerPoint no longer repairs decks with edited pictures, and the Open dialog accepts files open in Word. ([#135](https://github.com/nathanohare/Chemweave/pull/135))
+- Canvas: a gray box no longer shows at the top left of the canvas. ([#137](https://github.com/nathanohare/Chemweave/pull/137))
+- Interface: folded toolboxes can be opened again, and View ▸ Reset Toolboxes restores the layout. ([#138](https://github.com/nathanohare/Chemweave/pull/138))
+
+## 0.1.114 (2026-10-22)
+
+### Changed
+
+- Interface: faster startup, opening and dragging in big drawings, and AutoSave waits for a pause in typing. ([#131](https://github.com/nathanohare/Chemweave/pull/131))
+
+### Fixed
+
+- Spreadsheet: text with emoji no longer crashes drawing or saving, and CSV files starting with "PK" open. ([#131](https://github.com/nathanohare/Chemweave/pull/131))
+- Canvas: changing a bond order in an opened CDXML file updates the hydrogens, and copies keep their tied captions and arrow pins. ([#131](https://github.com/nathanohare/Chemweave/pull/131))
+
+## 0.1.113 (2026-10-22)
+
+### Added
+
+- Canvas: Bicyclic rings palette with named bridged scaffolds (norbornane, camphor, tropane, DABCO) and saturated benzene, pyridine, piperidine and morpholine bioisosteres. ([#128](https://github.com/nathanohare/Chemweave/pull/128))
+
+### Changed
+
+- Canvas: atoms from 3-D templates keep their depth so the bond further back gets the gap where bonds cross, and charge signs can be dragged anywhere, such as inside a ring. ([#128](https://github.com/nathanohare/Chemweave/pull/128))
+- Slides: Design and Transitions share one ribbon tab. ([#129](https://github.com/nathanohare/Chemweave/pull/129))
+
+## 0.1.112 (2026-10-22)
+
+### Added
+
+- Document: Insert ▸ Object and Paste as Object, with objects from Word files kept. ([#114](https://github.com/nathanohare/Chemweave/pull/114))
+- Slides: motion paths, animation triggers, Animation Painter, header and footer, and slide show setup. ([#115](https://github.com/nathanohare/Chemweave/pull/115))
+- Spreadsheet: cell styles, outlines and subtotals, sparklines, page views and themes. ([#116](https://github.com/nathanohare/Chemweave/pull/116))
+- Document: Restrict Editing, form fields, an index and a table of authorities. ([#117](https://github.com/nathanohare/Chemweave/pull/117))
+- Desktop app: choose Stable or Latest updates; test builds carry a Beta mark. ([#118](https://github.com/nathanohare/Chemweave/pull/118))
+- Files: open and save .xls, .xlsm and .ods spreadsheets, and a template gallery. ([#119](https://github.com/nathanohare/Chemweave/pull/119))
+- Slides: Compare Presentations, an accessibility checker and alt text. ([#119](https://github.com/nathanohare/Chemweave/pull/119))
+- Document: paragraph borders and shading, Sort, date and cross-reference fields, cover pages, Go To and Select. ([#120](https://github.com/nathanohare/Chemweave/pull/120))
+- Document: Spelling and Grammar pane, Thesaurus, Word Count and automatic hyphenation. ([#120](https://github.com/nathanohare/Chemweave/pull/120))
+- Slides: shape styles and effects, ruler and guides, Outline view, Notes Page and masters. ([#121](https://github.com/nathanohare/Chemweave/pull/121))
+- Spreadsheet: Get Data to import and shape outside data, and a Compound data type for cells. ([#122](https://github.com/nathanohare/Chemweave/pull/122))
+- Document: headers and footers, markup views, Arrange tools and themes. ([#124](https://github.com/nathanohare/Chemweave/pull/124))
+- Files: open and save RTF, ODT and DOC documents. ([#124](https://github.com/nathanohare/Chemweave/pull/124))
+- Settings: Customize Toolboxes with phone-style editing, and Import and Export of all settings. ([#125](https://github.com/nathanohare/Chemweave/pull/125))
+- Settings: Customize the Ribbon to reorder tabs and groups and add groups of your own. ([#127](https://github.com/nathanohare/Chemweave/pull/127))
+
+### Changed
+
+- Interface: compact window with a tighter ribbon, menu bar and tabs and its own title bar. ([#123](https://github.com/nathanohare/Chemweave/pull/123))
+
+### Fixed
+
+- Interface: icon fixes. ([#123](https://github.com/nathanohare/Chemweave/pull/123))
+
+## 0.1.111 (2026-10-22)
+
+### Added
+
+- Document: Compare and Combine documents, and live Zotero, Mendeley and EndNote citations. ([#101](https://github.com/nathanohare/Chemweave/pull/101))
+- Document: Picture Format with corrections, recolor, transparency, Remove Background and crop to shape. ([#102](https://github.com/nathanohare/Chemweave/pull/102))
+- Spreadsheet: Page Layout tab with print area, print titles, breaks, headers and footers and Print Preview, plus pictures, shapes and text boxes saved to Excel files. ([#103](https://github.com/nathanohare/Chemweave/pull/103))
+- Slides: sections, Slide Sorter, layouts in the slide master, your own themes and any slide size. ([#104](https://github.com/nathanohare/Chemweave/pull/104))
+- Document: table styles, borders, cell margins, convert text to table and back, Split Table, and a Navigation pane. ([#105](https://github.com/nathanohare/Chemweave/pull/105))
+- Spreadsheet: Find and Replace, Go To Special, Flash Fill, Paste Special, Text to Columns, Remove Duplicates, multi-level sort, Advanced Filter, and Freeze Panes. ([#106](https://github.com/nathanohare/Chemweave/pull/106))
+- Document: more text, list and style options, a ruler and page look settings. ([#107](https://github.com/nathanohare/Chemweave/pull/107))
+- Slides: rotation, Selection Pane, table styles and text options. ([#108](https://github.com/nathanohare/Chemweave/pull/108))
+- Slides: ink, zooms, action buttons, video and audio, emphasis effects and Morph transitions. ([#109](https://github.com/nathanohare/Chemweave/pull/109))
+- Spreadsheet: date functions, spilling arrays, LET and LAMBDA, named ranges and Insert Function. ([#110](https://github.com/nathanohare/Chemweave/pull/110))
+- Spreadsheet: PivotTables, What-If analysis, Solver and the Analysis ToolPak. ([#111](https://github.com/nathanohare/Chemweave/pull/111))
+- Interface: Format Painter in every mode and an Insert Symbol window. ([#112](https://github.com/nathanohare/Chemweave/pull/112))
+
+## 0.1.110 (2026-10-22)
+
+### Added
+
+- Interface: hyperlinks in every mode, saved as Office's own links. ([#99](https://github.com/nathanohare/Chemweave/pull/99))
+
+## 0.1.109 (2026-10-22)
+
+### Added
+
+- Help: a built-in User Guide that works offline, opened at the right section with F1. ([#84](https://github.com/nathanohare/Chemweave/pull/84))
+- Document: table cells can be merged down a column, and tables can be placed inside cells. ([#86](https://github.com/nathanohare/Chemweave/pull/86))
+- Slides: Hide Slide, copy and paste slides between decks, Reuse Slides, and equations on slides saved as PowerPoint equations. ([#88](https://github.com/nathanohare/Chemweave/pull/88))
+- Spreadsheet: Excel lookup, conditional, text and statistics functions such as XLOOKUP, SUMIFS, TEXTJOIN, T.TEST and LINEST. ([#89](https://github.com/nathanohare/Chemweave/pull/89))
+- Spreadsheet: combo, histogram, box and whisker, bubble and radar charts. ([#90](https://github.com/nathanohare/Chemweave/pull/90))
+- Spreadsheet: cell notes, threaded comments and data validation. ([#91](https://github.com/nathanohare/Chemweave/pull/91))
+- Document: footnotes, endnotes and a table of figures. ([#92](https://github.com/nathanohare/Chemweave/pull/92))
+- Desktop app: double-click or Open With a file to open it in the app, and choose file types in Settings ▸ File Types. ([#93](https://github.com/nathanohare/Chemweave/pull/93))
+- Document: Insert Caption position setting, and italic stereodescriptors and bold compound numbers as you type. ([#94](https://github.com/nathanohare/Chemweave/pull/94))
+- Document: sections and line numbers. ([#96](https://github.com/nathanohare/Chemweave/pull/96))
+- Desktop app: edit drawings placed in Word, PowerPoint and Excel on Windows. ([#97](https://github.com/nathanohare/Chemweave/pull/97))
+
+### Changed
+
+- Interface: scrolling file tabs with a list of open files, and Undo and Redo name the step they will take back. ([#84](https://github.com/nathanohare/Chemweave/pull/84))
+- Settings: one Settings window (Ctrl+,) with all pages and a Find box. ([#87](https://github.com/nathanohare/Chemweave/pull/87))
+- Interface: the side panel and ribbon fold to fit small windows. ([#87](https://github.com/nathanohare/Chemweave/pull/87))
+- Document: spell check knows about 300 name-reaction names and common synthesis words. ([#94](https://github.com/nathanohare/Chemweave/pull/94))
+- Slides: pasted structures fit the slide and use the slides' drawing style; typed reagent names become structures, and formulas work in cells. ([#95](https://github.com/nathanohare/Chemweave/pull/95))
+
+### Fixed
+
+- Desktop app: files open in Word can be opened on Windows, and a new empty Drawing tab no longer shows the previous drawing. ([#85](https://github.com/nathanohare/Chemweave/pull/85))
+
+## 0.1.108 (2026-10-22)
+
+### Added
+
+- Copy and paste: structures travel inside pictures copied to Word and can be edited again, and pictures carry SMILES alt text. ([#68](https://github.com/nathanohare/Chemweave/pull/68))
+- Canvas: faster keyboard building of structures, with new keys for Boc, hashed wedges, spiro rings and η-ligands, and ring keys that keep the highlight in a useful place. ([#69](https://github.com/nathanohare/Chemweave/pull/69))
+- Interface: full keyboard access to menus, tabs, ribbon, toolbox and side panel (F10, Alt shortcuts, Ctrl+F6), and screen readers announce tools and the selection. ([#72](https://github.com/nathanohare/Chemweave/pull/72))
+- Design: icon library of about 7,000 icons, including lab and hazard signs. ([#74](https://github.com/nathanohare/Chemweave/pull/74))
+- Document: charts in Document and Slides modes, saved as native Word and PowerPoint charts. ([#75](https://github.com/nathanohare/Chemweave/pull/75))
+- Document: Word-style views: Read Mode, Web Layout, Outline, Draft, Side to Side, Split and New Window. ([#76](https://github.com/nathanohare/Chemweave/pull/76))
+- Canvas: Format ▸ Group and Ungroup, Link Text to Structure, and Bring to Front and Send to Back. ([#77](https://github.com/nathanohare/Chemweave/pull/77))
+- Canvas: structures can sit inside table cells, and two-row schemes read as one scheme. ([#78](https://github.com/nathanohare/Chemweave/pull/78))
+- Document: SmartArt-style diagrams in Documents and Slides. ([#79](https://github.com/nathanohare/Chemweave/pull/79))
+- Canvas: File ▸ Page Setup with page sizes and orientation, a zoom box in the status bar, and a welcome card on first launch. ([#80](https://github.com/nathanohare/Chemweave/pull/80))
+- Files: picture export to TIFF, EMF and EPS, and PDFs with embedded, searchable fonts. ([#80](https://github.com/nathanohare/Chemweave/pull/80))
+- Canvas: Flip Keeping Configuration commands and Chemistry ▸ Orient Like First. ([#82](https://github.com/nathanohare/Chemweave/pull/82))
+
+### Changed
+
+- Interface: the same menu bar in every mode, with Chemistry and Format menus that have submenus, better command search, and Help ▸ About. ([#70](https://github.com/nathanohare/Chemweave/pull/70))
+- Interface: clearer tool icons, transition-state and single brackets in the toolbox, core tools always in view, and new toolboxes opening clear of the others. ([#71](https://github.com/nathanohare/Chemweave/pull/71))
+- Canvas: Undo and Redo select what they changed, and the text formatting bar docks along the top so it no longer covers structures. ([#77](https://github.com/nathanohare/Chemweave/pull/77))
+- Canvas: smarter alignment guides, a live preview in the Energy Diagram window, curved arrows that route round other objects, and compound numbers that line up in rows. ([#78](https://github.com/nathanohare/Chemweave/pull/78))
+- Canvas: Thieme, Wiley and Elsevier drawing styles follow the journals' published settings. ([#80](https://github.com/nathanohare/Chemweave/pull/80))
+- Canvas: atom labels are typed in a box on the atom that shows subscripts and charges as you type, with hand-set superscripts and raised R-group numbers. ([#81](https://github.com/nathanohare/Chemweave/pull/81))
+- Canvas: the Analysis panel handles R groups, the side panel no longer jumps, and Name to Structure errors show where the name could not be read. ([#82](https://github.com/nathanohare/Chemweave/pull/82))
+
+### Fixed
+
+- Canvas: new bonds never point into a ring, Esc keeps a typed label, and Copy as SMILES explains valence problems. ([#69](https://github.com/nathanohare/Chemweave/pull/69))
+- Files: videos in saved decks play in PowerPoint, and comment times in Word and PowerPoint files are correct. ([#73](https://github.com/nathanohare/Chemweave/pull/73))
+
+## 0.1.107 (2026-10-22)
+
+### Added
+
+- Files: AutoSave, crash recovery, Version History and checks for files in shared folders. ([#66](https://github.com/nathanohare/Chemweave/pull/66))
+
+## 0.1.106 (2026-10-22)
+
+### Added
+
+- Slides: Format Background with solid color, gradient, picture or pattern fills. ([#67](https://github.com/nathanohare/Chemweave/pull/67))
+
+## 0.1.105 (2026-10-22)
+
+### Added
+
+- Canvas: metallocene templates for sandwich, bent, ansa and half-sandwich complexes. ([#64](https://github.com/nathanohare/Chemweave/pull/64))
+
+## 0.1.104 (2026-10-22)
+
+### Added
+
+- Canvas: S-shaped mechanism arrows, smarter snapping, and arrows that stay attached to structures when they move. ([#65](https://github.com/nathanohare/Chemweave/pull/65))
+
+## 0.1.103 (2026-10-20)
+
+### Added
+
+- Canvas: isotope patterns for every stable element, including the transition metals. ([#62](https://github.com/nathanohare/Chemweave/pull/62))
+
+## 0.1.102 (2026-10-20)
+
+### Added
+
+- Slides: reaction animations with 3-D turns, MP4 export and animation clips on slides. ([#63](https://github.com/nathanohare/Chemweave/pull/63))
+
+## 0.1.101 (2026-10-20)
+
+### Added
+
+- Slides: highlight effects and looks, and animated highlights on slides. ([#61](https://github.com/nathanohare/Chemweave/pull/61))
+
+## 0.1.100 (2026-10-20)
+
+### Added
+
+- Canvas: electron counting for metal complexes in the Analysis panel. ([#59](https://github.com/nathanohare/Chemweave/pull/59))
+
+## 0.1.99 (2026-10-20)
+
+### Added
+
+- Canvas: conformer templates in textbook perspectives. ([#60](https://github.com/nathanohare/Chemweave/pull/60))
+
+## 0.1.98 (2026-10-20)
+
+### Added
+
+- Canvas: catalytic cycles, energy diagrams, partial bonds and transition-state brackets. ([#56](https://github.com/nathanohare/Chemweave/pull/56))
+
+## 0.1.97 (2026-10-20)
+
+### Under the hood
+
+- README shows metal complex and lone pair animations and see-through ring fills. ([#58](https://github.com/nathanohare/Chemweave/pull/58))
+
+## 0.1.96 (2026-10-20)
+
+### Under the hood
+
+- Only the highest version number can be marked as the latest release. ([#57](https://github.com/nathanohare/Chemweave/pull/57))
+
+## 0.1.95 (2026-10-20)
+
+### Changed
+
+- Canvas: highlights run straight along bonds and center on double bonds. ([#55](https://github.com/nathanohare/Chemweave/pull/55))
+
+## 0.1.94 (2026-10-20)
+
+### Added
+
+- Canvas: Scheme ▸ Animate Reaction animates one structure turning into the next. ([#54](https://github.com/nathanohare/Chemweave/pull/54))
+
+## 0.1.93 (2026-10-20)
+
+### Added
+
+- Canvas: hapto bonds, metal-aware valence and chemistry, and metal complex and ligand templates. ([#53](https://github.com/nathanohare/Chemweave/pull/53))
+
+## 0.1.92 (2026-10-20)
+
+### Added
+
+- Canvas: conformer template palettes and ring fusing that respects 3-D shape. ([#52](https://github.com/nathanohare/Chemweave/pull/52))
+
+## 0.1.91 (2026-10-20)
+
+### Changed
+
+- Canvas: charges keep clear of bonds, and lone pairs can be aimed by dragging them round the atom. ([#51](https://github.com/nathanohare/Chemweave/pull/51))
+
+## 0.1.90 (2026-10-20)
+
+### Changed
+
+- Canvas: ring fill patterns are see-through, fills can have drop shadows, swatches show the real fill, and copies keep their fills. ([#50](https://github.com/nathanohare/Chemweave/pull/50))
+
+## 0.1.89 (2026-10-20)
+
+### Changed
+
+- Canvas: highlight outlines are smooth. ([#48](https://github.com/nathanohare/Chemweave/pull/48))
+
+## 0.1.88 (2026-10-20)
+
+### Fixed
+
+- Canvas: the drawing no longer flickers when selecting and deselecting. ([#47](https://github.com/nathanohare/Chemweave/pull/47))
+
+## 0.1.87 (2026-10-18)
+
+### Added
+
+- Desktop app: a portable Windows copy that runs without installing. ([#44](https://github.com/nathanohare/Chemweave/pull/44))
+
+### Fixed
+
+- Desktop app: new releases publish again after the portable-copy change. ([#46](https://github.com/nathanohare/Chemweave/pull/46))
+
+### Under the hood
+
+- README rewritten as a showcase with new screenshots and animations. ([#45](https://github.com/nathanohare/Chemweave/pull/45))
+
+## 0.1.84 (2026-10-17)
+
+### Added
+
+- Document: comments in Documents and Slides. ([#43](https://github.com/nathanohare/Chemweave/pull/43))
+
+## 0.1.83 (2026-10-15)
+
+### Added
+
+- Canvas: reagent text on reaction arrows and a Scheme Settings window. ([#42](https://github.com/nathanohare/Chemweave/pull/42))
+
+### Fixed
+
+- Canvas: Drawing Style fonts are applied to the drawing. ([#42](https://github.com/nathanohare/Chemweave/pull/42))
+
+## 0.1.82 (2026-10-15)
+
+### Added
+
+- Document: in-line structures and pictures can be dragged to another place in the text. ([#41](https://github.com/nathanohare/Chemweave/pull/41))
+
+### Changed
+
+- Interface: the side panel is a toolbox in every mode, folds and reopens reliably, and remembers its state per mode. ([#41](https://github.com/nathanohare/Chemweave/pull/41))
+
+## 0.1.81 (2026-10-15)
+
+### Fixed
+
+- Canvas: rings added to the end of a chain point the right way. ([#40](https://github.com/nathanohare/Chemweave/pull/40))
+
+## 0.1.80 (2026-10-15)
+
+### Added
+
+- Slides: Home tab Font and Paragraph groups, and Insert ▸ Shapes in Slides and Documents. ([#38](https://github.com/nathanohare/Chemweave/pull/38))
+
+### Changed
+
+- Canvas: mechanism arrows start from lone pairs, pick a clear side and snap to atoms and bonds; Scheme ▸ Clean Up Arrow tidies them. ([#38](https://github.com/nathanohare/Chemweave/pull/38))
+- Interface: each toolbox has its own lock, and the side panel remembers folded or open for each mode. ([#38](https://github.com/nathanohare/Chemweave/pull/38))
+
+### Under the hood
+
+- README documentation. ([#39](https://github.com/nathanohare/Chemweave/pull/39))
+
+## 0.1.79 (2026-10-15)
+
+### Added
+
+- Interface: drawing toolbox beside Word-style documents and Excel-style sheets, Ctrl+drag to copy, and pointers that show what a click will do. ([#35](https://github.com/nathanohare/Chemweave/pull/35))
+
+### Changed
+
+- Canvas: better contrast on the dark page. ([#35](https://github.com/nathanohare/Chemweave/pull/35))
+
+## 0.1.78 (2026-10-14)
+
+### Changed
+
+- Interface: faster sheets, isotope patterns, typing in long documents, dragging in drawings and switching slides; editing one cell recalculates only what depends on it. ([#34](https://github.com/nathanohare/Chemweave/pull/34))
+
+## 0.1.77 (2026-10-14)
+
+### Fixed
+
+- Canvas: formulas and m/z for charged ions and labels such as C(O)Me, CHCl₂ and NMe₃⁺ are correct, and undo during a drag no longer leaves atoms without bonds. ([#33](https://github.com/nathanohare/Chemweave/pull/33))
+- Spreadsheet: cut and paste keeps formulas working, and newer functions open in Excel without #NAME? errors. ([#33](https://github.com/nathanohare/Chemweave/pull/33))
+- Document: Track Changes records replacements, autocorrect and table cells, and a picture repeated on many slides is saved once. ([#33](https://github.com/nathanohare/Chemweave/pull/33))
+
+## 0.1.76 (2026-10-14)
+
+### Added
+
+- Spreadsheet: isotope pattern table and mass spectrum chart. ([#32](https://github.com/nathanohare/Chemweave/pull/32))
+
+## 0.1.75 (2026-10-14)
+
+### Added
+
+- Interface: recent files, command search, printing and presenter view. ([#29](https://github.com/nathanohare/Chemweave/pull/29))
+- Desktop app: installers for macOS and Linux. ([#29](https://github.com/nathanohare/Chemweave/pull/29))
+
+## 0.1.73 (2026-10-14)
+
+### Added
+
+- Interface: workspaces save and reopen all your open tabs together. ([#28](https://github.com/nathanohare/Chemweave/pull/28))
+
+## 0.1.72 (2026-10-14)
+
+### Added
+
+- Canvas: first working drawing prototype with ChemDraw-style tools and hotkeys, CDXML opening, and formula, exact mass, MW, adduct ions and R/S labels for the selected structure. ([#1](https://github.com/nathanohare/Chemweave/pull/1))
+- Desktop app: runs as a Windows desktop app, with a web version for Chrome and Edge. ([#1](https://github.com/nathanohare/Chemweave/pull/1))
+- Files: save drawings as CDXML that keeps everything from the original file, plus New, Open, Save As, Export Molfile and an Edit menu with Undo, Redo, Cut, Copy and Paste. ([#2](https://github.com/nathanohare/Chemweave/pull/2))
+- Copy and paste: structures copy into ChemDraw as structures and into Word or PowerPoint as sharp vector pictures; paste accepts ChemDraw structures, SMILES or a molfile. ([#2](https://github.com/nathanohare/Chemweave/pull/2))
+- Canvas: reaction, equilibrium, retrosynthetic and curved arrows, boxes, brackets and shapes, a Style panel, align, flip and rotate commands, and rich-text captions. ([#3](https://github.com/nathanohare/Chemweave/pull/3))
+- Canvas: ring, heterocycle, amino acid and sugar templates, and Clean Up Structure for even bond lengths and angles. ([#3](https://github.com/nathanohare/Chemweave/pull/3))
+- Canvas: live structure warnings for valence, unreadable labels and overlapping atoms, and live R/S and E/Z labels. ([#4](https://github.com/nathanohare/Chemweave/pull/4))
+- Canvas: Name to Structure turns a typed or selected chemical name into a drawing, working offline. ([#4](https://github.com/nathanohare/Chemweave/pull/4))
+- Settings: every hotkey can be changed, exported and imported, with ChemDraw's keys as the defaults. ([#4](https://github.com/nathanohare/Chemweave/pull/4))
+- Canvas: wrapping text boxes with bullets, numbering, alignment and spacing, and chemistry formatting as you type (CH₂Cl₂, ¹H NMR, °C). ([#5](https://github.com/nathanohare/Chemweave/pull/5))
+- Canvas: spell check that knows chemistry words, with suggestions and fixes for formatting slips. ([#5](https://github.com/nathanohare/Chemweave/pull/5))
+- Copy and paste: formatted text copies to and pastes from Word with bold, italic, subscripts, colors and lists kept. ([#5](https://github.com/nathanohare/Chemweave/pull/5))
+- Slides: a Slides mode for building presentations with structures on slides. ([#6](https://github.com/nathanohare/Chemweave/pull/6))
+- Spreadsheet: a Sheet mode with tables for working with compound data. ([#7](https://github.com/nathanohare/Chemweave/pull/7))
+- Document: a Document mode for writing text with structures in it. ([#8](https://github.com/nathanohare/Chemweave/pull/8))
+- Canvas: Scheme menu reads reaction steps, cleans up reactions, arranges whole schemes as lines, rows, snakes, cycles or trees, and numbers compounds. ([#9](https://github.com/nathanohare/Chemweave/pull/9))
+- Canvas: snapping mechanism arrows, lone pairs and radicals, aromatic circles, dative and quadruple bonds, a periodic table, color fills, and your own templates and nicknames. ([#9](https://github.com/nathanohare/Chemweave/pull/9))
+- Spreadsheet: unit formats for reaction conditions. ([#10](https://github.com/nathanohare/Chemweave/pull/10))
+- Canvas: Analysis panel with ion masses, isotope pattern, elemental analysis, estimated properties and ready-to-paste HRMS text, plus fragment, stereo group, polymer bracket and R-group table tools. ([#11](https://github.com/nathanohare/Chemweave/pull/11))
+- Document: reference manager with DOI lookup, BibTeX and RIS import, and journal-style bibliographies. ([#11](https://github.com/nathanohare/Chemweave/pull/11))
+- Interface: View ▸ Split View puts a drawing beside a document, sheet or slides. ([#11](https://github.com/nathanohare/Chemweave/pull/11))
+- Document: bibliographies in ten journal styles, with every detail of a style changeable. ([#12](https://github.com/nathanohare/Chemweave/pull/12))
+- Interface: scroll bars on the drawing, tabs reorder by dragging, and Show R/S in the View menu. ([#13](https://github.com/nathanohare/Chemweave/pull/13))
+- Design: a Design mode for graphics, posters and flowcharts. ([#14](https://github.com/nathanohare/Chemweave/pull/14))
+- Canvas: right-click menu, Add Frame with padding that fits its contents, Show Terminal Methyls, and highlights, ring fills and hatched, stippled or gradient fills. ([#15](https://github.com/nathanohare/Chemweave/pull/15))
+- Interface: custom color palettes shared by every mode, and extra toolboxes that float or dock. ([#15](https://github.com/nathanohare/Chemweave/pull/15))
+- Canvas: ID labels, captions and formula or mass descriptors stay tied to their structure, and Number Compounds offers more numbering styles. ([#16](https://github.com/nathanohare/Chemweave/pull/16))
+- Slides: an I-beam pointer over text boxes and a Lock Structures button. ([#17](https://github.com/nathanohare/Chemweave/pull/17))
+- Spreadsheet: dashboards, charts with fitted lines, and conditional formatting. ([#18](https://github.com/nathanohare/Chemweave/pull/18))
+- Canvas: tooltips on group labels show what OTBS, Boc or CO₂Me stands for. ([#19](https://github.com/nathanohare/Chemweave/pull/19))
+- Canvas: axial chirality labels (Ra/Sa or P/M) for biaryls, allenes and alkylidenecycloalkanes. ([#20](https://github.com/nathanohare/Chemweave/pull/20))
+- Canvas: drawing styles with journal presets, your own styles and defaults, and a dark page. ([#21](https://github.com/nathanohare/Chemweave/pull/21))
+- Interface: free fonts in every font box, embedded when saving Office files, and alignment guides while dragging. ([#22](https://github.com/nathanohare/Chemweave/pull/22))
+- Document: Layout tab, highlighter, text boxes, text wrapping, columns and Word-style tables. ([#24](https://github.com/nathanohare/Chemweave/pull/24))
+- Desktop app: checks for updates and installs new releases; the program is now licensed under GPL version 3. ([#27](https://github.com/nathanohare/Chemweave/pull/27))
+
+### Changed
+
+- Canvas: highlights can be round, diamond or square with shadows or soft edges, and toolboxes and the side panel can be locked and folded. ([#16](https://github.com/nathanohare/Chemweave/pull/16))
+
+### Fixed
+
+- Interface: toolboxes no longer cover menus, and ring fills can be edited inside frames. ([#16](https://github.com/nathanohare/Chemweave/pull/16))
+- Interface: font and size drop-downs show a full list; each kind of tab has its own icon, and ribbon buttons show icons. ([#17](https://github.com/nathanohare/Chemweave/pull/17))
+- Interface: a stray box no longer appears, and the Slides ribbon is shorter. ([#27](https://github.com/nathanohare/Chemweave/pull/27))
