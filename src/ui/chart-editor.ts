@@ -3,12 +3,14 @@
 // grid (a real sheet: type, paste from Excel, use formulas) and every setting Spreadsheet mode's
 // chart panel has. There is one chart everywhere: the same chart, settings and saving as
 // Spreadsheet mode, with its data kept with it as Word and PowerPoint keep a chart's. The chart on
-// the page follows each change (each change is one step of Undo there). The ▸ folds the pane to a
-// strip along the right; × closes it.
+// the page follows each change (each change is one step of Undo there, and Ctrl+Z in the pane is
+// the page's Undo: there is one list of steps). The ▸ folds the pane to a strip along the right;
+// × closes it.
 
 import { SheetView } from './sheet-view';
 import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
+import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
 import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
@@ -25,12 +27,20 @@ const KIND_ICONS: Record<ChartKind, string> = {
 export interface ChartBinding {
   /** The chart as it is on the page now, at the size it is shown (null: it is gone, or another drawing or file is showing). */
   current(): ChartBox | null;
-  /** Put the changed chart on the page (one step of Undo). */
-  commit(b: ChartBox): void;
+  /**
+   * Put the changed chart on the page (one step of Undo). `final`: the pane is letting go of it
+   * or the file is being saved, so its picture for other programs is made at full quality (while
+   * typing, a quicker one; the page itself draws the chart from its data). `pictureOnly`: nothing
+   * but that picture changes, so it joins the last step rather than making one of its own.
+   */
+  commit(b: ChartBox, final: boolean, pictureOnly?: boolean): void;
   /** Delete the chart from the page. */
   remove(): void;
-  /** Called once the pane has let go of the chart (closed, or opened on another). */
-  closed?(): void;
+  /** The page's Undo and Redo (Ctrl+Z and Ctrl+Y in the pane: one list of steps). */
+  undo(): void;
+  redo(): void;
+  /** Called once the pane has let go of the chart: `byUser` when closed with × or Esc. */
+  closed?(byUser: boolean): void;
 }
 
 /** The block of the sheet with data in it (from A1). */
@@ -56,7 +66,10 @@ function chartsWhole(c: Chart, s: Sheet): boolean {
 /** What a box charts and how, leaving out its size (which the page owns: dragging the chart's corners). */
 export function boxPrint(b: ChartBox): string {
   const { w: _w, h: _h, ...rest } = b.chart;
-  return JSON.stringify([rest, b.cells, b.sheet ?? '']);
+  // (cells as a sheet keeps them: trailing blanks off; Sheet1 named or not is the same)
+  const cells = b.cells.map((r) => { const x = [...r]; while (x.length && x[x.length - 1] === '') x.pop(); return x; });
+  while (cells.length && !cells[cells.length - 1].length) cells.pop();
+  return JSON.stringify([rest, cells, b.sheet && b.sheet !== 'Sheet1' ? b.sheet : '']);
 }
 
 /** How long after the last change the page's chart is brought up to date (ms). */
@@ -89,13 +102,17 @@ class ChartPane {
   private committed = '';
   private timer = 0;
   private queued = false;
+  /** The last change on the page was a quick one (its picture to be made again at full quality on letting go). */
+  private rough = false;
   folded = false;
 
   constructor(private flash: (msg: string, ms?: number) => void) {
-    const el = document.createElement('aside');
+    // (a section, not an aside: the app's own keys, such as Save, are not taken in side panels)
+    const el = document.createElement('section');
     el.id = 'chart-pane';
     el.className = 'cpane';
     el.hidden = true;
+    el.setAttribute('role', 'complementary');
     el.setAttribute('aria-label', 'Chart Data');
     el.innerHTML = `
       <button type="button" class="cpane-strip" title="Show the chart's data and settings">Chart Data</button>
@@ -104,8 +121,8 @@ class ChartPane {
         <div class="cpane-head">
           <b class="cpane-title">Chart Data</b>
           <span class="cpane-gap"></span>
-          <button type="button" class="cpane-btn cpane-presets-btn" aria-haspopup="menu" title="Start from a ready-made chart (its data and look replace this chart's; Undo brings them back)">Templates ▾</button>
-          <button type="button" class="cpane-btn" data-act="fold" title="Fold the pane to a strip along the right (the chart stays selected for editing)" aria-label="Fold the chart pane">▸</button>
+          <button type="button" class="cpane-btn cpane-presets-btn" aria-haspopup="menu" title="Start from a ready-made chart">Templates ▾</button>
+          <button type="button" class="cpane-btn" data-act="fold" title="Fold the pane to a strip along the right" aria-label="Fold the chart pane">▸</button>
           <button type="button" class="cpane-btn" data-act="close" title="Close the chart pane (Esc)" aria-label="Close the chart pane">×</button>
         </div>
         <div class="cpane-menu" role="menu" hidden></div>
@@ -121,7 +138,7 @@ class ChartPane {
     this.gridEl = q('.cpane-grid');
     this.settings = q('.cpane-settings');
     this.presetMenu = q('.cpane-menu');
-    addInfo(q('.cpane-title'), 'The chart’s own data and every chart setting, as in Spreadsheet mode. The chart on the page changes as you type; each change is one step of Undo. Its data is saved with it (in Word and PowerPoint files as the chart’s embedded workbook, for their Edit Data).');
+    addInfo(q('.cpane-title'), 'The chart’s own data and every chart setting, as in Spreadsheet mode. The chart on the page changes as you type; each change is one step of Undo, and Ctrl+Z here undoes on the page. A template replaces the chart’s data and look (Undo brings them back). Its data is saved with it (in Word and PowerPoint files as the chart’s embedded workbook, for their Edit Data).');
     addInfo(q('.cpane-data-head > b'), 'Type over it, or paste from Excel or a sheet. Formulas work. Rows and columns added beside it join the chart.');
 
     for (const k of KINDS) {
@@ -134,15 +151,19 @@ class ChartPane {
       this.kinds.append(b);
     }
     for (const p of CHART_PRESETS) {
-      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: p.name, title: p.about });
+      const row = document.createElement('div');
+      row.className = 'cpane-menu-row';
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: p.name, title: `Start from the ${p.name} template` });
       b.setAttribute('role', 'menuitem');
       b.addEventListener('click', () => { this.presetMenu.hidden = true; this.usePreset(p.id); });
-      this.presetMenu.append(b);
+      row.append(b);
+      addInfo(row, p.about);
+      this.presetMenu.append(row);
     }
     q('.cpane-presets-btn').addEventListener('click', () => { this.presetMenu.hidden = !this.presetMenu.hidden; });
     q('.cpane-strip').addEventListener('click', () => this.setFolded(false));
     q('[data-act=fold]').addEventListener('click', () => this.setFolded(true));
-    q('[data-act=close]').addEventListener('click', () => this.close());
+    q('[data-act=close]').addEventListener('click', () => this.close(true));
     q('[data-act=whole]').addEventListener('click', () => {
       if (!this.sheet || !this.chart) return;
       this.chart = rechart(this.chart, this.sheet, usedBlock(this.sheet));
@@ -186,57 +207,57 @@ class ChartPane {
       this.pasteText(text);
     }, true);
     document.addEventListener('pointerdown', (e) => { if (!this.presetMenu.hidden && !(e.target as Element).closest?.('.cpane-menu, .cpane-presets-btn')) this.presetMenu.hidden = true; }, true);
-    this.folded = store.get('chart.paneFolded') === 'on';
   }
 
   get open(): boolean { return !!this.bind; }
   get binding(): ChartBinding | null { return this.bind; }
 
-  /** Show the pane on a chart (folded open again: a chart was just inserted or double-clicked). */
+  /** Show the pane on a chart (unfolded: a chart was just inserted or double-clicked). */
   show(b: ChartBinding): void {
-    if (this.bind && this.bind !== b) this.release();
+    // the chart it had keeps its last change, the cell being typed in too
+    if (this.bind && this.bind !== b) { this.flush(true); this.release(false); }
     const start = b.current();
-    if (!start) return;
+    if (!start) { if (!this.bind) { this.el.hidden = true; moved(); } return; }
     this.bind = b;
     this.load(start);
     this.el.hidden = false;
-    this.setFolded(false, false);
+    this.setFolded(false);
     requestAnimationFrame(() => { this.view?.refresh(); this.view?.focus(); });
   }
 
-  /** Close the pane (the last change goes onto the page first). */
-  close(): void {
+  /** Close the pane (the last change, the cell being typed in too, goes onto the page first). */
+  close(byUser = false): void {
     if (!this.bind) return;
-    this.flush();
-    this.release();
+    this.flush(true);
+    this.release(byUser);
     this.el.hidden = true;
     moved();
   }
 
   private hide(): void {
-    this.release();
+    this.release(false);
     this.el.hidden = true;
     moved();
   }
 
-  private release(): void {
+  /** Let go of the chart (after its last change was put on the page, or when it is gone). */
+  private release(byUser: boolean): void {
     const b = this.bind;
     clearTimeout(this.timer);
     this.timer = 0;
-    this.view?.commitEdit();
+    this.view?.cancelEdit();
     if (this.wb) this.wb.onChange = () => {};
     this.bind = null;
-    this.wb = null; this.sheet = null; this.view = null; this.charts = null; this.chart = null;
-    this.gridEl.replaceChildren();
+    this.wb = null; this.sheet = null; this.charts = null; this.chart = null;
+    this.rough = false;
     this.settings.replaceChildren();
-    b?.closed?.();
+    b?.closed?.(byUser);
   }
 
-  setFolded(on: boolean, persist = true): void {
+  setFolded(on: boolean): void {
     this.folded = on;
     this.el.classList.toggle('folded', on);
     moved();
-    if (persist) store.set('chart.paneFolded', on ? 'on' : 'off');
     if (!on) requestAnimationFrame(() => { this.view?.refresh(); this.paint(); });
   }
 
@@ -251,22 +272,8 @@ class ChartPane {
     this.chart = { ...start.chart };
     this.whole = chartsWhole(this.chart, sheet);
     this.lastBlock = usedBlock(sheet);
-    this.committed = boxPrint(start);
-    // (a fresh grid each time: the view keeps no hold on the window)
-    const holder = document.createElement('div');
-    holder.className = 'cpane-grid-host';
-    this.gridEl.replaceChildren(holder);
-    const view = new SheetView(holder, {
-      structureBox: () => ({ w: 0, h: 0 }),
-      structureBitmap: () => null,
-      editStructure: () => this.flash('Charts take numbers and labels: structures go in Spreadsheet mode.'),
-      key: (e) => this.gridKey(e),
-      changed: () => {},
-      contextMenu: () => {},
-      filterMenu: () => {},
-      flash: this.flash,
-      typing: () => {},
-    });
+    const view = this.grid();
+    this.view = view;
     const charts = new SheetCharts({ view, edit: (label, fn) => wb.edit(label, () => fn(sheet)), flash: this.flash });
     charts.ownData = true;
     charts.target = {
@@ -283,9 +290,29 @@ class ChartPane {
       this.changed();
     };
     view.show(wb);
-    this.view = view;
     this.charts = charts;
+    // (what the page has, as the pane keeps it: opening and closing with no change changes nothing)
+    this.committed = boxPrint(this.box()!);
     this.paint(true);
+  }
+
+  /** The grid, made once (each chart's data is shown in it in turn). */
+  private grid(): SheetView {
+    if (this.view) return this.view;
+    const holder = document.createElement('div');
+    holder.className = 'cpane-grid-host';
+    this.gridEl.replaceChildren(holder);
+    return new SheetView(holder, {
+      structureBox: () => ({ w: 0, h: 0 }),
+      structureBitmap: () => null,
+      editStructure: () => this.flash('Charts take numbers and labels: structures go in Spreadsheet mode.'),
+      key: (e) => this.gridKey(e),
+      changed: () => {},
+      contextMenu: () => {},
+      filterMenu: () => {},
+      flash: (m, ms) => this.flash(m, ms),
+      typing: () => {},
+    });
   }
 
   /** The pane's chart as a box. */
@@ -302,17 +329,24 @@ class ChartPane {
     this.timer = window.setTimeout(() => this.flush(), COMMIT_MS);
   }
 
-  /** Put the pane's chart on the page now (if it changed). */
-  flush(): void {
+  /**
+   * Put the pane's chart on the page now (if it changed), the cell being typed in too. `final`:
+   * the pane is letting go of it or the file is being saved (its picture is made at full quality).
+   */
+  flush(final = false): void {
+    // (a cell still being typed in counts: Enter was not needed)
+    if (this.view?.editing && this.bind) this.view.commitEdit();
     clearTimeout(this.timer);
     this.timer = 0;
     const b = this.bind, box = this.box();
     if (!b || !box) return;
     const print = boxPrint(box);
-    if (print === this.committed) return;
+    const same = print === this.committed;
+    if (same && !(final && this.rough)) return;
     if (!b.current()) { this.flash('The chart is no longer there: the change was not made.', 5000); this.hide(); return; }
     this.committed = print;
-    b.commit(box);
+    this.rough = !final;
+    b.commit(box, final, same);
   }
 
   /** Coming back to the pane: a change made on the page since (Undo, a paste over it) is taken in. */
@@ -321,7 +355,11 @@ class ChartPane {
     if (!b || this.timer) return;
     const now = b.current();
     if (!now) { this.hide(); return; }
-    if (boxPrint(now) !== this.committed) this.load(now);
+    if (boxPrint(now) === this.committed) return;
+    const had = this.el.contains(document.activeElement);
+    this.load(now);
+    // (the reload took away what had the keys: the grid has them, not the app underneath)
+    if (had && !this.el.contains(document.activeElement)) this.view?.focus();
   }
 
   private setKind(k: ChartKind): void {
@@ -338,8 +376,8 @@ class ChartPane {
     const now = b?.current();
     if (!p || !b || !now) return;
     const made = p.make(now.chart.w / PX_PER_PT, now.chart.h / PX_PER_PT);
-    // (the new chart is the page's chart: same id and size)
-    const box = sizedBox({ ...made, chart: { ...made.chart, id: now.chart.id } }, now.chart.w / PX_PER_PT, now.chart.h / PX_PER_PT);
+    // (the new chart is the page's chart: same id and size, and its text size on a slide)
+    const box = sizedBox({ ...made, chart: { ...made.chart, id: now.chart.id, ...(now.chart.fontSize ? { fontSize: now.chart.fontSize } : {}) } }, now.chart.w / PX_PER_PT, now.chart.h / PX_PER_PT);
     this.load(box);
     this.committed = '';
     this.flush();
@@ -373,28 +411,41 @@ class ChartPane {
 
   private keydown(e: KeyboardEvent): void {
     const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
     if (e.key === 'Escape') {
       if (!this.presetMenu.hidden) { this.presetMenu.hidden = true; e.stopPropagation(); return; }
       if (this.view?.editing) return;
       e.preventDefault();
       e.stopPropagation();
-      this.close();
+      this.close(true);
       return;
     }
-    // Save, Open, New, Print and closing the window still reach the app; every other key stays in the pane
-    if (ctrl && ['s', 'o', 'n', 'p', 'w'].includes(e.key.toLowerCase())) { this.flush(); return; }
+    // Undo and Redo are the page's (one list of steps), unless a box of the settings is being typed in
+    const typing = this.view?.editing || (e.target instanceof HTMLElement && e.target.closest('.cpane-settings') && /^(INPUT|TEXTAREA)$/.test(e.target.tagName));
+    if (ctrl && !e.altKey && !typing && (k === 'z' || k === 'y')) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.flush();
+      const b = this.bind;
+      if (!b) return;
+      if (k === 'y' || e.shiftKey) b.redo(); else b.undo();
+      this.checkPage();
+      return;
+    }
+    // Save, Open, New, Print, closing the window, moving between tabs and the function keys still
+    // reach the app (Save with the last change in); every other key stays in the pane
+    if (ctrl && ['s', 'o', 'n', 'p', 'w'].includes(k)) { this.flush(true); return; }
+    if ((ctrl && e.key === 'Tab') || /^F\d+$/.test(e.key)) return;
     e.stopPropagation();
   }
 
-  /** The grid's own keys: Undo and Redo of the data, Copy and Cut. */
+  /** The grid's own keys: Copy and Cut (Undo and Redo are the page's: keydown). */
   private gridKey(e: KeyboardEvent): boolean {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return false;
     const ctrl = e.ctrlKey || e.metaKey;
     if (!ctrl) return false;
     const k = e.key.toLowerCase();
-    if (k === 'z' && !e.shiftKey) { wb.undo(); return true; }
-    if (k === 'y' || (k === 'z' && e.shiftKey)) { wb.redo(); return true; }
     if (k === 'c' || k === 'x') {
       const R = view.sel.range;
       const rows: string[] = [];
@@ -428,7 +479,11 @@ let pane: ChartPane | null = null;
 
 /** The pane, made on first use beside the page (in the work area, right of everything else). */
 function thePane(flash: (msg: string, ms?: number) => void): ChartPane {
-  pane ??= new ChartPane(flash);
+  if (!pane) {
+    const made = new ChartPane(flash);
+    pane = made;
+    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close() });
+  }
   if (!pane.el.isConnected) (document.getElementById('work') ?? document.body).append(pane.el);
   return pane;
 }
@@ -443,9 +498,9 @@ export function closeChartPane(): void {
   pane?.close();
 }
 
-/** Put any change still waiting in the pane onto the page now (before saving, for one). */
+/** Put any change still waiting in the pane onto the page now, at full quality (before saving, for one). */
 export function flushChartPane(): void {
-  pane?.flush();
+  pane?.flush(true);
 }
 
 /** What the chart pane is editing (null: it is closed). */

@@ -141,13 +141,14 @@ export class ChartGallery {
     if (this.insertPreset && CHART_PRESETS.length) {
       const h = document.createElement('h3');
       h.textContent = 'Templates';
+      addInfo(h, CHART_PRESETS.map((p) => `${p.name}: ${p.about}`).join(' '));
       const row = document.createElement('div');
       row.className = 'cg-row';
       for (const p of CHART_PRESETS) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'cg-item';
-        b.title = `Insert ${p.name}: ${p.about}`;
+        b.title = `Insert ${p.name}`;
         const blank = document.createElement('canvas');
         blank.className = 'cg-pic';
         const label = document.createElement('span');

@@ -200,6 +200,9 @@ export interface ChartPreset {
   make(w: number, h: number): ChartBox;
 }
 
+/** The conditions of the sensitivity screen, each changed on its own (see sensitivityScreenBox). */
+export const SENSITIVITY_CONDITIONS = ['High c', 'Low c', 'H₂O', 'O₂', 'High T', 'Low T', 'High I', 'Low I', 'Scale-up'] as const;
+
 /**
  * The condition-based sensitivity screen: each condition changed on its own, one at a time, and
  * how far the yield moved from the yield under the standard conditions, as a radar chart.
@@ -209,8 +212,6 @@ export interface ChartPreset {
  * again in F. R. Schäfer, L. Lückemeier, F. Glorius, Chem. Sci. 2024, 15, 14548–14555 (doi:10.1039/d4sc03017f).
  * The numbers are made-up examples to type over, not results from either paper.
  */
-export const SENSITIVITY_CONDITIONS = ['High c', 'Low c', 'H₂O', 'O₂', 'High T', 'Low T', 'High I', 'Low I', 'Scale-up'] as const;
-
 export function sensitivityScreenBox(w = 300, h = 300): ChartBox {
   const example = ['-4', '-12', '-35', '-80', '-8', '-22', '2', '-30', '-15'];
   const cells: string[][] = [

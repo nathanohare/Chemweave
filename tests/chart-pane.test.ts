@@ -128,7 +128,7 @@ describe('the chart pane', () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     document.body.innerHTML = '<main id="work"></main>';
     // (the grid draws on a canvas jsdom does not have)
-    HTMLCanvasElement.prototype.getContext = (() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: String(t).length * 6 }) : () => undefined), set: () => true })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
   });
   afterEach(() => { closeChartPane(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -136,17 +136,30 @@ describe('the chart pane', () => {
   function page(start: ChartBox) {
     let now: ChartBox | null = start;
     const commits: ChartBox[] = [];
-    let removed = 0, closed = 0;
+    const finals: boolean[] = [];
+    // the page's own list of steps: Undo goes back to the chart before the last change
+    const steps: ChartBox[] = [];
+    let removed = 0, closed = 0, undos = 0;
     const b: ChartBinding = {
       current: () => now,
-      commit: (x) => { commits.push(x); now = sizedBox(x, now!.chart.w * 0.75, now!.chart.h * 0.75); },
+      commit: (x, final, pictureOnly) => { commits.push(x); finals.push(final); if (!pictureOnly) steps.push(now!); now = sizedBox(x, now!.chart.w * 0.75, now!.chart.h * 0.75); },
       remove: () => { removed++; now = null; },
+      undo: () => { undos++; const was = steps.pop(); if (was) now = was; },
+      redo: () => {},
       closed: () => { closed++; },
     };
-    return { b, commits, set: (x: ChartBox | null) => { now = x; }, get removed() { return removed; }, get closed() { return closed; } };
+    return { b, commits, finals, set: (x: ChartBox | null) => { now = x; }, get now() { return now; }, get removed() { return removed; }, get closed() { return closed; }, get undos() { return undos; } };
   }
   const pane = () => document.getElementById('chart-pane')!;
   const kind = (k: string) => pane().querySelector<HTMLButtonElement>(`.cpane-kinds [data-kind="${k}"]`)!;
+  /** Type into the selected cell of the pane's grid, as keys do, without pressing Enter. */
+  const typeCell = (text: string) => {
+    const scroller = pane().querySelector<HTMLElement>('.sh-scroll')!;
+    scroller.dispatchEvent(new KeyboardEvent('keydown', { key: text[0], bubbles: true }));
+    const ed = pane().querySelector<HTMLElement>('.sh-input')!;
+    ed.textContent = text;
+    ed.dispatchEvent(new Event('input', { bubbles: true }));
+  };
 
   it('opens beside the page on the chart, with every chart setting', () => {
     const p = page(newChartBox('column'));
@@ -171,9 +184,11 @@ describe('the chart pane', () => {
     vi.advanceTimersByTime(400);
     expect(p.commits).toHaveLength(1);
     expect(p.commits[0].chart.kind).toBe('line');
-    // nothing changed since: nothing more is put there
+    // before saving, its picture is made again at full quality; after that, nothing changed: nothing more
     flushChartPane();
-    expect(p.commits).toHaveLength(1);
+    expect(p.finals).toEqual([false, true]);
+    flushChartPane();
+    expect(p.commits).toHaveLength(2);
   });
 
   it('puts a change still waiting on the page when it closes', () => {
@@ -218,7 +233,7 @@ describe('the chart pane', () => {
     const p = page(start);
     openChartPane(p.b, () => {});
     run();
-    pane().querySelector<HTMLButtonElement>('.cpane-menu button')!.click();
+    pane().querySelector<HTMLButtonElement>('.cpane-menu [role=menuitem]')!.click();
     expect(p.commits).toHaveLength(1);
     const got = p.commits[0];
     expect(got.chart.kind).toBe('radar');
@@ -249,5 +264,75 @@ describe('the chart pane', () => {
     head.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
     head.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
     expect(seen).toEqual(['s']);
+  });
+
+  it('keeps a value still being typed in a cell when it closes (no Enter needed), at full quality', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    typeCell('987');
+    closeChartPane();
+    expect(p.commits).toHaveLength(1);
+    expect(p.commits[0].cells.flat()).toContain('987');
+    expect(p.finals).toEqual([true]);
+  });
+
+  it('puts a waiting change on the chart it belongs to when opened on another chart', () => {
+    const a = page(newChartBox('column'));
+    const b = page(newChartBox('pie'));
+    openChartPane(a.b, () => {});
+    run();
+    kind('line').click();
+    openChartPane(b.b, () => {});
+    run();
+    expect(a.commits.map((c) => c.chart.kind)).toEqual(['line']);
+    expect(b.commits).toHaveLength(0);
+    expect(kind('pie').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('makes a quick picture while typing and a full one on letting go', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    kind('line').click();
+    vi.advanceTimersByTime(400);
+    expect(p.finals).toEqual([false]);
+    // nothing changed since, but the page's picture is the quick one: made again on closing, as part of the last step
+    let only: boolean | undefined;
+    const commit = p.b.commit;
+    p.b.commit = (x, final, pictureOnly) => { only = pictureOnly; commit(x, final, pictureOnly); };
+    closeChartPane();
+    expect(p.finals).toEqual([false, true]);
+    expect(only).toBe(true);
+  });
+
+  it('changes nothing on the page when opened and closed without a change, even for a chart read from a file', () => {
+    const b = newChartBox('column');
+    // (as a chart read from Word may come: blanks Word cached at the row ends, and Sheet1 named)
+    const p = page({ ...b, cells: b.cells.map((r) => [...r, '']), sheet: 'Sheet1' });
+    openChartPane(p.b, () => {});
+    run();
+    closeChartPane();
+    expect(p.commits).toHaveLength(0);
+  });
+
+  it('has one list of steps: Ctrl+Z in the pane is the page\'s Undo, and the pane follows it', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    kind('line').click();
+    const btn = kind('line');
+    btn.focus();
+    btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    // the waiting change went onto the page first, then the page undid it
+    expect(p.commits.map((c) => c.chart.kind)).toEqual(['line']);
+    expect(p.undos).toBe(1);
+    expect(p.now?.chart.kind).toBe('column');
+    run();
+    expect(kind('column').getAttribute('aria-checked')).toBe('true');
+    // from the grid too (not an undo of the grid's own)
+    pane().querySelector<HTMLElement>('.sh-scroll')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    expect(p.undos).toBe(2);
+    expect(p.commits).toHaveLength(1);
   });
 });

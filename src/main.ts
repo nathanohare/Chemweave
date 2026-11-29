@@ -27,6 +27,7 @@ import './app.css';
 import type { MethylStyle } from './chem/hydrogens';
 import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
+import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
 import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
@@ -407,11 +408,8 @@ const newmanSettings = later(() => import('./ui/newman-settings'), 'newmanSettin
 const askPlate = later(() => import('./ui/plate-dialog'), 'askPlate');
 const askCrystal = later(() => import('./ui/crystal-dialog'), 'askCrystal');
 const askDiagram = later(() => import('./ui/diagram-dialog'), 'askDiagram');
-/** The chart pane (ui/chart-editor.ts), once it has been loaded: closed when the drawing it edits is left. */
-let chartPaneMod: typeof import('./ui/chart-editor') | null = null;
-const loadChartPane = async () => (chartPaneMod ??= await import('./ui/chart-editor'));
-/** Close the chart pane, its last change put into the drawing first (leaving a slide or tab). */
-const closeChartPaneNow = (): void => chartPaneMod?.closeChartPane();
+/** The chart pane (ui/chart-editor.ts), loaded on first use; chart-pane-hub reaches it to close or flush it (leaving a slide or tab, saving). */
+const loadChartPane = () => import('./ui/chart-editor');
 const editMedia = later(() => import('./ui/media-dialog'), 'editMedia');
 const pickReuseSlides = later(() => import('./ui/reuse-slides'), 'pickReuseSlides');
 // and windows most sessions never open
@@ -2010,13 +2008,16 @@ async function editChartShape(id: number): Promise<void> {
       const s = shape();
       return s?.chart ? sizedBox(s.chart, Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) : null;
     },
-    commit: (b) => {
+    commit: (b, final, pictureOnly) => {
       const s = shape();
       if (!s) return;
       // (the page keeps the chart's size and place: its corners are dragged there)
       const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2), w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
       const got = sizedBox(b, w, h);
-      doc.edit('Change Chart', () => doc.updateShape(id, { chart: got, src: chartBoxPng(got, w, h), px: { w: got.chart.w, h: got.chart.h }, x1: x, y1: y, x2: x + w, y2: y + h, crop: undefined }));
+      // (the page draws the chart from its data; the picture is for other programs: a quick one while typing)
+      const put = () => doc.updateShape(id, { chart: got, src: chartBoxPng(got, w, h, final ? 3 : 1), px: { w: got.chart.w, h: got.chart.h }, x1: x, y1: y, x2: x + w, y2: y + h, crop: undefined });
+      // (only the picture made again at full quality: part of the last step, not one of its own)
+      if (pictureOnly) doc.amend('Change Chart', put); else doc.edit('Change Chart', put);
       editor.changed();
     },
     remove: () => {
@@ -2024,6 +2025,8 @@ async function editChartShape(id: number): Promise<void> {
       doc.edit('Delete Chart', () => doc.removeShape(id));
       editor.changed();
     },
+    undo: () => { if (doc.contentsKey === key) command('undo'); },
+    redo: () => { if (doc.contentsKey === key) command('redo'); },
   }, flash);
 }
 editor.onChart = (id) => void editChartShape(id);
@@ -5177,7 +5180,7 @@ function finishTyping(): void {
  */
 function finishTab(): void {
   // a change still waiting in the chart pane goes onto the page first
-  chartPaneMod?.flushChartPane();
+  flushChartPaneNow();
   // a figure's structures reaching past its edges: grown round them (Done would ask; here nothing can wait for an answer)
   if (cellEdit && place?.fitNow) {
     editor.closeCaption();

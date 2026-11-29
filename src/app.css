@@ -1136,8 +1136,9 @@ dialog.energy-dialog { width: min(96vw, 680px); max-height: 92vh; }
 .cpane-btn { font-size: var(--fs-sm); padding: 1px 6px; min-height: 20px; }
 .cpane-menu { position: absolute; right: 50px; top: 24px; z-index: 5; display: flex; flex-direction: column; min-width: 180px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
 .cpane-menu[hidden] { display: none; }
-.cpane-menu button { text-align: left; border: 0; background: none; padding: 3px 8px; font-size: var(--fs-sm); }
-.cpane-menu button:hover { background: var(--accent-soft); }
+.cpane-menu-row { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.cpane-menu-row > button { flex: 1; text-align: left; border: 0; background: none; padding: 3px 8px; font-size: var(--fs-sm); }
+.cpane-menu-row > button:hover { background: var(--accent-soft); }
 .cpane-kinds { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px 4px; border-bottom: 1px solid var(--line); }
 .cpane-kinds button { width: 26px; height: 24px; padding: 0; font-size: var(--fs-lg); line-height: 1; }
 .cpane-kinds button[aria-checked='true'] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }

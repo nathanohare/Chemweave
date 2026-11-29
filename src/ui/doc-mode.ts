@@ -3675,15 +3675,17 @@ export class DocumentMode {
         const k = cur.scale ?? 1;
         return sizedBox(cur.chart, cur.w * k, cur.h * k);
       },
-      commit: (b) => {
+      commit: (b, final, pictureOnly) => {
         const cur = obj();
         if (!cur) return;
         const k = cur.scale ?? 1;
         const got = sizedBox(b, cur.w * k, cur.h * k);
         const size = chartPoints(got.chart);
         if (f.box?.cell) f.box.recorded = false;
-        const next: DocObject = { ...cur, chart: got, src: chartBoxPng(got, size.w, size.h), w: size.w, h: size.h, px: { w: got.chart.w, h: got.chart.h }, scale: undefined };
-        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit chart');
+        // (the page draws the chart from its data; the picture is for other programs: a quick one while typing)
+        const next: DocObject = { ...cur, chart: got, src: chartBoxPng(got, size.w, size.h, final ? 3 : 1), w: size.w, h: size.h, px: { w: got.chart.w, h: got.chart.h }, scale: undefined };
+        // (only the picture made again at full quality: part of the last step, not one of its own)
+        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, pictureOnly ? null : 'Edit chart');
       },
       remove: () => {
         if (!obj()) return;
@@ -3692,7 +3694,10 @@ export class DocumentMode {
         else this.host.flash('Click the chart and press Delete to remove it.');
         this.focus();
       },
-      closed: () => { if (this.file === f) this.focus(); },
+      undo: () => { if (this.file === f) this.undo(false); },
+      redo: () => { if (this.file === f) this.undo(true); },
+      // (closed with × or Esc: the keys go back to the page; not when the tab is being put away)
+      closed: (byUser) => { if (byUser && this.file === f) this.focus(); },
     }, (m, ms) => this.host.flash(m, ms));
   }
 
