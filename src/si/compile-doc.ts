@@ -77,7 +77,7 @@ export interface CompileHost {
    * measured as the document lays it out (document/fit-columns.ts): what AutoFit to Contents
    * shares the text's width out by. Without it, a table fitting its text keeps even shares.
    */
-  cellWidths?(doc: DocText, table: TableData): Promise<(CellWidthRange | null)[][] | null>;
+  cellWidths?(doc: DocText, tables: TableData[]): Promise<((CellWidthRange | null)[][] | null)[] | null>;
   /** How far along the compile is (Compile's progress window): `done` of `total` compounds, then spectra. A rejection stops the compile. */
   progress?(done: number, total: number, text: string): Promise<void>;
 }
@@ -808,7 +808,8 @@ class Compiler {
     const obj = this.b.table(table, this.full({ align: align ?? 'center' }));
     if (owner) this.tables.push({ obj, folder: owner.folder, id });
     // (fitting its text: its columns AutoFit to Contents once the whole document is made, the typed ones kept)
-    const typed = columnWidthsCm(data, nCols).map((w) => (w === null ? null : w * PT_PER_CM));
+    // (the typed widths as the table prints them: shrunk to the text with SI Assistant's fit_width)
+    const typed = columnWidthsCm(data, nCols).map((w, k) => (w === null ? null : shape.cols[k] ?? w * PT_PER_CM));
     if (shape.autofit) this.fits.push({ obj, typed, textW: this.textW });
     // (AutoFit to Window with no widths typed: fitted to the text first, then stretched to the text's width, as Word does)
     else if (tableFormat(data).fit === 'window' && typed.every((w) => w === null)) this.fits.push({ obj, typed, textW: this.textW, stretch: true });
@@ -1801,17 +1802,6 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
   const c = new Compiler(p, host, await leaveWords(p), styleLooks);
   const doc = await c.build(only);
   applyStyleLooks(doc.styles, styleLooks);
-  // the tables that fit their text: each column as its cells need, in the text's width (AutoFit to Contents)
-  if (host.cellWidths) for (const f of c.fits) {
-    const o = doc.objects[f.obj];
-    if (o?.kind !== 'table') continue;
-    const ranges = await host.cellWidths(doc, o.table);
-    if (!ranges) continue;
-    let cols = fitColumnWidths(ranges, o.table.cols.length, f.textW, f.typed);
-    const sum = cols.reduce((a, b) => a + b, 0);
-    if (f.stretch && sum > 0) cols = cols.map((w) => Math.round(((w * f.textW) / sum) * 100) / 100);
-    doc.objects[f.obj] = { ...o, table: { ...o.table, cols } };
-  }
   // the text typed in the Live Preview where no field is, back in its places (custom-text.ts)
   const whole = !only || only.kind === 'whole';
   const own = only?.kind === 'spectra' ? { items: [], newer: false } : await readCustomTextForCompile(p.folder);
@@ -1825,6 +1815,19 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
   const looks = fmt.items;
   const formatted = looks.length ? applyPreviewFormats(put.doc, put.sources, put.blocks, looks) : put.doc;
   const done = options.flagComments ? addFlagComments(formatted, put.sources, put.blocks, p) : formatted;
+  // the tables that fit their text: each column as its cells need, in the text's width (AutoFit to
+  // Contents), measured last, with what was typed and formatted in the Live Preview in their cells
+  const fitted = host.cellWidths ? c.fits.filter((f) => done.objects[f.obj]?.kind === 'table') : [];
+  const ranges = fitted.length ? await host.cellWidths!(done, fitted.map((f) => (done.objects[f.obj] as Extract<DocObject, { kind: 'table' }>).table)) : null;
+  if (ranges) done.objects = { ...done.objects };
+  fitted.forEach((f, i) => {
+    const o = done.objects[f.obj] as Extract<DocObject, { kind: 'table' }>;
+    if (!ranges?.[i]) return;
+    let cols = fitColumnWidths(ranges[i], o.table.cols.length, f.textW, f.typed);
+    const sum = cols.reduce((a, b) => a + b, 0);
+    if (f.stretch && sum > 0) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
+    done.objects[f.obj] = { ...o, table: { ...o.table, cols } };
+  });
   return { doc: done, notes: [...new Set(c.notes)], targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables };
 }
 

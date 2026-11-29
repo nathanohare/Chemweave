@@ -401,7 +401,7 @@ const RIBBON = `
       </div>
       <div class="rb-col">
         <button data-si-tbl="fit-contents" title="AutoFit Contents: each column as wide as its text needs (no typed widths)">AutoFit Contents</button>
-        <button data-si-tbl="fit-window" title="AutoFit Window: the table as wide as the text, the columns sharing it by how much text each holds (typed widths keep their shares)">AutoFit Window</button>
+        <button data-si-tbl="fit-window" title="AutoFit Window: the table as wide as the text; with no widths typed, the columns share it by how much text each holds">AutoFit Window</button>
       </div>
     </div><div class="rb-label">Cell Size</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -4589,7 +4589,6 @@ export class SiMode {
       // the flags and comments, as cards beside the pages (Review ▸ Show Comments; resolved ones with Show Resolved)
       const flags = { anchors: new Map<number, string>(), labels: new Map<number, string>() };
       if (!spectra && !blank) doc = addFlagComments(doc, got.sources, got.blocks, p, { withResolved: SiMode.showResolved, anchors: flags.anchors, raw: true, labels: flags.labels });
-      if (!spectra) this.liveTables = got.tables;
       if (!blank) {
         const pv = await this.livePreview();
         const ro = p.readOnly;
@@ -4654,32 +4653,40 @@ export class SiMode {
 
   private preview: SiPreview | null = null;
 
-  /** The preview pane's document (made the first time it shows: doc-view loads only with it). */
-  /** The SI's own tables in the whole SI shown in the preview (the objects their column borders are dragged on). */
-  private liveTables: SiTableRef[] = [];
-
   /**
    * A table's column border dragged in the Live Preview (every column's new width, points), or
    * double-clicked (that column fits its text again): the table's file changed, as one step of
-   * Undo, the SI page drawn again with it.
+   * Undo, the SI page drawn again with it. A change that changes nothing makes no step.
    */
-  private async resizeColumns(p: SiProject, obj: number, change: { widths: number[] } | { fit: number }): Promise<void> {
+  private async resizeColumns(p: SiProject, ref: SiTableRef, change: { widths: number[] } | { fit: number }): Promise<void> {
     if (p !== this.project) return;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
-    const ref = this.liveTables.find((x) => x.obj === obj);
-    const s = ref ? p.sections.find((x) => x.folder === ref.folder) : undefined;
-    if (!ref || !s) { this.host.flash('This table can’t be resized here: change its column widths on its section’s page (Table Layout ▸ Width).'); return; }
+    const s = p.sections.find((x) => x.folder === ref.folder);
+    if (!s) { this.host.flash('This table can’t be resized here: change its column widths on its section’s page (Table Layout ▸ Width).'); return; }
     // (what is being typed in the table on the SI page is saved first, then read back with the new widths)
     await this.commitAll();
+    const apply = (t: Json): void => {
+      if ('widths' in change) setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM));
+      else setColumnWidthCm(t, change.fit, null, this.tableTextWidth(s));
+    };
+    const now = await p.readTable(s, ref.id);
+    if (now) {
+      const was = JSON.stringify(now);
+      apply(now);
+      if (JSON.stringify(now) === was) {
+        if (!('widths' in change)) this.host.flash('This column already fits its text.');
+        return;
+      }
+    }
     await this.act(async () => {
       const t = await p.readTable(s, ref.id);
       if (!t) throw new SiProjectError(`The table’s file (tables/${ref.id}.json) is missing or could not be read.`);
-      if ('widths' in change) setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM));
-      else setColumnWidthCm(t, change.fit, null, this.tableTextWidth(s));
+      apply(t);
       await p.writeTable(s, t);
     }, true, undefined, undefined, 'widths' in change ? 'Column Width' : 'AutoFit Column');
   }
 
+  /** The preview pane's document (made the first time it shows: doc-view loads only with it). */
   private async livePreview(): Promise<SiPreview> {
     if (this.preview) return this.preview;
     const { SiPreview } = await import('./si-preview');
@@ -4744,7 +4751,7 @@ export class SiMode {
       structureMenu: (id, x, y) => this.structureMenu(id, x, y),
       editStructure: (id) => { const c = this.project?.compounds.find((k) => structureKey(k.id) === id); if (c) this.editStructure(c); },
       linkPlaces: () => this.linkPlaces(),
-      resizeColumns: (obj, change, owner) => void this.resizeColumns(asProject(owner), obj, change),
+      resizeColumns: (table, change, owner) => void this.resizeColumns(asProject(owner), table, change),
       readFormats: (owner) => readPreviewFormats(asProject(owner).folder),
     });
     this.live.view = this.preview.view;

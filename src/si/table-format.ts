@@ -125,40 +125,65 @@ export function siColumns(t: Json, n: number, textW: number): Pick<TableData, 'c
   return { cols: cols.map((w) => round(w * k)), width: 'auto', autofit: true };
 }
 
-/** How wide a cell can be: `max` its text on one line, `min` its widest word or picture (the narrowest it goes without breaking a word), in points with its margins. */
-export interface CellWidthRange { min: number; max: number }
+/**
+ * How wide a cell can be: `max` its text on one line, `min` its widest word or picture (the
+ * narrowest it goes without breaking a word), in points with its margins; `span`, a cell
+ * spanning that many columns from its own.
+ */
+export interface CellWidthRange { min: number; max: number; span?: number }
 
-/** The narrowest a column fitting its text is made, in points (as a column typed: Word's own floor is about this). */
+/** The narrowest a column fitting its text is made, in points, while there is room (as a column typed: Word's own floor is about this). */
 const FIT_MIN = 18;
+
+/** Up to the next hundredth of a point: a column never a hair narrower than its text (which would wrap it). */
+const up = (w: number): number => Math.ceil(w * 100 - 1e-6) / 100;
 
 /**
  * AutoFit to Contents, as Word and web browsers fit a table's columns: each column of `ranges`
- * (cell by cell; null for a cell spanning columns or covered, which is left out) as wide as its
- * widest cell on one line when they all fit in `avail` (the text's width); else every column
- * keeps its widest word and the room left goes to the columns in proportion to how much more
- * they want, so a long name gets the room and short columns (an entry number, a ratio) stay
- * narrow; when even the words don't fit, the columns shrink alike to the width (a word then
- * breaks). A column with a width typed (`typed`, points; null fits) keeps it, the others share
- * what is left.
+ * (cell by cell; null for a covered cell) as wide as its widest cell on one line when they all
+ * fit in `avail` (the text's width); else every column keeps its widest word and the room left
+ * goes to the columns in proportion to how much more they want, so a long name gets the room and
+ * short columns (an entry number, a ratio) stay narrow; when even the words don't fit, the
+ * columns shrink alike to the width (a word then breaks). A cell spanning columns widens them
+ * (in proportion) when they are narrower than it wants and there is room. A column with a width
+ * typed (`typed`, points; null fits) keeps it, the others share what is left.
  */
 export function fitColumnWidths(ranges: readonly (readonly (CellWidthRange | null)[])[], n: number, avail: number, typed: readonly (number | null)[] = []): number[] {
   const lo = Array.from({ length: n }, () => FIT_MIN), hi = Array.from({ length: n }, () => FIT_MIN);
-  for (const row of ranges) row.slice(0, n).forEach((c, k) => {
-    if (!c) return;
-    const a = Number.isFinite(c.min) ? Math.max(0, c.min) : 0, b = Number.isFinite(c.max) ? Math.max(0, c.max) : 0;
+  const spanned: { c: number; span: number; min: number; max: number }[] = [];
+  const num = (v: number): number => (Number.isFinite(v) ? Math.max(0, v) : 0);
+  for (const row of ranges) row.slice(0, n).forEach((x, k) => {
+    if (!x) return;
+    const a = num(x.min), b = Math.max(a, num(x.max));
+    if ((x.span ?? 1) > 1) { spanned.push({ c: k, span: Math.min(x.span!, n - k), min: a, max: b }); return; }
     lo[k] = Math.max(lo[k], a);
-    hi[k] = Math.max(hi[k], a, b);
+    hi[k] = Math.max(hi[k], b);
   });
-  const loose = Array.from({ length: n }, (_, k) => k).filter((k) => typed[k] === null || typed[k] === undefined);
-  const room = Math.max(0, avail - typed.reduce<number>((a, w) => a + (w ?? 0), 0));
+  const isTyped = (k: number): boolean => typed[k] !== null && typed[k] !== undefined;
+  const loose = Array.from({ length: n }, (_, k) => k).filter((k) => !isTyped(k));
+  const room = Math.max(0, avail - typed.slice(0, n).reduce<number>((a, w) => a + (w ?? 0), 0));
+  const share = (want: (k: number) => number, extra: number, ks: number[]): void => {
+    const total = ks.reduce((a, k) => a + want(k), 0);
+    for (const k of ks) out[k] += total > 0 ? (extra * want(k)) / total : extra / ks.length;
+  };
+  const out = Array.from({ length: n }, (_, k) => (isTyped(k) ? typed[k]! : 0));
   const sumLo = loose.reduce((a, k) => a + lo[k], 0), sumHi = loose.reduce((a, k) => a + hi[k], 0);
-  const out = Array.from({ length: n }, (_, k) => typed[k] ?? 0);
   for (const k of loose) {
     if (sumHi <= room) out[k] = hi[k];
-    else if (sumLo >= room) out[k] = sumLo > 0 ? Math.max(FIT_MIN, (lo[k] * room) / sumLo) : room / loose.length;
+    // (not even the words fit: all shrink alike, below the floor too, so the table stays in the width)
+    else if (sumLo >= room) out[k] = sumLo > 0 ? (lo[k] * room) / sumLo : room / loose.length;
     else out[k] = lo[k] + ((hi[k] - lo[k]) * (room - sumLo)) / (sumHi - sumLo);
   }
-  return out.map((w) => Math.round(w * 100) / 100);
+  // a cell across columns: those of them that fit their text widened (by how much they hold) up to what it wants, while there is room
+  for (const x of spanned) {
+    const ks = loose.filter((k) => k >= x.c && k < x.c + x.span);
+    if (!ks.length) continue;
+    const have = out.slice(x.c, x.c + x.span).reduce((a, b) => a + b, 0);
+    const left = avail - out.reduce((a, b) => a + b, 0);
+    const extra = Math.min(x.max - have, left);
+    if (extra > 0) share((k) => out[k], extra, ks);
+  }
+  return out.map((w, k) => (isTyped(k) ? Math.round(w * 100) / 100 : up(w)));
 }
 
 /**

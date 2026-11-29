@@ -2,7 +2,7 @@
 // document lays it out, its text on one line and its widest unbreakable piece (a word, or a
 // hyphenated name up to a hyphen, as lines break in a document).
 import { describe, it, expect } from 'vitest';
-import { newDocument } from '../src/document/document';
+import { OBJECT_CHAR, fieldTexts, newDocument, type DocText } from '../src/document/document';
 import { DocLayouter } from '../src/document/doc-layout';
 import { cellWidthRanges } from '../src/document/fit-columns';
 import { documentMeasure } from '../src/text/font-measure';
@@ -36,9 +36,27 @@ describe('a cell’s widths', () => {
     expect(cols[0]).toBeCloseTo(Math.max(ranges[0][0]!.max, ranges[1][0]!.max), 1);
     expect(cols[1]).toBeCloseTo(Math.max(ranges[0][1]!.max, ranges[1][1]!.max), 1);
   });
-  it('leaves out a cell spanning two columns', () => {
+  it('says a cell spans two columns, and leaves out the cell it covers', () => {
     const t = table([['A', 'B'], ['joined', '']]);
     t.rows[1][0] = { ...t.rows[1][0], span: 2 };
-    expect(cellWidthRanges(lay, doc, t)[1][0]).toBeNull();
+    expect(cellWidthRanges(lay, doc, t)[1][0]?.span).toBe(2);
+  });
+  it('counts a citation in a cell as the text it shows, not as nothing', () => {
+    const d: DocText = { ...newDocument(), references: [{ id: 'r1', type: 'article', authors: ['Doe, J.'], title: 'Placeholder', journal: 'J. Example', year: '2000', volume: '1', issue: '', pages: '1', doi: '', url: '', publisher: '', note: '' }] } as DocText;
+    d.objects[7] = { kind: 'cite', refs: ['r1'] };
+    d.runs = [{ text: OBJECT_CHAR, obj: 7 }];
+    const shown = fieldTexts(d).get(7) ?? '';
+    expect(shown).not.toBe('');
+    const withCite = table([['x']]);
+    withCite.rows[0][0] = { runs: [{ text: 'see', font: 'Times New Roman', size: 10 }, { text: OBJECT_CHAR, obj: 7, font: 'Times New Roman', size: 10 }] };
+    const plain = cellWidthRanges(layouter(), d, table([['see']]))[0][0]!;
+    expect(cellWidthRanges(layouter(), d, withCite)[0][0]!.max).toBeGreaterThan(plain.max + 1);
+  });
+  it('takes a cell measured before from the cache', () => {
+    const cache = new Map();
+    const t = table([['Entry', 'Catalyst']]);
+    const first = cellWidthRanges(layouter(), doc, t, cache);
+    expect(cache.size).toBe(2);
+    expect(cellWidthRanges(layouter(), doc, t, cache)).toEqual(first);
   });
 });

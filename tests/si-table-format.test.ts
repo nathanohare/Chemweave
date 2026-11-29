@@ -246,16 +246,17 @@ describe('SI table format in the compiled SI', () => {
   });
   it('AutoFit to Contents: with the cells measured, each column as its text needs', async () => {
     // (a made-up measure: 5 pt a character on one line; the widest word for the narrowest)
-    const cellWidths = async (_d: unknown, tb: TableData): Promise<(CellWidthRange | null)[][]> => tb.rows.map((row) => row.map((c) => {
+    const one = (tb: TableData): (CellWidthRange | null)[][] => tb.rows.map((row) => row.map((c) => {
       const text = (c?.runs ?? []).map((r) => r.text).join('');
       return { max: text.length * 5 + 10, min: Math.max(0, ...text.split(/\s+/).map((w) => w.length * 5)) + 10 };
     }));
+    const cellWidths = async (_d: unknown, tbs: TableData[]) => tbs.map(one);
     const f = folder('si-example');
     const path = 'sections/s-c1aa3466_reaction-optimizatio/tables/t-1ece4eb2.json';
     const got = await compileSi(await SiProject.open(f), { contentsOf: () => null, sizeOf: () => null, facts: async (mols) => mols.map(() => null), cellWidths });
     const table = Object.values(got.doc.objects).find((o) => o.kind === 'table');
     if (table?.kind !== 'table') throw new Error('no table');
-    const want = fitColumnWidths(await cellWidths(null, table.table), table.table.cols.length, TEXT_W);
+    const want = fitColumnWidths(one(table.table), table.table.cols.length, TEXT_W);
     expect(table.table.cols).toEqual(want);
     expect(table.table.cols.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(TEXT_W + 0.01);
     // (the columns differ: not the even shares the table had before it was measured)
@@ -263,10 +264,11 @@ describe('SI table format in the compiled SI', () => {
     expect(got.tables.map((x) => x.id)).toContain('t-1ece4eb2');
   });
   it('AutoFit to Window with the cells measured: the columns in proportion to their text, the table as wide as the text', async () => {
-    const cellWidths = async (_d: unknown, tb: TableData): Promise<(CellWidthRange | null)[][]> => tb.rows.map((row) => row.map((c) => {
+    const one = (tb: TableData): (CellWidthRange | null)[][] => tb.rows.map((row) => row.map((c) => {
       const n = (c?.runs ?? []).map((r) => r.text).join('').length;
       return { max: n * 2 + 10, min: 20 };
     }));
+    const cellWidths = async (_d: unknown, tbs: TableData[]) => tbs.map(one);
     const f = folder('si-example');
     const path = 'sections/s-c1aa3466_reaction-optimizatio/tables/t-1ece4eb2.json';
     const t = JSON.parse(new TextDecoder().decode(f.files.get(path))) as Json;
@@ -277,9 +279,23 @@ describe('SI table format in the compiled SI', () => {
     const table = Object.values(got.doc.objects).find((o) => o.kind === 'table');
     if (table?.kind !== 'table') throw new Error('no table');
     expect(table.table.cols.reduce((a, b) => a + b, 0)).toBeCloseTo(TEXT_W, 0);
-    const fitted = fitColumnWidths(await cellWidths(null, table.table), table.table.cols.length, TEXT_W);
+    const fitted = fitColumnWidths(one(table.table), table.table.cols.length, TEXT_W);
     const k = TEXT_W / fitted.reduce((a, b) => a + b, 0);
     table.table.cols.forEach((w, i) => expect(w).toBeCloseTo(fitted[i] * k, 1));
+  });
+  it('keeps SI Assistant’s fit_width: typed columns wider than the text are shrunk to it before the others fit', async () => {
+    const f = folder('si-example');
+    const path = 'sections/s-c1aa3466_reaction-optimizatio/tables/t-1ece4eb2.json';
+    const t = JSON.parse(new TextDecoder().decode(f.files.get(path))) as Json;
+    const n = (t.columns as unknown[]).length;
+    t.widths = Array.from({ length: n }, (_, k) => (k === n - 1 ? null : 6));
+    t.fit_width = true;
+    f.files.set(path, new TextEncoder().encode(JSON.stringify(t)));
+    const cellWidths = async (_d: unknown, tbs: TableData[]) => tbs.map((tb) => tb.rows.map((row) => row.map(() => ({ min: 10, max: 30 }))));
+    const got = await compileSi(await SiProject.open(f), { contentsOf: () => null, sizeOf: () => null, facts: async (mols) => mols.map(() => null), cellWidths });
+    const table = Object.values(got.doc.objects).find((o) => o.kind === 'table');
+    if (table?.kind !== 'table') throw new Error('no table');
+    expect(table.table.cols.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(TEXT_W + 0.1);
   });
   it('AutoFit to Window: the table a hundred percent of the text', async () => {
     const tb = await compiled((t) => { autoFitWindow(t); });
@@ -336,6 +352,24 @@ describe('AutoFit to Contents (fitColumnWidths)', () => {
   it('shrinks the columns alike when even their widest words don’t fit', () => {
     const cols = fitColumnWidths([[R(200, 300), R(200, 300)]], 2, 300);
     expect(cols).toEqual([150, 150]);
+  });
+  it('keeps a table of many narrow columns within the width, below the narrowest width if need be', () => {
+    const cols = fitColumnWidths([Array.from({ length: 30 }, () => R(18, 20))], 30, 468);
+    expect(cols.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(468 + 0.3);
+    expect(cols[0]).toBeLessThan(18);
+  });
+  it('never makes a column a hair narrower than its text (it would wrap): widths round up', () => {
+    expect(fitColumnWidths([[R(20, 76.342), R(20, 60.2336)]], 2, 468)).toEqual([76.35, 60.24]);
+  });
+  it('widens the columns under a cell across them when they are narrower than it wants', () => {
+    // a heading across both columns wanting 200 pt over two short columns
+    const cols = fitColumnWidths([[{ min: 60, max: 200, span: 2 }, null], [R(20, 30), R(20, 50)]], 2, 468);
+    expect(cols[0] + cols[1]).toBeCloseTo(200, 1);
+    expect(cols[1]).toBeGreaterThan(cols[0]);
+  });
+  it('a cell across columns takes no more than the width', () => {
+    const cols = fitColumnWidths([[{ min: 60, max: 900, span: 2 }, null], [R(20, 30), R(20, 50)]], 2, 300);
+    expect(cols[0] + cols[1]).toBeLessThanOrEqual(300.02);
   });
   it('keeps a typed column and fits the others in what is left', () => {
     const cols = fitColumnWidths([[R(20, 30), R(100, 400)]], 2, 300, [72, null]);
