@@ -152,6 +152,8 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
  * PDFs placed as figures, as pictures in tables, or as an Attachment section's file, with pages
  * that could not be drawn when last compiled or previewed (project.undrawnPages), while they are
  * still placed there: each a warning on its section (or General Information), like a compound's.
+ * What was found about a file no longer placed there is forgotten, as when a compound's
+ * attachment is taken off.
  */
 async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
@@ -176,9 +178,10 @@ async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
         }
       }
     }
-    for (const [at, pages] of found) {
+    for (const [at, pages] of [...found]) {
       const [field, file] = at.split('\n');
-      if (!file || !placed.get(field)?.has(file)) continue;
+      // (no longer placed there: forgotten, so a PDF of the same name placed again starts afresh)
+      if (!file || !placed.get(field)?.has(file)) { p.forgetUndrawnPages(id, { field, file }); continue; }
       out.push(pw('pdf_pages', `${name}: ${undrawnPagesMessage(file.slice(file.lastIndexOf('/') + 1), pages)}`, place));
     }
   }

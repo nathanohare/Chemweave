@@ -238,20 +238,27 @@ describe('a PDF placed in a section with a page that could not be drawn is a pro
     expect(list[1].message).toMatch(/^Reaction Optimization: cell\.pdf could not be read as a PDF/);
   });
 
-  it('is not shown once the file is no longer placed there, and a full compile forgets it', async () => {
+  it('is not shown once the file is no longer placed there, and is forgotten then', async () => {
     const p = await sectionProject();
     await compileSi(p, byMark({ 1: [page('A', true)], 2: [page('A', true)] }));
     expect((await pdfWarnings(p)).length).toBe(2);
-    // the picture taken out of the table cell: its warning goes at once
+    // the picture taken out of the table cell: its warning goes at once, and what was found is forgotten
     const s = p.section(OPT_ID);
     const t = JSON.parse((await p.folder.readText(TABLE))!) as Json;
-    delete ((t.rows as Json[][])[1][0] as Json).image;
+    const cell = (t.rows as Json[][])[1][0] as Json;
+    delete cell.image;
     await p.writeTable(s, t);
     expect((await pdfWarnings(p)).map((w) => w.message)).toEqual([`Reaction Optimization: ${undrawnPagesMessage('fig.pdf', [1])}`]);
-    // the figure taken out of the text: no warning, and the next compile forgets both
+    expect([...(p.undrawnPages.get(OPT_ID)?.keys() ?? [])]).toEqual(['figure\nimages/fig.pdf']);
+    // a fixed PDF of the same name put back: no old warning comes back with it
+    await p.folder.writeBytes(`${OPT}/images/cell.pdf`, pdf(6));
+    cell.image = 'images/cell.pdf';
+    await p.writeTable(s, t);
+    expect((await pdfWarnings(p)).map((w) => w.message)).toEqual([`Reaction Optimization: ${undrawnPagesMessage('fig.pdf', [1])}`]);
+    // the figure taken out of the text: no warning, nothing kept
     await p.writeSectionText(s, (await p.readSectionText(s)).replace(/\n!figure\{f-0001\}[^\n]*/, ''));
     expect(await pdfWarnings(p)).toEqual([]);
-    expect(p.undrawnPages.has(OPT_ID)).toBe(true);
+    expect(p.undrawnPages.has(OPT_ID)).toBe(false);
     await compileSi(p, byMark({}));
     expect(p.undrawnPages.has(OPT_ID)).toBe(false);
   });
