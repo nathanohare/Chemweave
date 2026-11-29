@@ -170,7 +170,25 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       if (!P || !S || !R) return;
       points.add(s.point);
       const b = tmp.bonds.get(s.bond);
-      // the group's side: every atom reached from `sub` without going back through the point
+      // The ring's side: the chosen atom and the point's ring atoms, and all that is bonded to them
+      // without going through the group or the point. The group's side is every atom reached from
+      // `sub` without going back through the point and without entering the ring's side, so a
+      // group that is also tied to a ring atom (a tether, a bridge) moves alone: the ring and what
+      // hangs on it stay where they were drawn. The tether bond is kept and stretches (or
+      // shortens) as the group moves: the structure stays whole and bonded as drawn, and Clean Up
+      // Structure can tidy the length afterwards.
+      const fixed = new Set<number>([ring, ...(P.multi ?? [])].filter((id) => id !== s.sub));
+      const walk = [...fixed];
+      while (walk.length) {
+        const at = walk.pop()!;
+        for (const bid of tmp.adj.get(at) ?? []) {
+          const bb = tmp.bonds.get(bid)!;
+          const o = bb.a1 === at ? bb.a2 : bb.a1;
+          if (o === s.point || o === s.sub || fixed.has(o)) continue;
+          fixed.add(o);
+          walk.push(o);
+        }
+      }
       const side = new Set<number>([s.sub]);
       const stack = [s.sub];
       while (stack.length) {
@@ -178,7 +196,7 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         for (const bid of tmp.adj.get(at) ?? []) {
           const bb = tmp.bonds.get(bid)!;
           const o = bb.a1 === at ? bb.a2 : bb.a1;
-          if (o === s.point || side.has(o)) continue;
+          if (o === s.point || side.has(o) || fixed.has(o)) continue;
           side.add(o);
           stack.push(o);
         }
@@ -207,9 +225,11 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       if (b) {
         const { id: _id, a1, a2: _a2, order: o, display, beginAttach: _b, endAttach: _e, ...rest } = b;
         tmp.removeBond(b.id);
+        // (a group already bonded straight to the chosen atom keeps that bond: no second one beside it)
+        if (tmp.bondBetween(ring, s.sub)) return;
         if (a1 === s.sub) tmp.addBond(s.sub, ring, o, display, rest);
         else tmp.addBond(ring, s.sub, o, display, rest);
-      } else tmp.addBond(ring, s.sub);
+      } else if (!tmp.bondBetween(ring, s.sub)) tmp.addBond(ring, s.sub);
     });
     // the points are gone once all their groups are placed
     for (const p of points) if (tmp.atoms.has(p)) tmp.removeAtom(p);

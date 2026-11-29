@@ -244,6 +244,57 @@ describe('Expand Generic Structure: review cases', () => {
     expect(validPick(sites, [at, at, at])).toBe(false);
   });
 
+  it('moves only the group, not the ring, when the group is also tied to a ring atom', () => {
+    // a bridge to the para carbon: the group (an OMe) sits on a variable attachment over two positions
+    // and is also bonded to r[4], like the end of a tether; the ring (benzene C6H6, PubChem CID 241)
+    // must stay exactly where it was drawn, and the molecule stay whole
+    const doc = new Doc();
+    let r: number[] = [];
+    let me = 0;
+    doc.edit('d', () => {
+      r = ring(doc);
+      const p = doc.addAtom(0, 0, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      me = doc.addAtom(L * 0.5, L * 2.2, 0, { label: 'OMe' }).id;
+      doc.addBond(p.id, me);
+      doc.addBond(me, r[4]);
+    });
+    const before = r.map((id) => ({ ...doc.atoms.get(id)! }));
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites).toHaveLength(1);
+    for (const at of (sites[0] as { ring: number[] }).ring) {
+      const v = buildVariant(doc, doc.atoms.keys(), sites, [at]);
+      r.forEach((id, i) => {
+        expect(v.atoms.get(id)!.x).toBeCloseTo(before[i].x, 9);
+        expect(v.atoms.get(id)!.y).toBeCloseTo(before[i].y, 9);
+      });
+      // the group is on the chosen atom, one bond length out, and the tether is still a bond
+      const a = v.atoms.get(at)!, m = v.atoms.get(me)!;
+      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(v.style.bondLength || 14.4, 3);
+      expect(v.bondBetween(at, me)).toBeDefined();
+      expect(v.bondBetween(me, r[4])).toBeDefined();
+      expect([...v.atoms.values()].some((x) => x.multi)).toBe(false);
+      for (const x of v.atoms.values()) { expect(Number.isFinite(x.x)).toBe(true); expect(Number.isFinite(x.y)).toBe(true); }
+    }
+  });
+
+  it('does not bond a group twice to an atom it is already bonded to', () => {
+    // toluene C7H8 (PubChem CID 1140): the group is already on r[1], and the attachment also offers r[1]
+    const doc = new Doc();
+    let r: number[] = [];
+    let me = 0;
+    doc.edit('d', () => {
+      r = ring(doc);
+      const p = doc.addAtom(0, 0, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      me = doc.addAtom(L * 0.5, L * 2, 0, { label: 'Me' }).id;
+      doc.addBond(p.id, me);
+      doc.addBond(me, r[1]);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const v = buildVariant(doc, doc.atoms.keys(), sites, [r[1]]);
+    expect([...v.bonds.values()].filter((b) => (b.a1 === me && b.a2 === r[1]) || (b.a2 === me && b.a1 === r[1]))).toHaveLength(1);
+    expect(mol(v).formula).toBe('C7H8');
+  });
+
   it('removes the variable attachment when its group is H', () => {
     const doc = new Doc();
     doc.edit('d', () => {
