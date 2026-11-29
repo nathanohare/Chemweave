@@ -9,20 +9,7 @@ import { pptxShow } from './pptx-show';
 
 export const PPTX_SAMPLERS: Sampler[] = [pptxMasters, pptxText, pptxShapes, pptxFormat, pptxObjects, pptxShow];
 
-/** Chemweave's own tags differ between two saves of the same file (see F-P-001). */
-const TAGS = 'the second save differs only in Chemweave\'s own tag parts (ppt/tags/*.xml, CHEMILLUSTRATOR_TEXT/SHAPE/GEO): the shapes\' and text boxes\' sid numbers, their ids as read, which a PowerPoint file and a file saved here hand out in different orders (caption positions, key order and chart ids match since the first F-P-001 fix)';
-
-export const PPTX_FINDINGS: Record<string, Finding> = {
-  // masters, layouts, presentation
-  'pptx-masters.pptx:second-save': { scope: /^ppt\/tags\/tag\d+\.xml:/, finding: 'F-P-001', note: TAGS },
-  // text
-  'pptx-text.pptx:second-save': { scope: /^ppt\/tags\/tag\d+\.xml:/, finding: 'F-P-001', note: TAGS },
-  // shapes
-  'pptx-shapes.pptx:second-save': { scope: /^ppt\/tags\/tag\d+\.xml:/, finding: 'F-P-005', note: TAGS },
-  // fills, lines, effects
-  'pptx-format.pptx:second-save': { scope: /^ppt\/tags\/tag\d+\.xml:/, finding: 'F-P-010', note: TAGS },
-  // objects
-  'pptx-objects.pptx:second-save': { scope: /^ppt\/tags\/tag\d+\.xml:/, finding: 'F-P-001', note: TAGS },
-  // slide show
-  'pptx-show.pptx:second-save': { scope: /^ppt\/tags\/tag\d+\.xml:/, finding: 'F-P-015', note: TAGS },
-};
+// (no check fails today: the second save's tags, the last that did (F-P-001, F-P-005, F-P-010 and
+// F-P-015: the sid numbers and group numbers a read handed out afresh), save the same since a slide
+// saved here reads back with the ids and group numbers it was saved with)
+export const PPTX_FINDINGS: Record<string, Finding> = {};
