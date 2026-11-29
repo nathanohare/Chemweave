@@ -11,9 +11,9 @@ const AT = '@';
 const WHO = ['zq', 'x42'].join('');
 
 describe('privacy check', () => {
-  it('finds a word from the private list, in any case and with an apostrophe s', () => {
+  it('finds a word from the secret list, in any case and with an apostrophe s', () => {
     expect(textProblems('// as zorblax drew it', 'a.ts', extra)).toHaveLength(1);
-    expect(textProblems("QUINDLE's pick", 'a.ts', extra)[0]).toMatch(/^a\.ts:1: a word on the private list/);
+    expect(textProblems("QUINDLE's pick", 'a.ts', extra)[0]).toMatch(/^a\.ts:1: a word from PRIVACY_TERMS/);
     expect(textProblems('quindles and zorblaxes', 'a.ts', extra)).toEqual([]);
   });
 
@@ -40,7 +40,7 @@ describe('privacy check', () => {
     const got: string[] = officeProblems(zip, 'x.docx', extra);
     expect(got.some((p) => p.includes('dc:creator is filled in'))).toBe(true);
     expect(got.some((p) => p.includes('lastModifiedBy'))).toBe(false);
-    expect(got.some((p) => p.startsWith('x.docx!word/document.xml:1: a word on the private list'))).toBe(true);
+    expect(got.some((p) => p.startsWith('x.docx!word/document.xml:1: a word from PRIVACY_TERMS'))).toBe(true);
   });
 
   it('reads the text chunks of a PNG', () => {

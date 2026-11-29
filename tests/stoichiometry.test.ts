@@ -42,7 +42,7 @@ describe('purity and solutions (G4-15)', () => {
     expect(sh.value(0, 7)).toBe('Purity (%)');
     expect(sh.value(0, 9)).toBe('Conc. (M)');
     // 1.1 equiv of n-BuLi as a 2.5 M solution: 2.2 mmol ÷ 2.5 mol/L = 0.88 mL = 880 µL
-    // (n = c·V; Harris, Quantitative Chemical Analysis, ch. 1); a density typed too doesn't change it
+    // (n = c·V; the textbook Quantitative Chemical Analysis, ch. 1); a density typed too doesn't change it
     wb.edit('BuLi', () => { sh.setInput(2, 4, '1.1'); sh.setInput(2, 9, '2.5'); sh.setInput(2, 8, '0.68'); });
     expect(v(2, 10)).toBeCloseTo(880, 6);
     // NaBH4 98 %: 2 mmol × 37.83 mg/mmol ÷ 0.98 = 77.20 mg weighed out

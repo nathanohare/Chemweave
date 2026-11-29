@@ -89,7 +89,9 @@ export function textProblems(text, where, extra = new Set()) {
       if (seen.has(w)) continue;
       seen.add(w);
       const h = hashWord(w);
-      if (PRIVATE_HASHES.has(h) || extra.has(h)) out.push(`${at}: a word on the private list ("${w.slice(0, 2)}…", hash ${h})`);
+      // (a word from the secret is never even partly printed: CI logs are public)
+      if (PRIVATE_HASHES.has(h)) out.push(`${at}: a word on the private list ("${w.slice(0, 2)}…", hash ${h})`);
+      else if (extra.has(h)) out.push(`${at}: a word from PRIVACY_TERMS (hash ${h})`);
     }
     if (!EMAIL_OK_FILES.test(where)) for (const m of line.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g)) {
       if (!ALLOWED_EMAIL.test(m[0]) && !/\.(png|jpe?g|gif|svg|webp|ico)$/i.test(m[0])) out.push(`${at}: an email address (${m[0]})`);
