@@ -1,0 +1,1 @@
+Fixed: Spreadsheet: with Ignore blank on, a data validation limit that is an empty cell no longer lets every value through. It just sets no bound, so the type and the other limit still count, as in Excel.
