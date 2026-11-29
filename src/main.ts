@@ -1270,7 +1270,7 @@ if (isTauri()) {
 
 // Files dropped on the window: pictures go on the drawing or slide, other files open in tabs
 // (the desktop app leaves drops to the page: tauri.conf.json's dragDropEnabled is off, which
-// WebView2 needs for dragging inside the page, such as PivotTable fields, too).
+// WebView2 needs for dragging inside the page, such as PivotTable fields, too; Linux below).
 const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
 window.addEventListener('dragover', (e) => {
   if (!hasFiles(e)) return;
@@ -1288,6 +1288,31 @@ window.addEventListener('drop', (e) => {
   if (filesTaken(e)) return;
   void dropFiles([...(e.dataTransfer?.files ?? [])], { x: e.clientX, y: e.clientY });
 });
+
+// On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
+// no path), so the desktop app catches file drops itself there (tauri.linux.conf.json's
+// dragDropEnabled) and hands over the paths; they open or are placed as page drops are.
+if (isTauri() && /Linux/.test(navigator.platform)) {
+  // (only files: a link dragged in from a browser comes as a web address, not a path)
+  const local = (paths: string[]) => paths.filter((path) => path.startsWith('/'));
+  void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent(async ({ payload: p }) => {
+    if (p.type === 'enter') { if (local(p.paths).length) host.classList.add('drop'); return; }
+    if (p.type === 'over') return;
+    host.classList.remove('drop');
+    if (p.type !== 'drop') return;
+    const files: File[] = [];
+    for (const path of local(p.paths)) {
+      try { files.push(new File([(await readPath(path)) as BlobPart], baseName(path))); }
+      catch (err) { flash(`Could not open ${baseName(path)}: ${String(err)}`); }
+    }
+    if (!files.length) return;
+    // (WebKitGTK reports the point in the window's own units, though Tauri calls them physical;
+    // only the Interface Size zoom separates them from the page's pixels)
+    const z = uiScale() || 1;
+    try { await dropFiles(files, { x: p.position.x / z, y: p.position.y / z }); }
+    catch (err) { flash(`Could not open the dropped file: ${String(err)}`); }
+  })).catch((err) => console.error('file drops:', err));
+}
 
 async function dropFiles(files: File[], at: { x: number; y: number }): Promise<void> {
   const r = host.getBoundingClientRect();

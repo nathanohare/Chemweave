@@ -1,4 +1,18 @@
 {
+  "app": {
+    "windows": [
+      {
+        "title": "Chemweave",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 800,
+        "minHeight": 500,
+        "center": true,
+        "resizable": true,
+        "dragDropEnabled": true
+      }
+    ]
+  },
   "bundle": {
     "linux": {
       "deb": {
