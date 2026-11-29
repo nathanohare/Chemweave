@@ -1,7 +1,7 @@
 // Picture Format ▸ Crop on an SI figure: the whole picture (turned as it is shown) with the part
 // kept in a frame. Drag a handle to cut a side or a corner, drag inside to move the frame, or type
 // each side's cut; Crop to Proportions fits a frame of those proportions. Nothing changes until
-// Crop; the picture saved is made again from the original, so a crop can be undone or changed later.
+// Crop; the picture's file is never changed (the figure keeps the crop), so a crop can be undone or changed later.
 
 import { cleanCrop, cropRect, editSvg, NO_CROP, orientation, svgSize, svgText, type Crop, type PictureEdit } from '../si/picture-edit';
 import { pictureDpi } from '../si/compile-doc';
@@ -247,31 +247,53 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
   return { bytes: pngWithDpi(made, dpi), svg: false, mime: 'image/png' };
 }
 
-/** Pictures made by editedPicture lately, newest last: the Live Preview compiles the same figures again and again. */
-const made = new Map<string, Promise<{ bytes: Uint8Array; svg: boolean; mime: string } | null>>();
-const MADE_KEPT = 8;
+/** Pictures made by editedPicture lately, newest last: the Live Preview and the snapshots compile the same figures again and again. */
+const made = new Map<string, { got: Promise<{ bytes: Uint8Array; svg: boolean; mime: string } | null>; size: number }>();
+/** How much the pictures kept may hold, in bytes made (and how many). */
+const MADE_BYTES = 192 * 1024 * 1024;
+const MADE_KEPT = 64;
+let madeBytes = 0;
 
-/** A short fingerprint of a file's bytes (FNV-1a), to tell one picture from another in the cache. */
+/**
+ * A short fingerprint of a file's bytes (FNV-1a over its length, its first and last 16 KB and
+ * 4096 bytes spread through it), to tell one picture from another in the cache without reading
+ * all of a large photo each time.
+ */
 function bytesPrint(b: Uint8Array): string {
   let h = 0x811c9dc5;
-  for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193); }
+  const add = (v: number): void => { h ^= v; h = Math.imul(h, 0x01000193); };
+  const ends = Math.min(b.length, 16384);
+  for (let i = 0; i < ends; i++) add(b[i]);
+  for (let i = Math.max(ends, b.length - 16384); i < b.length; i++) add(b[i]);
+  const step = Math.max(1, Math.floor(b.length / 4096));
+  for (let i = 0; i < b.length; i += step) add(b[i]);
   return `${b.length}:${(h >>> 0).toString(36)}`;
 }
 
 /**
- * A figure's picture cropped and turned as its record says, to print (renderEdited at full
- * resolution), the last few kept: the compiled SI and the Live Preview draw it from this, never
- * from a file of its own.
+ * A figure's picture cropped and turned as its record says (renderEdited; at full resolution
+ * to print, or no bigger than `maxSide` for the SI page), the last ones kept: the compiled SI,
+ * the Live Preview and the SI page draw it from this, never from a file of its own.
  */
-export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit): Promise<{ bytes: Uint8Array; svg: boolean; mime: string } | null> {
-  const key = `${rel}\n${bytesPrint(bytes)}\n${e.rotate}${e.flip ? 'f' : ''}:${e.crop.l},${e.crop.t},${e.crop.r},${e.crop.b}`;
+export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit, maxSide = 0): Promise<{ bytes: Uint8Array; svg: boolean; mime: string } | null> {
+  const key = `${rel}\n${bytesPrint(bytes)}\n${maxSide}\n${e.rotate}${e.flip ? 'f' : ''}:${e.crop.l},${e.crop.t},${e.crop.r},${e.crop.b}`;
   const hit = made.get(key);
-  if (hit) { made.delete(key); made.set(key, hit); return hit; }
-  const got = renderEdited(rel, bytes, e).catch(() => null);
-  made.set(key, got);
-  // (one that could not be made is tried again next time)
-  void got.then((r) => { if (!r && made.get(key) === got) made.delete(key); });
-  while (made.size > MADE_KEPT) made.delete(made.keys().next().value!);
+  if (hit) { made.delete(key); made.set(key, hit); return hit.got; }
+  const got = renderEdited(rel, bytes, e, maxSide).catch(() => null);
+  const item = { got, size: 0 };
+  made.set(key, item);
+  void got.then((r) => {
+    if (made.get(key) !== item) return;
+    // (one that could not be made is tried again next time)
+    if (!r) { made.delete(key); return; }
+    item.size = r.bytes.length;
+    madeBytes += item.size;
+    for (const [k, v] of made) {
+      if ((madeBytes <= MADE_BYTES && made.size <= MADE_KEPT) || k === key) break;
+      made.delete(k);
+      madeBytes -= v.size;
+    }
+  });
   return got;
 }
 

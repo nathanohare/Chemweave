@@ -55,6 +55,8 @@ export function pictureEditOf(entry: unknown): PictureEdit | null {
   const copy = typeof e.copy === 'string' && e.copy && e.copy !== e.original ? e.copy : undefined;
   const file = isObj(entry) && typeof entry.file === 'string' ? entry.file : '';
   if (file !== e.original && file !== copy) return null;
+  // (an older project after Reset Picture: the original shown, nothing applied, whatever the record says)
+  if (copy && file === e.original) return { original: e.original, rotate: 0, flip: false, crop: { ...NO_CROP }, copy };
   const q = Math.round(Number(e.rotate) || 0);
   const c = isObj(e.crop) ? e.crop : {};
   return { original: e.original, rotate: (((q % 4) + 4) % 4) as Quarter, flip: e.flip === true, crop: cleanCrop({ l: frac(c.l), t: frac(c.t), r: frac(c.r), b: frac(c.b) }), ...(copy ? { copy } : {}) };

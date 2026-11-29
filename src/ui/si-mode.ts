@@ -1347,9 +1347,10 @@ export class SiMode {
         if (isPlain(next)) delete entry[EDIT_KEY];
         else entry[EDIT_KEY] = editRecord(next);
       }
-      // (an older project's copy, shown or kept from a Reset Picture for the next edit, is not needed now)
-      if (was?.copy) await p.removeEditedCopy(found.owner, id, was.copy, original);
       await p.setFigureEntry(found.owner, id, entry);
+      // (an older project's copy, shown or kept from a Reset Picture for the next edit, is not needed now;
+      // moved to the Trash only once the figure no longer points at it)
+      if (was?.copy) await p.removeEditedCopy(found.owner, id, was.copy, original);
     }, !shown, undefined, undefined, LABELS[how]);
     if (say) { this.host.flash(say, 6000); return; }
     shown?.refresh();

@@ -141,7 +141,7 @@ export class SiPictures {
       let data: Uint8Array = bytes, type = mime;
       // (cropped and turned as it prints, at a size the page shows; the whole picture when that can't be done)
       if (edit) {
-        const got = await (await import('./si-crop')).renderEdited(rel, bytes, edit, Math.max(maxPx?.w ?? 0, maxPx?.h ?? 0, 400) * 2).catch(() => null);
+        const got = await (await import('./si-crop')).editedPicture(rel, bytes, edit, Math.max(maxPx?.w ?? 0, maxPx?.h ?? 0, 400) * 2).catch(() => null);
         if (got) { data = got.bytes; type = got.mime; }
       }
       // (the editor repainted or left the page while the file was read: no URL is made to be forgotten)

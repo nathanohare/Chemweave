@@ -102,6 +102,10 @@ describe('the record', () => {
     expect(showsCopy(reset)).toBe(false);
     expect(shownEdit(reset)).toBeNull();
     expect(pictureEditOf(reset)?.copy).toBe('images/a (edited).png');
+    // (the original shown again outside Chemweave while the record still says how the copy was made: shown whole, as before)
+    const back = { file: 'images/a.png', chemweave_picture: rec };
+    expect(shownEdit(back)).toBeNull();
+    expect(isPlain(pictureEditOf(back)!)).toBe(true);
   });
 });
 

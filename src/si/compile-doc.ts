@@ -685,6 +685,8 @@ class Compiler {
   private async editedPicture(name: string, bytes: Uint8Array, e: PictureEdit): Promise<{ bytes: Uint8Array; mime: string } | null> {
     if (/\.svg$/i.test(name)) {
       const got = editSvg(svgText(bytes), e);
+      // (one that isn't well-formed after the change is printed whole instead)
+      if (got && typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
       return got ? { bytes: new TextEncoder().encode(got), mime: 'image/svg+xml' } : null;
     }
     return this.host.editPicture ? await this.host.editPicture(name, bytes, e).catch(() => null) : null;

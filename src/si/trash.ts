@@ -398,7 +398,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
         const opath = await p.addSectionPicture(s, orig, bytes, oothers);
         editRec = { ...e.info.edited, original: opath, copy: path };
       }
-    } else if (isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
+    } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
     const figs = isObj(s.data.figures) ? s.data.figures : (s.data.figures = {});
     figs[id] = { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}) };
     await p.saveSection(s);

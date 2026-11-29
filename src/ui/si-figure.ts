@@ -139,7 +139,12 @@ export class SiFigureEditor {
     else if (cmd === 'draw-structure') rel = await this.pics.draw(pictureEditOf(this.entry)?.original ?? this.state.file, 'Figure');
     else if (cmd === 'compound') rel = (await this.pics.fromCompound())?.rel ?? null;
     else if (cmd === 'remove-figure') { await this.host.remove(this); return; }
-    // (a new picture: the old one's crop and rotation go with it)
-    if (rel) await this.save({ file: rel, [EDIT_KEY]: undefined });
+    // (a new picture: the old one's crop and rotation go with it, and an older project's edited copy to the Trash)
+    if (!rel) return;
+    const was = pictureEditOf(this.entry);
+    await this.save({ file: rel, [EDIT_KEY]: undefined });
+    if (was?.copy && rel !== was.copy) {
+      try { await this.host.project.removeEditedCopy(this.host.section, this.id, was.copy, was.original); } catch { /* left where it is */ }
+    }
   }
 }
