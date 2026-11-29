@@ -197,14 +197,38 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
           walk.push(o);
         }
       }
+      // A metal bonded to the middle of a ring (a hapto bond, as in ferrocene) goes with that ring:
+      // the ring's multicentre points (not variable attachments), what they are bonded to, and
+      // what hangs on that, are all fixed when the ring is.
+      const hapto = (c: number) => { const a = tmp.atoms.get(c); return !!a?.multi && !a.variable; };
+      const fixAround = (): void => {
+        const todo = [...fixed];
+        while (todo.length) {
+          const at = todo.pop()!;
+          const near: number[] = [...(tmp.centresOf.get(at) ?? [])].filter((c) => hapto(c) && !fixed.has(c));
+          for (const bid of tmp.adj.get(at) ?? []) { const bb = tmp.bonds.get(bid)!; near.push(bb.a1 === at ? bb.a2 : bb.a1); }
+          if (hapto(at)) near.push(...tmp.atoms.get(at)!.multi!);
+          for (const o of near) {
+            if (o === s.point || o === s.sub || fixed.has(o) || !tmp.atoms.has(o)) continue;
+            fixed.add(o);
+            todo.push(o);
+          }
+        }
+      };
+      fixAround();
+      // The group's side also takes the multicentre points all of whose atoms it holds (a hapto-bonded
+      // ring on the group), the metal bonded to them and everything on that (the metal's other ring).
       const side = new Set<number>([s.sub]);
       const stack = [s.sub];
       while (stack.length) {
         const at = stack.pop()!;
-        for (const bid of tmp.adj.get(at) ?? []) {
-          const bb = tmp.bonds.get(bid)!;
-          const o = bb.a1 === at ? bb.a2 : bb.a1;
-          if (o === s.point || side.has(o) || fixed.has(o)) continue;
+        const near: number[] = [];
+        for (const bid of tmp.adj.get(at) ?? []) { const bb = tmp.bonds.get(bid)!; near.push(bb.a1 === at ? bb.a2 : bb.a1); }
+        for (const c of tmp.centresOf.get(at) ?? []) if (hapto(c) && tmp.atoms.get(c)!.multi!.every((m) => side.has(m) || !tmp.atoms.has(m))) near.push(c);
+        // a point reached from its metal brings its atoms
+        if (hapto(at)) near.push(...tmp.atoms.get(at)!.multi!);
+        for (const o of near) {
+          if (o === s.point || side.has(o) || fixed.has(o) || !tmp.atoms.has(o)) continue;
           side.add(o);
           stack.push(o);
         }
