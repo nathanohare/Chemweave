@@ -493,20 +493,39 @@ describe('the chart pane', () => {
       expect(moves).toBe(before + 1);
     });
 
+    // (a fresh copy of the pane, as at start-up; whatever a test does, the width saved and the page are put back)
+    const fresh = async () => { vi.resetModules(); document.body.innerHTML = '<main id="work"></main>'; return import('../src/ui/chart-editor'); };
+    afterEach(() => {
+      try { localStorage.removeItem('chart.paneWidth'); } catch { /* (no storage) */ }
+      document.body.innerHTML = '<main id="work"></main>';
+    });
+
     it('when the pane opens at the width it was left at', async () => {
       closeChartPane();
       localStorage.setItem('chart.paneWidth', '520px');
-      vi.resetModules();
-      const fresh = await import('../src/ui/chart-editor');
-      document.body.innerHTML = '<main id="work"></main>';
-      moves = 0;
-      const p = page(newChartBox('column'));
-      fresh.openChartPane(p.b, () => {});
-      run();
-      expect(pane().style.getPropertyValue('--cpane-w')).toBe('520px');
-      expect(moves).toBeGreaterThan(0);
-      fresh.closeChartPane();
-      localStorage.removeItem('chart.paneWidth');
+      const m = await fresh();
+      try {
+        moves = 0;
+        m.openChartPane(page(newChartBox('column')).b, () => {});
+        run();
+        expect(pane().style.getPropertyValue('--cpane-w')).toBe('520px');
+        expect(moves).toBeGreaterThan(0);
+      } finally { m.closeChartPane(); }
     });
+
+    for (const [narrow, arrow, where] of [[false, '▸', 'right'], [true, '▾', 'bottom']] as const) {
+      it(`the fold button says the strip goes along the ${where} ${narrow ? 'in a narrow window' : 'beside the page'}`, async () => {
+        closeChartPane();
+        vi.stubGlobal('matchMedia', (q: string) => ({ matches: narrow && q === '(max-width: 760px)', media: q, addEventListener() {}, removeEventListener() {} }));
+        const m = await fresh();
+        try {
+          m.openChartPane(page(newChartBox('column')).b, () => {});
+          run();
+          const fold = pane().querySelector<HTMLElement>('[data-act=fold]')!;
+          expect(fold.textContent).toBe(arrow);
+          expect(fold.title).toBe(`Fold the pane to a strip along the ${where}`);
+        } finally { m.closeChartPane(); }
+      });
+    }
   });
 });
