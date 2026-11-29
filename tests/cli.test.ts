@@ -103,7 +103,7 @@ describe('command line', () => {
     expect(readFileSync(cdxml, 'utf8')).toContain('<CDXML');
     expect(await run(['convert', cdxml, '--to', 'mol'])).toBe(0);
     expect(existsSync(join(dir, 'aspirin.mol'))).toBe(true);
-    expect(await run(['convert', cdxml, '--to', 'mol'])).toBe(2);
+    expect(await run(['convert', cdxml, '--to', 'mol'])).toBe(1);
     expect(await run(['convert', cdxml, '--to', 'mol', '--force'])).toBe(0);
     expect(await run(['convert', cdxml, '--to', 'png'])).toBe(2);
     expect(await run(['nonsense'])).toBe(2);
@@ -111,13 +111,14 @@ describe('command line', () => {
 
   it('writes each record of an SD file to its own file in a folder', async () => {
     const sdf = join(dir, 'two.sdf');
-    const d = await drawingOfMany([{ text: ASPIRIN }, { text: 'O=C(O)c1ccccc1' }]);
+    const d = await drawingOfMany([{ text: ASPIRIN }, { text: 'O=C(O)c1ccccc1' }], 'pair');
     writeFileSync(sdf, (await writeDrawing(d, 'sdf')).data);
     const out = join(dir, 'each');
     expect(await run(['convert', sdf, '--to', 'cdxml', '-d', out])).toBe(0);
-    expect(existsSync(join(out, 'Structure 1.cdxml')) && existsSync(join(out, 'Structure 2.cdxml'))).toBe(true);
+    expect(existsSync(join(out, 'pair 1.cdxml')) && existsSync(join(out, 'pair 2.cdxml'))).toBe(true);
     // (one cdxml file can't hold the records as separate drawings, so -o is refused)
-    expect(await run(['convert', sdf, '-o', join(dir, 'one.cdxml')])).toBe(2);
+    expect(await run(['convert', sdf, '-o', join(dir, 'one.cdxml')])).toBe(1);
+    expect(existsSync(join(dir, 'one.cdxml'))).toBe(false);
   });
 });
 
@@ -150,7 +151,7 @@ describe('MCP server', () => {
     const drawn = await call(5, 'draw_structures', { structures: ['benzoic acid'], output: out }) as any;
     expect(drawn.result.isError).toBeUndefined();
     const read = await call(6, 'read_drawing', { path: out }) as any;
-    const [d] = JSON.parse(read.result.content[0].text);
+    const [d] = JSON.parse(read.result.content[0].text).drawings;
     expect(d.structures[0].inchiKey).toBe('WPYMKLBDIGXBTP-UHFFFAOYSA-N');
     const info = await call(7, 'structure_info', { structure: ASPIRIN }) as any;
     expect(JSON.parse(info.result.content[0].text).structures[0].formula).toBe('C9H8O4');
@@ -163,5 +164,83 @@ describe('MCP server', () => {
     expect(r.result.isError).toBe(true);
     expect(r.result.content[0].text).toMatch(/already exists/);
     expect(readFileSync(out, 'utf8')).toBe('mine');
+  });
+
+  it('survives a line that is not a request, and answers batches', async () => {
+    const { answerLine } = await import('../src/cli/mcp');
+    for (const bad of ['null', '42', '"x"', '[]', '{"jsonrpc":"2.0"}']) {
+      const r = await answerLine(bad, 'test') as any;
+      expect(r.error.code).toBe(-32600);
+      expect(r.id).toBeNull();
+    }
+    expect(((await answerLine('{', 'test')) as any).error.code).toBe(-32700);
+    // (a client's response to us is not answered)
+    expect(await answerLine('{"jsonrpc":"2.0","id":9,"result":{}}', 'test')).toBeNull();
+    const batch = await answerLine('[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"}]', 'test') as any;
+    expect(batch).toEqual([{ jsonrpc: '2.0', id: 1, result: {} }]);
+  });
+
+  it('converts an SD file to one file per record in a folder, and says which records could not be read', async () => {
+    const sdf = join(dir, 'mcp-lib.sdf');
+    const rec = async (smi: string, name: string) => (await writeDrawing(await drawingOfMany([{ text: smi }], name), 'sdf')).data as string;
+    writeFileSync(sdf, (await rec(ASPIRIN, 'aspirin')) + (await rec('O=C(O)c1ccccc1', 'benzoic')) + 'broken\n\n\n$$$$\n');
+    const r = await call(10, 'convert_file', { input: sdf, output_dir: join(dir, 'mcp-each'), format: 'svg' }) as any;
+    expect(r.result.isError).toBeUndefined();
+    expect(existsSync(join(dir, 'mcp-each', 'aspirin.svg'))).toBe(true);
+    expect(r.result.content[0].text).toMatch(/1 structure could not be read.*record 3/);
+  });
+
+  it('never writes over the file being read, even when asked to', async () => {
+    const mol = join(dir, 'self.mol');
+    writeFileSync(mol, (await writeDrawing(await drawingOfMany([{ text: ASPIRIN }], 'self'), 'mol')).data);
+    const before = readFileSync(mol, 'utf8');
+    const r = await call(11, 'convert_file', { input: mol, output: mol, overwrite: true }) as any;
+    expect(r.result.isError).toBe(true);
+    expect(readFileSync(mol, 'utf8')).toBe(before);
+  });
+});
+
+describe('records, names and data fields', () => {
+  it('keeps SD record names and data fields through SD and SMILES files', async () => {
+    const sdf = join(dir, 'named.sdf');
+    const mol = String((await writeDrawing(await drawingOfMany([{ text: ASPIRIN }], 'x'), 'mol')).data);
+    // (CAS RN of aspirin from PubChem CID 2244; the SD data item layout from BIOVIA CTfile Formats)
+    writeFileSync(sdf, mol.replace(/^[^\n]*/, 'Aspirin') + '> <CAS>\n50-78-2\n\n$$$$\n' + mol.replace(/^[^\n]*/, 'Second') + '$$$$\n');
+    const out = join(dir, 'named-out.sdf');
+    expect(await run(['convert', sdf, '-o', out])).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    expect(text.split('\n')[0]).toBe('Aspirin');
+    expect(text).toContain('> <CAS>\n50-78-2\n');
+    expect(text).toMatch(/\$\$\$\$\nSecond\n/);
+    const smi = join(dir, 'named-out.smi');
+    expect(await run(['convert', out, '-o', smi])).toBe(0);
+    expect(readFileSync(smi, 'utf8').trim().split('\n').map((l) => l.split('\t')[1])).toEqual(['Aspirin', 'Second']);
+  });
+
+  it('describes a salt as one compound', async () => {
+    // (sodium chloride, NaCl, 58.44 g/mol: PubChem CID 5234)
+    const [s, ...rest] = await structures(await drawingOfMany([{ text: '[Na+].[Cl-]' }]));
+    expect(rest).toHaveLength(0);
+    expect(s.formula).toBe('ClNa');
+    expect(s.mw).toBeCloseTo(58.44, 2);
+  });
+
+  it('reads only SMILES when asked to, and refuses empty text', async () => {
+    await expect(readStructureText('ethyl acetate', 'smiles')).rejects.toThrow(/SMILES/);
+    await expect(readStructureText('   ')).rejects.toThrow(/empty/);
+  });
+
+  it('gives two inputs named alike their own output files', async () => {
+    const a = join(dir, 'p', 'm.mol'), b = join(dir, 'q', 'm.mol');
+    for (const [f, smi] of [[a, ASPIRIN], [b, 'O=C(O)c1ccccc1']] as const) {
+      await run(['draw', smi, '-o', f]);
+    }
+    const out = join(dir, 'same');
+    expect(await run(['convert', a, b, '--to', 'smi', '-d', out, '--force'])).toBe(0);
+    expect(existsSync(join(out, 'm.smi')) && existsSync(join(out, 'm (2).smi'))).toBe(true);
+  });
+
+  it('describes the inputs it can read when one of them fails', async () => {
+    expect(await run(['info', ASPIRIN, 'notachemical', 'missing.mol'])).toBe(1);
   });
 });

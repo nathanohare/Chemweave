@@ -20,11 +20,11 @@ node dist-cli/chemweave.mjs --help
 | `chemweave formats` | The formats read and written. |
 | `chemweave mcp` | Starts the MCP server (below). |
 
-Files that already exist are never replaced unless you add `--force`. `-o -` writes to the screen (standard output) instead of a file.
+Files that already exist are never replaced unless you add `--force`, and the file being read is never replaced, even with `--force`. `-o -` writes to the screen (standard output) instead of a file. Records of an SD or SMILES file that can't be read are left out and listed by record or line number, and the command then ends with exit code 1.
 
 **Reads:** ChemDraw (.cdxml, .cdx), molfiles (.mol), SD files (.sdf), SMILES lists (.smi), reaction files (.rxn), Marvin (.mrv), Ketcher (.ket), CML (.cml) and ChemDoodle JSON (.json).
 
-**Writes:** the same chemistry formats, plus SVG, EMF and PDF pictures cut to the drawing. PNG pictures need the app's window and can't be made here yet. Each record of an SD file or line of a SMILES file is its own structure: converting one to a drawing format writes one file per structure (`--out-dir` says where), while converting to .sdf or .smi keeps them in one file.
+**Writes:** the same chemistry formats, plus SVG, EMF and PDF pictures cut to the drawing. PNG pictures need the app's window and can't be made here yet. Each record of an SD file or line of a SMILES file is its own structure (a salt or mixture on one line, such as `[Na+].[Cl-]`, is one compound): converting one to a drawing format writes one file per structure, named after the record (`--out-dir` says where), while converting to .sdf or .smi keeps them in one file. SD files keep each record's name and its data fields (such as `> <CAS>`) when written as SD files again; other formats leave the data fields out.
 
 Examples:
 
@@ -55,10 +55,10 @@ The assistant then has these tools:
 
 | Tool | What it does |
 |---|---|
-| `read_drawing` | Reads a file and reports each drawing's objects, text, and each structure's SMILES, formula, masses, InChI and InChIKey. |
-| `convert_file` | Converts a file to another format. |
+| `read_drawing` | Reads a file and reports each drawing's objects, text, and each structure's SMILES, formula, masses, InChI and InChIKey (50 drawings at a time; `offset` pages through a big file). |
+| `convert_file` | Converts a file to another format: into one file (`output`), or one file per structure in a folder (`output_dir`). |
 | `draw_structures` | Draws structures from SMILES or names into one drawing and saves it. |
 | `structure_info` | Describes a SMILES string or name without saving anything. |
 | `list_formats` | The formats read and written. |
 
-Paths are files on your computer, relative to the folder the server was started in unless they are full paths. The server reads any file it is asked to and writes where it is told, but never replaces an existing file unless the assistant passes `"overwrite": true`, so check what your assistant asks before allowing it.
+Paths are files on your computer, relative to the folder the server was started in unless they are full paths. The server reads any file it is asked to and writes where it is told, but never replaces an existing file unless the assistant passes `"overwrite": true`, and never replaces the file it is reading, so check what your assistant asks before allowing it.

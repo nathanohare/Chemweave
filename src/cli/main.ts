@@ -2,11 +2,10 @@
 // window, for scripts and AI assistants. `chemweave mcp` starts the MCP server (mcp.ts).
 // Built with `npm run build:cli` into dist-cli/chemweave.mjs (vite.cli.config.ts).
 
-import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
-import { join, resolve, dirname } from 'node:path';
+import { readFile, access } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, smilesLines, type OutFormat, type Drawing, type Written } from './ops';
-import { uniqueName } from '../io/batch-convert';
+import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, unreadNote, type OutFormat, type Written } from './ops';
+import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { serve } from './mcp';
 
 declare const __CHEMWEAVE_VERSION__: string;
@@ -48,11 +47,19 @@ async function exists(path: string): Promise<boolean> {
 
 const log = (s: string) => process.stderr.write(s + '\n');
 
+/** Write the output of a command that makes one file (draw): to standard output for "-". */
 async function put(path: string, w: Written, force: boolean): Promise<void> {
-  if (path === '-') { process.stdout.write(typeof w.data === 'string' ? w.data : Buffer.from(w.data)); return; }
-  if (!force && await exists(path)) throw new UsageError(`${path} already exists (use --force to replace it).`);
-  await mkdir(dirname(resolve(path)), { recursive: true });
-  await writeFile(path, w.data);
+  if (path === '-') {
+    process.stdout.write(typeof w.data === 'string' ? w.data : Buffer.from(w.data));
+    for (const n of w.notes) log(`Note: ${n}`);
+    return;
+  }
+  try {
+    await writeNew(path, w.data, { overwrite: force, inputs: [] });
+  } catch (e) {
+    if (e instanceof FileExists) throw new UsageError(`${path} already exists (use --force to replace it).`);
+    throw e;
+  }
   log(`Wrote ${path}`);
   for (const n of w.notes) log(`  Note: ${n}`);
 }
@@ -61,78 +68,79 @@ function formatFrom(to: string | undefined, output: string | undefined): OutForm
   if (to) {
     const f = to.toLowerCase().replace(/^\./, '');
     if (f === 'png') throw new UsageError('PNG pictures are not made from the command line yet (they need the app\'s window to draw them); use svg or pdf.');
-    if (!isOutFormat(f)) throw new UsageError(`"${to}" is not a format written here (${OUT_FORMATS.map((o) => o.format).join(', ')}).`);
-    return f;
+    const g = f === 'sd' ? 'sdf' : f === 'smiles' ? 'smi' : f === 'mdl' ? 'mol' : f;
+    if (!isOutFormat(g)) throw new UsageError(`"${to}" is not a format written here (${OUT_FORMATS.map((o) => o.format).join(', ')}).`);
+    return g;
   }
+  if (output && /\.png$/i.test(output)) return formatFrom('png', undefined);
   const f = output && output !== '-' ? formatOfName(output) : null;
   if (!f) throw new UsageError('Say which format with --to (or give -o a file name with its extension).');
   return f;
-}
-
-/** The drawings joined into one file of the format, for the formats that hold many (sdf, smi). */
-async function many(drawings: Drawing[], format: OutFormat): Promise<Written> {
-  if (format === 'smi') return smilesLines(drawings);
-  const parts = await Promise.all(drawings.map((d) => writeDrawing(d, format)));
-  return { data: parts.map((p) => p.data as string).join(''), notes: parts.flatMap((p) => p.notes) };
 }
 
 async function convert(files: string[], o: Opts): Promise<number> {
   if (!files.length) throw new UsageError('Give the files to convert.');
   const format = formatFrom(o.to, o.output);
   if (o.output && files.length > 1) throw new UsageError('-o takes one input file; use --out-dir for several.');
+  if (o.output === '-') throw new UsageError('convert writes files; to see a structure, use chemweave info.');
   let problems = 0;
-  const used = new Set<string>();
+  const used = new Map<string, Set<string>>();
   for (const file of files) {
-    const { drawings, failed } = await readDrawings(file, new Uint8Array(await readFile(file)));
-    if (failed) { log(`${file}: ${failed} structure${failed === 1 ? '' : 's'} could not be read.`); problems++; }
-    if (!drawings.length) continue;
-    const stem = (file.split(/[\\/]/).pop() ?? file).replace(/\.[^.]+$/, '');
-    const folder = o.outDir ?? dirname(file);
-    const combine = drawings.length === 1 || format === 'sdf' || format === 'smi';
-    if (o.output) {
-      if (!combine) throw new UsageError(`${file} holds ${drawings.length} structures, and a ${format} file holds one drawing: use --out-dir to write one file each.`);
-      await put(o.output, drawings.length === 1 ? await writeDrawing(drawings[0], format) : await many(drawings, format), o.force);
-    } else if (combine) {
-      await put(join(folder, `${stem}.${format}`), drawings.length === 1 ? await writeDrawing(drawings[0], format) : await many(drawings, format), o.force);
-    } else {
-      for (const d of drawings) {
-        try { await put(join(folder, uniqueName(d.name, format, used)), await writeDrawing(d, format), o.force); } catch (e) {
-          if (e instanceof UsageError) throw e;
-          log(`${d.name}: ${(e as Error).message}`);
-          problems++;
-        }
-      }
+    if (!(await exists(file))) { log(`${file}: not found.`); problems++; continue; }
+    try {
+      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used });
+      for (const w of r.wrote) log(`Wrote ${w}`);
+      for (const n of r.notes) log(`  Note: ${n}`);
+      for (const p of r.problems) log(p.replace(/ \(ask to overwrite to replace it\)\.$/, ' (use --force to replace it).'));
+      problems += r.problems.length;
+    } catch (e) {
+      log(`${file}: ${(e as Error).message}`);
+      problems++;
     }
   }
   return problems ? 1 : 0;
 }
 
+/** --smiles or --name, or neither (try SMILES, then a name). */
+const kindOf = (o: Opts) => (o.smiles ? 'smiles' as const : o.name ? 'name' as const : undefined);
+
 async function draw(inputs: string[], o: Opts): Promise<number> {
   if (!inputs.length) throw new UsageError('Give the SMILES or names to draw.');
   if (!o.output) throw new UsageError('Give the file to write with -o.');
   const format = formatFrom(o.to, o.output);
-  const kind = o.smiles ? 'smiles' as const : o.name ? 'name' as const : undefined;
-  const d = await drawingOfMany(inputs.map((text) => ({ text, kind })), 'structures');
+  const d = await drawingOfMany(inputs.map((text) => ({ text, kind: kindOf(o) })), 'structures');
   for (const w of d.warnings) log(`Name reader: ${w}`);
-  await put(o.output, await writeDrawing(d, format), o.force);
+  const w = await writeDrawing(d, format);
+  await put(o.output, o.output === '-' ? w : { ...w, notes: [...w.notes, ...extensionNote(o.output, format)] }, o.force);
   return 0;
 }
 
 async function info(inputs: string[], o: Opts): Promise<number> {
   if (!inputs.length) throw new UsageError('Give a file, SMILES or name.');
   const results = [];
+  let problems = 0;
   for (const x of inputs) {
     const ext = /\.([^.\\/]+)$/.exec(x)?.[1].toLowerCase() ?? '';
-    if (IN_EXTENSIONS.includes(ext) && await exists(x)) {
-      const { drawings } = await readDrawings(x, new Uint8Array(await readFile(x)));
-      for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
-    } else {
-      const kind = o.smiles ? 'smiles' as const : o.name ? 'name' as const : undefined;
-      const d = await drawingOfMany([{ text: x, kind }], x);
-      results.push({ input: x, ...(await describe(d)) });
+    try {
+      if (await exists(x)) {
+        const { drawings, unread } = await readDrawings(x, new Uint8Array(await readFile(x)));
+        const left = unreadNote(x, unread);
+        if (left) { log(left); problems++; }
+        for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
+      } else if (IN_EXTENSIONS.includes(ext)) {
+        // (text ending in a file extension Chemweave reads was meant as a file)
+        throw new Error('file not found.');
+      } else {
+        const d = await drawingOfMany([{ text: x, kind: kindOf(o) }], x);
+        for (const w of d.warnings) log(`Name reader: ${w}`);
+        results.push({ input: x, ...(await describe(d)) });
+      }
+    } catch (e) {
+      log(`${x}: ${(e as Error).message}`);
+      problems++;
     }
   }
-  if (o.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return 0; }
+  if (o.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return problems ? 1 : 0; }
   for (const r of results) {
     process.stdout.write(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}\n`);
     if (!r.structures.length) process.stdout.write('  No structures.\n');
@@ -150,7 +158,7 @@ async function info(inputs: string[], o: Opts): Promise<number> {
       ].map((l) => `  ${l}\n`).join(''));
     });
   }
-  return 0;
+  return problems ? 1 : 0;
 }
 
 interface Opts { output?: string; to?: string; outDir?: string; force: boolean; json: boolean; smiles: boolean; name: boolean }
