@@ -90,7 +90,7 @@ export class DamagedCdxml extends Error {
  * CDXML element was begun, or nothing reads.
  */
 export function readableStart(text: string, reads?: (candidate: string) => boolean): string | null {
-  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE(?:[^>[]|\[[\s\S]*?\])*>|<(\/?)([A-Za-z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>[]*(?:\[[^\]]*\][^>[]*)?>|<(\/?)([A-Za-z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
   // what XML can't hold (a stretch of NULs from a bad copy), or a "<" that begins no tag
   const bad = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
   const open: string[] = [];

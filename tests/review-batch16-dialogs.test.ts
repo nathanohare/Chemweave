@@ -65,7 +65,7 @@ describe('F732, F733: Insert Link window', () => {
     expect(kinds).toEqual(['Web Page or DOI', 'Place in This File', 'File', 'Email Address']);
     expect(d.querySelector('p.ask-help.muted')).toBeNull();
     const t = tips(d);
-    expect(t.some((x) => x.includes('doi.org'))).toBe(true);
+    expect(t).toContain('A DOI links through doi.org, so it finds the paper wherever the journal moves it.');
     expect(t.some((x) => x.includes('relative to this file'))).toBe(true);
   });
 });

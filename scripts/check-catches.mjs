@@ -70,7 +70,7 @@ export function tally(runs) {
 
 /** The tally as a Markdown table. */
 export function toMarkdown(t, days, notes = []) {
-  const cell = (s) => String(s).replace(/\|/g, '\\|');
+  const cell = (s) => String(s).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
   const lines = [`## What the checks stopped (last ${days} days)`, '', `${t.runs} finished Checks runs on ${t.prs} branches.`, ''];
   for (const n of notes) lines.push(`Note: ${n}`, '');
   if (!t.rows.length) lines.push('No check failed.');

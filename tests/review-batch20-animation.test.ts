@@ -60,7 +60,10 @@ describe('F665: the After box', () => {
   it('stores nothing, not 0 seconds, when it is emptied', () => {
     // the real ribbon of the app's page
     const page = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
-    document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(page)![1].replace(/<script[\s\S]*?<\/script>/g, '');
+    // (read as HTML and its scripts taken out as elements, not by a pattern over the text)
+    const parsed = new DOMParser().parseFromString(page, 'text/html');
+    parsed.querySelectorAll('script').forEach((s) => s.remove());
+    document.body.replaceChildren(...[...parsed.body.childNodes].map((n) => document.importNode(n, true)));
     const host = new Doc();
     const deck = Deck.blank(host);
     deck.attach();

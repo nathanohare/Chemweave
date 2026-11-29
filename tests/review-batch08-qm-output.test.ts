@@ -33,6 +33,12 @@ describe('species names', () => {
     expect(named('adopt')).toBe('adopt');
     expect(named('INT2_opt_freq')).toBe('INT2');
     expect(named('ts1_opt_freq')).toBe('TS1');
+    // job words glued onto a number, together too; a long run of them is quick (CodeQL #65)
+    expect(named('int1opt')).toBe('int1');
+    expect(named('int1optfreq')).toBe('int1');
+    const t0 = performance.now();
+    expect(named(`0${'optfreq'.repeat(20000)}x`)).toBe(`0${'optfreq'.repeat(20000)}x`);
+    expect(performance.now() - t0).toBeLessThan(1000);
   });
 
   it('F410: a locant stays; an ordering number goes', () => {
