@@ -198,11 +198,15 @@ describe('slides (100 slides)', () => {
   const opts: PptxOptions = { async picture() { return { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: { x1: 190, y1: 170, x2: 420, y2: 230 } }; }, async svgToPng() { return PNG; } };
   const data = () => ({ size: deck.size, master: deck.master, slides: deck.slides.map((s) => ({ layout: s.layout, doc: s.doc, notes: s.notes })) });
   let bytes: Uint8Array;
-  // (each run parses with a window of its own, made beforehand: under jsdom every document parsed
-  // adds listeners to its window that are never taken off, and each one added checks all those
-  // before it, so with one window each open of this deck took longer than the one before, about
-  // 0.6 s rising to 2.7 s over eight. The app has nothing like it: in Chromium twenty opens in a
-  // row take the same time and keep the same memory.)
+  // (each open parses with a window of its own, made beforehand: under jsdom every
+  // document parsed adds listeners to its window that are never taken off, and each one added
+  // checks all those before it, so with one window each open of this deck took longer than the
+  // one before, about 0.6 s rising to 2.7 s over eight. Within one run the cost is still there, so
+  // these numbers too are only for comparing versions. Saves, which parse far fewer, did not
+  // climb, and parse the same way so the two stay alike. The app has nothing like it: the reader,
+  // bundled with esbuild and run in Chromium through Playwright, opened this deck twenty times in
+  // a row in 140 to 220 ms each, its memory after garbage collection staying near 6 MB (November
+  // 2026).)
   const windows = Array.from({ length: 12 }, () => new JSDOM('').window);
   const ownWindow = async <T>(f: () => T | Promise<T>): Promise<T> => {
     const was = globalThis.DOMParser;
@@ -210,7 +214,7 @@ describe('slides (100 slides)', () => {
     try { return await f(); } finally { globalThis.DOMParser = was; }
   };
   bench('save .pptx', async () => { bytes = await ownWindow(() => writePptx(data(), opts)); }, { iterations: 3, warmupIterations: 1 });
-  bench('open .pptx', async () => { bytes ??= await writePptx(data(), opts); await ownWindow(() => readPptx(bytes)); }, { iterations: 3, warmupIterations: 1 });
+  bench('open .pptx', async () => { bytes ??= await ownWindow(() => writePptx(data(), opts)); await ownWindow(() => readPptx(bytes)); }, { iterations: 3, warmupIterations: 1 });
 });
 
 // ---------------------------------------------------------------------------------------------
