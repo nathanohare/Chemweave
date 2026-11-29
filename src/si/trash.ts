@@ -46,7 +46,7 @@ const indexOf = (info: Json, key = 'original_index'): number | null => {
 export const KIND_NAMES: Record<string, string> = {
   section: 'Section', compound: 'Compound', scheme: 'Scheme page', gp: 'General procedure', figure: 'Figure', table: 'Table',
   file: 'Section file', compound_file: 'Compound file', scheme_box: 'Scheme structure', scheme_file: 'Scheme picture',
-  manuscript_file: 'Manuscript file', incomplete: 'Unfinished deletion',
+  manuscript_file: 'Manuscript file', edited_picture: 'Edited picture copy', incomplete: 'Unfinished deletion',
 };
 
 /** Kinds Chemweave puts back; the others are restored in SI Assistant. */
@@ -383,7 +383,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     const ext = item.slice(item.lastIndexOf('.'));
     const stem = item.slice(0, item.length - ext.length);
     const others: Record<string, Uint8Array> = {};
-    // (a cropped or rotated picture's original, deleted with it: put back beside it, with how it was edited)
+    // (a cropped or rotated picture: shown so again; an older project's edited copy has its original put back beside it)
     const edited = new Set(names(e.info, 'edited_files'));
     for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) others[o.slice(o.lastIndexOf('.') + 1)] = b; }
     const path = await p.addSectionPicture(s, stem + ext, (await p.folder.readBytes(join(folder, item)))!, others);
@@ -398,7 +398,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
         const opath = await p.addSectionPicture(s, orig, bytes, oothers);
         editRec = { ...e.info.edited, original: opath, copy: path };
       }
-    }
+    } else if (isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
     const figs = isObj(s.data.figures) ? s.data.figures : (s.data.figures = {});
     figs[id] = { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}) };
     await p.saveSection(s);

@@ -9904,6 +9904,7 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
       facts: (mols) => chem.siFacts(mols),
       pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
       contentBox: (src) => import('./render/pdf-page').then((m) => m.pictureContentBox(src)),
+      editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
     }),
     docx: async (doc, p) => (await import('./io/docx-write')).writeDocx({ ...doc, drawingStyle: { ...siStyleOf(p) } }, docFiles, `${p.title} SI`),
     // (a timer's snapshot leaves what is being typed alone: it is in the next one)
@@ -10650,6 +10651,7 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
     contentsOf: (mol) => { const scene = readScene('mol', mol); return scene ? sceneToDoc(scene, siStyleOf(p)).doc.contents() : null; },
     sizeOf: (c) => figures.size(c, siStyleOf(p)),
     facts: (mols) => chem.siFacts(mols),
+    editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
   });
   const doc = { ...got.doc, drawingStyle: { ...siStyleOf(p) } };
   const lay = new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) }).layout(doc);

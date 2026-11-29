@@ -3,7 +3,7 @@
 // each side's cut; Crop to Proportions fits a frame of those proportions. Nothing changes until
 // Crop; the picture saved is made again from the original, so a crop can be undone or changed later.
 
-import { cleanCrop, cropRect, editSvg, NO_CROP, orientation, svgSize, type Crop, type PictureEdit } from '../si/picture-edit';
+import { cleanCrop, cropRect, editSvg, NO_CROP, orientation, svgSize, svgText, type Crop, type PictureEdit } from '../si/picture-edit';
 import { pictureDpi } from '../si/compile-doc';
 import { PICTURE_MIME } from './si-picture';
 import { ASPECTS, aspectCrop } from './picture-dialog';
@@ -28,7 +28,7 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
     d.append(form);
     const head = document.createElement('h2');
     head.textContent = 'Crop';
-    addInfo(head, 'Drag the handles to cut the sides, or drag inside the frame to move it. SI Assistant shows pictures without Chemweave’s crop, so the cropped picture is saved as a copy beside the original (named “(edited)”) and the figure uses it; Reset Picture goes back to the original.');
+    addInfo(head, 'Drag the handles to cut the sides, or drag inside the frame to move it. The picture file itself is not changed: the figure is shown and printed cropped, and Reset Picture shows the whole picture again.');
     const canvas = document.createElement('canvas');
     canvas.className = 'si-crop-canvas';
     canvas.setAttribute('role', 'img');
@@ -187,16 +187,6 @@ export function editableKind(rel: string): 'svg' | 'bitmap' | null {
   return ext === 'svg' ? 'svg' : ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(ext) ? 'bitmap' : null;
 }
 
-/** An SVG file's text, read in the encoding it says it is in, its declaration saying UTF-8 (as it is written back). */
-function svgText(bytes: Uint8Array): string {
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
-  const declared = /<\?xml[^>]*encoding\s*=\s*["']([^"']+)["']/i.exec(head)?.[1];
-  const utf16 = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
-  let text: string;
-  try { text = new TextDecoder(utf16 ? 'utf-16' : declared || 'utf-8').decode(bytes); } catch { text = new TextDecoder().decode(bytes); }
-  return text.replace(/^(\uFEFF?<\?xml[^>]*encoding\s*=\s*)(["'])[^"']*\2/i, '$1$2UTF-8$2');
-}
-
 /** The original picture's size as it is drawn (a photo the way up its camera marked), or null when it can't be read. */
 export async function sourceSize(rel: string, bytes: Uint8Array): Promise<{ w: number; h: number } | null> {
   const kind = editableKind(rel);
@@ -255,6 +245,34 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
   if (jpeg) return { bytes: jfifWithDpi(made, dpi), svg: false, mime: 'image/jpeg' };
   const { pngWithDpi } = await import('../render/emf-read');
   return { bytes: pngWithDpi(made, dpi), svg: false, mime: 'image/png' };
+}
+
+/** Pictures made by editedPicture lately, newest last: the Live Preview compiles the same figures again and again. */
+const made = new Map<string, Promise<{ bytes: Uint8Array; svg: boolean; mime: string } | null>>();
+const MADE_KEPT = 8;
+
+/** A short fingerprint of a file's bytes (FNV-1a), to tell one picture from another in the cache. */
+function bytesPrint(b: Uint8Array): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193); }
+  return `${b.length}:${(h >>> 0).toString(36)}`;
+}
+
+/**
+ * A figure's picture cropped and turned as its record says, to print (renderEdited at full
+ * resolution), the last few kept: the compiled SI and the Live Preview draw it from this, never
+ * from a file of its own.
+ */
+export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit): Promise<{ bytes: Uint8Array; svg: boolean; mime: string } | null> {
+  const key = `${rel}\n${bytesPrint(bytes)}\n${e.rotate}${e.flip ? 'f' : ''}:${e.crop.l},${e.crop.t},${e.crop.r},${e.crop.b}`;
+  const hit = made.get(key);
+  if (hit) { made.delete(key); made.set(key, hit); return hit; }
+  const got = renderEdited(rel, bytes, e).catch(() => null);
+  made.set(key, got);
+  // (one that could not be made is tried again next time)
+  void got.then((r) => { if (!r && made.get(key) === got) made.delete(key); });
+  while (made.size > MADE_KEPT) made.delete(made.keys().next().value!);
+  return got;
 }
 
 /** A JPEG marked with its resolution in its JFIF header (as the original was), when it has one. */

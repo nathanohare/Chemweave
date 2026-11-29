@@ -4,7 +4,7 @@
 // printed size and its label; the ribbon's Figure tab changes its picture (a file, the
 // clipboard, the drawing tools or a compound), its width, or removes it.
 
-import { EDIT_KEY, pictureEditOf } from '../si/picture-edit';
+import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
 import type { Json } from '../si/project';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
@@ -66,7 +66,8 @@ export class SiFigureEditor {
     const e = this.entry;
     const file = typeof e.file === 'string' ? e.file : '';
     const was = pictureEditOf(e);
-    return { file, width: Math.max(0, Number(e.width ?? e.width_cm ?? 0) || 0), edited: !!was && file !== was.original };
+    // (edited: cropped or turned, or an older project's edited copy shown)
+    return { file, width: Math.max(0, Number(e.width ?? e.width_cm ?? 0) || 0), edited: !!was && (!isPlain(was) || showsCopy(e)) };
   }
 
   /** The figure's label as the compiled SI gives it; `auto`: the numbered one it gets without a typed label (the Label box's placeholder). */
@@ -106,7 +107,7 @@ export class SiFigureEditor {
     if (this.gone) return;
     const st = this.state;
     this.labelBox.value = String(this.entry.label ?? '');
-    this.pic.replaceChildren(st.file ? this.pics.preview(st.file, this.urls, { w: 620, h: 420 }, st.width) : el('p', 'muted si-note', 'No picture yet: double-click to draw one, or use the Figure tab’s Change Picture or Paste Picture.'));
+    this.pic.replaceChildren(st.file ? this.pics.preview(st.file, this.urls, { w: 620, h: 420 }, st.width, shownEdit(this.entry)) : el('p', 'muted si-note', 'No picture yet: double-click to draw one, or use the Figure tab’s Change Picture or Paste Picture.'));
   }
 
   /** Change the figure's entry in section.json (a value of undefined takes it out). */
