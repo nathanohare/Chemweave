@@ -8,13 +8,17 @@ name: Main from staging
 # makes it a required check, so GitHub won't merge such a pull request, and auto-merge never
 # fires on one. Repository admins are on that ruleset's bypass list: to merge a small fix
 # straight into main on purpose, tick "Merge without waiting for requirements to be met (bypass
-# rules)". GitHub Actions is on it too, for the CHANGELOG.md commit desktop.yml pushes to main.
+# rules)". GitHub Actions needs to be on it too, for the CHANGELOG.md commit desktop.yml pushes
+# to main; without it that push is refused.
 #
 # Bypass also lets an admin's account merge through the API without ticking anything, and the
-# project's agents work through the maintainer's account. So when such a pull request is first
-# opened, this job also moves it to staging, with a comment, and then passes (it no longer goes
-# into main). Moving the base back to main by hand is left alone: the job then fails, and the
-# merge needs the bypass box.
+# project's agents work through the maintainer's account. So when such a pull request is opened,
+# this job also moves it to staging, with a comment, and then passes (it no longer goes into main).
+# A merge within the few seconds before the job runs still gets through; the project rule that
+# every pull request targets staging stays the real safeguard. Moving the base back to main by
+# hand is left alone (as is a reopen or a re-run of the job): the job then fails, and the merge
+# needs the bypass box. A pull request can also change this file and pass, so this guards
+# against mistakes, not against someone with write access.
 on:
   pull_request:
     branches: [main]
@@ -24,9 +28,10 @@ on:
 permissions:
   contents: read
 
+# not cancelled: an edit made just after opening (a title, a description) must not stop the move
 concurrency:
   group: main-from-staging-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   staging-only:
@@ -42,12 +47,8 @@ jobs:
       ACTION: ${{ github.event.action }}
       PR: ${{ github.event.pull_request.number }}
       GH_TOKEN: ${{ github.token }}
+    # no checkout: nothing from the pull request's own files runs here
     steps:
-      # only the retry script (Node's own modules, so no npm ci)
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts/retry.mjs
-          sparse-checkout-cone-mode: false
       - name: Only staging merges into main
         run: |
           if [ "$HEAD_REF" = staging ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
@@ -56,10 +57,10 @@ jobs:
           fi
           from="$HEAD_REF"
           [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] || from="$HEAD_REPO:$HEAD_REF"
-          if [ "$ACTION" = opened ] || [ "$ACTION" = reopened ]; then
-            # a pull request from a fork gets a read-only token, so this can fail; it then stays red
-            if node scripts/retry.mjs -- gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f base=staging --silent; then
-              node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --silent -f body="Moved to **staging**: every change goes into staging first, and only staging merges into main (\`.github/workflows/main-from-staging.yml\`). To merge this straight into main on purpose, change the base back to main and merge with the bypass box ticked." || true
+          # only a fresh open, never a re-run (which repeats the old event) or a fork (read-only token)
+          if [ "$ACTION" = opened ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+            if gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f base=staging --silent; then
+              gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --silent -f body="Moved to **staging**: every change goes into staging first, and only staging merges into main (\`.github/workflows/main-from-staging.yml\`). The other checks ran against main: push a commit so they run against staging. To merge this straight into main on purpose, change the base back to main and merge with the bypass box ticked." || echo "::warning::Moved, but the comment could not be posted."
               echo "Moved from main to staging."
               exit 0
             fi
