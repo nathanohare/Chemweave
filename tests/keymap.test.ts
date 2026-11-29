@@ -246,6 +246,7 @@ describe('the settings file', () => {
       newman: { ...parseNewmanPrefs(null), kind: 'sawhorse' as const, chart: { ...parseNewmanPrefs(null).chart, unit: 'kJ/mol' as const } },
       keep: { ...DEFAULT_KEEP, autoSave: true, recoveryMinutes: 5, changedOnDisk: 'reload' as const, lockFiles: false },
       ai: { provider: 'anthropic' as const, model: 'claude-sonnet-5-5', base: '', localOnly: true, assistant: true },
+      live: { on: true, allowed: ['Claude Code'] },
       straightenLinear: false,
       cursorAids: { angle: false, length: true, hints: false, units: 'mm' as const, look: 'solid' as const },
       haptoDelocalized: false,
