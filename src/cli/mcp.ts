@@ -273,7 +273,7 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
         protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'chemweave', title: 'Chemweave', version },
-        instructions: 'Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer; existing files are only replaced when "overwrite" is true, and a file being read is never replaced.',
+        instructions: 'Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer: give full paths, since a relative one is taken from the folder the server was started in (in Claude Desktop, not one the user chose). Existing files are only replaced when "overwrite" is true, and a file being read is never replaced.',
       });
     }
     case 'ping': return reply({});

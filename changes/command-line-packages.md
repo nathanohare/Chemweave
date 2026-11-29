@@ -1,0 +1,1 @@
+Added: Command line: each release now has a Claude Desktop extension (open it to add Chemweave's tools to Claude) and a package for installing the command line with Node's `npm install -g`, so it no longer needs a copy of the source code.

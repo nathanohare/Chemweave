@@ -32,6 +32,7 @@ on:
       - .github/workflows/desktop.yml
       - scripts/sign-windows.mjs
       - scripts/release.mjs
+      - scripts/package-cli.mjs
       - scripts/retry.mjs
       - scripts/fetch-onnxruntime.mjs
       - src-tauri/tauri.ort.conf.json
@@ -257,9 +258,38 @@ jobs:
           # installers are 10 to 30 MB each; keep them a week so they stay under the free storage
           retention-days: 7
 
+  # The command line and MCP server (src/cli/): a Claude Desktop extension (.mcpb), which goes on
+  # the release beside the installers, and the npm package "chemweave" (scripts/package-cli.mjs).
+  # One build serves every system: RDKit and the picture library are WebAssembly.
+  command-line:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build and package the command line
+        run: |
+          CHEMWEAVE_VERSION="$VERSION" npm run build:cli
+          node scripts/package-cli.mjs "$VERSION" out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chemweave-command-line
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
-    needs: [plan, build]
-    if: needs.plan.outputs.release == 'true'
+    needs: [plan, build, command-line]
+    # (the command line's packages go on the release when they were made; a failure there doesn't
+    # hold back the installers)
+    if: ${{ !cancelled() && needs.plan.outputs.release == 'true' && needs.build.result == 'success' }}
     permissions:
       contents: write # to publish releases
     runs-on: ubuntu-latest
@@ -332,3 +362,46 @@ jobs:
           git remote set-url --push origin "git@github.com:${GITHUB_REPOSITORY}.git"
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
           node scripts/retry.mjs -- node scripts/changelog.mjs push "$VERSION"
+
+  # The command line on npm ("npm install -g chemweave"), by npm's trusted publishing: npm takes
+  # this job's GitHub identity (id-token) in place of a password, so there is no token to keep or
+  # replace (npm's docs, About access tokens: granular access tokens lose direct publishing in January 2027). Its own
+  # job, after the release, so a problem here shows as a failed job without touching the release,
+  # and only this job can ask for the identity. It needs setting up once (docs/developers.md, The
+  # command line on npm and in Claude Desktop), then the NPM_PUBLISH repository variable set to
+  # true; until then it is skipped.
+  npm:
+    needs: [plan, command-line, publish]
+    # (only a version that has its release on GitHub goes to npm)
+    if: ${{ !cancelled() && needs.plan.outputs.release == 'true' && needs.command-line.result == 'success' && needs.publish.result == 'success' && vars.NPM_PUBLISH == 'true' }}
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # one at a time, so two close together can't both decide which version is "latest" on npm
+    concurrency:
+      group: publish-npm
+      cancel-in-progress: false
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: chemweave-command-line
+          path: out
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Publish the command line to npm
+        run: |
+          # trusted publishing needs npm 11.5.1 or newer
+          node scripts/retry.mjs -- npm install -g npm@^11.5.1
+          # "latest" (what npm install gets) only when this is the newest version: builds can finish
+          # out of order, and an older one must not take it from a newer one
+          newest=$(npm view chemweave version 2>/dev/null || true)
+          tag=latest
+          if [ -n "$newest" ] && node -e 'const [a,b]=process.argv.slice(1).map(v=>v.split(".").map(Number));process.exit(a[0]-b[0]||a[1]-b[1]||a[2]-b[2]>0?0:1)' "$newest" "$VERSION"; then tag=older; fi
+          node scripts/retry.mjs -- npm publish "out/chemweave-$VERSION.tgz" --access public --tag "$tag"

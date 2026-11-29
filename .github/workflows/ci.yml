@@ -81,6 +81,12 @@ jobs:
       - run: npx vite build
       # the built scripts must be readable by the oldest engine the app runs on (docs/developers.md)
       - run: node scripts/check-old-webkit.mjs
+      # the command line's packages, as each release makes them (desktop.yml), so a change that
+      # breaks them shows here rather than after the merge into main
+      - name: Build and package the command line
+        run: |
+          CHEMWEAVE_VERSION=0.0.1 npm run build:cli
+          node scripts/package-cli.mjs 0.0.1 "$RUNNER_TEMP/command-line"
       # Playwright's headless Chromium is all the smoke test needs (not the full browser)
       - if: github.event_name != 'pull_request' || github.base_ref == 'main'
         run: npx playwright install --with-deps --only-shell chromium
