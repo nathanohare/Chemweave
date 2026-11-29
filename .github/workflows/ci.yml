@@ -23,7 +23,7 @@ jobs:
   # field round trip through every format (tests/field-round-trip.test.ts), open-save-compare
   # (tests/open-save-compare.test.ts), the places that must stay in step (tests/parity.test.ts)
   # and the undo audit's lists (tests/undo-every-command.test.ts; the audit itself runs as a quick
-  # sweep in the build job, and in full by hand: docs/developers.md).
+  # sweep in the build job on the pull request into main, and in full by hand: docs/developers.md).
   tests:
     name: tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
