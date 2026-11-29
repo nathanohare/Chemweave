@@ -1299,7 +1299,7 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
     if (p.type !== 'drop' || !p.paths.length) return;
     const files: File[] = [];
     for (const path of p.paths) {
-      try { files.push(new File([await readPath(path)], baseName(path))); }
+      try { files.push(new File([(await readPath(path)) as BlobPart], baseName(path))); }
       catch (err) { flash(`Could not open ${baseName(path)}: ${String(err)}`); }
     }
     // (the position comes in the screen's pixels; the page works in CSS pixels)
