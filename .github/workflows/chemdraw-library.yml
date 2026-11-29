@@ -1,0 +1,50 @@
+name: ChemDraw library check
+
+# Our CDX and CDXML, read by Revvity's own ChemDraw file-format library (BSD 3-Clause), on pull
+# requests that change the CDX or CDXML readers and writers, the sampler they are checked with, or
+# this check (tests/revvity-oracle.test.ts; docs/developers.md, "Checking against ChemDraw's own
+# library"). Other pull requests skip it. The library is downloaded and built here, never kept in
+# the repository; the build is cached until scripts/revvity-oracle/ changes.
+
+on:
+  pull_request:
+    paths:
+      - 'src/io/cdx.ts'
+      - 'src/io/cdxml*.ts'
+      - 'tests/cdxml-sampler.ts'
+      - 'tests/revvity-oracle*.ts'
+      - 'scripts/revvity-oracle/**'
+      - '.github/workflows/chemdraw-library.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chemdraw-library-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chemdraw-library:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # what the library needs to build and run: expat (MIT) and Boost.Locale (Boost licence)
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libexpat1-dev libboost-locale-dev
+      - uses: actions/cache@v6
+        with:
+          path: .cache/revvity-chemdraw
+          key: revvity-chemdraw-${{ runner.os }}-${{ hashFiles('scripts/revvity-oracle/**') }}
+      - run: node scripts/retry.mjs -- node scripts/revvity-oracle/build.mjs --fetch
+      - run: node scripts/revvity-oracle/build.mjs
+      - run: npx vitest run tests/revvity-oracle.test.ts
+        env:
+          REVVITY_ORACLE_REQUIRED: '1'
