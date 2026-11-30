@@ -35,7 +35,7 @@ import { unzlibSync } from 'fflate';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, TABLE_PART_TAG, applyTableTag, gridOf, linesFromBorders, parseTableTag, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, TABLE_PART_TAG, applyTableTag, gridOf, linesFromBorders, parseTableTag, tableShapeKey, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -896,6 +896,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const notes = partRuns(parts.notes, (table.size ?? st.captionSize) * NOTE_SCALE);
     if (title?.length) table.title = title;
     if (notes?.length) table.notes = notes;
+    // each cell's borders as read (a rule set wider in ChemDraw), kept while the table's rows,
+    // columns, joins and lines stay as they are, so editing a cell's text doesn't reset them
+    table.edges = cellBorders.map((row) => row.map((b) => ({ ...b })));
+    table.edgesKey = tableShapeKey(table);
     // the table's corner: its first cell, less the room its title takes
     const lay = layoutTable(table, st.captionSize, (t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
     const x1 = grid.rows[0][0].x1, y1 = grid.rows[0][0].y1 - lay.ys[0];
@@ -1022,7 +1026,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const knots: { x: number; y: number }[] = [];
     for (let i = 0; i + 1 < n.length; i += 2) knots.push({ x: n[i], y: n[i + 1] });
     if (knots.length < 6 || knots.length % 3) { skip('curve'); return; }
-    if (type & 1) {
+    // (a filled or shaded curve with no heads is closed whether or not it says so: CDX SDK,
+    // Curve_Type, filled 0x0080 and shaded 0x0100; ChemDraw fills the area its curve closes)
+    const fills = !!(type & (128 | 256)) || c.getAttribute('FillType') === 'Solid' || c.getAttribute('FillType') === 'Shaded';
+    if (type & 1 || (fills && !(type & (8 | 16 | 32 | 64)))) {
       // a closed curve (a perspective ring's ellipse): a shape of its own, outlined as ChemDraw draws it
       const m = knots.length / 3, P = (i: number) => knots[3 * (i % m) + 1];
       const path = [P(0)];

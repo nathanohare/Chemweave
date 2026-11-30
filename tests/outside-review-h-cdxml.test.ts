@@ -9,7 +9,8 @@ import { imageFor, imageLoading, picturesDecoded } from '../src/render/images';
 import { readCdxml, MAP_TAG } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { toMolfile } from '../src/chem/molfile';
-import { Doc } from '../src/model';
+import { Doc, type TableData } from '../src/model';
+import { gridOf, tableBorders, type ReadCell } from '../src/io/cdxml-table';
 
 const labels = (d: Doc) => [...d.atoms.values()].map((a) => a.label);
 
@@ -138,5 +139,44 @@ describe('saving a recovered or ChemDraw-sourced file (#211)', () => {
     const back = readCdxml(writeCdxml(d)).doc;
     expect(back.atoms.size).toBe(0);
     expect([...back.shapes.values()].some((s) => s.kind === 'table')).toBe(true);
+  });
+});
+
+describe('CDXML tables and shapes (#214)', () => {
+  it('cells that make no grid are not spread over every row and column pair', () => {
+    // 600 cells each in a row and a column of their own would be 360,000 places
+    const cells: ReadCell[] = Array.from({ length: 600 }, (_, i) => ({ x1: i * 10, y1: i * 10, x2: i * 10 + 10, y2: i * 10 + 10, cell: { runs: [] }, borders: { left: 0, top: 0, bottom: 0, right: 0 } }));
+    expect(gridOf(cells)).toBeNull();
+    // (a real table still reads)
+    expect(gridOf(cells.slice(0, 1))?.rows).toHaveLength(1);
+  });
+  it('no rule runs across a cell merged into the row under it', () => {
+    const t: TableData = { cols: [40, 40], rows: [[{ runs: [], rowSpan: 2 }, { runs: [] }], [{ runs: [] }, { runs: [] }]], head: 0, lines: 'grid' };
+    const b = tableBorders(t, 1);
+    expect(b[0][0].bottom).toBe(0);
+    expect(b[1][0].top).toBe(0);
+    // (the cell beside it keeps its rule)
+    expect(b[0][1].bottom).toBe(1);
+  });
+  it('a border set wider in ChemDraw stays after a cell\'s text is edited', () => {
+    // CDX SDK, Border: a cell's side and its LineWidth
+    const borders = (w: number) => ['left', 'top', 'bottom', 'right'].map((s, i) => `<border id="${100 + w * 10 + i}" Side="${s}" LineWidth="${s === 'bottom' ? w : 1}"/>`).join('');
+    const file = '<?xml version="1.0" encoding="UTF-8" ?><CDXML LineWidth="1"><page id="1"><table id="10" BoundingBox="100 100 300 140">'
+      + `<page id="11" BoundingBox="100 100 200 140"><t id="13" p="5 18"><s font="3" size="10">ethanol</s></t>${borders(3)}</page>`
+      + `<page id="12" BoundingBox="200 100 300 140"><t id="14" p="5 18"><s font="3" size="10">78 °C</s></t>${borders(4)}</page></table></page></CDXML>`;
+    const d = readCdxml(file).doc;
+    const s = [...d.shapes.values()].find((x) => x.kind === 'table')!;
+    d.edit('Type', () => d.updateShape(s.id, { table: { ...s.table!, rows: [[{ ...s.table!.rows[0][0], runs: [{ text: 'methanol' }] }, s.table!.rows[0][1]]] } }));
+    const xml = writeCdxml(d);
+    const widths = [...new DOMParser().parseFromString(xml.replace(/<!DOCTYPE[^>]*>/i, ''), 'application/xml').getElementsByTagName('border')].filter((e) => e.getAttribute('Side') === 'bottom').map((e) => e.getAttribute('LineWidth'));
+    expect(widths).toEqual(['3', '4']);
+    expect(xml).toContain('methanol');
+  });
+  it('a filled curve with no heads reads closed and filled', () => {
+    // CDX SDK, Curve_Type: 0x0080 filled; six points make two segments, each a point with its handles
+    const file = '<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><curve id="2" CurveType="128" CurvePoints="0 0 10 0 20 0 30 20 20 40 10 40"/></page></CDXML>';
+    const d = readCdxml(file).doc;
+    const sh = [...d.shapes.values()][0];
+    expect(sh?.filled).toBe(true);
   });
 });
