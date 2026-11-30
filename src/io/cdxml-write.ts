@@ -2633,7 +2633,7 @@ class CdxmlWriter {
           let e = byId.get(id);
           const newer = e?.nodeName === 'graphic' ? e.getAttribute('SupersededBy') : null;
           if (newer) e = byId.get(newer);
-          if (e?.nodeName === 'arrow' && !stepOf.has(e)) stepOf.set(e, st);
+          if ((e?.nodeName === 'arrow' || e?.nodeName === 'curve') && !stepOf.has(e)) stepOf.set(e, st);
         }
       }
     }
@@ -2652,7 +2652,7 @@ class CdxmlWriter {
     };
     const steps: { arrow: Element; roles: StepRoles }[] = [];
     for (const r of doc.arrows.values()) {
-      const e = this.source('r', r.id, ['arrow']) ?? this.findArrow(r.id);
+      const e = this.source('r', r.id, ['arrow', 'curve']) ?? this.findArrow(r.id);
       if (!e || !isReactionArrow(r)) continue;
       const old = stepOf.get(e);
       const o = this.orig<Arrow>('r', r.id);
@@ -2692,9 +2692,9 @@ class CdxmlWriter {
     this.changed = true;
   }
 
-  /** A new arrow's element (written with the arrow's own id). */
+  /** A new arrow's element (written with the arrow's own id; a curved one is a curve). */
   private findArrow(id: number): Element | null {
-    for (const e of kids(this.page)) if (e.nodeName === 'arrow' && e.getAttribute('id') === String(id)) return e;
+    for (const e of kids(this.page)) if ((e.nodeName === 'arrow' || e.nodeName === 'curve') && e.getAttribute('id') === String(id)) return e;
     return null;
   }
 
@@ -3169,6 +3169,13 @@ class CdxmlWriter {
         if (!at.name.startsWith('ReactionStep')) continue;
         const list = at.value.trim().split(/\s+/).filter(Boolean);
         if (at.name === 'ReactionStepAtomMap') { if (list.some((x) => !ids.has(x))) st.removeAttribute(at.name); continue; }
+        // (a map is pairs of atoms: a pair with a deleted atom goes as a whole, so the rest stay paired)
+        if (at.name === 'ReactionStepAtomMapManual' || at.name === 'ReactionStepAtomMapAuto') {
+          const pairs: string[] = [];
+          for (let i = 0; i + 1 < list.length; i += 2) if (ids.has(list[i]) && ids.has(list[i + 1])) pairs.push(list[i], list[i + 1]);
+          if (pairs.length !== list.length) this.set(st, at.name, pairs.join(' '));
+          continue;
+        }
         const kept = list.filter((x) => ids.has(x));
         if (kept.length !== list.length) this.set(st, at.name, kept.join(' '));
       }

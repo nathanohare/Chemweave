@@ -1902,23 +1902,36 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
     try { if (own && JSON.parse(own).manual === true) roles.manual = true; } catch { /* not ours to read */ }
     r.step = roles;
   }
-  // ChemDraw's atom-atom map (pairs of a reactant atom and its product atom), when the file has
-  // no map numbers of ours: the atoms of each pair get one number, kept along a chain of steps
-  if ([...doc.atoms.values()].some((a) => a.mapNo)) return;
-  const num = new Map<number, number>();
-  let next = 1;
+  // ChemDraw's atom-atom map (pairs of a reactant atom and its product atom): the atoms of each
+  // pair get one number, kept along a chain of steps in whatever order the steps come. Atoms that
+  // already have a map number of ours keep it, and the rest of their chain takes it.
+  const parent = new Map<number, number>();
+  const top = (a: number): number => { let p = parent.get(a) ?? a; while (p !== (parent.get(p) ?? p)) p = parent.get(p)!; parent.set(a, p); return p; };
+  const atomOf = (id: string) => { const e = byId.get(id), ref = e && refOf.get(e); return ref?.[0] === 'a' ? Number(ref.slice(1)) : null; };
   for (const st of all) {
     if (st.nodeName !== 'step') continue;
-    const map = st.getAttribute('ReactionStepAtomMap') ?? [st.getAttribute('ReactionStepAtomMapManual'), st.getAttribute('ReactionStepAtomMapAuto')].filter(Boolean).join(' ');
-    const x = map.trim().split(/\s+/).filter(Boolean);
-    for (let i = 0; i + 1 < x.length; i += 2) {
-      const [ra, pa] = [x[i], x[i + 1]].map((id) => { const e = byId.get(id), ref = e && refOf.get(e); return ref?.[0] === 'a' ? Number(ref.slice(1)) : null; });
-      if (ra === null || pa === null) continue;
-      const n = num.get(ra) ?? num.get(pa) ?? next++;
-      num.set(ra, n); num.set(pa, n);
+    // (the whole map, else the manual and automatic maps each in pairs of their own)
+    const whole = st.getAttribute('ReactionStepAtomMap');
+    const lists = whole !== null ? [whole] : [st.getAttribute('ReactionStepAtomMapManual') ?? '', st.getAttribute('ReactionStepAtomMapAuto') ?? ''];
+    for (const list of lists) {
+      const x = list.trim().split(/\s+/).filter(Boolean);
+      for (let i = 0; i + 1 < x.length; i += 2) {
+        const ra = atomOf(x[i]), pa = atomOf(x[i + 1]);
+        if (ra === null || pa === null || !doc.atoms.has(ra) || !doc.atoms.has(pa)) continue;
+        parent.set(top(ra), top(pa));
+      }
     }
   }
-  for (const [id, n] of num) { const a = doc.atoms.get(id); if (a) a.mapNo = n; }
+  if (!parent.size) return;
+  const groups = new Map<number, number[]>();
+  for (const a of parent.keys()) { const t = top(a); const g = groups.get(t); if (g) g.push(a); else groups.set(t, [a]); }
+  const taken = new Set([...doc.atoms.values()].map((a) => a.mapNo).filter((n): n is number => !!n));
+  let next = 1;
+  for (const g of groups.values()) {
+    const atoms = g.map((id) => doc.atoms.get(id)!);
+    const n = atoms.find((a) => a.mapNo)?.mapNo ?? (() => { while (taken.has(next)) next++; taken.add(next); return next; })();
+    for (const a of atoms) if (!a.mapNo) a.mapNo = n;
+  }
 }
 
 /**
