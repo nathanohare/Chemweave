@@ -437,3 +437,47 @@ describe('Pattern fills', () => {
     }
   });
 });
+
+describe('a comment still being written (not yet saved on the slide)', () => {
+  async function pane() {
+    (Element.prototype as { scrollIntoView?: () => void }).scrollIntoView ??= () => {};
+    const { SlideComments } = await import('../src/ui/slide-comments');
+    const { setReviewAuthor } = await import('../src/document/revisions');
+    setReviewAuthor('Researcher');
+    const d = deck();
+    d.go(1);
+    const section = document.createElement('section');
+    const host = document.createElement('div');
+    document.body.append(section, host);
+    const view = { scale: 1, ox: 0, oy: 0 } as never;
+    const pc = new SlideComments(section, host, { deck: () => d, anchor: () => ({ x: 100, y: 100 }), view: () => view, askName: async () => true, flash: () => {}, focus: () => {}, reveal: () => {} });
+    await pc.add();
+    return { pc, d, host };
+  }
+  const mouse = (type: string, x: number, y: number) => new MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true });
+  it('keeps the new place when its marker is dragged', async () => {
+    const { host } = await pane();
+    const m = host.querySelector<HTMLElement>('.slide-cmt-marker')!;
+    (m as unknown as { setPointerCapture: () => void }).setPointerCapture = () => {};
+    const start = m.style.transform;
+    m.dispatchEvent(mouse('pointerdown', 0, 0));
+    m.dispatchEvent(mouse('pointermove', 60, 40));
+    m.dispatchEvent(mouse('pointerup', 60, 40));
+    const after = host.querySelector<HTMLElement>('.slide-cmt-marker')!.style.transform;
+    expect(after).not.toBe(start);
+    const nums = (t: string) => t.match(/-?\d+/g)!.map(Number);
+    expect(nums(after)[0] - nums(start)[0]).toBe(60);
+    expect(nums(after)[1] - nums(start)[1]).toBe(40);
+  });
+  it('Delete Comment takes the draft off the screen', async () => {
+    const { pc, host } = await pane();
+    expect(host.querySelectorAll('.slide-cmt-marker').length).toBe(1);
+    pc.remove();
+    expect(host.querySelectorAll('.slide-cmt-marker').length).toBe(0);
+  });
+  it('Delete All Comments takes the draft off the screen too', async () => {
+    const { pc, host } = await pane();
+    pc.removeAll();
+    expect(host.querySelectorAll('.slide-cmt-marker').length).toBe(0);
+  });
+});
