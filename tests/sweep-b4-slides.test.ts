@@ -232,3 +232,135 @@ describe('Canvas fly-over', () => {
     expect(end.x2 - end.x1).toBeCloseTo(rb.x2 - rb.x1, 6);
   });
 });
+
+describe('Keyframe slides made at a zoom', () => {
+  it('scale a shape\'s own-size text, rounded corner and shadow with the window', async () => {
+    const { keyframeDoc } = await import('../src/deck/canvas-export');
+    const { keyRect } = await import('../src/deck/canvas');
+    const size = { w: 960, h: 540 };
+    const d = new Doc();
+    d.textStyles = { body: { size: 20 } } as never;
+    let id = 0;
+    d.edit('x', () => {
+      id = d.addShape({ kind: 'geo', geo: 'roundRect', x1: 100, y1: 100, x2: 300, y2: 200, radius: 12, shadow: true, shadowSize: 8, shadowBlur: 4, text: { runs: [{ text: 'No size' }, { text: 'Own size', size: 30 }] } } as never).id;
+    });
+    // a window twice the slide's size: everything half as big
+    const half = keyframeDoc(d, keyRect({ id: 1, x: 0, y: 0, zoom: 2 }, size), size);
+    const s = half.shapes.get(id)!;
+    expect(s.text!.runs.map((r) => r.size)).toEqual([10, 15]);
+    expect(s.radius).toBe(6);
+    expect(s.shadowSize).toBe(4);
+    expect(s.shadowBlur).toBe(2);
+  });
+});
+
+describe('Crystal drawings', () => {
+  const identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as never;
+  /** Two atoms with a bond 3 A long at an angle; the first one's displacement tensor is not positive definite. */
+  const bondAt = async (deg: number, u: [number, number, number, number, number, number]) => {
+    const { crystalShapes, defaultView } = await import('../src/design/xray');
+    const a = (deg * Math.PI) / 180;
+    const atoms = [
+      { label: 'C1', el: 'C', xyz: [0, 0, 0], u, aniso: true, mol: 0 },
+      { label: 'C2', el: 'C', xyz: [3 * Math.cos(a), 3 * Math.sin(a), 0], u: [0.02, 0.02, 0.02, 0, 0, 0], aniso: true, mol: 0 },
+    ] as never;
+    const v = { ...defaultView(), rotation: identity, style: 'ortep' as const, principal: false, labels: false };
+    return crystalShapes({ name: 'x', atoms, bonds: [[0, 1]], view: v } as never, v).filter((s) => s.kind === 'polyline' && s.points!.length === 2);
+  };
+  it('keeps a bond to an atom with a tensor that is not positive definite', async () => {
+    // (U11 0.02, U22 -0.0199: the bond at 44.9 degrees went off the end of a huge reach and vanished)
+    const bonds = await bondAt(44.9, [0.02, -0.0199, 0.02, 0, 0, 0]);
+    expect(bonds).toHaveLength(1);
+  });
+  it('does not outline a ball that has no outline width', async () => {
+    const { paintShapes } = await import('../src/design/xray');
+    const calls: string[] = [];
+    const ctx = new Proxy({}, { get: (_t, k) => (k === 'createRadialGradient' ? undefined : (..._a: unknown[]) => { calls.push(String(k)); }), set: () => true });
+    paintShapes(ctx as never, [{ kind: 'ball', depth: 0, centre: [0, 0], axes: [5, 5], angle: 0, fill: '#ff0000', stroke: '#ff0000', width: 0 } as never]);
+    expect(calls).not.toContain('stroke');
+    calls.length = 0;
+    paintShapes(ctx as never, [{ kind: 'ball', depth: 0, centre: [0, 0], axes: [5, 5], angle: 0, fill: '#ff0000', stroke: '#000000', width: 0.6 } as never]);
+    expect(calls).toContain('stroke');
+  });
+});
+
+describe('Torsion chart frame', () => {
+  it('counts the sawhorse\'s atoms and bonds as the chart\'s own', async () => {
+    const { putTorsion, torsionFrameOf } = await import('../src/design/torsion');
+    const { fitProfile } = await import('../src/chem/torsion-profile');
+    const { extrema } = await import('../src/chem/torsion-profile');
+    const { NEWMAN_LOOK } = await import('../src/design/newman');
+    const { plainMeasure } = await import('../src/chem/reaction');
+    // a made-up three-fold curve (the figure's drawing, not any molecule's energies, is what is looked at)
+    const points = Array.from({ length: 25 }, (_, i) => ({ phi: i * 15, energy: 3 * (1 + Math.cos((3 * i * 15 * Math.PI) / 180)) }));
+    const profile = fitProfile(points);
+    const grp = (atom: number, angle: number, label: string) => ({ atom, angle, label, size: 1.7 });
+    const data = {
+      profile, extrema: extrema(profile), front: [grp(0, 0, 'CH3'), grp(1, 120, 'H'), grp(2, 240, 'H')], back: [grp(3, 60, 'CH3'), grp(4, 180, 'H'), grp(5, 300, 'H')], phi0: 60,
+      unit: 'kcal/mol' as const, insets: 'none' as const, names: 'textbook' as const, barriers: false, barrierColor: '#1a56db', digits: 1,
+      w: 26 * 14.4, h: 8 * 14.4, look: structuredClone(NEWMAN_LOOK), sawhorse: true, points,
+    };
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    let id = 0;
+    doc.edit('Chart', () => { id = putTorsion(doc, m, data as never, { x: 100, y: 200 }); });
+    const atom = doc.shapes.get(id)!.frame!.atoms[0];
+    expect(atom).toBeDefined();
+    expect(torsionFrameOf(doc, 'atom', atom)).toBe(id);
+    const bond = [...doc.bonds.values()].find((b) => b.a1 === atom || b.a2 === atom)!;
+    expect(torsionFrameOf(doc, 'bond', bond.id)).toBe(id);
+  });
+});
+
+describe('Labels of atoms in a drawn frame, drawn again', () => {
+  const frameOf = (doc: Doc, label: string, face?: number) => {
+    let id = 0;
+    doc.edit('Atom', () => { id = doc.addAtom(10, 10, 0, { label, ...(face !== undefined ? { face } : {}) } as never).id; });
+    return id;
+  };
+  it('lets an unbolded label of a bold-face atom stay unbolded', async () => {
+    const { keepLabels } = await import('../src/design/frame-labels');
+    const doc = new Doc();
+    const id = frameOf(doc, 'CH3', 1);
+    const was = { labels: [{ text: 'CH3', runs: [{ text: 'CH3' }], atom: true }], made: [{ text: 'CH3', runs: [{ text: 'CH3', bold: true }], atom: true }] };
+    doc.edit('Redraw', () => { keepLabels(doc, was as never, { captions: [], shapes: [], atoms: [id] }); });
+    expect((doc.atoms.get(id)!.face ?? 0) & 1).toBe(0);
+  });
+  it('keeps the marks of the characters after a letter outside the basic plane', async () => {
+    const { keepLabels } = await import('../src/design/frame-labels');
+    const { readMark, writeMark } = await import('../src/chem/label-marks');
+    const doc = new Doc();
+    // X, the math italic x (two UTF-16 places), Y: Y is character 3 of the text, and the drawing has it lowered
+    const label = 'X\u{1D465}Y';
+    let id = 0;
+    doc.edit('Atom', () => { id = doc.addAtom(10, 10, 0, { label, labelMarks: `${writeMark({})}${writeMark({})}${writeMark({})}${writeMark({ pos: 'down' })}` } as never).id; });
+    // X was made bold by hand
+    const was = { labels: [{ text: label, runs: [{ text: 'X', bold: true }, { text: '\u{1D465}Y' }], atom: true }], made: [{ text: label, runs: [{ text: label }], atom: true }] };
+    doc.edit('Redraw', () => { keepLabels(doc, was as never, { captions: [], shapes: [], atoms: [id] }); });
+    const marks = doc.atoms.get(id)!.labelMarks!;
+    expect(readMark(marks[0]).bold).toBe(true);
+    expect(readMark(marks[3]).pos).toBe('down');
+  });
+});
+
+describe('MO diagram, renaming one atom\'s orbital', () => {
+  const lv = (column: 'left' | 'middle' | 'right', label: string, e: number, from?: string, fromSide?: 'left' | 'right' | 'each') =>
+    ({ column, label, e, n: 1, electrons: 2, ...(from ? { from } : {}), ...(fromSide ? { fromSide } : {}) });
+  it('makes an orbital built from both sides use the new name on this side and the old one on the other', async () => {
+    const { withLevel } = await import('../src/design/mo');
+    const spec = { relative: true, titles: ['A', 'A2', 'A'], axis: false, levels: [lv('left', '1s', 0.5), lv('right', '1s', 0.5), lv('middle', 'σ', 0.2, '1s'), lv('middle', 'σ*', 0.8, '1s')] } as never;
+    const left = withLevel(spec, 0, { label: '2s' }).levels;
+    expect(left[2]).toMatchObject({ from: '2s, 1s', fromSide: 'each' });
+    expect(left[3]).toMatchObject({ from: '2s, 1s', fromSide: 'each' });
+    // the right side renamed: the pair the other way round
+    const right = withLevel(spec, 1, { label: '2s' }).levels;
+    expect(right[2]).toMatchObject({ from: '1s, 2s', fromSide: 'each' });
+  });
+  it('keeps what is made from the other side alone, and renames what is made from this side alone', async () => {
+    const { withLevel } = await import('../src/design/mo');
+    const spec = { relative: true, titles: ['A', 'A2', 'A'], axis: false, levels: [lv('left', '1s', 0.5), lv('right', '1s', 0.5), lv('middle', 'n', 0.4, '1s', 'right'), lv('middle', 'm', 0.6, '1s', 'left')] } as never;
+    const out = withLevel(spec, 0, { label: '2s' }).levels;
+    expect(out[2]).toMatchObject({ from: '1s', fromSide: 'right' });
+    expect(out[3]).toMatchObject({ from: '2s', fromSide: 'left' });
+  });
+});

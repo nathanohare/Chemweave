@@ -10,7 +10,7 @@ import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { chordLocal, shapeBox } from '../objects';
-import { frameBox } from '../editor/frames';
+import { frameBox, frameMembers } from '../editor/frames';
 import { profileAt, type Extremum, type Profile } from '../chem/torsion-profile';
 import { norm180, norm360, type NewmanGroup } from '../chem/newman';
 import { drawEyeMark, drawNewman, newmanTextSize, type NewmanLook } from './newman';
@@ -320,6 +320,11 @@ export function torsionFrameOf(doc: Doc, kind: 'atom' | 'bond' | 'caption' | 'ar
     if (!s.torsion || !s.frame) continue;
     const f = s.frame;
     if ((kind === 'caption' && f.captions.includes(id)) || (kind === 'arrow' && f.arrows.includes(id)) || (kind === 'shape' && f.shapes.includes(id))) return s.id;
+    // (the sawhorse in the chart's box is a structure: its atoms and bonds belong to the chart too)
+    if (kind === 'atom' || kind === 'bond') {
+      const atom = kind === 'atom' ? id : doc.bonds.get(id)?.a1;
+      if (atom !== undefined && frameMembers(doc, f).atoms.has(atom)) return s.id;
+    }
   }
   return null;
 }

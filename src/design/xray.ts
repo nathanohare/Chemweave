@@ -299,8 +299,11 @@ export function crystalShapes(c: CrystalSpec, v: XView): XShape[] {
       atom: i,
     });
     radius.set(i, cc * Math.sqrt((w[0] + w[1]) / 2));
-    const det = u[0][0] * u[1][1] - u[0][1] * u[1][0] || 1e-12;
-    outline.set(i, { c: cc, inv: [u[1][1] / det, -u[0][1] / det, u[0][0] / det] });
+    // (bonds are trimmed at the ellipse drawn, whose axes are kept above zero: from the same two widths and direction, so a tensor that is not positive definite cannot send a bond through it or take it away)
+    const [m0, m1] = e.major, n0 = -m1, n1 = m0;
+    const pa = w[1] * m0 * m0 + w[0] * n0 * n0, pb = w[1] * m0 * m1 + w[0] * n0 * n1, pd = w[1] * m1 * m1 + w[0] * n1 * n1;
+    const det = pa * pd - pb * pb;
+    outline.set(i, { c: cc, inv: [pd / det, -pb / det, pa / det] });
     if (v.principal && a.aniso) {
       for (const line of principalEllipses(u, cc)) out.push({ kind: 'polyline', depth: s[2] + 1e-6, points: line.map((p) => pt([s[0] + p[0], s[1] + p[1], s[2] + p[2]])), fill: 'none', stroke: '#000000', width: 0.45, atom: i });
     }
@@ -629,7 +632,8 @@ export function paintShapes(ctx: CanvasRenderingContext2D, items: XShape[], font
       ctx.beginPath();
       ctx.ellipse(s.centre![0], s.centre![1], Math.max(0.01, s.axes![0]), Math.max(0.01, s.axes![1]), ((s.angle ?? 0) * Math.PI) / 180, 0, 2 * Math.PI);
       if (s.fill !== 'none') { ctx.fillStyle = s.fill; ctx.fill(); }
-      ctx.stroke();
+      // (no outline when its width is 0: a canvas would take that for "keep the last width" and outline it)
+      if (s.width > 0) ctx.stroke();
     } else if (s.kind === 'ball') {
       const [x, y] = s.centre!, r = s.axes![0];
       ctx.beginPath();
@@ -651,7 +655,7 @@ export function paintShapes(ctx: CanvasRenderingContext2D, items: XShape[], font
         ctx.beginPath();
         ctx.arc(x, y, r, 0, 2 * Math.PI);
       }
-      ctx.stroke();
+      if (s.width > 0) ctx.stroke();
     } else if (s.kind === 'polyline' || s.kind === 'polygon') {
       ctx.beginPath();
       s.points!.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
