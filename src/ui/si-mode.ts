@@ -3756,11 +3756,16 @@ export class SiMode {
     else pic.innerHTML = '<span class="muted">Draw<br>structure</span>';
 
     const card = el('div', 'si-card si-fields');
+    // (a Spectra field its section requires that the page lacks, as a compound written by an import can: shown
+    // all the same, before Notes, so a spectrum can be pasted in; the first one pasted adds the field to the page)
+    let spectraRow = required.has('spectra') && !fieldKeys(c).includes('spectra') ? ALL_FIELDS.get('spectra') : undefined;
     for (const e of fieldsOf(c)) {
       const def = fieldDef(e);
       if (!def || def.kind === 'structure') continue;
+      if (spectraRow && def.key === 'notes') { card.append(this.fieldRow(c, spectraRow, true)); spectraRow = undefined; }
       card.append(this.fieldRow(c, def, required.has(def.key)));
     }
+    if (spectraRow) card.append(this.fieldRow(c, spectraRow, true));
     const unknown = fieldsOf(c).filter((e) => !fieldDef(e)).map((e) => e.key);
     if (unknown.length) card.append(el('p', 'muted si-note', `Kept as they are (made by a newer version): ${unknown.join(', ')}.`));
     out.append(card);
@@ -7142,6 +7147,21 @@ export class SiMode {
 
   /** Paste ▸ a spectrum (Mnova's metafile kept beside its SVG; a PDF or picture as it is), its type picked with one click. */
   private async pasteSpectrum(c: SiCompound, e?: ClipboardEvent): Promise<void> {
+    try { await this.pasteSpectrumNow(c, e); }
+    // (a paste into the spectra list: the page is drawn again after it, with a new list, and the chooser gave the keys
+    // back to the old one; the new one gets them, so the next Ctrl+V pastes the next spectrum, issue #891)
+    finally { if (e) this.focusSpectraList(c); }
+  }
+
+  /** The keys to the compound's spectra list, when its page shows and nothing else on the page has them. */
+  private focusSpectraList(c: SiCompound): void {
+    if (this.pick.kind !== 'compound' || this.pick.id !== c.id) return;
+    const now = document.activeElement;
+    if (now instanceof HTMLElement && now !== document.body && now.isConnected && !now.classList.contains('si-att-list')) return;
+    this.page.querySelector<HTMLElement>('.si-field[data-key="spectra"] .si-att-list')?.focus({ preventScroll: true });
+  }
+
+  private async pasteSpectrumNow(c: SiCompound, e?: ClipboardEvent): Promise<void> {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     // (read at once: a paste event's data is only there while the event is being handled, not after the saves on their way are waited for)
@@ -7171,7 +7191,10 @@ export class SiMode {
       if (files) { main = { ext: 'svg', bytes: new TextEncoder().encode(files.svg) }; how = 'svg'; }
     }
     if (!main) { this.host.flash('The clipboard has no spectrum. Copy the spectrum in Mnova (or a PDF or picture) first, then paste.', 6000); return; }
-    const guess = guessPastedType(c);
+    // (fluorine in the structure, from the formula its page worked out already: never waited for here)
+    const mol = p.hasStructure(c) ? await p.readStructure(c).catch(() => null) : null;
+    const formula = mol === null ? '' : this.analyzed.get(mol)?.formula ?? '';
+    const guess = guessPastedType(c, /F(?![a-z])/.test(formula));
     const type = await askChoice<string>(`Paste Spectrum into ${this.idOf(c)}`, 'What kind of spectrum is it? (Enter takes the outlined guess.)',
       [...SPECTRUM_TYPES.map((t) => ({ value: t as string, label: PASTE_TYPE_LABELS[t], primary: t === guess })), { value: '', label: 'Cancel' }], '');
     if (!type) return;

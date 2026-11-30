@@ -1,0 +1,2 @@
+Fixed: SI Project: spectra can be pasted one after another into a compound's Spectra list: after each paste the list is ready for the next Ctrl+V, with no need to click it again or use Insert ▸ Spectra. A compound whose section requires spectra always shows the list to paste into, even when its page was written without a Spectra field. Fixes #891.
+Changed: SI Project: the type offered for a pasted spectrum goes ¹H, then ¹³C, then ¹⁹F for a compound with fluorine, even before its NMR reports are typed.
