@@ -677,9 +677,11 @@ export class SlideList {
     const deck = this.deck!;
     const lr = this.list.getBoundingClientRect();
     const local = (px: number, py: number) => ({ x: px - lr.left + this.list.scrollLeft, y: py - lr.top + this.list.scrollTop });
+    // (in a narrow window the list beside the page runs across, as a row: app.css)
+    const across = !this.grid && getComputedStyle(this.list).flexDirection === 'row';
     for (const h of this.heads) {
       const r = h.el.getBoundingClientRect();
-      if (y >= r.top && y <= r.bottom) return { at: h.start, section: h.section, mark: { ...local(r.left, r.bottom + 2), vertical: false } };
+      if (across ? x >= r.left && x <= r.right : y >= r.top && y <= r.bottom) return { at: h.start, section: h.section, mark: across ? { ...local(r.right + 3, r.top), vertical: true } : { ...local(r.left, r.bottom + 2), vertical: false } };
     }
     // the nearest slide showing, and which side of it
     let best: { i: number; r: DOMRect; d: number } | null = null;
@@ -691,7 +693,7 @@ export class SlideList {
     });
     if (!best) return { at: deck.slides.length, mark: { ...local(lr.left, lr.top), vertical: false } };
     const { i, r } = best as { i: number; r: DOMRect };
-    if (this.grid) {
+    if (this.grid || across) {
       const after = x > r.left + r.width / 2;
       return { at: after ? i + 1 : i, mark: { ...local(after ? r.right + 6 : r.left - 6, r.top), vertical: true } };
     }

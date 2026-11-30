@@ -994,12 +994,7 @@ dialog ul { margin: 0; padding-left: 16px; }
     grid-template-areas: 'top top' 'tabs tabs' 'ribbon ribbon' 'dockt dockt' 'dockl canvas' 'dockb dockb' 'dockr dockr' 'side side' 'status status';
   }
   #work { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto auto auto; grid-template-areas: 'list' 'host' 'notes' 'split' 'cdata' 'mpanel'; }
-  #master-panel { width: auto; max-height: 32vh; border-left: 0; border-top: 1px solid var(--line); }
-  #split-pane, body.split-flip #split-pane { width: auto; max-width: none; height: 45vh; border-left: 0; border-right: 0; border-top: 1px solid var(--line); }
-  body.split-flip #work { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'list' 'host' 'notes' 'split' 'cdata' 'mpanel'; }
   #split-handle, .pane-handle { display: none; }
-  #slide-list, #design-lib { width: auto !important; max-height: 120px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .sl-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
   .sl-add { display: none; }
   aside { border-left: 0; border-top: 1px solid var(--line); max-height: 32vh; }
   .tool-group { grid-template-columns: 34px; }
@@ -1155,9 +1150,6 @@ dialog.energy-dialog { width: min(96vw, 680px); max-height: 92vh; }
   #chart-pane.folded { width: auto; height: auto; }
   #chart-pane.folded > .cpane-strip { writing-mode: horizontal-tb; }
   #chart-pane > .cpane-grip { display: none; }
-  /* (with the Split pane on the right, the later rule for `body.split-flip #work` brings back its five columns, which have no
-     room under the page: the pane is put across all of them in the row below, where it is as wide as the page) */
-  body.split-flip #chart-pane { grid-area: 3 / 1 / 4 / -1; }
 }
 /* Help > Send Feedback */
 dialog.feedback-dialog { width: min(92vw, 560px); }
@@ -1417,6 +1409,8 @@ dialog.typing-dialog p { margin: 2px 0 6px; }
   border-right: 1px solid var(--line);
 }
 #design-lib[hidden] { display: none; }
+/* a narrow window: after the ordinary rules above, which have the same weight (scripts/css-order-check.mjs) */
+@media (max-width: 760px) { #slide-list, #design-lib { width: auto !important; max-height: 120px; border-right: 0; border-bottom: 1px solid var(--line); } }
 /* folded: a thin strip with the button that opens it again */
 .dl-tabs .dl-fold { margin: 0 0 0 auto; width: 20px; height: 22px; padding: 0; border: 1px solid transparent; background: none; color: var(--muted); font-size: var(--fs-lg); line-height: 1; align-self: center; }
 .dl-tabs .dl-fold:hover { color: var(--text); border-color: var(--line); background: var(--panel); }
@@ -1492,6 +1486,8 @@ dialog.design-size { width: min(94vw, 500px); }
   min-height: 0;
   outline: none;
 }
+/* (the slide list beside the page; not the Slide Sorter, which is a .sl-list too and wraps its rows) */
+@media (max-width: 760px) { .sl-list:not(.sl-grid) { flex-direction: row; overflow-x: auto; overflow-y: auto; scrollbar-gutter: auto; } }
 .sl-item { position: relative; display: flex; align-items: flex-start; gap: 4px; flex: none; }
 .sl-num { width: auto; min-width: 12px; flex: none; text-align: right; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 2px; }
 .sl-thumb { display: block; flex: none; background: #fff; border: 1px solid var(--line); border-radius: var(--r-control); box-shadow: var(--page-shadow); }
@@ -2581,6 +2577,11 @@ dialog.cite-pick .ask-buttons .spacer { flex: 1; }
 /* the tab showing on the right: the other side on its left */
 body.split-flip #work { grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-areas: 'split list host cdata mpanel' 'split list notes cdata mpanel'; }
 body.split-flip #split-pane { border-left: 0; border-right: 1px solid var(--line); }
+/* a narrow window: after the ordinary rules above, which have the same weight (scripts/css-order-check.mjs) */
+@media (max-width: 760px) {
+  #split-pane, body.split-flip #split-pane { width: auto; max-width: none; height: 45vh; border-left: 0; border-right: 0; border-top: 1px solid var(--line); }
+  body.split-flip #work { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'list' 'host' 'notes' 'split' 'cdata' 'mpanel'; }
+}
 #split-bar { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; border-bottom: 1px solid var(--line); min-width: 0; }
 #split-name { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--muted); }
 #split-name .tab-icon { flex: none; display: inline-flex; }
@@ -3462,6 +3463,8 @@ button:disabled .rb-eraser, button[data-cant-run] .rb-eraser, fieldset:disabled 
 /* ------------------------------------------------------------------ Slide Master view (src/ui/master-panel.ts) */
 #master-panel { grid-area: mpanel; width: 272px; overflow-y: auto; padding: 8px 10px; border-left: 1px solid var(--line); background: var(--pane, var(--panel)); font-size: var(--fs-sm); }
 #master-panel[hidden] { display: none; }
+/* a narrow window: after the ordinary rules above, which have the same weight (scripts/css-order-check.mjs) */
+@media (max-width: 760px) { #master-panel { width: auto; max-height: 32vh; border-left: 0; border-top: 1px solid var(--line); } }
 #master-panel h2 { display: flex; align-items: center; gap: 4px; margin: 0 0 4px; font-size: var(--fs-sm); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 #master-panel h3 { margin: 8px 0 2px; font-size: var(--fs-sm); font-weight: 600; }
 .mp-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 18px; align-items: center; gap: 4px; min-height: 24px; }
