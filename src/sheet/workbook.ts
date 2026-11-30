@@ -1879,9 +1879,11 @@ export class Sheet {
       case 'compare': {
         const one = (op: CompareOp, want: number | string): boolean => {
           // equal to or not equal to text with Excel's wildcards (begins with "ab*", ends with "*ab",
-          // doesn't contain "*ab*"): matched against the text the cell shows, as Excel does
+          // doesn't contain "*ab*"): matched against the text the cell shows, as Excel does. Only
+          // text matches (Microsoft Support, "Filter by using advanced criteria": wildcards are
+          // criteria for text): a number or a blank cell never equals one, and so passes "does not equal"
           if (typeof want === 'string' && (op === '=' || op === '<>') && hasWildcards(want) && !isError(v)) {
-            const match = wildcardRegex(want).test(this.shownText(row, col));
+            const match = typeof v === 'string' && wildcardRegex(want).test(this.shownText(row, col));
             return op === '=' ? match : !match;
           }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;

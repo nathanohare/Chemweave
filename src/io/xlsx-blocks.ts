@@ -78,6 +78,43 @@ export interface BlockPlan {
   cells: Map<number, [number, number, number][]>;
 }
 
+/**
+ * For each start (in increasing order), the last of `items` (the one on top) over it, from r1 to
+ * r2; undefined where none is. In one pass with a heap, not a look through every item for each start.
+ */
+function topsAt<T extends { r1: number; r2: number }>(items: T[], starts: number[]): (T | undefined)[] {
+  const byStart = items.map((_, i) => i).sort((x, y) => items[x].r1 - items[y].r1);
+  // (a heap of the items begun, the one latest in `items` first)
+  const heap: number[] = [];
+  const push = (i: number) => {
+    let k = heap.push(i) - 1;
+    while (k > 0) { const up = (k - 1) >> 1; if (heap[up] >= heap[k]) break; [heap[up], heap[k]] = [heap[k], heap[up]]; k = up; }
+  };
+  const pop = () => {
+    const last = heap.pop()!;
+    if (!heap.length) return;
+    heap[0] = last;
+    for (let k = 0; ;) {
+      const l = 2 * k + 1, r = l + 1;
+      let big = k;
+      if (l < heap.length && heap[l] > heap[big]) big = l;
+      if (r < heap.length && heap[r] > heap[big]) big = r;
+      if (big === k) break;
+      [heap[big], heap[k]] = [heap[k], heap[big]];
+      k = big;
+    }
+  };
+  const out: (T | undefined)[] = [];
+  let p = 0;
+  for (const at of starts) {
+    while (p < byStart.length && items[byStart[p]].r1 <= at) push(byStart[p++]);
+    // (one ended above this start no longer covers it, nor any start after it)
+    while (heap.length && items[heap[0]].r2 < at) pop();
+    out.push(heap.length ? items[heap[0]] : undefined);
+  }
+  return out;
+}
+
 /** The plan for a sheet's blocks, over its rows' and columns' own formatting; `xf` gives a format's number. */
 export function planBlocks(
   blocks: RangeStyle[], rowStyles: Map<number, CellStyle>, colStyles: Map<number, CellStyle>,
@@ -105,10 +142,10 @@ export function planBlocks(
   const rowBands: BlockPlan['rowBands'] = [];
   if (wide.length) {
     const cuts = [...new Set(wide.flatMap((b) => [b.r1, b.r2 + 1]))].sort((a, b) => a - b);
+    const tops = topsAt(wide, cuts.slice(0, -1));
     for (let i = 0; i + 1 < cuts.length; i++) {
       const ra = cuts[i], rb = cuts[i + 1] - 1;
-      let top: (typeof wide)[number] | undefined;
-      for (const b of wide) if (b.r1 <= ra && b.r2 >= ra) top = b;
+      const top = tops[i];
       if (!top) continue;
       const n = xfOf(top.style), last = rowBands[rowBands.length - 1];
       if (last && last.r2 === ra - 1 && last.xf === n) last.r2 = rb;
@@ -142,9 +179,18 @@ export function planBlocks(
   for (const b of list) { colCuts.add(b.c1); colCuts.add(b.c2 + 1); }
   for (const c of colStyles.keys()) if (c >= 0 && c < maxCols) { colCuts.add(c); colCuts.add(c + 1); }
   const cutList = [...colCuts].sort((a, b) => a - b);
+  // (the blocks over each band, kept as the bands are gone through left to right, in their order)
+  const byC1 = list.map((_, k) => k).sort((x, y) => list[x].c1 - list[y].c1);
+  let nextBlock = 0;
+  let active: number[] = [];
   for (let i = 0; i + 1 < cutList.length; i++) {
     const ca = cutList[i], cb = cutList[i + 1] - 1;
-    const over = list.filter((b) => b.c1 <= ca && b.c2 >= ca);
+    let changed = false;
+    const kept = active.filter((k) => list[k].c2 >= ca);
+    if (kept.length !== active.length) { active = kept; changed = true; }
+    while (nextBlock < byC1.length && list[byC1[nextBlock]].c1 <= ca) { const k = byC1[nextBlock++]; if (list[k].c2 >= ca) { active.push(k); changed = true; } }
+    if (changed) active.sort((x, y) => x - y);
+    const over = active.map((k) => list[k]);
     const colOwn = xfOf(colStyles.get(ca));
     if (!over.length && !rowBands.length) { if (colOwn) for (let c = ca; c <= cb; c++) cols.set(c, colOwn); continue; }
     // the rows in pieces with the same block on top (or none), in the same band of rows (or none)
@@ -153,11 +199,12 @@ export function planBlocks(
     for (const b of rowBands) { rowCuts.add(b.r1); rowCuts.add(b.r2 + 1); }
     const rc = [...rowCuts].sort((a, b) => a - b);
     const pieces: { ra: number; rb: number; top?: number; band?: number }[] = [];
+    const tops = topsAt(over, rc.slice(0, -1));
     let bi = 0;
     for (let j = 0; j + 1 < rc.length; j++) {
       const ra = rc[j], rb = rc[j + 1] - 1;
-      let top: number | undefined;
-      for (const b of over) if (b.r1 <= ra && b.r2 >= ra) top = xfOf(b.style);
+      const topBlock = tops[j];
+      const top = topBlock ? xfOf(topBlock.style) : undefined;
       while (bi < rowBands.length && rowBands[bi].r2 < ra) bi++;
       const band = bi < rowBands.length && rowBands[bi].r1 <= ra ? rowBands[bi].xf : undefined;
       pieces.push({ ra, rb, top, band });
