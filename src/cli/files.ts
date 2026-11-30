@@ -19,11 +19,30 @@ async function real(path: string): Promise<string> {
   return process.platform === 'win32' || process.platform === 'darwin' ? r.toLowerCase() : r;
 }
 
-/** Whether two paths name one file: the same file on disk (so a hard link counts), or, when either isn't there, the same real path. */
-async function sameFile(a: string, b: string): Promise<boolean> {
-  const [sa, sb] = await Promise.all([stat(a).catch(() => null), stat(b).catch(() => null)]);
-  if (sa && sb) return sa.dev === sb.dev && sa.ino === sb.ino && (sa.ino !== 0 || (await real(a)) === (await real(b)));
-  return (await real(a)) === (await real(b));
+/** The file on disk a path names (device and file number, as big integers so that none is rounded), or null when it isn't there or has no number. */
+async function fileId(path: string): Promise<string | null> {
+  const s = await stat(path, { bigint: true }).catch(() => null);
+  return s && s.ino !== 0n ? `${s.dev}:${s.ino}` : null;
+}
+
+/** The files a run reads, looked up once: each as the file on disk (so a hard link counts) and by its real path. */
+export interface Inputs { ids: Set<string>; paths: Set<string> }
+
+/** The files a run reads (see Inputs), with `more` added. */
+export async function inputsOf(files: readonly string[], more?: Inputs): Promise<Inputs> {
+  const ids = new Set(more?.ids), paths = new Set(more?.paths);
+  await Promise.all(files.map(async (f) => {
+    const id = await fileId(f);
+    if (id) ids.add(id);
+    paths.add(await real(f));
+  }));
+  return { ids, paths };
+}
+
+/** Whether a path names one of the inputs: the same file on disk, or the same real path. */
+async function isInput(path: string, inputs: Inputs): Promise<boolean> {
+  const id = await fileId(path);
+  return (!!id && inputs.ids.has(id)) || inputs.paths.has(await real(path));
 }
 
 /**
@@ -31,8 +50,9 @@ async function sameFile(a: string, b: string): Promise<boolean> {
  * and over any other file already there unless `overwrite`: the check and the write are one step
  * (the "wx" flag), so a file made in between is not replaced either.
  */
-export async function writeNew(path: string, data: Uint8Array | string, o: { overwrite: boolean; inputs: string[] }): Promise<void> {
-  for (const i of o.inputs) if (await sameFile(i, path)) throw new Error(`${path} is the file being read; write to another file.`);
+export async function writeNew(path: string, data: Uint8Array | string, o: { overwrite: boolean; inputs: Inputs | readonly string[] }): Promise<void> {
+  const inputs = 'ids' in o.inputs ? o.inputs : await inputsOf(o.inputs);
+  if ((inputs.ids.size || inputs.paths.size) && (await isInput(path, inputs))) throw new Error(`${path} is the file being read; write to another file.`);
   await mkdir(dirname(resolve(path)), { recursive: true });
   try {
     await writeFile(path, data, { flag: o.overwrite ? 'w' : 'wx' });
@@ -56,9 +76,10 @@ export interface Converted { wrote: string[]; notes: string[]; problems: string[
  * an sdf or smi file). Otherwise one file is written in `outDir` (or beside the input) named
  * after it, or, for several structures in a format that holds one drawing, one file per structure.
  * `used` holds the names written so far in this run in each folder, so two inputs named alike don't share one.
- * `inputs`: every file this run reads, so none is written over before it is read (`input` is always kept).
+ * `inputs`: every file this run reads (inputsOf, once per run), so none is written over before it is read (`input` is always kept).
  */
-export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; png?: PngOptions; inputs?: readonly string[] }): Promise<Converted> {
+export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; png?: PngOptions; inputs?: Inputs }): Promise<Converted> {
+  const inputs = await inputsOf([input], o.inputs);
   const { drawings, unread } = await readDrawings(input, new Uint8Array(await readFile(input)));
   const out: Converted = { wrote: [], notes: [], problems: [] };
   const left = unreadNote(input, unread);
@@ -67,7 +88,7 @@ export async function convertFile(input: string, o: { format: OutFormat; output?
   const save = async (path: string, ds: Drawing[], one?: Drawing) => {
     try {
       const w = one ? await writeDrawing(one, o.format, o.png) : await writeAll(ds, o.format, o.png);
-      await writeNew(path, w.data, { overwrite: o.overwrite, inputs: [input, ...(o.inputs ?? [])] });
+      await writeNew(path, w.data, { overwrite: o.overwrite, inputs });
       out.wrote.push(path);
       out.notes.push(...w.notes.map((n) => `${path}: ${n}`), ...extensionNote(path, o.format));
     } catch (e) {
