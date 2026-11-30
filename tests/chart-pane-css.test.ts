@@ -79,10 +79,20 @@ describe('the chart pane in a narrow window', () => {
   });
 
   it('with the Split pane open as well, both panes share the room under the page, so the page keeps some', () => {
-    // (each at 45% of the height left the page 0 px tall in a 700 x 800 window; at 25% each it keeps about 285 px)
-    const both = rules.filter((r) => r.media === NARROW && r.decls.get('height') === '25vh').map((r) => r.selector);
-    expect(both).toContain('body:has(#chart-pane:not([hidden]):not(.folded)) #split-pane');
-    expect(both).toContain('body:has(#split-pane:not([hidden])) #chart-pane:not([hidden]):not(.folded)');
+    // (each at 45% of the height left the page 0 px tall in a 700 x 800 window)
+    const heightOf = (selector: string) => rules.find((r) => r.media === NARROW && r.selector === selector && r.decls.has('height'))?.decls.get('height');
+    const split = heightOf('body:has(#chart-pane:not([hidden]):not(.folded)) #split-pane');
+    const chart = heightOf('body:has(#split-pane:not([hidden])) #chart-pane:not([hidden]):not(.folded)');
+    expect(split).toMatch(/^\d+vh$/);
+    expect(chart).toMatch(/^\d+vh$/);
+    expect(parseInt(split!) + parseInt(chart!)).toBeLessThanOrEqual(50);
+    // (and with the Slide Master panel, which is up to 32vh, the Split pane gives way too)
+    expect(parseInt(heightOf('body:has(#master-panel:not([hidden])) #split-pane') ?? '45')).toBeLessThanOrEqual(25);
+  });
+
+  it('low on height, the chart data and settings scroll together, so the settings never shrink to nothing', () => {
+    expect(rules.find((r) => r.media === NARROW && r.selector === '#chart-pane .cpane-body')?.decls.get('overflow-y')).toBe('auto');
+    expect(rules.find((r) => r.media === NARROW && r.selector === '#chart-pane .cpane-settings')?.decls.get('flex')).toBe('none');
   });
 
   it('the width grip, which only works sideways, is out of the way', () => {
