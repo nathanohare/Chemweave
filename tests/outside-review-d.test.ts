@@ -93,8 +93,8 @@ describe('Remove Duplicates and unique records tell molecules apart', () => {
     wb.edit('Type', () => {
       // no heading, molecules mixed with "not available" written two ways
       col([BENZENE, 'n/a', CYCLOHEXANE, 'CCO', 'N/A', 'cco'], 0);
-      // an ordinary heading over formulas and words
-      col(['Reagent', 'CoCl2', 'COCl2', 'Co', 'CO', 'Apple', 'apple', 'Yes', 'yes', 'No', 'no'], 2);
+      // a heading that names formulas, over formulas and words
+      col(['Reagent formula', 'CoCl2', 'COCl2', 'Co', 'CO', 'Apple', 'apple', 'Yes', 'yes', 'No', 'no'], 2);
     });
     expect(removeDuplicates(s, { r1: 0, c1: 0, r2: 5, c2: 0 }, [0], false)).toEqual({ removed: 1, kept: 5 });
     expect([0, 1, 2, 3, 4].map((r) => s.value(r, 0))).toEqual([BENZENE, 'n/a', CYCLOHEXANE, 'CCO', 'cco']);
@@ -104,6 +104,42 @@ describe('Remove Duplicates and unique records tell molecules apart', () => {
     const w2 = new Workbook();
     w2.edit('Type', () => ['Compound', BENZENE, CYCLOHEXANE, 'CCO', 'Ethanol', 'ETHANOL'].forEach((v, i) => w2.sheet.setInput(i, 0, v)));
     expect(advancedRows(w2.sheet, { list: { r1: 0, c1: 0, r2: 5, c2: 0 }, criteria: null, unique: true })).toEqual([1, 2, 3, 4]);
+  });
+
+  it('needs strong evidence before capitals count: IDs, words and single letters still match as in Excel', () => {
+    // Excel's Remove Duplicates ignores capitals (Microsoft Support, "Filter for unique values or
+    // remove duplicate values"); only a column that clearly holds molecules compares exactly
+    const pairs = [['Sample1', 'sample1'], ['run2', 'RUN2'], ['jd1-045', 'JD1-045'], ['jdoe@example.org', 'JDOE@example.org'],
+      ['Lot3', 'LOT3'], ['BOOK', 'book'], ['Tube(a)', 'tube(a)'], ['PI', 'Pi'], ['Y', 'y'], ['T', 't'], ['N', 'n'], ['F', 'f'],
+      ['5a', '5A'], ['10min', '10MIN'], ['h2o', 'H2O']];
+    const flat = pairs.flat();
+    for (const head of ['Sample', null]) {
+      const wb = new Workbook();
+      const s = wb.sheet;
+      const at = head ? 1 : 0;
+      wb.edit('Type', () => { if (head) s.setInput(0, 0, head); flat.forEach((v, i) => s.setInput(at + i, 0, v)); });
+      const R = { r1: 0, c1: 0, r2: at + flat.length - 1, c2: 0 };
+      if (head) expect(advancedRows(s, { list: R, criteria: null, unique: true }).length).toBe(pairs.length);
+      expect(removeDuplicates(s, R, [0], !!head)).toEqual({ removed: pairs.length, kept: pairs.length });
+    }
+    // in a column that does hold SMILES, IDs, words and single letters still ignore capitals
+    const wb = new Workbook();
+    const s = wb.sheet;
+    const inChem = [['Sample1', 'sample1'], ['jd1-045', 'JD1-045'], ['Lot3', 'LOT3'], ['BOOK', 'book'], ['Tube(a)', 'tube(a)'], ['Y', 'y'], ['N', 'n'], ['jdoe@example.org', 'JDOE@example.org']];
+    const vals = ['SMILES', BENZENE, CYCLOHEXANE, ...inChem.flat()];
+    wb.edit('Type', () => vals.forEach((v, i) => s.setInput(i, 0, v)));
+    expect(removeDuplicates(s, { r1: 0, c1: 0, r2: vals.length - 1, c2: 0 }, [0], true)).toEqual({ removed: inChem.length, kept: 2 + inChem.length });
+    expect(s.value(1, 0)).toBe(BENZENE);
+    expect(s.value(2, 0)).toBe(CYCLOHEXANE);
+  });
+
+  it('formulas typed with no heading and no SMILES beside them are compared as text', () => {
+    // CoCl2 / COCl2 could be cobalt(II) chloride and phosgene, but with nothing to say the column
+    // holds chemistry, capitals are ignored as in Excel
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Type', () => ['Item', 'CoCl2', 'COCl2', 'PI', 'Pi'].forEach((v, i) => s.setInput(i, 0, v)));
+    expect(removeDuplicates(s, { r1: 0, c1: 0, r2: 4, c2: 0 }, [0], true)).toEqual({ removed: 2, kept: 2 });
   });
 
   it('Advanced Filter\'s unique records keep both molecules', () => {
