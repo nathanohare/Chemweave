@@ -450,13 +450,25 @@ export function parseXml(text: string): Document {
   return doc;
 }
 
+/** The most a Word file may unpack to (a zip bomb stops here rather than filling the memory): 512 MB. */
+export const DOCX_MAX_UNPACKED = 512 * 1024 * 1024;
+
+/** A Word file's parts, none unpacked if together they are said to be more than `max` bytes (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are the most that is made). */
+export function unzipDocx(bytes: Uint8Array, max = DOCX_MAX_UNPACKED): Record<string, Uint8Array> {
+  let total = 0;
+  let tooBig = false;
+  try { unzipSync(bytes, { filter: (f) => { total += f.originalSize; if (total > max) tooBig = true; return false; } }); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }
+  if (tooBig) { const e = new Error('too large'); e.name = 'TooLarge'; throw e; }
+  try { return unzipSync(bytes); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }
+}
+
 export function readDocx(name: string, bytes: Uint8Array, progress: Progress = null): Source {
   const src = newSource(name, 'docx');
   let z: Record<string, Uint8Array>;
   let doc: Document;
   const dec = new TextDecoder();
   try {
-    try { z = unzipSync(bytes); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }
+    z = unzipDocx(bytes);
     if (!z['word/document.xml']) { const e = new Error('word/document.xml'); e.name = 'KeyError'; throw e; }
     doc = parseXml(dec.decode(z['word/document.xml']));
   } catch (e) {
@@ -609,11 +621,16 @@ export function emfSpans(data: Uint8Array): P.Span[] {
     const xs = (attrs.x ?? '0').trim().split(/\s+/).map(Number);
     const y = Number(attrs.y ?? '0'), em = Number(attrs['font-size'] ?? '10');
     if (xs.some((v) => !Number.isFinite(v)) || !Number.isFinite(y) || !Number.isFinite(em)) continue;
-    const x0 = a * xs[0] + c * y + e, y0 = b * xs[0] + d * y + f;
-    const last = xs.length > 1 ? xs[xs.length - 1] + 0.55 * em : xs[0] + 0.55 * em * Array.from(text).length;
+    // (a text with no widths of its own is placed by its anchor: the converter says "middle" or "end" when the point is not the start)
+    const anchor = attrs['text-anchor'];
+    const run = xs.length > 1 ? xs[xs.length - 1] + 0.55 * em - xs[0] : 0.55 * em * Array.from(text).length;
+    const shift = anchor === 'middle' ? run / 2 : anchor === 'end' ? run : 0;
+    const from = xs[0] - shift, last = from + run;
+    const x0 = a * from + c * y + e, y0 = b * from + d * y + f;
     const x1 = a * last + c * y + e;
     const size = em * pt;
-    spans.push({ text, x0: x0 * pt, y0: y0 * pt - 0.75 * size, x1: x1 * pt, y1: y0 * pt + 0.2 * size, size, bold: attrs['font-weight'] === 'bold' });
+    // (turned half way round, the end comes before the start: the box is the same either way)
+    spans.push({ text, x0: Math.min(x0, x1) * pt, y0: y0 * pt - 0.75 * size, x1: Math.max(x0, x1) * pt, y1: y0 * pt + 0.2 * size, size, bold: attrs['font-weight'] === 'bold' });
   }
   return spans;
 }

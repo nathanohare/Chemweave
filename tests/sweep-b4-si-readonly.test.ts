@@ -124,3 +124,85 @@ describe('a column border resized in the Live Preview while another tab is shown
     expect(journalOf(b.folder)?.history(false) ?? null).toBeNull();
   });
 });
+
+import { fieldKeys, valuesOf } from '../src/si/project';
+import { journalOf as journalOfFolder } from '../src/si/journal';
+
+describe('Insert commands on a compound page', () => {
+  it('Add NMR Report keeps the reports the field starts with', async () => {
+    const p = await openProject('nmr');
+    const c = p.compounds[0];
+    await p.removeField(c, 'nmr');
+    delete valuesOf(c).nmr;
+    await p.saveCompound(c);
+    expect(fieldKeys(c)).not.toContain('nmr');
+    const mode = makeMode();
+    const tab = tabOf(p);
+    tab.sheetState = { pick: { kind: 'compound', id: c.id } };
+    mode.show(tab as never);
+    await tick(50);
+    await mode.run('add-nmr-report');
+    await tick(20);
+    const nuclei = (valuesOf(c).nmr as { nucleus: string }[]).map((r) => r.nucleus);
+    // (the usual 1H and 13C, then one more)
+    expect(nuclei.length).toBe(3);
+    expect(nuclei.slice(0, 2)).toEqual(['1H', '13C']);
+  });
+
+  it('Insert Spectra adds no field when no file is chosen', async () => {
+    const p = await openProject('spectra');
+    const c = p.compounds[0];
+    await p.removeField(c, 'spectra');
+    const before = JSON.stringify(valuesOf(c));
+    const steps = journalOfFolder(p.folder)?.history(false) ?? null;
+    const mode = makeMode();
+    const tab = tabOf(p);
+    tab.sheetState = { pick: { kind: 'compound', id: c.id } };
+    mode.show(tab as never);
+    await tick(50);
+    await mode.run('add-spectra');
+    await tick(20);
+    expect(fieldKeys(c)).not.toContain('spectra');
+    expect(JSON.stringify(valuesOf(c))).toBe(before);
+    expect(journalOfFolder(p.folder)?.history(false) ?? null).toBe(steps);
+  });
+});
+
+describe('the cover page’s Extra text and General Information', () => {
+  it('are saved again after a save that failed, when the box is left', async () => {
+    const p = await openProject('front');
+    let writes = 0, fail = true;
+    const real = p.writeFrontText.bind(p);
+    p.writeFrontText = async (which: 'cover' | 'general', text: string) => { writes++; if (fail) throw new Error('Disk full'); return real(which, text); };
+    const mode = makeMode();
+    const tab = tabOf(p);
+    tab.sheetState = { pick: { kind: 'project' } };
+    mode.show(tab as never);
+    await tick(80);
+    const box = [...document.querySelectorAll<HTMLElement>('.si-front .si-rich')].at(-1)!;
+    expect(box).toBeTruthy();
+    box.textContent = 'Placeholder text for the general information.';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new FocusEvent('blur'));
+    await tick(50);
+    expect(writes).toBe(1);
+    expect(flashes.some((m) => /Not saved/.test(m))).toBe(true);
+    // (left again, the disk working: it is tried again, not skipped as "already saved")
+    fail = false;
+    box.dispatchEvent(new FocusEvent('blur'));
+    await tick(50);
+    expect(writes).toBe(2);
+  });
+});
+
+import { formulaNode } from '../src/ui/si-mode';
+
+describe('the HRMS calculation line’s formula', () => {
+  it('shows an isotope’s mass number high, not low', () => {
+    const node = formulaNode('C8[13C]H10O2') as HTMLElement;
+    expect(node.querySelectorAll('sup').length).toBe(1);
+    expect(node.querySelector('sup')!.textContent).toBe('13');
+    expect([...node.querySelectorAll('sub')].map((x) => x.textContent)).toEqual(['8', '10', '2']);
+    expect(node.textContent).toBe('C813CH10O2');
+  });
+});

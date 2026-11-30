@@ -6985,9 +6985,8 @@ export class SiMode {
       case 'add-spectra':
       case 'add-files': {
         if (!c) { this.host.flash('Select a compound first.'); return; }
-        const key = cmd === 'add-spectra' ? 'spectra' : 'files';
-        if (!fieldKeys(c).includes(key)) await p.addField(c, { key });
-        await this.addFiles(c, ALL_FIELDS.get(key)!);
+        // (the field is added with the files, as one step, once they are chosen: a cancelled window leaves nothing added)
+        await this.addFiles(c, ALL_FIELDS.get(cmd === 'add-spectra' ? 'spectra' : 'files')!);
         return;
       }
       case 'add-hrms-report': {
@@ -7039,11 +7038,14 @@ export class SiMode {
         return;
       case 'add-nmr-report': {
         if (!c) { this.host.flash('Select a compound first.'); return; }
-        const reports = (Array.isArray(valuesOf(c).nmr) ? valuesOf(c).nmr : []) as Json[];
-        const used = new Set(reports.map((r) => partText(r.nucleus)));
-        const nucleus = (['1H', '13C', '19F', '31P'] as const).find((n) => !used.has(n)) ?? '1H';
-        if (!fieldKeys(c).includes('nmr')) await p.addField(c, { key: 'nmr' });
-        await this.act(() => p.setValue(c, 'nmr', [...reports, { id: newId('r'), nucleus, label: '', text: '' }]));
+        // (the field is added and the report put with the reports it starts with, as one step: adding the field makes the usual ones)
+        await this.act(async () => {
+          if (!fieldKeys(c).includes('nmr')) await p.addField(c, { key: 'nmr' });
+          const reports = (Array.isArray(valuesOf(c).nmr) ? valuesOf(c).nmr : []) as Json[];
+          const used = new Set(reports.map((r) => partText(r.nucleus)));
+          const nucleus = (['1H', '13C', '19F', '31P'] as const).find((n) => !used.has(n)) ?? '1H';
+          await p.setValue(c, 'nmr', [...reports, { id: newId('r'), nucleus, label: '', text: '' }]);
+        });
         return;
       }
       case 'apply-fields': {
@@ -7456,6 +7458,7 @@ export class SiMode {
     const files = await this.host.pickFiles(def.key === 'spectra' ? 'Spectra (PDF or pictures)' : 'Files (PDF or pictures)', ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'svg']);
     if (!files.length) return;
     await this.act(async () => {
+      if (!fieldKeys(c).includes(def.key)) await p.addField(c, { key: def.key });
       const list = (Array.isArray(valuesOf(c)[def.key]) ? valuesOf(c)[def.key] : (valuesOf(c)[def.key] = [])) as Json[];
       for (const f of files) {
         const name = await p.addAttachment(c, def.subdir || 'files', f.name, f.bytes);
@@ -7539,12 +7542,15 @@ export class SiMode {
   }
 }
 
-/** A formula with its numbers set low: C9H12O2 → C₉H₁₂O₂. */
-function formulaNode(f: string): Node {
+/** A formula with its numbers set low, and an isotope's mass number high: C9H12O2 → C₉H₁₂O₂, C8[13C]H10 → C₈¹³CH₁₀. */
+export function formulaNode(f: string): Node {
   const span = el('span', 'si-formula');
-  for (const part of f.split(/(\d+)/)) {
+  for (const part of f.split(/(\[\d+[A-Z][a-z]?\]|\d+)/)) {
     if (!part) continue;
-    if (/^\d+$/.test(part)) span.append(el('sub', '', part)); else span.append(document.createTextNode(part));
+    const iso = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(part);
+    if (iso) span.append(el('sup', '', iso[1]), document.createTextNode(iso[2]));
+    else if (/^\d+$/.test(part)) span.append(el('sub', '', part));
+    else span.append(document.createTextNode(part));
   }
   return span;
 }

@@ -27,3 +27,24 @@ describe('opening a project file that is too big (web version)', () => {
     expect([...folder.files.keys()].sort()).toEqual(['project.json', 'sections/a.txt']);
   });
 });
+
+describe('a Word file with parts said to be huge', () => {
+  it('is refused before any part is unpacked', async () => {
+    const { unzipDocx, readDocx, DOCX_MAX_UNPACKED } = await import('../src/si/ms-read');
+    const z = zipSync({ 'word/document.xml': strToU8('<w:document/>'), 'word/media/image1.png': new Uint8Array(100) });
+    // (the central directory says the picture holds 600 MB when unpacked)
+    const dv = new DataView(z.buffer, z.byteOffset, z.byteLength);
+    for (let i = 0; i + 46 < z.length; i++) {
+      if (dv.getUint32(i, true) !== 0x02014b50) continue;
+      const n = dv.getUint16(i + 28, true);
+      if (new TextDecoder().decode(z.subarray(i + 46, i + 46 + n)) === 'word/media/image1.png') dv.setUint32(i + 24, 600 * 1024 * 1024, true);
+    }
+    unpacked.length = 0;
+    expect(() => unzipDocx(z)).toThrow(/too large/);
+    expect(unpacked.flat()).toEqual([]);
+    expect(DOCX_MAX_UNPACKED).toBe(512 * 1024 * 1024);
+    expect(readDocx('Example.docx', z).error).toMatch(/TooLarge/);
+    // (a small one is read as before)
+    expect(Object.keys(unzipDocx(zipSync({ 'word/document.xml': strToU8('<w:document/>') })))).toEqual(['word/document.xml']);
+  });
+});

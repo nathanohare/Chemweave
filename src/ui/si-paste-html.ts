@@ -144,7 +144,8 @@ export function pastedLooks(html: string): { text: string; looks: PastedLook[] }
   for (const p of pieces(html, true)) {
     if (p.k === 'text') add(p.s, p.look);
     else if (p.k === 'ref') add(p.label, p.look);
-    else { trimEnd(); if (text) text += p.k === 'tab' ? '\t' : '\n'; }
+    // (a tab at the start is a first cell left empty: kept, or the cells after it move left)
+    else { trimEnd(); if (p.k === 'tab') text += '\t'; else if (text) text += '\n'; }
   }
   trimEnd();
   // (no line breaks at the end)

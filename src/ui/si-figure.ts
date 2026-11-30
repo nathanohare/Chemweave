@@ -129,7 +129,8 @@ export class SiFigureEditor {
     this.host.chosen(this);
   }
 
-  setWidth(cm: number): Promise<void> { return this.save({ width: cm > 0 ? Math.round(cm * 100) / 100 : undefined }); }
+  /** A width typed in cm; 0 clears it (the picture's own size), also an older project's "width_cm", which the figure falls back to. */
+  setWidth(cm: number): Promise<void> { return this.save(cm > 0 ? { width: Math.round(cm * 100) / 100 } : { width: undefined, width_cm: undefined }); }
 
   async command(cmd: string): Promise<void> {
     let rel: string | null = null;

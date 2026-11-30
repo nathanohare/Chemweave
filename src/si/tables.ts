@@ -282,7 +282,9 @@ export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void
   const width = Math.max(0, ...cells.map((x) => x.length));
   if (!cells.length || !width) return;   // (nothing pasted: no merged cell is split)
   while (colCount(t) < c + width) insertColumn(t, colCount(t));
-  while (rows.length < r + cells.length) insertRow(t, rows.length);
+  // (rows at the bottom: no merged cell passes through there, so they are plain rows made at once, not one insertRow, which looks over the whole table, for each)
+  const n = colCount(t);
+  while (rows.length < r + cells.length) rows.push(Array.from({ length: n }, () => ({ text: '' })));
   // (merged cells the paste lands on are split first, so nothing is left half covered)
   // (found in one pass over the table, not once for each cell pasted: a large paste stays quick)
   const last = { r: r + cells.length - 1, c: c + width - 1 };
