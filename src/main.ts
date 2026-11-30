@@ -8104,14 +8104,18 @@ async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: numb
   let d: Doc;
   try { d = readCdxml(cdxml).doc; } catch { return false; }
   if (isEmpty(d)) return false;
-  const into = doc, before = into.topStep;
+  const before = doc.topStep;
   await pasteFrom(() => ({ kind: 'drawing', doc: d }), at);
-  const pasted = into.topStep;
+  const pasted = doc.topStep;
   if (pasted === before) return false;
+  // (Undo acts on the tab in front, so only while this drawing is in front and the paste is still
+  // the last thing done in it or its presentation, as after a flip)
+  const into = doc.contentsKey, history = deckNow()?.historyLength;
+  const still = () => !siActive() && !sheetActive() && !docActive() && doc.contentsKey === into && doc.topStep === pasted && deckNow()?.historyLength === history;
   flash('Placed the drawing kept inside the picture, ready to edit.', 8000, { label: 'Insert as Picture', run: () => {
     // (the paste undone first, with the move clear of other things that may follow it, when they
     // are still the last things done here)
-    if (doc !== into || doc.topStep !== pasted) return;
+    if (!still()) { flash('Not changed: something else has changed since the drawing was placed. Use Undo until it is taken back.', 6000); return; }
     for (let n = 0; n < 3 && doc.topStep !== before && doc.canUndo(); n++) undo();
     placePicture(bytes, mime, at);
   } });

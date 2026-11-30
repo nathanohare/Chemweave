@@ -2625,7 +2625,8 @@ class CdxmlWriter {
     const stepOf = new Map<Element, Element>();
     if (src && this.all.some((e) => e.nodeName === 'step')) {
       const byId = new Map<string, Element>();
-      for (const e of this.all) { const id = e.getAttribute('id'); if (id && !byId.has(id)) byId.set(id, e); }
+      // (fonts are numbered on their own: a font's id can be the same as an arrow's, as in readSteps)
+      for (const e of this.all) { const id = e.getAttribute('id'); if (id && e.nodeName !== 'font' && !byId.has(id)) byId.set(id, e); }
       for (const st of this.all) {
         if (st.nodeName !== 'step') continue;
         for (const id of (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean)) {
