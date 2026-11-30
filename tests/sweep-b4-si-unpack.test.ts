@@ -48,3 +48,17 @@ describe('a Word file with parts said to be huge', () => {
     expect(Object.keys(unzipDocx(zipSync({ 'word/document.xml': strToU8('<w:document/>') })))).toEqual(['word/document.xml']);
   });
 });
+
+describe('saving a project in the web version', () => {
+  it('refuses a project file that could not be opened again, as opening does', async () => {
+    const { packMemory } = await import('../src/si/unpack-memory');
+    const { MemoryFolder } = await import('../src/si/folder');
+    const f = new MemoryFolder('Example');
+    f.files.set('project.json', strToU8('{"title": "Example"}'));
+    f.files.set('a.txt', strToU8('one'));
+    f.files.set('b.txt', strToU8('two'));
+    expect(() => packMemory(f, [], { entries: 2 })).toThrow(/too many files/);
+    expect(() => packMemory(f, [], { bytes: 10 })).toThrow(/too much/);
+    expect(packMemory(f, [], { entries: 3 }).length).toBeGreaterThan(0);
+  });
+});

@@ -111,3 +111,21 @@ describe('an mzML file whose array settings are in a group at the top', () => {
     expect(readMzml(viaGroups)).toEqual(want);
   });
 });
+
+import { lineUp, applyPrintedChange } from '../src/si/preview-edit';
+
+describe('replacing a whole long field in the Live Preview', () => {
+  it('is worked out at once, not by holding every round of a diff of thousands of changes', () => {
+    // (two different texts of 12000 characters each: every character a change)
+    const a = Array.from({ length: 12000 }, (_, i) => String.fromCharCode(97 + ((i * 7) % 13))).join('');
+    const b = Array.from({ length: 12000 }, (_, i) => String.fromCharCode(110 + ((i * 5) % 13))).join('');
+    const start = Date.now();
+    const map = lineUp(a, b);
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(map.length).toBe(b.length);
+    // (stored as it was printed: the whole field is the one change)
+    expect(applyPrintedChange(a, a, b, false)).toBe(b);
+    // (a small change is still lined up character by character)
+    expect(lineUp('abcdef', 'abXdef').slice(0, 2)).toEqual([0, 1]);
+  });
+});

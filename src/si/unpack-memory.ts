@@ -98,15 +98,24 @@ const STORED = new Set(['pdf', 'png', 'jpg', 'jpeg', 'gif', 'zip', 'docx', 'xlsx
  * Office's owner files (~$…), build/ (Chemweave's own working files) and the top names in `skip`
  * (the Word snapshot: packed.ts packSkips).
  */
-export function packMemory(folder: MemoryFolder, skip: readonly string[] = []): Uint8Array {
+export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: { entries?: number; bytes?: number } = {}): Uint8Array {
   if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
+  const maxEntries = limits.entries ?? MAX_ENTRIES;
+  const maxBytes = limits.bytes ?? MAX_UNPACKED;
   const z: Zippable = {};
+  let count = 0, total = 0;
   for (const path of [...folder.files.keys()].sort()) {
     const parts = path.split('/');
     if (parts.some((x) => x.startsWith('.') || x.startsWith('~$'))) continue;
     if (parts[0] === 'build' || skip.includes(parts[0])) continue;
+    const bytes = folder.files.get(path)!;
+    // (the limits opening has: a file saved over them could not be opened again, and would have replaced one that could)
+    count += 1;
+    total += bytes.length;
+    if (count > maxEntries) throw new SiUnpackError(`${folder.where} holds too many files (more than ${maxEntries}) to be saved as a project file.`);
+    if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again here.`);
     const ext = (/\.([^./]+)$/.exec(path)?.[1] ?? '').toLowerCase();
-    z[path] = [folder.files.get(path)!, { level: STORED.has(ext) ? 0 : 6 }];
+    z[path] = [bytes, { level: STORED.has(ext) ? 0 : 6 }];
   }
   return zipSync(z);
 }

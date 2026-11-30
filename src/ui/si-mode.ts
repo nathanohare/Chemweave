@@ -4745,14 +4745,20 @@ export class SiMode {
         if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
         // (one step of Undo; the SI page drawn again with the field's new value)
         const c = parseSrc(src)?.owner === 'c' ? p.compounds.find((x) => x.id === parseSrc(src)!.id) : undefined;
-        if (p !== this.project) { await this.change(p, 'Edit in Live Preview', () => a.write(text)); return; }
-        await this.act(() => a.write(text), true, c);
+        let done = false;
+        const save = async (): Promise<void> => { await a.write(text); done = true; };
+        if (p !== this.project) await this.change(p, 'Edit in Live Preview', save);
+        else await this.act(save, true, c);
+        // (act says what went wrong and goes on: the preview must not take the text for saved)
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
       },
       writeCustom: async (f, owner, label) => {
         const p = asProject(owner);
-        const save = async (): Promise<void> => { await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson(f(await readCustomTextToChange(p.folder)))); };
-        if (p !== this.project) { await this.change(p, label ?? 'Type in Live Preview', save); return; }
-        await this.act(save, false, undefined, undefined, label ?? 'Type in Live Preview');
+        let done = false;
+        const save = async (): Promise<void> => { await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson(f(await readCustomTextToChange(p.folder)))); done = true; };
+        if (p !== this.project) await this.change(p, label ?? 'Type in Live Preview', save);
+        else await this.act(save, false, undefined, undefined, label ?? 'Type in Live Preview');
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
       },
       writeFormat: async (fields, change, owner, what = 'Format') => {
         const p = asProject(owner);
@@ -7571,9 +7577,11 @@ function shortRef(r: Json): string {
 }
 
 /** "2b_13C.pdf" is a ¹³C NMR spectrum. */
-function guessSpectrum(name: string): string {
+export function guessSpectrum(name: string): string {
   const m = /(?:^|[^0-9])(1H|13C|19F|31P|11B)(?:[^0-9]|$)/i.exec(name);
   if (m) return m[1].toUpperCase();
+  // (another nucleus, 29Si or 77Se: an NMR spectrum of its own kind, not a proton one)
+  if (new RegExp(`(?:^|[^0-9])(?:${NUCLEI.filter((n) => !['1H', '13C', '19F', '31P', '11B'].includes(n)).join('|')})(?:[^0-9a-z]|$)`, 'i').test(name)) return 'Other NMR';
   if (/hplc|sfc/i.test(name)) return 'HPLC/SFC';
   if (/\bir\b/i.test(name)) return 'IR';
   return '1H';

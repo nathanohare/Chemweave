@@ -837,7 +837,8 @@ export class SiPreview {
         this.written.set(src, { printed: now, raw: next });
       } catch (e) {
         failed = true;
-        this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
+        // (a write that was refused has said why already)
+        if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
       }
     }
     if (customs.length) {
@@ -861,7 +862,7 @@ export class SiPreview {
           }
         }
         return out;
-      }, owner, label).catch((e) => { failed = true; this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
+      }, owner, label).catch((e) => { failed = true; if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
     }
     // (after a failure: the stored text again, from the compile waiting or a new one)
     if (failed) {

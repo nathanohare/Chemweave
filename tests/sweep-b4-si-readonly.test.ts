@@ -206,3 +206,34 @@ describe('the HRMS calculation line’s formula', () => {
     expect(node.textContent).toBe('C813CH10O2');
   });
 });
+
+import { guessSpectrum } from '../src/ui/si-mode';
+
+describe('the type guessed for a spectrum file added to a compound', () => {
+  it('a silicon spectrum is another NMR, not a proton one', () => {
+    expect(guessSpectrum('29Si.pdf')).toBe('Other NMR');
+    expect(guessSpectrum('compound 3 77Se NMR.pdf')).toBe('Other NMR');
+    expect(guessSpectrum('3a_1H.pdf')).toBe('1H');
+    expect(guessSpectrum('3a_13C.pdf')).toBe('13C');
+    expect(guessSpectrum('3a spectrum.pdf')).toBe('1H');
+  });
+});
+
+import { frontSrc } from '../src/si/source-map';
+
+describe('the Live Preview’s writes to the project', () => {
+  it('a write that failed is not taken for saved', async () => {
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    const p = await openProject('pv');
+    p.writeFrontText = async () => { throw new Error('Disk full'); };
+    const mode = makeMode();
+    const tab = tabOf(p);
+    tab.sheetState = { pick: { kind: 'project' } };
+    mode.show(tab as never);
+    await tick(50);
+    const pv = await (mode as unknown as { livePreview(): Promise<{ api: { write(src: string, text: string, owner: unknown): Promise<void> } }> }).livePreview();
+    // (act says what went wrong and goes on; the preview is told it was not saved)
+    await expect(pv.api.write(frontSrc('general'), 'Placeholder text', p)).rejects.toThrow(/Not saved/);
+    expect(flashes.some((m) => /Disk full/.test(m))).toBe(true);
+  });
+});
