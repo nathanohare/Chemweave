@@ -124,6 +124,14 @@ function fillClear(spPr: Element | null): number {
   return Number.isFinite(v) && v < 1 ? +(1 - Math.max(0, v)).toFixed(3) : 0;
 }
 
+/** How see-through a shape's gradient fill is (its last stop's alpha): 0 when solid. */
+function gradClear(spPr: Element | null): number {
+  const stops = kids(kid(spPr, 'gradFill', 'gsLst'), 'gs');
+  const c = kids(stops[stops.length - 1] ?? null).find((k) => /Clr$/.test(k.localName)) ?? null;
+  const v = dmlFraction(kid(c, 'alpha')?.getAttribute('val'), 1);
+  return Number.isFinite(v) && v < 1 ? +(1 - Math.max(0, v)).toFixed(3) : 0;
+}
+
 const EXT_MIME: Record<string, string> = Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m]));
 EXT_MIME.jpg = 'image/jpeg';
 EXT_MIME.tif = 'image/tiff';
@@ -2188,17 +2196,9 @@ class Reader {
       if (look.fill) { sh.filled = true; sh.fillColor = look.fill; }
       const clear = look.fill ? fillClear(spPr) : 0;
       if (clear) sh.transparency = clear;
-      const grad = kid(spPr, 'gradFill');
-      const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => Number(a.getAttribute('pos') ?? 0) - Number(b.getAttribute('pos') ?? 0)) : [];
-      if (grad && stops.length >= 2) {
-        // a gradient: its first and last colours, across at its angle or out from the middle
-        sh.fill = 'gradient';
-        sh.fillColor = this.color(stops[0]) ?? sh.fillColor;
-        sh.fill2 = this.color(stops[stops.length - 1]) ?? '#ffffff';
-        const lin = kid(grad, 'lin');
-        if (kid(grad, 'path')) sh.gradRadial = true;
-        else sh.gradAngle = Math.round(Number(lin?.getAttribute('ang') ?? 5400000) / 60000) % 360;
-      } else if (look.shaded) sh.fill = 'shaded';
+      const grad = this.gradient(spPr);
+      if (grad) Object.assign(sh, grad, { fillColor: grad.fillColor ?? sh.fillColor });
+      else if (look.shaded) sh.fill = 'shaded';
       const pf = picFill();
       if (pf) sh.picFill = pf;
       Object.assign(sh, this.effects(spPr));
@@ -2297,6 +2297,19 @@ class Reader {
       for (const k of PLAIN_LOOK_KEYS) delete (sh as Record<string, unknown>)[k];
       sh.color = look.line ?? look.fill ?? '#000000';
       if (look.fill && sh.kind !== 'line') { sh.filled = true; if (look.line && look.line.toLowerCase() !== look.fill.toLowerCase()) sh.fillColor = look.fill; else sh.color = look.fill; }
+      // (its shading or gradient, and how see-through its fill is, as PowerPoint now has them)
+      if (look.fill && sh.kind !== 'line') {
+        const clear = fillClear(spPr) || gradClear(spPr);
+        if (clear) sh.transparency = clear;
+        const grad = this.gradient(spPr);
+        if (grad && !(s.fill === 'shaded' && look.shaded)) {
+          // (its first colour where the fill's colour goes: the colour itself when it has no outline of another)
+          const { fillColor: first, ...rest } = grad;
+          const outlined = sh.fillColor !== undefined;
+          Object.assign(sh, rest);
+          if (first) { if (outlined) sh.fillColor = first; else sh.color = first; }
+        } else if (look.shaded) sh.fill = 'shaded';
+      }
       if (look.dashed) sh.dashed = true;
       if (look.dotted) sh.dotted = true;
       if (look.width > 1.75 * doc.style.lineWidth) sh.bold = true;
@@ -2308,6 +2321,19 @@ class Reader {
     const made = doc.addShape(sh);
     if (typeof saved?.sid === 'number') this.saveId('s', saved.sid, made.id);
     return true;
+  }
+
+  /** A gradient fill of two or more stops: its first and last colours, across at its angle or out from the middle; null for any other fill. */
+  private gradient(spPr: Element | null): Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> | null {
+    const grad = kid(spPr, 'gradFill');
+    const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => Number(a.getAttribute('pos') ?? 0) - Number(b.getAttribute('pos') ?? 0)) : [];
+    if (!grad || stops.length < 2) return null;
+    const out: Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> = { fill: 'gradient', fill2: this.color(stops[stops.length - 1]) ?? '#ffffff' };
+    const first = this.color(stops[0]);
+    if (first) out.fillColor = first;
+    if (kid(grad, 'path')) out.gradRadial = true;
+    else out.gradAngle = Math.round(Number(kid(grad, 'lin')?.getAttribute('ang') ?? 5400000) / 60000) % 360;
+    return out;
   }
 
   /** A shape's glow, soft edges, reflection, bevel and shadow, as PowerPoint has them. */

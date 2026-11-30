@@ -335,6 +335,38 @@ describe('a box or oval saved here comes back as itself', () => {
     expect(o.transparency).toBe(0.5);
     expect([b.id, o.id].sort()).toEqual([box, oval].sort());
   });
+
+  it('keeps a shaded box\'s shading and a see-through oval\'s transparency when PowerPoint recolors them', async () => {
+    // ECMA-376 Part 1, 20.1.8.33 (gradFill) and 20.1.2.3.1 (alpha): Shape Fill in PowerPoint changes
+    // the colours and keeps the gradient and the alpha
+    const doc = new Doc();
+    doc.bulk(() => {
+      doc.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, filled: true, fill: 'shaded', fillColor: '#3366cc' });
+      doc.addShape({ kind: 'oval', x1: 300, y1: 100, x2: 400, y2: 160, filled: true, fillColor: '#cc3333', transparency: 0.5 });
+      doc.addShape({ kind: 'rect', x1: 500, y1: 100, x2: 600, y2: 160, filled: true, fillColor: '#999999' });
+      doc.addShape({ kind: 'rect', x1: 700, y1: 100, x2: 800, y2: 160, filled: true, color: '#888888' });
+    });
+    const files = unzipSync(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] } as DeckData, opts));
+    let slide = strFromU8(files[S]);
+    // (recolored in PowerPoint: the shading's colours, the oval's colour with its alpha kept; the
+    // third box given a two-colour gradient of PowerPoint's own)
+    slide = slide.replace(/3366CC/gi, '228B22').replace(/<a:srgbClr val="[0-9A-F]{6}"\/><\/a:gs>/i, '<a:srgbClr val="DDF0DD"/></a:gs>');
+    slide = slide.replace(/(<a:srgbClr val=")CC3333(">\s*<a:alpha)/i, '$1336699$2');
+    expect(slide).toContain('336699');
+    slide = slide.replace(/<a:solidFill><a:srgbClr val="999999"\/><\/a:solidFill>/i, '<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="FFC000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0070C0"/></a:gs></a:gsLst><a:lin ang="0" scaled="1"/></a:gradFill>');
+    slide = slide.replace(/<a:solidFill><a:srgbClr val="888888"\/><\/a:solidFill>/i, '<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:path path="circle"/></a:gradFill>');
+    const shapes = readPptx(zipSync({ ...files, [S]: strToU8(slide) })).slides[0].contents.shapes;
+    const b = shapes.find((s) => s.x1 < 250)!, o = shapes.find((s) => s.x1 > 250 && s.x1 < 450)!, g = shapes.find((s) => s.x1 > 450 && s.x1 < 650)!;
+    // (no outline: the gradient's first colour is the box's colour)
+    expect(shapes.find((s) => s.x1 > 650)).toMatchObject({ kind: 'rect', filled: true, fill: 'gradient', color: '#ff0000', fill2: '#0000ff', gradRadial: true });
+    expect(shapes.find((s) => s.x1 > 650)!.fillColor).toBeUndefined();
+    expect(b).toMatchObject({ kind: 'rect', filled: true, fill: 'shaded' });
+    expect(b.fillColor ?? b.color).toBe('#228b22');
+    expect(o).toMatchObject({ kind: 'oval', filled: true, transparency: 0.5 });
+    expect(o.fillColor ?? o.color).toBe('#336699');
+    expect(g).toMatchObject({ kind: 'rect', filled: true, fill: 'gradient', fill2: '#0070c0', gradAngle: 0 });
+    expect(g.fillColor ?? g.color).toBe('#ffc000');
+  });
 });
 
 describe('DrawingML percentages written with a percent sign', () => {
