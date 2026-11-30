@@ -4,7 +4,7 @@
 // on a field that prints nothing (a private note, the spectra) goes on the compound's heading.
 
 import type { DocText } from '../document/document';
-import { markComment, nextCommentId, type CommentThread } from '../document/comments';
+import { markComments, nextCommentId, type CommentThread } from '../document/comments';
 import * as rt from '../richtext';
 import { fieldDef } from './fields';
 import { parseAnchor } from './flag-threads';
@@ -29,7 +29,7 @@ const noteOf = (by: string, at: string, text: string): { author: string; date: s
  */
 export function addFlagComments(doc: DocText, sources: readonly SourceSpan[], blocks: readonly SourceBlock[], p: SiProject, opts: { withResolved?: boolean; anchors?: Map<number, string>; /** The notes' own words, each card's label in `labels` (the Live Preview's cards). */ raw?: boolean; labels?: Map<number, string> } = {}): DocText {
   const text = rt.plainText(doc.runs);
-  let runs = doc.runs;
+  const marks: { start: number; end: number; id: number }[] = [];
   const comments: Record<number, CommentThread> = { ...(doc.comments ?? {}) };
   let id = nextCommentId(comments);
   for (const fl of p.allFlags()) {
@@ -69,8 +69,8 @@ export function addFlagComments(doc: DocText, sources: readonly SourceSpan[], bl
     const replies = fl.thread.replies.map((r) => noteOf(r.by, r.at, r.text));
     comments[id] = { ...main, ...(replies.length ? { replies } : {}), ...(fl.resolved ? { done: true } : {}) };
     opts.anchors?.set(id, fl.anchor);
-    runs = markComment(runs, range.start, range.end, id);
+    marks.push({ start: range.start, end: range.end, id });
     id++;
   }
-  return id === nextCommentId(doc.comments) ? doc : { ...doc, runs, comments };
+  return id === nextCommentId(doc.comments) ? doc : { ...doc, runs: markComments(doc.runs, marks), comments };
 }
