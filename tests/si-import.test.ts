@@ -134,24 +134,42 @@ describe('Import SI: M from a dimer adduct (G4-09)', () => {
 });
 
 describe('Import SI: the hydride-loss adduct [M−H]⁺ (issue #891)', () => {
-  // tropylium, C7H7⁺ = 7 C + 7 H − e⁻ = 84 + 7 × 1.00782503207 − 0.00054857990946 = 91.05423 (C 12
-  // by definition; H: NIST Atomic Weights and Isotopic Compositions; e⁻: CODATA 2018), the [M−H]⁺ of
+  // tropylium, C7H7⁺ = 7 C + 7 H − e⁻ = 84 + 7 × 1.00782503223 − 0.000548579909065 = 91.05423 (C 12
+  // by definition; H: Atomic Mass Evaluation 2016/2020, as in NIST's Atomic Weights and Isotopic
+  // Compositions; e⁻: CODATA 2018), the [M−H]⁺ of
   // cycloheptatriene, C7H8
   it('is recognised in a report, however it is written, and stays apart from [M−H]⁻', () => {
-    for (const written of ['[M-H]+', '[M−H]+', '[M - H]+', '[M–H]+']) {
+    for (const written of ['[M-H]+', '[M−H]+', '[M - H]+', '[M–H]+', '[M−H]⁺', '(M−H)+']) {
       const [value, calcd, formula] = I.parseHrms(`HRMS (ESI) m/z: ${written} calcd for C7H7 91.0542; found 91.0540`);
       expect(value.adduct, written).toBe('[M−H]+');
       expect(value.found, written).toBe('91.0540');
       expect([calcd, formula], written).toEqual(['91.0542', 'C7H7']);
     }
-    expect(I.parseHrms('HRMS (ESI) m/z: [M-H]- calcd for C7H7 91.0553; found 91.0551')[0].adduct).toBe('[M−H]−');
-    expect(I.adductText('[M-H]+')).toBe('[M−H]+');
+    for (const written of ['[M-H]-', '[M−H]−', '[M−H]⁻', '(M−H)−', 'M−H⁻', 'M−H', 'M-H']) {
+      expect(I.parseHrms(`HRMS (ESI) m/z: ${written} calcd for C7H7 91.0553; found 91.0551`)[0].adduct, written).toBe('[M−H]−');
+    }
+  });
+  it('reads the charge of an adduct as written, or from its ions when none is written', () => {
+    // (the sign is checked on the text itself: the formula and a 0.003 window can't tell ions 2 e⁻ apart)
+    const cases: [string, string][] = [
+      ['M-H', '[M−H]−'], ['M−H', '[M−H]−'], ['M−H⁻', '[M−H]−'], ['[M−H]⁻', '[M−H]−'], ['(M−H)−', '[M−H]−'],
+      ['[M−H]⁺', '[M−H]+'], ['[M-H]+', '[M−H]+'], ['(M+H)+', '[M+H]+'], ['(M+H)⁺', '[M+H]+'],
+      ['M+H', '[M+H]+'], ['M+Na', '[M+Na]+'], ['M + K', '[M+K]+'], ['M+NH4', '[M+NH4]+'], ['M+Li', '[M+Li]+'],
+      ['M+Cl', '[M+Cl]−'], ['M+HCOO', '[M+HCOO]−'], ['[M+Cl]⁻', '[M+Cl]−'], ['[M+2H]²⁺', '[M+2H]2+'], ['M+', '[M]+'],
+    ];
+    for (const [written, want] of cases) {
+      expect(I.adductText(written), written).toBe(want);
+      // (found in a sentence by the pattern the report reader uses, too)
+      const found = I.parseHrms(`HRMS (ESI) m/z: ${written} calcd for C7H7 91.0542; found 91.0540`)[0].adduct;
+      expect(found, `in a report: ${written}`).toBe(want);
+    }
   });
   it('takes the adduct off the ion formula to give M, with or without a calculated value', () => {
     expect(I.mFormula('C7H7', '[M−H]+', '91.0542')).toBe('C7H8');
     expect(I.mFormula('C7H7', '[M−H]+', '')).toBe('C7H8');
     expect(I.mFormula('C19H15', '[M-H]+', '243.1168')).toBe('C19H16');
     expect(I.mFormula('C7H7', '[M−H]−', '91.0553')).toBe('C7H8');
+    // (the formula is the same either way: the sign of the adduct is checked above)
   });
 });
 

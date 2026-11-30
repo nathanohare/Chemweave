@@ -1,1 +1,3 @@
-Added: SI Project, Analysis and Spreadsheet: the HRMS ion [M−H]⁺ (a cation made by losing a hydride) is in the lists of ions, is read from a typed or imported report (also written [M-H]+), and gets its calculated m/z as M − H − e⁻. It stays apart from [M−H]⁻, which the sign of the charge tells it from. Requested in #891.
+Added: SI Project, Analysis and Spreadsheet: the HRMS ion [M−H]⁺ (a cation made by losing a hydride) is in the lists of ions, is read from typed and imported reports (also written [M-H]+), gets its calculated m/z as M − H − e⁻, and is kept apart from [M−H]⁻. Requested in #891.
+Fixed: SI Project: an HRMS adduct imported as "M−H", "M−H⁻", "[M−H]⁻" or "(M−H)−" is read as [M−H]⁻ (an anion), not as [M−H]⁺; when a report gives no charge, it comes from the ions (a lost H or an added Cl or HCOO is an anion, an added H, Na, K, NH4 or Li a cation).
+Fixed: Spreadsheet and Analysis: an ion typed with a raised charge, such as [M−H]⁺ or [M+H]⁺, is read.

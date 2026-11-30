@@ -609,6 +609,7 @@ Processing raw NMR data is not part of this guide; chemists do that themselves.
 - Enter `adduct` and `found` only; Chemweave calculates the expected m/z. Compare its value with the draft's "calcd": a mismatch usually means a wrong structure or adduct.
 - Leave `species` and `formula` empty. For a salt measured as its cation use `[M]+`; it prints as [M−Br]+ unless the project says otherwise.
 - Adducts: `[M+H]+`, `[M+Na]+`, `[M+K]+`, `[M+NH4]+`, `[M]+`, `[M]+•`, `[M−H]+`, `[M−H]−`, `[M+Cl]−`, `[M+HCOO]−` (− is U+2212).
+- Always write the charge of the adduct, with U+2212 for a minus: `[M−H]−` (anion) and `[M−H]+` (cation, from losing a hydride) are different ions.
 - **Report files:** copy to `hrms/`, listed as `"reports": [{"file": "2a.pdf", "kind": "file"}]`.
 - Take *found* from the measured peak, not from a "target" or "calculated" column.
 

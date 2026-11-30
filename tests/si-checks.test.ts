@@ -115,12 +115,14 @@ describe('masses', () => {
   });
   // [M−H]⁺, the cation from losing a hydride (issue #891). Expected values are worked out here from
   // published atomic masses, not taken from the code: monoisotopic masses C 12 (the definition of
-  // the unified atomic mass unit) and H 1.00782503207 u (NIST "Atomic Weights and Isotopic
-  // Compositions", values of the Atomic Mass Evaluation), electron 0.00054857990946 u (CODATA 2018).
+  // the unified atomic mass unit) and H 1.00782503223 u (Atomic Mass Evaluation 2016,
+  // Wang et al., Chin. Phys. C 41, 030003 (2017); AME2020 has the same value; NIST "Atomic Weights and
+  // Isotopic Compositions"), electron 0.000548579909065 u (CODATA 2018, Tiesinga et al., Rev. Mod.
+  // Phys. 93, 025010 (2021)).
   // The ion is the cation itself: tropylium, C7H7⁺ = 7 C + 7 H − e⁻, from cycloheptatriene, C7H8;
   // triphenylmethyl (trityl), C19H15⁺ = 19 C + 15 H − e⁻, from triphenylmethane, C19H16.
   describe('[M−H]⁺ (hydride loss) and [M−H]⁻', () => {
-    const C = 12, H = 1.00782503207, E = 0.00054857990946;
+    const C = 12, H = 1.00782503223, E = 0.000548579909065;
     const tropylium = 7 * C + 7 * H - E;                   // 91.05422664…
     const trityl = 19 * C + 15 * H - E;                    // 243.11682690…
     const hydrideLoss = (formula: string) => ionMz(infoFromCounts(parseFormula(formula)), '[M−H]+');
