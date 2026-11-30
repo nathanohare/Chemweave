@@ -530,12 +530,20 @@ export interface RtfDeps {
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** A PNG of an SVG picture (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** The part of a cropped picture left, as PNG; without it (or when it fails) a cropped picture is left out, never saved whole. */
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
 
 /** Said when a picture can't be put in the RTF file. */
 export const RTF_PICTURE_NOTE = 'Some pictures in a format RTF can\'t hold were left out: save as .docx to keep them.';
+
+/** Said when a cropped picture can't be cut down to the part shown (the whole picture isn't saved, so what was cropped away stays out of the file). */
+export const CROP_PICTURE_NOTE = 'Some cropped pictures could not be cut down to the part shown and were left out: save as .docx to keep them.';
+
+/** A crop that cuts something off. */
+export const cuts = (c: { l: number; t: number; r: number; b: number } | undefined): c is { l: number; t: number; r: number; b: number } => !!c && (c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0);
 
 /** Text for RTF: its special characters escaped, characters past ASCII as cp1252 or \uN. */
 export function rtfText(t: string): string {
@@ -675,7 +683,7 @@ class RtfWriter {
       const inner = splitParagraphs(o.runs).map((rs) => rs.map((x) => (x.obj === undefined ? this.run(x, rs) : '')).join('')).join('\\par ');
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
     }
-    if (o.kind === 'picture') return await this.picture(o.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px);
+    if (o.kind === 'picture') return await this.picture(o.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px, o.crop);
     if (o.kind === 'drawing' && this.deps.picture) {
       const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
       if (pic) return this.pictureBytes(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1));
@@ -685,10 +693,16 @@ class RtfWriter {
   }
 
   /** A picture: PNG and JPEG as they are, others (GIF, BMP, WebP, SVG) as PNG when they can be made one. */
-  private async picture(src: string, w: number, h: number, px?: { w: number; h: number }): Promise<string> {
+  private async picture(src: string, w: number, h: number, px?: { w: number; h: number }, crop?: { l: number; t: number; r: number; b: number }): Promise<string> {
     let got: { mime: string; bytes: Uint8Array };
     try { got = fromDataUrl(src); } catch { this.deps.warn?.(RTF_PICTURE_NOTE); return ''; }
     const mime = got.mime.toLowerCase();
+    // cropped: only the part shown goes in the file (\piccrop would keep the rest in it, to be uncropped by anyone)
+    if (cuts(crop)) {
+      const part = this.deps.cropPicture ? await this.deps.cropPicture(got.bytes, mime, crop).catch(() => null) : null;
+      if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
+      return this.pictureBytes(part, 'png', w, h, px && { w: Math.max(1, Math.round(px.w * (1 - crop.l - crop.r))), h: Math.max(1, Math.round(px.h * (1 - crop.t - crop.b))) });
+    }
     if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') return this.pictureBytes(got.bytes, mime === 'image/png' ? 'png' : 'jpeg', w, h, px);
     let png: Uint8Array | null = null;
     try {

@@ -72,6 +72,8 @@ export interface DocxDeps {
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** A picture Word can't hold (WebP) as PNG; null when it can't be read. Without it such pictures are left out. */
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
+  /** The part of a picture its cropping leaves, as PNG (for RTF and OpenDocument, which would otherwise hold the whole picture); null when it can't be read. */
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
   /**
    * A picture with its sharpening and Remove Background worked in, as PNG (Word keeps those
    * worked in, with the original beside it). Without it they are left off.

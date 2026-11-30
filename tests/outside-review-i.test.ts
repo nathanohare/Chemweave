@@ -160,3 +160,39 @@ describe('#217 tracked deletions are not saved as text in RTF and OpenDocument',
     expect(content).not.toContain('50 mg');
   });
 });
+
+describe('#218 a cropped picture is saved as the part shown in RTF and OpenDocument', () => {
+  // RTF 1.9.1 \piccropl..\piccropb and ODF 1.3 Part 3 §20.192 fo:clip only hide the cut-off part,
+  // which stays in the file; so the picture is cut down before it is saved
+  const WHOLE = new Uint8Array([...PNG, 0xde, 0xad, 0xbe, 0xef]);
+  const PART = new Uint8Array([...PNG, 0x0c, 0x0f, 0xfe, 0xe0]);
+  const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const croppedDoc = (): DocText => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const src = `data:image/png;base64,${btoa(String.fromCharCode(...WHOLE))}`;
+    return { ...d, runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'picture', src, w: 50, h: 100, px: { w: 200, h: 200 }, crop: { l: 0.5, t: 0, r: 0, b: 0 } } } };
+  };
+  const cropPicture = async () => PART;
+
+  it('RTF: the part shown, or nothing (with a note) when it cannot be cut down', async () => {
+    const s = strFromU8(await writeRtf(croppedDoc(), { cropPicture })).replace(/\s/g, '');
+    expect(s).toContain(hex(PART));
+    expect(s).not.toContain(hex(WHOLE));
+    expect(s).toContain('\\picw100\\pich200');
+    const notes: string[] = [];
+    const bare = strFromU8(await writeRtf(croppedDoc(), { warn: (x) => notes.push(x) })).replace(/\s/g, '');
+    expect(bare).not.toContain(hex(WHOLE));
+    expect(notes.join(' ')).toMatch(/cropped pictures/);
+  });
+
+  it('OpenDocument: the part shown, or nothing (with a note) when it cannot be cut down', async () => {
+    const files = unzipSync(await writeOdt(croppedDoc(), { cropPicture }));
+    const pics = Object.entries(files).filter(([k]) => k.startsWith('Pictures/')).map(([, v]) => hex(v));
+    expect(pics).toEqual([hex(PART)]);
+    const notes: string[] = [];
+    const bare = unzipSync(await writeOdt(croppedDoc(), { warn: (x) => notes.push(x) }));
+    expect(Object.keys(bare).filter((k) => k.startsWith('Pictures/'))).toEqual([]);
+    expect(notes.join(' ')).toMatch(/cropped pictures/);
+  });
+});

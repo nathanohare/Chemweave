@@ -210,6 +210,25 @@ export async function bitmapToPng(bytes: Uint8Array, mime: string): Promise<Uint
   }
 }
 
+/**
+ * The part of a picture left by its cropping (fractions cut off each side), as PNG: for files
+ * that can't crop a picture themselves, so what was cropped away isn't in them. Null when it can't be read.
+ */
+export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null> {
+  try {
+    const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }));
+    const sx = Math.round(bmp.width * crop.l), sy = Math.round(bmp.height * crop.t);
+    const w = Math.max(1, Math.round(bmp.width * (1 - crop.l - crop.r))), h = Math.max(1, Math.round(bmp.height * (1 - crop.t - crop.b)));
+    const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    (c.getContext('2d') as CanvasRenderingContext2D).drawImage(bmp, sx, sy, w, h, 0, 0, w, h);
+    bmp.close();
+    const blob = 'convertToBlob' in c ? await c.convertToBlob({ type: 'image/png' }) : await new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
+    return new Uint8Array(await blob.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
 /** A picture file's type, from its first bytes, or else from its name. Null when it isn't a picture. */
 export function pictureMime(name: string, b: Uint8Array): string | null {
   const at = (i: number, ...xs: number[]) => xs.every((x, k) => b[i + k] === x);
