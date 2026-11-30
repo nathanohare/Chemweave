@@ -313,3 +313,20 @@ describe('a box or oval saved here comes back as itself', () => {
     expect([b.id, o.id].sort()).toEqual([box, oval].sort());
   });
 });
+
+describe('DrawingML percentages written with a percent sign', () => {
+  // ECMA-376 Part 1, 20.1.2.3.1 (alpha) takes ST_PositiveFixedPercentage (20.1.10.46), and 20.1.8.36
+  // (gs) ST_PositiveFixedPercentage too: "50%" is the same as 50000.
+  it('reads a fill\'s and a run\'s alpha given as "50%" and "25%"', () => {
+    const bytes = deck(() =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="5" name="Rectangle 4"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(100, 100, 200, 100)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>` +
+      `<a:solidFill><a:srgbClr val="3366CC"><a:alpha val="50%"/></a:srgbClr></a:solidFill></p:spPr></p:sp>` +
+      `<p:sp><p:nvSpPr><p:cNvPr id="3" name="TextBox 2"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xf(60, 400, 300, 40)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>` +
+      `<p:txBody><a:bodyPr wrap="none"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"><a:solidFill><a:srgbClr val="000000"><a:alpha val="25%"/></a:srgbClr></a:solidFill></a:rPr><a:t>Toluene</a:t></a:r></a:p></p:txBody></p:sp>`);
+    const c = readPptx(bytes).slides[0].contents;
+    const box = c.shapes.find((s) => s.x1 >= 90 && s.x1 <= 110)!;
+    expect(box.transparency).toBeCloseTo(0.5, 3);
+    const run = c.captions.flatMap((x) => x.runs).find((r) => r.text.includes('Toluene'))!;
+    expect(run.transparency).toBeCloseTo(0.75, 3);
+  });
+});

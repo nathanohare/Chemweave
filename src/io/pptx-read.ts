@@ -119,7 +119,8 @@ function fancyFill(spPr: Element | null): boolean {
 function fillClear(spPr: Element | null): number {
   const c = kids(kid(spPr, 'solidFill')).find((k) => /Clr$/.test(k.localName)) ?? null;
   const a = kid(c, 'alpha')?.getAttribute('val');
-  const v = a == null ? 1 : Number(a) / 100000;
+  // (a percentage may be written either way: 50000 or "50%", ECMA-376 Part 1, 20.1.10.46 ST_PositiveFixedPercentage)
+  const v = dmlFraction(a, 1);
   return Number.isFinite(v) && v < 1 ? +(1 - Math.max(0, v)).toFixed(3) : 0;
 }
 
@@ -2166,7 +2167,7 @@ class Reader {
     const picFill = (was?: Shape['picFill']): Shape['picFill'] | undefined => {
       if (!pic) return undefined;
       const amt = kid(blip, 'blip', 'alphaModFix')?.getAttribute('amt');
-      const transparency = was?.transparency ?? (amt ? +(1 - Number(amt) / 100000).toFixed(3) : 0);
+      const transparency = was?.transparency ?? (amt ? +(1 - dmlFraction(amt, 1)).toFixed(3) : 0);
       return { src: pic.src, px: pic.px, ...(transparency ? { transparency } : {}) };
     };
     // PowerPoint's own shape, from its markup (as `outline` when PowerPoint's isn't one of ours)
@@ -2312,7 +2313,7 @@ class Reader {
   private effects(spPr: Element | null): Partial<Shape> {
     const alphaOf = (el: Element | null) => {
       const a = el ? Array.from(el.getElementsByTagNameNS(NS.a, 'alpha'))[0] : undefined;
-      return a ? Number(a.getAttribute('val') ?? 100000) / 100000 : 1;
+      return a ? dmlFraction(a.getAttribute('val'), 1) : 1;
     };
     const out: Partial<Shape> = readEffects(spPr, (el) => this.color(el), alphaOf);
     const sh = kid(spPr, 'effectLst', 'outerShdw');
@@ -2561,7 +2562,7 @@ class Reader {
     const clr = kids(el).find((k) => /Clr$/.test(k.localName));
     const a = clr ? kids(clr).find((k) => k.localName === 'alpha') : undefined;
     if (!a) return hex;
-    const f = Math.max(0, Math.min(1, Number(a.getAttribute('val') ?? 100000) / 100000));
+    const f = Math.max(0, Math.min(1, dmlFraction(a.getAttribute('val'), 1)));
     const [r, g, b] = hexToRgb(hex.slice(1));
     return rgbHex(r * f + 255 * (1 - f), g * f + 255 * (1 - f), b * f + 255 * (1 - f));
   }
@@ -3023,7 +3024,7 @@ class Reader {
         if (rPr) {
           if (kid(rPr, 'noFill')) r.noFill = true;
           const a = kid(rPr, 'solidFill')?.querySelector('alpha')?.getAttribute('val');
-          if (a && Number(a) < 100000) r.transparency = Math.round((1 - Number(a) / 100000) * 100) / 100;
+          if (a && dmlFraction(a, 1) < 1) r.transparency = Math.round((1 - dmlFraction(a, 1)) * 100) / 100;
           const ln = kid(rPr, 'ln');
           const lnCol = ln && !kid(ln, 'noFill') ? this.color(kid(ln, 'solidFill')) : undefined;
           if (lnCol) {
