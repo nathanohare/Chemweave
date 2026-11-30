@@ -2,8 +2,9 @@
 // bond, or on an atom), chains, and merging new atoms into existing ones that land on
 // the same spot. All positions are in points with y running down.
 
-import { Doc, Atom, Bond, BondDisplay, isWedge } from '../model';
+import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond } from './aromatic';
+import { maxValence } from './elements';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
 /** New atoms closer than this fraction of a bond length to an existing atom join it. */
@@ -320,8 +321,21 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
   const dbl = new Array<boolean>(n).fill(false);
   if (!opts.aromatic) return dbl;
   const between = (a1: number | undefined, a2: number | undefined) => (a1 === undefined || a2 === undefined ? undefined : doc.bondBetween(a1, a2));
+  // An existing atom can't take a ring double bond when it already has a double or aromatic (1½)
+  // bond, or when its bonds, with the ring's still to be made counted as single, leave no room for
+  // one more (a saturated ring carbon a benzene is drawn on, spiro: 2 + 2 bonds already).
+  const full = (id: number) => {
+    const a = doc.atoms.get(id);
+    const max = a && !a.label ? maxValence(a.z, a.charge) : undefined;
+    if (max === undefined) return false;
+    let used = 0;
+    for (const bid of doc.adj.get(id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
+    const k = ids.indexOf(id);
+    for (const j of [k - 1 + n, k + 1]) if (!between(id, ids[j % n])) used++;
+    return Math.ceil(used - 1e-6) + radicalElectrons(a!) + 1 > max;
+  };
   const hasDouble = (id: number | undefined, skip: Bond | undefined) =>
-    id !== undefined && (doc.adj.get(id) ?? []).some((bid) => { const bb = doc.bonds.get(bid)!; return bb !== skip && bb.order >= 2; });
+    id !== undefined && ((doc.adj.get(id) ?? []).some((bid) => { const bb = doc.bonds.get(bid)!; return bb !== skip && bb.order >= 1.5; }) || full(id));
   const tryPhase = (ph: number) => {
     let bad = 0;
     const d = new Array<boolean>(n).fill(false);
@@ -402,15 +416,16 @@ export function placeRing(doc: Doc, pts: Vec[], opts: PlaceOptions = {}): number
 
 /**
  * Add a bond from an atom to a point, joining an existing atom there if one is close.
- * Returns the new or joined atom.
+ * Returns the new or joined atom. A bond already there takes the new order and look, unless
+ * `keep` (a chain drawn along it, which leaves a double bond double).
  */
-export function bondTo(doc: Doc, from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6): Atom {
+export function bondTo(doc: Doc, from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6, keep = false): Atom {
   const L = bondLength(doc, from);
   const hit = atomAt(doc, p, L * MERGE_FRACTION, new Set([from.id]));
   const look = lookFrom(doc, from);
   const to = hit ?? doc.addAtom(p.x, p.y, z, look.atom);
   const ex = doc.bondBetween(from.id, to.id);
-  if (ex) { doc.updateBond(ex.id, { order, display }); straightenAt(doc, ex.id); }
+  if (ex) { if (!keep) { doc.updateBond(ex.id, { order, display }); straightenAt(doc, ex.id); } }
   else doc.addBond(from.id, to.id, order, display, look.bond);
   return to;
 }
@@ -485,6 +500,14 @@ export function sprout(doc: Doc, atomId: number, order = 1, display: BondDisplay
 }
 
 /**
+ * A chain angle as used: between 90° and 180°, the range the drawing style's Chain angle takes (a file's
+ * ChainAngle of 0 would make each zig-zag step no length, and a chain of endless atoms).
+ */
+function chainAngleIn(a: number): number {
+  return Number.isFinite(a) ? Math.min(180, Math.max(90, a)) : 120;
+}
+
+/**
  * A zig-zag chain of `n` bonds from an atom (or from a point, when `atomId` is null), for the
  * chain tool's "how many atoms" click. The first bond goes where a new bond normally would, and
  * the chain turns to whichever side carries on the zig-zag and stays clear of other atoms.
@@ -494,7 +517,7 @@ export function chainFrom(doc: Doc, atomId: number | null, at: Vec, n: number, c
   const start = a ?? at;
   const L = a ? bondLength(doc, a) : doc.style.bondLength;
   const d0 = a ? sproutDir(doc, a.id) : fromAngle(-30 * DEG);
-  const turn = (180 - chainAngle) * DEG;
+  const turn = (180 - chainAngleIn(chainAngle)) * DEG;
   const build = (s: number) => {
     const pts: Vec[] = [start];
     let cur = start;
@@ -528,7 +551,7 @@ export function chainPoints(start: Vec, end: Vec, L: number, chainAngle = 120, f
   const l = Math.hypot(axis.x, axis.y);
   if (l < L * 0.3) return [start];
   const ang = Math.round(angleOf(axis) / (15 * DEG)) * 15 * DEG;
-  const half = (180 - chainAngle) / 2 * DEG;
+  const half = (180 - chainAngleIn(chainAngle)) / 2 * DEG;
   const stepLen = L * Math.cos(half);
   const n = Math.max(1, Math.round(l / stepLen));
   const up = firstUp ?? true;

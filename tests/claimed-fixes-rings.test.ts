@@ -10,6 +10,7 @@ import { stepRing, viewRingOf } from '../src/chem/ring-views';
 import { mayHaveStereo, stereoTags } from '../src/chem/stereo';
 import { LiveStereo, type StereoJob } from '../src/chem/live-stereo';
 import { toMolfile } from '../src/chem/molfile';
+import { bondTo, chainFrom, chainPoints, fusedRing, fuseSide, placeRing, ringOnAtom } from '../src/chem/chemgeom';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -181,5 +182,62 @@ describe('R/S next to undefined groups', () => {
     expect(v3000).toBe(true);
     expect(t.atoms.some(([i]) => i === index(c))).toBe(false);
     expect(t.undecided).toContain(index(c));
+  });
+});
+
+describe('rings and chains keep valences', () => {
+  /** Sum of bond orders at an atom (implicit hydrogens aside). */
+  const used = (doc: Doc, id: number) => [...doc.adj.get(id)!].reduce((s, b) => s + doc.bonds.get(b)!.order, 0);
+
+  it('gives a benzene drawn on a saturated ring carbon no double bond there', () => {
+    // a cyclohexane carbon already has two bonds; a spiro benzene adds two more, so a ring double
+    // bond would make it pentavalent (carbon is at most tetravalent: IUPAC Gold Book, "valence")
+    for (const shiftPhase of [false, true]) {
+      const cy = flatRing([]);
+      const a = cy.doc.atoms.get(cy.ring[0])!;
+      const ids = cy.doc.edit('b', () => placeRing(cy.doc, ringOnAtom(a, { x: 0, y: -1 }, 6, 14.4), { aromatic: true, shiftPhase, existing: [a.id] }));
+      expect(used(cy.doc, a.id), `shift ${shiftPhase}`).toBeLessThanOrEqual(4);
+      for (const id of ids) expect(used(cy.doc, id)).toBeLessThanOrEqual(4);
+    }
+  });
+
+  it('gives no shared atom a double bond when a benzene is fused with Shift onto a circled ring', () => {
+    // the shared atoms already have 1.5 + 1.5 + 1 = 4 (two aromatic bonds and the new ring's
+    // single bond); a double bond to either would make it 5 (IUPAC Gold Book, "valence")
+    for (const shiftPhase of [false, true]) {
+      const doc = new Doc();
+      const ids = doc.edit('r', () => ring(doc, [6, 6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5, 1.5]));
+      doc.edit('c', () => circleRing(doc, ids));
+      const p = doc.atoms.get(ids[0])!, q = doc.atoms.get(ids[1])!;
+      const b = doc.bondBetween(p.id, q.id)!;
+      const pts = fusedRing(p, q, 6, fuseSide(doc, b, 6));
+      const got = doc.edit('f', () => placeRing(doc, pts, { aromatic: true, shiftPhase, existing: [p.id, q.id] }));
+      for (const id of got) expect(used(doc, id), `shift ${shiftPhase}`).toBeLessThanOrEqual(4);
+    }
+  });
+
+  it('keeps a double bond a chain is drawn along', () => {
+    const doc = new Doc();
+    const L = 14.4;
+    let a = 0, c = 0;
+    doc.bulk(() => {
+      a = doc.addAtom(0, 0).id;
+      c = doc.addAtom(L * Math.cos(-30 * Math.PI / 180), L * Math.sin(-30 * Math.PI / 180)).id;
+      doc.addBond(a, c, 2);
+    });
+    const pts = chainPoints(doc.atoms.get(a)!, { x: 60, y: 0 }, L, 120, true);
+    expect(Math.hypot(pts[1].x - doc.atoms.get(c)!.x, pts[1].y - doc.atoms.get(c)!.y)).toBeLessThan(0.5);
+    doc.edit('Chain', () => { let cur = doc.atoms.get(a)!; for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true); });
+    expect(doc.bondBetween(a, c)!.order).toBe(2);
+  });
+
+  it('draws a chain when the chain angle read from a file is 0', () => {
+    // (a chain angle of 0 made each zig-zag step 0 long, so the chain had endless atoms)
+    const pts = chainPoints({ x: 0, y: 0 }, { x: 60, y: 0 }, 14.4, 0, true);
+    expect(pts.length).toBeGreaterThan(1);
+    expect(pts.length).toBeLessThan(20);
+    const doc = new Doc();
+    const from = doc.edit('a', () => doc.addAtom(0, 0).id);
+    expect(chainFrom(doc, from, { x: 0, y: 0 }, 4, 0)).toHaveLength(5);
   });
 });

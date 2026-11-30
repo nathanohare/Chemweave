@@ -3082,7 +3082,8 @@ export class Editor {
         const a = startAtom ?? doc.addAtom(start.x, start.y);
         const pts = chainPoints(a, p, bondLength(doc, a), doc.style.chainAngle, this.chainFirstUp(a, p));
         let cur = a;
-        for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i]);
+        // (a chain drawn along a bond leaves it as it is: a double bond stays double)
+        for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true);
         this.lastEdited = cur.id;
       });
     } else if (t.kind === 'ring') {
@@ -4860,7 +4861,7 @@ export class Editor {
     doc.edit('Chain', () => {
       const pts = bonds ? chainFrom(doc, from, p, bonds, doc.style.chainAngle) : [];
       let cur = from !== null ? doc.atoms.get(from)! : doc.addAtom(p.x, p.y);
-      for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i]);
+      for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true);
       this.lastEdited = cur.id;
     });
     this.setKeyHot({ kind: 'atom', id: this.lastEdited! });
