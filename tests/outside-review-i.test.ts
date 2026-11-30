@@ -8,6 +8,10 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import type { DocText } from '../src/document/document';
 import type { TableData } from '../src/model';
+import { cfbStreams, writeCfb } from '../src/io/cfb';
+import { readDoc } from '../src/io/doc-binary';
+import { makeDoc } from './doc-binary-maker';
+import * as rt from '../src/richtext';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
@@ -55,4 +59,30 @@ describe('#220 names with & in them are written escaped', () => {
     const x = strFromU8(unzipSync(await writeDocx(doc, deps))['word/document.xml']);
     expect(wellFormed(x)).toBe(true);
   });
+});
+
+describe('#221 a damaged .doc cannot hang the importer', () => {
+  // [MS-DOC] 2.5.5 FibRgFcLcb97: each fc/lcb pair says where a structure is in the table stream and
+  // how long it is; 2.8.6 PlcBteChpx and 2.8.12 PlcffndRef are that long. A damaged header can say
+  // anything, so a reader goes no further than the stream itself.
+  const FCL = 154; // FibBase (32) + csw + 14 rgW words + cslw + 22 rgLw longs + cbRgFcLcb (makeDoc's layout)
+  const damaged = (k: number, lcb: number, notes = false) => {
+    const s = cfbStreams(makeDoc([{ text: 'Ethanol\r' }], notes ? [{ at: 3, text: 'a note' }] : []));
+    const wd = s.get('WordDocument')!.slice();
+    new DataView(wd.buffer).setUint32(FCL + 8 * k + 4, lcb, true);
+    return writeCfb([['WordDocument', wd], ['1Table', s.get('1Table')!]]);
+  };
+
+  it('reads a file whose character bin table claims to be 4 GB long', () => {
+    const t0 = performance.now();
+    const { doc } = readDoc(damaged(12, 0xfffffff0));
+    expect(performance.now() - t0).toBeLessThan(3000);
+    expect(rt.plainText(doc.runs)).toContain('Ethanol');
+  }, 120000);
+
+  it('reads a file whose footnote table claims to be 4 GB long', () => {
+    const t0 = performance.now();
+    readDoc(damaged(2, 0xfffffff0, true));
+    expect(performance.now() - t0).toBeLessThan(3000);
+  }, 120000);
 });
