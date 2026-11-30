@@ -115,8 +115,8 @@ export function structureSig(doc: Doc, atoms: Set<number>): string {
     for (const b of doc.adj.get(id) ?? []) {
       const bd = doc.bonds.get(b);
       if (!bd) continue;
-      // a dative bond leaves the valences as they were, so it changes the hydrogens (and formula)
-      const o = bd.display === 'dative' ? `${bd.order}d` : `${bd.order}`;
+      // a dative, hydrogen or ionic bond leaves the valences as they were, so it changes the hydrogens (and formula)
+      const o = bd.display === 'dative' ? `${bd.order}d` : bd.display === 'hydrogen' ? `${bd.order}h` : bd.display === 'ionic' ? `${bd.order}i` : `${bd.order}`;
       orders.push(o);
       if (bd.a1 !== id) continue;
       const u = t, v = tok.get(bd.a2) ?? '?';
@@ -351,12 +351,16 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
     const hint = hints?.get(c.id);
     const cap = hint?.box ?? m.captionBox(c);
     let f: Set<number> | null = null;
+    let named: Set<number> | null = null;
     if (hint?.atom !== undefined && doc.atoms.has(hint.atom)) {
-      const named = doc.fragmentOf(hint.atom);
+      named = doc.fragmentOf(hint.atom);
       const b = structureBox(doc, named, m);
       if (b && boxGap(b, cap) <= reach) f = named;
     }
     f ??= hint?.box ? fittingStructure(doc, cap, c.attach, m, reach) : nearestStructure(doc, cap, m, reach);
+    // (a caption moved far from the structure the file names, with no other one near it, stays tied to the one named: a
+    // tied caption can be moved anywhere here and still follows its structure)
+    f ??= named;
     // descriptors saved with a signature keep it, so they are redone if the structure no longer
     // matches it (changed in ChemDraw); older files had none, so theirs are taken to match
     if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? structureSig(doc, f) } : {}) } });

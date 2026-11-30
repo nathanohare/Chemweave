@@ -200,6 +200,8 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
       const o = off + 12;
       const d = c.subarray(o, o + dataSize);
       off += size;
+      // (a record cut short at the end of the data reads past it: that record is left out, not the whole picture)
+      try {
       switch (type) {
         case R.Header: if (dataSize >= 16) dpi = dv.getUint32(o + 8, true) || 96; break;
         case R.EndOfFile: return { body, defs, images };
@@ -297,6 +299,9 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
           break;
         }
         default: break;
+      }
+      } catch (e) {
+        if (!(e instanceof RangeError)) throw e;
       }
     }
   }

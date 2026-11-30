@@ -139,8 +139,8 @@ export function pdfPagesKept(bytes: Uint8Array, most = 1, draw: (bytes: Uint8Arr
   drawnLately.push(entry);
   const forget = () => { const i = drawnLately.indexOf(entry); if (i >= 0) drawnLately.splice(i, 1); };
   // (a failure, the PDF reader not loading for one, is tried again next time)
-  // (as is a PDF with a page that could not be drawn)
-  pages.then((got) => { if (got?.some((p) => p.failed)) { forget(); return; } entry.cost += (got ?? []).reduce((n, p) => n + p.src.length, 0); trim(); }, forget);
+  // (as is a PDF with a page that could not be drawn, and one that gave nothing at all: a one-page PDF whose only page failed)
+  pages.then((got) => { if (!got || got.some((p) => p.failed)) { forget(); return; } entry.cost += (got ?? []).reduce((n, p) => n + p.src.length, 0); trim(); }, forget);
   trim();
   return pages;
 }

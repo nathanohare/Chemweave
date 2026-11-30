@@ -7,3 +7,11 @@ Fixed: Canvas: an atom-map number set in a bold face no longer loses its font wh
 Fixed: Canvas: the gaps where a bond crosses a hapto bond drawn to each atom follow the ring when you move it.
 Fixed: Export: a translucent radial gradient in a picture is the same strength all over instead of nearly solid in the middle.
 Fixed: Export: a picture exported from an SVG that already held its drawing keeps one copy of the drawing, and a PDF whose attachment has the word stream in its description still gives the drawing back.
+Fixed: Canvas: a structure that a table moves back to the middle of its cell takes its label, frame and ring fill with it.
+Fixed: Canvas: the formula and mass captions beside a structure update when you change a bond to ionic or hydrogen.
+Fixed: Canvas: a label moved far from its structure stays tied to it when the file is opened again.
+Fixed: Canvas: Import places new structures clear of a long straight arrow, not on its shaft.
+Fixed: Canvas: guide ticks include every major tick that Snap to Major goes to, even when the major spacing is not a multiple of the minor one.
+Fixed: Canvas: a very large change to a drawing no longer makes redrawing slow.
+Fixed: Files: a picture with a damaged part (an EMF+ record cut short, or an EMF arc with an absurd sweep) no longer loses the whole picture or freezes.
+Fixed: Files: a PDF whose only page could not be drawn is tried again instead of staying blank.

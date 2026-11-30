@@ -781,12 +781,19 @@ export class Renderer {
       const x1 = r.x1 - pad, y1 = r.y1 - pad, x2 = r.x2 + pad, y2 = r.y2 + pad;
       const tx0 = Math.floor((x1 * s) / T), tx1 = Math.floor((x2 * s) / T);
       const ty0 = Math.floor((y1 * s) / T), ty1 = Math.floor((y2 * s) / T);
+      const mark = (t: Tile) => {
+        const u = hit.get(t) ?? t.patch;
+        hit.set(t, u ? { x1: Math.min(u.x1, x1), y1: Math.min(u.y1, y1), x2: Math.max(u.x2, x2), y2: Math.max(u.y2, y2) } : { x1, y1, x2, y2 });
+      };
+      // (a huge rectangle, an object reaching far over a drawing zoomed in, would be millions of look-ups for the few tiles kept)
+      if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > this.tiles.size) {
+        for (const t of this.tiles.values()) if (t.tx >= tx0 && t.tx <= tx1 && t.ty >= ty0 && t.ty <= ty1) mark(t);
+        continue;
+      }
       for (let ty = ty0; ty <= ty1; ty++) {
         for (let tx = tx0; tx <= tx1; tx++) {
           const t = this.tiles.get(tx + ',' + ty);
-          if (!t) continue;
-          const u = hit.get(t) ?? t.patch;
-          hit.set(t, u ? { x1: Math.min(u.x1, x1), y1: Math.min(u.y1, y1), x2: Math.max(u.x2, x2), y2: Math.max(u.y2, y2) } : { x1, y1, x2, y2 });
+          if (t) mark(t);
         }
       }
     }

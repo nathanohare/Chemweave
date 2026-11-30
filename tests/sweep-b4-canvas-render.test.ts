@@ -115,3 +115,31 @@ describe('a translucent radial gradient in a picture', () => {
     expect(fills().filter((p) => p.segs.filter((g) => g.k === 'M').length === 2)).toEqual([]);
   });
 });
+
+describe('dropping tiles for a huge changed rectangle', () => {
+  type Inner = { tiles: Map<string, { tx: number; ty: number; canvas: object; patch: null }>; tileDpr: number; tileScale: number; dropTiles(doc: Doc, rects: { x1: number; y1: number; x2: number; y2: number }[]): void };
+  it('looks at the tiles kept, not at every place a tile could be', () => {
+    const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+    const r = new Renderer(noCanvas, noCanvas) as unknown as Inner;
+    r.tileDpr = 1; r.tileScale = 1;
+    for (const [tx, ty] of [[0, 0], [1, 0], [0, 1]]) r.tiles.set(`${tx},${ty}`, { tx, ty, canvas: {}, patch: null });
+    const far = { tx: 9, ty: 9 };
+    r.tiles.set(`${far.tx},${far.ty}`, { ...far, canvas: {}, patch: null });
+    const t0 = Date.now();
+    // a rectangle two million units wide and tall round the origin
+    r.dropTiles(new Doc(), [{ x1: -1e6, y1: -1e6, x2: 1e6, y2: 1e6 }]);
+    expect(Date.now() - t0).toBeLessThan(1500);
+    // every tile was inside it: all are painted again
+    expect(r.tiles.size).toBe(0);
+  });
+  it('leaves a tile outside the rectangle alone', () => {
+    const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+    const r = new Renderer(noCanvas, noCanvas) as unknown as Inner;
+    r.tileDpr = 1; r.tileScale = 1;
+    r.tiles.set('0,0', { tx: 0, ty: 0, canvas: {}, patch: null });
+    r.tiles.set('50,50', { tx: 50, ty: 50, canvas: {}, patch: null });
+    r.dropTiles(new Doc(), [{ x1: -1e6, y1: -1e6, x2: 100, y2: 100 }]);
+    expect(r.tiles.has('0,0')).toBe(false);
+    expect(r.tiles.has('50,50')).toBe(true);
+  });
+});
