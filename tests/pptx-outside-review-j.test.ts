@@ -292,3 +292,24 @@ describe('robustness: a damaged deck still opens', () => {
     expect(strFromU8(f!.bytes)).toBe('ethanol');
   });
 });
+
+describe('a box or oval saved here comes back as itself', () => {
+  // ECMA-376 Part 1, 20.1.8.33 (gradFill) and 20.1.2.3.1 (alpha): a shaded or see-through fill is
+  // written as PowerPoint's; the shape's tag still says what it is here.
+  it('reads a shaded box and a see-through oval back as a box and an oval, with their saved ids', async () => {
+    const doc = new Doc();
+    let box = 0, oval = 0;
+    doc.bulk(() => {
+      box = doc.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, filled: true, fill: 'shaded', fillColor: '#3366cc' }).id;
+      oval = doc.addShape({ kind: 'oval', x1: 300, y1: 100, x2: 400, y2: 160, filled: true, fillColor: '#cc3333', transparency: 0.5 }).id;
+    });
+    const got = readPptx(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] } as DeckData, opts));
+    const shapes = got.slides[0].contents.shapes;
+    const b = shapes.find((s) => s.x1 < 250)!, o = shapes.find((s) => s.x1 > 250)!;
+    expect(b.kind).toBe('rect');
+    expect(b.fill).toBe('shaded');
+    expect(o.kind).toBe('oval');
+    expect(o.transparency).toBe(0.5);
+    expect([b.id, o.id].sort()).toEqual([box, oval].sort());
+  });
+});

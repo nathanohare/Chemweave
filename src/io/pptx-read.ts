@@ -1999,8 +1999,12 @@ class Reader {
     if (!ph && LINE_PRST.test(prst)) { this.line(sp, spPr, t, doc); return; }
     if (!ph) {
       // a design shape saved here, or a PowerPoint shape that is one (in designs, boxes and ovals too)
-      const geoTag = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.geo];
-      if (geoTag || (GEO_BY_PRST.has(prst) && (this.design || !PLAIN_PRST.has(prst) || fancyFill(spPr) || this.textInShape(sp, spPr)))) {
+      const ownTags = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'));
+      const geoTag = ownTags[TAG.geo];
+      // (a box or oval saved here with a shaded or see-through fill, as written here, is ours, read
+      // from its tag below, not a design shape; one given a picture fill or effects in PowerPoint is one)
+      const fancy = fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
+      if (geoTag || (GEO_BY_PRST.has(prst) && (this.design || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
       }
     }
