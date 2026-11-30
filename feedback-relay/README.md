@@ -12,7 +12,9 @@ It costs nothing: Cloudflare's free plan allows 100,000 requests a day, and the 
 ## Spam and safety
 
 - Reports must come from the app (it sends an `X-Chemweave` header), with size limits on the text and a 3 MB limit on pictures.
-- At most `PER_HOUR` reports (default 5) from one internet address per hour.
+- At most `PER_HOUR` reports (default 5) from one internet address per hour. Workers KV can't add to a count in one step, so each report writes a claim of its own and goes ahead only if its claim is among the first `PER_HOUR` listed (`takeTurn` in `worker.js`). Requests that arrive together are held to the limit that way. What remains: KV lists can lag by up to a minute between Cloudflare's data centres, so requests from one address that reach different ones at the same moment can pass by a few; a hard limit needs a Durable Object.
+- A request is read in pieces and refused past about 4.4 MB, with or without a `Content-Length`. Text over 30,000 characters is cut, and the issue says so.
+- A failure to file the private contact note for a public report does not fail the report (the public issue exists by then, so the sender would only file it twice); it goes to the Worker's log, and the answer carries `"contact": false`.
 - A hidden form field that only robots fill in; those reports are dropped quietly.
 - The GitHub token lives only in Cloudflare, never in the app, and can only touch these two repos.
 - To switch sending off, set `PAUSED` to `1` (Cloudflare dashboard ▸ the worker ▸ Settings ▸ Variables). The app then tells people to use Copy Text or Open on GitHub.

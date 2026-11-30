@@ -18,7 +18,11 @@
 
 const LIMITS = { title: 200, body: 30000, email: 200, picture: 3_000_000 /* bytes after decoding */ };
 const KINDS = new Set(['idea', 'problem', 'comment']);
-const PICTURE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+// (a Map, so a type such as "toString" or "constructor" is not found on the way up an object's prototype)
+const PICTURE_TYPES = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp']]);
+/** The most a request may carry: a picture (as base64), the text, and some room for the rest. */
+const MAX_REQUEST = LIMITS.picture * 1.4 + LIMITS.body * 4 + 10_000;
+const CUT_NOTE = `\n\n[The rest of this report was cut: it was longer than ${LIMITS.body.toLocaleString('en-US')} characters.]`;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -56,23 +60,19 @@ async function feedback(request, env) {
   const missing = ['GITHUB_TOKEN', 'PUBLIC_REPO', 'PRIVATE_REPO', 'FEEDBACK_KV'].filter((k) => !env[k]);
   if (missing.length) return reply(503, { error: 'The feedback service isn’t fully set up yet. Use Copy Text or Open on GitHub for now.', setup: `missing: ${missing.join(', ')}` });
   if (request.headers.get('X-Chemweave') !== '1') return refuse(400, 'Reports can only be sent from Chemweave.');
-  const length = Number(request.headers.get('Content-Length') ?? 0);
-  if (length > LIMITS.picture * 1.4 + LIMITS.body * 4 + 10_000) return refuse(413, 'This report is too large. Try a smaller picture.');
-
+  const read = await readBody(request, MAX_REQUEST);
+  if (read.tooLarge) return refuse(413, 'This report is too large. Try a smaller picture.');
   let r;
-  try { r = await request.json(); } catch { return refuse(400, 'The report couldn’t be read.'); }
+  try { r = JSON.parse(read.text); } catch { return refuse(400, 'The report couldn’t be read.'); }
   const v = check(r);
   if (typeof v === 'string') return refuse(400, v);
   if (v.trap) return reply(200, { number: 0, visibility: v.visibility }); // filled-in hidden field: quietly drop it
 
   // a few reports per computer per hour
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  const hour = Math.floor(Date.now() / 3_600_000);
-  const key = `rate:${ip}:${hour}`;
-  const used = Number((await env.FEEDBACK_KV.get(key)) ?? 0);
   const perHour = Number(env.PER_HOUR ?? 5);
-  if (used >= perHour) return refuse(429, `That’s ${perHour} reports from this computer in the last hour. Please wait a while and send again.`);
-  await env.FEEDBACK_KV.put(key, String(used + 1), { expirationTtl: 3700 });
+  if (!(await takeTurn(env.FEEDBACK_KV, request.headers.get('CF-Connecting-IP') ?? 'unknown', perHour))) {
+    return refuse(429, `That’s ${perHour} reports from this computer in the last hour. Please wait a while and send again.`);
+  }
 
   const gh = github(env.GITHUB_TOKEN);
   const isPublic = v.visibility === 'public';
@@ -88,11 +88,70 @@ async function feedback(request, env) {
   if (!isPublic && v.email) body += `\n\n**Reply to:** ${v.email}`;
 
   const issue = await gh.issue(repo, v.title, body, ['from-app', LABEL[v.kind]]);
+  let contact = true;
   if (isPublic && v.email) {
-    await gh.issue(env.PRIVATE_REPO, `Contact for ${repo}#${issue.number}`,
-      `The sender of ${issue.html_url} left an email for a reply: ${v.email}\n\n(Kept here so it isn’t shown publicly.)`, ['contact']);
+    // The public issue exists now, so a failure here must not fail the request: the sender would
+    // send again and the report would be filed twice. It goes to the Worker's log instead.
+    try {
+      await gh.issue(env.PRIVATE_REPO, `Contact for ${repo}#${issue.number}`,
+        `The sender of ${issue.html_url} left an email for a reply: ${v.email}\n\n(Kept here so it isn’t shown publicly.)`, ['contact']);
+    } catch (e) {
+      console.error(e);
+      contact = false;
+    }
   }
-  return reply(200, { number: issue.number, visibility: v.visibility, url: isPublic ? issue.html_url : undefined });
+  return reply(200, { number: issue.number, visibility: v.visibility, url: isPublic ? issue.html_url : undefined, ...(contact ? {} : { contact: false }), ...(v.cut ? { cut: true } : {}) });
+}
+
+/**
+ * The request's text, read in pieces so that a request with no Content-Length (chunked) can't get
+ * past the size limit: reading stops, and the request is refused, once `max` bytes are passed.
+ */
+export async function readBody(request, max) {
+  const said = request.headers.get('Content-Length');
+  if (said !== null && Number(said) > max) return { tooLarge: true, text: '' };
+  if (!request.body) return { tooLarge: false, text: '' };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) { await reader.cancel().catch(() => {}); return { tooLarge: true, text: '' }; }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.byteLength; }
+  return { tooLarge: false, text: new TextDecoder().decode(all) };
+}
+
+/**
+ * Whether this computer may send another report this hour. Workers KV can't add to a count in one
+ * step, so reading a count and writing it back lets requests that arrive together all pass. Each
+ * request instead writes a claim of its own (the keys sort by time), lists the claims and goes
+ * ahead only if its own is among the first `perHour`; otherwise it takes its claim back. A count
+ * kept beside them only turns away the senders who are plainly over, cheaply, so refused requests
+ * don't use up KV writes. (KV lists can lag by up to a minute between Cloudflare's data centres,
+ * so requests from one address landing in different ones at once can still exceed the limit by a
+ * few; a hard limit needs a Durable Object.)
+ */
+export async function takeTurn(kv, ip, perHour) {
+  const hour = Math.floor(Date.now() / 3_600_000);
+  const count = `rate:${ip}:${hour}`;
+  const used = Number((await kv.get(count)) ?? 0);
+  if (used >= perHour) return false;
+  const prefix = `claim:${ip}:${hour}:`;
+  const mine = `${prefix}${String(Date.now()).padStart(15, '0')}:${crypto.randomUUID()}`;
+  await kv.put(mine, '1', { expirationTtl: 3700 });
+  const { keys } = await kv.list({ prefix, limit: perHour });
+  if (!keys.some((k) => k.name === mine)) {
+    await kv.delete(mine);
+    return false;
+  }
+  await kv.put(count, String(Math.max(used, keys.length)), { expirationTtl: 3700 });
+  return true;
 }
 
 const LABEL = { idea: 'enhancement', problem: 'bug', comment: 'question' };
@@ -103,8 +162,11 @@ export function check(r) {
   const str = (x) => (typeof x === 'string' ? x : '');
   const kind = KINDS.has(r.kind) ? r.kind : 'comment';
   const visibility = r.visibility === 'public' ? 'public' : 'private';
-  const title = str(r.title).replace(/\s+/g, ' ').trim().slice(0, LIMITS.title);
-  const body = str(r.body).slice(0, LIMITS.body);
+  const flat = str(r.title).replace(/\s+/g, ' ').trim();
+  const title = flat.length > LIMITS.title ? `${flat.slice(0, LIMITS.title - 1).trimEnd()}…` : flat;
+  // text past the limit is cut, and the issue says so (never a silent cut)
+  const cut = str(r.body).length > LIMITS.body;
+  const body = cut ? str(r.body).slice(0, LIMITS.body - CUT_NOTE.length) + CUT_NOTE : str(r.body);
   if (!title && !body.trim()) return 'Write a title or a few words first.';
   let email = str(r.email).trim();
   if (email.length > LIMITS.email || (email && !/^[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+$/.test(email))) return 'That email address doesn’t look right.';
@@ -112,12 +174,12 @@ export function check(r) {
   if (r.picture) {
     const type = str(r.picture.type);
     const data = str(r.picture.data);
-    if (!PICTURE_TYPES[type]) return 'Pictures can be PNG, JPEG, GIF or WebP.';
+    if (!PICTURE_TYPES.has(type)) return 'Pictures can be PNG, JPEG, GIF or WebP.';
     if (!/^[A-Za-z0-9+/]+=*$/.test(data)) return 'The picture couldn’t be read.';
     if (data.length * 0.75 > LIMITS.picture) return 'The picture is too large (3 MB at most).';
     picture = { type, data, name: str(r.picture.name).slice(0, 80) || 'picture' };
   }
-  return { kind, visibility, title: title || 'Feedback from the app', body, email, picture, trap: !!str(r.website) };
+  return { kind, visibility, title: title || 'Feedback from the app', body, email, picture, cut, trap: !!str(r.website) };
 }
 
 function github(token) {
@@ -154,7 +216,7 @@ function github(token) {
 
 async function commitPicture(gh, repo, id, p) {
   const month = new Date().toISOString().slice(0, 7);
-  const path = `pictures/${month}/${id}.${PICTURE_TYPES[p.type]}`;
+  const path = `pictures/${month}/${id}.${PICTURE_TYPES.get(p.type)}`;
   const out = await gh.put(repo, path, p.data, `Picture for a report from the app`);
   // the file's page with ?raw=true shows the picture to anyone signed in who can read the repo
   return `${out.content?.html_url ?? `https://github.com/${repo}/blob/main/${path}`}?raw=true`;

@@ -363,7 +363,7 @@ import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
 import { DEFAULT_AI, type AiPrefs } from './ai/link';
 import type { AssistantAction, AssistantMode, SendItem } from './ai/assistant';
-import { cappedText, TEXT_CAP } from './ai/assistant';
+import { cappedText, proposalTarget, readsDrawing, TEXT_CAP } from './ai/assistant';
 import type { AssistantBar } from './ui/assistant-bar';
 import { aiSettingsDialog } from './ui/ai-settings';
 import { freeSpace } from './editor/free-space';
@@ -3458,8 +3458,8 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
  * Document the selected text (the whole text is listed, off); in a Spreadsheet the selected cells.
  * Nothing else is gathered.
  */
-async function assistantItems(): Promise<SendItem[]> {
-  const mode = ws.active.mode;
+async function assistantItems(): Promise<SendItem[] | null> {
+  const mode = ws.active.mode as AssistantMode;
   const items: SendItem[] = [];
   if (mode === 'document') {
     if (!docMode?.file) return items;
@@ -3475,7 +3475,11 @@ async function assistantItems(): Promise<SendItem[]> {
     if (got) items.push({ id: 'sheet', label: `the selected cells (${got.at})`, text: got.text, on: true });
     return items;
   }
-  if (!chem.ready) return items;
+  // (an SI Project's drawing is out of sight: `doc` is not what the person is looking at)
+  if (!readsDrawing(mode) || !chem.ready) return items;
+  // (what is read below waits for the chemistry engine: if another tab, slide or page comes to the front meanwhile, none of it is used)
+  const tab = ws.active, key = doc.contentsKey;
+  const gone = () => ws.active !== tab || doc.contentsKey !== key;
   const smilesOf = async (atoms: Set<number>): Promise<string | null> => {
     const ex = toMolfile(doc, atoms, '');
     return ex.generic.length ? null : chem.molToSmiles(ex.molblock).catch(() => null);
@@ -3483,6 +3487,7 @@ async function assistantItems(): Promise<SendItem[]> {
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
     const got = (await Promise.all(picked.map(smilesOf))).filter((s): s is string => !!s);
+    if (gone()) return null;
     if (got.length) items.push({ id: 'selection', label: got.length === 1 ? 'the selected structure as SMILES' : `the ${got.length} selected structures as SMILES`, text: got.join('\n'), on: true });
   }
   const m = editor.measure();
@@ -3492,6 +3497,7 @@ async function assistantItems(): Promise<SendItem[]> {
     const lines: string[] = [];
     for (const [i, step] of steps.entries()) {
       const rows = await stepSpecies({ step, items: schemeAt, m });
+      if (gone()) return null;
       const part = (role: StoichRole) => rows.filter((r) => r.role === role).map((r) => r.smiles ?? `[${r.name || 'unreadable structure'}]`);
       const conditions = rows.filter((r) => r.role === 'Conditions').map((r) => r.name).filter(Boolean);
       lines.push(`Step ${i + 1}: ${part('Starting material').join('.')}>${part('Reagent').join('.')}>${part('Product').join('.')}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
@@ -3508,6 +3514,7 @@ async function assistantItems(): Promise<SendItem[]> {
       frags.push(f);
     }
     const got = (await Promise.all(frags.map(smilesOf))).filter((s): s is string => !!s);
+    if (gone()) return null;
     if (got.length) items.push({ id: 'drawing', label: got.length === 1 ? 'the structure in the drawing as SMILES' : `the ${got.length} structures in the drawing as SMILES`, text: got.join('\n'), on: true });
   }
   return items;
@@ -3518,12 +3525,18 @@ async function assistantItems(): Promise<SendItem[]> {
  * Structures are read again by RDKit first, and one that doesn't read isn't drawn.
  */
 async function applyAssistantAction(a: AssistantAction): Promise<string> {
-  const mode = ws.active.mode;
+  const mode = ws.active.mode as AssistantMode;
+  // (a Spreadsheet or an SI Project is never written into from here: its text and structures are copied)
+  const target = proposalTarget(mode);
   if (a.type === 'check') return 'Nothing to change.';
   if (a.type === 'text') {
-    if (mode === 'document') return docMode?.writeText(a.text, a.replace) ? (a.replace ? 'Replaced the selected text.' : 'Added the text.') : 'The document can\'t be typed in now (Read Mode?).';
-    if (mode === 'sheet') { await copyText(a.text, 'Copied the text: paste it where you want it.'); return 'Copied the text.'; }
-    await pasteText(a.text);
+    if (target === 'document') return docMode?.writeText(a.text, a.replace) ? (a.replace ? 'Replaced the selected text.' : 'Added the text.') : 'The document can\'t be typed in now (Read Mode?).';
+    if (target === 'copy') { await copyText(a.text, 'Copied the text: paste it where you want it.'); return 'Copied the text.'; }
+    // (as plain text: words that look like a SMILES string or a molfile stay words, never a structure)
+    const before = doc.topStep, drawing = doc.contentsKey;
+    await pasteText(a.text, undefined, true);
+    if (doc.contentsKey !== drawing) return 'Another drawing is showing now, so the text was not added.';
+    if (doc.topStep === before) return 'The text was not added. Try again.';
     return 'Added the text as a text box.';
   }
   if (!chem.ready) return 'The chemistry engine is still loading. Try again in a moment.';
@@ -3531,7 +3544,7 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   const mb = await chem.smilesToMol(a.smiles).catch(() => null);
   if (here.left()) return 'Another drawing is showing now, so the structure was not drawn.';
   if (!mb) return `The proposed structure (${a.smiles}) doesn't read as a valid structure, so it wasn't drawn.`;
-  if (mode === 'document' || mode === 'sheet') {
+  if (target !== 'drawing') {
     await copyText(a.smiles, 'Copied the structure as SMILES: paste it into a drawing, a cell or the document.');
     return 'Copied the structure as SMILES.';
   }
@@ -3737,6 +3750,7 @@ const assistantBar = madeLater(async (): Promise<AssistantBar> => new (await imp
   openSettings: aiSettings,
   area: () => document.getElementById('work')?.getBoundingClientRect() ?? null,
   tab: () => ws.active,
+  page: () => [ws.active, readsDrawing(ws.active.mode as AssistantMode) ? doc.contentsKey : null],
 }));
 
 /** "Mark on drawing" for a finding about a step: select that step's arrow. False when there is no such step. */
