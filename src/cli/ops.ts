@@ -74,7 +74,8 @@ function style(): DocStyle {
 function sceneDoc(format: ChemFormat, text: string): Doc | null {
   const scene = readScene(format, text);
   if (!scene) return null;
-  const d = sceneToDoc(scene, style()).doc;
+  // (a file's text: opened, or an SD file's record)
+  const d = sceneToDoc(scene, style(), null, { fromFile: true }).doc;
   return d.atoms.size || d.arrows.size ? d : null;
 }
 

@@ -50,9 +50,53 @@ export function splitReactionSmiles(text: string): ReactionParts<string> {
   return { reactants: each(r), agents: each(a), products: each(p) };
 }
 
-/** A reaction SMILES from each species' SMILES. */
+/** The atoms of a SMILES, in the order they are written: bracket atoms, the organic subset and *. */
+function smilesAtomCount(smiles: string): number {
+  return (smiles.match(/\[[^\]]*\]|Br|Cl|[BCNOPSFI]|[bcnops]|\*/g) ?? []).length;
+}
+
+/**
+ * A reaction SMILES from each species' SMILES. A species given as CXSMILES with enhanced stereo
+ * (C[C@H](N)C(=O)O |&1:1|, as the engine writes one with an and/or group) has its extras moved
+ * into one |…| block after the whole reaction, as ChemAxon's CXSMILES has it for reactions: atom
+ * indices counted across the reaction in the order written (reactants, agents, products), and each
+ * species' and/or groups numbered on, so two species' &1 don't become one group. Extras of any
+ * other kind are left out (the engine writes only enhanced stereo here).
+ */
 export function reactionSmiles(parts: ReactionParts<string>): string {
-  return `${parts.reactants.join('.')}>${parts.agents.join('.')}>${parts.products.join('.')}`;
+  let offset = 0;
+  const next = { '&': 0, o: 0 };
+  // (the fields in the order first met; one a: field for every absolute centre)
+  const fields: { name: string; ids: number[] }[] = [];
+  const side = (list: string[]) => list.map((t) => {
+    const cx = cxSmiles(t);
+    const smiles = cx ? cx.smiles : t.trim();
+    if (cx) {
+      // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
+      const own = new Map<string, string>();
+      let cur: number[] | null = null;
+      for (const tok of cx.extras.split(',')) {
+        const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
+        if (f) {
+          let name = 'a';
+          if (f[1] !== 'a') {
+            const kind = f[1][0] as '&' | 'o';
+            if (!own.has(f[1])) own.set(f[1], `${kind}${++next[kind]}`);
+            name = own.get(f[1])!;
+          }
+          let field = fields.find((x) => x.name === name);
+          if (!field) fields.push(field = { name, ids: [] });
+          cur = field.ids;
+          cur.push(+f[2] + offset);
+        } else if (cur && /^\d+$/.test(tok)) cur.push(+tok + offset);
+        else cur = null;
+      }
+    }
+    offset += smilesAtomCount(smiles);
+    return smiles;
+  }).join('.');
+  const r = side(parts.reactants), a = side(parts.agents), p = side(parts.products);
+  return `${r}>${a}>${p}${fields.length ? ` |${fields.map((x) => `${x.name}:${x.ids.join(',')}`).join(',')}|` : ''}`;
 }
 
 /** Is this text an RXN file? */

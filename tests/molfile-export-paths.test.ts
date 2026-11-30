@@ -59,7 +59,7 @@ describe('a crossed (either) double bond', () => {
 
   it('comes back crossed when the file is opened again, and stays so through an SD file', () => {
     const { doc } = crossedButene();
-    const back = sceneToDoc(readScene('mol', writeMolFile(doc).text)!, doc.style).doc;
+    const back = sceneToDoc(readScene('mol', writeMolFile(doc).text)!, doc.style, null, { fromFile: true }).doc;
     expect([...back.bonds.values()].find((b) => b.order === 2)?.display).toBe('wavy');
     const sdf = writeSdfFile(doc).text;
     expect(v2000Bonds(sdf).find((b) => b[2] === 2)![3]).toBe(3);
@@ -144,13 +144,12 @@ describe('hapto bonds in a file (ferrocene)', () => {
     }
   });
 
-  it('carry none of the engine\'s Fe²⁺ and C⁻ charges into the file, the rings kept as drawn', () => {
+  it('carry none of the engine\'s Fe²⁺ and C⁻ charges into the file', () => {
     const doc = ferrocene();
     const text = writeMolFile(doc).text;
     expect(text).not.toMatch(/CHG=/);
-    // (the rings as drawn, with aromatic bonds, type 4, each carbon CH; no valence needed)
-    expect(text.match(/^M {2}V30 \d+ 4 \d+ \d+$/gm)).toHaveLength(10);
-    expect(text).not.toMatch(/VAL=/);
+    // (each ring Kekulé, its one carbon without a double bond written with its valence, 3: CH, not CH2)
+    expect(text.match(/^M {2}V30 \d+ C .* VAL=3$/gm)).toHaveLength(2);
     // the engine still gets the charged form, so the formula is Fe(C5H5)2
     expect(toMolfile(doc, doc.atoms.keys()).molblock).toMatch(/^M {2}CHG/m);
   });

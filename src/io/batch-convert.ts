@@ -57,7 +57,8 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
 /** The lines of a SMILES file: the SMILES, then an optional name after a space or tab. */
 export function splitSmilesList(text: string): { name: string; smiles: string }[] {
   return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
-    .map((l) => { const m = /^(\S+)(?:\s+(.*))?$/.exec(l)!; return { smiles: m[1], name: (m[2] ?? '').trim() }; })
+    // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
+    .map((l) => { const m = /^(\S+)(?:\s+(\|[^|]*\|))?(?:\s+(.*))?$/.exec(l)!; return { smiles: m[2] ? `${m[1]} ${m[2]}` : m[1], name: (m[3] ?? '').trim() }; })
     .filter((x) => !/^smiles$/i.test(x.smiles));
 }
 
@@ -100,17 +101,17 @@ export async function freeBatchName(stem: string, ext: string, used: Set<string>
 const stemOf = (file: string) => file.replace(/\.[^.\\/]+$/, '');
 const extensionOf = (file: string) => /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
 
-function molDoc(molblock: string, style: DocStyle): Doc | null {
-  return sceneDoc('x.mol', molblock, style);
+function molDoc(molblock: string, style: DocStyle, fromFile = false): Doc | null {
+  return sceneDoc('x.mol', molblock, style, fromFile);
 }
 
 /** A molfile (V2000 or V3000), RXN, Marvin, Ketcher, CML or ChemDoodle file as a drawing, or null. */
-function sceneDoc(file: string, text: string, style: DocStyle): Doc | null {
+function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true): Doc | null {
   const fmt = chemFormatOf(file, text);
   const scene = fmt ? readScene(fmt, text) : null;
   if (!scene) return null;
   try {
-    const d = sceneToDoc(scene, style).doc;
+    const d = sceneToDoc(scene, style, null, { fromFile }).doc;
     return d.atoms.size ? d : null;
   } catch {
     return null;
@@ -131,7 +132,7 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) { const d = sceneDoc(file, text(), deps.style); if (d) items.push({ name: stem, doc: d }); else failed++; }
   else if (ext === 'sdf' || ext === 'sd') {
     splitSdf(text()).forEach((r, i) => {
-      const d = molDoc(r.molblock, deps.style);
+      const d = molDoc(r.molblock, deps.style, true);
       if (d) items.push({ name: r.name || `${stem}_${i + 1}`, doc: d }); else failed++;
     });
   } else if (ext === 'smi' || ext === 'smiles') {

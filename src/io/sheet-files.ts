@@ -186,7 +186,8 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle): { bo
     s.setColWidth(0, 160);
     recs.forEach((rec, i) => {
       const r = i + 1;
-      const contents = molblockContents(rec.molblock, st);
+      // (an SD file's record: a real file, so its crossed double bonds stay crossed)
+      const contents = molblockContents(rec.molblock, st, { fromFile: true });
       // (the record itself is kept with the drawing, to be written back while it is unchanged)
       if (contents) { if (contents.atoms.length) s.setStructure(r, 0, contents, { molblock: rec.molblock, print: structurePrint(contents) }); }
       else failed++;
@@ -206,11 +207,11 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle): { bo
 }
 
 /** A molfile (V2000 or V3000) drawn in a style, through the same reader as File > Open (null when it can't be read). */
-export function molblockContents(molblock: string, style: DocStyle): Contents | null {
+export function molblockContents(molblock: string, style: DocStyle, opts: { fromFile?: boolean } = {}): Contents | null {
   const d = new Doc();
   d.style = { ...style };
   try {
-    d.bulk(() => { addMolfile(d, molblock, 0, 0); });
+    d.bulk(() => { addMolfile(d, molblock, 0, 0, opts); });
   } catch {
     return null;
   }

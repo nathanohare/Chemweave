@@ -734,7 +734,7 @@ export class Workspace {
     const scene = readScene(fmt, text);
     if (!scene) throw new Error(`it isn't a ${FORMAT_NAMES[fmt]} Chemweave can read`);
     const style = this.hooks.newStyle?.('drawing') ?? new Doc().style;
-    const { doc, stats } = sceneToDoc(scene, style, this.hooks.newPage?.() ?? null);
+    const { doc, stats } = sceneToDoc(scene, style, this.hooks.newPage?.() ?? null, { fromFile: true });
     const spare = this.spare();
     const t = this.makeTab('drawing', name, ref);
     t.stash = doc;
