@@ -267,6 +267,24 @@ describe('#224 Word formatting kept through a round trip', () => {
     expect(doc.runs.find((r) => r.text.includes('struck'))?.strike).toBe(true);
   });
 
+  it('takes off a style\'s double strikethrough where a run turns it off, and only that', async () => {
+    // ECMA-376 Part 1, 17.3.2.9 (w:dstrike) with 17.7.3 (style hierarchy): a run's own val="0" turns
+    // off the double strikethrough its paragraph style gives; a style's single one (17.3.2.37) stays
+    const styles = '<w:style w:type="paragraph" w:styleId="Dbl"><w:name w:val="Dbl"/><w:rPr><w:dstrike/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="One"><w:name w:val="One"/><w:rPr><w:strike/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="DblOff"><w:name w:val="DblOff"/><w:basedOn w:val="Dbl"/><w:rPr><w:dstrike w:val="0"/></w:rPr></w:style>';
+    const body = '<w:p><w:pPr><w:pStyle w:val="Dbl"/></w:pPr><w:r><w:rPr><w:dstrike w:val="0"/></w:rPr><w:t>plain</w:t></w:r><w:r><w:t>double</w:t></w:r></w:p>' +
+      '<w:p><w:pPr><w:pStyle w:val="One"/></w:pPr><w:r><w:rPr><w:dstrike w:val="0"/></w:rPr><w:t>single</w:t></w:r></w:p>' +
+      '<w:p><w:pPr><w:pStyle w:val="DblOff"/></w:pPr><w:r><w:t>based</w:t></w:r></w:p>';
+    const { doc } = await readDocx(wordFile(body, styles));
+    const run = (t: string) => doc.runs.find((r) => r.text.includes(t))!;
+    expect(run('plain').strike).toBeFalsy();
+    expect(run('double')).toMatchObject({ strike: true, dstrike: true });
+    expect(run('single').strike).toBe(true);
+    expect(run('single').dstrike).toBeFalsy();
+    expect(run('based').strike).toBeFalsy();
+  });
+
   it('keeps a password spin count of 0', async () => {
     // ECMA-376 Part 1, 17.15.1.29 documentProtection: w:cryptSpinCount is a count of hash iterations, 0 among them
     const settings = `<?xml version="1.0"?><w:settings ${W}><w:documentProtection w:edit="readOnly" w:enforcement="1" w:cryptProviderType="rsaAES" w:cryptAlgorithmClass="hash" w:cryptAlgorithmType="typeAny" w:cryptAlgorithmSid="14" w:cryptSpinCount="0" w:hash="aGFzaA==" w:salt="c2FsdA=="/></w:settings>`;

@@ -262,6 +262,21 @@ function noKernOf(r: RProps): true | undefined {
 /** An on/off attribute that is there and on. */
 const yes = (v: string | null): boolean => v !== null && /^(1|true|on)$/i.test(v);
 const merge = <T extends object>(...xs: (T | undefined)[]): T => Object.assign({}, ...xs.filter(Boolean)) as T;
+/**
+ * Run properties over the ones they are based on (a style's, the paragraph's…), the later winning.
+ * A double strikethrough turned off (dstrike false, with no strikethrough of its own) takes off the
+ * double one it is over, and leaves a single one (ECMA-376 Part 1, 17.3.2.9 and 17.3.2.37).
+ */
+function mergeR(...xs: (RProps | undefined)[]): RProps {
+  const out: RProps = {};
+  for (const x of xs) {
+    if (!x) continue;
+    const had = out.dstrike;
+    Object.assign(out, x);
+    if (x.dstrike === false && x.strike === undefined && had) { out.strike = false; out.dstrike = undefined; }
+  }
+  return out;
+}
 const round = (v: number, k = 100) => Math.round(v * k) / k;
 /** A table's gridSpan or gridBefore: Word allows 63 columns, so a damaged count is held to that. */
 const gridCount = (v: string | null, least: number): number => Math.min(63, Math.max(least, Math.trunc(Number(v ?? least)) || least));
@@ -627,8 +642,11 @@ class DocxReader {
         }
         // (one of the two is on at a time, 17.3.2.9: the later one read wins)
         case 'strike': out.strike = this.on(c); out.dstrike = undefined; break;
-        // (turned off, it takes off only a double strikethrough: a single one beside it stays)
-        case 'dstrike': if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { out.strike = false; out.dstrike = undefined; } break;
+        // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
+        // it is over, from a style, is taken off when the two are put together: mergeR)
+        case 'dstrike':
+          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { out.strike = false; out.dstrike = undefined; } else if (out.strike === undefined) out.dstrike = false;
+          break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
         // character spacing (twentieths of a point) and kerning taken off
@@ -841,7 +859,7 @@ class DocxReader {
       seen.add(s.id);
       list.unshift(s);
     }
-    return { p: mergeP(...list.map((s) => s.p)), r: merge<RProps>(...list.map((s) => s.r)) };
+    return { p: mergeP(...list.map((s) => s.p)), r: mergeR(...list.map((s) => s.r)) };
   }
 
   /** Character styles kept as styles here, met in the text. */
@@ -1388,7 +1406,7 @@ class DocxReader {
     this.manager ??= 'mendeley-cite';
     const id = this.nextId++;
     this.objects[id] = { kind: 'bib' };
-    const base = merge<RProps>(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
+    const base = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ps = cleanPara({ section: this.takeBreak() });
     this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
     return id;
@@ -1624,8 +1642,8 @@ class DocxReader {
     // a table cell's: its table style's settings come after the document's defaults, before the paragraph style (ECMA-376 part 1, 17.7.2)
     const tbl = this.cellLook;
     const p = mergeP(this.docDefaults.p, tbl?.p, ch.p, direct);
-    const base = merge<RProps>(this.docDefaults.r, tbl?.r, ch.r);
-    const mark = merge<RProps>(base, this.readRPr(kid(pPr, 'rPr')));
+    const base = mergeR(this.docDefaults.r, tbl?.r, ch.r);
+    const mark = mergeR(base, this.readRPr(kid(pPr, 'rPr')));
     return { style, p, direct, base, mark };
   }
 
@@ -1855,7 +1873,7 @@ class DocxReader {
     return rt.cleanStyle({
       font: r.font ?? WORD_FONT, size: r.size ?? WORD_SIZE, bold: r.bold, italic: r.italic, underline: r.underline,
       ukind: r.underline ? r.ukind : undefined, ucolor: r.underline ? r.ucolor : undefined,
-      strike: r.strike, dstrike: r.strike ? r.dstrike : undefined, smallCaps: r.smallCaps, allCaps: r.allCaps, cstyle: r.cstyle,
+      strike: r.strike, dstrike: r.strike && r.dstrike ? true : undefined, smallCaps: r.smallCaps, allCaps: r.allCaps, cstyle: r.cstyle,
       spacing: r.spacing, noKern: noKernOf(r), kernAt: r.kern && r.kern > 1 ? r.kern : undefined, noFill: r.noFill, transparency: r.transparency, outline: r.outline, outlineW: r.outlineW, shadow: r.shadow, wfx: r.wfx, wrx: r.wrx,
       lang: r.lang && r.lang.toLowerCase() !== (this.docDefaults.r.lang ?? 'en-US').toLowerCase() ? r.lang : undefined, noProof: r.noProof, raise: r.raise || undefined,
       color: r.color ?? undefined, highlight: r.highlight ?? undefined, formula: formula || undefined,
@@ -2145,7 +2163,7 @@ class DocxReader {
         case 'sdt': {
           // a Mendeley Cite citation: its content control's tag holds the citation
           const m = !ctx.cell && !this.swallowing() ? readMendeleyTag(this.sdtTag(el)) : null;
-          const mid = m ? this.managedCite(m, ctx, merge<RProps>(ctx.base, this.readRPr(kid(kid(el, 'sdtContent'), 'r', 'rPr')))) : null;
+          const mid = m ? this.managedCite(m, ctx, mergeR(ctx.base, this.readRPr(kid(kid(el, 'sdtContent'), 'r', 'rPr')))) : null;
           if (mid !== null) {
             if (this.keepBib) this.keepCite(mid, runsText(kid(el, 'sdtContent')));
             break;
@@ -2192,10 +2210,10 @@ class DocxReader {
   }
 
   private run(el: Element, ctx: Ctx): void {
-    const r = merge<RProps>(ctx.base, this.readRPr(kid(el, 'rPr')));
+    const r = mergeR(ctx.base, this.readRPr(kid(el, 'rPr')));
     // a tracked formatting change: how the run looked before
     const change = kid(kid(el, 'rPr'), 'rPrChange');
-    this.fmt = change ? fmtText({ author: this.a(change, 'author') ?? '', date: this.a(change, 'date') ?? '', old: this.runStyle(merge<RProps>(ctx.base, this.readRPr(kid(change, 'rPr')))) }) : undefined;
+    this.fmt = change ? fmtText({ author: this.a(change, 'author') ?? '', date: this.a(change, 'date') ?? '', old: this.runStyle(mergeR(ctx.base, this.readRPr(kid(change, 'rPr')))) }) : undefined;
     try { this.runKids(el, ctx, r); } finally { this.fmt = undefined; }
   }
 
@@ -2401,14 +2419,14 @@ class DocxReader {
       if (el.localName !== 'r') continue;
       const ks = kids(el);
       if (el !== own && ks.some((k) => k.localName === 'fldChar')) return undefined;
-      if (ks.some((k) => k.localName === 't')) return merge<RProps>(ctx.base, this.readRPr(kid(el, 'rPr')));
+      if (ks.some((k) => k.localName === 't')) return mergeR(ctx.base, this.readRPr(kid(el, 'rPr')));
     }
     return undefined;
   }
 
   private simpleField(el: Element, ctx: Ctx): void {
     const firstRun = kid(el, 'r');
-    const props = merge<RProps>(ctx.base, this.readRPr(kid(firstRun, 'rPr')));
+    const props = mergeR(ctx.base, this.readRPr(kid(firstRun, 'rPr')));
     const f: Field = { instr: this.a(el, 'instr') ?? '', phase: 'result', swallow: false, text: '', props, done: false };
     this.fields.push(f);
     this.startField(f, ctx, el);
@@ -3213,7 +3231,7 @@ class DocxReader {
     }
     const jc = JUSTIFY[this.a(kid(tblPr, 'jc')) ?? 'left'] ?? 'left';
     const contents = this.deps.tableDrawing?.(final, this.drawingStyle) ?? this.tableDrawing(final);
-    const normal = merge<RProps>(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
+    const normal = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ctx: Ctx = { base: normal, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
     this.emitObject(ctx, { kind: 'drawing', contents }, normal);
     const np = mergeP(this.docDefaults.p, this.chain('paragraph', this.defaultPara).p);
@@ -3451,7 +3469,7 @@ class DocxReader {
     const direct = styleId && !linesOnly ? {} : readBorders(kid(tblPr, 'tblBorders'), this.a.bind(this));
     Object.assign(table, keepDirectBorders(table, direct, own, this.tableStyles));
     const jc = JUSTIFY[this.a(kid(tblPr, 'jc')) ?? 'left'] ?? 'left';
-    const normal = merge<RProps>(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
+    const normal = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ctx: Ctx = { base: normal, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
     this.emitObject(ctx, { kind: 'table', table }, normal);
     this.used.add(this.defaultPara);
@@ -3744,7 +3762,7 @@ class DocxReader {
         const { base } = this.paraProps(pPr);
         for (const r of Array.from(p.getElementsByTagNameNS(this.W, 'r'))) {
           if (!kid(r, 't')) continue;
-          const own = merge<RProps>(base, this.readRPr(kid(r, 'rPr')));
+          const own = mergeR(base, this.readRPr(kid(r, 'rPr')));
           const size = own.size ?? WORD_SIZE;
           if ((own.font ?? WORD_FONT) !== zoneLook.font || (Math.abs(size - zoneLook.size) > 0.25 && Math.abs(size - zoneLook.normal) > 0.25) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base')) { rich = true; break; }
         }
@@ -3843,7 +3861,7 @@ class DocxReader {
     const linked = lk && this.wstyles.has(`character:${lk}`) ? lk : undefined;
     const ch = this.chain('paragraph', wordId);
     const p = mergeP(this.docDefaults.p, ch.p);
-    const r = merge<RProps>(this.docDefaults.r, ch.r);
+    const r = mergeR(this.docDefaults.r, ch.r);
     const size = r.size ?? WORD_SIZE;
     const dflt = defaultStyles()[ours];
     const next = ws?.next ? this.idMap.get(ws.next) : undefined;
@@ -3967,7 +3985,7 @@ class DocxReader {
     collect(this.objects, 0);
     collect(hf, 0);
     for (const [wordId, ours] of this.idMap) if (styles[ours] && !BUILT_IN_IDS[ours] && !inText.has(ours) && this.ownStyle(wordId, ours, styles.Normal)) delete styles[ours];
-    if (!out.length) out.push({ ps: {}, runs: [], mark: this.runStyle(merge<RProps>(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r)), style: 'Normal', contextual: false });
+    if (!out.length) out.push({ ps: {}, runs: [], mark: this.runStyle(mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r)), style: 'Normal', contextual: false });
     const runs: TextRun[] = [];
     out.forEach((p, i) => {
       if (i > 0) runs.push({ ...out[i - 1].mark, ...(out[i - 1].markRev ? { rev: out[i - 1].markRev } : {}), text: '\n' });
