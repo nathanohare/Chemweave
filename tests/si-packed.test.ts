@@ -118,6 +118,22 @@ describe('working copies found at start', () => {
   });
 });
 
+describe('working copies with no project folder and no note', () => {
+  const DAY = 24 * 3600 * 1000, NOW = Date.UTC(2026, 10, 30);
+  const none = (modified: number) => ({ working: '/w/1', modified, mine: false, root: '' });
+  it('are deleted once their folder is more than 14 days old, so they are not kept forever', () => {
+    expect(recoveryAction(none(NOW - 15 * DAY), null, new Set(), NOW)).toBe('discard');
+  });
+  it('are kept while newer, or when the folder\'s time isn\'t known', () => {
+    expect(recoveryAction(none(NOW - 13 * DAY), null, new Set(), NOW)).toBe('skip');
+    expect(recoveryAction(none(0), null, new Set(), NOW)).toBe('skip');
+  });
+  it('never deletes one whose note says it has unsaved changes, however old', () => {
+    const src = { file: '/me/a.chemsi', title: 'A', opened: '', unsaved: true, stamp: null, root: '' };
+    expect(recoveryAction(none(NOW - 400 * DAY), src, new Set(), NOW)).toBe('skip');
+  });
+});
+
 describe('snapshots of a project file', () => {
   it('go beside the file, not into it', async () => {
     const { setSnapshotFolder } = await import('../src/si/snapshot-docx');
