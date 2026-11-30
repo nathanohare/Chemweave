@@ -1,0 +1,6 @@
+Fixed: Chemistry ▸ Expand Generic Structure: with "The R-Group Table's compounds" chosen, the R boxes are dimmed and can't be typed in, since the table's rows are what get drawn.
+Fixed: Chemistry ▸ R-Group Table and Expand Generic Structure: the compounds typed for one set of R groups are offered again only for the same R groups by name (R1 and R2), not for any other structure that happens to have as many R groups.
+Fixed: Analysis: a bracket labeled with a number (a repeat of 3, say) now stands for the structure repeated that many times in everything the panel shows, so the name, SMILES, CAS number and NMR match the formula and mass instead of describing the single unit. A repeat that can't be drawn out (more than 2,000 atoms, or more than two bonds crossing a bracket) shows its formula and mass only.
+Fixed: Chemistry ▸ Attach Descriptors: the formula and masses now include the counterion in a text box grouped with the structure and the numbered repeats, as the Analysis panel does.
+Fixed: Settings ▸ Analysis: resetting the rows keeps a row for each lab calculation you added, and a saved settings file can no longer add a row or line named after a built-in word such as constructor.
+Fixed: Settings ▸ Analysis: adding a 21st lab calculation now says that 20 is the most kept, instead of letting you fill it in and then quietly dropping it.
