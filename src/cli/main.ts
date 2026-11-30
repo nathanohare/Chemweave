@@ -109,7 +109,7 @@ async function convert(files: string[], o: Opts): Promise<number> {
   for (const file of files) {
     if (!(await exists(file))) { log(`${file}: not found.`); problems++; continue; }
     try {
-      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used, png: o.png });
+      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used, png: o.png, inputs: files });
       for (const w of r.wrote) log(`Wrote ${w}`);
       for (const n of r.notes) log(`  Note: ${n}`);
       for (const p of r.problems) log(p.replace(/ \(ask to overwrite to replace it\)\.$/, ' (use --force to replace it).'));

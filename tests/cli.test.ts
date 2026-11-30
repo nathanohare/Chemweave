@@ -8,7 +8,7 @@
 // WPYMKLBDIGXBTP-UHFFFAOYSA-N.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, mkdirSync, linkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drawingOfMany, readDrawings, writeDrawing, structures, formatOfName, smilesLines, readStructureText } from '../src/cli/ops';
@@ -202,6 +202,29 @@ describe('MCP server', () => {
     const before = readFileSync(mol, 'utf8');
     const r = await call(11, 'convert_file', { input: mol, output: mol, overwrite: true }) as any;
     expect(r.result.isError).toBe(true);
+    expect(readFileSync(mol, 'utf8')).toBe(before);
+  });
+
+  it('never writes over a file read later in the same run, even with --force', async () => {
+    const sub = join(dir, 'later');
+    mkdirSync(sub);
+    const mol = join(sub, 'sample.mol');
+    const sdf = join(sub, 'sample.sdf');
+    writeFileSync(mol, (await writeDrawing(await drawingOfMany([{ text: ASPIRIN }], 'first'), 'mol')).data);
+    writeFileSync(sdf, (await writeDrawing(await drawingOfMany([{ text: 'O=C(O)c1ccccc1' }], 'second'), 'sdf')).data);
+    const before = readFileSync(sdf, 'utf8');
+    // (sample.mol would be written as sample.sdf, the second input, before that is read)
+    expect(await run(['convert', mol, sdf, '--to', 'sdf', '--force'])).toBe(1);
+    expect(readFileSync(sdf, 'utf8')).toBe(before);
+  });
+
+  it('never writes over the file being read by another name (a hard link)', async () => {
+    const mol = join(dir, 'linked.mol');
+    const other = join(dir, 'linked-copy.sdf');
+    writeFileSync(mol, (await writeDrawing(await drawingOfMany([{ text: ASPIRIN }], 'linked'), 'mol')).data);
+    linkSync(mol, other);
+    const before = readFileSync(mol, 'utf8');
+    expect(await run(['convert', mol, '-o', other, '--to', 'sdf', '--force'])).toBe(1);
     expect(readFileSync(mol, 'utf8')).toBe(before);
   });
 });

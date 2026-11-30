@@ -2,7 +2,7 @@
 // asked, never over the file being read (even when asked), each output name used once per run,
 // and the same rules for converting a file wherever the request came from.
 
-import { readFile, writeFile, mkdir, realpath } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { uniqueName } from '../io/batch-convert';
 import { readDrawings, unreadNote, writeAll, writeDrawing, formatOfName, safeStem, type OutFormat, type Drawing } from './ops';
@@ -19,14 +19,20 @@ async function real(path: string): Promise<string> {
   return process.platform === 'win32' || process.platform === 'darwin' ? r.toLowerCase() : r;
 }
 
+/** Whether two paths name one file: the same file on disk (so a hard link counts), or, when either isn't there, the same real path. */
+async function sameFile(a: string, b: string): Promise<boolean> {
+  const [sa, sb] = await Promise.all([stat(a).catch(() => null), stat(b).catch(() => null)]);
+  if (sa && sb) return sa.dev === sb.dev && sa.ino === sb.ino && (sa.ino !== 0 || (await real(a)) === (await real(b)));
+  return (await real(a)) === (await real(b));
+}
+
 /**
- * Write a file, making its folder. Refuses to write over any of `inputs` (the files being read),
+ * Write a file, making its folder. Refuses to write over any of `inputs` (the files being read in this run, by any name),
  * and over any other file already there unless `overwrite`: the check and the write are one step
  * (the "wx" flag), so a file made in between is not replaced either.
  */
 export async function writeNew(path: string, data: Uint8Array | string, o: { overwrite: boolean; inputs: string[] }): Promise<void> {
-  const target = await real(path);
-  for (const i of o.inputs) if ((await real(i)) === target) throw new Error(`${path} is the file being read; write to another file.`);
+  for (const i of o.inputs) if (await sameFile(i, path)) throw new Error(`${path} is the file being read; write to another file.`);
   await mkdir(dirname(resolve(path)), { recursive: true });
   try {
     await writeFile(path, data, { flag: o.overwrite ? 'w' : 'wx' });
@@ -50,8 +56,9 @@ export interface Converted { wrote: string[]; notes: string[]; problems: string[
  * an sdf or smi file). Otherwise one file is written in `outDir` (or beside the input) named
  * after it, or, for several structures in a format that holds one drawing, one file per structure.
  * `used` holds the names written so far in this run in each folder, so two inputs named alike don't share one.
+ * `inputs`: every file this run reads, so none is written over before it is read (`input` is always kept).
  */
-export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; png?: PngOptions }): Promise<Converted> {
+export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; png?: PngOptions; inputs?: readonly string[] }): Promise<Converted> {
   const { drawings, unread } = await readDrawings(input, new Uint8Array(await readFile(input)));
   const out: Converted = { wrote: [], notes: [], problems: [] };
   const left = unreadNote(input, unread);
@@ -60,7 +67,7 @@ export async function convertFile(input: string, o: { format: OutFormat; output?
   const save = async (path: string, ds: Drawing[], one?: Drawing) => {
     try {
       const w = one ? await writeDrawing(one, o.format, o.png) : await writeAll(ds, o.format, o.png);
-      await writeNew(path, w.data, { overwrite: o.overwrite, inputs: [input] });
+      await writeNew(path, w.data, { overwrite: o.overwrite, inputs: [input, ...(o.inputs ?? [])] });
       out.wrote.push(path);
       out.notes.push(...w.notes.map((n) => `${path}: ${n}`), ...extensionNote(path, o.format));
     } catch (e) {
