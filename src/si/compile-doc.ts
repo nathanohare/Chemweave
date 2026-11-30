@@ -814,7 +814,8 @@ class Compiler {
       table: { ...shape, rows: cells, size: 10 },
     };
     const obj = this.b.table(table, this.full({ align: align ?? 'center' }));
-    if (owner) this.tables.push({ obj, folder: owner.folder, id });
+    // (a General Information table has no section whose page sets its widths: no border to drag in the Preview)
+    if (owner && owner.folder !== 'front') this.tables.push({ obj, folder: owner.folder, id });
     // (fitting its text: its columns AutoFit to Contents once the whole document is made, the typed ones kept)
     // (the typed widths as the table prints them: shrunk to the text with SI Assistant's fit_width)
     const typed = columnWidthsCm(data, nCols).map((w, k) => (w === null ? null : shape.cols[k] ?? w * PT_PER_CM));

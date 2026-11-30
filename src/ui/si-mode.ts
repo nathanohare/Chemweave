@@ -26,7 +26,7 @@ import type { CommentThread } from '../document/comments';
 import { freshBarrier, neighbourPage, pushBarrier, wheelPixels } from '../si/page-barrier';
 import { pageOf, pageSettings, storeHyphenation, storeWatermark } from '../si/page-setup';
 import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from './doc-tables-ui';
-import { PT_PER_CM, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
+import { PT_PER_CM, moveColumnBorder, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
 import { parseLength } from './doc-panel';
 import { siPreviewPrefs } from './mode-prefs';
 import { compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
@@ -2941,12 +2941,7 @@ export class SiMode {
     if (p.readOnly) {
       out.classList.add('si-read-only');
       this.lockAll(out);
-      // (parts of a page drawn a moment later, a scheme's boxes or a table's cells, are locked as they come)
-      this.readOnlyWatch ??= new MutationObserver((records) => {
-        if (!this.project?.readOnly) return;
-        for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) this.lockAll(n);
-      });
-      this.readOnlyWatch.observe(this.page, { childList: true, subtree: true });
+      this.watchReadOnly();
     }
     this.mentionTip.hide();
     // (a page drawn again after a change made in one of its boxes (Tab out of an ID, a tick): the box the keys had moved on to keeps them, and
@@ -4698,18 +4693,22 @@ export class SiMode {
    * double-clicked (that column fits its text again): the table's file changed, as one step of
    * Undo, the SI page drawn again with it. A change that changes nothing makes no step.
    */
-  private async resizeColumns(p: SiProject, ref: SiTableRef, change: { widths: number[] } | { fit: number }): Promise<void> {
+  private async resizeColumns(p: SiProject, ref: SiTableRef, change: { widths: number[]; shift?: { col: number; by: number } } | { fit: number }): Promise<void> {
     if (p !== this.project) return;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     const s = p.sections.find((x) => x.folder === ref.folder);
     if (!s) { this.host.flash('This table can’t be resized here: change its column widths on its section’s page (Table Layout ▸ Width).'); return; }
     // (what is being typed in the table on the SI page is saved first, then read back with the new widths)
     await this.commitAll();
+    // (another project's tab shown meanwhile: this change is not made under that one's Undo and queue)
+    if (p !== this.project) return;
     const apply = (t: Json): void => {
-      if ('widths' in change) setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM));
+      // (the border's move on the table as it is now: a drag made before the Preview was drawn from the one before leaves that one's widths)
+      if ('widths' in change) { if (change.shift) { const { col, by } = change.shift; const shown = change.widths.slice(); shown[col] -= by; if (col + 1 < shown.length) shown[col + 1] += by; moveColumnBorder(t, shown, col, by); } else setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM)); }
       else setColumnWidthCm(t, change.fit, null, this.tableTextWidth(s));
     };
     const now = await p.readTable(s, ref.id);
+    if (p !== this.project) return;
     if (now) {
       const was = JSON.stringify(now);
       apply(now);
@@ -6082,6 +6081,19 @@ export class SiMode {
     this.lockFields(this.page);
     this.page.querySelector('.si-sheet')?.classList.add('si-read-only');
     this.lockAll(this.page);
+    // (a page drawn before the project became read-only: its cover page's buttons, and the lock on what is drawn a moment later, as renderPage makes them)
+    if (this.front?.el.isConnected) for (const x of this.front.el.querySelectorAll<HTMLButtonElement>('button')) x.disabled = true;
+    this.watchReadOnly();
+  }
+
+  /** Parts of a page drawn a moment later, a scheme's boxes or a table's cells, are locked as they come (a read-only project). */
+  private watchReadOnly(): void {
+    this.readOnlyWatch ??= new MutationObserver((records) => {
+      if (!this.project?.readOnly) return;
+      for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) this.lockAll(n);
+    });
+    this.readOnlyWatch.disconnect();
+    this.readOnlyWatch.observe(this.page, { childList: true, subtree: true });
   }
 
   /** Locks what is added to the page of a project open read-only (renderPage). */
@@ -6096,7 +6108,12 @@ export class SiMode {
       if (x instanceof HTMLTextAreaElement || (x instanceof HTMLInputElement && typed.has(x.getAttribute('type') ?? ''))) x.readOnly = true;
       else x.disabled = true;
     }
-    for (const x of [root, ...root.querySelectorAll<HTMLElement>('.si-rich, [contenteditable="true"]')]) if (x.matches('.si-rich, [contenteditable="true"]')) x.contentEditable = 'false';
+    for (const x of [root, ...root.querySelectorAll<HTMLElement>('.si-rich, [contenteditable="true"]')]) {
+      if (!x.matches('.si-rich, [contenteditable="true"]')) continue;
+      x.contentEditable = 'false';
+      // (a box that can be focused is one the ribbon's Copy and Select All know of: its text is read and copied)
+      if (x.matches('.si-rich') && !x.hasAttribute('tabindex')) x.tabIndex = 0;
+    }
   }
 
   /**
@@ -6122,7 +6139,12 @@ export class SiMode {
   /** A read-only project's fields can be read and copied, not changed. */
   private lockFields(root: HTMLElement): void {
     if (!this.project?.readOnly) return;
-    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-gp input, .si-gp button:not(.si-gp-view), .si-spectra-row input, .si-spectra-row select, .si-iddlg input, .si-iddlg button, .si-fielddlg input, .si-fielddlg button')) x.disabled = true;
+    // (text boxes read-only, not disabled: their text can still be selected and copied)
+    const typed = new Set(['text', 'search', 'number', 'email', 'url', 'tel', '']);
+    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-gp input, .si-gp button:not(.si-gp-view), .si-spectra-row input, .si-spectra-row select, .si-iddlg input, .si-iddlg button, .si-fielddlg input, .si-fielddlg button')) {
+      if (x instanceof HTMLInputElement && typed.has(x.getAttribute('type') ?? '')) x.readOnly = true;
+      else x.disabled = true;
+    }
     for (const x of root.querySelectorAll<HTMLElement>('.si-fields .si-rich, .si-gp .si-rich')) x.contentEditable = 'false';
   }
 
@@ -6754,7 +6776,9 @@ export class SiMode {
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
   private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
-    'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse']);
+    'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
+    // (only take the person to a page or to the project's settings, which show read-only)
+    'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
 
   private async command(cmd: string): Promise<void> {
     const p = this.project;
@@ -7134,7 +7158,12 @@ export class SiMode {
       return;
     }
     if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
-    if (cmd === 'select-all') { document.execCommand('selectAll'); return; }
+    if (cmd === 'select-all') {
+      // (a box that can't be typed in, a read-only project's: its own text, as the browser selects the whole page there)
+      const box = this.typing;
+      if (box?.contentEditable === 'false') { const r = document.createRange(); r.selectNodeContents(box); const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(r); } else document.execCommand('selectAll');
+      return;
+    }
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
     const got = await this.clipboardRich();

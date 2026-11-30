@@ -35,27 +35,33 @@ export function entryPath(name: string): string | null {
 export function unpackToMemory(bytes: Uint8Array, name: string, where = name, limits: { entries?: number; bytes?: number } = {}): MemoryFolder {
   const maxEntries = limits.entries ?? MAX_ENTRIES;
   const maxBytes = limits.bytes ?? MAX_UNPACKED;
+  // (the names and sizes the file says are read first, with nothing unpacked: one too big or with too many files is refused before any of it is inflated)
   let count = 0;
   let total = 0;
   let tooBig = false;
-  let files: Record<string, Uint8Array>;
   try {
-    files = unzipSync(bytes, {
+    unzipSync(bytes, {
       filter: (f) => {
         count += 1;
         if (entryPath(f.name) === null) return false;
         total += f.originalSize;
-        if (count > maxEntries || total > maxBytes) { tooBig = true; return false; }
-        return true;
+        if (total > maxBytes) tooBig = true;
+        return false;
       },
     });
+  } catch (e) {
+    throw new SiUnpackError(`${name} is not an SI project file (it could not be read as a zip: ${e instanceof Error ? e.message : String(e)}).`);
+  }
+  if (count > maxEntries) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
+  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app.`);
+  let files: Record<string, Uint8Array>;
+  try {
+    files = unzipSync(bytes, { filter: (f) => entryPath(f.name) !== null });
   } catch (e) {
     // (the browser couldn't find the memory for it)
     if (e instanceof RangeError) throw new SiUnpackError(`${name} is too big for the web version to hold. Open it in the desktop app.`);
     throw new SiUnpackError(`${name} is not an SI project file (it could not be read as a zip: ${e instanceof Error ? e.message : String(e)}).`);
   }
-  if (count > maxEntries) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
-  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app.`);
   // (names as paths, a backslash some zip programs write between folders read as "/"; a name twice keeps the later file)
   const byPath = new Map<string, Uint8Array>();
   for (const [k, v] of Object.entries(files)) { const p = entryPath(k); if (p !== null) byPath.set(p, v); }

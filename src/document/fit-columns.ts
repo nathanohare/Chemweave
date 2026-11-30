@@ -29,13 +29,23 @@ export function cellWidthRanges(lay: DocLayouter, t: DocText, tb: TableData, cac
     const look = looks[r]?.[c];
     const runs: TextRun[] = look ? cell.runs.map((x) => ({ ...x, bold: x.bold ?? look.bold, italic: x.italic ?? look.italic })) : cell.runs;
     const m = cellMargins(tb, r, c);
-    const key = cache ? JSON.stringify([runs.map((x) => (x.obj !== undefined ? { ...x, obj: fields.get(x.obj) ?? `#${x.obj}` } : x)), cell.paras ?? null, m.left + m.right, span]) : '';
+    // (a picture or drawing by its size: the object's number can name another picture the next time the SI is compiled)
+    const key = cache ? JSON.stringify([runs.map((x) => (x.obj !== undefined ? { ...x, obj: fields.get(x.obj) ?? objectKey(t, x.obj) } : x)), cell.paras ?? null, m.left + m.right, span]) : '';
     const kept = cache?.get(key);
     if (kept) return kept;
     const got: CellWidthRange = { ...measureCell(lay, t, runs, cell.paras, m.left + m.right), ...(span > 1 ? { span } : {}) };
     cache?.set(key, got);
     return got;
   }));
+}
+
+/** What decides how wide an object is in a cell: its kind and size (a picture's, a drawing's own scale and contents). */
+function objectKey(t: DocText, id: number): string {
+  const o = t.objects[id];
+  if (!o) return `#${id}`;
+  if (o.kind === 'picture') return `#${id}:picture:${o.w}x${o.h}:${o.scale ?? 1}:${JSON.stringify(o.crop ?? null)}:${JSON.stringify(o.look ?? null)}`;
+  if (o.kind === 'drawing') return `#${id}:drawing:${o.scale ?? 1}:${JSON.stringify(o.contents)}:${JSON.stringify(o.frame ?? null)}:${JSON.stringify(o.look ?? null)}`;
+  return `#${id}:${o.kind}`;
 }
 
 function measureCell(lay: DocLayouter, t: DocText, runs: TextRun[], paras: TableData['rows'][number][number]['paras'], margins: number): { min: number; max: number } {
@@ -46,10 +56,17 @@ function measureCell(lay: DocLayouter, t: DocText, runs: TextRun[], paras: Table
   // the pieces a line may break between, as the layout breaks a document's lines (after spaces
   // and hyphens, either side of a picture), each paragraph of the cell on its own
   const text = rt.plainText(runs);
+  // (a field, a citation or a cross-reference, is text in the line: the layout does not break either side of it)
+  const shown = new Set<number>();
+  let off = 0;
+  for (const r of runs) {
+    if (r.obj !== undefined) { const box = lay.cellCtx?.inline(r.obj); if (box && 'text' in box) for (let i = 0; i < r.text.length; i++) shown.add(off + i); }
+    off += r.text.length;
+  }
   let min = 0, from = 0;
   for (const line of text.split('\n')) {
     const around = new Set<number>();
-    for (let i = 0; i < line.length; i++) if (line[i] === OBJECT_CHAR) around.add(i);
+    for (let i = 0; i < line.length; i++) if (line[i] === OBJECT_CHAR && !shown.has(from + i)) around.add(i);
     let at = 0;
     for (const end of breakPoints(line, around, true)) {
       const piece = line.slice(at, end).replace(/\s+$/, '');
