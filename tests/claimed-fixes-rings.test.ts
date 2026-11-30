@@ -13,6 +13,8 @@ import { toMolfile } from '../src/chem/molfile';
 import { bondTo, chainFrom, chainPoints, fusedRing, fuseSide, placeRing, ringOnAtom } from '../src/chem/chemgeom';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import { fusions3d } from '../src/chem/fuse3d';
+import { attachRingFills, fillRings, refitRingFills } from '../src/chem/ring-fill';
+import { farPairs } from '../src/chem/untangle';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -216,6 +218,57 @@ describe('3-D ring fusion keeps valences', () => {
       for (const t of [out - 0.12, out + 0.12]) doc.addBond(a.id, doc.addAtom(a.x + L * Math.cos(t), a.y + L * Math.sin(t), 8).id);
     });
     for (const b of touching(doc, a.id)) expect(fusions3d(doc, templateById('chair')!, b) ?? []).toHaveLength(0);
+  });
+});
+
+describe('ring fills', () => {
+  it('fills a ring of more than eight atoms', () => {
+    // cyclododecane: one twelve-membered ring
+    const doc = new Doc();
+    doc.edit('r', () => ring(doc, Array(12).fill(6), Array(12).fill(1)));
+    const ids = doc.edit('Fill Rings', () => fillRings(doc, doc.bonds.keys()));
+    expect(ids).toHaveLength(1);
+    expect(doc.shapes.get(ids[0])!.ring).toHaveLength(12);
+  });
+
+  it('takes a fill off when a bond round its ring is erased', () => {
+    const doc = new Doc();
+    const ids = doc.edit('r', () => ring(doc, [6, 6, 6, 6, 6, 6], [2, 1, 2, 1, 2, 1]));
+    const [fill] = doc.edit('Fill Rings', () => fillRings(doc, doc.bonds.keys()));
+    doc.edit('Erase', () => { doc.removeBond(doc.bondBetween(ids[0], ids[1])!.id); refitRingFills(doc, new Map()); });
+    expect(doc.shapes.has(fill)).toBe(false);
+    // and one undo brings both back
+    doc.undo();
+    expect(doc.shapes.has(fill)).toBe(true);
+    expect(doc.bondBetween(ids[0], ids[1])).toBeTruthy();
+  });
+
+  it('does not tie a saved fill to atoms on its corners that are not bonded round', () => {
+    const doc = new Doc();
+    const pts = Array.from({ length: 6 }, (_, k) => ({ x: 14.4 * Math.cos(k * Math.PI / 3), y: 14.4 * Math.sin(k * Math.PI / 3) }));
+    let sid = 0;
+    doc.edit('a', () => {
+      for (const p of pts) doc.addAtom(p.x, p.y);
+      sid = doc.addShape({ kind: 'ring', poly: pts, x1: -14.4, y1: -14.4, x2: 14.4, y2: 14.4, filled: true }).id;
+      attachRingFills(doc);
+    });
+    expect(doc.shapes.get(sid)!.ring ?? []).toHaveLength(0);
+  });
+});
+
+describe('untangle keeps its pair list in proportion to the atoms', () => {
+  it('lists only nearby far pairs in a big ring system', () => {
+    // a ladder of 200 four-membered rings: 400 atoms, about 80,000 pairs in all
+    const n = 200;
+    const nbr: number[][] = Array.from({ length: 2 * n }, () => []);
+    const link = (a: number, b: number) => { nbr[a].push(b); nbr[b].push(a); };
+    for (let i = 0; i < n; i++) { link(i, n + i); if (i) { link(i - 1, i); link(n + i - 1, n + i); } }
+    const pairs = farPairs(nbr, new Set(nbr.keys()));
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(pairs.length).toBeLessThan(20000);
+    // a small system keeps every pair three or more bonds apart: a ring of ten has 10 × 7 / 2 − 10 = 25
+    const ten: number[][] = Array.from({ length: 10 }, (_, i) => [(i + 9) % 10, (i + 1) % 10]);
+    expect(farPairs(ten, new Set(ten.keys()))).toHaveLength(25);
   });
 });
 

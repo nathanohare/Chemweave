@@ -175,11 +175,11 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   return a.charge > 0;
 }
 
-/** Rings that use these bonds (every ring in the drawing when `bonds` is empty). */
-export function ringsAmong(doc: Doc, bonds: Iterable<number>): number[][] {
+/** Rings that use these bonds (every ring in the drawing when `bonds` is empty), up to `maxSize` atoms. */
+export function ringsAmong(doc: Doc, bonds: Iterable<number>, maxSize = 8): number[][] {
   const seen = new Map<string, number[]>();
   const ids = [...bonds];
-  for (const id of ids.length ? ids : doc.bonds.keys()) for (const r of ringsThroughBond(doc, id)) seen.set(key(r), r);
+  for (const id of ids.length ? ids : doc.bonds.keys()) for (const r of ringsThroughBond(doc, id, maxSize)) seen.set(key(r), r);
   return [...seen.values()];
 }
 
