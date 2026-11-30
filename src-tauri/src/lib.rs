@@ -378,7 +378,7 @@ fn settings_set_aside(app: tauri::AppHandle) -> Result<String, String> {
     let path = settings_file(&app)?;
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let aside = path.with_file_name(format!("settings.damaged-{secs}.json"));
-    std::fs::rename(&path, &aside).map_err(|e| format!("Could not move {} aside: {e}", path.display()))?;
+    folders::rename_retrying(&path, &aside).map_err(|e| format!("Could not move {} aside: {e}", path.display()))?;
     Ok(aside.to_string_lossy().into_owned())
 }
 

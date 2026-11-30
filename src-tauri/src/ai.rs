@@ -69,7 +69,7 @@ fn keys_to_change(path: &std::path::Path) -> Result<HashMap<String, Saved>, Stri
             let mut aside = path.as_os_str().to_owned();
             aside.push(format!(".damaged-{secs}"));
             let aside = PathBuf::from(aside);
-            match std::fs::rename(path, &aside) {
+            match crate::folders::rename_retrying(path, &aside) {
                 Ok(()) => Err(format!("The saved keys file could not be read, so it was kept as {} and the keys are gone from the app. Enter them again.", aside.display())),
                 Err(e) => Err(format!("The saved keys file could not be read and could not be moved aside ({e}), so nothing was changed.")),
             }

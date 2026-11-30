@@ -8,3 +8,4 @@ Fixed: Desktop app: The app now asks, in a window of its own, before it first ru
 Fixed: Desktop app: A picture read while the structure reader is switching to its fallback is no longer lost with an error, a read that never answers is given up after a while, and a reading problem inside the native reader no longer stops it until the app is restarted.
 Fixed: Desktop app: Switching the title bar quickly back and forth on Linux no longer leaves the window and the program out of step.
 Under the hood: The self-test now compares the bonds, including wedges and hashes, of the native and WebAssembly structure readings, not only the atoms.
+Fixed: Desktop app: setting aside a damaged settings or keys file, and saving a downloaded recognition model, try again when Windows briefly holds the file.

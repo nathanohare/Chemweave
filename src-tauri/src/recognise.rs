@@ -198,7 +198,7 @@ async fn download(app: &tauri::AppHandle, pack: &str) -> Result<(), String> {
             let _ = std::fs::remove_file(&part);
             return Err(format!("The download of {} was not complete or not what was expected. Try again.", f.name));
         }
-        std::fs::rename(&part, &path).map_err(|e| format!("Could not save {}: {e}", f.name))?;
+        crate::folders::rename_retrying(&part, &path).map_err(|e| format!("Could not save {}: {e}", f.name))?;
         done += f.bytes;
         let _ = app.emit("pack-progress", Progress { done, total });
     }
