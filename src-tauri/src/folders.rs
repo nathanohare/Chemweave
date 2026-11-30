@@ -134,6 +134,28 @@ pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Make (or empty) the temporary file `tmp` that will replace `target`, with the target's
+/// permissions where the system has them (Unix): a file only its owner could read stays so after
+/// a save, and is never readable by others even while it is written. A new target gets the usual ones.
+pub(crate) fn create_replacing(tmp: &Path, target: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mode = std::fs::metadata(target).ok().map(|m| m.permissions().mode() & 0o7777);
+        let f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode.map(|m| m & 0o777).unwrap_or(0o666)).open(tmp)?;
+        // (exactly the target's, whatever the umask, and a leftover file of that name too)
+        if let Some(m) = mode {
+            f.set_permissions(std::fs::Permissions::from_mode(m))?;
+        }
+        Ok(f)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        std::fs::File::create(tmp)
+    }
+}
+
 fn held_for_a_moment(e: &std::io::Error) -> bool {
     // Windows: 5 access denied, 32 sharing violation, 33 lock violation
     e.kind() == std::io::ErrorKind::PermissionDenied || (cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)))

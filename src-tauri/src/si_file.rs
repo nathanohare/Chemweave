@@ -197,7 +197,8 @@ pub(crate) fn pack(root: &Path, file: &Path, skip: &[String]) -> Result<u64, Str
     }
     let temp = dir.join(format!(".{base}.saving-{}", fresh_id()));
     let result = (|| -> Result<u64, String> {
-        let out = std::fs::File::create(&temp).map_err(|e| format!("Could not write in {}: {e}", dir.display()))?;
+        // (with the old file's permissions, so a private project file stays private)
+        let out = crate::folders::create_replacing(&temp, file).map_err(|e| format!("Could not write in {}: {e}", dir.display()))?;
         let mut zip = ZipWriter::new(std::io::BufWriter::with_capacity(1 << 20, out));
         let mut buf = vec![0u8; 1 << 20];
         let mut sizes: Vec<u64> = Vec::with_capacity(files.len());
