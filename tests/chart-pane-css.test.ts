@@ -78,6 +78,13 @@ describe('the chart pane in a narrow window', () => {
     expect(rules.filter((r) => r.selector === 'body.split-flip #chart-pane' && r.decls.has('grid-area'))).toEqual([]);
   });
 
+  it('with the Split pane open as well, both panes share the room under the page, so the page keeps some', () => {
+    // (each at 45% of the height left the page 0 px tall in a 700 x 800 window; at 25% each it keeps about 285 px)
+    const both = rules.filter((r) => r.media === NARROW && r.decls.get('height') === '25vh').map((r) => r.selector);
+    expect(both).toContain('body:has(#chart-pane:not([hidden]):not(.folded)) #split-pane');
+    expect(both).toContain('body:has(#split-pane:not([hidden])) #chart-pane:not([hidden]):not(.folded)');
+  });
+
   it('the width grip, which only works sideways, is out of the way', () => {
     const grip = rules.filter((r) => r.media === NARROW && r.selector.includes('cpane-grip'));
     expect(grip.some((r) => r.decls.get('display') === 'none')).toBe(true);

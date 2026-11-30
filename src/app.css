@@ -2581,6 +2581,8 @@ body.split-flip #split-pane { border-left: 0; border-right: 1px solid var(--line
 @media (max-width: 760px) {
   #split-pane, body.split-flip #split-pane { width: auto; max-width: none; height: 45vh; border-left: 0; border-right: 0; border-top: 1px solid var(--line); }
   body.split-flip #work { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'list' 'host' 'notes' 'split' 'cdata' 'mpanel'; }
+  /* the Split pane and an open Chart Data pane both under the page: each takes less, so the page keeps its room */
+  body:has(#chart-pane:not([hidden]):not(.folded)) #split-pane, body:has(#split-pane:not([hidden])) #chart-pane:not([hidden]):not(.folded) { height: 25vh; }
 }
 #split-bar { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; border-bottom: 1px solid var(--line); min-width: 0; }
 #split-name { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--muted); }
