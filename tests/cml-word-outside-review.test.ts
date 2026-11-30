@@ -14,8 +14,8 @@
 // - a bridging chloride (μ-Cl, as in the chloride-bridged dimer [Pd(allyl)Cl]2) holds no hydrogen
 //   (IUPAC Red Book 2005, IR-9.2.5.2 on bridging ligands);
 // - azide N3 and phenyl C6H5 are groups of several atoms (IUPAC Recommendations 2013, P-62.2.4 and P-29.6);
-// - a quadruple bond, as the Re–Re bond of the octachlorodirhenate ion [Re2Cl8]2- (Cotton and
-//   Harris, Inorg. Chem. 1965, 4, 330);
+// - a quadruple bond, as the Re–Re bond of the octachlorodirhenate ion [Re2Cl8]2- (Inorg. Chem.
+//   1965, 4, 330);
 // - (E)- and (Z)-but-2-ene, CH3CH=CHCH3, the methyls on opposite or the same sides (PubChem CID
 //   62695 and 5287573).
 // Structures are made up here in code.
