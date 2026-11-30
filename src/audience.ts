@@ -50,6 +50,8 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     const p = (player = new Player(canvas, deckFromData(m.deck)));
     // the show's order and settings, as the presenter's (Set Up Show)
     if (m.deck.play) Object.assign(p, m.deck.play);
+    // the presenter's window leads: it sends every automatic advance as a click, so this one keeps no time of its own
+    p.useTimings = false;
     ink?.remove();
     ink = new ShowInk(document.body, canvas, { slide: () => p.i, place: () => p.slidePlace }, false);
     p.onChange = () => ink?.paint();
@@ -72,7 +74,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
   else if (m.kind === 'ink') ink?.setSlideInk(m.i, m.strokes);
   else if (m.kind === 'laser') ink?.showLaser(m.p);
   else if (m.kind === 'bye') void end();
-});
+}, new URLSearchParams(window.location.search).get('show') ?? '');
 
 window.addEventListener('resize', size);
 window.addEventListener('keydown', (e) => {

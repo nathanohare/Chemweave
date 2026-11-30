@@ -21,7 +21,7 @@ import { askKeepInk, systemShortcut, type ShowOptions } from './present';
 type Audience = 'other-screen' | 'window' | 'none';
 
 /** Open the audience window: full screen on another screen when there is one. */
-export async function openAudience(): Promise<{ where: Audience; win: Window | null }> {
+export async function openAudience(show = ''): Promise<{ where: Audience; win: Window | null }> {
   if (isTauri()) {
     const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
     const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
@@ -37,7 +37,7 @@ export async function openAudience(): Promise<{ where: Audience; win: Window | n
     new WebviewWindow(AUDIENCE, { url: 'audience.html', title: 'Slide show: drag to the projector', width: 960, height: 540 });
     return { where: 'window', win: null };
   }
-  const win = window.open('audience.html', 'ci-audience', 'popup,width=960,height=560');
+  const win = window.open(show ? `audience.html?show=${encodeURIComponent(show)}` : 'audience.html', 'ci-audience', 'popup,width=960,height=560');
   return { where: win ? 'window' : 'none', win };
 }
 
@@ -46,6 +46,8 @@ export class PresenterView {
   private deck: Deck | null = null;
   private player: Player | null = null;
   private link: ShowLink | null = null;
+  /** This show's own name on the link (two shows in two browser tabs do not hear each other). */
+  private showId = '';
   private audience: Audience = 'none';
   private audienceWin: Window | null = null;
   private blank: 'black' | 'white' | 'end' | null = null;
@@ -81,6 +83,7 @@ export class PresenterView {
   async start(deck: Deck, from = 0, opts: ShowOptions = {}): Promise<void> {
     if (this.root) return;
     this.deck = deck;
+    this.showId = Math.random().toString(36).slice(2, 10);
     this.blank = null;
     this.typed = '';
     const root = (this.root = document.createElement('div'));
@@ -148,6 +151,7 @@ export class PresenterView {
     player.noAnimation = !!opts.noAnimation;
     player.noNarration = !!opts.noNarration;
     player.useTimings = !opts.manual;
+    player.onAuto = () => { if (this.blank !== 'end') this.link?.send({ kind: 'next' }); };
     player.onPastEnd = () => { if (opts.loop) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first }); } else this.setBlank('end'); };
     const frac = (r: { x1: number; y1: number; x2: number; y2: number }) => {
       const w = this.els.canvas.clientWidth || 1, h = this.els.canvas.clientHeight || 1;
@@ -179,7 +183,7 @@ export class PresenterView {
     this.layout();
     const first = player.order && !player.order.includes(from) ? player.first : from;
     player.show(Math.max(0, Math.min(deck.slides.length - 1, first)), { transition: true });
-    const link = (this.link = new ShowLink('presenter', (m) => this.heard(m)));
+    const link = (this.link = new ShowLink('presenter', (m) => this.heard(m), this.showId));
     await link.open();
     if (this.root !== root) { link.close(); return; }
     await this.openAudience();
@@ -224,7 +228,7 @@ export class PresenterView {
 
   private async openAudience(): Promise<void> {
     try {
-      const got = await openAudience();
+      const got = await openAudience(this.showId);
       this.audience = got.where;
       this.audienceWin = got.win;
       // the sound of videos comes from the audience's window
@@ -239,7 +243,7 @@ export class PresenterView {
   private heard(m: ShowMessage): void {
     if (!this.deck || !this.player) return;
     if (m.kind === 'hello') {
-      this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings }), i: this.player.i, done: this.player.done });
+      this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.done });
       if (this.blank) this.link?.send({ kind: 'blank', how: this.blank });
       for (const [i, strokes] of this.ink?.all() ?? []) this.link?.send({ kind: 'ink', i, strokes });
     } else if (m.kind === 'key') {

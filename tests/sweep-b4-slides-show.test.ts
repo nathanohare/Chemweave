@@ -80,3 +80,59 @@ describe('Drawing order in the slide show', () => {
     expect(images).toBe(2);
   });
 });
+
+describe('Presenter View and the audience window', () => {
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class { observe() {} disconnect() {} };
+  const twoSlides = (): Deck => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.addSlide('title-content');
+    return d;
+  };
+  /** Start a show; the audience window is a second link on the show's channel (its name is in the address opened). */
+  async function started(opts: { noNarration?: boolean } = {}, deck = twoSlides()) {
+    const { PresenterView } = await import('../src/ui/presenter-view');
+    const { ShowLink } = await import('../src/deck/show-link');
+    const opened: string[] = [];
+    window.open = ((u: string) => { opened.push(u); return null; }) as never;
+    const pv = new PresenterView();
+    await pv.start(deck, 0, opts);
+    const show = new URL(opened[0], 'http://x/').searchParams.get('show') ?? '';
+    const heard: { kind: string; deck?: { play?: Record<string, unknown> } }[] = [];
+    const audience = new ShowLink('audience', (m) => heard.push(m as never), show);
+    await audience.open();
+    return { pv, audience, heard, show, ShowLink };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  it('sends "show without narration" to the audience window', async () => {
+    const { pv, audience, heard } = await started({ noNarration: true });
+    audience.send({ kind: 'hello' });
+    await settle();
+    expect(heard.find((m) => m.kind === 'deck')!.deck!.play!.noNarration).toBe(true);
+    audience.close();
+    pv.stop();
+  });
+  it('two shows in two tabs do not hear each other', async () => {
+    const a = await started();
+    const heardByB: string[] = [];
+    // another show's audience window (its own name) must not be answered by the first show
+    const other = new a.ShowLink('audience', (m) => heardByB.push(m.kind), 'another-show');
+    await other.open();
+    other.send({ kind: 'hello' });
+    await settle();
+    expect(heardByB).toEqual([]);
+    expect(a.show).not.toBe('');
+    other.close();
+    a.audience.close();
+    a.pv.stop();
+  });
+  it('an automatic advance in the presenter\'s window is sent on, so the audience\'s window moves with it', async () => {
+    const d = twoSlides();
+    d.slides[0].transition = { kind: 'none', duration: 0, advanceAfter: 0.05 } as never;
+    const { pv, audience, heard } = await started({}, d);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(heard.filter((m) => m.kind === 'next').length).toBe(1);
+    audience.close();
+    pv.stop();
+  });
+});

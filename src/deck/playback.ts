@@ -770,6 +770,8 @@ export class Player {
   onPastEnd: () => void = () => {};
   /** Called after each change of slide or step (to update a counter, say). */
   onChange: () => void = () => {};
+  /** The show goes on by itself (a slide's time is up): the presenter's window tells the audience's, which keeps no time of its own. */
+  onAuto: () => void = () => {};
   /** Called when everything has stopped moving. */
   onIdle: () => void = () => {};
 
@@ -1613,6 +1615,7 @@ export class Player {
     if (this.moving) return;
     this.onIdle();
     if (!this.timeUp) return;
+    this.onAuto();
     if (this.done < this.current.stepCount) this.playStep();
     else this.next();
   }
