@@ -76,7 +76,7 @@ const shd = (fill: string | undefined) => (fill ? `<w:shd w:val="clear" w:color=
 export function tableStyleXml(def: TableStyleDef): string {
   const whole = def.parts.whole ?? {};
   const out: string[] = [
-    `<w:style w:type="table" w:styleId="${def.id}"><w:name w:val="${escapeXml(def.name)}"/><w:basedOn w:val="TableNormal"/><w:uiPriority w:val="${def.group === 'Plain' ? 40 : 46}"/>`,
+    `<w:style w:type="table" w:styleId="${escapeXml(def.id)}"><w:name w:val="${escapeXml(def.name)}"/><w:basedOn w:val="TableNormal"/><w:uiPriority w:val="${def.group === 'Plain' ? 40 : 46}"/>`,
     '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>',
     rPr(whole),
     `<w:tblPr><w:tblStyleRowBandSize w:val="1"/><w:tblStyleColBandSize w:val="1"/>${bordersXml('tblBorders', whole.borders)}</w:tblPr>`,

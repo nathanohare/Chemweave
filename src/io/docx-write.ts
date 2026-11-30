@@ -1762,7 +1762,7 @@ class DocxWriter {
     // a table style: Word's own (written in styles.xml), with the parts it picks out; else the lines themselves
     const styled = !!tab.style && !!(this.t.tableStyles?.[tab.style] ?? builtInStyle(tab.style));
     // (a floating table, its width, indent and AutoFit as Word had them; a table made here has fixed columns)
-    const tblPr = `<w:tblPr>${styled ? `<w:tblStyle w:val="${tab.style}"/>` : ''}${tableFloatXml(tab.float)}${tableWidthXml(tab)}<w:jc w:val="${align === 'right' ? 'right' : align === 'center' ? 'center' : 'left'}"/>` +
+    const tblPr = `<w:tblPr>${styled ? `<w:tblStyle w:val="${xml(tab.style!)}"/>` : ''}${tableFloatXml(tab.float)}${tableWidthXml(tab)}<w:jc w:val="${align === 'right' ? 'right' : align === 'center' ? 'center' : 'left'}"/>` +
       `${tab.indent ? `<w:tblInd w:w="${twips(tab.indent)}" w:type="dxa"/>` : ''}${styled ? '' : `<w:tblBorders>${borders}</w:tblBorders>`}${tab.autofit ? '' : '<w:tblLayout w:type="fixed"/>'}` +
       marginsXml('tblCellMar', tab.pad ?? DEFAULT_MARGINS) +
       // (its Table Style Options, kept with a table that has no style for when it gets one)
@@ -2455,7 +2455,9 @@ export function paraBorderXml(ps: ParaStyle, st?: Pick<NamedStyle, 'border' | 's
       const l = b[name];
       if (!l) return off(name);
       // (each side's own distance as Word had it, else the one used here)
-      const space = keptSpace[name] ?? (name === 'left' || name === 'right' ? BORDER_SPACE.x : BORDER_SPACE.y);
+      // (a whole number of points, ST_PointMeasure: anything else as kept is not written back)
+      const kept = Number(keptSpace[name]);
+      const space = keptSpace[name] !== undefined && Number.isFinite(kept) ? Math.max(0, Math.round(kept)) : (name === 'left' || name === 'right' ? BORDER_SPACE.x : BORDER_SPACE.y);
       return borderXml(name, l).replace('w:space="0"', `w:space="${space}"`);
     };
     out += `<w:pBdr>${side('top')}${side('left')}${side('bottom')}${side('right')}${side('between')}</w:pBdr>`;
