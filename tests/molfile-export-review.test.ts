@@ -20,7 +20,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { reactionSmiles, isReactionSmiles } from '../src/chem/reaction-io';
+import { reactionSmiles, isReactionSmiles, splitReactionSmiles } from '../src/chem/reaction-io';
+import { smilesMolblock } from '../src/chem/smiles-molfile';
 import { splitSmilesList, readBatchFile } from '../src/io/batch-convert';
 import { readDrawings, smilesLines, structures } from '../src/cli/ops';
 import { readScene, sceneToDoc, writeMolFile, writeKetFile } from '../src/io/chem-formats';
@@ -44,6 +45,28 @@ describe('a reaction SMILES with a racemic species', () => {
   it('counts bracket atoms, two-letter elements and agents too', () => {
     const s = reactionSmiles({ reactants: ['ClC[C@H](Br)[NH3+] |o1:2|'], agents: ['[Na+].[Cl-] |a:0|'], products: ['[C@@H](F)(Cl)Br |&1:0|'] });
     expect(s).toBe('ClC[C@H](Br)[NH3+]>[Na+].[Cl-]>[C@@H](F)(Cl)Br |o1:2,a:5,&1:7|');
+  });
+
+  it('pastes back with each species\' and/or groups: the inverse of copying', () => {
+    // (racemic alanine, its stereocentre in an AND group: ChemAxon Extended SMILES, "Enhanced stereo")
+    const parts = { reactants: ['C[C@H](N)C(=O)O |&1:1|', 'CO'], agents: [], products: ['C[C@H](N)C(=O)OC |&1:1|'] };
+    const leftOut: string[] = [];
+    expect(splitReactionSmiles(reactionSmiles(parts), leftOut)).toEqual(parts);
+    expect(leftOut).toEqual([]);
+    const more = { reactants: ['ClC[C@H](Br)[NH3+] |o1:2|'], agents: ['[Na+] |a:0|', '[Cl-]'], products: ['[C@@H](F)(Cl)Br |&1:0|'] };
+    expect(splitReactionSmiles(reactionSmiles(more))).toEqual(more);
+    // the racemic reactant reads as racemic again (V3000 MDLV30/STERAC1, BIOVIA CTfile Formats 2020)
+    const mb = smilesMolblock(RDKit, splitReactionSmiles(reactionSmiles(parts)).reactants[0])!;
+    expect(mb).toMatch(/MDLV30\/STERAC1 ATOMS=\(1 2\)/);
+    // two of another program's species in one group: each keeps its own
+    expect(splitReactionSmiles('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&1:1,7|').reactants).toEqual(['C[C@H](N)C(=O)O |&1:1|', 'C[C@H](O)CC |&1:1|']);
+  });
+
+  it('names what it can\'t give back to a species, rather than dropping it unsaid', () => {
+    const leftOut: string[] = [];
+    const p = splitReactionSmiles('CC(=O)O.OC>[H+]>CC(=O)OC.O |f:0.1,&1:20|', leftOut);
+    expect(p).toEqual({ reactants: ['CC(=O)O', 'OC'], agents: ['[H+]'], products: ['CC(=O)OC', 'O'] });
+    expect(leftOut).toEqual(['f', '&']);
   });
 
   it('is plain when no species has extras', () => {

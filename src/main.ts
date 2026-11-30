@@ -3810,9 +3810,11 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
 async function pasteReaction(text: string, c: { x: number; y: number }): Promise<boolean> {
   let mols: { reactants: string[]; agents: string[]; products: string[] } | null = null;
   const rxnFile = isRxn(text);
+  // (a reaction CXSMILES: its enhanced stereo goes back to each species; other fields are said)
+  const leftOut: string[] = [];
   if (rxnFile) mols = parseRxn(text);
   else {
-    const p = splitReactionSmiles(text);
+    const p = splitReactionSmiles(text, leftOut);
     const read = async (xs: string[]) => { const out: string[] = []; for (const x of xs) { const mb = await chem.smilesToMol(x); if (!mb) return null; out.push(mb); } return out; };
     const here = sameDrawing('The reaction');
     const r = await read(p.reactants).catch(() => null), a = await read(p.agents).catch(() => null), q = await read(p.products).catch(() => null);
@@ -3820,6 +3822,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
     mols = r && a && q ? { reactants: r, agents: a, products: q } : null;
   }
   if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return false; }
+  if (leftOut.length) flash(`Pasted the reaction; its CXSMILES fields ${leftOut.join(', ')} are left out, as they don't belong to one structure.`, 6000);
   finishTyping();
   renderer.useStyle(doc);
   const bl = doc.style.bondLength, gap = bl * 1.2, lw = doc.style.lineWidth;
