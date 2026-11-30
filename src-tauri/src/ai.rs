@@ -195,8 +195,7 @@ pub fn ai_key_set(app: tauri::AppHandle, provider: String, key: String, base: St
         return Err("Unknown AI service.".into());
     }
     let base = fixed_base(&provider).map(str::to_string).unwrap_or(base);
-    // Removing a key needs no address: only a key being saved is checked.
-    if !key.trim().is_empty() && !web_address(&base) {
+    if !address_fits_key(&key, &base) {
         return Err("The address must start with http:// or https://.".into());
     }
     let path = keys_file(&app)?;
