@@ -67,6 +67,8 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
       if (stopped?.()) break;
       throw e;
     }
+    // (a number xtb printed that is not one, or none at all, is not an energy to rank by)
+    if (typeof r.energy !== 'number' || !Number.isFinite(r.energy)) throw new Error('xtb finished without an energy.');
     const xyz = opts.opt ? readXyz(r.xyz, m) : m.conformers[k].xyz;
     if (!xyz) throw new Error('xtb gave back a geometry with different atoms.');
     // the conformer keeps how many equivalent forms it was found in (its degeneracy) for its share

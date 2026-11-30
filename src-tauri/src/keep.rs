@@ -134,24 +134,35 @@ fn is_lock_file(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(".~lock.") && n.ends_with('#') && n.len() > 8)
 }
 
-/// Put a lock file beside an open file (hidden on Windows, as Office hides its own).
+/// Put a lock file beside an open file (hidden on Windows, as Office hides its own). The file is
+/// made new: when there already is one (someone else took the file a moment before), nothing is
+/// written over it and the answer begins "held:" followed by what that lock file says.
 #[tauri::command]
 pub fn write_lock_file(path: String, contents: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if !is_lock_file(&p) {
         return Err(format!("not a lock file: {path}"));
     }
+    new_lock_file(&p, &contents)
+}
+
+fn new_lock_file(p: &Path, contents: &str) -> Result<(), String> {
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
         opts.attributes(0x2); // FILE_ATTRIBUTE_HIDDEN
     }
     use std::io::Write;
-    opts.open(&p)
-        .and_then(|mut f| f.write_all(contents.as_bytes()))
-        .map_err(|e| format!("Could not write {path}: {e}"))
+    match opts.open(p) {
+        Ok(mut f) => f.write_all(contents.as_bytes()).map_err(|e| format!("Could not write {}: {e}", p.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let there = std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            Err(format!("held:{there}"))
+        }
+        Err(e) => Err(format!("Could not write {}: {e}", p.display())),
+    }
 }
 
 /// Take a lock file away when the file is closed.
@@ -170,8 +181,25 @@ pub fn remove_lock_file(path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_lock_file;
+    use super::{is_lock_file, new_lock_file};
     use std::path::Path;
+
+    #[test]
+    fn a_second_opener_does_not_take_the_lock() {
+        let dir = std::env::temp_dir().join(format!("ci-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join(".~lock.Scheme 1.cdxml#");
+        new_lock_file(&lock, "Researcher,Researcher,Example Lab,30.11.2026 10:00,x;").unwrap();
+        // the loser is told who holds it, and the holder's file is as it was
+        let e = new_lock_file(&lock, "Other,Other,Other Lab,30.11.2026 10:00,y;").unwrap_err();
+        assert_eq!(e, "held:Researcher,Researcher,Example Lab,30.11.2026 10:00,x;");
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), "Researcher,Researcher,Example Lab,30.11.2026 10:00,x;");
+        // once the holder lets go, it can be taken
+        std::fs::remove_file(&lock).unwrap();
+        new_lock_file(&lock, "Other,Other,Other Lab,30.11.2026 10:00,y;").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn only_lock_files_count() {

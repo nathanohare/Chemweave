@@ -504,13 +504,15 @@ fn mac_title_bar(window: tauri::WebviewWindow, own: bool) -> Result<(), String> 
         window
             .set_title_bar_style(if own { TitleBarStyle::Overlay } else { TitleBarStyle::Visible })
             .map_err(|e| e.to_string())?;
-        // (a raw pointer can't cross threads; AppKit is only touched on the main thread)
-        let ns = window.ns_window().map_err(|e| e.to_string())? as usize;
+        // (the window is asked for its NSWindow on the main thread, where it is used: a pointer taken
+        // here could be left dangling if the window closed before the main thread got to it)
+        let w = window.clone();
         window
             .run_on_main_thread(move || {
+                let Ok(ns) = w.ns_window() else { return };
                 // NSWindowTitleVisibility: 0 visible, 1 hidden
                 let visibility: isize = if own { 1 } else { 0 };
-                // SAFETY: the window's own NSWindow, alive while its Tauri window is, on the main thread.
+                // SAFETY: the window's own NSWindow, just asked for on the main thread, which is where AppKit is touched.
                 unsafe {
                     let ns = ns as *mut objc2::runtime::AnyObject;
                     let _: () = objc2::msg_send![ns, setTitleVisibility: visibility];

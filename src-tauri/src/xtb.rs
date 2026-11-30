@@ -6,9 +6,11 @@
 // Only a program called xtb (xtb.exe on Windows) is ever run, with arguments built here, in a
 // folder of its own under the system's temporary folder that is removed afterwards.
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 #[derive(serde::Deserialize)]
@@ -39,6 +41,11 @@ const LIMIT: Duration = Duration::from_secs(15 * 60);
 
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
+/// The xtb programs (by path) the person has confirmed in a window of the app's own this time.
+/// A page can write a file called xtb.exe anywhere it can write, so a path the page names is
+/// never run until the person has said, natively, that it is the program they chose.
+static APPROVED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
 /// Bumped by Stop (xtb_stop): an xtb started before it is ended, not left to run to the end.
 static STOP: AtomicU32 = AtomicU32::new(0);
 
@@ -47,6 +54,67 @@ fn is_xtb(exe: &str) -> bool {
     // (split on both kinds of slash, so a Windows path reads the same everywhere)
     let name = exe.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
     name == "xtb" || name == "xtb.exe"
+}
+
+/// Whether the program may be run: "xtb" (found on PATH) always, a path only once confirmed.
+/// `ask` shows the confirmation (true: the person agreed); it is called at most once per path.
+fn approve(approved: &Mutex<Option<HashSet<String>>>, exe: &str, ask: impl FnOnce() -> bool) -> Result<(), String> {
+    // (a bare name is looked up on PATH, never in the folder the app happens to be in)
+    if !exe.contains(['/', '\\']) {
+        return Ok(());
+    }
+    if approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).contains(exe) {
+        return Ok(());
+    }
+    if !ask() {
+        return Err("That xtb program was not confirmed, so it was not run. Choose it again and say Run to allow it.".into());
+    }
+    approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).insert(exe.to_string());
+    Ok(())
+}
+
+/// Ask in a window of the app's own (not the page) before running an xtb program chosen by path.
+fn confirm_path(app: &tauri::AppHandle, exe: &str) -> Result<(), String> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    approve(&APPROVED, exe, || {
+        app.dialog()
+            .message(format!("Chemweave is about to run this program on your computer:\n\n{exe}\n\nOnly continue if it is the xtb program you chose."))
+            .title("Run This xtb Program?")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("Run".to_string(), "Cancel".to_string()))
+            .blocking_show()
+    })
+}
+
+/// Whether a charge and a number of unpaired electrons are ones xtb is asked for
+/// (unsigned_abs: the most negative charge has no positive twin to compare).
+fn in_range(charge: i32, uhf: u32) -> bool {
+    uhf <= 20 && charge.unsigned_abs() <= 20
+}
+
+/// A folder only this user can enter (a new one: an existing folder, or a link planted by
+/// another user in the shared temporary folder, is refused rather than used).
+fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)
+}
+
+/// Write the input into the private folder, as a new file only this user can read.
+fn write_input(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)?.write_all(text.as_bytes())
 }
 
 /// An ALPB solvent name as xtb knows them: letters, digits, commas and hyphens only.
@@ -59,7 +127,8 @@ pub fn parse_energy(out: &str) -> Option<f64> {
     out.lines()
         .rev()
         .find(|l| l.contains("TOTAL ENERGY") && l.contains("Eh"))
-        .and_then(|l| l.split_whitespace().find_map(|w| w.parse::<f64>().ok()))
+        // (not "NaN" or "inf", which parse as numbers too: a run that gave those has no energy)
+        .and_then(|l| l.split_whitespace().find_map(|w| w.parse::<f64>().ok().filter(|v| v.is_finite())))
 }
 
 fn command(exe: &str) -> Command {
@@ -107,7 +176,8 @@ fn run_to_end(mut c: Command, limit: Duration) -> Result<String, String> {
             Ok(Some(status)) => {
                 let text = reader.join().unwrap_or_default();
                 let err = errors.join().unwrap_or_default();
-                if !status.success() && parse_energy(&text).is_none() {
+                // (a run that failed is a failure even when it printed an energy before it did)
+                if !status.success() {
                     // what xtb said about it: its error output, else the end of its output
                     let said = if err.trim().is_empty() { &text } else { &err };
                     let tail: Vec<&str> = said.lines().rev().take(6).collect();
@@ -135,11 +205,12 @@ fn run_to_end(mut c: Command, limit: Duration) -> Result<String, String> {
 
 /// The version line xtb prints, to check the program chosen is xtb and runs.
 #[tauri::command]
-pub async fn xtb_version(exe: String) -> Result<String, String> {
+pub async fn xtb_version(app: tauri::AppHandle, exe: String) -> Result<String, String> {
     if !is_xtb(&exe) {
         return Err("Choose the xtb program itself (xtb, or xtb.exe on Windows).".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        confirm_path(&app, &exe)?;
         let mut c = command(&exe);
         c.arg("--version");
         let out = run_to_end(c, Duration::from_secs(30))?;
@@ -160,7 +231,7 @@ pub fn xtb_stop() {
 
 /// One conformer through xtb: optimised (or a single point) at GFN2-xTB.
 #[tauri::command]
-pub async fn xtb_run(job: XtbJob) -> Result<XtbResult, String> {
+pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, String> {
     if !is_xtb(&job.exe) {
         return Err("Choose the xtb program itself (xtb, or xtb.exe on Windows).".into());
     }
@@ -169,14 +240,16 @@ pub async fn xtb_run(job: XtbJob) -> Result<XtbResult, String> {
             return Err(format!("\"{s}\" isn't a solvent name xtb knows."));
         }
     }
-    if job.uhf > 20 || job.charge.abs() > 20 {
+    if !in_range(job.charge, job.uhf) {
         return Err("The charge or number of unpaired electrons is out of range.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let dir: PathBuf = std::env::temp_dir().join(format!("chem-illustrator-xtb-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        confirm_path(&app, &job.exe)?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let dir: PathBuf = std::env::temp_dir().join(format!("chem-illustrator-xtb-{}-{}-{stamp}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        make_private_dir(&dir).map_err(|e| format!("Could not make a private folder for xtb: {e}"))?;
         let result = (|| {
-            std::fs::write(dir.join("input.xyz"), &job.xyz).map_err(|e| e.to_string())?;
+            write_input(&dir.join("input.xyz"), &job.xyz).map_err(|e| e.to_string())?;
             let mut c = command(&job.exe);
             c.current_dir(&dir).arg("input.xyz").args(["--gfn", "2", "--chrg", &job.charge.to_string(), "--uhf", &job.uhf.to_string()]);
             if job.opt {
@@ -279,6 +352,71 @@ mod tests {
         };
         let got = match run() { Err(e) if e == "stopped" => run(), r => r };
         assert_eq!(got, Err("xtb stopped with an error: abnormal termination of xtb".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_run_is_a_failure_even_with_an_energy_printed() {
+        let run = || {
+            let mut c = Command::new("sh");
+            c.args(["-c", "echo '  | TOTAL ENERGY             -5.070544440612 Eh   |'; echo 'FAILED TO CONVERGE' >&2; exit 128"]);
+            run_to_end(c, Duration::from_secs(10))
+        };
+        let got = match run() { Err(e) if e == "stopped" => run(), r => r };
+        assert_eq!(got, Err("xtb stopped with an error: FAILED TO CONVERGE".to_string()));
+    }
+
+    #[test]
+    fn an_energy_that_is_not_a_number_is_no_energy() {
+        assert_eq!(parse_energy("  | TOTAL ENERGY               NaN Eh   |\n"), None);
+        assert_eq!(parse_energy("  | TOTAL ENERGY               inf Eh   |\n"), None);
+        assert_eq!(parse_energy("  | TOTAL ENERGY             -5.07 Eh   |\n"), Some(-5.07));
+    }
+
+    #[test]
+    fn the_most_negative_charge_is_out_of_range_not_overflowed() {
+        assert!(in_range(0, 0) && in_range(-20, 20) && in_range(20, 0));
+        assert!(!in_range(21, 0) && !in_range(-21, 0) && !in_range(0, 21));
+        assert!(!in_range(i32::MIN, 0), "i32::MIN.abs() wraps to a negative number and passed the old check");
+        assert!(!in_range(i32::MAX, 0));
+    }
+
+    #[test]
+    fn a_path_is_run_only_once_confirmed() {
+        let approved = Mutex::new(None);
+        let mut asked = 0;
+        // on PATH: no question
+        assert!(approve(&approved, "xtb", || { asked += 1; false }).is_ok());
+        assert_eq!(asked, 0);
+        // a path the page named: asked, and a "no" is final for that try
+        assert!(approve(&approved, "/tmp/x/xtb", || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", || { asked += 1; false }).is_err());
+        assert_eq!(asked, 2);
+        // a "yes" is remembered for that path only
+        assert!(approve(&approved, "/tmp/x/xtb", || { asked += 1; true }).is_ok());
+        assert!(approve(&approved, "/tmp/x/xtb", || panic!("asked twice")).is_ok());
+        assert!(approve(&approved, "/tmp/y/xtb", || { asked += 1; false }).is_err());
+        // a folder that merely has xtb.exe in its name is still a path
+        assert!(approve(&approved, "./xtb.exe", || false).is_err());
+        assert!(approve(&approved, ".\\xtb.exe", || false).is_err());
+    }
+
+    #[test]
+    fn the_working_folder_is_new_and_private() {
+        let dir = std::env::temp_dir().join(format!("ci-xtb-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        make_private_dir(&dir).unwrap();
+        // already there (or a link someone put there): refused, not used
+        assert!(make_private_dir(&dir).is_err());
+        write_input(&dir.join("input.xyz"), "3\n\n").unwrap();
+        assert!(write_input(&dir.join("input.xyz"), "x").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(std::fs::metadata(dir.join("input.xyz")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

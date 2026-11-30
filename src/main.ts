@@ -369,6 +369,7 @@ import { aiSettingsDialog } from './ui/ai-settings';
 import { freeSpace } from './editor/free-space';
 import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, type ImportHost } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
+import type { ReadGraph } from './recognise/molscribe';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
 import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
@@ -19442,6 +19443,7 @@ async function desktopSelfTest(): Promise<void> {
 async function selfTestReader(): Promise<Record<string, unknown>> {
   try {
     const { LocalReader, packReady } = await import('./recognise/reader');
+    const { sameReading } = await import('./recognise/parity');
     if (!(await packReady())) return { pack: false };
     const p = recordPicture(doc, 0);
     if (!p) return { pack: true, error: 'no picture of the sample' };
@@ -19449,17 +19451,18 @@ async function selfTestReader(): Promise<Record<string, unknown>> {
     const img = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
     const pixels = { width: img.width, height: img.height, data: img.data };
     const out: Record<string, unknown> = { pack: true, picture: [img.width, img.height] };
+    const graphs: { native?: ReadGraph; wasm?: ReadGraph } = {};
     for (const native of [true, false]) {
       const reader = new LocalReader({ native });
       try {
-        const runs: { ms: number; modelMs?: number; smiles: string }[] = [];
+        const runs: { ms: number; modelMs?: number; smiles: string; graph: ReadGraph }[] = [];
         let firstMs = 0;
         for (let i = 0; i < 4; i++) {
           const t0 = performance.now();
           const r = await reader.read(pixels);
           // the first picture's whole wait, model loading included
           if (i === 0) firstMs = performance.now() - t0;
-          if (r.kind === 'graph') runs.push({ ms: r.ms, modelMs: r.modelMs, smiles: r.graph.smiles });
+          if (r.kind === 'graph') runs.push({ ms: r.ms, modelMs: r.modelMs, smiles: r.graph.smiles, graph: r.graph });
         }
         const warm = runs.slice(1);
         out[native ? 'native' : 'wasm'] = {
@@ -19471,12 +19474,14 @@ async function selfTestReader(): Promise<Record<string, unknown>> {
           modelMedianMs: stat(warm.map((r) => r.modelMs ?? 0)).med,
           smiles: runs[0]?.smiles,
         };
+        graphs[native ? 'native' : 'wasm'] = runs[0]?.graph;
       } finally {
         reader.dispose();
       }
     }
     const n = out.native as { smiles?: string }, w = out.wasm as { smiles?: string };
-    out.sameReading = !!n.smiles && n.smiles === w.smiles;
+    // (the atoms and the bonds between them, wedges and hashes too, not the atoms' SMILES alone)
+    out.sameReading = !!n.smiles && n.smiles === w.smiles && !!graphs.native && !!graphs.wasm && sameReading(graphs.native, graphs.wasm);
     return out;
   } catch (e) {
     return { error: String(e) };

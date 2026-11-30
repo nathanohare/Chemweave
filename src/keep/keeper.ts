@@ -11,7 +11,7 @@ import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
 import { Versions, type Version } from './versions';
 import { AutoSaveClock } from './autosave';
 import { parseKeepPrefs, type KeepPrefs } from './prefs';
-import { sameStamp, lockPath, lockText, parseLock, officeOwnerPaths, parseOfficeOwner, holderText, oneDriveConflictPath, inOneDrive, type Holder } from './shared';
+import { sameStamp, lockPath, lockText, parseLock, officeOwnerPaths, parseOfficeOwner, holderText, oneDriveConflictPath, inOneDrive, lockAlreadyHeld, type Holder } from './shared';
 import { notice, closeNotice, choose, recoverDialog, versionDialog, optionsDialog, when } from '../ui/keep-ui';
 
 export interface KeeperHost {
@@ -460,6 +460,18 @@ export class Keeper {
     return null;
   }
 
+  /** Put this app's lock file beside `path`. False: someone else's is there (it is left as it is). */
+  private async writeLock(path: string): Promise<boolean> {
+    try {
+      await invoke('write_lock_file', { path: lockPath(path), contents: lockText(this.me, this.recovery.session) });
+      return true;
+    } catch (e) {
+      const held = lockAlreadyHeld(e, this.recovery.session);
+      if (!held) throw e;
+      return held.mine;
+    }
+  }
+
   private async checkLocks(t: Tab): Promise<void> {
     if (!desktop || t.ref.kind !== 'path') return;
     const path = t.ref.path, p = this.prefs;
@@ -487,11 +499,13 @@ export class Keeper {
       }
       if (p.lockFiles && this.locks.get(t.id) !== lockPath(path)) {
         try {
-          await invoke('write_lock_file', { path: lockPath(path), contents: lockText(this.me, this.recovery.session) });
-          this.locks.set(t.id, lockPath(path));
-          this.noteLocks();
-          // closed (or saved somewhere else) while the lock was being written: it goes again
-          if (this.ended || !this.ws.tabs.includes(t) || t.ref.kind !== 'path' || t.ref.path !== path) await this.unlock(t, { kind: 'path', path });
+          // (a lock file someone else made a moment ago stays theirs: the next check shows who)
+          if (await this.writeLock(path)) {
+            this.locks.set(t.id, lockPath(path));
+            this.noteLocks();
+            // closed (or saved somewhere else) while the lock was being written: it goes again
+            if (this.ended || !this.ws.tabs.includes(t) || t.ref.kind !== 'path' || t.ref.path !== path) await this.unlock(t, { kind: 'path', path });
+          }
         } catch { /* a read-only folder: no lock, nothing else changes */ }
       } else if (!p.lockFiles && this.locks.has(t.id)) await this.unlock(t, t.ref);
     }
@@ -523,7 +537,7 @@ export class Keeper {
   async lockFor(t: Tab, path: string): Promise<void> {
     if (!desktop || this.ended || !this.prefs.lockFiles || this.locks.get(t.id) === lockPath(path)) return;
     try {
-      await invoke('write_lock_file', { path: lockPath(path), contents: lockText(this.me, this.recovery.session) });
+      if (!(await this.writeLock(path))) return;
       this.locks.set(t.id, lockPath(path));
       this.noteLocks();
     } catch { /* a read-only folder: no lock */ }

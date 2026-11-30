@@ -63,6 +63,18 @@ export function lockText(me: { user: string; host: string }, session: string, at
   return `${clean(me.user)},${clean(me.user)},${clean(me.host)},${when},${MARK}${clean(session)};`;
 }
 
+/**
+ * What write_lock_file said when the lock file was already there: the holder it names, or null
+ * when the answer is any other failure. A lock file this app's own session wrote (another tab
+ * of the same file) is the app's own, so it counts as taken: `mine` is then true.
+ */
+export function lockAlreadyHeld(err: unknown, session: string): { holder: Holder | null; mine: boolean } | null {
+  const text = String(err instanceof Error ? err.message : err);
+  if (!text.startsWith('held:')) return null;
+  const holder = parseLock(text.slice('held:'.length));
+  return { holder, mine: !!holder && holder.by === 'app' && holder.session === session };
+}
+
 export function parseLock(text: string): Holder | null {
   const f = text.replace(/;\s*$/, '').split(',');
   if (f.length < 4) return null;

@@ -160,6 +160,25 @@ fn local_address(base: &str) -> bool {
     parts.len() == 4 && parts[0] == "127" && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// The client for one request. A model on this computer is reached directly: a system proxy
+/// (HTTP_PROXY and the like) must never be handed what was meant to stay on this computer.
+/// (`proxy` is a stand-in for a system proxy in tests; the app passes none and takes the system's.)
+fn client_builder(base: &str, proxy: Option<reqwest::Proxy>) -> reqwest::ClientBuilder {
+    let mut builder = reqwest::Client::builder()
+        .user_agent(concat!("Chemweave/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(180))
+        // a redirect could carry the key's header to another address
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(p) = proxy {
+        builder = builder.proxy(p);
+    }
+    // (no_proxy drops every proxy set above it, the system's too)
+    if local_address(base) {
+        builder = builder.no_proxy();
+    }
+    builder
+}
+
 fn web_address(base: &str) -> bool {
     let b = base.to_ascii_lowercase();
     b.starts_with("https://") || b.starts_with("http://")
@@ -234,11 +253,7 @@ pub async fn ai_request(
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Chemweave/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(180))
-        // a redirect could carry the key's header to another address
-        .redirect(reqwest::redirect::Policy::none())
+    let client = client_builder(&base, None)
         .build()
         .map_err(|e| format!("Could not get ready to reach the AI service: {e}"))?;
     let url = format!("{base}{path}");
@@ -349,6 +364,49 @@ mod local_tests {
         assert!(!local_address("http://localhost.evil.com/v1"));
         assert!(!local_address("http://user@evil.com/v1"));
         assert!(!local_address("http://127.0.0.1.evil.com/v1"));
+    }
+
+    #[test]
+    fn a_local_model_is_reached_without_the_system_proxy() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        // a listener that answers once and records that something reached it
+        fn serve() -> (u16, Arc<AtomicBool>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let hit = Arc::new(AtomicBool::new(false));
+            let seen = hit.clone();
+            std::thread::spawn(move || {
+                if let Ok((mut s, _)) = listener.accept() {
+                    seen.store(true, Ordering::SeqCst);
+                    let mut buf = [0u8; 1024];
+                    let _ = s.read(&mut buf);
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+                }
+            });
+            (port, hit)
+        }
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        }
+        let get = |base: &str, proxy_port: u16| {
+            let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{proxy_port}")).unwrap();
+            let builder = client_builder(base, Some(proxy)).timeout(Duration::from_secs(5));
+            let url = format!("{base}/v1/models");
+            let _ = tauri::async_runtime::block_on(async move { builder.build().unwrap().get(url).send().await });
+        };
+        // a model on this computer: straight to it, the proxy never sees the request
+        let (proxy_port, proxy_hit) = serve();
+        let (model_port, model_hit) = serve();
+        get(&format!("http://localhost:{model_port}"), proxy_port);
+        assert!(model_hit.load(Ordering::SeqCst), "the local model was reached directly");
+        assert!(!proxy_hit.load(Ordering::SeqCst), "a local request went through the proxy");
+        // the same proxy does carry a request to anywhere else (so the test would notice a proxy that was never in play)
+        let (proxy_port, proxy_hit) = serve();
+        get("http://models.example.invalid:1", proxy_port);
+        assert!(proxy_hit.load(Ordering::SeqCst), "the stand-in proxy takes requests to other addresses");
     }
 
     #[test]
