@@ -1031,6 +1031,7 @@ dialog.si-progress { width: min(92vw, 400px); }
 .ask-form > h2, .ask-form > .ask-buttons { margin-bottom: 2px; }
 .ask-row { display: grid; grid-template-columns: 9em 1fr auto; align-items: center; gap: 4px 6px; margin: 4px 0; }
 .ask-row input, .ask-row select, .ask-row textarea { min-width: 0; font: inherit; padding: 3px 6px; }
+.ask-row.ask-off > :is(.ask-name, input, select, textarea) { opacity: 0.55; cursor: default; }
 .ask-row.ask-check { grid-template-columns: auto 1fr; max-width: 30em; }
 .ask-row.ask-check input { padding: 0; }
 .ask-row.ask-check.ask-has-beside { grid-template-columns: auto auto auto 1fr; }

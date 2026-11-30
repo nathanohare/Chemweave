@@ -1,0 +1,98 @@
+// A numbered repeat group (a Multiple Group, labelled 3) is drawn out in full for the Analysis
+// panel and Attach Descriptors, so the molecule is the n-mer and its formula, mass and SMILES (and
+// with them name, CAS number and NMR) are all of that one molecule.
+
+import { describe, it, expect, beforeAll } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc } from '../src/model';
+import { bracketsAround } from '../src/objects';
+import { repeatGroups, expandNumbered, REPEAT_ATOM_CAP } from '../src/chem/polymer';
+import { toMolfile } from '../src/chem/molfile';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => {
+  RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
+}, 30000);
+
+const smilesOf = (d: Doc, ids: Iterable<number>) => {
+  const m = RDKit.get_mol(toMolfile(d, ids).molblock);
+  try { return m.get_smiles() as string; } finally { m.delete(); }
+};
+
+/** CH3–[CH2–CH2]–CH3 with brackets round the middle two carbons, labelled `label`. */
+function butane(label: string): Doc {
+  const doc = new Doc();
+  doc.edit('d', () => {
+    const a = [0, 1, 2, 3].map((i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+    for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+    const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
+    doc.addShape(l);
+    doc.addShape({ ...r, repeat: label });
+  });
+  return doc;
+}
+
+describe('numbered repeat groups drawn out', () => {
+  it('makes CH3-[CH2CH2]3-CH3 the eight-carbon chain, n-octane', () => {
+    // n-octane: PubChem CID 356, SMILES CCCCCCCC
+    const doc = butane('3');
+    const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
+    expect(x.left).toEqual([]);
+    expect(x.copies.size).toBe(4);
+    expect(smilesOf(x.doc, x.ids)).toBe('CCCCCCCC');
+    // the drawing is not changed
+    expect(doc.atoms.size).toBe(4);
+    expect(smilesOf(doc, doc.atoms.keys())).toBe('CCCC');
+  });
+
+  it('keeps the unit once for a count of 1, and leaves a polymer\'s n alone', () => {
+    for (const label of ['1', 'n', 'x']) {
+      const doc = butane(label);
+      const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc));
+      expect(x).toBeNull();
+    }
+  });
+
+  it('puts three copies on one atom for a group with one bond crossing its brackets', () => {
+    // neopentane C(CH3)4: PubChem CID 10041, SMILES CC(C)(C)C. A carbon with one CH3 in brackets, labelled 4.
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const c = doc.addAtom(100, 100), me = doc.addAtom(112.47, 100);
+      doc.addBond(c.id, me.id, 1);
+      const [l, r] = bracketsAround({ x1: 106, y1: 90, x2: 120, y2: 110 }, 'square');
+      doc.addShape(l);
+      doc.addShape({ ...r, repeat: '4' });
+    });
+    const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
+    expect(x.left).toEqual([]);
+    expect(smilesOf(x.doc, x.ids)).toBe('CC(C)(C)C');
+  });
+
+  it('leaves a count too big to draw out, for the caller to count by mass', () => {
+    const doc = butane(String(REPEAT_ATOM_CAP));
+    const g = repeatGroups(doc);
+    expect(expandNumbered(doc, doc.atoms.keys(), g)).toBeNull();
+  });
+
+  it('draws out a numbered group and lists a polymer\'s n beside it as left', () => {
+    // a six-carbon chain with a ×3 bracket round its second carbon and an n bracket round its fourth
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const a = Array.from({ length: 6 }, (_, i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+      for (let i = 0; i < 5; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+      const [l1, r1] = bracketsAround({ x1: 318, y1: 84, x2: 330, y2: 108 }, 'square');
+      doc.addShape(l1);
+      doc.addShape({ ...r1, repeat: '3' });
+      const [l2, r2] = bracketsAround({ x1: 343, y1: 84, x2: 355, y2: 108 }, 'square');
+      doc.addShape(l2);
+      doc.addShape({ ...r2, repeat: 'n' });
+    });
+    const groups = repeatGroups(doc);
+    expect(groups).toHaveLength(2);
+    const x = expandNumbered(doc, doc.atoms.keys(), groups)!;
+    expect(x.left.map((g) => g.text)).toEqual(['n']);
+    // the second carbon three times in all: eight carbons (n-octane, PubChem CID 356)
+    expect(smilesOf(x.doc, x.ids)).toBe('CCCCCCCC');
+  });
+});

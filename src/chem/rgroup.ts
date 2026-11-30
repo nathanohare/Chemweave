@@ -55,6 +55,16 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
   return toMolfile(tmp, tmp.atoms.keys());
 }
 
+/**
+ * The compounds typed for one set of R groups, as they stand for another: reused only when it is
+ * the same R groups by name (R1 and R2, not R1 and R3, and not any two that merely number alike),
+ * each row's groups put in the order of `labels`. Nothing, when the names differ.
+ */
+export function rowsForLabels<T extends { values: string[] }>(rows: readonly T[], saved: readonly string[] | undefined, labels: readonly string[]): T[] {
+  if (!saved || saved.length !== labels.length || new Set(saved).size !== saved.length || !labels.every((l) => saved.includes(l))) return [];
+  return rows.filter((r) => r.values.length === saved.length).map((r) => ({ ...r, values: labels.map((l) => r.values[saved.indexOf(l)]) }));
+}
+
 /** Compound numbers for the rows: 2a, 2b… after a number, else 1, 2, 3. */
 export function rowNumbers(n: number, prefix: string): string[] {
   const p = prefix.trim();
