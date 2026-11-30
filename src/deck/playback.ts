@@ -118,8 +118,10 @@ export class SlideFrames {
     }
     // text played a paragraph at a time: an animation for each paragraph, and a part for each
     const all = expandParas(anims, (id) => captionParas(doc, id));
+    // (the slide's parts are worked out once: telling them apart is slow on a slide with a lot on it)
+    let whole: Part[] | undefined;
     const live = all.length ? (() => {
-      const parts = slideParts(doc);
+      const parts = whole = slideParts(doc);
       this.parts = splitParas(parts, all, (id) => captionParas(doc, id)?.length ?? 1);
       // a keyframe move moves no part, but it is a step of the show all the same
       return all.filter((a) => isCamera(a) || (partOf(this.parts, a.target) && (!a.trigger || partOf(parts, a.trigger))));
@@ -127,7 +129,7 @@ export class SlideFrames {
     this.anims = live;
     this.steps = buildSteps(mainAnims(live));
     for (const [key, g] of triggerSeqs(live)) {
-      const part = partOf(slideParts(doc), g.trigger);
+      const part = partOf(whole ?? slideParts(doc), g.trigger);
       if (part) this.triggers.set(key, { part, steps: buildSteps(g.anims.map((a, k) => (k ? a : { ...a, start: 'click' as const }))) });
     }
     const moving = new Set(live.map((a) => partOf(this.parts, a.target)).filter((x): x is Part => !!x));
@@ -237,6 +239,15 @@ export class SlideFrames {
     return mine.some((l) => states.get(l.part)?.visible ?? true);
   }
 
+  /** Is a part of the slide showing with `done` steps played (any of its pieces that are animated)? */
+  private partShowing(done: number, part: Part, fired?: Map<string, { done: number; t: number }>): boolean {
+    const states = this.statesAt(done, fired);
+    if (!states) return true;
+    const kinds = ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const;
+    const mine = this.layers.filter((l) => kinds.some((k) => [...part.sel[k]].some((id) => l.part.sel[k].has(id))));
+    return !mine.length || mine.some((l) => states.get(l.part)?.visible ?? true);
+  }
+
   /** The paragraph of a text box that its point `y` (from the box's own origin) is in. */
   private paraAt(lay: ReturnType<typeof layoutText>, y: number): number | undefined {
     return lay.lines?.find((l) => y >= l.y - l.ascent && y <= l.y + l.descent)?.para;
@@ -258,11 +269,13 @@ export class SlideFrames {
   readonly triggers = new Map<string, { part: Part; steps: Step[] }>();
 
   /** The trigger at a point on the canvas (CSS pixels): its key, when it has clicks still to play (`fired` says how many have). */
-  triggerAt(px: number, py: number, fired: Map<string, { done: number }>): string | null {
+  triggerAt(px: number, py: number, fired: Map<string, { done: number }>, done = 0, idle?: Map<string, { done: number; t: number }>): string | null {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
     for (const [key, t] of this.triggers) {
       if ((fired.get(key)?.done ?? 0) >= t.steps.length) continue;
+      // (a trigger that has not come in yet, or has gone out, can't be clicked)
+      if (!this.partShowing(done, t.part, idle)) continue;
       const b = selectionBox(this.doc, t.part.sel, POINTS);
       if (b && p.x >= b.x1 - 2 && p.x <= b.x2 + 2 && p.y >= b.y1 - 2 && p.y <= b.y2 + 2) return key;
     }
@@ -1504,13 +1517,13 @@ export class Player {
 
   /** Whether a click at a point (CSS pixels) would set off a trigger. */
   triggerAt(px: number, py: number): boolean {
-    return !this.moving && !!this.current.triggerAt(px, py, this.fired);
+    return !this.moving && !!this.current.triggerAt(px, py, this.fired, this.done, this.idleFired());
   }
 
   /** Play the next click of the trigger at a point (CSS pixels): false when there is none there. */
   fireTrigger(px: number, py: number): boolean {
     if (this.moving) return false;
-    const key = this.current.triggerAt(px, py, this.fired);
+    const key = this.current.triggerAt(px, py, this.fired, this.done, this.idleFired());
     if (!key) return false;
     this.moving = { kind: 'trigger', key, t0: performance.now() };
     this.loop();

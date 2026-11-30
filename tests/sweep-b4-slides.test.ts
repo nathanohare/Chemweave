@@ -149,3 +149,86 @@ describe('Compare, accepting inserted slides one by one', () => {
     pane.close();
   });
 });
+
+describe('Dated timeline and Gantt dates', () => {
+  it('does not read a day the month has not got (it rolled over into the next month)', async () => {
+    const { placeOnAxis, parseTaskLine } = await import('../src/design/timescale');
+    expect(placeOnAxis(['2026-02-31']).spans).toEqual([null]);
+    expect(placeOnAxis(['Feb 30 2026']).spans).toEqual([null]);
+    expect(placeOnAxis(['Apr 31']).spans).toEqual([null]);
+    // 29 February is a date in a leap year (2024) and none in 2026
+    expect(placeOnAxis(['Feb 29 2024']).spans[0]).not.toBeNull();
+    expect(placeOnAxis(['Feb 29 2026']).spans).toEqual([null]);
+    expect(placeOnAxis(['Feb 28 – Mar 2 2026']).spans[0]).not.toBeNull();
+    expect(parseTaskLine('Assay: Feb 31 2026')).toBeNull();
+  });
+  it('does not hang on a step number too big to count along an axis', async () => {
+    const { placeOnAxis, axisMarks } = await import('../src/design/timescale');
+    const { axis } = placeOnAxis(['Week 9007199254740992', 'Week 3']);
+    // the huge one is not a step; the other still makes an axis
+    expect(axis).not.toBeNull();
+    expect(axisMarks({ unit: 'step', showYear: false, stepWord: '', lo: 2 ** 53, hi: 2 ** 53 + 2 }, 5).length).toBeLessThanOrEqual(6);
+  });
+  it('keeps every bar a visible height when many spans overlap', async () => {
+    const { diagramParts, newDiagram } = await import('../src/design/diagrams');
+    const text = Array.from({ length: 40 }, (_, i) => `Task ${i}: Mar 1 – Mar 30 2026`).join('\n');
+    const d = { ...newDiagram('dated-timeline', text), w: 620, h: 300 };
+    const bars = diagramParts(d).shapes.filter((s) => s.name !== undefined || s.geo === 'rect' || s.geo === 'roundRect');
+    const task = bars.filter((s) => s.y2 - s.y1 > 0 && s.x2 - s.x1 > 50);
+    expect(task.length).toBeGreaterThanOrEqual(40);
+    for (const s of task) { expect(s.y2).toBeGreaterThan(s.y1); expect(s.y1).toBeGreaterThanOrEqual(-1e-6); }
+  });
+});
+
+describe('Animation XML', () => {
+  it('escapes a motion path and writes only a real colour', async () => {
+    const { timingXml } = await import('../src/deck/animation');
+    const base = { target: { kind: 'caption', id: 1 }, start: 'click', dur: 1, delay: 0 } as const;
+    const xml = timingXml([
+      { ...base, effect: 'path', path: 'M 0 0 L 0.1 0.1 & <b> E' } as never,
+      { ...base, effect: 'colour', color: 'red"/><evil' } as never,
+    ], () => [4]);
+    expect(xml).toContain('path="M 0 0 L 0.1 0.1 &amp; &lt;b&gt; E"');
+    expect(xml).not.toContain('evil');
+    expect(xml).toContain('<a:srgbClr val="E53935"/>');
+    // and the XML is well formed
+    const doc = new DOMParser().parseFromString(`<root xmlns:p="p" xmlns:a="a">${xml}</root>`, 'application/xml');
+    expect(doc.querySelector('parsererror')).toBeNull();
+  });
+});
+
+describe('SVG path data', () => {
+  it('stops at numbers after Z instead of going round for ever', async () => {
+    const { svgPathSteps } = await import('../src/design/icons');
+    expect(svgPathSteps('M0 0 L10 0 L10 10 Z M2 2 L3 3 z')).toHaveLength(7);
+    expect(() => svgPathSteps('M0 0 L10 0 L10 10 Z 5 5')).toThrow(/Bad path data/);
+  });
+});
+
+describe('Rulers and gridlines at no zoom', () => {
+  it('give finite steps, and end, at zoom 0 or below', async () => {
+    const { rulerSteps, gridLines } = await import('../src/deck/guides');
+    for (const z of [0, -1, NaN]) {
+      const r = rulerSteps({ units: 'in', from: 'corner' } as never, z);
+      expect(Number.isFinite(r.major)).toBe(true);
+      const g = gridLines({ w: 960, h: 540 }, 7.2, z, null);
+      expect(g.xs.length).toBeLessThan(10);
+    }
+  });
+});
+
+describe('Canvas fly-over', () => {
+  it('pulls back to the box round both keyframes half way, whatever their zooms are', async () => {
+    const { viewBetween, keyRect } = await import('../src/deck/canvas');
+    const size = { w: 960, h: 540 };
+    const a = { id: 1, x: 0, y: 0, zoom: 0.5 }, b = { id: 2, x: 4000, y: 0, zoom: 2 };
+    const ra = keyRect(a, size), rb = keyRect(b, size);
+    const mid = viewBetween(a, b, 0.5, 'fly', size);
+    // as wide as the box that holds both (here the sideways reach), not narrower
+    expect(mid.x2 - mid.x1).toBeCloseTo(Math.max(rb.x2 - ra.x1, ((Math.max(ra.y2, rb.y2) - Math.min(ra.y1, rb.y1)) * size.w) / size.h), 6);
+    // and it starts and ends on the keyframes
+    const start = viewBetween(a, b, 0, 'fly', size), end = viewBetween(a, b, 1, 'fly', size);
+    expect(start.x2 - start.x1).toBeCloseTo(ra.x2 - ra.x1, 6);
+    expect(end.x2 - end.x1).toBeCloseTo(rb.x2 - rb.x1, 6);
+  });
+});
