@@ -15,6 +15,7 @@ import { cfbStreams, writeCfb } from '../src/io/cfb';
 import { readDoc } from '../src/io/doc-binary';
 import { makeDoc } from './doc-binary-maker';
 import * as rt from '../src/richtext';
+import { rgbaToPng } from '../src/render/emf-read';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
@@ -107,6 +108,51 @@ describe('#223 a structure\'s picture replaced in Word', () => {
     const path = 'word/' + new RegExp(`Id="${rid}"[^>]*Target="([^"]+)"`).exec(strFromU8(p['word/_rels/document.xml.rels']))![1];
     const { doc: back } = await readDocx(zipSync({ ...p, [path]: PNG2 }));
     expect(Object.values(back.objects).map((o) => o.kind)).toEqual(['picture']);
+  });
+
+  // pictures of a w x h grid, black where `ink` says so and white elsewhere, as PNG (ISO/IEC 15948)
+  const picture = (w: number, h: number, ink: (x: number, y: number) => boolean, noise = 0) => {
+    const px = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = ink(x / w, y / h) ? 0 : 255;
+      // (a little of the change compressing again makes, the same at every run)
+      const n = noise ? ((x * 7 + y * 13) % 5) - 2 : 0;
+      px.set([Math.min(255, Math.max(0, v + n * noise)), Math.min(255, Math.max(0, v - n * noise)), Math.min(255, Math.max(0, v + n * noise)), 255], (y * w + x) * 4);
+    }
+    return rgbaToPng(px, w, h);
+  };
+  // a bond-like bar on the left, and (another picture of the same shape) a ring-like box on the right
+  const LEFT = (x: number, y: number) => x > 0.1 && x < 0.45 && y > 0.4 && y < 0.6;
+  const RIGHT = (x: number, y: number) => x > 0.6 && x < 0.9 && y > 0.15 && y < 0.85 && !(x > 0.65 && x < 0.85 && y > 0.25 && y < 0.75);
+  const saved = async () => {
+    const drawing: Contents = { atoms: [], bonds: [], captions: [{ id: 1, x: 0, y: 0, runs: [{ text: 'OH' }], justify: 'left' }], arrows: [], shapes: [] };
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const doc: DocText = { ...d, runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents: drawing, alt: 'Phenol' } } };
+    const pngOnly: DocxDeps = { async picture() { return { png: picture(160, 80, LEFT), w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
+    const p = unzipSync(await writeDocx(doc, pngOnly));
+    const rid = /<a:blip r:embed="([^"]+)"/.exec(strFromU8(p['word/document.xml']))![1];
+    const path = 'word/' + new RegExp(`Id="${rid}"[^>]*Target="([^"]+)"`).exec(strFromU8(p['word/_rels/document.xml.rels']))![1];
+    return { p, path };
+  };
+  const kinds = async (files: Record<string, Uint8Array>) => Object.values((await readDocx(zipSync(files))).doc.objects).map((o) => o.kind);
+
+  it('comes in as the new picture when it has the same shape as the structure\'s', async () => {
+    const { p, path } = await saved();
+    expect(await kinds({ ...p, [path]: picture(160, 80, RIGHT) })).toEqual(['picture']);
+  });
+
+  it('still comes in as the structure when Word compressed its picture (smaller, a little changed)', async () => {
+    const { p, path } = await saved();
+    expect(await kinds({ ...p, [path]: picture(96, 48, LEFT, 3) })).toEqual(['drawing']);
+  });
+
+  it('without a picture it can read, tells a picture of a shape more than a pixel off from the structure\'s', async () => {
+    const { p, path } = await saved();
+    // (only the header: a picture whose pixels can't be read here; 1000 x 505 is 1% off 2:1, 1000 x 500 the same shape)
+    const header = (w: number, h: number) => new Uint8Array([...PNG, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, w >> 8, w & 255, 0, 0, h >> 8, h & 255, 8, 6, 0, 0, 0]);
+    expect(await kinds({ ...p, [path]: header(1000, 505) })).toEqual(['picture']);
+    expect(await kinds({ ...p, [path]: header(1000, 500) })).toEqual(['drawing']);
   });
 });
 

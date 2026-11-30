@@ -26,6 +26,7 @@ import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
 import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu } from './ooxml';
+import { hashDistance, pngAverageHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { drawingInEmf } from '../render/emf';
@@ -261,6 +262,8 @@ function noKernOf(r: RProps): true | undefined {
 
 /** An on/off attribute that is there and on. */
 const yes = (v: string | null): boolean => v !== null && /^(1|true|on)$/i.test(v);
+/** How many of a picture's 64 look bits may change while it is the same picture compressed again (png-hash). */
+const LOOK_BITS_CHANGED = 6;
 const merge = <T extends object>(...xs: (T | undefined)[]): T => Object.assign({}, ...xs.filter(Boolean)) as T;
 /**
  * Run properties over the ones they are based on (a style's, the paragraph's…), the later winning.
@@ -2968,10 +2971,20 @@ class DocxReader {
       const svgBytes = svgPath ? this.pkg.bytes(svgPath) : null;
       return !!svgBytes && bytesHash(svgBytes) === m.svg;
     }
-    // a PNG alone, with other bytes: Word compressing it keeps its shape, while another picture put in
-    // its place (Change Picture keeps the name and alt text) is seldom the same shape, and is that picture
+    // a PNG alone, with other bytes: Word compressed it, or another picture was put in its place
+    // (Change Picture keeps the name and alt text). Its look tells them apart: compressed, nearly
+    // every bit of its average hash stays; another picture's, even of the same shape, doesn't
+    if (m.png !== undefined && bytes && m.ahash) {
+      const now = pngAverageHash(bytes);
+      if (now) return hashDistance(now, m.ahash) <= LOOK_BITS_CHANGED;
+    }
+    // (a file saved before the look was kept, or a picture whose pixels can't be read here: Word
+    // compressing it keeps its shape, to a pixel each way, which another picture seldom has)
     const px = m.png !== undefined && bytes && path ? imageSize(bytes, pictureMime(path, bytes) ?? '') : null;
-    if (px && px.w > 0 && px.h > 0 && m.w > 0 && m.h > 0 && Math.abs((px.w / px.h) / (m.w / m.h) - 1) > 0.02) return false;
+    if (px && px.w > 1 && px.h > 1 && m.w > 0 && m.h > 0) {
+      const k = m.w / m.h;
+      if (k < (px.w - 1) / (px.h + 1) || k > (px.w + 1) / (px.h - 1)) return false;
+    }
     return m.alt !== undefined && m.alt.trim() === descr;
   }
 
