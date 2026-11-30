@@ -65,6 +65,10 @@ export function readMapping(doc: Doc, text: string, steps: number): MorphStep[] 
   let cfg: Block & { stages?: Block[] };
   try { cfg = JSON.parse(text); } catch { throw new MappingFileError('This is not a mapping file (it is not JSON).'); }
   if (!cfg || typeof cfg !== 'object') throw new MappingFileError('This is not a mapping file.');
+  // (a file whose steps are not a list, or that has none of a step's settings at all, is not a pairing: reading it as an empty one would clear the saved ones)
+  if ('stages' in cfg && !Array.isArray(cfg.stages)) throw new MappingFileError('This is not a mapping file (its steps are not a list).');
+  const named = Object.keys(cfg);
+  if (named.length && !named.some((k) => ['stages', 'pairs', 'shifts', 'slides', 'exact'].includes(k))) throw new MappingFileError('This is not a mapping file (it has no pairs, shifts or slides).');
   let blocks: Block[];
   if (Array.isArray(cfg.stages)) {
     if (cfg.stages.length !== steps) throw new MappingFileError(`The file has ${cfg.stages.length} steps but this scheme has ${steps}.`);

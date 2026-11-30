@@ -5,7 +5,8 @@
 // about 50 atoms a side), and pairs chosen by hand in its pairing editor are kept, so fixing a pair
 // there fixes the map too.
 
-import type { Doc } from '../model';
+import { ELEMENT_WITH_H, type Doc } from '../model';
+import { SYMBOLS } from '../chem/elements';
 import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
@@ -93,7 +94,20 @@ function handPairs(A: MScene, B: MScene, pairs: [string, string][] | undefined):
 /** Atoms on one side times the other above which the animation's pairing is not worked out for a step. */
 const HINT_LIMIT = 50 * 50;
 
-const zOf = (doc: Doc) => (k: string) => doc.atoms.get(Number(k))?.z;
+/**
+ * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor 13C a
+ * carbon 12), or for a label that stands for any group (R, Ar, X) the label itself, so it is not
+ * taken for the carbon it is stored as.
+ */
+type Kind = number | string | undefined;
+/** Labels that stand for any group (R, R1, R', Ar, X, Het, Alk, Nu…), not for an atom. */
+const GENERIC = /^(?:R|Ar|X|Het|Alk|Hal|Nu|E|G|Q|L|M|Y|Z)\d*'*$/;
+const zOf = (doc: Doc) => (k: string): Kind => {
+  const a = doc.atoms.get(Number(k));
+  if (!a) return undefined;
+  if (a.label && GENERIC.test(a.label) && ELEMENT_WITH_H.exec(a.label)?.[1] !== SYMBOLS[a.z]) return `label:${a.label}`;
+  return a.isotope ? a.z + a.isotope / 1000 : a.z;
+};
 
 /** Only pairs of atoms of the same element. */
 function sameElement(doc: Doc, m: NodeMap): NodeMap {
@@ -166,7 +180,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       const free = frag.filter((x) => !m.has(x));
       // every atom as a seed for a small structure; for a big one, the rarest element's atoms (a lone
       // N or O rather than every carbon) and those the animation paired, to keep this quick
-      const count = new Map<number | undefined, number>();
+      const count = new Map<Kind, number>();
       for (const x of free) count.set(z(x), (count.get(z(x)) ?? 0) + 1);
       const rare = Math.min(...count.values());
       const big = free.length * B.nodes.size > 20000;
@@ -206,7 +220,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   }
   // an element with one atom left over on each side: those two
   const left = (sc: MScene, taken: (k: string) => boolean) => {
-    const by = new Map<number | undefined, string[]>();
+    const by = new Map<Kind, string[]>();
     for (const k of sc.nodes.keys()) if (!taken(k)) by.set(z(k), [...(by.get(z(k)) ?? []), k]);
     return by;
   };

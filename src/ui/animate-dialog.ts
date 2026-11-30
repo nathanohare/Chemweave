@@ -26,12 +26,14 @@ import { WHY } from '../editor/can-run';
  * Keep step i's pairing in the drawing, as one Undo step (joining an edit already open): on its
  * arrow, or for a step across an equivalency sign on the structure after the sign.
  */
-function keepMorph(hooks: AnimateHooks, plan: Plan, i: number, m: MorphStep | undefined): void {
+export function keepMorph(hooks: AnimateHooks, plan: Plan, i: number, m: MorphStep | undefined): void {
   const arrow = plan.arrows[i];
   if (arrow !== null) { hooks.setMorph(arrow, m); return; }
   if (!keepsMorph(plan, i)) return;
   const doc = hooks.doc();
-  doc.edit('Animation Pairing', () => setTurnMorph(doc, plan.groups[i + 1], m, plan.groups[i]));
+  // (the structure before the sign holds the step before's pairing when that was a turn step too: not taken off)
+  const holdsEarlier = i > 0 && plan.arrows[i - 1] === null && keepsMorph(plan, i - 1);
+  doc.edit('Animation Pairing', () => setTurnMorph(doc, plan.groups[i + 1], m, holdsEarlier ? [] : plan.groups[i]));
 }
 
 export interface AnimateHooks {

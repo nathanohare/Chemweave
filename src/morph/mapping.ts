@@ -98,7 +98,8 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
       const n = matchBonds(A, B, c).size;
       if (n < best) continue;
       const move = motion(A, B, c);
-      if (n > best || move < bestMove - 1e-6) { best = n; nmap = c; bestMove = move; }
+      // (the one that pairs more atoms first: a lone ion carries no bond, and a pairing that leaves it out would move less for having less to move)
+      if (n > best || c.size > nmap.size || (c.size === nmap.size && move < bestMove - 1e-6)) { best = n; nmap = c; bestMove = move; }
     }
   }
   if (!(cfg.exact && cfg.pairs)) {
