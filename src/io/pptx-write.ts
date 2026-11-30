@@ -209,9 +209,11 @@ export function joinTagPieces(raw: Record<string, string>, missing: (name: strin
     delete out[key];
     if (!Number.isInteger(n) || n < 2) continue;
     let value = raw[name];
+    // (the count is the file's word, so never the loop's only bound: a count of a billion would
+    // hang the open. Stop at the first piece missing; the pieces after it cannot join on anyway.)
     for (let i = 2; i <= n; i++) {
       const piece = raw[`${name}__${i}`];
-      if (piece === undefined) { missing(name); continue; }
+      if (piece === undefined) { missing(name); break; }
       value += piece;
       delete out[`${name}__${i}`];
     }
