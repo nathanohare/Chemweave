@@ -977,7 +977,8 @@ export class Workspace {
     tab = this.mainOf(tab);
     // a file of a kind this tab can't write (a drawing opened from an old file) goes through Save As
     if (!this.savesInPlace(tab)) return how === 'autosaved' ? false : this.saveAs(tab);
-    return this.writeTo(tab, tab.ref, tab.name, how);
+    // (to the tab's file as it is when this save's turn comes: a Save As before it may change it)
+    return this.writeTo(tab, null, null, how);
   }
 
   /** Whether Save writes straight back to the tab's file. */
@@ -1070,7 +1071,8 @@ export class Workspace {
   /** Each tab's save in progress (the last one started), which the next save of it waits for. */
   private writing = new Map<Tab, Promise<unknown>>();
 
-  private async writeTo(tab: Tab, ref: FileRef, name: string, how: SaveHow = 'saved'): Promise<boolean> {
+  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. */
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved'): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -1081,7 +1083,12 @@ export class Workspace {
     const going = { on: false };
     try {
       if (before) await before;
-      got = await this.writeOnce(tab, ref, name, how, going);
+      // a Save As that went first moved the tab to another file: Save follows it there, and AutoSave
+      // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
+      if (ref === null || name === null) {
+        if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
+        else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
+      } else got = await this.writeOnce(tab, ref, name, how, going);
     } finally {
       finished();
       if (this.writing.get(tab) === mine) this.writing.delete(tab);

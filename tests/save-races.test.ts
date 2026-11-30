@@ -28,7 +28,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { Doc } from '../src/model';
 import { newDocument } from '../src/document/document';
-import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import { Workspace, type WorkspaceHooks, type Tab } from '../src/workspace';
 
 const measure = (t: string, s: number) => t.length * s * 0.5;
 
@@ -133,6 +133,56 @@ describe('two saves of one tab at once', () => {
     const atoms = (strFromU8(disk.get('/w/D.cdxml')!).match(/<n\b/g) ?? []).length;
     expect(atoms).toBe(2);
     expect(a.dirty).toBe(false);
+  });
+});
+
+describe('an AutoSave asked for while Save As is writing', () => {
+  type WriteTo = { writeTo(t: Tab, ref: Tab['ref'], name: string): Promise<boolean> };
+
+  it('saves to the new file, and the tab stays with the new file', async () => {
+    const { ws, host } = workspace();
+    const a = ws.active;
+    drawSomething(ws, host);
+    a.ref = { kind: 'path', path: '/w/E.cdxml' };
+    a.name = 'E.cdxml';
+    // Save As to F.cdxml is slow to write; the person keeps drawing, and AutoSave comes round
+    let open!: () => void;
+    nextGates.push(new Promise<void>((r) => { open = r; }), null);
+    const saveAs = (ws as unknown as WriteTo).writeTo(a, { kind: 'path', path: '/w/F.cdxml' }, 'F.cdxml');
+    await settle();
+    drawSomething(ws, host);
+    const auto = ws.save(a, 'autosaved');
+    await settle();
+    open();
+    expect(await saveAs).toBe(true);
+    expect(await auto).toBe(true);
+    expect(a.name).toBe('F.cdxml');
+    expect(a.ref).toEqual({ kind: 'path', path: '/w/F.cdxml' });
+    expect(disk.has('/w/E.cdxml')).toBe(false);
+    expect((strFromU8(disk.get('/w/F.cdxml')!).match(/<n\b/g) ?? []).length).toBe(2);
+    expect(a.dirty).toBe(false);
+  });
+
+  it('is dropped when the new file is one AutoSave leaves alone', async () => {
+    const { ws, host } = workspace();
+    const a = ws.active;
+    drawSomething(ws, host);
+    a.ref = { kind: 'path', path: '/w/G.cdxml' };
+    a.name = 'G.cdxml';
+    let open!: () => void;
+    nextGates.push(new Promise<void>((r) => { open = r; }), null);
+    // (a CML file keeps the structures and none of the drawing: AutoSave doesn't write it)
+    const saveAs = (ws as unknown as WriteTo).writeTo(a, { kind: 'path', path: '/w/G.cml' }, 'G.cml');
+    await settle();
+    drawSomething(ws, host);
+    const auto = ws.save(a, 'autosaved');
+    await settle();
+    open();
+    expect(await saveAs).toBe(true);
+    await auto;
+    expect(disk.has('/w/G.cdxml')).toBe(false);
+    expect(a.name).toBe('G.cml');
+    expect(a.dirty).toBe(true);
   });
 });
 
