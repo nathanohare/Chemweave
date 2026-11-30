@@ -1727,7 +1727,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const loaded = new WeakSet<Entity>();
   const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, { ...e }); loaded.add(e); } } };
   keep('a', doc.atoms); keep('b', doc.bonds); keep('c', doc.captions); keep('r', doc.arrows); keep('s', doc.shapes);
-  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null) };
+  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]) };
   doc.allDirty = true;
   stats.buildMs = performance.now() - t1;
   return { doc, stats, fileIds: byFileId };

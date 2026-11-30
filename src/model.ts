@@ -1732,6 +1732,8 @@ export interface CdxmlSource {
   loaded?: WeakSet<Entity>;
   /** The page as read (JSON), to tell whether it has been set since. */
   page?: string;
+  /** The document style and background as read (JSON), to tell whether they have been changed since. */
+  style?: string;
 }
 
 /**

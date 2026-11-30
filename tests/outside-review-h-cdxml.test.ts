@@ -180,3 +180,22 @@ describe('CDXML tables and shapes (#214)', () => {
     expect(sh?.filled).toBe(true);
   });
 });
+
+describe('edits to an existing ChemDraw file (#213)', () => {
+  // CDX SDK, Document: BondLength, LineWidth and the background color (bgcolor, an index into the color table)
+  const file = '<?xml version="1.0" encoding="UTF-8" ?><CDXML BondLength="14.40" LineWidth="0.60" bgcolor="1"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/></colortable>'
+    + '<page id="1"><fragment id="2"><n id="3" p="50 50"/><n id="4" p="62 57"/><b id="5" B="3" E="4"/></fragment></page></CDXML>';
+  const root = (xml: string) => new DOMParser().parseFromString(xml.replace(/<!DOCTYPE[^>]*>/i, ''), 'application/xml').documentElement;
+  it('writes a changed document style and background, and leaves the rest as it was', () => {
+    const d = readCdxml(file).doc;
+    d.edit('Style', () => { d.setStyle({ ...d.style, bondLength: 20 }); d.background = '#ffffe0'; });
+    const r = root(writeCdxml(d));
+    expect(r.getAttribute('BondLength')).toBe('20.00');
+    expect(r.getAttribute('LineWidth')).toBe('0.60');
+    expect(readCdxml(writeCdxml(d)).doc.background).toBe('#ffffe0');
+  });
+  it('leaves an unchanged file as it was', () => {
+    const d = readCdxml(file).doc;
+    expect(writeCdxml(d)).toBe(file);
+  });
+});

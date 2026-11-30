@@ -45,7 +45,7 @@ import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossi
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, ellipseAxes, isCircleRing, ringBonds, ringCircle, ringsThroughBond } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
-import { bondWidths, docMapLook, labelBold } from '../style';
+import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf } from './min-max';
 
@@ -216,6 +216,7 @@ class CdxmlWriter {
     if (this.writeStack()) this.changed = true;
     // (after the drawing order, so a bond's place among crossing bonds is checked against the Z it is saved with)
     this.writeMore();
+    if (src && this.writeDocStyle()) this.changed = true;
     if (src) this.cleanUp();
 
     // the file name stored inside; an untouched file is not rewritten just for a rename
@@ -259,6 +260,32 @@ class CdxmlWriter {
       const name = (f.getAttribute('name') ?? '').toLowerCase();
       if (!this.fontIds.has(name)) this.fontIds.set(name, f.getAttribute('id') ?? '');
     }
+  }
+
+  /**
+   * A file's own document style (bond length, line widths, label and caption fonts and sizes) and
+   * background, where they were changed here since it was read: only the settings that changed are
+   * written, so ChemDraw's others stay as they were. True when the file changed.
+   */
+  private writeDocStyle(): boolean {
+    const src = this.doc.source!, st = this.doc.style, bg = this.doc.background;
+    if (src.style === undefined || src.style === JSON.stringify([st, bg])) return false;
+    let was: [Partial<DocStyle>, string];
+    try { was = JSON.parse(src.style) as [Partial<DocStyle>, string]; } catch { return false; }
+    const r = this.root;
+    let changed = false;
+    const put = (k: string, v: string) => { if (r.getAttribute(k) !== v) { r.setAttribute(k, v); changed = true; } };
+    const num: [keyof DocStyle, string, (v: number) => string][] = [
+      ['bondLength', 'BondLength', f2], ['lineWidth', 'LineWidth', f2], ['boldWidth', 'BoldWidth', f2], ['hashSpacing', 'HashSpacing', f2],
+      ['marginWidth', 'MarginWidth', f2], ['bondSpacing', 'BondSpacing', String], ['chainAngle', 'ChainAngle', String],
+      ['labelSize', 'LabelSize', String], ['captionSize', 'CaptionSize', String], ['captionFace', 'CaptionFace', String],
+    ];
+    for (const [k, attr, fmt] of num) if (st[k] !== was[0][k] && typeof st[k] === 'number') put(attr, fmt(st[k] as number));
+    if (st.labelFace !== was[0].labelFace) put('LabelFace', String((st.labelFace ?? 0) | 96));
+    if (st.labelFont !== was[0].labelFont) put('LabelFont', this.fontId(st.labelFont || 'Arial'));
+    if (st.captionFont !== was[0].captionFont) put('CaptionFont', this.fontId(st.captionFont || 'Arial'));
+    if (bg !== was[1]) put('bgcolor', String(this.colorIndex(bg, true)));
+    return changed;
   }
 
   private newDocument(): void {
