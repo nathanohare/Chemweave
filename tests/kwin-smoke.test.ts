@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 // @ts-expect-error a plain JavaScript script
 import { probeReports, mainWindow, kwinTitleBar, fills, problem, family, CASES } from '../scripts/kwin-smoke.mjs';
 
@@ -102,10 +103,12 @@ describe('the probe KWin runs', () => {
   });
 });
 
-describe('when CI runs it (.github/workflows/linux-desktop.yml)', () => {
+// grep runs the filter, as on the runner; skipped on Windows, where CI never runs it
+describe.skipIf(process.platform === 'win32')('when CI runs it (.github/workflows/linux-desktop.yml)', () => {
   const wf = readFileSync('.github/workflows/linux-desktop.yml', 'utf8');
-  // the step's file filter, run as written against file names
-  const filter = new RegExp(/grep -qE '([^']+)' files\.txt/.exec(wf)![1]);
+  // the step's file filter, run by grep as the workflow runs it, against one file name at a time
+  const pattern = /grep -qE '([^']+)' files\.txt/.exec(wf)![1];
+  const filter = { test: (f: string) => spawnSync('grep', ['-qE', pattern], { input: `${f}\n` }).status === 0 };
 
   it('runs on every pull request into main, and into staging only when it changes the Linux window code', () => {
     expect(wf).toMatch(/pull_request:\s*\n\s*branches: \[main, staging\]/);
