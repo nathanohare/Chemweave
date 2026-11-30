@@ -57,11 +57,26 @@ describe('reading CML with atoms that have no 2-D place', () => {
 });
 
 describe('writing CML bond orders', () => {
-  it('keeps a quadruple bond quadruple', () => {
+  it('keeps a quadruple bond quadruple here, and writes it as an order Chem4Word reads, with a note', () => {
+    // Chem4Word's bond orders (its Version3 source, Bond.OrderToOrderValue) stop at T: an order
+    // of 4 is none it knows, so the bond goes as T with its true order beside it in c4w:order
     const c = contents([atom(1, 75, 0, 0), atom(2, 75, 20, 0)], [bond(3, 1, 2, 4)]);
-    const text = writeCml(c, 'g');
-    expect(text).not.toMatch(/order="T"/);
+    const notes: string[] = [];
+    const text = writeCml(c, 'g', undefined, (n) => notes.push(n));
+    expect(text).toMatch(/ order="T" c4w:order="4"/);
+    expect(text).not.toMatch(/ order="4"/);
     expect(readCml(text)!.bonds[0].order).toBe(4);
+    expect(notes.length).toBe(1);
+    // a plain triple bond has no note, and a CML file's own order="4" still reads as quadruple
+    const none: string[] = [];
+    writeCml(contents([atom(1, 6, 0, 0), atom(2, 6, 20, 0)], [bond(3, 1, 2, 3)]), 'g', undefined, (n) => none.push(n));
+    expect(none).toEqual([]);
+    expect(readCml(text.replace(' order="T" c4w:order="4"', ' order="4"'))!.bonds[0].order).toBe(4);
+  });
+  it('keeps the name of a structure with a quadruple bond saved and opened again', () => {
+    const named = (text: string) => text.replace('<cml:molecule id="m1">', '<cml:molecule id="m1"><cml:name>dirhenium</cml:name>');
+    const old = named(writeCml(contents([atom(1, 75, 0, 0), atom(2, 75, 20, 0)], [bond(3, 1, 2, 4)]), 'g'));
+    expect(namesIn(writeCml(readCml(old)!, 'g', old))).toEqual(['dirhenium']);
   });
 });
 
@@ -173,5 +188,70 @@ describe('large structures', () => {
     expect(back.atoms.length).toBe(n);
     expect(back.bonds.length).toBe(n - 1);
     expect(performance.now() - t0).toBeLessThan(8000);
+  });
+});
+
+// Second review of these fixes.
+// - Charges written after a label, as the IUPAC Red Book 2005 writes them (IR-3.4.3: the charge
+//   number then the sign, Fe3+; a sign alone for a charge of one, NH4+ and O−): the ammonium-type
+//   NH3+ is N with three hydrogens (as in the glycine zwitterion, H3N+CH2CO2−, PubChem CID 750),
+//   NH2− the amide ion's N with two (IUPAC Red Book IR-6.4.6), O− no hydrogen, Fe3+ iron(3+).
+// - Buta-1,2-diene CH2=C=CH–CH3: an allene, its three cumulated carbons in a straight line (IUPAC
+//   Gold Book, "allenes" and "cumulenes").
+
+describe('reading CML with nested molecules that use the same atom ids', () => {
+  const nested = (innerFirst: boolean) => {
+    const outerAtoms = '<cml:atomArray><cml:atom id="a1" elementType="N" x2="0" y2="40"/><cml:atom id="a2" elementType="O" x2="20" y2="40"/></cml:atomArray>';
+    const inner = '<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="C" x2="20" y2="0"/></cml:atomArray>'
+      + '<cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule>';
+    const outerBonds = '<cml:bondArray><cml:bond id="b2" atomRefs2="a1 a2" order="D"/></cml:bondArray>';
+    return doc(`<cml:molecule id="m0">${innerFirst ? inner + outerAtoms : outerAtoms + inner}${outerBonds}</cml:molecule>`);
+  };
+  const pairs = (text: string) => {
+    const c = readCml(text)!;
+    const z = new Map(c.atoms.map((a) => [a.id, a.z]));
+    return c.bonds.map((b) => `${z.get(b.a1)}${b.order === 2 ? '=' : '-'}${z.get(b.a2)}`).sort();
+  };
+  it('joins each molecule\'s bond to its own atoms when the outer molecule\'s atoms come first', () => {
+    expect(pairs(nested(false))).toEqual(['6-6', '7=8']);
+  });
+  it('joins each molecule\'s bond to its own atoms when the inner molecule comes first', () => {
+    expect(pairs(nested(true))).toEqual(['6-6', '7=8']);
+  });
+  it('still drops an outer bond to an id two inner molecules share', () => {
+    const text = doc('<cml:molecule id="m0"><cml:atomArray><cml:atom id="p1" elementType="N" x2="0" y2="40"/></cml:atomArray>'
+      + '<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0"/></cml:atomArray></cml:molecule>'
+      + '<cml:molecule id="m2"><cml:atomArray><cml:atom id="a1" elementType="C" x2="40" y2="0"/></cml:atomArray></cml:molecule>'
+      + '<cml:bondArray><cml:bond id="b1" atomRefs2="p1 a1" order="S"/></cml:bondArray></cml:molecule>');
+    expect(readCml(text)!.bonds).toEqual([]);
+  });
+});
+
+describe('writing CML for a label with a charge', () => {
+  it('keeps the hydrogens of NH3+ and NH2−, and none on O− or Fe3+', () => {
+    const c = contents([
+      atom(1, 6, 0, 0), atom(2, 7, 20, 0, { label: 'NH3+', charge: 1 }), atom(3, 7, -20, 0, { label: 'NH2-', charge: -1 }),
+      atom(4, 8, 0, 20, { label: 'O-', charge: -1 }), atom(5, 26, 0, -40, { label: 'Fe3+', charge: 3 }),
+    ], [bond(6, 1, 2), bond(7, 1, 3), bond(8, 1, 4)]);
+    const tags = atomsOf(writeCml(c, 'g'));
+    expect(tags.map((t) => [attr(t, 'elementType'), attr(t, 'hydrogenCount')])).toEqual([
+      ['C', '1'], ['N', '3'], ['N', '2'], ['O', '0'], ['Fe', null],
+    ]);
+  });
+});
+
+describe('keeping the name of a structure with atoms in a straight line', () => {
+  it('keeps buta-1,2-diene\'s name when the structure is turned, moved and resized', () => {
+    const old = doc('<cml:molecule id="m1"><cml:name>buta-1,2-diene</cml:name><cml:atomArray>'
+      + '<cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="C" x2="20" y2="0"/>'
+      + '<cml:atom id="a3" elementType="C" x2="40" y2="0"/><cml:atom id="a4" elementType="C" x2="50" y2="17.3205"/>'
+      + '</cml:atomArray><cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="D"/><cml:bond id="b2" atomRefs2="a2 a3" order="D"/>'
+      + '<cml:bond id="b3" atomRefs2="a3 a4" order="S"/></cml:bondArray></cml:molecule>');
+    for (const turn of [0.3, 0.7, 1.1, 2.9, 4.4]) {
+      const c = readCml(old)!;
+      const [cs, sn] = [Math.cos(turn), Math.sin(turn)];
+      c.atoms = c.atoms.map((a) => ({ ...a, x: 1.37 * (a.x * cs - a.y * sn) + 113.7, y: 1.37 * (a.x * sn + a.y * cs) - 57.3 }));
+      expect(namesIn(writeCml(c, 'g1', old))).toEqual(['buta-1,2-diene']);
+    }
   });
 });

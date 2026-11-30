@@ -92,6 +92,8 @@ export interface DocxDeps {
    * ChemDraw); otherwise as pictures. One that came from a ChemDraw object goes back as one either way.
    */
   chemdrawObjects?: boolean;
+  /** Told what the saved file can't keep as it is here (each note once is the caller's to see to). */
+  warn?(note: string): void;
 }
 
 /** The namespaces of a part of the text (body, header, footer, notes). Word 2010's text effects (w14)
@@ -506,7 +508,7 @@ class DocxWriter {
     // (the file's own font table is written below, with the fonts embedded here added to it)
     const keptFonts = this.t.kept?.trees?.find((tr) => tr.type === DOCX_REL.fontTable && tr.from === 'main');
     const keptParts = keptFonts ? { ...this.t.kept, trees: this.t.kept!.trees!.filter((tr) => tr !== keptFonts) } : this.t.kept;
-    writeKeptParts(pkg, keptParts, { main, firstItem: 2, ownProps, replaceXml: changedCml(this.t) });
+    writeKeptParts(pkg, keptParts, { main, firstItem: 2, ownProps, replaceXml: changedCml(this.t, this.deps.warn) });
     // the free fonts the document uses go inside it, so it looks the same where they aren't installed
     const embed = await facesToEmbed(pkg.xmlTexts(), this.deps.fonts);
     if (embed.length || keptFonts) {
@@ -2839,7 +2841,7 @@ export function hyphenXml(h: DocText['hyphen']): string {
  * whose structure was changed here (its drawing no longer matches the fingerprint taken when the
  * file was read). Unchanged structures keep their CML exactly as Chem4Word wrote it.
  */
-function changedCml(t: DocText): Map<number, string> {
+function changedCml(t: DocText, warn?: (note: string) => void): Map<number, string> {
   const out = new Map<number, string>();
   const parts = t.kept?.xml ?? [];
   if (!parts.length) return out;
@@ -2855,7 +2857,7 @@ function changedCml(t: DocText): Map<number, string> {
     if (o?.kind !== 'drawing' || !o.c4w) continue;
     const i = index.get(o.c4w.guid);
     if (i === undefined || out.has(i) || contentsSig(o.contents) === o.c4w.sig || sigs.get(o.c4w.guid)!.size > 1) continue;
-    out.set(i, writeCml(o.contents, o.c4w.guid, parts[i].xml));
+    out.set(i, writeCml(o.contents, o.c4w.guid, parts[i].xml, warn));
   }
   return out;
 }
