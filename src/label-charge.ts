@@ -1,0 +1,18 @@
+// The charge an atom's typed label carries when the atom itself has none: CO2- is an anion, NH3+ a cation.
+import { tokenize } from './chem/labels';
+
+/** The net charge written at the end of a label ("CO2-" -1, "NH3+" +1, "Fe3+" +3, "S2-" -2); 0 when it writes none. */
+export function labelCharge(label: string | null | undefined): number {
+  if (!label) return 0;
+  const toks = tokenize(label);
+  const text = toks[toks.length - 1]?.charge ?? '';
+  const m = /^(\d*)([+\-−]+)$/.exec(text);
+  if (!m) return 0;
+  const sign = m[2][0] === '+' ? 1 : -1;
+  return sign * (m[1] ? Number(m[1]) : m[2].length);
+}
+
+/** An atom's charge as drawn: its own, or else the one its label writes. */
+export function atomCharge(a: { charge: number; label?: string | null }): number {
+  return a.charge || labelCharge(a.label);
+}

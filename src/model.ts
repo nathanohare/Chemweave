@@ -1935,6 +1935,16 @@ export class Doc {
     for (const id of ends) if (this.atoms.get(id)?.multi && !this.degree(id)) this.removeAtom(id);
   }
 
+  /**
+   * Put the change counter back to `version`, once the drawing itself is back as it was then (a
+   * step made only to write the file, and given up). Nothing that worked out something from the
+   * drawing in between may keep it.
+   */
+  restoreVersion(version: number): void {
+    this.version = version;
+    this.boundsMemo = null;
+  }
+
   /** Give up the step being made: what it changed goes back as it was, with nothing to undo or redo. */
   abandon(): void {
     const tx = this.tx;

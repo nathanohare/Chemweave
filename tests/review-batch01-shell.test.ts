@@ -158,8 +158,9 @@ describe('F306, F307: the 3-D Model\'s Place on Page', () => {
   it('takes back the rotation only while it is still the last change', () => {
     const place = b.slice(b.indexOf("doc.edit('3-D Rotation'"));
     expect(place).toContain('const placed = doc.topStep, history = deckNow()?.historyLength;');
-    const undo = place.indexOf('editor.undo()');
-    expect(place.slice(0, undo)).toContain('if (!here.left() && doc.topStep === placed && deckNow()?.historyLength === history) {');
+    // (through undo(), which takes a slide deck's own history along; and only when the rotation made a step of its own)
+    const undo = place.indexOf('undo();');
+    expect(place.slice(0, undo)).toContain('if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {');
   });
   it('compares what the structure is, not its wedges or places, so a placed view can be placed again', () => {
     // a key built the way compoundKey builds it, on a drawing made here
