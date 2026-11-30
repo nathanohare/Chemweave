@@ -11,6 +11,8 @@ import { mayHaveStereo, stereoTags } from '../src/chem/stereo';
 import { LiveStereo, type StereoJob } from '../src/chem/live-stereo';
 import { toMolfile } from '../src/chem/molfile';
 import { bondTo, chainFrom, chainPoints, fusedRing, fuseSide, placeRing, ringOnAtom } from '../src/chem/chemgeom';
+import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
+import { fusions3d } from '../src/chem/fuse3d';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -182,6 +184,38 @@ describe('R/S next to undefined groups', () => {
     expect(v3000).toBe(true);
     expect(t.atoms.some(([i]) => i === index(c))).toBe(false);
     expect(t.undecided).toContain(index(c));
+  });
+});
+
+describe('3-D ring fusion keeps valences', () => {
+  const L = 14.4;
+  const chairDoc = () => {
+    const doc = new Doc();
+    let ids: number[] = [];
+    doc.bulk(() => { ids = placeTemplate(doc, templateById('chair')!, freePlacement({ x: 100, y: 100 }, L)); });
+    return { doc, ids };
+  };
+  const touching = (doc: Doc, id: number) => [...doc.adj.get(id)!].filter((b) => doc.ringThroughBond(b));
+
+  it('offers no fusion that gives a ring O a third bond', () => {
+    // neutral O is divalent (IUPAC Gold Book, "valence"): a ring O of a chair has no free bond
+    const { doc, ids } = chairDoc();
+    doc.edit('o', () => doc.updateAtom(ids[0], { z: 8 }));
+    for (const b of touching(doc, ids[0])) expect(fusions3d(doc, templateById('chair')!, b) ?? []).toHaveLength(0);
+  });
+
+  it('offers no fusion at a carbon whose two free bonds are both taken, however they are drawn', () => {
+    // two OH groups drawn close together on one ring carbon: the carbon has four bonds already
+    // (tetravalent carbon, IUPAC Gold Book, "valence"), so no ring can be fused there
+    const { doc, ids } = chairDoc();
+    const ring = ids.slice(0, 6).map((id) => doc.atoms.get(id)!);
+    const cx = ring.reduce((s, a) => s + a.x, 0) / 6, cy = ring.reduce((s, a) => s + a.y, 0) / 6;
+    const a = ring[0];
+    const out = Math.atan2(a.y - cy, a.x - cx);
+    doc.edit('subs', () => {
+      for (const t of [out - 0.12, out + 0.12]) doc.addBond(a.id, doc.addAtom(a.x + L * Math.cos(t), a.y + L * Math.sin(t), 8).id);
+    });
+    for (const b of touching(doc, a.id)) expect(fusions3d(doc, templateById('chair')!, b) ?? []).toHaveLength(0);
   });
 });
 
