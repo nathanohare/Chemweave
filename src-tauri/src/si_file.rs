@@ -157,7 +157,8 @@ fn files_of(root: &Path, skip: &[String]) -> Result<Vec<(String, PathBuf)>, Stri
         let entries = std::fs::read_dir(&dir).map_err(|e| format!("Could not read the folder {}: {e}", dir.display()))?;
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || name.starts_with("~$") {
+            // (nor the AI keys, kept by the app itself: a portable copy's data folder may be in the project)
+            if name.starts_with('.') || name.starts_with("~$") || crate::ai::is_key_file_name(&name) {
                 continue;
             }
             if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
@@ -308,6 +309,7 @@ fn is_working(root: &Path, dir: &Path) -> bool {
 /// discard when the project closes) and the project's own folder in it.
 #[tauri::command]
 pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>) -> Result<serde_json::Value, String> {
+    crate::ai::guard_key_file(&app, &file)?;
     let root = working_root(&app)?;
     let shown = file.clone();
     // (off the main thread: a large project takes a moment)
@@ -341,7 +343,8 @@ pub fn si_new_working(app: tauri::AppHandle, name: String) -> Result<serde_json:
 /// Save an SI project folder (a working folder, or a folder project for Save As) as one file.
 /// `skip`: more top folders of the project to leave out. Gives the file's size in bytes.
 #[tauri::command]
-pub async fn si_pack(root: String, file: String, skip: Option<Vec<String>>) -> Result<u64, String> {
+pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Option<Vec<String>>) -> Result<u64, String> {
+    crate::ai::guard_key_file(&app, &file)?;
     let skip = skip.unwrap_or_default();
     let shown = file.clone();
     // (off the main thread: a large project takes a moment)
@@ -528,6 +531,24 @@ mod tests {
         let cut = base.join("7-8-9");
         std::fs::create_dir_all(cut.join("snap/My SI")).unwrap();
         assert_eq!(project_of_working(&cut), None);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn never_packs_the_ai_keys() {
+        let base = tmp("keys");
+        let p = base.join("NaBH4 SI");
+        // (a portable copy kept inside the project's folder: its data folder holds the keys)
+        std::fs::create_dir_all(p.join("Chemweave Data")).unwrap();
+        std::fs::write(p.join("project.json"), "{}").unwrap();
+        std::fs::write(p.join("Chemweave Data/ai-keys.json"), r#"{"k":{"key":"secret","base":""}}"#).unwrap();
+        std::fs::write(p.join("Chemweave Data/AI-Keys.json.damaged-1"), "secret").unwrap();
+        std::fs::write(p.join("Chemweave Data/settings.json"), "{}").unwrap();
+        let file = base.join("NaBH4 SI.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        assert_eq!(names, vec!["Chemweave Data/settings.json", "project.json"]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 
