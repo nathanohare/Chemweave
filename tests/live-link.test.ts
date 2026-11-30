@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handleCall, LiveSession, parseLivePrefs, assistantName, newKey, REQUEST_LIFE_MS, UNNAMED, type LiveHost, type LivePrefs } from '../src/live/link';
 import { exportText, importSettings, DEFAULT_SETTINGS } from '../src/settings';
-import { liveFile, callApp, NOT_ON, APP_ID, running } from '../src/cli/live';
+import { liveFile, callApp, NOT_ON, APP_ID, running, AwaitingApproval, AWAITING } from '../src/cli/live';
 import { answer, clientName } from '../src/cli/mcp';
 import { drawingOfMany, writeDrawing } from '../src/cli/ops';
 
@@ -29,6 +29,9 @@ function host(over: Partial<LiveHost> = {}, prefs: LivePrefs = { on: true, allow
   };
   return { h, asked, made, prefs: () => p, answerWith: (a: typeof reply) => { reply = a; } };
 }
+
+/** Lets a question the host answers at once be answered (it is asked after the request is answered). */
+const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe('live link: the app side', () => {
   it('keeps only well-formed settings', () => {
@@ -55,15 +58,19 @@ describe('live link: the app side', () => {
     expect(t.asked).toEqual([]);
   });
 
-  it('asks the first time; Allow This Time lasts until the link is turned off', async () => {
+  it('asks the first time and says at once that it is waiting; Allow This Time lasts until the link is turned off', async () => {
     const t = host();
     const s = new LiveSession();
+    const first = await handleCall({ client: 'Claude Code', op: 'tabs' }, t.h, s);
+    expect(first.waiting).toBe(true);
+    expect(first.error).toMatch(/^Waiting for approval: .*Claude Code.*try again/);
+    expect(first.tabs).toBeUndefined();
+    await settle();
     expect((await handleCall({ client: 'Claude Code', op: 'tabs' }, t.h, s)).tabs).toHaveLength(1);
-    await handleCall({ client: 'Claude Code', op: 'tabs' }, t.h, s);
     expect(t.asked).toEqual(['Claude Code']);
     expect(t.prefs().allowed).toEqual([]);
     s.clear();
-    await handleCall({ client: 'Claude Code', op: 'tabs' }, t.h, s);
+    expect((await handleCall({ client: 'Claude Code', op: 'tabs' }, t.h, s)).waiting).toBe(true);
     expect(t.asked).toEqual(['Claude Code', 'Claude Code']);
   });
 
@@ -72,62 +79,75 @@ describe('live link: the app side', () => {
     t.answerWith('always');
     const s = new LiveSession();
     await handleCall({ client: 'Claude Desktop', op: 'tabs' }, t.h, s);
+    await settle();
     expect(t.prefs().allowed).toEqual(['Claude Desktop']);
     s.clear();
-    await handleCall({ client: 'Claude Desktop', op: 'tabs' }, t.h, s);
+    expect((await handleCall({ client: 'Claude Desktop', op: 'tabs' }, t.h, s)).tabs).toHaveLength(1);
     expect(t.asked).toEqual(['Claude Desktop']);
     // (another assistant is asked about on its own)
-    await handleCall({ client: 'Other', op: 'tabs' }, t.h, s);
+    expect((await handleCall({ client: 'Other', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    await settle();
     expect(t.asked).toEqual(['Claude Desktop', 'Other']);
   });
 
-  it('refuses after Don\'t Allow without asking again; closing the question refuses only that request', async () => {
+  it('refuses after Don\'t Allow without asking again, saying so; closing the question only asks again next time', async () => {
     const t = host();
     const s = new LiveSession();
     t.answerWith('closed');
-    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).refused).toBe(true);
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    await settle();
     t.answerWith('deny');
-    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).refused).toBe(true);
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    await settle();
+    const r = await handleCall({ client: 'A', op: 'tabs' }, t.h, s);
+    expect(r.refused).toBe(true);
+    expect(r.error).toMatch(/didn't allow A/);
     expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).refused).toBe(true);
     expect(t.asked).toEqual(['A', 'A']);
   });
 
-  it('asks once for requests that arrive while the question shows', async () => {
+  it('asks once for requests that arrive while the question shows, answering each at once', async () => {
     let answerNow: (a: 'once') => void = () => {};
     const t = host({ ask: (who) => { t.asked.push(who); return new Promise((r) => { answerNow = r; }); } });
     const s = new LiveSession();
-    const both = Promise.all([handleCall({ client: 'A', op: 'tabs' }, t.h, s), handleCall({ client: 'A', op: 'tabs' }, t.h, s)]);
-    await Promise.resolve();
+    const a = await handleCall({ client: 'A', op: 'tabs' }, t.h, s);
+    await settle();
+    const b = await handleCall({ client: 'A', op: 'tabs' }, t.h, s);
+    expect(a.waiting).toBe(true);
+    expect(b.waiting).toBe(true);
+    expect(t.asked).toEqual(['A']);
     answerNow('once');
-    const [a, b] = await both;
-    expect(a.tabs).toBeTruthy();
-    expect(b.tabs).toBeTruthy();
+    await settle();
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).tabs).toBeTruthy();
     expect(t.asked).toEqual(['A']);
   });
 
-  it('does not carry out a request allowed after it timed out, or after the link was turned off', async () => {
-    const t = host();
+  it('never carries out a request sent before the assistant was allowed, nor one that waited too long', async () => {
+    let answerNow: (a: 'once') => void = () => {};
+    const t = host({ ask: () => new Promise((r) => { answerNow = r; }) });
     const s = new LiveSession();
-    const r = await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>' }, t.h, s, Date.now() - REQUEST_LIFE_MS - 1);
-    expect(r.error).toMatch(/timed out/);
+    // (a change as the first request: answered as waiting, and not done once allowed)
+    expect((await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>' }, t.h, s)).waiting).toBe(true);
+    answerNow('once');
+    await settle();
     expect(t.made).toEqual([]);
-    // (allowed now, so a request sent again is done)
+    // (sent again, it is done)
     expect((await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>' }, t.h, s)).done).toBeTruthy();
-    let off = false;
-    const u = host({ prefs: () => ({ on: !off, allowed: [] }), ask: async () => { off = true; return 'once'; } });
-    expect((await handleCall({ client: 'B', op: 'insert', cdxml: '<CDXML/>' }, u.h, new LiveSession())).error).toMatch(/off/);
-    expect(u.made).toEqual([]);
+    expect(t.made).toHaveLength(1);
+    const late = await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>' }, t.h, s, Date.now() - REQUEST_LIFE_MS - 1);
+    expect(late.error).toMatch(/waited too long/);
+    expect(t.made).toHaveLength(1);
   });
 
   it('keeps no answer given to a question asked before the link was turned off', async () => {
     let answerNow: (a: 'always') => void = () => {};
     const t = host({ ask: () => new Promise((r) => { answerNow = r; }) });
     const s = new LiveSession();
-    const waiting = handleCall({ client: 'A', op: 'tabs' }, t.h, s);
-    await Promise.resolve();
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    await settle();
     s.clear();
     answerNow('always');
-    expect((await waiting).refused).toBe(true);
+    await settle();
     expect(t.prefs().allowed).toEqual([]);
     expect(s.allowedNow.size).toBe(0);
   });
@@ -136,9 +156,11 @@ describe('live link: the app side', () => {
     const t = host();
     const s = new LiveSession();
     expect((await handleCall({ client: 'A', op: 'erase' }, t.h, s)).error).toMatch(/Update Chemweave/);
+    await settle();
     expect(t.asked).toEqual([]);
     t.answerWith('always');
     await handleCall({ op: 'tabs' }, t.h, s);
+    await settle();
     expect(t.asked).toEqual([`${UNNAMED} (once only)`]);
     expect(t.prefs().allowed).toEqual([]);
   });
@@ -184,15 +206,16 @@ describe('live link: the MCP server side', () => {
   });
 
   /** A stand-in for the app: answers with `reply`, and keeps what it was sent. */
-  async function fakeApp(reply: (q: IncomingMessage, body: string) => [number, unknown]): Promise<{ file: string; port: number; seen: { headers: IncomingMessage['headers']; body: string }[] }> {
+  async function fakeApp(reply: (q: IncomingMessage, body: string) => [number, unknown] | Promise<[number, unknown]>): Promise<{ file: string; port: number; seen: { headers: IncomingMessage['headers']; body: string }[] }> {
     const seen: { headers: IncomingMessage['headers']; body: string }[] = [];
     const s = createServer((q, res) => {
       let body = '';
       q.on('data', (c) => { body += c; });
       q.on('end', () => {
         seen.push({ headers: q.headers, body });
-        const [status, out] = reply(q, body);
-        res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(out));
+        void Promise.resolve(reply(q, body)).then(([status, out]) => {
+          res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(out));
+        });
       });
     });
     servers.push(s);
@@ -278,6 +301,58 @@ describe('live link: the MCP server side', () => {
       expect(info.structures[0].inchiKey).toBe('UHOVQNZJYSORNB-UHFFFAOYSA-N');
       expect(r.result.content.some((c) => c.type === 'image')).toBe(true);
       expect(JSON.parse(app.seen[0].body)).toMatchObject({ op: 'read', tab: 'Canvas 1.cdxml' });
+    } finally {
+      delete process.env.CHEMWEAVE_LIVE_FILE;
+    }
+  }, 120_000);
+  it('says at once that the app is waiting for approval, and passes on its wording', async () => {
+    const waits = await fakeApp(() => [200, { error: 'Waiting for approval: Chemweave is asking the person whether to allow Claude Code.', waiting: true }]);
+    const e = await callApp({ op: 'tabs' }, waits.file).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(AwaitingApproval);
+    expect((e as Error).message).toBe('Waiting for approval: Chemweave is asking the person whether to allow Claude Code.');
+    // (an answer that says it waits but not in words the server knows: its own words)
+    const terse = await fakeApp(() => [200, { error: 'wait', waiting: true }]);
+    await expect(callApp({ op: 'tabs' }, terse.file)).rejects.toThrow(AWAITING);
+  });
+
+  it('tells the assistant it is waiting for approval without carrying out its change, works once allowed, and says when it was refused', async () => {
+    // (the app's own answers, from handleCall with a stand-in for the window; the question is answered by hand)
+    let answerNow: (a: 'once' | 'deny') => void = () => {};
+    const t = host({ ask: (who) => { t.asked.push(who); return new Promise((r) => { answerNow = r; }); } });
+    const s = new LiveSession();
+    const app = await fakeApp(async (_q, body) => [200, await handleCall(JSON.parse(body), t.h, s)]);
+    process.env.CHEMWEAVE_LIVE_FILE = app.file;
+    type Result = { result: { content: { text: string }[]; isError?: boolean } };
+    const call = async (id: number, name: string, args: Record<string, unknown>) => (await answer({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }, 'test') as Result).result;
+    try {
+      await answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code', version: '2' } } }, 'test');
+      // (a change as the first call: answered while the question still shows, and not done once allowed)
+      const first = await call(2, 'app_add_structures', { structures: ['CCO'] });
+      expect(first.isError).toBe(true);
+      expect(first.content[0].text).toMatch(/^Waiting for approval: .*Claude Code.*switch to the Chemweave window and allow this assistant.*try again/);
+      expect(t.asked).toEqual(['Claude Code']);
+      answerNow('once');
+      await settle();
+      expect(t.made).toEqual([]);
+      const tabs = await call(3, 'app_list_tabs', {});
+      expect(tabs.isError).toBeUndefined();
+      expect(JSON.parse(tabs.content[0].text)).toHaveLength(1);
+      const again = await call(4, 'app_add_structures', { structures: ['CCO'] });
+      expect(again.isError).toBeUndefined();
+      expect(t.made).toHaveLength(1);
+      expect(t.asked).toEqual(['Claude Code']);
+      // (another assistant, which the person doesn't allow)
+      await answer({ jsonrpc: '2.0', id: 5, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'x', title: 'Other Agent' } } }, 'test');
+      expect((await call(6, 'app_list_tabs', {})).content[0].text).toMatch(/^Waiting for approval/);
+      answerNow('deny');
+      await settle();
+      const refused = await call(7, 'app_add_text', { text: 'Scheme 1' });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toMatch(/didn't allow Other Agent/);
+      expect(t.made).toHaveLength(1);
+      // (the tools say what to do with such an answer)
+      const tools = await answer({ jsonrpc: '2.0', id: 8, method: 'tools/list' }, 'test') as { result: { tools: { name: string; description: string }[] } };
+      for (const tool of tools.result.tools.filter((x) => x.name.startsWith('app_'))) expect(tool.description, tool.name).toMatch(/waiting for approval.*pass that on to the person/);
     } finally {
       delete process.env.CHEMWEAVE_LIVE_FILE;
     }

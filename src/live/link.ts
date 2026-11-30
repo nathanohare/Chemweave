@@ -1,7 +1,8 @@
 // The live link (Edit > Settings > Live Link, desktop app only): AI assistants on this computer,
 // through the command line's MCP server (`chemweave mcp`, src/cli/live.ts), read the open tabs and
 // add to the one in front. Off until the person turns it on; then the first time each assistant
-// connects, Chemweave asks (Allow This Time, Always Allow, Don't Allow). Each change is one step of
+// connects, Chemweave asks (Allow This Time, Always Allow, Don't Allow) and answers that request at
+// once, without carrying it out, that it is waiting for approval; once allowed, the next one works. Each change is one step of
 // Undo, selected on the canvas, with a message saying which assistant made it.
 //
 // The app (src-tauri/src/live.rs) listens on this computer only and hands each request here as a
@@ -82,7 +83,7 @@ const OPS = ['tabs', 'read', 'insert', 'text'];
 
 /**
  * How long after a request arrives it may still be carried out: the app gives up on it after 120 s
- * (src-tauri/src/live.rs), so a request allowed later than this is dropped, not done unseen.
+ * (src-tauri/src/live.rs), so one that waited longer than this behind others is dropped, not done unseen.
  */
 export const REQUEST_LIFE_MS = 110_000;
 
@@ -90,40 +91,50 @@ export const REQUEST_LIFE_MS = 110_000;
 export class LiveSession {
   allowedNow = new Set<string>();
   refused = new Set<string>();
-  /** A question showing, per assistant, so requests that arrive meanwhile wait for the one answer. */
-  asking = new Map<string, Promise<boolean>>();
+  /** A question showing, per assistant, so requests that arrive meanwhile don't ask again. */
+  asking = new Map<string, Promise<void>>();
   /** Counts clear(): an answer to a question asked before the link was turned off is not kept. */
   round = 0;
   clear(): void { this.allowedNow.clear(); this.refused.clear(); this.asking.clear(); this.round++; }
 }
 
-async function permitted(who: string, host: LiveHost, s: LiveSession): Promise<boolean> {
-  if (host.prefs().allowed.includes(who) || s.allowedNow.has(who)) return true;
-  if (s.refused.has(who)) return false;
-  let q = s.asking.get(who);
-  if (!q) {
+/**
+ * Whether this assistant may use the link now. Not asked yet: the question is shown and 'waiting'
+ * is answered at once, so no request is held for the person's answer (the assistant tells them to
+ * look at the window and then sends it again; nothing asked for before the answer is carried out).
+ */
+function permitted(who: string, host: LiveHost, s: LiveSession): 'yes' | 'no' | 'waiting' {
+  if (host.prefs().allowed.includes(who) || s.allowedNow.has(who)) return 'yes';
+  if (s.refused.has(who)) return 'no';
+  if (!s.asking.has(who)) {
     const round = s.round;
     const named = who !== UNNAMED;
-    const asked: Promise<boolean> = host.ask(who, named).then((a) => {
-      if (s.round !== round) return false;
+    const asked: Promise<void> = Promise.resolve().then(() => host.ask(who, named)).then((a) => {
+      if (s.round !== round) return;
       if (a === 'always' && named) { const p = host.prefs(); host.savePrefs({ ...p, allowed: [...p.allowed.filter((x) => x !== who), who] }); }
       else if (a === 'once' || a === 'always') s.allowedNow.add(who);
       if (a === 'deny') s.refused.add(who);
-      return a === 'once' || a === 'always';
-    }).finally(() => { if (s.asking.get(who) === asked) s.asking.delete(who); });
-    q = asked;
-    s.asking.set(who, q);
+    }).catch(() => {}).finally(() => { if (s.asking.get(who) === asked) s.asking.delete(who); });
+    s.asking.set(who, asked);
   }
-  return q;
+  return 'waiting';
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
 const OFF = 'The live link is off in Chemweave (Edit ▸ Settings ▸ Live Link).';
 
+/** The answer to a request from an assistant Chemweave is still asking about (sent with `waiting: true`; src/cli/live.ts). */
+export const waitingFor = (who: string): string => `Waiting for approval: Chemweave is asking the person whether to allow ${who}, and nothing was done. Tell them to switch to the Chemweave window and allow this assistant, then to ask you to try again.`;
+
+/** The answer to a request from an assistant the person didn't allow (sent with `refused: true`). */
+export const refusedFor = (who: string): string => `The person using Chemweave didn't allow ${who} to use the open window, so nothing was done. Don't send it again unless they ask: to allow it later, they turn Edit ▸ Settings ▸ Live Link off and on again.`;
+
 /**
- * The answer to one request from the MCP server: { ...result } or { error }. `arrived` is when it
- * came (Date.now()); one still waiting for the person's answer after REQUEST_LIFE_MS is not done.
+ * The answer to one request from the MCP server: { ...result } or { error }, with `waiting: true`
+ * while the person is being asked whether to allow the assistant and `refused: true` when they
+ * didn't. `arrived` is when it came (Date.now()); one that waited behind others for more than
+ * REQUEST_LIFE_MS is not done, since the app has stopped waiting for its answer.
  */
 export async function handleCall(call: unknown, host: LiveHost, s: LiveSession, arrived = Date.now()): Promise<Record<string, unknown>> {
   if (!isObject(call)) return { error: 'The request was not understood.' };
@@ -131,9 +142,10 @@ export async function handleCall(call: unknown, host: LiveHost, s: LiveSession, 
   // (a request the app doesn't know is answered without asking the person)
   if (!OPS.includes(String(call.op))) return { error: `Chemweave doesn't know "${String(call.op)}": it may be older than the command line. Update Chemweave.` };
   const who = assistantName(call.client);
-  if (!(await permitted(who, host, s))) return { error: `The person using Chemweave didn't allow ${who} to use the open window.`, refused: true };
-  if (!host.prefs().on) return { error: OFF };
-  if (Date.now() - arrived > REQUEST_LIFE_MS) return { error: 'The person allowed this assistant, but only after this request had timed out, so it was not carried out. Send it again.' };
+  const may = permitted(who, host, s);
+  if (may === 'waiting') return { error: waitingFor(who), waiting: true };
+  if (may === 'no') return { error: refusedFor(who), refused: true };
+  if (Date.now() - arrived > REQUEST_LIFE_MS) return { error: 'This request waited too long in Chemweave, so it was not carried out. Send it again.' };
   try {
     switch (call.op) {
       case 'tabs': return { tabs: host.tabs() };

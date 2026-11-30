@@ -11,7 +11,11 @@ import { join } from 'node:path';
 /** The desktop app's identifier, which names its settings folder (src-tauri/tauri.conf.json). */
 export const APP_ID = 'io.github.nathanohare.chemillustrator';
 
-/** How long to wait for the app (it waits up to 120 s for the person to allow an assistant, src-tauri/src/live.rs). */
+/**
+ * How long to wait for the app, for a real hang only: it waits up to 120 s for the page's answer
+ * (src-tauri/src/live.rs), and while the person is being asked whether to allow the assistant the
+ * page answers at once that it is waiting for approval (`waiting: true`, src/live/link.ts).
+ */
 const WAIT_MS = 130_000;
 
 /** The largest request the app reads (MAX_BODY in src-tauri/src/live.rs). */
@@ -31,6 +35,15 @@ export function liveFile(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.
 }
 
 export const NOT_ON = 'Chemweave isn\'t open with its live link on. Ask the person to open the Chemweave desktop app and turn on Edit ▸ Settings ▸ Live Link (or, to work with files instead, use the other tools).';
+
+/**
+ * Said when the app is asking the person whether to allow this assistant (an answer with
+ * `waiting: true`). Nothing was done: the request is not kept to be carried out later.
+ */
+export const AWAITING = 'Waiting for approval: Chemweave is asking the person whether to allow this assistant, and nothing was done. Tell them to switch to the Chemweave window and allow this assistant, then to ask you to try again.';
+
+/** The error of a request the app answered with `waiting: true` (see AWAITING). */
+export class AwaitingApproval extends Error {}
 
 /** Where the app listens, from its file. */
 async function linkInfo(file: string): Promise<{ port: number; key: string }> {
@@ -88,6 +101,7 @@ export async function callApp(call: Record<string, unknown>, file = liveFile()):
     try { answer = JSON.parse(got.text) as Record<string, unknown>; } catch { /* (said below) */ }
     if (got.status === 503) throw new Error('Chemweave didn\'t answer in time. It may be asking the person whether to allow this assistant: ask them to look at the Chemweave window.');
     if (got.status !== 200) throw new Error(`Chemweave refused the request (${got.status}${typeof answer.error === 'string' ? `: ${answer.error}` : ''}).`);
+    if (answer.waiting === true) throw new AwaitingApproval(typeof answer.error === 'string' && answer.error.startsWith('Waiting for approval') ? answer.error : AWAITING);
     if (typeof answer.error === 'string') throw new Error(answer.error);
     return answer;
   }
