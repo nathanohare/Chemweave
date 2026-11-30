@@ -124,6 +124,9 @@ export function clientName(info: unknown): string {
 /** One request to the open Chemweave window (src/cli/live.ts), saying which assistant sends it. */
 const app = (call: Record<string, unknown>) => callApp({ client: client || 'An AI assistant', ...call });
 
+/** A write tool's "tab", passed on when given (the app refuses it unless it is the SI Project in front). */
+const tabArg = (args: Record<string, unknown>): Record<string, unknown> => (typeof args.tab === 'string' || typeof args.tab === 'number' ? { tab: args.tab } : {});
+
 const TAB_PROP = { tab: { type: ['string', 'integer'], description: 'A tab\'s name, or its number from app_list_tabs; leave out for the tab in front.' } };
 
 /** A drawing as CDXML text, to send to the open window. */
@@ -355,27 +358,30 @@ const TOOLS: Tool[] = [
       type: 'object',
       properties: {
         ...TAB_PROP,
-        compound: { type: 'string', description: 'Only this compound: its printed ID ("3a") or internal id ("c-5e6f7a8b").' },
-        section: { type: 'string', description: 'Only this section (its id or name) and its compounds.' },
+        compound: { type: ['string', 'integer'], description: 'Only this compound: its printed ID ("3a") or internal id ("c-5e6f7a8b").' },
+        section: { type: ['string', 'integer'], description: 'Only this section (its id or name) and its compounds.' },
         brief: { type: 'boolean', description: 'Only the sections, general procedures, compounds (by ID, name and how complete) and warnings, without each field (default false).' },
       },
     },
     async run(args) {
       const tab = typeof args.tab === 'string' || typeof args.tab === 'number' ? args.tab : undefined;
-      const got = await app({ op: 'si-read', ...(tab !== undefined ? { tab } : {}), ...(typeof args.compound === 'string' ? { compound: args.compound } : {}), ...(typeof args.section === 'string' ? { section: args.section } : {}), brief: args.brief === true });
+      const named = (v: unknown): string | undefined => (typeof v === 'string' || typeof v === 'number' ? String(v) : undefined);
+      const compound = named(args.compound), section = named(args.section);
+      const got = await app({ op: 'si-read', ...(tab !== undefined ? { tab } : {}), ...(compound !== undefined ? { compound } : {}), ...(section !== undefined ? { section } : {}), brief: args.brief === true });
       return JSON.stringify(got, null, 1);
     },
   },
   {
     name: 'app_set_si_field',
     title: 'Set a field of a compound in the open SI Project',
-    description: `Set one field of one compound in the SI Project in front in Chemweave, as one Undo step for the person. "value" is in the form compound.json keeps it (see app_read_si and the guide's Fields table): a parts field ("yield", "hrms", "mp"…) an object of its parts, each as text with the digits as printed ({"percent": "92", "mass": "28.4", "mass_unit": "mg"}; only the parts given change), or the text alone for a one-part field ("name", "physical_state"); a text field ("procedure", "notes", "si_text", a long-text custom field) its text in the project's markup ("procedure" may also be {"text", "gp", "values"}, "gp" a general procedure's name or id); "references" {"text", "refs"}; "nmr" a list of {"nucleus", "text"} (app_add_si_nmr adds reports instead); "structure" a V2000 molfile, a SMILES or a name. Files (spectra, additional files, stored files) can't be set. Text already in the field is never replaced unless "replace" is true: pass it only when the chemist agreed. An empty field, or a part still at its default, is filled without it. The value is checked as the page checks it (choices such as units, numbers, adducts, nuclei; no [MISSING] markers in boxes: leave the box empty and use app_flag_si_field), and a value with problems saves nothing and says why. ${LIVE_NOTE}`,
+    description: `Set one field of one compound in the SI Project in front in Chemweave, as one Undo step for the person. "value" is in the form compound.json keeps it (see app_read_si and the guide's Fields table): a parts field ("yield", "hrms", "mp"…) an object of its parts, each as text with the digits as printed ({"percent": "92", "mass": "28.4", "mass_unit": "mg"}; only the parts given change), or the text alone for a one-part field ("name", "physical_state"); a text field ("procedure", "notes", "si_text", a long-text custom field) its text in the project's markup ("procedure" may also be {"text", "gp", "values"}, "gp" a general procedure's name or id, or {"id", "name"} as app_read_si gives it); "hrms" may also set "species" and "formula" (its "reports" are files); "references" {"text", "refs"}; "nmr" a list of {"nucleus", "text"} (app_add_si_nmr adds reports instead); "structure" a V2000 molfile, a SMILES or a name. Files (spectra, additional files, stored files) can't be set. Text already in the field is never replaced unless "replace" is true: pass it only when the chemist agreed. An empty field, or a part still at its default, is filled without it. The value is checked as the page checks it (choices such as units, numbers, adducts, nuclei, mentions and citations that name something in the project; no [MISSING] markers in boxes: leave the box empty and use app_flag_si_field), spaces around a box's value are dropped, and a value with problems saves nothing and says why. Only the SI Project in front is changed, and not while the person is typing in it (try again in a moment). ${LIVE_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
+        tab: { type: ['string', 'integer'], description: 'The SI Project\'s tab (name, or number from app_list_tabs), to make sure it is the one in front; leave out for the tab in front.' },
         compound: { type: 'string', description: 'The compound: its printed ID ("3a") or internal id ("c-5e6f7a8b").' },
         field: { type: 'string', description: 'The field\'s key, such as "yield", "hrms", "physical_state" or "procedure". A field Chemweave has that the page lacks is added to it.' },
-        value: { description: 'The value, in the form compound.json keeps it (strings, never numbers).' },
+        value: { type: ['string', 'object', 'array'], description: 'The value, in the form compound.json keeps it (strings, never numbers): an object for a field of several parts, not its JSON text.' },
         replace: { type: 'boolean', description: 'Replace text already in the field (default false). Only when the chemist agreed.' },
       },
       required: ['compound', 'field', 'value'],
@@ -391,7 +397,7 @@ const TOOLS: Tool[] = [
         value = typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data);
         drawn = 'Its layout was made here from the SMILES or name, not drawn by the chemist: flag the structure [CHECK] unless they gave it so.';
       }
-      const got = await app({ op: 'si-set-field', compound: args.compound, field: args.field, value, replace: args.replace === true });
+      const got = await app({ op: 'si-set-field', ...tabArg(args), compound: args.compound, field: args.field, value, replace: args.replace === true });
       return [String(got.done ?? 'Done.'), drawn].filter(Boolean).join('\n');
     },
   },
@@ -402,6 +408,7 @@ const TOOLS: Tool[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        tab: { type: ['string', 'integer'], description: 'The SI Project\'s tab (name, or number from app_list_tabs), to make sure it is the one in front; leave out for the tab in front.' },
         compound: { type: 'string', description: 'The compound (printed ID or internal id), for one report or for every report in "reports" that names none.' },
         nucleus: { type: 'string', description: 'For one report: its nucleus, such as "1H" or "13C".' },
         text: { type: 'string', description: 'For one report: its text.' },
@@ -414,17 +421,18 @@ const TOOLS: Tool[] = [
     },
     async run(args) {
       const { compound, nucleus, text, reports } = args;
-      const got = await app({ op: 'si-add-nmr', compound, nucleus, text, reports, replace: args.replace === true });
+      const got = await app({ op: 'si-add-nmr', ...tabArg(args), compound, nucleus, text, reports, replace: args.replace === true });
       return String(got.done ?? 'Done.');
     },
   },
   {
     name: 'app_flag_si_field',
     title: 'Flag a field in the open SI Project, or resolve its flag',
-    description: `Flag one field of a compound in the SI Project in front in Chemweave for the chemist to check, as compound.json keeps flags ({"comment", "by", "at"}: "by" is this assistant's name, "at" now), so it is counted on the Dashboard and becomes a Word comment; or resolve its flag ("resolve": true). One flag per field holds every item: a field flagged already keeps its comment unless "replace" is true, so give a comment that keeps what still applies. Use a marker in the comment ("[MISSING: yield] not in the draft", "[CONFLICT: 57% (table) vs 68% (notebook)]", "[CHECK: …]"). One Undo step for the person. ${LIVE_NOTE}`,
+    description: `Flag one field of a compound in the SI Project in front in Chemweave for the chemist to check, as compound.json keeps flags ({"comment", "by", "at"}: "by" is this assistant's name, "at" now), so it is counted on the Dashboard and becomes a Word comment; or resolve its flag ("resolve": true). One flag per field holds every item: a field flagged already keeps its comment unless "replace" is true, so give a comment that keeps what still applies. A flag someone else raised is resolved only with "replace": true, when the chemist agreed; resolving keeps who resolved it. Use a marker in the comment ("[MISSING: yield] not in the draft", "[CONFLICT: 57% (table) vs 68% (notebook)]", "[CHECK: …]"). One Undo step for the person. ${LIVE_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
+        tab: { type: ['string', 'integer'], description: 'The SI Project\'s tab (name, or number from app_list_tabs), to make sure it is the one in front; leave out for the tab in front.' },
         compound: { type: 'string', description: 'The compound: its printed ID ("3a") or internal id ("c-5e6f7a8b").' },
         field: { type: 'string', description: 'The key of a field on its page, such as "yield".' },
         comment: { type: 'string', description: 'The flag\'s comment.' },
@@ -434,7 +442,7 @@ const TOOLS: Tool[] = [
       required: ['compound', 'field'],
     },
     async run(args) {
-      const got = await app({ op: 'si-flag', compound: args.compound, field: args.field, comment: args.comment, resolve: args.resolve === true, replace: args.replace === true });
+      const got = await app({ op: 'si-flag', ...tabArg(args), compound: args.compound, field: args.field, comment: args.comment, resolve: args.resolve === true, replace: args.replace === true });
       return String(got.done ?? 'Done.');
     },
   },

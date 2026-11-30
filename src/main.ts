@@ -105,7 +105,7 @@ import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, type SaveHow } from './workspace';
-import { LiveLink, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost } from './live/link';
+import { LiveLink, siTabProblem, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost } from './live/link';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
@@ -3673,9 +3673,11 @@ const liveHost: LiveHost = {
     return { tab: t.name, front: t === ws.active, ...(await mode.liveRead(t, what)) };
   },
   siChange: async (op, args, who) => {
+    const problem = siTabProblem(args.tab, liveHost.tabs());
+    if (problem) throw new Error(problem);
     const t = ws.active;
-    if (!t.si) throw new Error(`The tab in front, "${t.name}", is a ${MODE_NAMES[t.mode]}: an SI project can be changed only while its tab is in front. Ask the person to bring it to the front.`);
-    // (never in the middle of something the person is doing)
+    // (never in the middle of something the person is doing: SiMode also waits while they type on the page)
+    if (shows?.presenter.running) throw new Error('A slide show is running in Chemweave. Try again when it has ended.');
     if (document.querySelector('dialog[open]')) throw new Error('Chemweave has a window open (the person may be answering a question or changing settings). Try again in a moment.');
     const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who);
     if (changed) flash(`${who} changed the SI project. Ctrl+Z undoes it.`, 6000);

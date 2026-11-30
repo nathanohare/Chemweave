@@ -16,6 +16,8 @@ import { parseAdduct } from './chem';
 import { parseNumber, type SiWarning } from './checks';
 import { displayId, normalizeId, type IdReport } from './compound-ids';
 import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, nucleusLabel, partText, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
+import { readScene } from '../io/chem-formats';
+import { elementNumber } from '../chem/elements';
 import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import type { ProjectWarning } from './project-warnings';
 
@@ -33,6 +35,8 @@ export interface LiveSiContext {
   projectWarnings?: ProjectWarning[] | null;
   /** A compound's formula, from its structure as read (null: not read yet, or none). */
   formula?: ((c: SiCompound) => string | null) | null;
+  /** The ids of the tables, figures and scheme pages that can be mentioned (null: not known, so such mentions aren't checked). */
+  objects?: ReadonlySet<string> | null;
 }
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -87,7 +91,7 @@ export function findCompound(ctx: LiveSiContext, ref: unknown): SiCompound {
 
 /** A section by its id or its name (capitals ignored). */
 function findSection(p: SiProject, ref: unknown): SiSection {
-  const want = typeof ref === 'string' ? ref.trim() : '';
+  const want = typeof ref === 'string' || typeof ref === 'number' ? String(ref).trim() : '';
   const s = p.sections.find((x) => x.id === want) ?? p.sections.find((x) => x.name.trim().toLowerCase() === want.toLowerCase());
   if (!s) throw new LiveSiError(`No section is called or has the id "${want}". Sections: ${listed(p.sections.map((x) => `${x.name} (${x.id})`)) || 'none'}.`);
   return s;
@@ -154,7 +158,7 @@ export interface SiReadWhat {
 export async function readSi(ctx: LiveSiContext, what: SiReadWhat = {}): Promise<Json> {
   const { p } = ctx;
   const one = what.compound !== undefined && what.compound !== null && what.compound !== '' ? findCompound(ctx, what.compound) : null;
-  const sec = !one && typeof what.section === 'string' && what.section.trim() ? findSection(p, what.section) : null;
+  const sec = !one && (typeof what.section === 'string' || typeof what.section === 'number') && String(what.section).trim() ? findSection(p, what.section) : null;
   const requiredOf = (s: SiSection): Set<string> => new Set(defaultFieldsOf(s).filter((e) => e.required).map((e) => e.key));
   const picked = one ? [one] : sec ? (sec.type === 'data' ? compoundsOf(sec) : []) : p.compounds;
   const compounds = picked.map((c) => (what.brief ? {
@@ -210,8 +214,34 @@ function partProblems(def: FieldDef, part: Part, text: string): string[] {
   return [];
 }
 
+/** The problems with the mentions (@{c-…}) and citations (@cite{r-…}) in a text: each must name something in the project. */
+export function linkProblems(ctx: LiveSiContext, where: string, text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?<!\\)@\{([^{}]*)\}/g)) {
+    const id = m[1].trim();
+    const kind = id.split('-')[0];
+    const there = kind === 'c' ? ctx.p.compounds.some((c) => c.id === id)
+      : kind === 'k' ? ctx.p.schemes.some((k) => k.id === id)
+      : ctx.objects ? ctx.objects.has(id) : true;
+    if (!there) out.push(`${where}: the mention @{${id}} names nothing in this project (it would print as "??"). Mention a compound by its internal id, as app_read_si lists them.`);
+  }
+  for (const m of text.matchAll(/(?<!\\)@cite\{([^{}]*)\}/g)) {
+    for (const r of m[1].split(',').map((x) => x.trim()).filter(Boolean)) if (!ctx.p.reference(r)) out.push(`${where}: @cite{${r}} names no reference of this project (references.json).`);
+  }
+  return out;
+}
+
+/** A reminder when a text holds a marker and its field has no flag (only flags are counted on the Dashboard). */
+const flagReminder = (c: SiCompound, key: string, text: string): string =>
+  MARKER.test(text) && !isObj(flagsOf(c)[key]) ? ' It holds a marker: flag the field too (app_flag_si_field), so it is counted on the Dashboard.' : '';
+
+/** Parts a field keeps besides its boxes, settable as text (the HRMS species and formula, chosen elsewhere on its page). */
+const EXTRA_PARTS: Record<string, readonly string[]> = { hrms: ['species', 'formula'] };
+/** Parts that can't be set here, and why. */
+const FIXED_PARTS: Record<string, Record<string, string>> = { hrms: { reports: 'HRMS ▸ reports lists the instrument\'s report files, which can\'t be added through the live link: ask the person to add them on the compound\'s page.' } };
+
 /** A change worked out and checked: what it says, and the writes that make it (`structure`: the compound whose structure they change; `hrms`: whose HRMS). */
-export interface Planned { said: string; write: (() => Promise<void>) | null; structure?: SiCompound; hrms?: SiCompound }
+export interface Planned { said: string; write: (() => Promise<void>) | null; structure?: SiCompound; hrms?: SiCompound; touched?: SiCompound[] }
 
 /** "Yield of 3a". */
 const fieldOf = (ctx: LiveSiContext, c: SiCompound, def: FieldDef | { label: string }): string => `${def.label} of ${displayId(ctx.ids, c.id)}`;
@@ -221,7 +251,13 @@ const keepTyped = (what: string, now: string): string => `${what} has ${quote(no
 
 function planParts(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unknown, replace: boolean): Planned {
   const parts = def.parts ?? [];
+  const extra = EXTRA_PARTS[def.key] ?? [];
   let given: Json;
+  if (typeof value === 'string' && /^\s*\{/.test(value)) {
+    let parsed: unknown = null;
+    try { parsed = JSON.parse(value); } catch { /* (plain text) */ }
+    if (isObj(parsed)) throw new LiveSiError(`${def.label}: "value" is the text of a JSON object. Give the object itself, not its text.`);
+  }
   if (typeof value === 'string') {
     if (parts.length !== 1) throw new LiveSiError(`${def.label} has several parts: give an object with any of ${listed(parts.map((x) => `"${x.key}"`))}.`);
     given = { [parts[0].key]: value };
@@ -229,15 +265,19 @@ function planParts(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unkn
   else throw new LiveSiError(`${def.label}: give ${parts.length === 1 ? 'its text, or ' : ''}an object of its parts (${listed(parts.map((x) => `"${x.key}"`))}), each as text.`);
   const problems: string[] = [];
   const conflicts: string[] = [];
-  const cur = isObj(valuesOf(c)[def.key]) ? (valuesOf(c)[def.key] as Json) : {};
+  // (a field the page doesn't have yet starts from what a new one holds: ESI and [M+H]+, ATR, HPLC)
+  const cur = isObj(valuesOf(c)[def.key]) ? (valuesOf(c)[def.key] as Json) : ((emptyValue(def) ?? {}) as Json);
   const next: Json = { ...cloneJson(cur) };
-  let changed = false;
+  let changed = !isObj(valuesOf(c)[def.key]);
   for (const [k, v] of Object.entries(given)) {
+    if (FIXED_PARTS[def.key]?.[k]) { problems.push(FIXED_PARTS[def.key][k]); continue; }
     const part = parts.find((x) => x.key === k);
-    if (!part) { problems.push(`${def.label} has no part "${k}". Its parts: ${listed(parts.map((x) => `"${x.key}"`))}.`); continue; }
+    if (!part && !extra.includes(k)) { problems.push(`${def.label} has no part "${k}". Its parts: ${listed([...parts.map((x) => x.key), ...extra].map((x) => `"${x}"`))}.`); continue; }
     if (v !== null && typeof v !== 'string') { problems.push(`${def.label} ▸ ${k}: give it as text${typeof v === 'number' ? `, with the digits as printed ("${v}")` : ''}.`); continue; }
-    const text = v ?? '';
-    problems.push(...partProblems(def, part, text));
+    // (spaces around a value are never kept: " mg" is "mg")
+    const text = (v ?? '').trim();
+    if (part) problems.push(...partProblems(def, part, text));
+    else if (MARKER.test(text)) problems.push(`${def.label} ▸ ${k}: a marker such as [MISSING] prints in a box as it is. Leave the box empty and flag the field (app_flag_si_field) instead.`);
     if (partText(cur[k]) === text) continue;
     const now = typed(part, cur[k]);
     if (now && now !== text.trim() && !replace) conflicts.push(keepTyped(`${fieldOf(ctx, c, def)}${parts.length > 1 ? ` ▸ ${k}` : ''}`, now));
@@ -248,16 +288,18 @@ function planParts(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unkn
   if (conflicts.length) throw new LiveSiError(conflicts.join('\n'));
   const what = fieldOf(ctx, c, def);
   if (!changed) return { said: `${what} already has that value: nothing was changed.`, write: null };
-  return { said: `Set ${what}.`, write: () => ctx.p.setValue(c, def.key, next), ...(def.key === 'hrms' ? { hrms: c } : {}) };
+  return { said: `Set ${what}.`, write: () => ctx.p.setValue(c, def.key, next), touched: [c], ...(def.key === 'hrms' ? { hrms: c } : {}) };
 }
 
 function planText(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unknown, replace: boolean): Planned {
   if (typeof value !== 'string') throw new LiveSiError(`${def.label}: give its text (the project's markup: **bold**, ^{1}H, CH_{2}, @{c-…} mentions, @cite{r-…}).`);
   const now = ctx.p.compoundText(c, def.key);
   const what = fieldOf(ctx, c, def);
+  const problems = linkProblems(ctx, what, value);
+  if (problems.length) throw new LiveSiError(problems.join('\n'));
   if (now === value) return { said: `${what} already has that text: nothing was changed.`, write: null };
   if (now.trim() && !replace) throw new LiveSiError(keepTyped(what, now.trim()));
-  return { said: `Set ${what}.`, write: () => ctx.p.writeCompoundText(c, def.key, value) };
+  return { said: `Set ${what}.${flagReminder(c, def.key, value)}`, write: () => ctx.p.writeCompoundText(c, def.key, value), touched: [c] };
 }
 
 /** The general procedure named by its id or its name ("General Procedure A", capitals and spaces ignored). */
@@ -279,10 +321,12 @@ function planProcedure(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
   const next: Json = { ...cloneJson(cur) };
   let changedValue = false;
   if ('gp' in value) {
-    if (typeof value.gp !== 'string') problems.push('Experimental procedure ▸ gp: give a general procedure\'s name or id as text ("" for none).');
+    // (as app_read_si gives it: {id, name}, or null for none)
+    const ref = value.gp === null ? '' : isObj(value.gp) ? partText(value.gp.id) || partText(value.gp.name) : value.gp;
+    if (typeof ref !== 'string') problems.push('Experimental procedure ▸ gp: give a general procedure\'s name or id as text ("" for none).');
     else {
       let id = '';
-      try { id = value.gp.trim() ? partText(findGp(ctx.p, value.gp.trim()).id) : ''; } catch (e) { problems.push((e as Error).message); }
+      try { id = ref.trim() ? partText(findGp(ctx.p, ref.trim()).id) : ''; } catch (e) { problems.push((e as Error).message); }
       const was = ctx.p.compoundGp(c) ? partText(cur.gp) : '';
       if (id !== was) {
         if (was && !replace) conflicts.push(keepTyped(`${fieldOf(ctx, c, def)} ▸ general procedure`, partText(ctx.p.generalProcedure(was)?.gp.name) || was));
@@ -298,6 +342,7 @@ function planProcedure(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
       const norm = (t: string): string => t.toLowerCase().split(/\s+/).join(' ').trim();
       for (const [k, v] of Object.entries(value.values)) {
         if (typeof v !== 'string') { problems.push(`Experimental procedure ▸ values ▸ ${k}: give it as text.`); continue; }
+        problems.push(...linkProblems(ctx, `Experimental procedure ▸ values ▸ ${k}`, v));
         const stored = Object.keys(vals).find((x) => norm(x) === norm(k)) ?? k;
         const now = partText(vals[stored]).trim();
         if (partText(vals[stored]) === v) continue;
@@ -320,7 +365,8 @@ function planProcedure(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
   const what = fieldOf(ctx, c, def);
   if (!changedValue && !text?.write) return { said: `${what} already has that: nothing was changed.`, write: null };
   return {
-    said: `Set ${what}.`,
+    said: text?.write ? text.said : `Set ${what}.`,
+    touched: [c],
     write: async () => {
       if (changedValue) await ctx.p.setValue(c, 'procedure', next);
       if (text?.write) await text.write();
@@ -338,7 +384,7 @@ function planCitations(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
   const what = fieldOf(ctx, c, def);
   if ('text' in value) {
     if (typeof value.text !== 'string') problems.push(`${def.label} ▸ text: give it as text.`);
-    else if (partText(cur.text) !== value.text) {
+    else if (problems.push(...linkProblems(ctx, `${def.label} ▸ text`, value.text)), partText(cur.text) !== value.text) {
       const now = partText(cur.text).trim();
       if (now && now !== KNOWN_COMPOUND_SENTENCE && !replace) conflicts.push(keepTyped(`${what} ▸ text`, now));
       next.text = value.text;
@@ -359,30 +405,46 @@ function planCitations(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
   if (problems.length) throw new LiveSiError(problems.join('\n'));
   if (conflicts.length) throw new LiveSiError(conflicts.join('\n'));
   if (JSON.stringify(next) === JSON.stringify(cur) && isObj(valuesOf(c)[def.key])) return { said: `${what} already has that: nothing was changed.`, write: null };
-  return { said: `Set ${what}.`, write: () => ctx.p.setValue(c, def.key, next) };
+  return { said: `Set ${what}.`, write: () => ctx.p.setValue(c, def.key, next), touched: [c] };
 }
+
+/** Generic atoms a molfile may hold (they have no formula or mass), and D and T. */
+const GENERIC_ATOM = /^(?:R\d*'*|R#|X|A|Q|M|L|\*|D|T)$/;
 
 /** A V2000 molfile's problems ([] when it can be stored). */
 export function molfileProblems(text: string): string[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const counts = lines[3] ?? '';
   if (/V3000/.test(counts)) return ['Structure: give a V2000 molfile (this one is V3000).'];
-  if (!/V2000/.test(counts) || !/^\s*\d+/.test(counts.slice(0, 3))) return ['Structure: give a V2000 molfile with 2D coordinates (line 4 must be its counts line), or a SMILES or name.'];
+  if (!/V2000/.test(counts) || !/^\s*\d+/.test(counts.slice(0, 3))) return ['Structure: give a V2000 molfile with 2D coordinates (line 4 must be its counts line).'];
   if (!lines.some((l) => l.startsWith('M  END'))) return ['Structure: the molfile has no "M  END" line.'];
   const n = Number(counts.slice(0, 3));
   if (!n) return ['Structure: the molfile has no atoms.'];
   if (new Set(lines.slice(4, 4 + n).map((l) => l.slice(0, 20))).size < n) return ['Structure: two atoms are on the same spot in the molfile (its layout is missing).'];
+  // (read as the page reads a pasted or stored structure)
+  let read: ReturnType<typeof readScene> = null;
+  try { read = readScene('mol', text); } catch (e) { return [`Structure: the molfile can't be read: ${e instanceof Error ? e.message : String(e)}`]; }
+  if (!read?.mols.length) return ['Structure: the molfile can\'t be read.'];
+  // (the reader takes what it can: a bond to an atom that isn't there is dropped, so the counts tell)
+  const atoms = read.mols.flatMap((m) => m.atoms), bonds = read.mols.reduce((k, m) => k + m.bonds.length, 0);
+  const nb = Number(counts.slice(3, 6)) || 0;
+  if (atoms.length !== n || bonds !== nb) return [`Structure: the molfile can't be read whole: its counts line says ${n} atoms and ${nb} bonds, and ${atoms.length} atoms and ${bonds} bonds could be read.`];
+  const odd = [...new Set(atoms.map((x) => x.sym).filter((sym) => !elementNumber(sym) && !GENERIC_ATOM.test(sym)))];
+  if (odd.length) return [`Structure: ${listed(odd.map((x) => `"${x}"`))} ${odd.length === 1 ? 'is not an element' : 'are not elements'} or a generic atom (R, X…).`];
   return [];
 }
 
 function planStructure(ctx: LiveSiContext, c: SiCompound, value: unknown, replace: boolean): Planned {
-  if (typeof value !== 'string') throw new LiveSiError('Structure: give a V2000 molfile as text, or a SMILES or name.');
+  if (typeof value !== 'string') throw new LiveSiError('Structure: give a V2000 molfile as text.');
   if (c.schemeId) throw new LiveSiError(`${displayId(ctx.ids, c.id)} is a compound of a scheme page: its structure is drawn on the scheme page in Chemweave, so it can't be set here.`);
   const problems = molfileProblems(value);
   if (problems.length) throw new LiveSiError(problems.join('\n'));
   const what = fieldOf(ctx, c, { label: 'Structure' });
   if (ctx.p.hasStructure(c) && !replace) throw new LiveSiError(`${what} is drawn already: pass "replace": true only if the chemist agreed to replace it.`);
-  return { said: `Set ${what}.`, write: () => ctx.p.setStructure(c, value), structure: c };
+  // (a picture pasted for it, such as a ChemDraw one, is the chemist's too: a new structure stops using it)
+  const sv = valuesOf(c).structure;
+  if (isObj(sv) && partText(sv.image_override).trim() && !replace) throw new LiveSiError(`${what} has a picture the chemist pasted for it, which a new structure would stop using: pass "replace": true only if they agreed.`);
+  return { said: `Set ${what}.`, write: () => ctx.p.setStructure(c, value), structure: c, touched: [c] };
 }
 
 /** The field for `key` on a compound's page, and whether it has to be added to the page first. */
@@ -423,29 +485,35 @@ export function planField(ctx: LiveSiContext, args: Json): Planned {
 
 // ---------------------------------------------------------------- NMR reports
 
-/** "1H", "¹H", "1H NMR", "H1" → "1H"; '' when it isn't a nucleus Chemweave lists. */
+/** "1H", "¹H", "1H NMR", "1H-NMR", "13C{1H}", "H1" → "1H" or "13C"; '' when it isn't a nucleus Chemweave lists. */
 export function nucleusOf(v: unknown): string {
   const sup: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
-  let t = partText(v).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => sup[d]).replace(/\^\{(\d+)\}/g, '$1').replace(/\s*NMR\b.*$/i, '').trim();
+  let t = partText(v).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => sup[d]).replace(/\^\{(\d+)\}/g, '$1').replace(/\{[^}]*\}/g, '').replace(/[\s-]*NMR\b.*$/i, '').trim();
   const flipped = /^([A-Z][a-z]?)(\d+)$/.exec(t);
   if (flipped) t = flipped[2] + flipped[1];
   return (NUCLEI as readonly string[]).find((n) => n.toLowerCase() === t.toLowerCase()) ?? '';
 }
 
-/** The nucleus a report's text starts with ("13C NMR (101 MHz…" → "13C"); '' when it names none. */
+/** The nucleus a report's text starts with ("13C{1H} NMR (101 MHz…" → "13C"); '' when it names none. */
 const nucleusInText = (text: string): string => {
-  const m = /^\s*(?:\^\{\d+\}|[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\d+)\s*[A-Z][a-z]?(?:\{[^}]*\})?\s*NMR\b/.exec(text);
+  const m = /^\s*(?:\^\{\d+\}|[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\d+)\s*[A-Z][a-z]?(?:\{[^}]*\})?[\s-]*NMR\b/.exec(text);
   return m ? nucleusOf(m[0]) : '';
 };
 
 interface NmrItem { c: SiCompound; nucleus: string; text: string; label: string }
 
 /** One report asked for, checked: its compound, nucleus and text; the problems go in `problems`. */
-function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string[], c0?: SiCompound): NmrItem | null {
+function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string[], c0?: SiCompound, emptyOk = false): NmrItem | null {
   if (!isObj(r)) { problems.push(`${where}: give {"nucleus", "text"}.`); return null; }
   let c = c0;
   if (!c) { try { c = findCompound(ctx, r.compound); } catch (e) { problems.push(`${where}: ${(e as Error).message}`); return null; } }
   const text = typeof r.text === 'string' ? r.text.trim() : '';
+  if (!text && emptyOk) {
+    // (an empty report kept in a whole list, as app_read_si gives it: its nucleus is needed)
+    const n = nucleusOf(r.nucleus);
+    if (!n) { problems.push(`${where}: an empty report needs its "nucleus" (${listed([...NUCLEI])}).`); return null; }
+    return { c, nucleus: n, text: '', label: typeof r.label === 'string' ? r.label.trim() : '' };
+  }
   if (!text) { problems.push(`${where}: give the report's "text", such as "1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).".`); return null; }
   const inText = nucleusInText(text);
   const given = r.nucleus === undefined || r.nucleus === null || r.nucleus === '' ? '' : nucleusOf(r.nucleus);
@@ -454,10 +522,20 @@ function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string
   const nucleus = given || inText;
   if (!nucleus) { problems.push(`${where}: give its "nucleus" (${listed([...NUCLEI])}); the text doesn't start with one.`); return null; }
   if (r.label !== undefined && typeof r.label !== 'string') { problems.push(`${where}: "label" is text.`); return null; }
-  return { c, nucleus, text, label: typeof r.label === 'string' ? r.label : '' };
+  const linked = linkProblems(ctx, where, text);
+  if (linked.length) { problems.push(...linked); return null; }
+  return { c, nucleus, text, label: typeof r.label === 'string' ? r.label.trim() : '' };
 }
 
-/** Put checked reports into their compounds' lists: an empty entry of the nucleus filled first, else a new one; typed text only replaced with `replace`. */
+const nmrList = (c: SiCompound): Json[] => (Array.isArray(valuesOf(c).nmr) ? (cloneJson(valuesOf(c).nmr) as unknown[]).filter(isObj) : []);
+
+/** A report's label given for one that has its own: kept unless `replace`; the conflict, or ''. */
+const labelConflict = (what: string, r: Json, label: string, replace: boolean): string => {
+  const now = partText(r.label).trim();
+  return label && now && now !== label && !replace ? keepTyped(`${what} ▸ label`, now) : '';
+};
+
+/** Put checked reports into their compounds' lists: an empty entry of the nucleus filled first, else a new one; typed text and labels only replaced with `replace`. */
 function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Planned {
   const lists = new Map<SiCompound, { reports: Json[]; touched: Set<Json>; changed: boolean }>();
   const said: string[] = [];
@@ -465,42 +543,38 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
   for (const it of items) {
     let l = lists.get(it.c);
     if (!l) {
-      const now = valuesOf(it.c).nmr;
-      l = { reports: Array.isArray(now) ? (cloneJson(now) as unknown[]).filter(isObj) : [], touched: new Set(), changed: false };
+      l = { reports: nmrList(it.c), touched: new Set(), changed: false };
       lists.set(it.c, l);
     }
     const id = displayId(ctx.ids, it.c.id);
+    const what = `The ${it.nucleus} report of ${id}`;
     const mine = l.reports.filter((r) => nucleusOf(r.nucleus) === it.nucleus || partText(r.nucleus) === it.nucleus);
     if (mine.some((r) => partText(r.text).trim() === it.text)) { said.push(`${id}: the ${it.nucleus} report is there already.`); continue; }
     const empty = mine.find((r) => !partText(r.text).trim() && !l!.touched.has(r));
-    if (empty) {
-      empty.text = it.text;
-      if (it.label) empty.label = it.label;
-      l.touched.add(empty);
+    const typedOne = mine.find((r) => !l!.touched.has(r) && r !== empty);
+    const into = empty ?? (replace ? typedOne : undefined);
+    if (into) {
+      const clash = labelConflict(what, into, it.label, replace);
+      if (clash) { conflicts.push(clash); continue; }
+      into.text = it.text;
+      if (it.label) into.label = it.label;
+      l.touched.add(into);
       l.changed = true;
-      said.push(`${id}: filled the empty ${it.nucleus} report.`);
-      continue;
-    }
-    const typedOne = mine.find((r) => !l!.touched.has(r));
-    if (typedOne && replace) {
-      typedOne.text = it.text;
-      if (it.label) typedOne.label = it.label;
-      l.touched.add(typedOne);
-      l.changed = true;
-      said.push(`${id}: replaced the ${it.nucleus} report.`);
+      said.push(`${id}: ${into === empty ? 'filled the empty' : 'replaced the'} ${it.nucleus} report.${flagReminder(it.c, 'nmr', it.text)}`);
       continue;
     }
     const entry: Json = { id: newId('r'), nucleus: it.nucleus, label: it.label, text: it.text };
     l.reports.push(entry);
     l.touched.add(entry);
     l.changed = true;
-    said.push(`${id}: added a ${it.nucleus} report${typedOne ? ` (it has another ${it.nucleus} report, left as it was; pass "replace": true to replace that one instead)` : ''}.`);
+    said.push(`${id}: added a ${it.nucleus} report${typedOne ? ` (it has another ${it.nucleus} report, left as it was; pass "replace": true to replace that one instead)` : ''}.${flagReminder(it.c, 'nmr', it.text)}`);
   }
   if (conflicts.length) throw new LiveSiError(conflicts.join('\n'));
   const todo = [...lists].filter(([, l]) => l.changed);
   if (!todo.length) return { said: `${said.join('\n')}\nNothing was changed.`, write: null };
   return {
     said: said.join('\n'),
+    touched: todo.map(([c]) => c),
     write: async () => {
       for (const [c, l] of todo) {
         if (!fieldKeys(c).includes('nmr')) await ctx.p.addField(c, { key: 'nmr' });
@@ -510,17 +584,35 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
   };
 }
 
-/** NMR peak reports set as a whole list (app_set_si_field): only over reports with no text, unless `replace`. */
+/**
+ * NMR peak reports set as a whole list (app_set_si_field): only over reports with no text or
+ * label of their own, unless `replace`. A report kept (same nucleus and text) keeps its id.
+ */
 function planNmrList(ctx: LiveSiContext, c: SiCompound, list: unknown[], replace: boolean): Planned {
   const problems: string[] = [];
-  const items = list.map((r, i) => nmrItem(ctx, r, `NMR report ${i + 1}`, problems, c)).filter((x): x is NmrItem => !!x);
+  const items = list.map((r, i) => nmrItem(ctx, r, `NMR report ${i + 1}`, problems, c, true)).filter((x): x is NmrItem => !!x);
   if (problems.length) throw new LiveSiError(problems.join('\n'));
-  const now = (Array.isArray(valuesOf(c).nmr) ? (valuesOf(c).nmr as unknown[]) : []).filter(isObj);
+  const now = nmrList(c);
   const what = fieldOf(ctx, c, { label: 'NMR peak reports' });
-  const withText = now.filter((r) => partText(r.text).trim());
-  if (withText.length && !replace) throw new LiveSiError(`${what} has ${withText.length} report${withText.length === 1 ? '' : 's'} with text already (${listed(withText.map((r) => partText(r.nucleus)))}): use app_add_si_nmr to add reports, or pass "replace": true only if the chemist agreed to replace them all.`);
-  const next = items.map((it) => ({ id: newId('r'), nucleus: it.nucleus, label: it.label, text: it.text }));
-  return { said: `Set ${what} (${next.length} report${next.length === 1 ? '' : 's'}).`, write: async () => { if (!fieldKeys(c).includes('nmr')) await ctx.p.addField(c, { key: 'nmr' }); await ctx.p.setValue(c, 'nmr', next); } };
+  // (the same reports as now, empty ones left out: nothing to do, and no step of Undo)
+  const sig = (rs: { nucleus?: unknown; text?: unknown; label?: unknown }[]): string => JSON.stringify(rs.filter((r) => partText(r.text).trim() || partText(r.label).trim()).map((r) => [nucleusOf(r.nucleus) || partText(r.nucleus), partText(r.text).trim(), partText(r.label).trim()]));
+  if (sig(now) === sig(items) && (!items.length || fieldKeys(c).includes('nmr'))) return { said: `${what} already has those reports: nothing was changed.`, write: null };
+  const typedOnes = now.filter((r) => partText(r.text).trim() || partText(r.label).trim());
+  const used = new Set<Json>();
+  const next = items.map((it) => {
+    const same = now.find((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && partText(r.text).trim() === it.text)
+      ?? now.find((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && !partText(r.text).trim());
+    if (same) used.add(same);
+    return { id: same ? partText(same.id) || newId('r') : newId('r'), nucleus: it.nucleus, label: it.label || (same ? partText(same.label) : ''), text: it.text };
+  });
+  // (what the chemist typed that the new list doesn't keep as it is)
+  const lost = typedOnes.filter((r) => !next.some((n) => n.id === partText(r.id) && n.text === partText(r.text).trim() && n.label === partText(r.label).trim()));
+  if (lost.length && !replace) throw new LiveSiError(`${what} has ${lost.length} report${lost.length === 1 ? '' : 's'} with text or a label already (${listed(lost.map((r) => partText(r.nucleus)))}) that this list doesn't keep: use app_add_si_nmr to add reports, or pass "replace": true only if the chemist agreed to replace them.`);
+  return {
+    said: `Set ${what} (${next.length} report${next.length === 1 ? '' : 's'}).${items.some((it) => MARKER.test(it.text)) ? flagReminder(c, 'nmr', '[MISSING') : ''}`,
+    touched: [c],
+    write: async () => { if (!fieldKeys(c).includes('nmr')) await ctx.p.addField(c, { key: 'nmr' }); await ctx.p.setValue(c, 'nmr', next); },
+  };
 }
 
 /**
@@ -552,7 +644,10 @@ export function planNmr(ctx: LiveSiContext, args: Json): Planned {
 
 // ---------------------------------------------------------------- flags
 
-/** Flag one field for checking (`comment`), or resolve its flag (`resolve`: true). `who` is who flagged it. */
+/**
+ * Flag one field for checking (`comment`), or resolve its flag (`resolve`: true; a flag someone
+ * else raised only with `replace`). `who` is the assistant, kept as who flagged or resolved it.
+ */
 export function planFlag(ctx: LiveSiContext, args: Json, who: string): Planned {
   const c = findCompound(ctx, args.compound);
   const key = typeof args.field === 'string' ? args.field.trim() : '';
@@ -561,9 +656,12 @@ export function planFlag(ctx: LiveSiContext, args: Json, who: string): Planned {
   const label = fieldDef(fieldsOf(c).find((e) => e.key === key)!)?.label ?? key;
   const what = fieldOf(ctx, c, { label });
   const open = flagsOf(c)[key];
+  const at = localIso(new Date());
   if (args.resolve === true) {
     if (!isObj(open)) throw new LiveSiError(`${what} has no open flag to resolve.`);
-    return { said: `Resolved the flag on ${what}.`, write: () => ctx.p.resolveFlag(compoundAnchor(c.id, key), true) };
+    const by = partText(open.by).trim();
+    if (by !== who && args.replace !== true) throw new LiveSiError(`The flag on ${what} was raised by ${by || 'someone else'}: ${quote(partText(open.comment).trim())}. Pass "replace": true to resolve it only if the chemist agreed.`);
+    return { said: `Resolved the flag on ${what}.`, touched: [c], write: () => ctx.p.resolveFlag(compoundAnchor(c.id, key), true, { by: who, at }) };
   }
   const comment = typeof args.comment === 'string' ? args.comment.trim() : '';
   if (!comment) throw new LiveSiError(`Give the flag's "comment" (such as "[MISSING: yield] not in the draft"), or "resolve": true to resolve the flag on ${what}.`);
@@ -572,9 +670,9 @@ export function planFlag(ctx: LiveSiContext, args: Json, who: string): Planned {
     if (now === comment) return { said: `${what} has that flag already: nothing was changed.`, write: null };
     if (now && !args.replace) throw new LiveSiError(`${what} is flagged already: ${quote(now)}. One flag holds every item for a field, so pass "replace": true with a comment that keeps what still applies.`);
   }
-  const at = localIso(new Date());
   return {
     said: `Flagged ${what}: ${JSON.stringify({ comment, by: who, at })}.`,
+    touched: [c],
     write: () => ctx.p.setFlag(c, key, true, comment, { by: who, at }),
   };
 }
@@ -599,5 +697,5 @@ export function changeLabel(op: SiChange, args: Json, who: string): string {
   if (op === 'si-add-nmr') return `Add NMR Reports (${who})`;
   if (op === 'si-flag') return `${args.resolve === true ? 'Resolve Flag' : 'Flag'} (${who})`;
   const def = typeof args.field === 'string' ? ALL_FIELDS.get(args.field.trim()) : undefined;
-  return `Set ${def && def.label.length <= 24 ? def.label.replace(/\b\w/g, (x) => x.toUpperCase()) : 'Field'} (${who})`;
+  return `Set ${def ? def.label.replace(/\b\w/g, (x) => x.toUpperCase()) : typeof args.field === 'string' && args.field.trim() ? args.field.trim() : 'Field'} (${who})`;
 }

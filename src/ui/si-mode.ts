@@ -5940,14 +5940,16 @@ export class SiMode {
 
   /**
    * Live Link (src/live/link.ts): an SI project open in a tab, as an AI assistant reads it
-   * (src/si/live-si.ts). Its warnings are those worked out for the tab showing.
+   * (src/si/live-si.ts): as saved, after the changes already on their way (what the person is
+   * half-way through typing is theirs, and isn't saved for the assistant). Its warnings are those
+   * worked out for the tab showing.
    */
   async liveRead(tab: Tab, what: SiReadWhat): Promise<Json> {
     const p = tab.si;
     if (!p) throw new Error(`"${tab.name}" is not an SI Project.`);
+    await this.kept(p).queue;
     const shown = this.tab === tab && this.project === p;
-    if (shown) await this.saved(p);
-    const ids = shown && this.report ? this.report : p.idReport();
+    const ids = p.idReport();
     return readSi({
       p, ids,
       warnings: shown ? (c) => (this.warnings.has(c.id) ? this.activeWarnings(c) : null) : null,
@@ -5956,40 +5958,97 @@ export class SiMode {
     }, what);
   }
 
+  /** Why an AI assistant's change has to wait: the person is typing in the SI page or its live preview (null: it needn't). */
+  typingWhy(): string | null {
+    const a = document.activeElement;
+    if (!(a instanceof HTMLElement) || !this.pane.contains(a)) return null;
+    const typing = a.isContentEditable || a.closest('[contenteditable="true"]') !== null || a instanceof HTMLTextAreaElement
+      || (a instanceof HTMLInputElement && ['', 'text', 'search', 'number', 'email', 'url', 'tel'].includes(a.type));
+    return typing ? 'The person is typing in the SI project in Chemweave. Try again in a moment.' : null;
+  }
+
   /**
-   * Live Link: a change an AI assistant (`who`) asks for in the SI project showing, checked
-   * first and made as one step of Undo in the project's queue, after what the person typed is
-   * saved. What was done (`changed`: whether anything was), or an Error saying why nothing was.
+   * Live Link: a change an AI assistant (`who`) asks for in the SI project showing, refused while
+   * the person types there, checked first and made as one step of Undo in the project's queue.
+   * What was done (`changed`: whether anything was), or an Error saying why nothing was (or, when
+   * it failed part way and couldn't be taken back, that part of it was saved).
    */
   async liveChange(tab: Tab, op: SiChange, args: Json, who: string): Promise<{ done: string; changed: boolean }> {
     const p = tab.si;
     if (!p) throw new Error(`"${tab.name}" is not an SI Project.`);
-    if (this.tab !== tab || this.project !== p) throw new Error(`"${tab.name}" is not the tab in front.`);
-    if (p.readOnly) throw new Error(`Nothing was saved. ${READ_ONLY_LIVE}`);
-    await this.commitAll();
-    if (this.project !== p) throw new Error(`"${tab.name}" is no longer the tab in front, so nothing was saved.`);
+    const front = (): boolean => this.tab === tab && this.project === p;
+    const inTab = (t: string): string => `In "${tab.name}": ${t}`;
+    if (!front()) throw new Error(`"${tab.name}" is not the tab in front, so nothing was saved.`);
+    if (p.readOnly) throw new Error(inTab(`Nothing was saved. ${READ_ONLY_LIVE}`));
+    const busy = this.typingWhy();
+    if (busy) throw new Error(busy);
+    const label = changeLabel(op, args, who);
+    const j = journalOf(p.folder);
     let plan: Planned | null = null;
+    let wrote = false;
+    let failed: unknown = null;
     try {
-      await this.change(p, changeLabel(op, args, who), async () => {
-        this.report = p.idReport();
-        const planned = planChange(op, { p, ids: this.report }, args, who);
+      await this.change(p, label, async () => {
+        // (checked again in its turn: the person may have switched tabs, or started typing, meanwhile)
+        if (!front()) throw new LiveSiError(`"${tab.name}" is no longer the tab in front.`);
+        const again = this.typingWhy();
+        if (again) throw new LiveSiError(again);
+        const ids = p.idReport();
+        const labels = await computeLabels(p, {}, ids).catch(() => null);
+        const planned = planChange(op, { p, ids, objects: labels ? new Set(labels.byId.keys()) : null }, args, who);
         plan = planned;
         if (!planned.write) return;
-        await planned.write();
-        // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
-        if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
+        const before = j?.changes;
+        try {
+          await planned.write();
+          // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
+          if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
+        } finally {
+          wrote = !j || j.changes !== before;
+        }
       });
     } catch (e) {
-      if (e instanceof LiveSiError || e instanceof SiProjectError) throw new Error(`Nothing was saved. ${e.message}`);
-      throw e;
+      failed = e;
     }
     const done = plan as Planned | null;
-    if (!done?.write) return { done: done?.said ?? 'Nothing was changed.', changed: false };
-    if (done.structure) this.forgetStructure(done.structure, p);
+    if (failed && !wrote) {
+      if (failed instanceof LiveSiError || failed instanceof SiProjectError) throw new Error(inTab(`Nothing was saved. ${failed.message}`));
+      throw failed;
+    }
+    if (failed) {
+      // (part written: taken back whole, as Undo would, leaving nothing to Redo; else said)
+      let back = false;
+      try {
+        back = !!j && await this.queued(p, () => p.whileSure(() => j.takeBack(label)));
+        if (back) await p.reload();
+      } catch { back = false; }
+      this.afterLiveChange(p, done, true);
+      const why = failed instanceof Error ? failed.message : String(failed);
+      throw new Error(inTab(back ? `Nothing was saved: the change failed part way, and what it had written was taken back. ${why}` : `The change failed part way, and part of it was saved: Ctrl+Z (Edit ▸ Undo) in Chemweave takes it back. ${why}`));
+    }
+    if (!done?.write) return { done: inTab(done?.said ?? 'Nothing was changed.'), changed: false };
+    this.afterLiveChange(p, done, false);
+    return { done: inTab(done.said), changed: true };
+  }
+
+  /**
+   * After an assistant's change: what was worked out from the project is out of date. The page is
+   * drawn again only when it shows a compound changed, or the project as a whole; another page
+   * keeps what has the keys (and its caret), and only the tree and the warnings are drawn again.
+   */
+  private afterLiveChange(p: SiProject, done: Planned | null, all: boolean): void {
+    if (all) this.forgetStructure(undefined, p); else if (done?.structure) this.forgetStructure(done.structure, p);
     this.kept(p).stale = true;
-    if (this.project === p) { this.shownKey = ''; this.refresh(); }
+    if (this.project === p) {
+      const pick = this.pick;
+      const touched = new Set((done?.touched ?? []).map((c) => c.id));
+      const whole = all || pick.kind === 'project' || pick.kind === 'warnings' || pick.kind === 'dashboard'
+        || (pick.kind === 'compound' && touched.has(pick.id))
+        || (pick.kind === 'section' && (done?.touched ?? []).some((c) => c.sectionId === pick.id));
+      if (whole) this.shownKey = '';
+      try { this.refresh(); } catch (e) { console.error('SI page could not be drawn', e); }
+    }
     this.host.changed();
-    return { done: done.said, changed: true };
   }
 
   /** `f` in a project's queue: after the changes on their way, before any made later. */

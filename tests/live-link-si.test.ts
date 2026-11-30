@@ -17,7 +17,8 @@ import { MemoryFolder } from '../src/si/folder';
 import { SiProject, valuesOf, type Json, type SiCompound } from '../src/si/project';
 import { JournalFolder } from '../src/si/journal';
 import { SiMode } from '../src/ui/si-mode';
-import { handleCall, LiveSession, type LiveHost } from '../src/live/link';
+import { handleCall, LiveSession, siTabProblem, type LiveHost } from '../src/live/link';
+import { nucleusOf } from '../src/si/live-si';
 import { answer } from '../src/cli/mcp';
 
 const flashes: string[] = [];
@@ -80,8 +81,16 @@ function linkHost(o: Opened, allowed: string[] = [WHO]): LiveHost {
     ask: async () => 'once',
   };
 }
+/** A request through the link. A change's answer names the project's tab first ("In "Example SI.chemsi": …"): checked, then taken off. */
 async function call(o: Opened, req: Json, s = new LiveSession(), host = linkHost(o)): Promise<Record<string, unknown>> {
-  return handleCall({ client: WHO, ...req }, host, s);
+  const got = await handleCall({ client: WHO, ...req }, host, s);
+  const named = `In "${o.tab.name}": `;
+  for (const k of ['done', 'error'] as const) {
+    if (typeof got[k] !== 'string' || !String(req.op).startsWith('si-') || req.op === 'si-read') continue;
+    if ((got[k] as string).startsWith(named)) got[k] = (got[k] as string).slice(named.length);
+    else if (k === 'done') throw new Error(`The answer doesn't name its tab: ${String(got[k])}`);
+  }
+  return got;
 }
 const byPrinted = (o: Opened, id: string): SiCompound => o.p.compounds.find((c) => o.p.idReport().ids.get(c.id) === id)!;
 const fileOf = (o: Opened, c: SiCompound): Json => JSON.parse(new TextDecoder().decode(o.f.files.get(`${c.folder}/compound.json`)!)) as Json;
@@ -289,10 +298,14 @@ describe('flags', () => {
     expect(kept.error).toMatch(/Yield of 2a is flagged already: “\[MISSING: yield\] not in the draft”/);
     expect(((fileOf(o, byPrinted(o, '2a')).flags as Json).yield as Json).comment).toBe('[MISSING: yield] not in the draft');
     // resolved: off compound.json, listed as resolved
-    const done = await call(o, { op: 'si-flag', compound: '2a', field: 'yield', resolve: true });
+    // (a flag the chemist raised is resolved only when the call says so)
+    const theirs = await call(o, { op: 'si-flag', compound: '2a', field: 'yield', resolve: true });
+    expect(theirs.error).toMatch(/^Nothing was saved\. The flag on Yield of 2a was raised by Researcher: .*"replace": true/);
+    const done = await call(o, { op: 'si-flag', compound: '2a', field: 'yield', resolve: true, replace: true });
     expect(done.done).toBe('Resolved the flag on Yield of 2a.');
     expect((fileOf(o, byPrinted(o, '2a')).flags as Json).yield).toBeUndefined();
     expect(o.p.allFlags().find((x) => x.anchor.endsWith('/yield'))).toMatchObject({ resolved: true });
+    expect(o.p.allFlags().find((x) => x.anchor.endsWith('/yield'))!.thread.resolved).toMatchObject({ by: 'Claude Code' });
     expect(o.j.history(false)).toBe('Resolve Flag (Claude Code)');
     await o.mode.undo();
     expect(((fileOf(o, byPrinted(o, '2a')).flags as Json).yield as Json).comment).toBe('[MISSING: yield] not in the draft');
@@ -334,6 +347,232 @@ describe('who may change an SI project', () => {
   });
 });
 
+describe('while the person works in the project', () => {
+  const pageInput = (key: string): HTMLInputElement => document.querySelector<HTMLInputElement>(`.si-page .si-field[data-key="${key}"] input`)!;
+  const showCompound = async (o: Opened, id: string): Promise<void> => {
+    o.tab.sheetState = { pick: { kind: 'compound', id: byPrinted(o, id).id } };
+    o.mode.show(o.tab as never);
+    await tick(30);
+  };
+
+  it('waits while the person is typing in the page, also when they start while the change waits its turn', async () => {
+    const o = await open();
+    await showCompound(o, '2a');
+    const before = projectFiles(o);
+    pageInput('name').focus();
+    const got = await call(o, { op: 'si-set-field', compound: '2b', field: 'physical_state', value: 'colorless oil' });
+    expect(got.error).toBe('The person is typing in the SI project in Chemweave. Try again in a moment.');
+    // (a contenteditable text box counts too)
+    pageInput('name').blur();
+    // (jsdom has no contentEditable property: the attribute, as a text box has it in the app)
+    const rich = document.createElement('div');
+    rich.setAttribute('contenteditable', 'true');
+    rich.tabIndex = 0;
+    document.querySelector('.si-page')!.append(rich);
+    rich.focus();
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'physical_state', value: 'colorless oil' })).error).toMatch(/is typing/);
+    rich.blur();
+    // the change waits behind another; meanwhile the person clicks into a box
+    let free!: () => void;
+    void o.mode.change(o.p, 'Earlier', () => new Promise<void>((r) => { free = r; }));
+    const later = call(o, { op: 'si-set-field', compound: '2b', field: 'physical_state', value: 'colorless oil' });
+    await tick(10);
+    pageInput('name').focus();
+    free();
+    expect((await later).error).toMatch(/^Nothing was saved\. The person is typing/);
+    expect(projectFiles(o)).toBe(before);
+  });
+
+  it('changes nothing when the person brings another tab to the front while the change waits', async () => {
+    const o = await open();
+    const before = projectFiles(o);
+    let free!: () => void;
+    void o.mode.change(o.p, 'Earlier', () => new Promise<void>((r) => { free = r; }));
+    const later = call(o, { op: 'si-set-field', compound: '2b', field: 'physical_state', value: 'colorless oil' });
+    await tick(10);
+    const other = new MemoryFolder('Other SI');
+    await build(other);
+    o.mode.show({ id: 2, mode: 'si', name: 'Other SI.chemsi', si: await SiProject.open(new JournalFolder(other)), sheetState: null } as never);
+    free();
+    expect((await later).error).toMatch(/^Nothing was saved\. "Example SI\.chemsi" is no longer the tab in front/);
+    expect(projectFiles(o)).toBe(before);
+  });
+
+  it('reads the project as saved, leaving what the person is half-way through typing to them', async () => {
+    const o = await open();
+    await showCompound(o, '2a');
+    const box = pageInput('name');
+    box.focus();
+    box.value = 'Half typ';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    const got = await call(o, { op: 'si-read', compound: '2a' });
+    expect((got.compounds as Json[])[0].name).toBe('N-Phenylacetamide');
+    expect(JSON.stringify(fileOf(o, byPrinted(o, '2a')).values)).not.toContain('Half typ');
+    expect(box.value).toBe('Half typ');
+  });
+
+  it('draws the page again only when it shows what changed', async () => {
+    const o = await open();
+    await showCompound(o, '2a');
+    const shown = pageInput('name');
+    await call(o, { op: 'si-set-field', compound: '2b', field: 'physical_state', value: 'colorless oil' });
+    await tick(10);
+    expect(shown.isConnected).toBe(true);
+    await call(o, { op: 'si-set-field', compound: '2a', field: 'physical_state', value: 'white powder', replace: true });
+    await tick(10);
+    expect(shown.isConnected).toBe(false);
+    expect(document.querySelector<HTMLInputElement>('.si-page .si-field[data-key="physical_state"] input')!.value).toBe('white powder');
+  });
+
+  it('takes back a change that failed part way, leaving nothing to Redo', async () => {
+    const o = await open();
+    const a = byPrinted(o, '2a');
+    const before = projectFiles(o);
+    const write = o.f.writeText.bind(o.f);
+    o.f.writeText = async (rel, text) => { if (rel.startsWith(a.folder + '/')) throw new Error('The disk is full.'); return write(rel, text); };
+    const got = await call(o, { op: 'si-add-nmr', reports: [
+      { compound: '2b', nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.45 (m, 2H).' },
+      { compound: '2a', nucleus: '13C', text: '13C NMR (101 MHz, CDCl3) δ 168.5.' },
+    ] });
+    expect(got.error).toMatch(/^Nothing was saved: the change failed part way, and what it had written was taken back\. .*The disk is full/);
+    o.f.writeText = write;
+    expect(projectFiles(o)).toBe(before);
+    expect(o.j.history(false)).toBeNull();
+    expect(o.j.history(true)).toBeNull();
+    expect(valuesOf(o.p.compounds.find((c) => c.id === byPrinted(o, '2b').id)!).nmr).toMatchObject([{ text: '' }, { text: '' }]);
+  });
+});
+
+describe('the changes asked for in review', () => {
+  it('sends a change only to the SI Project in front, named in its answer', async () => {
+    const tabs = [
+      { index: 1, name: 'Canvas 1', kind: 'Canvas', front: false, unsaved: false, readable: true },
+      { index: 2, name: 'Example SI.chemsi', kind: 'SI Project', front: true, unsaved: false, readable: true },
+      { index: 3, name: 'Other SI.chemsi', kind: 'SI Project', front: false, unsaved: false, readable: true },
+    ];
+    expect(siTabProblem(undefined, tabs)).toBeNull();
+    expect(siTabProblem(2, tabs)).toBeNull();
+    expect(siTabProblem('example si.chemsi', tabs)).toBeNull();
+    expect(siTabProblem('Other SI.chemsi', tabs)).toMatch(/"Other SI\.chemsi" is not the tab in front.*Nothing was saved/);
+    expect(siTabProblem(1, tabs)).toMatch(/"Canvas 1", is a Canvas, not an SI Project/);
+    expect(siTabProblem('Nope', tabs)).toMatch(/No tab named "Nope" is open/);
+    expect(siTabProblem(undefined, tabs.map((t) => ({ ...t, front: t.index === 1 })))).toMatch(/The tab in front, "Canvas 1", is a Canvas.*bring the SI Project to the front/);
+    const o = await open();
+    const raw = await handleCall({ client: WHO, op: 'si-set-field', compound: '2b', field: 'physical_state', value: 'colorless oil' }, linkHost(o), new LiveSession());
+    expect(raw.done).toBe('In "Example SI.chemsi": Set Physical state of 2b.');
+  });
+
+  it('sets the HRMS species and formula, but not its report files; drops spaces around values', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { species: 'frag:CC', formula: 'C8H8FNO' } })).done).toBe('Set HRMS of 2b.');
+    expect(fileOf(o, b).values).toMatchObject({ hrms: { species: 'frag:CC', formula: 'C8H8FNO' } });
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { reports: [] } })).error).toMatch(/report files, which can't be added through the live link/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: ' 57 ', mass_unit: ' mg' } })).done).toBe('Set Yield of 2b.');
+    expect(fileOf(o, b).values).toMatchObject({ yield: { percent: '57', mass_unit: 'mg' } });
+  });
+
+  it('sets back what it read unchanged, with no step of Undo (HRMS, procedure, NMR reports)', async () => {
+    const o = await open();
+    const s = o.p.dataSections[0];
+    const gp = await o.p.addGeneralProcedure(s.id);
+    await o.p.setValue(byPrinted(o, '2b'), 'procedure', { gp: gp.id, values: { aniline: '4-fluoroaniline' } });
+    const top = o.j.history(false);
+    for (const id of ['2a', '2b']) {
+      const fields = ((await call(o, { op: 'si-read', compound: id })).compounds as Json[])[0].fields as Json[];
+      for (const key of ['hrms', 'procedure', 'nmr']) {
+        const value = fields.find((f) => f.key === key)!.value;
+        const got = await call(o, { op: 'si-set-field', compound: id, field: key, value });
+        expect(`${String(got.done)} ${String(got.error)}`, `${id} ${key}`).toMatch(/already has|nothing was changed/);
+      }
+    }
+    expect(o.j.history(false)).toBe(top);
+  });
+
+  it('gives a field added to the page what a new one holds (the defaults), then the value', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'ir', value: { bands: '3290, 1665' } })).done).toMatch(/^Set IR of 2b\./);
+    expect(fileOf(o, b).values).toMatchObject({ ir: { method: 'ATR', bands: '3290, 1665' } });
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'ee', value: { value: '94%' } })).done).toMatch(/^Set Enantiomeric/);
+    expect(fileOf(o, b).values).toMatchObject({ ee: { value: '94%', method: 'HPLC' } });
+  });
+
+  it('keeps NMR reports\' ids and labels, and makes no step when nothing changes', async () => {
+    const o = await open();
+    const a = byPrinted(o, '2a');
+    const b = byPrinted(o, '2b');
+    // (2b's reports are both empty: an empty list changes nothing)
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'nmr', value: [] })).done).toMatch(/nothing was changed/);
+    expect(o.j.history(false)).toBeNull();
+    const h1 = '1H NMR (400 MHz, CDCl3) δ 7.50 (d, J = 8.0 Hz, 2H).';
+    const c13 = '13C{1H} NMR (101 MHz, CDCl3) δ 168.5.';
+    expect((await call(o, { op: 'si-set-field', compound: '2a', field: 'nmr', value: [{ text: h1 }, { text: c13 }] })).done).toBe('Set NMR peak reports of 2a (2 reports).');
+    expect(((fileOf(o, a).values as Json).nmr as Json[]).map((r) => [r.id, r.nucleus])).toEqual([['r-00000001', '1H'], ['r-00000002', '13C']]);
+    // a label the chemist typed on an empty report stays unless replaced
+    const reports = valuesOf(b).nmr as Json[];
+    await o.p.setValue(b, 'nmr', [{ ...reports[0], label: 'major rotamer' }, reports[1]]);
+    const clash = await call(o, { op: 'si-add-nmr', compound: '2b', text: '1H NMR (400 MHz, CDCl3) δ 7.45 (m, 2H).', label: 'minor' });
+    expect(clash.error).toMatch(/The 1H report of 2b ▸ label has “major rotamer”/);
+    expect((await call(o, { op: 'si-add-nmr', compound: '2b', text: '1H-NMR (400 MHz, CDCl3) δ 7.45 (m, 2H).' })).done).toBe('2b: filled the empty 1H report.');
+    expect(((fileOf(o, b).values as Json).nmr as Json[])[0]).toMatchObject({ label: 'major rotamer', nucleus: '1H' });
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'nmr', value: [{ text: '1H NMR (400 MHz, CDCl3) δ 7.45 (m, 2H).' }] })).error).toMatch(/text or a label already/);
+  });
+
+  it('reads nuclei written as 13C{1H}, 1H-NMR and ¹⁹F', () => {
+    expect(['13C{1H}', '1H-NMR', '¹⁹F NMR', 'H1', '13C{1H} NMR (101 MHz)', '7Li'].map(nucleusOf)).toEqual(['13C', '1H', '19F', '1H', '13C', '']);
+  });
+
+  it('reads a compound given as a number', async () => {
+    const o = await open();
+    await o.p.setIdOverride(byPrinted(o, '2b'), '7');
+    const got = await call(o, { op: 'si-read', compound: 7 });
+    expect((got.compounds as Json[])[0].printed_id).toBe('7');
+  });
+
+  it('reminds to flag a marker put in a text, and checks mentions and citations', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    expect((await call(o, { op: 'si-add-nmr', compound: '2b', nucleus: '13C', text: '[MISSING: 13C NMR peak list]' })).done).toMatch(/filled the empty 13C report\. It holds a marker: flag the field too/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'procedure', value: 'As for @{c-deadbeef}.' })).error).toMatch(/the mention @\{c-deadbeef\} names nothing in this project/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'procedure', value: 'As for @{t-00000000}.' })).error).toMatch(/@\{t-00000000\} names nothing/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'references', value: { text: 'Known.@cite{r-12345678}' } })).error).toMatch(/@cite\{r-12345678\} names no reference/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'procedure', value: `As for @{${byPrinted(o, '2a').id}}.` })).done).toBe('Set Experimental procedure of 2b.');
+    expect(o.p.compoundText(b, 'procedure')).toMatch(/^As for @\{c-/);
+  });
+
+  it('reads a molfile as the page does, and says what it can\'t use', async () => {
+    const o = await open();
+    const head = '\n  test\n\n';
+    const bad: [string, RegExp][] = [
+      [head + '  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0\n    1.0000    0.0000    0.0000 O   0  0\n  1  5  1  0\nM  END\n', /counts line says 2 atoms and 1 bonds, and 2 atoms and 0 bonds could be read/],
+      [head + '  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 Qq  0  0\n    1.0000    0.0000    0.0000 O   0  0\n  1  2  1  0\nM  END\n', /"Qq" is not an element/],
+      ['CCO', /^Nothing was saved\. Structure: give a V2000 molfile with 2D coordinates \(line 4 must be its counts line\)\.$/],
+    ];
+    for (const [value, why] of bad) expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'structure', value })).error).toMatch(why);
+    // a picture pasted for the structure is the chemist's too
+    await o.p.setValue(byPrinted(o, '2b'), 'structure', { from_scheme: false, image_override: 'pasted.png', image_source: 'chemdraw' });
+    const ok = head + '  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0\n    1.0000    0.0000    0.0000 O   0  0\n  1  2  1  0\nM  END\n';
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'structure', value: ok })).error).toMatch(/has a picture the chemist pasted for it/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'structure', value: ok, replace: true })).done).toBe('Set Structure of 2b.');
+  });
+
+  it('names the step of Undo after the field, whatever its length', async () => {
+    const o = await open();
+    await call(o, { op: 'si-set-field', compound: '2b', field: 'ea', value: { calcd: 'C, 62.74; H, 5.27' } });
+    expect(o.j.history(false)).toBe('Set Elemental Analysis (Claude Code)');
+    await call(o, { op: 'si-set-field', compound: '2b', field: 'physical_state', value: 'colorless oil' });
+    expect(o.j.history(false)).toBe('Set Physical State (Claude Code)');
+  });
+
+  it('refuses the JSON text of an object where the object belongs', async () => {
+    const o = await open();
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: '{"percent": "57"}' })).error).toMatch(/is the text of a JSON object\. Give the object itself/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'name', value: '{"text": "x"}' })).error).toMatch(/is the text of a JSON object/);
+    expect(o.j.history(false)).toBeNull();
+  });
+});
+
 describe('the MCP server\'s SI tools', () => {
   const dirs: string[] = [];
   const servers: Server[] = [];
@@ -372,14 +611,14 @@ describe('the MCP server\'s SI tools', () => {
     expect((JSON.parse(read.text) as Json).compounds).toMatchObject([{ printed_id: '2b' }]);
     // a structure given as SMILES is drawn by the server and stored as a V2000 molfile (ethanol, as a stand-in)
     const set = await tool('app_set_si_field', { compound: '2b', field: 'structure', value: 'CCO' });
-    expect(set.text).toMatch(/^Set Structure of 2b\.\nIts layout was made here/);
+    expect(set.text).toMatch(/^In "Example SI\.chemsi": Set Structure of 2b\.\nIts layout was made here/);
     const mol = new TextDecoder().decode(o.f.files.get(`${byPrinted(o, '2b').folder}/structure.mol`)!);
     expect(mol.split('\n')[3]).toMatch(/^\s*3\s+2\b.*V2000/);
     const again = await tool('app_set_si_field', { compound: '2b', field: 'structure', value: 'CCO' });
     expect(again.isError).toBe(true);
     expect(again.text).toMatch(/Structure of 2b is drawn already/);
-    expect((await tool('app_add_si_nmr', { compound: '2b', nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.45 (m, 2H).' })).text).toBe('2b: filled the empty 1H report.');
-    expect((await tool('app_flag_si_field', { compound: '2b', field: 'structure', comment: '[CHECK: layout generated]' })).text).toMatch(/^Flagged Structure of 2b/);
+    expect((await tool('app_add_si_nmr', { compound: '2b', nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.45 (m, 2H).' })).text).toBe('In "Example SI.chemsi": 2b: filled the empty 1H report.');
+    expect((await tool('app_flag_si_field', { compound: '2b', field: 'structure', comment: '[CHECK: layout generated]' })).text).toMatch(/^In "Example SI\.chemsi": Flagged Structure of 2b/);
     expect(o.j.history(false)).toBe('Flag (Claude Code)');
   }, 120_000);
 
@@ -388,8 +627,8 @@ describe('the MCP server\'s SI tools', () => {
     const tools = new Map(got.result.tools.map((t) => [t.name, t]));
     expect(Object.keys(tools.get('app_read_si')!.inputSchema.properties)).toEqual(['tab', 'compound', 'section', 'brief']);
     expect(tools.get('app_set_si_field')!.inputSchema.required).toEqual(['compound', 'field', 'value']);
-    expect(Object.keys(tools.get('app_add_si_nmr')!.inputSchema.properties)).toEqual(['compound', 'nucleus', 'text', 'reports', 'replace']);
-    expect(Object.keys(tools.get('app_flag_si_field')!.inputSchema.properties)).toEqual(['compound', 'field', 'comment', 'resolve', 'replace']);
+    expect(Object.keys(tools.get('app_add_si_nmr')!.inputSchema.properties)).toEqual(['tab', 'compound', 'nucleus', 'text', 'reports', 'replace']);
+    expect(Object.keys(tools.get('app_flag_si_field')!.inputSchema.properties)).toEqual(['tab', 'compound', 'field', 'comment', 'resolve', 'replace']);
     // (the guide for AI assistants names the same tools and arguments, and tells them to use them while the project is open)
     const guide = readFileSync(join(__dirname, '..', 'docs', 'guide', 'si-import-for-ai.md'), 'utf8');
     for (const [name, t] of tools) if (/^app_.*si/.test(name)) {

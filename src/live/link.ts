@@ -55,6 +55,22 @@ export interface LiveDrawing {
   selected: string[];
 }
 
+/**
+ * Why a change to an SI Project can't go to the tab asked for (`which`: its name or place, as in
+ * app_list_tabs; absent for the one in front), or null when that tab is the SI Project in front:
+ * an assistant changes only what the person is looking at.
+ */
+export function siTabProblem(which: unknown, tabs: LiveTab[]): string | null {
+  const front = tabs.find((t) => t.front);
+  const named = typeof which === 'number' ? tabs.find((t) => t.index === which)
+    : typeof which === 'string' && which.trim() ? tabs.find((t) => t.name === which.trim()) ?? tabs.find((t) => t.name.toLowerCase() === which.trim().toLowerCase())
+    : front;
+  if (!named) return `No tab ${typeof which === 'number' ? `number ${which}` : `named "${String(which)}"`} is open. Open tabs: ${tabs.map((t) => `${t.index}. ${t.name}`).join('; ')}.`;
+  if (named.kind !== 'SI Project') return `${named === front ? 'The tab in front' : 'The tab'}, "${named.name}", is a ${named.kind}, not an SI Project${named === front ? ': ask the person to bring the SI Project to the front' : ''}. Nothing was saved.`;
+  if (!named.front) return `"${named.name}" is not the tab in front: an SI project is changed only while the person can see it. Ask them to bring it to the front. Nothing was saved.`;
+  return null;
+}
+
 /** What main.ts does for the link. Each may throw an Error whose message is told to the assistant. */
 export interface LiveHost {
   prefs(): LivePrefs;
