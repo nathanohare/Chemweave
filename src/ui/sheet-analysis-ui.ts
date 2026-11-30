@@ -79,6 +79,9 @@ export class SheetAnalysis {
   private window(title: string, cls = ''): ToolWindow {
     const w = new ToolWindow(title, cls);
     w.home = this.view.sheet?.name ?? null;
+    // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since
+    const book = this.view.wb, home = this.view.sheet;
+    w.guard = () => (this.view.wb === book && (!home || book?.sheets.includes(home)) ? null : 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.');
     return w;
   }
 
@@ -842,6 +845,8 @@ export class SheetAnalysis {
 
   /** Keep the model on its own (Close, a failed run, Cancel in Solver Results), as one step. */
   private saveSolverModel(s: Sheet, mm: SolverModel): void {
+    // (the model belongs to the sheet it was set up on; not kept when that sheet or workbook is no longer the one showing)
+    if (!this.wb.sheets.includes(s)) return;
     const next = this.solverNames(s, mm);
     if (next) this.wb.edit('Solver model', () => this.wb.setNames(next), this.view.place());
   }

@@ -159,7 +159,8 @@ export class SheetNotes {
       const next = withNoteRuns(n, text, runsOf(text, ri.charLooks.slice(0, text.length)));
       const draft = this.draft && this.draft.note === n ? this.draft : null;
       if (draft) this.draft = null;
-      if (keep && next !== n) {
+      // (a sheet shown since is not this note's: its words are left out rather than put on that sheet)
+      if (keep && next !== n && s === this.view.sheet) {
         if (draft && !text) { /* an empty new note isn't kept */ }
         else this.host.edit(draft ? 'New note' : text ? 'Edit note' : 'Delete note', (sh) => sh.setNote(r, c, text ? next : undefined));
       }

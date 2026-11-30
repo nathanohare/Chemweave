@@ -7,7 +7,7 @@ import { foldIntoInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
-import type { Sheet } from '../sheet/workbook';
+import type { Cell, Sheet } from '../sheet/workbook';
 import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS } from '../sheet/refs';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
@@ -641,11 +641,14 @@ export class SheetFormatting {
   }
 }
 
-/** Whether the cells of a range hold anything: an entry, a merged block or another table. */
-function holdsAnything(s: Sheet, r: Range, ownTable: number): boolean {
+/** Whether a cell holds something of its own: an entry, a drawn structure or a compound card. */
+const holdsContent = (c: Cell): boolean => (c.input !== undefined && c.input !== '') || c.structure !== undefined || c.compound !== undefined;
+
+/** Whether the cells of a range hold anything: an entry, a drawing, a merged block or another table. */
+export function holdsAnything(s: Sheet, r: Range, ownTable: number): boolean {
   if (s.merges.some((m) => rangesOverlap(m, r))) return true;
   if (s.tables.some((x) => x.id !== ownTable && rangesOverlap(x.range, r))) return true;
-  for (const [k, c] of s.cells) if (c.input !== undefined && c.input !== '' && inRange(r, rowOf(k), colOf(k))) return true;
+  for (const [k, c] of s.cells) if (holdsContent(c) && inRange(r, rowOf(k), colOf(k))) return true;
   return false;
 }
 
@@ -653,7 +656,7 @@ function holdsAnything(s: Sheet, r: Range, ownTable: number): boolean {
 function besideTable(s: Sheet, from: number, c1: number, c2: number): boolean {
   if (s.merges.some((m) => m.r2 >= from && (m.c1 < c1 || m.c2 > c2))) return true;
   for (const [k, c] of s.cells) {
-    if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2) && c.input !== undefined && c.input !== '') return true;
+    if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2) && holdsContent(c)) return true;
   }
   return false;
 }

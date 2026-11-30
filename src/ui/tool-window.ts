@@ -35,6 +35,8 @@ export class ToolWindow {
   dismissed = false;
   /** The sheet the window was opened on (cells picked on another sheet carry its name). */
   home: string | null = null;
+  /** Asked before OK acts: a problem to show (the window stays open) when what it was opened for is no longer in front. */
+  guard: (() => string | null) | null = null;
 
   constructor(title: string, cls = '') {
     current?.close();
@@ -192,6 +194,8 @@ export class ToolWindow {
     this.form.addEventListener('submit', async (e) => {
       e.preventDefault();
       this.error(null);
+      const blocked = this.guard?.();
+      if (blocked) { this.error(blocked); return; }
       const problem = await onOk();
       if (typeof problem === 'string') this.error(problem);
       else if (problem !== false) this.close();
