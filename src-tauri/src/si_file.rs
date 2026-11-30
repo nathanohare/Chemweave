@@ -127,20 +127,24 @@ pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
             let _ = w.set_modified(t);
         }
     }
+    project_in(into).ok_or_else(|| format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))
+}
+
+/// Where the project's own folder is in a folder a project file was unpacked into: the folder
+/// itself, or the one folder inside it that holds the project.json (a zip of the folder).
+fn project_in(into: &Path) -> Option<PathBuf> {
     if into.join(PROJECT_FILE).is_file() {
-        return Ok(into.to_path_buf());
+        return Some(into.to_path_buf());
     }
-    // a zip of the project's folder: the one folder inside with a project.json
-    let mut found: Vec<PathBuf> = std::fs::read_dir(into)
-        .map_err(|e| format!("Could not read {}: {e}", into.display()))?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir() && p.join(PROJECT_FILE).is_file())
-        .collect();
-    if found.len() == 1 {
-        return Ok(found.remove(0));
-    }
-    Err(format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))
+    let mut found: Vec<PathBuf> = std::fs::read_dir(into).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir() && p.join(PROJECT_FILE).is_file()).collect();
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+/// The project's folder in a working folder (si-working/<id>/): the folder a project file was
+/// unpacked into is the one folder in it, and the project is there or one folder further in, as
+/// `unpack` finds it. None when there is none (an unpack cut short).
+fn project_of_working(working: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(working).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).find_map(|p| project_in(&p))
 }
 
 /// The project folder's files, as paths from it ("/" between folders), sorted, leaving out
@@ -382,11 +386,7 @@ pub fn si_list_working(app: tauri::AppHandle) -> Result<serde_json::Value, Strin
                 continue;
             }
             let modified = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
-            let project = std::fs::read_dir(e.path())
-                .ok()
-                .and_then(|d| d.flatten().map(|x| x.path()).find(|p| p.is_dir() && p.join(PROJECT_FILE).is_file()))
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let project = project_of_working(&e.path()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             let mine = made_by_me(&e.file_name().to_string_lossy());
             out.push(serde_json::json!({ "working": e.path().to_string_lossy(), "modified": modified, "mine": mine, "root": project }));
         }
@@ -500,6 +500,33 @@ mod tests {
         assert!(unpack(&base.join("missing.chemsi"), &base.join("w3")).is_err());
         // a folder that isn't a project is not packed
         assert!(pack(&base.join("w2"), &base.join("x.chemsi"), &[]).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn finds_the_project_in_a_working_folder_as_deep_as_it_was_unpacked() {
+        let base = tmp("recover");
+        // a zip of the project's folder ("My SI/project.json") unpacks one folder further in
+        let file = base.join("snap.zip");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            z.start_file("My SI/project.json", SimpleFileOptions::default()).unwrap();
+            z.write_all(b"{}").unwrap();
+            z.finish().unwrap();
+        }
+        let wrapped = base.join("1-2-3");
+        let root = unpack(&file, &wrapped.join("snap")).unwrap();
+        assert_eq!(project_of_working(&wrapped), Some(root));
+        // a project file of the folder's contents, and a new project's folder
+        let flat = base.join("4-5-6");
+        std::fs::create_dir_all(flat.join("NaBH4 SI")).unwrap();
+        std::fs::write(flat.join("NaBH4 SI/project.json"), "{}").unwrap();
+        std::fs::write(flat.join("source.json"), "{}").unwrap();
+        assert_eq!(project_of_working(&flat), Some(flat.join("NaBH4 SI")));
+        // an unpack cut short: no project
+        let cut = base.join("7-8-9");
+        std::fs::create_dir_all(cut.join("snap/My SI")).unwrap();
+        assert_eq!(project_of_working(&cut), None);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

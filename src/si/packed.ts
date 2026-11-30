@@ -156,11 +156,12 @@ export interface LeftOver { working: string; modified: number; mine: boolean; ro
  * now, or it is open), deleted (nothing to recover: an unpack cut short, a linked document's
  * read-only copy, or a copy with every change saved), or offered back. A copy whose note is
  * missing or can't be read is offered rather than deleted: it may hold the only copy of changes.
+ * One noted as having unsaved changes whose project folder isn't found is left alone, never deleted.
  */
 export function recoveryAction(l: LeftOver, src: SiSource | null, open: ReadonlySet<string>): 'skip' | 'discard' | 'offer' {
   if (l.mine || open.has(l.working)) return 'skip';
-  if (!l.root) return 'discard';
   if (src && !src.unsaved) return 'discard';
+  if (!l.root) return src ? 'skip' : 'discard';
   return 'offer';
 }
 
