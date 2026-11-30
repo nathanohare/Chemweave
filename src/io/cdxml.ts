@@ -2,7 +2,7 @@
 // their formatting, arrows, and the common graphics (lines, boxes, circles, brackets,
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
-import { labelHydrogens, statedHLabel } from '../chem/hydrogen-count';
+import { labelHydrogens, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
@@ -35,7 +35,7 @@ import { unzlibSync } from 'fflate';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, TABLE_PART_TAG, applyTableTag, gridOf, linesFromBorders, parseTableTag, tableShapeKey, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, TABLE_PART_TAG, applyTableTag, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -897,9 +897,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (title?.length) table.title = title;
     if (notes?.length) table.notes = notes;
     // each cell's borders as read (a rule set wider in ChemDraw), kept while the table's rows,
-    // columns, joins and lines stay as they are, so editing a cell's text doesn't reset them
-    table.edges = cellBorders.map((row) => row.map((b) => ({ ...b })));
-    table.edgesKey = tableShapeKey(table);
+    // columns, joins and lines stay as they are, so editing a cell's text doesn't reset them; only
+    // where they aren't the table's lines at its width (a line two cells share counted once, at the
+    // heavier), so a plain table's lines still follow the drawing's line width when it changes
+    const plainB = sharedBorders(tableBorders(table, table.lineW ?? st.lineWidth));
+    const ownB = sharedBorders(cellBorders);
+    if (ownB.some((row, r) => row.some((b, c) => (['left', 'top', 'bottom', 'right'] as const).some((k) => Math.abs(b[k] - (plainB[r]?.[c]?.[k] ?? 0)) > 0.01)))) {
+      table.edges = cellBorders.map((row) => row.map((b) => ({ ...b })));
+      table.edgesKey = tableShapeKey(table);
+    }
     // the table's corner: its first cell, less the room its title takes
     const lay = layoutTable(table, st.captionSize, (t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
     const x1 = grid.rows[0][0].x1, y1 = grid.rows[0][0].y1 - lay.ys[0];
@@ -1659,7 +1665,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       }
     }
     for (const { atom, nh } of pendingStatedH) {
-      const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id), atom.charge, atom.radical);
+      // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
+      const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id) - radicalElectrons(atom.radical), atom.charge, atom.radical);
       if (label) atom.label = label;
     }
     // this program's settings that ChemDraw has no place for, with what they name found again by id
@@ -1913,9 +1920,11 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
     r.step = roles;
   }
   // ChemDraw's atom-atom map (pairs of a reactant atom and its product atom): the atoms of each
-  // pair get one number, kept along a chain of steps in whatever order the steps come. Atoms that
-  // already have a map number of ours keep it, and the rest of their chain takes it.
+  // pair get one number, kept along a chain of steps in whatever order the steps come. A chain with
+  // a map number of ours takes it, the reactant side's where its atoms have different ones (the
+  // file pairs them, so they are one atom); atoms in no pair keep theirs.
   const parent = new Map<number, number>();
+  const asProduct = new Set<number>();
   const top = (a: number): number => { let p = parent.get(a) ?? a; while (p !== (parent.get(p) ?? p)) p = parent.get(p)!; parent.set(a, p); return p; };
   const atomOf = (id: string) => { const e = byId.get(id), ref = e && refOf.get(e); return ref?.[0] === 'a' ? Number(ref.slice(1)) : null; };
   for (const st of all) {
@@ -1929,6 +1938,7 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
         const ra = atomOf(x[i]), pa = atomOf(x[i + 1]);
         if (ra === null || pa === null || !doc.atoms.has(ra) || !doc.atoms.has(pa)) continue;
         parent.set(top(ra), top(pa));
+        asProduct.add(pa);
       }
     }
   }
@@ -1939,8 +1949,9 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
   let next = 1;
   for (const g of groups.values()) {
     const atoms = g.map((id) => doc.atoms.get(id)!);
-    const n = atoms.find((a) => a.mapNo)?.mapNo ?? (() => { while (taken.has(next)) next++; taken.add(next); return next; })();
-    for (const a of atoms) if (!a.mapNo) a.mapNo = n;
+    const n = (atoms.find((a) => a.mapNo && !asProduct.has(a.id)) ?? atoms.find((a) => a.mapNo))?.mapNo
+      ?? (() => { while (taken.has(next)) next++; taken.add(next); return next; })();
+    for (const a of atoms) a.mapNo = n;
   }
 }
 
