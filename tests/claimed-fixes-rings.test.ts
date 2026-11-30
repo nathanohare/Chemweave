@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, type BondDisplay } from '../src/model';
 import { circleRing, circleRings, kekulize, ringBonds } from '../src/chem/aromatic';
-import { stepRing, viewRingOf } from '../src/chem/ring-views';
+import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { mayHaveStereo, stereoTags } from '../src/chem/stereo';
 import { LiveStereo, type StereoJob } from '../src/chem/live-stereo';
 import { toMolfile } from '../src/chem/molfile';
@@ -370,6 +370,44 @@ describe('Clean Up on a hapto complex', () => {
     const fy = pos.get(fe)!.y;
     const ry = rings.map((cp) => cp.reduce((s, i) => s + pos.get(i)!.y, 0) / cp.length);
     expect(Math.min(...ry) < fy && fy < Math.max(...ry)).toBe(true);
+  });
+});
+
+describe('chair and boat drawings', () => {
+  const stepTo = (doc: Doc, ring: number[], s: RingStep) => {
+    const got = viewRingOf(doc, ring);
+    if (!('ring' in got)) throw new Error(got.why);
+    let v = '';
+    doc.edit('ring', () => { v = stepRing(doc, got.ring, s); });
+    return v;
+  };
+
+  it('leaves a C=O or a dative bond as it is when a chair goes back to flat', () => {
+    // a C=O is a double bond and a dative bond a coordinate one: neither is a stereo bond, so
+    // neither is drawn as a wedge (IUPAC 2006 Graphical Representation of Stereochemical
+    // Configuration, ST-1.1: wedges are single bonds)
+    const { doc, ring, subs } = flatRing([[0, 'wedge'], [1, 'hashWedge'], [3, 'solid', 8], [4, 'solid', 7]]);
+    doc.edit('orders', () => { doc.updateBond(subs[2], { order: 2 }); doc.updateBond(subs[3], { display: 'dative' }); });
+    expect(stepTo(doc, ring, 'chair')).toBe('chair');
+    expect(stepTo(doc, ring, 'flat')).toBe('flat');
+    expect(doc.bonds.get(subs[2])!.display).toBe('solid');
+    expect(doc.bonds.get(subs[2])!.order).toBe(2);
+    expect(doc.bonds.get(subs[3])!.display).toBe('dative');
+  });
+
+  it('walks a boat round without moving a ring bond across the ring', () => {
+    // (the boat as drawn has bonds from 0.66 to 1.40 bond lengths long on the page, its back bond
+    // the longest; two atoms across the ring from each other are more than 2 apart)
+    const { doc, ring } = flatRing([[0, 'wedge'], [1, 'hashWedge']]);
+    expect(stepTo(doc, ring, 'boat')).toBe('boat');
+    const L = doc.style.bondLength;
+    for (const s of ['cw', 'cw', 'ccw', 'ccw', 'ccw'] as const) {
+      stepTo(doc, ring, s);
+      ring.forEach((id, k) => {
+        const a = doc.atoms.get(id)!, b = doc.atoms.get(ring[(k + 1) % 6])!;
+        expect(Math.hypot(a.x - b.x, a.y - b.y), `${s} bond ${k}`).toBeLessThan(1.45 * L);
+      });
+    }
   });
 });
 

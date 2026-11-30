@@ -371,8 +371,10 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         const first = doc.atoms.get(x.first)!, ring = doc.atoms.get(id)!;
         // (as long as it was, but never shorter than nine tenths of a bond)
         subTo.set(x.first, { dir: rot(radial, here.length === 2 ? (k === 0 ? -spread : spread) : 0), len: Math.max(0.9, Math.hypot(first.x - ring.x, first.y - ring.y) / L) });
-        const f = faces.get(x.first) ?? 0;
         const b = doc.bonds.get(x.bond)!;
+        // (only a plain single bond can show a face as a wedge: a C=O, a dative or an ionic bond
+        // keeps its look)
+        const f = b.order === 1 && !outsideValence(b) ? faces.get(x.first) ?? 0 : 0;
         const display: BondDisplay = f === 0 ? (wedgeFrom(doc, b, id) ? 'solid' : b.display) : f * nz > 0 ? 'wedge' : 'hashWedge';
         // a wedge that starts at the substituent shows the substituent's own stereocentre: it is
         // moved to another of that centre's bonds (below, once the atoms are placed) so this bond
@@ -509,12 +511,14 @@ export function applyLayout(doc: Doc, lay: RingLayout): void {
 // ------------------------------------------------------------------ the steps
 
 /** The next shape place for each ring atom when the ring walks one place round on the page (clockwise when `step` is 1). */
-export function walked(view: RingView, pos: number[], step: 1 | -1, turn = 0): number[] {
+export function walked(view: RingView, pos: number[], step: 1 | -1): number[] {
   const model = view === 'flat' ? HEXAGON : shapeOf(view)!.at;
-  // the places in clockwise order on the page (y down: clockwise is increasing angle)
-  const cx = model.reduce((s, p) => s + p.x, 0) / 6, cy = model.reduce((s, p) => s + p.y, 0) / 6;
-  const ang = model.map((p) => Math.atan2(p.y - cy, p.x - cx) + turn);
-  const order = [0, 1, 2, 3, 4, 5].sort((a, b) => ang[a] - ang[b]);
+  // the places in ring order, the way that goes clockwise on the page (y down: a positive area).
+  // Round the ring, not by angle round its middle: a boat's places sorted by angle aren't in ring
+  // order, and walking by them would put two bonded atoms across the ring from each other.
+  let area = 0;
+  for (let k = 0; k < 6; k++) { const p = model[k], q = model[(k + 1) % 6]; area += p.x * q.y - q.x * p.y; }
+  const order = area >= 0 ? [0, 1, 2, 3, 4, 5] : [5, 4, 3, 2, 1, 0];
   return pos.map((p) => order[(order.indexOf(p) + step + 6) % 6]);
 }
 
@@ -676,7 +680,7 @@ export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
   if ((step === 'cw' || step === 'ccw') && (now === 'chair' || now === 'chair-flip')) {
     ({ view, pos } = walkChair(now, fit.pos, step === 'cw' ? 1 : -1));
   } else if (step === 'cw' || step === 'ccw') {
-    pos = fit.misfit < FITS ? walked(now, fit.pos, step === 'cw' ? 1 : -1, fit.turn) : walked('flat', nearestPlaces(doc, vr, 'flat'), step === 'cw' ? 1 : -1);
+    pos = fit.misfit < FITS ? walked(now, fit.pos, step === 'cw' ? 1 : -1) : walked('flat', nearestPlaces(doc, vr, 'flat'), step === 'cw' ? 1 : -1);
   } else {
     view = step === 'next' ? NEXT[now] : step === 'flip' ? (now === 'chair' ? 'chair-flip' : 'chair') : step;
     pos = nearestPlaces(doc, vr, view);
