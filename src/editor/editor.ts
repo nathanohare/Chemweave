@@ -5972,8 +5972,10 @@ export class Editor {
     const c = this.turnCentre(b);
     const f = axis === 'h' ? mirrorX(c.x) : mirrorY(c.y);
     const swap: Partial<Record<BondDisplay, BondDisplay>> = { wedge: 'hashWedge', hollowWedge: 'hashWedge', hashWedge: 'wedge', bold: 'hash', hash: 'bold' };
-    // the bonds flipped: those selected, and those between selected atoms
-    const wedged = [...doc.bonds.values()].filter((x) => swap[x.display] && (this.sel.bonds.has(x.id) || (this.sel.atoms.has(x.a1) && this.sel.atoms.has(x.a2))));
+    // the bonds flipped: those selected, those between selected atoms, and those the flip moves
+    // with a selected auto-fit frame (its contents go with it)
+    const moved = new Set(snap.bonds.map((x) => x.id));
+    const wedged = [...doc.bonds.values()].filter((x) => swap[x.display] && (this.sel.bonds.has(x.id) || moved.has(x.id)));
     const name = `Flip ${axis === 'h' ? 'Horizontal' : 'Vertical'}${keep ? ', Keeping Configuration' : ''}`;
     doc.edit(name, () => {
       transform(doc, snap, f, true);
