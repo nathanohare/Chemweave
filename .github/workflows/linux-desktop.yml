@@ -3,16 +3,21 @@ name: Linux desktop
 # The Linux desktop app in a headless KWin (KDE Plasma's window manager, under Wayland), checked by
 # scripts/kwin-smoke.mjs: KWin draws no title bar of its own when the app's title bar is in the
 # menu bar and draws one when it isn't, a maximized window fills the screen, and the app is still
-# running, at 100% and 200%. Why: #871 (2026-11-29), two title bars on KDE Plasma under Wayland,
+# running, at 100%, 150% and 200%. Why: #871 (2026-11-29), two title bars on KDE Plasma under Wayland,
 # was only seen on a real desktop, because nothing in CI ever showed a window.
 #
 # Building the app takes about 10 minutes, so this runs on the pull request from staging into main
 # (each release), and on pull requests into staging only when they change the Linux window code.
+# A push to staging with such a change runs it too: that run alone saves the Rust build to the
+# cache, which pull requests (whose own saves only they can read) then start from.
 # KWin 5.27 (Ubuntu 24.04) is what runs here; KWin 6 and real GPUs are on the release check list
-# (docs/release-checks.md).
+# (docs/release-checks.md). The app is a debug build made here, not the release's own (built on
+# Ubuntu 22.04 by desktop.yml): the window code is the same; the check list runs the release's.
 on:
   pull_request:
     branches: [main, staging]
+  push:
+    branches: [staging]
   workflow_dispatch:
 
 permissions:
@@ -30,20 +35,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # the merge commit and the base it was made on, to see what the pull request changes
+          # the merge commit (or the pushed one) and the commit before it, to see what changed
           fetch-depth: 2
       - name: See whether this pull request needs the Linux app
         id: plan
         env:
           BASE: ${{ github.base_ref }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != "pull_request" ] || [ "$BASE" = "main" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$BASE" = "main" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           git diff --name-only HEAD^1 HEAD > files.txt
-          # the Linux window code: the desktop app's own code and settings, its libraries, the page's
-          # title bar, and this check itself
-          if grep -qE '^(src-tauri/src/|src-tauri/tauri[^/]*\.conf\.json$|src-tauri/Cargo\.(toml|lock)$|src/ui/title-bar\.ts$|scripts/kwin-(smoke\.mjs|probe\.js)$|\.github/workflows/linux-desktop\.yml$)' files.txt; then
+          # the Linux window code: the desktop app's own code, settings, permissions and Linux files,
+          # its libraries, the page's title bar and its setting, and this check itself (src/main.ts,
+          # which changes in most pull requests, waits for the release's run)
+          if grep -qE '^(src-tauri/(src/|capabilities/|linux/|build\.rs$|tauri[^/]*\.conf\.json$|Cargo\.(toml|lock)$)|src/ui/title-bar\.ts$|src/settings\.ts$|scripts/kwin-(smoke\.mjs|probe\.js)$|\.github/workflows/linux-desktop\.yml$)' files.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "Nothing in the Linux window code changed: the KWin check is skipped."
@@ -60,6 +66,9 @@ jobs:
         with:
           workspaces: src-tauri
           key: kwin-debug
+          # only the run on staging saves: a pull request's save is of no use to the next one, and
+          # each takes space from the other workflows' caches
+          save-if: ${{ github.event_name == 'push' }}
       - if: steps.plan.outputs.run == 'true'
         name: Install what the build and KWin need
         run: |
@@ -75,7 +84,7 @@ jobs:
         name: Start the app in a headless KWin
         run: node scripts/kwin-smoke.mjs src-tauri/target/debug/chem-illustrator --out kwin-logs
       - if: failure() && steps.plan.outputs.run == 'true'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: kwin-logs
           path: kwin-logs

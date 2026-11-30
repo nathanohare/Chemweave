@@ -14,8 +14,9 @@ type Rect = [number, number, number, number];
 const win = (frame: Rect, buffer: Rect, area: Rect = [0, 0, 1600, 1000]) => ({ caption: 'Chemweave', normal: true, frame, buffer, area });
 
 // measured (see the top)
-const PLAIN = win([560, 222, 800, 636], [560, 258, 800, 600]);
+// a plain window and the same window made undecorated measured the same: KWin's title bar on both
 const UNDECORATED = win([560, 222, 800, 636], [560, 258, 800, 600]);
+const PLAIN = UNDECORATED;
 const OWN_TITLE_BAR = win([560, 217, 800, 646], [534, 194, 852, 698]);
 // a window with neither KWin's title bar nor a shadow: frame and buffer are the same
 const BARE = win([0, 0, 1600, 1000], [0, 0, 1600, 1000]);
@@ -54,7 +55,6 @@ describe('reading the probe', () => {
 
 describe('judging the window', () => {
   it('sees KWin\'s title bar on a plain or merely undecorated GTK window, and not with the app\'s own', () => {
-    expect(kwinTitleBar(PLAIN)).toBe(true);
     expect(kwinTitleBar(UNDECORATED)).toBe(true);
     expect(kwinTitleBar(OWN_TITLE_BAR)).toBe(false);
     expect(kwinTitleBar(BARE)).toBe(false);
@@ -80,6 +80,10 @@ describe('judging the window', () => {
     expect(fills(win([0, 0, 1590, 1000], [0, 0, 1590, 1000]))).toBe(false);
     expect(problem(PLAIN, SYSTEM, 'maximized')).toMatch(/not the screen's/);
     expect(problem(BARE, APP, 'maximized')).toBeNull();
+    // KWin sized the frame, but the app still draws at its old size
+    expect(fills(win([0, 0, 1600, 1000], [100, 68, 1400, 900]))).toBe(false);
+    // measured maximized in KWin 5.27 with the system's title bar (36 px) above the app
+    expect(fills(win([0, 0, 1600, 1000], [0, 36, 1600, 964]))).toBe(true);
   });
 
   it('covers both title bar places, at 100% and at a larger scale', () => {
@@ -105,11 +109,14 @@ describe('when CI runs it (.github/workflows/linux-desktop.yml)', () => {
 
   it('runs on every pull request into main, and into staging only when it changes the Linux window code', () => {
     expect(wf).toMatch(/pull_request:\s*\n\s*branches: \[main, staging\]/);
+    expect(wf).toMatch(/push:\s*\n\s*branches: \[staging\]/);
+    expect(wf).toContain("save-if: ${{ github.event_name == 'push' }}");
     expect(wf).toContain('[ "$BASE" = "main" ]');
     for (const f of ['src-tauri/src/lib.rs', 'src-tauri/src/main.rs', 'src-tauri/tauri.conf.json', 'src-tauri/tauri.linux.conf.json',
+      'src-tauri/capabilities/default.json', 'src-tauri/build.rs', 'src-tauri/linux/chemweave-mime.xml', 'src/settings.ts',
       'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'src/ui/title-bar.ts', 'scripts/kwin-smoke.mjs', 'scripts/kwin-probe.js',
       '.github/workflows/linux-desktop.yml']) expect(filter.test(f), f).toBe(true);
-    for (const f of ['src/main.ts', 'docs/release-checks.md', 'src-tauri/icons/icon.png', 'tests/kwin-smoke.test.ts', 'xsrc-tauri/src/lib.rs']) {
+    for (const f of ['src/main.ts', 'docs/release-checks.md', 'src-tauri/icons/icon.png', 'tests/kwin-smoke.test.ts', 'src-tauri/icons/x.png', 'src-tauri/build.rsx']) {
       expect(filter.test(f), f).toBe(false);
     }
   });

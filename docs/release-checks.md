@@ -19,7 +19,7 @@ an automatic check covers it.
 - **KDE Plasma under Wayland, window geometry** (`.github/workflows/linux-desktop.yml`, on the pull
   request into `main`): the Linux app starts in a headless KWin 5.27, and the check fails when KWin
   draws a second title bar with the title bar in the menu bar, draws none with the system's title
-  bar, or a maximized window doesn't fill the screen, at 100% and 200%
+  bar, or a maximized window doesn't fill the screen, at 100%, 150% and 200%
   (`scripts/kwin-smoke.mjs`; #871).
 - **Linux file types**: every `chemical/*` type the app claims has a pattern in its MIME file
   (`tests/file-icons.test.ts`; #872).
@@ -35,8 +35,9 @@ Run on at least one KDE Plasma desktop under Wayland, and the GNOME one if there
 `.rpm` or `.deb` once and the AppImage once.
 
 - [ ] **KWin 6 window check.** On a Plasma 6 desktop, run the automatic check against the release
-  build: `node scripts/kwin-smoke.mjs <the AppImage> --out kwin-logs` (needs `kwin-wayland`,
-  `dbus-run-session`, `gdbus`; runs in its own headless KWin and leaves the desktop alone). CI only
+  build: `node scripts/kwin-smoke.mjs <the AppImage> --out kwin-logs` (needs `kwin-wayland` with
+  the Breeze window decoration, `dbus-run-session` and `gdbus`; not on a portable copy with a
+  "Chemweave Data" folder beside it; runs in its own headless KWin and leaves the desktop alone). CI only
   has KWin 5.27. (#871)
 - [ ] **One title bar.** With View ▸ Window and Colors ▸ Title Bar in Menu Bar on, there is one
   title bar on KDE Plasma (Wayland), GNOME (Wayland) and an X11 session. Turn it off: the system's
@@ -88,7 +89,8 @@ Run on the oldest supported version (macOS 12) and on a current one.
 ## Windows
 
 Windows is checked most: the release build runs the self-test, and checks that need Office,
-ChemDraw or a second screen are kept on the maintainer's own on-computer list. Here, only:
+ChemDraw or a second screen are run on the maintainer's own Windows computer and kept on a list
+outside the repository. Here, only:
 
 - [ ] **Installer and portable copy.** The setup `.exe` installs without a SmartScreen warning, and
   the portable zip starts and updates.
