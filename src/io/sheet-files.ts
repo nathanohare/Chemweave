@@ -105,7 +105,7 @@ const SIGNED_NUMBER = /^[+-][\d.,]*\d[\d.,]*(?:E[+-]?\d+)?%?(?: [\p{L}°µ%/]+)*
  * After a leading + or -, what makes the rest a formula: a bracket, ! (another sheet), | (DDE),
  * =, a cell reference (A1, $B$2) not run into other letters or digits, or sums of numbers (1+2).
  */
-const SIGNED_FORMULA = /[()!|=]|(?<![\p{L}\d_.$])\$?[A-Za-z]{1,3}\$?\d+(?![\p{L}\d_.(])|\d\s*[-+*/^&]\s*[\d.$]/u;
+const SIGNED_FORMULA = /[()!|=]|(?:^|[^\p{L}\d_.$])\$?[A-Za-z]{1,3}\$?\d+(?![\p{L}\d_.(])|\d\s*[-+*/^&]\s*[\d.$]/u;
 
 /**
  * Does this field need an apostrophe before it, so that Excel and other spreadsheet programs
