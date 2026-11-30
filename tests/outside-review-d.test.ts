@@ -13,6 +13,7 @@ import { removeDuplicates, advancedRows } from '../src/sheet/data-tools';
 import { SHEET_TEMPLATES } from '../src/sheet/templates';
 import { keyOf } from '../src/sheet/refs';
 import { csvText } from '../src/io/sheet-files';
+import { runsHtml } from '../src/text/html';
 import { rig, stubBrowser } from './review-batch12-harness';
 
 // ---------------------------------------------------------------- structures compared by SMILES
@@ -219,6 +220,15 @@ describe('Copied and printed cells: a file\'s fonts and colors stay inside their
         expect(fetches(td)).toBe(false);
       }
     }
+  });
+
+  it('rich text in a cell: a run\'s font name with a line break in it stays inside its CSS string', () => {
+    // CSS 2.1, section 4.3.7 (Strings): "A string cannot directly contain a newline"; a line
+    // break ends the string, and what follows it would be read as CSS of its own. Written as \a.
+    const html = runsHtml([{ text: 'a', font: 'Calibri\n;background:url(https://example.com/z);x:' }, { text: 'b', font: "O'Brien\r\nSans" }]);
+    expect(html).not.toMatch(/[\r\n]/);
+    expect(html).toContain("font-family:'Calibri\\a ;background:url(https://example.com/z);x:'");
+    expect(html).toContain("font-family:'O\\'Brien\\a Sans'");
   });
 
   it('Print Preview: header fonts and shape fonts and colors stay in their CSS', () => {
