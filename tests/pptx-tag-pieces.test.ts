@@ -34,6 +34,13 @@ describe('tag values in pieces', () => {
 
   // ECMA-376 Part 1 §19.3.3 (Programmable Tags): a tag's value is any string, so the __PARTS count
   // is the file's word and can be anything.
+  it('leaves no stray piece behind after a missing one', () => {
+    const heard: string[] = [];
+    const got = joinTagPieces({ NAME: 'ab', NAME__2: 'cd', NAME__4: 'gh', NAME__PARTS: '4', OTHER: 'x', OTHER__2: 'kept' }, (n) => heard.push(n));
+    expect(got).toEqual({ NAME: 'abcd', OTHER: 'x', OTHER__2: 'kept' });
+    expect(heard).toEqual(['NAME']);
+  });
+
   it('stops at the first missing piece, whatever count the file gives (no hang on a huge count)', () => {
     const heard: string[] = [];
     const t0 = Date.now();

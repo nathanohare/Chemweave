@@ -217,6 +217,8 @@ export function joinTagPieces(raw: Record<string, string>, missing: (name: strin
       value += piece;
       delete out[`${name}__${i}`];
     }
+    // (and no piece after a gap left behind as a tag of its own)
+    for (const k of Object.keys(out)) if (k.startsWith(`${name}__`) && /^\d+$/.test(k.slice(name.length + 2))) delete out[k];
     out[name] = value;
   }
   return out;
