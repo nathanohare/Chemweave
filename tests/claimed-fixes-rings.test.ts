@@ -12,6 +12,7 @@ import { LiveStereo, type StereoJob } from '../src/chem/live-stereo';
 import { toMolfile } from '../src/chem/molfile';
 import { bondTo, chainFrom, chainPoints, fusedRing, fuseSide, placeRing, ringOnAtom, straightenAt } from '../src/chem/chemgeom';
 import { bondHapto } from '../src/chem/hapto';
+import { cleanUpWays } from '../src/chem/cleanup';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import { fusions3d } from '../src/chem/fuse3d';
 import { attachRingFills, fillRings, refitRingFills } from '../src/chem/ring-fill';
@@ -336,6 +337,39 @@ describe('hapto complexes stay together', () => {
       doc.edit('Triple', () => { doc.updateBond(got.triple, { order: 3 }); straightenAt(doc, got.triple); });
       reach().forEach((d, k) => expect(d, `tail ${tail}`).toBeCloseTo(before[k], 6));
     }
+  });
+});
+
+describe('Clean Up on a hapto complex', () => {
+  it('keeps each ring at the end of its hapto bond', () => {
+    // ferrocene drawn by hand: Fe between two η⁵-Cp rings, each ring's middle bonded to the Fe
+    // (Crabtree, The Organometallic Chemistry of the Transition Metals, ch. 5)
+    const doc = new Doc();
+    let fe = 0;
+    const rings: number[][] = [];
+    doc.edit('b', () => {
+      fe = doc.addAtom(100, 100, 26).id;
+      for (const cy of [60, 140]) {
+        const n = 5, r = 14.4 / (2 * Math.sin(Math.PI / n));
+        const cp = Array.from({ length: n }, (_, i) => doc.addAtom(100 + 1.3 * r * Math.cos((2 * Math.PI * i) / n + 0.3), cy + 0.8 * r * Math.sin((2 * Math.PI * i) / n + 0.3)).id);
+        cp.forEach((id, i) => doc.addBond(id, cp[(i + 1) % n], i === 0 || i === 2 ? 2 : 1));
+        bondHapto(doc, fe, cp);
+        rings.push(cp);
+      }
+    });
+    const ways = cleanUpWays(doc, doc.fragmentOf(fe));
+    const pos = new Map([...doc.atoms.values()].map((a) => [a.id, { x: a.x, y: a.y }]));
+    for (const [id, p] of ways[0].moves) pos.set(id, p);
+    for (const cp of rings) {
+      const centre = [...doc.atoms.values()].find((a) => a.multi && a.multi.every((m) => cp.includes(m)))!;
+      const mx = cp.reduce((s, i) => s + pos.get(i)!.x, 0) / cp.length, my = cp.reduce((s, i) => s + pos.get(i)!.y, 0) / cp.length;
+      expect(pos.get(centre.id)!.x).toBeCloseTo(mx, 6);
+      expect(pos.get(centre.id)!.y).toBeCloseTo(my, 6);
+    }
+    // the Fe stays between its rings
+    const fy = pos.get(fe)!.y;
+    const ry = rings.map((cp) => cp.reduce((s, i) => s + pos.get(i)!.y, 0) / cp.length);
+    expect(Math.min(...ry) < fy && fy < Math.max(...ry)).toBe(true);
   });
 });
 
