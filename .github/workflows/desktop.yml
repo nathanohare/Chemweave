@@ -401,7 +401,11 @@ jobs:
           node scripts/retry.mjs -- npm install -g npm@^11.5.1
           # "latest" (what npm install gets) only when this is the newest version: builds can finish
           # out of order, and an older one must not take it from a newer one
-          newest=$(npm view chemweave version 2>/dev/null || true)
+          # (no "|| true": if npm can't be asked even after the retries, stop here rather than guess
+          # "latest"; chemweave is on npm, so "not found" can't happen)
+          newest=$(node scripts/retry.mjs -- npm view chemweave version)
           tag=latest
-          if [ -n "$newest" ] && node -e 'const [a,b]=process.argv.slice(1).map(v=>v.split(".").map(Number));process.exit(a[0]-b[0]||a[1]-b[1]||a[2]-b[2]>0?0:1)' "$newest" "$VERSION"; then tag=older; fi
-          node scripts/retry.mjs -- npm publish "out/chemweave-$VERSION.tgz" --access public --tag "$tag"
+          if [ -n "$newest" ] && node -e 'const [a,b]=process.argv.slice(1).map(v=>v.split(".").map(Number));process.exit(((a[0]-b[0])||(a[1]-b[1])||(a[2]-b[2]))>0?0:1)' "$newest" "$VERSION"; then tag=older; fi
+          # "./": without it npm reads "out/chemweave-….tgz" as a GitHub repository ("user/repo") and
+          # tries to fetch it with git, so the publish fails (npm's docs, npm install: <githubname>/<githubrepo>)
+          node scripts/retry.mjs -- npm publish "./out/chemweave-$VERSION.tgz" --access public --tag "$tag"
