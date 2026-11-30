@@ -43,11 +43,36 @@ export type TablePart = { r: number; c: number } | 'title' | 'notes';
 /**
  * The most columns Word's tables have: a table from another program's file is held to it, as every
  * row is filled out to the widest and one damaged row could otherwise make every row huge. A table
- * made here has no such limit, and opens again as wide as its file says it was made.
+ * made here opens again as wide as its file says it was made, up to OWN_MAX_COLS.
  */
 export const WORD_MAX_COLS = 63;
 /** Said when a table from another program's file was cut to Word's 63 columns. */
 export const WIDE_TABLE_NOTE = 'Tables wider than 63 columns were cut to their first 63 columns.';
+/**
+ * The most columns a table from a file saved here opens with: a file that only says it was saved
+ * here (its own part or generator mark, which anyone can write) can't make a table of any width.
+ */
+export const OWN_MAX_COLS = 1024;
+/** Said when a table from a file saved here was cut to OWN_MAX_COLS columns. */
+export const OWN_WIDE_TABLE_NOTE = 'Tables wider than 1024 columns were cut to their first 1024 columns.';
+/** The most cells a wide table from a file saved here opens with; rows past it are left out. */
+export const MAX_TABLE_CELLS = 1_000_000;
+/** Said when a table's rows past MAX_TABLE_CELLS were left out. */
+export const LONG_TABLE_NOTE = 'Tables with more than a million cells were cut to their first rows.';
+
+/**
+ * How wide a table read from a file may be: Word's 63 columns, or for a file saved here as wide as
+ * it says it was made (`made`, the columns its file sets out), but never past OWN_MAX_COLS.
+ */
+export function tableColumnLimit(own: boolean, made: number): number {
+  return own ? Math.max(WORD_MAX_COLS, Math.min(OWN_MAX_COLS, Number.isSafeInteger(made) ? made : 0)) : WORD_MAX_COLS;
+}
+
+/** The note for a table cut to `most` columns. */
+export const wideTableNote = (most: number): string => (most > WORD_MAX_COLS ? OWN_WIDE_TABLE_NOTE : WIDE_TABLE_NOTE);
+
+/** How many rows a table `width` columns wide may have within MAX_TABLE_CELLS. */
+export const rowsWithin = (width: number): number => Math.max(1, Math.floor(MAX_TABLE_CELLS / Math.max(1, width)));
 
 export const PAD_X = 0.4;
 export const PAD_Y = 0.25;

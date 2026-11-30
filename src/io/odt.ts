@@ -15,7 +15,7 @@ import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/d
 import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
-import { isCovered, WIDE_TABLE_NOTE, WORD_MAX_COLS } from '../table';
+import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { maxOf } from './min-max';
 
 const NS = {
@@ -339,13 +339,15 @@ class OdtReader {
 
   private table(el: Element): void {
     const cols: number[] = [];
-    const MAX_ROWS = 5000;
+    let MAX_ROWS = 5000;
     const colEls: Element[] = [];
     const collect = (e: Element) => { for (const k of kids(e)) { if (k.localName === 'table-column') colEls.push(k); else if (/^table-(header-)?columns$|^table-column-group$/.test(k.localName)) collect(k); } };
     collect(el);
     // (no wider than Word's 63 columns, whatever a repeat count says; a table saved here, which
     // sets out each of its columns, as wide as it was made)
-    const MAX_COLS = this.own ? Math.max(WORD_MAX_COLS, colEls.length) : WORD_MAX_COLS;
+    const MAX_COLS = tableColumnLimit(this.own, colEls.length);
+    // (a wide table: no more than a million cells, every row filled out to the width)
+    if (MAX_COLS > WORD_MAX_COLS) MAX_ROWS = Math.min(MAX_ROWS, rowsWithin(MAX_COLS));
     for (const c of colEls) {
       const name = attr(c, 'table', 'style-name');
       const w = points(name ? this.columnWidths.get(name) : null);
@@ -366,11 +368,11 @@ class OdtReader {
     let last = rowEls.length - 1;
     while (last >= 0 && repeat(rowEls[last].el, 'rows') > 1 && !filled(rowEls[last].el)) last--;
     for (const r of rowEls.slice(0, last + 1)) {
-      if (rows.length >= MAX_ROWS) break;
+      if (rows.length >= MAX_ROWS) { if (MAX_COLS > WORD_MAX_COLS) this.warnings.add(LONG_TABLE_NOTE); break; }
       const row: TableCell[] = [];
       for (const c of kids(r.el)) {
         // (cells past the last column left out: said so when they hold anything)
-        if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(WIDE_TABLE_NOTE); continue; }
+        if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(wideTableNote(MAX_COLS)); continue; }
         const times = Math.min(repeat(c, 'columns'), MAX_COLS - row.length);
         if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); continue; }
         if (c.localName !== 'table-cell') continue;
@@ -382,6 +384,7 @@ class OdtReader {
         for (let i = 0; i < times; i++) row.push(i ? structuredClone(cell) : cell);
       }
       const times = Math.min(repeat(r.el, 'rows'), MAX_ROWS - rows.length);
+      if (times < repeat(r.el, 'rows') && MAX_COLS > WORD_MAX_COLS) this.warnings.add(LONG_TABLE_NOTE);
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
         rows.push(i ? structuredClone(row) : row);
