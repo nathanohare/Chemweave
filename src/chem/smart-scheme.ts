@@ -674,8 +674,8 @@ function meshPairs(read: SmartRead, more: [number, number][] = []): [number, num
 }
 
 /** Take a step away: its arrow, its conditions and its small in and out arrows. */
-function dropStep(doc: Doc, l: SmartLink): void {
-  for (const it of [...l.above, ...l.below, ...l.inside, ...l.plusses]) removeItem(doc, it);
+function dropStep(doc: Doc, l: SmartLink, remove: (d: Doc, it: Item) => void = removeItem): void {
+  for (const it of [...l.above, ...l.below, ...l.inside, ...l.plusses]) remove(doc, it);
   for (const r of [...doc.arrows.values()]) if (r.reagentFor === l.arrow.id) doc.removeArrow(r.id);
   doc.removeArrow(l.arrow.id);
 }
@@ -694,27 +694,36 @@ export function canRemoveSlot(read: SmartRead, k: number): boolean {
 /** Take slot `k` out, with the step leading on from it (or into it, for the last). The scheme is laid out again. Call inside an edit. */
 export function removeSlot(doc: Doc, m: Measure, frameId: number, k: number): boolean {
   const read = readSmart(doc, m, frameId);
+  // only what is in the scheme's frame goes: a caption near it that isn't (read as its label, or
+  // as a step's condition) stays
+  const mem = frameMembers(doc, doc.shapes.get(frameId)!.frame!);
+  const removeOwn = (d: Doc, it: Item) => {
+    if (it.atoms.length && !it.atoms.every((a) => mem.atoms.has(a))) return;
+    if (it.caption !== undefined && !mem.captions.has(it.caption)) return;
+    if (it.shape !== undefined && !mem.shapes.has(it.shape)) return;
+    removeItem(d, it);
+  };
   if (read?.net || read?.tree) {
     if (!read.slots[k] || !canRemoveSlot(read, k)) return false;
     const into = read.links.find((l) => l.to === k), out = read.links.find((l) => l.from === k);
     const gone = read.slots[k];
-    for (const it of [...gone.items, ...gone.labels]) removeItem(doc, it);
+    for (const it of [...gone.items, ...gone.labels]) removeOwn(doc, it);
     const pairs = meshPairs(read)?.filter(([a, b]) => a !== (out ?? into)!.arrow.id && b !== (out ?? into)!.arrow.id);
     // the step out of it goes, and the step into it leads on to the next species (at the end of a branch its one step goes)
-    if (into && out) { dropStep(doc, out); doc.updateArrow(into.arrow.id, { step: roles(read.slots[into.from], read.slots[out.to], into) }); }
-    else dropStep(doc, (into ?? out)!);
+    if (into && out) { dropStep(doc, out, removeOwn); doc.updateArrow(into.arrow.id, { step: roles(read.slots[into.from], read.slots[out.to], into) }); }
+    else dropStep(doc, (into ?? out)!, removeOwn);
     arrangeSmart(doc, m, frameId, undefined, pairs);
     return true;
   }
   if (!read || !read.chain || read.slots.length <= 2 || !read.slots[k]) return false;
   const { slots, links, closed } = read;
   const gone = slots[k];
-  for (const it of [...gone.items, ...gone.labels]) removeItem(doc, it);
+  for (const it of [...gone.items, ...gone.labels]) removeOwn(doc, it);
   // the step out of it goes; the last species of a line has none, so the step into it goes
   const drop = links.findIndex((l) => l.from === k) >= 0 ? links.findIndex((l) => l.from === k) : links.findIndex((l) => l.to === k);
   const l = links[drop];
   if (l) {
-    for (const it of [...l.above, ...l.below, ...l.inside, ...l.plusses]) removeItem(doc, it);
+    for (const it of [...l.above, ...l.below, ...l.inside, ...l.plusses]) removeOwn(doc, it);
     for (const r of [...doc.arrows.values()]) if (r.reagentFor === l.arrow.id) doc.removeArrow(r.id);
     doc.removeArrow(l.arrow.id);
   }
@@ -1305,6 +1314,9 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   // or given another atom stays where it is, its arcs where the layout put them
   const curved = !!l.arrow.sweep || !!l.arrow.bez?.length;
   if (curved && !slotMoved(doc, a, before) && !slotMoved(doc, b, before)) return;
+  // a straight arrow whose species were neither moved nor changed stays as the layout put it (a
+  // row's first arrow, which comes from the row's left edge, not from the species before it)
+  if (!curved && !slotTouched(a, before) && !slotTouched(b, before)) return;
   // conditions moved on their own were placed by hand: leave the step as it is
   if ([...l.above, ...l.below, ...l.inside].some((it) => it.caption !== undefined && before.has('c' + it.caption))
     && !a.items.some((it) => it.caption !== undefined && before.has('c' + it.caption))
@@ -1320,10 +1332,16 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   doc.updateArrow(r.id, next);
   const now = arrowMid({ ...r, ...next });
   const d = { x: now.x - was.x, y: now.y - was.y };
+  // the conditions go with the arrow: typed ones, drawn reagents and reagent placeholders
   for (const it of [...l.above, ...l.below, ...l.inside]) {
-    if (it.caption === undefined) continue;
-    const c = doc.captions.get(it.caption);
-    if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
+    if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
+    else if (it.caption !== undefined) {
+      const c = doc.captions.get(it.caption);
+      if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
+    } else if (it.shape !== undefined) {
+      const h = doc.shapes.get(it.shape);
+      if (h) doc.updateShape(h.id, { x1: h.x1 + d.x, y1: h.y1 + d.y, x2: h.x2 + d.x, y2: h.y2 + d.y });
+    }
   }
   for (const x of [...doc.arrows.values()]) if (x.reagentFor === r.id) doc.updateArrow(x.id, { tail: { x: x.tail.x + d.x, y: x.tail.y + d.y }, head: { x: x.head.x + d.x, y: x.head.y + d.y } });
 }
@@ -1486,6 +1504,12 @@ function retypedTidy(doc: Doc, m: Measure, frameId: number, mem: Selection, befo
 }
 
 /** Whether something of a species was moved in the change (not just retyped or restyled). */
+/** Anything of a slot (its items or labels) changed in this edit: moved, retyped or recolored. */
+function slotTouched(slot: Slot, before: ReadonlyMap<string, Entity | null>): boolean {
+  return [...slot.items, ...slot.labels].some((it) => it.atoms.some((id) => before.has('a' + id))
+    || (it.caption !== undefined && before.has('c' + it.caption)) || (it.shape !== undefined && before.has('s' + it.shape)));
+}
+
 function slotMoved(doc: Doc, slot: Slot, before: ReadonlyMap<string, Entity | null>): boolean {
   const shifted = (x: number, y: number, was: { x: number; y: number } | null | undefined) => !!was && Math.hypot(x - was.x, y - was.y) > 1e-6;
   for (const it of [...slot.items, ...slot.labels]) {
