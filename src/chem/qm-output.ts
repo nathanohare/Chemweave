@@ -3,6 +3,8 @@
 // many imaginary frequencies there are (one: a transition state), the level of theory from the
 // route line or input, and the last geometry. Read from the plain text the programs write.
 
+import { SYMBOLS } from './elements';
+
 export interface QmAtom { el: string; x: number; y: number; z: number }
 
 export interface QmResult {
@@ -40,7 +42,8 @@ export interface QmResult {
 /** Hartree in each unit the diagram offers. */
 export const HARTREE: Record<string, number> = { 'kcal/mol': 627.509474, 'kJ/mol': 2625.499639, eV: 27.211386 };
 
-const ELEMENTS = ['X', 'H', 'He', 'Li', 'Be', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Na', 'Mg', 'Al', 'Si', 'P', 'S', 'Cl', 'Ar', 'K', 'Ca', 'Sc', 'Ti', 'V', 'Cr', 'Mn', 'Fe', 'Co', 'Ni', 'Cu', 'Zn', 'Ga', 'Ge', 'As', 'Se', 'Br', 'Kr', 'Rb', 'Sr', 'Y', 'Zr', 'Nb', 'Mo', 'Tc', 'Ru', 'Rh', 'Pd', 'Ag', 'Cd', 'In', 'Sn', 'Sb', 'Te', 'I', 'Xe', 'Cs', 'Ba', 'La', 'Ce', 'Pr', 'Nd', 'Pm', 'Sm', 'Eu', 'Gd', 'Tb', 'Dy', 'Ho', 'Er', 'Tm', 'Yb', 'Lu', 'Hf', 'Ta', 'W', 'Re', 'Os', 'Ir', 'Pt', 'Au', 'Hg', 'Tl', 'Pb', 'Bi'];
+// every element (Gaussian numbers atoms past bismuth too: Po, U…); 0 and unknown numbers read as X
+const ELEMENTS = SYMBOLS.map((el, z) => (z ? el : 'X'));
 
 /** Which program wrote this text, if either. */
 export function qmProgram(text: string): QmResult['program'] | null {
@@ -177,25 +180,44 @@ function gaussianJobs(text: string): string[] {
   return starts.map((at, i) => text.slice(i ? at : 0, starts[i + 1] ?? text.length));
 }
 
-/**
- * A Gaussian log: each job read on its own (gaussianJob). With several jobs (an optimization and
- * frequencies, then a single point at a higher level), the energy is the last job's that has one,
- * the enthalpy, free energy and imaginary frequencies the last frequency job's; when these are two
- * jobs at different levels, the level reads "energy level//frequency level" and a note says which
- * number came from which job (review F1c-R06). Nothing is taken from one job as if it were another's.
- */
+/** A Gaussian log: each job read on its own (readGaussianJob), then made into one result (combineJobs). */
 function readGaussian(text: string, name: string): QmResult {
   const jobs = gaussianJobs(text);
   if (jobs.length < 2) return readGaussianJob(text, name);
-  const parts = jobs.map((t) => readGaussianJob(t, name));
+  return combineJobs(jobs.map((t) => readGaussianJob(t, name)), !/Normal termination of Gaussian/.test(text.slice(-4000)));
+}
+
+/** A geometry's formula as a key (element counts, in symbol order), '' for no geometry. */
+const formulaKey = (atoms: QmAtom[]): string => {
+  const n = new Map<string, number>();
+  for (const a of atoms) n.set(a.el, (n.get(a.el) ?? 0) + 1);
+  return [...n].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([el, c]) => `${el}${c}`).join(' ');
+};
+
+/**
+ * The jobs of one output (Gaussian --Link1--, ORCA $new_job) made into one result. With several
+ * jobs (an optimization and frequencies, then a single point at a higher level), the energy is the
+ * last job's that has one, the enthalpy, free energy and imaginary frequencies the last frequency
+ * job's; when these are two jobs at different levels, the level reads "energy level//frequency
+ * level" and a note says which number came from which job (review F1c-R06). A job on another
+ * molecule than the last job's (another formula) is left out and named in the note, so nothing is
+ * taken from one job as if it were another's.
+ */
+function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
+  const ref = formulaKey([...all].reverse().find((p) => p.atoms.length)?.atoms ?? []);
+  const kept = all.map((p, i) => ({ p, i })).filter(({ p }) => !p.atoms.length || formulaKey(p.atoms) === ref);
+  const other = all.map((_, i) => i + 1).filter((n) => !kept.some((k) => k.i + 1 === n));
+  const parts = kept.map((k) => k.p);
+  const no = (k: number) => kept[k].i + 1;
   // the energy: the last job's at a correlated level (MP2, CCSD(T), a composite…) if there is one,
   // else the last job's; never a higher level's dropped without a word (review F1d-R05)
   const rank = (p: QmResult) => (p.scf === null ? -1 : p.energyFrom ? 1 : 0);
   const top = Math.max(...parts.map(rank));
   const eAt = parts.map((p) => rank(p) === top && top >= 0).lastIndexOf(true);
   const tAt = parts.map((p) => p.free !== null || p.enthalpy !== null).lastIndexOf(true);
-  const e = parts[eAt >= 0 ? eAt : parts.length - 1];
-  const out: QmResult = { ...e, unfinished: !/Normal termination of Gaussian/.test(text.slice(-4000)) };
+  const eIdx = eAt >= 0 ? eAt : parts.length - 1;
+  const e = parts[eIdx];
+  const out: QmResult = { ...e, unfinished };
   if (!out.atoms.length) out.atoms = [...parts].reverse().find((p) => p.atoms.length)?.atoms ?? [];
   if (tAt >= 0 && tAt !== eAt) {
     const t = parts[tAt];
@@ -203,16 +225,17 @@ function readGaussian(text: string, name: string): QmResult {
     const what = e.energyFrom ?? 'electronic';
     if (t.theory !== e.theory) {
       out.theory = `${e.theory}//${t.theory}`;
-      out.note = `The ${what} energy is from job ${eAt + 1} of the log (${e.theory || 'its route'}); the enthalpy and free energy are from job ${tAt + 1} (${t.theory || 'its route'}).`;
+      out.note = `The ${what} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}); the enthalpy and free energy are from job ${no(tAt)} (${t.theory || 'its route'}).`;
     }
   }
   // (another job's correlated energy, at another level, that isn't the one taken)
   const level = (p: QmResult) => `${p.energyFrom ?? ''} ${p.theory}`;
-  const unused = parts.flatMap((p, i) => (i !== eAt && rank(p) === 1 && level(p) !== level(e) ? [`The log also has ${article(p.energyFrom!)} ${p.energyFrom} energy (${p.theory || 'its route'}) in job ${i + 1}: not used; the energy is job ${eAt + 1}'s.`] : []));
+  const unused = parts.flatMap((p, i) => (i !== eAt && rank(p) === 1 && level(p) !== level(e) ? [`The log also has ${article(p.energyFrom!)} ${p.energyFrom} energy (${p.theory || 'its route'}) in job ${no(i)}: not used; the energy is job ${no(eIdx)}'s.`] : []));
   const lastE = parts.map((p) => p.scf !== null).lastIndexOf(true);
   const later = top === 1 && lastE > eAt && !(tAt >= 0 && tAt !== eAt && parts[tAt].theory !== e.theory)
-    ? [`The ${e.energyFrom} energy is from job ${eAt + 1} of the log (${e.theory || 'its route'}), not from the last job (${parts[lastE].theory || 'its route'}).`] : [];
-  const notes = [out.note, ...later, ...unused, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
+    ? [`The ${e.energyFrom} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}), not from the last job (${parts[lastE].theory || 'its route'}).`] : [];
+  const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
+  const notes = [out.note, ...later, ...unused, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
   return out;
 }
@@ -386,14 +409,36 @@ function gaussianGeometry(text: string): QmAtom[] {
 
 const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremescf|loosescf|normalscf|tightopt|verytightopt|looseopt|rijcosx|ri|rijk|ri-jk|nori|defgrid\d|grid\d|finalgrid\d|nofinalgrid|def2\/j|def2\/jk|autoaux|slowconv|veryslowconv|kdiis|soscf|nososcf|nopop|miniprint|smallprint|normalprint|largeprint|printbasis|pal\d+|uks|rks|uhf|rhf|sp|engrad|irc|scants|xyzfile|keepdens|moread|noautostart|frozencore|nofrozencore|tightpno|normalpno|loosepno|[\w-]+\/c)$/i;
 
+/**
+ * An ORCA output: each $new_job job read on its own (ORCA prints a "JOB NUMBER n" banner before
+ * each job after the first), then made into one result as for Gaussian (combineJobs). A later job
+ * keeps the earlier job's settings it doesn't change (ORCA manual, "General Structure of the Input
+ * File": the flags of the previous job are transferred), so a job whose keyword line names no
+ * method (! TightSCF) is at the level of the job before it.
+ */
 function readOrca(text: string, name: string): QmResult {
+  const input = [...text.matchAll(/^\|\s*\d+>\s*(.*)$/gm)].map((m) => m[1]);
+  const inputs: string[][] = [[]];
+  for (const l of input) if (/^\s*\$new_job\b/i.test(l)) inputs.push([]); else inputs[inputs.length - 1].push(l);
+  const banners = [...text.matchAll(/^[ \t$]*JOB NUMBER\s+\d+[ \t$]*\r?$/gm)].map((m) => m.index);
+  const unfinished = !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000));
+  const theories: string[] = [];
+  for (const job of inputs) theories.push(orcaTheory(job) || theories[theories.length - 1] || '');
+  // one job (or jobs whose banners weren't found: the last job's level, as its energy is the last)
+  if (inputs.length < 2 || !banners.length) return { ...readOrcaJob(text, name, theories[theories.length - 1]), unfinished };
+  const starts = [0, ...banners];
+  const jobs = starts.map((at, i) => text.slice(at, starts[i + 1] ?? text.length));
+  return combineJobs(jobs.map((t, i) => readOrcaJob(t, name, theories[Math.min(i, theories.length - 1)])), unfinished);
+}
+
+/** One ORCA job, at the level of theory given. */
+function readOrcaJob(text: string, name: string, theory: string): QmResult {
   const scf = num(last(text, /FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+)/));
   const free = num(last(text, /Final Gibbs free energy\s+\.\.\.\s+(-?\d+\.\d+)/));
   const enthalpy = num(last(text, /Total Enthalpy\s+\.\.\.\s+(-?\d+\.\d+)/));
   const fAt = text.lastIndexOf('VIBRATIONAL FREQUENCIES');
   const imaginary = fAt < 0 ? null : (text.slice(fAt, text.indexOf('NORMAL MODES', fAt) > 0 ? text.indexOf('NORMAL MODES', fAt) : undefined).match(/\*\*\*imaginary mode\*\*\*/g) ?? []).length;
-  const input = [...text.matchAll(/^\|\s*\d+>\s*(.*)$/gm)].map((m) => m[1]);
-  return { program: 'ORCA', name, scf, enthalpy, free, imaginary, theory: orcaTheory(input), atoms: orcaGeometry(text), unfinished: !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000)) };
+  return { program: 'ORCA', name, scf, enthalpy, free, imaginary, theory, atoms: orcaGeometry(text), unfinished: !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000)) };
 }
 
 /** The input file's lines (as echoed in the output) → the level of theory. */
