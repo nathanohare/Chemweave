@@ -1,6 +1,6 @@
 // The live link (Edit > Settings > Live Link, desktop app only): AI assistants on this computer,
 // through the command line's MCP server (`chemweave mcp`, src/cli/live.ts), read the open tabs and
-// add to the one in front. Off until the person turns it on; then the first time each assistant
+// add to the one in front (an SI Project in front: its fields, NMR reports and flags, src/si/live-si.ts). Off until the person turns it on; then the first time each assistant
 // connects, Chemweave asks (Allow This Time, Always Allow, Don't Allow; one question at a time) and
 // answers that request at once, without carrying it out, that it is waiting for approval; once
 // allowed, the requests sent after that work. Each change is one step of
@@ -11,6 +11,7 @@
 // file and in the host main.ts gives it.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import type { SiChange, SiReadWhat } from '../si/live-si';
 
 /** What is kept in settings: whether the link is on, and the assistants always allowed. */
 export interface LivePrefs {
@@ -37,8 +38,10 @@ export interface LiveTab {
   /** The tab you are looking at: the only one the assistant can change. */
   front: boolean;
   unsaved: boolean;
-  /** Its drawing can be read (a Canvas tab, or the slide or page showing in front). */
+  /** It can be read: its drawing (a Canvas tab, or the slide or page showing in front), or an SI Project. */
   readable: boolean;
+  /** The tool that reads it (app_read_drawing, or app_read_si for an SI Project); absent when it can't be read. */
+  readWith?: string;
 }
 
 /** A tab's drawing, read. */
@@ -63,6 +66,10 @@ export interface LiveHost {
   insert(cdxml: string, replace: boolean, who: string): Promise<string>;
   /** Add text to the front tab (a text box on a drawing, or after the selection in a document). */
   text(text: string, who: string): Promise<string>;
+  /** An open SI Project (`tab` as for read; null: the one in front, or the only one open), or one compound or section of it (src/si/live-si.ts). */
+  siRead(tab: string | number | null, what: SiReadWhat): Promise<Record<string, unknown>>;
+  /** A change to the SI Project in front, as one step of Undo: what was done. `args` as the request gave them, checked there. */
+  siChange(op: SiChange, args: Record<string, unknown>, who: string): Promise<string>;
   /**
    * Ask the person whether this assistant may use the link; without `canRemember`, no Always Allow
    * (an assistant that gave no name). `stop` is aborted when the answer is no longer wanted (the
@@ -83,8 +90,11 @@ export function assistantName(v: unknown): string {
 /** What an assistant that gives no name is called. */
 export const UNNAMED = 'An AI assistant';
 
-/** The requests the app answers. */
-const OPS = ['tabs', 'read', 'insert', 'text'];
+/**
+ * The requests the app answers: reading (tabs, read, si-read) and changing (insert, text, and
+ * the SI Project's si-set-field, si-add-nmr and si-flag). Each needs the assistant allowed first.
+ */
+const OPS = ['tabs', 'read', 'insert', 'text', 'si-read', 'si-set-field', 'si-add-nmr', 'si-flag'];
 
 /**
  * How long after a request arrives it may still be carried out: the app gives up on it after 120 s
@@ -193,6 +203,14 @@ export async function carryOut(a: Admitted, host: LiveHost, s: LiveSession, arri
       case 'text': {
         if (typeof call.text !== 'string' || !call.text.trim()) return { error: 'There is no text to add.' };
         return { done: await host.text(call.text, who) };
+      }
+      case 'si-read': {
+        const tab = typeof call.tab === 'string' && call.tab.trim() ? call.tab.trim() : typeof call.tab === 'number' ? call.tab : null;
+        return { ...(await host.siRead(tab, { compound: call.compound, section: call.section, brief: call.brief === true })) };
+      }
+      case 'si-set-field': case 'si-add-nmr': case 'si-flag': {
+        const { op, client: _client, ...args } = call;
+        return { done: await host.siChange(op as SiChange, args, who) };
       }
       default: return { error: 'The request was not understood.' };
     }

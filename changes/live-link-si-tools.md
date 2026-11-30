@@ -1,0 +1,1 @@
+Added: Live Link: an AI assistant can read an open SI Project (sections, general procedures, compounds with their fields and flags, warnings) and fill in the one in front: set a field, add NMR reports to one compound or many, and flag a field or resolve its flag, each one Undo step that never replaces text you typed unless it says so. Requested in #891.

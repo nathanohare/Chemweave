@@ -1521,8 +1521,12 @@ export class SiProject {
     await this.saveCompound(c);
   }
 
-  /** Flag a field for checking (a comment the person writes), or take the flag off (Delete: its replies go too). */
-  async setFlag(c: SiCompound, key: string, flagged: boolean, comment = ''): Promise<void> {
+  /**
+   * Flag a field for checking (a comment the person writes), or take the flag off (Delete: its
+   * replies go too). `stamp`: who flagged it and when, in place of the flag's own (an AI
+   * assistant's flag, src/si/live-si.ts).
+   */
+  async setFlag(c: SiCompound, key: string, flagged: boolean, comment = '', stamp?: { by: string; at: string }): Promise<void> {
     this.checkWritable();
     const flags = flagsOf(c);
     const anchor = compoundAnchor(c.id, key);
@@ -1534,7 +1538,7 @@ export class SiProject {
     }
     if (flagged) {
       const old = isObj(flags[key]) ? flags[key] : {};
-      flags[key] = { comment, by: str(old.by) || this.who, at: str(old.at) || localIso(new Date()) };
+      flags[key] = stamp ? { comment, by: stamp.by, at: stamp.at } : { comment, by: str(old.by) || this.who, at: str(old.at) || localIso(new Date()) };
     } else delete flags[key];
     await this.saveCompound(c);
     if (!flagged && this.flagFile.threads[anchor]) await this.changeFlagFile((f) => { delete f.threads[anchor]; });

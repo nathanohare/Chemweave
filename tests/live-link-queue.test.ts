@@ -47,6 +47,8 @@ function setUp(prefs: LivePrefs) {
     read: () => new Promise((r) => { finishRead = () => r({ name: 'Canvas 1', kind: 'Canvas', front: true, cdxml: '<CDXML/>', selected: [] }); }),
     insert: async (_c, _r, who) => { made.push(who); return 'Added the drawing.'; },
     text: async () => 'Added the text.',
+    siRead: async () => ({ title: 'Example SI' }),
+    siChange: async () => 'Set the field.',
     ask: (who) => { asked.push(who); return new Promise((r) => { answerNow = r; }); },
   };
   return { host, made, asked, answer: (a: 'once') => answerNow(a), finishRead: () => finishRead() };

@@ -52,6 +52,7 @@ import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { newId } from '../si/ids';
+import { LiveSiError, READ_ONLY_LIVE, changeLabel, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
 import { SiRichBox } from './si-rich';
 import { SiTableEditor } from './si-table';
@@ -5935,6 +5936,60 @@ export class SiMode {
       const j = journalOf(p.folder);
       return j ? j.step(label, f) : f();
     });
+  }
+
+  /**
+   * Live Link (src/live/link.ts): an SI project open in a tab, as an AI assistant reads it
+   * (src/si/live-si.ts). Its warnings are those worked out for the tab showing.
+   */
+  async liveRead(tab: Tab, what: SiReadWhat): Promise<Json> {
+    const p = tab.si;
+    if (!p) throw new Error(`"${tab.name}" is not an SI Project.`);
+    const shown = this.tab === tab && this.project === p;
+    if (shown) await this.saved(p);
+    const ids = shown && this.report ? this.report : p.idReport();
+    return readSi({
+      p, ids,
+      warnings: shown ? (c) => (this.warnings.has(c.id) ? this.activeWarnings(c) : null) : null,
+      projectWarnings: shown && !this.kept(p).stale ? this.projectWarningsNow : null,
+      formula: (c) => this.factsOf(c, p)?.info?.formula ?? null,
+    }, what);
+  }
+
+  /**
+   * Live Link: a change an AI assistant (`who`) asks for in the SI project showing, checked
+   * first and made as one step of Undo in the project's queue, after what the person typed is
+   * saved. What was done (`changed`: whether anything was), or an Error saying why nothing was.
+   */
+  async liveChange(tab: Tab, op: SiChange, args: Json, who: string): Promise<{ done: string; changed: boolean }> {
+    const p = tab.si;
+    if (!p) throw new Error(`"${tab.name}" is not an SI Project.`);
+    if (this.tab !== tab || this.project !== p) throw new Error(`"${tab.name}" is not the tab in front.`);
+    if (p.readOnly) throw new Error(`Nothing was saved. ${READ_ONLY_LIVE}`);
+    await this.commitAll();
+    if (this.project !== p) throw new Error(`"${tab.name}" is no longer the tab in front, so nothing was saved.`);
+    let plan: Planned | null = null;
+    try {
+      await this.change(p, changeLabel(op, args, who), async () => {
+        this.report = p.idReport();
+        const planned = planChange(op, { p, ids: this.report }, args, who);
+        plan = planned;
+        if (!planned.write) return;
+        await planned.write();
+        // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
+        if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
+      });
+    } catch (e) {
+      if (e instanceof LiveSiError || e instanceof SiProjectError) throw new Error(`Nothing was saved. ${e.message}`);
+      throw e;
+    }
+    const done = plan as Planned | null;
+    if (!done?.write) return { done: done?.said ?? 'Nothing was changed.', changed: false };
+    if (done.structure) this.forgetStructure(done.structure, p);
+    this.kept(p).stale = true;
+    if (this.project === p) { this.shownKey = ''; this.refresh(); }
+    this.host.changed();
+    return { done: done.said, changed: true };
   }
 
   /** `f` in a project's queue: after the changes on their way, before any made later. */

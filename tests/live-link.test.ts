@@ -24,6 +24,8 @@ function host(over: Partial<LiveHost> = {}, prefs: LivePrefs = { on: true, allow
     read: async (tab) => ({ name: String(tab ?? 'front'), kind: 'Canvas', front: tab === null, cdxml: '<CDXML/>', selected: [] }),
     insert: async (...args) => { made.push({ op: 'insert', args }); return 'Added the drawing.'; },
     text: async (...args) => { made.push({ op: 'text', args }); return 'Added the text.'; },
+    siRead: async () => ({ title: 'Example SI' }),
+    siChange: async () => 'Set the field.',
     ask: async (who, canRemember) => { asked.push(canRemember ? who : `${who} (once only)`); return reply; },
     ...over,
   };
