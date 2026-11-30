@@ -2,13 +2,44 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 178 versions and 743 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 179 versions and 754 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+
+## 0.1.316 (2026-11-30)
+
+### Added
+
+- SI Project, Analysis and Spreadsheet: the HRMS ion [M−H]⁺ (a cation made by losing a hydride) is in the lists of ions, is read from typed and imported reports (also written [M-H]+), gets its calculated m/z as M − H − e⁻, and is kept apart from [M−H]⁻. Requested in [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#893](https://github.com/nathanohare/Chemweave/pull/893))
+- Live Link: an AI assistant can read an open SI Project (sections, general procedures, compounds with their fields and flags, warnings) and fill in the one in front: set a field, add NMR reports to one compound or many, and flag a field or resolve its flag, each one Undo step that never replaces text you typed unless it says so. Requested in [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#896](https://github.com/nathanohare/Chemweave/pull/896))
+
+### Changed
+
+- Live Link: the first time an AI assistant uses the open window, it is told at once that Chemweave is waiting for your approval, so it can tell you in its chat instead of waiting minutes and timing out; nothing it asked for is done until you allow it and it tries again. If Chemweave isn't in front when it asks, its taskbar button flashes (on a Mac, its Dock icon bounces). Requested in [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#894](https://github.com/nathanohare/Chemweave/pull/894))
+- SI Project: with many flags and comments, the Live Preview took about two seconds to update after each change; the comments are now put on the text in one pass, so an update takes about a quarter of a second. Compile to Document and PDF with comments build faster too. ([#897](https://github.com/nathanohare/Chemweave/pull/897))
+- SI Project: the type offered for a pasted spectrum goes ¹H, then ¹³C, then ¹⁹F for a compound with fluorine, whether or not its NMR reports are typed yet. ([#895](https://github.com/nathanohare/Chemweave/pull/895))
+
+### Fixed
+
+- Files: a polymer bracket's repeat pattern and flip type are saved in .cdx files in the two bytes ChemDraw's own file code writes for them, and .cdx files Chemweave saved before still open with them. ([#899](https://github.com/nathanohare/Chemweave/pull/899))
+- In a narrow window (760 pixels wide or less), the slide list now runs across the top as a row of slides, the Slide Master panel goes under the slide, and with Split Screen the second tab goes under the page instead of being squeezed into a narrow column beside it. ([#898](https://github.com/nathanohare/Chemweave/pull/898))
+- SI Project: an HRMS adduct imported as "M−H", "M−H⁻", "[M−H]⁻" or "(M−H)−" is read as [M−H]⁻ (an anion), not as [M−H]⁺; when a report gives no charge, it comes from the ions (a lost H or an added Cl or HCOO is an anion, an added H, Na, K, NH4 or Li a cation). ([#893](https://github.com/nathanohare/Chemweave/pull/893))
+- Spreadsheet and Analysis: an ion typed with a raised charge, such as [M−H]⁺ or [M+H]⁺, is read. ([#893](https://github.com/nathanohare/Chemweave/pull/893))
+- In a narrow window with Split Screen open, the Chart Data pane keeps the larger share of the space under the page and scrolls, so its settings stay reachable; the Slide Master panel also shares the space with Split Screen. ([#903](https://github.com/nathanohare/Chemweave/pull/903))
+- In a narrow window (760 pixels wide or less) with Split Screen and the Chart Data pane both open, the two panes now share the space under the page, so the page itself stays visible instead of shrinking to nothing. ([#902](https://github.com/nathanohare/Chemweave/pull/902))
+- SI Project: the guide for AI assistants now has them ask which fields and NMR nuclei are required before they build anything, and put a "[MISSING: 1H NMR peak list]" entry for each missing nucleus on every compound, so the editor shows the NMR boxes to fill in instead of none. Its check script now notes a compound whose NMR list is empty. Fixes [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#892](https://github.com/nathanohare/Chemweave/pull/892))
+- SI Project: spectra can be pasted one after another into a compound's Spectra list: after each paste the list is ready for the next Ctrl+V, with no need to click it again or use Insert ▸ Spectra. A compound whose section requires spectra always shows a place to paste them, even when its page was written without a Spectra field. Fixes [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#895](https://github.com/nathanohare/Chemweave/pull/895))
+
+### Under the hood
+
+- Checks: a fix's own tests must fail on the code before the fix, every file of the ChemDraw library the CDX check builds must carry the licence the third-party notices give it, the CDX length test must list every property Chemweave writes, and the pull request from staging into main tries the key the release uses to update the changelog. ([#899](https://github.com/nathanohare/Chemweave/pull/899))
+- A check fails when a narrow-window, dark-mode or print style is written before the ordinary style it is meant to change, which would make it never take effect. ([#898](https://github.com/nathanohare/Chemweave/pull/898))
+- Linux: each release now starts the desktop app in a headless KDE Plasma window manager and checks that it shows one title bar and fills the screen when maximized, at 100%, 150% and 200%. ([#900](https://github.com/nathanohare/Chemweave/pull/900))
+- a check list of what to try by hand on real Linux, Mac and Windows desktops and graphics drivers before a release. ([#900](https://github.com/nathanohare/Chemweave/pull/900))
 
 ## 0.1.312 (2026-11-29)
 
 ### Fixed
 
-- The command line package goes to npm again with each release ("npm install -g chemweave"); version 0.1.308 was built but not published there. ([#890](https://github.com/nathanohare/Chemweave/pull/890))
+- The command line package goes to npm again with each release ("npm install -g chemweave"); version 0.1.308 was built but not published there. ([#889](https://github.com/nathanohare/Chemweave/pull/889))
 
 ## 0.1.308 (2026-11-29)
 
