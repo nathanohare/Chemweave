@@ -292,11 +292,14 @@ export class DocIndexUI {
     const n = paras.length;
     if (cols <= 1 && own) {
       // back to one column: the breaks go when the sections round it are alike
-      paras[para] = { ...paras[para], section: undefined };
+      // (a break that also holds the section's own header and footer or page numbering stays, back to the page as it was)
+      const { kind: _k, page: _p, ...held } = paras[para].section ?? { kind: 'continuous' };
+      paras[para] = { ...paras[para], section: Object.keys(held).length ? { ...paras[para].section!, page: before.page } : undefined };
       const next = paras[para + 1]?.section;
-      if (next?.kind === 'continuous' && next.page && JSON.stringify(next.page) === JSON.stringify(before.page)) paras[para + 1] = { ...paras[para + 1], section: undefined };
+      if (next?.kind === 'continuous' && Object.keys(next).length === 2 && next.page && JSON.stringify(next.page) === JSON.stringify(before.page)) paras[para + 1] = { ...paras[para + 1], section: undefined };
     } else if (cols > 1) {
-      paras[para] = { ...paras[para], section: { kind: 'continuous', page: { ...before.page, cols } } };
+      // (the section's own header and footer, page numbering and line numbers stay when its columns change)
+      paras[para] = { ...paras[para], section: { ...(own ? paras[para].section : {}), kind: 'continuous', page: { ...before.page, cols } } };
       if (para + 1 < n && !paras[para + 1]?.section) paras[para + 1] = { ...paras[para + 1], section: { kind: 'continuous', page: before.page } };
     }
     f.ed.update({ ...t, paras }, null);

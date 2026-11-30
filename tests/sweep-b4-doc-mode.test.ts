@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+//
+// Batch 4 sweep of Document mode, the parts that need the document window.
+import { describe, it, expect, vi } from 'vitest';
+import { docMode } from './doc-mode-harness';
+import { objectRun } from '../src/document/document';
+
+type Private = { startCell(id: number, r: number, c: number): boolean; view: { scroller: HTMLElement }; objectAt: () => number | null; editChart(id: number): void; openEmbedded(id: number): Promise<void> };
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+describe('double-clicking a chart or embedded file in a table cell', () => {
+  for (const [what, extra, method] of [['a chart', { chart: {} }, 'editChart'], ['an embedded file', { embed: {} }, 'openEmbedded']] as const) {
+    it(`opens ${what} as it does in the text`, async () => {
+      const table = { cols: [100], rows: [[{ runs: [{ text: 'Cell ' }, objectRun(3, {})] }]], head: 0, lines: 'grid' };
+      const { dm, f } = await docMode({
+        runs: [{ text: 'Before.\n' }, objectRun(2, {})], paras: [{}, {}],
+        objects: { 2: { kind: 'table', table }, 3: { kind: 'picture', src: PNG, w: 50, h: 30, px: { w: 1, h: 1 }, ...extra } } as never,
+      });
+      const p = dm as never as Private;
+      expect(p.startCell(2, 0, 0)).toBe(true);
+      expect(f.box?.cell).toBeTruthy();
+      p.objectAt = () => 3;
+      const opened = vi.fn();
+      (p as unknown as Record<string, unknown>)[method] = opened;
+      p.view.scroller.dispatchEvent(new MouseEvent('dblclick', { clientX: 10, clientY: 10, button: 0, bubbles: true, cancelable: true }));
+      expect(opened).toHaveBeenCalledWith(3);
+    }, 60000);
+  }
+});
+
+describe('Zotero citation inserted in a table cell', () => {
+  it('does not leave superscript on for the text typed next in the cell', async () => {
+    const FULMER = { id: 1234, type: 'article-journal', title: 'A paper', author: [{ family: 'Fulmer', given: 'Gregory R.' }], issued: { 'date-parts': [[2010]] } };
+    const code = `ITEM CSL_CITATION ${JSON.stringify({ citationID: 'cit1', properties: { formattedCitation: '1', plainCitation: '1', noteIndex: 0 }, citationItems: [{ id: 1234, uris: ['http://zotero.org/users/1/items/ABCD1234'], itemData: FULMER }], schema: 'https://github.com/citation-style-language/schema/raw/master/csl-citation.json' })}`;
+    const D = 'doc-1';
+    let field = '';
+    const steps: ((last: unknown) => [string, unknown[]])[] = [
+      () => ['Application.getActiveDocument', []],
+      () => ['Document.getDocumentData', [D]],
+      () => ['Document.setDocumentData', [D, '<data data-version="3"><prefs><pref name="fieldType" value="Http"/></prefs></data>']],
+      () => ['Document.canInsertField', [D, 'Http']],
+      () => ['Document.cursorInField', [D, 'Http']],
+      () => ['Document.insertField', [D, 'Http', 0]],
+      (last) => { field = (last as { id: string }).id; return ['Field.setCode', [D, field, 'TEMP']]; },
+      () => ['Document.getFields', [D, 'Http']],
+      () => ['Field.setCode', [D, field, code]],
+      () => ['Field.setText', [D, field, '<sup>1</sup>', false]],
+      () => ['Document.activate', [D]],
+      () => ['Document.complete', [D]],
+    ];
+    let i = 0;
+    const zoteroPost = async (endpoint: string, body: string) => {
+      let last: unknown = null;
+      if (endpoint === 'respond') last = JSON.parse(body);
+      const [command, args] = steps[i++](last);
+      return { status: 200, text: JSON.stringify({ command, arguments: args }) };
+    };
+    const table = { cols: [100], rows: [[{ runs: [{ text: 'Cell' }] }]], head: 0, lines: 'grid' };
+    const { dm, f } = await docMode({ runs: [{ text: 'Before.\n' }, objectRun(2, {})], paras: [{}, {}], objects: { 2: { kind: 'table', table } } as never }, { zoteroPost });
+    (dm as never as Private).startCell(2, 0, 0);
+    expect(f.textEd.typingStyle().sup).toBeFalsy();
+    await (dm as never as { zotero(c: string): Promise<void> }).zotero('addEditCitation');
+    expect(i).toBe(steps.length);
+    expect(f.box?.cell).toBeTruthy();
+    expect(f.textEd.typingStyle().sup).toBeFalsy();
+  }, 60000);
+});
+
+describe('spelling, grammar and chemistry checks', () => {
+  type Checks = { checksAll(): { spell: [number, number][]; issues: { start: number; end: number }[] } };
+  const del = 'del|Researcher|2026-01-01T00:00:00Z';
+  it('do not read text tracked as deleted', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Dried over ' }, { text: 'CO2', rev: del }, { text: ' sieves. CO2' }], paras: [{}] });
+    const text = f.t.runs.map((r) => r.text).join('');
+    const got = (dm as never as Checks).checksAll().issues.map((i) => [i.start, i.end]);
+    // CO2 typed plain is a formula without subscripts: the one that is still text, not the deleted one
+    expect(got).toEqual([[text.lastIndexOf('CO2'), text.lastIndexOf('CO2') + 3]]);
+  }, 60000);
+});
+
+describe('Cut on a blank figure', () => {
+  it('keeps the figure when nothing could be copied', async () => {
+    const empty = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
+    const copyDrawing = vi.fn(async () => 'There is nothing to copy.');
+    const { f, ta } = await docMode({ runs: [{ text: 'See ' }, objectRun(5, {}), { text: ' here.' }], paras: [{}], objects: { 5: { kind: 'drawing', contents: empty } } as never }, { copyDrawing });
+    f.ed.select(4, 5);
+    const e = new Event('cut', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: { setData: vi.fn() } });
+    ta.dispatchEvent(e);
+    expect(f.t.runs.some((r) => r.obj === 5)).toBe(true);
+    expect(f.t.runs.map((r) => r.text).join('')).toContain('￼');
+  }, 60000);
+});
+
+describe('Find and Replace changing only the look', () => {
+  it('is a tracked formatting change when changes are tracked', async () => {
+    const { DocFile } = await import('../src/document/doc-file');
+    const { DocFind } = await import('../src/ui/doc-find');
+    const { newDocument } = await import('../src/document/document');
+    const f = new DocFile({ ...newDocument(), track: true, runs: [{ text: 'Dried in vacuo overnight.' }], paras: [{}] } as never);
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const find = new DocFind(parent, { file: () => f, focus: () => {}, flash: () => {}, redraw: () => {} });
+    find.show(true);
+    (parent.querySelector('.df-find') as HTMLInputElement).value = 'in vacuo';
+    find.refresh();
+    (parent.querySelector('[data-look="italic"]') as HTMLButtonElement).click();
+    (parent.querySelector('[data-act="all"]') as HTMLButtonElement).click();
+    const italic = f.t.runs.find((r) => r.italic)!;
+    expect(italic.text).toBe('in vacuo');
+    expect(italic.fmt).toBeTruthy();
+    // the text itself is as it was
+    expect(f.t.runs.map((r) => r.text).join('')).toBe('Dried in vacuo overnight.');
+  });
+});
+
+describe('Changing the columns of an index', () => {
+  it('keeps the page numbering restart of the section break it is in', async () => {
+    const { newDocument } = await import('../src/document/document');
+    const page = newDocument().page;
+    const { dm, f } = await docMode({
+      runs: [{ text: 'Before\nIndex\nAfter' }],
+      paras: [{}, { section: { kind: 'continuous', page: { ...page, cols: 2 }, restart: 5 } }, { section: { kind: 'continuous', page } }] as never,
+    });
+    const ui = (dm as never as { indexes: { setColumns(f: unknown, para: number, cols: number): void } }).indexes;
+    ui.setColumns(f, 1, 3);
+    expect(f.t.paras[1].section).toMatchObject({ kind: 'continuous', restart: 5, page: { cols: 3 } });
+    ui.setColumns(f, 1, 1);
+    expect(f.t.paras[1].section).toMatchObject({ restart: 5 });
+  }, 60000);
+});
+
+describe('Applying a paragraph border to several paragraphs', () => {
+  it('changes the document once, not once per paragraph', async () => {
+    const { DocParagraphUI } = await import('../src/ui/doc-paragraph-ui');
+    const { f } = await docMode({ runs: [{ text: 'One\nTwo\nThree\nFour' }], paras: [{}, {}, {}, {}] });
+    let changes = 0;
+    const was = f.ed.onChange;
+    f.ed.onChange = (k) => { if (k === 'text') changes++; was(k); };
+    const ui = new DocParagraphUI({ file: () => f, ed: () => f.ed, table: () => null, setTable: () => {}, flash: () => {}, focus: () => {} });
+    f.ed.select(0, f.ed.text.length);
+    ui.border('bottom');
+    expect(f.t.paras.every((p) => p.border)).toBe(true);
+    expect(changes).toBe(1);
+  }, 60000);
+});

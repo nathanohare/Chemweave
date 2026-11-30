@@ -1117,7 +1117,7 @@ export function innerObjects(o: DocObject | undefined): number[] {
  * The text with each table's cells' text after its character, cell by cell: the order the
  * objects come in, for numbering captions and compounds wherever they are.
  */
-export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>): TextRun[] {
+export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false): TextRun[] {
   if (!Object.values(t.objects).some((o) => o.kind === 'table')) return t.runs;
   const out: TextRun[] = [];
   const seen = new Set<number>();
@@ -1126,7 +1126,12 @@ export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>): TextRun[] {
       out.push(r);
       const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
       // a table's cells (and those of any table inside them)
-      if (o?.kind === 'table' && !seen.has(r.obj!)) { seen.add(r.obj!); for (const row of o.table.rows) for (const c of row) add(c.runs); }
+      if (o?.kind === 'table' && !seen.has(r.obj!)) {
+        seen.add(r.obj!);
+        // (a paragraph break around each cell, so a caption's label never reads into the cell before it)
+        for (const row of o.table.rows) for (const c of row) { if (cellBreaks) out.push({ text: '\n' }); add(c.runs); }
+        if (cellBreaks) out.push({ text: '\n' });
+      }
     }
   };
   add(t.runs);
@@ -1321,8 +1326,9 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     shown.set(id, String(n));
   }
   if (order.some((id) => t.objects[id]?.kind === 'ref')) {
-    const text = rt.plainText(t.runs);
-    const at = objectOffsets(t.runs);
+    const lined = flatRuns({ runs: top, objects: t.objects }, true);
+    const text = rt.plainText(lined);
+    const at = objectOffsets(lined);
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
@@ -1331,7 +1337,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       if (target === undefined || !shown.has(o.target)) { shown.set(id, 'Error! Reference source not found.'); continue; }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!); continue; }
-      shown.set(id, labelText(text, target, (i) => objectAtChar(t.runs, i), shown).trim());
+      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).trim());
     }
   }
   // (citations in footnotes too, as note styles put them)

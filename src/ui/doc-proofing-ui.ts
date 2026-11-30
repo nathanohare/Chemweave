@@ -7,6 +7,7 @@
 import * as rt from '../richtext';
 import type { DocFile } from '../document/doc-file';
 import { countDocument } from '../document/word-count';
+import { proofedPlace, proofedRuns } from '../document/revisions';
 import type { Issue } from '../text/chemtext';
 import { grammarIssues } from '../text/grammar';
 import type { Speller } from '../text/spelling';
@@ -51,7 +52,13 @@ export function proofProblems(text: string, spell: [number, number][], issues: I
   if (grammar) out.push(...(Array.isArray(grammar) ? grammar : grammarProblems(text)));
   // a grammar slip inside a misspelled word is left for the spelling
   out.sort((a, b) => a.start - b.start || (a.kind === 'spelling' ? -1 : 1));
-  return out.filter((p, i) => i === 0 || !(p.kind === 'grammar' && out.slice(0, i).some((q) => q.kind !== 'grammar' && q.start <= p.start && q.end >= p.end)));
+  // (sorted by start, every problem before one starts no later: so the farthest end so far says whether one covers it)
+  let covered = -1;
+  return out.filter((p) => {
+    const inside = p.kind === 'grammar' && covered >= p.end;
+    if (p.kind !== 'grammar') covered = Math.max(covered, p.end);
+    return !inside;
+  });
 }
 
 /** The grammar slips in a text, paragraph by paragraph. */
@@ -145,7 +152,11 @@ export class DocProofingUI {
     if (!f) return [];
     const c = this.host.checks();
     const text = rt.plainText(f.t.runs);
-    if (this.grammar && this.grammarOf?.t !== f.t) this.grammarOf = { t: f.t, list: grammarProblems(text) };
+    if (this.grammar && this.grammarOf?.t !== f.t) {
+      // (without the text tracked as deleted, so a word replaced reads as the new word)
+      const read = proofedRuns(f.t.runs);
+      this.grammarOf = { t: f.t, list: grammarProblems(read.at ? rt.plainText(read.runs) : text).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
+    }
     return proofProblems(text, c.spell, c.issues, this.host.speller(), this.grammar && this.grammarOf ? this.grammarOf.list : false)
       .filter((p) => !this.skipped.has(`${p.kind}:${p.start}:${text.slice(p.start, p.end)}`));
   }

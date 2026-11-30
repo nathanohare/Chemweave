@@ -57,6 +57,33 @@ export function parseRev(s: string | undefined): Revision | null {
 /** Something with text in runs and a style for each paragraph (a document, or a part of one). */
 export interface Revisable { runs: TextRun[]; paras: ParaStyle[] }
 
+/**
+ * The runs a spelling or grammar check reads: without the text tracked as deleted (it is not
+ * part of the text any more, so a word replaced reads as the new word alone). `at` is the
+ * place in the full text of each character kept, then the full text's length (null: nothing
+ * is deleted, so places are the same).
+ */
+export function proofedRuns(runs: TextRun[]): { runs: TextRun[]; at: number[] | null } {
+  if (!runs.some((r) => r.rev !== undefined && parseRev(r.rev)?.kind === 'del')) return { runs, at: null };
+  const kept: TextRun[] = [];
+  const at: number[] = [];
+  let pos = 0;
+  for (const r of runs) {
+    if (parseRev(r.rev)?.kind !== 'del') {
+      kept.push(r);
+      for (let i = 0; i < r.text.length; i++) at.push(pos + i);
+    }
+    pos += r.text.length;
+  }
+  at.push(pos);
+  return { runs: kept, at };
+}
+
+/** A place [start, end) in the text `proofedRuns` made, as a place in the full text. */
+export function proofedPlace(at: number[] | null, start: number, end: number): [number, number] {
+  return at ? [at[start], end > start ? at[end - 1] + 1 : at[start]] : [start, end];
+}
+
 /** Every change, in order: where it is, what kind, who and when, and its text. Neighbouring runs with the same mark are one change. */
 export interface Change { kind: RevKind | 'fmt'; author: string; date: string; start: number; end: number; text: string }
 

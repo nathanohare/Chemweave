@@ -58,7 +58,7 @@ export class DocParagraphUI {
     const paras = fitParas(ed.result().paras ?? [], paraCount(ed.text));
     const all = choice !== 'none' && choice !== 'horizontal' && this.allHave(choice);
     // each paragraph keeps its other sides
-    for (let i = a; i <= b; i++) ed.setParas(i, i, { border: chooseBorder(paras[i]?.border, choice, this.line, all) }, i === a ? 'Borders' : null);
+    ed.setEachPara(a, b, (_p, i) => ({ border: chooseBorder(paras[i]?.border, choice, this.line, all) }), 'Borders');
     this.host.focus();
   }
 

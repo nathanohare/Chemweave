@@ -48,7 +48,7 @@ import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, proofedPlace, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
 import { askReviewName } from './review-name';
@@ -1714,16 +1714,24 @@ export class DocumentMode {
       const used = new Set<string>();
       for (const runs of splitParagraphs(f.t.runs)) {
         const text = runs.map((r) => r.text).join('');
-        const key = (sp ? 's' : '') + JSON.stringify(runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
+        // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
+        const read = proofedRuns(runs);
+        const key = (sp ? 's' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
         let got = this.checkCache.get(key);
         if (!got) {
-          const looks = runLooks(runs);
-          got = { spell: sp ? sp.misspelled(text) : [], issues: findIssues(text, (i) => looks[i] ?? { pos: 'base', italic: false }, leave) };
+          const kept = read.runs.map((r) => r.text).join('');
+          const looks = runLooks(read.runs);
+          got = { spell: sp ? sp.misspelled(kept) : [], issues: findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave) };
           this.checkCache.set(key, got);
         }
         used.add(key);
-        for (const [a, b] of got.spell) spell.push([a + at, b + at]);
-        for (const i of got.issues) issues.push({ ...i, start: i.start + at, end: i.end + at, edits: i.edits.map((e) => ({ ...e, start: e.start + at, end: e.end + at })) });
+        // (back to places in the paragraph with its deleted text)
+        const place = (a: number, b: number): [number, number] => { const [x, y] = proofedPlace(read.at, a, b); return [x + at, y + at]; };
+        for (const [a, b] of got.spell) spell.push(place(a, b));
+        for (const i of got.issues) {
+          const [start, end] = place(i.start, i.end);
+          issues.push({ ...i, start, end, edits: i.edits.map((e) => { const [s0, e0] = place(e.start, e.end); return { ...e, start: s0, end: e0 }; }) });
+        }
         at += text.length + 1;
       }
       if (this.checkCache.size > used.size * 2 + 500) for (const k of [...this.checkCache.keys()]) if (!used.has(k)) this.checkCache.delete(k);
@@ -2201,6 +2209,8 @@ export class DocumentMode {
       // a figure on its own goes as a drawing, for ChemDraw and Word
       const o = f.t.objects[picked];
       if (o.kind === 'drawing') {
+        // (nothing drawn in it, so nothing is copied: and then nothing is cut, the figure with its frame and picture kept)
+        if (cut && emptyContents(o.contents)) { this.host.flash('There is nothing to copy.'); return; }
         void this.host.copyDrawing(o.contents, f.t.drawingStyle).then((m) => this.host.flash(m));
         if (cut) ed.replaceSelection([], undefined, 'cut');
         return;
@@ -2944,7 +2954,11 @@ export class DocumentMode {
       if (id !== null && f.t.objects[id]?.kind === 'index') { e.preventDefault(); void this.indexes.indexOptions(id); return; }
       if (id !== null && f.t.objects[id]?.kind === 'toa') { e.preventDefault(); void this.indexes.toaOptions(id); return; }
       if (id !== null && f.t.objects[id]?.kind === 'math') { e.preventDefault(); void this.editEquation(id); return; }
-      if (f.box?.cell && id !== null && id !== f.box.id && f.t.objects[id]?.kind === 'drawing') { e.preventDefault(); this.editFigure(id); return; }
+      if (f.box?.cell && id !== null && id !== f.box.id) {
+        // (a structure, a chart or an embedded file in the cell opens as it does in the text)
+        const here = f.t.objects[id];
+        if (here?.kind === 'drawing' || (here?.kind === 'picture' && (here.chart || here.embed))) { e.preventDefault(); this.editFigure(id); return; }
+      }
       // a word: the system's double-click (its own speed and distance) picks it when the clicks counted were too slow
       const word = (ed: TextEditing, o: number) => {
         if (!ed.collapsed) return;
@@ -5504,9 +5518,10 @@ export class DocumentMode {
       picked: () => (this.file === f ? this.pickedField('cite')?.id ?? this.pickedField('bib')?.id ?? null : null),
       canInsert: () => this.file === f && !(f.box && !f.box.cell),
       insert: (o, sup) => {
-        const before = f.ed.typingStyle();
+        // (the text typed in: the table cell's, when it is being typed in)
+        const before = f.textEd.typingStyle();
         const id = this.insertObject(o, kind() ?? 'Zotero', { sup: (sup ?? citeSuper(formatOf(f.t))) || undefined, sub: undefined });
-        f.ed.setStyle({ sup: before.sup });
+        f.textEd.setStyle({ sup: before.sup });
         return id;
       },
       ownParagraph: (id) => {

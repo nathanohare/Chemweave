@@ -440,7 +440,8 @@ class DocStore implements ZoteroStore {
       return;
     }
     if (o.kind !== 'cite') return;
-    const live: CiteLive = { ...(o.live ?? {}), app: 'zotero', text: htmlText(html), for: refsKey(o.refs) };
+    // (Zotero's text is current now: any order kept from a Word file's copy no longer applies)
+    const live: CiteLive = { ...(o.live ?? {}), app: 'zotero', text: htmlText(html), for: refsKey(o.refs), all: undefined };
     this.setObject(id, { ...o, live });
     // raised as Zotero's style has it (superscript numbers)
     const sup = htmlSuper(html) || undefined;

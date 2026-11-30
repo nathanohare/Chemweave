@@ -46,11 +46,13 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
   if (!q) return [];
   const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), opts.matchCase ? 'gu' : 'giu');
   const out: [number, number][] = [];
-  for (let m = re.exec(text); m; m = re.exec(text)) {
+  // (the text's own subscript characters read as the plain ones too: one for one, so places stay)
+  const hay = plainQuery(text);
+  for (let m = re.exec(hay); m; m = re.exec(hay)) {
     const a = m.index, b = a + m[0].length;
     // on to the next character (both halves of an emoji's or another astral character's pair: with
     // the 'u' flag a search from inside one starts at the same character, the same match for ever)
-    re.lastIndex = a + ((text.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
+    re.lastIndex = a + ((hay.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
     if (m[0].includes('\n') || m[0].includes(OBJECT_CHAR)) continue;
     if (opts.wholeWord && (wordChar(text[a - 1]) || wordChar(text[b]))) continue;
     if (out.length && a < out[out.length - 1][1]) continue;
