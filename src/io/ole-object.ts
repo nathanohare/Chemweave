@@ -316,18 +316,20 @@ export function setInstalledChemdrawProg(prog: string | null | undefined): void 
 
 /**
  * The CDX in another program's object (a compound file, as PowerPoint copies it and keeps it in
- * its files), when the object is ChemDraw's; null for anything else. An Excel or Word object can
- * have a stream named CONTENTS too, so only ChemDraw's objects, or a stream that is CDX, count.
+ * its files), when the object is ChemDraw's; null for anything else. The object is ChemDraw's when
+ * the part is CDX itself, or the compound file's class or program name (or `prog`, the name the
+ * file gives the object) is ChemDraw's. A Word or Excel object can hold a ChemDraw drawing among
+ * its own objects (every stream of every folder is read as one), or a stream named CONTENTS of
+ * its own, and is still a Word or Excel object.
  */
-export function chemdrawInObject(cfb: Uint8Array): Uint8Array | null {
+export function chemdrawInObject(cfb: Uint8Array, prog = ''): Uint8Array | null {
   if (isCdx(cfb)) return cfb;
   if (!isCfb(cfb)) return null;
   try {
+    if (!isChemDraw(prog) && !isChemDraw(progIdOf(cfb) ?? '') && cfbClass(cfb) !== CHEMDRAW_CLASS) return null;
     const streams = cfbStreams(cfb);
-    const cdx = [...streams.values()].find(isCdx);
-    if (cdx) return cdx;
-    const prog = progIdOf(cfb) ?? '';
-    return isChemDraw(prog) || cfbClass(cfb) === CHEMDRAW_CLASS ? streams.get('CONTENTS') ?? null : null;
+    const contents = streams.get('CONTENTS');
+    return contents && isCdx(contents) ? contents : [...streams.values()].find(isCdx) ?? contents ?? null;
   } catch {
     return null;
   }

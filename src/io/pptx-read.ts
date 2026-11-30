@@ -1412,8 +1412,9 @@ class Reader {
     };
     const ole = data ? Array.from(data.getElementsByTagNameNS(NS.p, 'oleObj'))[0] : undefined;
     // a ChemDraw object: its drawing comes in as structures, kept as a ChemDraw object when saved
-    // (also one whose program name isn't ChemDraw's, as its part tells: chemdrawInObject reads
-    // the drawing only from ChemDraw's objects, so any other object goes on to its picture)
+    // (also one whose program name here isn't ChemDraw's, when its part is CDX or names ChemDraw's
+    // class or program: chemdrawInObject reads the drawing only from ChemDraw's objects, so any
+    // other object, a Word document holding a ChemDraw drawing too, goes on to its picture)
     if (ole && this.chemdrawObject(s, el, ole, t, doc)) return;
     const pic = find(data);
     if (!pic) { this.warnings.add('Some objects from other programs had no picture and were left out.'); return; }
@@ -1472,7 +1473,7 @@ class Reader {
     const box = boxOf(kid(el, 'xfrm'), t);
     const target = this.r.rels(s.path).get(rAttr(ole, 'id') ?? '')?.target;
     const bin = target ? this.r.bytes(target) : null;
-    const cdx = bin ? chemdrawInObject(bin) : null;
+    const cdx = bin ? chemdrawInObject(bin, ole.getAttribute('progId') ?? '') : null;
     if (!box || !cdx) return false;
     // (an object whose program name isn't ChemDraw's goes back under ChemDraw's, so it opens in ChemDraw)
     const prog = isChemDraw(ole.getAttribute('progId') ?? '') ? ole.getAttribute('progId')! : CHEMDRAW_PROG;

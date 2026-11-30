@@ -11,7 +11,8 @@ import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { cdxmlToCdx } from '../src/io/cdx';
-import { chemdrawObject, fileInside, packageObject, OLE_REL, PACKAGE_REL } from '../src/io/ole-object';
+import { chemdrawInObject, chemdrawObject, fileInside, packageObject, OLE_REL, PACKAGE_REL } from '../src/io/ole-object';
+import { writeCfb } from '../src/io/cfb';
 import { defaultMaster } from '../src/deck/deck';
 import { dataUrl } from '../src/render/images';
 
@@ -158,6 +159,28 @@ describe('objects from other programs are kept when a deck is saved again', () =
     expect(c.atoms.length).toBe(3);
     expect(c.bonds.length).toBe(2);
     expect(c.atoms.every((a) => a.ole && /^ChemDraw/.test(a.ole.prog))).toBe(true);
+  });
+
+  it('keeps a Word document holding a ChemDraw drawing as the Word object, not the drawing', async () => {
+    // [MS-CFB]: a Word 97-2003 document object (class {00020906-0000-0000-C000-000000000046},
+    // Word.Document.8) whose own objects (ObjectPool) include ChemDraw's CDX, here as one more
+    // stream; built here, with a WordDocument stream that is only a placeholder.
+    const WORD_CLASS = '{00020906-0000-0000-C000-000000000046}';
+    const bin = writeCfb([['WordDocument', new Uint8Array(600).fill(7)], ['CONTENTS', PROPANE]], WORD_CLASS);
+    expect(chemdrawInObject(bin)).toBeNull();
+    const bytes = deck(([ole, pic]) => oleFrame(ole, pic, 'Word.Document.8'), [
+      { path: 'ppt/embeddings/oleObject1.bin', rel: OLE_REL, bytes: bin },
+      { path: 'ppt/media/image1.png', rel: REL.image, bytes: PNG },
+    ]);
+    const got = readPptx(bytes);
+    const c = got.slides[0].contents;
+    expect(c.atoms.length).toBe(0);
+    const pics = c.shapes.filter((s) => s.embed);
+    expect(pics.length).toBe(1);
+    expect(pics[0].embed!.prog).toBe('Word.Document.8');
+    const again = unzipSync(await resave(got));
+    expect(strFromU8(again[S])).toMatch(/progId="Word\.Document\.8"/);
+    expect(strFromU8(again[S])).not.toMatch(/progId="ChemDraw/);
   });
 });
 
