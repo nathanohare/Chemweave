@@ -2,7 +2,13 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 177 versions and 742 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 178 versions and 743 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+
+## 0.1.312 (2026-11-29)
+
+### Fixed
+
+- The command line package goes to npm again with each release ("npm install -g chemweave"); version 0.1.308 was built but not published there. ([#890](https://github.com/nathanohare/Chemweave/pull/890))
 
 ## 0.1.308 (2026-11-29)
 
