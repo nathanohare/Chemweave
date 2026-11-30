@@ -10707,17 +10707,19 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   if (!tab || !st || !file) return;
   // (a save still being written finishes first: its working copy is read until it is done)
   await siSavesDone(st);
+  // then no AutoSave starts (it would save the changes the person is asked about dropping); paused
+  // only now, as a save that ends well takes the pause off
+  const paused = st.autoPaused;
+  st.autoPaused = true;
   await siMode?.saved(p).catch(() => {});
   if (st.counter.dirty) {
     const pick = await askChoice('Reload Project', `Open ${baseName(file)} again as it was last saved? The changes made here since are dropped.`, [
       { value: 'reload', label: 'Reload' },
       { value: 'cancel', label: 'Cancel', primary: true },
     ], 'cancel');
-    if (pick !== 'reload') return;
+    if (pick !== 'reload') { st.autoPaused = paused; return; }
   }
-  // (and one AutoSave started while the question was up; no other starts until the project is open again)
-  const paused = st.autoPaused;
-  st.autoPaused = true;
+  // (and a save asked for some other way while the question was up)
   await siSavesDone(st);
   // a project open read-only (someone else has it open, or it was taken over) opens read-only again
   const readOnly = p.readOnly;
@@ -11432,18 +11434,19 @@ async function siPicture(link: SiLink, key: string): Promise<string | null> {
  * read-only: those files are the editor's, on this computer or another).
  */
 async function closeSiProject(si: SiProjectT): Promise<void> {
+  const web = siWebStates.get(si);
+  const st = siFileStates.get(si);
+  // (a save still being written finishes first: it reads the working copy, under the project's lock)
+  if (st) await siSavesDone(st);
+  if (web) await siSavesDone(web);
   if (!si.readOnly && si.lock && (await si.lockStillOurs().catch(() => false))) {
     await journalOf(si.folder)?.clear().catch(() => {});
     await si.release().catch(() => {});
   }
-  const web = siWebStates.get(si);
   // (its recovery copy goes with it unless it holds changes the person didn't choose to drop: offered back at the next start)
   if (web && (!web.counter.dirty || web.discarded || si.readOnly)) void siWebKept().then((k) => k.remove(`si-recovery/${web.recoveryId}`)).catch(() => {});
   siWebStates.delete(si);
   // a project file's working copy goes, unless it holds changes the person didn't choose to drop (offered back at the next start)
-  const st = siFileStates.get(si);
-  // (a save still being written finishes first: it reads the working copy)
-  if (st) await siSavesDone(st);
   if (st && (!st.counter.dirty || st.discarded)) {
     siFileStates.delete(si);
     await (await siFiles()).discard(st.working).catch(() => {});

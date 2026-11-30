@@ -233,6 +233,26 @@ describe('an SI project file reloaded or closed while it is being saved', () => 
     expect(close.indexOf('await siSavesDone(st)')).toBeGreaterThan(-1);
     expect(close.indexOf('await siSavesDone(st)')).toBeLessThan(close.indexOf('.discard(st.working)'));
   });
+  it('closing waits for the saves before the project is let go, and Reload pauses AutoSave before it asks', () => {
+    // a save still being written uses the lock and the journal: neither goes until it is done
+    const close = body('closeSiProject');
+    const waited = close.indexOf('await siSavesDone(st)');
+    expect(waited).toBeGreaterThan(-1);
+    expect(waited).toBeLessThan(close.indexOf('si.release()'));
+    expect(waited).toBeLessThan(close.indexOf('.clear()'));
+    expect(close.indexOf('await siSavesDone(web)')).toBeGreaterThan(-1);
+    expect(close.indexOf('await siSavesDone(web)')).toBeLessThan(close.indexOf('si.release()'));
+    // no AutoSave starts while "drop the changes?" is up (it would save the changes being dropped)
+    const reload = body('reloadSiFile');
+    const paused = reload.indexOf('st.autoPaused = true');
+    expect(paused).toBeGreaterThan(-1);
+    expect(paused).toBeLessThan(reload.indexOf("askChoice('Reload Project'"));
+    // (after the save being written is done: a save that ends well takes the pause off)
+    expect(paused).toBeGreaterThan(reload.indexOf('await siSavesDone(st)'));
+    expect(paused).toBeLessThan(reload.indexOf('siMode?.saved(p)'));
+    // and it is put back when the person cancels
+    expect(reload).toMatch(/if \(pick !== 'reload'\) \{ st\.autoPaused = paused; return; \}/);
+  });
   it('opens a read-only project read-only again, and puts back its unsaved mark if it stays open', () => {
     const reload = body('reloadSiFile');
     expect(reload).toMatch(/openSiWorking\(w, file, \{ stamp, readOnly \}\)/);
