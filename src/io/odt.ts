@@ -5,7 +5,7 @@
 // tables, pictures, footnotes and endnotes, links, and the page's size and margins from
 // styles.xml. What ODT can't hold of ours (live fields, citations) is saved as the text it shows.
 
-import { strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import { strFromU8, strToU8, zipSync } from 'fflate';
 import * as rt from '../richtext';
 import { decideEverywhere } from '../document/revisions';
 import { CROP_PICTURE_NOTE, croppedPart, cuts } from './rtf';
@@ -708,18 +708,12 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   ]);
 }
 
-/** A zip of files in this order, each compressed or stored as it is. */
+/** A zip of files in this order, each compressed or stored as it is. Every entry's sizes are in its
+ *  local header, with no data descriptor: LibreOffice refuses an OpenDocument file whose first entry,
+ *  the stored mimetype, uses one (ODF 1.3 Part 2, §3.3: the mimetype is "not compressed" and
+ *  readers find the media type at a fixed offset). */
 export function zipFiles(files: [string, Uint8Array, boolean][]): Uint8Array {
-  const chunks: Uint8Array[] = [];
-  const zip = new Zip((err, data) => { if (err) throw err; chunks.push(data); });
-  for (const [name, data, squeeze] of files) {
-    const f = squeeze ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
-    zip.add(f);
-    f.push(data, true);
-  }
-  zip.end();
-  const out = new Uint8Array(chunks.reduce((a, c) => a + c.length, 0));
-  let at = 0;
-  for (const c of chunks) { out.set(c, at); at += c.length; }
-  return out;
+  const entries: Record<string, [Uint8Array, { level: 0 | 6 }]> = {};
+  for (const [name, data, squeeze] of files) entries[name] = [data, { level: squeeze ? 6 : 0 }];
+  return zipSync(entries);
 }

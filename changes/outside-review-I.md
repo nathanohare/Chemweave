@@ -9,3 +9,4 @@ Fixed: Files: saving as RTF or OpenDocument keeps only the part of a cropped pic
 Fixed: Files: a line break (Shift+Enter) in a Word list item stays a line break when the file is saved, instead of becoming a new paragraph.
 Fixed: Files: OpenDocument tables with repeated cells or rows open with every cell in its own column, and empty rows repeated at the end of a table are left out. Very wide or damaged tables from other programs open at most 63 columns wide (Word's limit), with a note saying so; a table made in Chemweave opens with all its columns from Word, RTF and OpenDocument files.
 Fixed: Files: Word text with strikethrough keeps it when double strikethrough is turned off beside it, text that turns off its style's double strikethrough shows none, and a document password's spin count of 0 is kept.
+Fixed: Documents: OpenDocument (.odt) files saved here open in LibreOffice again; the file's first entry was packed in a way LibreOffice refuses.
