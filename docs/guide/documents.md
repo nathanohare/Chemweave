@@ -203,7 +203,7 @@ Objects are saved in Word files as Word's own embedded objects, so double-clicki
 
 ### Chem4Word structures and other programs' data
 
-Structures drawn with Chem4Word (the free Chemistry Add-in for Word) open here as structures you can change, at the size they had in Word. Saving keeps them linked to Chem4Word, so it can still edit them in Word: an unchanged structure keeps Chem4Word's own data exactly, and one changed here is written back for Chem4Word in its new form.
+Structures drawn with Chem4Word (the free Chemistry Add-in for Word) open here as structures you can change, at the size they had in Word. Saving keeps them linked to Chem4Word, so it can still edit them in Word: an unchanged structure keeps Chem4Word's own data exactly, and one changed here is written back for Chem4Word in its new form, keeping Chem4Word's names for each molecule whose atoms, bonds and stereochemistry are unchanged. A structure with an atom Chem4Word gave no place on the page stays as Chem4Word's own picture, so nothing in it is lost. Chem4Word has no ring-to-metal (hapto) bonds, so a ring's bond to a metal is left out of what is written back for it.
 
 Other programs' data in Word, PowerPoint and Excel files is kept as it was and saved back with the file, even though it isn't shown here: content controls around text and paragraphs (a template's fields, a form's boxes), custom XML data, custom document properties (**File ▸ Properties ▸ Custom** in Office), Word's document variables, and the settings Office add-ins store in the document.
 
