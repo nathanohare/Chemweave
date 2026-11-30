@@ -56,10 +56,21 @@ const WORD_CHAR = /[\p{L}\p{N}\p{M}_'’\-]/u;
 function objectKeys(t: DocText): Map<number, string> {
   const refs = new Map((t.references ?? []).map((r) => [r.id, refKey(r)]));
   const out = new Map<number, string>();
-  for (const [k, o] of Object.entries(t.objects)) {
-    const plain = o.kind === 'cite' ? { kind: 'cite', refs: o.refs.map((id) => refs.get(id) ?? id) } : o;
-    out.set(Number(k), JSON.stringify(plain, (key, v) => (key === 'rev' || key === 'cmt' ? undefined : v)));
-  }
+  const open = new Set<number>();
+  // (the objects inside a table's cells, a note or a text box are part of it: by what they are, not by their numbers, which differ from one document to the other)
+  const keyOf = (id: number): string => {
+    const had = out.get(id);
+    if (had !== undefined) return had;
+    const o = t.objects[id];
+    if (!o || open.has(id)) return '';
+    open.add(id);
+    const plain = o.kind === 'cite' ? { kind: 'cite', refs: o.refs.map((r) => refs.get(r) ?? r) } : o;
+    const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'cmt' ? undefined : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}` : v));
+    open.delete(id);
+    out.set(id, key);
+    return key;
+  };
+  for (const k of Object.keys(t.objects)) keyOf(Number(k));
   return out;
 }
 

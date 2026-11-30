@@ -121,6 +121,8 @@ class Reader {
 
   /** One argument: a braced group, or the next single thing. */
   arg(): MathNode {
+    // (spaces before it are nothing, as in TeX: \frac {a} {b})
+    while (this.peek()?.k === 'ch' && /\s/.test((this.peek() as { v: string }).v)) this.i++;
     const t = this.peek();
     if (!t) return { t: 'row', kids: [] };
     if (t.k === 'open') {

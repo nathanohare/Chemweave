@@ -7,7 +7,8 @@ import { guardedAt, notAfter, guarded } from '../regex-behind';
 
 const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
-  + 'Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi D T').split(' ');
+  + 'Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra '
+  + 'Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr D T').split(' ');
 const GROUPS = ['Me', 'Et', 'Pr', 'Bu', 'Ph', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', 'Cp', 'Boc',
   'Cbz', 'Fmoc', 'Piv', 'Tol', 'Mes', 'TMS', 'TES'];
 // (TBS and TIPS need no entry: they read as the elements T, B, S and T, I, P, S. No entry may
@@ -227,9 +228,14 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
   }
   for (const m of formulaMatches(text, leave)) {
     const todo: FixEdit[] = [];
-    for (let i = m.start; i < m.end; i++) if (/\d/.test(text[i]) && look(i).pos !== 'sub') todo.push({ start: i, end: i + 1, pos: 'sub' });
+    // an anion's charge written after its formula (SO42−, PO43-, CO32-): the last digit and the minus are the charge, raised; the digit before it is the subscript
+    const charged = /[-−]/.test(text[m.end] ?? '') && /[A-Za-z)\]]\d[2-4]$/.test(m.text);
+    const body = charged ? m.end - 1 : m.end;
+    for (let i = m.start; i < body; i++) if (/\d/.test(text[i]) && look(i).pos !== 'sub') todo.push({ start: i, end: i + 1, pos: 'sub' });
+    if (charged) for (let i = body; i <= m.end; i++) if (look(i).pos !== 'sup') todo.push({ start: i, end: i + 1, pos: 'sup' });
     if (!todo.length) continue;
-    add(SOLVENT_FORMULAS.includes(m.text) ? 'solvent' : 'formula', m.start, m.end, subDigits(m.text), todo);
+    const fixed = charged ? `${subDigits(m.text.slice(0, -1))}${supDigits(m.text.slice(-1))}⁻` : subDigits(m.text);
+    add(SOLVENT_FORMULAS.includes(m.text) ? 'solvent' : 'formula', m.start, charged ? m.end + 1 : m.end, fixed, todo);
   }
   for (const m of text.matchAll(NUCLEUS)) {
     const todo: FixEdit[] = [];

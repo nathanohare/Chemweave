@@ -2,7 +2,7 @@
 //
 // Batch 4 sweep of Document mode, the parts that need the document window.
 import { describe, it, expect, vi } from 'vitest';
-import { docMode } from './doc-mode-harness';
+import { docMode, type } from './doc-mode-harness';
 import { objectRun } from '../src/document/document';
 
 type Private = { startCell(id: number, r: number, c: number): boolean; view: { scroller: HTMLElement }; objectAt: () => number | null; editChart(id: number): void; openEmbedded(id: number): Promise<void> };
@@ -142,5 +142,48 @@ describe('Applying a paragraph border to several paragraphs', () => {
     ui.border('bottom');
     expect(f.t.paras.every((p) => p.border)).toBe(true);
     expect(changes).toBe(1);
+  }, 60000);
+});
+
+describe('Use SI Value', () => {
+  const finding = { level: 'problem', key: 'k', id: '2a', what: 'yield', manuscript: '92', si: '85', where: '', message: '', at: { table: 2, row: 0, col: 1, start: 0, end: 2 } } as const;
+  const table = { cols: [100, 100], rows: [[{ runs: [{ text: '2a' }] }, { runs: [{ text: '92' }] }]], head: 0, lines: 'grid' };
+  const cellText = (f: { t: { objects: Record<number, unknown> } }) => ((f.t.objects[2] as { table: { rows: { runs: { text: string }[] }[][] } }).table.rows[0][1].runs.map((r) => r.text).join(''));
+
+  it('finishes typing in the cell first, so the cell\'s editor does not write the old value back', async () => {
+    const { dm, f, ta } = await docMode({ runs: [{ text: 'Before.\n' }, objectRun(2, {})], paras: [{}, {}], objects: { 2: { kind: 'table', table } } as never });
+    (dm as never as Private).startCell(2, 0, 1);
+    expect(f.box?.cell).toBeTruthy();
+    const ui = (dm as never as { siUi: { useSiValue(x: unknown): boolean } }).siUi;
+    expect(ui.useSiValue(finding)).toBe(true);
+    expect(f.box).toBeNull();
+    expect(cellText(f)).toBe('85');
+    type(ta, 'x');
+    expect(cellText(f)).toBe('85');
+  }, 60000);
+
+  it('does not splice into other characters when the cell was changed since the check', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Before.\n' }, objectRun(2, {})], paras: [{}, {}], objects: { 2: { kind: 'table', table: { ...table, rows: [[{ runs: [{ text: '2a' }] }, { runs: [{ text: 'about 7 g' }] }]] } } } as never });
+    const ui = (dm as never as { siUi: { useSiValue(x: unknown): boolean } }).siUi;
+    expect(ui.useSiValue(finding)).toBe(false);
+    expect(cellText(f)).toBe('about 7 g');
+  }, 60000);
+});
+
+describe('Thesaurus', () => {
+  it('sends nothing when more than one word is selected', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Dissolve the sample in warm water.' }], paras: [{}] });
+    const fetched = vi.fn(async () => new Response('[]'));
+    vi.stubGlobal('fetch', fetched);
+    try {
+      f.ed.select(0, f.ed.text.length);
+      await (dm as never as { proofing: { lookUp(): Promise<void> } }).proofing.lookUp();
+      expect(fetched).not.toHaveBeenCalled();
+      // one word is looked up, and only it is sent
+      f.ed.select(0, 8);
+      await (dm as never as { proofing: { lookUp(): Promise<void> } }).proofing.lookUp();
+      expect(fetched.mock.calls.length).toBeGreaterThan(0);
+      for (const c of fetched.mock.calls as unknown as [string][]) expect(c[0]).toContain('=dissolve&');
+    } finally { vi.unstubAllGlobals(); }
   }, 60000);
 });

@@ -505,6 +505,7 @@ export class DocumentMode {
       focus: () => this.focus(),
       si: () => this.host.si?.() ?? null,
       reveal: () => this.host.revealSide?.(),
+      stopBox: () => this.stopBox(),
     });
     this.siPanel = new DocSiPanel($('#msi-section'), $('#msi-body'), this.siUi, {
       file: () => this.file,

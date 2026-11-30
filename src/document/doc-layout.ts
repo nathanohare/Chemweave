@@ -990,11 +990,13 @@ export class DocLayouter {
       let i = 0;
       let onPage = 0;
       while (i < pl.length) {
-        const ft = lineFeet(pl[i]);
+        let ft = lineFeet(pl[i]);
         if (hasContent && cursor + hs[i] > textH - footArea(ft) + 0.01) {
           // its last line isn't left alone at the top of the next page either
           if (pl.length - i === 1 && onPage >= 3) {
             i--;
+            // (the line taken back to the next page brings its own footnotes)
+            ft = lineFeet(pl[i]);
             lines.pop();
             while (objects.length && objects[objects.length - 1].line === lines.length && !objects[objects.length - 1].wrap) objects.pop();
             feet = feet.filter((f) => f.line !== lines.length);

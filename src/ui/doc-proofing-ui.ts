@@ -326,6 +326,8 @@ export class DocProofingUI {
     }
     const word = text.slice(a, b).trim();
     if (!word || word.includes('\n')) { this.host.flash('Put the cursor in a word (or select one) to look it up.'); return; }
+    // (the word is what goes to the thesaurus's server: never a selected sentence)
+    if (/\s/.test(word) || word.length > 40) { this.host.flash('Select one word to look up: only that word is sent to the thesaurus.'); return; }
     if (!this.thesaurus) {
       this.thesaurus = new FloatBox('Thesaurus', () => {});
       this.thesaurus.el.classList.add('thesaurus');

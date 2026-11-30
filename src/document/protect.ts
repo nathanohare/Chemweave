@@ -210,9 +210,15 @@ export function protection(edit: ProtectKind, password: string): Protection {
   return { edit, hash: wordHash(password, salt, alg, spin), salt, alg, spin };
 }
 
+/** The most rounds of hashing a protection may ask for (Word's limit). */
+export const MAX_SPIN = 10_000_000;
+
 /** Does the password stop the protection? Any password does when none was set. */
 export function passwordOpens(p: Protection, password: string): boolean {
   if (!p.hash || !p.salt) return true;
   if (!password) return false;
-  return wordHash(password, p.salt, p.alg, p.spin ?? 100000) === p.hash;
+  // (a file can say any count of rounds, and the check runs them all before anything else can happen: past ten million, Word's own limit, it is left shut)
+  const spin = p.spin ?? 100000;
+  if (!(spin >= 0 && spin <= MAX_SPIN)) return false;
+  return wordHash(password, p.salt, p.alg, spin) === p.hash;
 }

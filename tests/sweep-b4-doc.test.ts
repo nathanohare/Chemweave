@@ -5,6 +5,15 @@ import { describe, it, expect } from 'vitest';
 import { captionRuns, fieldTexts, newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
 import { parseTextTag, runsFromChemDraw, textSum } from '../src/text/chemdraw-text';
 import { grouped, groupOf, restackedGroup, stackOrder } from '../src/document/arrange';
+import { findIssues } from '../src/text/chemtext';
+import { mathText } from '../src/document/math';
+import { DocLayouter } from '../src/document/doc-layout';
+import { documentMeasure } from '../src/text/font-measure';
+import { textToTable } from '../src/document/table-convert';
+import { formatNumber } from '../src/text/paragraphs';
+import { passwordOpens, wordHash } from '../src/document/protect';
+import { compareDocuments } from '../src/document/compare';
+import { COVER_END_MARK, COVER_MARK, removeCover } from '../src/document/quick-parts';
 import { findAll } from '../src/document/find';
 import { firstNumber } from '../src/document/sort';
 import { proofProblems, type ProofProblem } from '../src/ui/doc-proofing-ui';
@@ -87,5 +96,134 @@ describe('the Spelling and Grammar list', () => {
     const got = proofProblems('x'.repeat(100000), [], [], null, many);
     expect(got).toHaveLength(40000);
     expect(Date.now() - t0).toBeLessThan(1000);
+  });
+});
+
+describe('formulas with lanthanides and actinides', () => {
+  const base = () => ({ pos: 'base' as const, italic: false });
+  it('are found when written without subscripts, and ordinary words with them are not', () => {
+    for (const f of ['Gd2O3', 'Yb(OTf)3', 'UO2', 'Eu(OTf)3', 'Sm2O3']) {
+      const text = `Added ${f} to the flask.`;
+      expect(findIssues(text, base).map((i) => text.slice(i.start, i.end)), f).toEqual([f]);
+    }
+    const prose = 'No. 3 was run at 25 C. See Fig 2, Part U2, Er 7 and Th 4 at 3 h.';
+    expect(findIssues(prose, base)).toEqual([]);
+  });
+});
+
+describe('an anion\'s charge after its formula', () => {
+  it('is raised, not made a second subscript (SO42-, PO43-)', () => {
+    const base = () => ({ pos: 'base' as const, italic: false });
+    for (const [f, fixed] of [['SO42-', 'SO₄²⁻'], ['PO43−', 'PO₄³⁻'], ['CO32-', 'CO₃²⁻']]) {
+      const text = `The ${f} ion.`;
+      const [issue] = findIssues(text, base);
+      expect(issue.fixed, f).toBe(fixed);
+      // the digit before the charge goes down; the charge's digit and sign go up
+      expect(issue.edits.map((e) => [text.slice(e.start, e.end), e.pos])).toEqual([[f[f.length - 3], 'sub'], [f[f.length - 2], 'sup'], [f[f.length - 1], 'sup']]);
+    }
+  });
+});
+
+describe('LaTeX equations', () => {
+  it('read \\frac with a space before its braces like \\frac without one', () => {
+    const tight = mathText('\\frac{a}{b}');
+    expect(tight).toBeTruthy();
+    expect(mathText('\\frac {a}{b}')).toBe(tight);
+    expect(mathText('\\frac{a} {b}')).toBe(tight);
+    expect(mathText('x^ 2')).toBe(mathText('x^2'));
+  });
+});
+
+describe('footnotes and widow control', () => {
+  it('keeps every footnote with its line when a last line is not left alone at the top of a page', () => {
+    const measure = documentMeasure((t: string, size: number) => t.length * size * 0.5);
+    let moved = 0;
+    for (let filler = 1; filler < 70; filler++) {
+      const d = newDocument();
+      const st = runStyleOf(d.styles.Normal);
+      const runs: TextRun[] = [];
+      const paras = [];
+      const objects: Record<number, DocObject> = {};
+      for (let i = 0; i < filler; i++) { runs.push({ ...st, text: `line ${i}\n` }); paras.push(paraFromStyle(d.styles.Normal, {})); }
+      // a long paragraph with a footnote after every fifth word
+      for (let w = 0; w < 120; w++) {
+        runs.push({ ...st, text: `word${w} ` });
+        if (w % 5 === 4) { objects[w] = { kind: 'note', runs: [{ text: `Note ${w}.` }] }; runs.push(objectRun(w, { ...st, sup: true })); }
+      }
+      paras.push(paraFromStyle(d.styles.Normal, {}));
+      const lay = new DocLayouter({ measure, drawingSize: () => ({ w: 200, h: 100 }) }).layout({ ...d, runs, paras, objects });
+      const pageOfLine = (i: number) => lay.pages.findIndex((p) => i >= p.first && i < p.end);
+      for (const id of Object.keys(objects).map(Number)) {
+        const at = lay.text.lines.findIndex((l) => l.pieces.some((g) => g.obj === id));
+        const placed = lay.objects.filter((o) => o.id === id);
+        expect(placed.length, `note ${id} with ${filler} lines before`).toBe(1);
+        expect(placed[0].page, `note ${id} with ${filler} lines before`).toBe(pageOfLine(at));
+      }
+      if (lay.pages.length > 1) moved++;
+    }
+    expect(moved).toBeGreaterThan(0);
+  });
+});
+
+describe('Text to Table', () => {
+  it('keeps the bookmarks of every paragraph it turns into the table', () => {
+    const d = newDocument();
+    const N = paraFromStyle(d.styles.Normal, {});
+    const t: DocText = { ...d, runs: [{ text: 'a\tb\nc\td\ne\tf' }], paras: [{ ...N, marks: ['first'] }, { ...N, marks: ['second'] }, N] };
+    const got = textToTable(t, 0, 1, { sep: 'tab', width: 200 });
+    expect(got.t.paras.flatMap((p) => p.marks ?? []).sort()).toEqual(['first', 'second']);
+  });
+});
+
+describe('list numbers from a file', () => {
+  it('written in Roman numerals only as far as they go, never looping on a huge or odd count', () => {
+    expect(formatNumber(3999, 'upperRoman')).toBe('MMMCMXCIX');
+    expect(formatNumber(4000, 'lowerRoman')).toBe('4000');
+    expect(formatNumber(Infinity, 'lowerRoman')).toBe('Infinity');
+    expect(formatNumber(Infinity, 'upperLetter')).toBe('Infinity');
+    expect(formatNumber(NaN, 'lowerLetter')).toBe('NaN');
+    expect(formatNumber(2 ** 53, 'upperRoman')).toBe(String(2 ** 53));
+  });
+});
+
+describe('opening a protected document', () => {
+  it('does not run an unbounded number of hashing rounds a file asks for', () => {
+    const t0 = Date.now();
+    expect(passwordOpens({ edit: 'readOnly', hash: 'AAAA', salt: 'AAAA', alg: 'SHA-512', spin: 4_000_000_000 }, 'password')).toBe(false);
+    expect(passwordOpens({ edit: 'readOnly', hash: 'AAAA', salt: 'AAAA', alg: 'SHA-512', spin: Infinity }, 'password')).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+  it('still opens with the right password', () => {
+    const p = { edit: 'readOnly' as const, salt: 'AAAAAAAAAAAAAAAAAAAAAA==', alg: 'SHA-512', spin: 50, hash: '' };
+    p.hash = wordHash('open sesame', p.salt, p.alg, p.spin);
+    expect(passwordOpens(p, 'open sesame')).toBe(true);
+    expect(passwordOpens(p, 'open sesam')).toBe(false);
+  });
+});
+
+describe('Compare', () => {
+  it('sees a structure changed inside a table cell', () => {
+    const atom = (x: number) => ({ atoms: [{ id: 1, x, y: 0, el: 'C' }], bonds: [], captions: [], arrows: [], shapes: [] });
+    const make = (x: number): DocText => ({
+      ...newDocument(), runs: [{ text: 'See ' }, { text: '￼', obj: 1 }, { text: '.' }], paras: [{}],
+      objects: { 1: { kind: 'table', table: { cols: [100], rows: [[{ runs: [{ text: '￼', obj: 2 }] }]], head: 0, lines: 'grid' } }, 2: { kind: 'drawing', contents: atom(x) } } as never,
+    });
+    expect(compareDocuments(make(0), make(40), { author: 'Reviewer', date: '2026-10-22T12:00:00Z' }).changes).toBeGreaterThan(0);
+    expect(compareDocuments(make(0), make(0), { author: 'Reviewer', date: '2026-10-22T12:00:00Z' }).changes).toBe(0);
+  });
+});
+
+describe('Remove Cover Page', () => {
+  it('leaves the text after it as it was, tracked changes included', () => {
+    const d = newDocument();
+    const rev = 'ins|Researcher|2026-01-01T00:00:00Z';
+    const N = paraFromStyle(d.styles.Normal, {});
+    const t: DocText = {
+      ...d,
+      runs: [{ text: 'Title\n' }, { text: 'Body one, ' }, { text: 'added', rev }, { text: '\n' }, { text: 'Body two.' }],
+      paras: [{ ...N, marks: [COVER_MARK, COVER_END_MARK] }, { ...N, pageBreak: true }, N],
+    };
+    const got = removeCover(t);
+    expect(got.runs).toEqual([{ text: 'Body one, ' }, { text: 'added', rev }, { text: '\nBody two.' }]);
   });
 });

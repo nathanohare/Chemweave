@@ -6,7 +6,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { cleanPara, fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
+import { cleanPara, fitParas, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import type { FieldCode } from './fields';
 import type { DocObject, DocText } from './document';
 import { decide, parseRev } from './revisions';
@@ -215,13 +215,9 @@ export function removeCover(t: DocText): DocText {
   if (!c) return t;
   const n = paraCount(rt.plainText(t.runs));
   const paras = fitParas(t.paras, n);
-  const parts = splitParagraphs(t.runs);
-  const runs: TextRun[] = [];
-  const keep = parts.slice(c.end);
-  keep.forEach((rs, i) => {
-    if (i > 0) { const prev = keep[i - 1]; const { obj: _o, ...look } = prev.length ? rt.styleOf(prev[prev.length - 1]) : {}; runs.push({ ...look, text: '\n' }); }
-    runs.push(...rs);
-  });
+  // (the text after the cover as it is, its paragraph ends too: a tracked change or a comment on one stays what it was)
+  const text = rt.plainText(t.runs);
+  const runs = rt.sliceRuns(t.runs, paraRange(text, c.end).start, text.length);
   const rest = paras.slice(c.end);
   if (rest[0]) { const { pageBreak: _p, ...r0 } = rest[0]; rest[0] = r0; }
   const onFirst = !paras[0]?.marks?.includes(COVER_FIRST_OFF_MARK);
