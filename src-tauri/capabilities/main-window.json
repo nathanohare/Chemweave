@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "What only the main window may do: flash its taskbar button or bounce its Dock icon when the live link asks whether to allow an AI assistant (src/main.ts).",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:window:allow-request-user-attention"
+  ]
+}

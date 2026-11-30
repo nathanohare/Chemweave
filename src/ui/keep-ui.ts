@@ -94,8 +94,9 @@ function para(text: string): HTMLParagraphElement {
 }
 
 /** A question with buttons of its own; resolves with the button's index, or -1 when closed. */
-export function choose(title: string, text: string, labels: string[], main = 0): Promise<number> {
+export function choose(title: string, text: string, labels: string[], main = 0, stop?: AbortSignal): Promise<number> {
   return new Promise((resolve) => {
+    if (stop?.aborted) return resolve(-1);
     const { d, form, buttons } = dialog('keep-choose', title);
     form.append(para(text));
     let answer = -1;
@@ -108,7 +109,10 @@ export function choose(title: string, text: string, labels: string[], main = 0):
       buttons.append(b);
     });
     form.append(buttons);
-    d.addEventListener('close', () => { d.remove(); resolve(answer); });
+    // (`stop` closes it unanswered, -1)
+    const onStop = () => { answer = -1; d.close(); };
+    stop?.addEventListener('abort', onStop, { once: true });
+    d.addEventListener('close', () => { stop?.removeEventListener('abort', onStop); d.remove(); resolve(answer); });
     document.body.append(d);
     d.showModal();
     buttons.querySelector<HTMLButtonElement>('.primary')?.focus();
