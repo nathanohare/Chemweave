@@ -45,6 +45,8 @@ npm run desktop          # opens the desktop app; it reloads as the code changes
 npm run desktop:build    # makes the installers in src-tauri/target/release/bundle/
 ```
 
+Some things show only on a real desktop (a window manager, a graphics driver, macOS 12's web engine, a drag from the file manager). [release-checks.md](release-checks.md) lists what to try by hand before the pull request from `staging` into `main` when it changes the desktop app, and what is already checked automatically: on that pull request, and on pull requests into `staging` that change the Linux window code, the **Linux desktop** workflow builds the Linux app and starts it in a headless KWin (`node scripts/kwin-smoke.mjs <the built app>`, which also runs on a Linux desktop of your own without touching it).
+
 ## Rules for changes
 
 Every change follows these, whoever writes it:
