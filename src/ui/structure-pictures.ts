@@ -10,12 +10,18 @@ import { recordPicture, pictureCanvas, Picture } from '../render/picture';
 
 /** Bitmaps kept at most. */
 const KEEP = 400;
+/**
+ * Bitmaps used this recently (ms) are not let go to stay under KEEP, so a screenful of more than KEEP
+ * pictures shown again and again isn't made over and over (a cyclic scan over a smaller LRU misses
+ * every time); past three times KEEP the oldest go whatever their use.
+ */
+const RECENT = 400;
 /** Sizes are rounded up to steps of this ratio. */
 const STEP = 1.25;
 
 export class StructurePictures {
   private recorded = new Map<number, { doc: Doc; pic: Picture | null }>();
-  private bitmaps = new Map<string, HTMLCanvasElement>();
+  private bitmaps = new Map<string, { canvas: HTMLCanvasElement; used: number }>();
 
   constructor(private style: () => DocStyle) {}
 
@@ -59,16 +65,22 @@ export class StructurePictures {
     const got = this.bitmaps.get(key);
     if (got) {
       // used again: to the end of the queue
+      got.used = Date.now();
       this.bitmaps.delete(key);
       this.bitmaps.set(key, got);
-      return got;
+      return got.canvas;
     }
     if (!make) return null;
     const r = this.record(s);
     if (!r.pic) return null;
     const { canvas } = pictureCanvas(r.doc, r.pic, step * 72);
-    this.bitmaps.set(key, canvas);
-    if (this.bitmaps.size > KEEP) this.bitmaps.delete(this.bitmaps.keys().next().value as string);
+    const now = Date.now();
+    this.bitmaps.set(key, { canvas, used: now });
+    while (this.bitmaps.size > KEEP) {
+      const [oldest, v] = this.bitmaps.entries().next().value as [string, { used: number }];
+      if (now - v.used < RECENT && this.bitmaps.size <= KEEP * 3) break;
+      this.bitmaps.delete(oldest);
+    }
     return canvas;
   }
 

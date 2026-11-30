@@ -22,14 +22,15 @@ const ALIASES: Record<string, string> = {
 
 /** σ of a group: position "para" (or "p", the default), "meta" ("m") or "para-" ("p-", σp⁻). Null when unknown. */
 export function hammettSigma(group: string, position = 'para'): number | null {
-  const key = ALIASES[group.trim().replace(/[\s−–]/g, '').toUpperCase()] ?? ALIASES[group.trim()];
+  // (hyphens too: t-Bu is TBU)
+  const key = ALIASES[group.trim().replace(/[\s−–-]/g, '').toUpperCase()] ?? ALIASES[group.trim()];
   if (!key) return null;
-  if (key === 'H') return 0;
-  const row = SIGMA[key];
-  if (!row) return null;
   const p = position.trim().toLowerCase().replace(/[−–]/g, '-');
   const i = p === 'm' || p === 'meta' ? 0 : p === 'p-' || p === 'para-' || p === 'p minus' || p === 'para minus' ? 2 : p === 'p' || p === 'para' ? 1 : -1;
-  return i < 0 ? null : row[i as 0 | 1 | 2];
+  if (i < 0) return null;
+  if (key === 'H') return 0;
+  const row = SIGMA[key];
+  return row ? row[i as 0 | 1 | 2] : null;
 }
 
 export const CHEM_FUNCTIONS: Record<string, FnDef> = {

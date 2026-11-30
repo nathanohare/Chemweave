@@ -301,6 +301,21 @@ const lineStat = (f: (p: { xs: number[]; ys: number[]; slope: number; intercept:
   return f({ ...p, slope, intercept: my - slope * mx, sxx, syy, sxy });
 };
 
+/** AND (any = false) or OR (any = true) over the arguments: an error if any value is one, else whether none (AND) or some (OR) of them is as asked. */
+function allOrAny(args: Arg[], any: boolean): Value {
+  let seen = 0, hit = false;
+  for (const a of args) {
+    for (const v of isBlock(a) ? a.block.flat().filter((x) => typeof x === 'boolean' || typeof x === 'number' || isError(x)) : [a]) {
+      const b = toBool(v);
+      if (isError(b)) return b;
+      seen++;
+      if (any ? b : !b) hit = true;
+    }
+  }
+  if (!seen) return ERR.value('AND and OR need at least one TRUE or FALSE value');
+  return any ? hit : !hit;
+}
+
 const FUNCTIONS: Record<string, FnDef> = {
   SLOPE: { min: 2, max: 2, fn: lineStat((p) => p.slope) },
   INTERCEPT: { min: 2, max: 2, fn: lineStat((p) => p.intercept) },
@@ -339,7 +354,8 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       let n = 0;
       for (const a of args) {
-        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (v !== null && v !== '') n++; }
+        // (a formula's "" counts, as in Excel: the cell isn't empty)
+        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (v !== null) n++; }
         else if (a !== null) n++;
       }
       return n;
@@ -361,8 +377,8 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args, host) => {
       const k = toNumber(scalar(args[0]));
       if (isError(k)) return k;
-      const name = ({ 1: 'AVERAGE', 2: 'COUNT', 3: 'COUNTA', 4: 'MAX', 5: 'MIN', 6: 'PRODUCT', 7: 'STDEV', 8: 'STDEVP', 9: 'SUM', 10: 'VAR', 11: 'VARP' } as Record<number, string>)[Math.trunc(k) % 100];
-      if (!name) return ERR.value('SUBTOTAL calculates 1 to 11 (101 to 111)');
+      const name = ({ 1: 'AVERAGE', 2: 'COUNT', 3: 'COUNTA', 4: 'MAX', 5: 'MIN', 6: 'PRODUCT', 7: 'STDEV', 8: 'STDEVP', 9: 'SUM', 10: 'VAR', 11: 'VARP' } as Record<number, string>)[Math.trunc(k) > 100 ? Math.trunc(k) - 100 : Math.trunc(k)];
+      if (!name || Math.trunc(k) > 111) return ERR.value('SUBTOTAL calculates 1 to 11 (101 to 111)');
       // other subtotals in the block, and rows filtered out (any hidden row, for 101 to 111), are left out
       const hidden = Math.trunc(k) > 100;
       const skip = host.subtotalSkip;
@@ -424,7 +440,11 @@ const FUNCTIONS: Record<string, FnDef> = {
       const n = Math.trunc(a), k = Math.trunc(b);
       if (n < 0 || k < 0 || k > n) return ERR.num('COMBIN needs 0 ≤ number_chosen ≤ number');
       let c = 1;
-      for (let i = 1; i <= Math.min(k, n - k); i++) c = (c * (n - Math.min(k, n - k) + i)) / i;
+      for (let i = 1; i <= Math.min(k, n - k); i++) {
+        c = (c * (n - Math.min(k, n - k) + i)) / i;
+        // each step only makes it bigger: once it is too big to hold there is no point going on (COMBIN(1E15, 5E14) would run 5E14 times)
+        if (!Number.isFinite(c)) break;
+      }
       if (!Number.isFinite(c)) return ERR.num();
       return c < 2 ** 53 ? Math.round(c) : c;
     },
@@ -456,27 +476,15 @@ const FUNCTIONS: Record<string, FnDef> = {
     },
   },
   PI: { min: 0, max: 0, fn: () => Math.PI },
+  // (every value is looked at, so an error anywhere gives the error, as in Excel; AND(FALSE, 1/0) is #DIV/0!. With no
+  // logical value at all, in cells or typed in, there is nothing to decide and the answer is #VALUE!.)
   AND: {
     min: 1, max: 255,
-    fn: (args) => {
-      for (const a of args) for (const v of isBlock(a) ? a.block.flat().filter((x) => typeof x === 'boolean' || typeof x === 'number' || isError(x)) : [a]) {
-        const b = toBool(v);
-        if (isError(b)) return b;
-        if (!b) return false;
-      }
-      return true;
-    },
+    fn: (args) => allOrAny(args, false),
   },
   OR: {
     min: 1, max: 255,
-    fn: (args) => {
-      for (const a of args) for (const v of isBlock(a) ? a.block.flat().filter((x) => typeof x === 'boolean' || typeof x === 'number' || isError(x)) : [a]) {
-        const b = toBool(v);
-        if (isError(b)) return b;
-        if (b) return true;
-      }
-      return false;
-    },
+    fn: (args) => allOrAny(args, true),
   },
   NOT: { min: 1, max: 1, fn: (args) => { const b = toBool(scalar(args[0])); return isError(b) ? b : !b; } },
   CONCATENATE: {
@@ -867,7 +875,8 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     // text in a single cell that is named is left out of a sum, as in a range (only typed text is read as a number)
     if (BY_REFERENCE.has(name) && a.t === 'ref' && a.v.kind === 'cell' && !isBlock(v) && !isError(v)) return { block: [[v]], h: 1, w: 1 } as Block;
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
-    if ((i === 0 || i === 2) && RANGE_FIRST.has(name) && a.t === 'ref' && a.v.kind === 'cell' && !a.v.broken && !isBlock(v) && !isError(v)) {
+    // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
+    if ((i === 0 || i === 2) && RANGE_FIRST.has(name) && a.t === 'ref' && a.v.kind === 'cell' && !a.v.broken && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: a.v.a.row, c: a.v.a.col }, ...(a.v.sheet !== undefined ? { sheet: a.v.sheet } : {}) } as Block;
     }
     return v;

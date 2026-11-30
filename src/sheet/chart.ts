@@ -545,7 +545,9 @@ export function niceTicks(lo: number, hi: number, want = 5, step?: number): { mi
 
 /** Ticks for a log axis: the powers of ten covering the range. */
 export function logTicks(lo: number, hi: number): { min: number; max: number; ticks: number[] } {
-  const a = Math.floor(Math.log10(Math.max(lo, 1e-300))), b = Math.ceil(Math.log10(Math.max(hi, 1e-300)));
+  // (a cell can hold Infinity, whose power of ten is no place to stop: the powers a number can hold, 1e-300 to 1e308, are all there are)
+  const power = (x: number) => (Number.isNaN(x) ? 0 : Math.max(-300, Math.min(308, x)));
+  const a = power(Math.floor(Math.log10(Math.max(lo, 1e-300)))), b = power(Math.ceil(Math.log10(Math.max(hi, 1e-300))));
   const ticks: number[] = [];
   for (let e = a; e <= Math.max(b, a + 1); e++) ticks.push(Math.pow(10, e));
   return { min: ticks[0], max: ticks[ticks.length - 1], ticks };

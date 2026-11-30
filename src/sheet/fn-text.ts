@@ -1,10 +1,10 @@
 // Text functions as Excel has them: LEFT, RIGHT, MID, FIND, SEARCH, SUBSTITUTE, REPLACE, TEXT,
 // VALUE, CONCAT, TEXTJOIN and TEXTSPLIT.
 
-import { Arg, FnDef, array, flat, numArg, omitted, optBool, optNumber, scalar, textArg } from './args';
+import { Arg, FnDef, MAX_ARRAY, array, flat, numArg, omitted, optBool, optNumber, scalar, textArg } from './args';
 import { wildcardRegex } from './fn-criteria';
 import { formatValue } from './numfmt';
-import { ERR, Value, isError, toNumber, toText } from './values';
+import { CellError, ERR, Value, isError, maxOf, toNumber, toText } from './values';
 
 /** Excel's longest text in a cell. */
 const MAX_TEXT = 32767;
@@ -62,9 +62,13 @@ function textValue(v: Value): Value {
 }
 
 /** TEXTSPLIT's delimiters: one text or a block of them. */
-function delimiters(a: Arg): string[] | null {
+function delimiters(a: Arg): string[] | null | CellError {
   if (a === '' || a === null) return null;
-  const out = flat(a).map((v) => (v === null ? '' : String(v))).filter((d) => d !== '');
+  const all = flat(a);
+  // an error given as a delimiter is the answer, not text to split at
+  const bad = all.find(isError);
+  if (bad) return bad;
+  const out = all.map((v) => (v === null ? '' : String(v))).filter((d) => d !== '');
   return out.length ? out : null;
 }
 
@@ -193,6 +197,8 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
       const s = textArg(args, 0);
       if (isError(s)) return s;
       const colD = delimiters(args[1]), rowD = args.length > 2 ? delimiters(args[2]) : null;
+      if (isError(colD)) return colD;
+      if (isError(rowD)) return rowD;
       if (!colD && !rowD) return ERR.value('TEXTSPLIT needs a column or row delimiter');
       const skip = optBool(args, 3, false);
       if (isError(skip)) return skip;
@@ -203,7 +209,8 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
       let rows = splitOn(s, rowD, caseless).map((r) => splitOn(r, colD, caseless));
       if (skip) rows = rows.map((r) => r.filter((x) => x !== '')).filter((r) => r.length);
       if (!rows.length) return ERR.value('Nothing is left after splitting');
-      const w = Math.max(...rows.map((r) => r.length));
+      const w = maxOf(rows.map((r) => r.length), 1);
+      if (rows.length * w > MAX_ARRAY) return ERR.num('The answer would be too large');
       return array(rows.map((r) => [...r, ...new Array<Value>(w - r.length).fill(pad)]));
     },
   },

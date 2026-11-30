@@ -167,8 +167,16 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   });
   // dates and percentages show as such
   t.types.forEach((k, j) => {
-    if (k !== 'date' && k !== 'percent') return;
     if (!t.rows.length) return;
+    if (k !== 'date' && k !== 'percent') {
+      // a column that was a date (or a percentage) and is no longer one shows 42 as 42, not as a date: the
+      // format a load gave it goes, a format chosen by hand stays
+      for (let r = R.r1 + 1; r <= dataEnd; r++) {
+        const f = s.cell(r, place[j])?.style?.numFmt;
+        if (f === DATE_FORMAT || f === PERCENT_FORMAT) s.patchStyle({ r1: r, c1: place[j], r2: r, c2: place[j] }, { numFmt: undefined });
+      }
+      return;
+    }
     s.patchStyle({ r1: R.r1 + 1, c1: place[j], r2: dataEnd, c2: place[j] }, { numFmt: k === 'date' ? DATE_FORMAT : PERCENT_FORMAT });
   });
   if (totals && totalsRow !== null) {
@@ -220,7 +228,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     s.setTables([...s.tables, table]);
     if (!s.filter) s.setFilter({ range: R, conditions: {} });
   }
-  return { table, cols: t.cols, errors };
+  return { table, cols, errors };
 }
 
 /** Column widths for a new load: wide enough for the header and the first rows' text, within reason. */

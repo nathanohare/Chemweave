@@ -103,6 +103,8 @@ export function writePivot(s: Sheet, pt: PivotTable): PivotTable | string {
   if (typeof rep === 'string') return rep;
   const R = reportRange(pt, rep);
   if (pt.last) s.clear(pt.last, 'all');
+  // cells the person agreed to cover (outside the last report) go too, so none of their old contents shows through a blank report cell
+  s.clear(R, 'all');
   // each cell's look: the styles that cover it, in order
   const looks = new Map<number, CellStyle>();
   for (const st of rep.styles) {

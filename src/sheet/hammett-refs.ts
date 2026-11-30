@@ -48,6 +48,13 @@ export interface RefMarks {
   centre: { x: number; y: number };
 }
 
+/** Is a six-membered ring (atom ids in order round it) drawn as benzene: all aromatic bonds, or single and double ones in turn? (Cyclohexane isn't, and HAMMETT turns it away.) */
+function isBenzeneRing(doc: Doc, ring: number[]): boolean {
+  const orders = ring.map((id, j) => doc.bondBetween(id, ring[(j + 1) % ring.length])?.order);
+  if (orders.every((o) => o === 1.5)) return true;
+  return orders.every((o, j) => (o === 1 || o === 2) && o !== orders[(j + 1) % orders.length]);
+}
+
 /**
  * The first attachment point the reference picks out, with the o, m and p places of the
  * benzene ring it sits on. Null when there's no such point or it isn't on a six-carbon ring.
@@ -63,6 +70,7 @@ export function refMarks(doc: Doc, ref: string): RefMarks | null {
       if (ring.length !== 6 || !ring.includes(start.id)) continue;
       const atoms = ring.map((id) => doc.atoms.get(id)!);
       if (atoms.some((a) => a.z !== 6 || a.attach || a.label)) continue;
+      if (!isBenzeneRing(doc, ring)) continue;
       const i = ring.indexOf(start.id);
       const centre = { x: atoms.reduce((s, a) => s + a.x, 0) / 6, y: atoms.reduce((s, a) => s + a.y, 0) / 6 };
       const places = atoms.flatMap((a, j) => {

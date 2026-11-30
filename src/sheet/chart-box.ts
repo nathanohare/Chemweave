@@ -169,6 +169,8 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     const col = (s: string) => [...s.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
     const c1 = col(m[3]), r1 = Number(m[4]) - 1;
     const c2 = m[5] ? col(m[5]) : c1, r2 = m[6] ? Number(m[6]) - 1 : r1;
+    // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
+    if (r1 < 0 || c1 < 0 || r2 < r1 || c2 < c1 || r2 >= MAX_ROWS || c2 >= MAX_COLS) continue;
     const down = c1 === c2;
     values.forEach((v, k) => {
       const r = down ? r1 + k : r1, c = down ? c1 : c1 + k;

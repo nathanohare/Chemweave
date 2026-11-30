@@ -203,6 +203,8 @@ export interface IsotopePeak {
   mz: number;
   /** Height relative to the tallest peak, in % (the tallest is 100). */
   rel: number;
+  /** Mass units above the lightest isotopologue (0 is M, whether or not that peak is tall enough to be kept). */
+  k?: number;
 }
 
 /** Patterns already worked out (the Analysis panel asks again on every change). */
@@ -242,7 +244,7 @@ function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] |
   for (let k = 0; k < d.p.length; k++) {
     if (!d.p[k]) continue;
     const m = d.pm[k] / d.p[k];
-    out.push({ mz: (m - z * ELECTRON) / Math.abs(z), rel: (100 * d.p[k]) / max });
+    out.push({ mz: (m - z * ELECTRON) / Math.abs(z), rel: (100 * d.p[k]) / max, k });
   }
   return out;
 }

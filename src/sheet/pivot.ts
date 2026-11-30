@@ -70,6 +70,10 @@ export interface PivotTable {
   last?: Range;
 }
 
+/** The items hidden in a field (a field named like an object method, toString, has none unless it was set). */
+export const hiddenItems = (pt: Pick<PivotTable, 'hidden'>, field: string): string[] =>
+  (Object.prototype.hasOwnProperty.call(pt.hidden, field) ? pt.hidden[field] : undefined) ?? [];
+
 let nextId = 1;
 export const newPivotId = (): number => nextId++;
 export const seenPivotId = (id: number): void => { if (id >= nextId) nextId = id + 1; };
@@ -334,7 +338,7 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
   let top = 0;
   for (const f of pt.filters) {
     const items = fieldItems(src, f);
-    const hid = new Set(pt.hidden[f] ?? []);
+    const hid = new Set(hiddenItems(pt, f));
     const shown = items.filter((x) => !hid.has(x.text));
     put(top, 0, f);
     put(top, 1, !hid.size ? '(All)' : shown.length === 1 ? shown[0].text : '(Multiple Items)');

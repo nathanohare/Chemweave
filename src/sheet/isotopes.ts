@@ -89,10 +89,11 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
     kept.set(key, list);
   }
   if (!list) return ERR.value('This structure has an element the isotope pattern doesn\'t know');
-  // place each peak at its nominal offset from the first (z = 2: half a unit of m/z apart)
+  // place each peak at its nominal offset from the lightest isotopologue, M (z = 2: half a unit of m/z apart);
+  // for a very large molecule that one is too small to be kept, and the first peak left is then M+1 or more
   const peaks: (IsotopePeak | undefined)[] = [];
-  const first = list[0]?.mz ?? 0;
-  for (const p of list) peaks[Math.round((p.mz - first) * Math.abs(adduct.z))] = p;
+  const first = list[0];
+  for (const p of list) peaks[p.k ?? Math.round((p.mz - (first?.mz ?? 0)) * Math.abs(adduct.z))] = p;
   return { peaks, adduct };
 }
 
@@ -107,8 +108,8 @@ export function isotopeValue(name: string, src: IsotopeSource, adductText: strin
 }
 
 /**
- * The peaks worth listing, by nominal offset: those at least `min` % of the tallest, and every peak
- * between them (so a list of M, M+1, M+2… has no gaps).
+ * The peaks worth listing, by nominal offset: M, and on to the last one at least `min` % of the tallest
+ * (so a list of M, M+1, M+2… has no gaps, and always starts at M).
  */
 export function listedPeaks(src: IsotopeSource, adductText: string, min = 0.5): number[] | CellError {
   const got = ionPeaks(src, adductText);
