@@ -2,7 +2,8 @@ name: ChemDraw library check
 
 # Our CDX and CDXML, read by Revvity's own ChemDraw file-format library (BSD 3-Clause), on pull
 # requests that change the readers and writers or what they use (src/io, src/text, src/chem, the
-# model), the sampler they are checked with, or this check (tests/revvity-oracle.test.ts;
+# model), the sampler they are checked with, the library's licence check (scripts/license-headers.mjs,
+# THIRD-PARTY-NOTICES.md), or this check (tests/revvity-oracle.test.ts;
 # docs/developers.md, "Checking against ChemDraw's own library"); and every Monday, for what the
 # paths miss. Other pull requests skip it. The library is downloaded and built here, never kept in
 # the repository; the build is cached until scripts/revvity-oracle/ changes.
@@ -17,6 +18,8 @@ on:
       - 'tests/cdxml-sampler.ts'
       - 'tests/revvity-oracle*.ts'
       - 'scripts/revvity-oracle/**'
+      - 'scripts/license-headers.mjs'
+      - 'THIRD-PARTY-NOTICES.md'
       - '.github/workflows/chemdraw-library.yml'
   schedule:
     - cron: '17 6 * * 1'
@@ -51,6 +54,9 @@ jobs:
           path: .cache/revvity-chemdraw
           key: revvity-chemdraw-${{ runner.os }}-${{ hashFiles('scripts/revvity-oracle/**') }}
       - run: node scripts/retry.mjs -- node scripts/revvity-oracle/build.mjs --fetch
+      # every file of the library we build carries the licence THIRD-PARTY-NOTICES.md gives it, or
+      # is listed in the script and named there (standing rule R9)
+      - run: node scripts/license-headers.mjs --required
       - run: node scripts/revvity-oracle/build.mjs
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6

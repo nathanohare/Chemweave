@@ -1,0 +1,1 @@
+Fixed: Files: a polymer bracket's repeat pattern and flip type are saved in .cdx files in the two bytes ChemDraw's own file code writes for them, and .cdx files Chemweave saved before still open with them.
