@@ -8,8 +8,8 @@ import { readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
-import { toMolfile } from '../chem/molfile';
-import { chemFormatOf, readScene, sceneToDoc } from './chem-formats';
+import { smilesMolfile } from '../chem/molfile';
+import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-formats';
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvg } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
@@ -156,7 +156,8 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
-    case 'mol': return d.atoms.size ? toMolfile(d, d.atoms.keys(), it.name, { species: allSpecies(d) }).molblock : null;
+    // (as Save As MOL writes it)
+    case 'mol': return d.atoms.size ? molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) }).molblock : null;
     case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
       const inside = keep ? own() : null;
       return inside ? svgWithDrawing(pictureSvg(p), inside) : pictureSvg(p); }
@@ -175,7 +176,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
   if (!d.atoms.size) return null;
-  const { molblock, unknownLabels } = toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d) });
+  const { molblock, unknownLabels } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
   if (unknownLabels.length) return null;
   const smi = await deps.molToSmiles(molblock).catch(() => null);
   return smi ? `${smi}\t${it.name}` : null;

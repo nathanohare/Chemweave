@@ -61,6 +61,11 @@ export interface MolfileOptions {
   aliases?: boolean;
   /** Write a V3000 molfile (otherwise V2000). */
   v3000?: boolean;
+  /**
+   * Write the drawn enhanced stereo (abs, and, or groups) for the chemistry engine too, as V3000
+   * collections, so a SMILES made from it keeps them as CXSMILES (`files` always writes them).
+   */
+  enhanced?: boolean;
   /** Write each attachment point's kind as its "*" atom's isotope (src/chem/attach-codes.ts), for Hammett's reference position. */
   attachKinds?: boolean;
   /**
@@ -98,7 +103,16 @@ export interface MAtom {
  * down, 4 either, 3 cis or trans). Types 9 (coordination, from the donor) and 10 (hydrogen bond)
  * exist only in V3000.
  */
-export interface MBond { a: number; b: number; order: number; stereo: number }
+export interface MBond {
+  a: number; b: number; order: number; stereo: number;
+  /**
+   * A multicentre bond (V3000 only): `a` is a "*" atom standing for these atoms (counted from 0)
+   * together, ENDPTS=; with `attach` 'ALL' a hapto bond to all of them (η⁵-Cp), with 'ANY' a
+   * variable attachment to one of them (BIOVIA CTfile Formats, V3000 bond block, ATTACH=).
+   */
+  endpts?: number[];
+  attach?: 'ALL' | 'ANY';
+}
 
 /** A superatom (abbreviation) S-group: its atoms (counted from 0, the first the one bonded to the rest) and its label. */
 export interface MSgroup { atoms: number[]; label: string }
@@ -117,6 +131,7 @@ export function needsV3000(atoms: MAtom[], bonds: MBond[]): string | null {
   if (bonds.some((b) => b.order === 9)) why.push('coordination (dative) bonds');
   if (bonds.some((b) => b.order === 10)) why.push('hydrogen bonds');
   if (atoms.some((a) => a.enh && a.enh.type !== 'abs')) why.push('and/or stereo groups');
+  if (bonds.some((b) => b.endpts)) why.push('hapto (multicenter) or variable attachment bonds');
   return why.length ? why.join(' and ') : null;
 }
 
@@ -163,7 +178,8 @@ export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {})
   out.push('END ATOM');
   if (bonds.length) {
     out.push('BEGIN BOND');
-    bonds.forEach((b, i) => out.push([i + 1, b.order, b.a + 1, b.b + 1, ...(b.stereo === 1 ? ['CFG=1'] : b.stereo === 6 ? ['CFG=3'] : b.stereo === 4 || b.stereo === 3 ? ['CFG=2'] : [])].join(' ')));
+    bonds.forEach((b, i) => out.push([i + 1, b.order, b.a + 1, b.b + 1, ...(b.stereo === 1 ? ['CFG=1'] : b.stereo === 6 ? ['CFG=3'] : b.stereo === 4 || b.stereo === 3 ? ['CFG=2'] : []),
+      ...(b.endpts?.length ? [`ENDPTS=(${b.endpts.length} ${b.endpts.map((k) => k + 1).join(' ')})`, `ATTACH=${b.attach ?? 'ALL'}`] : [])].join(' ')));
     out.push('END BOND');
   }
   if (sgroups.length) {
@@ -299,6 +315,15 @@ export function shownValence(doc: Doc, id: number, label: string, z: number, cha
   return own + shown;
 }
 
+/**
+ * The molfile every SMILES export makes (Copy as SMILES, the command line's and MCP server's
+ * SMILES, a SMILES list): the engine's molfile with the atom-atom map numbers and the drawn and/or
+ * stereo groups, so the SMILES keeps them ([CH3:1], and CXSMILES |&1:…| from the engine).
+ */
+export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: MolfileOptions['species']): MolExport {
+  return toMolfile(doc, atomIds, '', { ...(species?.length ? { species } : {}), maps: true, enhanced: true });
+}
+
 /** Group 13 elements (B, Al, Ga, In, Tl), which the chemistry engine gives no fourth bond as a dative one. */
 const ATE = new Set([5, 13, 31, 49, 81]);
 
@@ -356,10 +381,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // engine: one of its carbons −1, the metal +1 (Cp⁻ Fe²⁺ Cp⁻ for ferrocene), so it reads as the
   // aromatic ring or allyl it is and the formula comes out right.
   const kekule = new Map<number, number>();
+  const hapticValence = new Set<number>();
   const centres = new Set(ids.flatMap((id) => [...(doc.centresOf.get(id) ?? [])]));
   for (const id of centres) {
     const c = doc.atoms.get(id);
-    if (!c?.multi || c.multi.length % 2 === 0 || !c.multi.every((m) => inSet.has(m))) continue;
+    // (a variable attachment says where a group may be, not a π-system bonded through its middle)
+    if (!c?.multi || c.variable || c.multi.length % 2 === 0 || !c.multi.every((m) => inSet.has(m))) continue;
     const metals = (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; }).filter((m) => inSet.has(m));
     if (!metals.length) continue;
     const members = new Set(c.multi);
@@ -369,11 +396,22 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // the anion: the carbon with no double bond (an end of an allyl, the CH of a Kekulé Cp)
     const anion = (ends.length ? ends : c.multi).find(plain);
     const at = anion !== undefined ? doc.atoms.get(anion)! : null;
-    if (!at || at.z !== 6 || at.label || at.charge || charged.has(anion!)) continue;
-    charged.set(anion!, -1);
-    charged.set(metals[0], (charged.get(metals[0]) ?? 0) + 1);
+    if (!at || at.z !== 6 || at.label || at.charge || charged.has(anion!) || hapticValence.has(anion!)) continue;
+    const ring15 = !ends.length && c.multi.every((m) => inner(m).every((b) => b.order === 1.5));
+    // A file shows the drawing as drawn, neutral and bonded through the hapto bond (the charges
+    // are the engine's only): a ring drawn with 1½ bonds keeps them, aromatic bonds (type 4), each
+    // carbon CH as every reader counts it; otherwise the carbon that is C⁻ to the engine is written
+    // with its valence, 3 (V3000 VAL=), so readers give it the hydrogens it has (CH of a Kekulé
+    // C5H5, CH2 of an allyl's end), not one more.
+    if (files) {
+      if (ring15) { for (const m of c.multi) for (const b of inner(m)) kekule.set(b.id, 4); continue; }
+      hapticValence.add(anion!);
+    } else {
+      charged.set(anion!, -1);
+      charged.set(metals[0], (charged.get(metals[0]) ?? 0) + 1);
+    }
     // a ring's 1½ bonds written out round from the anion: single, double, single… (C5H5⁻)
-    if (!ends.length && c.multi.every((m) => inner(m).every((b) => b.order === 1.5))) {
+    if (ring15) {
       let cur = anion!, prev = -1;
       for (let k = 0; k < members.size; k++) {
         const next = inner(cur).find((b) => (b.a1 === cur ? b.a2 : b.a1) !== prev && !kekule.has(b.id));
@@ -508,8 +546,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // an R group numbered as drawn (R1) is an R# atom with its number (BIOVIA CTfile: M  RGP, RGROUPS=)
       const rg = files && dummyLabel ? /^R(\d+)$/.exec(a.label!) : null;
       atoms.push({
-        sym: rg ? 'R#' : sym, x, y, charge: a.charge + (charged.get(id) ?? 0), iso, rad, ...(opts.maps && a.mapNo ? { map: a.mapNo } : {}),
-        ...(rg ? { rg: +rg[1] } : aliases && dummyLabel ? { alias: a.label! } : {}), ...(files && a.enhStereo ? { enh: a.enhStereo } : {}),
+        sym: rg ? 'R#' : sym, x, y, charge: a.charge + (charged.get(id) ?? 0), iso, rad, ...(opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(hapticValence.has(id) ? { val: 3 } : {}),
+        ...(rg ? { rg: +rg[1] } : aliases && dummyLabel ? { alias: a.label! } : {}), ...((files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}),
       });
       map.push(id);
       continue;
@@ -544,17 +582,35 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // written (V2000 vvv, V3000 VAL=; BIOVIA CTfile Formats), so the engine and every reader take
     // the count as shown ([N] in SMILES). Check Structure warns when that valence is unusual.
     const val = g.atoms.length === 1 ? shownValence(doc, id, a.label!, labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0), dative) : undefined;
+    // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
+    // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
+    const isOwn = g.atoms[0]?.z === labelZ(g, a.z);
+    const ownIso = isOwn && a.isotope && !g.atoms[0].iso ? a.isotope : 0;
+    const ownRad = isOwn ? (a.radical === 'singlet' ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0) : 0;
     g.atoms.forEach((ga, k) => {
       // (for the engine, spread expanded atoms a little so no two share a position)
       const ang = (k * 2.4);
       const r = k === 0 ? 0 : 0.35 + 0.05 * k;
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       if (sym === generic) genericAt.push([atoms.length, `${a.label}/${k}`]);
-      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0), iso: ga.iso ?? 0, ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && files && a.enhStereo ? { enh: a.enhStereo } : {}) });
+      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0), iso: k === 0 && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}) });
       map.push(k === 0 ? id : -1);
       if (g!.atoms.length > 1) inLabel.push(base + k);
     });
     for (const gb of g.bonds) bonds.push({ a: base + gb.a, b: base + gb.b, order: gb.order === 1.5 ? 4 : gb.order, stereo: 0 });
+  }
+  // For a file, each multicentre point whose atoms are all written (a ring's middle for a hapto
+  // bond, a variable attachment) is a "*" atom at its place, and its bonds multicentre bonds from it
+  // (BIOVIA CTfile Formats, V3000 bond block: ENDPTS= with ATTACH=ALL or ANY), so ferrocene stays
+  // one structure in the file. The chemistry engine leaves them out, as before.
+  const star = new Map<number, number>();
+  if (files) for (const cid of [...centres].sort((p, r) => p - r)) {
+    const c = doc.atoms.get(cid);
+    if (!c?.multi || c.multi.length < 2 || !c.multi.every((m) => attach.has(m))) continue;
+    if (!(doc.adj.get(cid) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return inSet.has(b.a1 === cid ? b.a2 : b.a1); })) continue;
+    star.set(cid, atoms.length);
+    atoms.push({ sym: '*', x: (c.x - first.x) / L, y: -(c.y - first.y) / L, charge: 0, iso: 0 });
+    map.push(cid);
   }
   for (const sp of opts.species ?? []) pushWritten(sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
   const seen = new Set<number>();
@@ -563,6 +619,17 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (seen.has(bid)) continue;
       seen.add(bid);
       const b = doc.bonds.get(bid)!;
+      const c = star.has(b.a1) ? b.a1 : star.has(b.a2) ? b.a2 : null;
+      if (c !== null) {
+        const other = c === b.a1 ? b.a2 : b.a1;
+        if (!inSet.has(other)) continue;
+        const ca = doc.atoms.get(c)!;
+        // (a hapto bond is the ring giving the metal its electrons: a coordination bond, type 9, from
+        // the "*" atom, as RDKit and Marvin write ferrocene; a variable attachment's bond is as drawn)
+        bonds.push({ a: star.get(c)!, b: attach.get(other)!, order: ca.variable ? (b.order === 2 ? 2 : b.order === 3 ? 3 : 1) : 9, stereo: 0,
+          endpts: ca.multi!.map((m) => attach.get(m)!), attach: ca.variable ? 'ANY' : 'ALL' });
+        continue;
+      }
       if (!inSet.has(b.a1) || !inSet.has(b.a2)) continue;
       // A dative bond joins two molecules that are each whole (the formula is the same), so the
       // engine gets none; a file keeps it as a coordination bond from the donor (a1), and a
@@ -585,7 +652,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sb = order === 1 && drawn.order === 1.5 ? { ...drawn, order: 1 } : drawn;
       const sense = stereoSense(sb);
       const from = sense ? stereoAnchor(doc, sb)! : sb.a1;
-      const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4 : 0;
+      // (a crossed double bond, E or Z not known, is "cis or trans", 3: BIOVIA CTfile Formats, V2000
+      // bond block; V3000 CFG=2. With 0 the coordinates would give it a geometry it hasn't got.)
+      const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4 : order === 2 && b.order === 2 && b.display === 'wavy' ? 3 : 0;
       const to = from === sb.a1 ? sb.a2 : sb.a1;
       bonds.push({ a: attach.get(from)!, b: attach.get(to)!, order, stereo });
     }
@@ -630,7 +699,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // unflagged structure.)
   const unflagged = (k: number) => map[k] >= 0 && !flagOf.has(map[k]) && !atoms[k].enh;
   const mixedAbs = files && hasAbs && bonds.some((b) => (b.stereo === 1 || b.stereo === 6) && unflagged(b.a)) ? 'structures with and without an Abs chiral flag' : null;
-  const because = opts.v3000 ? null : (files ? needsV3000(atoms, bonds) ?? flagGroups ?? mixedAbs : null) ?? big;
+  // (and/or groups asked for the engine, for a SMILES that keeps them: V3000 collections)
+  const groups = opts.enhanced && atoms.some((t) => t.enh && t.enh.type !== 'abs') ? 'and/or stereo groups' : null;
+  const because = opts.v3000 ? null : (files ? needsV3000(atoms, bonds) ?? flagGroups ?? mixedAbs : groups) ?? big;
   const v3 = !!(opts.v3000 || because);
   if (files && v3 && mixedAbs) {
     let nextAnd = 0;
@@ -744,7 +815,7 @@ function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: n
   order.forEach((old, i) => { to[old] = i; });
   const was = [...atoms], wasMap = [...map];
   order.forEach((old, i) => { atoms[i] = was[old]; map[i] = wasMap[old]; });
-  for (const b of bonds) { b.a = to[b.a]; b.b = to[b.b]; }
+  for (const b of bonds) { b.a = to[b.a]; b.b = to[b.b]; if (b.endpts) b.endpts = b.endpts.map((k) => to[k]); }
   for (let k = 0; k < inLabel.length; k++) inLabel[k] = to[inLabel[k]];
   for (const g of generic) g[0] = to[g[0]];
   for (const g of sgroups) g.atoms = g.atoms.map((k) => to[k]);

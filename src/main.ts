@@ -83,7 +83,7 @@ import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
-import { toMolfile } from './chem/molfile';
+import { smilesMolfile, toMolfile } from './chem/molfile';
 import { molfileOrSmiles } from './chem/text-molfile';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
@@ -315,7 +315,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, readScene, sceneToDoc } from './io/chem-formats';
+import { addMolfile, molfileToSave, readScene, sceneToDoc } from './io/chem-formats';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { StructurePictures } from './ui/structure-pictures';
@@ -4731,7 +4731,8 @@ async function nameToStructure(): Promise<void> {
 async function copySmiles(): Promise<void> {
   if (!chem.ready) { flash('The chemistry engine is still loading.'); return; }
   const { atoms, species } = chemistryInSelection();
-  const { molblock } = toMolfile(doc, atoms, '', { species });
+  // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)
+  const { molblock } = smilesMolfile(doc, atoms, species);
   let smiles = await chem.molToSmiles(molblock);
   if (!smiles) {
     // most often an atom with too many bonds: say which, and offer the SMILES as drawn
@@ -4788,6 +4789,11 @@ async function saveAiGuide(): Promise<void> {
   }
 }
 
+/** " (written as V3000, since …)" after a molfile copied or saved as V3000 although V2000 is usual; "" otherwise. */
+function v3000Note(because: string | undefined): string {
+  return because ? ` (written as V3000, since V2000 can't hold ${because})` : '';
+}
+
 function copyText(text: string, done: string): Promise<void> {
   return navigator.clipboard.writeText(text).then(() => flash(done), () => flash('Could not use the clipboard.'));
 }
@@ -4797,8 +4803,9 @@ function copyMolfile(): Promise<void> {
   const atoms = [...(loneAtomStructure() ?? (editor.sel.atoms.size ? editor.sel.atoms : doc.atoms.keys()))];
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length) { flash(WHY.copy); return Promise.resolve(); }
-  const { molblock } = toMolfile(doc, atoms);
-  return copyText(molblock, 'Copied as molfile text.');
+  // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
+  const { molblock, v3000Because } = molfileToSave(doc, atoms);
+  return copyText(molblock, `Copied as molfile text${v3000Note(v3000Because)}.`);
 }
 
 /** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
@@ -9122,7 +9129,8 @@ function labCalculator(): void {
 async function exportMolfile(): Promise<void> {
   const { atoms: ids, species } = chemistryInSelection();
   if (!ids.length && !species.length) { flash('There is no structure to export.'); return; }
-  const { molblock, unknownLabels } = toMolfile(doc, ids, '', { species });
+  // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
+  const { molblock, unknownLabels, v3000Because } = molfileToSave(doc, ids, '', { species });
   const target = await saveFileDialog(withExtension(ws.active.name, MOL.extension), MOL).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   try {
@@ -9131,8 +9139,8 @@ async function exportMolfile(): Promise<void> {
     await showError(`Could not save ${target.name}: ${String(e)}`);
     return;
   }
-  const left = unknownLabels.length ? ` (left out, not understood: ${unknownLabels.join(', ')})` : '';
-  flash(`Saved ${target.name}${left}`);
+  const left = unknownLabels.length ? ` (kept as text, not read as chemistry: ${unknownLabels.join(', ')})` : '';
+  flash(`Saved ${target.name}${left}${v3000Note(v3000Because)}`);
 }
 
 /**
@@ -9935,7 +9943,8 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'copy-mol': () => {
     const d = activeStructureDoc();
     if (!d) { flash('Select a cell with a structure in it.'); return; }
-    return copyText(toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d) }).molblock, 'Copied as molfile text.');
+    const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: allSpecies(d) });
+    return copyText(ex.molblock, `Copied as molfile text${v3000Note(ex.v3000Because)}.`);
   },
   'copy-cdxml': () => {
     const d = activeStructureDoc();
@@ -11568,7 +11577,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first (it gets a blue frame), then Copy as SMILES.'); return; }
     if (!chem.ready) { flash('The chemistry engine is still loading.'); return; }
-    const { molblock } = toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d) });
+    const { molblock } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
     const smiles = await chem.molToSmiles(molblock).catch(() => '');
     if (!smiles) { flash('Could not make SMILES for this drawing.'); return; }
     await copyText(smiles, 'Copied SMILES: ' + smiles);
@@ -11576,7 +11585,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'copy-mol': () => {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first, then Copy as Molfile Text.'); return; }
-    return copyText(toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d) }).molblock, 'Copied as molfile text.');
+    const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: allSpecies(d) });
+    return copyText(ex.molblock, `Copied as molfile text${v3000Note(ex.v3000Because)}.`);
   },
   'copy-cdxml': () => {
     const d = pickedFigureDoc();

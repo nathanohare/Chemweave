@@ -1,0 +1,6 @@
+Fixed: Files: a crossed double bond (E or Z not known) is saved in molfiles, SD, RXN and Ketcher files as "cis or trans", and opens again crossed, rather than as a plain double bond whose geometry the drawing seemed to give.
+Fixed: Files: an atom with a typed label (such as CH2) keeps its isotope and its radical in molfiles and in the SMILES and formulas worked out from it.
+Fixed: Files: ferrocene and other hapto (η) complexes are saved in molfiles, SD and RXN files with their hapto bonds (as V3000 multicenter bonds), so the metal stays bonded to its rings, and open again that way; a variable attachment point is saved the same way.
+Fixed: Canvas: a variable attachment point over an odd number of ring atoms no longer gives the ring and its group made-up charges in formulas, SMILES and saved files.
+Fixed: Copy and paste: Copy as Molfile, Export Molfile and converting a folder to molfiles write what File ▸ Save As MOL writes, keeping labels, dative and hapto bonds, enhanced stereo and the chiral flag.
+Fixed: Copy and paste: Copy as SMILES, SMILES lists and the command line's and AI assistants' SMILES keep atom-atom map numbers and and/or stereo groups (written as CXSMILES, such as |&1:1| for a racemic center).

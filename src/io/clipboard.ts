@@ -41,7 +41,7 @@ import { imageSize, fromDataUrl } from '../render/images';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { stepMembers } from '../chem/species';
-import { toMolfile } from '../chem/molfile';
+import { smilesMolfile } from '../chem/molfile';
 import { writeMolFile } from './chem-formats';
 
 /** Our own clipboard format: the drawing as CDXML text. */
@@ -489,7 +489,7 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
     const parts: Record<'reactants' | 'agents' | 'products', string[]> = { reactants: [], agents: [], products: [] };
     for (const w of stepMembers(part, step.roles, items, m)) {
       if (w.role === 'Conditions') continue;
-      const ex = toMolfile(part, new Set(w.atoms), '', { species: w.species });
+      const ex = smilesMolfile(part, new Set(w.atoms), w.species);
       if (ex.generic.length) return null;
       const sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim();
       if (!sm) return null;
@@ -507,7 +507,7 @@ async function structureSmiles(part: Doc): Promise<string | null> {
   try {
     const rxn = await reactionSmilesOf(part).catch(() => null);
     if (rxn) return rxn;
-    const ex = toMolfile(part, part.atoms.keys(), '');
+    const ex = smilesMolfile(part, part.atoms.keys());
     return ex.generic.length ? null : (await smilesMaker(ex.molblock))?.trim() || null;
   } catch {
     return null;

@@ -276,7 +276,7 @@ describe('F315: Name to Structure skips a text box deleted during its lookup', (
 describe('F316: Copy as Molfile Text on an empty drawing says why instead of copying an empty molfile', () => {
   it('checks for atoms before copying', () => {
     const b = body('copyMolfile');
-    expect(b.indexOf('if (!atoms.length) { flash(WHY.copy);')).toBeLessThan(b.indexOf('toMolfile('));
+    expect(b.indexOf('if (!atoms.length) { flash(WHY.copy);')).toBeLessThan(b.indexOf('molfileToSave('));
   });
 });
 

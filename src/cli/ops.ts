@@ -10,7 +10,7 @@ import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList } from '../io/batch-convert';
-import { toMolfile } from '../chem/molfile';
+import { smilesMolfile } from '../chem/molfile';
 import { recordPicture, pictureSvg, pictureEmf } from '../render/picture';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName } from '../chem/names';
@@ -336,7 +336,8 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : doc.fragments();
   const out: StructureInfo[] = [];
   for (const ids of sets) {
-    const ex = toMolfile(doc, ids, '');
+    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)
+    const ex = smilesMolfile(doc, ids);
     const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
     const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r || r.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r?.error ?? 'Could not read this structure.' }); continue; }
