@@ -57,6 +57,7 @@ Chemweave older than 0.1.257 (**Help ▸ About Chemweave**) keeps projects as fo
 **1. Ask the chemist first** (only what you can't find out yourself):
 - Where are the sources, and which one wins when two disagree?
 - Is there a project file already? Is it closed?
+- If there is no earlier `.chemsi` file with the required fields set up: which fields are required, and which NMR nuclei (for example 1H, 13C, 19F)? Ask before building anything. Every required field goes on every compound, even when no source has data for it, so the chemist can fill it in later.
 - What are the compound IDs (from the manuscript, if there is one)?
 - How should sections be divided and ordered?
 - Are the structures authoritative in the ChemDraw files, and is stereochemistry assigned?
@@ -91,7 +92,7 @@ Where to put them:
 - **Text** (procedures, section text, captions, peak reports, table cells, footnotes): the marker itself, in place. Chemweave ignores text in square brackets when it counts NMR peaks.
 - **Boxes** (every other field, `name` and `ee` too): leave what is missing or conflicting **empty** (`""`) and use a flag; "[MISSING]" in a yield prints as "[MISSING]%". Fill the parts that are certain. Something doubtful but present is copied as written, with a [CHECK] flag.
 - **When values hang together** (a percent and the mass it came from), and they conflict, leave them all empty and give both sets in the flag. A conflict about one value leaves the others (HPLC conditions) filled.
-- **What counts as missing:** the fields the section requires (`default_fields`; for a new project propose the example's list, and ask), 1H and 13C NMR (and their spectra) for each new compound, 19F for a fluorinated one, anything the source mentions without giving, and the missing part of a value that is there (a rotation's temperature, the HRMS ionization). Not a melting point or IR that no source speaks of.
+- **What counts as missing:** every field the section requires (`default_fields`, or the list the chemist gave in step 1); the NMR nuclei the chemist named (by default 1H and 13C, plus 19F for a fluorinated compound); anything the source mentions without giving; and the missing part of a value that is there (a rotation's temperature, the HRMS ionization). It does not include a melting point or IR that no source mentions. A missing required field is never left out, and never left empty without a flag: write it in its missing form (an empty box, a marker entry in `nmr`, `[]` in `spectra` or `files`; see [Fields](#fields)) and flag it.
 - **Text markers and flags:** a marker in a compound's field also gets a flag, because only flags are counted on the Dashboard. Elsewhere (general procedures, sections, tables, the front matter) the marker is enough: flags there are kept in a file of Chemweave's own, which you don't write.
 - **Values you calculate** may be in flags and Notes, to explain them; never in a field unless the chemist agrees.
 - **References:** copy what there is, leave the rest empty, and report it. Nothing goes in `note`: it prints.
@@ -470,16 +471,20 @@ A second compound, with gaps, a custom field and flags:
     "scale": {"value": "1.00", "unit": "mmol"},
     "yield": {"percent": "", "mass": "", "mass_unit": "mg", "note": ""},
     "physical_state": {"text": ""},
-    "nmr": [],
+    "nmr": [
+      {"id": "r-1b2c3d4e", "nucleus": "1H", "label": "", "text": "[MISSING: 1H NMR peak list]"},
+      {"id": "r-2c3d4e5f", "nucleus": "13C", "label": "", "text": "[MISSING: 13C NMR peak list]"},
+      {"id": "r-3d4e5f6a", "nucleus": "19F", "label": "", "text": "[MISSING: 19F NMR peak list]"}
+    ],
     "hrms": {"ionization": "", "adduct": "", "found": "", "species": "", "formula": ""},
     "spectra": []
   },
   "flags": {
     "yield": {"comment": "[CONFLICT: 57% (draft table) vs 68% (notebook)]", "by": "AI import", "at": "2026-01-15T09:30:00"},
     "physical_state": {"comment": "[MISSING: physical state]", "by": "AI import", "at": "2026-01-15T09:30:00"},
-    "nmr": {"comment": "[MISSING: 1H, 13C and 19F NMR] no file for this compound", "by": "AI import", "at": "2026-01-15T09:30:00"},
+    "nmr": {"comment": "[MISSING: 1H, 13C and 19F NMR peak lists] no file for this compound", "by": "AI import", "at": "2026-01-15T09:30:00"},
     "hrms": {"comment": "[MISSING: HRMS] the line printed is only calculated", "by": "AI import", "at": "2026-01-15T09:30:00"},
-    "spectra": {"comment": "[MISSING: spectra]", "by": "AI import", "at": "2026-01-15T09:30:00"}
+    "spectra": {"comment": "[MISSING: 1H, 13C and 19F spectra]", "by": "AI import", "at": "2026-01-15T09:30:00"}
   }
 }
 ```
@@ -487,7 +492,7 @@ A second compound, with gaps, a custom field and flags:
 **File:** `sections/s-1a2b3c4d_compounds/compounds/c-6f7a8b9c_fluoro/custom_data_flags.txt`
 
 ```text
-[CONFLICT: yield 57% (draft table) vs 68% (notebook)] [MISSING: 1H, 13C and 19F NMR]
+[CONFLICT: yield 57% (draft table) vs 68% (notebook)] [MISSING: 1H, 13C and 19F NMR peak lists]
 ```
 
 **File:** `sections/s-1a2b3c4d_compounds/compounds/c-6f7a8b9c_fluoro/structure.mol`
@@ -528,7 +533,7 @@ M  END
 {"id": "s-2a3b4c5d", "type": "spectra", "name": "Spectra", "defaults": {"per_page": 2}}
 ```
 
-This project opens with no reading problems and one warning that it should have: compound 2b has fluorine but no 19F data.
+This project opens with no reading problems and three warnings that it should have: compound 2b has an NMR entry for 1H, 13C and 19F (each a marker, since it has no data) but no spectrum of any of them. Its marker entries stop the missing-nucleus warning for the fluorine, so the flags on `nmr` and `spectra` are what keep the gaps on the Dashboard's list.
 
 ### Fields
 
@@ -559,6 +564,8 @@ This project opens with no reading problems and one warning that it should have:
 | `si_text` | none; `si_text.txt` replaces all the generated text |
 | `private_files` | list of `{"file", "kind", "note"}` in `private/`, never printed; kind `file` or `folder` |
 | `notes` | none; `notes.txt`, never printed |
+
+**List fields** (`nmr`, `spectra`, `files`) show a missing item differently. `nmr` gets a marker entry for each missing nucleus (see [NMR](#nmr)). `spectra` and `files` entries must point to a real file, so a required `spectra` field with nothing to attach stays `[]` with a flag that names what is missing, for example `[MISSING: 1H and 13C spectra]`. Never add an entry without a file.
 
 A custom field is `{"key": "custom_purity", "custom": {"label": "Purity", "type": "short_text"}}`. Types and values: `short_text` → `{"text"}`; `number_unit` → `{"value", "unit"}`; `long_text` → `<key>.txt`; `file` → as `files`.
 
@@ -593,7 +600,7 @@ Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min
 Processing raw NMR data is not part of this guide; chemists do that themselves.
 
 - **Peak reports:** copy the existing text (from MestReNova or the draft) into `nmr[].text`, starting "1H NMR (400 MHz, CDCl3) δ …". Plain text; Chemweave formats it. Keep the digits. Use one entry per spectrum, with the right `nucleus`.
-- A nucleus the source names, or has a spectrum of, without a peak list: an entry with the text `[MISSING: 13C NMR peak list]` and a flag. (The Dashboard then counts the field as filled, and the warning for a missing nucleus goes away, so the flag is what keeps it on the list.) A nucleus no source mentions: no entry; flag the field if it is needed. Don't read peaks off a picture.
+- **A required nucleus with no peak list in the sources** (and any other nucleus a source names, or has a spectrum of, without one): write an entry whose text is the marker, and flag the `nmr` field: `{"id": "r-1b2c3d4e", "nucleus": "1H", "label": "", "text": "[MISSING: 1H NMR peak list]"}`, with a new `r-` id like any other. The required nuclei are the ones the chemist named in step 1; by default 1H and 13C, plus 19F for a fluorinated compound. Chemweave itself gives every compound it makes an empty 1H and a 13C entry, so the editor shows a box for each; **never write `"nmr": []` for a compound that needs NMR data**, or the editor shows no box at all. (The Dashboard counts a field with a marker entry as filled, and the warning for a missing nucleus goes away, so the flag is what keeps it on the list.) A nucleus that is not required and that no source mentions: no entry. Don't read peaks off a picture.
 - **Spectra:** PDFs or pictures in `spectra/`; `type` is 1H, 13C, 19F, 31P, 11B, `Other NMR`, `2D NMR`, `HPLC/SFC`, `IR` or `Other`. Leave `title` empty for the automatic header.
 - Keep `.mnova` files and raw data in `private/`.
 - Check that a spectrum belongs to the compound: solvent, nucleus, frequency, sample name inside the file. Files get copied and renamed; of identical files under two names, attach only the one that fits its sample name, and put a [CHECK] flag on the other compound's `spectra`.
@@ -681,6 +688,7 @@ NUCLEI = "1H 13C 19F 31P 11B 15N 29Si 2H 77Se 119Sn 195Pt".split()
 TYPES = NUCLEI[:5] + ["Other NMR", "2D NMR", "HPLC/SFC", "IR", "Other"]
 ADDUCTS = ["[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M]+•", "[M\u2212H]\u2212", "[M+Cl]\u2212", "[M+HCOO]\u2212"]
 gps, secs, comps, pages = {}, {}, {}, {}
+needs_nmr = set()                           # compounds in a section that requires nmr
 def objects(folder, figs, body, where):
     for kind, i in re.findall(r"^(?:!align\{\w+\}\s*)?!(table|figure)\{([^{}]*)\}", body, re.M):
         if kind == "figure":
@@ -725,7 +733,9 @@ def section(d):
             if not os.path.exists(p): continue
             j = js(p); i = j.get("id"); own(i, rel(p), pre); here[i] = j
             if os.path.basename(c).split("_")[0] != i: E(f"{rel(c)}: the folder's id isn't {i}")
-            if pre == "c": comps[i] = (c, j)
+            if pre == "c":
+                comps[i] = (c, j)
+                if any(f.get("key") == "nmr" and f.get("required") for f in objs(s.get("default_fields"))): needs_nmr.add(i)
     order = [tx(i) for i in lst(s.get("compound_order"))]
     inscheme = {tx(x) for h in here.values() for x in lst(h.get("children"))}
     for i in order:
@@ -797,6 +807,8 @@ def compound(c, j):
         if not f.endswith(".txt") or f == "notes.txt": continue
         texts.append((w + "/" + f, rd(os.path.join(c, f))))
         if f[:-4] not in keys: N(f"{w}: {f} isn't in fields, so it won't print")
+    if "nmr" in keys and not objs(v.get("nmr")) and j.get("id") in needs_nmr:
+        N(f"{w}: nmr is an empty list, but its section requires NMR; write a [MISSING: 1H NMR peak list] entry for each nucleus and flag nmr")
     nmr_ids = [tx(x.get("id")) for x in objs(v.get("nmr"))]
     if len(nmr_ids) != len(set(nmr_ids)): E(f"{w}: two NMR reports share an id")
     for x in objs(v.get("nmr")):
