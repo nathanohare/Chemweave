@@ -91,7 +91,27 @@ export function bookFromText(text: string, sheetName: string, sep: ',' | '\t' | 
 
 /** A sheet as CSV: each cell as it shows (structures as SMILES). */
 export function csvText(s: Sheet): string {
-  return toDelimited(sheetRows(s), ',');
+  const rows = sheetRows(s).map((line, r) => line.map((f, c) => (formulaLike(s, r, c, f) ? `'${f}` : f)));
+  return toDelimited(rows, ',', (f) => f.startsWith("'") && FORMULA_START.test(f.slice(1)));
+}
+
+/** A field another program reading the CSV would take for a formula (OWASP, CSV Injection). */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+/** A number as a number format writes it, with a sign and perhaps a unit (-5, +1.5E+03, -12.5%, -78 °C). */
+const SIGNED_NUMBER = /^[+-][\d.,]*\d[\d.,]*(?:E[+-]?\d+)?%?(?: [\p{L}°µ%/]+)*$/u;
+
+/**
+ * Does this field need an apostrophe before it, so that Excel and other spreadsheet programs
+ * opening the CSV show it rather than run it as a formula? Text (and a structure's SMILES)
+ * starting with = + - @ a tab or a return does, as OWASP's CSV Injection guidance has it. A
+ * number is written as it shows (-5 stays -5) unless its format makes it start like a formula.
+ */
+function formulaLike(s: Sheet, r: number, c: number, field: string): boolean {
+  if (!FORMULA_START.test(field)) return false;
+  const v = s.values.get(keyOf(r, c));
+  if (typeof v === 'number' && !s.cell(r, c)?.structure) return !SIGNED_NUMBER.test(field);
+  return true;
 }
 
 /** The used part of a sheet as rows of text. */
