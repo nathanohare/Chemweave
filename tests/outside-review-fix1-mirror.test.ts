@@ -18,7 +18,7 @@ import { addMolfile } from '../src/io/chem-formats';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { plainMeasure } from '../src/chem/reaction';
-import { cleanUpOptions } from '../src/chem/cleanup';
+import { cleanUpOptions, ringBondTest } from '../src/chem/cleanup';
 
 window.requestAnimationFrame = () => 0;
 
@@ -121,6 +121,55 @@ describe('a ring\'s bold edge is perspective, not a stereo bond to swap', () => 
     const { doc, ed, edge } = boldEdge();
     ed.reorient([{ atoms: doc.atoms.keys(), f: (p) => ({ x: 400 - p.x, y: p.y }), mirror: true }]);
     expect(doc.bonds.get(edge)!.display).toBe('bold');
+  });
+});
+
+describe('Clean Up keeps a stereocentre shown only by a ring\'s bold bond', () => {
+  // 3-[(Z)-dec-1-en-1-yl]oxolane, a made-up test structure: an oxolane whose C3 stereocentre is
+  // shown only by a plain bold or hashed ring bond, on the short side of a Z double bond, so a
+  // layout that keeps the double bond's geometry turns the ring side over (IUPAC 2013, P-93)
+  it('turns the ring bond over when its layout puts the stereocentre the other way round', () => {
+    const { doc, ed } = drawn('CCCCCCCC/C=C\\[C@@H]1CCOC1');
+    const wedge = [...doc.bonds.values()].find((b) => b.display === 'wedge' || b.display === 'hashWedge')!;
+    const centre = [wedge.a1, wedge.a2].find((id) => [...doc.adj.get(id)!].length === 3)!;
+    const ring = [...doc.adj.get(centre)!].map((bid) => doc.bonds.get(bid)!).find((b) => b.id !== wedge.id && b.order === 1 && doc.atoms.get(b.a1 === centre ? b.a2 : b.a1)!.z === 6)!;
+    // a fixed scatter of the atoms, so Clean Up lays it out afresh
+    let seed = 2 * 7919 + 1;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+    doc.bulk(() => {
+      doc.updateBond(wedge.id, { display: 'solid' });
+      if (ring.a1 !== centre) doc.updateBond(ring.id, { a1: centre, a2: ring.a1 } as never);
+      doc.updateBond(ring.id, { display: wedge.display === 'wedge' ? 'bold' : 'hash' });
+      for (const a of doc.atoms.values()) doc.updateAtom(a.id, { x: a.x + rnd() * 50, y: a.y + rnd() * 50 });
+    });
+    const want = smilesOf(doc);
+    expect(want).toMatch(/@/);
+    // every layout Clean Up offers but the mirror images (which keep a ring's bold edge as it is)
+    const opts = cleanUpOptions(doc, doc.fragments()[0]).filter((o) => !/Flipped/.test(o.label));
+    for (const o of opts) {
+      const d = new Doc();
+      d.bulk(() => {
+        const ids = new Map<number, number>();
+        for (const a of doc.atoms.values()) { const p = o.pos.get(a.id)!; ids.set(a.id, d.addAtom(p.x, p.y, a.z).id); }
+        for (const b of doc.bonds.values()) d.addBond(ids.get(b.a1)!, ids.get(b.a2)!, b.order, o.displays.get(b.id) ?? b.display);
+      });
+      expect(smilesOf(d), o.label).toBe(want);
+    }
+    selectAll(ed, doc);
+    ed.cleanUp();
+    expect(smilesOf(doc)).toBe(want);
+  });
+});
+
+describe('ring bonds, found once for a drawing', () => {
+  it('are the bonds of rings, not the bonds joining them or chains', () => {
+    // 4-methylbiphenyl: two benzene rings of 6 bonds, the bond joining them and the methyl's in none;
+    // decalin: two six-membered rings sharing a bond, 11 bonds; ethanol: none
+    for (const [smi, rings] of [['Cc1ccc(-c2ccccc2)cc1', 12], ['C1CCC2CCCCC2C1', 11], ['CCO', 0]] as const) {
+      const { doc } = drawn(smi);
+      const inRing = ringBondTest(doc);
+      expect([...doc.bonds.values()].filter((b) => inRing(b)).length, smi).toBe(rings);
+    }
   });
 });
 

@@ -28,7 +28,7 @@ import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlace
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
-import { cleanUpOptions, turnedOver, type CleanUpOption } from '../chem/cleanup';
+import { cleanUpOptions, ringBondTest, turnedOver, type CleanUpOption } from '../chem/cleanup';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
 import { tidyStyle } from '../render/highlight';
@@ -5975,7 +5975,8 @@ export class Editor {
     // with a selected auto-fit frame (its contents go with it); their stereo bonds turned over
     // as Clean Up's flipped layouts turn them (a dashed one too; not a ring's bold edge)
     const moved = new Set(snap.bonds.map((x) => x.id));
-    const wedged = [...doc.bonds.values()].filter((x) => (this.sel.bonds.has(x.id) || moved.has(x.id)) && turnedOver(doc, x) !== x.display).map((x) => [x.id, turnedOver(doc, x)] as const);
+    const inRing = ringBondTest(doc);
+    const wedged = [...doc.bonds.values()].filter((x) => (this.sel.bonds.has(x.id) || moved.has(x.id)) && turnedOver(doc, x, inRing) !== x.display).map((x) => [x.id, turnedOver(doc, x, inRing)] as const);
     const name = `Flip ${axis === 'h' ? 'Horizontal' : 'Vertical'}${keep ? ', Keeping Configuration' : ''}`;
     doc.edit(name, () => {
       transform(doc, snap, f, true);
@@ -5992,12 +5993,14 @@ export class Editor {
   reorient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[], name = 'Orient Like'): void {
     const doc = this.doc;
     doc.edit(name, () => {
+      // (ring bonds found once: moving atoms and turning bonds over doesn't change which are in rings)
+      const inRing = ringBondTest(doc);
       for (const m of moves) {
         const atoms = new Set(m.atoms);
         const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
         const snap = snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure());
         transform(doc, snap, m.f, m.mirror);
-        if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = turnedOver(doc, b); if (to !== b.display) doc.updateBond(id, { display: to }); }
+        if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = turnedOver(doc, b, inRing); if (to !== b.display) doc.updateBond(id, { display: to }); }
       }
     });
     this.changed();

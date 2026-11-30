@@ -111,20 +111,49 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   return ways.length ? ways : [{ moves: [], displays: [], ...(held ? { held } : {}) }];
 }
 
-/** Is the bond in a ring (its two atoms joined some other way too)? */
-function ringBond(doc: Doc, b: Bond): boolean {
-  const seen = new Set([b.a1]);
-  const queue = [b.a1];
-  for (let k = 0; k < queue.length; k++) {
-    for (const bid of doc.adj.get(queue[k]) ?? []) {
-      if (bid === b.id) continue;
-      const o = doc.bonds.get(bid)!;
-      const w = o.a1 === queue[k] ? o.a2 : o.a1;
-      if (w === b.a2) return true;
-      if (!seen.has(w)) { seen.add(w); queue.push(w); }
+/**
+ * A test for whether a bond is in a ring (its two atoms joined some other way too), the ring bonds
+ * found once for the whole drawing on first use (every bond but the bridges, Tarjan's bridge
+ * finding) rather than by a search through the drawing for each bond asked about.
+ */
+export function ringBondTest(doc: Doc): (b: Bond) => boolean {
+  let rings: Set<number> | null = null;
+  return (b) => (rings ??= ringBonds(doc)).has(b.id);
+}
+
+/** The bonds of a drawing that are in a ring: all but its bridges. */
+function ringBonds(doc: Doc): Set<number> {
+  const order = new Map<number, number>(), low = new Map<number, number>();
+  const bridges = new Set<number>();
+  let t = 0;
+  for (const root of doc.atoms.keys()) {
+    if (order.has(root)) continue;
+    order.set(root, t); low.set(root, t); t++;
+    // (depth first, without recursion: each atom with the bond it came by and its bonds still to look at)
+    const stack: { atom: number; via: number; bonds: number[]; k: number }[] = [{ atom: root, via: -1, bonds: [...(doc.adj.get(root) ?? [])], k: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.k < top.bonds.length) {
+        const bid = top.bonds[top.k++];
+        if (bid === top.via) continue;
+        const o = doc.bonds.get(bid);
+        if (!o) continue;
+        const w = o.a1 === top.atom ? o.a2 : o.a1;
+        if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
+        order.set(w, t); low.set(w, t); t++;
+        stack.push({ atom: w, via: bid, bonds: [...(doc.adj.get(w) ?? [])], k: 0 });
+        continue;
+      }
+      stack.pop();
+      const up = stack[stack.length - 1];
+      if (!up) continue;
+      low.set(up.atom, Math.min(low.get(up.atom)!, low.get(top.atom)!));
+      if (low.get(top.atom)! > order.get(up.atom)!) bridges.add(top.via);
     }
   }
-  return false;
+  const out = new Set<number>();
+  for (const id of doc.bonds.keys()) if (!bridges.has(id)) out.add(id);
+  return out;
 }
 
 /**
@@ -133,9 +162,9 @@ function ringBond(doc: Doc, b: Bond): boolean {
  * single bond does when it is read for a stereocentre and is not a ring bond: a ring's bold or
  * hashed edge (the front of a Haworth drawing) is perspective, and a mirror image keeps it.
  */
-function turnsOver(doc: Doc, b: Bond): boolean {
+function turnsOver(doc: Doc, b: Bond, inRing: (b: Bond) => boolean): boolean {
   if (stereoAnchor(doc, b) === null) return false;
-  return isWedge(b.display) || !ringBond(doc, b);
+  return isWedge(b.display) || !inRing(b);
 }
 
 /** A display turned over: a wedge becomes a hashed wedge and back, a plain bold bond a plain hashed one and back, and a dashed one (read as away from the viewer) bold. */
@@ -150,8 +179,8 @@ function turnedDisplay(d: BondDisplay): BondDisplay {
  * (turnsOver, turnedDisplay); any other bond as it is. Flip with Preserve Stereochemistry, Orient
  * Like and Clean Up's flipped layouts all use it.
  */
-export function turnedOver(doc: Doc, b: Bond): BondDisplay {
-  return turnsOver(doc, b) ? turnedDisplay(b.display) : b.display;
+export function turnedOver(doc: Doc, b: Bond, inRing: (b: Bond) => boolean = ringBondTest(doc)): BondDisplay {
+  return turnsOver(doc, b, inRing) ? turnedDisplay(b.display) : b.display;
 }
 
 /**
@@ -201,7 +230,8 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   if (!ways.length) return [];
   const base = new Map([...f].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
   const bonds = bondsWithin(doc, f);
-  const stereo = new Set(bonds.filter((b) => turnsOver(doc, b)).map((b) => b.id));
+  const inRing = ringBondTest(doc);
+  const stereo = new Set(bonds.filter((b) => turnsOver(doc, b, inRing)).map((b) => b.id));
   const opts: CleanUpOption[] = ways.map((w, i) => {
     const pos = new Map(base);
     for (const [id, p] of w.moves) pos.set(id, p);
@@ -342,7 +372,9 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [numb
     if (!wedges.length) continue;
     const was = handedness(doc, id, c, nbr[c], ids, before), now = handedness(doc, id, c, nbr[c], ids, after);
     if (!was || !now || was === now) continue;
-    for (const b of wedges) out.push([b.id, turnedOver(doc, b)]);
+    // (every bond counted for its handedness is turned, a ring's plain bold or hashed one too: the
+    // ring's perspective edge is kept only in a mirror image of the whole structure)
+    for (const b of wedges) out.push([b.id, turnedDisplay(b.display)]);
   }
   return out;
 }
