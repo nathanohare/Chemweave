@@ -1,1 +1,1 @@
-Fixed: In a long SI project with many flags and comments, the Live Preview took about two seconds to update after each change; the comments are now put on the text in one pass, so an update takes about a quarter of a second. Compile to Document and PDF with comments build faster too.
+Changed: SI Project: with many flags and comments, the Live Preview took about two seconds to update after each change; the comments are now put on the text in one pass, so an update takes about a quarter of a second. Compile to Document and PDF with comments build faster too.

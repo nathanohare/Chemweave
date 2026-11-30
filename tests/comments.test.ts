@@ -274,15 +274,15 @@ describe('marking many comments at once', () => {
   it('gives the same runs as marking one at a time (overlaps, shared ends, styled and empty runs)', () => {
     // a small seeded generator, so the case is the same every run
     let seed = 7;
-    const rnd = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
-    for (let round = 0; round < 60; round++) {
+    const rnd = (n: number): number => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    for (let round = 0; round < 300; round++) {
       const runs: TextRun[] = [];
       for (let i = 0, n = 1 + rnd(8); i < n; i++) runs.push({ text: 'abcdefghij'.slice(0, rnd(7)), ...(rnd(2) ? { bold: true } : {}), ...(rnd(4) === 0 ? { cmt: String(90 + rnd(3)) } : {}) });
       const total = rt.plainText(runs).length;
       const marks = Array.from({ length: rnd(7) }, (_, id) => { const a = rnd(total + 2), b = rnd(total + 2); return { start: Math.min(a, b), end: Math.max(a, b), id }; });
-      let one = runs;
-      for (const m of marks) if (m.end > m.start) one = markComment(one, m.start, Math.min(m.end, total), m.id);
-      const many = markComments(runs, marks.map((m) => ({ ...m, end: Math.min(m.end, total) })));
+      let one = rt.normalizeRuns(runs);
+      for (const m of marks) one = markComment(one, m.start, m.end, m.id);
+      const many = markComments(runs, marks);
       expect(many, `round ${round}: ${JSON.stringify({ runs, marks })}`).toEqual(one);
     }
   });

@@ -128,7 +128,7 @@ export function markComment(runs: TextRun[], start: number, end: number, id: num
  */
 export function markComments(runs: TextRun[], marks: readonly { start: number; end: number; id: number }[]): TextRun[] {
   const live = marks.filter((m) => m.end > m.start);
-  if (!live.length) return runs;
+  if (!live.length) return rt.normalizeRuns(runs);
   const total = runs.reduce((n, r) => n + r.text.length, 0);
   const starts = [...live].sort((a, b) => a.start - b.start);
   const cuts = [...new Set(live.flatMap((m) => [m.start, m.end]).filter((x) => x > 0 && x < total))].sort((a, b) => a - b);
