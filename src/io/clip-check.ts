@@ -193,6 +193,7 @@ const shape = {
   zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
   hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie')), math, frame,
   editedOutside: true, madeLabels: null, cdObject: { kind: '', xml: '', box: [0] },
+  embed: { prog: '', part: oneOf('ole', 'package'), ext: '', data: '', name: '', icon: true },
   energy: energySpec(),
   newman: null, torsion: null, smart: null,
   plate: specimenOf(newPlate('tlc', L), newPlate('gel', L), newPlate('mo', L), newPlate('crystal', L)),

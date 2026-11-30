@@ -2,7 +2,7 @@
 // spatial index for fast hit-testing. Every change goes through a transaction so it can
 // be undone as one step.
 
-import type { SectionBreak } from './document/document';
+import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
@@ -1229,6 +1229,12 @@ export interface Shape {
   src?: string;
   /** Picture size in pixels (for the crop and for saving). */
   px?: { w: number; h: number };
+  /**
+   * A picture that is another program's object from PowerPoint (an Excel worksheet, a Word
+   * document, a PDF…): the object's file, saved back as that object, which PowerPoint shows as
+   * this picture and opens in its program.
+   */
+  embed?: Embedded;
   /**
    * A video or sound shown in the picture's place (an animation put on a slide, or Insert >
    * Video or Audio): the file as a data URL. `src` is the video's first frame (a speaker for a

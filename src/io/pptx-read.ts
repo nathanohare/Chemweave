@@ -30,7 +30,8 @@ import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink } from '../links';
 import { readCdxml } from './cdxml';
 import { cdxToCdxml, isCdx } from './cdx';
-import { chemdrawInObject, isChemDraw, CHEMDRAW_PROG } from './ole-object';
+import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
+import type { Embedded } from '../document/document';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
@@ -1401,14 +1402,26 @@ class Reader {
     };
     const ole = data ? Array.from(data.getElementsByTagNameNS(NS.p, 'oleObj'))[0] : undefined;
     // a ChemDraw object: its drawing comes in as structures, kept as a ChemDraw object when saved
-    if (ole && isChemDraw(ole.getAttribute('progId') ?? '') && this.chemdrawObject(s, el, ole, t, doc)) return;
+    // (also one whose program name isn't ChemDraw's, as its part tells: chemdrawInObject reads
+    // the drawing only from ChemDraw's objects, so any other object goes on to its picture)
+    if (ole && this.chemdrawObject(s, el, ole, t, doc)) return;
     const pic = find(data);
     if (!pic) { this.warnings.add('Some objects from other programs had no picture and were left out.'); return; }
     const box = boxOf(kid(el, 'xfrm'), t);
     const img = this.image(s.path, pic);
     if (!img || !box) return;
     if (/ChemDraw/i.test(ole?.getAttribute('progId') ?? '')) this.warnings.add('Some ChemDraw objects could not be read and came in as pictures.');
-    doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...turn(box) });
+    // the object itself goes with its picture, so saving writes it back (it opens in its program again)
+    const embed = ole ? this.embeddedOf(s.path, ole) : null;
+    doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...turn(box), ...(embed ? { embed } : {}) });
+  }
+
+  /** An object's part as the file has it (an OLE compound file, or an Office file as a part of its own), or null when there is none. */
+  private embeddedOf(from: string, ole: Element): Embedded | null {
+    const rel = this.r.rels(from).get(rAttr(ole, 'id') ?? '');
+    const bytes = rel?.target ? this.r.bytes(rel.target) : null;
+    if (!rel?.target || !bytes) return null;
+    return readEmbedded(ole.getAttribute('progId') ?? '', bytes, rel.target, rel.type ?? '', ole.getAttribute('showAsIcon') === '1');
   }
 
   /**
@@ -1451,7 +1464,8 @@ class Reader {
     const bin = target ? this.r.bytes(target) : null;
     const cdx = bin ? chemdrawInObject(bin) : null;
     if (!box || !cdx) return false;
-    const prog = ole.getAttribute('progId') || CHEMDRAW_PROG;
+    // (an object whose program name isn't ChemDraw's goes back under ChemDraw's, so it opens in ChemDraw)
+    const prog = isChemDraw(ole.getAttribute('progId') ?? '') ? ole.getAttribute('progId')! : CHEMDRAW_PROG;
     const from = doc.idMark;
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
     if (tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx)) {
@@ -3540,7 +3554,7 @@ const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y
   picFill: 'object', bold: 'boolean', symbol: 'string', bracket: 'string', pair: 'boolean', bracketPair: 'number', repeat: 'string', repeatLook: 'object',
   picture: 'boolean', src: 'string', px: 'object', video: 'object', link: 'string', zoom: 'object', crop: 'object', phPic: 'number', look: 'object', fx: 'object',
   color: 'string', z: 'number', alt: 'string', locked: 'boolean', table: 'object', chart: 'object', math: 'object', editedOutside: 'boolean', energy: 'object',
-  newman: 'object', torsion: 'object', plate: 'object', diagram: 'object', smart: 'object', holder: 'object', madeLabels: 'object', ole: 'object', cdObject: 'object',
+  newman: 'object', torsion: 'object', plate: 'object', diagram: 'object', smart: 'object', holder: 'object', madeLabels: 'object', ole: 'object', cdObject: 'object', embed: 'object',
 };
 
 /** The tag's fields that a box, oval or line may have, each of the right type (others are left out). */
