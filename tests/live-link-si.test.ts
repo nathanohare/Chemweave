@@ -537,6 +537,9 @@ describe('the changes asked for in review', () => {
     expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'procedure', value: 'As for @{c-deadbeef}.' })).error).toMatch(/the mention @\{c-deadbeef\} names nothing in this project/);
     expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'procedure', value: 'As for @{t-00000000}.' })).error).toMatch(/@\{t-00000000\} names nothing/);
     expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'references', value: { text: 'Known.@cite{r-12345678}' } })).error).toMatch(/@cite\{r-12345678\} names no reference/);
+    // A second mention right after a good one is still checked; an escaped \@{…} is literal text.
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'procedure', value: `As for @{${byPrinted(o, '2a').id}}@{c-deadbeef}.` })).error).toMatch(/@\{c-deadbeef\} names nothing/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'notes', value: 'Typed \\@{c-deadbeef} as text.' })).error).toBeUndefined();
     expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'procedure', value: `As for @{${byPrinted(o, '2a').id}}.` })).done).toBe('Set Experimental procedure of 2b.');
     expect(o.p.compoundText(b, 'procedure')).toMatch(/^As for @\{c-/);
   });

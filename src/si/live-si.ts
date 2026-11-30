@@ -217,16 +217,19 @@ function partProblems(def: FieldDef, part: Part, text: string): string[] {
 /** The problems with the mentions (@{c-…}) and citations (@cite{r-…}) in a text: each must name something in the project. */
 export function linkProblems(ctx: LiveSiContext, where: string, text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/(?<!\\)@\{([^{}]*)\}/g)) {
-    const id = m[1].trim();
+  // No lookbehind: Safari 15.4 can't parse it (scripts/check-old-webkit.mjs).
+  for (const m of text.matchAll(/(\\?)@\{([^{}]*)\}/g)) {
+    if (m[1]) continue; // \@{…} is literal text
+    const id = m[2].trim();
     const kind = id.split('-')[0];
     const there = kind === 'c' ? ctx.p.compounds.some((c) => c.id === id)
       : kind === 'k' ? ctx.p.schemes.some((k) => k.id === id)
       : ctx.objects ? ctx.objects.has(id) : true;
     if (!there) out.push(`${where}: the mention @{${id}} names nothing in this project (it would print as "??"). Mention a compound by its internal id, as app_read_si lists them.`);
   }
-  for (const m of text.matchAll(/(?<!\\)@cite\{([^{}]*)\}/g)) {
-    for (const r of m[1].split(',').map((x) => x.trim()).filter(Boolean)) if (!ctx.p.reference(r)) out.push(`${where}: @cite{${r}} names no reference of this project (references.json).`);
+  for (const m of text.matchAll(/(\\?)@cite\{([^{}]*)\}/g)) {
+    if (m[1]) continue;
+    for (const r of m[2].split(',').map((x) => x.trim()).filter(Boolean)) if (!ctx.p.reference(r)) out.push(`${where}: @cite{${r}} names no reference of this project (references.json).`);
   }
   return out;
 }
