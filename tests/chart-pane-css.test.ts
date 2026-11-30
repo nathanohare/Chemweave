@@ -69,12 +69,13 @@ describe('the chart pane in a narrow window', () => {
     expect(last('#chart-pane.folded > .cpane-strip', 'writing-mode')?.decls.get('writing-mode')).toBe('horizontal-tb');
   });
 
-  it('with the Split pane on the right (body.split-flip) the pane is still put across the page, under it', () => {
-    // (the later `body.split-flip #work` rule brings back five columns, and #chart-pane's own `grid-area: cdata`
-    // would then put it in a narrow one: the pane is placed in the row below all of them instead)
-    const flip = rules.filter((r) => r.media === NARROW && r.selector === 'body.split-flip #chart-pane');
-    expect(flip.length).toBe(1);
-    expect(flip[0].decls.get('grid-area')).toBe('3 / 1 / 4 / -1');
+  it('with the Split pane on the right (body.split-flip) the pane is still under the page, in its own row', () => {
+    // (the narrow `body.split-flip #work` rule once came before the ordinary one, so the five side-by-side columns came
+    // back and the pane needed its own placement; now the narrow one wins and the pane keeps `grid-area: cdata`)
+    const last = (selector: string, prop: string) => rules.filter((r) => r.selector === selector && r.decls.has(prop) && (r.media === null || r.media === NARROW)).sort((a, b) => a.at - b.at).at(-1);
+    expect(last('body.split-flip #work', 'grid-template-columns')?.decls.get('grid-template-columns')).toBe('minmax(0, 1fr)');
+    expect(last('body.split-flip #work', 'grid-template-areas')?.decls.get('grid-template-areas')).toContain("'cdata'");
+    expect(rules.filter((r) => r.selector === 'body.split-flip #chart-pane' && r.decls.has('grid-area'))).toEqual([]);
   });
 
   it('the width grip, which only works sideways, is out of the way', () => {

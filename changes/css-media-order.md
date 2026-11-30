@@ -1,0 +1,2 @@
+Fixed: In a narrow window (760 pixels wide or less), the slide list now runs across the top as a row of slides, the Slide Master panel goes under the slide, and with Split Screen the second tab goes under the page instead of being squeezed into a narrow column beside it.
+Under the hood: A check fails when a narrow-window, dark-mode or print style is written before the ordinary style it is meant to change, which would make it never take effect.
