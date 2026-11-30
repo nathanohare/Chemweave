@@ -180,6 +180,19 @@ describe('Stock solution template: purity', () => {
     }
   });
 
+  it('reads a purity of 95 written without typing (paste, the command line, an AI assistant) as 95%, not 9500%', () => {
+    // (a number over 1 can't be a fraction of the whole: read as a percentage, as the template says)
+    const wb = SHEET_TEMPLATES.find((t) => t.id === 'stock-solution')!.make();
+    const s = wb.sheets[0];
+    wb.edit('Set', () => { s.setInput(2, 1, '100'); s.setInput(4, 1, '0.1'); s.setInput(5, 1, '10'); s.setInput(9, 1, '1'); s.setInput(10, 1, '95'); });
+    expect(s.values.get(keyOf(10, 1))).toBe(95);
+    expect(volume(s)).toBeCloseTo(105.263, 2);
+    // typed: 95 and 95% as before; 0.5% is half a percent, 50% a half
+    expect(volume(make('95'))).toBeCloseTo(105.263, 2);
+    expect(volume(make('0.5%'))).toBeCloseTo(20000, 6);
+    expect(volume(make('50%'))).toBeCloseTo(200, 6);
+  });
+
   it('keeps 100% as the starting purity', () => {
     const wb = SHEET_TEMPLATES.find((t) => t.id === 'stock-solution')!.make();
     const s = wb.sheets[0];

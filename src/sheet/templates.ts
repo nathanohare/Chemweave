@@ -272,9 +272,11 @@ function stockSolution(): Workbook {
     sh.setInput(8, 0, 'From a neat liquid');
     labelled(sh, 9, [
       ['Density (g/mL)', ''],
-      // a percentage, kept as its fraction (100% is 1): typing 95 into the cell is 95%, as in Excel
+      // a percentage, kept as its fraction (100% is 1): typing 95 into the cell is 95%, as in Excel;
+      // a number over 1 put there another way (pasted, set from the command line or by an AI
+      // assistant) can't be a fraction, so the formula reads it as a percentage
       ['Purity', '100%', '0.0##%'],
-      ['Volume to measure (µL)', '=IF(OR(B7="",B10=""),"",B7/(B10*B11))', '0.0'],
+      ['Volume to measure (µL)', '=IF(OR(B7="",B10=""),"",B7/(B10*IF(B11>1,B11/100,B11)))', '0.0'],
     ]);
     sh.setInput(13, 0, 'Diluting a stock');
     labelled(sh, 14, [
