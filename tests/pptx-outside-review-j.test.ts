@@ -11,7 +11,9 @@ import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { cdxmlToCdx } from '../src/io/cdx';
-import { chemdrawObject, OLE_REL, PACKAGE_REL } from '../src/io/ole-object';
+import { chemdrawObject, fileInside, packageObject, OLE_REL, PACKAGE_REL } from '../src/io/ole-object';
+import { defaultMaster } from '../src/deck/deck';
+import { dataUrl } from '../src/render/images';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const opts: PptxOptions = {
@@ -260,5 +262,33 @@ describe('ChemDraw objects merged into one slide keep their own stereo groups', 
     expect(groups.length).toBe(2);
     expect(groups.every((g) => g!.type === 'and')).toBe(true);
     expect(new Set(groups.map((g) => g!.group)).size).toBe(2);
+  });
+});
+
+describe('robustness: a damaged deck still opens', () => {
+  // ECMA-376 Part 1, 19.3.3 (Programmable Tags): a tag's value is any string, so a value that is
+  // JSON but not what was saved here (null, a number, an empty object) must not stop the deck opening.
+  it('opens a deck whose own tags hold JSON of the wrong shape', async () => {
+    const doc = new Doc();
+    doc.bulk(() => {
+      doc.addCaption({ x: 100, y: 100, runs: [{ text: 'Aspirin' }], justify: 'left' });
+      doc.addShape({ kind: 'rect', x1: 300, y1: 100, x2: 400, y2: 160 });
+    });
+    const saved = unzipSync(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] } as DeckData, opts));
+    const tagParts = Object.keys(saved).filter((k) => /^ppt\/tags\/tag\d+\.xml$/.test(k));
+    expect(tagParts.length).toBeGreaterThan(0);
+    for (const bad of ['null', '1', '"x"', '[]', '{}', '{"c":null,"plain":""}']) {
+      const files = { ...saved };
+      for (const k of tagParts) files[k] = strToU8(strFromU8(saved[k]).replace(/(<p:tag name="CHEMILLUSTRATOR_[A-Z_]+" val=")[^"]*(")/g, (_m, a: string, b: string) => a + bad.replace(/"/g, '&quot;') + b));
+      expect(() => readPptx(zipSync(files)), bad).not.toThrow();
+    }
+  });
+
+  it('reads an embedded package whose file name runs for 300,000 bytes', () => {
+    const name = 'a'.repeat(300_000) + '.txt';
+    const e = { prog: 'Package', part: 'ole' as const, ext: 'bin', data: dataUrl(packageObject(name, strToU8('ethanol')), 'application/octet-stream') };
+    const f = fileInside(e);
+    expect(f?.name.length).toBe(name.length);
+    expect(strFromU8(f!.bytes)).toBe('ethanol');
   });
 });

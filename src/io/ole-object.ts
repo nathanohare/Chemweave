@@ -207,7 +207,10 @@ function readNative(s: Uint8Array): { name: string; bytes: Uint8Array } | null {
   const zstr = (): string | null => {
     const end = s.indexOf(0, at);
     if (end < 0) return null;
-    const t = String.fromCharCode(...s.subarray(at, end));
+    // (in pieces: a name of hundreds of thousands of bytes, as a damaged or made-up file may have,
+    // is too many arguments for one call)
+    let t = '';
+    for (let i = at; i < end; i += 0x8000) t += String.fromCharCode(...s.subarray(i, Math.min(end, i + 0x8000)));
     at = end + 1;
     return t;
   };

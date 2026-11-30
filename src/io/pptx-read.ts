@@ -1300,9 +1300,18 @@ class Reader {
     if (!c) return;
     const name = c.getAttribute('name')?.trim() ?? '';
     const hidden = c.getAttribute('hidden') === '1' || c.getAttribute('hidden') === 'true';
-    const shapes = [...doc.shapes.values()].filter((x) => x.id >= mark);
-    const caps = [...doc.captions.values()].filter((x) => x.id >= mark);
-    const arrows = [...doc.arrows.values()].filter((x) => x.id >= mark);
+    // (what the element made: the ids from `mark` on, looked up one by one rather than by going
+    // through all of the slide's things for each element, which made a big slide slow to open)
+    const end = doc.idMark;
+    const made = <T extends { id: number }>(m: Map<number, T>): T[] => {
+      if (end - mark > m.size) return [...m.values()].filter((x) => x.id >= mark);
+      const out: T[] = [];
+      for (let id = mark; id < end; id++) { const x = m.get(id); if (x) out.push(x); }
+      return out;
+    };
+    const shapes = made(doc.shapes);
+    const caps = made(doc.captions);
+    const arrows = made(doc.arrows);
     if (hidden) {
       for (const x of shapes) doc.updateShape(x.id, { hidden: true });
       for (const x of caps) doc.updateCaption(x.id, { hidden: true });
@@ -1311,7 +1320,7 @@ class Reader {
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });
     else if (!shapes.length && caps.length === 1) doc.updateCaption(caps[0].id, { name });
     // (a line or connector: an arrow here; not a drawing's arrow, whose picture or object the name is of)
-    else if ((el.localName === 'cxnSp' || el.localName === 'sp') && !shapes.length && !caps.length && arrows.length === 1 && ![...doc.atoms.keys()].some((id) => id >= mark)) doc.updateArrow(arrows[0].id, { name });
+    else if ((el.localName === 'cxnSp' || el.localName === 'sp') && !shapes.length && !caps.length && arrows.length === 1 && !made(doc.atoms).length) doc.updateArrow(arrows[0].id, { name });
   }
 
   /**
@@ -2424,6 +2433,8 @@ class Reader {
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
     let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown } | null = null;
     try { saved = tags[TAG.table] ? JSON.parse(tags[TAG.table]) : null; } catch { saved = null; }
+    // (JSON that isn't a table of ours is no table of ours)
+    if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
     // prints of the table as written (files from before them have none): its cells' text and how
     // it looks, and its cells' lines and fills (native-print.ts)
     const printNow = slideTablePrint(tbl);
@@ -2745,6 +2756,8 @@ class Reader {
     } catch {
       return null;
     }
+    // (a tag that is JSON but not one of ours, null or a number, is no text of ours: never a failed open)
+    if (!saved || typeof saved !== 'object' || typeof saved.plain !== 'string' || !saved.c || typeof saved.c !== 'object') return null;
     const now = this.plain(sp);
     if (now !== saved.plain) return null;
     if (typeof saved.pr === 'string' && saved.pr !== textPrint(kid(sp, 'txBody'))) {
