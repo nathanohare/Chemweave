@@ -372,6 +372,7 @@ import { checkRead, placeRead } from './recognise/check';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
 import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
+import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
@@ -14078,39 +14079,53 @@ const restartHooks: RestartHooks = {
     return { file: t.si.file, stamp: st.stamp, title: t.si.title, ...(st.counter.dirty && !st.discarded ? { working: { working: st.working.working, root: st.working.root } } : {}) };
   },
   openSi: async (si) => {
-    // (a working copy gone meanwhile, as when a save finished as the app closed: the file has it all)
-    const working = si.working && await invoke<boolean>('path_exists', { path: si.working.root }).catch(() => true) ? si.working : null;
-    const file = si.file && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, si.file!)) ? si.file : null;
+    // (a working copy gone meanwhile, as when a save finished as the app closed: the file has it all;
+    // and only one of the app's own, in its working folder: the list is only trusted so far)
+    const ours = si.working ? await (await siFiles()).leftOver().catch(() => []) : [];
+    const working = si.working && ours.some((l) => samePath(l.working, si.working!.working)) && folderKey(si.working.root).startsWith(`${folderKey(si.working.working)}/`) && !/(^|[\\/])\.\.([\\/]|$)/.test(si.working.root) ? si.working : null;
+    // (unsaved changes to a project open already, or open elsewhere now: they open apart from its file, and Save As keeps them)
+    const elsewhere = !!working && !!si.file && !!(await keeper.heldBy(si.file).catch(() => null));
+    const file = si.file && !elsewhere && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, si.file!)) ? si.file : null;
     const p = working
       ? await openSiWorking(working, file, { unsaved: true, recovered: true, stamp: si.stamp, suggest: si.file ? baseName(si.file) : undefined })
       : si.file ? await openSiProject(false, si.file) : null;
     return p ? siTabOf(p) ?? null : null;
   },
-  paused: (t) => keeper.isPaused(t),
-  pause: (t) => keeper.pause(t),
+  // (an SI project's AutoSave is held off by its own state)
+  paused: (t) => keeper.isPaused(t) || !!(t.si && siFileStates.get(t.si)?.autoPaused),
+  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
   secure: () => keeper.copyNow(),
   kept: (t) => keeper.recovery.copied(t.id, ws.token(t)),
+  adopt: (t, file, data) => keeper.adopt(t, file, data),
+  zoomOf: (t) => (t !== ws.active ? null : t.mode === 'document' ? docMode?.view.zoom ?? null : t.mode === 'sheet' ? sheetMode?.view.zoom ?? null : null),
 };
 
 /** The app is closing for an update, its tabs kept: the window closes without asking about unsaved changes. */
 let closingForUpdate = false;
+/** When the tabs were last kept for an update (the names of that attempt's copies come from it). */
+let restartMade: number | null = null;
+/** The tabs kept over an update are open again (with when they were kept), or there were none: the safety nets start then. */
+const tabsReopened = gate<number | null>();
 
-/** The first start after an update: the tabs that were open come back as they were. */
-async function reopenTabsAfterUpdate(): Promise<void> {
+/** The first start after an update: the tabs that were open come back as they were. Returns when they were kept (null: none were). */
+async function reopenTabsAfterUpdate(): Promise<number | null> {
   const { reopenAfterRestart, MAX_TRIES } = await import('./keep/restart');
   const r = await reopenAfterRestart(ws, keepStore(), restartHooks).catch(() => null);
-  if (!r) return;
+  if (!r) return null;
   if (r.gaveUp) {
-    flash(`The tabs open before the update couldn’t be reopened (tried ${MAX_TRIES} times). Their unsaved changes are in the restart folder of ${await keepStore().where().catch(() => 'the app’s data folder')}.`, 20000);
-    return;
+    const where = await keepStore().where().catch(() => 'the app’s data folder');
+    flash(`The tabs open before the update couldn’t be reopened (tried ${MAX_TRIES} times). Their unsaved changes are kept in ${r.aside ? `the folder ${r.aside}` : 'the restart folder'} of ${where}.`, 20000);
+    return r.made;
   }
   const notes = [
     r.note ? ` The update didn’t install: ${r.note}.` : '',
     r.missing.length ? ` Not found: ${r.missing.map((m) => baseName(m)).join(', ')}.` : '',
     r.moved.length ? ` The file of ${r.moved.join(', ')} is no longer where it was: Save puts it back (AutoSave waits for that).` : '',
+    r.separate.length ? ` ${r.separate.join(', ')} came back as unsaved ${r.separate.length === 1 ? 'copy' : 'copies'} apart from ${r.separate.length === 1 ? 'its file, which is' : 'their files, which are'} open already or open somewhere else: Save As keeps ${r.separate.length === 1 ? 'it' : 'them'}.` : '',
     r.failed.length ? ` Couldn’t reopen the unsaved changes to ${r.failed.join(', ')}; they are tried again at the next start.` : '',
   ].join('');
   if (r.opened || notes) flash(`Reopened ${r.opened} tab${r.opened === 1 ? '' : 's'} as ${r.opened === 1 ? 'it was' : 'they were'}${r.note ? '' : ' before the update'}.${notes}`, notes ? 15000 : 5000);
+  return r.made;
 }
 
 const updates = new UpdateUI({
@@ -14122,6 +14137,7 @@ const updates = new UpdateUI({
   openPage: (url) => openWebPage(url),
   // as when the window closes: the recovery copies and lock files aren't needed
   closing: async () => {
+    restartMade = null;
     finishTab();
     await siSavedAll();
     // (an SI project's save under way finishes first: it decides whether its working copy stays)
@@ -14129,12 +14145,20 @@ const updates = new UpdateUI({
     // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched
     const { keepForRestart } = await import('./keep/restart');
     const agreed = new Set(updates.unkeptAgreed);
-    const lost = (await keepForRestart(ws, keepStore(), restartHooks)).filter((n) => !agreed.has(n));
+    const made = restartMade = Date.now();
+    const lost = (await keepForRestart(ws, keepStore(), restartHooks, made)).filter((n) => !agreed.has(n));
     if (lost.length) throw new Error(`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${lost.length === 1 ? 'it' : 'them'}, then install again`);
     closingForUpdate = true;
     await keeper.end(); await diagnostics.end(); await releaseSiProjects();
   },
-  keepFailed: () => { void import('./keep/restart').then(({ forgetRestart }) => forgetRestart(keepStore())).catch(() => {}); },
+  // (only what this attempt kept goes: copies an earlier restart couldn't open stay)
+  keepFailed: () => {
+    const made = restartMade;
+    restartMade = null;
+    if (made !== null) void import('./keep/restart').then(({ forgetRestart }) => forgetRestart(keepStore(), made)).catch(() => {});
+  },
+  // (the tabs are kept, and the window closes without asking: they come back at the next start)
+  quit: () => { void getCurrentWindow().close().catch(() => {}); },
   notInstalled: async (why) => {
     const { noteRestart } = await import('./keep/restart');
     await noteRestart(keepStore(), why).catch(() => {});
@@ -14336,12 +14360,17 @@ async function startWordObjects(): Promise<void> {
 
 /** The files the desktop app was opened with (double-clicked, or Open with), and any opened while it runs. */
 async function openOutsideFiles(): Promise<void> {
-  if (!isTauri()) return;
-  const { listen } = await import('@tauri-apps/api/event');
-  // listening first, so no file is missed between asking and listening
-  await listen<string[]>('open-files', (e) => { for (const p of e.payload) void openRecent(p); });
-  // the tabs open before an update, first (a file double-clicked to start the app then opens beside them)
-  await reopenTabsAfterUpdate().catch(() => {});
+  if (!isTauri()) { tabsReopened.open(null); return; }
+  let made: number | null = null;
+  try {
+    const { listen } = await import('@tauri-apps/api/event');
+    // listening first, so no file is missed between asking and listening
+    await listen<string[]>('open-files', (e) => { for (const p of e.payload) void openRecent(p); });
+    // the tabs open before an update, first (a file double-clicked to start the app then opens beside them)
+    made = await reopenTabsAfterUpdate().catch(() => null);
+  } finally {
+    tabsReopened.open(made);
+  }
   for (const p of await invoke<string[]>('launch_files').catch(() => [])) await openRecent(p);
   // SI projects left unsaved by a crash: offered back
   void recoverSiCopies().catch(() => {});
@@ -15252,7 +15281,8 @@ function applySettings(s: Settings): void {
 void loadSettings((msg) => flash(msg, 12000)).then((s) => {
   applySettings(s);
   settingsLoaded = true;
-  void keeper.start();
+  // (after the tabs kept over an update are open again: the copies offered at start would otherwise be offered as they open)
+  void startAfterReopen(tabsReopened.opened, (made) => keeper.start(made));
   // (web SI projects left unsaved by a closed tab or a crash: offered back a moment after starting)
   if (!isTauri()) setTimeout(() => { void recoverSiWeb().catch(() => {}); }, 3000);
   webUpdates.start();

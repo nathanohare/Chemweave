@@ -247,11 +247,16 @@ async fn update_check(webview: tauri::Webview, channel: String, target: Option<S
 }
 
 #[cfg(desktop)]
-/// Help > Check for Updates in a portable copy on Windows: download the newer portable app,
-/// check its signature, put it in place of this one and start it. Reports how far the download
-/// has got (0 to 1, or -1 when the size isn't known).
+/// The new portable app, downloaded and checked by portable_download_update, waiting for
+/// portable_install_update to put it in place.
+static PORTABLE_DOWNLOADED: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+
+#[cfg(desktop)]
+/// Help > Check for Updates in a portable copy on Windows, first step: download the newer
+/// portable app and check its signature, reporting how far the download has got (0 to 1, or -1
+/// when the size isn't known). Nothing is changed yet: if this fails, the app carries on as it is.
 #[tauri::command]
-async fn portable_install_update(app: tauri::AppHandle, channel: Option<String>, on_progress: tauri::ipc::Channel<f64>) -> Result<(), String> {
+async fn portable_download_update(app: tauri::AppHandle, channel: Option<String>, on_progress: tauri::ipc::Channel<f64>) -> Result<(), String> {
     if !cfg!(windows) || portable::get().is_none() {
         return Err("Only portable copies on Windows update themselves in place.".into());
     }
@@ -261,6 +266,7 @@ async fn portable_install_update(app: tauri::AppHandle, channel: Option<String>,
         .map_err(|e| e.to_string())?
         .ok_or("There is no newer version.")?;
     let mut got = 0usize;
+    // (the updater checks the signature as it downloads)
     let bytes = update
         .download(
             |chunk, total| {
@@ -271,6 +277,23 @@ async fn portable_install_update(app: tauri::AppHandle, channel: Option<String>,
         )
         .await
         .map_err(|e| e.to_string())?;
+    *PORTABLE_DOWNLOADED.lock().map_err(|_| "The download could not be kept.".to_string())? = Some(bytes);
+    Ok(())
+}
+
+#[cfg(desktop)]
+/// Second step, once the app has tidied up for closing: put the downloaded app in place of this
+/// one and start it.
+#[tauri::command]
+async fn portable_install_update(app: tauri::AppHandle) -> Result<(), String> {
+    if !cfg!(windows) || portable::get().is_none() {
+        return Err("Only portable copies on Windows update themselves in place.".into());
+    }
+    let bytes = PORTABLE_DOWNLOADED
+        .lock()
+        .map_err(|_| "The download could not be read.".to_string())?
+        .take()
+        .ok_or("The new version hasn't been downloaded.")?;
     let exe = std::env::current_exe().map_err(|e| format!("Could not find the running app: {e}"))?;
     portable::swap_in(&exe, &bytes)?;
     // let go of the single-instance lock first: the new copy would otherwise find this one still
@@ -302,6 +325,12 @@ fn update_check() -> Option<()> {
 #[cfg(mobile)]
 #[tauri::command]
 fn portable_install_update() -> Result<(), String> {
+    Err("Updates come from the App Store.".into())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn portable_download_update() -> Result<(), String> {
     Err("Updates come from the App Store.".into())
 }
 
@@ -656,6 +685,7 @@ pub fn run() {
             settings_set_aside,
             portable_info,
             update_check,
+            portable_download_update,
             portable_install_update,
             live::live_set,
             live::live_reply,
