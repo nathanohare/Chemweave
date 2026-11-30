@@ -237,3 +237,28 @@ describe('XML kept from a slide never names a part that isn\'t there', () => {
     expect(rels.get(m![1])![1]).toMatch(/\.png$/);
   });
 });
+
+describe('ChemDraw objects merged into one slide keep their own stereo groups', () => {
+  // CTfile Formats (BIOVIA 2020), V3000 collection block: centres with the same AND (or OR) number
+  // are one group; ChemDraw numbers each drawing's groups from 1 (EnhancedStereoGroupNum, CDXML).
+  // Alanine, CH3CH(NH2)COOH, with its stereocentre in AND group 1 (a racemic mixture), twice.
+  const ALANINE_AND1 = cdxmlToCdx('<?xml version="1.0"?><CDXML BoundingBox="0 0 40 40"><page><fragment>' +
+    '<n id="1" p="100 100" EnhancedStereoType="And" EnhancedStereoGroupNum="1"/><n id="2" p="87.5 92.8"/><n id="3" p="100 114.4" Element="7"/><n id="4" p="112.5 92.8"/>' +
+    '<n id="5" p="125 100" Element="8"/><n id="6" p="112.5 78.4" Element="8"/>' +
+    '<b B="1" E="2"/><b B="1" E="3" Display="WedgeBegin"/><b B="1" E="4"/><b B="4" E="5"/><b B="4" E="6" Order="2"/></fragment></page></CDXML>');
+
+  it('gives the second structure\'s AND group a number of its own', () => {
+    const second = (ole: string, pic: string) => oleFrame(ole, pic, 'ChemDraw.Document.6.0').replace(`<a:off x="${300 * E}"`, `<a:off x="${600 * E}"`).replace(`<a:off x="${300 * E}"`, `<a:off x="${600 * E}"`).replace('id="4"', 'id="5"');
+    const bytes = deck(([a, pic, b]) => oleFrame(a, pic, 'ChemDraw.Document.6.0') + second(b, pic), [
+      { path: 'ppt/embeddings/oleObject1.bin', rel: OLE_REL, bytes: chemdrawObject(ALANINE_AND1, 'ChemDraw.Document.6.0') },
+      { path: 'ppt/media/image1.png', rel: REL.image, bytes: PNG },
+      { path: 'ppt/embeddings/oleObject2.bin', rel: OLE_REL, bytes: chemdrawObject(ALANINE_AND1, 'ChemDraw.Document.6.0') },
+    ]);
+    const c = readPptx(bytes).slides[0].contents;
+    expect(c.atoms.length).toBe(12);
+    const groups = c.atoms.filter((a) => a.enhStereo).map((a) => a.enhStereo);
+    expect(groups.length).toBe(2);
+    expect(groups.every((g) => g!.type === 'and')).toBe(true);
+    expect(new Set(groups.map((g) => g!.group)).size).toBe(2);
+  });
+});
