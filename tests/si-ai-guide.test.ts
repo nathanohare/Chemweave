@@ -10,8 +10,9 @@ import { dirname, join } from 'node:path';
 import { MemoryFolder } from '../src/si/folder';
 import { JournalFolder } from '../src/si/journal';
 import { unzipSync, zipSync } from 'fflate';
+import { peaks } from '../src/si/nmr';
 import { FORMAT_VERSION, SiProject, TYPE_LABELS, valuesOf } from '../src/si/project';
-import { ADDUCTS, ALL_FIELDS, AMOUNT_UNITS, CUSTOM_TYPES, MASS_UNITS, NUCLEI, PLACEMENTS, SPECTRUM_TYPES, isFilled } from '../src/si/fields';
+import { ADDUCTS, ALL_FIELDS, AMOUNT_UNITS, CUSTOM_TYPES, DEFAULT_NMR_NUCLEI, MASS_UNITS, NUCLEI, PLACEMENTS, SPECTRUM_TYPES, isFilled } from '../src/si/fields';
 import { molFacts } from '../src/si/chem';
 import { allWarnings } from '../src/si/checks';
 import { computeLabels } from '../src/si/labels';
@@ -72,6 +73,48 @@ describe('the guide for AI assistants', () => {
     for (const key of kinds('richtext', 'notes', 'structure')) expect(/^KNOWN = .*$/m.exec(guide)![0]).toContain(`"${key}"`);
   });
 
+  it('writes a marker entry for each missing NMR nucleus, as the app makes an entry for each', async () => {
+    const p = await open();
+    const gap = p.compounds[1];
+    const nmr = valuesOf(gap).nmr as { id: string; nucleus: string; label: string; text: string }[];
+    // (the same shape and id format as the entries the app makes for a new compound)
+    const made = await SiProject.create(new MemoryFolder('new'), 'New SI');
+    const sec = made.sections.find((s) => s.type === 'data') ?? (await made.addSection('data', 'Data'));
+    const mine = valuesOf(await made.addCompound(sec.id)).nmr as { id: string; nucleus: string; label: string; text: string }[];
+    expect(mine.map((r) => r.nucleus)).toEqual([...DEFAULT_NMR_NUCLEI]);
+    for (const r of [...mine, ...nmr]) { expect(Object.keys(r).sort()).toEqual(['id', 'label', 'nucleus', 'text']); expect(r.id).toMatch(/^r-[0-9a-f]{8}$/); expect(r.label).toBe(''); }
+    // 2b is fluorinated: 1H and 13C, and 19F too, each a marker, none read off anything
+    expect(nmr.map((r) => r.nucleus)).toEqual(['1H', '13C', '19F']);
+    for (const r of nmr) { expect(r.text).toBe(`[MISSING: ${r.nucleus} NMR peak list]`); expect(peaks(r.text)).toEqual([]); }
+    // flagged, and a required list field with nothing to attach stays empty, flagged by name
+    expect(gap.data.flags.nmr.comment).toContain('[MISSING: 1H, 13C and 19F NMR peak lists]');
+    expect(valuesOf(gap).spectra).toEqual([]);
+    expect(gap.data.flags.spectra.comment).toContain('[MISSING: 1H, 13C and 19F spectra]');
+    // the marker counts as filled for the Dashboard, so the flag is what keeps it listed
+    expect(isFilled(ALL_FIELDS.get('nmr')!, valuesOf(gap).nmr, '')).toBe(true);
+    expect(examples.some(([, x]) => /"nmr": \[\]/.test(x))).toBe(false);
+  });
+
+  it('tells the assistant what to ask, what is missing and how to write it', () => {
+    const step1 = guide.slice(guide.indexOf('**1. Ask the chemist first**'), guide.indexOf('**2. Make an inventory.**'));
+    expect(step1).toContain('no earlier `.chemsi` file with the required fields set up');
+    expect(step1).toContain('which NMR nuclei (for example 1H, 13C, 19F)');
+    expect(step1).toContain('Every required field goes on every compound, even when no source has data for it');
+    const missing = guide.split('\n').find((l) => l.startsWith('- **What counts as missing:**'))!;
+    expect(missing).toContain('every field the section requires (`default_fields`, or the list the chemist gave in step 1)');
+    expect(missing).toContain('by default 1H and 13C, plus 19F for a fluorinated compound');
+    expect(missing).toContain('It does not include a melting point or IR that no source mentions');
+    expect(missing).toContain('never left out');
+    const nmr = guideSection(guide.slice(guide.indexOf('### NMR')).replace(/^### NMR/, '## NMR'), 'NMR');
+    expect(nmr).toContain('"text": "[MISSING: 1H NMR peak list]"');
+    expect(nmr).toContain('never copy one from this page');
+    expect(nmr).not.toMatch(/r-[0-9a-f]{8}/);
+    expect(nmr).toContain('never write `"nmr": []` for a compound that needs NMR data');
+    expect(nmr).toContain("Don't read peaks off a picture");
+    expect(guide).toContain('`spectra` and `files` entries must point to a real file');
+    expect(guide).toContain('Never add an entry without a file.');
+  });
+
   // (the guide's two Python scripts: packing a project file, and checking a project)
   const scripts = [...guide.matchAll(/^```python\n([\s\S]*?)^```$/gm)].map((m) => m[1]);
   const packScript = scripts.find((s) => s.includes('zipfile.ZIP_DEFLATED'))!;
@@ -110,6 +153,70 @@ describe('the guide for AI assistants', () => {
         expect(good.out).toMatch(/2 compounds, 1 general procedures, 1 references, .* 0 errors/);
       }
       expect(py(join(dir, 'check.py'), file).status).toBe(0);
+      // an empty nmr list in a section that requires NMR is a NOTE; marker entries are not (they are listed as OPEN)
+      const cj = join(dir, 'si', 'sections/s-1a2b3c4d_compounds/compounds/c-6f7a8b9c_fluoro/compound.json');
+      const compound = JSON.parse(readFileSync(cj, 'utf8'));
+      const wholeNote = /NOTE .*c-6f7a8b9c_fluoro: nmr is an empty list/;
+      const withMarkers = py(join(dir, 'check.py'), join(dir, 'si'));
+      expect(withMarkers.out).not.toMatch(wholeNote);
+      expect(withMarkers.out).not.toMatch(/NOTE .*NMR/);
+      expect(withMarkers.out).toContain('OPEN  sections/s-1a2b3c4d_compounds/compounds/c-6f7a8b9c_fluoro nmr [MISSING: 19F NMR peak list]');
+      expect(withMarkers.out).toMatch(/ 0 errors/);
+      const emptied = { ...compound, values: { ...compound.values, nmr: [] } };
+      writeFileSync(cj, JSON.stringify(emptied, null, 2));
+      const empty = py(join(dir, 'check.py'), join(dir, 'si'));
+      expect(empty.out).toMatch(wholeNote);
+      expect(empty.out).not.toMatch(/NOTE .*c-5e6f7a8b_acetanilide: nmr is an empty list/);
+      expect(empty.status).toBe(0);
+      // (not when the section doesn't require nmr, or the page doesn't have the field)
+      const sj = join(dir, 'si', 'sections/s-1a2b3c4d_compounds/section.json');
+      const section = JSON.parse(readFileSync(sj, 'utf8'));
+      writeFileSync(sj, JSON.stringify({ ...section, default_fields: section.default_fields.map((f: { key: string }) => (f.key === 'nmr' ? { key: 'nmr', required: false } : f)) }, null, 2));
+      expect(py(join(dir, 'check.py'), join(dir, 'si')).out).not.toMatch(wholeNote);
+      writeFileSync(sj, JSON.stringify(section, null, 2));
+      writeFileSync(cj, JSON.stringify({ ...emptied, fields: emptied.fields.filter((f: { key: string }) => f.key !== 'nmr') }, null, 2));
+      expect(py(join(dir, 'check.py'), join(dir, 'si')).out).not.toMatch(wholeNote);
+      // (a section with no list of default fields, or one that isn't a list, has Chemweave's own, where nmr is required)
+      writeFileSync(cj, JSON.stringify(emptied, null, 2));
+      const { default_fields: _dropped, ...noList } = section;
+      for (const bare of [noList, { ...section, default_fields: 'nmr' }, { ...section, default_fields: null }]) {
+        writeFileSync(sj, JSON.stringify(bare, null, 2));
+        expect(py(join(dir, 'check.py'), join(dir, 'si')).out).toMatch(wholeNote);
+      }
+      writeFileSync(sj, JSON.stringify(section, null, 2));
+      // a compound that needs NMR is also noted for each of 1H and 13C it has no entry for (a marker is an entry)
+      const entries = compound.values.nmr as { id: string; nucleus: string; label: string; text: string }[];
+      const only = (...nuclei: string[]): string => {
+        writeFileSync(cj, JSON.stringify({ ...compound, values: { ...compound.values, nmr: entries.filter((e) => nuclei.includes(e.nucleus)) } }, null, 2));
+        return py(join(dir, 'check.py'), join(dir, 'si')).out;
+      };
+      // (a line holding both the NOTE and the compound's message, matched as plain text)
+      const noNucleus = (out: string, n: string): boolean =>
+        out.split('\n').some((l) => l.includes('NOTE') && l.includes(`c-6f7a8b9c_fluoro: nmr has no ${n} entry`));
+      const oneH = only('1H', '19F');
+      expect(noNucleus(oneH, '13C')).toBe(true);
+      expect(noNucleus(oneH, '1H')).toBe(false);
+      expect(oneH).not.toMatch(wholeNote);
+      const oneC = only('13C');
+      expect(noNucleus(oneC, '1H')).toBe(true);
+      expect(noNucleus(oneC, '13C')).toBe(false);
+      const both = only('1H', '13C');
+      expect(both).not.toMatch(/nmr has no/);
+      expect(both).not.toMatch(wholeNote);
+      // (a section that doesn't require nmr isn't told)
+      writeFileSync(sj, JSON.stringify({ ...section, default_fields: section.default_fields.map((f: { key: string }) => (f.key === 'nmr' ? { key: 'nmr', required: false } : f)) }, null, 2));
+      expect(only('19F')).not.toMatch(/nmr has no/);
+      writeFileSync(sj, JSON.stringify(section, null, 2));
+      // a report id on two compounds is noted, and so is one that isn't `r-` and eight hex digits (a placeholder copied as it is)
+      const first = JSON.parse(readFileSync(join(dir, 'si', 'sections/s-1a2b3c4d_compounds/compounds/c-5e6f7a8b_acetanilide/compound.json'), 'utf8')).values.nmr[0].id;
+      const withId = (id: string): string => {
+        writeFileSync(cj, JSON.stringify({ ...compound, values: { ...compound.values, nmr: entries.map((e, i) => (i === 0 ? { ...e, id } : e)) } }, null, 2));
+        return py(join(dir, 'check.py'), join(dir, 'si')).out;
+      };
+      expect(withId(first)).toContain(`NOTE  sections/s-1a2b3c4d_compounds/compounds/c-6f7a8b9c_fluoro: NMR report id ${first} is also on sections/s-1a2b3c4d_compounds/compounds/c-5e6f7a8b_acetanilide`);
+      expect(withId('r-<8 hex digits>')).toContain("unusual NMR report id 'r-<8 hex digits>'");
+      expect(withId('r-1b2c3d4e')).not.toMatch(/NMR report id/);
+      writeFileSync(cj, JSON.stringify(compound, null, 2));
       // a zip Chemweave won't open (project.json two folders down) is refused
       writeFileSync(join(dir, 'deep.chemsi'), zipSync(Object.fromEntries(Object.entries(zip).map(([k, v]) => [`a/b/${k}`, v]))));
       const deep = py(join(dir, 'check.py'), join(dir, 'deep.chemsi'));
@@ -148,7 +255,7 @@ describe('the guide for AI assistants', () => {
     }
   });
 
-  it('has examples that open with only the warning it names', async () => {
+  it('has examples that open with only the warnings it names', async () => {
     const p = await open();
     expect(p.warnings).toEqual([]);
     expect(p.newerFormat).toBe(false);
@@ -162,7 +269,8 @@ describe('the guide for AI assistants', () => {
       expect(facts?.info, c.id).toBeTruthy();
       found.push(...allWarnings(p, c, ids, facts, null, labels).map((w) => `${ids.ids.get(c.id)} ${w.key}`));
     }
-    expect(found).toEqual(['2b heteroatom:19F']);
+    // (2b's NMR entries are markers, so no nucleus is missing, even the fluorine; its spectra are)
+    expect(found).toEqual(['2b spectra:missing:1H', '2b spectra:missing:13C', '2b spectra:missing:19F'].sort());
     const a = p.compounds[0];
     for (const e of a.data.fields as { key: string }[]) {
       const def = ALL_FIELDS.get(e.key)!;
