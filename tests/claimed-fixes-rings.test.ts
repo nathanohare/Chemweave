@@ -10,7 +10,8 @@ import { stepRing, viewRingOf } from '../src/chem/ring-views';
 import { mayHaveStereo, stereoTags } from '../src/chem/stereo';
 import { LiveStereo, type StereoJob } from '../src/chem/live-stereo';
 import { toMolfile } from '../src/chem/molfile';
-import { bondTo, chainFrom, chainPoints, fusedRing, fuseSide, placeRing, ringOnAtom } from '../src/chem/chemgeom';
+import { bondTo, chainFrom, chainPoints, fusedRing, fuseSide, placeRing, ringOnAtom, straightenAt } from '../src/chem/chemgeom';
+import { bondHapto } from '../src/chem/hapto';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import { fusions3d } from '../src/chem/fuse3d';
 import { attachRingFills, fillRings, refitRingFills } from '../src/chem/ring-fill';
@@ -302,6 +303,38 @@ describe('deleting a radical-ion symbol', () => {
       expect(doc.atoms.get(c)!.charge).toBe(kind === 'RadicalCation' ? 1 : -1);
       expect(doc.atoms.get(c)!.radical).toBe('doublet');
       host.remove();
+    }
+  });
+});
+
+describe('hapto complexes stay together', () => {
+  /** A Cp ring on an Fe (η⁵), with a bent C–C–C chain of `tail` carbons on one ring carbon. Returns the ids. */
+  const ferrocenyl = (doc: Doc, tail: number) => {
+    const L = 14.4;
+    const cp = ring(doc, [6, 6, 6, 6, 6], [2, 1, 2, 1, 1], 0, 0);
+    const fe = doc.addAtom(0, 30, 26).id;
+    bondHapto(doc, fe, cp);
+    const c0 = doc.atoms.get(cp[0])!;
+    // the alkyne carbon, bent: Cp–C at 90° to C≡C
+    const x = doc.addAtom(c0.x + L, c0.y).id;
+    doc.addBond(cp[0], x);
+    let prev = doc.addAtom(c0.x + L, c0.y - L).id;
+    const triple = doc.addBond(x, prev, 1).id;
+    for (let k = 1; k < tail; k++) { const n = doc.addAtom(c0.x + L + k * L, c0.y - L - (k % 2) * 7).id; doc.addBond(prev, n); prev = n; }
+    return { cp, fe, x, triple };
+  };
+
+  it('keeps the ring on its metal when straightening an alkyne beside a hapto ring', () => {
+    // a ring bonded η⁵ to the metal moves with it (Crabtree, The Organometallic Chemistry of the
+    // Transition Metals, ch. 5, ferrocene): the side holding the ring holds the metal too
+    for (const tail of [3, 8, 20]) {
+      const doc = new Doc();
+      let got!: ReturnType<typeof ferrocenyl>;
+      doc.edit('b', () => { got = ferrocenyl(doc, tail); });
+      const reach = () => got.cp.map((id) => Math.hypot(doc.atoms.get(id)!.x - doc.atoms.get(got.fe)!.x, doc.atoms.get(id)!.y - doc.atoms.get(got.fe)!.y));
+      const before = reach();
+      doc.edit('Triple', () => { doc.updateBond(got.triple, { order: 3 }); straightenAt(doc, got.triple); });
+      reach().forEach((d, k) => expect(d, `tail ${tail}`).toBeCloseTo(before[k], 6));
     }
   });
 });

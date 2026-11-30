@@ -477,14 +477,18 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
   }
 }
 
-/** The atoms reached from `start` without passing through `pivot`, or null if a ring leads back to it. */
+/**
+ * The atoms reached from `start` without passing through `pivot`, or null if a ring leads back to
+ * it. A ring's middle (a hapto bond's end) is reached from its atoms as well as they from it, so
+ * the metal on a Cp ring is on the ring's side.
+ */
 function sideOf(doc: Doc, start: number, pivot: number): Set<number> | null {
   const seen = new Set<number>([start]);
   const stack = [start];
   while (stack.length) {
     const id = stack.pop()!;
     const a = doc.atoms.get(id);
-    for (const n of [...doc.neighbors(id).map((m) => m.id), ...(a?.multi ?? [])]) {
+    for (const n of [...doc.neighbors(id).map((m) => m.id), ...(a?.multi ?? []), ...(doc.centresOf.get(id) ?? [])]) {
       if (n === pivot) { if (id !== start) return null; continue; }
       if (!seen.has(n)) { seen.add(n); stack.push(n); }
     }
