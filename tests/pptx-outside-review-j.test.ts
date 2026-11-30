@@ -158,3 +158,82 @@ describe('objects from other programs are kept when a deck is saved again', () =
     expect(c.atoms.every((a) => a.ole && /^ChemDraw/.test(a.ole.prog))).toBe(true);
   });
 });
+
+/** Every relationship id a saved part's XML uses that its relationships don't have (part: id). */
+function danglingRels(files: Record<string, Uint8Array>): string[] {
+  const out: string[] = [];
+  for (const [part, bytes] of Object.entries(files)) {
+    if (!part.endsWith('.xml') || part.includes('_rels/')) continue;
+    const rels = relsOf(files, part);
+    for (const m of strFromU8(bytes).matchAll(/\s\w+:(?:embed|link|id|pict|dm|lo|qs|cs)="([^"]*)"/g)) if (m[1] && !rels.has(m[1])) out.push(`${part}: ${m[1]}`);
+    // (any prefix the relationships' namespace is written with: r:, or ns1: as a copy of an element may have it)
+    // (and a picture's id names a picture, not some other part that took its number)
+    for (const m of strFromU8(bytes).matchAll(/<a:blip\b[^>]*?\s\w+:embed="([^"]*)"/g)) if (rels.has(m[1]) && !/\/image$/.test(rels.get(m[1])![0])) out.push(`${part}: ${m[1]} is not a picture`);
+  }
+  return out;
+}
+
+const BMP = (() => {
+  // a 1 × 1 BMP, 24 bits a pixel (Microsoft's BITMAPFILEHEADER and BITMAPINFOHEADER): 54 bytes of headers, then one row of 4 bytes
+  const b = new Uint8Array(58);
+  const v = new DataView(b.buffer);
+  b[0] = 0x42; b[1] = 0x4d; v.setUint32(2, 58, true); v.setUint32(10, 54, true);
+  v.setUint32(14, 40, true); v.setInt32(18, 1, true); v.setInt32(22, 1, true); v.setUint16(26, 1, true); v.setUint16(28, 24, true); v.setUint32(34, 4, true);
+  b[56] = 255;
+  return b;
+})();
+const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>');
+
+/** A box filled with a picture (ECMA-376 Part 1, 20.1.8.14 blipFill). */
+const pictureBox = (blip: string, ext = '') =>
+  `<p:sp><p:nvSpPr><p:cNvPr id="5" name="Rectangle 4"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(100, 100, 200, 100)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>` +
+  `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${blip}">${ext}</a:blip><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr></p:sp>`;
+
+describe('XML kept from a slide never names a part that isn\'t there', () => {
+  // ECMA-376 Part 1, 21.1.2.3.9 (rPr): a run's fill may be a picture (blipFill), which names its
+  // picture by relationship id (r:embed, 20.1.8.13 blip): the slide's own, so it can't be kept as written.
+  it('saves a run with a picture fill without a dangling relationship', async () => {
+    const bytes = deck(([pic]) => `<p:sp><p:nvSpPr><p:cNvPr id="3" name="TextBox 2"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xf(60, 400, 300, 40)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>` +
+      `<p:txBody><a:bodyPr wrap="none"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2400"><a:blipFill><a:blip r:embed="${pic}"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>` +
+      `<a:uFill><a:blipFill><a:blip r:embed="${pic}"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></a:uFill></a:rPr><a:t>Benzene</a:t></a:r></a:p></p:txBody></p:sp>`, [
+      // (the slide's relationship rId2 is the picture; the saved slide's rId2 is something else)
+      { path: 'ppt/media/image1.png', rel: REL.image, bytes: PNG },
+    ]);
+    const got = readPptx(bytes);
+    expect(got.slides[0].contents.captions.map((c) => c.runs.map((r) => r.text).join(''))).toContain('Benzene');
+    const again = unzipSync(await resave(got));
+    expect(danglingRels(again)).toEqual([]);
+    expect(strFromU8(again[S])).toContain('Benzene');
+  });
+
+  // ECMA-376 Part 1, 20.1.8.14 (blipFill): any picture part may fill a shape; a BMP is one PowerPoint writes.
+  it('keeps a shape\'s BMP picture fill', async () => {
+    const bytes = deck(([pic]) => pictureBox(pic), [{ path: 'ppt/media/image1.bmp', rel: REL.image, bytes: BMP, type: 'image/bmp' }]);
+    const got = readPptx(bytes);
+    expect(got.slides[0].contents.shapes.some((s) => s.picFill)).toBe(true);
+    const again = unzipSync(await resave(got));
+    expect(danglingRels(again)).toEqual([]);
+    const m = /<a:blipFill[^>]*><a:blip r:embed="([^"]+)"/.exec(strFromU8(again[S]));
+    expect(m).not.toBeNull();
+    const target = relsOf(again, S).get(m![1])![1];
+    expect(again['ppt/' + target.replace(/^\.\.\//, '')]).toEqual(BMP);
+  });
+
+  it('keeps a shape\'s SVG picture fill, with a PNG of it for PowerPoint', async () => {
+    const NSVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
+    const bytes = deck(([png, svg]) => pictureBox(png, `<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="${NSVG}" r:embed="${svg}"/></a:ext></a:extLst>`), [
+      { path: 'ppt/media/image1.png', rel: REL.image, bytes: PNG },
+      { path: 'ppt/media/image2.svg', rel: REL.image, bytes: SVG, type: 'image/svg+xml' },
+    ]);
+    const got = readPptx(bytes);
+    expect(got.slides[0].contents.shapes.some((s) => s.picFill)).toBe(true);
+    const again = unzipSync(await resave(got));
+    expect(danglingRels(again)).toEqual([]);
+    const m = /<a:blipFill[^>]*><a:blip r:embed="([^"]+)">.*?svgBlip[^>]* r:embed="([^"]+)"/.exec(strFromU8(again[S]));
+    expect(m).not.toBeNull();
+    const rels = relsOf(again, S);
+    // (the SVG as read here: its drawing the same)
+    expect(strFromU8(again['ppt/' + rels.get(m![2])![1].replace(/^\.\.\//, '')])).toMatch(/<rect[^>]*fill="red"/);
+    expect(rels.get(m![1])![1]).toMatch(/\.png$/);
+  });
+});

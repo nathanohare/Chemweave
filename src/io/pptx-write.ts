@@ -1102,6 +1102,17 @@ class Writer {
     this.curPics = layer ? [] : layoutPh(layoutDef(this.deck.master, s.layout)).pics;
     this.picsUsed = new Set();
     const parts = splitSlide(doc, this.measure);
+    // (an SVG picture fill goes with a PNG of it for PowerPoint, made here before the shapes are written)
+    for (const sh of doc.shapes.values()) {
+      const src = sh.picFill?.src;
+      if (!src || this.svgFills.has(src) || !/^data:image\/svg\+xml[;,]/.test(src)) continue;
+      try {
+        const px = sh.picFill!.px ?? { w: Math.abs(sh.x2 - sh.x1), h: Math.abs(sh.y2 - sh.y1) };
+        this.svgFills.set(src, await this.opts.svgToPng(new TextDecoder().decode(fromDataUrl(src).bytes), Math.max(1, Math.round(px.w)), Math.max(1, Math.round(px.h))));
+      } catch {
+        // (left with its look's own fill)
+      }
+    }
     const out: string[] = [];
     let id = layer?.firstId ?? 2;
     // which PowerPoint shapes each object went into, for the animations
@@ -1701,15 +1712,31 @@ class Writer {
     return xmlText.replace('<p:nvPr/>', `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr>`);
   }
 
+  /** PNGs of the SVG picture fills on the slide being written, by the fill's data URL (made in slide). */
+  private svgFills = new Map<string, Uint8Array>();
+
   /** A shape's picture fill as PowerPoint's blipFill, the picture added to the file (null when it can't be read). */
   private picFillXml(path: string, f: NonNullable<Shape['picFill']>): string | null {
-    const m = /^data:image\/(png|jpeg|jpg|gif);base64,(.*)$/i.exec(f.src);
-    if (!m) return null;
-    const bytes = Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0));
-    const id = this.addMedia(path, bytes, m[1].toLowerCase() === 'jpg' ? 'jpeg' : m[1].toLowerCase());
+    let pic: { mime: string; bytes: Uint8Array };
+    try {
+      pic = fromDataUrl(f.src);
+    } catch {
+      return null;
+    }
+    // (any picture PowerPoint shows as a fill: a BMP, TIFF, EMF or WMF too; an SVG as PowerPoint
+    // writes one: a PNG of it, with the SVG in the blip's extension list)
+    const ext = pic.mime === 'image/jpg' ? 'jpeg' : MIME_EXT[pic.mime];
+    if (!ext || !pic.mime.startsWith('image/')) return null;
+    let id: string, svg = '';
+    if (ext === 'svg') {
+      const png = this.svgFills.get(f.src);
+      if (!png) return null;
+      id = this.addMedia(path, png, 'png');
+      svg = `<a:extLst><a:ext uri="${SVG_EXT}"><asvg:svgBlip xmlns:asvg="${NS_SVG}" r:embed="${this.addMedia(path, pic.bytes, 'svg')}"/></a:ext></a:extLst>`;
+    } else id = this.addMedia(path, pic.bytes, ext);
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const alpha = clear ? `<a:alphaModFix amt="${Math.round((1 - clear) * 100000)}"/>` : '';
-    return `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${id}">${alpha}</a:blip><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>`;
+    return `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${id}">${alpha}${svg}</a:blip><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>`;
   }
 
   /**
