@@ -131,7 +131,9 @@ describe('Copied and printed cells: a file\'s fonts and colors stay inside their
   // a font name made to end the style attribute and start an element, and one made to end the
   // CSS string and add a rule of its own
   const BREAK_OUT = 'Calibri"><img src=x onerror=alert(1)>';
-  const CSS_OUT = "Calibri';background:url(https://example.com/x)";
+  const CSS_OUT = "Calibri';background:url(https://example.com/x);x:'";
+  /** Does any element's style, as the browser reads it, have a background picture (a fetch)? */
+  const fetches = (root: Element) => [root, ...root.querySelectorAll('[style]')].some((e) => /url\(/.test((e as HTMLElement).style.backgroundImage + (e as HTMLElement).style.background));
 
   it('a cell\'s font and color reach neither the HTML nor a CSS rule of their own', () => {
     const { wb, priv } = rig();
@@ -150,9 +152,8 @@ describe('Copied and printed cells: a file\'s fonts and colors stay inside their
         const el = td.querySelector('td')!;
         expect(td.querySelector('img, b')).toBeNull();
         expect(el.textContent).toBe(r === 0 ? 'a' : 'b');
-        // the style is one font family and nothing fetched
-        expect(el.getAttribute('style') ?? '').not.toMatch(/url\(/);
-        if (r === 1) expect(el.style.backgroundImage).toBe('');
+        // the font name stays inside its CSS string: no background of its own is fetched
+        expect(fetches(td)).toBe(false);
       }
     }
   });
@@ -169,7 +170,7 @@ describe('Copied and printed cells: a file\'s fonts and colors stay inside their
     const page = document.createElement('div');
     page.innerHTML = printed.pages[0];
     expect(page.querySelector('b, img')).toBeNull();
-    expect(page.innerHTML).not.toMatch(/url\(/);
+    expect(fetches(page)).toBe(false);
     expect(page.textContent).toContain('Title');
     expect(page.textContent).toContain('note');
   });
