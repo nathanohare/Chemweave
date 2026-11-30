@@ -77,7 +77,10 @@ export function shareGapCouplings(perH: Map<string, number>, g: JGraph, gap: Rec
  */
 export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 400, quality: NmrQuality = 'balanced', width = 0.9, pj: ProtonJ[] = [], gap: Record<number, number> = {}): PredictedSpectrum {
   const groups = protonGroups(g, h1, codes);
-  let cs = predictCouplings(g).filter((c) => g.atoms[c.a].el !== 'F' && g.atoms[c.b].el !== 'F');
+  // H-F couplings stay in: the F atoms join the simulation as weakly coupled spins (19F is 100%
+  // spin 1/2), as they split the multiplets in the table
+  let cs = predictCouplings(g);
+  const isF = (i: number) => g.atoms[i].el === 'F';
   // 3-D couplings: per proton, and their mean per atom pair in place of the 2-D value
   const perH = new Map<string, number>(), mean = new Map<string, { t: number; n: number }>();
   for (const c of pj) {
@@ -93,6 +96,22 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
   shareGapCouplings(perH, g, gap);
   // atoms whose protons couple differently to some neighbour, or have different predicted shifts
   const split = new Set<number>(Object.keys(gap).map(Number).filter((a) => g.atoms[a]?.h === 2 && gap[a] > 0 && !Number.isNaN(h1[a])));
+  // a terminal =CH2: one proton is trans and the other cis to each H across the double bond, so
+  // its two protons are separate spins with their own couplings (proton k of one end is cis to
+  // proton k of the other)
+  const alkene = new Map<string, { cis?: number; trans?: number }>();
+  for (const c of cs) {
+    if (c.kind !== 'cis' && c.kind !== 'trans') continue;
+    const e = alkene.get(`${c.a},${c.b}`) ?? {};
+    e[c.kind] = c.j;
+    alkene.set(`${c.a},${c.b}`, e);
+  }
+  for (const [k, e] of alkene) {
+    if (e.cis === undefined || e.trans === undefined) continue;
+    const [a, b] = k.split(',').map(Number);
+    for (let ka = 0; ka < g.atoms[a].h; ka++) for (let kb = 0; kb < g.atoms[b].h; kb++) perH.set(`${a}.${ka},${b}.${kb}`, ka === kb ? e.cis : e.trans);
+    for (const x of [a, b]) if (g.atoms[x].h === 2 && !Number.isNaN(h1[x])) split.add(x);
+  }
   const shiftOf = (p: { atom: number; k: number }) => h1[p.atom] + (split.has(p.atom) && gap[p.atom] ? (p.k === 0 ? 1 : -1) * gap[p.atom] / 2 : 0);
   for (const k of mean.keys()) {
     const [a, b] = k.split(',').map(Number);
@@ -138,6 +157,8 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
   const hAtoms = g.atoms.map((_, i) => i).filter((i) => !Number.isNaN(h1[i]) && g.atoms[i].h > 0);
   const jAt = new Map<string, number>();
   for (const c of cs) jAt.set(`${Math.min(c.a, c.b)},${Math.max(c.a, c.b)}`, c.j);
+  // per atom pair, the mean of a terminal alkene's cis and trans (each proton's own is in perH)
+  for (const [k, e] of alkene) if (e.cis !== undefined && e.trans !== undefined) jAt.set(k, (e.cis + e.trans) / 2);
   const J = (a: number, b: number) => jAt.get(`${Math.min(a, b)},${Math.max(a, b)}`) ?? 0;
   const parent = new Map(hAtoms.map((i) => [i, i] as [number, number]));
   const size = new Map(hAtoms.map((i) => [i, split.has(i) ? 2 ** g.atoms[i].h : g.atoms[i].h + 1] as [number, number]));
@@ -166,6 +187,10 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     }
     return J(p.atom, q.atom);
   };
+  // fluorines coupled to some proton: weakly coupled spins of any cluster they couple to
+  const fAtoms = g.atoms.map((_, i) => i).filter((i) => isF(i) && cs.some((c) => c.a === i || c.b === i));
+  const spins = (x: number) => (isF(x) ? 1 : g.atoms[x].h);
+  const statesOf = (x: number) => (isF(x) ? 2 : split.has(x) ? 2 ** g.atoms[x].h : g.atoms[x].h + 1);
   const clusters = new Map<number, number[]>();
   for (const i of hAtoms) { const r = root(i); if (!clusters.has(r)) clusters.set(r, []); clusters.get(r)!.push(i); }
   for (const atoms of clusters.values()) {
@@ -173,26 +198,27 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     // protons of other clusters coupled to this one join as weakly coupled spins; they multiply the
     // states simulated, so keep the most strongly coupled ones within the quality's budget (the
     // weakest long-range couplings of a crowded cluster are left out)
-    let states = atoms.reduce((t, a) => t * (split.has(a) ? 2 ** g.atoms[a].h : g.atoms[a].h + 1), 1);
+    let states = atoms.reduce((t, a) => t * statesOf(a), 1);
     const xs: number[] = [];
-    const near = hAtoms.filter((x) => !inC.has(x)).map((x) => ({ x, j: Math.max(...atoms.map((a) => Math.abs(J(a, x)))) }))
+    const near = [...hAtoms.filter((x) => !inC.has(x)), ...fAtoms].map((x) => ({ x, j: Math.max(...atoms.map((a) => Math.abs(J(a, x)))) }))
       .filter((c) => c.j > 0).sort((p, q) => q.j - p.j);
     for (const { x } of near) {
-      const f = split.has(x) ? 2 ** g.atoms[x].h : g.atoms[x].h + 1;
+      const f = statesOf(x);
       if (states * f > X_BUDGET * limit) continue;
       states *= f;
       xs.push(x);
     }
     const spinAtoms: { atom: number; k: number; obs: boolean }[] = [];
     for (const a of atoms) for (let k = 0; k < g.atoms[a].h; k++) spinAtoms.push({ atom: a, k, obs: true });
-    for (const x of xs) for (let k = 0; k < g.atoms[x].h; k++) spinAtoms.push({ atom: x, k, obs: false });
+    for (const x of xs) for (let k = 0; k < spins(x); k++) spinAtoms.push({ atom: x, k, obs: false });
     if (spinAtoms.length === 1 || !xs.length && atoms.length === 1 && g.atoms[atoms[0]].h === 1) {
       push({ hz: [h1[atoms[0]] * sf], int: [1], w: [width] });
       continue;
     }
     const jm = spinAtoms.map((p) => spinAtoms.map((q) => pairJ(p, q)));
     try {
-      push(transitions({ shifts: spinAtoms.map(shiftOf), j: jm, nuclei: spinAtoms.map((p) => (p.obs ? '1H' : 'X')), widths: width }, sf));
+      // a fluorine's shift is not used (weak coupling); 0 lets equivalent F (CF3) be one composite spin
+      push(transitions({ shifts: spinAtoms.map((p) => (isF(p.atom) ? 0 : shiftOf(p))), j: jm, nuclei: spinAtoms.map((p) => (p.obs ? '1H' : 'X')), widths: width }, sf));
     } catch {
       // too many neighbouring spins to simulate exactly: this cluster's protons to first order
       for (const a of atoms) { const gr = groups.find((x) => x.atoms.includes(a)); if (gr) firstOrderGroup(gr, g.atoms[a].h); }
