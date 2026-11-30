@@ -37,7 +37,7 @@ import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich
 import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
 import type { Contents } from '../model';
 import type { ExcelStyles, ExcelLook, NamedCellStyle } from '../sheet/workbook';
-import { BlankBlocks } from './xlsx-blocks';
+import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { chartXml, chartAnchorXml, readChartXml, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
@@ -541,7 +541,8 @@ class Strings {
     const pieces = chem ? chemPieces(text) : null;
     const chemRich = !!pieces && pieces.some((p) => p.pos !== 'base' || p.italic);
     const fit = runs && runsOf({ input: text, runs }) ? runs : undefined;
-    const look = [style?.bold, style?.italic, style?.underline, style?.color, style?.size, style?.font];
+    // (everything of the cell's look a run is written with: see runLook and runShown)
+    const look = [style?.bold, style?.italic, style?.underline, style?.color, style?.size, style?.font, style?.strike, style?.pos, style?.underline ? style?.excel?.u : undefined];
     const key = fit ? '2' + JSON.stringify([text, chem, fit, ...look]) : chemRich ? '1' + JSON.stringify([text, ...look]) : '0' + text;
     const got = this.byKey.get(key);
     if (got !== undefined) return got;
@@ -729,21 +730,21 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     ms.autoRows = [...auto].filter(([r]) => !s.rowHeights.has(r) && !keptFit.has(r));
     if (keptFit.size) ms.fitRows = [...keptFit].map((r): [number, number] => [r, s.fittedRows.get(r)!]);
     const cols = new Axis(colW), rows = new Axis(rowH);
-    // a column's style number (the many columns a range to the end of the sheet formats share one look, looked up once)
-    const colXfs = new Map<CellStyle, number>();
-    const colXf = (c: number) => {
-      const st = s.colStyles.get(c);
-      if (!st) return 0;
-      let xf = colXfs.get(st);
-      if (xf === undefined) colXfs.set(st, (xf = styles.xf(st)));
-      return xf;
-    };
-    // a row's own formatting: its style number, written with customFormat (18.3.1.73)
+    // formatted blocks of empty cells as Excel keeps them: on columns, on rows, or on cells (see planBlocks)
+    const plan = planBlocks(s.rangeStyles, s.rowStyles, s.colStyles, (st) => styles.xf(st), MAX_ROWS, MAX_COLS);
+    // a column's style number
+    const colXf = (c: number) => plan.cols.get(c) ?? 0;
+    // a row's formatting (its own, or a block's across it): its style number, written with customFormat (18.3.1.73)
+    const rowXfs = new Map<CellStyle, number>();
     const rowXf = (r: number) => {
+      const bands = plan.rowBands;
+      let lo = 0, hi = bands.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (bands[m].r2 < r) lo = m + 1; else hi = m; }
+      if (lo < bands.length && bands[lo].r1 <= r) return bands[lo].xf;
       const st = s.rowStyles.get(r);
       if (!st) return null;
-      let xf = colXfs.get(st);
-      if (xf === undefined) colXfs.set(st, (xf = styles.xf(st)));
+      let xf = rowXfs.get(st);
+      if (xf === undefined) rowXfs.set(st, (xf = styles.xf(st)));
       return xf;
     };
 
@@ -756,14 +757,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       if (list) list.push(k); else byRow.set(r, [k]);
     }
     for (const r of [...s.rowHeights.keys(), ...s.rowStyles.keys(), ...auto.keys(), ...s.hiddenRows.keys(), ...s.rowLevels.keys(), ...[...s.rowLevels.keys()].map((r) => (s.outline?.summaryAbove ? r - 1 : r + 1)).filter((r) => r >= 0 && r < MAX_ROWS)]) if (!byRow.has(r)) byRow.set(r, []);
-    // rows with empty cells a formatted block formats: Excel keeps a format on each of them
-    for (const x of s.rangeStyles) for (let r = x.range.r1; r <= Math.min(x.range.r2, MAX_ROWS - 1); r++) if (!byRow.has(r)) byRow.set(r, []);
-    const layerXfs = new Map<CellStyle, number>();
-    const layerXf = (st: CellStyle) => {
-      let xf = layerXfs.get(st);
-      if (xf === undefined) layerXfs.set(st, (xf = styles.xf(st)));
-      return xf;
-    };
+    // rows with empty cells a formatted block formats, and rows a block across them formats
+    for (const r of plan.cells.keys()) if (!byRow.has(r)) byRow.set(r, []);
+    for (const b of plan.rowBands) for (let r = b.r1; r <= b.r2; r++) if (!byRow.has(r)) byRow.set(r, []);
     // a sheet whose unlisted rows are hidden (zeroHeight): every row shown, down to the last in use, is listed
     const zero = !!own.fileRowHeight?.zero;
     if (zero) {
@@ -782,21 +778,20 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     for (const r of [...byRow.keys()].sort((a, b) => a - b)) {
       const cells: string[] = [];
       // the row's empty cells a formatted block formats, put in among the others in column order
-      const layer = s.rangeStyles.length ? s.rangeStylesInRow(r) : [];
-      let li = 0;
+      // (a cell in use is written with its own format where a block's would be)
+      const layer = plan.cells.get(r) ?? [];
+      let li = 0, lc = layer.length ? layer[0][0] : 0;
       const layerUpTo = (col: number) => {
-        for (; li < layer.length && layer[li][0] < col; li++) {
-          const [lc, st] = layer[li];
-          if (s.values.has(keyOf(r, lc)) || headerName.has(keyOf(r, lc))) continue;
-          const xf = layerXf(st);
-          // (the plain look in a formatted column is style 0, said)
-          if (xf || colXf(lc) || rowXf(r) !== null) cells.push(`<c r="${cellName(r, lc)}" s="${xf}"/>`);
+        for (; li < layer.length; li++) {
+          const [from, to, xf] = layer[li];
+          lc = Math.max(lc, from);
+          for (; lc <= to && lc < col; lc++) if (!keys.has(keyOf(r, lc))) cells.push(`<c r="${cellName(r, lc)}" s="${xf}"/>`);
+          if (lc <= to) return;
         }
       };
       for (const k of byRow.get(r)!.sort((a, b) => a - b)) {
         const c = colOf(k);
         layerUpTo(c);
-        if (li < layer.length && layer[li][0] === c) li++;
         const cell = s.cell(r, c);
         const header = headerName.get(k);
         const v = header ?? saved(s, k) ?? s.values.get(k) ?? null;
@@ -952,7 +947,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     // (columns pushed past the sheet's last by inserting ones are gone, as in Excel)
     // (and the summary column beside a collapsed group, which says collapsed="1" though nothing else is set on it)
     const summaries = [...s.colLevels.keys()].map((c) => (s.outline?.summaryLeft ? c - 1 : c + 1)).filter((c) => c >= 0 && collapsedSummary(s.colLevels, s.hiddenCols, s.colFolded, c, !!s.outline?.summaryLeft));
-    const colKeys = [...new Set([...s.colWidths.keys(), ...s.hiddenCols.keys(), ...s.colStyles.keys(), ...s.colLevels.keys(), ...summaries])].filter((c) => c < MAX_COLS).sort((a, b) => a - b);
+    const colKeys = [...new Set([...s.colWidths.keys(), ...s.hiddenCols.keys(), ...s.colStyles.keys(), ...plan.cols.keys(), ...s.colLevels.keys(), ...summaries])].filter((c) => c < MAX_COLS).sort((a, b) => a - b);
     const colAttrs = colKeys.map((c): [number, string] => {
       const w = s.colWidths.get(c);
       const xf = colXf(c);

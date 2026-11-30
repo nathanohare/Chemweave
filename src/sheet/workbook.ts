@@ -20,6 +20,7 @@ import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormu
 import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { DefinedName, resolveName } from './names';
+import { hasWildcards, wildcardRegex } from './fn-criteria';
 import { CellError, ERR, Value, readTyped, compareValues, isError } from './values';
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
@@ -582,21 +583,6 @@ export class Sheet {
   /** What a cell typed into an empty one starts with: its block's formatting, else its row's, else its column's. */
   private emptyStyle(row: number, col: number): CellStyle | undefined {
     return this.rangeStyleAt(row, col) ?? this.lineStyle(row, col);
-  }
-
-  /**
-   * The cells of a row that only a formatted block formats (none of their own), each with that
-   * block's formatting, in column order (for saving: Excel keeps them as formatted empty cells).
-   */
-  rangeStylesInRow(row: number): [number, CellStyle][] {
-    const over = this.rangeStyles.filter((x) => row >= x.range.r1 && row <= x.range.r2);
-    if (!over.length) return [];
-    const got = new Map<number, CellStyle>();
-    for (let i = over.length - 1; i >= 0; i--) {
-      const R = over[i].range;
-      for (let c = R.c1; c <= Math.min(R.c2, MAX_COLS - 1); c++) if (!got.has(c) && !this.cells.has(keyOf(row, c))) got.set(c, over[i].style);
-    }
-    return [...got].sort((a, b) => a[0] - b[0]);
   }
 
   /**
@@ -1892,6 +1878,12 @@ export class Sheet {
       case 'contains': return this.shownText(row, col).toLowerCase().includes(cond.text.toLowerCase());
       case 'compare': {
         const one = (op: CompareOp, want: number | string): boolean => {
+          // equal to or not equal to text with Excel's wildcards (begins with "ab*", ends with "*ab",
+          // doesn't contain "*ab*"): matched against the text the cell shows, as Excel does
+          if (typeof want === 'string' && (op === '=' || op === '<>') && hasWildcards(want) && !isError(v)) {
+            const match = wildcardRegex(want).test(this.shownText(row, col));
+            return op === '=' ? match : !match;
+          }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
           if (typeof want === 'number' && typeof v !== 'number') return op === '<>';
           const c = compareValues(v, want);
