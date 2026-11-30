@@ -3115,7 +3115,9 @@ class DocxReader {
       }
       grid.push(row);
     }
-    const width = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
+    // (no wider than Word's 63 columns, whatever a damaged or sparse file says: every row is filled out to it)
+    const width = Math.min(63, Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0)))));
+    if (cols.length > 63) cols = cols.slice(0, 63);
     if (cols.length < width) {
       // no grid given: the first row's cell widths
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
@@ -3327,7 +3329,9 @@ class DocxReader {
         grid.push(row);
       }
     } finally { this.inCell = was; }
-    const width = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
+    // (no wider than Word's 63 columns, whatever a damaged or sparse file says: every row is filled out to it)
+    const width = Math.min(63, Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0)))));
+    if (cols.length > 63) cols = cols.slice(0, 63);
     if (cols.length < width) {
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
       cols = Array.from({ length: width }, (_, i) => cols[i] ?? first[i] ?? 72);

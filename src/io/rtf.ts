@@ -462,7 +462,8 @@ class RtfReader {
 
   private flushTable(): void {
     if (!this.rows.length) return;
-    const n = Math.max(maxOf(this.rows.map((r) => r.length)), this.tableCols.length);
+    // (no wider than Word's 63 columns: every row is filled out to the widest, so one damaged row can't make every row huge)
+    const n = Math.min(63, Math.max(maxOf(this.rows.map((r) => r.length)), this.tableCols.length));
     const cols = Array.from({ length: n }, (_, i) => this.tableCols[i] ?? 72);
     const rows = this.rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] }));
     mergeCells(rows, this.rowMerges);

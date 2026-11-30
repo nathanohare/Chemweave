@@ -8,8 +8,8 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import type { Contents, TableData, TextRun } from '../src/model';
-import { writeRtf } from '../src/io/rtf';
-import { writeOdt } from '../src/io/odt';
+import { readRtf, writeRtf } from '../src/io/rtf';
+import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
 import { cfbStreams, writeCfb } from '../src/io/cfb';
 import { readDoc } from '../src/io/doc-binary';
 import { makeDoc } from './doc-binary-maker';
@@ -211,5 +211,51 @@ describe('#316 a line break in a Word list item', () => {
     expect(paras).toHaveLength(2);
     expect(paras[0]).toMatch(/Dissolve aspirin.*<w:br\/>.*in ethanol\./);
     expect(paras[0]).not.toContain('<w:numId w:val="0"/>');
+  });
+});
+
+describe('#222 OpenDocument tables: repeated cells and rows', () => {
+  const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"';
+  const odt = (table: string) => zipFiles([['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:body><office:text><table:table table:name="T1">${table}</table:table></office:text></office:body></office:document-content>`), true]]);
+  const c = (t: string) => `<table:table-cell office:value-type="string"><text:p>${t}</text:p></table:table-cell>`;
+  const textOf = (d: DocText) => tableOf(d).rows.map((r) => r.map((x) => rt.plainText(x.runs)));
+
+  it('puts each repeated cell and row in, so later values stay in their columns', () => {
+    // ODF 1.3 Part 3 §19.675 table:number-columns-repeated and §19.678 table:number-rows-repeated
+    const t = '<table:table-column table:number-columns-repeated="4"/>'
+      + `<table:table-row>${c('Aspirin')}<table:table-cell table:number-columns-repeated="2"/>${c('135')}</table:table-row>`
+      + `<table:table-row table:number-rows-repeated="2">${c('-')}${c('-')}${c('-')}${c('-')}</table:table-row>`;
+    expect(textOf(readOdt(odt(t)).doc)).toEqual([['Aspirin', '', '', '135'], ['-', '-', '-', '-'], ['-', '-', '-', '-']]);
+  });
+
+  it('holds a huge repeat to a table\'s size, not a million cells', () => {
+    const t = `<table:table-row>${c('a')}<table:table-cell table:number-columns-repeated="16384"/></table:table-row><table:table-row table:number-rows-repeated="1048576">${c('')}</table:table-row>`;
+    const tab = tableOf(readOdt(odt(t)).doc);
+    expect(tab.cols.length).toBeLessThanOrEqual(64);
+    expect(tab.rows.length).toBeLessThanOrEqual(5000);
+  });
+});
+
+describe('#222 one very wide row does not pad every row without limit', () => {
+  // Word allows 63 columns in a table (the limit docx-read already holds w:gridSpan to; ECMA-376
+  // Part 1, 17.4.48 tblGrid); every row is filled out to the widest, so the width is held to it
+  it('Word: a grid of 100000 columns', async () => {
+    const grid = `<w:tblGrid>${'<w:gridCol w:w="100"/>'.repeat(100000)}</w:tblGrid>`;
+    const rows = `<w:tr>${cell('a')}</w:tr>`.repeat(20);
+    const { doc } = await readDocx(wordFile(`<w:tbl><w:tblPr/>${grid}${rows}</w:tbl><w:p/>`));
+    const t = tableOf(doc);
+    expect(t.cols.length).toBeLessThanOrEqual(63);
+    expect(t.rows.every((r) => r.length === t.cols.length)).toBe(true);
+    expect(rt.plainText(t.rows[0][0].runs)).toBe('a');
+  });
+
+  it('RTF: one row of 20000 cells', () => {
+    // RTF 1.9.1, Table Definitions: \cell ends a cell, \row a row
+    const s = `{\\rtf1\\ansi\\trowd\\intbl ${'x\\cell '.repeat(20000)}\\row${'\\trowd\\intbl y\\cell\\row'.repeat(50)}\\pard}`;
+    const t = tableOf(readRtf(strToU8(s)).doc);
+    expect(t.cols.length).toBeLessThanOrEqual(63);
+    expect(t.rows).toHaveLength(51);
+    expect(rt.plainText(t.rows[1][0].runs)).toBe('y');
   });
 });

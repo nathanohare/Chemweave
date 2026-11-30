@@ -334,13 +334,14 @@ class OdtReader {
 
   private table(el: Element): void {
     const cols: number[] = [];
+    const MAX_COLS = 64, MAX_ROWS = 5000;
     const colEls: Element[] = [];
     const collect = (e: Element) => { for (const k of kids(e)) { if (k.localName === 'table-column') colEls.push(k); else if (/^table-(header-)?columns$|^table-column-group$/.test(k.localName)) collect(k); } };
     collect(el);
     for (const c of colEls) {
       const name = attr(c, 'table', 'style-name');
       const w = points(name ? this.columnWidths.get(name) : null);
-      const rep = Math.min(64, Number(attr(c, 'table', 'number-columns-repeated') ?? '1'));
+      const rep = Math.min(MAX_COLS - cols.length, Number(attr(c, 'table', 'number-columns-repeated') ?? '1') || 1);
       for (let i = 0; i < rep; i++) cols.push(w ?? 72);
     }
     const rows: TableCell[][] = [];
@@ -348,19 +349,29 @@ class OdtReader {
     const rowEls: { el: Element; head: boolean }[] = [];
     const collectRows = (e: Element, h: boolean) => { for (const k of kids(e)) { if (k.localName === 'table-row') rowEls.push({ el: k, head: h }); else if (k.localName === 'table-header-rows') collectRows(k, true); else if (k.localName === 'table-rows' || k.localName === 'table-row-group') collectRows(k, h); } };
     collectRows(el, false);
+    // (a cell or row written once for several the same, number-columns-repeated and number-rows-repeated,
+    // ODF 1.3 Part 3 §19.675 and §19.678: each one put in, up to as many as a table here holds)
+    const repeat = (e: Element, what: 'columns' | 'rows') => Math.max(1, Math.floor(Number(attr(e, 'table', `number-${what}-repeated`) ?? '1')) || 1);
     for (const r of rowEls) {
+      if (rows.length >= MAX_ROWS) break;
       const row: TableCell[] = [];
       for (const c of kids(r.el)) {
-        if (c.localName === 'covered-table-cell') { row.push({ runs: [{ text: '' }] }); continue; }
+        if (row.length >= MAX_COLS) break;
+        const times = Math.min(repeat(c, 'columns'), MAX_COLS - row.length);
+        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); continue; }
         if (c.localName !== 'table-cell') continue;
         const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
         this.blocks(kids(c), { list: null }, inner);
         const span = Number(attr(c, 'table', 'number-columns-spanned') ?? '1');
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
-        row.push({ runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
+        const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
+        for (let i = 0; i < times; i++) row.push(i ? structuredClone(cell) : cell);
       }
-      if (r.head) head++;
-      rows.push(row);
+      const times = Math.min(repeat(r.el, 'rows'), MAX_ROWS - rows.length);
+      for (let i = 0; i < times; i++) {
+        if (r.head) head++;
+        rows.push(i ? structuredClone(row) : row);
+      }
     }
     const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
     while (cols.length < n) cols.push(72);
