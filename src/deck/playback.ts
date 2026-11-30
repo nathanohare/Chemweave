@@ -146,6 +146,11 @@ export class SlideFrames {
     }
     // a text box played a paragraph at a time: all its paragraphs come off the page
     for (const p of this.parts) if (p.para !== undefined) lifted.add(p);
+    // what lies in front of an animated part stays in front of it: the parts after the first moving one are painted as layers, in order
+    const firstMoving = this.parts.findIndex((p) => lifted.has(p));
+    // (empty text boxes, as placeholders not typed into, draw nothing and stay where they are)
+    const blank = (p: Part) => p.kind === 'text' && [...p.sel.captions].every((id) => !doc.captions.get(id)?.runs.some((r) => r.text.trim()));
+    if (firstMoving >= 0) for (const p of this.parts.slice(firstMoving)) if (!blank(p)) lifted.add(p);
     const out = [...lifted];
     const still = lifted.size ? subDoc(doc, (kind, id) => !out.some((p) => inPart(p, kind, id)), strip) : doc;
     // (a canvas slide's frames are its drawing alone, on a clear canvas: the show draws its

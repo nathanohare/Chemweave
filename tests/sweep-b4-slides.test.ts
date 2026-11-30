@@ -364,3 +364,76 @@ describe('MO diagram, renaming one atom\'s orbital', () => {
     expect(out[3]).toMatchObject({ from: '2s', fromSide: 'left' });
   });
 });
+
+describe('TLC lane text', () => {
+  it('reads a decimal comma as one spot, and still reads a list', async () => {
+    const { parseMarks, setMarkAt } = await import('../src/design/plates');
+    expect(parseMarks('0,45').map((m) => m.at)).toEqual([0.45]);
+    expect(parseMarks('0,45 faint, 0,3').map((m) => m.at)).toEqual([0.45, 0.3]);
+    expect(parseMarks('0.55 faint streak, 0.30').map((m) => m.at)).toEqual([0.55, 0.3]);
+    // the baseline and the front are still two spots
+    expect(parseMarks('0,1').map((m) => m.at)).toEqual([0, 1]);
+    expect(parseMarks('0.2, 0.7').map((m) => m.at)).toEqual([0.2, 0.7]);
+    expect(setMarkAt('0,45 faint', 0, 0.5)).toBe('0.50 faint');
+  });
+});
+
+describe('Reference lines on slides', () => {
+  it('lines wrapped at a space are no wider than their words', async () => {
+    const { layoutEntries } = await import('../src/deck/slide-refs');
+    // every character 5 points wide, so the widths are known
+    const measure = (t: string) => t.length * 5;
+    const lines = layoutEntries([{ id: 'a', label: '', pieces: [{ text: 'alpha beta gamma delta' }] }] as never, 60, 10, measure);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const l of lines) expect(l.width).toBe(l.pieces.map((p) => p.text).join('').length * 5);
+    expect(lines[0].pieces[0].text).toBe('alpha beta');
+  });
+});
+
+describe('Pasting slides with links to slides', () => {
+  const linked = (n: number): Deck => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    for (let i = 1; i < n; i++) d.addSlide('title-content');
+    return d;
+  };
+  const linksOf = (d: Deck, i: number) => [...d.docOf(i).captions.values()].flatMap((c) => c.runs.flatMap((r) => (r.link ? [r.link] : [])));
+  const addLink = (d: Deck, i: number, to: number) => {
+    d.go(i);
+    d.host.edit('Text', () => d.host.addCaption({ x: 50, y: 200, justify: 'left', runs: [{ text: 'See', link: `#slide=${to}` }] }));
+  };
+  it('send a link to a slide pasted along to the copy, in another deck', () => {
+    const a = linked(3), b = linked(3);
+    addLink(a, 1, a.slides[2].id);
+    a.go(0);
+    b.attach();
+    // both slides are copied: the link follows the copy of slide 3
+    const n = b.pasteSlides(a.copySlides([1, 2]), false, 2);
+    expect(n).toBe(2);
+    expect(linksOf(b, 3)).toEqual([`#slide=${b.slides[4].id}`]);
+  });
+  it('let go of a link to a slide that was not pasted, in another deck (it would name some other slide there)', () => {
+    const a = linked(3), b = linked(3);
+    addLink(a, 1, a.slides[2].id);
+    b.pasteSlides(a.copySlides([1]), false, 2);
+    expect(linksOf(b, 3)).toEqual([]);
+  });
+  it('keep a link in the same deck', () => {
+    const a = linked(3);
+    addLink(a, 1, a.slides[2].id);
+    const target = a.slides[2].id;
+    a.pasteSlides(a.copySlides([1]), false, 2);
+    expect(linksOf(a, 3)).toEqual([`#slide=${target}`]);
+  });
+});
+
+describe('Pattern fills', () => {
+  it('name only the patterns there are (not "__proto__" or "constructor")', async () => {
+    const { isPatternId, patternBit } = await import('../src/deck/background');
+    expect(isPatternId('pct50')).toBe(true);
+    for (const bad of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(isPatternId(bad)).toBe(false);
+      expect(() => patternBit(bad as never, 1, 1)).not.toThrow();
+    }
+  });
+});

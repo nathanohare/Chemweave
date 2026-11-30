@@ -20,7 +20,7 @@ import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
-import { slideIdLinks } from '../links';
+import { slideIdLinks, slideOfLink, mapLinks } from '../links';
 import type { Transition, Anim } from './animation';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
@@ -931,10 +931,10 @@ const copyMotion = (m: Motion): Motion => ({
 });
 
 /** A slide copied out of a deck (Copy, or Reuse Slides): its layout, drawing, notes and the rest. */
-export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion }
+export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number }
 
 /** Slides copied out of a deck, with the size and master they were made for (and the references their lines show). */
-export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[] }
+export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number }
 
 /** Give a slide's drawing a master's drawing style and text styles (a title slide's in its own colours), and its background's colour. */
 function styleWith(d: Doc, m: Master, layout: LayoutId, own?: Background): void {
@@ -985,6 +985,20 @@ function scaleTableGeometry(t: TableData, k: number): TableData {
     ...(t.lineW !== undefined ? { lineW: t.lineW * k } : {}),
     ...(t.edges ? { edges: t.edges.map((row) => row.map((e) => ({ left: e.left * k, top: e.top * k, bottom: e.bottom * k, right: e.right * k }))) } : {}),
   };
+}
+
+/** The links in a slide's text and shapes pointed somewhere else by `f` (null: no link). Call inside a change. */
+function relinkSlides(d: Doc, f: (link: string) => string | null): void {
+  for (const c of [...d.captions.values()]) {
+    if (!c.runs.some((r) => r.link)) continue;
+    const runs = mapLinks(c.runs, f);
+    if (runs !== c.runs) d.updateCaption(c.id, { runs });
+  }
+  for (const sh of [...d.shapes.values()]) {
+    if (!sh.link) continue;
+    const to = f(sh.link);
+    if (to !== sh.link) d.updateShape(sh.id, { link: to ?? undefined });
+  }
 }
 
 /** A keyframe after scaleContents: its middle where the drawing under it went, as many slide widths wide as the drawing under it now takes. */
@@ -1068,7 +1082,11 @@ type HistoryEntry =
   | { kind: 'slide'; slide: Slide }
   | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide };
 
+let deckUids = 0;
+
 export class Deck {
+  /** A number of its own, so slides copied out of it tell which deck they came from. */
+  readonly uid = ++deckUids;
   size: SlideSize = { ...WIDE };
   master: Master = defaultMaster();
   slides: Slide[] = [];
@@ -2193,10 +2211,11 @@ export class Deck {
     return {
       size: { ...this.size },
       master: structuredClone(this.master),
+      origin: this.uid,
       ...(refs.length ? { refs: structuredClone(refs) } : {}),
       slides: sorted.map((i) => {
         const s = this.slides[i];
-        return { layout: s.layout, contents: structuredClone(this.docOf(i).contents()), notes: s.notes, motion: copyMotion(s) };
+        return { layout: s.layout, contents: structuredClone(this.docOf(i).contents()), notes: s.notes, motion: copyMotion(s), id: s.id };
       }),
     };
   }
@@ -2295,6 +2314,20 @@ export class Deck {
       if (resized && !keep) made.doc.bulk(() => this.fitPlaceholders(made.doc, lay, target));
       return made;
     });
+    // links to slides (#slide=id) name a slide by its number in the deck they came from: those go to the pasted copies, or stay as they were
+    // when they still name the same slide in this deck, and are let go when they would name another slide here
+    const copyOf = new Map<number, number>();
+    from.slides.forEach((c, k) => { if (c.id !== undefined) copyOf.set(c.id, slides[k].id); });
+    const sameDeck = from.origin === this.uid;
+    for (const made of slides) {
+      made.doc.bulk(() => relinkSlides(made.doc, (link) => {
+        const n = slideOfLink(link);
+        if (n === null) return link;
+        if (sameDeck && this.slides.some((x) => x.id === n)) return link;
+        const copy = copyOf.get(n);
+        return copy !== undefined ? `#slide=${copy}` : sameDeck ? link : null;
+      }));
+    }
     return { slides, master };
   }
 

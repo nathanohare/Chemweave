@@ -163,10 +163,19 @@ export function spotSummary(r: SpotRow): string {
   return t[0].toUpperCase() + t.slice(1);
 }
 
+/**
+ * A lane's text with decimal commas as points: "0,45" is one spot at 0.45, not two spots (one at 0
+ * and one at 45, which is no Rf). Only a 0 before the comma and a number after it that could
+ * not be a spot of its own (over 1) are read so: "0,1" stays the baseline and the front.
+ */
+function decimalPoints(text: string): string {
+  return text.replace(/(^|[\s;])0,(\d+)(?!\d)/g, (all, lead: string, digits: string) => (Number(digits) > 1 ? `${lead}0.${digits}` : all));
+}
+
 /** The spots or bands in a lane's text: numbers, each with words after it (faint, strong, big, small, streak, a colour). */
 export function parseMarks(text: string): PlateMark[] {
   const out: PlateMark[] = [];
-  for (const part of text.split(/[,;\n]+/)) {
+  for (const part of decimalPoints(text).split(/[,;\n]+/)) {
     const words = part.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) continue;
     const at = parseFloat(words[0].replace(',', '.'));
@@ -384,7 +393,7 @@ export function tlcSpotAt(d: PlateData, at: Vec, L: number, p: Vec): { lane: num
 /** A lane's text with its `index`th spot (as parseMarks counts them) at Rf `rf`; the words after the number stay. */
 export function setMarkAt(text: string, index: number, rf: number): string {
   let n = 0;
-  return text.replace(/[^,;\n]+/g, (part) => {
+  return decimalPoints(text).replace(/[^,;\n]+/g, (part) => {
     const lead = part.match(/^(\s*)(\S+)/);
     if (!lead) return part;
     const at = parseFloat(lead[2].replace(',', '.'));

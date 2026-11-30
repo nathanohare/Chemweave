@@ -14,7 +14,7 @@ vi.mock('../src/deck/slide-view', () => ({
 
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
-import { Player } from '../src/deck/playback';
+import { Player, SlideFrames } from '../src/deck/playback';
 import { newAnim } from '../src/deck/animation';
 
 const noop = () => undefined;
@@ -44,5 +44,39 @@ describe('Triggers in the slide show', () => {
     expect(p.triggerAt(150, 200)).toBe(true);
     // and a click away from it is no trigger
     expect(p.triggerAt(1500, 900)).toBe(false);
+  });
+});
+
+describe('Drawing order in the slide show', () => {
+  it('paints what is in front of an animated part over it, as its own picture', () => {
+    const host = new Doc();
+    const d = Deck.blank(host);
+    d.attach();
+    d.setLayout('blank');
+    const add = (x1: number) => (host.edit('s', () => host.addShape({ kind: 'rect', x1, y1: 60, x2: x1 + 70, y2: 140, fill: '#000000', filled: true } as never)) as { id: number }).id;
+    const behind = add(40);
+    add(60); add(500);
+    const anims = [newAnim({ kind: 'shape', id: behind }, 'fade')];
+    const doc = d.docOf(0);
+    const f = new SlideFrames(d.page(0), doc, anims, 960, 540, 1, '#fff');
+    let images = 0;
+    const draw = new Proxy({}, { get: (_t, k) => (k === 'drawImage' ? () => { images++; } : noop), set: () => true }) as unknown as CanvasRenderingContext2D;
+    f.draw(draw, 1);
+    // the still page, the animated rectangle, and the two rectangles in front of it, in their order
+    expect(images).toBe(1 + 3);
+  });
+  it('leaves what is behind the animated part on the still page', () => {
+    const host = new Doc();
+    const d = Deck.blank(host);
+    d.attach();
+    d.setLayout('blank');
+    const add = (x1: number) => (host.edit('s', () => host.addShape({ kind: 'rect', x1, y1: 60, x2: x1 + 70, y2: 140 } as never)) as { id: number }).id;
+    add(40);
+    const moving = add(300);
+    const f = new SlideFrames(d.page(0), d.docOf(0), [newAnim({ kind: 'shape', id: moving }, 'fade')], 960, 540, 1, '#fff');
+    let images = 0;
+    const draw = new Proxy({}, { get: (_t, k) => (k === 'drawImage' ? () => { images++; } : noop), set: () => true }) as unknown as CanvasRenderingContext2D;
+    f.draw(draw, 1);
+    expect(images).toBe(2);
   });
 });
