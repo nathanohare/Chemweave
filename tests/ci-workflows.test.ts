@@ -10,7 +10,7 @@
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error a plain JavaScript script
 import { parseArgs, run } from '../scripts/retry.mjs';
-import { readFileSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -31,6 +31,7 @@ const NOT_RETRIED: { file: string; match: RegExp; why: string }[] = [
   { file: '*', match: /gh release view\b/, why: 'asks whether a release exists: "no" is a non-zero exit, so trying again would only wait' },
   { file: 'ci.yml', match: /curl -sf http:\/\/localhost/, why: 'the app served on this runner, not an outside service; the loop already waits for it' },
   { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again' },
+  { file: 'main-from-staging.yml', match: /git push --dry-run\b/, why: 'the deploy key check sends nothing, and a failure shows on the pull request into main at once, to re-run there (the job has no checkout, so no retry.mjs)' },
   { file: 'ci.yml', match: /gh api\b/, why: 'pull-request checks: a failure shows on the pull request at once and is re-run there (the first call runs before the checkout)' },
 ];
 
@@ -252,6 +253,104 @@ describe.skipIf(process.platform === 'win32')('only staging merges into main (ma
       expect(r.code, `${ACTION} ${GITHUB_RUN_ATTEMPT}`).toBe(1);
       expect(r.calls, `${ACTION} ${GITHUB_RUN_ATTEMPT}`).toBe('');
     }
+  });
+});
+
+/** The script of a workflow's step: the lines under its "run: |", without their indent. */
+function stepScript(src: string, name: string): string {
+  const lines = src.split('\n');
+  const step = lines.findIndex((l) => l.trim() === `- name: ${name}`);
+  if (step < 0) throw new Error(`no step named ${name}`);
+  const at = lines.findIndex((l, i) => i > step && /^\s+run: \|$/.test(l));
+  const indent = lines[at + 1].match(/^\s*/)![0].length;
+  const body: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (l.trim() && l.match(/^\s*/)![0].length < indent) break;
+    body.push(l.slice(indent));
+  }
+  return body.join('\n');
+}
+
+// Why (2026-11-30): the CHANGELOG.md push with the deploy key (#867) runs only in the release on
+// main, so a missing or read-only key would first show after a merge into main.
+describe.skipIf(process.platform === 'win32')('the deploy key is tried on the pull request from staging (main-from-staging.yml)', () => {
+  const src = text('main-from-staging.yml');
+  const job = src.slice(src.indexOf('\n  deploy-key:'));
+  const script = stepScript(src, 'The CHANGELOG.md push to main can authenticate');
+  const release = stepScript(text('desktop.yml'), 'Update CHANGELOG.md');
+
+  /** Runs the step with stand-ins for git and ssh-keygen that log each call. `lsRemote` is what
+   * `git ls-remote` prints; `push` and `keygen` are the exit codes of the push and the key check. */
+  function check(env: Record<string, string>, { lsRemote = 'abc123\trefs/heads/main', push = 0, keygen = 0 } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'deploy-key-'));
+    const bin = join(dir, 'bin');
+    const temp = join(dir, 'temp');
+    const log = join(dir, 'calls.log');
+    for (const d of [bin, temp]) mkdirSync(d);
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "git $*" >> "${log}"\ncase "$1" in ls-remote) printf '${lsRemote}\\n';; push) exit ${push};; init) mkdir -p "$3";; esac\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'ssh-keygen'), `#!/bin/sh\necho "ssh-keygen $*" >> "${log}"\nexit ${keygen}\n`, { mode: 0o755 });
+    const r = spawnSync('bash', ['-e', '-c', script], {
+      env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app', RUNNER_TEMP: temp, ...env },
+      encoding: 'utf8',
+    });
+    let calls = '';
+    try { calls = readFileSync(log, 'utf8'); } catch { /* no calls */ }
+    const keyLeft = existsSync(join(temp, 'changelog_key'));
+    rmSync(dir, { recursive: true, force: true });
+    return { code: r.status, out: r.stdout, calls, keyLeft };
+  }
+  const KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\r\nabc\r\n-----END OPENSSH PRIVATE KEY-----';
+
+  it('runs only on the pull request from this repository\'s staging, with the secret and no checkout', () => {
+    expect(job).toMatch(/\n    if: github\.head_ref == 'staging' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\n/);
+    expect(job).toContain('DEPLOY_KEY: ${{ secrets.CHANGELOG_DEPLOY_KEY }}');
+    expect(src).not.toMatch(/actions\/checkout/);
+    expect(script).not.toContain('${{');
+  });
+
+  it('sets the key up as the release does (same checks, pinned host key and ssh options)', () => {
+    const same = (s: string) => s.split('\n').filter((l) => /ssh-keygen|known_hosts|GIT_SSH_COMMAND=|umask 077|trap /.test(l)).filter((l) => !l.includes('::error::'));
+    expect(same(script).length).toBe(5);
+    expect(same(script)).toEqual(same(release));
+  });
+
+  it('reads main and asks for a push without sending one, then passes', () => {
+    const r = check({ DEPLOY_KEY: KEY });
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls).toContain('git ls-remote git@github.com:owner/app.git refs/heads/main');
+    expect(r.calls).toContain('git fetch -q --depth 1 --filter=blob:none git@github.com:owner/app.git abc123');
+    expect(r.calls).toContain('git push --dry-run git@github.com:owner/app.git abc123:refs/heads/main');
+    for (const line of r.calls.split('\n').filter((l) => l.startsWith('git push'))) expect(line).toContain('--dry-run');
+    expect(r.keyLeft).toBe(false);
+  });
+
+  it('fails with a clear message when the secret is missing, without calling git', () => {
+    const r = check({ DEPLOY_KEY: '' });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('CHANGELOG_DEPLOY_KEY secret is not set');
+    expect(r.calls).toBe('');
+  });
+
+  it('fails when the secret is not a key without a passphrase', () => {
+    const r = check({ DEPLOY_KEY: KEY }, { keygen: 1 });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('not a private key without a passphrase');
+    expect(r.calls).not.toContain('git ');
+    expect(r.keyLeft).toBe(false);
+  });
+
+  it('fails when GitHub refuses the key for reading', () => {
+    const r = check({ DEPLOY_KEY: KEY }, { lsRemote: '' });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('GitHub refused the CHANGELOG_DEPLOY_KEY key');
+    expect(r.calls).not.toContain('git push');
+  });
+
+  it('fails when GitHub would not take a push with it (a read-only key)', () => {
+    const r = check({ DEPLOY_KEY: KEY }, { push: 128 });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('Allow write access');
+    expect(r.keyLeft).toBe(false);
   });
 });
 
