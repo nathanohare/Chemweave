@@ -2,9 +2,10 @@ name: Fix tests
 
 # A fix's own tests must fail on the code before the fix (scripts/fix-tests.mjs; docs/developers.md,
 # Checks for the standing rules). On a pull request whose change file gains a "Fixed:" line, the
-# test files it adds or changes run on the branch it merges into, and at least one of their tests
-# must fail there. Other pull requests stop after the first step, before any install. A fix that
-# no test can show carries the "no failing test" label; adding or removing it runs this again.
+# test files it adds or changes run on the branch it merges into and in the pull request, and at
+# least one test must fail there and pass here. Other pull requests stop after the plan step, which
+# needs only the runner's own Node (no setup, cache or install). A fix that no test can show carries
+# the "no failing test" label; adding or removing that label runs this again (other labels don't).
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -19,23 +20,28 @@ concurrency:
 jobs:
   fix-tests:
     name: fix tests fail before the fix
-    # staging into main carries fixes already checked on their own pull requests
-    if: github.head_ref != 'staging'
+    # staging into main carries fixes already checked on their own pull requests; a label other
+    # than "no failing test" changes nothing here
+    if: >-
+      !(github.head_ref == 'staging' && github.event.pull_request.head.repo.full_name == github.repository)
+      && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == 'no failing test')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       # the pull request merged into its base, and the base (HEAD^1)
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
+      # the runner's own Node: the plan uses only Node's own modules
       - id: plan
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: node scripts/fix-tests.mjs plan HEAD^1 "$LABELS"
+      - if: steps.plan.outputs.run == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
       - if: steps.plan.outputs.run == 'true'
         run: npm ci
       - if: steps.plan.outputs.run == 'true'

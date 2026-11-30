@@ -163,11 +163,14 @@ describe('main-only workflows are tried on their pull request without publishing
   it('a fix\'s tests are run on the code before it, on every pull request but staging into main', () => {
     const src = text('fix-tests.yml');
     expect(src).toContain('types: [opened, synchronize, reopened, labeled, unlabeled]');
-    expect(src).toContain("if: github.head_ref != 'staging'");
+    expect(src).toContain("!(github.head_ref == 'staging' && github.event.pull_request.head.repo.full_name == github.repository)");
+    expect(src).toContain("github.event.label.name == 'no failing test'");
     // the base is the merge commit's first parent, so both must be fetched
     expect(src).toContain('fetch-depth: 2');
     expect(src).toMatch(/run: node scripts\/fix-tests\.mjs plan HEAD\^1 "\$LABELS"/);
     expect(src).toMatch(/if: steps\.plan\.outputs\.run == 'true'\n\s+run: npm ci/);
+    // nothing is set up or restored before the plan
+    expect(src.indexOf('setup-node')).toBeGreaterThan(src.indexOf('id: plan'));
     expect(src).toMatch(/run: node scripts\/fix-tests\.mjs check HEAD\^1 "\$LABELS"/);
   });
 
@@ -301,7 +304,7 @@ describe.skipIf(process.platform === 'win32')('the deploy key is tried on the pu
     writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "git $*" >> "${log}"\ncase "$1" in ls-remote) printf '${lsRemote}\\n';; push) exit ${push};; init) mkdir -p "$3";; esac\n`, { mode: 0o755 });
     writeFileSync(join(bin, 'ssh-keygen'), `#!/bin/sh\necho "ssh-keygen $*" >> "${log}"\nexit ${keygen}\n`, { mode: 0o755 });
     const r = spawnSync('bash', ['-e', '-c', script], {
-      env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app', RUNNER_TEMP: temp, ...env },
+      env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app', RUNNER_TEMP: temp, PAUSE: '0', ...env },
       encoding: 'utf8',
     });
     let calls = '';
@@ -350,17 +353,26 @@ describe.skipIf(process.platform === 'win32')('the deploy key is tried on the pu
     expect(r.keyLeft).toBe(false);
   });
 
-  it('fails when GitHub refuses the key for reading', () => {
+  it('fails when GitHub refuses the key for reading, after three tries', () => {
     const r = check({ DEPLOY_KEY: KEY }, { lsRemote: '' });
     expect(r.code).toBe(1);
     expect(r.out).toContain('GitHub refused the CHANGELOG_DEPLOY_KEY key');
+    expect(r.calls.match(/git ls-remote/g)).toHaveLength(3);
     expect(r.calls).not.toContain('git push');
+  });
+
+  it('takes only main itself from the read, not a branch whose name ends the same', () => {
+    const r = check({ DEPLOY_KEY: KEY }, { lsRemote: 'bad999\\trefs/heads/x/refs/heads/main\\nabc123\\trefs/heads/main' });
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls).toContain('git push --dry-run git@github.com:owner/app.git abc123:refs/heads/main');
+    expect(r.calls).not.toContain('bad999');
   });
 
   it('fails when GitHub would not take a push with it (a read-only key)', () => {
     const r = check({ DEPLOY_KEY: KEY }, { push: 128 });
     expect(r.code).toBe(1);
     expect(r.out).toContain('Allow write access');
+    expect(r.calls.match(/git push --dry-run/g)).toHaveLength(3);
     expect(r.keyLeft).toBe(false);
   });
 });

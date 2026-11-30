@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 // @ts-expect-error a plain JavaScript script
-import { plan, failures, runOnBase, LABEL } from '../scripts/fix-tests.mjs';
+import { plan, outcome, caught, runBoth, LABEL } from '../scripts/fix-tests.mjs';
 
 const A = (path: string) => ({ status: 'A', path });
 const M = (path: string) => ({ status: 'M', path });
@@ -47,15 +47,29 @@ describe('which pull requests are checked', () => {
   });
 });
 
-describe('reading Vitest\'s report', () => {
-  it('lists failed tests, and a file that could not load as one', () => {
-    const report = { testResults: [
-      { name: '/tmp/x/base/tests/a.test.ts', status: 'failed', assertionResults: [{ fullName: 'adds', status: 'failed' }, { fullName: 'other', status: 'passed' }] },
-      { name: '/tmp/x/base/tests/b.test.ts', status: 'failed', message: 'Cannot find module ../src/new\nstack', assertionResults: [] },
-      { name: '/tmp/x/base/tests/c.test.ts', status: 'passed', assertionResults: [{ fullName: 'fine', status: 'passed' }] },
-    ] };
-    expect(failures(report, '/tmp/x/base')).toEqual(['tests/a.test.ts > adds', 'tests/b.test.ts (could not run: Cannot find module ../src/new)']);
-    expect(failures({}, '/x')).toEqual([]);
+describe('reading Vitest\'s reports', () => {
+  const base = { testResults: [
+    { name: '/tmp/x/base/tests/a.test.ts', status: 'failed', assertionResults: [{ fullName: 'adds', status: 'failed' }, { fullName: 'other', status: 'passed' }, { fullName: 'broken', status: 'failed' }] },
+    { name: '/tmp/x/base/tests/b.test.ts', status: 'failed', message: 'Cannot find module ../src/new\nstack', assertionResults: [] },
+  ] };
+  const head = { testResults: [
+    { name: '/repo/tests/a.test.ts', status: 'failed', assertionResults: [{ fullName: 'adds', status: 'passed' }, { fullName: 'other', status: 'passed' }, { fullName: 'broken', status: 'failed' }] },
+    { name: '/repo/tests/b.test.ts', status: 'passed', assertionResults: [{ fullName: 'new thing', status: 'passed' }] },
+  ] };
+
+  it('counts only a test that fails on the base and passes with the fix', () => {
+    // not "broken" (fails on both), not b.test.ts (could not load on the base)
+    expect(caught(outcome(base, '/tmp/x/base'), outcome(head, '/repo'))).toEqual(['tests/a.test.ts > adds']);
+  });
+
+  it('lists a file that could not load, with why', () => {
+    expect(outcome(base, '/tmp/x/base').unloadable).toEqual(['tests/b.test.ts (Cannot find module ../src/new)']);
+    expect(outcome({}, '/x').tests.size).toBe(0);
+  });
+
+  it('a file that can\'t load on the base gives nothing to count', () => {
+    const onlyNew = { testResults: [base.testResults[1]] };
+    expect(caught(outcome(onlyNew, '/tmp/x/base'), outcome(head, '/repo'))).toEqual([]);
   });
 });
 
@@ -76,9 +90,10 @@ describe.skipIf(process.platform === 'win32')('running a fix\'s tests on the cod
       writeFileSync(join(dir, 'tests', 'add.test.mjs'), "import { it, expect } from 'vitest';\nimport { add } from '../src/add.mjs';\nit('adds', () => expect(add(2, 3)).toBe(5));\nit('adds zero', () => expect(add(2, 0)).toBe(2));\n");
       g('add', '-A'); g('commit', '-qm', 'fix');
       symlinkSync(resolve('node_modules'), join(dir, 'node_modules'), 'dir');
-      expect(runOnBase(base, ['tests/add.test.mjs'], ['tests/add.test.mjs'], dir)).toEqual(['tests/add.test.mjs > adds']);
+      const shown = (r: { onBase: { result: unknown }, onHead: { result: unknown } }) => caught(r.onBase.result, r.onHead.result);
+      expect(shown(runBoth(base, ['tests/add.test.mjs'], ['tests/add.test.mjs'], dir))).toEqual(['tests/add.test.mjs > adds']);
       writeFileSync(join(dir, 'tests', 'add.test.mjs'), "import { it, expect } from 'vitest';\nimport { add } from '../src/add.mjs';\nit('adds zero', () => expect(add(2, 0)).toBe(2));\n");
-      expect(runOnBase(base, ['tests/add.test.mjs'], ['tests/add.test.mjs'], dir)).toEqual([]);
+      expect(shown(runBoth(base, ['tests/add.test.mjs'], ['tests/add.test.mjs'], dir))).toEqual([]);
       // the copy of the base is gone afterwards
       expect(g('worktree', 'list').trim().split('\n')).toHaveLength(1);
     } finally {

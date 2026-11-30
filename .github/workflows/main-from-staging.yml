@@ -107,16 +107,27 @@ jobs:
           url="git@github.com:${GITHUB_REPOSITORY}.git"
           git init -q "$RUNNER_TEMP/probe"
           cd "$RUNNER_TEMP/probe"
-          # reading: GitHub knows the key and it belongs to this repository
-          if ! main=$(git ls-remote "$url" refs/heads/main | cut -f1) || [ -z "$main" ]; then
-            echo "::error::GitHub refused the CHANGELOG_DEPLOY_KEY key (or main was not found): add its public key under Settings > Deploy keys, with write access, or paste the private key into the secret again."
-            exit 1
-          fi
-          # writing: GitHub refuses a read-only key as soon as git asks to push, before anything is
-          # sent. Only main's commit and its folders are fetched (no file contents), as the push needs it.
-          git fetch -q --depth 1 --filter=blob:none "$url" "$main"
-          if ! git push --dry-run "$url" "$main:refs/heads/main"; then
-            echo "::error::GitHub would not take a push with the CHANGELOG_DEPLOY_KEY key: tick \"Allow write access\" for it under Settings > Deploy keys."
-            exit 1
-          fi
-          echo "The CHANGELOG_DEPLOY_KEY key can push to main."
+          # Reading tells GitHub knows the key and it belongs to this repository; asking for a push
+          # tells it may write (GitHub refuses a read-only key as soon as git asks to push, before
+          # anything is sent). Only main's commit and its folders are fetched (no file contents), as
+          # the push needs it. Three tries, 15 s apart: a network hiccup, or main moving on between
+          # the read and the push (a release's own CHANGELOG.md commit), must not look like a bad key.
+          for try in 1 2 3; do
+            [ "$try" = 1 ] || sleep "${PAUSE:-15}"
+            main=$(git ls-remote "$url" refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }') || main=
+            if [ -z "$main" ]; then
+              problem="GitHub refused the CHANGELOG_DEPLOY_KEY key, or could not be reached: add its public key under Settings > Deploy keys, with write access, or paste the private key into the secret again."
+              continue
+            fi
+            if ! git fetch -q --depth 1 --filter=blob:none "$url" "$main"; then
+              problem="Main's commit could not be fetched with the CHANGELOG_DEPLOY_KEY key (GitHub could not be reached?)."
+              continue
+            fi
+            if git push --dry-run "$url" "$main:refs/heads/main"; then
+              echo "The CHANGELOG_DEPLOY_KEY key can push to main."
+              exit 0
+            fi
+            problem="GitHub would not take a push with the CHANGELOG_DEPLOY_KEY key (git's message is above): if it says the key is read only, tick \"Allow write access\" for it under Settings > Deploy keys."
+          done
+          echo "::error::$problem"
+          exit 1

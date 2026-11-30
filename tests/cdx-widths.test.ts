@@ -162,7 +162,9 @@ describe('CDX property lengths', () => {
     const ours = lengths(cdxmlToCdx(samplerCdxml()));
     const unlisted = [...ours.keys()].filter((k) => !(k in CHEMDRAW) && !(k in NOT_MEASURED)).sort();
     expect(unlisted, 'add each to CHEMDRAW (ChemDraw 25\'s length) or NOT_MEASURED (with its source)').toEqual([]);
-    // and both lists name only pairs the sampler still holds, so they don't outlive what they check
+    // and NOT_MEASURED names only pairs the sampler still holds and ChemDraw 25 hasn't measured, so it
+    // doesn't outlive what it checks. (Covered: what the sampler holds; a property the writer can give
+    // that the sampler never has is not, so a new property goes into the sampler as well.)
     const gone = Object.keys(NOT_MEASURED).filter((k) => !ours.has(k) || k in CHEMDRAW);
     expect(gone).toEqual([]);
   });
@@ -170,10 +172,13 @@ describe('CDX property lengths', () => {
   it('still reads a bracketed group\'s repeat pattern and flip type of one byte, as Chemweave wrote them before', () => {
     const cdx = cdxmlToCdx(samplerCdxml());
     const cut = cutToOneByte(cdx, ['bracketedgroup 0a25', 'bracketedgroup 0a26']);
-    expect(cut.length).toBeLessThan(cdx.length);
+    // (the cut file has them in one byte, whatever the writer gives them)
+    for (const k of ['bracketedgroup 0a25', 'bracketedgroup 0a26']) expect([...lengths(cut).get(k)!]).toEqual([1]);
     const attrs = (xml: string) => [...xml.matchAll(/<bracketedgroup\b[^>]*>/g)].map((m) => [/PolymerRepeatPattern="[^"]*"/.exec(m[0])?.[0], /PolymerFlipType="[^"]*"/.exec(m[0])?.[0]]);
-    const want = attrs(cdxToCdxml(cdx));
-    expect(want.flat().filter(Boolean).length).toBeGreaterThan(2);
+    // the sampler's polymer brackets, as tests/cdxml-sampler.ts writes them (the multiple group has neither)
+    const want = [['HeadToTail', 'NoFlip'], [undefined, undefined], ['HeadToHead', 'Unspecified'], ['EitherUnknown', 'Flip']]
+      .map(([r, f]) => [r && `PolymerRepeatPattern="${r}"`, f && `PolymerFlipType="${f}"`]);
+    expect(attrs(cdxToCdxml(cdx))).toEqual(want);
     expect(attrs(cdxToCdxml(cut))).toEqual(want);
   });
 });
