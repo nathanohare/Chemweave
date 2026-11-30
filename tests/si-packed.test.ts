@@ -108,12 +108,13 @@ describe('working copies found at start', () => {
   });
   it('deletes copies with nothing to recover', () => {
     expect(recoveryAction({ working: '/w/1', modified: 0, mine: false, root: '/w/1/A' }, src(false), new Set())).toBe('discard');
-    // (an unpack cut short: no project in it, and nothing noted)
-    expect(recoveryAction({ working: '/w/1', modified: 0, mine: false, root: '' }, null, new Set())).toBe('discard');
     expect(recoveryAction({ working: '/w/1', modified: 0, mine: false, root: '' }, src(false), new Set())).toBe('discard');
   });
-  it('never deletes a copy noted as having unsaved changes when its project folder is not found', () => {
+  it('never deletes a copy whose project folder is not found unless its note says everything was saved', () => {
     expect(recoveryAction({ working: '/w/1', modified: 0, mine: false, root: '' }, src(true), new Set())).toBe('skip');
+    // no note, or one that can't be read: it may be an unpack cut short, or the only copy of changes
+    // whose project folder was moved or renamed; it can't be opened as a project, so it is kept
+    expect(recoveryAction({ working: '/w/1', modified: 0, mine: false, root: '' }, null, new Set())).toBe('skip');
   });
 });
 

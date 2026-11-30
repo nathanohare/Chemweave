@@ -1,4 +1,4 @@
-Fixed: SI Project: after a crash, the unsaved changes to a project opened from a zip of its folder are offered back instead of being deleted, and a copy with unsaved changes is never deleted because its project could not be found.
+Fixed: SI Project: after a crash, the unsaved changes to a project opened from a zip of its folder are offered back instead of being deleted, and a working copy whose project could not be found is kept instead of being deleted, unless everything in it was saved.
 Fixed: Files: chemweave convert never writes over a file it has yet to read in the same run, or over the file being read under another name, even with --force.
 Fixed: Desktop app: saving a drawing, document or SI project keeps the file's permissions on Mac and Linux, so a file only you could read stays private.
 Fixed: SI Project: saving a project as a file never includes the saved AI keys, and moving files in a project never touches them.
