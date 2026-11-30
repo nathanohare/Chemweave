@@ -22,6 +22,7 @@ import { chemFormatOf, FOREIGN_EXTENSIONS, readScene, sceneToDoc, writeChemDoodl
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
 import { zipHas } from './io/ooxml';
+import { samePath } from './io/same-path';
 import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { adoptSaved } from './io/document-file';
@@ -53,6 +54,8 @@ export interface Tab {
   view: View | null;
   /** Opened from a V3000 molfile, SD or RXN file, so saved back as V3000. */
   v3000?: boolean;
+  /** Opened from a Ketcher file named .json (ChemDoodle's extension too), so saved back to it as Ketcher. */
+  ketJson?: boolean;
   /** The view was a slide or page fitted to the window: fit it again on coming back (the window may have changed size). */
   fitted?: boolean;
   /** Sheets and documents: the selection and scroll, kept while another tab shows. */
@@ -175,7 +178,8 @@ export interface WorkspaceHooks {
 }
 
 /** File types AutoSave leaves alone: they keep only the values of one sheet, so saving loses the rest. */
-const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mrv', 'ket', 'cml', 'json']);
+// (RTF and OpenDocument keep a document's structures only as pictures, and its fields and comments as text)
+const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mrv', 'ket', 'cml', 'json', 'rtf', 'odt']);
 
 /** What each kind of tab saves as (the first is the default). */
 const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXCHANGE], slides: [PPTX], design: [PPTX], sheet: [XLSX, XLSM, CSV, SDF], document: [DOCX, RTF, ODT], si: [] };
@@ -246,6 +250,8 @@ export class Workspace {
   private quiet = false;
   /** Tabs a command still working will come back to (File > Import > Import Structures from PDF): never replaced by a new tab. */
   private held: Tab[] = [];
+  /** The last file opened wasn't the file itself (a damaged drawing opened anyway, a picture as a new drawing). */
+  private notTheFile = false;
   private nextId = 1;
 
   constructor(public host: Doc, private hooks: WorkspaceHooks) {
@@ -635,12 +641,14 @@ export class Workspace {
   /** Open a file's contents (picked, dropped, or given) in a tab of its own. */
   async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name): Promise<boolean> {
     // the same file again: go to its tab
-    const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && t.ref.path === ref.path) : null;
+    // (as the computer compares paths: on Windows, another spelling of the path in capitals is the same file)
+    const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
     if (same) {
       this.activate(same);
       if (same.dirty) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
       return true;
     }
+    this.notTheFile = false;
     const ext = extensionOf(file);
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
     if (ext === CHEMSI.extension && this.hooks.si) {
@@ -681,6 +689,7 @@ export class Workspace {
       }
       // a damaged file opened anyway is a new drawing: it isn't the file (not in Recent, nothing to write back to)
       const kept: FileRef = recovered ? { kind: 'none' } : ref;
+      this.notTheFile = !!recovered;
       if (ok && kept.kind === 'path' && !this.quiet) this.hooks.remember?.(kept.path);
       else if (ok && kept.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(kept.handle);
       if (ok && ext === CDS.extension && this.active.mode === 'drawing' && !this.quiet) this.hooks.styleSheet?.(this.active, { ...this.docOf(this.active).style });
@@ -726,6 +735,8 @@ export class Workspace {
     t.stash = doc;
     // a V3000 file is saved back as V3000
     if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(text)) t.v3000 = true;
+    // a Ketcher file named .json is saved back as Ketcher, not as ChemDoodle JSON
+    if (fmt === 'ket' && extensionOf(name) === 'json') t.ketJson = true;
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
     t.seen = this.host.version;
@@ -850,8 +861,13 @@ export class Workspace {
     if (!(await this.openBytes(bytes, as.name, { kind: 'none' }, file))) return null;
     const t = this.active;
     if (t === before) return null;
-    t.ref = as.ref;
-    t.stamp = as.stamp;
+    // a damaged drawing opened anyway is a new drawing, never its file: Save doesn't write over the original
+    // (reloading a file that has been damaged since, say)
+    const own = !this.notTheFile;
+    if (own) {
+      t.ref = as.ref;
+      t.stamp = as.stamp;
+    }
     if (as.dirty) {
       t.dirty = true;
       // decks, sheets and documents work out their unsaved mark from their change counts
@@ -989,7 +1005,8 @@ export class Workspace {
 
   /** A copy of the tab in its own file type (drawings as .cdxml, sheets as .xlsx), changing nothing. */
   async copyOf(tab: Tab): Promise<{ name: string; data: Uint8Array }> {
-    const name = withExtension(tab.name, SAVE_TYPES[tab.mode][0].extension);
+    // (a workbook with macros as .xlsm, which keeps them)
+    const name = withExtension(tab.name, tab.mode === 'sheet' && tab.book?.macros ? XLSM.extension : SAVE_TYPES[tab.mode][0].extension);
     const { data } = await this.encode(tab, name);
     return { name, data: typeof data === 'string' ? new TextEncoder().encode(data) : data };
   }
@@ -1022,7 +1039,7 @@ export class Workspace {
       const data = await this.hooks.documents.write(tab.document!.t, name, notes);
       return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: documentSaveNote(name) + notes.map((n) => ` ${n}`).join('') };
     }
-    const exchange = CHEM_EXCHANGE.find((t) => t.extension === ext);
+    const exchange = ext === 'json' && tab.ketJson && name === tab.name ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
     const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
     return ext === 'cdx' ? { data: cdxmlToCdx(text), type: CDX, note: '' } : { data: text, type: CDXML, note: '' };

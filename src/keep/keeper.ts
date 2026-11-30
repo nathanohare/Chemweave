@@ -62,6 +62,7 @@ export class Keeper {
   readonly versions: Versions;
   private auto = new AutoSaveClock();
   private me: { user: string; host: string } = { user: '', host: '' };
+  private meAsked: Promise<void> | null = null;
   /** Lock files this app wrote, by tab. */
   private locks = new Map<number, string>();
   /** Who else has each tab's file open, as last told. */
@@ -146,22 +147,41 @@ export class Keeper {
     return this.host.prefs();
   }
 
-  /** Once settings are read: start the timer, offer any left-over copies, tidy old versions. */
-  async start(): Promise<void> {
+  /**
+   * Who is using the app here (written in lock files), asked once: files can open before start()
+   * (the tabs reopened after an update), and their locks must say who has them.
+   */
+  private whoAmI(): Promise<void> {
+    this.meAsked ??= desktop ? invoke<{ user: string; host: string }>('who_am_i').then((m) => { this.me = m; }, () => { /* names stay blank */ }) : Promise.resolve();
+    return this.meAsked;
+  }
+
+  /**
+   * Once settings are read (and after the tabs kept over an update are open again): start the
+   * timer, offer any left-over copies, tidy old versions. `restartMade`: the first start after an
+   * update, whose tabs were kept then. Copies left by the run that kept them (stopped after keeping
+   * them, before it could tidy up) are the same tabs, open again now: they are not offered at start
+   * (Recover Unsaved Work still has them).
+   */
+  async start(restartMade?: number): Promise<void> {
     for (const type of ['keydown', 'wheel', 'pointerdown']) window.addEventListener(type, () => { this.lastInput = Date.now(); }, true);
     window.addEventListener('pointerdown', () => { this.pointerDown = true; }, true);
     window.addEventListener('pointerup', () => { this.pointerDown = false; }, true);
     window.addEventListener('pointercancel', () => { this.pointerDown = false; }, true);
     window.addEventListener('focus', () => { this.lastDisk = 0; this.lastLocks = 0; });
     if (desktop) {
-      try { this.me = await invoke<{ user: string; host: string }>('who_am_i'); } catch { /* names stay blank */ }
+      await this.whoAmI();
       await this.clearStrayLocks().catch(() => {});
     }
     this.timer = window.setInterval(() => void this.tick(), TICK_MS);
     // files opened before the timer started (a workspace, a file given when starting)
     for (const t of this.ws.fileTabs) if (t.ref.kind === 'path') void this.checkLocks(t);
     try {
-      const left = (await this.recovery.leftOver(this.prefs.recoveryDays)).filter((s) => !s.offered);
+      let left = (await this.recovery.leftOver(this.prefs.recoveryDays)).filter((s) => !s.offered);
+      if (restartMade !== undefined) {
+        for (const s of left) if (s.started <= restartMade) await this.recovery.markOffered(s).catch(() => {});
+        left = left.filter((s) => s.started > restartMade);
+      }
       if (left.length) await this.offer(left, true);
     } catch { /* nothing to offer */ }
     void this.versions.tidy({ keep: this.prefs.versionsKeep, days: this.prefs.versionsDays }).catch(() => {});
@@ -231,6 +251,12 @@ export class Keeper {
     }
   }
 
+  /** A tab reopened after an update: the copy it opened from is its recovery copy (when it hasn't changed since). */
+  adopt(t: Tab, file: string, data: Uint8Array): void {
+    if (this.ended || !t.dirty) return;
+    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token: this.ws.token(t) }, file, data).catch(() => {});
+  }
+
   /** Copy every tab with unsaved changes now (and delete copies no longer needed). */
   copyNow(): Promise<number> {
     const tabs: Copyable[] = this.ws.fileTabs.map((t) => ({
@@ -268,6 +294,10 @@ export class Keeper {
       const ext = extensionOf(tab.name);
       if (tab.ref.kind !== 'none' && ['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext)) {
         this.host.flash(`AutoSave is off for .${ext} files, which keep only one sheet's values. Save as .xlsx (File ▸ Save As) to use AutoSave.`, 8000);
+        return;
+      }
+      if (tab.ref.kind !== 'none' && ['rtf', 'odt'].includes(ext)) {
+        this.host.flash(`AutoSave is off for .${ext} files, which keep structures only as pictures. Save as .docx (File ▸ Save As) to use AutoSave.`, 8000);
         return;
       }
       if (!desktop && tab.ref.kind === 'none' && !('showSaveFilePicker' in window)) {
@@ -441,6 +471,7 @@ export class Keeper {
 
   /** Someone else holding the file: a lock file (ours or LibreOffice's) or an Office owner file. */
   private async holder(path: string): Promise<Holder | null> {
+    await this.whoAmI();
     try {
       const h = parseLock(new TextDecoder().decode(await readPath(lockPath(path))));
       if (h) {
@@ -536,6 +567,7 @@ export class Keeper {
   /** Lock the file at `path` for tab `t` (a lock file beside it, as for the other files), when locks are on. */
   async lockFor(t: Tab, path: string): Promise<void> {
     if (!desktop || this.ended || !this.prefs.lockFiles || this.locks.get(t.id) === lockPath(path)) return;
+    await this.whoAmI();
     try {
       if (!(await this.writeLock(path))) return;
       this.locks.set(t.id, lockPath(path));
