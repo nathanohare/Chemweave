@@ -9,6 +9,7 @@ import { circleRing, circleRings, kekulize, ringBonds } from '../src/chem/aromat
 import { stepRing, viewRingOf } from '../src/chem/ring-views';
 import { mayHaveStereo, stereoTags } from '../src/chem/stereo';
 import { LiveStereo, type StereoJob } from '../src/chem/live-stereo';
+import { toMolfile } from '../src/chem/molfile';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -121,5 +122,64 @@ describe('live R/S labels on chairs and boats', () => {
       expect(b, view).toBe(a);
       expect(mayHaveStereo(doc, doc.atoms.keys())).toBe(false);
     }
+  });
+});
+
+describe('R/S next to undefined groups', () => {
+  const L = 14.4;
+  /** A centre with three drawn neighbours (up, lower left, lower right on a wedge); returns its id and the neighbours. */
+  const centre = (doc: Doc, subs: [number, string | null][]) => {
+    const c = doc.addAtom(0, 0, 6).id;
+    const pos = [[0, -L], [-L * 0.866, L / 2], [L * 0.866, L / 2]];
+    const ids = subs.map(([z, label], i) => doc.addAtom(pos[i][0], pos[i][1], z, label ? { label } : {}).id);
+    ids.forEach((id, i) => doc.addBond(c, id, 1, i === 2 ? 'wedge' : 'solid'));
+    return { c, ids };
+  };
+  const hang = (doc: Doc, on: number, z: number, label?: string) => {
+    const a = doc.atoms.get(on)!;
+    const x = doc.addAtom(a.x + L * 0.5, a.y - L * 0.866, z, label ? { label } : {}).id;
+    doc.addBond(on, x);
+    return x;
+  };
+  const tagsOf = (doc: Doc) => {
+    const ex = toMolfile(doc, doc.atoms.keys(), '', { stereo: true });
+    const t = stereoTags(RDKit, ex.molblock, ex.inLabel, 'undecided', ex.generic);
+    return { t, index: (id: number) => ex.map.indexOf(id), v3000: ex.molblock.includes('V3000') };
+  };
+
+  it('gives no R/S at a centre that carries the undefined group itself', () => {
+    // CH2OH, CH2CH3, R and H on one carbon: R = CH3 ranks CH2OH > CH2CH3 > R, R = CH(CH3)2 ranks
+    // CH2OH > R > CH2CH3 (IUPAC 2013 Recommendations P-92.1.4, sets {O,H,H} > {C,C,H} > {C,H,H}):
+    // the two orders give opposite descriptors, so what R is decides the label
+    const doc = new Doc();
+    doc.bulk(() => {
+      const { ids } = centre(doc, [[6, null], [6, null], [0, 'R']]);
+      hang(doc, ids[0], 8);
+      hang(doc, ids[1], 6);
+    });
+    const c = [...doc.atoms.values()].find((a) => doc.degree(a.id) === 3 && a.z === 6)!.id;
+    const { t, index } = tagsOf(doc);
+    expect(t.atoms.some(([i]) => i === index(c))).toBe(false);
+    expect(t.undecided).toContain(index(c));
+  });
+
+  it('works the probes out in a V3000 molfile too (more than 999 atoms)', () => {
+    // O, CH2Cl, CH2-R and H: R = B ranks CH2Cl above CH2-R, R = I ranks it below ({Cl,H,H} against
+    // {B,H,H} or {I,H,H}, IUPAC 2013 P-92.1.4), so the label is undecided; a long chain beside it
+    // makes the structure too big for a V2000 molfile
+    const doc = new Doc();
+    let c = 0;
+    doc.bulk(() => {
+      const got = centre(doc, [[8, null], [6, null], [6, null]]);
+      c = got.c;
+      hang(doc, got.ids[1], 17);
+      hang(doc, got.ids[2], 0, 'R');
+      let prev = doc.addAtom(0, 200).id;
+      for (let k = 1; k < 1000; k++) { const n = doc.addAtom(k * L, 200 + (k % 2) * 7).id; doc.addBond(prev, n); prev = n; }
+    });
+    const { t, index, v3000 } = tagsOf(doc);
+    expect(v3000).toBe(true);
+    expect(t.atoms.some(([i]) => i === index(c))).toBe(false);
+    expect(t.undecided).toContain(index(c));
   });
 });
