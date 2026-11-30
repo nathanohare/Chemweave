@@ -116,6 +116,35 @@ describe('HRMS m/z', () => {
     expect(ionMz(M, '[2M+Na]+')).toBeCloseTo(2 * M + MONOISOTOPIC.Na - ELECTRON, 9);
     expect(ionMz(M, '[M]+')).toBeCloseTo(M - ELECTRON, 9);
   });
+  // [M−H]⁺ (hydride loss, issue #891). Expected values from published masses, not from the code:
+  // C 12 (the unified atomic mass unit's definition), H 1.00782503223 u (Atomic Mass Evaluation 2016,
+  // Wang et al., Chin. Phys. C 41, 030003 (2017); AME2020 has the same value; NIST "Atomic Weights and
+  // Isotopic Compositions"), electron 0.000548579909065 u (CODATA 2018, Tiesinga et al., Rev. Mod.
+  // Phys. 93, 025010 (2021)). Tropylium C7H7⁺ (from cycloheptatriene C7H8) = 7 C + 7 H − e⁻; trityl C19H15⁺ (from
+  // triphenylmethane C19H16) = 19 C + 15 H − e⁻.
+  it('reads [M−H]+ as a cation, apart from [M−H]-: the written charge decides', () => {
+    for (const t of ['[M-H]+', '[M−H]+', '[M–H]+', '[M - H]+']) expect(parseAdduct(t), t).toMatchObject({ n: 1, z: 1, label: '[M-H]+' });
+    expect(parseAdduct('[M-H]+').parts).toEqual([expect.objectContaining({ sign: -1, count: 1, formula: 'H' })]);
+    expect(parseAdduct('[M-H]-')).toMatchObject({ z: -1, label: '[M-H]-' });
+    expect(parseAdduct('M-H')).toMatchObject({ z: -1 });   // no charge written: M−H is an anion
+  });
+  it('reads a charge raised as ⁺ or ⁻, as the docs and tooltips show it', () => {
+    expect(parseAdduct('[M−H]⁺')).toMatchObject({ z: 1, label: '[M-H]+' });
+    expect(parseAdduct('[M+H]⁺')).toMatchObject({ z: 1, label: '[M+H]+' });
+    expect(parseAdduct('[M−H]⁻')).toMatchObject({ z: -1, label: '[M-H]-' });
+    expect(parseAdduct('[M+2H]²⁺')).toMatchObject({ z: 2, label: '[M+2H]2+' });
+    expect(parseAdduct('[2M+Na]⁺')).toMatchObject({ n: 2, z: 1 });
+    expect(ionMz(7 * 12 + 8 * 1.00782503223, '[M−H]⁺')).toBeCloseTo(91.0542266, 6);
+  });
+  it('gives the m/z of [M−H]+ as M − H − e⁻', () => {
+    const cycloheptatriene = 7 * 12 + 8 * 1.00782503223;
+    const triphenylmethane = 19 * 12 + 16 * 1.00782503223;
+    expect(ionMz(cycloheptatriene, '[M-H]+')).toBeCloseTo(7 * 12 + 7 * 1.00782503223 - 0.000548579909065, 6);
+    expect(ionMz(triphenylmethane, '[M-H]+')).toBeCloseTo(19 * 12 + 15 * 1.00782503223 - 0.000548579909065, 6);
+    expect(ionMz(triphenylmethane, '[M−H]+')).toBeCloseTo(243.11683, 5);
+    // [M−H]- is unchanged: M − H + e⁻ (the anion C7H7⁻)
+    expect(ionMz(cycloheptatriene, '[M-H]-')).toBeCloseTo(7 * 12 + 7 * 1.00782503223 + 0.000548579909065, 6);
+  });
 });
 
 describe('fractions and times with tenths', () => {

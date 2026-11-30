@@ -57,12 +57,14 @@ export interface Adduct {
 }
 
 /**
- * Read an adduct: "[M+H]+", "M+Na", "[M-H]-", "[M+2H]2+", "[2M+NH4]+", "[M+H-H2O]+", "[M]+".
+ * Read an adduct: "[M+H]+", "[M+H]⁺", "M+Na", "[M-H]-", "[M+2H]2+", "[2M+NH4]+", "[M+H-H2O]+", "[M]+".
  * When the charge isn't written it comes from the ions (M+Na is +1, M−H is −1). Throws with a
  * plain message when the text can't be read.
  */
 export function parseAdduct(text: string): Adduct {
-  const s = text.replace(/\s+/g, '').replace(/[−–]/g, '-').replace(/[·•]$/, '');
+  // (a charge raised as ⁺ ⁻ ² … is read as + − 2 …)
+  const raised: Record<string, string> = { '⁺': '+', '⁻': '-', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
+  const s = text.replace(/\s+/g, '').replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!).replace(/[−–]/g, '-').replace(/[·•]$/, '');
   const m = /^\[?(\d*)M((?:[+-]\d*[A-Za-z][A-Za-z0-9]*)*)\]?(\d*)([+-]?)\.?$/.exec(s);
   if (!m) throw new Error(`“${text}” is not an adduct Chemweave can read. Write it like “[M+H]+”, “[M+Na]+” or “[M-H]-”.`);
   const n = m[1] ? Number(m[1]) : 1;
@@ -100,4 +102,4 @@ export function ionMz(exactMass: number, adduct: Adduct | string): number {
 }
 
 /** The adducts offered in lists, most used first. */
-export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-H]-', '[M+Cl]-', '[M+HCOO]-'];
+export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-H]+', '[M-H]-', '[M+Cl]-', '[M+HCOO]-'];
