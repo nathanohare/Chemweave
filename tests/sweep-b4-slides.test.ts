@@ -481,3 +481,46 @@ describe('a comment still being written (not yet saved on the slide)', () => {
     expect(host.querySelectorAll('.slide-cmt-marker').length).toBe(0);
   });
 });
+
+describe('the slide list', () => {
+  async function made(n: number) {
+    (Element.prototype as { scrollIntoView?: () => void }).scrollIntoView = () => {};
+    HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: (_, k) => (k === 'measureText' ? () => ({ width: 10 }) : () => {}), set: () => true })) as never;
+    const { SlideList } = await import('../src/ui/slide-list');
+    const d = Deck.blank(new Doc());
+    d.attach();
+    for (let i = 1; i < n; i++) d.addSlide('title-content');
+    const el = document.createElement('div');
+    document.body.append(el);
+    const calls = { add: 0, open: 0 };
+    const list = new SlideList(el, { go: (i) => d.go(i), remove() {}, duplicate() {}, add: () => { calls.add++; }, copy() {}, cut() {}, paste() {}, menu() {} });
+    list.show(d);
+    return { d, list, el, calls };
+  }
+  it('Shift-click after a drag-and-drop ranges from the dropped slide', async () => {
+    const { d, list } = await made(5);
+    const l = list as unknown as { dragFrom: number[] | null; dropAt: () => unknown; onDrop: (e: unknown) => void; onClick: (e: unknown, i: number) => void; pickedList(): number[] };
+    l.onClick({ shiftKey: false }, 0);
+    // drag slide 0 to the end
+    l.dragFrom = [0];
+    l.dropAt = () => ({ at: 5, mark: { x: 0, y: 0, vertical: false } });
+    l.onDrop({ clientX: 0, clientY: 0, preventDefault() {} });
+    expect(d.index).toBe(4);
+    l.onClick({ shiftKey: true }, 2);
+    expect(l.pickedList()).toEqual([2, 3, 4]);
+  });
+  it('Enter on a section fold button folds it and does not add a slide', async () => {
+    const { d, el, calls } = await made(4);
+    const sec = d.addSection(0, 'A');
+    d.go(1);
+    const { SlideList } = await import('../src/ui/slide-list');
+    el.replaceChildren();
+    const list = new SlideList(el, { go: (i) => d.go(i), remove() {}, duplicate() {}, add: () => { calls.add++; }, copy() {}, cut() {}, paste() {}, menu() {} });
+    list.show(d);
+    const fold = el.querySelector<HTMLElement>(`.sl-sec[data-section="${sec}"] .sl-sec-fold`)!;
+    const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    fold.dispatchEvent(ev);
+    expect(calls.add).toBe(0);
+    expect(ev.defaultPrevented).toBe(false);
+  });
+});

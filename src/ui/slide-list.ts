@@ -608,6 +608,8 @@ export class SlideList {
   private onKey(e: KeyboardEvent): void {
     const deck = this.deck;
     if (!deck) return;
+    // Enter on a fold button is that button's (it folds or opens), not "open or add a slide"
+    if (e.key === 'Enter' && (e.target as HTMLElement | null)?.closest?.('button')) return;
     const go = (i: number) => {
       i = Math.max(0, Math.min(deck.slides.length - 1, i));
       this.picked = new Set([i]);
@@ -750,6 +752,8 @@ export class SlideList {
     deck.move(from!, to, d.section);
     // the moved slides stay picked, in their new places
     const moved = new Set(slides.map((s) => deck.slides.indexOf(s)));
+    // (a Shift-click next ranges from where they are now, not from where they were)
+    this.anchor = Math.min(...moved);
     if (moved.has(deck.index)) { this.picked = moved; this.mark(); }
   }
 }
