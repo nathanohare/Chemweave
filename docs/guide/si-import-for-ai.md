@@ -615,7 +615,8 @@ Processing raw NMR data is not part of this guide; chemists do that themselves.
 
 - Enter `adduct` and `found` only; Chemweave calculates the expected m/z. Compare its value with the draft's "calcd": a mismatch usually means a wrong structure or adduct.
 - Leave `species` and `formula` empty. For a salt measured as its cation use `[M]+`; it prints as [M−Br]+ unless the project says otherwise.
-- Adducts: `[M+H]+`, `[M+Na]+`, `[M+K]+`, `[M+NH4]+`, `[M]+`, `[M]+•`, `[M−H]−`, `[M+Cl]−`, `[M+HCOO]−` (− is U+2212).
+- Adducts: `[M+H]+`, `[M+Na]+`, `[M+K]+`, `[M+NH4]+`, `[M]+`, `[M]+•`, `[M−H]+`, `[M−H]−`, `[M+Cl]−`, `[M+HCOO]−` (− is U+2212).
+- Always write the charge of the adduct, with U+2212 for a minus: `[M−H]−` (anion) and `[M−H]+` (cation, from losing a hydride) are different ions.
 - **Report files:** copy to `hrms/`, listed as `"reports": [{"file": "2a.pdf", "kind": "file"}]`.
 - Take *found* from the measured peak, not from a "target" or "calculated" column.
 
@@ -686,7 +687,7 @@ LISTS = "nmr spectra files private_files".split()
 KNOWN = set(PARTS + LISTS + ["structure", "procedure", "notes", "si_text"])
 NUCLEI = "1H 13C 19F 31P 11B 15N 29Si 2H 77Se 119Sn 195Pt".split()
 TYPES = NUCLEI[:5] + ["Other NMR", "2D NMR", "HPLC/SFC", "IR", "Other"]
-ADDUCTS = ["[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M]+•", "[M\u2212H]\u2212", "[M+Cl]\u2212", "[M+HCOO]\u2212"]
+ADDUCTS = ["[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M]+•", "[M\u2212H]+", "[M\u2212H]\u2212", "[M+Cl]\u2212", "[M+HCOO]\u2212"]
 gps, secs, comps, pages = {}, {}, {}, {}
 nmr_seen = {}                               # NMR report id -> the compound that has it
 needs_nmr = set()                           # compounds in a section that requires nmr

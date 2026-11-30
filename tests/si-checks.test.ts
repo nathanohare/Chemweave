@@ -113,6 +113,45 @@ describe('masses', () => {
     expect(peaks.length).toBeGreaterThan(1);
     expect(parseAdduct('[M+H]+').charge).toBe(1);
   });
+  // [M−H]⁺, the cation from losing a hydride (issue #891). Expected values are worked out here from
+  // published atomic masses, not taken from the code: monoisotopic masses C 12 (the definition of
+  // the unified atomic mass unit) and H 1.00782503223 u (Atomic Mass Evaluation 2016,
+  // Wang et al., Chin. Phys. C 41, 030003 (2017); AME2020 has the same value; NIST "Atomic Weights and
+  // Isotopic Compositions"), electron 0.000548579909065 u (CODATA 2018, Tiesinga et al., Rev. Mod.
+  // Phys. 93, 025010 (2021)).
+  // The ion is the cation itself: tropylium, C7H7⁺ = 7 C + 7 H − e⁻, from cycloheptatriene, C7H8;
+  // triphenylmethyl (trityl), C19H15⁺ = 19 C + 15 H − e⁻, from triphenylmethane, C19H16.
+  describe('[M−H]⁺ (hydride loss) and [M−H]⁻', () => {
+    const C = 12, H = 1.00782503223, E = 0.000548579909065;
+    const tropylium = 7 * C + 7 * H - E;                   // 91.05422664…
+    const trityl = 19 * C + 15 * H - E;                    // 243.11682690…
+    const hydrideLoss = (formula: string) => ionMz(infoFromCounts(parseFormula(formula)), '[M−H]+');
+    it('gives the cation: M − H − e⁻, the formula M minus one H, charge +1', () => {
+      for (const label of ['[M−H]+', '[M-H]+', '[M–H]⁺', '[M - H]+']) {
+        const r = ionMz(infoFromCounts(parseFormula('C7H8')), label);
+        expect(r.mz, label).toBeCloseTo(tropylium, 6);
+        expect(r.formula, label).toBe('C7H7');
+        expect(r.adduct.charge, label).toBe(1);
+        expect(r.adduct.delta.get('H'), label).toBe(-1);
+      }
+      expect(hydrideLoss('C19H16').mz).toBeCloseTo(trityl, 6);
+      expect(hydrideLoss('C19H16').formula).toBe('C19H15');
+    });
+    it('is a different ion from [M−H]⁻: the sign of the charge decides', () => {
+      const info = infoFromCounts(parseFormula('C7H8'));
+      const plus = ionMz(info, '[M−H]+'), minus = ionMz(info, '[M−H]−');
+      expect(plus.adduct.charge).toBe(1);
+      expect(minus.adduct.charge).toBe(-1);
+      // [M−H]⁻ is unchanged: C7H7⁻ = 7 C + 7 H + e⁻, two electron masses above the cation
+      expect(minus.mz).toBeCloseTo(7 * C + 7 * H + E, 6);
+      expect(minus.mz - plus.mz).toBeCloseTo(2 * E, 6);
+      expect(minus.formula).toBe('C7H7');
+    });
+    it('has a monoisotopic peak at that m/z', () => {
+      const peaks = isotopePattern(infoFromCounts(parseFormula('C7H8')), '[M−H]+');
+      expect(peaks.find((p) => p.mono)!.mz).toBeCloseTo(tropylium, 6);
+    });
+  });
   it('reads structures: unique carbons, H counts and salt pieces', () => {
     const facts = molFacts(RDKit, RDKit.get_mol('CC(O)c1ccccc1').get_molblock())!;
     expect(facts.uniqueCarbons).toBe(6);
