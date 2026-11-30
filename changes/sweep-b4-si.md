@@ -11,3 +11,4 @@ Fixed: SI Project: Undo no longer takes away a file whose earlier contents could
 Fixed: SI Project: a project file too big for the web version, or a Word file with parts said to be huge, is refused before anything is unpacked, a web project with more files or bytes than can be opened again is refused when saving, and an mzML file with its array settings in a group at the top is read.
 Fixed: SI Project import: a field the compound already has partly typed (a yield with only the percent) is kept, and an oversized HRMS formula no longer hangs the isotope pattern.
 Fixed: SI Project manuscript check: text read from a Word figure honors its centering and half-turn rotation.
+Fixed: SI Project: a flag, comment, dismissed finding or deletion made with no user name set says "Unnamed" instead of recording a blank name.

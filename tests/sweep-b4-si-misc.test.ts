@@ -129,3 +129,25 @@ describe('replacing a whole long field in the Live Preview', () => {
     expect(lineUp('abcdef', 'abXdef').slice(0, 2)).toEqual([0, 1]);
   });
 });
+
+import { SiProject } from '../src/si/project';
+
+describe('a dismissed finding in a project with no user name set (the web version)', () => {
+  it('says who dismissed it, not an empty name', async () => {
+    const f = new MemoryFolder('Example');
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join, relative } = await import('node:path');
+    const root = join(__dirname, 'fixtures', 'si-example');
+    const walk = (d: string): void => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (n !== 'README.md') f.files.set(relative(root, p).split('\\').join('/'), new Uint8Array(readFileSync(p))); } };
+    walk(root);
+    const p = await SiProject.open(new JournalFolder(f));
+    p.authorName = () => '';
+    const c = p.compounds[0];
+    await p.dismissWarning(c, { key: 'k1', fingerprint: 'x', message: 'A finding' }, 'Placeholder reason');
+    const d = (c.data.dismissed as Record<string, { by: string }>).k1;
+    expect(d.by).not.toBe('');
+    p.authorName = () => 'Researcher';
+    await p.dismissWarning(c, { key: 'k2', fingerprint: 'x', message: 'Another' }, '');
+    expect((c.data.dismissed as Record<string, { by: string }>).k2.by).toBe('Researcher');
+  });
+});
