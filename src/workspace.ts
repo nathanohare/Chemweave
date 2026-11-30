@@ -16,6 +16,7 @@ import type { SiProject } from './si/project';
 import type { View } from './render/renderer';
 import { readCdxml, DamagedCdxml } from './io/cdxml';
 import { writeCdxml, WriteOptions } from './io/cdxml-write';
+import { picturesDecoded } from './render/images';
 import { cdxToCdxml, cdxmlToCdx, isCdx } from './io/cdx';
 import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/picture-drawing';
 import { chemFormatOf, FOREIGN_EXTENSIONS, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
@@ -1037,6 +1038,8 @@ export class Workspace {
     }
     const exchange = CHEM_EXCHANGE.find((t) => t.extension === ext);
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
+    // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
+    await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
     const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
     return ext === 'cdx' ? { data: cdxmlToCdx(text), type: CDX, note: '' } : { data: text, type: CDXML, note: '' };
   }

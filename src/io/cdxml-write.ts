@@ -527,7 +527,12 @@ class CdxmlWriter {
       const e = this.all[o];
       if (!e?.parentNode) continue;
       if (kind === 'r') this.removeLegacyArrow(e);
-      e.parentNode.removeChild(e);
+      // a text read from a lone label (cdxml.ts readFragment's asText) goes with its node, and its
+      // fragment once it holds no other node: a bare node left behind would read back as methane
+      const host = kind === 'c' && e.parentNode.nodeName === 'n' ? e.parentNode as Element : null;
+      const frag = host?.parentNode;
+      (host ?? e).parentNode!.removeChild(host ?? e);
+      if (frag && frag.nodeName === 'fragment' && !kids(frag as Element).some((k) => k.nodeName === 'n')) frag.parentNode?.removeChild(frag);
       this.changed = true;
     }
   }
@@ -2201,7 +2206,8 @@ class CdxmlWriter {
     const o = this.orig<Shape>('s', s.id);
     const measure = this.opts.textMeasure ?? ((text: string, size: number, _f: string, style: string) => arialWidth(text, size, /bold/.test(style)));
     // (a table holding structures is written again, so its cells hold them as they are now)
-    if (e && o && sameExcept(s, o, []) && !tableContents(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length) return;
+    // (and one whose cells held structures, now deleted, so they don't come back from the file)
+    if (e && o && sameExcept(s, o, []) && !tableContents(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length && !cellStructures(e)) return;
     const el = this.tableElement(s, t, e?.getAttribute('id') ?? String(s.id));
     if (e) this.keepTableParts(e, el, !!o && sameExcept(s, o, []));
     this.tableEls.set(s.id, el);
@@ -3376,4 +3382,15 @@ function elbowBez(r: Arrow): Vec[] | null {
   const out: Vec[] = [route[0]];
   for (let i = 1; i < route.length; i++) out.push(route[i - 1], route[i], route[i]);
   return out;
+}
+
+/** Whether a table element (or the group round it) holds a structure in a cell, as cdxml.ts readTable reads one (not a lone label it reads as the cell's text). */
+function cellStructures(e: Element): boolean {
+  const table = e.nodeName === 'table' ? e : descendants(e).find((k) => k.nodeName === 'table');
+  if (!table) return false;
+  return kids(table).some((pg) => pg.nodeName === 'page' && kids(pg).some((f) => {
+    if (f.nodeName !== 'fragment') return false;
+    const nodes = kids(f).filter((k) => k.nodeName === 'n');
+    return nodes.length !== 1 || kids(f).some((k) => k.nodeName === 'b') || !kids(nodes[0]).some((k) => k.nodeName === 't');
+  }));
 }

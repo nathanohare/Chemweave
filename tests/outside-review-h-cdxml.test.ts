@@ -4,7 +4,8 @@
 // the public CDX/CDXML format reference describes (CDX SDK, chemapps.stolaf.edu/iupac/cdx/sdk/), never
 // files made by ChemDraw.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { imageFor, imageLoading, picturesDecoded } from '../src/render/images';
 import { readCdxml, MAP_TAG } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { toMolfile } from '../src/chem/molfile';
@@ -85,5 +86,57 @@ describe('a reaction\'s atom maps from CDXML (#212)', () => {
     const r = [...back.arrows.values()][0];
     expect(r.step?.reactants).toHaveLength(1);
     expect(r.step?.products).toHaveLength(1);
+  });
+});
+
+const fails = (xml: string) => new DOMParser().parseFromString(xml.replace(/<!DOCTYPE[^>]*>/i, ''), 'application/xml').getElementsByTagName('parsererror').length > 0;
+
+describe('saving a recovered or ChemDraw-sourced file (#211)', () => {
+  it('a damaged file opened anyway keeps only what was read as its source', () => {
+    const whole = '<?xml version="1.0" encoding="UTF-8" ?><CDXML BondLength="14.40"><page id="500"><fragment id="1">'
+      + '<n id="2" p="10 10"/><n id="3" p="30 10"/><n id="4" p="50 10"/><b id="5" B="2" E="3"/></fragment></page></CDXML>';
+    const cut = whole.slice(0, whole.indexOf('<n id="4"') + 12);
+    const d = readCdxml(cut, { damaged: 'open' }).doc;
+    expect(fails(d.source!.text)).toBe(false);
+    // a drawing kept in a project holds the source text without its parsed copy: saved again, it still reads
+    d.source = { ...d.source!, xml: undefined };
+    d.edit('Add', () => { d.addAtom(80, 10); });
+    const back = readCdxml(writeCdxml(d)).doc;
+    expect(back.atoms.size).toBe(3);
+  });
+  it('a deleted text read from a lone label doesn\'t come back as methane', () => {
+    // CDX SDK, Node: NodeType "Unspecified" is a label ChemDraw couldn't interpret; it is read as a text
+    const file = '<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><fragment id="2"><n id="3" p="50 50" NodeType="Unspecified">'
+      + '<t id="4" p="47 54"><s font="3" size="10">reagent</s></t></n></fragment><fragment id="5"><n id="6" p="100 50"/><n id="7" p="114 50"/><b id="8" B="6" E="7"/></fragment></page></CDXML>';
+    const d = readCdxml(file).doc;
+    expect(d.captions.size).toBe(1);
+    expect(d.atoms.size).toBe(2);
+    d.edit('Delete', () => { for (const id of [...d.captions.keys()]) d.removeCaption(id); });
+    const back = readCdxml(writeCdxml(d)).doc;
+    expect(back.captions.size).toBe(0);
+    expect(back.atoms.size).toBe(2);
+  });
+  it('a new SVG picture still loading is waited for before it is turned into a PNG', async () => {
+    // a browser image that finishes loading a moment later (jsdom loads none by itself)
+    class LaterImage { onload: (() => void) | null = null; onerror: (() => void) | null = null; set src(_v: string) { setTimeout(() => this.onload?.(), 20); } }
+    vi.stubGlobal('Image', LaterImage);
+    try {
+      const src = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>');
+      expect(imageLoading(src)).toBe(true);
+      await picturesDecoded([src], 2000);
+      expect(imageFor(src)).not.toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('a deleted structure in a table cell doesn\'t come back', () => {
+    // CDX SDK, Table: a page for each cell; what is in a cell is placed from its top left corner
+    const cell = (id: number, x: number, inner = '') => `<page id="${id}" BoundingBox="${x} 100 ${x + 100} 140">${inner}</page>`;
+    const frag = '<fragment id="20"><n id="21" p="20 20"/><n id="22" p="34 20"/><b id="23" B="21" E="22"/></fragment>';
+    const file = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><table id="10" BoundingBox="100 100 300 140">${cell(11, 100, '<t id="13" p="5 18"><s font="3" size="10">ethane</s></t>')}${cell(12, 200, frag)}</table></page></CDXML>`;
+    const d = readCdxml(file).doc;
+    expect(d.atoms.size).toBe(2);
+    d.edit('Delete', () => { for (const id of [...d.atoms.keys()]) d.removeAtom(id); });
+    const back = readCdxml(writeCdxml(d)).doc;
+    expect(back.atoms.size).toBe(0);
+    expect([...back.shapes.values()].some((s) => s.kind === 'table')).toBe(true);
   });
 });

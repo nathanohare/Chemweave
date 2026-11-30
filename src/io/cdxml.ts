@@ -138,19 +138,22 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
   const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
   let xml = parse(text);
+  /** The text that was read: the source a save starts from (not the bytes after the drawing, nor a damaged file's unreadable end). */
+  let readText = text;
   // (a file that isn't well-formed XML, one cut off by a failed copy: Chromium keeps the part read
   // before the error with a <parsererror> in it, which would open as part of the drawing; review
   // F106. Bytes after the drawing's end (an embedded object's stream padded with NULs) are left off.)
   if (failed(xml)) {
     const end = text.lastIndexOf('</CDXML>');
     const whole = end >= 0 && end + 8 < text.length ? parse(text.slice(0, end + 8)) : null;
-    if (whole && !failed(whole)) xml = whole;
+    if (whole && !failed(whole)) { xml = whole; readText = text.slice(0, end + 8); }
     else if (!text.includes('<CDXML')) throw new Error('This does not look like a CDXML file.');
     else {
       // (opened anyway: what could be read, as far as the file goes)
       const start = opts.damaged === 'open' ? readableStart(text, (c) => !failed(parse(c))) : null;
       if (start === null) throw new DamagedCdxml();
       xml = parse(start);
+      readText = start;
       damaged = true;
     }
   }
@@ -1717,7 +1720,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const loaded = new WeakSet<Entity>();
   const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, { ...e }); loaded.add(e); } } };
   keep('a', doc.atoms); keep('b', doc.bonds); keep('c', doc.captions); keep('r', doc.arrows); keep('s', doc.shapes);
-  doc.source = { text, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null) };
+  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null) };
   doc.allDirty = true;
   stats.buildMs = performance.now() - t1;
   return { doc, stats, fileIds: byFileId };

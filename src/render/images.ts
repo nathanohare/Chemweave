@@ -87,11 +87,25 @@ export function imageFor(src: string): HTMLImageElement | null {
     cache.set(src, e);
     const entry = e;
     img.onload = () => { entry.ready = true; for (const f of listeners) f(); };
-    img.onerror = () => { entry.failed = true; };
+    img.onerror = () => { entry.failed = true; for (const f of listeners) f(); };
     const s = showableSrc(src);
     if (s) img.src = s; else entry.failed = true;
   }
   return e.ready ? e.img : null;
+}
+
+/**
+ * Wait, up to `ms`, for pictures still loading to be ready (or to fail), so a save that hands
+ * ChemDraw a PNG of each (rasterPng) has them: a picture added just before saving isn't left out.
+ */
+export function picturesDecoded(srcs: string[], ms = 5000): Promise<void> {
+  const waiting = () => srcs.some((s) => imageLoading(s));
+  if (!waiting()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let stop = () => {};
+    const timer = setTimeout(() => { stop(); resolve(); }, ms);
+    stop = onImageReady(() => { if (!waiting()) { stop(); clearTimeout(timer); resolve(); } });
+  });
 }
 
 const rasters = new Map<string, string | null>();
