@@ -61,6 +61,34 @@ describe('#220 names with & in them are written escaped', () => {
   });
 });
 
+describe('#219 footnotes in table cells and rows in content controls', () => {
+  // ECMA-376 Part 1, 17.11.14 (footnoteReference, allowed in any run: 17.3.2.25 r) and 17.11.10 (footnotes part)
+  const NOTES = `<w:footnotes ${W}><w:footnote w:id="-1" w:type="separator"><w:p/></w:footnote><w:footnote w:id="0" w:type="continuationSeparator"><w:p/></w:footnote>` +
+    '<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Recrystallized from ethanol.</w:t></w:r></w:p></w:footnote></w:footnotes>';
+  const noteCell = '<w:tc><w:tcPr><w:tcW w:w="2880" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Aspirin</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r></w:p></w:tc>';
+  const grid = '<w:tblGrid><w:gridCol w:w="2880"/><w:gridCol w:w="2880"/></w:tblGrid>';
+  const notesOf = (d: DocText) => Object.values(d.objects).filter((o) => o.kind === 'note');
+
+  it('saves a footnote whose mark is in a table cell', async () => {
+    const body = `<w:p><w:r><w:t>Table 1</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w="5760" w:type="dxa"/></w:tblPr>${grid}<w:tr>${noteCell}${cell('138 °C')}</w:tr></w:tbl><w:p/>`;
+    const { doc } = await readDocx(wordFile(body, undefined, { 'word/footnotes.xml': `<?xml version="1.0"?>${NOTES}` }, `<Relationship Id="rIdF" Type="${R}footnotes" Target="footnotes.xml"/>`));
+    expect(notesOf(doc)).toHaveLength(1);
+    const out = unzipSync(await writeDocx(doc, deps));
+    expect(strFromU8(out['word/document.xml'])).toContain('<w:footnoteReference w:id="1"/>');
+    expect(strFromU8(out['word/footnotes.xml'])).toContain('Recrystallized from ethanol.');
+    const again = (await readDocx(await writeDocx(doc, deps))).doc;
+    expect(notesOf(again)).toHaveLength(1);
+  });
+
+  it('reads rows that sit inside a content control or custom XML', async () => {
+    // ECMA-376 Part 1, 17.5.2.30 (sdt at row level, its sdtContent holding w:tr) and 17.5.1.5 (customXml at row level)
+    const rows = `<w:tr>${cell('Name')}${cell('mp')}</w:tr><w:sdt><w:sdtPr/><w:sdtContent><w:tr>${cell('Aspirin')}${cell('135')}</w:tr></w:sdtContent></w:sdt><w:customXml w:element="row"><w:tr>${cell('Caffeine')}${cell('235')}</w:tr></w:customXml>`;
+    const { doc } = await readDocx(wordFile(`<w:tbl><w:tblPr><w:tblW w:w="5760" w:type="dxa"/></w:tblPr>${grid}${rows}</w:tbl><w:p/>`));
+    const t = tableOf(doc);
+    expect(t.rows.map((r) => rt.plainText(r[0].runs))).toEqual(['Name', 'Aspirin', 'Caffeine']);
+  });
+});
+
 describe('#221 a damaged .doc cannot hang the importer', () => {
   // [MS-DOC] 2.5.5 FibRgFcLcb97: each fc/lcb pair says where a structure is in the table stream and
   // how long it is; 2.8.6 PlcBteChpx and 2.8.12 PlcffndRef are that long. A damaged header can say

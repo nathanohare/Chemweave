@@ -3069,7 +3069,7 @@ class DocxReader {
    * the start of its first cell, or (files from before it) by its alt-text title.
    */
   private ourTableId(tbl: Element): number | null {
-    const first = kids(kids(tbl, 'tr')[0] ?? null).find((k) => k.localName === 'tc');
+    const first = kids(this.rowsOf(tbl)[0] ?? null).find((k) => k.localName === 'tc');
     for (const p of kids(first ?? null, 'p')) {
       for (const b of kids(p, 'bookmarkStart')) {
         const m = new RegExp(`^${TABLE_MARK}(\\d+)$`).exec(b.getAttributeNS(W_NS, 'name') ?? '');
@@ -3087,7 +3087,7 @@ class DocxReader {
     // comes back as its drawing, and a table inside a cell as a drawn table
     const ourId = this.ourTableId(tbl);
     if (!(ourId !== null && this.model?.tables?.[ourId])) { this.textTable(tbl); return; }
-    const rows = kids(tbl, 'tr');
+    const rows = this.rowsOf(tbl);
     let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
     // the cells, each with how many grid columns it spans
     type Cell = { cell: TableCell; span: number; vmerge: boolean; borders: Element | null; fill?: string };
@@ -3277,7 +3277,7 @@ class DocxReader {
     const outerNums = this.cellNums;
     this.cellNums = [];
     const tblPr = kid(tbl, 'tblPr');
-    const rows = kids(tbl, 'tr');
+    const rows = this.rowsOf(tbl);
     let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
     type Cell = { cell: TableCell; span: number; borders: Element | null; vm: 'restart' | 'continue' | null };
     const grid: Cell[][] = [];
@@ -3490,6 +3490,20 @@ class DocxReader {
     return { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }] };
   }
 
+  /** A table's rows (some sit inside content controls or custom XML, ECMA-376 17.5.2.30 and 17.5.1.5). */
+  private rowsOf(tbl: Element): Element[] {
+    const out: Element[] = [];
+    const walk = (el: Element | null) => {
+      for (const c of kids(el)) {
+        if (c.localName === 'tr') out.push(c);
+        else if (c.localName === 'sdt') walk(kid(c, 'sdtContent'));
+        else if (c.localName === 'customXml') walk(c);
+      }
+    };
+    walk(tbl);
+    return out;
+  }
+
   /** A row's cells (some sit inside content controls). */
   private cellsOf(tr: Element): Element[] {
     const out: Element[] = [];
@@ -3519,7 +3533,7 @@ class DocxReader {
           paras.push(cleanPara({ align: a === align ? undefined : a }));
         } else if (el.localName === 'tbl') {
           this.warn('nested');
-          for (const tr of kids(el, 'tr')) walk(this.cellsOf(tr).flatMap((c) => kids(c)));
+          for (const tr of this.rowsOf(el)) walk(this.cellsOf(tr).flatMap((c) => kids(c)));
         } else if (el.localName === 'sdt') walk(kids(kid(el, 'sdtContent')));
       }
     };
