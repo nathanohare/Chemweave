@@ -1093,25 +1093,50 @@ function multicentres(m: FMol): Map<number, { ends: number[]; variable: boolean 
 }
 
 /**
- * A hapto ring written out Kekulé (an odd ring of carbons, single and double bonds, all of it a
- * hapto bond's ends, one carbon with its valence stated: the C5H5 this program writes for a Cp
- * drawn with a circle) put back as the ring of 1½ bonds with a circle, its stated valence dropped,
- * in place. The bonds made 1½.
+ * A hapto ring written out Kekulé exactly as this program writes a Cp drawn with a circle (an odd
+ * ring of carbons, all of it one hapto bond's ends, one carbon stated with valence 3 and the
+ * bonds round the ring from it single, double, single… single) put back as the ring of 1½ bonds
+ * with a circle, its stated valence dropped. Works on a copy: the molecule given is left as it
+ * is, and the copy (with the bonds made 1½ in `circles`) is what to draw. A Cp drawn Kekulé here
+ * is written the same way, so it opens with a circle too.
  */
-function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: boolean }>): Set<FBond> {
-  const out = new Set<FBond>();
+function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: boolean }>): { mol: FMol; circles: Set<FBond> } {
+  let mol = m;
+  const circles = new Set<FBond>();
   for (const c of centres.values()) {
     if (c.variable || c.ends.length < 5 || c.ends.length % 2 === 0) continue;
     const ends = new Set(c.ends);
-    const ring = m.bonds.filter((b) => ends.has(b.a) && ends.has(b.b));
-    const deg = (k: number) => ring.filter((b) => b.a === k || b.b === k).length;
-    const stated = c.ends.filter((k) => m.atoms[k].hCount !== undefined);
-    if (ring.length !== ends.size || c.ends.some((k) => deg(k) !== 2 || m.atoms[k].sym !== 'C' || m.atoms[k].charge)) continue;
+    const ring = mol.bonds.filter((b) => ends.has(b.a) && ends.has(b.b));
+    const at = (k: number) => ring.filter((b) => b.a === k || b.b === k);
+    const stated = c.ends.filter((k) => mol.atoms[k].hCount !== undefined);
+    if (ring.length !== ends.size || c.ends.some((k) => at(k).length !== 2 || mol.atoms[k].sym !== 'C' || mol.atoms[k].charge)) continue;
     if (ring.some((b) => (b.order !== 1 && b.order !== 2) || b.stereo) || stated.length !== 1) continue;
-    for (const b of ring) { b.order = 1.5; out.add(b); }
-    delete m.atoms[stated[0]].hCount;
+    // valence 3 on that carbon (V3000 VAL=3: its stated hydrogens and its bonds), as written
+    const s0 = stated[0];
+    if (mol.atoms[s0].hCount! + Math.ceil(bondSum(mol.bonds, s0) - 1e-6) !== 3) continue;
+    // round the ring from it: single, double, single… and single back to it
+    const order: number[] = [];
+    let cur = s0, prev: FBond | null = null;
+    for (let k = 0; k < ring.length; k++) {
+      const next = at(cur).find((b) => b !== prev);
+      if (!next) break;
+      order.push(next.order);
+      prev = next;
+      cur = next.a === cur ? next.b : next.a;
+    }
+    if (cur !== s0 || order.length !== ring.length || order.some((o, k) => o !== (k % 2 === 1 && k < ring.length - 1 ? 2 : 1))) continue;
+    // (the copy made on the first ring put back; the bonds and atom changed are new objects)
+    if (mol === m) mol = { ...m, atoms: m.atoms.slice(), bonds: m.bonds.slice() };
+    for (const b of ring) {
+      const i = mol.bonds.indexOf(b);
+      const nb = { ...b, order: 1.5 };
+      mol.bonds[i] = nb;
+      circles.add(nb);
+    }
+    const { hCount: _h, ...atom } = mol.atoms[s0];
+    mol.atoms[s0] = atom;
   }
-  return out;
+  return { mol, circles };
 }
 
 /** A multicentre point's atom made into one, after all the molecule's atoms are drawn (`ids` the drawing's for the file's). */
@@ -1171,10 +1196,10 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
   const lw = style.lineWidth;
   doc.bulk(() => {
     for (const mol of scene.mols) {
-      const m = mol.sup?.length ? contract({ ...mol, atoms: mol.atoms.map((a) => ({ ...a })) }, mol.sup) : mol;
+      const read = mol.sup?.length ? contract({ ...mol, atoms: mol.atoms.map((a) => ({ ...a })) }, mol.sup) : mol;
       const ids: number[] = [];
-      const centres = multicentres(m);
-      const circles = haptoRings(m, centres);
+      const centres = multicentres(read);
+      const { mol: m, circles } = haptoRings(read, centres);
       for (const [i, a] of m.atoms.entries()) {
         const p = P(a.x, a.y);
         if (centres.has(i)) { ids.push(doc.addAtom(p.x, p.y, 0, { multi: [] }).id); continue; }
@@ -1261,16 +1286,16 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
  * flag applies to it.
  */
 export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, opts: { fromFile?: boolean } = {}): number[] {
-  const m = readMolfile(molblock);
-  if (!m) throw new Error('This molfile could not be read.');
+  const read = readMolfile(molblock);
+  if (!read) throw new Error('This molfile could not be read.');
+  const centres = multicentres(read);
+  const { mol: m, circles } = haptoRings(read, centres);
   // average bond length, to scale to the drawing's bond length
   const lengths = m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y)).filter((l) => l > 1e-6);
   const k = lengths.length ? doc.style.bondLength / (lengths.reduce((t, l) => t + l, 0) / lengths.length) : doc.style.bondLength;
   const n = Math.max(1, m.atoms.length);
   const mx = m.atoms.reduce((t, a) => t + a.x, 0) / n, my = m.atoms.reduce((t, a) => t + a.y, 0) / n;
   const ids: number[] = [];
-  const centres = multicentres(m);
-  const circles = haptoRings(m, centres);
   for (const [i, a] of m.atoms.entries()) {
     if (centres.has(i)) { ids.push(doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, 0, { multi: [] }).id); continue; }
     const z = a.label ? undefined : elementNumber(a.sym);

@@ -184,6 +184,27 @@ describe('a ferrocene file drawn with circles', () => {
     expect(ringBonds.every((b) => b.order === 1.5 && b.circle)).toBe(true);
   });
 
+  it('reads a file without changing the molecule it was given', () => {
+    const doc = ferrocene();
+    const scene = readScene('mol', writeMolFile(doc).text)!;
+    const was = JSON.stringify(scene);
+    sceneToDoc(scene, doc.style, null, { fromFile: true });
+    expect(JSON.stringify(scene)).toBe(was);
+    // (so drawing it twice gives the same: circles both times)
+    const again = sceneToDoc(scene, doc.style, null, { fromFile: true }).doc;
+    expect([...again.bonds.values()].filter((b) => b.circle)).toHaveLength(10);
+  });
+
+  it('keeps a Kekulé ring Kekulé unless it is the pattern written here (valence 3 on the carbon with no double bond)', () => {
+    // the valence moved to a carbon with a double bond: not the C5H5 written for a circle
+    let text = writeMolFile(ferrocene()).text.replace(/ VAL=3$/gm, '');
+    const dbl = /^M {2}V30 \d+ 2 (\d+) \d+/m.exec(text)!;
+    text = text.split('\n').map((l) => (l.startsWith(`M  V30 ${dbl[1]} C `) ? `${l} VAL=4` : l)).join('\n');
+    const back = sceneToDoc(readScene('mol', text)!, ACS_1996, null, { fromFile: true }).doc;
+    expect([...back.bonds.values()].filter((b) => b.circle)).toEqual([]);
+    expect([...back.bonds.values()].some((b) => b.order === 2)).toBe(true);
+  });
+
   it('written to KET leaves out the hapto bonds and keeps the rings as the engine has them, charged', () => {
     const w = writeKetFile(ferrocene());
     expect(w.notes?.join(' ')).toMatch(/hapto/);
