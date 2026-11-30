@@ -353,13 +353,22 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     share1(SYMBOLS[a.z] ?? '?', room, plain);
   }
 
-  // metal–metal bonds: each metal gets one electron per bond
+  // metal–metal bonds: each metal gets one electron per bond. A dative one (drawn from the metal
+  // giving the pair, Os→W) is L on the metal taking the pair and Z on the one giving it (Green's
+  // covalent bond classification); a partial, hydrogen or ionic one gives nothing.
   for (const m of metals) {
     for (const bid of doc.adj.get(m) ?? []) {
       const b = doc.bonds.get(bid)!;
       const other = b.a1 === m ? b.a2 : b.a1;
-      if (!isMetalId.has(other) || b.display === 'dative') continue;
+      if (!isMetalId.has(other)) continue;
       const o = doc.atoms.get(other)!;
+      const oName = o.label ?? SYMBOLS[o.z];
+      if (b.display === 'dative') {
+        if (b.a2 === m) add(m, { name: `${oName} (metal donor)`, l: 1, x: 0, z: 0 });
+        else add(m, { name: `${oName} (metal acceptor)`, l: 0, x: 0, z: 1 });
+        continue;
+      }
+      if (outsideValence(b)) continue;
       add(m, { name: `${o.label ?? SYMBOLS[o.z]} (metal–metal)`, l: 0, x: 0, z: 0, mm: b.order === 1.5 ? 1 : b.order });
     }
   }
