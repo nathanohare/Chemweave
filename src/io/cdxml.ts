@@ -2,7 +2,7 @@
 // their formatting, arrows, and the common graphics (lines, boxes, circles, brackets,
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
-import { labelHydrogens } from '../chem/hydrogen-count';
+import { labelHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
@@ -366,6 +366,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
 
   interface PendingLabel { atom: Atom; text: string; hShown: number | null }
   const pendingLabels: PendingLabel[] = [];
+  // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
+  const pendingStatedH: { atom: Atom; nh: number }[] = [];
   /** Circles drawn inside structures: ring circles when they sit in the middle of an aromatic ring. */
   const pendingCircles: { x: number; y: number; oval: () => void }[] = [];
 
@@ -565,6 +567,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
         pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1 });
+      } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
+        // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
+        // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
+        const nh = Number(n.getAttribute('NumHydrogens'));
+        if (Number.isInteger(nh) && nh >= 0) pendingStatedH.push({ atom, nh });
       }
     }
     for (const m of pendingMulti.splice(0)) {
@@ -1640,6 +1647,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           if (atom.just !== 'auto' && labelDir(look, dirs, atom.just) === labelDir(look, dirs, 'auto')) atom.just = 'auto';
         }
       }
+    }
+    for (const { atom, nh } of pendingStatedH) {
+      const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id), atom.charge, atom.radical);
+      if (label) atom.label = label;
     }
     // this program's settings that ChemDraw has no place for, with what they name found again by id
     const refIn: RefIn = (fileId) => byFileId.get(fileId);
