@@ -15,6 +15,14 @@ describe('@media rules come after the rules they override', () => {
     expect(checkFiles()).toEqual([]);
   });
 
+  it('the narrow slide list runs across, but the Slide Sorter (also a .sl-list) still wraps and scrolls', () => {
+    // (a narrow `.sl-list { overflow-y: hidden }` once reached the Slide Sorter's list too, which then couldn't scroll)
+    const narrow = rulesOf(readFileSync(join(root, 'src/app.css'), 'utf8')).filter((r) => r.media.includes('(max-width: 760px)') && r.decls.some((d) => d.prop === 'flex-direction'));
+    const list = narrow.filter((r) => r.selectors.some((s) => s.includes('.sl-list')));
+    expect(list.length).toBe(1);
+    expect(list[0].selectors).toEqual(['.sl-list:not(.sl-grid)']);
+  });
+
   it('checks every tracked style sheet and every HTML page with a <style>', () => {
     const tracked = execFileSync('git', ['ls-files', '*.css', '*.html'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
     const withStyle = tracked.filter((f) => f.endsWith('.css') || /<style[\s>]/i.test(readFileSync(join(root, f), 'utf8')));
@@ -92,6 +100,38 @@ describe('the check', () => {
   it('gives the right line, nested rules included', () => {
     const rules = rulesOf('a { color: red; }\n\n@media print {\n  b { color: blue; }\n}');
     expect(rules.map((r) => [r.line, r.media, r.selectors])).toEqual([[1, [], ['a']], [4, ['print'], ['b']]]);
+  });
+
+  it('finds two shorthands that set a property in common, logical sides and `all`', () => {
+    expect(overlaps('border-left', 'border-width')).toBe(true);
+    expect(overlaps('border-left', 'border-color')).toBe(true);
+    expect(overlaps('margin-left', 'margin-inline')).toBe(true);
+    expect(overlaps('padding-top', 'padding-block')).toBe(true);
+    expect(overlaps('width', 'all')).toBe(true);
+    expect(overlaps('--bg', 'all')).toBe(false);
+    expect(overlaps('margin-left', 'margin-block')).toBe(false);
+    expect(orderProblems('@media (max-width: 760px) { .x { border-left: 0; } }\n.x { border-width: 1px; }')).toHaveLength(1);
+  });
+
+  it('checks custom properties (a dark-mode color set before the ordinary one is never used)', () => {
+    expect(orderProblems('@media (prefers-color-scheme: dark) { :root { --bg: #000; } }\n:root { --bg: #fff; }')).toHaveLength(1);
+    expect(orderProblems(':root { --bg: #fff; }\n@media (prefers-color-scheme: dark) { :root { --bg: #000; } }')).toEqual([]);
+    expect(orderProblems('@media (prefers-color-scheme: dark) { :root { --bg: #000; } }\n:root { --Bg: #fff; }')).toEqual([]);
+  });
+
+  it('keeps quoted values in selectors apart', () => {
+    expect(orderProblems('@media (max-width: 760px) { .x[data-k="a"] { width: 1px; } }\n.x[data-k="b"] { width: 2px; }')).toEqual([]);
+    expect(orderProblems('@media (max-width: 760px) { .x[data-k="a"] { width: 1px; } }\n.x[data-k="a"] { width: 2px; }')).toHaveLength(1);
+  });
+
+  it('finds the same condition written twice for the same thing, the first one unused', () => {
+    expect(orderProblems('@media (max-width: 760px) { .x { width: 1px; } }\n@media (max-width: 760px) { .x { width: 2px; } }')).toHaveLength(1);
+  });
+
+  it('says so for CSS nesting, which it can\'t read', () => {
+    const found = orderProblems('.x {\n  width: 2px;\n  @media (max-width: 760px) { width: 1px; }\n}', 'n.css');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('n.css:1: a rule inside a rule');
   });
 
   it('reads the <style> of an HTML page, keeping its line numbers', () => {
