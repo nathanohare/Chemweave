@@ -1,0 +1,1 @@
+Fixed: SI Project: the guide for AI assistants now has them ask which fields and NMR nuclei are required before they build anything, and put a "[MISSING: 1H NMR peak list]" entry for each missing nucleus on every compound, so the editor shows the NMR boxes to fill in instead of none. Its check script now notes a compound whose NMR list is empty. Fixes #891.
