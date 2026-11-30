@@ -1,5 +1,6 @@
 Fixed: Desktop app: A model linked on this computer (Ollama or LM Studio) is now always reached directly, even when the computer uses a system proxy, so nothing meant to stay on this computer goes through it.
 Fixed: Desktop app: When two copies of the app open the same shared file at the same moment, only one takes the lock; the other leaves it alone and shows who has the file open.
+Fixed: Desktop app: Settings > AI Model: a saved key can be cleared even when the address box is empty.
 Fixed: Desktop app: Find Structure no longer says its search was complete when it had to skip a folder it could not read.
 Fixed: Desktop app: A structure reader download that is damaged but happens to be the right size is now noticed and downloaded again.
 Fixed: Desktop app: A failed xTB run is no longer ranked as a success because it printed an energy, and an energy that is not a number is refused. xTB now works in a private temporary folder.

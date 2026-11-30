@@ -179,6 +179,11 @@ fn client_builder(base: &str, proxy: Option<reqwest::Proxy>) -> reqwest::ClientB
     builder
 }
 
+/// A key being saved needs a web address; one being cleared (empty) does not, so a key can be removed whatever the address box holds.
+fn address_fits_key(key: &str, base: &str) -> bool {
+    key.trim().is_empty() || web_address(base)
+}
+
 fn web_address(base: &str) -> bool {
     let b = base.to_ascii_lowercase();
     b.starts_with("https://") || b.starts_with("http://")
@@ -408,6 +413,15 @@ mod local_tests {
         let (proxy_port, proxy_hit) = serve();
         get("http://models.example.invalid:1", proxy_port);
         assert!(proxy_hit.load(Ordering::SeqCst), "the stand-in proxy takes requests to other addresses");
+    }
+
+    #[test]
+    fn a_key_can_be_cleared_with_an_empty_address() {
+        assert!(address_fits_key("", ""));
+        assert!(address_fits_key("  ", "not an address"));
+        assert!(address_fits_key("sk-1", "http://localhost:1234/v1"));
+        assert!(!address_fits_key("sk-1", ""));
+        assert!(!address_fits_key("sk-1", "ftp://example.invalid"));
     }
 
     #[test]
