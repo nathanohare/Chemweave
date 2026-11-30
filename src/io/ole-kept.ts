@@ -40,12 +40,17 @@ export interface KeptOle {
   boxTag?: string;
 }
 
-/** Add a drawing to `doc`, with every position passed through `map`. */
-export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedIds {
+/**
+ * Add a drawing to `doc`, with every position passed through `map`. `renumber` gives an AND or OR
+ * group number `doc` already has the next free one (enhancedGroupsFor): for a ChemDraw drawing,
+ * which numbers its groups from 1 on its own; a drawing saved here from the slide has the slide's
+ * numbers already, and keeps them.
+ */
+export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec, renumber = false): MergedIds {
   const ids = new Map<number, number>(), bonds = new Map<number, number>();
   // (multicentre points after the atoms they stand for)
   const atoms = [...src.atoms.values()];
-  const groups = enhancedGroupsFor(doc, atoms);
+  const groups = renumber ? enhancedGroupsFor(doc, atoms) : (_t: 'and' | 'or', g: number) => g;
   for (const a of [...atoms.filter((x) => !x.multi), ...atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
     if (rest.multi) rest.multi = rest.multi.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);

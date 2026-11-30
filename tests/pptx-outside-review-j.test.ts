@@ -330,3 +330,27 @@ describe('DrawingML percentages written with a percent sign', () => {
     expect(run.transparency).toBeCloseTo(0.75, 3);
   });
 });
+
+describe('a deck saved here keeps its own stereo group numbers', () => {
+  // CTfile Formats (BIOVIA 2020), V3000 collection block: two structures each with their own AND
+  // group 1 (two separate racemic mixtures, as the slide had them) are saved as two drawings;
+  // reading them back must not number the second one's group again.
+  it('keeps two structures\' &1 as &1 after saving and opening again', async () => {
+    const d = new Doc();
+    d.bulk(() => {
+      for (const ox of [100, 400]) {
+        // alanine's skeleton: the stereocentre with its methyl, amino and carboxyl carbons
+        const a = d.addAtom(ox, 100, 0, { enhStereo: { type: 'and', group: 1 } });
+        const b = d.addAtom(ox + 20, 110, 0, {});
+        const c = d.addAtom(ox - 20, 110, 0, { element: 'N' });
+        const e = d.addAtom(ox, 80, 0, {});
+        d.addBond(a.id, b.id); d.addBond(a.id, c.id); d.addBond(a.id, e.id);
+      }
+    });
+    const bytes = await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc: d, notes: '' }] } as DeckData, opts);
+    const once = readPptx(bytes);
+    const groups = (got: PptxRead) => got.slides[0].contents.atoms.filter((a) => a.enhStereo).map((a) => `${a.enhStereo!.type}${a.enhStereo!.group ?? 1}`);
+    expect(groups(once)).toEqual(['and1', 'and1']);
+    expect(groups(readPptx(await resave(once)))).toEqual(['and1', 'and1']);
+  });
+});
