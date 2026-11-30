@@ -380,6 +380,14 @@ export interface ReviewView {
 
 export const ALL_MARKUP: ReviewView = { mode: 'all' };
 
+/** Whether a view leaves a run out: text deleted (or, in Original, inserted) that is not shown marked. */
+export function goneInView(r: TextRun, view: ReviewView): boolean {
+  const v = parseRev(r.rev);
+  if (!v) return false;
+  const marked = view.mode === 'all' && view.insDel !== false && !view.hidden?.includes(v.author);
+  return !marked && (view.mode === 'original' ? v.kind === 'ins' : v.kind === 'del');
+}
+
 /** The runs as a markup view shows them: changes marked, hidden (laid out with no width) or plain. */
 export function showChanges(runs: TextRun[], view: ReviewView = ALL_MARKUP, colours = authorColours(runs)): TextRun[] {
   if (view.mode === 'all' && !view.hidden?.length && view.insDel !== false && view.formatting !== false) return markedRuns(runs, colours);
@@ -394,7 +402,7 @@ export function showChanges(runs: TextRun[], view: ReviewView = ALL_MARKUP, colo
       // the text as it will read (deleted text hidden), or as it was (inserted text hidden)
       const gone = view.mode === 'original' ? v.kind === 'ins' : v.kind === 'del';
       if (marked) out = markedRuns([out], colours)[0];
-      else if (gone && out.obj === undefined) out = { ...out, hide: true };
+      else if (gone) out = { ...out, hide: true };
     }
     if (f && view.mode === 'all' && view.formatting !== false && !view.hidden?.includes(f.author) && !out.hide) out = { ...out, color: colours.get(f.author) ?? REVIEW_COLOURS[0] };
     return out;

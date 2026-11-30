@@ -5235,6 +5235,8 @@ export class DocumentMode {
     const pic = this.host.objectPicture && !embed.icon ? await this.host.objectPicture(name, bytes, !!embed.icon) : null;
     const now = f.t.objects[id];
     if (now?.kind !== 'picture' || !now.embed) return;
+    // (the object holds another file now, or a later save got here first: this one is out of date, and must not put its file over that one)
+    if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return; }
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     if (!pic || !pic.px) delete (next as { px?: unknown }).px;
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit object');

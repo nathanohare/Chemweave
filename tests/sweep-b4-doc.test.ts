@@ -12,8 +12,9 @@ import { documentMeasure } from '../src/text/font-measure';
 import { textToTable } from '../src/document/table-convert';
 import { formatNumber } from '../src/text/paragraphs';
 import { passwordOpens, wordHash } from '../src/document/protect';
-import { compareDocuments } from '../src/document/compare';
+import { combineDocuments, compareDocuments } from '../src/document/compare';
 import { COVER_END_MARK, COVER_MARK, removeCover } from '../src/document/quick-parts';
+import { pastedObjects } from '../src/document/document';
 import { findAll } from '../src/document/find';
 import { firstNumber } from '../src/document/sort';
 import { proofProblems, type ProofProblem } from '../src/ui/doc-proofing-ui';
@@ -225,5 +226,57 @@ describe('Remove Cover Page', () => {
     };
     const got = removeCover(t);
     expect(got.runs).toEqual([{ text: 'Body one, ' }, { text: 'added', rev }, { text: '\nBody two.' }]);
+  });
+});
+
+describe('No Markup', () => {
+  it('leaves a figure in deleted text off the page, inline or floating, and All Markup keeps it', () => {
+    const measure = documentMeasure((t: string, size: number) => t.length * size * 0.5);
+    const d = newDocument();
+    const st = runStyleOf(d.styles.Normal);
+    const del = 'del|Researcher|2026-01-01T00:00:00Z';
+    const draw = { atoms: [{ id: 1, x: 0, y: 0, el: 'C' }], bonds: [], captions: [], arrows: [], shapes: [] };
+    const t: DocText = {
+      ...d, runs: [{ ...st, text: 'See ' }, { ...objectRun(1, st), rev: del }, { ...st, text: ' and ' }, { ...objectRun(2, st), rev: del }, { ...st, text: ' here.' }], paras: [paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'drawing', contents: draw }, 2: { kind: 'drawing', contents: draw, float: { wrap: 'square', x: 0, y: 0 } } } as never,
+    };
+    const ids = (mode: 'all' | 'none' | 'original') => {
+      const lay = new DocLayouter({ measure, drawingSize: () => ({ w: 50, h: 30 }) });
+      lay.review = { mode };
+      return lay.layout(t).objects.map((o) => o.id).sort();
+    };
+    expect(ids('all')).toEqual([1, 2]);
+    expect(ids('none')).toEqual([]);
+    expect(ids('original')).toEqual([1, 2]);
+  });
+});
+
+describe('Combine', () => {
+  it('keeps both reviewers\' figures inserted in the same place', () => {
+    const draw = (x: number) => ({ atoms: [{ id: 1, x, y: 0, el: 'C' }], bonds: [], captions: [], arrows: [], shapes: [] });
+    const ins = (who: string) => `ins|${who}|2026-01-01T00:00:00Z`;
+    const make = (who: string, x: number): DocText => ({
+      ...newDocument(), runs: [{ text: 'See ' }, { text: '￼', obj: 1, rev: ins(who) }, { text: ' here.' }], paras: [{}],
+      objects: { 1: { kind: 'drawing', contents: draw(x) } } as never,
+    });
+    const { doc } = combineDocuments(make('Reviewer A', 0), make('Reviewer B', 40), { author: 'Combiner', date: '2026-10-22T12:00:00Z' });
+    const drawings = doc.runs.filter((r) => r.obj !== undefined);
+    expect(drawings).toHaveLength(2);
+    expect(new Set(drawings.map((r) => JSON.stringify(doc.objects[r.obj!]))).size).toBe(2);
+  });
+});
+
+describe('pasting a reference from another document', () => {
+  it('does not point it at whatever has its number here', () => {
+    const here: DocText = { ...newDocument(), runs: [{ text: 'x' }], paras: [{}], objects: { 1: { kind: 'seq', name: 'Compound' } } as never };
+    // copied from another document: a mention of its number 1, which was not copied
+    const own = { 7: { kind: 'ref', target: 1 } } as never;
+    const out = pastedObjects(here, own, false);
+    const pasted = out.objects[out.ids.get(7)!] as { kind: 'ref'; target: number };
+    expect(pasted.target).not.toBe(1);
+    expect(out.objects[pasted.target]).toBeUndefined();
+    // from this same document, it still points at its number
+    const same = pastedObjects(here, own, true);
+    expect((same.objects[same.ids.get(7)!] as { target: number }).target).toBe(1);
   });
 });

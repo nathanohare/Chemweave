@@ -6,7 +6,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { cleanPara, fitParas, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { cleanPara, fitParas, paraCount, paraRange } from '../text/paragraphs';
 import type { FieldCode } from './fields';
 import type { DocObject, DocText } from './document';
 import { decide, parseRev } from './revisions';

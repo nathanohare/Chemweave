@@ -187,3 +187,22 @@ describe('Thesaurus', () => {
     } finally { vi.unstubAllGlobals(); }
   }, 60000);
 });
+
+describe('an embedded file saved in its program', () => {
+  it('does not put its file over another one the object holds by the time its picture is made', async () => {
+    const embed = (data: string) => ({ prog: 'Excel.Sheet.12', part: 'package', ext: 'xlsx', data, name: 'book.xlsx' });
+    let made!: (p: { src: string; w: number; h: number }) => void;
+    const objectPicture = () => new Promise((res) => { made = res as typeof made; });
+    const { dm, f } = await docMode({
+      runs: [{ text: 'See ' }, objectRun(2, {})], paras: [{}],
+      objects: { 2: { kind: 'picture', src: PNG, w: 50, h: 30, px: { w: 1, h: 1 }, embed: embed('data:application/octet-stream;base64,AAAA') } } as never,
+    }, { objectPicture });
+    const saving = (dm as never as { objectSaved(f: unknown, id: number, name: string, bytes: Uint8Array): Promise<void> }).objectSaved(f, 2, 'book.xlsx', new Uint8Array([1, 2, 3]));
+    // meanwhile the object takes another file
+    const other = embed('data:application/octet-stream;base64,BBBB');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, 2: { ...(f.t.objects[2] as object), embed: other } } } as never, 'Replace file');
+    made({ src: PNG, w: 60, h: 40 });
+    await saving;
+    expect((f.t.objects[2] as { embed: { data: string } }).embed.data).toBe(other.data);
+  }, 60000);
+});

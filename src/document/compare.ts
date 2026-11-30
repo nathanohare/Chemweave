@@ -317,7 +317,8 @@ function slotsOf(cells: Cell[]): Slots {
   return { base, gaps };
 }
 
-const gapText = (g: Cell[]) => g.map((c) => c.ch).join('');
+/** What a stretch of insertions is, an object by what it is (two reviewers' different figures put in the same place are two insertions). */
+const gapText = (g: Cell[], keys: [Map<number, string>, Map<number, string>]) => g.map((c) => (c.run.obj !== undefined ? '\u0000' + (keys[c.doc].get(c.run.obj) ?? '') : c.ch)).join('');
 
 /**
  * Review > Combine: the original with its tracked changes, and the revised copy's put in with
@@ -328,7 +329,8 @@ export function combineDocuments(original: DocText, revised: DocText, opts: Comp
   const level = opts.level ?? 'word';
   const ca = cellsOf(original, 0), cb = cellsOf(revised, 1);
   const so = slotsOf(ca), sr = slotsOf(cb);
-  const ta = tokensOf(so.base, objectKeys(original), level), tb = tokensOf(sr.base, objectKeys(revised), level);
+  const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original), objectKeys(revised)];
+  const ta = tokensOf(so.base, keys[0], level), tb = tokensOf(sr.base, keys[1], level);
   const ops = tidy(tokenDiff(ta, tb));
   const { refs, map } = joinReferences(original.references ?? [], revised.references ?? []);
   const out = new Builder(original, revised, map, 0);
@@ -338,7 +340,7 @@ export function combineDocuments(original: DocText, revised: DocText, opts: Comp
   // what each copy inserted before a base character: both, unless they inserted the same
   const gaps = (go: Cell[] | null, gr: Cell[] | null) => {
     for (const c of go ?? []) out.push(c, null);
-    if (gr && (!go || gapText(gr) !== gapText(go))) for (const c of gr) out.push(c, null);
+    if (gr && (!go || gapText(gr, keys) !== gapText(go, keys))) for (const c of gr) out.push(c, null);
   };
   let i = 0, j = 0;
   for (const op of ops) {

@@ -1279,6 +1279,11 @@ export function pastedObjects(t: DocText, own: Record<number, DocObject>, sameDo
     ids.set(was, id);
     objects[id] = sameNumber(was, o) ? { kind: 'ref', target: was } : o;
   }
+  // a reference copied from another document, to a caption or number that was not copied with it, points at nothing here (its number there is some other object's here)
+  if (!sameDoc) for (const id of ids.values()) {
+    const o = objects[id];
+    if (o.kind === 'ref' && !ids.has(o.target)) objects[id] = { ...o, target: -1 };
+  }
   return { ids, objects };
 }
 
