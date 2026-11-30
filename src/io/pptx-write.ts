@@ -1434,8 +1434,12 @@ class Writer {
     const w = emu(box.x2 - box.x1), h = emu(box.y2 - box.y1);
     const descr = p.alt?.trim();
     const name = p.name?.trim() || `Object ${id - 1}`;
-    return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(name, p.hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
-      `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${w}" cy="${h}"/></p:xfrm>` +
+    // (turned, flipped and linked as a picture is: picture)
+    const click = p.link ? this.hlink(p.link) : '';
+    const cNv = `<p:cNvPr id="${id}"${nameAttrs(name, p.hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}`;
+    const turns = rotAttr(p.rot) + (flipsFreely(p) ? flipAttrs(p) : '');
+    return `<p:graphicFrame><p:nvGraphicFramePr>${click ? `${cNv}>${click}</p:cNvPr>` : `${cNv}/>`}<p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
+      `<p:xfrm${turns}><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${w}" cy="${h}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
       `<p:oleObj${p.embed.icon ? ' showAsIcon="1"' : ''} r:id="${rid}" imgW="${w}" imgH="${h}" progId="${xmlAttr(p.embed.prog)}"><p:embed/>${picXml(0, '', blip, null, box, p.crop ?? null, null)}</p:oleObj>` +
       `</a:graphicData></a:graphic></p:graphicFrame>`;

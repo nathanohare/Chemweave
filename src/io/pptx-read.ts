@@ -1432,7 +1432,9 @@ class Reader {
     if (/ChemDraw/i.test(ole?.getAttribute('progId') ?? '')) this.warnings.add('Some ChemDraw objects could not be read and came in as pictures.');
     // the object itself goes with its picture, so saving writes it back (it opens in its program again)
     const embed = ole ? this.embeddedOf(s.path, ole) : null;
-    doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...turn(box), ...(embed ? { embed } : {}) });
+    // (its flips and its link on a click, as a picture's)
+    const click = this.hlinkOf(kid(el, 'nvGraphicFramePr', 'cNvPr', 'hlinkClick'));
+    doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...turn(box), ...flips(box), ...(click ? { link: click } : {}), ...(embed ? { embed } : {}) });
   }
 
   /** An object's part as the file has it (an OLE compound file, or an Office file as a part of its own), or null when there is none. */

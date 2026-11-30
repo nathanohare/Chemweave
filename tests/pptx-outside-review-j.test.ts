@@ -386,6 +386,27 @@ describe('DrawingML percentages written with a percent sign', () => {
   });
 });
 
+describe('another program\'s object keeps its turn, flips and link when saved', () => {
+  // ECMA-376 Part 1, 19.3.1.21 (graphicFrame) with 20.1.7.6 (xfrm: rot, flipH, flipV) and 21.1.2.3.5
+  // (hlinkClick in cNvPr), as a picture's are written
+  it('writes the frame turned and flipped, with its click link', async () => {
+    const doc = new Doc();
+    const embed = { prog: 'Package', part: 'ole' as const, ext: 'bin', data: dataUrl(packageObject('notes.txt', strToU8('ethanol')), 'application/octet-stream') };
+    doc.bulk(() => { doc.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 220, y2: 160, src: dataUrl(PNG, 'image/png'), embed, rot: 30, flipH: true, link: 'https://example.com/' }); });
+    const files = unzipSync(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] } as DeckData, opts));
+    const slide = strFromU8(files[S]);
+    const frame = /<p:graphicFrame>[\s\S]*?<\/p:graphicFrame>/.exec(slide)![0];
+    expect(frame).toMatch(/<p:xfrm rot="1800000" flipH="1">/);
+    const click = /<a:hlinkClick r:id="([^"]+)"/.exec(frame);
+    expect(click).not.toBeNull();
+    expect(relsOf(files, S).get(click![1])![1]).toBe('https://example.com/');
+    const back = readPptx(zipSync(files)).slides[0].contents.shapes.find((x) => x.embed)!;
+    expect(back.rot).toBeCloseTo(30, 3);
+    expect(back.link).toBe('https://example.com/');
+    expect(back.flipH).toBe(true);
+  });
+});
+
 describe('a deck saved here keeps its own stereo group numbers', () => {
   // CTfile Formats (BIOVIA 2020), V3000 collection block: two structures each with their own AND
   // group 1 (two separate racemic mixtures, as the slide had them) are saved as two drawings;
