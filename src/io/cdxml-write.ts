@@ -1504,7 +1504,10 @@ class CdxmlWriter {
       return i && i > 0 && label && i < [...label].length ? String(i) : null;
     };
     let changed = false;
-    for (const [k, v] of [['BeginAttach', attach(b.a1, b.beginAttach)], ['EndAttach', attach(b.a2, b.endAttach)]] as const) {
+    // (an element left as the file had it from a wedge's wide end has B at our a2)
+    const flipped = e.getAttribute('B') === this.nodeId(b.a2) && e.getAttribute('B') !== this.nodeId(b.a1);
+    const begin = attach(b.a1, b.beginAttach), end = attach(b.a2, b.endAttach);
+    for (const [k, v] of [['BeginAttach', flipped ? end : begin], ['EndAttach', flipped ? begin : end]] as const) {
       if (e.getAttribute(k) === v) continue;
       this.set(e, k, v);
       changed = true;
@@ -1539,6 +1542,11 @@ class CdxmlWriter {
       for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG) e.removeChild(c);
       if (look.display || look.line2) e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify(look), Visible: 'no' }));
     }
+    // a wedge the file had from its wide end (WedgeEnd and the like) was read with its ends
+    // swapped, and B and E are written above in our order (narrow end first): its file words
+    // say so too, or the stereocentre would be at the other end
+    const fileDisplay = e.getAttribute('Display');
+    if (fileDisplay && /^(Wedge|WedgedHash|HollowWedge|WavyWedge)End$/.test(fileDisplay)) e.setAttribute('Display', fileDisplay.replace(/End$/, 'Begin'));
     // (ChemDraw's Right is on the left of B to E as drawn, y running down)
     const dp = b.order === 2 || b.order === 1.5 ? { left: 'Right', right: 'Left', center: 'Center', auto: null }[b.dpos] : null;
     this.set(e, 'DoublePosition', dp);
