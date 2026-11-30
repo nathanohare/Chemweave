@@ -107,6 +107,8 @@ describe('the guide for AI assistants', () => {
     expect(missing).toContain('never left out');
     const nmr = guideSection(guide.slice(guide.indexOf('### NMR')).replace(/^### NMR/, '## NMR'), 'NMR');
     expect(nmr).toContain('"text": "[MISSING: 1H NMR peak list]"');
+    expect(nmr).toContain('never copy one from this page');
+    expect(nmr).not.toMatch(/r-[0-9a-f]{8}/);
     expect(nmr).toContain('never write `"nmr": []` for a compound that needs NMR data');
     expect(nmr).toContain("Don't read peaks off a picture");
     expect(guide).toContain('`spectra` and `files` entries must point to a real file');
@@ -174,6 +176,44 @@ describe('the guide for AI assistants', () => {
       writeFileSync(sj, JSON.stringify(section, null, 2));
       writeFileSync(cj, JSON.stringify({ ...emptied, fields: emptied.fields.filter((f: { key: string }) => f.key !== 'nmr') }, null, 2));
       expect(py(join(dir, 'check.py'), join(dir, 'si')).out).not.toMatch(wholeNote);
+      // (a section with no list of default fields, or one that isn't a list, has Chemweave's own, where nmr is required)
+      writeFileSync(cj, JSON.stringify(emptied, null, 2));
+      const { default_fields: _dropped, ...noList } = section;
+      for (const bare of [noList, { ...section, default_fields: 'nmr' }, { ...section, default_fields: null }]) {
+        writeFileSync(sj, JSON.stringify(bare, null, 2));
+        expect(py(join(dir, 'check.py'), join(dir, 'si')).out).toMatch(wholeNote);
+      }
+      writeFileSync(sj, JSON.stringify(section, null, 2));
+      // a compound that needs NMR is also noted for each of 1H and 13C it has no entry for (a marker is an entry)
+      const entries = compound.values.nmr as { id: string; nucleus: string; label: string; text: string }[];
+      const only = (...nuclei: string[]): string => {
+        writeFileSync(cj, JSON.stringify({ ...compound, values: { ...compound.values, nmr: entries.filter((e) => nuclei.includes(e.nucleus)) } }, null, 2));
+        return py(join(dir, 'check.py'), join(dir, 'si')).out;
+      };
+      const noNucleus = (n: string): RegExp => new RegExp(`NOTE .*c-6f7a8b9c_fluoro: nmr has no ${n} entry`);
+      const oneH = only('1H', '19F');
+      expect(oneH).toMatch(noNucleus('13C'));
+      expect(oneH).not.toMatch(noNucleus('1H'));
+      expect(oneH).not.toMatch(wholeNote);
+      const oneC = only('13C');
+      expect(oneC).toMatch(noNucleus('1H'));
+      expect(oneC).not.toMatch(noNucleus('13C'));
+      const both = only('1H', '13C');
+      expect(both).not.toMatch(/nmr has no/);
+      expect(both).not.toMatch(wholeNote);
+      // (a section that doesn't require nmr isn't told)
+      writeFileSync(sj, JSON.stringify({ ...section, default_fields: section.default_fields.map((f: { key: string }) => (f.key === 'nmr' ? { key: 'nmr', required: false } : f)) }, null, 2));
+      expect(only('19F')).not.toMatch(/nmr has no/);
+      writeFileSync(sj, JSON.stringify(section, null, 2));
+      // a report id on two compounds is noted, and so is one that isn't `r-` and eight hex digits (a placeholder copied as it is)
+      const first = JSON.parse(readFileSync(join(dir, 'si', 'sections/s-1a2b3c4d_compounds/compounds/c-5e6f7a8b_acetanilide/compound.json'), 'utf8')).values.nmr[0].id;
+      const withId = (id: string): string => {
+        writeFileSync(cj, JSON.stringify({ ...compound, values: { ...compound.values, nmr: entries.map((e, i) => (i === 0 ? { ...e, id } : e)) } }, null, 2));
+        return py(join(dir, 'check.py'), join(dir, 'si')).out;
+      };
+      expect(withId(first)).toContain(`NOTE  sections/s-1a2b3c4d_compounds/compounds/c-6f7a8b9c_fluoro: NMR report id ${first} is also on sections/s-1a2b3c4d_compounds/compounds/c-5e6f7a8b_acetanilide`);
+      expect(withId('r-<8 hex digits>')).toContain("unusual NMR report id 'r-<8 hex digits>'");
+      expect(withId('r-1b2c3d4e')).not.toMatch(/NMR report id/);
       writeFileSync(cj, JSON.stringify(compound, null, 2));
       // a zip Chemweave won't open (project.json two folders down) is refused
       writeFileSync(join(dir, 'deep.chemsi'), zipSync(Object.fromEntries(Object.entries(zip).map(([k, v]) => [`a/b/${k}`, v]))));

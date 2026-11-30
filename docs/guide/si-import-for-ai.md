@@ -600,7 +600,7 @@ Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min
 Processing raw NMR data is not part of this guide; chemists do that themselves.
 
 - **Peak reports:** copy the existing text (from MestReNova or the draft) into `nmr[].text`, starting "1H NMR (400 MHz, CDCl3) δ …". Plain text; Chemweave formats it. Keep the digits. Use one entry per spectrum, with the right `nucleus`.
-- **A required nucleus with no peak list in the sources** (and any other nucleus a source names, or has a spectrum of, without one): write an entry whose text is the marker, and flag the `nmr` field: `{"id": "r-1b2c3d4e", "nucleus": "1H", "label": "", "text": "[MISSING: 1H NMR peak list]"}`, with a new `r-` id like any other. The required nuclei are the ones the chemist named in step 1; by default 1H and 13C, plus 19F for a fluorinated compound. Chemweave itself gives every compound it makes an empty 1H and a 13C entry, so the editor shows a box for each; **never write `"nmr": []` for a compound that needs NMR data**, or the editor shows no box at all. (The Dashboard counts a field with a marker entry as filled, and the warning for a missing nucleus goes away, so the flag is what keeps it on the list.) A nucleus that is not required and that no source mentions: no entry. Don't read peaks off a picture.
+- **A required nucleus with no peak list in the sources** (and any other nucleus a source names, or has a spectrum of, without one): write an entry whose text is the marker, and flag the `nmr` field: `{"id": "r-<8 hex digits>", "nucleus": "1H", "label": "", "text": "[MISSING: 1H NMR peak list]"}`. Make a new random id (`r-` and eight hex digits) for each entry; never copy one from this page, since ids must be unique in the project. The required nuclei are the ones the chemist named in step 1; by default 1H and 13C, plus 19F for a fluorinated compound. Chemweave itself gives every compound it makes an empty 1H and a 13C entry, so the editor shows a box for each; **never write `"nmr": []` for a compound that needs NMR data**, or the editor shows no box at all. (The Dashboard counts a field with a marker entry as filled, and the warning for a missing nucleus goes away, so the flag is what keeps it on the list.) A nucleus that is not required and that no source mentions: no entry. Don't read peaks off a picture.
 - **Spectra:** PDFs or pictures in `spectra/`; `type` is 1H, 13C, 19F, 31P, 11B, `Other NMR`, `2D NMR`, `HPLC/SFC`, `IR` or `Other`. Leave `title` empty for the automatic header.
 - Keep `.mnova` files and raw data in `private/`.
 - Check that a spectrum belongs to the compound: solvent, nucleus, frequency, sample name inside the file. Files get copied and renamed; of identical files under two names, attach only the one that fits its sample name, and put a [CHECK] flag on the other compound's `spectra`.
@@ -688,6 +688,7 @@ NUCLEI = "1H 13C 19F 31P 11B 15N 29Si 2H 77Se 119Sn 195Pt".split()
 TYPES = NUCLEI[:5] + ["Other NMR", "2D NMR", "HPLC/SFC", "IR", "Other"]
 ADDUCTS = ["[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M]+•", "[M\u2212H]\u2212", "[M+Cl]\u2212", "[M+HCOO]\u2212"]
 gps, secs, comps, pages = {}, {}, {}, {}
+nmr_seen = {}                               # NMR report id -> the compound that has it
 needs_nmr = set()                           # compounds in a section that requires nmr
 def objects(folder, figs, body, where):
     for kind, i in re.findall(r"^(?:!align\{\w+\}\s*)?!(table|figure)\{([^{}]*)\}", body, re.M):
@@ -735,7 +736,8 @@ def section(d):
             if os.path.basename(c).split("_")[0] != i: E(f"{rel(c)}: the folder's id isn't {i}")
             if pre == "c":
                 comps[i] = (c, j)
-                if any(f.get("key") == "nmr" and f.get("required") for f in objs(s.get("default_fields"))): needs_nmr.add(i)
+                df = s.get("default_fields")           # no list: Chemweave's own list, where nmr is required
+                if not isinstance(df, list) or any(f.get("key") == "nmr" and f.get("required") for f in objs(df)): needs_nmr.add(i)
     order = [tx(i) for i in lst(s.get("compound_order"))]
     inscheme = {tx(x) for h in here.values() for x in lst(h.get("children"))}
     for i in order:
@@ -807,10 +809,18 @@ def compound(c, j):
         if not f.endswith(".txt") or f == "notes.txt": continue
         texts.append((w + "/" + f, rd(os.path.join(c, f))))
         if f[:-4] not in keys: N(f"{w}: {f} isn't in fields, so it won't print")
-    if "nmr" in keys and not objs(v.get("nmr")) and j.get("id") in needs_nmr:
-        N(f"{w}: nmr is an empty list, but its section requires NMR; write a [MISSING: 1H NMR peak list] entry for each nucleus and flag nmr")
+    if "nmr" in keys and j.get("id") in needs_nmr:
+        have = {tx(x.get("nucleus")) for x in objs(v.get("nmr"))}      # (a marker entry counts)
+        if not have: N(f"{w}: nmr is an empty list, but its section requires NMR; write an entry for 1H and 13C (a [MISSING: 1H NMR peak list] marker when there is no peak list) and flag nmr")
+        else:
+            for n in ("1H", "13C"):
+                if n not in have: N(f"{w}: nmr has no {n} entry, but its section requires NMR; write one (a [MISSING: {n} NMR peak list] marker when there is no peak list) and flag nmr")
     nmr_ids = [tx(x.get("id")) for x in objs(v.get("nmr"))]
     if len(nmr_ids) != len(set(nmr_ids)): E(f"{w}: two NMR reports share an id")
+    for i in sorted(set(nmr_ids)):
+        if not re.fullmatch(r"r-[0-9a-f]{8}", i): N(f"{w}: unusual NMR report id {i!r}")
+        elif i in nmr_seen and nmr_seen[i] != w: N(f"{w}: NMR report id {i} is also on {nmr_seen[i]}; ids must be unique in the project")
+        nmr_seen.setdefault(i, w)
     for x in objs(v.get("nmr")):
         texts.append((w + " nmr", tx(x.get("text"))))
         if tx(x.get("nucleus")) not in NUCLEI: N(f"{w}: NMR nucleus {x.get('nucleus')!r} isn't one Chemweave lists")
