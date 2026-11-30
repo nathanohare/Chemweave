@@ -136,6 +136,9 @@ function base64(bytes: Uint8Array): string {
 
 /** The SVG with the drawing in a <metadata> element just inside its root element. */
 export function svgWithDrawing(svg: string, cdxml: string): string {
+  if (!/<svg\b/.test(svg)) return svg;
+  // (a picture that already holds one, as when an exported SVG is exported again, keeps only the new one)
+  svg = withoutDrawing(svg);
   // the root's start tag, with any ">" inside quoted attribute values skipped
   const open = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(svg);
   if (!open) return svg;
@@ -147,6 +150,11 @@ export function svgWithDrawing(svg: string, cdxml: string): string {
   // an empty root written <svg …/>: opened and closed around the metadata
   if (open[0].endsWith('/>')) return `${svg.slice(0, at - 2)}>${meta}</svg>${svg.slice(at)}`;
   return svg.slice(0, at) + meta + svg.slice(at);
+}
+
+/** The SVG without the drawing element of ours (and the <metadata> around it, when that holds nothing else). */
+function withoutDrawing(svg: string): string {
+  return svg.replace(/<metadata\b[^>]*>\s*<(?:[\w.-]+:)?drawing\b[^>]*\bid=(["'])chemweave-drawing\1[^>]*>[^<]*<\/(?:[\w.-]+:)?drawing>\s*<\/metadata>/g, '');
 }
 
 /** The drawing in an SVG made by svgWithDrawing (as CDXML text), or null when there is none. */
@@ -223,13 +231,16 @@ function objectAt(text: string, n: string, g: string): number {
 
 /** The stream of the object starting at `objAt` (at its " obj"), unpacked, as text; null when it has none or can't be read. */
 function streamText(pdf: Uint8Array, text: string, objAt: number): string | null {
-  const streamAt = text.indexOf('stream', objAt);
-  if (streamAt < 0 || streamAt - objAt > WINDOW) return null;
+  // (the keyword after the dictionary's closing >>, not the word "stream" inside a name or a string in it)
+  const kw = />>\s*stream(?:\r\n|\n|\r)/g;
+  kw.lastIndex = objAt;
+  const found = kw.exec(text);
+  if (!found) return null;
+  const streamAt = found.index + found[0].indexOf('stream');
+  if (streamAt - objAt > WINDOW) return null;
   const dict = text.slice(objAt, streamAt);
   if (dict.includes('endobj')) return null;
-  let dataAt = streamAt + 6;
-  if (text[dataAt] === '\r') dataAt++;
-  if (text[dataAt] === '\n') dataAt++;
+  const dataAt = found.index + found[0].length;
   const length = streamLength(text, dict);
   const endAt = length !== null && text.startsWith('endstream', skipSpace(text, dataAt + length)) ? dataAt + length : text.indexOf('endstream', dataAt);
   if (endAt < 0) return null;

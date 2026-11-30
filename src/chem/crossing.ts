@@ -217,6 +217,9 @@ function listedOf(doc: Doc, b: Bond): Bond[] {
 }
 
 function entryOf(doc: Doc, b: Bond): { crossing: number[]; half?: number; gaps?: [number, number][] } {
+  // (a line drawn from a metal to one atom of a hapto bond's ring is a bond made up for the drawing, with a negative id: no
+  // edit names it, so nothing would drop what is kept for it when the ring atom moves; it is looked at again each time)
+  if (b.id < 0) return { crossing: crossingBonds(doc, b).map((o) => o.id) };
   const c = freshCache(doc);
   let e = c.bonds.get(b.id);
   if (e) return e;

@@ -874,7 +874,8 @@ export class Renderer {
       const mapLook = docMapLook(doc.style);
       const look = paintMapBox(ctx, mapBox(p, measureText(a.atomNumber!, p.size)), a.mapNo!, doc.style.lineWidth, mapLook.look, mapLook.custom);
       ink = look.ink;
-      if (look.bold) f = `bold ${f}`;
+      // (not twice: a font with the weight written twice is no font, and the canvas keeps the one before)
+      if (look.bold && !(own?.face && own.face & 1)) f = `bold ${f}`;
     }
     if (f !== curFont) { ctx.font = f; curFont = f; }
     ctx.fillStyle = ink;
@@ -1646,7 +1647,8 @@ export class Renderer {
     }
 
     if (b.order === 3) {
-      line(thin, s, e);
+      // (Triple ▸ Bold: the middle line is the bold one, as the main line of a bold double bond is)
+      line(b.display === 'bold' ? bold : thin, s, e);
       offLine(piLines && piLines.n >= 2 ? piLines.bb.thin : thin, add(s, mul(nrm, gap)), add(e, mul(nrm, gap)));
       offLine(piLines && piLines.n >= 1 ? piLines.bb.thin : thin, sub(s, mul(nrm, gap)), sub(e, mul(nrm, gap)));
       return;
@@ -2727,12 +2729,15 @@ export class Renderer {
           ctx.fill();
         } else {
           // pictures and copies: bands of colour, which every format can hold
-          const bands = radial ? radialBands(outline(), from, to) : gradientBands(outline(), angle, from, to);
+          // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
+          const bands: { poly: Vec[]; color: string; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0) : gradientBands(outline(), angle, from, to);
           for (const b of bands) {
             const p = this.makePath();
-            p.moveTo(b.poly[0].x, b.poly[0].y);
-            for (const v of b.poly.slice(1)) p.lineTo(v.x, v.y);
-            p.closePath();
+            for (const part of b.hole ? [b.poly, b.hole] : [b.poly]) {
+              p.moveTo(part[0].x, part[0].y);
+              for (const v of part.slice(1)) p.lineTo(v.x, v.y);
+              p.closePath();
+            }
             ctx.fillStyle = alpha(b.color);
             ctx.fill(p);
           }
