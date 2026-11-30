@@ -8,7 +8,7 @@
 import { strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import * as rt from '../richtext';
 import { decideEverywhere } from '../document/revisions';
-import { CROP_PICTURE_NOTE, cuts } from './rtf';
+import { CROP_PICTURE_NOTE, croppedPart, cuts } from './rtf';
 import type { Contents, Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/document';
@@ -424,6 +424,8 @@ export interface OdtDeps {
   picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
   /** The part of a cropped picture left, as PNG; without it (or when it fails) a cropped picture is left out, never saved whole. */
   cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
+  /** An SVG picture as PNG, of this many pixels: a cropped SVG picture is drawn as PNG before it is cut down. */
+  svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -525,7 +527,7 @@ class OdtWriter {
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       // cropped: only the part shown goes in the file (fo:clip would keep the rest in it, to be uncropped by anyone)
       if (cuts(o.crop)) {
-        const part = this.deps.cropPicture ? await this.deps.cropPicture(bytes, `image/${m[1].toLowerCase()}`, o.crop).catch(() => null) : null;
+        const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps);
         if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
         return this.image(part, 'png', o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
       }

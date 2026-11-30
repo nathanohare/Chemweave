@@ -6,7 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
-import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
+import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
+import { writeDocumentFile } from '../src/io/doc-files';
 import type { Contents, TableData, TextRun } from '../src/model';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
@@ -192,6 +193,37 @@ describe('#218 a cropped picture is saved as the part shown in RTF and OpenDocum
     expect(pics).toEqual([hex(PART)]);
     const notes: string[] = [];
     const bare = unzipSync(await writeOdt(croppedDoc(), { warn: (x) => notes.push(x) }));
+    expect(Object.keys(bare).filter((k) => k.startsWith('Pictures/'))).toEqual([]);
+    expect(notes.join(' ')).toMatch(/cropped pictures/);
+  });
+
+  it('cuts down a cropped SVG picture after drawing it as PNG, in RTF and OpenDocument', async () => {
+    // a browser draws an SVG file onto a canvas only from an <img>, not with createImageBitmap
+    // (HTML Living Standard, 8.10 createImageBitmap: an SVG blob is rejected), so cropPicture,
+    // like the program's, here takes only pictures it can read as bitmaps
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200"/></svg>';
+    const svgDoc = (): DocText => {
+      const d = croppedDoc();
+      return { ...d, objects: { 1: { ...d.objects[1], src: `data:image/svg+xml;base64,${btoa(SVG)}` } as DocObject } };
+    };
+    const drawn: { w: number; h: number }[] = [];
+    const svgToPng = async (_svg: string, w: number, h: number) => { drawn.push({ w, h }); return WHOLE; };
+    const crops: string[] = [];
+    const bitmapsOnly = async (b: Uint8Array, mime: string) => { crops.push(`${mime}:${hex(b)}`); return mime === 'image/svg+xml' ? null : PART; };
+    const s = strFromU8(await writeRtf(svgDoc(), { cropPicture: bitmapsOnly, svgToPng })).replace(/\s/g, '');
+    expect(s).toContain(hex(PART));
+    expect(crops).toEqual([`image/png:${hex(WHOLE)}`]);
+    // (the whole picture drawn: twice the width shown, half of it cut off, at 300 dpi)
+    expect(drawn[0].w).toBe(Math.round(100 * 300 / 72));
+    expect(drawn[0].h).toBe(Math.round(100 * 300 / 72));
+    crops.length = 0;
+    const notes: string[] = [];
+    const out = await writeDocumentFile(svgDoc(), 'x.odt', { ...deps, svgToPng, cropPicture: bitmapsOnly }, notes);
+    const pics = Object.entries(unzipSync(out)).filter(([k]) => k.startsWith('Pictures/')).map(([, v]) => hex(v));
+    expect(pics).toEqual([hex(PART)]);
+    expect(notes).toEqual([]);
+    // (no way to draw it: left out, with the note, never saved whole)
+    const bare = unzipSync(await writeOdt(svgDoc(), { cropPicture: bitmapsOnly, warn: (x) => notes.push(x) }));
     expect(Object.keys(bare).filter((k) => k.startsWith('Pictures/'))).toEqual([]);
     expect(notes.join(' ')).toMatch(/cropped pictures/);
   });

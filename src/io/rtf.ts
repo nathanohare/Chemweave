@@ -541,6 +541,28 @@ export interface RtfDeps {
 export const RTF_PICTURE_NOTE = 'Some pictures in a format RTF can\'t hold were left out: save as .docx to keep them.';
 
 /** Said when a cropped picture can't be cut down to the part shown (the whole picture isn't saved, so what was cropped away stays out of the file). */
+/**
+ * The part of a cropped picture shown (`w` by `h` points), as PNG, or null when it can't be cut
+ * down. An SVG picture is drawn as PNG first (whole, at 300 dpi), as a picture to cut needs to be
+ * one the browser reads as a bitmap, which an SVG file isn't.
+ */
+export async function croppedPart(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, w: number, h: number,
+  deps: { cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>; svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array> }): Promise<Uint8Array | null> {
+  if (!deps.cropPicture) return null;
+  try {
+    if (/^image\/svg\+xml$/i.test(mime)) {
+      if (!deps.svgToPng) return null;
+      const k = 300 / 72;
+      const fw = w / Math.max(0.01, 1 - crop.l - crop.r), fh = h / Math.max(0.01, 1 - crop.t - crop.b);
+      const png = await deps.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(fw * k)), Math.max(1, Math.round(fh * k)));
+      return await deps.cropPicture(png, 'image/png', crop);
+    }
+    return await deps.cropPicture(bytes, mime, crop);
+  } catch {
+    return null;
+  }
+}
+
 export const CROP_PICTURE_NOTE = 'Some cropped pictures could not be cut down to the part shown and were left out: save as .docx to keep them.';
 
 /** A crop that cuts something off. */
@@ -700,7 +722,7 @@ class RtfWriter {
     const mime = got.mime.toLowerCase();
     // cropped: only the part shown goes in the file (\piccrop would keep the rest in it, to be uncropped by anyone)
     if (cuts(crop)) {
-      const part = this.deps.cropPicture ? await this.deps.cropPicture(got.bytes, mime, crop).catch(() => null) : null;
+      const part = await croppedPart(got.bytes, mime, crop, w, h, this.deps);
       if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
       return this.pictureBytes(part, 'png', w, h, px && { w: Math.max(1, Math.round(px.w * (1 - crop.l - crop.r))), h: Math.max(1, Math.round(px.h * (1 - crop.t - crop.b))) });
     }
