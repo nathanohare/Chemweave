@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handleCall, LiveSession, parseLivePrefs, assistantName, newKey, REQUEST_LIFE_MS, UNNAMED, type LiveHost, type LivePrefs } from '../src/live/link';
+import { handleCall, LiveSession, parseLivePrefs, assistantName, newKey, REQUEST_LIFE_MS, PROMPT_REST_MS, UNNAMED, type LiveHost, type LivePrefs } from '../src/live/link';
 import { exportText, importSettings, DEFAULT_SETTINGS } from '../src/settings';
 import { liveFile, callApp, NOT_ON, APP_ID, running, AwaitingApproval, AWAITING } from '../src/cli/live';
 import { answer, clientName } from '../src/cli/mcp';
@@ -90,20 +90,83 @@ describe('live link: the app side', () => {
     expect(t.asked).toEqual(['Claude Desktop', 'Other']);
   });
 
-  it('refuses after Don\'t Allow without asking again, saying so; closing the question only asks again next time', async () => {
+  it('refuses after Don\'t Allow without asking again, saying so; closing the question asks again, after a rest', async () => {
     const t = host();
     const s = new LiveSession();
     t.answerWith('closed');
     expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).waiting).toBe(true);
     await settle();
-    t.answerWith('deny');
-    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    // (a retry at once still waits, and the question doesn't open again yet)
+    const soon = await handleCall({ client: 'A', op: 'tabs' }, t.h, s);
+    expect(soon.waiting).toBe(true);
+    expect(soon.error).toMatch(/^Waiting for approval: .*try again in a few seconds/);
     await settle();
+    expect(t.asked).toEqual(['A']);
+    t.answerWith('deny');
+    const later = Date.now() + PROMPT_REST_MS + 1;
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s, later)).waiting).toBe(true);
+    await settle();
+    expect(t.asked).toEqual(['A', 'A']);
     const r = await handleCall({ client: 'A', op: 'tabs' }, t.h, s);
     expect(r.refused).toBe(true);
     expect(r.error).toMatch(/didn't allow A/);
     expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).refused).toBe(true);
     expect(t.asked).toEqual(['A', 'A']);
+  });
+
+  it('shows one question at a time: another assistant waits without a question until it is answered', async () => {
+    let answerNow: (a: 'once' | 'deny') => void = () => {};
+    const t = host({ ask: (who) => { t.asked.push(who); return new Promise((r) => { answerNow = r; }); } }, { on: true, allowed: ['C'] });
+    const s = new LiveSession();
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    await settle();
+    const b = await handleCall({ client: 'B', op: 'tabs' }, t.h, s);
+    expect(b.waiting).toBe(true);
+    expect(b.error).toMatch(/hasn't asked the person yet whether to allow B/);
+    // (an assistant always allowed is answered meanwhile)
+    expect((await handleCall({ client: 'C', op: 'tabs' }, t.h, s)).tabs).toHaveLength(1);
+    await settle();
+    expect(t.asked).toEqual(['A']);
+    answerNow('once');
+    await settle();
+    expect((await handleCall({ client: 'B', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    await settle();
+    expect(t.asked).toEqual(['A', 'B']);
+    answerNow('deny');
+    await settle();
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).tabs).toHaveLength(1);
+    expect((await handleCall({ client: 'B', op: 'tabs' }, t.h, s)).refused).toBe(true);
+  });
+
+  it('asks again after a question that failed to show', async () => {
+    let fail = true;
+    const t = host({ ask: async (who) => { t.asked.push(who); if (fail) throw new Error('no window'); return 'once'; } });
+    const s = new LiveSession();
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    await settle();
+    expect(s.prompt).toBeNull();
+    fail = false;
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    await settle();
+    expect(t.asked).toEqual(['A', 'A']);
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).tabs).toHaveLength(1);
+  });
+
+  it('closes the question when the link is turned off', async () => {
+    let stopped: AbortSignal | undefined;
+    const t = host({ ask: (_who, _r, stop) => { stopped = stop; return new Promise((r) => stop.addEventListener('abort', () => r('closed'))); } });
+    const s = new LiveSession();
+    await handleCall({ client: 'A', op: 'tabs' }, t.h, s);
+    await settle();
+    expect(stopped?.aborted).toBe(false);
+    s.clear();
+    expect(stopped?.aborted).toBe(true);
+    await settle();
+    expect(s.prompt).toBeNull();
+    // (and the next request, with the link on again, asks again at once)
+    expect((await handleCall({ client: 'A', op: 'tabs' }, t.h, s)).waiting).toBe(true);
+    await settle();
+    expect(s.prompt?.who).toBe('A');
   });
 
   it('asks once for requests that arrive while the question shows, answering each at once', async () => {

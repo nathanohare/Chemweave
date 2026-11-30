@@ -3661,16 +3661,19 @@ const liveHost: LiveHost = {
     flash(`${who} changed the ${t.mode === 'document' ? 'document' : 'drawing'}. Ctrl+Z undoes it.`, 6000);
     return `Added the text in "${t.name}".`;
   },
-  ask: async (who, canRemember) => {
+  ask: async (who, canRemember, stop) => {
     // (Don’t Allow is the button Enter picks, so a key pressed while typing elsewhere allows nothing)
     const labels = canRemember ? ['Allow This Time', 'Always Allow', 'Don’t Allow'] : ['Allow This Time', 'Don’t Allow'];
     // (the assistant was told at once that this is waiting, and the person may be in its chat: the
     // taskbar button flashes, or the Dock icon bounces, until they come to the window; it isn't
-    // brought in front, so keys typed elsewhere don't answer the question)
-    if (!document.hasFocus()) {
+    // brought in front, so keys typed elsewhere don't answer the question; nor during a slide show,
+    // when the presenter's or audience's window is in front and the audience can see the taskbar)
+    if (!document.hasFocus() && !shows?.presenter.running) {
       void import('@tauri-apps/api/window').then(({ getCurrentWindow, UserAttentionType }) => getCurrentWindow().requestUserAttention(UserAttentionType.Critical)).catch(() => {});
     }
-    const i = await chooseButtons('Live Link', `A program on this computer that calls itself “${who}” wants to use Chemweave: to read your open drawings and add to the one in front. Each change it makes is one Undo step. Turn this off in Edit ▸ Settings ▸ Live Link.`, labels, labels.length - 1);
+    const i = await chooseButtons('Live Link', `A program on this computer that calls itself “${who}” wants to use Chemweave: to read your open drawings and add to the one in front. Each change it makes is one Undo step. Turn this off in Edit ▸ Settings ▸ Live Link.`, labels, labels.length - 1, stop);
+    // (closed because the link was turned off: nothing is kept, and nothing said)
+    if (stop.aborted) return 'closed';
     const a = labels[i];
     if (a === 'Allow This Time' || a === 'Always Allow') flash(`${who} may now use this window. Ask it to try again.`, 6000);
     return a === 'Allow This Time' ? 'once' : a === 'Always Allow' ? 'always' : i >= 0 ? 'deny' : 'closed';
