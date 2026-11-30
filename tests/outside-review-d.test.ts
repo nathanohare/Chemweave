@@ -62,7 +62,7 @@ describe('Remove Duplicates and unique records tell molecules apart', () => {
     expect(removeDuplicates(s, { r1: 0, c1: 0, r2: 3, c2: 0 }, [0], true)).toEqual({ removed: 1, kept: 2 });
     expect([s.value(1, 0), s.value(2, 0), s.value(3, 0)]).toEqual(['Co', 'CO', null]);
     wb.undo();
-    expect(removeDuplicates(s, { r1: 0, c1: 2, r2: 3, c2: 2 }, [0], true)).toEqual({ removed: 1, kept: 2 });
+    expect(removeDuplicates(s, { r1: 0, c1: 2, r2: 3, c2: 2 }, [2], true)).toEqual({ removed: 1, kept: 2 });
     // no heading: a column whose every entry reads as SMILES
     const w2 = new Workbook();
     w2.edit('Type', () => { w2.sheet.setInput(0, 0, BENZENE); w2.sheet.setInput(1, 0, CYCLOHEXANE); });
@@ -80,6 +80,29 @@ describe('Remove Duplicates and unique records tell molecules apart', () => {
     const s = wb.sheet;
     wb.edit('Type', () => { s.setInput(0, 0, 'Solvent'); s.setInput(1, 0, 'Toluene'); s.setInput(2, 0, 'TOLUENE'); s.setInput(3, 0, 'THF'); });
     expect(removeDuplicates(s, { r1: 0, c1: 0, r2: 3, c2: 0 }, [0], true)).toEqual({ removed: 1, kept: 2 });
+  });
+
+  it('decides for each pair of entries, so a column mixing molecules and words still tells molecules apart', () => {
+    // CoCl2 is cobalt(II) chloride and COCl2 phosgene; Co is cobalt and CO carbon monoxide (IUPAC,
+    // Nomenclature of Inorganic Chemistry 2005, IR-3.1: element symbols begin with a capital and a
+    // second letter is lower case). CCO is ethanol in SMILES (Daylight Theory Manual, section 3).
+    const wb = new Workbook();
+    const s = wb.sheet;
+    const col = (vals: string[], c: number) => vals.forEach((v, i) => s.setInput(i, c, v));
+    wb.edit('Type', () => {
+      // no heading, molecules mixed with "not available" written two ways
+      col([BENZENE, 'n/a', CYCLOHEXANE, 'CCO', 'N/A', 'cco'], 0);
+      // an ordinary heading over formulas and words
+      col(['Reagent', 'CoCl2', 'COCl2', 'Co', 'CO', 'Apple', 'apple', 'Yes', 'yes', 'No', 'no'], 2);
+    });
+    expect(removeDuplicates(s, { r1: 0, c1: 0, r2: 5, c2: 0 }, [0], false)).toEqual({ removed: 1, kept: 5 });
+    expect([0, 1, 2, 3, 4].map((r) => s.value(r, 0))).toEqual([BENZENE, 'n/a', CYCLOHEXANE, 'CCO', 'cco']);
+    expect(removeDuplicates(s, { r1: 0, c1: 2, r2: 10, c2: 2 }, [2], true)).toEqual({ removed: 3, kept: 7 });
+    expect([1, 2, 3, 4, 5, 6, 7].map((r) => s.value(r, 2))).toEqual(['CoCl2', 'COCl2', 'Co', 'CO', 'Apple', 'Yes', 'No']);
+    // Advanced Filter's unique records, with a heading that says nothing about chemistry
+    const w2 = new Workbook();
+    w2.edit('Type', () => ['Compound', BENZENE, CYCLOHEXANE, 'CCO', 'Ethanol', 'ETHANOL'].forEach((v, i) => w2.sheet.setInput(i, 0, v)));
+    expect(advancedRows(w2.sheet, { list: { r1: 0, c1: 0, r2: 5, c2: 0 }, criteria: null, unique: true })).toEqual([1, 2, 3, 4]);
   });
 
   it('Advanced Filter\'s unique records keep both molecules', () => {
