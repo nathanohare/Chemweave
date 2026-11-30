@@ -144,7 +144,19 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
     }
   });
   out.reserveIds(maxId);
+  // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
+  // they name: the CDXML writer points them at what is copied, and drops one naming nothing copied
+  out.kept = structuredClone(doc.kept);
   return out;
+}
+
+/**
+ * The selected things a copy can't carry: stand-ins for pictures from a ChemDraw file that this
+ * program can't show (the picture itself stays in the file). Cut leaves these where they are
+ * rather than deleting what was never copied.
+ */
+export function notCopied(doc: Doc, sel: Selection): number[] {
+  return [...sel.shapes].filter((id) => !!doc.shapes.get(id)?.picture);
 }
 
 /**
@@ -292,8 +304,29 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'):
     remapFrames(doc, maps);
     // a pasted group is a new group, not part of the one it was copied from
     freshGroups(doc, sel);
+    // ChemDraw objects kept with the copy, naming the pasted things
+    keepPasted(doc, src, { a: ids, b: bondIds, c: maps.captions, r: maps.arrows, s: maps.shapes });
   });
   return sel;
+}
+
+/**
+ * The kept ChemDraw objects of a pasted drawing (Doc.kept), each name pointed at the pasted copy
+ * of the thing it named; names of things not pasted are dropped, and an object naming nothing
+ * pasted is left out.
+ */
+function keepPasted(doc: Doc, src: Doc, ids: Record<'a' | 'b' | 'c' | 'r' | 's', Map<number, number>>): void {
+  for (const k of src.kept) {
+    const refs: Record<string, string> = {};
+    for (const [tok, key] of Object.entries(k.refs)) {
+      const frag = key.startsWith('frag:');
+      const bare = frag ? key.slice(5) : key;
+      const to = ids[bare[0] as keyof typeof ids]?.get(Number(bare.slice(1)));
+      if (to !== undefined) refs[tok] = `${frag ? 'frag:' : ''}${bare[0]}${to}`;
+    }
+    if (Object.keys(k.refs).length && !Object.keys(refs).length) continue;
+    doc.kept.push({ xml: k.xml, refs });
+  }
 }
 
 // ---------------------------------------------------------------- the block sent to the desktop app
@@ -360,13 +393,14 @@ export function ownDrawing(cdxml: string): Doc {
     d.style = { ...lastPart.style };
     d.background = lastPart.background;
     d.restoreContents(lastPart.contents());
+    d.kept = structuredClone(lastPart.kept);
     return d;
   }
   return readCdxml(cdxml).doc;
 }
 /** A drawing as the NATIVE_FORMAT's text. */
 export function nativeDrawingText(part: Doc): string {
-  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents: part.contents() });
+  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents: part.contents(), ...(part.kept.length ? { kept: part.kept } : {}) });
 }
 
 /**
@@ -380,7 +414,7 @@ export function nativeDrawingText(part: Doc): string {
  */
 export function nativeDrawing(text: string): Doc | null {
   try {
-    const j = JSON.parse(text) as { app?: unknown; v?: unknown; style?: unknown; background?: unknown; contents?: Record<string, unknown> };
+    const j = JSON.parse(text) as { app?: unknown; v?: unknown; style?: unknown; background?: unknown; contents?: Record<string, unknown>; kept?: unknown };
     if (j?.app !== 'Chemweave' || !Number.isInteger(j.v) || (j.v as number) < 1 || (j.v as number) > NATIVE_VERSION) return null;
     if (!j.contents || typeof j.contents !== 'object') return null;
     const contents = soundContents(j.contents);
@@ -391,6 +425,9 @@ export function nativeDrawing(text: string): Doc | null {
     if (j.style && typeof j.style === 'object' && !Array.isArray(j.style)) Object.assign(d.style, soundStyle(j.style as Obj, d.style as unknown as Obj));
     if (typeof j.background === 'string') d.background = j.background;
     d.restoreContents(contents);
+    // (the kept ChemDraw objects: text and names as text, anything else left out)
+    if (Array.isArray(j.kept)) d.kept = j.kept.filter((k): k is Doc['kept'][number] => !!k && typeof k === 'object' && typeof k.xml === 'string'
+      && !!k.refs && typeof k.refs === 'object' && !Array.isArray(k.refs) && Object.values(k.refs as object).every((v) => typeof v === 'string'));
     return d;
   } catch {
     return null;
@@ -565,6 +602,32 @@ export function embeddedPicture(doc: Doc, cdxml: string): Uint8Array {
 }
 /** The size in pixels of the picture of the last drawing copied (web pages), to know it again when it is pasted back. */
 let lastPictureSize: { w: number; h: number } | null = null;
+/** And a small sample of what it shows (MARK × MARK pixels, on white), to tell it from another picture of the same size. */
+let lastPictureMark: Uint8ClampedArray | null = null;
+const MARK = 16;
+
+/** A picture shrunk to MARK × MARK pixels on white, or null where this browser can't do that. */
+function pictureMark(src: CanvasImageSource, w: number, h: number): Uint8ClampedArray | null {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = MARK;
+    const x = c.getContext('2d');
+    if (!x || !w || !h) return null;
+    x.fillStyle = '#ffffff';
+    x.fillRect(0, 0, MARK, MARK);
+    x.drawImage(src, 0, 0, w, h, 0, 0, MARK, MARK);
+    const data = x.getImageData(0, 0, MARK, MARK)?.data;
+    return data instanceof Uint8ClampedArray && data.length === MARK * MARK * 4 ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Remember the picture a copy put on the clipboard (its size and a sample of it), to know it again when it is pasted back. */
+export function rememberCopiedPicture(canvas: HTMLCanvasElement): void {
+  lastPictureSize = { w: canvas.width, h: canvas.height };
+  lastPictureMark = pictureMark(canvas, canvas.width, canvas.height);
+}
 
 /**
  * Put the selection (everything when nothing is selected) on the clipboard. Returns a short
@@ -624,7 +687,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
   // at 300 dpi a drawing pasted two to three times too big (and a big crystal structure slowed
   // ChemDraw to a crawl). At 150 dpi it pastes near its own size and stays sharp enough.
   const { canvas } = pictureCanvas(part, pic, WEB_COPY_DPI);
-  lastPictureSize = { w: canvas.width, h: canvas.height };
+  rememberCopiedPicture(canvas);
   // (on white, as the desktop app's bitmap is: ChemDraw shows a PNG's see-through parts as black)
   const png = canvasPng(canvas, '#ffffff');
   try {
@@ -730,6 +793,7 @@ export function forgetCopy(): void {
   lastText = null;
   lastTableText = null;
   lastPictureSize = null;
+  lastPictureMark = null;
 }
 
 /** Copy a picture (any image a browser can show, as a URL) as a PNG; on Windows as a PNG and a bitmap. */
@@ -764,8 +828,14 @@ export async function copyImage(src: string): Promise<string> {
 
 /** Is this the table last copied here (so the copy with its title and column widths can be pasted)? */
 const ownTable = (text: string) => !!lastCopy && lastTableText !== null && text.replace(/\r\n/g, '\n').trim() === lastTableText.replace(/\r\n/g, '\n').trim();
-/** Is this the SMILES put on the clipboard with the last drawing copied here (so the drawing itself is pasted)? */
-const ownSmiles = (text: string) => !!lastCopy && !!lastText && text.trim() === lastText;
+/**
+ * Is this the SMILES put on the clipboard with the last drawing copied here (so the drawing itself
+ * is pasted)? Our copy always puts its picture beside the text: the same SMILES copied as text from
+ * somewhere else, with no picture, is that text.
+ */
+const ownSmiles = (text: string, picture: boolean) => picture && !!lastCopy && !!lastText && text.trim() === lastText;
+/** Whether a paste event holds a picture. */
+const eventPicture = (e: ClipboardEvent) => [...(e.clipboardData?.files ?? [])].some((f) => f.type.startsWith('image/')) || [...(e.clipboardData?.types ?? [])].includes('Files');
 
 const hasPictures = (d: Doc) => [...d.shapes.values()].some((s) => s.kind === 'picture');
 
@@ -788,12 +858,25 @@ function webFormatOk(): boolean {
 
 /**
  * Is this pasted picture the one copied here last? Browsers hand back their own copy of a picture
- * (the same size, not the same bytes), so the size is what is compared.
+ * (the same size and pixels, not the same bytes), so its size and a sample of what it shows are
+ * compared: a picture from somewhere else that only has the same size is not taken for the
+ * drawing. Where the picture can't be looked at, it is not taken for it.
  */
-export function isOwnPicture(bytes: Uint8Array, mime: string): boolean {
-  if (!lastCopy || !lastPictureSize) return false;
+export async function isOwnPicture(bytes: Uint8Array, mime: string): Promise<boolean> {
+  if (!lastCopy || !lastPictureSize || !lastPictureMark) return false;
   const px = imageSize(bytes, mime);
-  return !!px && px.w === lastPictureSize.w && px.h === lastPictureSize.h;
+  if (!px || px.w !== lastPictureSize.w || px.h !== lastPictureSize.h) return false;
+  const want = lastPictureMark;
+  try {
+    if (typeof createImageBitmap !== 'function') return false;
+    const img = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }));
+    const got = pictureMark(img, px.w, px.h);
+    img.close?.();
+    // (a little leeway for a browser's colour handling)
+    return !!got && got.every((v, i) => Math.abs(v - want[i]) <= 8);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -836,10 +919,11 @@ function svgTextDrawing(text: string): Doc | null {
 }
 
 /** A pasted picture: the drawing it came from, when it is a copy of one made here, else the picture. */
-function picturePasted(bytes: Uint8Array, mime: string): Pasted {
+async function picturePasted(bytes: Uint8Array, mime: string): Promise<Pasted> {
   const inside = pictureDrawing(bytes, mime);
   if (inside) return { kind: 'drawing', doc: inside };
-  if (isOwnPicture(bytes, mime)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  const copy = lastCopy;
+  if (copy && await isOwnPicture(bytes, mime)) return { kind: 'drawing', doc: ownDrawing(copy) };
   return { kind: 'picture', mime, bytes };
 }
 
@@ -961,9 +1045,9 @@ export async function readNativeClipboard(): Promise<Pasted> {
 export function pasteHoldsDrawing(e: ClipboardEvent): boolean {
   const text = e.clipboardData?.getData('text/plain') ?? '';
   if (!text.trim()) return false;
-  if (ownSmiles(text)) return true;
+  const picture = eventPicture(e);
+  if (ownSmiles(text, picture)) return true;
   const html = e.clipboardData?.getData('text/html') ?? '';
-  const picture = [...(e.clipboardData?.files ?? [])].some((f) => f.type.startsWith('image/')) || [...(e.clipboardData?.types ?? [])].includes('Files');
   return !html.trim() && picture && looksLikeChemistry(text);
 }
 
@@ -973,7 +1057,8 @@ export function pasteHoldsDrawing(e: ClipboardEvent): boolean {
  */
 export async function readPasteEvent(e: ClipboardEvent): Promise<Pasted> {
   const text = e.clipboardData?.getData('text/plain') ?? '';
-  if (ownSmiles(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  const picture = eventPicture(e);
+  if (ownSmiles(text, picture)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   if (looksLikeCdxml(text)) return fromText(text);
@@ -982,7 +1067,15 @@ export async function readPasteEvent(e: ClipboardEvent): Promise<Pasted> {
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   const table = pastedTable(e.clipboardData?.getData('text/html'), text);
   if (table) return { kind: 'table', rows: table };
-  if (looksLikeChemistry(text)) return fromText(text);
+  if (looksLikeChemistry(text)) {
+    // a structure's text with a picture beside it may be a drawing copied in another window here,
+    // whose whole drawing a paste event doesn't show: read the clipboard for it before the text
+    if (picture && !(e.clipboardData?.getData('text/html') ?? '').trim()) {
+      const whole = await webDrawing();
+      if (whole) return whole;
+    }
+    return fromText(text);
+  }
   const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
   if (file) return picturePasted(new Uint8Array(await file.arrayBuffer()), file.type);
   if (text.trim()) return fromText(text, e.clipboardData?.getData('text/html'));
@@ -992,25 +1085,20 @@ export async function readPasteEvent(e: ClipboardEvent): Promise<Pasted> {
 /** For the Paste menu item in a browser, which gets no paste event. */
 export async function readWebClipboard(): Promise<Pasted> {
   const text = await navigator.clipboard.readText().catch(() => '');
-  if (ownSmiles(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  // (a picture, and our own formats, when the browser lets the page see them)
+  const items = await navigator.clipboard.read?.().catch(() => []) ?? [];
+  // (where the browser won't show the page what else is there, the text is taken as ours as before)
+  if (ownSmiles(text, !items.length || items.some((it) => it.types.some((t) => t.startsWith('image/'))))) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  // our drawing, where the browser kept a format of our own, before the structure's text beside
+  // it: a copy made in another window here pastes whole, not as its SMILES (when it can't be
+  // read, the text below is pasted)
+  const ours = await webDrawing(items);
+  if (ours) return ours;
   if (looksLikeCdxml(text) || looksLikeChemistry(text)) return fromText(text);
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
-  // a picture (when the browser lets the page see it)
-  const items = await navigator.clipboard.read?.().catch(() => []) ?? [];
-  // our drawing, where the browser kept a format of our own: whole first, then as CDXML
-  const whole = items.find((it) => it.types.includes(WEB_NATIVE_FORMAT));
-  const wholeText = whole ? await (await whole.getType(WEB_NATIVE_FORMAT)).text().catch(() => '') : '';
-  const fromWhole = wholeText ? nativeDrawing(wholeText) : null;
-  const own = items.find((it) => it.types.includes(WEB_FORMAT));
-  const ownText = own ? await (await own.getType(WEB_FORMAT)).text().catch(() => '') : '';
-  if (fromWhole) {
-    if (looksLikeCdxml(ownText)) setPasteFallback(fromWhole, async () => readCdxml(ownText).doc);
-    return { kind: 'drawing', doc: fromWhole };
-  }
-  if (looksLikeCdxml(ownText)) return fromText(ownText);
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
   const table = pastedTable(html, text);
@@ -1021,6 +1109,35 @@ export async function readWebClipboard(): Promise<Pasted> {
   }
   if (text.trim()) return fromText(text, html);
   return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
+}
+
+/**
+ * Our drawing in the browser's clipboard formats of our own (`items`, else read now): whole
+ * first, then as CDXML; null when neither is there or can be read.
+ */
+async function webDrawing(items?: ClipboardItems): Promise<Pasted | null> {
+  try {
+    items ??= webFormatOk() ? await navigator.clipboard.read?.() ?? [] : [];
+  } catch {
+    return null;
+  }
+  const whole = items.find((it) => it.types.includes(WEB_NATIVE_FORMAT));
+  const wholeText = whole ? await whole.getType(WEB_NATIVE_FORMAT).then((b) => b.text()).catch(() => '') : '';
+  const fromWhole = wholeText ? nativeDrawing(wholeText) : null;
+  const own = items.find((it) => it.types.includes(WEB_FORMAT));
+  const ownText = own ? await own.getType(WEB_FORMAT).then((b) => b.text()).catch(() => '') : '';
+  if (fromWhole) {
+    if (looksLikeCdxml(ownText)) setPasteFallback(fromWhole, async () => readCdxml(ownText).doc);
+    return { kind: 'drawing', doc: fromWhole };
+  }
+  if (looksLikeCdxml(ownText)) {
+    try {
+      return { kind: 'drawing', doc: ownDrawing(ownText) };
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /** The clipboard's plain text, ignoring any drawing on it (Paste SMILES). */

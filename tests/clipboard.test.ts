@@ -350,7 +350,9 @@ describe('the structures as text on the clipboard (G1-20)', () => {
       // (the sample is a reaction scheme, so its text is a reaction SMILES: F8a, F1 Needs Owner 8)
       const copied = await new Promise<string>((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.readAsText(blob); });
       expect(copied).toBe('COc1ccccc1.CC[O-]>>COc1ccccc1.CC[O-]');
-      const paste = { clipboardData: { getData: (t: string) => (t === 'text/plain' ? copied : ''), files: [] } } as unknown as ClipboardEvent;
+      // (with the picture the copy puts beside the text, as a real paste of it has)
+      const png = { type: 'image/png' } as unknown as File;
+      const paste = { clipboardData: { getData: (t: string) => (t === 'text/plain' ? copied : ''), files: [png] } } as unknown as ClipboardEvent;
       const got = await readPasteEvent(paste);
       expect(got.kind).toBe('drawing');
       expect((got as { doc: Doc }).doc.captions.size).toBe(doc.captions.size);

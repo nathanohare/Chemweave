@@ -92,7 +92,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
-import { copyDrawing, copyImage, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, notCopied, copyImage, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedPicture, packFormats } from './io/clipboard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
@@ -1361,6 +1361,9 @@ async function cut(): Promise<void> {
   // is made (review F304)
   const s = editor.sel;
   const took = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
+  // (a stand-in for a picture from a ChemDraw file goes on no clipboard, so it isn't deleted either)
+  const left = notCopied(doc, took);
+  for (const id of left) took.shapes.delete(id);
   const here = sameDrawing('The cut', 'done');
   let msg: string;
   try {
@@ -1373,7 +1376,8 @@ async function cut(): Promise<void> {
   const keep = <T>(ids: Set<number>, m: Map<number, T>) => new Set([...ids].filter((id) => m.has(id)));
   editor.sel = { atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) };
   editor.deleteSelection();
-  flash(msg.replace(/^Copied/, 'Cut'));
+  const kept = left.length ? ` ${left.length === 1 ? 'A ChemDraw picture that can\'t be shown here was left in place: it can\'t be copied.' : `${left.length} ChemDraw pictures that can't be shown here were left in place: they can't be copied.`}` : '';
+  flash(msg.replace(/^Copied/, 'Cut') + kept);
 }
 
 function paste(): void {
