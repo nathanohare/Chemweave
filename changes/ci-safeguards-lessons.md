@@ -1,0 +1,1 @@
+Under the hood: Checks: a fix's own tests must fail on the code before the fix, every file of the ChemDraw library the CDX check builds must carry the licence the third-party notices give it, the CDX length test must list every property Chemweave writes, and the pull request from staging into main tries the key the release uses to update the changelog.

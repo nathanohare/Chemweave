@@ -160,6 +160,17 @@ describe('main-only workflows are tried on their pull request without publishing
     }
   });
 
+  it('a fix\'s tests are run on the code before it, on every pull request but staging into main', () => {
+    const src = text('fix-tests.yml');
+    expect(src).toContain('types: [opened, synchronize, reopened, labeled, unlabeled]');
+    expect(src).toContain("if: github.head_ref != 'staging'");
+    // the base is the merge commit's first parent, so both must be fetched
+    expect(src).toContain('fetch-depth: 2');
+    expect(src).toMatch(/run: node scripts\/fix-tests\.mjs plan HEAD\^1 "\$LABELS"/);
+    expect(src).toMatch(/if: steps\.plan\.outputs\.run == 'true'\n\s+run: npm ci/);
+    expect(src).toMatch(/run: node scripts\/fix-tests\.mjs check HEAD\^1 "\$LABELS"/);
+  });
+
   it('workflow files are linted on every pull request that changes them', () => {
     const src = text('workflow-lint.yml');
     expect(src).toContain("paths: ['.github/workflows/**']");

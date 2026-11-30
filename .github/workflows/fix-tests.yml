@@ -1,0 +1,44 @@
+name: Fix tests
+
+# A fix's own tests must fail on the code before the fix (scripts/fix-tests.mjs; docs/developers.md,
+# Checks for the standing rules). On a pull request whose change file gains a "Fixed:" line, the
+# test files it adds or changes run on the branch it merges into, and at least one of their tests
+# must fail there. Other pull requests stop after the first step, before any install. A fix that
+# no test can show carries the "no failing test" label; adding or removing it runs this again.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fix-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fix-tests:
+    name: fix tests fail before the fix
+    # staging into main carries fixes already checked on their own pull requests
+    if: github.head_ref != 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # the pull request merged into its base, and the base (HEAD^1)
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - id: plan
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: node scripts/fix-tests.mjs plan HEAD^1 "$LABELS"
+      - if: steps.plan.outputs.run == 'true'
+        run: npm ci
+      - if: steps.plan.outputs.run == 'true'
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: node scripts/fix-tests.mjs check HEAD^1 "$LABELS"
