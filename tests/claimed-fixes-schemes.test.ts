@@ -11,6 +11,7 @@ import { Doc, type Arrow } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { applyArrange, planArrange, type Scope } from '../src/chem/scheme-arrange';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
+import { parseRxn, rxnBlock } from '../src/chem/reaction-io';
 
 const all = (): Scope => ({ atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() });
 function bond(doc: Doc, x: number, y: number): number {
@@ -83,6 +84,18 @@ describe('Arrange Scheme', () => {
     const second = atomsY.filter((y) => y > rowOne + 1);
     expect(second.length).toBeGreaterThan(0);
     expect(Math.min(...second)).toBeGreaterThan(low);
+  });
+});
+
+describe('reactions as text', () => {
+  // RXN (V2000): a counts line of reactants, products and agents, then a $MOL block each (BIOVIA
+  // CTfile Formats, 2020); methane as a placeholder species
+  const MOL = 'methane\n  test\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END';
+  it('a truncated RXN file that names an agent it doesn\'t have is not read as a smaller reaction', () => {
+    const whole = rxnBlock({ reactants: [MOL], products: [MOL], agents: [MOL] });
+    expect(parseRxn(whole)!.agents.length).toBe(1);
+    const cut = whole.slice(0, whole.lastIndexOf('$MOL'));
+    expect(parseRxn(cut)).toBeNull();
   });
 });
 
