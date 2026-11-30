@@ -2831,10 +2831,16 @@ function changedCml(t: DocText): Map<number, string> {
   if (!parts.length) return out;
   const index = new Map<string, number>();
   parts.forEach((x, i) => { const g = cmlGuid(x.xml); if (g) index.set(g, i); });
+  // (a part that copies of a structure share, Word having copied its control with its tag, is written
+  // afresh only while every copy is the same: one copy's change would otherwise change the others in Chem4Word)
+  const sigs = new Map<string, Set<string>>();
+  for (const o of Object.values(t.objects)) {
+    if (o?.kind === 'drawing' && o.c4w) { const g = sigs.get(o.c4w.guid) ?? new Set(); g.add(contentsSig(o.contents)); sigs.set(o.c4w.guid, g); }
+  }
   for (const o of Object.values(t.objects)) {
     if (o?.kind !== 'drawing' || !o.c4w) continue;
     const i = index.get(o.c4w.guid);
-    if (i === undefined || out.has(i) || contentsSig(o.contents) === o.c4w.sig) continue;
+    if (i === undefined || out.has(i) || contentsSig(o.contents) === o.c4w.sig || sigs.get(o.c4w.guid)!.size > 1) continue;
     out.set(i, writeCml(o.contents, o.c4w.guid, parts[i].xml));
   }
   return out;

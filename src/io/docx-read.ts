@@ -2946,6 +2946,10 @@ class DocxReader {
       const svgBytes = svgPath ? this.pkg.bytes(svgPath) : null;
       return !!svgBytes && bytesHash(svgBytes) === m.svg;
     }
+    // a PNG alone, with other bytes: Word compressing it keeps its shape, while another picture put in
+    // its place (Change Picture keeps the name and alt text) is seldom the same shape, and is that picture
+    const px = m.png !== undefined && bytes && path ? imageSize(bytes, pictureMime(path, bytes) ?? '') : null;
+    if (px && px.w > 0 && px.h > 0 && m.w > 0 && m.h > 0 && Math.abs((px.w / px.h) / (m.w / m.h) - 1) > 0.02) return false;
     return m.alt !== undefined && m.alt.trim() === descr;
   }
 

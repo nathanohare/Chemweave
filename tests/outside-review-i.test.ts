@@ -6,8 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
-import type { DocText } from '../src/document/document';
-import type { TableData } from '../src/model';
+import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
+import type { Contents, TableData } from '../src/model';
 import { cfbStreams, writeCfb } from '../src/io/cfb';
 import { readDoc } from '../src/io/doc-binary';
 import { makeDoc } from './doc-binary-maker';
@@ -86,6 +86,24 @@ describe('#219 footnotes in table cells and rows in content controls', () => {
     const { doc } = await readDocx(wordFile(`<w:tbl><w:tblPr><w:tblW w:w="5760" w:type="dxa"/></w:tblPr>${grid}${rows}</w:tbl><w:p/>`));
     const t = tableOf(doc);
     expect(t.rows.map((r) => rt.plainText(r[0].runs))).toEqual(['Name', 'Aspirin', 'Caffeine']);
+  });
+});
+
+describe('#223 a structure\'s picture replaced in Word', () => {
+  it('comes in as the new picture of another shape, though Word kept the name and alt text (PNG only, no SVG)', async () => {
+    // PNG (ISO/IEC 15948, 11.2.2): the IHDR chunk first, its width and height big-endian; a portrait 30 x 90, not the 80 x 40 written
+    const PNG2 = new Uint8Array([...PNG, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 30, 0, 0, 0, 90, 8, 6, 0, 0, 0]);
+    const drawing: Contents = { atoms: [], bonds: [], captions: [{ id: 1, x: 0, y: 0, runs: [{ text: 'OH' }], justify: 'left' }], arrows: [], shapes: [] };
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const doc: DocText = { ...d, runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents: drawing, alt: 'Phenol' } } };
+    const pngOnly: DocxDeps = { async picture() { return { png: PNG, w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
+    const p = unzipSync(await writeDocx(doc, pngOnly));
+    const x = strFromU8(p['word/document.xml']);
+    const rid = /<a:blip r:embed="([^"]+)"/.exec(x)![1];
+    const path = 'word/' + new RegExp(`Id="${rid}"[^>]*Target="([^"]+)"`).exec(strFromU8(p['word/_rels/document.xml.rels']))![1];
+    const { doc: back } = await readDocx(zipSync({ ...p, [path]: PNG2 }));
+    expect(Object.values(back.objects).map((o) => o.kind)).toEqual(['picture']);
   });
 });
 
