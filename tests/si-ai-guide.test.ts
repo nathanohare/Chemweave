@@ -124,6 +124,30 @@ describe('the guide for AI assistants', () => {
     }
   });
 
+  it.skipIf(!python)('has a check script that accepts every adduct Chemweave lists, [M−H]+ and [M−H]− apart, and notes one it does not', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'si-ai-guide-adduct-'));
+    try {
+      writeFileSync(join(dir, 'check.py'), checkScript);
+      for (const [path, text] of examples) { mkdirSync(dirname(join(dir, 'si', path)), { recursive: true }); writeFileSync(join(dir, 'si', path), text); }
+      const file = join(dir, 'si', 'sections/s-1a2b3c4d_compounds/compounds/c-5e6f7a8b_acetanilide/compound.json');
+      const original = readFileSync(file, 'utf8');
+      expect(original).toContain('"adduct": "[M+H]+"');
+      const run = (adduct: string): string => {
+        writeFileSync(file, original.replace('"adduct": "[M+H]+"', `"adduct": ${JSON.stringify(adduct)}`));
+        const x = spawnSync(python!, [join(dir, 'check.py'), join(dir, 'si')], { encoding: 'utf8' });
+        return x.stdout + x.stderr;
+      };
+      expect(ADDUCTS).toContain('[M\u2212H]+');
+      expect(ADDUCTS).toContain('[M\u2212H]\u2212');
+      for (const a of ADDUCTS) expect(run(a), a).not.toContain("isn't one Chemweave lists");
+      // (the sign of the charge decides: the plain-hyphen spelling and [M−H]2+ are not in the list)
+      expect(run('[M-H]+')).toContain("adduct '[M-H]+' isn't one Chemweave lists");
+      expect(run('[M\u2212H]2+')).toContain("isn't one Chemweave lists");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('has examples that open with only the warning it names', async () => {
     const p = await open();
     expect(p.warnings).toEqual([]);

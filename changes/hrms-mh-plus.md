@@ -1,0 +1,1 @@
+Added: SI Project, Analysis and Spreadsheet: the HRMS ion [M−H]⁺ (a cation made by losing a hydride) is in the lists of ions, is read from a typed or imported report (also written [M-H]+), and gets its calculated m/z as M − H − e⁻. It stays apart from [M−H]⁻, which the sign of the charge tells it from. Requested in #891.

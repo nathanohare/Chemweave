@@ -133,6 +133,28 @@ describe('Import SI: M from a dimer adduct (G4-09)', () => {
   });
 });
 
+describe('Import SI: the hydride-loss adduct [M−H]⁺ (issue #891)', () => {
+  // tropylium, C7H7⁺ = 7 C + 7 H − e⁻ = 84 + 7 × 1.00782503207 − 0.00054857990946 = 91.05423 (C 12
+  // by definition; H: NIST Atomic Weights and Isotopic Compositions; e⁻: CODATA 2018), the [M−H]⁺ of
+  // cycloheptatriene, C7H8
+  it('is recognised in a report, however it is written, and stays apart from [M−H]⁻', () => {
+    for (const written of ['[M-H]+', '[M−H]+', '[M - H]+', '[M–H]+']) {
+      const [value, calcd, formula] = I.parseHrms(`HRMS (ESI) m/z: ${written} calcd for C7H7 91.0542; found 91.0540`);
+      expect(value.adduct, written).toBe('[M−H]+');
+      expect(value.found, written).toBe('91.0540');
+      expect([calcd, formula], written).toEqual(['91.0542', 'C7H7']);
+    }
+    expect(I.parseHrms('HRMS (ESI) m/z: [M-H]- calcd for C7H7 91.0553; found 91.0551')[0].adduct).toBe('[M−H]−');
+    expect(I.adductText('[M-H]+')).toBe('[M−H]+');
+  });
+  it('takes the adduct off the ion formula to give M, with or without a calculated value', () => {
+    expect(I.mFormula('C7H7', '[M−H]+', '91.0542')).toBe('C7H8');
+    expect(I.mFormula('C7H7', '[M−H]+', '')).toBe('C7H8');
+    expect(I.mFormula('C19H15', '[M-H]+', '243.1168')).toBe('C19H16');
+    expect(I.mFormula('C7H7', '[M−H]−', '91.0553')).toBe('C7H8');
+  });
+});
+
 describe('Import SI from Word: underline, character styles, raised text, styles based on others (G2-20)', () => {
   it('reads them into the runs', async () => {
     const { zipSync, strToU8 } = await import('fflate');
