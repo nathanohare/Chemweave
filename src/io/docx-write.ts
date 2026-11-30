@@ -156,7 +156,19 @@ const JC: Record<Justify, string> = { left: 'left', center: 'center', right: 'ri
  * What a paragraph looks like apart from what is only its own (its line, page or column break
  * above, bookmarks, index entries).
  */
-const lineless = (p: ParaStyle): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined });
+const lineless = (p: ParaStyle): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, wpx: ownKeptless(p.wpx) });
+/**
+ * What is kept from Word on a paragraph, less what docx-read puts on a Word paragraph's first piece
+ * only: its kept list's marks (keptListMark) and its contextual spacing as read.
+ */
+const PIECE_KEYS = ['num', 'nk', 'nl', 'ni', 'nv', 'nr', 'nd', 'ctxA', 'ctxB'];
+function ownKeptless(wpx: string | undefined): string | undefined {
+  if (!wpx) return wpx;
+  let k: Record<string, string>;
+  try { k = JSON.parse(wpx) as Record<string, string>; } catch { return wpx; }
+  for (const key of PIECE_KEYS) delete k[key];
+  return Object.keys(k).length ? JSON.stringify(k) : undefined;
+}
 /**
  * Whether a paragraph carrying on the one before it after a line break (Shift+Enter), or a page or
  * column break inside the paragraph (Ctrl+Enter mid-line), goes in that Word paragraph: they look the same.

@@ -196,3 +196,20 @@ describe('#218 a cropped picture is saved as the part shown in RTF and OpenDocum
     expect(notes.join(' ')).toMatch(/cropped pictures/);
   });
 });
+
+describe('#316 a line break in a Word list item', () => {
+  // ECMA-376 Part 1, 17.3.3.1 (w:br, a text-wrapping break by default, stays in its paragraph) and
+  // 17.9.1 abstractNum with w:nsid (a list from the file, kept as Word had it)
+  it('is saved back as one list paragraph with a w:br, not as two paragraphs', async () => {
+    const nb = '<w:abstractNum w:abstractNumId="0"><w:nsid w:val="1A2B3C4D"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+    const body = '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Dissolve aspirin</w:t></w:r><w:r><w:br/><w:t>in ethanol.</w:t></w:r></w:p>'
+      + '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Filter.</w:t></w:r></w:p>';
+    const file = wordFile(body, undefined, { 'word/numbering.xml': `<?xml version="1.0"?><w:numbering ${W}>${nb}</w:numbering>` }, `<Relationship Id="rIdN" Type="${R}numbering" Target="numbering.xml"/>`);
+    const { doc } = await readDocx(file);
+    const x = strFromU8(unzipSync(await writeDocx(doc, deps))['word/document.xml']);
+    const paras = [...x.matchAll(/<w:p>.*?<\/w:p>|<w:p\/>/g)].map((m) => m[0]).filter((p) => /<w:t[ >]/.test(p));
+    expect(paras).toHaveLength(2);
+    expect(paras[0]).toMatch(/Dissolve aspirin.*<w:br\/>.*in ethanol\./);
+    expect(paras[0]).not.toContain('<w:numId w:val="0"/>');
+  });
+});
