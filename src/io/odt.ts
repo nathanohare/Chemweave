@@ -15,7 +15,7 @@ import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/d
 import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
-import { isCovered } from '../table';
+import { isCovered, WIDE_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { maxOf } from './min-max';
 
 const NS = {
@@ -120,7 +120,12 @@ class OdtReader {
   private warnings = new Set<string>();
   private page: Partial<DocText['page']> = {};
 
-  constructor(private files: Record<string, Uint8Array>) {}
+  /** Saved here (its meta.xml names this program as its generator): its tables as wide as they were made. */
+  private own: boolean;
+
+  constructor(private files: Record<string, Uint8Array>) {
+    this.own = !!files['meta.xml'] && /<meta:generator>Chemweave<\/meta:generator>/.test(strFromU8(files['meta.xml']));
+  }
 
   read(): { doc: DocText; warnings: string[] } {
     const parse = (name: string) => (this.files[name] ? new DOMParser().parseFromString(strFromU8(this.files[name]), 'application/xml') : null);
@@ -334,10 +339,13 @@ class OdtReader {
 
   private table(el: Element): void {
     const cols: number[] = [];
-    const MAX_COLS = 64, MAX_ROWS = 5000;
+    const MAX_ROWS = 5000;
     const colEls: Element[] = [];
     const collect = (e: Element) => { for (const k of kids(e)) { if (k.localName === 'table-column') colEls.push(k); else if (/^table-(header-)?columns$|^table-column-group$/.test(k.localName)) collect(k); } };
     collect(el);
+    // (no wider than Word's 63 columns, whatever a repeat count says; a table saved here, which
+    // sets out each of its columns, as wide as it was made)
+    const MAX_COLS = this.own ? Math.max(WORD_MAX_COLS, colEls.length) : WORD_MAX_COLS;
     for (const c of colEls) {
       const name = attr(c, 'table', 'style-name');
       const w = points(name ? this.columnWidths.get(name) : null);
@@ -356,7 +364,8 @@ class OdtReader {
       if (rows.length >= MAX_ROWS) break;
       const row: TableCell[] = [];
       for (const c of kids(r.el)) {
-        if (row.length >= MAX_COLS) break;
+        // (cells past the last column left out: said so when they hold anything)
+        if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(WIDE_TABLE_NOTE); continue; }
         const times = Math.min(repeat(c, 'columns'), MAX_COLS - row.length);
         if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); continue; }
         if (c.localName !== 'table-cell') continue;

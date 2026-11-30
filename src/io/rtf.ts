@@ -14,7 +14,7 @@ import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
-import { coveringCell } from '../table';
+import { coveringCell, WIDE_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { listMarkers } from '../text/paragraphs';
 import { dataUrl, fromDataUrl } from '../render/images';
 
@@ -126,7 +126,12 @@ class RtfReader {
   private rowMerges: { across?: 'first' | 'more'; down?: 'first' | 'more' }[][] = [];
   private cell: { runs: TextRun[]; paras: ParaStyle[] } = { runs: [], paras: [] };
 
-  constructor(private src: string) {}
+  /** Saved here (writeRtf names this program as the file's generator): its tables as wide as they were made. */
+  private own: boolean;
+
+  constructor(private src: string) {
+    this.own = src.includes('{\\*\\generator Chemweave;}');
+  }
 
   read(): { doc: DocText; warnings: string[] } {
     const s = this.src;
@@ -462,8 +467,12 @@ class RtfReader {
 
   private flushTable(): void {
     if (!this.rows.length) return;
-    // (no wider than Word's 63 columns: every row is filled out to the widest, so one damaged row can't make every row huge)
-    const n = Math.min(63, Math.max(maxOf(this.rows.map((r) => r.length)), this.tableCols.length));
+    // (no wider than Word's 63 columns: every row is filled out to the widest, so one damaged row can't
+    // make every row huge; a table saved here as wide as its columns, each set out in the file)
+    const most = this.own ? Math.max(WORD_MAX_COLS, this.tableCols.length) : WORD_MAX_COLS;
+    const widest = Math.max(maxOf(this.rows.map((r) => r.length)), this.tableCols.length);
+    if (widest > most) this.warnings.add(WIDE_TABLE_NOTE);
+    const n = Math.min(most, widest);
     const cols = Array.from({ length: n }, (_, i) => this.tableCols[i] ?? 72);
     const rows = this.rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] }));
     mergeCells(rows, this.rowMerges);

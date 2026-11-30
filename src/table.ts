@@ -40,6 +40,15 @@ export interface TableLayout {
 export type TablePart = { r: number; c: number } | 'title' | 'notes';
 
 /** Room round the text of a cell, as fractions of the text size. */
+/**
+ * The most columns Word's tables have: a table from another program's file is held to it, as every
+ * row is filled out to the widest and one damaged row could otherwise make every row huge. A table
+ * made here has no such limit, and opens again as wide as its file says it was made.
+ */
+export const WORD_MAX_COLS = 63;
+/** Said when a table from another program's file was cut to Word's 63 columns. */
+export const WIDE_TABLE_NOTE = 'Tables wider than 63 columns were cut to their first 63 columns.';
+
 export const PAD_X = 0.4;
 export const PAD_Y = 0.25;
 /** Space between the title or the footnotes and the rules. */

@@ -16,6 +16,7 @@ import { readDoc } from '../src/io/doc-binary';
 import { makeDoc } from './doc-binary-maker';
 import * as rt from '../src/richtext';
 import { rgbaToPng } from '../src/render/emf-read';
+import { emptyTable } from '../src/table';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
@@ -38,6 +39,11 @@ function wordFile(body: string, styles?: string, extra: Record<string, string> =
   return zipSync(files);
 }
 
+/** The target of the document's relationship `rid`, read from its relationships part (OPC, ECMA-376 Part 2, 9.3). */
+const targetOf = (files: Record<string, Uint8Array>, rid: string): string => {
+  const rels = new DOMParser().parseFromString(strFromU8(files['word/_rels/document.xml.rels']), 'application/xml');
+  return Array.from(rels.getElementsByTagName('Relationship')).find((r) => r.getAttribute('Id') === rid)!.getAttribute('Target')!;
+};
 const tableOf = (d: DocText): TableData => Object.values(d.objects).find((o) => o.kind === 'table')!.table as TableData;
 const wellFormed = (x: string) => !new DOMParser().parseFromString(x, 'application/xml').getElementsByTagName('parsererror').length;
 const cell = (t: string) => `<w:tc><w:tcPr><w:tcW w:w="2880" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`;
@@ -105,7 +111,7 @@ describe('#223 a structure\'s picture replaced in Word', () => {
     const p = unzipSync(await writeDocx(doc, pngOnly));
     const x = strFromU8(p['word/document.xml']);
     const rid = /<a:blip r:embed="([^"]+)"/.exec(x)![1];
-    const path = 'word/' + new RegExp(`Id="${rid}"[^>]*Target="([^"]+)"`).exec(strFromU8(p['word/_rels/document.xml.rels']))![1];
+    const path = 'word/' + targetOf(p, rid);
     const { doc: back } = await readDocx(zipSync({ ...p, [path]: PNG2 }));
     expect(Object.values(back.objects).map((o) => o.kind)).toEqual(['picture']);
   });
@@ -132,7 +138,7 @@ describe('#223 a structure\'s picture replaced in Word', () => {
     const pngOnly: DocxDeps = { async picture() { return { png: picture(160, 80, LEFT), w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
     const p = unzipSync(await writeDocx(doc, pngOnly));
     const rid = /<a:blip r:embed="([^"]+)"/.exec(strFromU8(p['word/document.xml']))![1];
-    const path = 'word/' + new RegExp(`Id="${rid}"[^>]*Target="([^"]+)"`).exec(strFromU8(p['word/_rels/document.xml.rels']))![1];
+    const path = 'word/' + targetOf(p, rid);
     return { p, path };
   };
   const kinds = async (files: Record<string, Uint8Array>) => Object.values((await readDocx(zipSync(files))).doc.objects).map((o) => o.kind);
@@ -310,8 +316,41 @@ describe('#222 OpenDocument tables: repeated cells and rows', () => {
   it('holds a huge repeat to a table\'s size, not a million cells', () => {
     const t = `<table:table-row>${c('a')}<table:table-cell table:number-columns-repeated="16384"/></table:table-row><table:table-row table:number-rows-repeated="1048576">${c('')}</table:table-row>`;
     const tab = tableOf(readOdt(odt(t)).doc);
-    expect(tab.cols.length).toBeLessThanOrEqual(64);
+    expect(tab.cols.length).toBeLessThanOrEqual(63);
     expect(tab.rows.length).toBeLessThanOrEqual(5000);
+  });
+});
+
+describe('#222 a table made here wider than Word\'s 63 columns opens whole again', () => {
+  // Word's own tables have at most 63 columns, the limit a table from another program's file is held
+  // to; a table made here has no such limit, and its file says how wide it is
+  const wide = (): DocText => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const table = emptyTable(2, 70, 10);
+    table.rows[0][0].runs = [{ text: 'first' }];
+    table.rows[0][69].runs = [{ text: 'last' }];
+    return { ...d, runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'table', table } } };
+  };
+  const check = (got: { doc: DocText; warnings: string[] }) => {
+    const t = tableOf(got.doc);
+    expect(t.cols).toHaveLength(70);
+    expect(rt.plainText(t.rows[0][69].runs)).toBe('last');
+    expect(got.warnings.join(' ')).not.toMatch(/63 columns/);
+  };
+
+  it('Word', async () => check(await readDocx(await writeDocx(wide(), deps))));
+  it('RTF', async () => check(readRtf(await writeRtf(wide(), {}))));
+  it('OpenDocument', async () => check(readOdt(await writeOdt(wide(), {}))));
+
+  it('says so when a table from another program\'s Word file is cut to 63 columns', async () => {
+    const grid = `<w:tblGrid>${'<w:gridCol w:w="100"/>'.repeat(70)}</w:tblGrid>`;
+    const { doc, warnings } = await readDocx(wordFile(`<w:tbl><w:tblPr/>${grid}<w:tr>${cell('a').repeat(70)}</w:tr></w:tbl><w:p/>`));
+    expect(tableOf(doc).cols).toHaveLength(63);
+    expect(warnings.join(' ')).toMatch(/63 columns/);
+    const r = readRtf(strToU8(`{\\rtf1\\ansi\\trowd\\intbl ${'x\\cell '.repeat(70)}\\row\\pard}`));
+    expect(tableOf(r.doc).cols).toHaveLength(63);
+    expect(r.warnings.join(' ')).toMatch(/63 columns/);
   });
 });
 

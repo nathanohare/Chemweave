@@ -45,7 +45,7 @@ import {
 import { linkedHf } from '../document/sections';
 import { parseFieldInstr, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
-import { coveringCell, layoutTable } from '../table';
+import { coveringCell, layoutTable, WIDE_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
@@ -281,8 +281,8 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
   return out;
 }
 const round = (v: number, k = 100) => Math.round(v * k) / k;
-/** A table's gridSpan or gridBefore: Word allows 63 columns, so a damaged count is held to that. */
-const gridCount = (v: string | null, least: number): number => Math.min(63, Math.max(least, Math.trunc(Number(v ?? least)) || least));
+/** A table's gridSpan or gridBefore: Word allows 63 columns (`most`: a table made here, as wide as it was made), so a damaged count is held to that. */
+const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): number => Math.min(most, Math.max(least, Math.trunc(Number(v ?? least)) || least));
 
 class DocxReader {
   private pkg: PackageReader;
@@ -3128,6 +3128,9 @@ class DocxReader {
     if (!(ourId !== null && this.model?.tables?.[ourId])) { this.textTable(tbl); return; }
     const rows = this.rowsOf(tbl);
     let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
+    // (made here: as wide as it was made, past Word's 63 columns too)
+    const madeCols = this.model.tables[ourId].table?.cols?.length;
+    const most = Math.max(WORD_MAX_COLS, typeof madeCols === 'number' && Number.isSafeInteger(madeCols) ? madeCols : 0);
     // the cells, each with how many grid columns it spans
     type Cell = { cell: TableCell; span: number; vmerge: boolean; borders: Element | null; fill?: string };
     const grid: Cell[][] = [];
@@ -3137,11 +3140,11 @@ class DocxReader {
       if (counting && kid(trPr, 'tblHeader') && this.on(kid(trPr, 'tblHeader'))) head++;
       else counting = false;
       const row: Cell[] = [];
-      const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0);
+      const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0, most);
       for (let i = 0; i < before; i++) row.push({ cell: { runs: [] }, span: 1, vmerge: false, borders: null });
       for (const tc of this.cellsOf(tr)) {
         const tcPr = kid(tc, 'tcPr');
-        const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1);
+        const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
         if (vmerge) this.warn('vmerge');
@@ -3150,9 +3153,11 @@ class DocxReader {
       }
       grid.push(row);
     }
-    // (no wider than Word's 63 columns, whatever a damaged or sparse file says: every row is filled out to it)
-    const width = Math.min(63, Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0)))));
-    if (cols.length > 63) cols = cols.slice(0, 63);
+    // (no wider than it was made, whatever a damaged or sparse file says: every row is filled out to it)
+    const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
+    const width = Math.min(most, widest);
+    if (widest > most) this.warnings.add(WIDE_TABLE_NOTE);
+    if (cols.length > most) cols = cols.slice(0, most);
     if (cols.length < width) {
       // no grid given: the first row's cell widths
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
@@ -3320,6 +3325,9 @@ class DocxReader {
     const tblPr = kid(tbl, 'tblPr');
     const rows = this.rowsOf(tbl);
     let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
+    // (Word's tables have at most 63 columns; one saved here, whose file has this program's own part,
+    // as wide as its grid, which sets out each of its columns)
+    const most = this.model ? Math.max(WORD_MAX_COLS, cols.length) : WORD_MAX_COLS;
     type Cell = { cell: TableCell; span: number; borders: Element | null; vm: 'restart' | 'continue' | null };
     const grid: Cell[][] = [];
     // heading rows: Repeat Header Rows on, or off as this program writes heading rows that don't repeat
@@ -3344,11 +3352,11 @@ class DocxReader {
         if (counting && th && this.on(th)) head++;
         else counting = false;
         const row: Cell[] = [];
-        const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0);
+        const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0, most);
         for (let i = 0; i < before; i++) row.push({ cell: { runs: [] }, span: 1, borders: null, vm: null });
         for (const tc of this.cellsOf(tr)) {
           const tcPr = kid(tc, 'tcPr');
-          const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1);
+          const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
           // merged down a column: the first cell starts it, the ones under it carry it on
           const vmEl = kid(tcPr, 'vMerge');
           const vm = !vmEl ? null : this.a(vmEl) === 'restart' ? 'restart' : 'continue';
@@ -3364,9 +3372,11 @@ class DocxReader {
         grid.push(row);
       }
     } finally { this.inCell = was; }
-    // (no wider than Word's 63 columns, whatever a damaged or sparse file says: every row is filled out to it)
-    const width = Math.min(63, Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0)))));
-    if (cols.length > 63) cols = cols.slice(0, 63);
+    // (no wider than that, whatever a damaged or sparse file says: every row is filled out to it)
+    const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
+    const width = Math.min(most, widest);
+    if (widest > most) this.warnings.add(WIDE_TABLE_NOTE);
+    if (cols.length > most) cols = cols.slice(0, most);
     if (cols.length < width) {
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
       cols = Array.from({ length: width }, (_, i) => cols[i] ?? first[i] ?? 72);
