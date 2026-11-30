@@ -2,7 +2,7 @@
 // 3-D and partly read files, SD records with odd titles and names, salts drawn together, structures
 // too long for the engine, pictures in PDF and EMF files, paging through SD files, SMILES with
 // extras, empty files, PNG fonts and sizes, and the other small findings of issues #125, #170 to
-// #176, #286, #287, #294, #295, #303, #305 to #307.
+// #176, #286, #287, #294, #295, #303, #306, #307.
 //
 // Chemistry values are from outside sources: sodium chloride is [Na+].[Cl-] (PubChem CID 5234),
 // ethanol CCO (PubChem CID 702); an alkane of n carbons is CnH(2n+2) (any organic chemistry text),
@@ -19,6 +19,7 @@ import { readDrawings, writeDrawing, writeAll, structures, drawingOfMany, readSt
 import { convertFile } from '../src/cli/files';
 import { answer } from '../src/cli/mcp';
 import { run } from '../src/cli/main';
+import { EngineBrokeError } from '../src/cli/engine';
 import { fitFonts, cliMeasure } from '../src/cli/png-fonts';
 import { recordPicture } from '../src/render/picture';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -46,6 +47,13 @@ function molfile(title: string, atoms: [number, number, number, string][], bonds
     'M  END', ''].join('\n');
 }
 
+// (SMILES reading can be made to fail with an error of the test's choosing, for the engine that broke)
+const engineFails = vi.hoisted(() => ({ error: null as Error | null }));
+vi.mock('../src/cli/engine', async (original) => {
+  const real = await original<typeof import('../src/cli/engine')>();
+  return { ...real, smilesToMol: (smiles: string) => (engineFails.error ? Promise.reject(engineFails.error) : real.smilesToMol(smiles)) };
+});
+
 const METHANOL = (title: string) => molfile(title, [[0, 0, 0, 'C'], [1.4, 0, 0, 'O']], [[1, 2, 1]]);
 
 describe('names OPSIN does not know (#125)', () => {
@@ -54,12 +62,12 @@ describe('names OPSIN does not know (#125)', () => {
     expect(r.result.isError).toBe(true);
     const t: string = r.result.content[0].text;
     expect(t).toContain('"strychnine" is not SMILES');
-    expect(t).toContain('OPSIN could not read it as a systematic name');
+    expect(t).toContain('the name reader could not read it as a systematic name');
     expect(t).toMatch(/give a SMILES/);
     // (OPSIN's own text pasted in, with its double space and the cut-off "strychn")
     expect(t).not.toMatch(/uninterpretable|strychn\)|\s\s/);
     const other = await call(2, 'structure_info', { structure: '2-(', kind: 'name' });
-    expect(other.result.content[0].text).toMatch(/OPSIN could not read "2-\(" as a systematic name \(Unmatched opening bracket/);
+    expect(other.result.content[0].text).toMatch(/The name reader could not read "2-\(" as a systematic name \(Unmatched opening bracket/);
   });
 
   it('says so in the tool descriptions, the server\'s instructions and --help', async () => {
@@ -105,6 +113,7 @@ describe('3-D molfiles (#170)', () => {
 
   it('leaves a flat molfile as it is', async () => {
     const { drawings } = await readDrawings('x.mol', bytes(METHANOL('methanol')));
+    // (methanol is CH4O: PubChem CID 887, molecular formula)
     expect((await structures(drawings[0]))[0].formula).toBe('CH4O');
   });
 });
@@ -325,9 +334,24 @@ describe('PNG fonts (#287, #294, #295, #307)', () => {
       const p = recordPicture(doc, 0, undefined, measure)!;
       return p.box.x2 - p.box.x1;
     };
-    // (10 letters of 0.6 em at 12 points: 72 points; Arial's i is 0.222 em, 27 points)
+    // (10 letters of 0.6 em at 12 points: 72 points; Arial's i is 0.222 em, 27 points: 455 of 2048 em units in Arial's
+    // advance widths, and 222 of 1000 in the Adobe Helvetica metrics Arial matches)
     expect(wide(cliMeasure)).toBeGreaterThan(71);
     expect(wide()).toBeLessThan(40);
+  });
+
+  it('measures the text in the fonts it is drawn in for SVG, EMF and PDF files too, not with Arial\'s widths', async () => {
+    const doc = new Doc();
+    doc.bulk(() => { doc.addCaption({ x: 10, y: 30, runs: [{ text: 'iiiiiiiiii', size: 12, font: 'Courier New' }], justify: 'left' }); });
+    const d: Drawing = { name: 'courier', doc };
+    // (10 letters of 0.6 em at 12 points are 72 points wide; with Arial's i, 27)
+    const svg = (await writeDrawing(d, 'svg')).data as string;
+    expect(Number(/width="([\d.]+)pt"/.exec(svg)![1])).toBeGreaterThan(71);
+    const pdf = Buffer.from((await writeDrawing(d, 'pdf')).data as Uint8Array).toString('latin1');
+    expect(Number(/MediaBox \[0 0 ([\d.]+) /.exec(pdf)![1])).toBeGreaterThan(71);
+    // (an EMF header's bounds, from byte 8, are in tenths of a millimeter here: 72 points are 254; Arial's i would give about 100)
+    const emf = Buffer.from((await writeDrawing(d, 'emf')).data as Uint8Array);
+    expect(emf.readInt32LE(16)).toBeGreaterThan(250);
   });
 
   it('puts a drawing that is all white on a dark picture for the assistant, not white', async () => {
@@ -350,9 +374,35 @@ describe('PNG fonts (#287, #294, #295, #307)', () => {
   });
 });
 
+describe('an engine that broke while reading a SMILES', () => {
+  it('says to try again, not that the SMILES is not SMILES and not a name either', async () => {
+    try {
+      engineFails.error = new EngineBrokeError();
+      await expect(readStructureText('CCO')).rejects.toThrow(/chemistry engine broke.*try again/);
+      await expect(readStructureText('CCO', 'smiles')).rejects.toThrow(/chemistry engine broke.*try again/);
+      // (the engine's trap too, as it comes before it is dropped)
+      engineFails.error = new WebAssembly.RuntimeError('unreachable');
+      await expect(readStructureText('CCO')).rejects.toThrow(/unreachable/);
+      // (any other failure to read it still lets a name be tried)
+      engineFails.error = new Error('could not parse');
+      await expect(readStructureText('CCO', 'smiles')).rejects.toThrow(/could not be read/);
+    } finally { engineFails.error = null; }
+    expect((await readStructureText('CCO')).smiles).toBe('CCO');
+  });
+});
+
+describe('file names with a backslash (#295)', () => {
+  it.skipIf(process.platform === 'win32')('keeps a backslash in a file name on Linux and Mac, as the app does', async () => {
+    const { drawings } = await readDrawings('/home/jdoe/run\\sample.mol', bytes(METHANOL('')));
+    expect(drawings[0].name).toBe('run\\sample');
+  });
+});
+
 describe('names of substituents (#295)', () => {
   it('draws a point of attachment where a substituent\'s name has one', async () => {
     // (4-methoxyphenyl: OPSIN reads a substituent name as a structure with a * where it attaches)
+    // (a substituent group has one free valence, so one point of attachment: IUPAC Recommendations 2013, P-29.2, "phenyl" and
+    // the prefixes made from it by substitution)
     const r = await readStructureText('4-methoxyphenyl');
     expect(r.attach.length).toBe(1);
     const d = await drawingOfMany([{ text: '4-methoxyphenyl', kind: 'name' }]);

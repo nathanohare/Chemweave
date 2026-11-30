@@ -17,7 +17,8 @@ import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles } from '../chem/reaction-io';
 import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
-import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask } from './engine';
+import { basename } from 'node:path';
+import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -59,7 +60,8 @@ export const OUT_FORMATS: { format: OutFormat; about: string }[] = [
 export const IN_EXTENSIONS = ['cdxml', 'cdx', 'mol', 'mdl', 'sdf', 'sd', 'smi', 'smiles', 'rxn', 'mrv', 'ket', 'cml', 'json'];
 
 const extensionOf = (file: string) => /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
-const stemOf = (file: string) => (file.split(/[\\/]/).pop() ?? file).replace(/\.[^.]+$/, '');
+// (node's basename: a backslash is part of a file's name on Linux and Mac, as src/io/files.ts baseName has it)
+const stemOf = (file: string) => basename(file).replace(/\.[^.]+$/, '');
 
 export function isOutFormat(f: string): f is OutFormat {
   return OUT_FORMATS.some((o) => o.format === f);
@@ -193,18 +195,19 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
   if (!t) throw new Error('An empty SMILES or name was given.');
   // (a CXSMILES is SMILES, a space and its |…| extras)
   if (kind === 'smiles' || (kind !== 'name' && (!/\s/.test(t) || cxSmiles(t)))) {
-    const mb = await smilesToMol(t).catch(() => null);
+    // (only a SMILES the engine can't read falls through; an engine that broke is told, so a valid SMILES isn't taken for a name)
+    const mb = await smilesToMol(t).catch((e) => { if (e instanceof EngineBrokeError || e instanceof WebAssembly.RuntimeError) throw e; return null; });
     if (mb) return { molblock: mb, smiles: t, warnings: [], attach: [] };
     if (kind === 'smiles') throw new Error(`The SMILES "${t}" could not be read (check valences, ring closures and brackets).`);
   }
   const r = parseReply(await parseName(cleanName(t)));
   if (!r.ok) {
     const why = nameReason(r.message);
-    if (kind === 'name') throw new Error(`OPSIN could not read "${t}" as a systematic name${why}. ${NAME_NOTE}`);
+    if (kind === 'name') throw new Error(`The name reader could not read "${t}" as a systematic name${why}. ${NAME_NOTE}`);
     // (one word that looks like SMILES was most likely meant as SMILES: say what to check there first)
     throw new Error(SMILES_LIKE.test(t)
-      ? `"${t}" is not SMILES (check valences, ring closures and brackets), and OPSIN could not read it as a systematic name${why}. ${NAME_NOTE}`
-      : `"${t}" is not SMILES, and OPSIN could not read it as a systematic name${why}. ${NAME_NOTE}`);
+      ? `"${t}" is not SMILES (check valences, ring closures and brackets), and the name reader could not read it as a systematic name${why}. ${NAME_NOTE}`
+      : `"${t}" is not SMILES, and the name reader could not read it as a systematic name${why}. ${NAME_NOTE}`);
   }
   const mb = await smilesToMol(r.smiles);
   if (!mb) throw new Error(`The name "${t}" was read as ${r.smiles}, which could not be laid out.`);
@@ -360,9 +363,9 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
   installDom();
   const doc = d.doc;
   const chem = (w: { text: string; unknown: string[]; notes?: string[] }): Written => ({ data: w.text, notes: [...unknownNote(w.unknown), ...(w.notes ?? [])] });
-  // (PNG pictures measure text in the fonts they are drawn in: png-fonts.ts)
-  const picture = (measure?: typeof cliMeasure) => {
-    const p = recordPicture(doc, 4, undefined, measure);
+  // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)
+  const picture = () => {
+    const p = recordPicture(doc, 4, undefined, cliMeasure);
     if (!p) throw new Error(`${d.name}: the drawing is empty.`);
     return p;
   };
@@ -390,7 +393,7 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
     case 'svg': return { data: pictureSvg(picture()), notes: [] };
     case 'png': {
       const want = png.dpi ?? 300;
-      const r = await picturePng(picture(cliMeasure), png);
+      const r = await picturePng(picture(), png);
       // (a dpi with decimals is made to the nearest whole one: that is not "too big")
       return { data: r.png, notes: [...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
     }

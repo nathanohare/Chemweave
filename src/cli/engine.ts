@@ -35,8 +35,14 @@ export function loadRDKit(): Promise<any> {
  */
 function dropIfBroken(RDKit: any, trapped = false): boolean {
   if (!trapped && engineWorks(RDKit)) return false;
-  if (loaded === RDKit || !loaded) { rdkit = null; loaded = null; }
+  // (only the module this caller used is dropped: a caller that was slow to find it broken must not drop one loaded since)
+  if (loaded === RDKit) { rdkit = null; loaded = null; }
   return true;
+}
+
+/** The engine broke while answering and has been dropped: the same request can be tried again. */
+export class EngineBrokeError extends Error {
+  constructor() { super('The chemistry engine broke while working on this; try again.'); this.name = 'EngineBrokeError'; }
 }
 
 let nextId = 1;
@@ -50,7 +56,7 @@ export async function ask<T extends ChemResponse['type']>(m: Omit<Extract<ChemRe
     dropIfBroken(RDKit, e instanceof WebAssembly.RuntimeError);
     throw e;
   }
-  if (dropIfBroken(RDKit)) throw new Error('The chemistry engine broke while working on this; try again.');
+  if (dropIfBroken(RDKit)) throw new EngineBrokeError();
   if (answer.type === 'error') throw new Error(answer.message);
   return answer as Extract<ChemResponse, { type: T }>;
 }
@@ -100,7 +106,9 @@ let opsinReady = false;
 export async function parseName(name: string): Promise<string> {
   const opsin = await import('../vendor/opsin/opsin.js');
   if (!opsinReady) {
-    const err = opsin.load(new Int8Array(gunzipSync(new Uint8Array(readFileSync(publicFile('opsin/opsin-data.dat')))).buffer));
+    // (the unzipped bytes may sit inside a larger buffer: only their own part is given)
+    const u8 = gunzipSync(new Uint8Array(readFileSync(publicFile('opsin/opsin-data.dat'))));
+    const err = opsin.load(new Int8Array(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength)));
     if (err) throw new Error('The name reader failed to start: ' + err);
     opsinReady = true;
   }

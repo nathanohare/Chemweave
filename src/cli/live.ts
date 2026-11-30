@@ -92,7 +92,8 @@ export async function callApp(call: Record<string, unknown>, file = liveFile()):
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       // (the link was restarted since the file was read: its new port is in the file, read once more; still refused, it is off)
-      if (code === 'ECONNREFUSED') { if (attempt === 0) continue; throw new Error(NOT_ON); }
+      // (a moment first: the app writes the new file as it restarts, and the file may still be the old one)
+      if (code === 'ECONNREFUSED') { if (attempt === 0) { await new Promise((r) => setTimeout(r, 150)); continue; } throw new Error(NOT_ON); }
       if (code === 'ECONNRESET' || code === 'EPIPE') throw new Error('Chemweave closed the connection before answering: it may have just closed, or turned the live link off. Try again.');
       if ((e as Error).message === 'timed out') throw new Error('Chemweave didn\'t answer in time. It may be asking the person whether to allow this assistant: ask them to look at the Chemweave window.');
       throw e;

@@ -89,7 +89,8 @@ export interface LiveWindowState {
   paused: boolean;
 }
 
-const SLIDE_VIEW_NAMES = { outline: 'Outline View', sorter: 'Slide Sorter', notes: 'Notes Page' } as const;
+// (Outline View is not here: the slide stays editable beside the outline, so a change can go onto it)
+const SLIDE_VIEW_NAMES = { sorter: 'Slide Sorter', notes: 'Notes Page' } as const;
 
 /**
  * Why nothing can be added to a document or a drawing now, whatever it is (a slide show, a window
@@ -108,10 +109,20 @@ export function drawingBusy(s: LiveWindowState): string | null {
   const why = windowBusy(s);
   if (why) return why;
   if (s.masterView) return 'Chemweave is showing the Slide Master, not a slide: a change would go onto the layouts. Ask the person to choose Close Master View, then try again.';
-  if (s.slideView !== 'normal') return `Chemweave is showing slides in ${SLIDE_VIEW_NAMES[s.slideView]}, not one slide to draw on. Ask the person to switch to Normal view, then try again.`;
+  if (s.slideView === 'sorter' || s.slideView === 'notes') return `Chemweave is showing slides in ${SLIDE_VIEW_NAMES[s.slideView]}, not one slide to draw on. Ask the person to switch to Normal view, then try again.`;
   if (s.editing) return 'The person is in the middle of an edit in Chemweave (dragging or typing). Try again in a moment.';
   if (s.paused) return 'The drawing in front is not taking changes now (the keys are with another part of the window). Try again in a moment.';
   return null;
+}
+
+/**
+ * Why nothing can be added to the tab in front now, or null. The kind of tab comes first: a
+ * Document, Spreadsheet or SI tab in front always has the drawing paused, and "not taking
+ * changes" would then hide the real reason (drawings go only on a Canvas, a slide or a Design page).
+ */
+export function frontProblem(tab: { name: string; kind: string; drawable: boolean }, s: LiveWindowState): string | null {
+  if (!tab.drawable) return `The tab in front, "${tab.name}", is a ${tab.kind}: drawings can be added only to a Canvas, a slide or a Design page. Ask the person to bring one to the front.`;
+  return drawingBusy(s);
 }
 
 /**

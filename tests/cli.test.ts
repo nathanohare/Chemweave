@@ -45,7 +45,7 @@ describe('structures from SMILES and names', () => {
   });
 
   it('says why text that is neither SMILES nor a name could not be read', async () => {
-    await expect(drawingOfMany([{ text: 'notachemical' }])).rejects.toThrow(/is not SMILES.*OPSIN could not read it as a systematic name/);
+    await expect(drawingOfMany([{ text: 'notachemical' }])).rejects.toThrow(/is not SMILES.*the name reader could not read it as a systematic name/);
     await expect(drawingOfMany([{ text: 'C1CC', kind: 'smiles' }])).rejects.toThrow(/SMILES/);
   });
 

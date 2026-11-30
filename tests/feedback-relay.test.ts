@@ -100,6 +100,18 @@ describe('the relay', () => {
     expect((await post({ title: 'x' })).status).toBe(200);
     expect((await post({ title: 'x' })).status).toBe(200);
   });
+  it('turns away a long malformed picture with a 400 at once (no slow pattern, no stack overflow), and an over-long one by its size first', async () => {
+    // (4,000,000 characters is 3,000,000 bytes: within the limit, so it is the shape that is refused; the "=" in the middle must not match)
+    const long = 'A'.repeat(1_999_999) + '=' + 'A'.repeat(2_000_000);
+    const started = Date.now();
+    const res = await post({ title: 'x', visibility: 'public', picture: { type: 'image/png', data: long } });
+    expect(res.status).toBe(400);
+    expect(check({ title: 'x', picture: { type: 'image/png', data: 'A'.repeat(4_000_000 - 1) + '!' } })).toBe('The picture couldn’t be read.');
+    // (over the limit: the size is said, whatever the text is)
+    expect(check({ title: 'x', picture: { type: 'image/png', data: '!'.repeat(4_100_000) } })).toBe('The picture is too large (3 MB at most).');
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(calls).toEqual([]);
+  });
 });
 
 describe('relay set-up problems', () => {

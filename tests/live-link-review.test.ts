@@ -7,7 +7,7 @@
 // Every drawing here is made in the test; the words are made up.
 
 import { describe, it, expect } from 'vitest';
-import { windowBusy, drawingBusy, prefsFromWindow, prefsAfterStart, type LiveWindowState } from '../src/live/link';
+import { windowBusy, drawingBusy, frontProblem, prefsFromWindow, prefsAfterStart, type LiveWindowState } from '../src/live/link';
 import { withoutHidden } from '../src/live/visible';
 import { Doc } from '../src/model';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -32,11 +32,11 @@ describe('live link: when the window is too busy for a change', () => {
     expect(drawingBusy({ ...calm, show: true })).toMatch(/slide show is running/);
   });
 
-  it('puts nothing on the Slide Master, in Slide Sorter, Outline View or Notes Page', () => {
+  it('puts nothing on the Slide Master, in Slide Sorter or Notes Page, but does in Outline View (the slide stays editable there)', () => {
     expect(drawingBusy({ ...calm, masterView: true })).toMatch(/Slide Master.*Close Master View/);
     expect(drawingBusy({ ...calm, slideView: 'sorter' })).toMatch(/Slide Sorter.*Normal view/);
-    expect(drawingBusy({ ...calm, slideView: 'outline' })).toMatch(/Outline View/);
     expect(drawingBusy({ ...calm, slideView: 'notes' })).toMatch(/Notes Page/);
+    expect(drawingBusy({ ...calm, slideView: 'outline' })).toBeNull();
     // (a document is not changed by what the slides' views are)
     expect(windowBusy(calm)).toBeNull();
   });
@@ -46,9 +46,19 @@ describe('live link: when the window is too busy for a change', () => {
     expect(drawingBusy({ ...calm, paused: true })).toMatch(/not taking changes/);
   });
 
+  it('says what kind of tab is in front before saying the drawing is busy (a Document, Spreadsheet or SI tab always has the drawing paused)', () => {
+    const doc = { name: 'Notes', kind: 'Document', drawable: false };
+    expect(frontProblem(doc, { ...calm, paused: true })).toMatch(/"Notes", is a Document: drawings can be added only to a Canvas.*bring one to the front/);
+    expect(frontProblem(doc, calm)).toMatch(/is a Document/);
+    const canvas = { name: 'Scheme', kind: 'Canvas', drawable: true };
+    expect(frontProblem(canvas, calm)).toBeNull();
+    expect(frontProblem(canvas, { ...calm, paused: true })).toMatch(/not taking changes/);
+    expect(frontProblem(canvas, { ...calm, slideView: 'outline' })).toBeNull();
+  });
+
   it('says it in plain words, with no names from inside the program', () => {
     const all: LiveWindowState[] = [{ ...calm, show: true }, { ...calm, windowOpen: true }, { ...calm, structureBeingDrawn: true }, { ...calm, masterView: true },
-      { ...calm, slideView: 'sorter' }, { ...calm, slideView: 'outline' }, { ...calm, slideView: 'notes' }, { ...calm, editing: true }, { ...calm, paused: true }];
+      { ...calm, slideView: 'sorter' }, { ...calm, slideView: 'notes' }, { ...calm, editing: true }, { ...calm, paused: true }];
     for (const s of all) {
       const why = drawingBusy(s)!;
       expect(why).toBeTruthy();

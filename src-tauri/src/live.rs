@@ -96,6 +96,14 @@ fn wake_old_listener() {
     }
 }
 
+/// Stop listening: the generation changes (an old listener stops at its next look) and the one
+/// waiting for a connection is woken. The link file is dealt with by the caller.
+fn turn_off() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    ON.store(false, Ordering::SeqCst);
+    wake_old_listener();
+}
+
 /// The file that tells the MCP server where the app listens.
 fn link_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     use tauri::Manager;
@@ -138,9 +146,7 @@ pub fn live_set(app: tauri::AppHandle, key: Option<String>) -> Result<Option<u16
     let file = link_file(&app)?;
     let Some(key) = key else {
         // (also run at start with the link off, so a file left by a crash is removed)
-        GENERATION.fetch_add(1, Ordering::SeqCst);
-        ON.store(false, Ordering::SeqCst);
-        wake_old_listener();
+        turn_off();
         let _ = std::fs::remove_file(&file);
         return Ok(None);
     };
@@ -153,8 +159,11 @@ pub fn live_set(app: tauri::AppHandle, key: Option<String>) -> Result<Option<u16
     // (the thread waits in accept; turning the link off or on again wakes it with a connection of
     // its own, wake_old_listener, and it stops)
     let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let written = write_private(&file, &serde_json::json!({ "port": port, "key": key, "pid": std::process::id() }).to_string());
+    // (the old listener is woken only after the new port is in the file, so a client that reads the
+    // file in between doesn't find a port that is about to close; and also when the file couldn't be written)
     wake_old_listener();
-    if let Err(e) = write_private(&file, &serde_json::json!({ "port": port, "key": key, "pid": std::process::id() }).to_string()) {
+    if let Err(e) = written {
         ON.store(false, Ordering::SeqCst);
         let _ = std::fs::remove_file(&file);
         return Err(e);
@@ -197,7 +206,10 @@ pub fn live_reply(id: u64, answer: String) {
 
 /// The link file is removed when the app ends, so the MCP server doesn't try a closed port.
 pub fn stop(app: &tauri::AppHandle) {
-    if ON.swap(false, Ordering::SeqCst) {
+    // (the listener is stopped as live_set does it, not left waiting until the app ends)
+    let was_on = ON.load(Ordering::SeqCst);
+    turn_off();
+    if was_on {
         if let Ok(f) = link_file(app) {
             let _ = std::fs::remove_file(f);
         }
@@ -424,8 +436,12 @@ mod tests {
         assert_eq!(OPEN.load(Ordering::SeqCst), 0);
     }
 
+    /// The tests that use the port and generation of the listener running now take turns.
+    static TAKE_TURNS: Mutex<()> = Mutex::new(());
+
     #[test]
     fn a_listener_waiting_for_a_connection_is_woken_to_stop() {
+        let _turn = TAKE_TURNS.lock().unwrap_or_else(|e| e.into_inner());
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         PORT.store(l.local_addr().unwrap().port(), Ordering::SeqCst);
         let waiting = std::thread::spawn(move || {
@@ -434,6 +450,25 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         wake_old_listener();
         waiting.join().unwrap();
+        assert_eq!(PORT.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn turning_the_link_off_wakes_the_listener_and_changes_the_generation() {
+        let _turn = TAKE_TURNS.lock().unwrap_or_else(|e| e.into_inner());
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        PORT.store(l.local_addr().unwrap().port(), Ordering::SeqCst);
+        ON.store(true, Ordering::SeqCst);
+        let before = GENERATION.load(Ordering::SeqCst);
+        let waiting = std::thread::spawn(move || {
+            let _ = l.accept();
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        turn_off();
+        // (the thread's accept returned, so it can see the new generation and stop)
+        waiting.join().unwrap();
+        assert!(GENERATION.load(Ordering::SeqCst) > before);
+        assert!(!ON.load(Ordering::SeqCst));
         assert_eq!(PORT.load(Ordering::SeqCst), 0);
     }
 }

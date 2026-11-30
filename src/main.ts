@@ -105,7 +105,7 @@ import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, type SaveHow } from './workspace';
-import { LiveLink, siTabProblem, drawingBusy, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
+import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { withoutHidden } from './live/visible';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText } from './keep/shared';
@@ -3604,11 +3604,10 @@ function liveWindowState(): LiveWindowState {
 /** The front tab, when what it shows can be added to; else why not. */
 function liveFront(): Tab {
   const t = ws.active;
-  // (never in the middle of something the person is doing: it would join their step of Undo, or land under a window)
-  const busy = drawingBusy(liveWindowState());
-  if (busy) throw new Error(busy);
-  if (t.mode === 'drawing' || t.mode === 'slides' || t.mode === 'design') return t;
-  throw new Error(`The tab in front, "${t.name}", is a ${MODE_NAMES[t.mode]}: drawings can be added only to a Canvas, a slide or a Design page. Ask the person to bring one to the front.`);
+  // (the kind of tab first; then never in the middle of something the person is doing: it would join their step of Undo, or land under a window)
+  const problem = frontProblem({ name: t.name, kind: MODE_NAMES[t.mode], drawable: t.mode === 'drawing' || t.mode === 'slides' || t.mode === 'design' }, liveWindowState());
+  if (problem) throw new Error(problem);
+  return t;
 }
 
 const liveHost: LiveHost = {
@@ -3747,7 +3746,7 @@ async function liveSettings(): Promise<void> {
     // (not kept as on, nor shown checked next time, when it didn't start)
     livePrefs = prefsAfterStart(livePrefs, problem);
     storeSettings();
-    flash(`${problem} Live Link was left off.`, 8000);
+    flash(`${problem.endsWith('.') ? problem : `${problem}.`} Live Link was left off.`, 8000);
   }
 }
 
@@ -15216,6 +15215,7 @@ function applySettings(s: Settings): void {
   aiPrefs = s.ai;
   showAssistantMenu();
   livePrefs = s.live;
+  // (a start-up that failed stays "on" in the settings, unlike the Live Link window: the cause may pass, such as the port being busy, so it is tried again at the next start)
   void liveLink.apply(livePrefs.on && !iPadApp).then((problem) => { if (problem) flash(problem, 8000); });
   docRead.convertChemDraw = s.convertChemDraw;
   officeStructures = { ...s.officeStructures };
