@@ -105,7 +105,7 @@ import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, type SaveHow } from './workspace';
-import { LiveLink, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost } from './live/link';
+import { LiveLink, siTabProblem, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost } from './live/link';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
@@ -3598,11 +3598,14 @@ function liveFront(): Tab {
 const liveHost: LiveHost = {
   prefs: () => livePrefs,
   savePrefs: (p) => { livePrefs = p; storeSettings(); },
-  tabs: (): LiveTab[] => ws.tabs.map((t, i) => ({ index: i + 1, name: t.name, kind: MODE_NAMES[t.mode], front: t === ws.active, unsaved: t.dirty, readable: !!liveDoc(t) })),
+  tabs: (): LiveTab[] => ws.tabs.map((t, i) => {
+    const readWith = t.si ? 'app_read_si' : liveDoc(t) ? 'app_read_drawing' : undefined;
+    return { index: i + 1, name: t.name, kind: MODE_NAMES[t.mode], front: t === ws.active, unsaved: t.dirty, readable: !!readWith, ...(readWith ? { readWith } : {}) };
+  }),
   read: async (which): Promise<LiveDrawing> => {
     const t = liveTab(which);
     const d = liveDoc(t);
-    if (!d) throw new Error(`"${t.name}" is a ${MODE_NAMES[t.mode]}${t === ws.active ? '' : ' in the background'}: only Canvas tabs, and the slide or page in front, can be read.`);
+    if (!d) throw new Error(`"${t.name}" is a ${MODE_NAMES[t.mode]}${t === ws.active ? '' : ' in the background'}: only Canvas tabs, and the slide or page in front, can be read${t.si ? '. Read an SI Project with app_read_si' : ''}.`);
     // (written before anything is awaited, while `d` still holds this tab's drawing)
     const cdxml = writeCdxml(d, { name: t.name, textMeasure: measureText });
     const mols = d === doc && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
@@ -3661,11 +3664,40 @@ const liveHost: LiveHost = {
     flash(`${who} changed the ${t.mode === 'document' ? 'document' : 'drawing'}. Ctrl+Z undoes it.`, 6000);
     return `Added the text in "${t.name}".`;
   },
-  ask: async (who, canRemember) => {
+  siRead: async (which, what) => {
+    const sis = ws.tabs.filter((x) => x.si);
+    const t = which !== null ? liveTab(which) : ws.active.si ? ws.active : sis.length === 1 ? sis[0] : null;
+    if (!t) throw new Error(sis.length ? `The tab in front isn't an SI Project: say which one to read ("tab"). SI Projects open: ${sis.map((x) => `${ws.tabs.indexOf(x) + 1}. ${x.name}`).join('; ')}.` : 'No SI Project is open in Chemweave.');
+    if (!t.si) throw new Error(`"${t.name}" is a ${MODE_NAMES[t.mode]}, not an SI Project${liveDoc(t) ? ': read it with app_read_drawing' : ''}.`);
+    const mode = await loadSiMode();
+    return { tab: t.name, front: t === ws.active, ...(await mode.liveRead(t, what)) };
+  },
+  siChange: async (op, args, who) => {
+    const problem = siTabProblem(args.tab, liveHost.tabs());
+    if (problem) throw new Error(problem);
+    const t = ws.active;
+    // (never in the middle of something the person is doing: SiMode also waits while they type on the page)
+    if (shows?.presenter.running) throw new Error('A slide show is running in Chemweave. Try again when it has ended.');
+    if (document.querySelector('dialog[open]')) throw new Error('Chemweave has a window open (the person may be answering a question or changing settings). Try again in a moment.');
+    const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who);
+    if (changed) flash(`${who} changed the SI project. Ctrl+Z undoes it.`, 6000);
+    return done;
+  },
+  ask: async (who, canRemember, stop) => {
     // (Don’t Allow is the button Enter picks, so a key pressed while typing elsewhere allows nothing)
     const labels = canRemember ? ['Allow This Time', 'Always Allow', 'Don’t Allow'] : ['Allow This Time', 'Don’t Allow'];
-    const i = await chooseButtons('Live Link', `A program on this computer that calls itself “${who}” wants to use Chemweave: to read your open drawings and add to the one in front. Each change it makes is one Undo step. Turn this off in Edit ▸ Settings ▸ Live Link.`, labels, labels.length - 1);
+    // (the assistant was told at once that this is waiting, and the person may be in its chat: the
+    // taskbar button flashes, or the Dock icon bounces, until they come to the window; it isn't
+    // brought in front, so keys typed elsewhere don't answer the question; nor during a slide show,
+    // when the presenter's or audience's window is in front and the audience can see the taskbar)
+    if (!document.hasFocus() && !shows?.presenter.running) {
+      void import('@tauri-apps/api/window').then(({ getCurrentWindow, UserAttentionType }) => getCurrentWindow().requestUserAttention(UserAttentionType.Critical)).catch(() => {});
+    }
+    const i = await chooseButtons('Live Link', `A program on this computer that calls itself “${who}” wants to use Chemweave: to read your open drawings and SI projects, and add to the one in front. Each change it makes is one Undo step. Turn this off in Edit ▸ Settings ▸ Live Link.`, labels, labels.length - 1, stop);
+    // (closed because the link was turned off: nothing is kept, and nothing said)
+    if (stop.aborted) return 'closed';
     const a = labels[i];
+    if (a === 'Allow This Time' || a === 'Always Allow') flash(`${who} may now use this window. Ask it to try again.`, 6000);
     return a === 'Allow This Time' ? 'once' : a === 'Always Allow' ? 'always' : i >= 0 ? 'deny' : 'closed';
   },
 };
@@ -3678,7 +3710,7 @@ async function liveSettings(): Promise<void> {
       help: 'For Claude Desktop or Claude Code with Chemweave\'s MCP server (see Command line and AI assistants in the user guide). Chemweave listens on this computer only, with a secret key that changes each time it starts, and asks the first time each assistant connects.' },
     ...(livePrefs.allowed.length ? [{ name: 'h', label: 'Always allowed (uncheck one to be asked again)', value: '', type: 'heading' as const }] : []),
     ...livePrefs.allowed.map((who, i) => ({ name: `allowed${i}`, label: who, type: 'checkbox' as const, value: 'true' })),
-  ], { ok: 'Save', note: 'An assistant can list your open tabs, read the drawing in any Canvas tab, and add structures, drawings and text to the tab in front, where you can see them. Each change is one Undo step. Assistants are known by the name they give, which Chemweave can\'t check.' });
+  ], { ok: 'Save', note: 'An assistant can list your open tabs, read the drawing in any Canvas tab and any SI project, add structures, drawings and text to the tab in front, and fill in an SI project in front, where you can see them. Each change is one Undo step. Assistants are known by the name they give, which Chemweave can\'t check.' });
   if (!r) return;
   livePrefs = { on: r.on === 'true', allowed: livePrefs.allowed.filter((_, i) => r[`allowed${i}`] === 'true') };
   storeSettings();

@@ -69,12 +69,30 @@ describe('the chart pane in a narrow window', () => {
     expect(last('#chart-pane.folded > .cpane-strip', 'writing-mode')?.decls.get('writing-mode')).toBe('horizontal-tb');
   });
 
-  it('with the Split pane on the right (body.split-flip) the pane is still put across the page, under it', () => {
-    // (the later `body.split-flip #work` rule brings back five columns, and #chart-pane's own `grid-area: cdata`
-    // would then put it in a narrow one: the pane is placed in the row below all of them instead)
-    const flip = rules.filter((r) => r.media === NARROW && r.selector === 'body.split-flip #chart-pane');
-    expect(flip.length).toBe(1);
-    expect(flip[0].decls.get('grid-area')).toBe('3 / 1 / 4 / -1');
+  it('with the Split pane on the right (body.split-flip) the pane is still under the page, in its own row', () => {
+    // (the narrow `body.split-flip #work` rule once came before the ordinary one, so the five side-by-side columns came
+    // back and the pane needed its own placement; now the narrow one wins and the pane keeps `grid-area: cdata`)
+    const last = (selector: string, prop: string) => rules.filter((r) => r.selector === selector && r.decls.has(prop) && (r.media === null || r.media === NARROW)).sort((a, b) => a.at - b.at).at(-1);
+    expect(last('body.split-flip #work', 'grid-template-columns')?.decls.get('grid-template-columns')).toBe('minmax(0, 1fr)');
+    expect(last('body.split-flip #work', 'grid-template-areas')?.decls.get('grid-template-areas')).toContain("'cdata'");
+    expect(rules.filter((r) => r.selector === 'body.split-flip #chart-pane' && r.decls.has('grid-area'))).toEqual([]);
+  });
+
+  it('with the Split pane open as well, both panes share the room under the page, so the page keeps some', () => {
+    // (each at 45% of the height left the page 0 px tall in a 700 x 800 window)
+    const heightOf = (selector: string) => rules.find((r) => r.media === NARROW && r.selector === selector && r.decls.has('height'))?.decls.get('height');
+    const split = heightOf('body:has(#chart-pane:not([hidden]):not(.folded)) #split-pane');
+    const chart = heightOf('body:has(#split-pane:not([hidden])) #chart-pane:not([hidden]):not(.folded)');
+    expect(split).toMatch(/^\d+vh$/);
+    expect(chart).toMatch(/^\d+vh$/);
+    expect(parseInt(split!) + parseInt(chart!)).toBeLessThanOrEqual(50);
+    // (and with the Slide Master panel, which is up to 32vh, the Split pane gives way too)
+    expect(parseInt(heightOf('body:has(#master-panel:not([hidden])) #split-pane') ?? '45')).toBeLessThanOrEqual(25);
+  });
+
+  it('low on height, the chart data and settings scroll together, so the settings never shrink to nothing', () => {
+    expect(rules.find((r) => r.media === NARROW && r.selector === '#chart-pane .cpane-body')?.decls.get('overflow-y')).toBe('auto');
+    expect(rules.find((r) => r.media === NARROW && r.selector === '#chart-pane .cpane-settings')?.decls.get('flex')).toBe('none');
   });
 
   it('the width grip, which only works sideways, is out of the way', () => {

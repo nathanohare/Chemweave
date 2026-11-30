@@ -165,6 +165,18 @@ export class JournalFolder implements SiFolder {
     if (await this.inner.exists(UNDO_HOLDING).catch(() => false)) await this.inner.removeTrash(UNDO_HOLDING);
   }
 
+  /**
+   * Take back the last step if it is the one named, leaving nothing to Redo: a change that failed
+   * part way (src/ui/si-mode.ts, an AI assistant's). Whether it was taken back.
+   */
+  async takeBack(label: string): Promise<boolean> {
+    if (this.history(false) !== label) return false;
+    const redos = this.redos.length;
+    if (await this.undo() !== label) return false;
+    if (this.redos.length > redos) { this.forget(this.redos.splice(redos)); this.onChange?.(); }
+    return true;
+  }
+
   /** Take back the last step; its name, or null with nothing to undo. */
   undo(): Promise<string | null> { return this.go(false); }
   redo(): Promise<string | null> { return this.go(true); }

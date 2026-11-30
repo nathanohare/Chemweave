@@ -124,6 +124,9 @@ export function clientName(info: unknown): string {
 /** One request to the open Chemweave window (src/cli/live.ts), saying which assistant sends it. */
 const app = (call: Record<string, unknown>) => callApp({ client: client || 'An AI assistant', ...call });
 
+/** A write tool's "tab", passed on when given (the app refuses it unless it is the SI Project in front). */
+const tabArg = (args: Record<string, unknown>): Record<string, unknown> => (typeof args.tab === 'string' || typeof args.tab === 'number' ? { tab: args.tab } : {});
+
 const TAB_PROP = { tab: { type: ['string', 'integer'], description: 'A tab\'s name, or its number from app_list_tabs; leave out for the tab in front.' } };
 
 /** A drawing as CDXML text, to send to the open window. */
@@ -132,7 +135,7 @@ async function cdxmlOf(d: Drawing): Promise<string> {
   return typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data);
 }
 
-const LIVE_NOTE = 'Needs the Chemweave desktop app open with Edit ▸ Settings ▸ Live Link on; the person is asked the first time.';
+const LIVE_NOTE = 'Needs the Chemweave desktop app open with Edit ▸ Settings ▸ Live Link on; the person is asked the first time. If the result says it is waiting for approval, nothing was done: pass that on to the person (they allow you in the Chemweave window), and try again once they say so.';
 
 /** How many drawings read_drawing describes when not told (a big SD file would fill the assistant's context). */
 const READ_LIMIT = 50;
@@ -270,7 +273,7 @@ const TOOLS: Tool[] = [
   {
     name: 'app_list_tabs',
     title: 'List the tabs open in Chemweave',
-    description: `The tabs open in the Chemweave window: each one's number, name, kind (Canvas, Presentation, Spreadsheet, Document, Design), whether it is in front, has unsaved changes, and can be read with app_read_drawing. ${LIVE_NOTE}`,
+    description: `The tabs open in the Chemweave window: each one's number, name, kind (Canvas, Presentation, Spreadsheet, Document, Design, SI Project), whether it is in front, has unsaved changes, and can be read ("readWith": app_read_drawing, or app_read_si for an SI Project). ${LIVE_NOTE}`,
     inputSchema: { type: 'object', properties: {} },
     async run() {
       return JSON.stringify((await app({ op: 'tabs' })).tabs ?? [], null, 1);
@@ -348,6 +351,102 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'app_read_si',
+    title: 'Read the SI Project open in Chemweave',
+    description: `Read an SI Project open in Chemweave (the one in front, or the only one open, unless "tab" is given), as its files keep it (the format in https://raw.githubusercontent.com/nathanohare/Chemweave/main/docs/guide/si-import-for-ai.md): its sections; its general procedures with their text; each compound's internal id, printed ID, name and fields (key, label, kind, value, whether required and filled, and its open flag); and the warnings the Warnings page lists. Give "compound" or "section" to read only one, or "brief" for the lists without the fields. While the project is open in Chemweave with Live Link on, read and change it with the app_ SI tools, never by editing its files. ${LIVE_NOTE}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...TAB_PROP,
+        compound: { type: ['string', 'integer'], description: 'Only this compound: its printed ID ("3a") or internal id ("c-5e6f7a8b").' },
+        section: { type: ['string', 'integer'], description: 'Only this section (its id or name) and its compounds.' },
+        brief: { type: 'boolean', description: 'Only the sections, general procedures, compounds (by ID, name and how complete) and warnings, without each field (default false).' },
+      },
+    },
+    async run(args) {
+      const tab = typeof args.tab === 'string' || typeof args.tab === 'number' ? args.tab : undefined;
+      const named = (v: unknown): string | undefined => (typeof v === 'string' || typeof v === 'number' ? String(v) : undefined);
+      const compound = named(args.compound), section = named(args.section);
+      const got = await app({ op: 'si-read', ...(tab !== undefined ? { tab } : {}), ...(compound !== undefined ? { compound } : {}), ...(section !== undefined ? { section } : {}), brief: args.brief === true });
+      return JSON.stringify(got, null, 1);
+    },
+  },
+  {
+    name: 'app_set_si_field',
+    title: 'Set a field of a compound in the open SI Project',
+    description: `Set one field of one compound in the SI Project in front in Chemweave, as one Undo step for the person. "value" is in the form compound.json keeps it (see app_read_si and the guide's Fields table): a parts field ("yield", "hrms", "mp"…) an object of its parts, each as text with the digits as printed ({"percent": "92", "mass": "28.4", "mass_unit": "mg"}; only the parts given change), or the text alone for a one-part field ("name", "physical_state"); a text field ("procedure", "notes", "si_text", a long-text custom field) its text in the project's markup ("procedure" may also be {"text", "gp", "values"}, "gp" a general procedure's name or id, or {"id", "name"} as app_read_si gives it); "hrms" may also set "species" and "formula" (its "reports" are files); "references" {"text", "refs"}; "nmr" a list of {"nucleus", "text"} (app_add_si_nmr adds reports instead); "structure" a V2000 molfile, a SMILES or a name. Files (spectra, additional files, stored files) can't be set. Text already in the field is never replaced unless "replace" is true: pass it only when the chemist agreed. An empty field, or a part still at its default, is filled without it. The value is checked as the page checks it (choices such as units, numbers, adducts, nuclei, mentions and citations that name something in the project; no [MISSING] markers in boxes: leave the box empty and use app_flag_si_field), spaces around a box's value are dropped, and a value with problems saves nothing and says why. Only the SI Project in front is changed, and not while the person is typing in it (try again in a moment). ${LIVE_NOTE}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tab: { type: ['string', 'integer'], description: 'The SI Project\'s tab (name, or number from app_list_tabs), to make sure it is the one in front; leave out for the tab in front.' },
+        compound: { type: 'string', description: 'The compound: its printed ID ("3a") or internal id ("c-5e6f7a8b").' },
+        field: { type: 'string', description: 'The field\'s key, such as "yield", "hrms", "physical_state" or "procedure". A field Chemweave has that the page lacks is added to it.' },
+        value: { type: ['string', 'object', 'array'], description: 'The value, in the form compound.json keeps it (strings, never numbers): an object for a field of several parts, not its JSON text.' },
+        replace: { type: 'boolean', description: 'Replace text already in the field (default false). Only when the chemist agreed.' },
+      },
+      required: ['compound', 'field', 'value'],
+    },
+    async run(args) {
+      let value = args.value;
+      let drawn = '';
+      // (a structure given as SMILES or a name: drawn here, as draw_structures draws it, and sent as a molfile)
+      if (args.field === 'structure' && typeof value === 'string' && value.trim() && !/V[23]000/.test(value)) {
+        const d = await drawingOfMany([{ text: value.trim() }], 'structure');
+        if (d.warnings.length) throw new Error(`The structure couldn't be read: ${d.warnings.join(' ')}`);
+        const w = await writeDrawing(d, 'mol');
+        value = typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data);
+        drawn = 'Its layout was made here from the SMILES or name, not drawn by the chemist: flag the structure [CHECK] unless they gave it so.';
+      }
+      const got = await app({ op: 'si-set-field', ...tabArg(args), compound: args.compound, field: args.field, value, replace: args.replace === true });
+      return [String(got.done ?? 'Done.'), drawn].filter(Boolean).join('\n');
+    },
+  },
+  {
+    name: 'app_add_si_nmr',
+    title: 'Add NMR peak reports to the open SI Project',
+    description: `Add NMR peak reports to compounds in the SI Project in front in Chemweave, as one Undo step for the person: to one compound ("compound" with "nucleus" and "text", or "reports"), or to many at once ("reports", each with its own "compound"). Each report's text is copied as it is, starting "1H NMR (400 MHz, CDCl3) δ …" (Chemweave formats it); "nucleus" is 1H, 13C, 19F, 31P, 11B, 15N, 29Si, 2H, 77Se, 119Sn or 195Pt (read from the text when left out). An empty report of that nucleus is filled first; otherwise a new report is added, and a report with text is only replaced with "replace": true, when the chemist agreed. Every report is checked first: one with a problem saves none. ${LIVE_NOTE}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tab: { type: ['string', 'integer'], description: 'The SI Project\'s tab (name, or number from app_list_tabs), to make sure it is the one in front; leave out for the tab in front.' },
+        compound: { type: 'string', description: 'The compound (printed ID or internal id), for one report or for every report in "reports" that names none.' },
+        nucleus: { type: 'string', description: 'For one report: its nucleus, such as "1H" or "13C".' },
+        text: { type: 'string', description: 'For one report: its text.' },
+        reports: {
+          type: 'array', minItems: 1, description: 'Several reports: each {"compound", "nucleus", "text"} ("compound" may be left out when given above).',
+          items: { type: 'object', properties: { compound: { type: 'string' }, nucleus: { type: 'string' }, text: { type: 'string' } }, required: ['text'] },
+        },
+        replace: { type: 'boolean', description: 'Replace a report of that nucleus that has text, instead of adding another (default false). Only when the chemist agreed.' },
+      },
+    },
+    async run(args) {
+      const { compound, nucleus, text, reports } = args;
+      const got = await app({ op: 'si-add-nmr', ...tabArg(args), compound, nucleus, text, reports, replace: args.replace === true });
+      return String(got.done ?? 'Done.');
+    },
+  },
+  {
+    name: 'app_flag_si_field',
+    title: 'Flag a field in the open SI Project, or resolve its flag',
+    description: `Flag one field of a compound in the SI Project in front in Chemweave for the chemist to check, as compound.json keeps flags ({"comment", "by", "at"}: "by" is this assistant's name, "at" now), so it is counted on the Dashboard and becomes a Word comment; or resolve its flag ("resolve": true). One flag per field holds every item: a field flagged already keeps its comment unless "replace" is true, so give a comment that keeps what still applies. A flag someone else raised is resolved only with "replace": true, when the chemist agreed; resolving keeps who resolved it. Use a marker in the comment ("[MISSING: yield] not in the draft", "[CONFLICT: 57% (table) vs 68% (notebook)]", "[CHECK: …]"). One Undo step for the person. ${LIVE_NOTE}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tab: { type: ['string', 'integer'], description: 'The SI Project\'s tab (name, or number from app_list_tabs), to make sure it is the one in front; leave out for the tab in front.' },
+        compound: { type: 'string', description: 'The compound: its printed ID ("3a") or internal id ("c-5e6f7a8b").' },
+        field: { type: 'string', description: 'The key of a field on its page, such as "yield".' },
+        comment: { type: 'string', description: 'The flag\'s comment.' },
+        resolve: { type: 'boolean', description: 'Resolve the field\'s open flag instead (default false).' },
+        replace: { type: 'boolean', description: 'Replace the comment of a flag already there (default false).' },
+      },
+      required: ['compound', 'field'],
+    },
+    async run(args) {
+      const got = await app({ op: 'si-flag', ...tabArg(args), compound: args.compound, field: args.field, comment: args.comment, resolve: args.resolve === true, replace: args.replace === true });
+      return String(got.done ?? 'Done.');
+    },
+  },
+  {
     name: 'list_formats',
     title: 'List the file formats',
     description: 'The file types Chemweave reads and writes here.',
@@ -382,7 +481,7 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
         protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'chemweave', title: 'Chemweave', version },
-        instructions: 'Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer: give full paths, since a relative one is taken from the folder the server was started in (in Claude Desktop, not one the user chose). Existing files are only replaced when "overwrite" is true, and a file being read is never replaced. The app_ tools work with the Chemweave window the person has open (when its live link is on): read the drawings in its tabs, and add structures, drawings and text to the tab in front, each as one Undo step.',
+        instructions: 'Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer: give full paths, since a relative one is taken from the folder the server was started in (in Claude Desktop, not one the user chose). Existing files are only replaced when "overwrite" is true, and a file being read is never replaced. The app_ tools work with the Chemweave window the person has open (when its live link is on): read the drawings in its tabs, and add structures, drawings and text to the tab in front; read an open SI Project, and fill in fields, NMR reports and flags of the one in front (while it is open, use these rather than editing its files); each change is one Undo step.',
       });
     }
     case 'ping': return reply({});

@@ -52,6 +52,7 @@ import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { newId } from '../si/ids';
+import { LiveSiError, READ_ONLY_LIVE, changeLabel, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
 import { SiRichBox } from './si-rich';
 import { SiTableEditor } from './si-table';
@@ -87,7 +88,7 @@ import { compoundsUnder } from '../si/trash';
 import { saveSnapshot } from '../si/snapshot';
 import { journalOf } from '../si/journal';
 import { lookupName, PUBCHEM_PAGE } from '../si/pubchem-name';
-import { PASTE_TYPE_LABELS, guessPastedType, keptLine, pastedStem } from '../si/spectrum-paste';
+import { PASTE_TYPE_LABELS, guessPastedType, hasFluorine, keptLine, pastedStem } from '../si/spectrum-paste';
 import { FIXED_COLUMNS, sectionPath, availableColumns, buildRows, chosenColumns, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, isSplit, movedColumns, projectScope, sectionScope, setView, statusColors, storeStatusColors, summarize, summaryText, type DashboardFacts, type FixedColumn, type Row, type Scope } from '../si/dashboard';
 import { dashboardGrid, pinDashHeads, projectSummaryCard, sectionDashboard, statusColorsBody, type GridOptions } from './si-dashboard';
 import { askPatternIds, fieldsBody, idTableBody, type IdGroup } from './si-dash-dialogs';
@@ -2396,7 +2397,10 @@ export class SiMode {
     if (!this.project || !had) return;
     this.warnings.clear();
     this.shownKey = '';
+    // (the spectra list waiting for a Ctrl+V keeps the keys: the page drawn again has a new one, given them)
+    const list = document.activeElement instanceof HTMLElement && this.page.contains(document.activeElement) && document.activeElement.classList.contains('si-att-list');
     this.refresh();
+    if (list) this.page.querySelector<HTMLElement>('.si-field[data-key="spectra"] .si-att-list')?.focus({ preventScroll: true });
   }
 
   // ---------------------------------------------------------------- for the Canvas (layout C)
@@ -3756,11 +3760,18 @@ export class SiMode {
     else pic.innerHTML = '<span class="muted">Draw<br>structure</span>';
 
     const card = el('div', 'si-card si-fields');
+    // (a Spectra field its section requires that the page lacks, as a compound written by an import can: its paste
+    // area alone, before Notes, so a spectrum can be pasted in; the first one pasted adds the field to the page. Not
+    // marked required, nor its kept spectra listed, as the page doesn't count or print them until then; none on a
+    // project open read-only, where nothing can be pasted)
+    let spectraRow = required.has('spectra') && !fieldKeys(c).includes('spectra') && !p.readOnly ? ALL_FIELDS.get('spectra') : undefined;
     for (const e of fieldsOf(c)) {
       const def = fieldDef(e);
       if (!def || def.kind === 'structure') continue;
+      if (spectraRow && def.key === 'notes') { card.append(this.fieldRow(c, spectraRow, false, true)); spectraRow = undefined; }
       card.append(this.fieldRow(c, def, required.has(def.key)));
     }
+    if (spectraRow) card.append(this.fieldRow(c, spectraRow, false, true));
     const unknown = fieldsOf(c).filter((e) => !fieldDef(e)).map((e) => e.key);
     if (unknown.length) card.append(el('p', 'muted si-note', `Kept as they are (made by a newer version): ${unknown.join(', ')}.`));
     out.append(card);
@@ -3782,7 +3793,8 @@ export class SiMode {
     }
   }
 
-  private fieldRow(c: SiCompound, def: FieldDef, required: boolean): HTMLElement {
+  /** `pasteOnly`: an attachments field the page lacks, shown as its empty paste area only. */
+  private fieldRow(c: SiCompound, def: FieldDef, required: boolean, pasteOnly = false): HTMLElement {
     const p = this.project!;
     const row = el('div', 'si-field');
     row.dataset.key = def.key;
@@ -3815,7 +3827,7 @@ export class SiMode {
       else this.textBox(body, c, def.key, def.kind === 'notes' ? 'Private notes (never printed)' : '');
     } else if (def.kind === 'nmr') this.nmrEditor(body, c);
     else if (def.kind === 'citations') this.citationsEditor(body, c);
-    else if (def.kind === 'attachments') this.attachmentsEditor(body, c, def);
+    else if (def.kind === 'attachments') this.attachmentsEditor(body, c, def, pasteOnly);
     else if (def.kind === 'private') body.append(this.storedBox(c));
     const warn = el('div', 'si-fwarn');
     warn.dataset.key = def.key;
@@ -3832,10 +3844,10 @@ export class SiMode {
    * file's caption, placement and label), with ▲ to move it up and ✕ to take it off (to the Trash).
    * Files are added with Insert ▸ Spectra or Files.
    */
-  private attachmentsEditor(body: HTMLElement, c: SiCompound, def: FieldDef): void {
+  private attachmentsEditor(body: HTMLElement, c: SiCompound, def: FieldDef, pasteOnly = false): void {
     const p = this.project!;
     const list = (): Json[] => (Array.isArray(valuesOf(c)[def.key]) ? (valuesOf(c)[def.key] as Json[]) : []).filter((x) => x && typeof x === 'object' && !Array.isArray(x));
-    const items = list();
+    const items = pasteOnly ? [] : list();
     const wrap = el('div', 'si-att-list');
     if (!items.length) wrap.append(el('span', 'muted', def.key === 'spectra' ? 'None yet: copy one in Mnova, click here and press Ctrl+V, or Insert ▸ Spectra.' : 'None yet: Insert ▸ Files adds them.'));
     if (def.key === 'spectra') {
@@ -5937,6 +5949,119 @@ export class SiMode {
     });
   }
 
+  /**
+   * Live Link (src/live/link.ts): an SI project open in a tab, as an AI assistant reads it
+   * (src/si/live-si.ts): as saved, after the changes already on their way (what the person is
+   * half-way through typing is theirs, and isn't saved for the assistant). Its warnings are those
+   * worked out for the tab showing.
+   */
+  async liveRead(tab: Tab, what: SiReadWhat): Promise<Json> {
+    const p = tab.si;
+    if (!p) throw new Error(`"${tab.name}" is not an SI Project.`);
+    await this.kept(p).queue;
+    const shown = this.tab === tab && this.project === p;
+    const ids = p.idReport();
+    return readSi({
+      p, ids,
+      warnings: shown ? (c) => (this.warnings.has(c.id) ? this.activeWarnings(c) : null) : null,
+      projectWarnings: shown && !this.kept(p).stale ? this.projectWarningsNow : null,
+      formula: (c) => this.factsOf(c, p)?.info?.formula ?? null,
+    }, what);
+  }
+
+  /** Why an AI assistant's change has to wait: the person is typing in the SI page or its live preview (null: it needn't). */
+  typingWhy(): string | null {
+    const a = document.activeElement;
+    if (!(a instanceof HTMLElement) || !this.pane.contains(a)) return null;
+    const typing = a.isContentEditable || a.closest('[contenteditable="true"]') !== null || a instanceof HTMLTextAreaElement
+      || (a instanceof HTMLInputElement && ['', 'text', 'search', 'number', 'email', 'url', 'tel'].includes(a.type));
+    return typing ? 'The person is typing in the SI project in Chemweave. Try again in a moment.' : null;
+  }
+
+  /**
+   * Live Link: a change an AI assistant (`who`) asks for in the SI project showing, refused while
+   * the person types there, checked first and made as one step of Undo in the project's queue.
+   * What was done (`changed`: whether anything was), or an Error saying why nothing was (or, when
+   * it failed part way and couldn't be taken back, that part of it was saved).
+   */
+  async liveChange(tab: Tab, op: SiChange, args: Json, who: string): Promise<{ done: string; changed: boolean }> {
+    const p = tab.si;
+    if (!p) throw new Error(`"${tab.name}" is not an SI Project.`);
+    const front = (): boolean => this.tab === tab && this.project === p;
+    const inTab = (t: string): string => `In "${tab.name}": ${t}`;
+    if (!front()) throw new Error(`"${tab.name}" is not the tab in front, so nothing was saved.`);
+    if (p.readOnly) throw new Error(inTab(`Nothing was saved. ${READ_ONLY_LIVE}`));
+    const busy = this.typingWhy();
+    if (busy) throw new Error(busy);
+    const label = changeLabel(op, args, who);
+    const j = journalOf(p.folder);
+    let plan: Planned | null = null;
+    let wrote = false;
+    let failed: unknown = null;
+    try {
+      await this.change(p, label, async () => {
+        // (checked again in its turn: the person may have switched tabs, or started typing, meanwhile)
+        if (!front()) throw new LiveSiError(`"${tab.name}" is no longer the tab in front.`);
+        const again = this.typingWhy();
+        if (again) throw new LiveSiError(again);
+        const ids = p.idReport();
+        const labels = await computeLabels(p, {}, ids).catch(() => null);
+        const planned = planChange(op, { p, ids, objects: labels ? new Set(labels.byId.keys()) : null }, args, who);
+        plan = planned;
+        if (!planned.write) return;
+        const before = j?.changes;
+        try {
+          await planned.write();
+          // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
+          if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
+        } finally {
+          wrote = !j || j.changes !== before;
+        }
+      });
+    } catch (e) {
+      failed = e;
+    }
+    const done = plan as Planned | null;
+    if (failed && !wrote) {
+      if (failed instanceof LiveSiError || failed instanceof SiProjectError) throw new Error(inTab(`Nothing was saved. ${failed.message}`));
+      throw failed;
+    }
+    if (failed) {
+      // (part written: taken back whole, as Undo would, leaving nothing to Redo; else said)
+      let back = false;
+      try {
+        back = !!j && await this.queued(p, () => p.whileSure(() => j.takeBack(label)));
+        if (back) await p.reload();
+      } catch { back = false; }
+      this.afterLiveChange(p, done, true);
+      const why = failed instanceof Error ? failed.message : String(failed);
+      throw new Error(inTab(back ? `Nothing was saved: the change failed part way, and what it had written was taken back. ${why}` : `The change failed part way, and part of it was saved: Ctrl+Z (Edit ▸ Undo) in Chemweave takes it back. ${why}`));
+    }
+    if (!done?.write) return { done: inTab(done?.said ?? 'Nothing was changed.'), changed: false };
+    this.afterLiveChange(p, done, false);
+    return { done: inTab(done.said), changed: true };
+  }
+
+  /**
+   * After an assistant's change: what was worked out from the project is out of date. The page is
+   * drawn again only when it shows a compound changed, or the project as a whole; another page
+   * keeps what has the keys (and its caret), and only the tree and the warnings are drawn again.
+   */
+  private afterLiveChange(p: SiProject, done: Planned | null, all: boolean): void {
+    if (all) this.forgetStructure(undefined, p); else if (done?.structure) this.forgetStructure(done.structure, p);
+    this.kept(p).stale = true;
+    if (this.project === p) {
+      const pick = this.pick;
+      const touched = new Set((done?.touched ?? []).map((c) => c.id));
+      const whole = all || pick.kind === 'project' || pick.kind === 'warnings' || pick.kind === 'dashboard'
+        || (pick.kind === 'compound' && touched.has(pick.id))
+        || (pick.kind === 'section' && (done?.touched ?? []).some((c) => c.sectionId === pick.id));
+      if (whole) this.shownKey = '';
+      try { this.refresh(); } catch (e) { console.error('SI page could not be drawn', e); }
+    }
+    this.host.changed();
+  }
+
   /** `f` in a project's queue: after the changes on their way, before any made later. */
   private queued<T>(p: SiProject, f: () => Promise<T>): Promise<T> {
     const k = this.kept(p);
@@ -7142,6 +7267,32 @@ export class SiMode {
 
   /** Paste ▸ a spectrum (Mnova's metafile kept beside its SVG; a PDF or picture as it is), its type picked with one click. */
   private async pasteSpectrum(c: SiCompound, e?: ClipboardEvent): Promise<void> {
+    const keys = { moved: false, stop: () => {} };
+    try { await this.pasteSpectrumNow(c, e, keys); }
+    // (a paste into the spectra list: the page is drawn again after it, with a new list, and the chooser gave the keys
+    // back to the old one; the new one gets them, so the next Ctrl+V pastes the next spectrum, issue #891. Never when
+    // the person has moved on to another box since the chooser closed)
+    finally { keys.stop(); if (e && !keys.moved) this.focusSpectraList(c); }
+  }
+
+  /** Watches for the keys going to anything but a spectra list (or nowhere), from now until `stop`. */
+  private watchKeys(keys: { moved: boolean; stop: () => void }): void {
+    const elsewhere = (x: EventTarget | null): boolean => x instanceof HTMLElement && x !== document.body && !x.classList.contains('si-att-list');
+    if (elsewhere(document.activeElement)) keys.moved = true;
+    const on = (ev: FocusEvent): void => { if (elsewhere(ev.target)) keys.moved = true; };
+    document.addEventListener('focusin', on, true);
+    keys.stop = () => document.removeEventListener('focusin', on, true);
+  }
+
+  /** The keys to the compound's spectra list, when its page shows and nothing else on the page has them. */
+  private focusSpectraList(c: SiCompound): void {
+    if (this.pick.kind !== 'compound' || this.pick.id !== c.id) return;
+    const now = document.activeElement;
+    if (now instanceof HTMLElement && now !== document.body && now.isConnected && !now.classList.contains('si-att-list')) return;
+    this.page.querySelector<HTMLElement>('.si-field[data-key="spectra"] .si-att-list')?.focus({ preventScroll: true });
+  }
+
+  private async pasteSpectrumNow(c: SiCompound, e?: ClipboardEvent, keys?: { moved: boolean; stop: () => void }): Promise<void> {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     // (read at once: a paste event's data is only there while the event is being handled, not after the saves on their way are waited for)
@@ -7171,15 +7322,25 @@ export class SiMode {
       if (files) { main = { ext: 'svg', bytes: new TextEncoder().encode(files.svg) }; how = 'svg'; }
     }
     if (!main) { this.host.flash('The clipboard has no spectrum. Copy the spectrum in Mnova (or a PDF or picture) first, then paste.', 6000); return; }
-    const guess = guessPastedType(c);
+    // (fluorine in the structure, from the formula its page worked out already: never waited for here)
+    const mol = p.hasStructure(c) ? await p.readStructure(c).catch(() => null) : null;
+    const formula = mol === null ? '' : this.analyzed.get(mol)?.formula ?? '';
+    const guess = guessPastedType(c, hasFluorine(formula));
     const type = await askChoice<string>(`Paste Spectrum into ${this.idOf(c)}`, 'What kind of spectrum is it? (Enter takes the outlined guess.)',
       [...SPECTRUM_TYPES.map((t) => ({ value: t as string, label: PASTE_TYPE_LABELS[t], primary: t === guess })), { value: '', label: 'Cancel' }], '');
+    if (keys) this.watchKeys(keys);
     if (!type) return;
     const m = main;
     let saved = false;
+    let back = 0;
     await this.act(async () => {
       const def = ALL_FIELDS.get('spectra')!;
-      if (!fieldKeys(c).includes('spectra')) await p.addField(c, { key: 'spectra' });
+      // (a page without the field: adding it brings back the spectra kept from when it was taken off, as adding back
+      // any field brings back its value (addField), and they print again; they are said in the message, so none is a surprise)
+      if (!fieldKeys(c).includes('spectra')) {
+        back = (Array.isArray(valuesOf(c).spectra) ? (valuesOf(c).spectra as unknown[]) : []).filter((x) => x && typeof x === 'object' && !Array.isArray(x)).length;
+        await p.addField(c, { key: 'spectra' });
+      }
       const subdir = def.subdir || 'spectra';
       const stem = pastedStem(type);
       // (a name whose stem no picture there has, whatever its extension: the pasted original, an .emf or
@@ -7201,7 +7362,8 @@ export class SiMode {
       saved = true;
     });
     // (act says why when it could not save: that is not covered over)
-    if (saved) this.host.flash(`Pasted a ${PASTE_TYPE_LABELS[type as keyof typeof PASTE_TYPE_LABELS] ?? type} spectrum into ${this.idOf(c)}. ${keptLine(how)}`, 6000);
+    const kept = back === 0 ? '' : back === 1 ? ' The spectrum kept from before is back on the page too.' : ` The ${back} spectra kept from before are back on the page too.`;
+    if (saved) this.host.flash(`Pasted a ${PASTE_TYPE_LABELS[type as keyof typeof PASTE_TYPE_LABELS] ?? type} spectrum into ${this.idOf(c)}. ${keptLine(how)}${kept}`, back ? 9000 : 6000);
   }
 
   /** Paste ▸ the copied structure (ChemDraw, Chemweave, or a molfile) as the compound's structure. */

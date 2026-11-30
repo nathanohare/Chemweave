@@ -19,6 +19,14 @@ name: Main from staging
 # hand is left alone (as is a reopen or a re-run of the job): the job then fails, and the merge
 # needs the bypass box. A pull request can also change this file and pass, so this guards
 # against mistakes, not against someone with write access.
+#
+# The "deploy key" job tries the CHANGELOG_DEPLOY_KEY key on the pull request from staging, so a
+# missing, badly pasted, read-only or removed key shows here rather than in the release after the
+# merge (desktop.yml's "Update CHANGELOG.md" step is the key's only other use, and runs only on
+# main). It reads main over SSH with the key and asks GitHub to take a push with it, without
+# sending one (git push --dry-run, of main's own commit to main, which would change nothing
+# anyway). What it can't try is the bypass list of main's ruleset, which GitHub reads only for a
+# real push: the key's place on that list is still first tried by the release.
 on:
   pull_request:
     branches: [main]
@@ -66,4 +74,60 @@ jobs:
             fi
           fi
           echo "::error::Only staging merges into main; this pull request is from $from. Change its base to staging (or, for a deliberate fix straight into main, a repository admin merges it with the bypass box ticked)."
+          exit 1
+
+  deploy-key:
+    name: deploy key
+    # only the pull request from this repository's staging: a fork's pull request gets no secrets
+    if: github.head_ref == 'staging' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # no checkout: the key is in this job, so nothing from the pull request's own files runs here
+    steps:
+      # the key's setup is as in desktop.yml's "Update CHANGELOG.md" step (tests/ci-workflows.test.ts
+      # checks the two stay the same)
+      - name: The CHANGELOG.md push to main can authenticate
+        env:
+          DEPLOY_KEY: ${{ secrets.CHANGELOG_DEPLOY_KEY }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::The CHANGELOG_DEPLOY_KEY secret is not set, so the release after this merge can't push CHANGELOG.md to main (docs/developers.md, Only staging merges into main)."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/changelog_key"
+          ( umask 077; printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$key" )
+          unset DEPLOY_KEY
+          trap 'rm -f "$key"' EXIT
+          if ! ssh-keygen -y -P '' -f "$key" > /dev/null; then
+            echo "::error::The CHANGELOG_DEPLOY_KEY secret is not a private key without a passphrase; paste the whole private key file again."
+            exit 1
+          fi
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
+          url="git@github.com:${GITHUB_REPOSITORY}.git"
+          git init -q "$RUNNER_TEMP/probe"
+          cd "$RUNNER_TEMP/probe"
+          # Reading tells GitHub knows the key and it belongs to this repository; asking for a push
+          # tells it may write (GitHub refuses a read-only key as soon as git asks to push, before
+          # anything is sent). Only main's commit and its folders are fetched (no file contents), as
+          # the push needs it. Three tries, 15 s apart: a network hiccup, or main moving on between
+          # the read and the push (a release's own CHANGELOG.md commit), must not look like a bad key.
+          for try in 1 2 3; do
+            [ "$try" = 1 ] || sleep "${PAUSE:-15}"
+            main=$(git ls-remote "$url" refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }') || main=
+            if [ -z "$main" ]; then
+              problem="GitHub refused the CHANGELOG_DEPLOY_KEY key, or could not be reached: add its public key under Settings > Deploy keys, with write access, or paste the private key into the secret again."
+              continue
+            fi
+            if ! git fetch -q --depth 1 --filter=blob:none "$url" "$main"; then
+              problem="Main's commit could not be fetched with the CHANGELOG_DEPLOY_KEY key (GitHub could not be reached?)."
+              continue
+            fi
+            if git push --dry-run "$url" "$main:refs/heads/main"; then
+              echo "The CHANGELOG_DEPLOY_KEY key can push to main."
+              exit 0
+            fi
+            problem="GitHub would not take a push with the CHANGELOG_DEPLOY_KEY key (git's message is above): if it says the key is read only, tick \"Allow write access\" for it under Settings > Deploy keys."
+          done
+          echo "::error::$problem"
           exit 1

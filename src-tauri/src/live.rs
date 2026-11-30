@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The largest request read (a drawing sent in as CDXML is well under this).
 const MAX_BODY: usize = 16 * 1024 * 1024;
@@ -237,6 +237,8 @@ fn respond(s: &mut TcpStream, status: u16, body: &str) {
 
 fn serve(app: tauri::AppHandle, mut stream: TcpStream, key: &str, port: u16) {
     use tauri::Emitter;
+    // (when the request came, for the page: one that waited too long before its turn is not carried out)
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let Ok(clone) = stream.try_clone() else { return };
@@ -259,7 +261,7 @@ fn serve(app: tauri::AppHandle, mut stream: TcpStream, key: &str, port: u16) {
     let (tx, rx) = channel();
     WAITING.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, tx);
     // (to the main window only: the audience window of a slide show has no business with it)
-    let _ = app.emit_to("main", "live-request", serde_json::json!({ "id": id, "call": call }));
+    let _ = app.emit_to("main", "live-request", serde_json::json!({ "id": id, "call": call, "at": at }));
     match rx.recv_timeout(ANSWER_WAIT) {
         Ok(answer) => respond(&mut stream, 200, &answer),
         Err(_) => {

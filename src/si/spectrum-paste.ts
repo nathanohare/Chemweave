@@ -28,20 +28,29 @@ export function pastedStem(type: string): string {
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /**
- * The type a pasted spectrum most likely is: the first of ¹H, ¹³C, ¹⁹F, ³¹P, ¹¹B with a peak
- * report that has text but no spectrum of that type yet; else ¹H when the compound has no
- * spectra; else Other.
+ * The type a pasted spectrum most likely is: the first of these without a spectrum of that type
+ * yet: ¹H, then ¹³C, then ¹⁹F for a compound with fluorine (`fluorinated`, when its structure is
+ * known), then ¹⁹F, ³¹P or ¹¹B with a peak report that has text (any report of them while no
+ * report has text yet, as on a page just made or written by an import); else Other. Only a guess:
+ * the chemist picks the type in the chooser.
  */
-export function guessPastedType(c: SiCompound): SpectrumType {
+export function guessPastedType(c: SiCompound, fluorinated = false): SpectrumType {
   const v = valuesOf(c);
   const reports = Array.isArray(v.nmr) ? v.nmr.filter(isObj) : [];
   const spectra = Array.isArray(v.spectra) ? v.spectra.filter(isObj) : [];
   const have = new Set(spectra.map((s) => partText(s.type)));
+  const noneTyped = !reports.some((r) => partText(r.text).trim());
   for (const n of ['1H', '13C', '19F', '31P', '11B'] as const) {
     if (have.has(n)) continue;
-    if (reports.some((r) => partText(r.nucleus) === n && partText(r.text).trim())) return n;
+    if (n === '1H' || n === '13C' || (n === '19F' && fluorinated)) return n;
+    if (reports.some((r) => partText(r.nucleus) === n && (noneTyped || partText(r.text).trim()))) return n;
   }
-  return spectra.length ? 'Other' : '1H';
+  return 'Other';
+}
+
+/** Whether a formula ("C8H9FO") has fluorine: an F not followed by a small letter (Fe, Fr… aren't). */
+export function hasFluorine(formula: string): boolean {
+  return /F(?![a-z])/.test(formula);
 }
 
 /** What was kept, in one plain line (shown after the paste). */

@@ -14,6 +14,7 @@
 import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
 import * as chem from './chem';
+import { parseAdduct as hrmsAdduct } from '../chem/hrms';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
 import { boldShare, cleanSpace, mergeRuns, newPara, paraMarkup, paraText, R, runsMarkup, type DocObject, type Para } from './si-import-read';
 import { outline } from './si-import-text';
@@ -260,17 +261,34 @@ function paren(text: string, start: number): [string, number] {
   return [text.slice(start + 1), text.length];
 }
 
-export const ADDUCT = rx('\\[\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*\\]\\s*(?:\\d?\\s*[+\\-−–•·]\\s*)+|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li)\\b|\\bM\\s*[+•·]');
+export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]\\s*)+|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[⁺⁻])?|\\bM\\s*[+•·]');
 
-/** "[M + H]+" → "[M+H]+", "[M−H]−" kept, "M+Na" → "[M+Na]+". */
+const SUPER_PLAIN: Record<string, string> = { '⁺': '+', '⁻': '−', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
+const superToPlain = (s: string): string => s.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPER_PLAIN[c]!);
+
+/**
+ * "[M + H]+" → "[M+H]+", "[M−H]−" kept, "M+Na" → "[M+Na]+". The charge is read as it is written
+ * (+, −, ⁺, ⁻, a number before it, after "]" or ")" or after a bare M−H). With none written it comes
+ * from the ions, as in the HRMS calculator: a lost H or an added Cl or HCOO makes an anion
+ * ("M−H" is [M−H]−), an added H, Na, K, NH4 or Li a cation.
+ */
 export function adductText(raw: string): string {
   let t = raw.replace(/\s+/g, '').replaceAll('–', '−').replaceAll('·', '•');
+  if (t.startsWith('(')) t = '[' + t.slice(1).replace(')', ']');
   if (!t.startsWith('[')) {
     if (fullmatch(rx('M[+•]'), t)) return t === 'M+' ? '[M]+' : '[M]+•';
-    t = `[${t}]+`;
+    t = superToPlain(t).replaceAll('-', '−');
+    const bare = /^(M(?:[+−]\d*[A-Z][A-Za-z0-9]*)+)(\d*[+−])?$/.exec(t);
+    if (bare && bare[2]) t = `[${bare[1]}]${bare[2]}`;
+    else {
+      let z = 1;
+      try { z = hrmsAdduct(t.replaceAll('−', '-')).z; } catch { /* (a plain +) */ }
+      t = `[${t}]${Math.abs(z) > 1 ? Math.abs(z) : ''}${z < 0 ? '−' : '+'}`;
+    }
   }
-  t = sub(rx('\\](.*)$'), (m) => ']' + m.group(1)!.replaceAll('-', '−'), t);
   const close = t.indexOf(']');
+  t = t.slice(0, close + 1) + superToPlain(t.slice(close + 1));
+  t = sub(rx('\\](.*)$'), (m) => ']' + m.group(1)!.replaceAll('-', '−'), t);
   const inner = t.slice(1, close).replaceAll('−', '-');
   return '[' + inner.replaceAll('-', '−') + t.slice(close);
 }

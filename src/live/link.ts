@@ -1,7 +1,9 @@
 // The live link (Edit > Settings > Live Link, desktop app only): AI assistants on this computer,
 // through the command line's MCP server (`chemweave mcp`, src/cli/live.ts), read the open tabs and
-// add to the one in front. Off until the person turns it on; then the first time each assistant
-// connects, Chemweave asks (Allow This Time, Always Allow, Don't Allow). Each change is one step of
+// add to the one in front (an SI Project in front: its fields, NMR reports and flags, src/si/live-si.ts). Off until the person turns it on; then the first time each assistant
+// connects, Chemweave asks (Allow This Time, Always Allow, Don't Allow; one question at a time) and
+// answers that request at once, without carrying it out, that it is waiting for approval; once
+// allowed, the requests sent after that work. Each change is one step of
 // Undo, selected on the canvas, with a message saying which assistant made it.
 //
 // The app (src-tauri/src/live.rs) listens on this computer only and hands each request here as a
@@ -9,6 +11,7 @@
 // file and in the host main.ts gives it.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import type { SiChange, SiReadWhat } from '../si/live-si';
 
 /** What is kept in settings: whether the link is on, and the assistants always allowed. */
 export interface LivePrefs {
@@ -35,8 +38,10 @@ export interface LiveTab {
   /** The tab you are looking at: the only one the assistant can change. */
   front: boolean;
   unsaved: boolean;
-  /** Its drawing can be read (a Canvas tab, or the slide or page showing in front). */
+  /** It can be read: its drawing (a Canvas tab, or the slide or page showing in front), or an SI Project. */
   readable: boolean;
+  /** The tool that reads it (app_read_drawing, or app_read_si for an SI Project); absent when it can't be read. */
+  readWith?: string;
 }
 
 /** A tab's drawing, read. */
@@ -50,6 +55,22 @@ export interface LiveDrawing {
   selected: string[];
 }
 
+/**
+ * Why a change to an SI Project can't go to the tab asked for (`which`: its name or place, as in
+ * app_list_tabs; absent for the one in front), or null when that tab is the SI Project in front:
+ * an assistant changes only what the person is looking at.
+ */
+export function siTabProblem(which: unknown, tabs: LiveTab[]): string | null {
+  const front = tabs.find((t) => t.front);
+  const named = typeof which === 'number' ? tabs.find((t) => t.index === which)
+    : typeof which === 'string' && which.trim() ? tabs.find((t) => t.name === which.trim()) ?? tabs.find((t) => t.name.toLowerCase() === which.trim().toLowerCase())
+    : front;
+  if (!named) return `No tab ${typeof which === 'number' ? `number ${which}` : `named "${String(which)}"`} is open. Open tabs: ${tabs.map((t) => `${t.index}. ${t.name}`).join('; ')}.`;
+  if (named.kind !== 'SI Project') return `${named === front ? 'The tab in front' : 'The tab'}, "${named.name}", is a ${named.kind}, not an SI Project${named === front ? ': ask the person to bring the SI Project to the front' : ''}. Nothing was saved.`;
+  if (!named.front) return `"${named.name}" is not the tab in front: an SI project is changed only while the person can see it. Ask them to bring it to the front. Nothing was saved.`;
+  return null;
+}
+
 /** What main.ts does for the link. Each may throw an Error whose message is told to the assistant. */
 export interface LiveHost {
   prefs(): LivePrefs;
@@ -61,8 +82,16 @@ export interface LiveHost {
   insert(cdxml: string, replace: boolean, who: string): Promise<string>;
   /** Add text to the front tab (a text box on a drawing, or after the selection in a document). */
   text(text: string, who: string): Promise<string>;
-  /** Ask the person whether this assistant may use the link; without `canRemember`, no Always Allow (an assistant that gave no name). */
-  ask(who: string, canRemember: boolean): Promise<'once' | 'always' | 'deny' | 'closed'>;
+  /** An open SI Project (`tab` as for read; null: the one in front, or the only one open), or one compound or section of it (src/si/live-si.ts). */
+  siRead(tab: string | number | null, what: SiReadWhat): Promise<Record<string, unknown>>;
+  /** A change to the SI Project in front, as one step of Undo: what was done. `args` as the request gave them, checked there. */
+  siChange(op: SiChange, args: Record<string, unknown>, who: string): Promise<string>;
+  /**
+   * Ask the person whether this assistant may use the link; without `canRemember`, no Always Allow
+   * (an assistant that gave no name). `stop` is aborted when the answer is no longer wanted (the
+   * link was turned off): the question closes, answering 'closed'.
+   */
+  ask(who: string, canRemember: boolean, stop: AbortSignal): Promise<'once' | 'always' | 'deny' | 'closed'>;
 }
 
 /** The longest assistant name kept or shown. */
@@ -77,63 +106,105 @@ export function assistantName(v: unknown): string {
 /** What an assistant that gives no name is called. */
 export const UNNAMED = 'An AI assistant';
 
-/** The requests the app answers. */
-const OPS = ['tabs', 'read', 'insert', 'text'];
+/**
+ * The requests the app answers: reading (tabs, read, si-read) and changing (insert, text, and
+ * the SI Project's si-set-field, si-add-nmr and si-flag). Each needs the assistant allowed first.
+ */
+const OPS = ['tabs', 'read', 'insert', 'text', 'si-read', 'si-set-field', 'si-add-nmr', 'si-flag'];
 
 /**
  * How long after a request arrives it may still be carried out: the app gives up on it after 120 s
- * (src-tauri/src/live.rs), so a request allowed later than this is dropped, not done unseen.
+ * (src-tauri/src/live.rs), so one that waited longer than this behind others is dropped, not done unseen.
  */
 export const REQUEST_LIFE_MS = 110_000;
+
+/** After a question is closed without an answer (Esc), how long before that assistant is asked again. */
+export const PROMPT_REST_MS = 10_000;
 
 /** Answers for this run of the app (Allow This Time, Don't Allow); forgotten when the link is turned off. */
 export class LiveSession {
   allowedNow = new Set<string>();
   refused = new Set<string>();
-  /** A question showing, per assistant, so requests that arrive meanwhile wait for the one answer. */
-  asking = new Map<string, Promise<boolean>>();
+  /** The question showing: at most one at a time, whichever assistants ask meanwhile. */
+  prompt: { who: string; stop: AbortController } | null = null;
+  /** When each assistant's question was last closed without an answer (it isn't asked again for PROMPT_REST_MS). */
+  closedAt = new Map<string, number>();
   /** Counts clear(): an answer to a question asked before the link was turned off is not kept. */
   round = 0;
-  clear(): void { this.allowedNow.clear(); this.refused.clear(); this.asking.clear(); this.round++; }
+  clear(): void {
+    this.allowedNow.clear(); this.refused.clear(); this.closedAt.clear();
+    this.prompt?.stop.abort();
+    this.prompt = null;
+    this.round++;
+  }
 }
 
-async function permitted(who: string, host: LiveHost, s: LiveSession): Promise<boolean> {
-  if (host.prefs().allowed.includes(who) || s.allowedNow.has(who)) return true;
-  if (s.refused.has(who)) return false;
-  let q = s.asking.get(who);
-  if (!q) {
-    const round = s.round;
-    const named = who !== UNNAMED;
-    const asked: Promise<boolean> = host.ask(who, named).then((a) => {
-      if (s.round !== round) return false;
-      if (a === 'always' && named) { const p = host.prefs(); host.savePrefs({ ...p, allowed: [...p.allowed.filter((x) => x !== who), who] }); }
-      else if (a === 'once' || a === 'always') s.allowedNow.add(who);
-      if (a === 'deny') s.refused.add(who);
-      return a === 'once' || a === 'always';
-    }).finally(() => { if (s.asking.get(who) === asked) s.asking.delete(who); });
-    q = asked;
-    s.asking.set(who, q);
-  }
-  return q;
+const allowedNow = (who: string, host: LiveHost, s: LiveSession): boolean => host.prefs().allowed.includes(who) || s.allowedNow.has(who);
+
+/** Show the question about this assistant; its answer is kept unless the link was turned off meanwhile. */
+function askAbout(who: string, host: LiveHost, s: LiveSession): void {
+  const round = s.round;
+  const named = who !== UNNAMED;
+  const stop = new AbortController();
+  s.prompt = { who, stop };
+  void Promise.resolve().then(() => host.ask(who, named, stop.signal)).then((a) => {
+    if (s.round !== round) return;
+    if (a === 'always' && named) { const p = host.prefs(); host.savePrefs({ ...p, allowed: [...p.allowed.filter((x) => x !== who), who] }); }
+    else if (a === 'once' || a === 'always') s.allowedNow.add(who);
+    if (a === 'deny') s.refused.add(who);
+    if (a === 'closed') s.closedAt.set(who, Date.now());
+  }).catch(() => {}).finally(() => { if (s.prompt?.stop === stop) s.prompt = null; });
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
 const OFF = 'The live link is off in Chemweave (Edit ▸ Settings ▸ Live Link).';
 
+/** The answer to a request from an assistant Chemweave is asking about now (sent with `waiting: true`; src/cli/live.ts). */
+export const waitingFor = (who: string): string => `Waiting for approval: Chemweave is asking the person whether to allow ${who}, and nothing was done. Tell them to switch to the Chemweave window and allow this assistant, then to ask you to try again.`;
+
+/** The same, while Chemweave can't ask yet (another question shows, or this one was just closed). */
+export const waitingSoon = (who: string): string => `Waiting for approval: Chemweave hasn't asked the person yet whether to allow ${who} (it is asking about another assistant, or the question was just closed), and nothing was done. Tell them to switch to the Chemweave window, then try again in a few seconds so that the question appears.`;
+
+/** The answer to a request from an assistant the person didn't allow (sent with `refused: true`). */
+export const refusedFor = (who: string): string => `The person using Chemweave didn't allow ${who} to use the open window, so nothing was done. Don't send it again unless they ask: to allow it later, they turn Edit ▸ Settings ▸ Live Link off and on again.`;
+
+/** A request let through, to be carried out in its turn. */
+export interface Admitted { call: Record<string, unknown>; who: string; round: number }
+
 /**
- * The answer to one request from the MCP server: { ...result } or { error }. `arrived` is when it
- * came (Date.now()); one still waiting for the person's answer after REQUEST_LIFE_MS is not done.
+ * Whether a request may be carried out, decided as it arrives (`now`), so that one sent before the
+ * person allowed its assistant is never carried out, even if they allow it while the request waits
+ * behind others: { answer } to send at once, or the request let through. An assistant not asked
+ * about yet is asked (one question at a time, none for PROMPT_REST_MS after one is closed), and
+ * the answer is `waiting: true`; the person's answer applies to the requests sent after it.
  */
-export async function handleCall(call: unknown, host: LiveHost, s: LiveSession, arrived = Date.now()): Promise<Record<string, unknown>> {
-  if (!isObject(call)) return { error: 'The request was not understood.' };
-  if (!host.prefs().on) return { error: OFF };
+export function admit(call: unknown, host: LiveHost, s: LiveSession, now = Date.now()): { answer: Record<string, unknown> } | Admitted {
+  if (!isObject(call)) return { answer: { error: 'The request was not understood.' } };
+  if (!host.prefs().on) return { answer: { error: OFF } };
   // (a request the app doesn't know is answered without asking the person)
-  if (!OPS.includes(String(call.op))) return { error: `Chemweave doesn't know "${String(call.op)}": it may be older than the command line. Update Chemweave.` };
+  if (!OPS.includes(String(call.op))) return { answer: { error: `Chemweave doesn't know "${String(call.op)}": it may be older than the command line. Update Chemweave.` } };
   const who = assistantName(call.client);
-  if (!(await permitted(who, host, s))) return { error: `The person using Chemweave didn't allow ${who} to use the open window.`, refused: true };
-  if (!host.prefs().on) return { error: OFF };
-  if (Date.now() - arrived > REQUEST_LIFE_MS) return { error: 'The person allowed this assistant, but only after this request had timed out, so it was not carried out. Send it again.' };
+  if (allowedNow(who, host, s)) return { call, who, round: s.round };
+  if (s.refused.has(who)) return { answer: { error: refusedFor(who), refused: true } };
+  if (s.prompt) return { answer: { error: s.prompt.who === who ? waitingFor(who) : waitingSoon(who), waiting: true } };
+  const closed = s.closedAt.get(who);
+  if (closed !== undefined && now - closed < PROMPT_REST_MS) return { answer: { error: waitingSoon(who), waiting: true } };
+  askAbout(who, host, s);
+  return { answer: { error: waitingFor(who), waiting: true } };
+}
+
+/**
+ * Carry out a request admit() let through: { ...result } or { error }. `arrived` is when it came
+ * (Date.now()); one that waited behind others for more than REQUEST_LIFE_MS is not done, since the
+ * app has stopped waiting for its answer, nor one whose link was turned off meanwhile.
+ */
+export async function carryOut(a: Admitted, host: LiveHost, s: LiveSession, arrived = Date.now()): Promise<Record<string, unknown>> {
+  const { call, who } = a;
+  if (!host.prefs().on || s.round !== a.round) return { error: OFF };
+  // (Always Allow unchecked in settings meanwhile)
+  if (!allowedNow(who, host, s)) return { error: `${who} is no longer allowed to use the open window in Chemweave, so nothing was done.`, refused: true };
+  if (Date.now() - arrived > REQUEST_LIFE_MS) return { error: 'This request waited too long in Chemweave, so it was not carried out. Send it again.' };
   try {
     switch (call.op) {
       case 'tabs': return { tabs: host.tabs() };
@@ -149,11 +220,29 @@ export async function handleCall(call: unknown, host: LiveHost, s: LiveSession, 
         if (typeof call.text !== 'string' || !call.text.trim()) return { error: 'There is no text to add.' };
         return { done: await host.text(call.text, who) };
       }
+      case 'si-read': {
+        const tab = typeof call.tab === 'string' && call.tab.trim() ? call.tab.trim() : typeof call.tab === 'number' ? call.tab : null;
+        return { ...(await host.siRead(tab, { compound: call.compound, section: call.section, brief: call.brief === true })) };
+      }
+      case 'si-set-field': case 'si-add-nmr': case 'si-flag': {
+        const { op, client: _client, ...args } = call;
+        return { done: await host.siChange(op as SiChange, args, who) };
+      }
       default: return { error: 'The request was not understood.' };
     }
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/**
+ * The answer to one request from the MCP server, admitted and carried out at once (admit(), then
+ * carryOut()): with `waiting: true` while the person is being asked whether to allow the assistant,
+ * and `refused: true` when they didn't.
+ */
+export async function handleCall(call: unknown, host: LiveHost, s: LiveSession, arrived = Date.now()): Promise<Record<string, unknown>> {
+  const a = admit(call, host, s, arrived);
+  return 'answer' in a ? a.answer : carryOut(a, host, s, arrived);
 }
 
 /** A new secret key: 32 random bytes as hex. */
@@ -179,6 +268,23 @@ export class LiveLink {
     try { return isTauri(); } catch { return false; }
   }
 
+  /**
+   * One request from the app (src-tauri/src/live.rs). Whether it may be carried out is decided now,
+   * as it arrives, and an answer that needs nothing done (waiting, refused) is sent at once; one let
+   * through waits its turn behind the others. `at` is when the app took the request (ms since 1970).
+   */
+  arrive(p: { id: number; call: unknown; at?: unknown }): void {
+    const now = Date.now();
+    const arrived = typeof p.at === 'number' && Number.isFinite(p.at) && p.at > 0 ? Math.min(p.at, now) : now;
+    const reply = (answer: Record<string, unknown>) => invoke('live_reply', { id: p.id, answer: JSON.stringify(answer) }).catch(() => {});
+    const err = (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) });
+    let a: ReturnType<typeof admit>;
+    try { a = admit(p.call, this.host, this.session, now); } catch (e) { void reply(err(e)); return; }
+    if ('answer' in a) { void reply(a.answer); return; }
+    const admitted = a;
+    this.calls = this.calls.then(() => carryOut(admitted, this.host, this.session, arrived).catch(err).then(reply));
+  }
+
   /** Start or stop listening to match `on`; a message when it couldn't start. */
   apply(on: boolean): Promise<string | null> {
     const done = this.queue.then(() => this.applyNow(on));
@@ -197,13 +303,7 @@ export class LiveLink {
     try {
       if (!this.unlisten) {
         const { listen } = await import('@tauri-apps/api/event');
-        this.unlisten = await listen<{ id: number; call: unknown }>('live-request', (e) => {
-          const arrived = Date.now();
-          this.calls = this.calls.then(() => handleCall(e.payload.call, this.host, this.session, arrived)
-            .catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }))
-            .then((answer) => invoke('live_reply', { id: e.payload.id, answer: JSON.stringify(answer) }))
-            .catch(() => {}));
-        });
+        this.unlisten = await listen<{ id: number; call: unknown; at?: unknown }>('live-request', (e) => this.arrive(e.payload));
       }
       await invoke('live_set', { key: newKey() });
       this.running = true;
