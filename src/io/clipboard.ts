@@ -145,8 +145,15 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
   });
   out.reserveIds(maxId);
   // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
-  // they name: the CDXML writer points them at what is copied, and drops one naming nothing copied
-  out.kept = structuredClone(doc.kept);
+  // they name: the CDXML writer points them at what is copied. A copy of part of the drawing takes
+  // only those naming something copied (ids stay the same in the copy)
+  const copied = (key: string) => {
+    const bare = key.startsWith('frag:') ? key.slice(5) : key;
+    const id = Number(bare.slice(1));
+    const m = ({ a: out.atoms, b: out.bonds, c: out.captions, r: out.arrows, s: out.shapes } as Record<string, Map<number, unknown>>)[bare[0]];
+    return !!m?.has(id);
+  };
+  out.kept = structuredClone(sel ? doc.kept.filter((k) => Object.values(k.refs).some(copied)) : doc.kept);
   return out;
 }
 
@@ -316,6 +323,7 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'):
  * pasted is left out.
  */
 function keepPasted(doc: Doc, src: Doc, ids: Record<'a' | 'b' | 'c' | 'r' | 's', Map<number, number>>): void {
+  const add: Doc['kept'] = [];
   for (const k of src.kept) {
     const refs: Record<string, string> = {};
     for (const [tok, key] of Object.entries(k.refs)) {
@@ -325,8 +333,10 @@ function keepPasted(doc: Doc, src: Doc, ids: Record<'a' | 'b' | 'c' | 'r' | 's',
       if (to !== undefined) refs[tok] = `${frag ? 'frag:' : ''}${bare[0]}${to}`;
     }
     if (Object.keys(k.refs).length && !Object.keys(refs).length) continue;
-    doc.kept.push({ xml: k.xml, refs });
+    add.push({ xml: k.xml, refs });
   }
+  // (one step of Undo takes them back with the paste)
+  doc.addKept(add);
 }
 
 // ---------------------------------------------------------------- the block sent to the desktop app
@@ -834,8 +844,15 @@ const ownTable = (text: string) => !!lastCopy && lastTableText !== null && text.
  * somewhere else, with no picture, is that text.
  */
 const ownSmiles = (text: string, picture: boolean) => picture && !!lastCopy && !!lastText && text.trim() === lastText;
-/** Whether a paste event holds a picture. */
-const eventPicture = (e: ClipboardEvent) => [...(e.clipboardData?.files ?? [])].some((f) => f.type.startsWith('image/')) || [...(e.clipboardData?.types ?? [])].includes('Files');
+/**
+ * Whether a paste event holds a picture. One that shows no types or files at all can't say: it is
+ * taken to have one, so our own SMILES there is the drawing, as it was before pictures were asked for.
+ */
+const eventPicture = (e: ClipboardEvent) => {
+  const files = [...(e.clipboardData?.files ?? [])], types = [...(e.clipboardData?.types ?? [])];
+  if (!files.length && !types.length) return true;
+  return files.some((f) => f.type.startsWith('image/')) || types.includes('Files');
+};
 
 const hasPictures = (d: Doc) => [...d.shapes.values()].some((s) => s.kind === 'picture');
 
@@ -1085,8 +1102,12 @@ export async function readPasteEvent(e: ClipboardEvent): Promise<Pasted> {
 /** For the Paste menu item in a browser, which gets no paste event. */
 export async function readWebClipboard(): Promise<Pasted> {
   const text = await navigator.clipboard.readText().catch(() => '');
-  // (a picture, and our own formats, when the browser lets the page see them)
-  const items = await navigator.clipboard.read?.().catch(() => []) ?? [];
+  // (a picture, and our own formats, when the browser lets the page see them). Not for a
+  // structure's text that can't be a copy of ours: the SMILES of the drawing last copied here, or,
+  // where the browser keeps formats of the page's own (Chrome, Edge), a copy in another window.
+  // Safari and Firefox ask the person each time the rest of the clipboard is read.
+  const mayBeOurs = (!!lastCopy && !!lastText && text.trim() === lastText) || webFormatOk();
+  const items = (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
   // (where the browser won't show the page what else is there, the text is taken as ours as before)
   if (ownSmiles(text, !items.length || items.some((it) => it.types.some((t) => t.startsWith('image/'))))) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)

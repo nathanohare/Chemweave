@@ -98,6 +98,56 @@ describe('#207: a browser paste of a drawing copied in another window', () => {
   });
 });
 
+describe('Paste in a browser that keeps no formats of the page\'s own (Safari, Firefox)', () => {
+  it('pastes a structure\'s text copied elsewhere without asking for the rest of the clipboard', async () => {
+    const undo = browserStandIns(false);
+    try {
+      let reads = 0;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        readText: async () => 'CCO',
+        read: async () => { reads++; return [item({ 'text/plain': 'CCO' })]; },
+      } });
+      expect(await readWebClipboard()).toEqual({ kind: 'text', text: 'CCO' });
+      expect(reads).toBe(0);
+    } finally {
+      undo();
+    }
+  });
+
+  it('still reads the rest of the clipboard for text that may be the drawing copied here', async () => {
+    const undo = browserStandIns(false);
+    setSmilesMaker(async () => 'CCO');
+    try {
+      await copyDrawing(ethanol(), null).catch(() => '');
+      await written.at(-1)?.['text/plain'];
+      let reads = 0;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        readText: async () => 'CCO',
+        read: async () => { reads++; return [item({ 'text/plain': 'CCO', 'image/png': '' })]; },
+      } });
+      expect((await readWebClipboard()).kind).toBe('drawing');
+      expect(reads).toBe(1);
+    } finally {
+      setSmilesMaker(null);
+      undo();
+    }
+  });
+
+  it('a paste event that shows no types or files at all takes our own SMILES as the drawing, as before', async () => {
+    const undo = browserStandIns();
+    setSmilesMaker(async () => 'CCO');
+    try {
+      await copyDrawing(ethanol(), null).catch(() => '');
+      await written.at(-1)?.['text/plain'];
+      const bare = { clipboardData: { getData: (t: string) => (t === 'text/plain' ? 'CCO' : ''), files: [], types: [] } } as unknown as ClipboardEvent;
+      expect((await readPasteEvent(bare)).kind).toBe('drawing');
+    } finally {
+      setSmilesMaker(null);
+      undo();
+    }
+  });
+});
+
 describe('#208: a picture or SMILES from somewhere else is not the drawing copied here', () => {
   it('the same SMILES copied as text elsewhere, with no picture, pastes as that text', async () => {
     const undo = browserStandIns();
@@ -170,6 +220,31 @@ describe('#209: what a copy carries and what Cut leaves', () => {
     expect(into2.kept).toHaveLength(0);
   });
 
+  it('a paste\'s kept ChemDraw objects are taken back with it by one Undo, and put back by Redo', () => {
+    const part = extractDrawing(file(), null);
+    const into = new Doc();
+    insertDrawing(into, part, { x: 200, y: 200 });
+    expect(into.kept).toHaveLength(1);
+    into.undo();
+    expect(into.atoms.size).toBe(0);
+    expect(into.kept).toHaveLength(0);
+    into.redo();
+    expect(into.kept).toHaveLength(1);
+  });
+
+  it('a copy of part of the drawing carries only the kept objects naming something copied', () => {
+    const doc = cdxml('<fragment id="2"><n id="10" p="0 0"/><n id="11" p="30 0"/><b id="20" B="10" E="11"/></fragment>'
+      + '<fragment id="3"><n id="12" p="0 60"/><n id="13" p="30 60"/><b id="21" B="12" E="13"/></fragment>'
+      + '<bracketedgroup id="40" BracketedObjectIDs="10 11"/><bracketedgroup id="41" BracketedObjectIDs="12 13"/>');
+    expect(doc.kept).toHaveLength(2);
+    const first = [...doc.atoms.values()].filter((a) => a.y < 30).map((a) => a.id);
+    const part = extractDrawing(doc, { atoms: new Set(first), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() } as Selection);
+    expect(part.kept).toHaveLength(1);
+    expect(Object.values(part.kept[0].refs).every((k) => first.includes(Number(k.replace(/^(frag:)?a/, ''))))).toBe(true);
+    // the whole drawing carries both
+    expect(extractDrawing(doc, null).kept).toHaveLength(2);
+  });
+
   it('a stand-in for a ChemDraw picture is named as not copied, so Cut leaves it', () => {
     const doc = file();
     const placeholder = [...doc.shapes.values()].find((s: Shape) => s.picture)!;
@@ -192,6 +267,20 @@ describe('#210: the whole-drawing check', () => {
     const c = JSON.parse(nativeDrawingText(doc)).contents;
     expect(soundContents({ ...c, atoms: c.atoms.map((a: { x: number }, i: number) => (i ? a : { ...a, x: 3e6 })) })).toBeNull();
     expect(soundContents({ ...c, atoms: c.atoms.map((a: { id: number }, i: number) => (i ? a : { ...a, id: 3000001.5 })) })).toBeNull();
+  });
+
+  it('takes ChemDraw ids past a million in every field naming an object: a reaction step\'s atom pairs, shifts and slides, a text\'s object', () => {
+    const doc = cdxml('<fragment id="3000000"><n id="3000001" p="0 0"/><n id="3000002" p="30 0"/><n id="3000004" p="60 0"/><b id="3000003" B="3000001" E="3000002"/></fragment>');
+    const c = JSON.parse(nativeDrawingText(doc)).contents;
+    expect(soundContents(c)).not.toBeNull();
+    const morph = { pairs: [[3000001, 3000002]], shifts: [[3000001, 3000002, 3000004]], slides: [[[3000001, 3000002], [3000002, 3000004]]] };
+    const arrow = { id: 3000010, tail: { x: 0, y: 50 }, head: { x: 60, y: 50 }, morph };
+    expect(soundContents({ ...c, arrows: [arrow] })).not.toBeNull();
+    expect(soundContents({ ...c, atoms: c.atoms.map((a: object, i: number) => (i ? a : { ...a, turnMorph: morph })) })).not.toBeNull();
+    const caption = { id: 3000011, x: 0, y: 80, justify: 'left', runs: [{ text: '\ufffc', obj: 3000012 }] };
+    expect(soundContents({ ...c, captions: [caption] })).not.toBeNull();
+    // (a place that far off is still refused there)
+    expect(soundContents({ ...c, arrows: [{ ...arrow, tail: { x: 3e6, y: 0 } }] })).toBeNull();
   });
 
   it('takes an energy diagram with an empty column (a species whose energy is null), and refuses one with no species', () => {

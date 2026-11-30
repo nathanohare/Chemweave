@@ -42,7 +42,8 @@ const LONG = new Set(['trimStart', 'trimEnd', 'length']);
  * own ids, which may be any 32-bit number (CDX format: each object's ID is a UINT32), so a whole
  * number up to 2^32 rather than a place within a million.
  */
-const ID_KEYS = new Set(['id', 'a1', 'a2', 'reagentFor', 'shape', 'grp', 'grpPath', 'atoms', 'captions', 'arrows', 'shapes', 'ref', 'crossing', 'multi', 'ringOf', 'ring', 'bracketPair']);
+// (a reaction step's atom pairs, 1,2-shifts and slides (MorphStep), and a text's object (TextRun.obj), too)
+const ID_KEYS = new Set(['id', 'a1', 'a2', 'reagentFor', 'shape', 'grp', 'grpPath', 'atoms', 'captions', 'arrows', 'shapes', 'ref', 'crossing', 'multi', 'ringOf', 'ring', 'bracketPair', 'pairs', 'shifts', 'slides', 'obj']);
 const MAX_ID = 2 ** 32;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
