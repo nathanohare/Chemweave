@@ -122,6 +122,37 @@ export function markComment(runs: TextRun[], start: number, end: number, id: num
   return mapRange(runs, start, end, (r) => ({ ...r, cmt: cmtString([...cmtIds(r.cmt), id]) }));
 }
 
+/**
+ * Mark many ranges at once, the same as `markComment` for each in turn but in one pass over the
+ * runs (a long SI with hundreds of comments took seconds one at a time).
+ */
+export function markComments(runs: TextRun[], marks: readonly { start: number; end: number; id: number }[]): TextRun[] {
+  const live = marks.filter((m) => m.end > m.start);
+  if (!live.length) return rt.normalizeRuns(runs);
+  const total = runs.reduce((n, r) => n + r.text.length, 0);
+  const starts = [...live].sort((a, b) => a.start - b.start);
+  const cuts = [...new Set(live.flatMap((m) => [m.start, m.end]).filter((x) => x > 0 && x < total))].sort((a, b) => a - b);
+  const out: TextRun[] = [];
+  let active: { end: number; id: number }[] = [];
+  let next = 0, cut = 0, at = 0;
+  for (const r of runs) {
+    const end = at + r.text.length;
+    let from = at;
+    while (from < end) {
+      while (cut < cuts.length && cuts[cut] <= from) cut++;
+      const to = cut < cuts.length && cuts[cut] < end ? cuts[cut] : end;
+      while (next < starts.length && starts[next].start <= from) { active.push(starts[next]); next++; }
+      active = active.filter((m) => m.end > from);
+      const piece = from === at && to === end ? r : { ...r, text: r.text.slice(from - at, to - at) };
+      const covered = active.length ? cmtString([...cmtIds(r.cmt), ...active.map((m) => m.id)]) : undefined;
+      out.push(active.length ? { ...piece, cmt: covered } : piece);
+      from = to;
+    }
+    at = end;
+  }
+  return rt.normalizeRuns(out);
+}
+
 /** Take a comment's id off the text wherever it is. */
 export function unmarkComment(runs: TextRun[], id: number): TextRun[] {
   return rt.normalizeRuns(runs.map((r) => {
