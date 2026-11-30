@@ -319,6 +319,15 @@ describe('#222 OpenDocument tables: repeated cells and rows', () => {
     expect(tab.cols.length).toBeLessThanOrEqual(63);
     expect(tab.rows.length).toBeLessThanOrEqual(5000);
   });
+
+  it('leaves out empty rows repeated at the end, not thousands of blank rows', () => {
+    // (as a spreadsheet's rows are often written: the rest of the sheet, empty, as one repeated row)
+    const t = `<table:table-row>${c('Aspirin')}</table:table-row><table:table-row table:number-rows-repeated="2">${c('-')}</table:table-row>` +
+      `<table:table-row table:number-rows-repeated="1048576"><table:table-cell/></table:table-row>`;
+    expect(textOf(readOdt(odt(t)).doc)).toEqual([['Aspirin'], ['-'], ['-']]);
+    // (an empty row not repeated is one the person made, and stays)
+    expect(textOf(readOdt(odt(`<table:table-row>${c('Aspirin')}</table:table-row><table:table-row>${c('')}</table:table-row>`)).doc)).toEqual([['Aspirin'], ['']]);
+  });
 });
 
 describe('#222 a table made here wider than Word\'s 63 columns opens whole again', () => {

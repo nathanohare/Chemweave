@@ -360,7 +360,12 @@ class OdtReader {
     // (a cell or row written once for several the same, number-columns-repeated and number-rows-repeated,
     // ODF 1.3 Part 3 §19.675 and §19.678: each one put in, up to as many as a table here holds)
     const repeat = (e: Element, what: 'columns' | 'rows') => Math.max(1, Math.floor(Number(attr(e, 'table', `number-${what}-repeated`) ?? '1')) || 1);
-    for (const r of rowEls) {
+    // (empty rows repeated after the last with anything in it, as a spreadsheet writes the rest of
+    // its sheet, are left out: an empty row written once is kept)
+    const filled = (e: Element) => !!e.textContent?.trim() || e.getElementsByTagNameNS('*', 'frame').length > 0;
+    let last = rowEls.length - 1;
+    while (last >= 0 && repeat(rowEls[last].el, 'rows') > 1 && !filled(rowEls[last].el)) last--;
+    for (const r of rowEls.slice(0, last + 1)) {
       if (rows.length >= MAX_ROWS) break;
       const row: TableCell[] = [];
       for (const c of kids(r.el)) {
