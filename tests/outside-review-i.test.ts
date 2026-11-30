@@ -296,6 +296,23 @@ describe('#316 a line break in a Word list item', () => {
     expect(paras[0]).toMatch(/Dissolve aspirin.*<w:br\/>.*in ethanol\./);
     expect(paras[0]).not.toContain('<w:numId w:val="0"/>');
   });
+
+  it('is saved back as one paragraph in Word\'s List Paragraph style with contextual spacing too', async () => {
+    // ECMA-376 Part 1, 17.3.1.9 (w:contextualSpacing): no space between paragraphs of one style, as
+    // Word's List Paragraph has it
+    const nb = '<w:abstractNum w:abstractNumId="0"><w:nsid w:val="1A2B3C4D"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+    const styles = '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:pPr><w:ind w:left="720"/><w:contextualSpacing/></w:pPr></w:style>';
+    const p = (t: string) => `<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:contextualSpacing/></w:pPr>${t}</w:p>`;
+    const body = p('<w:r><w:t>Dissolve aspirin</w:t></w:r><w:r><w:br/><w:t>in ethanol.</w:t></w:r>') + p('<w:r><w:t>Filter.</w:t></w:r>');
+    const file = wordFile(body, styles, { 'word/numbering.xml': `<?xml version="1.0"?><w:numbering ${W}>${nb}</w:numbering>` }, `<Relationship Id="rIdN" Type="${R}numbering" Target="numbering.xml"/>`);
+    const { doc } = await readDocx(file);
+    const x = strFromU8(unzipSync(await writeDocx(doc, deps))['word/document.xml']);
+    const paras = [...x.matchAll(/<w:p>.*?<\/w:p>|<w:p\/>/g)].map((m) => m[0]).filter((q) => /<w:t[ >]/.test(q));
+    expect(paras).toHaveLength(2);
+    expect(paras[0]).toMatch(/Dissolve aspirin.*<w:br\/>.*in ethanol\./);
+    expect(paras[0]).toContain('<w:numId w:val="');
+    expect(paras[0]).not.toContain('<w:numId w:val="0"/>');
+  });
 });
 
 describe('#222 OpenDocument tables: repeated cells and rows', () => {
