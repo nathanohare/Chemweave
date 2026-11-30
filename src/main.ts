@@ -84,7 +84,9 @@ import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
 import { toMolfile } from './chem/molfile';
-import { molfileOrSmiles } from './chem/text-molfile';
+import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
+import { commandModes, onlyForOtherModes } from './ui/command-modes';
+import { SAFE_OBJECT_FILE, watchObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -276,7 +278,7 @@ import { Model3dBuilder } from './chem/model3d';
 import { StructureNamer, confirmedName, nameRuns, type NameTools } from './chem/namer';
 import { placeView } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
-import { DEFAULT_XTB, KCAL_PER_HARTREE, refineWithXtb, type XtbOptions } from './chem/xtb';
+import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
 import type { Model3d } from './chem/model3d-build';
 import { mergeConformers } from './chem/conformer-rank';
 import { groupLabel, neighbours, newmanConformers, newmanView, norm360, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
@@ -286,7 +288,7 @@ import type { ChartChoice } from './ui/newman-chart-tab';
 import { parseNewmanPrefs, structureKey, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues } from './editor/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
-import { chargeAndMultiplicity, xyzFile, type QmOptions } from './chem/qm-input';
+import type { QmOptions } from './chem/qm-input';
 import { NameDialog } from './ui/name-dialog';
 import { SequenceDialog } from './ui/sequence-dialog';
 import { ArrangeDialog } from './ui/arrange-dialog';
@@ -1438,7 +1440,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
     const here = sameDrawing('The structure');
     // (an engine that stopped, or a structure too big for it, is said; the box is left as it was)
     let told = false;
-    const mb = chem.ready ? await molfileOrSmiles(got.text.trim(), (t) => chem.smilesToMol(t).catch((e: unknown) => {
+    const mb = chem.ready ? await molfileOrSmiles(got.text, (t) => chem.smilesToMol(t).catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : String(e);
       if (/chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
       return null;
@@ -2516,12 +2518,17 @@ const conformerPrefs = (() => {
   return prefs;
 })();
 
+/** Ends the xtb running now (desktop app), rather than leaving it to finish its conformer. */
+function stopXtb(): void {
+  if (isTauri()) void invoke('xtb_stop').catch(() => {});
+}
+
 /** The conformer tiers of the 3-D Model window, for the structure `molblock`. */
 function conformerTools(molblock: string): ConformerTools {
   return {
     search: (opts, progress) => model3d.search(molblock, opts, progress),
     // (Stop ends the xtb running now too, rather than leaving it to finish its conformer)
-    stop: () => { model3d.stop(); if (isTauri()) void invoke('xtb_stop').catch(() => {}); },
+    stop: () => { model3d.stop(); stopXtb(); },
     ...(isTauri() ? {
       xtb: (job) => invoke<{ xyz: string; energy: number }>('xtb_run', { job }),
       xtbVersion: (exe: string) => invoke<string>('xtb_version', { exe }),
@@ -2558,6 +2565,8 @@ function compoundKey(ids: Iterable<number>): string {
   return atoms.join(',') + '|' + bonds.sort().join(',');
 }
 
+/** Which 3-D Model request is the newest (the window is shared by all of them). */
+let model3dRequest = 0;
 async function show3dModel(): Promise<void> {
   const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
   if (root === null || !doc.atoms.has(root)) { flash(WHY.model3d); return; }
@@ -2568,12 +2577,17 @@ async function show3dModel(): Promise<void> {
   // the structure the model was built from (review F306)
   const here = sameDrawing('The 3-D view', 'placed', true);
   const key = compoundKey(ids);
+  // the window is shared: when another 3-D Model is asked for while this one is built, only the newer one is shown
+  const request = ++model3dRequest;
   if (!viewer3d) viewer3d = new (await import('./ui/viewer3d')).Viewer3d((m) => flash(m));
+  if (request !== model3dRequest) return;
   viewer3d.showBusy('3-D Model');
   try {
     viewer3d.tools = conformerTools(ex.molblock);
     const m = await model3d.build(ex.molblock, 12, 1);
-    const before = await chem.molToSmiles(ex.molblock);
+    // (the SMILES only checks the drawing still means the same compound after Place on Page: when it can't be made, the model is shown anyway)
+    const before = await chem.molToSmiles(ex.molblock).catch(() => null);
+    if (request !== model3dRequest) return;
     viewer3d.show(m, '3-D Model', async (v) => {
       if (here.left()) return;
       if (!ids.every((id) => doc.atoms.has(id)) || compoundKey(doc.fragmentOf(root)) !== key) { flash('The structure has changed since the model was built. Open 3-D Model again.'); return; }
@@ -2594,6 +2608,7 @@ async function show3dModel(): Promise<void> {
       }
     }, ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; }));
   } catch (e) {
+    if (request !== model3dRequest) return;
     viewer3d.close();
     flash((e as Error).message || 'Could not build a 3-D model of this structure.');
   }
@@ -2636,7 +2651,8 @@ function newmanWork(frontId: number, backId: number) {
         : modelFor('mmff', progress).then((m) => {
           const t = conformerTools(ex.molblock);
           if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
-          return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`));
+          return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), () => ended)
+            .then((r) => { if (ended) throw new Error('stopped'); return r; });
         });
       models.set(method, p);
       p.catch(() => models.delete(method));
@@ -2645,8 +2661,11 @@ function newmanWork(frontId: number, backId: number) {
   };
   const ends = (rev: boolean) => (rev ? [bi, fi] : [fi, bi]);
   const scans = new Map<string, Promise<ChartScan>>();
+  let ended = false;
   return {
     ids, ex, fi, bi,
+    /** The window was cancelled: the xtb runs still to start are not started (the one running is ended by stopXtb). */
+    end(): void { ended = true; },
     /** The pairs of groups (one on each atom) a torsion chart can be measured between, the biggest pair first. */
     async pairs(rev: boolean): Promise<{ label: string; a: number; d: number }[]> {
       const m = await modelFor('mmff', () => {});
@@ -2674,13 +2693,8 @@ function newmanWork(frontId: number, backId: number) {
             const run = conformerTools(ex.molblock).xtb;
             if (!run) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
             const shapes: Model3d = { ...m, conformers: r.points.map((q) => ({ xyz: q.xyz, energy: q.energy })) };
-            const { charge, multiplicity } = chargeAndMultiplicity(m);
-            const es: number[] = [];
-            for (let k = 0; k < r.points.length; k++) {
-              const got = await run({ exe: conformerPrefs.xtb.exe, xyz: xyzFile(shapes, k, `phi ${r.points[k].phi}`), charge, uhf: multiplicity - 1, solvent: conformerPrefs.xtb.solvent || null, opt: false });
-              es.push(got.energy * KCAL_PER_HARTREE);
-              progress(`xTB energies: ${k + 1} of ${r.points.length}…`);
-            }
+            // (once the window is cancelled no further xtb is started: the one running was ended by Stop)
+            const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), conformerPrefs.xtb, run, () => ended, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
             const e0 = Math.min(...es);
             points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
             method = `GFN2-xTB${conformerPrefs.xtb.solvent ? ` (ALPB ${conformerPrefs.xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
@@ -2851,7 +2865,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
     list: (rev, method, progress) => w.list(rev, method, progress),
     drawn: (rev) => w.drawn(rev),
     paint: (choice, conf, canvas, kind) => paintNewmanPreview(newmanData(w, choice, conf, front, back, old?.look, kind), canvas, kind === 'sawhorse' ? old?.mark?.color ?? newmanPrefs.markColor : undefined),
-    stop: () => model3d.stop(),
+    stop: () => { w.end(); model3d.stop(); stopXtb(); },
   }, !!old, old ? undefined : {
     first: chartFirst,
     start: { ...newmanPrefs.chart, step: 10, sawhorse: true, method: newmanPrefs.method },
@@ -2992,10 +3006,14 @@ async function redoNewman(id: number): Promise<void> {
   const { front, back } = d.link;
   try {
     const w = newmanWork(front, back);
+    // (the conformer is for the structure as it is now: the link is stamped with this key, never one read after the wait)
+    const worked = structureKey(doc, w.ids);
     const method = d.method === 'GFN2-xTB' && conformerTools(w.ex.molblock).xtb ? 'xtb' : 'mmff';
     const conf = d.source === 'drawn' ? await w.drawn(false) : (await w.list(false, method, () => {}))[0];
     if (!conf || typeof conf === 'string') throw new Error(typeof conf === 'string' ? conf : 'No conformer was found.');
     if (doc.contentsKey !== key) { newmanWhenShown(key, id); return; }
+    // the structure was edited again while the conformer was worked out: work it out again for the new one
+    if (structureKey(doc, w.ids) !== worked) { void redoNewman(id); return; }
     const shape = doc.shapes.get(id);
     if (!shape?.newman?.link || !doc.atoms.has(front) || !doc.atoms.has(back)) return;
     const choice: NewmanChoice = { reversed: false, kind: d.kind, source: d.source === 'drawn' ? 'drawn' : 'stable', index: 0, turn: d.turn, method, mark: !!d.mark, linked: true, ...lookChoice(d.look) };
@@ -4752,7 +4770,7 @@ async function copySmiles(): Promise<void> {
 async function pasteSmiles(): Promise<void> {
   let text = '';
   try {
-    text = (await readClipboardText()).trim();
+    text = clipboardChemistryText(await readClipboardText());
   } catch (err) {
     flash('Could not read the clipboard: ' + String(err));
     return;
@@ -7303,9 +7321,6 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
   });
 }
 
-/** Embedded files that open in a viewer or an Office program, not as a program of their own. */
-const SAFE_OBJECT_FILE = /\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf|pdf|txt|csv|cdx|cdxml|mol|sdf|jdx|png|jpe?g|gif|bmp|tiff?|svg|emf|wmf)$/i;
-
 /**
  * Open an object's file in its own program: written to a folder of its own in the temporary
  * folder and opened as a double-click in Explorer would. While it is open (up to a working day)
@@ -7313,6 +7328,8 @@ const SAFE_OBJECT_FILE = /\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf|pdf|txt|csv|cdx|c
  * the file has stopped changing. In a browser the file is downloaded instead.
  */
 async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null> {
+  // (the watch for its saves ends with the tab the object is in: a closed tab has nobody to hand the changes to)
+  const tab = ws.mainOf(ws.active);
   const ext = /\.([^.\\/]+)$/.exec(file.name)?.[1] ?? 'bin';
   if (!isTauri()) {
     await writeFile({ kind: 'none' }, file.name, file.bytes, { description: file.name, extension: ext, mime: 'application/octet-stream' });
@@ -7333,21 +7350,7 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     return `Could not open ${file.name}: ${String(e)}`;
   }
   const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
-  let seen = await stamp(), pending = '';
-  const until = Date.now() + 10 * 3600e3;
-  const timer = window.setInterval(() => {
-    if (Date.now() > until) { window.clearInterval(timer); return; }
-    void stamp().then(async (now) => {
-      if (!now || now === seen) { pending = ''; return; }
-      // wait for one more look at the same stamp: the program may still be writing
-      if (now !== pending) { pending = now; return; }
-      const bytes = await readRef({ kind: 'path', path });
-      if (!bytes?.length) return;
-      seen = now;
-      pending = '';
-      changed(bytes);
-    });
-  }, 1500);
+  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab) }, await stamp());
   return null;
 }
 
@@ -7591,7 +7594,12 @@ async function openAt(path: string, spot: Spot | null, atoms: number[] = []): Pr
   await new Promise((r) => requestAnimationFrame(() => r(null)));
   if (spot.kind === 'figure') goToIssue({ kind: 'doc-object', id: spot.object });
   else if (spot.kind === 'cell') goToIssue({ kind: 'cell', sheet: spot.sheet, row: spot.row, col: spot.col });
-  else goToIssue({ kind: 'drawing', ...(spot.kind === 'slide' ? { slide: spot.slide } : {}), atoms: atoms.filter((a) => doc.atoms.has(a)) });
+  else {
+    // (the atoms are those of the slide it goes to, not of the one showing now)
+    const deck = deckNow();
+    const on = spot.kind === 'slide' ? (deck && spot.slide >= 0 && spot.slide < deck.slides.length ? deck.docOf(spot.slide) : null) : doc;
+    goToIssue({ kind: 'drawing', ...(spot.kind === 'slide' ? { slide: spot.slide } : {}), atoms: atoms.filter((a) => on?.atoms.has(a)) });
+  }
 }
 
 /** The structures in an open tab, as they are now (not as saved). */
@@ -7630,7 +7638,7 @@ const compoundHost = {
     // a name typed is kept as its name, a CAS RN as its CAS RN; SMILES isn't either
     const cas = readCas(text);
     if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '' };
-    const smiles = chem.ready ? await molfileOrSmiles(text.trim(), (x) => chem.smilesToMol(x)).catch(() => null) : null;
+    const smiles = chem.ready ? await molfileOrSmiles(text, (x) => chem.smilesToMol(x)).catch(() => null) : null;
     return smiles ? s : { ...s, name: text.trim() };
   },
   fromMolfiles: async (mbs) => {
@@ -9150,6 +9158,8 @@ function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
 interface PdfWatch { hide(): void; show(): void; progress(done: number, total: number): Promise<void>; readonly cancelled: boolean }
 
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
+  // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
+  if (ws.active.mode === 'document') await loadDocMode();
   const tab = ws.active, deck = tab.deck;
   let pages: PdfPage[];
   // (the drawing to attach, written once a place is chosen)
@@ -9209,6 +9219,9 @@ const pageSvgOf = (p: PdfPage) => {
 /** File > Print (Ctrl+P): asks how, for drawings, slides and sheets, then opens the system's Print dialog. */
 async function printNow(): Promise<void> {
   finishTyping();
+  // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
+  if (ws.active.mode === 'document') await loadDocMode();
+  if (ws.active.mode === 'sheet') await loadSheetMode();
   const tab = ws.active, deck = tab.deck;
   if (sheetActive()) {
     const area = !!sheetMode.view.sheet?.pageSetup?.printArea?.length;
@@ -9609,11 +9622,12 @@ async function readCells(e: ClipboardEvent | null): Promise<ClipboardCells> {
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
+  // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
+  const p = e ? await readPasteEvent(e) : text ? await readWebClipboard() : null;
+  if (p?.kind === 'drawing') return { drawing: drawingOf(p.doc) };
   if (text) return { text };
-  if (!e) return {};
+  if (!p) return {};
   // a drawing copied here goes on the clipboard as a picture; the drawing itself is kept for pasting back
-  const p = await readPasteEvent(e);
-  if (p.kind === 'drawing') return { drawing: drawingOf(p.doc) };
   return { picture: p.kind === 'picture' };
 }
 
@@ -9920,7 +9934,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'paste-smiles': async () => {
     let text = '';
     try {
-      text = (await readClipboardText()).trim();
+      text = clipboardChemistryText(await readClipboardText());
     } catch (err) {
       flash('Could not read the clipboard: ' + String(err));
       return;
@@ -10153,6 +10167,8 @@ function loadSiMode(): Promise<SiMode> {
         ws.showDocument({ ...doc, drawingStyle: { ...siStyleNow() } }, name.replace(/[\\/:*?"<>|]/g, '-'));
         renderTabs();
         if (!pdf) return;
+        // (the document's pages are only laid out once Document mode is in: without it the PDF would be of the hidden drawing)
+        await loadDocMode();
         await new Promise((r) => requestAnimationFrame(() => r(null)));
         await exportPdf(watch);
       },
@@ -11494,9 +11510,10 @@ async function readDocPaste(e: ClipboardEvent | null): Promise<DocPaste> {
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
-  if (text) return { text };
+  // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   const p = e ? await readPasteEvent(e) : await readWebClipboard();
   if (p.kind === 'drawing') return { drawing: drawingOf(p.doc) };
+  if (text) return { text };
   if (p.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
   return {};
 }
@@ -11567,7 +11584,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'paste-smiles': async () => {
     let text = '';
     try {
-      text = (await readClipboardText()).trim();
+      text = clipboardChemistryText(await readClipboardText());
     } catch (err) {
       flash('Could not read the clipboard: ' + String(err));
       return;
@@ -11686,7 +11703,9 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       const deck = deckNow();
       if (deck) {
         const i = deck.index;
-        const at = slidePages(deck, i)[deck.current?.canvas ? canvasKeys.picked(deck) : 0];
+        // (the picked keyframe counts among the pages that are printed: a keyframe made by a link isn't one)
+        const pages = slidePages(deck, i);
+        const at = pages[Math.min(deck.current?.canvas ? canvasKeys.picked(deck) : 0, pages.length - 1)];
         if (!at) return null;
         return { items: recordSlide(at.page, at.doc), box: { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, page: true };
       }
@@ -11917,6 +11936,11 @@ function runCommand(name: string): boolean {
     if (own) return own() !== false;
     if (!ANY_TAB.has(name) && docMode.run(name)) return true;
     if (!ANY_TAB.has(name) && !DOC_ANY.has(name)) return false;
+  }
+  // the SI Project tab has no drawing of its own: a drawing command run from a shortcut or Command Search would change the hidden one behind it
+  if (siActive() && !ANY_TAB.has(name) && onlyForOtherModes(commandModes(document), name, 'si')) {
+    flash('This command works on a drawing, a slide or a document: open one first.', 6000);
+    return true;
   }
   if (ws.active.mode === 'design' && (SLIDE_ONLY.has(name) || name.startsWith('layout-'))) {
     flash('A design is one page: use Page Size and Background on the Design ribbon. For several pages, use File ▸ New ▸ Blank presentation.');

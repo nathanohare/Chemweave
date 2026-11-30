@@ -1178,9 +1178,17 @@ export class Workspace {
    * open (a file already open just goes to its tab). Files that can't be found are named, not stopped for.
    */
   async openWorkspace(text: string, path: string): Promise<void> {
-    this.quiet = true;
-    try { await this.openWorkspaceFiles(text, path); } finally { this.quiet = false; }
+    // a workspace that lists a workspace is opened too, but not one that is being opened already (A lists B lists A)
+    const here = path.replace(/\\/g, '/').toLowerCase();
+    if (this.workspacesOpening.includes(here)) {
+      this.hooks.flash(`${baseName(path)} lists a workspace that is already being opened, so it was not opened again.`, 8000);
+      return;
+    }
+    this.workspacesOpening.push(here);
+    try { await this.quietly(() => this.openWorkspaceFiles(text, path)); } finally { this.workspacesOpening.pop(); }
   }
+  /** The workspaces being opened now, outermost first (where each came from). */
+  private workspacesOpening: string[] = [];
 
   private async openWorkspaceFiles(text: string, path: string): Promise<void> {
     let list;

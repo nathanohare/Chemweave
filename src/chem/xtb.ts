@@ -77,3 +77,24 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
   out.sort((p, q) => p.energy! - q.energy!);
   return { ...m, conformers: withPopulations(out), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}` };
 }
+
+/**
+ * The xTB single-point energy (kcal/mol) of each shape of a scan, one run after another, `progress`
+ * told after each. Once `stopped()` says so (the window was cancelled) no further run is started
+ * and no later answer is waited for: it throws 'stopped'.
+ */
+export async function xtbScanEnergies(
+  shapes: Model3d, labels: string[], opts: Pick<XtbOptions, 'exe' | 'solvent'>, run: XtbRunner,
+  stopped: () => boolean, progress?: (done: number, total: number) => void,
+): Promise<number[]> {
+  const { charge, multiplicity } = chargeAndMultiplicity(shapes);
+  const out: number[] = [];
+  for (let k = 0; k < labels.length; k++) {
+    if (stopped()) throw new Error('stopped');
+    const got = await run({ exe: opts.exe, xyz: xyzFile(shapes, k, labels[k]), charge, uhf: multiplicity - 1, solvent: opts.solvent || null, opt: false });
+    if (stopped()) throw new Error('stopped');
+    out.push(got.energy * KCAL_PER_HARTREE);
+    progress?.(k + 1, labels.length);
+  }
+  return out;
+}

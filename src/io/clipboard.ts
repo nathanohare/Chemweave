@@ -38,6 +38,7 @@ import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg } from './picture-drawing';
 import { imageSize, fromDataUrl } from '../render/images';
+import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { stepMembers } from '../chem/species';
@@ -900,7 +901,9 @@ export function looksLikeCdxml(text: string): boolean {
 /** Text from the clipboard (with its HTML, for its bold, italics and so on, when it came with some). */
 function fromText(text: string, html?: string | null): Pasted {
   if (looksLikeCdxml(text)) return { kind: 'drawing', doc: ownDrawing(text) };
-  return html ? { kind: 'text', text: text.trim(), html } : { kind: 'text', text: text.trim() };
+  // (a molfile keeps its blank title line: only its end is trimmed)
+  const t = clipboardChemistryText(text);
+  return html ? { kind: 'text', text: t, html } : { kind: 'text', text: t };
 }
 
 /** The first of these formats on the Windows clipboard. */
@@ -995,7 +998,7 @@ export async function readWebClipboard(): Promise<Pasted> {
   if (ownSmiles(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
-  if (looksLikeCdxml(text) || looksLikeChemistry(text)) return fromText(text);
+  if (looksLikeCdxml(text)) return fromText(text);
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   // a picture (when the browser lets the page see it)
@@ -1011,6 +1014,8 @@ export async function readWebClipboard(): Promise<Pasted> {
     return { kind: 'drawing', doc: fromWhole };
   }
   if (looksLikeCdxml(ownText)) return fromText(ownText);
+  // (structure text comes after our own drawing formats: a drawing copied here puts its SMILES beside itself)
+  if (looksLikeChemistry(text)) return fromText(text);
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
   const table = pastedTable(html, text);
