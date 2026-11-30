@@ -479,7 +479,10 @@ class DocxReader {
       const sid = Number(this.a(el, 'cryptAlgorithmSid'));
       const named = this.a(el, 'algorithmName');
       const alg = named ?? Object.keys(ALG_SIDS).find((k) => ALG_SIDS[k] === sid) ?? 'SHA-1';
-      Object.assign(p, { hash, salt, alg, spin: Number(this.a(el, 'cryptSpinCount') ?? this.a(el, 'spinCount')) || 100000 });
+      // (a spin count of 0 is one: only one not given, or not a count, is Word's 100000)
+      const spinText = this.a(el, 'cryptSpinCount') ?? this.a(el, 'spinCount');
+      const spin = spinText === null || spinText.trim() === '' ? NaN : Number(spinText);
+      Object.assign(p, { hash, salt, alg, spin: Number.isInteger(spin) && spin >= 0 ? spin : 100000 });
     }
     return p;
   }
@@ -624,7 +627,8 @@ class DocxReader {
         }
         // (one of the two is on at a time, 17.3.2.9: the later one read wins)
         case 'strike': out.strike = this.on(c); out.dstrike = undefined; break;
-        case 'dstrike': out.strike = this.on(c); out.dstrike = out.strike || undefined; break;
+        // (turned off, it takes off only a double strikethrough: a single one beside it stays)
+        case 'dstrike': if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { out.strike = false; out.dstrike = undefined; } break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
         // character spacing (twentieths of a point) and kerning taken off

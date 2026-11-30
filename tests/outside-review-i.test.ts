@@ -259,3 +259,18 @@ describe('#222 one very wide row does not pad every row without limit', () => {
     expect(rt.plainText(t.rows[1][0].runs)).toBe('y');
   });
 });
+
+describe('#224 Word formatting kept through a round trip', () => {
+  it('keeps a single strikethrough when double strikethrough is turned off beside it', async () => {
+    // ECMA-376 Part 1, 17.3.2.37 (w:strike) and 17.3.2.9 (w:dstrike): each its own toggle; dstrike off doesn't turn strike off
+    const { doc } = await readDocx(wordFile('<w:p><w:r><w:rPr><w:strike/><w:dstrike w:val="0"/></w:rPr><w:t>struck</w:t></w:r></w:p>'));
+    expect(doc.runs.find((r) => r.text.includes('struck'))?.strike).toBe(true);
+  });
+
+  it('keeps a password spin count of 0', async () => {
+    // ECMA-376 Part 1, 17.15.1.29 documentProtection: w:cryptSpinCount is a count of hash iterations, 0 among them
+    const settings = `<?xml version="1.0"?><w:settings ${W}><w:documentProtection w:edit="readOnly" w:enforcement="1" w:cryptProviderType="rsaAES" w:cryptAlgorithmClass="hash" w:cryptAlgorithmType="typeAny" w:cryptAlgorithmSid="14" w:cryptSpinCount="0" w:hash="aGFzaA==" w:salt="c2FsdA=="/></w:settings>`;
+    const { doc } = await readDocx(wordFile('<w:p/>', undefined, { 'word/settings.xml': settings }, `<Relationship Id="rIdT" Type="${R}settings" Target="settings.xml"/>`));
+    expect(doc.protect?.spin).toBe(0);
+  });
+});
