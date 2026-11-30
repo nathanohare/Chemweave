@@ -2,9 +2,44 @@
 //
 // Claimed fixes for aromatic rings, stereo labels, ring geometry and Canvas tools.
 
-import { describe, expect, it } from 'vitest';
-import { Doc } from '../src/model';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc, type BondDisplay } from '../src/model';
 import { circleRing, circleRings, kekulize, ringBonds } from '../src/chem/aromatic';
+import { stepRing, viewRingOf } from '../src/chem/ring-views';
+import { mayHaveStereo, stereoTags } from '../src/chem/stereo';
+import { LiveStereo, type StereoJob } from '../src/chem/live-stereo';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+
+/** A flat cyclohexane (corner at the top) with substituents: ring place, how the bond is drawn, element. */
+function flatRing(subs: [number, BondDisplay, number?][]): { doc: Doc; ring: number[]; subs: number[] } {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  const ring: number[] = [];
+  const out: number[] = [];
+  doc.bulk(() => {
+    for (let k = 0; k < 6; k++) {
+      const t = (-90 + 60 * k) * Math.PI / 180;
+      ring.push(doc.addAtom(200 + L * Math.cos(t), 200 + L * Math.sin(t)).id);
+    }
+    ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1));
+    for (const [k, display, z] of subs) {
+      const t = (-90 + 60 * k) * Math.PI / 180;
+      const a = doc.atoms.get(ring[k])!;
+      const s = doc.addAtom(a.x + L * Math.cos(t), a.y + L * Math.sin(t), z ?? 6);
+      out.push(doc.addBond(ring[k], s.id, 1, display).id);
+    }
+  });
+  return { doc, ring, subs: out };
+}
+const toView = (doc: Doc, ring: number[], view: 'chair' | 'boat' | 'flat' | 'cw') => {
+  const got = viewRingOf(doc, ring);
+  if (!('ring' in got)) throw new Error(got.why);
+  doc.edit('view', () => stepRing(doc, got.ring, view));
+};
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -67,5 +102,24 @@ describe('aromatic test and Kekulé structures respect valence', () => {
     expect(orders(doc, so2)).toEqual([1, 2, 1, 2, 1]);
     expect(orders(doc, pyrrole).every((o) => o === 1.5)).toBe(true);
     expect(orders(doc, thiophene).every((o) => o === 1.5)).toBe(true);
+  });
+});
+
+describe('live R/S labels on chairs and boats', () => {
+  it('labels the stereocentres of a ring drawn as a chair or a boat', async () => {
+    // trans-1,2-dimethylcyclohexane is chiral, with two stereocentres of the same descriptor,
+    // (1R,2R) or (1S,2S) (Clayden, Organic Chemistry, 2nd ed., ch. 16): its chair drawing shows
+    // them by shape alone, with no wedge left
+    for (const view of ['chair', 'boat'] as const) {
+      const { doc, ring } = flatRing([[0, 'wedge'], [1, 'hashWedge']]);
+      toView(doc, ring, view);
+      expect([...doc.bonds.values()].some((b) => b.display !== 'solid')).toBe(false);
+      const live = new LiveStereo(doc, async (jobs: StereoJob[]) => jobs.map((j) => stereoTags(RDKit, j.molblock, j.skip)));
+      await live.update();
+      const a = live.atom(ring[0]), b = live.atom(ring[1]);
+      expect(a, view).toMatch(/^[RS]$/);
+      expect(b, view).toBe(a);
+      expect(mayHaveStereo(doc, doc.atoms.keys())).toBe(false);
+    }
   });
 });
