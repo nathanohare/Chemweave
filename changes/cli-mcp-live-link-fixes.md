@@ -1,0 +1,8 @@
+Fixed: Command line and MCP server: names must be systematic (IUPAC) names, and the tools now say so; a common or drug name that can't be read asks for its SMILES in a plain message. Fixes coordinators #125.
+Fixed: Command line: a 3-D molfile keeps the stereochemistry its coordinates give; atoms left out of a CML or Marvin file are reported; a title line containing "M  END" or a name containing "$" no longer corrupts SD records; salts given as one input stay one record.
+Fixed: Command line: one structure too large for SMILES no longer stops an analysis; InChI is skipped for structures too large for it; a failed chemistry engine is reloaded for the next request; large rings no longer block the MCP server for minutes.
+Fixed: Command line: CXSMILES is read without --smiles, empty .sdf/.smi files are no longer written, PDF and EMF exports say when pictures were left out, and PNG pictures fit text in non-Arial and Wingdings fonts.
+Fixed: MCP server: read_drawing and view_drawing keep each record's place in the file and lay out only the requested page; a bad record number or a failed picture is reported as an error.
+Fixed: Live Link: assistants can no longer edit during a slide show, Presenter View, Slide Master, Slide Sorter, Notes Page, an open atom label or a structure being drawn in a window, and text sent to a protected document is refused instead of reported as added.
+Fixed: Live Link: hidden captions are left out of reads, inserts stay inside fixed page edges, saving Live Link settings keeps an assistant just allowed, and a listener that fails to start is left off.
+Fixed: Desktop app: Live Link no longer wakes ten times a second while idle, times out slow connections, and retries renaming its settings file on Windows.

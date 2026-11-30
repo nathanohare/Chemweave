@@ -87,6 +87,19 @@ describe('the relay', () => {
     expect(check({ title: 'x', picture: { type: 'image/svg+xml', data: 'AA==' } })).toBe('Pictures can be PNG, JPEG, GIF or WebP.');
     expect(check({ title: 'x', visibility: 'anything' })).toMatchObject({ visibility: 'private', kind: 'comment' });
   });
+  it('turns away a picture that is not whole base64 with a 400, before it counts against the hour', async () => {
+    // (base64 is groups of four characters, the last one padded with = : RFC 4648, section 4)
+    for (const data of ['A', 'abc', 'iVBORw0KGgo', 'iVBO=Rw0', '', 'iVBORw0KGgo=\n']) {
+      expect(check({ title: 'x', picture: { type: 'image/png', data } }), JSON.stringify(data)).toBe('The picture couldn’t be read.');
+    }
+    for (const data of ['AA==', 'AAA=', 'AAAA', png.data]) expect(check({ title: 'x', picture: { type: 'image/png', data } })).toMatchObject({ picture: { data } });
+    const res = await post({ title: 'x', visibility: 'public', picture: { type: 'image/png', data: 'abc' } });
+    expect(res.status).toBe(400);
+    expect(calls).toEqual([]);
+    // (two reports an hour are allowed here, and both still go through: the bad one was not counted)
+    expect((await post({ title: 'x' })).status).toBe(200);
+    expect((await post({ title: 'x' })).status).toBe(200);
+  });
 });
 
 describe('relay set-up problems', () => {

@@ -38,6 +38,21 @@ export interface BatchDeps {
 }
 
 /**
+ * Where a record's "M  END" line ends, or -1 when it has none. The first three lines (the title, the
+ * program line and the comment) are passed over, so "M  END" written in a title doesn't end the record.
+ */
+export function molblockEnd(body: string): number {
+  let at = 0;
+  for (let i = 0; i < 3; i++) {
+    const nl = body.indexOf('\n', at);
+    if (nl < 0) return -1;
+    at = nl + 1;
+  }
+  const m = /^M {2}END/m.exec(body.slice(at));
+  return m ? at + m.index + 6 : -1;
+}
+
+/**
  * The records of an SD file, each with the name on its first line (or "" when it has none). A
  * record with no "M  END" (cut short, or only data fields) comes with an empty molblock, so it is
  * counted as one that can't be read (review F533); only blank text between records is passed over.
@@ -46,9 +61,9 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
   const out: { name: string; molblock: string }[] = [];
   // (a record's first line, its name, may be blank, so only the line ending after $$$$ goes)
   for (const body of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[ \t]*\n?/m)) {
-    const end = body.indexOf('M  END');
+    const end = molblockEnd(body);
     if (end < 0) { if (body.trim()) out.push({ name: body.split('\n')[0].trim(), molblock: '' }); continue; }
-    const molblock = body.slice(0, end + 6) + '\n';
+    const molblock = body.slice(0, end) + '\n';
     out.push({ name: molblock.split('\n')[0].trim(), molblock });
   }
   return out;
