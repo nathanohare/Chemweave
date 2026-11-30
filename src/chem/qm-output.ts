@@ -4,6 +4,7 @@
 // route line or input, and the last geometry. Read from the plain text the programs write.
 
 import { SYMBOLS } from './elements';
+import { baseName } from '../io/files';
 
 export interface QmAtom { el: string; x: number; y: number; z: number }
 
@@ -56,7 +57,7 @@ export function qmProgram(text: string): QmResult['program'] | null {
 export function readQmOutput(text: string, fileName = ''): QmResult | null {
   const program = qmProgram(text);
   if (!program) return null;
-  const name = fileName.replace(/^.*[\\/]/, '').replace(/\.(log|out|txt)$/i, '');
+  const name = baseName(fileName).replace(/\.(log|out|txt)$/i, '');
   return program === 'Gaussian' ? readGaussian(text, name) : readOrca(text, name);
 }
 

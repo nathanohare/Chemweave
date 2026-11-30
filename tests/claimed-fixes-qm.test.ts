@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+//
 // Claimed QM fixes (workstream W3): ORCA methods with auxiliary basis sets, %maxcore within the
 // memory asked for, multi-job outputs (Gaussian --Link1--, ORCA $new_job) kept job by job, V3000
 // for large geometries and elements past bismuth in Gaussian geometries.
@@ -129,6 +131,15 @@ describe('ORCA outputs of several jobs ($new_job)', () => {
   it('a later job keeps the earlier job\'s keywords it does not change', () => {
     const r = readQmOutput(text.replace('! DLPNO-CCSD(T) def2-TZVP def2-TZVP/C', '! TightSCF'), 'h2o.out')!;
     expect(r.theory).toBe('B3LYP-D3(BJ)/def2-SVP');
+  });
+});
+
+describe('the job name from the file name', () => {
+  it('takes the name without its folder and its .log/.out ending', () => {
+    const log = gJob('#p b3lyp/6-31g(d)', H2O, [' SCF Done:  E(RB3LYP) =  -76.4089533     A.U. after    1 cycles'], true);
+    expect(readQmOutput(log, 'ts1.log')!.name).toBe('ts1');
+    expect(readQmOutput(log, 'dir/x.log')!.name).toBe('x');
+    expect(readQmOutput(log, 'int2.out')!.name).toBe('int2');
   });
 });
 
