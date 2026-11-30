@@ -20,6 +20,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import { Doc } from '../src/model';
+import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { workspaceText } from '../src/io/workspace-file';
@@ -27,16 +28,18 @@ import { workspaceText } from '../src/io/workspace-file';
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const enc = (t: string) => new TextEncoder().encode(t);
 
-function workspace() {
+function workspace(extra: Partial<WorkspaceHooks> = {}) {
   const flashes: string[] = [];
   const hooks: WorkspaceHooks = {
     leave: () => {}, enter: () => {}, changed: () => {}, flash: (m) => flashes.push(m),
     pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
     measure,
     sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
-    documents: { read: async () => { throw new Error('no documents here'); }, write: async () => new Uint8Array() },
+    documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+    ...extra,
   };
-  return { ws: new Workspace(new Doc(), hooks), flashes };
+  const host = new Doc();
+  return { ws: new Workspace(host, hooks), host, flashes };
 }
 
 describe('Open Workspace on workspaces that list each other', () => {
@@ -63,5 +66,53 @@ describe('Open Workspace on workspaces that list each other', () => {
     await ws.openWorkspace(text, '/home/n/ws/E.ciworkspace');
     await ws.openWorkspace(text, '/home/n/ws/E.ciworkspace');
     expect(ws.workspacePath).toBe('/home/n/ws/E.ciworkspace');
+  });
+});
+
+describe('a canvas beside a document, replaced by Reload from disk', () => {
+  it('stays beside the document, which keeps showing', async () => {
+    disk.clear();
+    const { ws, host } = workspace();
+    const d = ws.active;
+    host.edit('draw', () => host.addAtom(0, 0));
+    ws.noteChange();
+    const w = ws.newDocument();
+    // (a document opened from a file: a new, untouched one would be taken for a spare and closed by the file opened)
+    w.ref = { kind: 'path', path: '/home/n/ws/w.docx' };
+    w.name = 'w.docx';
+    ws.setSplit({ left: w, right: d });
+    expect(ws.active).toBe(w);
+    expect(ws.pane).toBe(d);
+    const src = new Doc();
+    src.bulk(() => { const a = src.addAtom(0, 0, 6), b = src.addAtom(14, 8, 8); src.addBond(a.id, b.id, 1); });
+    const t = (await ws.openAs(enc(writeCdxml(src, { name: 'x.cdxml', textMeasure: measure })), 'x.cdxml', { name: d.name, ref: d.ref, dirty: false, stamp: null, replace: d }))!;
+    expect(ws.tabs).not.toContain(d);
+    expect(ws.split).toEqual({ left: w, right: t });
+    expect(ws.active).toBe(w);
+    expect(ws.pane).toBe(t);
+    expect(ws.docOf(t).atoms.size).toBe(2);
+  });
+});
+
+describe('Open Workspace whose last tab is the one already showing', () => {
+  it('still enters it, so the window fits the drawing that came in beside it', async () => {
+    const d = new Doc();
+    d.bulk(() => { d.addAtom(0, 0, 6); });
+    disk.clear();
+    disk.set('/home/n/ws/a.cdxml', enc(writeCdxml(d, { name: 'a.cdxml', textMeasure: measure })));
+    disk.set('/home/n/ws/w.docx', new Uint8Array([1]));
+    // what the beside pane was each time a tab was entered
+    const entered: (string | undefined)[] = [];
+    const later: { ws?: ReturnType<typeof workspace>['ws'] } = {};
+    const { ws } = workspace({ enter: () => entered.push(later.ws?.pane?.name) });
+    later.ws = ws;
+    const doc = ws.newDocument();
+    doc.ref = { kind: 'path', path: '/home/n/ws/w.docx' };
+    doc.name = 'w.docx';
+    await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml', beside: 1 }, { file: 'w.docx' }], active: 1 }), '/home/n/ws/P.ciworkspace');
+    expect(ws.active).toBe(doc);
+    expect(ws.pane?.name).toBe('a.cdxml');
+    // (the last time the document was entered, the drawing was in beside it)
+    expect(entered.at(-1)).toBe('a.cdxml');
   });
 });

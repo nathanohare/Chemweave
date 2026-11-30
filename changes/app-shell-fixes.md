@@ -7,3 +7,28 @@ Fixed: Files: Find Structure in Files selects the structure on the slide it open
 Fixed: SI Project: Compile to PDF and Print wait for Document mode to load, and drawing commands run from a shortcut or Command Search no longer change the hidden drawing behind an SI Project tab.
 Fixed: Desktop app: an object opened in its own program from a document stops being watched once its tab closes, and SVG objects now ask before they open.
 Fixed: Desktop app: Open Workspace no longer loops when a workspace lists a workspace that lists the first again.
+Fixed: Slides: Reuse Slides keeps the references that the slides it brings in cite.
+Fixed: Copy and paste: when several files are dropped at once, a picture dropped after a document or spreadsheet goes into that tab, not onto the drawing behind it.
+Fixed: Spreadsheet: saving an Excel file with a structure in a very large merged cell no longer fails.
+Changed: Canvas: the label check sends only the structures that have a label to the chemistry engine, so big drawings stay quick to edit.
+Fixed: Settings: Drawing Style on an SI Project tab says where an SI project's style is set, instead of doing nothing.
+Fixed: Canvas: Orient Like First no longer fails when the drawing is edited while it works.
+Fixed: Slides: pressing Enter at the very start of the speaker notes no longer adds a bullet.
+Fixed: Slides: recording a slide show with a microphone that gave no sound says so once, and no longer claims narration was added.
+Fixed: SI Project: a Save started while Save As is still running no longer reports a change made elsewhere or writes to the old file.
+Fixed: Document: a linked SI notices a structure that was redrawn in SI Assistant when Chemweave comes to the front.
+Fixed: Canvas: the Lab Calculator fills in the structure selected now, not an earlier one.
+Fixed: Canvas: Skip blank pages prints the pages that a curved arrow or a tall text box reaches into.
+Fixed: Files: Batch Convert into a folder writes each file as it is made, so a big batch no longer runs out of memory.
+Fixed: Desktop app: Save Workspace, Open Workspace and closing the web page keep a structure still being drawn in a cell or figure.
+Fixed: Split screen: Reload from disk and Restore Version on a canvas shown beside a document keep the document showing with the canvas beside it.
+Fixed: Desktop app: Open Workspace fits the canvas beside the document when the document is the last tab.
+Fixed: Split screen: the width of the two sides leaves room for the slide list, Chart Data and the Slide Master panel.
+Fixed: Canvas: Change Existing Alkyl Groups marks the file as unsaved at once.
+Fixed: Canvas: R-Group Table, Attach Descriptors, the Analysis panel and the Fragmentation tool no longer fail when the drawing is edited or another tab is opened while they work.
+Fixed: Canvas: a command from a key or the ribbon no longer acts on an atom or bond that was right-clicked earlier.
+Fixed: Slides: the check for ChemDraw objects when saving as PowerPoint, and the note about pictures, look at the slides while Slide Master view is open.
+Fixed: Split screen: dragging a document beside a canvas fits the canvas to its side.
+Fixed: Canvas: the problems list is checked again when a cell's drawing is replaced by one with the same number of atoms.
+Changed: Canvas: Check Structure is faster on drawings with thousands of problems.
+Under the hood: Developer: the Round-Trip Check no longer reports custom slide shows as changed.

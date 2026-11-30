@@ -86,6 +86,9 @@ import { captionPlaces, fragmentRuns } from './chem/fragments';
 import { toMolfile } from './chem/molfile';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
 import { commandModes, onlyForOtherModes } from './ui/command-modes';
+import { gridColumns, splitRoomOf } from './ui/split-room';
+import { lineStart } from './text/line-start';
+import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, watchObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
@@ -337,7 +340,7 @@ import type { ArrowKind, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
 import { AccessibilityPane, askAltText } from './ui/accessibility-pane';
 import type { PreflightPane } from './ui/preflight-pane';
-import { shapeBox } from './objects';
+import { arrowBox, shapeBox } from './objects';
 import { SlideComparePane } from './ui/slide-compare';
 import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templateChem } from './ui/file-templates';
 import { unitPrefs } from './sheet/template-units';
@@ -1320,8 +1323,9 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
 async function dropFiles(files: File[], at: { x: number; y: number }): Promise<void> {
   const r = host.getBoundingClientRect();
   const inside = at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
-  const where: DropPlace = sheetActive() ? 'sheet' : docActive() ? 'document' : siActive() ? 'si' : 'drawing';
   for (const f of files) {
+    // (worked out for each file: an earlier one that opened a tab has changed what a picture dropped after it goes into)
+    const where: DropPlace = sheetActive() ? 'sheet' : docActive() ? 'document' : siActive() ? 'si' : 'drawing';
     const bytes = new Uint8Array(await f.arrayBuffer());
     const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
     const act = fileDropAction(f.name, !!mime, where);
@@ -1335,7 +1339,12 @@ async function dropFiles(files: File[], at: { x: number; y: number }): Promise<v
       const spot = inside ? renderer.toDoc(at.x - r.left, at.y - r.top) : null;
       if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
     }
-    else await ws.openBytes(bytes, f.name);
+    else {
+      await ws.openBytes(bytes, f.name);
+      // (the mode of the tab that came up is loaded before the next file, or it would be taken for the drawing behind it)
+      if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
+      else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
+    }
   }
 }
 
@@ -3905,10 +3914,18 @@ const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: t
  * Each structure's key for "the same structure, the same ID": its canonical SMILES (with
  * stereo), by atom. Structures the chemistry engine can't read have none.
  */
-async function structureKeys(): Promise<Map<number, string>> {
+async function structureKeys(only?: Iterable<number>): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   if (!chem.ready) return out;
-  const frags = doc.fragments().filter((f) => f.size);
+  // (only the structures asked about: the others are not written out and sent to the engine)
+  let frags = doc.fragments().filter((f) => f.size);
+  if (only) {
+    const owner = new Map<number, Set<number>>();
+    for (const f of frags) for (const a of f) owner.set(a, f);
+    const hit = new Set<Set<number>>();
+    for (const a of only) { const f = owner.get(a); if (f) hit.add(f); }
+    frags = frags.filter((f) => hit.has(f));
+  }
   const mols = frags.map((f) => { const ex = toMolfile(doc, f); return { molblock: ex.molblock, map: ex.map }; });
   if (!mols.length) return out;
   const res = await chem.analyze(mols).catch(() => null);
@@ -4318,7 +4335,8 @@ async function checkLabels(): Promise<void> {
   const labels = labelsOf(items, new Set(), doc, doc.style.bondLength);
   let found = new Map<number, string>();
   if (labels.size > 1) {
-    const keys = await structureKeys();
+    // (the structures that have a label to compare, not every fragment of the drawing)
+    const keys = await structureKeys([...labels].filter(([, caps]) => caps.some((c) => c.caption !== undefined)).map(([it]) => it.atoms[0]));
     if (doc.version !== version) { scheduleLabelCheck(); return; }
     const list: { caption: number; text: string; key?: string }[] = [];
     for (const [it, caps] of labels) {
@@ -4952,7 +4970,11 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
         diffs.push(...rt.compareTrees(rest(s), rest(r), where));
       });
       const sections = deck.sections.map((x) => ({ name: x.name, count: deck.slides.filter((s) => s.section === x.id).length }));
-      diffs.push(...rt.compareTrees({ size: deck.size, master: deck.master, settings: deck.settings, sections }, { size: back.size, master: back.master, settings: back.settings, sections: back.sections ?? [] }, 'Presentation'));
+      // (custom shows read from a file name their slides by place, as the file has them; the deck has them by id, as Deck.load turns them)
+      const backSettings = back.settings?.customShows
+        ? { ...back.settings, customShows: back.settings.customShows.map((c) => ({ ...c, slides: c.slides.map((k) => deck.slides[k]?.id).filter((x): x is number => x !== undefined) })) }
+        : back.settings;
+      diffs.push(...rt.compareTrees({ size: deck.size, master: deck.master, settings: deck.settings, sections }, { size: back.size, master: back.master, settings: backSettings, sections: back.sections ?? [] }, 'Presentation'));
       return done(diffs, `${deck.slides.length} ${deck.slides.length === 1 ? 'slide' : 'slides'}`);
     });
   }
@@ -5138,7 +5160,8 @@ const sheetFiles: SheetFileDeps = {
   // the picture covers the cell as the grid shows it: its fill, and the structure where it sits
   picture: async (s, style, cell) => {
     const pics = picturesFor(style);
-    const S = FILE_PICTURE_SCALE;
+    // (a huge merged cell would be a canvas the browser can't make: drawn smaller, as sharp as that allows)
+    const S = cappedScale(cell.w, cell.h, FILE_PICTURE_SCALE);
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(cell.w * S));
     canvas.height = Math.max(1, Math.round(cell.h * S));
@@ -6541,7 +6564,8 @@ async function reuseSlides(): Promise<void> {
   if (!got.slides.length) { flash(`${f.name} has no slides.`); return; }
   // the file's slides in a deck of their own, to show and copy from
   const from = new Deck(new Doc());
-  from.load(got.slides.map((s) => from.makeSlide(s.layout, s.contents, s.notes, s)), got.size, got.master);
+  // (with the file's settings: the references its slides cite are in them, and copySlides takes them along)
+  from.load(got.slides.map((s) => from.makeSlide(s.layout, s.contents, s.notes, s)), got.size, got.master, got.sections, got.settings);
   const pick = await pickReuseSlides(f.name, from, reuseKeep);
   if (!pick || deckNow() !== d) return;
   reuseKeep = pick.keep;
@@ -6655,7 +6679,7 @@ notesBox.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !mod && !e.altKey) {
     e.preventDefault();
     const start = notesBox.selectionStart, end = notesBox.selectionEnd, text = notesBox.value;
-    const lineAt = text.lastIndexOf('\n', start - 1) + 1;
+    const lineAt = lineStart(text, start);
     const lineEnd = text.indexOf('\n', start) < 0 ? text.length : text.indexOf('\n', start);
     if (e.shiftKey || start !== end || !text.startsWith(NOTE_BULLET, lineAt)) notesBox.setRangeText('\n', start, end, 'end');
     else if (text.slice(lineAt, lineEnd) === NOTE_BULLET) notesBox.setRangeText('', lineAt, lineEnd, 'end');
@@ -6704,8 +6728,11 @@ async function orientLikeFirst(scheme = false): Promise<OrientMove[] | null | 'f
   const exs = others.map((f) => toMolfile(doc, f));
   // (the atoms compared are this drawing's: review F319)
   const here = sameDrawing('Orienting the structures', 'done');
+  const version = doc.version;
   const pairs = await chem.common(refEx.molblock, exs.map((e) => e.molblock)).catch(() => null);
   if (here.left()) return 'left';
+  // (an edit of this drawing while the structures were compared: its atoms may be gone or have moved, so nothing is turned from the old comparison)
+  if (doc.version !== version) { flash('The structures were not oriented: the drawing was changed while they were compared. Try again.', 6000); return 'left'; }
   // (said once: not followed by "nothing to rotate", review F320)
   if (!pairs) { flash('Could not compare the structures.'); return 'failed'; }
   const moves: OrientMove[] = [];
@@ -8408,6 +8435,8 @@ const STYLE_KINDS: Record<StyleMode, { plural: string; where: string }> = {
 /** Pick or change how structures are drawn in the tab showing (a journal's style, or your own). */
 async function drawingStyleDialog(): Promise<void> {
   const tab = ws.active, mode = tab.mode as StyleMode;
+  // an SI project keeps its drawing style in its own settings, not as one of the kinds of file here
+  if (tab.mode === 'si') { flash('An SI project’s structures are drawn in the style set in Project Settings ▸ Structures.', 7000); return; }
   finishTyping();
   const deck = tab.deck, book = tab.book, file = tab.document;
   const current = deck ? deck.master.drawing : book ? book.drawingStyle : file ? file.t.drawingStyle : doc.style;
@@ -8933,6 +8962,8 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
     if (!d) return;
     return (async () => {
       let history = d.historyLength;
+      // (how many slides got narration, which is not how many were recorded: a microphone that gave no sound records nothing)
+      let narrated = 0;
       if (r.recordings.size) {
         const sounds = new Map<number, { src: string; seconds: number }>();
         for (const [i, blob] of r.recordings) {
@@ -8945,6 +8976,7 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
         if (!ws.tabs.some((t) => t.deck === d)) { flash('The narration and timings were not kept: the presentation was closed before they were ready.', 8000); return; }
         history = d.historyLength;
         const ix = [...sounds.keys()].filter((i) => i >= 0 && i < d.slides.length);
+        narrated = ix.length;
         if (ix.length) {
           const poster = speakerPng(), s = 24;
           d.editSlides('Record Narration', ix, (sd, i) => {
@@ -8956,14 +8988,15 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
               video: { src: n.src, audio: true, start: 'auto', once: true, hide: true, narration: true, length: +n.seconds.toFixed(3) },
             });
           });
-        } else flash('Nothing was recorded (the microphone gave no sound).');
+        }
       }
       d.setTimings(r.times, r.recordings.size ? 'Record Slide Show Timings' : 'Rehearse Timings');
       // narration and timings: one step to undo (review F326)
       if (r.recordings.size) d.joinSince(history, 'Record Slide Show Timings');
       // the whole show, with the times of slides not played this time (rehearsing from one slide)
       const whole = d.slides.reduce((n, s) => n + (s.hidden ? 0 : s.transition?.advanceAfter ?? 0), 0);
-      flash(`Kept: the show takes ${clockText(Math.max(whole, r.total))}${r.recordings.size ? ', with narration on the slides' : ''}. Set Up Show ▸ Advance slides can turn the times off.`, 8000);
+      const silent = r.recordings.size > 0 && !narrated ? ' Nothing was recorded (the microphone gave no sound).' : '';
+      flash(`Kept: the show takes ${clockText(Math.max(whole, r.total))}${narrated ? ', with narration on the slides' : ''}.${silent} Set Up Show ▸ Advance slides can turn the times off.`, silent ? 10000 : 8000);
     })();
   };
 
@@ -9091,7 +9124,12 @@ async function batchConvert(): Promise<void> {
       let data: Uint8Array | string | null;
       try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures); } catch { failed++; continue; }
       if (data === null) { empty++; continue; }
-      out.push({ stem: it.name, bytes: typeof data === 'string' ? enc.encode(data) : data });
+      const bytes = typeof data === 'string' ? enc.encode(data) : data;
+      if (folder) {
+        // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
+        try { const name = await freeBatchName(it.name, format, used, taken); await writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE); }
+        catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
+      } else out.push({ stem: it.name, bytes });
       done++;
     }
   }
@@ -9100,9 +9138,7 @@ async function batchConvert(): Promise<void> {
       const text = lines.join('\n') + '\n';
       if (folder) { smiName = await freeBatchName('converted', 'smi', used, taken); await writeFile({ kind: 'path', path: inFolder(smiName) }, smiName, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }); }
       else await writeFile(zipTarget!.ref, zipTarget!.name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' });
-    } else if (folder) {
-      for (const o of out) { const name = await freeBatchName(o.stem, format, used, taken); await writeFile({ kind: 'path', path: inFolder(name) }, name, o.bytes, ZIP_TYPE); }
-    } else {
+    } else if (!folder) {
       const zip: Record<string, Uint8Array> = {};
       for (const o of out) zip[uniqueName(o.stem, format, used)] = o.bytes;
       await writeFile(zipTarget!.ref, zipTarget!.name, zipSync(zip), ZIP_TYPE);
@@ -9119,7 +9155,12 @@ const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
 
 /** Chemistry > Lab Calculator: the selected structure's molecular weight filled in. */
 function labCalculator(): void {
-  const r = lastAnalysis?.results.find((x) => !x.error && x.mw > 0);
+  // (only an analysis of what is selected now, in the drawing showing: the last one finished may be of the structure picked before)
+  const last = lastAnalysis;
+  const picked = editor.sel.atoms;
+  const r = last && last.shown === doc.contentsKey
+    ? last.results.find((x, i) => !x.error && x.mw > 0 && (!picked.size || [...picked].some((id) => last.frags[i].has(id))))
+    : undefined;
   void showLabCalculator(r ? { mw: r.mw, label: r.formula } : {});
 }
 
@@ -10629,10 +10670,11 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
   if (p && siWebStates.has(p)) return saveSiWeb(tab, how, false);
   const st = p ? siFileStates.get(p) : undefined;
   if (!p || !st) { if (how === 'saved') flash(siNoSaveWhy(), 6000); return false; }
+  // (a save, or a Save As, still running is waited for first: the file to write, and the stamp to compare it with, are then the ones it left)
+  while (st.saving) await st.saving.catch(() => false);
   const file = to ?? p.file;
   if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
   if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
-  while (st.saving) await st.saving.catch(() => false);
   if (!to && !st.counter.dirty && how === 'autosaved') return true;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the working copy first
@@ -11228,6 +11270,7 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
       // (a read-only copy: never offered for recovery)
       await files.note(w, { file: path, title: p.title, opened: new Date().toISOString(), unsaved: false, stamp, root: w.root });
       siLinked.set(path, p);
+      void siSignature(p);
       siLinkedCopies.set(path, { w, stamp });
       return p;
     } catch (e) {
@@ -11240,6 +11283,7 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
   const p = await SiProject.open(folder);
   p.readOnly = true;
   siLinked.set(path, p);
+  void siSignature(p);
   return p;
 }
 
@@ -11254,8 +11298,17 @@ function dropLinkedCopy(path: string, keep?: SiWorkingT): void {
 }
 
 /** What a project read from its folder holds, to tell whether Chem SI Assistant changed it since (structures apart: IDs, labels and values are in these). */
-function siSignature(p: SiProjectT): string {
-  try { return JSON.stringify([p.title, p.settings, p.references, p.compounds.map((c) => [c.id, c.data])]); } catch { return String(Math.random()); }
+const siSignatures = new WeakMap<SiProjectT, Promise<string>>();
+function siSignature(p: SiProjectT): Promise<string> {
+  let sig = siSignatures.get(p);
+  if (!sig) {
+    // (each structure's molfile too: a structure redrawn in Chem SI Assistant changes only its structure.mol; read once, when the project is read, so it is what that read saw)
+    sig = Promise.all(p.compounds.map((c) => p.readStructure(c).catch(() => ''))).then((mols) => {
+      try { return JSON.stringify([p.title, p.settings, p.references, p.compounds.map((c) => [c.id, c.data]), mols]); } catch { return String(Math.random()); }
+    });
+    siSignatures.set(p, sig);
+  }
+  return sig;
 }
 
 /**
@@ -11285,7 +11338,7 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
     if (!fresh) { siLinked.set(path, old); if (copy) siLinkedCopies.set(path, copy); return false; }
     // (the copy read before goes; what was read now is kept)
     discard(copy);
-    if (!always && siSignature(fresh) === siSignature(old)) return false;
+    if (!always && (await siSignature(fresh)) === (await siSignature(old))) return false;
     siBump(path);
     return true;
   })().finally(() => siRereading.delete(path));
@@ -11916,11 +11969,19 @@ function command(name: string): boolean {
   else window.setTimeout(() => { if (commandLog.inputAt <= t0 + entry.ms) again(); }, 500);
   return ran;
 }
+/** True while a command from the right-click menu starts: only those commands are for the atom or bond that was clicked. */
+let fromContextMenu = false;
+/** The bond right-clicked last, for Fuse a Ring Here. */
+let contextBond: number | null = null;
+/** The atom the right-click menu opened on, and whether the menu's commands are for every selected atom (it was one of several picked before). */
+let contextAtom: { id: number; all: boolean } | null = null;
 /** What the last command run from COMMANDS returned (Command Log waits on a promise). */
 let lastCommandResult: unknown;
 let commandDepth = 0;
 
 function runCommand(name: string): boolean {
+  // a command from a key, the ribbon or Command Search is not for the atom or bond right-clicked earlier
+  if (!fromContextMenu) { contextBond = null; contextAtom = null; }
   // a command run while the File tab's page shows (a shortcut, Search, a file tab) closes the page first
   if (backstage?.isOpen) { backstage.close(false); if (!document.activeElement || document.activeElement === document.body) focusWork(); }
   // View > Toolboxes: one of your own
@@ -13344,10 +13405,7 @@ function insertPair(st: SplitView): { drawing: Tab; target: Tab } | null {
 
 /** The width the two sides share: the working area less the slide list and Slide Master panel beside them. */
 function splitRoom(): number {
-  const cols = getComputedStyle(workEl).gridTemplateColumns.split(' ').map((c) => parseFloat(c) || 0);
-  // (the columns: list, host, split, panel; split screen on the right: split, list, host, panel)
-  const others = cols.length === 4 ? (document.body.classList.contains('split-flip') ? cols[1] : cols[0]) + cols[3] : 0;
-  return Math.max(0, workEl.clientWidth - others);
+  return splitRoomOf(gridColumns(getComputedStyle(workEl).gridTemplateColumns), workEl.clientWidth, document.body.classList.contains('split-flip'));
 }
 
 /** The side not being worked on takes its share of the width (Settings keeps the right side's share). */
@@ -13558,11 +13616,13 @@ async function splitDropNow(dragged: Tab, next: { left: Tab; right: Tab }): Prom
     // a canvas beside a document or sheet: both live, the document or sheet the tab showing
     const drawing = next.left.mode === 'drawing' ? next.left : next.right;
     const words = drawing === next.left ? next.right : next.left;
-    if (ws.pane !== drawing) drawing.view = null;
+    // (a canvas not beside a document yet is fitted to its side; worked out now, since leaving it below writes its view back)
+    const fit = ws.pane !== drawing;
+    if (fit) drawing.view = null;
     if (ws.active !== words) ws.activate(words);
     splitDrawing = false;
     ws.setSplit(next);
-    paneEntered(!drawing.view);
+    paneEntered(fit);
     setSplitSide(dragged === drawing);
     mainResized();
     return;
@@ -14061,7 +14121,8 @@ async function openRecent(path: string): Promise<void> {
 // Workspaces (desktop app): every open tab saved together, with a list file to open them all again
 const workspaceChoices = { copyIn: true, saveChanges: true };
 async function saveWorkspace(choosePlace: boolean): Promise<void> {
-  finishTyping();
+  // (a structure being drawn in a cell or figure is put in place first, so it is in what is saved)
+  finishTab();
   let path = choosePlace ? null : ws.workspacePath;
   const unsaved = ws.unsavedTabs.map((t) => t.name);
   const r = await ask(path ? 'Save Workspace' : 'Save Workspace As', [
@@ -14083,7 +14144,7 @@ async function saveWorkspace(choosePlace: boolean): Promise<void> {
   await ws.saveWorkspace(path, workspaceChoices);
 }
 async function openWorkspace(): Promise<void> {
-  finishTyping();
+  finishTab();
   const f = await openBytesDialog('Workspaces', [WORKSPACE]).catch(async (e) => { await showError(String(e)); return null; });
   if (f && f.ref.kind === 'path') await ws.openWorkspace(new TextDecoder().decode(f.bytes), f.ref.path);
 }
@@ -14465,15 +14526,19 @@ async function offerChemdrawToPictures(tab: Tab, name: string): Promise<void> {
 /** The ChemDraw objects from ChemDraw on a deck's slides (their structures carry its mark), by id. */
 function deckChemdrawObjects(deck: Deck): Set<number> {
   const ids = new Set<number>();
-  deck.slides.forEach((_, i) => {
+  // (the slides, not the layout pages Slide Master view shows in their place)
+  deck.outOfView(() => deck.slides.forEach((_, i) => {
     const d = deck.docOf(i);
     for (const x of [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()]) if (x.ole) ids.add(x.ole.id);
-  });
+  }));
   return ids;
 }
 
 /** Save As with structures saved as pictures: a deck's ChemDraw objects made plain structures, saved as pictures (each slide one step to undo). */
 function convertDeckChemdraw(deck: Deck): void {
+  deck.outOfView(() => convertSlidesChemdraw(deck));
+}
+function convertSlidesChemdraw(deck: Deck): void {
   deck.slides.forEach((_, i) => {
     const d = deck.docOf(i);
     const marked = (x: { ole?: unknown }) => !!x.ole;
@@ -14806,9 +14871,12 @@ async function offerAlkylRestyle(look: AlkylLook): Promise<void> {
   const n = restyleAlkyl(doc, look, false);
   if (!n.labels && !n.texts) return;
   const parts = [n.labels && `${n.labels} atom label${n.labels > 1 ? 's' : ''}`, n.texts && `${n.texts} text box${n.texts > 1 ? 'es' : ''}`].filter(Boolean).join(' and ');
+  const here = sameDrawing('The alkyl groups', 'changed');
   const yes = await ask('Change Existing Alkyl Groups?', [], { ok: 'Change Them', note: `${parts} in this drawing ${n.labels + n.texts > 1 ? 'are' : 'is'} written another way. Change ${n.labels + n.texts > 1 ? 'them' : 'it'} to the new style? Cancel leaves ${n.labels + n.texts > 1 ? 'them' : 'it'} as ${n.labels + n.texts > 1 ? 'they are' : 'it is'}; new labels and text take the new style either way.` });
-  if (!yes) return;
+  if (!yes || here.left()) return;
   restyleAlkyl(doc, look, true);
+  // (the tab is marked unsaved at once, not at the next change)
+  editor.changed();
   editor.requestScene();
   flash(`Changed ${parts}`);
 }
@@ -15382,7 +15450,8 @@ if (isTauri()) {
   // a setting changed just before the page goes is written at once, not lost with the timer
   window.addEventListener('pagehide', () => { void flushSettings(); });
   window.addEventListener('beforeunload', (e) => {
-    finishTyping();
+    // (a structure being drawn in a cell or figure counts as unsaved work too)
+    finishTab();
     void flushSettings();
     // reloading for a new version: the unsaved tabs were just copied, and are offered when the page is back
     // (anything changed after the copy, and the question asks again)
@@ -15476,6 +15545,8 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const res = await chem.fragments(ex.molblock, cuts).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
   if (here.left()) return;
   if ('error' in res) { flash(res.error, 8000); return; }
+  // (the structure may have been edited while the engine worked: its atoms and bonds are the ones the pieces were worked out for)
+  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id))) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
   const size = doc.style.captionSize;
   const font = doc.style.captionFont;
   const pieces = res.map((r) => {
@@ -15501,7 +15572,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
 
 let analysisTimer = 0;
 /** The structures last analysed, for the panel's buttons. */
-let lastAnalysis: { results: FragmentResult[]; frags: Set<number>[]; molblocks: string[] } | null = null;
+let lastAnalysis: { results: FragmentResult[]; frags: Set<number>[]; molblocks: string[]; /** The drawing it was made in. */ shown: object } | null = null;
 /** The ion for m/z, the isotope pattern and the HRMS text: picked in the m/z row of the Analysis panel. */
 const adductSel = { value: COMMON_ADDUCTS[0] };
 $('#analysis-body').addEventListener('change', (e) => {
@@ -15829,6 +15900,8 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
   const made: number[] = [];
   const here = sameDrawing('The formula and masses');
   const weighed = await Promise.all(frags.map((f) => weigh(f)));
+  // (the names are asked for from this drawing's atoms: not once another drawing is showing)
+  if (here.left()) return;
   const show = newDescriptors();
   const names = show.includes('name') ? await Promise.all(frags.map((f, i) => descriptorName(f, weighed[i]))) : [];
   if (here.left()) return;
@@ -15974,10 +16047,13 @@ async function runAnalysis(force: boolean): Promise<void> {
     return;
   }
   const seq = ++analysisSeq;
+  // (another run, or another drawing, came up while the engine worked: this run's ids mean nothing in it)
+  const shownKey = doc.contentsKey;
+  const stale = () => seq !== analysisSeq || doc.contentsKey !== shownKey;
   const t0 = performance.now();
   const exports = frags.map((f, i) => toMolfile(doc, f, '', { species: placeSpecies(doc, extras[i], editor.measure()) }));
   const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map }))).catch((e) => { panel.textContent = String(e); return null; });
-  if (!res || seq !== analysisSeq) return;
+  if (!res || stale()) return;
   const roundTrip = performance.now() - t0;
   chemTimes.push(roundTrip);
   if (chemTimes.length > 50) chemTimes.shift();
@@ -15992,9 +16068,10 @@ async function runAnalysis(force: boolean): Promise<void> {
       const index = new Map<number, number>();
       exports[i].map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
       for (const g of mine) {
-        const cuts = g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined]; })
+        const cuts = g.crossing.map((c) => { const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
           .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
         const pieces = cuts.length ? await chem.fragments(exports[i].molblock, cuts).catch(() => null) : null;
+        if (stale()) return;
         const at = index.get(g.inner[0]);
         const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
         if (unit) units.push({ text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw });
@@ -16004,8 +16081,8 @@ async function runAnalysis(force: boolean): Promise<void> {
     results.push(w.r);
     polymers.push(w.polymer);
   }
-  if (seq !== analysisSeq) return;
-  lastAnalysis = { results, frags, molblocks: exports.map((e) => e.molblock) };
+  if (stale()) return;
+  lastAnalysis = { results, frags, molblocks: exports.map((e) => e.molblock), shown: shownKey };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
@@ -16120,6 +16197,7 @@ async function rGroupTable(): Promise<void> {
   const labels = groups.map((g) => g.label);
   // the compounds as a grid, one row each (G5-10); the rows kept from last time when the R groups match
   let prefix = rGroupLast.prefix;
+  const here = sameDrawing('The R-group table', 'made');
   const grid = rGroupGrid(labels, rGroupLast.rows.filter((r) => r.values.length === labels.length), (i) => rowNumbers(i + 1, prefix)[i]);
   const got = await ask('R-Group Table', [
     { name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…' },
@@ -16130,7 +16208,10 @@ async function rGroupTable(): Promise<void> {
     ] },
     { name: 'extra', label: 'Columns to fill in', value: rGroupLast.extra, placeholder: 'e.g. Yield (%), ee (%)' },
   ], { ok: 'Create Table', body: grid.el, onInput: (v) => { if (v.prefix !== prefix) { prefix = v.prefix; grid.refresh(); } } });
-  if (!got) return;
+  if (!got || here.left()) return;
+  // (the window stays up while the drawing can be changed: the structure may have lost atoms meanwhile)
+  const gone = () => !ids.every((id) => doc.atoms.has(id));
+  if (gone()) { flash('The R-group table was not made: the structure was changed while the window was open. Try again.', 6000); return; }
   const parsed = grid.read();
   rGroupLast = { rows: parsed, prefix: got.prefix, cols: got.cols, extra: got.extra, labels };
   if (!parsed.length) { flash('Type at least one compound\'s groups.'); return; }
@@ -16142,11 +16223,13 @@ async function rGroupTable(): Promise<void> {
     const mols = rows.map((r) => substituted(doc, ids, Object.fromEntries(labels.map((l, k) => [l, r.values[k]]))));
     const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length);
     const res = await chem.analyze(mols.map((m) => ({ molblock: m.molblock, map: m.map }))).catch(() => null);
+    if (here.left()) return;
     masses = rows.map((_, i) => {
       const x = res?.results[i];
       return ok[i] && x && !x.error ? { formula: x.formula, mw: x.mw, exact: x.exact } : null;
     });
   }
+  if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }
   const t = tableFromCells(rGroupCells(labels, rows, masses, cols), textMeasure, doc.style.captionSize);
   const atoms = ids.map((id) => doc.atoms.get(id)!);
   const top = { x: (Math.min(...atoms.map((a) => a.x)) + Math.max(...atoms.map((a) => a.x))) / 2, y: Math.max(...atoms.map((a) => a.y)) + doc.style.bondLength * 1.2 };
@@ -16510,13 +16593,22 @@ function placeProblemsBox(): void {
 }
 
 let fileChecksKey = '';
+const checkedDocNumbers = new WeakMap<Doc, number>();
+let checkedDocCount = 0;
+/** A number for each drawing checked (the same for the same drawing, another for another). */
+function checkedDocNumber(d: Doc): number {
+  let n = checkedDocNumbers.get(d);
+  if (n === undefined) { n = ++checkedDocCount; checkedDocNumbers.set(d, n); }
+  return n;
+}
 /** Outside the Canvas: check the file's structures again (each slide's, cell's or drawing's checks are kept, so only what changed is redone). */
 function checkFileProblems(): void {
   const tab = ws.active;
   if (!PROBLEMS_RIBBON[tab.mode]) return;
   const list = placedDrawings(tab);
   // (nothing to redo while the same drawings are there unchanged)
-  const key = list.map((d) => `${d.where}:${d.doc.version}:${d.doc.atoms.size}`).join('|');
+  // (each drawing by its own number too: a cell's drawing made again can have the same version and atom count)
+  const key = list.map((d) => `${d.where}:${checkedDocNumber(d.doc)}:${d.doc.version}:${d.doc.atoms.size}`).join('|');
   if (key === fileChecksKey && warningsBox.button.isConnected) return;
   fileChecksKey = key;
   warningsBox.setFile(checkDrawings(list), tab.mode === 'document' || tab.mode === 'sheet' ? 'Double-click a structure to open it in the drawing tools, where each problem is marked.' : tab.mode === 'design' ? 'Each problem is marked on the design.' : 'Each problem is marked on its slide.');
@@ -16549,9 +16641,11 @@ function checkStructure(): void {
   // the problems the Warnings panel lists, text boxes too (review F338); a text box with two
   // problems is one stop, so a press always moves on
   const list: ReturnType<typeof drawingProblems> = [];
+  const at = new Map<string, (typeof list)[number]>();
   for (const w of drawingProblems()) {
-    const same = list.find((x) => x.kind === w.kind && x.id === w.id);
-    if (same) same.text = [...same.text, ...w.text]; else list.push({ ...w, text: [...w.text] });
+    const same = at.get(`${w.kind}:${w.id}`);
+    if (same) same.text = [...same.text, ...w.text];
+    else { const x = { ...w, text: [...w.text] }; list.push(x); at.set(`${w.kind}:${w.id}`, x); }
   }
   if (!list.length) {
     flash(ignoredProblems() ? 'No problems found (apart from the ones you chose to ignore).' : 'No problems found.');
@@ -16733,10 +16827,6 @@ function unlinkText(): boolean {
  * that fit what was clicked (a structure, an arrow, shapes or empty space), grouped as they are
  * at the top so they are found in the same place.
  */
-/** The bond right-clicked last, for Fuse a Ring Here. */
-let contextBond: number | null = null;
-/** The atom the right-click menu opened on, and whether the menu's commands are for every selected atom (it was one of several picked before). */
-let contextAtom: { id: number; all: boolean } | null = null;
 
 /**
  * Repeat Label (right-click an atom after typing a label on another): the label last typed goes on
@@ -17283,7 +17373,7 @@ editor.onContextMenu = (e) => {
   // (Repeat Label is for that atom only, unless it was one of several picked, not a whole structure)
   contextAtom = h?.kind === 'atom' ? { id: h.id, all: repeatsOnAll(doc, picked, h.id) } : null;
   rightClickAt = { left: e.clientX, bottom: e.clientY };
-  showContextMenu(e.clientX, e.clientY, drawingMenu(), { run: (cmd) => void command(cmd), key: commandKey });
+  showContextMenu(e.clientX, e.clientY, drawingMenu(), { run: (cmd) => { fromContextMenu = true; try { void command(cmd); } finally { fromContextMenu = false; } }, key: commandKey });
 };
 
 stylePanel.cropWithMouse = () => cropPicture();
@@ -18733,8 +18823,9 @@ function pagesInUse(p: PageSetup): Set<string> {
   const r = doc.style.labelSize * 0.5;
   const boxes: Rect[] = [];
   for (const a of doc.atoms.values()) boxes.push({ x1: a.x - r, y1: a.y - r, x2: a.x + r, y2: a.y + r });
-  for (const c of doc.captions.values()) boxes.push({ x1: c.x, y1: c.y - 10, x2: c.x + (c.width ?? 40), y2: c.y + 4 });
-  for (const a of doc.arrows.values()) boxes.push({ x1: Math.min(a.tail.x, a.head.x), y1: Math.min(a.tail.y, a.head.y), x2: Math.max(a.tail.x, a.head.x), y2: Math.max(a.tail.y, a.head.y) });
+  // (a text box as tall as its lines, an arrow as far as it curves: what reaches onto a page is printed there)
+  for (const c of doc.captions.values()) boxes.push(doc.captionExtent(c));
+  for (const a of doc.arrows.values()) boxes.push(arrowBox(a));
   for (const sh of doc.shapes.values()) boxes.push({ x1: Math.min(sh.x1, sh.x2), y1: Math.min(sh.y1, sh.y2), x2: Math.max(sh.x1, sh.x2), y2: Math.max(sh.y1, sh.y2) });
   const set = usedPages(p, boxes);
   // a new, empty drawing shows its first page white, ready to draw on, not greyed as unused

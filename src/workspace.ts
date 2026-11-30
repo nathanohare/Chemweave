@@ -866,6 +866,9 @@ export class Workspace {
         this.paneOut();
         this.split = { left: sp.left === old ? t : sp.left, right: sp.right === old ? t : sp.right };
         this.paneIn();
+        // a drawing that took a live canvas's place came to the front on opening: the document or sheet beside it shows, with the drawing beside it again
+        const b = this.active === t && t.mode === 'drawing' ? this.besideOf(t) : null;
+        if (b && bothLive(t.mode, b.mode)) this.activate(b);
       }
       // the other windows of the document show the new copy (and save to its file)
       for (const w of this.tabs) {
@@ -1030,7 +1033,8 @@ export class Workspace {
     // (a Word or PowerPoint file whose structures are saved as ChemDraw objects: they are not pictures there)
     const ext = extensionOf(name);
     const objects = (program: 'Word' | 'PowerPoint', types: RegExp) => types.test(ext) && !!this.hooks.chemdrawObjects?.(program);
-    if (tab.deck && tab.mode !== 'design' && tab.deck.slides.some((_, i) => tab.deck!.docOf(i).atoms.size)) return objects('PowerPoint', /^(pptx|pptm|potx|potm|ppsx|ppsm)$/) ? '' : officeNote(tab, 'PowerPoint');
+    // (the slides, not the layout pages Slide Master view shows in their place)
+    if (tab.deck && tab.mode !== 'design' && tab.deck.outOfView(() => tab.deck!.slides.some((_, i) => tab.deck!.docOf(i).atoms.size))) return objects('PowerPoint', /^(pptx|pptm|potx|potm|ppsx|ppsm)$/) ? '' : officeNote(tab, 'PowerPoint');
     if (tab.mode === 'document' && hasStructures(tab.document!.t)) return objects('Word', /^(docx|docm|dotx|dotm)$/) ? '' : officeNote(tab, 'Word');
     return '';
   }
@@ -1224,8 +1228,11 @@ export class Workspace {
       // (the one with the tab that was showing, if there were several)
       if (t && p && t !== p && (!pair || ((t === show || p === show) && pair.left !== show && pair.right !== show))) pair = { left: t, right: p };
     });
+    const showing = this.active;
     if (pair) this.setSplit(pair);
     if (show) this.activate(show);
+    // (the tab showing already is not entered again by activate: the window still has to fit the drawing that came in beside it)
+    if (pair && show && show === showing) this.hooks.enter(show, false);
     this.workspacePath = path;
     this.hooks.remember?.(path);
     const n = opened.filter((t) => t).length;
