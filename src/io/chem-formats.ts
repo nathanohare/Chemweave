@@ -1127,6 +1127,28 @@ function bondOrderOf(b: FBond, centres: Map<number, unknown>): number {
   return b.endpts && b.attach === 'all' && (centres.has(b.a) || centres.has(b.b)) ? 1 : b.order;
 }
 
+/**
+ * Was this molfile written by the chemistry engine (RDKit names itself on the header's program
+ * line, BIOVIA CTfile Formats 2020, header block line 2)? Its "either" double bonds are every one
+ * a SMILES left open, not ones someone drew crossed.
+ */
+export function engineMolfile(mol: string): boolean {
+  const line = mol.replace(/\r\n?/g, '\n').split('\n')[1] ?? '';
+  return line.slice(2, 10).trim() === 'RDKit';
+}
+
+/**
+ * A molfile kept in a project (an SI compound's structure.mol) as a drawing in `style`. Such files
+ * come from three places: the engine (Structure from Name or SMILES), drawn here (whose writer
+ * marks only a double bond drawn crossed as "either"), or the person's own files and imports
+ * (another program's, as real as a file opened). Only the engine's are read with their "either"
+ * marks drawn plain; the rest are drawn crossed as a real file is.
+ */
+export function keptMolfileDoc(mol: string, style: DocStyle): Doc | null {
+  const scene = readScene('mol', mol);
+  return scene ? sceneToDoc(scene, style, null, { fromFile: !engineMolfile(mol) }).doc : null;
+}
+
 /** What sceneToDoc says about the file it drew. */
 export interface SceneStats { atoms: number; bonds: number; arrows: number; texts: number }
 

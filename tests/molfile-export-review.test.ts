@@ -24,7 +24,7 @@ import { reactionSmiles, isReactionSmiles, splitReactionSmiles } from '../src/ch
 import { smilesMolblock } from '../src/chem/smiles-molfile';
 import { splitSmilesList, readBatchFile } from '../src/io/batch-convert';
 import { readDrawings, smilesLines, structures } from '../src/cli/ops';
-import { readScene, sceneToDoc, writeMolFile, writeKetFile } from '../src/io/chem-formats';
+import { readScene, sceneToDoc, writeMolFile, writeKetFile, keptMolfileDoc } from '../src/io/chem-formats';
 import { molblockContents } from '../src/io/sheet-files';
 import { toMolfile } from '../src/chem/molfile';
 import { bondHapto } from '../src/chem/hapto';
@@ -112,6 +112,32 @@ describe('a double bond the engine marks "either"', () => {
     expect([...items[0].doc.bonds.values()].find((b) => b.order === 2)?.display).toBe('wavy');
     const c = molblockContents(butene(), ACS_1996, { fromFile: true })!;
     expect(c.bonds.find((b) => b.order === 2)?.display).toBe('wavy');
+  });
+});
+
+describe('a molfile kept in an SI project', () => {
+  /** The engine's molfile for CC=CC: RDKit writes stereo 3 on a double bond the SMILES leaves open. */
+  const butene = () => { const m = RDKit.get_mol('CC=CC'); try { return m.get_molblock(); } finally { m.delete(); } };
+  const shown = (mol: string) => [...keptMolfileDoc(mol, ACS_1996)!.bonds.values()].find((b) => b.order === 2)?.display;
+
+  it('draws a double bond the engine left open plain (a structure from a name or SMILES)', () => {
+    expect(butene().split('\n')[1]).toMatch(/RDKit/);
+    expect(shown(butene())).toBe('solid');
+  });
+
+  it('draws a crossed double bond the person drew, or one from another program\'s file, crossed', () => {
+    // (drawn here: saved with stereo 3, BIOVIA CTfile Formats 2020, V2000 bond block "either")
+    const doc = new Doc();
+    doc.edit('a', () => {
+      const ids = [0, 1, 2, 3].map((i) => doc.addAtom(i * 20, i % 2 ? 10 : 0).id);
+      doc.addBond(ids[0], ids[1], 1); doc.addBond(ids[1], ids[2], 2, 'wavy'); doc.addBond(ids[2], ids[3], 1);
+    });
+    const mine = writeMolFile(doc).text;
+    expect(mine).toMatch(/^ {2}\d {2}\d {2}2 {2}3$/m);
+    expect(shown(mine)).toBe('wavy');
+    // another program's file (its own program line), copied into the project
+    const theirs = butene().replace(/^(.*\n).*RDKit.*$/m, '$1  Example 2D');
+    expect(shown(theirs)).toBe('wavy');
   });
 });
 

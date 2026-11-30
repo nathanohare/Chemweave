@@ -315,7 +315,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, molfileToSave, readScene, sceneToDoc } from './io/chem-formats';
+import { addMolfile, keptMolfileDoc, molfileToSave } from './io/chem-formats';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { StructurePictures } from './ui/structure-pictures';
@@ -7655,7 +7655,8 @@ const compoundHost = {
       const r = w[i];
       if (!r) return null;
       const d = new Doc();
-      try { d.bulk(() => { addMolfile(d, mb, 0, 0); }); } catch { return null; }
+      // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
+      try { d.bulk(() => { addMolfile(d, mb, 0, 0, { fromFile: true }); }); } catch { return null; }
       return { molfile: mb, smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: d.contents() };
     });
   },
@@ -10110,14 +10111,12 @@ function loadSiMode(): Promise<SiMode> {
       flash,
       hint: (t) => { if (ws.active.mode === 'si' && !cellEdit) setHint(t); },
       changed: () => { renderTabs(); updateTitle(); siChanged(ws.active.si?.key ?? null); },
-      contentsOf: (mol) => {
-        const scene = readScene('mol', mol);
-        return scene ? sceneToDoc(scene, siStyleNow()).doc.contents() : null;
-      },
+      // (a kept molfile: crossed double bonds as drawn or as another program's file has them, not the engine's)
+      contentsOf: (mol) => keptMolfileDoc(mol, siStyleNow())?.contents() ?? null,
       molfileOf: (c) => structureMolfile(c, siStyleNow()),
       pictureOf: (mol) => {
-        const scene = readScene('mol', mol);
-        return scene ? drawingSvg(sceneToDoc(scene, siStyleNow()).doc, null) : null;
+        const d = keptMolfileDoc(mol, siStyleNow());
+        return d ? drawingSvg(d, null) : null;
       },
       analyze: async (mol) => {
         const got = await chem.analyze([{ molblock: mol, map: [] }]);
@@ -10208,7 +10207,7 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
   const { SnapshotKeeper } = await import('./si/snapshot-docx');
   siSnapshots ??= new SnapshotKeeper({
     compileHost: (p) => ({
-      contentsOf: (mol) => { const scene = readScene('mol', mol); return scene ? sceneToDoc(scene, siStyleOf(p)).doc.contents() : null; },
+      contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
       sizeOf: (c) => figures.size(c, siStyleOf(p)),
       facts: (mols) => chem.siFacts(mols),
       pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
@@ -11333,7 +11332,7 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
   if (!p) { flash(`The linked SI project isn’t at ${link.path} any more. References ▸ Linked SI links it again.`, 7000); return null; }
   const [{ compileSi }, { siPages, siDataOf }, { DocLayouter }, { docMeasure }] = await Promise.all([import('./si/compile-doc'), import('./si/manuscript'), import('./document/doc-layout'), import('./document/doc-file')]);
   const got = await compileSi(p, {
-    contentsOf: (mol) => { const scene = readScene('mol', mol); return scene ? sceneToDoc(scene, siStyleOf(p)).doc.contents() : null; },
+    contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
     sizeOf: (c) => figures.size(c, siStyleOf(p)),
     facts: (mols) => chem.siFacts(mols),
     editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
@@ -11428,8 +11427,8 @@ async function siPicture(link: SiLink, key: string): Promise<string | null> {
   const c = p?.compounds.find((x) => x.id === key);
   if (!p || !c || !p.hasStructure(c)) return null;
   const mol = await p.readStructure(c);
-  const scene = mol ? readScene('mol', mol) : null;
-  return scene ? drawingSvg(sceneToDoc(scene, siStyleOf(p)).doc, null) : null;
+  const d = mol ? keptMolfileDoc(mol, siStyleOf(p)) : null;
+  return d ? drawingSvg(d, null) : null;
 }
 
 /**
