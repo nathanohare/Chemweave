@@ -242,7 +242,7 @@ describe('Copied and printed cells: a file\'s fonts and colors stay inside their
 // ---------------------------------------------------------------- CSV and formulas
 
 describe('CSV: text that another program would read as a formula', () => {
-  it('puts an apostrophe before text starting with = + - @ tab or return, and leaves numbers alone', () => {
+  it('puts an apostrophe before text starting with = @ tab or return, or + - and a formula, and leaves numbers alone', () => {
     // OWASP, "CSV Injection" (https://owasp.org/www-community/attacks/CSV_Injection): a field
     // starting with = + - @ tab or carriage return is prefixed with a single quote and quoted
     const wb = new Workbook();
@@ -269,6 +269,20 @@ describe('CSV: text that another program would read as a formula', () => {
     expect(lines[6]).toBe('-6');
     expect(lines[7]).toBe('Ethanol');
     expect(lines[8]).toBe(`"'\rReturn"`);
+  });
+
+  it('leaves text that starts with + or - alone unless the rest reads as a formula', () => {
+    // OWASP, "CSV Injection" (https://owasp.org/www-community/attacks/CSV_Injection): the fields
+    // to guard are those a spreadsheet program would run as a formula. Text such as a lone dash,
+    // "+/-" or a group like -OH is not one, and an apostrophe before it would only be in the way.
+    const wb = new Workbook();
+    const s = wb.sheet;
+    const plain = ['-', '+/-', '++', '-OH', '-$5.00', '+/- 0.1', '--', '-CH2OH', '+ve', '- see note'];
+    const guarded = ['+A1', '-B12*2', '+SUM(A1:A3)', '-1+2', '+$C$3', '-x|y', '+HYPERLINK("https://example.com")', '-a!A1', '+1=1'];
+    wb.edit('Type', () => [...plain, ...guarded].forEach((t, r) => s.setInput(r, 0, `'${t}`)));
+    const lines = csvText(s).split('\r\n');
+    plain.forEach((t, r) => expect(lines[r].replace(/^"|"$/g, '')).toBe(t));
+    guarded.forEach((t, i) => expect(lines[plain.length + i].replace(/^"|"$/g, '').replace(/""/g, '"')).toBe(`'${t}`));
   });
 
   it('a number whose format writes a formula is quoted too', () => {

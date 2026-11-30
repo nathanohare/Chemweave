@@ -102,16 +102,23 @@ const FORMULA_START = /^[=+\-@\t\r]/;
 const SIGNED_NUMBER = /^[+-][\d.,]*\d[\d.,]*(?:E[+-]?\d+)?%?(?: [\p{L}°µ%/]+)*$/u;
 
 /**
+ * After a leading + or -, what makes the rest a formula: a bracket, ! (another sheet), | (DDE),
+ * =, a cell reference (A1, $B$2) not run into other letters or digits, or sums of numbers (1+2).
+ */
+const SIGNED_FORMULA = /[()!|=]|(?<![\p{L}\d_.$])\$?[A-Za-z]{1,3}\$?\d+(?![\p{L}\d_.(])|\d\s*[-+*/^&]\s*[\d.$]/u;
+
+/**
  * Does this field need an apostrophe before it, so that Excel and other spreadsheet programs
  * opening the CSV show it rather than run it as a formula? Text (and a structure's SMILES)
- * starting with = + - @ a tab or a return does, as OWASP's CSV Injection guidance has it. A
- * number is written as it shows (-5 stays -5) unless its format makes it start like a formula.
+ * starting with = @ a tab or a return always does, as OWASP's CSV Injection guidance has it;
+ * starting with + or -, when the rest reads as a formula (so "-", "+/-" and -OH stay as they
+ * are). A number is written as it shows (-5 stays -5) unless its format makes it start like a formula.
  */
 function formulaLike(s: Sheet, r: number, c: number, field: string): boolean {
   if (!FORMULA_START.test(field)) return false;
   const v = s.values.get(keyOf(r, c));
   if (typeof v === 'number' && !s.cell(r, c)?.structure) return !SIGNED_NUMBER.test(field);
-  return true;
+  return !/^[+-]/.test(field) || SIGNED_FORMULA.test(field.slice(1));
 }
 
 /** The used part of a sheet as rows of text. */
