@@ -130,3 +130,29 @@ describe('Animation pairing kept on structures after an equivalency sign', () =>
     expect(doc.atoms.get(atoms[2])!.turnMorph).toEqual({ pairs: [[atoms[1], atoms[2]]] });
   });
 });
+
+import { encodeGif } from '../src/morph/gif';
+
+describe('animated GIF colours', () => {
+  it('keeps all 256 colours of a picture that has exactly 256 and no white', async () => {
+    const data = new Uint8ClampedArray(16 * 16 * 4);
+    for (let i = 0; i < 256; i++) { data[i * 4] = i; data[i * 4 + 1] = 10; data[i * 4 + 2] = 20; data[i * 4 + 3] = 255; }
+    const gif = await encodeGif(1, () => ({ data, width: 16, height: 16 }), 100);
+    // the global colour table: 256 entries of three bytes after the 13-byte header
+    const table = new Set<number>();
+    for (let i = 0; i < 256; i++) table.add((gif[13 + 3 * i] << 16) | (gif[14 + 3 * i] << 8) | gif[15 + 3 * i]);
+    for (let i = 0; i < 256; i++) expect(table.has((i << 16) | (10 << 8) | 20)).toBe(true);
+  });
+});
+
+import { paced } from '../src/ui/animate-dialog';
+
+describe('Save GIF', () => {
+  it('lets the window draw in the second pass over the frames too', async () => {
+    let waits = 0;
+    const at = paced((i) => i, async () => { waits++; });
+    // two passes over 40 frames, as the GIF writer makes (the colours, then the pixels)
+    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < 40; i++) await at(i);
+    expect(waits).toBe(10);
+  });
+});

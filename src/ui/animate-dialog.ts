@@ -36,6 +36,18 @@ export function keepMorph(hooks: AnimateHooks, plan: Plan, i: number, m: MorphSt
   doc.edit('Animation Pairing', () => setTurnMorph(doc, plan.groups[i + 1], m, holdsEarlier ? [] : plan.groups[i]));
 }
 
+/**
+ * Frames asked for one at a time, letting the window draw now and then: after every few frames,
+ * however many times over they are asked for (the GIF writer asks twice, from the first again).
+ */
+export function paced<T>(at: (i: number) => T, wait: () => Promise<unknown>, every = 8): (i: number) => Promise<T> {
+  let asked = 0;
+  return async (i) => {
+    if (++asked % every === 0) await wait();
+    return at(i);
+  };
+}
+
 export interface AnimateHooks {
   doc(): Doc;
   renderer(): Renderer;
@@ -723,11 +735,7 @@ export class AnimateDialog {
     this.clip = keep;
     if (!f) return;
     this.say('Making the GIF…');
-    let shown = 0;
-    const bytes = await encodeGif(f.n, async (i) => {
-      if (i - shown > 8) { shown = i; await tick(); }
-      return f.at(i);
-    }, gifDelayMs(this.timing.fps));
+    const bytes = await encodeGif(f.n, paced((i) => f.at(i), tick), gifDelayMs(this.timing.fps));
     if (await this.write(target, bytes, GIF)) this.say(`Saved ${target.name} (${f.w} × ${f.h}, ${(bytes.length / 1024).toFixed(0)} KB).`);
   }
 
