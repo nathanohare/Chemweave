@@ -190,14 +190,16 @@ describe('the guide for AI assistants', () => {
         writeFileSync(cj, JSON.stringify({ ...compound, values: { ...compound.values, nmr: entries.filter((e) => nuclei.includes(e.nucleus)) } }, null, 2));
         return py(join(dir, 'check.py'), join(dir, 'si')).out;
       };
-      const noNucleus = (n: string): RegExp => new RegExp(`NOTE .*c-6f7a8b9c_fluoro: nmr has no ${n} entry`);
+      // (a line holding both the NOTE and the compound's message, matched as plain text)
+      const noNucleus = (out: string, n: string): boolean =>
+        out.split('\n').some((l) => l.includes('NOTE') && l.includes(`c-6f7a8b9c_fluoro: nmr has no ${n} entry`));
       const oneH = only('1H', '19F');
-      expect(oneH).toMatch(noNucleus('13C'));
-      expect(oneH).not.toMatch(noNucleus('1H'));
+      expect(noNucleus(oneH, '13C')).toBe(true);
+      expect(noNucleus(oneH, '1H')).toBe(false);
       expect(oneH).not.toMatch(wholeNote);
       const oneC = only('13C');
-      expect(oneC).toMatch(noNucleus('1H'));
-      expect(oneC).not.toMatch(noNucleus('13C'));
+      expect(noNucleus(oneC, '1H')).toBe(true);
+      expect(noNucleus(oneC, '13C')).toBe(false);
       const both = only('1H', '13C');
       expect(both).not.toMatch(/nmr has no/);
       expect(both).not.toMatch(wholeNote);
