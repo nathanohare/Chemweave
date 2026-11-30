@@ -10079,16 +10079,37 @@ export function freeCharge(doc: Doc, id: number, box: Rect): number {
  */
 export function removeShapeAndCharge(doc: Doc, id: number): void {
   const s = doc.shapes.get(id);
-  const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
+  const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1, RadicalCation: 1, RadicalAnion: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
   doc.removeShape(id);
   if (!s || !sign) return;
+  // (a radical cation or anion symbol gave its atom a radical as well as the charge)
+  const ion = s.symbol === 'RadicalCation' || s.symbol === 'RadicalAnion';
   const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
   const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.hideCharge && Math.sign(a.charge) === sign).sort((p, q) => dist(p, c) - dist(q, c))[0];
+  const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.hideCharge && Math.sign(a.charge) === sign && (!ion || !!a.radical)).sort((p, q) => dist(p, c) - dist(q, c))[0];
   if (!owner || !owner.hideCharge || Math.sign(owner.charge) !== sign) return;
   const charge = owner.charge - sign;
-  const left = circledChargesOf(doc, owner).length;
-  doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined });
+  const left = circledChargesOf(doc, owner).length + radicalIonsOf(doc, owner).length;
+  // the radical goes too, unless another dot or radical-ion symbol still shows one
+  const dots = ion && !radicalIonsOf(doc, owner).length && !radicalDotsOf(doc, owner).length;
+  doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined, ...(dots ? { radical: undefined } : {}) });
+}
+
+/** Symbols of a kind beside an atom: stuck to it, or (not stuck to any) within most of a bond length of it. */
+function symbolsBeside(doc: Doc, a: Atom, kinds: string[]): Shape[] {
+  const L = doc.style.bondLength;
+  return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && kinds.includes(s.symbol ?? '')
+    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L));
+}
+
+/** The radical cation and anion symbols beside an atom. */
+function radicalIonsOf(doc: Doc, a: Atom): Shape[] {
+  return symbolsBeside(doc, a, ['RadicalCation', 'RadicalAnion']);
+}
+
+/** The radical dots beside an atom. */
+function radicalDotsOf(doc: Doc, a: Atom): Shape[] {
+  return symbolsBeside(doc, a, ['Electron']);
 }
 
 /** The charge signs (⊕, ⊖, or + and − moved off a label) beside an atom: within most of a bond length of it. */

@@ -15,6 +15,8 @@ import { freePlacement, placeTemplate, templateById } from '../src/chem/template
 import { fusions3d } from '../src/chem/fuse3d';
 import { attachRingFills, fillRings, refitRingFills } from '../src/chem/ring-fill';
 import { farPairs } from '../src/chem/untangle';
+import { Editor, removeShapeAndCharge } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -269,6 +271,38 @@ describe('untangle keeps its pair list in proportion to the atoms', () => {
     // a small system keeps every pair three or more bonds apart: a ring of ten has 10 × 7 / 2 − 10 = 25
     const ten: number[][] = Array.from({ length: 10 }, (_, i) => [(i + 9) % 10, (i + 1) % 10]);
     expect(farPairs(ten, new Set(ten.keys()))).toHaveLength(25);
+  });
+});
+
+describe('deleting a radical-ion symbol', () => {
+  it('takes away the charge and the radical the symbol gave the atom', () => {
+    window.requestAnimationFrame = () => 0;
+    for (const kind of ['RadicalCation', 'RadicalAnion'] as const) {
+      const doc = new Doc();
+      let c = 0;
+      doc.edit('Build', () => { c = doc.addAtom(100, 100).id; doc.addBond(c, doc.addAtom(114.4, 100).id); });
+      const scene = document.createElement('canvas'), overlay = document.createElement('canvas');
+      const host = document.createElement('div');
+      host.append(scene, overlay);
+      document.body.append(host);
+      const ed = new Editor(doc, new Renderer(scene, overlay), host);
+      ed.paused = true;
+      (ed as unknown as { placeSymbol(k: string, h: unknown, p: unknown): void }).placeSymbol(kind, { kind: 'atom', id: c }, { x: 100, y: 100 });
+      const a = doc.atoms.get(c)!;
+      expect(a.charge, kind).toBe(kind === 'RadicalCation' ? 1 : -1);
+      expect(a.radical).toBe('doublet');
+      const sym = [...doc.shapes.values()].find((s) => s.symbol === kind)!;
+      doc.edit('Delete', () => removeShapeAndCharge(doc, sym.id));
+      const after = doc.atoms.get(c)!;
+      expect(after.charge, kind).toBe(0);
+      expect(after.radical, kind).toBeFalsy();
+      expect(after.hideCharge, kind).toBeFalsy();
+      // one undo brings the symbol, the charge and the radical back
+      doc.undo();
+      expect(doc.atoms.get(c)!.charge).toBe(kind === 'RadicalCation' ? 1 : -1);
+      expect(doc.atoms.get(c)!.radical).toBe('doublet');
+      host.remove();
+    }
   });
 });
 
