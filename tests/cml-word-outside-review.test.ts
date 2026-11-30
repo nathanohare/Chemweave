@@ -30,7 +30,12 @@ const atom = (id: number, z: number, x: number, y: number, more: object = {}) =>
 const bond = (id: number, a1: number, a2: number, order = 1, display = 'solid') => ({ id, a1, a2, order, display, dpos: 'auto' });
 const contents = (atoms: object[], bonds: object[]) => ({ atoms, bonds, captions: [], arrows: [], shapes: [] } as unknown as Contents);
 const atomsOf = (text: string) => [...text.matchAll(/<cml:atom [^>]*>/g)].map((m) => m[0]);
-const attr = (tag: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(tag)?.[1] ?? null;
+const attr = (tag: string, name: string) => {
+  const at = tag.indexOf(` ${name}="`);
+  if (at < 0) return null;
+  const from = at + name.length + 3;
+  return tag.slice(from, tag.indexOf('"', from));
+};
 
 describe('reading CML with atoms that have no 2-D place', () => {
   it('does not read the structure at all (Word keeps Chem4Word\'s picture and CML), and never bonds across molecules', () => {

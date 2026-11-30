@@ -101,7 +101,10 @@ describe('shared strings with runs (ECMA-376 part 1, 18.4.8 si, 18.4.7 rPr)', ()
       s.setCell(1, 0, { ...s.cell(1, 0)!, style: { ...base, ...look } });
       const saved = await writeXlsx(book, pictures);
       const sheet = part(saved, 'xl/worksheets/sheet1.xml');
-      const index = (ref: string) => Number(new RegExp(`<c r="${ref}"[^>]*t="s"[^>]*><v>(\\d+)</v>`).exec(sheet)![1]);
+      const index = (ref: string) => {
+        const cell = [...sheet.matchAll(/<c r="([A-Z]+\d+)"[^>]*t="s"[^>]*><v>(\d+)<\/v>/g)].find((m) => m[1] === ref);
+        return Number(cell![2]);
+      };
       expect(index('A1')).not.toBe(index('A2'));
       const items = [...part(saved, 'xl/sharedStrings.xml').matchAll(/<si>.*?<\/si>/g)].map((m) => m[0]);
       expect(items[index('A2')]).toMatch(shows);
@@ -143,7 +146,8 @@ describe('a large formatted block (ECMA-376 part 1, 18.3.1.13 col, 18.3.1.73 row
     const s = book.sheet;
     s.setRangeStyle({ r1: 2, c1: 0, r2: 4, c2: MAX_COLS - 1 }, YELLOW);
     const sheet = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
-    for (const r of [3, 4, 5]) expect(sheet).toMatch(new RegExp(`<row r="${r}" s="\\d+" customFormat="1"></row>`));
+    const styledRows = [...sheet.matchAll(/<row r="(\d+)" s="\d+" customFormat="1"><\/row>/g)].map((m) => Number(m[1]));
+    for (const r of [3, 4, 5]) expect(styledRows).toContain(r);
     expect(sheet).not.toContain('<c ');
   });
 
