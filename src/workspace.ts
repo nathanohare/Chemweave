@@ -187,6 +187,20 @@ const FORMAT_NAMES: Record<ChemFormat, string> = { mol: 'molfile', sdf: 'SD file
  * A drawing in another program's chemistry format. These keep structures (and, except molfiles
  * and SD files, straight arrows, + signs and text): what they can't hold is said, not stopped.
  */
+/** A copy of a drawing to write a file from: nothing done in the app while the file is written changes it. */
+function frozenCopy(d: Doc): Doc {
+  const c = new Doc();
+  c.style = { ...d.style };
+  c.background = d.background;
+  c.page = d.page ? { ...d.page } : null;
+  c.guides = d.guides;
+  c.source = d.source;
+  c.kept = d.kept.slice();
+  c.textStyles = d.textStyles;
+  c.restoreContents(d.contents());
+  return c;
+}
+
 function exchangeFile(doc: Doc, type: FileType, name: string, v3000 = false): { data: string; type: FileType; note: string } {
   const stem = name.replace(/\.[^.]+$/, '');
   const got = type === MOL ? writeMolFile(doc, stem, { v3000 }) : type === SDF ? writeSdfFile(doc, { v3000 }) : type === RXN ? writeRxnFile(doc, stem, { v3000 })
@@ -997,10 +1011,12 @@ export class Workspace {
     if (tab.deck) {
       const deck = tab.deck;
       const { writePptx } = await import('./io/pptx-write');
+      // (each slide's drawing copied as it is now: writing takes a while, and meanwhile the person may go to
+      // another slide or tab, which swaps drawings in and out of the app's document)
       // (in Slide Master view, the deck's own slides and master, as they were when it opened)
       const bytes = await writePptx(deck.outOfView(() => ({
         size: deck.size, master: deck.master, design: tab.mode === 'design', sections: deck.sectionCounts(), settings: deck.settings, kept: deck.kept, oleKept: deck.oleKept, picKept: deck.picKept,
-        slides: deck.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: deck.docOf(i), notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook, transition: s.transition, anims: s.anims, comments: s.comments, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, refs: s.refs, refLook: s.refLook, refList: s.refList, zotero: s.zotero, ownItems: s.ownItems })),
+        slides: deck.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: frozenCopy(deck.docOf(i)), notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook, transition: s.transition, anims: s.anims, comments: s.comments, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, refs: s.refs, refLook: s.refLook, refList: s.refList, zotero: s.zotero, ownItems: s.ownItems })),
       })), { ...this.hooks.pptx, title: name.replace(/\.[^.]+$/, '') });
       return { data: bytes, type: PPTX, note: '' };
     }
@@ -1048,55 +1064,85 @@ export class Workspace {
     return this.writeTo(tab, target.ref, target.name);
   }
 
+  /** Each tab's save in progress (the last one started), which the next save of it waits for. */
+  private writing = new Map<Tab, Promise<unknown>>();
+
   private async writeTo(tab: Tab, ref: FileRef, name: string, how: SaveHow = 'saved'): Promise<boolean> {
+    // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
+    // finishing after a later one would put the older contents back in the file
+    const before = this.writing.get(tab);
+    let finished!: () => void;
+    const mine = new Promise<void>((r) => { finished = r; });
+    this.writing.set(tab, mine);
+    let got: boolean | 'save-as';
     const going = { on: false };
     try {
-      return await this.writeOnce(tab, ref, name, how, going);
+      if (before) await before;
+      got = await this.writeOnce(tab, ref, name, how, going);
     } finally {
+      finished();
+      if (this.writing.get(tab) === mine) this.writing.delete(tab);
       if (going.on) this.hooks.written?.(tab);
     }
+    // (Save As, asked once this save is over)
+    return got === 'save-as' ? this.saveAs(tab) : got;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }): Promise<boolean> {
+  /** Whether the tab's drawing is in the app's document now (it shows, or is beside the tab showing). */
+  private isLive(tab: Tab): boolean {
+    return tab === this.active || (tab === this.pane && !this.aside);
+  }
+
+  /** A drawing tab's count of changes, with any made in the app's document since it was last looked at. */
+  private countChanges(tab: Tab): number {
+    if (this.isLive(tab) && this.host.version !== tab.seen) {
+      tab.seen = this.host.version;
+      tab.changes++;
+    }
+    return tab.changes;
+  }
+
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
-    const live = tab === this.active || (tab === this.pane && !this.aside);
-    let version = this.host.version;
+    // a drawing's changes are counted in tab.changes (the app's document counts them while it shows the
+    // tab, and the tab may come to the front or go behind while the file is written): what it was
+    // when the drawing was encoded tells whether it changed since
+    const drawing = !tab.deck && !tab.book && !tab.document;
+    let changes = 0;
     const was = tab.ref;
     let enc;
     try {
       const go = (await this.hooks.beforeWrite?.(tab, ref, name, how)) ?? 'go';
       if (go === 'stop') return false;
-      if (go === 'save-as') return this.saveAs(tab);
+      if (go === 'save-as') return 'save-as';
       going.on = true;
       // a drawing on a fixed page is moved back onto it first: that move is saved, so it leaves nothing unsaved
-      if (!tab.deck && !tab.book && !tab.document && tab.mode === 'drawing') {
-        const v0 = this.host.version;
+      // (changes made before it are counted first, so only the move itself goes uncounted)
+      if (drawing && tab.mode === 'drawing') {
+        this.countChanges(tab);
         keepOnPage(this.docOf(tab));
-        if (live && v0 === version) version = this.host.version;
+        if (this.isLive(tab)) tab.seen = this.host.version;
       }
+      // (the drawing is read now, at once: changes from here on stay unsaved)
+      if (drawing) changes = this.countChanges(tab);
       enc = await this.encode(tab, name);
       await writeFile(ref, name, enc.data, enc.type);
       if (!auto) enc.note += this.officeNoteFor(tab, name);
       // later saves of a ChemDraw file rewrite only what changed since this one (unless it changed while being written)
-      if (enc.type === CDXML && (!live || this.host.version === version)) adoptSaved(this.docOf(tab), enc.data as string);
+      if (enc.type === CDXML && this.countChanges(tab) === changes) adoptSaved(this.docOf(tab), enc.data as string);
     } catch (e) {
       const msg = `Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`;
       if (auto) this.hooks.autoSaveFailed?.(tab, msg);
       else await showError(msg);
       return false;
     }
-    if (tab.deck || tab.book || tab.document) {
+    if (!drawing) {
       tab.savedEdits = edits;
       tab.dirty = (tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits) !== edits;
-    } else if (live && this.host.version !== version) {
-      tab.seen = this.host.version;
-      tab.changes++;
-      tab.dirty = true;
     } else {
-      if (live) tab.seen = this.host.version;
-      tab.dirty = false;
+      tab.dirty = this.countChanges(tab) !== changes;
     }
     tab.ref = ref;
     tab.name = name;

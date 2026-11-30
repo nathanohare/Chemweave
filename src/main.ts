@@ -10470,7 +10470,11 @@ async function siTarget(chosen: string, tab?: Tab): Promise<string | null> {
   const { asSiFile } = await import('./si/packed');
   const file = asSiFile(chosen);
   if (ws.tabs.some((t) => t !== tab && t.si?.file && samePath(t.si.file, file))) { await showError(`${baseName(file)} is open in another tab: close it first, or choose another name.`); return null; }
-  if (tab?.si?.file && samePath(tab.si.file, file)) return file;
+  if (tab?.si?.file && samePath(tab.si.file, file)) {
+    // (a project open read-only is not saved over: someone else has it open, or it was taken over)
+    if (tab.si.readOnly) { await showError(`${baseName(file)} is open read-only here, so it is not saved over: choose another name.`); return null; }
+    return file;
+  }
   const held = await keeper.heldBy(file).catch(() => null);
   if (held) { await showError(`${baseName(file)} is open by ${holderText(held)}: choose another name.`); return null; }
   if (!samePath(file, chosen) && await invoke<boolean>('path_exists', { path: file }).catch(() => false)) {
@@ -10671,6 +10675,11 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
   return got === 'save-as' ? saveSiFileAs(tab) : got;
 }
 
+/** Until no save of an SI project is being written (one may start as another ends). */
+async function siSavesDone(st: { saving: Promise<boolean> | null }): Promise<void> {
+  while (st.saving) await st.saving.catch(() => false);
+}
+
 /** Project ▸ Reload Project for a project file: its tab closed and the file opened again (unsaved changes dropped, once agreed). */
 async function reloadSiFile(p: SiProjectT): Promise<void> {
   if (siWebStates.has(p)) return reloadSiWeb(p);
@@ -10678,6 +10687,8 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   const st = siFileStates.get(p);
   const file = p.file;
   if (!tab || !st || !file) return;
+  // (a save still being written finishes first: its working copy is read until it is done)
+  await siSavesDone(st);
   await siMode?.saved(p).catch(() => {});
   if (st.counter.dirty) {
     const pick = await askChoice('Reload Project', `Open ${baseName(file)} again as it was last saved? The changes made here since are dropped.`, [
@@ -10686,17 +10697,24 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
     ], 'cancel');
     if (pick !== 'reload') return;
   }
+  // (and one AutoSave started while the question was up; no other starts until the project is open again)
+  const paused = st.autoPaused;
+  st.autoPaused = true;
+  await siSavesDone(st);
+  // a project open read-only (someone else has it open, or it was taken over) opens read-only again
+  const readOnly = p.readOnly;
   // the file is read first: if it can't be (gone, offline, damaged), the tab stays as it is
   const files = await siFiles();
   let w: SiWorkingT;
-  try { w = await files.unpack(file); } catch (e) { await showError(`${baseName(file)} could not be opened again, so the project was left as it is: ${e instanceof Error ? e.message : String(e)}`); return; }
+  try { w = await files.unpack(file); } catch (e) { st.autoPaused = paused; await showError(`${baseName(file)} could not be opened again, so the project was left as it is: ${e instanceof Error ? e.message : String(e)}`); return; }
   const stamp = await stampOf({ kind: 'path', path: file });
+  const saved = st.counter.saved;
   st.discarded = true;
   // (closed without asking again: the changes were dropped above)
   st.counter.saved = st.counter.changes;
   ws.noteChange(tab);
-  if (!(await ws.close(tab))) { st.discarded = false; await files.discard(w).catch(() => {}); return; }
-  await openSiWorking(w, file, { stamp });
+  if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; st.autoPaused = paused; ws.noteChange(tab); await files.discard(w).catch(() => {}); return; }
+  await openSiWorking(w, file, { stamp, readOnly });
 }
 
 /** File ▸ Save As for an SI project: another file, which the project then saves to. */
@@ -11406,6 +11424,8 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
   siWebStates.delete(si);
   // a project file's working copy goes, unless it holds changes the person didn't choose to drop (offered back at the next start)
   const st = siFileStates.get(si);
+  // (a save still being written finishes first: it reads the working copy)
+  if (st) await siSavesDone(st);
   if (st && (!st.counter.dirty || st.discarded)) {
     siFileStates.delete(si);
     await (await siFiles()).discard(st.working).catch(() => {});
