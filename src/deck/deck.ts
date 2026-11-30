@@ -14,7 +14,7 @@ import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, applyBase } from '../model';
+import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableData, applyBase } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -965,8 +965,26 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
   }
   for (const s of [...d.shapes.values()]) {
     const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
-    d.updateShape(s.id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+    d.updateShape(s.id, {
+      x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
+      // a freeform's corners and a table's columns, rows and drawn structures go with the box (text keeps its size)
+      ...(s.poly ? { poly: s.poly.map((q) => at(q.x, q.y)) } : {}),
+      ...(k !== 1 && s.lineWidth !== undefined ? { lineWidth: s.lineWidth * k } : {}),
+      ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+    });
   }
+}
+
+/** A table with its columns, row heights, line widths and drawn structures scaled by k (the size of its text is kept). */
+function scaleTableGeometry(t: TableData, k: number): TableData {
+  return {
+    ...t,
+    cols: t.cols.map((w) => w * k),
+    rows: t.rows.map((row) => row.map((c) => (c.fig ? { ...c, fig: { w: c.fig.w * k, h: c.fig.h * k } } : c))),
+    ...(t.rowH ? { rowH: t.rowH.map((r) => (r ? { ...r, h: r.h * k } : r)) } : {}),
+    ...(t.lineW !== undefined ? { lineW: t.lineW * k } : {}),
+    ...(t.edges ? { edges: t.edges.map((row) => row.map((e) => ({ left: e.left * k, top: e.top * k, bottom: e.bottom * k, right: e.right * k }))) } : {}),
+  };
 }
 
 /** A keyframe after scaleContents: its middle where the drawing under it went, as many slide widths wide as the drawing under it now takes. */
@@ -2212,17 +2230,22 @@ export class Deck {
     if (old.section !== undefined) made.section = old.section;
     const beforeMaster = this.master;
     const beforeIndex = this.index;
+    // the references the slide shows come with it (as when it is pasted), and its lines point at this deck's
+    const refs = this.adoptRefs(from, [made]);
+    const beforeRefs = this.settings.refs;
+    const useRefs = (r: DeckRefs | undefined) => { if (refs) { if (r) this.settings.refs = r; else delete this.settings.refs; } };
     const useMaster = (m: Master) => { if (this.master !== m) { this.master = m; this.restyleAll(); } };
-    const put = (s: Slide, m: Master, go: number) => {
+    const put = (s: Slide, m: Master, go: number, r: DeckRefs | undefined) => {
       this.detachKeep(() => { const k = this.slides.indexOf(s === made ? old : made); if (k >= 0) this.slides[k] = s; });
       useMaster(m);
+      useRefs(r);
       this.refreshCites();
       // (the slide keeps its number, so nothing else tells the slide list that its picture is of another drawing now)
       this.looks++;
       this.goFresh(go);
     };
-    const doIt = () => put(made, master ?? beforeMaster, i);
-    const undoIt = () => put(old, beforeMaster, beforeIndex);
+    const doIt = () => put(made, master ?? beforeMaster, i, refs);
+    const undoIt = () => put(old, beforeMaster, beforeIndex, beforeRefs);
     doIt();
     this.record(label, undoIt, doIt, made);
     return true;
