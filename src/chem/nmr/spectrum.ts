@@ -97,8 +97,9 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
   // atoms whose protons couple differently to some neighbour, or have different predicted shifts
   const split = new Set<number>(Object.keys(gap).map(Number).filter((a) => g.atoms[a]?.h === 2 && gap[a] > 0 && !Number.isNaN(h1[a])));
   // a terminal =CH2: one proton is trans and the other cis to each H across the double bond, so
-  // its two protons are separate spins with their own couplings (proton k of one end is cis to
-  // proton k of the other)
+  // its two protons are separate spins with their own couplings. Proton k of one end is trans to
+  // proton k of the other: proton 0, the downfield one when the CH2 has a predicted gap, is trans
+  // to the CH, as in styrene and the acrylates (the proton cis to the substituent)
   const alkene = new Map<string, { cis?: number; trans?: number }>();
   for (const c of cs) {
     if (c.kind !== 'cis' && c.kind !== 'trans') continue;
@@ -109,7 +110,7 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
   for (const [k, e] of alkene) {
     if (e.cis === undefined || e.trans === undefined) continue;
     const [a, b] = k.split(',').map(Number);
-    for (let ka = 0; ka < g.atoms[a].h; ka++) for (let kb = 0; kb < g.atoms[b].h; kb++) perH.set(`${a}.${ka},${b}.${kb}`, ka === kb ? e.cis : e.trans);
+    for (let ka = 0; ka < g.atoms[a].h; ka++) for (let kb = 0; kb < g.atoms[b].h; kb++) perH.set(`${a}.${ka},${b}.${kb}`, ka === kb ? e.trans : e.cis);
     for (const x of [a, b]) if (g.atoms[x].h === 2 && !Number.isNaN(h1[x])) split.add(x);
   }
   const shiftOf = (p: { atom: number; k: number }) => h1[p.atom] + (split.has(p.atom) && gap[p.atom] ? (p.k === 0 ? 1 : -1) * gap[p.atom] / 2 : 0);
@@ -187,10 +188,18 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     }
     return J(p.atom, q.atom);
   };
-  // fluorines coupled to some proton: weakly coupled spins of any cluster they couple to
-  const fAtoms = g.atoms.map((_, i) => i).filter((i) => isF(i) && cs.some((c) => c.a === i || c.b === i));
-  const spins = (x: number) => (isF(x) ? 1 : g.atoms[x].h);
-  const statesOf = (x: number) => (isF(x) ? 2 : split.has(x) ? 2 ** g.atoms[x].h : g.atoms[x].h + 1);
+  // fluorines coupled to some proton: weakly coupled spins of any cluster they couple to, taken
+  // per atom they sit on (the three F of a CF3 together, all or none, so a multiplet never loses
+  // one of them)
+  const fOn = new Map<number, number[]>();
+  g.atoms.forEach((_, i) => {
+    if (!isF(i) || !cs.some((c) => c.a === i || c.b === i)) return;
+    const on = g.bonds.find((b) => b.u === i || b.v === i);
+    const k = on ? (on.u === i ? on.v : on.u) : i;
+    fOn.set(k, [...(fOn.get(k) ?? []), i]);
+  });
+  const fUnits = [...fOn.values()];
+  const statesOf = (x: number) => (split.has(x) ? 2 ** g.atoms[x].h : g.atoms[x].h + 1);
   const clusters = new Map<number, number[]>();
   for (const i of hAtoms) { const r = root(i); if (!clusters.has(r)) clusters.set(r, []); clusters.get(r)!.push(i); }
   for (const atoms of clusters.values()) {
@@ -199,19 +208,25 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     // states simulated, so keep the most strongly coupled ones within the quality's budget (the
     // weakest long-range couplings of a crowded cluster are left out)
     let states = atoms.reduce((t, a) => t * statesOf(a), 1);
-    const xs: number[] = [];
-    const near = [...hAtoms.filter((x) => !inC.has(x)), ...fAtoms].map((x) => ({ x, j: Math.max(...atoms.map((a) => Math.abs(J(a, x)))) }))
-      .filter((c) => c.j > 0).sort((p, q) => q.j - p.j);
-    for (const { x } of near) {
-      const f = statesOf(x);
-      if (states * f > X_BUDGET * limit) continue;
-      states *= f;
-      xs.push(x);
+    const xs: number[] = [], xf: number[] = [];
+    const jTo = (x: number) => Math.max(...atoms.map((a) => Math.abs(J(a, x))));
+    // a unit's cost: the composite states the simulation uses (k + 1 for k F coupled alike to
+    // this cluster, as in a CF3), else 2 per F
+    const fCost = (u: number[]) => (u.every((f) => atoms.every((a) => J(a, f) === J(a, u[0]))) ? u.length + 1 : 2 ** u.length);
+    const near = [
+      ...hAtoms.filter((x) => !inC.has(x)).map((x) => ({ h: x, fs: [] as number[], j: jTo(x), f: statesOf(x) })),
+      ...fUnits.map((u) => ({ h: -1, fs: u, j: Math.max(...u.map(jTo)), f: fCost(u) })),
+    ].filter((c) => c.j > 0).sort((p, q) => q.j - p.j);
+    for (const c of near) {
+      if (states * c.f > X_BUDGET * limit) continue;
+      states *= c.f;
+      if (c.h >= 0) xs.push(c.h); else xf.push(...c.fs);
     }
     const spinAtoms: { atom: number; k: number; obs: boolean }[] = [];
     for (const a of atoms) for (let k = 0; k < g.atoms[a].h; k++) spinAtoms.push({ atom: a, k, obs: true });
-    for (const x of xs) for (let k = 0; k < spins(x); k++) spinAtoms.push({ atom: x, k, obs: false });
-    if (spinAtoms.length === 1 || !xs.length && atoms.length === 1 && g.atoms[atoms[0]].h === 1) {
+    for (const x of xs) for (let k = 0; k < g.atoms[x].h; k++) spinAtoms.push({ atom: x, k, obs: false });
+    for (const f of xf) spinAtoms.push({ atom: f, k: 0, obs: false });
+    if (spinAtoms.length === 1 || !xs.length && !xf.length && atoms.length === 1 && g.atoms[atoms[0]].h === 1) {
       push({ hz: [h1[atoms[0]] * sf], int: [1], w: [width] });
       continue;
     }

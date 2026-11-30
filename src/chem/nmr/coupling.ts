@@ -151,8 +151,7 @@ export function predictCouplings(g: JGraph): Coupling[] {
     if (f.el !== 'F') return;
     for (const p of nbs[fi]) {
       // Geminal H–F: 46.4 Hz in CH3F (Pretsch, Bühlmann, Badertscher, Structure Determination of
-      // Organic Compounds, 4th ed., Springer 2009, H–F coupling constants; to be checked against the
-      // book). The 80 Hz (sp2 CH) and 47.5 Hz (sp3 CH2F/CHF) values predate this note and have no
+      // Organic Compounds, 4th ed., Springer 2009, p. 196, 1H NMR of fluoro compounds). The 80 Hz (sp2 CH) and 47.5 Hz (sp3 CH2F/CHF) values predate this note and have no
       // checked source yet.
       if (at[p.n].h) add(p.n, fi, at[p.n].h === 1 && hyb(p.n) === 2 ? 80 : at[p.n].h === 3 ? 46.4 : 47.5, 'HF-gem');
       for (const q of nbs[p.n]) {
@@ -165,9 +164,11 @@ export function predictCouplings(g: JGraph): Coupling[] {
           // (CF2ClCH3 15.0, CH3CF2CH3 17.6) and 14.3-16 to a CH2 (CH2ClCF2SiCl3 14.3,
           // CH3CH2CF2C(O)CH3 16). Emsley, Phillips and Wray, Prog. Nucl. Magn. Reson. Spectrosc.
           // 1976, 10, 83, Table A.1.a. The 21 Hz for CHF-CH or a lone CF predates this note.
+          // These are for H-C-C-F only; through Si, P, S, B, or to an exchanging N-H/O-H, unchanged.
           const nF = nbs[p.n].filter((x) => at[x.n].el === 'F').length;
           const me = at[q.n].h === 3;
-          add(q.n, fi, at[p.n].h || nF === 1 ? 21 : nF === 2 ? (me ? 17 : 15) : me ? 12.8 : 9.5, 'HF-vic');
+          const cc = isC(p.n) && isC(q.n);
+          add(q.n, fi, at[p.n].h || nF === 1 ? 21 : !cc ? 1.0 : nF === 2 ? (me ? 17 : 15) : me ? 12.8 : 9.5, 'HF-vic');
         }
         if (at[p.n].arom) for (const r of nbs[q.n]) if (r.n !== p.n && at[r.n].arom && at[r.n].h) add(r.n, fi, 5.5, 'HF-meta');
       }

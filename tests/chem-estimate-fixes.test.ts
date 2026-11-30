@@ -26,6 +26,12 @@ describe('Joback groups for formic acid and formates', () => {
     expect(joback(jsonOf('CC=O')).groups).toEqual({ '-CH3': 1, 'O=CH- (aldehyde)': 1 });
   });
 
+  it('gives a mixed formic anhydride the same groups whichever atom comes first', () => {
+    const a = joback(jsonOf('CC(=O)OC=O')).groups, b = joback(jsonOf('O=COC(C)=O')).groups;
+    expect(a).toEqual(b);
+    expect(a).toEqual({ '-CH3': 1, '-COO- (ester)': 1, 'O=CH- (aldehyde)': 1 });
+  });
+
   it('puts the formates boiling points near the measured ones', () => {
     // Normal boiling points: methyl formate 31.7 °C, ethyl formate 54.4 °C (CRC Handbook of
     // Chemistry and Physics, Physical Constants of Organic Compounds). The old aldehyde + ether
@@ -41,10 +47,12 @@ describe('vapor pressure outside the method\'s range', () => {
     // 298.15 K, T - c2 reaches zero at Tb = 316.15 / 0.19 = 1664 K and changes sign beyond
     expect(vapourPressure(1700)).toBeNull();
     expect(vapourPressure(2500, 1.3, 600)).toBeNull();
-    const below = vapourPressure(1600);
-    expect(below).not.toBeNull();
-    expect(below!).toBeGreaterThanOrEqual(0);
-    expect(below!).toBeLessThan(1e-6);
+    // just below the limit the pressure underflows to 0: no estimate rather than "0 Pa"
+    expect(vapourPressure(1600)).toBeNull();
+    const high = vapourPressure(1400);
+    expect(high).not.toBeNull();
+    expect(high!).toBeGreaterThan(0);
+    expect(high!).toBeLessThan(1e-6);
     // ordinary boiling points are unchanged: benzene 80.1 °C, about 12.7 kPa at 25 °C (CRC Handbook)
     expect(Math.abs(vapourPressure(353.2, 1)! / 1000 - 12.7)).toBeLessThan(1);
   });
@@ -58,8 +66,7 @@ describe('carbodiimides in the pKa estimate', () => {
     expect(sites('CCN=C=NCC').some((s) => s.kind === 'base' && s.pka > 9)).toBe(false);
   });
   it('still finds amidines', () => {
-    // DBU, an amidine: pKaH 12-13.5 in water (Kaljurand et al., J. Org. Chem. 2005, 70, 1019 and
-    // the values collected there)
+    // DBU, an amidine base (Schwesinger et al., Liebigs Ann. 1996, 1055)
     expect(sites('C1CCC2=NCCCN2CC1').some((s) => s.group === 'amidine N')).toBe(true);
   });
 });
@@ -88,6 +95,14 @@ describe('vicinal H-F coupling through CF2 and CF3', () => {
     // CH3CF2CH3
     const dfp: JGraph = { atoms: [A('C', 3), A('C', 0), A('C', 3), A('F', 0), A('F', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 1, v: 3, o: 1 }, { u: 1, v: 4, o: 1 }] };
     for (const j of hf(dfp, 0)) { expect(j).toBeGreaterThanOrEqual(15); expect(j).toBeLessThanOrEqual(17.8); }
+  });
+  it('keeps the old small value through atoms other than carbon and to N-H or O-H', () => {
+    // CH3-SiF2-CH3 and CF3-NH-CH3: the cited values are for H-C-C-F only
+    const si: JGraph = { atoms: [A('C', 3), A('Si', 0), A('C', 3), A('F', 0), A('F', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 1, v: 3, o: 1 }, { u: 1, v: 4, o: 1 }] };
+    for (const j of hf(si, 0)) expect(j).toBeLessThan(1.7);
+    const nh: JGraph = { atoms: [A('C', 0), A('F', 0), A('F', 0), A('F', 0), A('N', 1), A('C', 3)],
+      bonds: [{ u: 0, v: 1, o: 1 }, { u: 0, v: 2, o: 1 }, { u: 0, v: 3, o: 1 }, { u: 0, v: 4, o: 1 }, { u: 4, v: 5, o: 1 }] };
+    for (const j of hf(nh, 4)) expect(j).toBeLessThan(1.7);
   });
 });
 
@@ -119,23 +134,49 @@ describe('H-F couplings in the plotted 1H spectrum', () => {
       expect(s.lines.intensity.reduce((t, v) => t + v, 0)).toBeCloseTo(2, 3);
     }
   });
+  it('keeps all three F of a CF3 next to a crowded cluster', () => {
+    // CF3-(CH2)5-CH3: on Balanced and Accurate the chain fills a cluster's budget; the CF3CH2
+    // signal must still be split by all three F, as on Fast (a quartet of triplets)
+    const g: JGraph = { atoms: [A('C', 0), A('F', 0), A('F', 0), A('F', 0), A('C', 2), A('C', 2), A('C', 2), A('C', 2), A('C', 2), A('C', 3)],
+      bonds: [{ u: 0, v: 1, o: 1 }, { u: 0, v: 2, o: 1 }, { u: 0, v: 3, o: 1 }, { u: 0, v: 4, o: 1 }, { u: 4, v: 5, o: 1 }, { u: 5, v: 6, o: 1 }, { u: 6, v: 7, o: 1 }, { u: 7, v: 8, o: 1 }, { u: 8, v: 9, o: 1 }] };
+    const h1 = [NaN, NaN, NaN, NaN, 2.05, 1.55, 1.35, 1.31, 1.29, 0.9];
+    const codes = ['a', 'f', 'f', 'f', 'b', 'c', 'd', 'e', 'g', 'h'];
+    const span = (q: 'fast' | 'balanced' | 'accurate') => {
+      const s = predictSpectrum(g, h1, codes, 400, q);
+      const f = [...s.lines.hz].filter((x, k) => Math.abs(x / 400 - 2.05) < 0.1 && s.lines.intensity[k] > 0.005);
+      return Math.max(...f) - Math.min(...f);
+    };
+    const fast = span('fast');
+    expect(span('balanced')).toBeCloseTo(fast, 0);
+    expect(span('accurate')).toBeCloseTo(fast, 0);
+  });
 });
 
 describe('terminal =CH2 in the simulated spectrum', () => {
   // vinyl chloride: C0H2=C1H-Cl2. The CH couples to one =CH2 proton trans and the other cis, so on
-  // every quality it is a doublet of doublets with the two couplings the table lists.
+  // every quality it is a doublet of doublets. Measured: CH 6.26, =CH2 5.39 and 5.48 ppm, 3J cis
+  // 7.5, 3J trans 14.5 Hz (Pretsch, Bühlmann and Badertscher, Structure Determination of Organic
+  // Compounds, 4th ed., Springer 2009, p. 166, monosubstituted ethylenes)
   const vc: JGraph = { atoms: [A('C', 2), A('C', 1), A('Cl', 0)], bonds: [{ u: 0, v: 1, o: 2 }, { u: 1, v: 2, o: 1 }] };
-  const cs = predictCouplings(vc);
-  const cis = cs.find((c) => c.kind === 'cis')!.j, trans = cs.find((c) => c.kind === 'trans')!.j;
+  const cis = 7.5, trans = 14.5;
   for (const q of ['fast', 'balanced', 'accurate'] as const) {
     it(`keeps both the cis and trans coupling (${q})`, () => {
-      const s = predictSpectrum(vc, [5.45, 6.26, NaN], ['a', 'b', 'c'], 400, q);
+      const s = predictSpectrum(vc, [5.43, 6.26, NaN], ['a', 'b', 'c'], 400, q);
       // the two =CH2 protons share one predicted shift, so the exact simulation adds a weak
       // (about 3%) second-order line in the middle: count the dd's four main lines
       const p = positions(s, 6.26, 0.1);
       expect(p.length).toBe(4);
-      expect(p[3] - p[0]).toBeCloseTo(cis + trans, 0);
+      expect(Math.abs(p[3] - p[0] - (cis + trans))).toBeLessThan(1);
       expect(s.lines.intensity.reduce((t, v) => t + v, 0)).toBeCloseTo(3, 3);
     });
   }
+  it('with a predicted gap, the downfield =CH2 proton has the larger (trans) coupling', () => {
+    // styrene: =CH2 at 5.74 (d, J 17.6, trans to the CH) and 5.23 (d, J 10.9, cis) (Pretsch et
+    // al., p. 166); here the gap puts proton 0 downfield
+    const s = predictSpectrum(vc, [5.43, 6.26, NaN], ['a', 'b', 'c'], 400, 'balanced', 0.9, [], { 0: 0.4 });
+    // its multiplet spans the trans coupling plus the small geminal one (about 1.5 Hz)
+    const p = positions(s, 5.43 + 0.2, 0.05).filter((x) => x / 400 > 5.5);
+    expect(p[p.length - 1] - p[0]).toBeGreaterThan(trans - 1);
+    expect(p[p.length - 1] - p[0]).toBeLessThan(trans + 3);
+  });
 });

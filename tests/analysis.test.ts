@@ -219,11 +219,11 @@ describe('solubility and volatility', () => {
   it("gives ethanol's vapour pressure from its boiling point", async () => {
     const { vapourPressure } = await import('../src/chem/analysis');
     // measured 7.9 kPa at 25 °C (bp 78.4 °C)
-    expect(vapourPressure(351.5, 1.3) / 1000).toBeCloseTo(7.9, 0);
+    expect(vapourPressure(351.5, 1.3)! / 1000).toBeCloseTo(7.9, 0);
     // benzene: measured 12.7 kPa (bp 80.1 °C)
-    expect(Math.abs(vapourPressure(353.2, 1) / 1000 - 12.7)).toBeLessThan(1);
+    expect(Math.abs(vapourPressure(353.2, 1)! / 1000 - 12.7)).toBeLessThan(1);
     // acetone: measured 30.8 kPa (bp 56.1 °C)
-    expect(Math.abs(vapourPressure(329.2, 1.06) / 1000 - 30.8)).toBeLessThan(1);
+    expect(Math.abs(vapourPressure(329.2, 1.06)! / 1000 - 30.8)).toBeLessThan(1);
   });
 });
 
