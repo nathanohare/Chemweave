@@ -26,7 +26,7 @@ import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
 import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu } from './ooxml';
-import { hashDistance, pngAverageHash } from './png-hash';
+import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { drawingInEmf } from '../render/emf';
@@ -262,8 +262,13 @@ function noKernOf(r: RProps): true | undefined {
 
 /** An on/off attribute that is there and on. */
 const yes = (v: string | null): boolean => v !== null && /^(1|true|on)$/i.test(v);
-/** How many of a picture's 64 look bits may change while it is the same picture compressed again (png-hash). */
-const LOOK_BITS_CHANGED = 6;
+/**
+ * How many of a picture's look bits may change while it is the same picture compressed again
+ * (png-hash): of the 256 written now, and of the 64 of a file saved before. (Measured on line
+ * drawings: benzene and cyclohexane drawn the same size differ in 5 of 64 bits but 21 of 256, and
+ * one picture made smaller and compressed again in 2 of 256.)
+ */
+const LOOK_BITS_CHANGED = 12, OLD_LOOK_BITS_CHANGED = 6;
 const merge = <T extends object>(...xs: (T | undefined)[]): T => Object.assign({}, ...xs.filter(Boolean)) as T;
 /**
  * Run properties over the ones they are based on (a style's, the paragraph's…), the later winning.
@@ -2975,8 +2980,9 @@ class DocxReader {
     // (Change Picture keeps the name and alt text). Its look tells them apart: compressed, nearly
     // every bit of its average hash stays; another picture's, even of the same shape, doesn't
     if (m.png !== undefined && bytes && m.ahash) {
-      const now = pngAverageHash(bytes);
-      if (now) return hashDistance(now, m.ahash) <= LOOK_BITS_CHANGED;
+      const old = m.ahash.length === 16;
+      const now = old ? pngAverageHash(bytes) : pngLookHash(bytes);
+      if (now) return hashDistance(now, m.ahash) <= (old ? OLD_LOOK_BITS_CHANGED : LOOK_BITS_CHANGED);
     }
     // (a file saved before the look was kept, or a picture whose pixels can't be read here: Word
     // compressing it keeps its shape, to a pixel each way, which another picture seldom has)
