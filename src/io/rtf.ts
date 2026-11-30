@@ -5,6 +5,7 @@
 // What RTF can't hold of ours (live fields, citations, comments) is saved as the text it shows.
 
 import * as rt from '../richtext';
+import { decideEverywhere } from '../document/revisions';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/document';
 import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
@@ -559,6 +560,8 @@ export function rtfText(t: string): string {
 
 /** The document as RTF. */
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
+  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here)
+  t = decideEverywhere(t, true);
   const w = new RtfWriter(t, deps);
   const body = await w.body();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n{\\*\\generator Chemweave;}\n` +

@@ -7,6 +7,7 @@
 
 import { strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import * as rt from '../richtext';
+import { decideEverywhere } from '../document/revisions';
 import type { Contents, Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/document';
@@ -647,6 +648,8 @@ function nsDecl(): string {
 
 /** The document as an OpenDocument text. */
 export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Array> {
+  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here)
+  t = decideEverywhere(t, true);
   const w = new OdtWriter(t, deps);
   const body = await w.body();
   const styles = w.stylesXml();

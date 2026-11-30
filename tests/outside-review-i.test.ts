@@ -7,7 +7,9 @@ import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import type { Contents, TableData } from '../src/model';
+import type { Contents, TableData, TextRun } from '../src/model';
+import { writeRtf } from '../src/io/rtf';
+import { writeOdt } from '../src/io/odt';
 import { cfbStreams, writeCfb } from '../src/io/cfb';
 import { readDoc } from '../src/io/doc-binary';
 import { makeDoc } from './doc-binary-maker';
@@ -131,4 +133,30 @@ describe('#221 a damaged .doc cannot hang the importer', () => {
     readDoc(damaged(2, 0xfffffff0, true));
     expect(performance.now() - t0).toBeLessThan(3000);
   }, 120000);
+});
+
+/** A paragraph with "50 mg" changed to "5 mg" under Track Changes, in the text and in a table cell. */
+function tracked(): DocText {
+  const d = newDocument();
+  const n = runStyleOf(d.styles.Normal);
+  const del = 'del|Researcher|2026-01-01T00:00:00Z', ins = 'ins|Researcher|2026-01-01T00:00:00Z';
+  const change = (): TextRun[] => [{ ...n, text: 'Add ' }, { ...n, text: '50 mg', rev: del }, { ...n, text: '5 mg', rev: ins }, { ...n, text: ' of NaCl.' }];
+  const table: TableData = { cols: [100], head: 0, lines: 'grid', rows: [[{ runs: change() }]] };
+  return { ...d, runs: [...change(), { ...n, text: '\n' }, objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'table', table } } };
+}
+
+describe('#217 tracked deletions are not saved as text in RTF and OpenDocument', () => {
+  // RTF 1.9.1 (\deleted, \revised) and ODF 1.3 Part 3 §5.5 (text:tracked-changes): neither is written
+  // here, so the text is saved as it will read, every change accepted (as Word's "No Markup" shows it)
+  it('RTF', async () => {
+    const s = strFromU8(await writeRtf(tracked()));
+    expect(s).toContain('Add 5 mg of NaCl.');
+    expect(s).not.toContain('50 mg');
+  });
+
+  it('OpenDocument', async () => {
+    const content = strFromU8(unzipSync(await writeOdt(tracked()))['content.xml']);
+    expect(content).toContain('5 mg');
+    expect(content).not.toContain('50 mg');
+  });
 });
