@@ -384,7 +384,9 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   } else {
     const shape = shapeOf(view);
     if (!shape) return null;
-    const placesTaken = new Set(vr.subs.map((x) => x.at)).size;
+    // the ring carbons that can be stereocenters: a group drawn without a face is shown wavy
+    // (either face) only on one of these, and only when there are two or more (cis or trans)
+    const centres = new Set(vr.ring.filter((id) => ringStereocentre(doc, vr, id)));
     vr.ring.forEach((_, i) => ringAt.push({ x: centre.x + L * shape.at[pos[i]].x, y: centre.y + L * shape.at[pos[i]].y }));
     const n = normalOf(pos.map((p) => shape.xyz[p]));
     vr.ring.forEach((id, i) => {
@@ -407,10 +409,10 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         const b = doc.bonds.get(x.bond)!;
         // the shape shows the face now: a wedge from the ring atom becomes a plain bond
         if (wedgeFrom(doc, b, id)) bonds.set(x.bond, { display: 'solid', a1: b.a1, a2: b.a2 });
-        // a group whose face was not given (on a ring with something else on it, where its face
-        // would make cis or trans) is drawn wavy, as either face: the chair's shape would
-        // otherwise give it one
-        else if (want[k] === 0 && placesTaken > 1 && b.order === 1 && b.display === 'solid' && !wedgeFrom(doc, b, x.first)) bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first });
+        // a group whose face was not given, on a ring stereocenter with another one in the ring
+        // (where its face would make cis or trans), is drawn wavy, as either face: the chair's
+        // shape would otherwise give it one
+        else if (want[k] === 0 && centres.size > 1 && centres.has(id) && b.order === 1 && b.display === 'solid' && !wedgeFrom(doc, b, x.first)) bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first });
       });
       moves.set(id, { ...ringAt[i], depth: shape.z[pos[i]] * L });
     });
@@ -437,6 +439,27 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   }
   for (const w of ownWedges) moveOwnWedge(doc, w.x.first, w.x.bond, w.ring, w.display, moves, bonds);
   return { moves, bonds };
+}
+
+/** What a substituent is, to tell two on one ring atom apart: its bond to the ring, and its atoms (element, label, charge, bonds). */
+function groupKey(doc: Doc, x: ViewRing['subs'][number]): string {
+  const atoms = x.branch.map((id) => doc.atoms.get(id)!).map((a) => `${a.z}${a.label ?? ''}${a.charge ?? ''}:${doc.degree(a.id)}`).sort();
+  const first = doc.bonds.get(x.bond)!;
+  return `${first.order}|${atoms.join(',')}`;
+}
+
+/**
+ * Can this ring atom be a stereocenter? A ring carbon with single bonds only, and one group on it
+ * (and a hydrogen) or two different ones: not a nitrogen or other heteroatom (which inverts, or
+ * has no group), not a carbon with an exocyclic double bond (C=O), not two of the same group.
+ */
+function ringStereocentre(doc: Doc, vr: ViewRing, id: number): boolean {
+  const a = doc.atoms.get(id);
+  if (!a || a.z !== 6) return false;
+  const here = vr.subs.filter((x) => x.at === id);
+  if (!here.length || here.length > 2) return false;
+  if (here.some((x) => doc.bonds.get(x.bond)!.order !== 1)) return false;
+  return here.length === 1 || groupKey(doc, here[0]) !== groupKey(doc, here[1]);
 }
 
 /**

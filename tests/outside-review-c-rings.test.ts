@@ -100,6 +100,33 @@ describe('chair drawings keep the stereochemistry', () => {
     expect([...one.bonds.values()].every((x) => x.display === 'solid')).toBe(true);
   });
 
+  it('draws a group wavy only where it is on one of two or more ring stereocenters', () => {
+    // A ring carbon is a stereocenter (and two of them make cis and trans) only with two different
+    // groups on it besides the ring: IUPAC 2013 recommendations, P-93 (configuration; cis and trans on rings).
+    // 4-methylcyclohexanone: C1 carries =O, so C4 is the only center and there is no cis or trans;
+    // 1,4,4-trimethylcyclohexane: C4's two methyls are the same group; 1,4-dimethylpiperidine: the
+    // ring nitrogen inverts and is not a stereocenter. 1,4-dimethylcyclohexane has cis and trans.
+    const wavies = (subs: [number, BondDisplay][], edit?: (doc: Doc, ring: number[], subs: number[]) => void) => {
+      const doc = new Doc();
+      let ring: number[] = [], made: number[] = [];
+      doc.bulk(() => { ({ ring, subs: made } = hexAt(doc, 200, 200, subs)); edit?.(doc, ring, made); });
+      const want = smilesOfDoc(doc);
+      step(doc, ring, 'chair');
+      expect(smilesOfDoc(doc)).toBe(want);
+      return [...doc.bonds.values()].filter((b) => b.display === 'wavy').length;
+    };
+    const ketone = (doc: Doc, _r: number[], subs: number[]) => {
+      const o = subs[1];
+      doc.updateAtom(o, { z: 8 });
+      const b = [...doc.bonds.values()].find((x) => x.a1 === o || x.a2 === o)!;
+      doc.updateBond(b.id, { order: 2 });
+    };
+    expect(wavies([[0, 'solid'], [3, 'solid']], ketone), '4-methylcyclohexanone').toBe(0);
+    expect(wavies([[0, 'solid'], [3, 'solid'], [3, 'solid']]), '1,4,4-trimethylcyclohexane').toBe(0);
+    expect(wavies([[0, 'solid'], [3, 'solid']], (doc, ring) => doc.updateAtom(ring[0], { z: 7 })), '1,4-dimethylpiperidine').toBe(0);
+    expect(wavies([[0, 'solid'], [3, 'solid']]), '1,4-dimethylcyclohexane').toBe(2);
+  });
+
   it('keeps a chair turned half round on the page the same molecule (not its mirror image)', () => {
     const doc = new Doc();
     let a: number[] = [];
