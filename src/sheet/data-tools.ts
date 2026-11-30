@@ -10,6 +10,7 @@ import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } f
 import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
+import { looksLikeSmiles } from '../kb/tables';
 
 // ---------------------------------------------------------------- areas
 
@@ -749,18 +750,47 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
 
 // ---------------------------------------------------------------- Remove Duplicates
 
+/** A heading over molecules, whose capitals mean something (c is aromatic carbon, C aliphatic; Co is cobalt, CO carbon monoxide). */
+const CHEM_HEADING = /\b(smiles|structures?|formulas?)\b/i;
+
+/**
+ * Does a column of rows r1 to r2 hold molecules, to be told apart with their capitals? It does
+ * when a structure is drawn in it, its heading (if any) names SMILES, structures or formulas,
+ * or everything in it reads as SMILES. Ordinary text ignores capitals, as in Excel.
+ */
+function chemColumn(s: Sheet, col: number, r1: number, r2: number, heading: string | null): boolean {
+  if (heading !== null && CHEM_HEADING.test(heading)) return true;
+  let texts = 0, smiles = 0;
+  for (let r = r1; r <= r2; r++) {
+    if (s.cell(r, col)?.structure) return true;
+    const t = s.shownText(r, col).trim();
+    if (!t) continue;
+    texts++;
+    if (looksLikeSmiles(t)) smiles++;
+  }
+  return texts > 0 && smiles === texts;
+}
+
+/** How rows are told apart in these columns: what the cells show, capitals counting only in a column of molecules (structures by their SMILES). */
+function rowKey(s: Sheet, cols: number[], r1: number, r2: number, heading: number | null): (r: number) => string {
+  const exact = cols.map((c) => chemColumn(s, c, r1, r2, heading === null ? null : s.shownText(heading, c)));
+  return (r) => cols.map((c, i) => (exact[i] ? s.shownText(r, c) : s.shownText(r, c).toLowerCase())).join('\u0001');
+}
+
 /**
  * Remove Duplicates: rows of a block that repeat an earlier row in the chosen columns (by what
- * the cells show, ignoring capitals, as in Excel; structures by their SMILES) are taken out, and
- * the rows below move up within the block. Returns how many went and how many stay.
+ * the cells show, ignoring capitals, as in Excel; but not in a column of molecules, where
+ * structures compare by their SMILES and c1ccccc1 is not C1CCCCC1) are taken out, and the rows
+ * below move up within the block. Returns how many went and how many stay.
  */
 export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boolean): { removed: number; kept: number } {
   const first = header ? R.r1 + 1 : R.r1;
   const last = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
   const seen = new Set<string>();
   const keep: number[] = [];
+  const key = rowKey(s, cols, first, last, header ? R.r1 : null);
   for (let r = first; r <= last; r++) {
-    const id = cols.map((c) => s.shownText(r, c).toLowerCase()).join('\u0001');
+    const id = key(r);
     if (seen.has(id)) continue;
     seen.add(id);
     keep.push(r);
@@ -881,10 +911,12 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
   const out: number[] = [];
   const seen = new Set<string>();
   const last = Math.min(L.r2, Math.max(s.lastRow, s.lastDataRow));
+  // (repeats as Remove Duplicates finds them: capitals count in a column of molecules)
+  const key = f.unique ? rowKey(s, Array.from({ length: L.c2 - L.c1 + 1 }, (_, j) => L.c1 + j), L.r1 + 1, last, L.r1) : null;
   for (let r = L.r1 + 1; r <= last; r++) {
     if (ways.length && !ways.some((w) => w.every((t) => t(r)))) continue;
-    if (f.unique) {
-      const id = Array.from({ length: L.c2 - L.c1 + 1 }, (_, j) => s.shownText(r, L.c1 + j).toLowerCase()).join('\u0001');
+    if (key) {
+      const id = key(r);
       if (seen.has(id)) continue;
       seen.add(id);
     }

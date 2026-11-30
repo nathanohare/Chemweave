@@ -1,0 +1,1 @@
+Fixed: Spreadsheet: Remove Duplicates and Advanced Filter's unique records no longer treat different molecules as repeats. In a column of structures, SMILES or formulas, capitals count, so benzene (c1ccccc1) and cyclohexane (C1CCCCC1), or Co and CO, stay apart; ordinary text still ignores capitals, as in Excel.
