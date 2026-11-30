@@ -121,27 +121,67 @@ describe('Stock solution template: purity', () => {
   // Volume of a neat liquid = mass / (density × purity as a fraction): 100 mg of a liquid of
   // density 1.000 g/mL at 95% purity is 100 / (1.000 × 0.95) = 105.26 µL (the definition of
   // density, IUPAC Gold Book, "mass density", https://doi.org/10.1351/goldbook.M03718).
+  // The purity cell is formatted as a percentage, and typing into it follows Excel's automatic
+  // percent entry (Microsoft Support, "Format numbers as percentages", "Formatting empty cells"):
+  // "Numbers equal to and larger than 1 are converted to percentages by default; and numbers
+  // smaller than 1 are multiplied by 100 to convert them to percentages."
   const make = (purity: string) => {
     const wb = SHEET_TEMPLATES.find((t) => t.id === 'stock-solution')!.make();
     const s = wb.sheets[0];
     // MW 100 g/mol, 0.1 M, 10 mL: 100 mg to weigh; density 1 g/mL
-    wb.edit('Type', () => { s.setInput(2, 1, '100'); s.setInput(4, 1, '0.1'); s.setInput(5, 1, '10'); s.setInput(9, 1, '1'); s.setInput(10, 1, purity); });
+    wb.edit('Type', () => { s.setInput(2, 1, '100'); s.setInput(4, 1, '0.1'); s.setInput(5, 1, '10'); s.setInput(9, 1, '1'); s.typeInput(10, 1, purity); });
     return s;
   };
+  const volume = (s: ReturnType<typeof make>) => s.values.get(keyOf(11, 1)) as number;
 
-  it('reads 95% and 95 alike, and shows both as 95%', () => {
+  it('reads 95% and 95 alike, and shows both as 95.0%', () => {
     for (const typed of ['95', '95%']) {
       const s = make(typed);
       expect(s.values.get(keyOf(6, 1))).toBe(100);
-      expect(s.values.get(keyOf(11, 1)) as number).toBeCloseTo(105.263, 2);
-      expect(s.shownText(10, 1)).toBe('95%');
+      expect(volume(s)).toBeCloseTo(105.263, 2);
+      expect(s.shownText(10, 1)).toBe('95.0%');
     }
   });
 
   it('keeps 100% as the starting purity', () => {
-    const s = make('100');
-    expect(s.values.get(keyOf(11, 1)) as number).toBeCloseTo(100, 6);
-    expect(s.shownText(10, 1)).toBe('100%');
+    const wb = SHEET_TEMPLATES.find((t) => t.id === 'stock-solution')!.make();
+    const s = wb.sheets[0];
+    expect(s.values.get(keyOf(10, 1))).toBe(1);
+    expect(s.shownText(10, 1)).toBe('100.0%');
+    expect(volume(make('100'))).toBeCloseTo(100, 6);
+  });
+
+  it('reads 1 as 1% and 0.5% as half a percent, and shows 99.5% without rounding it to 100%', () => {
+    // 100 mg at 1%: 100 / 0.01 = 10000 µL; at 0.5%: 100 / 0.005 = 20000 µL; at 99.5%: 100 / 0.995 = 100.503 µL
+    expect(volume(make('1'))).toBeCloseTo(10000, 6);
+    expect(make('1').shownText(10, 1)).toBe('1.0%');
+    expect(volume(make('0.5%'))).toBeCloseTo(20000, 6);
+    expect(make('0.5%').shownText(10, 1)).toBe('0.5%');
+    expect(volume(make('99.5'))).toBeCloseTo(100.503, 2);
+    expect(make('99.5').shownText(10, 1)).toBe('99.5%');
+    // as in Excel, a number below 1 is a fraction already: 0.5 is 50%, and shows as 50%
+    expect(make('0.5').shownText(10, 1)).toBe('50.0%');
+    expect(volume(make('0.5'))).toBeCloseTo(200, 6);
+  });
+
+  it('is typed like any other cell: a formula or text stays as typed', () => {
+    expect(make('=19/20').shownText(10, 1)).toBe('95.0%');
+    expect(volume(make('=19/20'))).toBeCloseTo(105.263, 2);
+    expect(make('=95').values.get(keyOf(10, 1))).toBe(95); // a formula's answer is not rewritten
+    expect(make('high').value(10, 1)).toBe('high');
+  });
+
+  it('applies only to typing into a cell formatted as a percentage', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Type', () => {
+      s.typeInput(0, 0, '95');
+      s.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { numFmt: '0 "%"' }); // a percent sign in quotes is only text
+      s.typeInput(1, 0, '95');
+      s.patchStyle({ r1: 2, c1: 0, r2: 2, c2: 0 }, { numFmt: '0%' });
+      s.setInput(2, 0, '95'); // pasted or filled, not typed
+    });
+    expect([s.value(0, 0), s.value(1, 0), s.value(2, 0)]).toEqual([95, 95, 95]);
   });
 });
 

@@ -21,7 +21,7 @@ import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRang
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex } from './fn-criteria';
-import { CellError, ERR, Value, readTyped, compareValues, isError } from './values';
+import { CellError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
 import { formatValue } from './numfmt';
@@ -818,6 +818,11 @@ export class Sheet {
     const cell = this.cell(row, col);
     const fit = runsOf({ input: cell?.input, runs });
     if (cell && fit) this.setCell(row, col, { ...cell, runs: fit });
+  }
+
+  /** What a person types into a cell: as setRichInput, with Excel's automatic percent entry in a cell formatted as a percentage (95 is 95%). */
+  typeInput(row: number, col: number, input: string, runs?: TextRun[]): void {
+    this.setRichInput(row, col, percentEntry(input, this.styleAt(row, col)?.numFmt), runs);
   }
 
   /** Link a cell somewhere (undefined takes its link off); its text and formatting stay. */

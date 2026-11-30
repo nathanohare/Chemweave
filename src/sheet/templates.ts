@@ -272,12 +272,10 @@ function stockSolution(): Workbook {
     sh.setInput(8, 0, 'From a neat liquid');
     labelled(sh, 9, [
       ['Density (g/mL)', ''],
-      ['Purity (%)', '100'],
-      // purity typed as 95% is 0.95, typed as 95 is 95: a purity of 1 or less is read as a
-      // fraction, above 1 as a percentage (and shows as one either way)
-      ['Volume to measure (µL)', '=IF(OR(B7="",B10=""),"",B7/(B10*IF(B11<=1,B11,B11/100)))', '0.0'],
+      // a percentage, kept as its fraction (100% is 1): typing 95 into the cell is 95%, as in Excel
+      ['Purity', '100%', '0.0##%'],
+      ['Volume to measure (µL)', '=IF(OR(B7="",B10=""),"",B7/(B10*B11))', '0.0'],
     ]);
-    sh.patchStyle({ r1: 10, c1: 1, r2: 10, c2: 1 }, { numFmt: '[<=1]0%;0"%"' });
     sh.setInput(13, 0, 'Diluting a stock');
     labelled(sh, 14, [
       ['Stock concentration (M)', ''],
