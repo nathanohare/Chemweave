@@ -2404,12 +2404,15 @@ export class SheetMode {
     const target: Range = { r1: top, c1: left, r2: top + block.rows * timesR - 1, c2: left + block.cols * timesC - 1 };
     // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were)
     const cutClip = fromClip && this.clip!.cut ? this.clip! : null;
+    // cut cells only move whole, as in Excel: pasting just their values or formatting would empty
+    // the old place of what isn't pasted (review: Cut then Paste Formatting deleted the values)
+    if (cutClip && what !== 'all') { this.host.flash(`${what === 'values' ? 'Paste Values' : 'Paste Formatting'} works on copied cells: copy them (Ctrl+C) rather than cut them.`, 6000); return; }
     const cut = cutClip && cutClip.sheet.wb === wb && wb.sheets.includes(cutClip.sheet) ? cutClip : null;
     const b = block;
     this.edit(cut ? 'Move' : 'Paste', (sh) => {
       if (cut) {
         // moving: the old place is emptied first (where it doesn't overlap the new one)
-        cut.sheet.moveTo(cut.range, sh, { row: top, col: left }, what);
+        cut.sheet.moveTo(cut.range, sh, { row: top, col: left });
         return;
       }
       for (let i = 0; i < timesR; i++) for (let j = 0; j < timesC; j++) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, what);

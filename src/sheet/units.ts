@@ -50,8 +50,8 @@ export function unitOfFormat(code: string | undefined): Unit | null {
   return m ? UNITS.find((u) => u.unit === m[1]) ?? null : null;
 }
 
-/** A number typed with a unit after it ("-78 °C", "5 mol%", "1.2 equiv"): its value and format. */
-export function readWithUnit(s: string): { value: number; format: string } | null {
+/** A number typed with a unit after it: the unit, the number and its decimal places. */
+function typedWithUnit(s: string): { u: Unit; value: number; decimals: number } | null {
   const m = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))(\s*)(\S.*)$/.exec(s);
   if (!m) return null;
   const u = UNITS.find((x) => x.typed.test(m[3].trim()));
@@ -61,5 +61,67 @@ export function readWithUnit(s: string): { value: number; format: string } | nul
   if (!m[2] && !/^[+\-−]/.test(m[1]) && ((u.unit === '°C' && m[3] === 'C') || (u.unit === 'h' && /^h$/i.test(m[3])))) return null;
   const num = m[1].replace('−', '-');
   const decimals = num.includes('.') ? num.split('.')[1].length : 0;
-  return { value: Number(num), format: unitFormat(u, decimals) };
+  return { u, value: Number(num), decimals };
+}
+
+/** A number typed with a unit after it ("-78 °C", "5 mol%", "1.2 equiv"): its value and format. */
+export function readWithUnit(s: string): { value: number; format: string } | null {
+  const t = typedWithUnit(s);
+  return t ? { value: t.value, format: unitFormat(t.u, t.decimals) } : null;
+}
+
+/**
+ * Units that measure the same thing, each with its size in the smallest of them (exact SI
+ * prefixes, and 60 minutes to the hour). Units written two ways ("mol%" typed, "mol %" in a
+ * template's format) are the same size.
+ */
+const SIZES: Record<string, { of: string; size: number }> = {
+  'µL': { of: 'volume', size: 1 }, 'mL': { of: 'volume', size: 1e3 }, 'L': { of: 'volume', size: 1e6 },
+  'mg': { of: 'mass', size: 1 }, 'g': { of: 'mass', size: 1e3 },
+  'mM': { of: 'concentration', size: 1 }, 'M': { of: 'concentration', size: 1e3 },
+  'min': { of: 'time', size: 1 }, 'h': { of: 'time', size: 60 },
+  'mol%': { of: 'loading', size: 1 }, 'mol %': { of: 'loading', size: 1 },
+  '%': { of: 'percent', size: 1 }, '% ee': { of: 'percent', size: 1 },
+};
+
+/** The unit a number format shows after the number ("0.0\" mL\"" shows mL), whichever unit it is; null for none. */
+export function formatUnit(code: string): string | null {
+  const m = /^[0#?.,]+"\s?([^"]+)"$/.exec(code.split(';')[0]);
+  return m ? m[1] : null;
+}
+
+/**
+ * Typing a number with a unit into a cell whose format already has its own (review: "500 uL" in
+ * an mL cell was kept as 500 mL). The same unit, or a cell with no number format, is kept as
+ * typed. Another size of the same quantity is converted to the cell's unit (500 µL in an mL cell
+ * is 0.5), with more decimal places shown when the cell's would round it away. Any other unit,
+ * or a format with no unit, can't show it: the typing stays text, as Excel keeps "500 uL", so a
+ * formula on it shows an error instead of using the wrong number. A percentage ("95%") typed
+ * into a cell that shows a literal % is that many percent (95). Returns what to keep as the
+ * cell's typing and, when it changes, the cell's format.
+ */
+export function unitEntry(input: string, numFmt: string | undefined): { input: string; numFmt?: string } {
+  if (!numFmt || numFmt === '@' || /^general$/i.test(numFmt) || input.startsWith('=') || input.startsWith("'")) return { input };
+  const s = input.trim();
+  const cell = formatUnit(numFmt);
+  const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))\s*%$/.exec(s);
+  if (pct && cell !== null && SIZES[cell]?.of === 'percent') return { input: pct[1].replace('−', '-') };
+  const t = typedWithUnit(s);
+  if (!t || t.u.unit === cell) return { input };
+  const from = SIZES[t.u.unit], to = cell !== null ? SIZES[cell] : undefined;
+  if (!from || !to || from.of !== to.of) return { input: `'${input}` };
+  if (from.size === to.size) return { input: String(t.value) };
+  const value = Number(((t.value * from.size) / to.size).toPrecision(15));
+  // places enough to show the converted number (5 µL is 0.005 mL), or two figures of it, at most 6
+  let need = 0;
+  while (need < 6) {
+    const shown = Number(value.toFixed(need));
+    if (shown === value || (shown !== 0 && Math.abs(shown - value) < 0.05 * Math.abs(value))) break;
+    need++;
+  }
+  const m = /^(0(?:\.0+)?)("[^"]*")(?:;"[−-]"0(?:\.0+)?"[^"]*")?$/.exec(numFmt);
+  const has = m && m[1].includes('.') ? m[1].length - 2 : 0;
+  if (!m || need <= has) return { input: String(value) };
+  const num = `0.${'0'.repeat(need)}`;
+  return { input: String(value), numFmt: `${num}${m[2]};"−"${num}${m[2]}` };
 }

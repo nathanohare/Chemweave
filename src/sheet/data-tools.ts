@@ -10,6 +10,7 @@ import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } f
 import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
+import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
 import { wildcardSource } from './fn-criteria';
 
@@ -831,7 +832,17 @@ function rowKey(s: Sheet, cols: number[], head: number | null, first: number, la
     if (s.cell(r, c)?.structure) return true;
     return !!chemical.get(c) && moleculeLike(s.shownText(r, c).trim());
   };
-  return (r) => cols.map((c) => (exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase())).join('\u0001');
+  // a drawing with no molecule worked out (still calculating, which shows as …, an error, or no
+  // SMILES: a diagram, or no chemistry engine) is matched by the drawing itself, never by what it
+  // shows: two different drawings both showing … are not duplicates (review: Remove Duplicates
+  // deleted them while they calculated)
+  const one = (r: number, c: number): string => {
+    const st = s.cell(r, c)?.structure;
+    const v = st ? s.value(r, c) : null;
+    if (st && (typeof v !== 'string' || v === '')) return '#' + structurePrint(st.contents);
+    return exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase();
+  };
+  return (r) => cols.map((c) => one(r, c)).join('\u0001');
 }
 
 /**

@@ -122,19 +122,24 @@ export class VecPath {
   }
 
   ellipse(x: number, y: number, rx: number, ry: number, rotation: number, a0: number, a1: number, ccw = false): void {
-    // the renderer only draws unrotated ellipses
-    void rotation;
-    this.ellipseArc(x, y, rx, ry, a0, a1, ccw, true);
+    // (turned by rotation about its centre, as a canvas does: a thermal ellipsoid's tilt, for one)
+    this.ellipseArc(x, y, rx, ry, a0, a1, ccw, true, Number.isFinite(rotation) ? rotation : 0);
   }
 
-  /** An elliptical arc as cubic Béziers (at most 90° each), joined to the current point. */
-  private ellipseArc(x: number, y: number, rx: number, ry: number, a0: number, a1: number, ccw: boolean, join: boolean): void {
+  /**
+   * An elliptical arc as cubic Béziers (at most 90° each), joined to the current point, its axes
+   * turned by `rot` radians about (x, y). (Turning the Bézier points turns the curve exactly.)
+   */
+  private ellipseArc(x: number, y: number, rx: number, ry: number, a0: number, a1: number, ccw: boolean, join: boolean, rot = 0): void {
     const TAU = Math.PI * 2;
     let sweep = a1 - a0;
     if (!ccw && sweep < 0) sweep = (sweep % TAU) + TAU;
     if (ccw && sweep > 0) sweep = (sweep % TAU) - TAU;
     if (Math.abs(a1 - a0) >= TAU - 1e-9) sweep = ccw ? -TAU : TAU;
-    const start = { x: x + rx * Math.cos(a0), y: y + ry * Math.sin(a0) };
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    // a point at (u, v) from the centre along the ellipse's own axes
+    const at = (u: number, v: number) => ({ x: x + u * cr - v * sr, y: y + u * sr + v * cr });
+    const start = at(rx * Math.cos(a0), ry * Math.sin(a0));
     if (!this.open) this.moveTo(start.x, start.y);
     else if (join || Math.hypot(start.x - this.cx, start.y - this.cy) > 1e-9) this.lineTo(start.x, start.y);
     const n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2) - 1e-9));
@@ -143,11 +148,10 @@ export class VecPath {
     for (let i = 0; i < n; i++) {
       const t0 = a0 + step * i, t1 = t0 + step;
       const c0 = Math.cos(t0), s0 = Math.sin(t0), c1 = Math.cos(t1), s1 = Math.sin(t1);
-      this.bezierCurveTo(
-        x + rx * (c0 - k * s0), y + ry * (s0 + k * c0),
-        x + rx * (c1 + k * s1), y + ry * (s1 - k * c1),
-        x + rx * c1, y + ry * s1,
-      );
+      const p1 = at(rx * (c0 - k * s0), ry * (s0 + k * c0));
+      const p2 = at(rx * (c1 + k * s1), ry * (s1 - k * c1));
+      const p3 = at(rx * c1, ry * s1);
+      this.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
     }
   }
 }

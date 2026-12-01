@@ -679,13 +679,17 @@ export class SheetData {
     for (let cc = region.c1; cc <= region.c2; cc++) if (cc !== c) sources.push(cc);
     if (!sources.length) { this.host.flash('Flash Fill works beside a table: type an example or two next to the data, then press Ctrl+E.', 7000); return; }
     const filled = (rr: number) => text(rr, c) !== '';
+    // a cell that holds something showing no text (a drawn structure, a formula giving "") is
+    // neither an example nor a cell to fill: Flash Fill only fills empty cells, as in Excel
+    // (review: it took drawn structures for empty cells and typed over them)
+    const holds = (rr: number) => { const x = s.cell(rr, c); return !!(x?.structure || x?.input || x?.compound); };
     const examples: { row: string[]; out: string }[] = [];
     const empty: number[] = [];
     for (let rr = region.r1; rr <= region.r2; rr++) {
       const srcRow = sources.map((cc) => text(rr, cc));
       if (!srcRow.some(Boolean)) continue;
       if (filled(rr)) examples.push({ row: srcRow, out: text(rr, c) });
-      else empty.push(rr);
+      else if (!holds(rr) && !s.spillOwner.has(keyOf(rr, c))) empty.push(rr);
     }
     // the first row is a header when its example can't be made from its row and the others can
     if (examples.length > 1 && filled(region.r1)) {
