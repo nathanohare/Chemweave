@@ -105,6 +105,35 @@ describe('Compare: stereocentres round a ring, alike until one is singled out', 
     // tetramethylcyclobutane, three up and one down drawn either way up
     expect(changed(ringN(4, ['C', 'C', 'C', 'C'], [w, w, w, h]), ringN(4, ['C', 'C', 'C', 'C'], [h, h, h, w]))).toBe(false);
   });
+  it('a big ring, one centre hashed among wedges, is the same turned round, flipped over or numbered otherwise', () => {
+    // a ring of n carbons, each with a fluorine wedged on it but one hashed: too many alike to single each out, told by each
+    // neighbouring pair's faces (the same or not) instead
+    const big = (n: number, odd: number[], o: { turn?: number; flip?: boolean; shift?: number } = {}) => {
+      const d = new Doc();
+      const r = (15 * n) / Math.PI;
+      d.edit('Build', () => {
+        const ids = new Map<number, number>();
+        const pos = (i: number, rr: number): [number, number] => { const a = (((360 * i) / n + (o.turn ?? 0)) * Math.PI) / 180; const x = 300 + rr * Math.cos(a); return [o.flip ? 600 - x : x, 300 - rr * Math.sin(a)]; };
+        const order = Array.from({ length: n }, (_, i) => (i + (o.shift ?? 0)) % n);
+        for (const i of order) ids.set(i, d.addAtom(...pos(i, r), 6).id);
+        for (let i = 0; i < n; i++) d.addBond(ids.get(i)!, ids.get((i + 1) % n)!);
+        for (const i of order) {
+          const f = d.addAtom(...pos(i, r + 30), 9);
+          const up = odd.includes(i) !== !!o.flip;
+          d.addBond(ids.get(i)!, f.id, 1, (up ? 'hashWedge' : 'wedge') as never);
+        }
+      });
+      return d;
+    };
+    for (const n of [30, 60]) {
+      expect(changed(big(n, [0]), big(n, [0], { turn: 37 }))).toBe(false);
+      expect(changed(big(n, [0]), big(n, [0], { flip: true }))).toBe(false);
+      expect(changed(big(n, [0]), big(n, [0], { shift: 5 }))).toBe(false);
+      expect(changed(big(n, []), big(n, [], { flip: true, turn: 11 }))).toBe(false);
+      // (two hashed is another molecule)
+      expect(changed(big(n, [0]), big(n, [0, 3]))).toBe(true);
+    }
+  }, 60000);
   it('a big ring with a wedge on every carbon is compared at once', () => {
     // (a 199-carbon ring with a methyl wedged on each, 398 atoms: no hand can be singled out within bounds, so the wedges are kept as drawn)
     const big = ringN(199, Array(199).fill('C'), Array(199).fill(w));
