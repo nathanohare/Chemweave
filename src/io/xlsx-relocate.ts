@@ -185,6 +185,7 @@ export interface Restored {
 export function restoreSheet(
   s: Sheet, ms: ModelSheet, raw: Map<number, Wrote>, m: Mover, pictures: Map<string, { r: number; c: number }>,
   same: (a: Wrote, b: Wrote) => boolean, hidden: string,
+  inArray: (r: number, c: number) => boolean = () => false,
 ): Restored {
   const out: Restored = { structures: 0, changed: 0 };
   for (const col of ms.chemCols) {
@@ -206,15 +207,25 @@ export function restoreSheet(
   // where each cell is now: first where the grid says it is (or under its picture), then by its value
   const at = new Map<number, { r: number; c: number }>();
   const claimed = new Set<number>();
-  const holds = (i: number, r: number, c: number) => !claimed.has(keyOf(r, c)) && same(raw.get(keyOf(r, c)) ?? null, ms.cells[i].wrote);
+  // (a structure, property value or chemistry formula was saved as its value: a cell holding a
+  // formula now was given one in Excel, and is that formula, even with the same value)
+  const savedAsValue = (i: number) => !!(ms.cells[i].structure || ms.cells[i].computed || ms.cells[i].formula);
+  // (nor is a cell an array formula made in Excel fills, though it holds no formula of its own: `inArray`)
+  const byExcel = (r: number, c: number) => !!s.cell(r, c)?.input?.startsWith('=') || inArray(r, c);
+  const holds = (i: number, r: number, c: number) => !claimed.has(keyOf(r, c)) && same(raw.get(keyOf(r, c)) ?? null, ms.cells[i].wrote)
+    && !(savedAsValue(i) && byExcel(r, c));
   const claim = (i: number, r: number, c: number) => { at.set(i, { r, c }); claimed.add(keyOf(r, c)); };
+  // saved as a value, and its cell (where the grid says it is now) given a formula in Excel: that
+  // formula took its place, and it is not looked for in other cells holding the same value
+  const replaced = new Set<number>();
   ms.cells.forEach((x, i) => {
     const r = m.row(x.r), c = m.col(x.c);
     if (r !== null && c !== null && holds(i, r, c)) return claim(i, r, c);
+    if (r !== null && c !== null && savedAsValue(i) && byExcel(r, c)) { replaced.add(i); return; }
     const p = x.structure ? pictures.get(cellName(x.r, x.c)) : undefined;
     if (p && holds(i, p.r, p.c)) claim(i, p.r, p.c);
   });
-  const wanted = new Set(ms.cells.filter((x, i) => !at.has(i) && x.wrote !== null && x.wrote !== '').map((x) => valueKey(x.wrote)));
+  const wanted = new Set(ms.cells.filter((x, i) => !at.has(i) && !replaced.has(i) && x.wrote !== null && x.wrote !== '').map((x) => valueKey(x.wrote)));
   if (wanted.size) {
     const byValue = new Map<string, number[]>();
     // the same by value and column, rows in order (a cell other than a structure's looks in its own column only)
@@ -231,7 +242,7 @@ export function restoreSheet(
     }
     for (const rows of byCol.values()) rows.sort((a, b) => a - b);
     ms.cells.forEach((x, i) => {
-      if (at.has(i) || x.wrote === null || x.wrote === '') return;
+      if (at.has(i) || replaced.has(i) || x.wrote === null || x.wrote === '') return;
       const r0 = m.row(x.r) ?? x.r, c0 = m.col(x.c);
       if (!x.structure) {
         // the nearest row holding it in its column, outward from where it was (the upper one of two
