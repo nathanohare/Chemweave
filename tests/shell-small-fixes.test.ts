@@ -195,7 +195,9 @@ describe('the label-clash check', () => {
 describe('the 3-D Model window and the Newman projection of a molecule that has no SMILES', () => {
   it('shows the model when the SMILES cannot be made, and only the newest request fills the shared window', () => {
     const b = fn('async function show3dModel(');
-    expect(b).toContain('const before = await chem.molToSmiles(ex.molblock).catch(() => null);');
+    // (no SMILES is needed before the window shows; the ones worked out on Place on Page fall back to null)
+    expect(b.slice(0, b.indexOf('viewer3d.show('))).not.toContain('molToSmiles');
+    for (const line of b.split('\n').filter((l) => l.includes('chem.molToSmiles('))) expect(line).toContain('.catch(() => null)');
     expect(b).toContain('const request = ++model3dRequest;');
     expect(b.indexOf('if (request !== model3dRequest) return;')).toBeLessThan(b.indexOf('viewer3d.show('));
     expect(b.slice(b.indexOf('} catch (e) {'))).toContain('if (request !== model3dRequest) return;');

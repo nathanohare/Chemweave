@@ -114,7 +114,7 @@ describe('the label-clash check waits for the chemistry engine', () => {
   it('is not marked as checked before the engine is ready, and is run again when it is', () => {
     const b = body('checkLabels', 'async function checkLabels(');
     expect(b.indexOf('if (!chem.ready) return;')).toBeGreaterThan(-1);
-    expect(b.indexOf('if (!chem.ready) return;')).toBeLessThan(b.indexOf('structureKeys()'));
+    expect(b.indexOf('if (!chem.ready) return;')).toBeLessThan(b.indexOf('structureKeys('));
     expect(b.indexOf('if (!chem.ready) return;')).toBeLessThan(b.indexOf('labelCheckedAt = version'));
     expect(block('chem.onReady = () => {', '\n};\n')).toContain('scheduleLabelCheck();');
   });
