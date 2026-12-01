@@ -15,14 +15,20 @@ To get it, either:
 | `chemweave convert <file>... --to <format>` | Converts files. Each is written beside its input (or in `--out-dir`) with the new extension. With one input, `-o <file>` names the output, and the format comes from its extension. |
 | `chemweave draw <SMILES or name>... -o <file>` | Draws the structures side by side in one drawing and saves it. Each is read as SMILES first, then as a chemical name. `--smiles` or `--name` reads them only one way. |
 | `chemweave info <file, SMILES or name>...` | Each structure's formula, molecular weight, exact mass, SMILES, InChI and InChIKey. `--json` prints them as JSON. |
+| `chemweave figure <type> [<settings>] -o <file>` | Adds a figure object (below) to a new drawing, or to the drawing given with `--input`, and saves it. The settings are JSON, typed in or in a `.json` file. |
+| `chemweave stereo <file> -o <file>` | Sets a structure's chiral flag (`--flag abs`, `rel`, `rac` or `none`) and enhanced stereo groups (`--groups '[{"type": "and", "group": 1, "atoms": [2, 5]}]'`), as **Chemistry ▸ Chiral Flag** and **Chemistry ▸ Stereo Group** do. Atoms are numbered from 1 in the structure's own order (for a structure drawn from SMILES, the SMILES's); left out, a group takes all its stereocenters. `--structure <n>` picks a structure other than the first. |
+| `chemweave save <file> -o <file>` | Saves one drawing in any format written here; `--v3000` writes molfiles and SD files as V3000 even when V2000 could hold them, and `--chemdraw-objects` saves structures in PowerPoint and Word files as ChemDraw objects instead of pictures. |
+| `chemweave objects <file>` | Lists the drawing's objects as the app selects them: each figure (its parts counted, not listed), structure, text, arrow and shape, with its box in points. `--json` prints them as JSON. |
+| `chemweave compare <original> <copy>` | Compares a drawing with a copy another program saved (below). Ends with exit code 1 when anything differs. `--json` prints every row; `--tolerance <points>` sets how far an object may move and still be the same (3 when left out). |
+| `chemweave sampler --out-dir <folder>` | Writes the CDXML sampler and the figure sampler (below). `--which cdxml` or `--which figures` writes only one; `--split` also writes each section of the CDXML sampler in a file of its own; `--cdx` writes each file as CDX too. |
 | `chemweave formats` | The formats read and written. |
 | `chemweave mcp` | Starts the MCP server (below). |
 
 Files that already exist are never replaced unless you add `--force`, and the file being read is never replaced, even with `--force`. `-o -` writes to the screen (standard output) instead of a file. Records of an SD or SMILES file that can't be read are left out and listed by record or line number, and the command then ends with exit code 1.
 
-**Reads:** ChemDraw (.cdxml, .cdx), molfiles (.mol), SD files (.sdf), SMILES lists (.smi), reaction files (.rxn), Marvin (.mrv), Ketcher (.ket), CML (.cml) and ChemDoodle JSON (.json).
+**Reads:** ChemDraw (.cdxml, .cdx), molfiles (.mol), SD files (.sdf), SMILES lists (.smi), reaction files (.rxn), Marvin (.mrv), Ketcher (.ket), CML (.cml) and ChemDoodle JSON (.json), and the drawings in PowerPoint (.pptx: one per slide) and Word (.docx: one per drawing, picture or ChemDraw object) files.
 
-**Writes:** the same chemistry formats, plus SVG, PNG, EMF and PDF pictures cut to the drawing. PNG pictures are 300 dpi with a transparent background unless you add `--dpi` or `--background white`; they are drawn from the SVG picture with the fonts the app puts in PDFs: its own free fonts, the stand-ins with the same letter widths for Arial, Times New Roman, Courier New, Calibri and Cambria (Arimo, Tinos, Cousine, Carlito, Caladea), and the Noto fonts for arrows, signs and other scripts. A character none of these has (such as the subscript digits ₂ and ₃, which drawings normally make as small letters instead) is drawn as an empty box, and the command says which. Fonts installed on your computer are not used, so a picture can differ slightly from **File ▸ Export** in the app. Each record of an SD file or line of a SMILES file is its own structure (a salt or mixture on one line, such as `[Na+].[Cl-]`, is one compound): converting one to a drawing format writes one file per structure, named after the record (`--out-dir` says where), while converting to .sdf or .smi keeps them in one file. SD files keep each record's name and its data fields (such as `> <CAS>`) when written as SD files again; other formats leave the data fields out.
+**Writes:** the same chemistry formats, SVG, PNG, EMF and PDF pictures cut to the drawing, and PowerPoint (.pptx: the drawing on one blank wide slide) and Word (.docx: the drawing as the document's one figure) files, made by the app's own writers. The pictures Office shows are made as the PNG pictures are (below), and the app's fonts are not put inside the files. PNG pictures are 300 dpi with a transparent background unless you add `--dpi` or `--background white`; they are drawn from the SVG picture with the fonts the app puts in PDFs: its own free fonts, the stand-ins with the same letter widths for Arial, Times New Roman, Courier New, Calibri and Cambria (Arimo, Tinos, Cousine, Carlito, Caladea), and the Noto fonts for arrows, signs and other scripts. A character none of these has (such as the subscript digits ₂ and ₃, which drawings normally make as small letters instead) is drawn as an empty box, and the command says which. Fonts installed on your computer are not used, so a picture can differ slightly from **File ▸ Export** in the app. Each record of an SD file or line of a SMILES file is its own structure (a salt or mixture on one line, such as `[Na+].[Cl-]`, is one compound): converting one to a drawing format writes one file per structure, named after the record (`--out-dir` says where), while converting to .sdf or .smi keeps them in one file. SD files keep each record's name and its data fields (such as `> <CAS>`) when written as SD files again; other formats leave the data fields out.
 
 Examples:
 
@@ -33,6 +39,32 @@ chemweave convert scheme.cdxml --to png --dpi 600 --background white
 chemweave draw "CC(=O)Oc1ccccc1C(=O)O" "ethyl acetate" -o compounds.cdxml
 chemweave info scheme.cdxml
 ```
+
+### Figure objects
+
+`chemweave figure` and the MCP tool `add_figure` make the same objects as the app's **Insert** commands, with the same code, so a TLC plate is one TLC plate that opens for editing, not loose ovals and lines. Each takes simple settings (all optional unless said):
+
+| Type | What it makes | Settings |
+|---|---|---|
+| `tlc` | TLC plate | `lanes` (`[{"label": "SM", "spots": [0.55, {"rf": 0.3, "strength": "faint", "streak": true}]}]`), `solvent`, `stain` (`pencil`, `uv`, `kmno4`, `anisaldehyde`, `cam`, `pma`, `vanillin`, `ninhydrin`, `iodine`), `show_rf`, `lines` |
+| `gel` | Electrophoresis gel | `lanes` (`[{"label": "M", "ladder": "1kb"}, {"label": "1", "bands": [3, 1.2]}]`), `unit` (`bp`, `kb`, `kDa`), `dye`, `note` |
+| `mo` | MO diagram | `atoms` (`["N", "N"]`), or `molecule` (`H2O`, `NH3`, `CO2`, `BF3`…), or `levels` (`[{"column": "left", "label": "2p", "energy": 0.6, "orbitals": 3, "electrons": 4}]`) with `titles` |
+| `energy` | Reaction energy diagram | `levels` (`[{"label": "SM", "energy": 0}, {"label": "TS‡", "energy": 22}]`) or `paths` (`[{"name": "catalyzed", "levels": [...]}]`), `quantity`, `unit`, `style` (`levels` or `curve`), `barrier`, `theory` |
+| `torsion` | Torsional energy chart | `smiles` (needed), `bond` (two atom numbers counted from 1 in the SMILES; left out, the first single bond between two inner atoms), `step` (degrees), `points` (`[{"phi": 0, "energy": 5.1}]`, energies from another program instead of the scan) |
+| `newman` | Newman or sawhorse projection, with the structure it shows | `smiles` (needed), `bond`, `dihedral` (degrees between the largest groups; left out, the most stable conformer), `kind` (`newman` or `sawhorse`) |
+| `crystal` | Crystal structure | `cif` (the CIF file's text) or `cif_path`, `block`, `style` (`ortep`, `ball`, `stick`, `fill`, `wire`), `hydrogens`, `labels` |
+| `equation` | Equation | `tex` (needed: LaTeX), `size`, `font`, `color` |
+| `chart` | Chart | `kind` (`column`, `bar`, `line`, `area`, `scatter`, `pie`, `combo`, `histogram`, `box`, `bubble`, `radar`), `data` (a table with a header row: `[["Catalyst", "Yield (%)"], ["A", 78]]`), `title`, `x_title`, `y_title` |
+
+Every type also takes `width` and `height` (points) and `at` (`{"x": 36, "y": 300}`, its top left corner; left out, it goes below what is drawn). Torsion charts and Newman projections are worked out with the MMFF94s+ force field, as in the app; xTB needs the desktop app with the xtb program, so it isn't offered here. Text in figures is measured with Arial's published widths, as the app's exported pictures are. In the app an equation goes on a slide, design or document; in a drawing made here it is a picture that keeps its LaTeX.
+
+### Comparing a round trip
+
+`chemweave compare` and the MCP tool `compare_drawings` check what another program kept: give the file as written here and the copy ChemDraw, PowerPoint or Word saved from it. Each object of the original is **the same**, **changed** (moved or resized by more than the tolerance, its text or its settings changed: the reasons are listed), **changed kind** (in its place the copy has objects of other kinds, such as a TLC plate that came back as loose ovals, lines and text, or a crystal structure that came back as a plain picture), or **lost**; objects only the copy has are **added**. How far the copy as a whole moved on the page is taken off first.
+
+### Samplers
+
+`chemweave sampler` and the MCP tool `build_sampler` write test files to open in other programs: the CDXML sampler (`cdxml-sampler.cdxml`, every object of the CDX and CDXML specification and every value its property pages list, built from the specification) and the figure sampler (`figure-<type>.cdxml` for each figure type, and `figure-sampler.cdxml` with all of them).
 
 Names are read by OPSIN, as **Name to Structure** does in the app, and structures are laid out as pasted SMILES are; the drawing is in the ACS Document 1996 style. Open the file in Chemweave to change anything.
 
@@ -58,6 +90,12 @@ The assistant then has these tools:
 | `view_drawing` | Shows the assistant a picture of a file, so it can see the layout, labels and arrows. |
 | `structure_info` | Describes a SMILES string or name without saving anything. |
 | `list_formats` | The formats read and written. |
+| `add_figure` | Adds a figure object (a TLC plate, gel, MO diagram, energy diagram, torsion chart, Newman projection, crystal structure, equation or chart; see **Figure objects**) to a drawing or a new one, saves it, and shows the assistant a picture. |
+| `set_stereo` | Sets a structure's chiral flag and enhanced stereo groups, and saves the drawing. |
+| `save_drawing` | Saves a drawing in any format written here, with V3000 molfiles and ChemDraw objects in Office files on request. |
+| `describe_objects` | Lists a drawing's objects, each with its kind, box, text and what tells it apart. |
+| `compare_drawings` | Compares a drawing with a copy another program saved, object by object (see **Comparing a round trip**). |
+| `build_sampler` | Writes the CDXML sampler and the figure sampler into a folder. |
 | `app_list_tabs` | Lists the tabs open in the Chemweave window (live link, below). |
 | `app_read_drawing` | Reads the drawing in an open tab (the one in front unless told otherwise): what is in it, the structures selected there, and a picture. |
 | `app_add_structures` | Draws structures from SMILES or names in the tab in front, or in place of the selected structures. |

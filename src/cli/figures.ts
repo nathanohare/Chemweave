@@ -23,7 +23,7 @@ import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
 import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
-import { putEnergy, ENERGY_DEFAULTS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
+import { putEnergy, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
 import { putNewman, structureKey, NEWMAN_LOOK, type NewmanData } from '../design/newman';
 import { newmanView, sameAtomOrder, norm360, norm180, torsion as dihedralOf, type NewmanGroup, type NewmanMol } from '../chem/newman';
@@ -37,7 +37,7 @@ import { addMolfile } from '../io/chem-formats';
 import { shapeMathSize, shapeMathPicture } from '../deck/equation';
 import { Workbook } from '../sheet/workbook';
 import { chartFromRange, type ChartKind } from '../sheet/chart';
-import { PX_PER_PT, type ChartBox } from '../sheet/chart-box';
+import { PX_PER_PT, sampleCells, type ChartBox } from '../sheet/chart-box';
 import { paintChartBox } from '../render/chart-box-paint';
 import { readStructureText } from './ops';
 import { ask, installDom } from './engine';
@@ -144,7 +144,7 @@ function cornerFor(doc: Doc, at: unknown): { x: number; y: number } {
   if (obj(at)) return { x: num(at.x, 'at.x', -1e5, 1e5), y: num(at.y, 'at.y', -1e5, 1e5) };
   if (at !== undefined && at !== null) throw new Error('"at" must be {"x": number, "y": number}, in points.');
   const b = extent(doc);
-  return b ? { x: Math.max(36, b.x1), y: b.y2 + 2 * doc.style.bondLength } : { x: 36, y: 36 };
+  return { x: 36, y: b ? b.y2 + 2 * doc.style.bondLength : 36 };
 }
 
 // ------------------------------------------------------------------ TLC plates and gels
@@ -269,7 +269,10 @@ function energyOf(p: Args, L: number): EnergyData {
     if (!pts.length) throw new Error('A pathway needs at least one level.');
     return { name: text(q.name), color: text(q.color, PATH_COLOURS[i % PATH_COLOURS.length]), points: pts, ...(q.dash ? { dash: choice(q.dash, 'dash', ['solid', 'dashed', 'dotted'] as const, 'dashed') } : {}) };
   };
-  const paths = p.paths !== undefined ? list(p.paths, 'paths').map(pathOf) : [pathOf({ levels: p.levels ?? p.species }, 0)];
+  // (nothing given: the window's Blank starting point, three species to fill in)
+  const blank = p.paths === undefined && p.levels === undefined && p.species === undefined;
+  const paths = blank ? structuredClone(ENERGY_PRESETS.find((x) => x.id === 'blank')!.data.paths)
+    : p.paths !== undefined ? list(p.paths, 'paths').map(pathOf) : [pathOf({ levels: p.levels ?? p.species }, 0)];
   if (!paths.length) throw new Error('"paths" needs at least one pathway.');
   // every pathway as long as the longest (a pathway with nothing in a column has null there)
   const n = Math.max(...paths.map((x) => x.points.length));
@@ -517,7 +520,8 @@ const CHART_KINDS: ChartKind[] = ['column', 'bar', 'line', 'area', 'scatter', 'p
 /** A chart and its data as Insert ▸ Chart keeps them, `w` × `h` points, and its picture for other programs. */
 async function chartShape(p: Args, at: { x: number; y: number }): Promise<{ shape: Omit<Shape, 'id'>; notes: string[] }> {
   const kind = choice(p.kind ?? p.chart_type, 'kind', CHART_KINDS, 'column');
-  const rows = list(p.data ?? p.cells, 'data');
+  // (no data given: the sample Insert ▸ Chart starts from)
+  const rows = p.data === undefined && p.cells === undefined ? sampleCells(kind) : list(p.data ?? p.cells, 'data');
   if (rows.length < 2) throw new Error('"data" is a table with a header row: [["Catalyst", "Yield (%)"], ["A", 78], ["B", 85]].');
   const cells = rows.map((r, i) => list(r, `data[${i}]`).map((c) => (c === null || c === undefined ? '' : String(c))));
   const cols = Math.max(...cells.map((r) => r.length));

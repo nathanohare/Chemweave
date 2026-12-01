@@ -2,7 +2,7 @@
 //   npm run build:cli
 //   node dist-cli/chemweave.mjs --help
 // RDKit and jsdom stay outside the bundle (they are loaded from node_modules); OPSIN's data file,
-// resvg's WebAssembly and the fonts for PNG pictures are copied beside it.
+// OpenChemLib's force field tables, resvg's WebAssembly and the fonts for PNG pictures are copied beside it.
 import { defineConfig } from 'vite';
 import { readFileSync, readdirSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
 
@@ -29,6 +29,8 @@ export default defineConfig({
     closeBundle() {
       mkdirSync('dist-cli/opsin', { recursive: true });
       copyFileSync('public/opsin/opsin-data.dat', 'dist-cli/opsin/opsin-data.dat');
+      // (OpenChemLib's force field tables, for Newman projections and torsion charts: src/cli/figures.ts)
+      copyFileSync('node_modules/openchemlib/dist/resources.json', 'dist-cli/ocl-resources.json');
       // (resvg's WebAssembly and the fonts for PNG pictures, so the command line finds them beside itself)
       mkdirSync('dist-cli/resvg', { recursive: true });
       copyFileSync('node_modules/@resvg/resvg-wasm/index_bg.wasm', 'dist-cli/resvg/index_bg.wasm');

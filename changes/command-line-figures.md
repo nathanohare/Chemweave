@@ -1,0 +1,5 @@
+Added: Command line and AI assistants: make figure objects without opening the window (TLC plates, gels, MO diagrams, energy diagrams, torsional energy charts, Newman projections, crystal structures from a CIF file, equations and charts), each the same object the Insert commands make.
+Added: Command line and AI assistants: set a structure's chiral flag and enhanced stereo groups (abs, AND and OR groups on chosen atoms).
+Added: Command line and AI assistants: save a drawing as a PowerPoint or Word file, or as a V3000 molfile, and read the drawings back out of PowerPoint and Word files.
+Added: Command line and AI assistants: compare a drawing with a copy another program saved, object by object, to see which objects came back the same, changed, lost, added, or as something else (such as a TLC plate that came back as loose shapes).
+Added: Command line and AI assistants: list a drawing's objects with their kinds and places, and write the CDXML sampler and a figure sampler into a folder for testing other programs.

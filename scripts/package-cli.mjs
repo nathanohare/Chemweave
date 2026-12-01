@@ -84,7 +84,7 @@ export function npmPackage(version, deps) {
   return {
     name: 'chemweave',
     version,
-    description: 'Chemweave from the command line, and an MCP server for AI assistants: convert, draw and describe chemistry files (ChemDraw CDXML/CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher), and save pictures (SVG, PNG, EMF, PDF).',
+    description: 'Chemweave from the command line, and an MCP server for AI assistants: convert, draw and describe chemistry files (ChemDraw CDXML/CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher), and save pictures (SVG, PNG, EMF, PDF) and PowerPoint and Word files; make figure objects and compare a drawing with a copy another program saved.',
     keywords: ['chemistry', 'cdxml', 'chemdraw', 'smiles', 'molfile', 'mcp', 'cheminformatics'],
     homepage: `${REPO}/wiki/Command-Line`,
     bugs: `${REPO}/issues`,
@@ -92,7 +92,7 @@ export function npmPackage(version, deps) {
     license: 'GPL-3.0-or-later',
     type: 'module',
     bin: { chemweave: 'chemweave.mjs' },
-    files: ['chemweave.mjs', 'opsin', 'resvg', 'fonts', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'npm-shrinkwrap.json'],
+    files: ['chemweave.mjs', 'opsin', 'ocl-resources.json', 'resvg', 'fonts', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'npm-shrinkwrap.json'],
     engines: { node: NODE_VERSION },
     dependencies: deps,
   };
@@ -106,7 +106,7 @@ export function mcpbManifest(version, tools) {
     display_name: 'Chemweave',
     version,
     description: 'Read, convert and draw chemistry files, and look at pictures of them.',
-    long_description: 'Chemweave\'s own readers and writers, for Claude: open ChemDraw (CDXML, CDX), molfiles, SD, SMILES, RXN, Marvin, CML and Ketcher files; convert between them; draw structures from SMILES or names; describe them (formula, molecular weight, exact mass, InChI and InChIKey); save SVG, PNG, EMF and PDF pictures; and show Claude a picture so it can check what it drew. Files on this computer are only replaced when Claude is told it may, and a file being read is never replaced.',
+    long_description: 'Chemweave\'s own readers and writers, for Claude: open ChemDraw (CDXML, CDX), molfiles, SD, SMILES, RXN, Marvin, CML and Ketcher files; convert between them; draw structures from SMILES or names; describe them (formula, molecular weight, exact mass, InChI and InChIKey); save SVG, PNG, EMF and PDF pictures and PowerPoint and Word files; make figure objects (TLC plates, gels, MO, energy and torsion diagrams, Newman projections, crystal structures, equations, charts) and compare a drawing with a copy another program saved; and show Claude a picture so it can check what it drew. Files on this computer are only replaced when Claude is told it may, and a file being read is never replaced.',
     author: { name: 'Chemweave contributors', url: REPO },
     repository: { type: 'git', url: `${REPO}.git` },
     homepage: REPO,

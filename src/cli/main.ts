@@ -8,6 +8,7 @@ import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, wr
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
+import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, runFigureCommand } from './figure-tools';
 
 /** --dpi and --background for PNG pictures. */
 function pngOptions(dpi: string | undefined, background: string | undefined): PngOptions {
@@ -50,7 +51,7 @@ Usage:
       A SMILES or name is read as such, never as a file, with --smiles or --name.
   chemweave formats
       The formats read and written.
-  chemweave mcp
+${FIGURE_HELP}  chemweave mcp
       Start the MCP server on standard input and output (for Claude and other AI assistants).
 
 Options:
@@ -202,6 +203,7 @@ export async function run(argv: string[]): Promise<number> {
         output: { type: 'string', short: 'o' }, to: { type: 'string', short: 't' }, 'out-dir': { type: 'string', short: 'd' },
         force: { type: 'boolean', short: 'f' }, dpi: { type: 'string' }, background: { type: 'string' }, json: { type: 'boolean' }, smiles: { type: 'boolean' }, name: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
+        ...FIGURE_OPTIONS,
       },
     });
   } catch (e) {
@@ -227,7 +229,8 @@ export async function run(argv: string[]): Promise<number> {
         process.stdout.write(`Reads: ${IN_EXTENSIONS.join(', ')}\nWrites:\n${OUT_FORMATS.map((f) => `  ${f.format.padEnd(6)} ${f.about}`).join('\n')}\n`);
         return 0;
       case 'mcp': await serve(VERSION); return 0;
-      default: throw new UsageError(`"${command}" is not a command. Run chemweave --help for the list.`);
+      default:
+        if (FIGURE_COMMANDS.includes(command)) return await runFigureCommand(command, rest, v); throw new UsageError(`"${command}" is not a command. Run chemweave --help for the list.`);
     }
   } catch (e) {
     log(e instanceof Error ? e.message : String(e));

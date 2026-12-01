@@ -12,6 +12,7 @@ import { picturePng, checkColor, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { recordPicture, type Picture } from '../render/picture';
 import { callApp } from './live';
+import { FIGURE_TOOLS, FIGURE_INSTRUCTIONS } from './figure-tools';
 
 /** The protocol versions this server speaks, newest first. */
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -517,6 +518,8 @@ const TOOLS: Tool[] = [
       return JSON.stringify({ reads: IN_EXTENSIONS, writes: OUT_FORMATS }, null, 1);
     },
   },
+  // (figures, stereo, Office files, round-trip comparison and the samplers: figure-tools.ts)
+  ...FIGURE_TOOLS,
 ];
 
 type Json = string | number | boolean | null | Json[] | { [k: string]: Json };
@@ -543,7 +546,7 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
         protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'chemweave', title: 'Chemweave', version },
-        instructions: `Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer: give full paths, since a relative one is taken from the folder the server was started in (in Claude Desktop, not one the user chose). Existing files are only replaced when "overwrite" is true, and a file being read is never replaced. The app_ tools work with the Chemweave window the person has open (when its live link is on): read the drawings in its tabs, and add structures, drawings and text to the tab in front; read an open SI Project, and fill in fields, NMR reports and flags of the one in front (while it is open, use these rather than editing its files); each change is one Undo step. ${NAME_NOTE}`,
+        instructions: `Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer: give full paths, since a relative one is taken from the folder the server was started in (in Claude Desktop, not one the user chose). Existing files are only replaced when "overwrite" is true, and a file being read is never replaced. The app_ tools work with the Chemweave window the person has open (when its live link is on): read the drawings in its tabs, and add structures, drawings and text to the tab in front; read an open SI Project, and fill in fields, NMR reports and flags of the one in front (while it is open, use these rather than editing its files); each change is one Undo step. ${NAME_NOTE} ${FIGURE_INSTRUCTIONS}`,
       });
     }
     case 'ping': return reply({});
