@@ -247,3 +247,28 @@ describe('an embedded file saved in its program', () => {
     expect(atob(o.embed.data.split(',')[1])).toBe(String.fromCharCode(2, 2, 2));
   }, 60000);
 });
+
+describe('the Spelling and Grammar pane stepping on', () => {
+  it('does not look through the whole text again at every step', async () => {
+    const { DocProofingUI } = await import('../src/ui/doc-proofing-ui');
+    const { DocFile } = await import('../src/document/doc-file');
+    const { newDocument } = await import('../src/document/document');
+    const text = Array.from({ length: 40 }, (_v, i) => `wrd${i}`).join(' ');
+    const f = new DocFile({ ...newDocument(), runs: [{ text }], paras: [{}] } as never);
+    const spell: [number, number][] = [];
+    for (let at = 0; at < text.length;) { const end = text.indexOf(' ', at) < 0 ? text.length : text.indexOf(' ', at); spell.push([at, end]); at = end + 1; }
+    let looked = 0;
+    (spell as unknown as { [Symbol.iterator]: () => Iterator<unknown> })[Symbol.iterator] = function* () { looked++; yield* Array.prototype[Symbol.iterator].call(this); } as never;
+    const checks = { spell, issues: [] };
+    const shown: number[] = [];
+    const host = { file: () => f, speller: () => null, checks: () => checks, addWord() {}, ignoreWord() {}, show: (a: number) => { shown.push(a); }, flash() {}, focus() {} };
+    const ui = new DocProofingUI(host as never);
+    ui.grammar = false;
+    ui.spelling();
+    for (let i = 0; i < 30; i++) [...document.querySelectorAll<HTMLButtonElement>('.proof-pane button')].find((b) => b.textContent === 'Ignore Once')!.click();
+    // every word was stopped at in turn, and the list was made once
+    expect(shown).toHaveLength(31);
+    expect(shown.slice(0, 3)).toEqual([0, 5, 10]);
+    expect(looked).toBe(1);
+  }, 60000);
+});
