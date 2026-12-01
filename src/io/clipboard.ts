@@ -14,6 +14,7 @@
 // page's clipboard gets a PNG (and the drawing in a web format where the browser takes one),
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
+import { startsAsCdxml } from './cdxml-sniff';
 import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
@@ -973,6 +974,15 @@ function smilesShaped(t: string): boolean {
   return atom;
 }
 
+/**
+ * Structure text that may have a tab in it, read as a structure before a table: a molfile, SD record
+ * or RXN file (an M  END line, and a V2000 or V3000 counts line or $RXN, CTfile formats), or a
+ * CXSMILES whose |…| extras follow a tab. Not when the clipboard's HTML has a table: cells copied
+ * from a sheet, one of which holds a molfile, are the table.
+ */
+const structureText = (text: string, html?: string | null) =>
+  !/<table\b/i.test(html ?? '') && ((/^M {2}END\b/m.test(text) && /V[23]000|^\$RXN/m.test(text)) || !!cxSmiles(text));
+
 /** Text that could be a structure (a molfile, one word that could be SMILES, or a CXSMILES with its |…| extras). */
 export function looksLikeChemistry(text: string): boolean {
   const t = text.trim();
@@ -999,7 +1009,7 @@ export function dibToBmp(dib: Uint8Array): Uint8Array {
 }
 
 export function looksLikeCdxml(text: string): boolean {
-  return /^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML[\s>]/i.test(text);
+  return startsAsCdxml(text);
 }
 
 /** Text from the clipboard (with its HTML, for its bold, italics and so on, when it came with some). */
@@ -1040,8 +1050,14 @@ export async function readNativeClipboard(): Promise<Pasted> {
   // a table copied here, then cells from Excel, Word or a sheet here, before a word that could be
   // SMILES: a one-cell table's word is the table's (review F553); Excel also puts a picture of them on the clipboard
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  // an SVG copied from here as text, with its drawing inside (as the paste event and Edit ▸ Paste read it)
+  const svgDrawing = svgTextDrawing(text);
+  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   const html = await nativeFirst(['HTML Format']);
-  const table = pastedTable(html ? fromCfHtml(html[1]) : null, text);
+  const htmlText = html ? fromCfHtml(html[1]) : null;
+  // (a molfile, SD record or CXSMILES with a tab in it is a structure, not a table)
+  if (structureText(text, htmlText)) return fromText(text);
+  const table = pastedTable(htmlText, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
   // a metafile with lines and text (a spectrum or chart from MestReNova or Excel) stays sharp, so it
@@ -1089,6 +1105,7 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
   // an SVG copied from here as text (browsers that can't copy SVG as a picture), with its drawing inside
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
+  if (structureText(text, e.clipboardData?.getData('text/html'))) return fromText(text);
   const table = pastedTable(e.clipboardData?.getData('text/html'), text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) {
@@ -1138,13 +1155,18 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   // read, the text below is pasted)
   const ours = await webDrawing(items);
   if (ours) return ours;
-  if (looksLikeCdxml(text) || looksLikeChemistry(text)) return fromText(text);
+  // the same order as a paste event: CDXML, an SVG with its drawing inside, a table (a one-cell
+  // table's word such as NO or CO is the table's, review F553; seen where the browser showed the
+  // clipboard's other formats), then structure text
+  if (looksLikeCdxml(text)) return fromText(text);
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
+  if (structureText(text, html)) return fromText(text);
   const table = pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
+  if (looksLikeChemistry(text)) return fromText(text);
   for (const it of items) {
     const type = it.types.find((t) => t.startsWith('image/'));
     if (type) return picturePasted(new Uint8Array(await (await it.getType(type)).arrayBuffer()), type);

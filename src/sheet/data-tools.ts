@@ -11,6 +11,7 @@ import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from '
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
 import { elementNumber } from '../chem/elements';
+import { wildcardSource } from './fn-criteria';
 
 // ---------------------------------------------------------------- areas
 
@@ -79,23 +80,8 @@ export interface FindOptions {
  * them, and ~ before either (or before ~) for the character itself.
  */
 export function findPattern(o: FindOptions, global = false): RegExp {
-  let src = '';
-  const t = o.text;
-  for (let i = 0; i < t.length; i++) {
-    const ch = t[i];
-    if (ch === '~' && i + 1 < t.length && '*?~'.includes(t[i + 1])) {
-      // ~~ is a tilde, which needs no escape (and with the u flag must not have one)
-      const lit = t[++i];
-      src += lit === '~' ? '~' : '\\' + lit;
-      continue;
-    }
-    // Replace takes * greedily, so it replaces the rest of the run as Excel does ("Pd*" on Pd(OAc)2 is the whole text)
-    if (ch === '*') src += global ? '[\\s\\S]*' : '[\\s\\S]*?';
-    else if (ch === '?') src += '[\\s\\S]';
-    else src += ch.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-  }
-  if (o.whole) src = `^${src}$`;
-  return new RegExp(src, `${o.matchCase ? '' : 'i'}${global ? 'g' : ''}u`);
+  // Replace takes * greedily, so it replaces the rest of the run as Excel does ("Pd*" on Pd(OAc)2 is the whole text)
+  return new RegExp(wildcardSource(o.text, !!o.whole, global), `${o.matchCase ? '' : 'i'}${global ? 'g' : ''}u`);
 }
 
 /** The text a cell is searched in, by Look In. */

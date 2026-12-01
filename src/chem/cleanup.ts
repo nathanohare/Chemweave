@@ -9,8 +9,9 @@
 // rings such as norbornane) keep their drawn shape, resized.
 
 import { Vec, add, sub, mul, dist, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
-import { turnedOverWedge, isWedge, type Bond, type BondDisplay, type Doc } from '../model';
-import { stereoAnchor, stereoSense } from './stereo';
+import { Doc, turnedOverWedge, type Bond, type BondDisplay } from '../model';
+import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
+import { stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay } from './stereo';
 import { bondLength } from './chemgeom';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
@@ -161,74 +162,22 @@ function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: C
 
 /**
  * A test for whether a bond is in a ring (its two atoms joined some other way too), the ring bonds
- * found once for the whole drawing on first use (every bond but the bridges, Tarjan's bridge
- * finding) rather than by a search through the drawing for each bond asked about.
+ * found once for the whole drawing on first use (ringBondIds) rather than by a search through the
+ * drawing for each bond asked about.
  */
 export function ringBondTest(doc: Doc): (b: Bond) => boolean {
   let rings: Set<number> | null = null;
-  return (b) => (rings ??= ringBonds(doc)).has(b.id);
-}
-
-/** The bonds of a drawing that are in a ring: all but its bridges. */
-function ringBonds(doc: Doc): Set<number> {
-  const order = new Map<number, number>(), low = new Map<number, number>();
-  const bridges = new Set<number>();
-  let t = 0;
-  for (const root of doc.atoms.keys()) {
-    if (order.has(root)) continue;
-    order.set(root, t); low.set(root, t); t++;
-    // (depth first, without recursion: each atom with the bond it came by and its bonds still to look at)
-    const stack: { atom: number; via: number; bonds: number[]; k: number }[] = [{ atom: root, via: -1, bonds: [...(doc.adj.get(root) ?? [])], k: 0 }];
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      if (top.k < top.bonds.length) {
-        const bid = top.bonds[top.k++];
-        if (bid === top.via) continue;
-        const o = doc.bonds.get(bid);
-        if (!o) continue;
-        const w = o.a1 === top.atom ? o.a2 : o.a1;
-        if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
-        order.set(w, t); low.set(w, t); t++;
-        stack.push({ atom: w, via: bid, bonds: [...(doc.adj.get(w) ?? [])], k: 0 });
-        continue;
-      }
-      stack.pop();
-      const up = stack[stack.length - 1];
-      if (!up) continue;
-      low.set(up.atom, Math.min(low.get(up.atom)!, low.get(top.atom)!));
-      if (low.get(top.atom)! > order.get(up.atom)!) bridges.add(top.via);
-    }
-  }
-  const out = new Set<number>();
-  for (const id of doc.bonds.keys()) if (!bridges.has(id)) out.add(id);
-  return out;
+  return (b) => (rings ??= ringBondIds(doc)).has(b.id);
 }
 
 /**
- * Does this bond say which way a stereocentre points, so that a mirror image meaning the same
- * molecule turns it over? A wedge does (hashed and hollow too). A plain bold, hashed or dashed
- * single bond does when it is read for a stereocentre and is not a ring bond: a ring's bold or
- * hashed edge (the front of a Haworth drawing) is perspective, and a mirror image keeps it.
+ * A bond as a mirror image that means the same molecule draws it: a stereo bond turned over, any
+ * other bond as it is (mirrorRule, stereo.ts). Flip Keeping Configuration, Orient Like, Clean
+ * Up's flipped layouts, Turn in 3-D and templates placed mirrored all use it; for many bonds of
+ * one drawing, make the rule once and ask it for each.
  */
-function turnsOver(doc: Doc, b: Bond, inRing: (b: Bond) => boolean): boolean {
-  if (stereoAnchor(doc, b) === null) return false;
-  return isWedge(b.display) || !inRing(b);
-}
-
-/** A display turned over: a wedge becomes a hashed wedge and back, a plain bold bond a plain hashed one and back, and a dashed one (read as away from the viewer) bold. */
-function turnedDisplay(d: BondDisplay): BondDisplay {
-  if (d === 'bold') return 'hash';
-  if (d === 'hash' || d === 'dash') return 'bold';
-  return turnedOverWedge(d);
-}
-
-/**
- * A bond as a mirror image that means the same molecule draws it: a stereo bond turned over
- * (turnsOver, turnedDisplay); any other bond as it is. Flip with Preserve Stereochemistry, Orient
- * Like and Clean Up's flipped layouts all use it.
- */
-export function turnedOver(doc: Doc, b: Bond, inRing: (b: Bond) => boolean = ringBondTest(doc)): BondDisplay {
-  return turnsOver(doc, b, inRing) ? turnedDisplay(b.display) : b.display;
+export function turnedOver(doc: Doc, b: Bond, rule: (b: Bond) => BondDisplay = mirrorRule(doc)): BondDisplay {
+  return rule(b);
 }
 
 /**
@@ -262,10 +211,14 @@ export interface CleanUpOption {
   displays: Map<number, BondDisplay>;
   /** What it is, for the Clean Up Options window ("Best fit", "Layout 2", "Turned 30° left"…). */
   label: string;
-  /** The stereo bonds among them, turned over in a mirror image (not a ring's bold edge: see turnsOver). */
+  /** The stereo bonds among them, turned over in a mirror image (see mirrorRule). */
   stereo?: Set<number>;
   /** Left as drawn: no tidy layout keeps a large ring's double bond the way it is drawn. */
   held?: boolean;
+  /** Bonds drawn from the other end (a wedge put on to show a configuration a ring's shape showed). */
+  ends?: Map<number, [number, number]>;
+  /** Atoms' depths (undefined: none), where they change or are turned over with a mirror image. */
+  depth?: Map<number, number | undefined>;
 }
 
 /**
@@ -273,19 +226,48 @@ export interface CleanUpOption {
  * best one turned a little either way and flipped. Clean Up uses the first; pressed again on
  * the same structure it steps through the rest; Clean Up Options shows them all.
  */
-export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] = []): CleanUpOption[] {
+export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] = [], shapes = true): CleanUpOption[] {
+  // Rings drawn as chairs or boats show their configuration by their shape and depth, which a
+  // tidy flat layout loses: the structure is cleaned up as the chemistry engine is shown it (flat,
+  // with wedges: flatStandIn), and the wedges and flat drawing (no depths) are what Clean Up puts.
+  const stand = shapes ? flatStandIn(doc, f) : null;
+  if (stand) {
+    const copy = new Doc();
+    copy.style = { ...doc.style };
+    copy.bulk(() => {
+      for (const id of f) {
+        const a = doc.atoms.get(id)!, m = stand.moves.get(id);
+        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined });
+      }
+      for (const b of bondsWithin(doc, f)) {
+        const n = stand.bonds.get(b.id);
+        copy.addBond(0, 0, b.order, b.display, { ...structuredClone(b), ...(n ?? {}) });
+      }
+    });
+    const ends = new Map<number, [number, number]>();
+    for (const [id, n] of stand.bonds) { const b = doc.bonds.get(id); if (b && b.a1 !== n.a1) ends.set(id, [n.a1, n.a2]); }
+    const depth = new Map<number, number | undefined>();
+    for (const id of f) if (doc.atoms.get(id)!.depth !== undefined) depth.set(id, undefined);
+    return cleanUpOptions(copy, f, seeds, false).map((o) => ({ ...o, ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
+  }
   const ways = cleanUpWays(doc, f, seeds);
   if (!ways.length) return [];
   const base = new Map([...f].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
   const bonds = bondsWithin(doc, f);
-  const inRing = ringBondTest(doc);
-  const stereo = new Set(bonds.filter((b) => turnsOver(doc, b, inRing)).map((b) => b.id));
+  const rule = mirrorRule(doc);
+  const stereo = new Set(bonds.filter((b) => rule(b) !== b.display).map((b) => b.id));
+  // (atoms drawn in perspective keep their depths; a mirror image turns them over. A ring drawn
+  // as a chair or boat that shows no configuration (its groups wavy, or none) is drawn flat, with
+  // no depths left, and the wavy bonds its shape drew are plain again)
+  const shaped = shapes && shapedRingIn(doc, f);
+  const depth = new Map<number, number | undefined>();
+  for (const id of f) { const z = doc.atoms.get(id)!.depth; if (z !== undefined) depth.set(id, shaped ? undefined : z); }
   const opts: CleanUpOption[] = ways.map((w, i) => {
     const pos = new Map(base);
     for (const [id, p] of w.moves) pos.set(id, p);
-    const displays = new Map(bonds.map((b) => [b.id, b.display]));
+    const displays = new Map(bonds.map((b) => [b.id, shaped && wavyFromShape(b) ? 'solid' as BondDisplay : b.display]));
     for (const [id, d] of w.displays) displays.set(id, d);
-    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}) };
+    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth } : {}) };
   });
   const best = opts[0];
   opts.push(turnOption(best, 30, false, 'Turned 30° left'), turnOption(best, -30, false, 'Turned 30° right'), turnOption(best, 0, true, 'Flipped left to right'), turnOption(best, 180, true, 'Flipped top to bottom'));
@@ -302,7 +284,10 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   return out;
 }
 
-/** An option turned `deg` degrees (anticlockwise on screen) about its centre, and mirrored left to right first if asked (wedges turned over to keep the same molecule). */
+/**
+ * An option turned `deg` degrees (anticlockwise on screen) about its centre, and mirrored left to
+ * right first if asked (wedges turned over and depths reversed, to keep the same molecule).
+ */
 export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label = o.label): CleanUpOption {
   const pts = [...o.pos.values()];
   const c = centroid(pts);
@@ -316,7 +301,8 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
   }
   const displays = new Map(o.displays);
   if (mirror) for (const [id, d] of displays) displays.set(id, o.stereo ? (o.stereo.has(id) ? turnedDisplay(d) : d) : turnedOverWedge(d));
-  return { pos, displays, label, stereo: o.stereo };
+  const depth = o.depth && mirror ? new Map([...o.depth].map(([id, z]) => [id, z === undefined ? undefined : -z])) : o.depth;
+  return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}) };
 }
 
 /** What an option looks like: its atoms and bond middles about its centre, each with what it is. */
@@ -420,8 +406,7 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [numb
     if (!wedges.length) continue;
     const was = handedness(doc, id, c, nbr[c], ids, before), now = handedness(doc, id, c, nbr[c], ids, after);
     if (!was || !now || was === now) continue;
-    // (every bond counted for its handedness is turned, a ring's plain bold or hashed one too: the
-    // ring's perspective edge is kept only in a mirror image of the whole structure)
+    // (every bond counted for its handedness is turned, a ring's plain bold or hashed one too)
     for (const b of wedges) out.push([b.id, turnedDisplay(b.display)]);
   }
   return out;

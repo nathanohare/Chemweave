@@ -1,0 +1,2 @@
+Fixed: Design: a sawhorse projection of a bond to oxygen, nitrogen or another atom (including one written as a label such as OMe, NMe2 or NH3+) now draws those atoms with their charge and isotope, and with no extra hydrogens, instead of showing both ends of the bond as carbon, including the small sawhorse in a torsional energy chart.
+Changed: Design: a sawhorse or torsional energy chart made before this version still shows carbon at both ends of the bond; open it again with Edit Projection… (or make the chart again from the Newman Projection window) to show the right atoms.

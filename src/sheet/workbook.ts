@@ -20,7 +20,7 @@ import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormu
 import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { DefinedName, resolveName } from './names';
-import { hasWildcards, wildcardRegex } from './fn-criteria';
+import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
@@ -42,6 +42,11 @@ import { type CompoundCard, fieldValue } from './compound';
 import type { Query } from './query';
 import type { HammettResult } from '../chem/hammett-match';
 import { notAfter } from '../regex-behind';
+
+/** Does text match a pattern with Excel's wildcards? False for a pattern with too many * to match. */
+function wildcardMatches(pattern: string, text: string): boolean {
+  try { return wildcardRegex(pattern).test(text); } catch (e) { if (e instanceof WildcardTooLong) return false; throw e; }
+}
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'double' | 'dashed' | 'dotted';
 export interface Border { style: BorderStyle; color?: string }
@@ -1896,7 +1901,8 @@ export class Sheet {
           // text matches (Microsoft Support, "Filter by using advanced criteria": wildcards are
           // criteria for text): a number or a blank cell never equals one, and so passes "does not equal"
           if (typeof want === 'string' && (op === '=' || op === '<>') && hasWildcards(want) && !isError(v)) {
-            const match = typeof v === 'string' && wildcardRegex(want).test(this.shownText(row, col));
+            // a pattern with too many * to match (one from a file) matches no cell
+            const match = typeof v === 'string' && wildcardMatches(want, this.shownText(row, col));
             return op === '=' ? match : !match;
           }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
@@ -3243,6 +3249,7 @@ export class Workbook {
         const v = sheetOf(src.sheet)?.values.get(keyOf(src.row, src.col));
         return typeof v === 'string' ? this.chem.hammett(v.trim(), ref) : ERR.value('A structure or SMILES was wanted');
       },
+      hasStructure: (sheet, row, col) => !!sheetOf(sheet)?.cell(row, col)?.structure,
       molecule: (src) => {
         if (!this.chem) return ERR.busy();
         if ('smiles' in src) return src.smiles.trim() ? this.chem.smiles(src.smiles.trim()) : null;

@@ -15,6 +15,7 @@ import {
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
 import { readTyped, maxOf } from '../sheet/values';
+import { WildcardTooLong } from '../sheet/fn-criteria';
 
 export interface DataUiHost {
   readonly view: SheetView;
@@ -232,7 +233,8 @@ export class SheetData {
     const go = (act: () => void) => () => {
       if (v.wb !== book || !book?.sheets.includes(home)) { status.textContent = 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.'; return; }
       this.lastFind = read();
-      act();
+      // a pattern with hundreds of * is refused rather than matched (see wildcardSource)
+      try { act(); } catch (e) { if (e instanceof WildcardTooLong) status.textContent = `${e.message}. Use fewer * in Find What.`; else throw e; }
     };
     form.addEventListener('submit', (e) => { e.preventDefault(); go(() => this.findNext(status))(); });
     findAll.addEventListener('click', go(() => this.findAll(list, status)));
@@ -845,8 +847,13 @@ export class SheetData {
       if (copy && !dest) return 'Give a cell to copy the rows to (such as $K$1).';
       if (dest && copyMeetsList(dest, L)) return 'Copy the rows somewhere clear of the list.';
       let got = { shown: 0, total: 0 };
-      this.host.edit('Advanced Filter', (sh) => { got = applyAdvancedFilter(sh, { list: L, criteria: C, unique: unique.box.checked, copyTo: dest }); },
-        dest ? () => ({ r1: dest.row, c1: dest.col, r2: dest.row + got.shown, c2: dest.col + L.c2 - L.c1 }) : undefined);
+      try {
+        this.host.edit('Advanced Filter', (sh) => { got = applyAdvancedFilter(sh, { list: L, criteria: C, unique: unique.box.checked, copyTo: dest }); },
+          dest ? () => ({ r1: dest.row, c1: dest.col, r2: dest.row + got.shown, c2: dest.col + L.c2 - L.c1 }) : undefined);
+      } catch (e) {
+        if (e instanceof WildcardTooLong) return `${e.message}. Use fewer * in the criteria range.`;
+        throw e;
+      }
       this.host.flash(copy ? `Copied ${got.shown} of ${got.total} rows.` : `${got.shown} of ${got.total} rows show. Data ▸ Clear shows them all again.`, 6000);
       return undefined;
     });
