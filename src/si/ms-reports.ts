@@ -990,6 +990,15 @@ function excelNumber(text: string): string {
   return v !== Math.trunc(v) || text.includes('.') ? v.toFixed(8).replace(/0+$/, '').replace(/\.$/, '') : String(Math.trunc(v));
 }
 
+/**
+ * The bytes an entry takes once unpacked: fflate copies a stored entry by its packed size and
+ * inflates a deflated one into a buffer of its unpacked size, so the larger of the two is counted
+ * (a stored entry stating 0 unpacked is still measured).
+ */
+function xlsxPartBytes(f: { size: number; originalSize: number }): number {
+  return Math.max(f.size, f.originalSize);
+}
+
 function xlsxPartWanted(name: string): boolean {
   return name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name);
 }
@@ -999,13 +1008,13 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
   // (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are added up
   // before anything is unpacked, and a file stating too much is refused)
   let total = 0;
-  unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name)) total += f.originalSize; return false; } });
+  unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name)) total += xlsxPartBytes(f); return false; } });
   const tooLarge = () => new ReportReadError('This Excel file is too large to read here. Save the peak list as CSV and add that.');
   if (total > XLSX_MAX_TOTAL_BYTES) throw tooLarge();
   const files = unzipSync(content, {
     filter: (f) => {
       const wanted = xlsxPartWanted(f.name);
-      if (wanted && f.originalSize > XLSX_MAX_PART_BYTES) throw tooLarge();
+      if (wanted && xlsxPartBytes(f) > XLSX_MAX_PART_BYTES) throw tooLarge();
       return wanted;
     },
   });

@@ -79,24 +79,39 @@ describe('reading report files as SI Assistant does', () => {
     expect(xlsxRows(bytes)[0][0]).toEqual(['Made-up peak list', '']);
   });
 
-  it('an Excel file whose sheets together state more than 1 GB unpacked is refused before unpacking', () => {
-    // six tiny stored sheets, each then stated in the zip's central directory as 190 MB unpacked:
-    // each under the 200 MB a part may be, but 1140 MB together
-    const sheet = strToU8('<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>1</t></is></c></row></sheetData></worksheet>');
+  // tiny stored sheets whose sizes are then rewritten in the zip's central directory (offset 20:
+  // the packed size, which a stored entry is copied by; 24: the unpacked size)
+  const sheetXml = strToU8('<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>1</t></is></c></row></sheetData></worksheet>');
+  const storedSheets = (n: number, sizes?: { packed?: number; unpacked?: number }): Uint8Array => {
     const parts: Record<string, Uint8Array> = {};
-    for (let i = 1; i <= 6; i++) parts[`xl/worksheets/sheet${i}.xml`] = sheet;
+    for (let i = 1; i <= n; i++) parts[`xl/worksheets/sheet${i}.xml`] = sheetXml;
     const zip = zipSync(parts, { level: 0 });
+    if (!sizes) return zip;
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     let patched = 0;
     for (let o = 0; o + 46 <= zip.length; o++) {
       if (view.getUint32(o, true) !== 0x02014b50) continue;
-      view.setUint32(o + 24, 190 * 1024 * 1024, true); // the central directory's uncompressed size
+      if (sizes.packed !== undefined) view.setUint32(o + 20, sizes.packed, true);
+      if (sizes.unpacked !== undefined) view.setUint32(o + 24, sizes.unpacked, true);
       patched++;
     }
-    expect(patched).toBe(6);
-    expect(() => xlsxRows(zip)).toThrow(ReportReadError);
+    expect(patched).toBe(n);
+    return zip;
+  };
+  const MB = 1024 * 1024;
+
+  it('an Excel file whose sheets together state more than 1 GB unpacked is refused before unpacking', () => {
+    // six sheets of 190 MB each: each under the 200 MB a part may be, but 1140 MB together
+    expect(() => xlsxRows(storedSheets(6, { unpacked: 190 * MB }))).toThrow(ReportReadError);
     // the same sheets stating their real sizes are read
-    expect(xlsxRows(zipSync(parts, { level: 0 })).length).toBe(6);
+    expect(xlsxRows(storedSheets(6)).length).toBe(6);
+  });
+
+  it('stored sheets are measured by the bytes they are copied by, not their stated unpacked size', () => {
+    // stated as 0 unpacked, but each copied by its 190 MB packed size: 1140 MB together
+    expect(() => xlsxRows(storedSheets(6, { packed: 190 * MB, unpacked: 0 }))).toThrow(ReportReadError);
+    // one sheet stated as 0 unpacked and 210 MB packed: over the 200 MB a part may be
+    expect(() => xlsxRows(storedSheets(1, { packed: 210 * MB, unpacked: 0 }))).toThrow(ReportReadError);
   });
 });
 

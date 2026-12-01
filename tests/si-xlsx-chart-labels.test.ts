@@ -9,7 +9,7 @@ describe('Import SI: an HRMS report with an isotope-labeled ion formula', () => 
   // [1-13C]acetic acid, CH3(13C)OOH, M = C[13C]H4O2. Its [M+H]+ ion C[13C]H5O2+ = 12 + 13.00335484
   // + 5 × 1.00782503 + 2 × 15.99491462 − 0.00054858 = 62.03176 (C 12 by definition; 13C, H, O:
   // Atomic Mass Evaluation 2020, as in NIST's Atomic Weights and Isotopic Compositions; e⁻:
-  // CODATA 2018). Unlabeled acetic acid, C2H4O2, would give [M+H]+ 61.03841.
+  // CODATA 2018). Unlabeled acetic acid, C2H4O2, would give [M+H]+ 61.02841.
   it('takes the labeled M off the labeled ion formula', () => {
     expect(I.mFormula('C[13C]H5O2', '[M+H]+', '62.0318')).toBe('C[13C]H4O2');
     expect(I.mFormula('C[13C]H5O2+', '[M+H]+', '')).toBe('C[13C]H4O2');
