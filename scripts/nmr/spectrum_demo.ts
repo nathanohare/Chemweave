@@ -8,6 +8,7 @@ import { envCodes } from '../../src/chem/nmr/env';
 import { ShiftTable } from '../../src/chem/nmr/lookup';
 import { ShiftNet } from '../../src/chem/nmr/net';
 import { protonGroups } from '../../src/chem/nmr/coupling';
+import { exchangeRange } from '../../src/chem/nmr/exchange';
 import { predictSpectrum, predictedGaps, sampleSpectrum } from '../../src/chem/nmr/spectrum';
 
 const require = createRequire(import.meta.url);
@@ -26,6 +27,8 @@ const h1 = g.atoms.map(() => NaN);
 for (const s of shifts) if (s.hCount && s.h1) h1[s.atom] = s.h1.value;
 const codes = envCodes(g).map((c) => c[c.length - 1]);
 const groups = protonGroups(g, h1, codes);
+// exchanging N-H and O-H are left out of the plot, as the NMR panel leaves them out
+g.atoms.forEach((_, i) => { if (exchangeRange(g, i, 'CDCl3')) h1[i] = NaN; });
 // the app's own simulation (spectrum.ts): H-F couplings, terminal =CH2 cis/trans, the predicted
 // CH2 gaps (as the NMR panel passes them) and the quality's cluster limits, so this stays in step
 // with the app

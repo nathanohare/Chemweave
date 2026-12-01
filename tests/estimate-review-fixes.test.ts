@@ -9,7 +9,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { joback } from '../src/chem/analysis';
 import { estimatePka } from '../src/chem/pka';
-import { predictCouplings, type JAtom, type JGraph } from '../src/chem/nmr/coupling';
+import { predictCouplings, protonGroups, type JAtom, type JGraph } from '../src/chem/nmr/coupling';
 import { multipletHalfWidth, predictSpectrum, sampleSpectrum } from '../src/chem/nmr/spectrum';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -68,6 +68,15 @@ describe('the simulation does not depend on the order of the atoms', () => {
     ['a ring of six CHF', chain(Array(6).fill('CHF'), Array(6).fill(4.8), true)],
     ['CH3(CHF)4CH3', chain(['CH3', 'CHF', 'CHF', 'CHF', 'CHF', 'CH3'], [1.2, 4.3, 4.37, 4.44, 4.51, 1.3])],
   ];
+  // CC(C)CCC(CC)CCC(C)C: the central CH and four CH2 near 1.5 ppm are one cluster, with three
+  // neighbours near 3 ppm coupled alike to it, two CH and one CH2: which of them fit the budget
+  // must not depend on whether the CH2 comes between the two CH in the atom order
+  {
+    const hs = [3, 1, 3, 2, 2, 1, 2, 3, 2, 2, 1, 3, 3];
+    const bonds = [[0, 1], [1, 2], [1, 3], [3, 4], [4, 5], [5, 6], [6, 7], [5, 8], [8, 9], [9, 10], [10, 11], [10, 12]].map(([u, v]) => ({ u, v, o: 1 }));
+    const h1 = [NaN, 3.0, NaN, 1.5, 1.52, 1.54, 3.02, NaN, 1.51, 1.53, 3.04, NaN, NaN];
+    cases.push(['a branched chain with three alike neighbours of unlike cost', { g: { atoms: hs.map((h) => A('C', h)), bonds }, h1, codes: h1.map((_, i) => `a${i}`) }]);
+  }
   for (const [name, c] of cases) {
     it(name, () => {
       for (const q of ['balanced', 'accurate'] as const) {
@@ -113,6 +122,22 @@ describe('first-order multiplets with many equal couplings', () => {
   });
 });
 
+describe('a long fluorinated chain', () => {
+  it('each cluster looks only at the atoms it couples to (2000 O-CHF units in well under 2 s)', () => {
+    const atoms: JAtom[] = [], bonds: JGraph['bonds'] = [], h1: number[] = [];
+    for (let k = 0, prev = -1; k < 2000; k++) {
+      const o = atoms.length; atoms.push(A('O', 0)); h1.push(NaN); if (prev >= 0) bonds.push({ u: prev, v: o, o: 1 });
+      const c = atoms.length; atoms.push(A('C', 1)); h1.push(5.5); bonds.push({ u: o, v: c, o: 1 });
+      atoms.push(A('F', 0)); h1.push(NaN); bonds.push({ u: c, v: atoms.length - 1, o: 1 });
+      prev = c;
+    }
+    const t = performance.now();
+    const s = predictSpectrum({ atoms, bonds }, h1, atoms.map((a, i) => (a.el === 'C' ? 'chf' : `a${i}`)), 400, 'balanced');
+    expect(performance.now() - t).toBeLessThan(2000);
+    expect(s.lines.intensity.reduce((t, v) => t + v, 0)).toBeCloseTo(2000, 0);
+  }, 30000);
+});
+
 describe('neighbouring clusters ranked by each proton\'s own shift', () => {
   it('a CH2 with a predicted gap keeps its couplings to neighbours at the ring\'s mean shift', () => {
     // six CH2 at 1.44 ppm (cyclohexane), one of them split 0.4 ppm (80 Hz at 400 MHz): its protons
@@ -127,6 +152,19 @@ describe('neighbouring clusters ranked by each proton\'s own shift', () => {
 });
 
 describe('fluorine in the simulation', () => {
+  it('a cluster drawn to first order for its F keeps each proton at its own shift', () => {
+    // CF3(CH2)4CF3 on Balanced: the two CF3 tie and do not both fit the budget, so the cluster is
+    // drawn to first order. One inner CH2 is given a 0.4 ppm gap (1.5 and 1.9 ppm): its protons
+    // are plotted there, one proton each, not both at the 1.7 ppm mean. Checked against Accurate,
+    // which simulates the same cluster exactly (a consistency check of the program with itself)
+    const c = chain(['CF3', 'CH2', 'CH2', 'CH2', 'CH2', 'CF3'], [0, 2.2, 1.7, 1.7, 2.2, 0]);
+    const near = (s: Spec, ppm: number) => [...s.lines.hz].reduce((t, x, k) => t + (Math.abs(x / s.sf - ppm) < 0.08 ? s.lines.intensity[k] : 0), 0);
+    for (const q of ['balanced', 'accurate'] as const) {
+      const s = predictSpectrum(c.g, c.h1, c.codes, 400, q, 0.9, [], { 5: 0.4 });
+      expect(near(s, 1.5), q).toBeCloseTo(1, 1);
+      expect(near(s, 1.9), q).toBeCloseTo(1, 1);
+    }
+  }, 30000);
   // CH3F: 2J(H,F) 46.4 Hz, a doublet (Pretsch et al., p. 196)
   it('an F atom is never plotted as a proton, whatever shift it is given', () => {
     const g: JGraph = { atoms: [A('C', 3), A('F', 1)], bonds: [{ u: 0, v: 1, o: 1 }] };
@@ -175,6 +213,19 @@ describe('how far a multiplet reaches', () => {
     const qt = { atoms: [0], shift: 2.1, n: 2, mult: 'qt', j: [9.5, 7.2] };
     expect(multipletHalfWidth(qt, 400) * 400).toBeGreaterThanOrEqual(1.5 * 9.5 + 7.2);
   });
+  it('an \'m\' of nine equal F partners reaches 9J / 2, not J / 2', () => {
+    // HC(CF3)3: the CH couples to nine F across CF3-CH, each 8.4-10.8 Hz (Emsley, Phillips and
+    // Wray, Prog. Nucl. Magn. Reson. Spectrosc. 1976, 10, 83, Table A.1.a), a ten-line pattern
+    // whose outer lines are at least 9 x 8.4 / 2 Hz from the shift
+    const atoms = [A('C', 1)], bonds: JGraph['bonds'] = [];
+    for (let k = 0; k < 3; k++) {
+      const c = atoms.length; atoms.push(A('C', 0)); bonds.push({ u: 0, v: c, o: 1 });
+      for (let f = 0; f < 3; f++) { atoms.push(A('F', 0)); bonds.push({ u: c, v: atoms.length - 1, o: 1 }); }
+    }
+    const gr = protonGroups({ atoms, bonds }, atoms.map((_, i) => (i ? NaN : 4.0)), atoms.map((_, i) => `a${i}`))[0];
+    expect(gr.mult).toBe('m');
+    expect(multipletHalfWidth(gr, 400) * 400).toBeGreaterThanOrEqual(9 * 8.4 / 2);
+  });
 });
 
 describe('pKa: hydrazines and guanidines next to N-O', () => {
@@ -188,6 +239,16 @@ describe('pKa: hydrazines and guanidines next to N-O', () => {
     // CN(N)N=O: N1 is a nitrosamine N, not basic like hydrazine (Perrin 1965 lists N-nitrosamines
     // among the very weak bases); only the NH2 may be a hydrazine N
     expect(sites('CN(N)N=O').filter((s) => s.group === 'hydrazine N').length).toBeLessThanOrEqual(1);
+  });
+  it('an N-nitroso hydrazine or hydroxylamine has no hydrazine or hydroxylamine N', () => {
+    // the NH2 of CN(N)N=O sits on a nitrosamine N, as an acyl hydrazide's sits on an amide N: the
+    // N=O draws on both N (Perrin 1965 lists N-nitrosamines among the very weak bases), so neither
+    // is a hydrazine N; nor is the N of CN(O)N=O a hydroxylamine N
+    expect(sites('CN(N)N=O').some((s) => s.group === 'hydrazine N')).toBe(false);
+    expect(sites('CN(O)N=O').some((s) => s.group === 'hydroxylamine N')).toBe(false);
+    // plain hydroxylamines and hydrazines keep theirs
+    expect(sites('CN(C)O').some((s) => s.group === 'hydroxylamine N')).toBe(true);
+    expect(sites('CN(C)N').some((s) => s.group === 'hydrazine N')).toBe(true);
   });
   it('an N-nitroso guanidine is not a strong base', () => {
     // like nitroguanidines, protonated only in strong acid (Bonner and Lockhart, J. Chem. Soc.

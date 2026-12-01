@@ -199,7 +199,7 @@ function dedupe(cs: Coupling[]): Coupling[] {
 /** First-order multiplet text for the hydrogens of one group, from (J, number of equivalent
  *  partner nuclei) pairs: couplings within `merge` Hz are treated as equal, those below `min` are
  *  not resolved. E.g. [[7.9, 1], [1.6, 2]] -> { mult: 'dt', j: [7.9, 1.6] }. */
-export function multiplet(partners: [number, number][], merge = 1.0, min = 1.7): { mult: string; j: number[] } {
+export function multiplet(partners: [number, number][], merge = 1.0, min = 1.7): { mult: string; j: number[]; reach: number } {
   const ps = partners.filter(([j]) => Math.abs(j) >= min).map(([j, n]) => [Math.abs(j), n] as [number, number]).sort((x, y) => y[0] - x[0]);
   const groups: { j: number; n: number }[] = [];
   for (const [j, n] of ps) {
@@ -207,12 +207,19 @@ export function multiplet(partners: [number, number][], merge = 1.0, min = 1.7):
     if (g) { g.j = (g.j * g.n + j * n) / (g.n + n); g.n += n; } else groups.push({ j, n });
   }
   const L = ['', 'd', 't', 'q', 'p', 'sext', 'sept', 'oct', 'non'];
-  if (!groups.length) return { mult: 's', j: [] };
-  if (groups.length > 3 || groups.some((x) => x.n >= L.length)) return { mult: 'm', j: groups.map((x) => +x.j.toFixed(1)) };
-  return { mult: groups.map((x) => L[x.n]).join(''), j: groups.map((x) => +x.j.toFixed(1)) };
+  // how far the lines reach either side of the centre, Hz: half of each J times its partners
+  const reach = groups.reduce((t, x) => t + x.j * x.n, 0) / 2;
+  if (!groups.length) return { mult: 's', j: [], reach };
+  if (groups.length > 3 || groups.some((x) => x.n >= L.length)) return { mult: 'm', j: groups.map((x) => +x.j.toFixed(1)), reach };
+  return { mult: groups.map((x) => L[x.n]).join(''), j: groups.map((x) => +x.j.toFixed(1)), reach };
 }
 
-export interface ProtonGroup { atoms: number[]; shift: number; n: number; mult: string; j: number[] }
+export interface ProtonGroup {
+  atoms: number[]; shift: number; n: number; mult: string; j: number[];
+  /** how far the first-order lines reach either side of the shift, Hz (each J times its number of
+   *  partners, over 2), which an 'm' no longer tells */
+  reach?: number;
+}
 
 /**
  * How many protons on `other` a coupling stands for. A terminal =CH2 gives two couplings to the
@@ -248,7 +255,7 @@ export function protonGroups(g: JGraph, shifts: number[], codes: string[]): Prot
       partners.push([c.j, partnerCount(g, c, other)]);
     }
     const m = multiplet(partners, MULT_OPTS.merge, MULT_OPTS.min);
-    out.push({ atoms, shift: atoms.reduce((t, i) => t + shifts[i], 0) / atoms.length, n: atoms.reduce((t, i) => t + g.atoms[i].h, 0), mult: m.mult, j: m.j });
+    out.push({ atoms, shift: atoms.reduce((t, i) => t + shifts[i], 0) / atoms.length, n: atoms.reduce((t, i) => t + g.atoms[i].h, 0), mult: m.mult, j: m.j, reach: m.reach });
   }
   return out;
 }
