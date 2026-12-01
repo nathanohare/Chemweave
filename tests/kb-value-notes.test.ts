@@ -200,4 +200,15 @@ describe('the Physical Constants table', () => {
     // every density is in the range of real liquids and solids (osmium, the densest element, is 22.6 g/cm³; CRC Handbook)
     for (const r of rows) if (typeof r.density === 'number') expect(r.density).toBeGreaterThan(0.05), expect(r.density).toBeLessThan(25);
   });
+
+  it('reads every shipped temperature within physical limits (above absolute zero, below about 6,000 °C, tungsten\'s bp being 5,555 °C; CRC Handbook)', async () => {
+    const extra = (await import('../src/kb/compounds-extra')).extraConstantRows();
+    for (const r of [...PHYSICAL_CONSTANTS.rows, ...extra]) for (const k of ['mp', 'bp', 'flash']) {
+      const v = r[k];
+      if (v === null) continue;
+      const n = typeof v === 'number' ? v : Number(String(v).replace(/^[<>~]/, '').replace('−', '-').split(/–| to /)[0]);
+      expect(n, `${r.name} ${k} ${v}`).toBeGreaterThan(-273.15);
+      expect(n, `${r.name} ${k} ${v}`).toBeLessThan(6000);
+    }
+  });
 });
