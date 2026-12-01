@@ -119,7 +119,8 @@ export function readLegacyComments(doc: Document | null, authors: Map<string, st
     const note: CommentNote = { author: authors.get(aid) ?? '', date: isoDate(cm.getAttribute('dt'), bias), text, ...(runs ? { runs } : {}) };
     const parent = threading ? kid(threading, 'parentCm') : null;
     const up = parent ? byKey.get(`${parent.getAttribute('authorId')} ${parent.getAttribute('idx')}`) : undefined;
-    if (up) { (up.replies ??= []).push(note); continue; }
+    // (a reply to a reply goes under the same comment: replies are found by their own key too)
+    if (up) { (up.replies ??= []).push(note); byKey.set(`${aid} ${cm.getAttribute('idx')}`, up); continue; }
     const pos = kid(cm, 'pos');
     const c: PinnedComment = { id: id++, x: Number(pos?.getAttribute('x') ?? 0) / UNITS || 0, y: Number(pos?.getAttribute('y') ?? 0) / UNITS || 0, ...note };
     if (ext.some((e) => e.getAttribute('uri') === DONE_EXT)) c.done = true;
@@ -146,7 +147,8 @@ function bodyRuns(el: Element | null): NoteRun[] | null {
   const out: NoteRun[] = [];
   kids(kid(el, 'txBody'), 'p').forEach((p, i) => {
     if (i) out.push({ text: '\n' });
-    for (const r of kids(p, 'r')) {
+    // (a field, such as an @mention, is a run of text with its own look too)
+    for (const r of kids(p).filter((k) => k.localName === 'r' || k.localName === 'fld')) {
       const pr = kid(r, 'rPr');
       const at = (n: string) => pr?.getAttribute(n);
       const base = Number(at('baseline') ?? 0);

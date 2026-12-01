@@ -12,7 +12,7 @@ import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-formats';
 import { allSpecies } from '../chem/species';
-import { recordPicture, pictureCanvas, canvasPng, pictureSvg } from '../render/picture';
+import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
@@ -195,7 +195,9 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     case 'mol': return d.atoms.size ? molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) }).molblock : null;
     case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
       const inside = keep ? own() : null;
-      return inside ? svgWithDrawing(pictureSvg(p), inside) : pictureSvg(p); }
+      // (cropped pictures cut down to the part shown)
+      const { svg } = await pictureSvgToShare(p);
+      return inside ? svgWithDrawing(svg, inside) : svg; }
     case 'png': {
       const p = recordPicture(d, 4);
       if (!p) return null;

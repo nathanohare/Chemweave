@@ -53,7 +53,7 @@ import { wordTablePrint } from './native-print';
 import { citationNumbers, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
 import { retypedDiagram } from '../design/diagrams';
-import { fmtText, revText } from '../document/revisions';
+import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
 import { linkFromTarget } from '../links';
 import { mathText, ommlToTex } from '../document/math';
@@ -1903,7 +1903,10 @@ class DocxReader {
   private emitText(ctx: Ctx, text: string, r: RProps): void {
     if (!text) return;
     const top = this.fields[this.fields.length - 1];
-    if (!r.hidden && top?.cite !== undefined && top.phase === 'result') top.text += text;
+    // (text deleted while Word tracked changes is no longer part of a field's result: it keeps its
+    // mark in the text, but the result kept for the field is what Word shows once changes are accepted)
+    const shown = !r.hidden && !(this.rev !== undefined && parseRev(this.rev)?.kind === 'del');
+    if (shown && top?.cite !== undefined && top.phase === 'result') top.text += text;
     let props = r;
     if (r.font && /^symbol$/i.test(r.font)) {
       // text in the Symbol font: the Greek letters and signs it shows
@@ -1911,7 +1914,7 @@ class DocxReader {
       text = rt.fromSymbolFont(plain);
       props = { ...r, font: ctx.base.font };
     }
-    if (!r.hidden && (top?.ref || top?.form !== undefined || top?.kept !== undefined) && top.phase === 'result') top.text += text;
+    if (shown && (top?.ref || top?.form !== undefined || top?.kept !== undefined) && top.phase === 'result') top.text += text;
     if (this.swallowing()) { this.tocLook(text, r, ctx.base); return; }
     // (hidden text in a manager's bibliography being gathered is left out, as before)
     if (r.hidden) { if (!this.capture) this.hiddenText(ctx, text, props); return; }
@@ -3240,8 +3243,9 @@ class DocxReader {
           if (theirs.paras) out.paras = theirs.paras; else delete out.paras;
           const align = theirs.align ?? table.align?.[ci];
           if (align && align !== (final.align?.[ci] ?? 'left')) out.align = align; else delete out.align;
+          // (shading taken off in Word is taken off here too)
           const fill = shades[ri]?.[ci];
-          if (fill) out.fill = fill;
+          if (fill) out.fill = fill; else delete out.fill;
           return out;
         }));
         final.size = table.size;

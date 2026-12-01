@@ -15,7 +15,7 @@ import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/d
 import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
-import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
+import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf } from './min-max';
 
 const NS = {
@@ -170,7 +170,8 @@ class OdtReader {
         const w = attr(kid(s, 'table-column-properties'), 'style', 'column-width');
         if (w) this.columnWidths.set(name, w);
       }
-      this.styles.set(name, {
+      // (by family as well as name: a paragraph style and a text style may share a name, ODF 1.3 Part 3 §16.2)
+      this.styles.set(styleKey(family, name), {
         name, family, parent: attr(s, 'style', 'parent-style-name') ?? undefined, display: attr(s, 'style', 'display-name') ?? undefined,
         text: textProps(kid(s, 'text-properties'), this.fonts), para: paraProps(kid(s, 'paragraph-properties')), listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
       });
@@ -197,17 +198,17 @@ class OdtReader {
   }
 
   /** A style's look with what it inherits (its parents', nearest last). */
-  private resolved(name: string | null | undefined): { text: TextProps; para: ParaProps; heading?: string; list?: string } {
-    const key = name ?? '';
+  private resolved(name: string | null | undefined, family: 'paragraph' | 'text'): { text: TextProps; para: ParaProps; heading?: string; list?: string } {
+    const key = styleKey(family, name ?? '');
     let got = this.resolvedCache.get(key);
-    if (!got) { got = this.resolve(name); this.resolvedCache.set(key, got); }
+    if (!got) { got = this.resolve(name, family); this.resolvedCache.set(key, got); }
     return got;
   }
 
-  private resolve(name: string | null | undefined): { text: TextProps; para: ParaProps; heading?: string; list?: string } {
+  private resolve(name: string | null | undefined, family: 'paragraph' | 'text'): { text: TextProps; para: ParaProps; heading?: string; list?: string } {
     const chain: OdStyle[] = [];
-    let cur = name ? this.styles.get(name) : undefined;
-    for (let n = 0; cur && n < 20; n++) { chain.unshift(cur); cur = cur.parent ? this.styles.get(cur.parent) : undefined; }
+    let cur = name ? this.styles.get(styleKey(family, name)) : undefined;
+    for (let n = 0; cur && n < 20; n++) { chain.unshift(cur); cur = cur.parent ? this.styles.get(styleKey(family, cur.parent)) : undefined; }
     const out = { text: {} as TextProps, para: {} as ParaProps, heading: undefined as string | undefined, list: undefined as string | undefined };
     for (const s of chain) {
       Object.assign(out.text, s.text);
@@ -224,7 +225,9 @@ class OdtReader {
         case 'p': case 'h': this.paragraph(el, ctx, into); break;
         case 'list': {
           const style = attr(el, 'text', 'style-name');
-          const kind: 'bullet' | 'number' = (style ? this.listKinds.get(style) : undefined) ?? ctx.list?.kind ?? 'bullet';
+          // (a list with no list style of its own takes the one its first paragraph's style names,
+          // style:list-style-name, ODF 1.3 Part 3 §19.509)
+          const kind: 'bullet' | 'number' = (style ? this.listKinds.get(style) : undefined) ?? this.paraListKind(el) ?? ctx.list?.kind ?? 'bullet';
           const level = ctx.list ? ctx.list.level + 1 : 0;
           for (const item of kids(el)) {
             if (item.localName !== 'list-item' && item.localName !== 'list-header') continue;
@@ -246,8 +249,20 @@ class OdtReader {
     }
   }
 
+  /** The list kind the style of a list's first paragraph names, if any. */
+  private paraListKind(list: Element): 'bullet' | 'number' | undefined {
+    for (const item of kids(list)) {
+      if (item.localName !== 'list-item' && item.localName !== 'list-header') continue;
+      const p = kids(item).find((k) => k.localName === 'p' || k.localName === 'h');
+      if (!p) return undefined;
+      const named = this.resolved(attr(p, 'text', 'style-name'), 'paragraph').list;
+      return named ? this.listKinds.get(named) : undefined;
+    }
+    return undefined;
+  }
+
   private paragraph(el: Element, ctx: { list: { kind: 'bullet' | 'number'; level: number; cont?: boolean } | null }, into?: { runs: TextRun[]; paras: ParaStyle[] }): void {
-    const look = this.resolved(attr(el, 'text', 'style-name'));
+    const look = this.resolved(attr(el, 'text', 'style-name'), 'paragraph');
     const level = el.localName === 'h' ? Number(attr(el, 'text', 'outline-level') ?? '1') : 0;
     const style = level ? headingId(level) : look.heading;
     const p = look.para;
@@ -304,7 +319,7 @@ class OdtReader {
       if (n.nodeType !== 1) continue;
       const c = n as Element;
       switch (c.localName) {
-        case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name')).text) }, out, link, cell); break;
+        case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name'), 'text').text) }, out, link, cell); break;
         case 'a': this.inline(c, look, out, attr(c, 'xlink', 'href') ?? undefined, cell); break;
         // (a damaged file can ask for any number of spaces: a thousand is more than any page holds)
         case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, Math.max(1, Number(attr(c, 'text', 'c') ?? '1')))) }); break;
@@ -339,15 +354,12 @@ class OdtReader {
 
   private table(el: Element): void {
     const cols: number[] = [];
-    let MAX_ROWS = 5000;
     const colEls: Element[] = [];
     const collect = (e: Element) => { for (const k of kids(e)) { if (k.localName === 'table-column') colEls.push(k); else if (/^table-(header-)?columns$|^table-column-group$/.test(k.localName)) collect(k); } };
     collect(el);
     // (no wider than Word's 63 columns, whatever a repeat count says; a table saved here, which
     // sets out each of its columns, as wide as it was made)
     const MAX_COLS = tableColumnLimit(this.own, colEls.length);
-    // (a wide table: no more than a million cells, every row filled out to the width)
-    if (MAX_COLS > WORD_MAX_COLS) MAX_ROWS = Math.min(MAX_ROWS, rowsWithin(MAX_COLS));
     for (const c of colEls) {
       const name = attr(c, 'table', 'style-name');
       const w = points(name ? this.columnWidths.get(name) : null);
@@ -367,8 +379,11 @@ class OdtReader {
     const filled = (e: Element) => !!e.textContent?.trim() || e.getElementsByTagNameNS('*', 'frame').length > 0;
     let last = rowEls.length - 1;
     while (last >= 0 && repeat(rowEls[last].el, 'rows') > 1 && !filled(rowEls[last].el)) last--;
+    // (no more than a million cells, every row filled out to the widest so far: rows past that are
+    // left out, and said so)
+    let widest = cols.length;
     for (const r of rowEls.slice(0, last + 1)) {
-      if (rows.length >= MAX_ROWS) { if (MAX_COLS > WORD_MAX_COLS) this.warnings.add(LONG_TABLE_NOTE); break; }
+      if (rows.length >= rowsWithin(widest)) { this.warnings.add(LONG_TABLE_NOTE); break; }
       const row: TableCell[] = [];
       for (const c of kids(r.el)) {
         // (cells past the last column left out: said so when they hold anything)
@@ -383,8 +398,9 @@ class OdtReader {
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
         for (let i = 0; i < times; i++) row.push(i ? structuredClone(cell) : cell);
       }
-      const times = Math.min(repeat(r.el, 'rows'), MAX_ROWS - rows.length);
-      if (times < repeat(r.el, 'rows') && MAX_COLS > WORD_MAX_COLS) this.warnings.add(LONG_TABLE_NOTE);
+      widest = Math.max(widest, row.length);
+      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length));
+      if (times < repeat(r.el, 'rows')) this.warnings.add(LONG_TABLE_NOTE);
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
         rows.push(i ? structuredClone(row) : row);
@@ -397,6 +413,9 @@ class OdtReader {
   }
 
 }
+
+/** A style's key: its family and name (styles of different families may share a name). */
+const styleKey = (family: string, name: string): string => `${family}\u0000${name}`;
 
 /** What a style sets (a switch set off as unset, so it overrides the paragraph style's), leaving out what it doesn't set. */
 function cleanText(t: TextProps): rt.RunStyle {
@@ -478,8 +497,8 @@ class OdtWriter {
     if (r.strike) p.push('style:text-line-through-style="solid"');
     if (r.sub) p.push('style:text-position="sub 58%"');
     if (r.sup) p.push('style:text-position="super 58%"');
-    if (r.color) p.push(`fo:color="${r.color}"`);
-    if (r.highlight) p.push(`fo:background-color="${r.highlight}"`);
+    if (r.color) p.push(`fo:color="${esc(r.color)}"`);
+    if (r.highlight) p.push(`fo:background-color="${esc(r.highlight)}"`);
     if (r.smallCaps) p.push('fo:font-variant="small-caps"');
     if (r.allCaps) p.push('fo:text-transform="uppercase"');
     if (!p.length) return null;
@@ -539,7 +558,9 @@ class OdtWriter {
     if (o.kind === 'picture') {
       const m = /^data:image\/(png|jpeg|jpg|gif|svg\+xml);base64,(.*)$/i.exec(o.src);
       if (!m) return '';
-      const bin = atob(m[2]);
+      // (damaged picture data is left out, said so, rather than stopping the save)
+      let bin: string;
+      try { bin = atob(m[2]); } catch { this.deps.warn?.('Some pictures could not be read and were left out.'); return ''; }
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       // cropped: only the part shown goes in the file (fo:clip would keep the rest in it, to be uncropped by anyone)
@@ -654,7 +675,7 @@ class OdtWriter {
     const t = this.t;
     const text = (s: ReturnType<typeof styleOf>) => {
       this.fonts.add(s.font);
-      return `<style:text-properties style:font-name="${esc(s.font)}" fo:font-size="${pt(s.size)}"${s.bold ? ' fo:font-weight="bold"' : ''}${s.italic ? ' fo:font-style="italic"' : ''}${s.color ? ` fo:color="${s.color}"` : ''}/>`;
+      return `<style:text-properties style:font-name="${esc(s.font)}" fo:font-size="${pt(s.size)}"${s.bold ? ' fo:font-weight="bold"' : ''}${s.italic ? ' fo:font-style="italic"' : ''}${s.color ? ` fo:color="${esc(s.color)}"` : ''}/>`;
     };
     const named = (name: string, display: string, s: ReturnType<typeof styleOf>, extra = '') =>
       `<style:style style:name="${name}" style:display-name="${esc(display)}" style:family="paragraph" style:parent-style-name="Standard"${extra}>${text(s)}</style:style>`;

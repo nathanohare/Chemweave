@@ -165,7 +165,9 @@ export function readParaKept(pPr: Element | null, list: boolean): ParaKept | nul
   const bu = kids(pPr).filter((c) => /^bu(Clr|ClrTx|SzPct|SzPts|SzTx)$/.test(c.localName)).map(xmlOf).join('');
   if (bu) k.bu = bu;
   const marL = pPr.getAttribute('marL'), indent = pPr.getAttribute('indent');
-  if (marL !== null) { k.marL = marL; if (indent !== null) k.indent = indent; }
+  // (each kept on its own: a first-line indent may be set with no left margin)
+  if (marL !== null) k.marL = marL;
+  if (indent !== null) k.indent = indent;
   return Object.keys(k).length ? k : null;
 }
 
@@ -208,6 +210,9 @@ interface FrameKept {
   rot: number | null;
   /** The text as read (`textSig`), to tell when a box that grows with its text must be fitted to it again. */
   t?: string;
+  /** The text's columns and the space between them as read (left out in frames kept before they were). */
+  cols?: number | null;
+  colGap?: number | null;
 }
 
 /**
@@ -224,6 +229,12 @@ export function textSig(c: Pick<Caption, 'runs' | 'paras'>): string {
   }
   const paras = (c.paras ?? []).map((p) => [p.line ?? null, p.linePt ?? null, p.spaceBefore ?? 0, p.spaceAfter ?? 0, p.indent ?? 0]);
   return JSON.stringify([parts.filter((x) => x[0] !== ''), paras]);
+}
+
+/** A bodyPr with the caption's columns (numCol, spcCol: 21.1.2.1.1) in place of those it had. */
+function withColumns(bp: string, c: Pick<Caption, 'cols' | 'colGap'>, emu: (pt: number) => number): string {
+  const cols = c.cols && c.cols > 1 ? ` numCol="${Math.round(c.cols)}"${c.colGap ? ` spcCol="${Math.round(emu(c.colGap))}"` : ''}` : '';
+  return bp.replace(/^<a:bodyPr\b([^>]*?)(\/?)>/, (_, at: string, end: string) => `<a:bodyPr${at.replace(/\s(?:numCol|spcCol)="[^"]*"/g, '')}${cols}${end}>`);
 }
 
 /**
@@ -260,7 +271,7 @@ export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number;
     ext.setAttribute('cx', String(Math.round(t.sx * n(ext, 'cx'))));
     ext.setAttribute('cy', String(Math.round(t.sy * n(ext, 'cy'))));
   }
-  const k: FrameKept = { xf: xmlOf(frame), bp: xmlOf(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c) };
+  const k: FrameKept = { xf: xmlOf(frame), bp: xmlOf(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null };
   return JSON.stringify(k);
 }
 
@@ -299,6 +310,8 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   const resized = !near(c.wrap, k.wrap) || !near(c.boxH, k.boxH);
   // (a box that didn't wrap, or now doesn't: made afresh)
   if (resized && (k.wrap === null || c.wrap === undefined)) return null;
+  // (columns changed here: the kept bodyPr says so, its other settings as read)
+  if (k.cols !== undefined && ((c.cols ?? null) !== k.cols || (c.colGap ?? null) !== (k.colGap ?? null))) k = { ...k, bp: withColumns(k.bp, c, emu) };
   const autoFit = /<a:spAutoFit\/>/.test(k.bp);
   const refit = !!fit && autoFit && k.t !== undefined && k.t !== textSig(c);
   if (!resized && !refit) return { xfrm, bodyPr: k.bp, dx, dy };

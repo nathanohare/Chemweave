@@ -87,12 +87,18 @@ export function chemdrawCdx(bin: Uint8Array): Uint8Array | null {
 /** The part to write in a Word file: its bytes, the relationship type and content type. */
 export function embeddedPart(e: Embedded): { bytes: Uint8Array; ext: string; rel: string; type: string; base: string } {
   const bytes = fromDataUrl(e.data).bytes;
+  // (the extension goes into the part's name in the zip: only a short plain one, whatever pasted or
+  // damaged data says, so it can't add folders or characters a part name may not have)
+  const ext = safeExt(e.ext);
   if (e.part === 'package') {
-    const office = OFFICE[e.ext];
-    return { bytes, ext: e.ext, rel: PACKAGE_REL, type: office?.type ?? OCTET, base: office?.part ?? 'Package' };
+    const office = OFFICE[ext];
+    return { bytes, ext: ext || 'bin', rel: PACKAGE_REL, type: office?.type ?? OCTET, base: office?.part ?? 'Package' };
   }
-  return { bytes, ext: e.ext || 'bin', rel: OLE_REL, type: OLE_TYPE, base: 'oleObject' };
+  return { bytes, ext: ext || 'bin', rel: OLE_REL, type: OLE_TYPE, base: 'oleObject' };
 }
+
+/** An embedded object's extension when it is a short plain one (letters and digits), else ''. */
+export const safeExt = (ext: unknown): string => (typeof ext === 'string' && /^[A-Za-z0-9]{1,10}$/.test(ext) ? ext : '');
 
 /** What kind of thing it is, for menus and messages ("Excel worksheet", "PDF file"). */
 export function objectKind(e: Embedded): string {
@@ -119,7 +125,8 @@ export function fileInside(e: Embedded): { name: string; bytes: Uint8Array } | n
   let streams: Map<string, Uint8Array>;
   try { streams = cfbStreams(bytes); } catch { return null; }
   const native = streams.get('\u0001Ole10Native');
-  if (native) return readNative(native);
+  // (a damaged native stream: the other ways of finding the file are tried)
+  if (native) { const got = readNative(native); if (got) return got; }
   const prog = e.prog || progIdOf(bytes) || '';
   const pkg = streams.get('Package');
   if (pkg && isZip(pkg)) {
@@ -226,7 +233,11 @@ function readNative(s: Uint8Array): { name: string; bytes: Uint8Array } | null {
   const size = dv.getUint32(at, true);
   at += 4;
   if (at + size > s.length) return null;
-  const name = (label || path).split(/[\\/]/).pop() || 'Embedded file';
+  // (the label is what the icon shows, which may be a caption with no file type: the path's file
+  // name then, which has one)
+  const base = (t: string) => t.split(/[\\/]/).pop() ?? '';
+  const typed = (t: string) => /\.[^.]+$/.test(base(t));
+  const name = base([label, path].find(typed) ?? (label || path)) || 'Embedded file';
   return { name, bytes: s.slice(at, at + size) };
 }
 

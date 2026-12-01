@@ -153,6 +153,16 @@ describe('tables in Word', () => {
     const shaded = await table(edited(p, (x) => x.replace(/(<w:tc><w:tcPr><w:tcW w:w="\d+" w:type="dxa"\/>)(<\/w:tcPr><w:p><w:pPr>(?:(?!<w:tc>)[\s\S])*?95%)/, '$1<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>$2')));
     expect(shaded?.rows[1][1].fill).toBe('#ffff00');
   });
+
+  it('take off shading taken off in Word, the words unchanged (coordinators #298)', async () => {
+    // ECMA-376 Part 1 §17.4.33 w:shd: a cell with no shd has no shading
+    const filled: TableData = { ...TABLE, rows: TABLE.rows.map((r, i) => (i === 1 ? [r[0], { ...r[1], fill: '#ffff00' }] : r)) };
+    const p = unzipSync(await writeDocx(docOf({ kind: 'drawing', contents: { ...TABLE_DRAWING, shapes: [{ ...TABLE_DRAWING.shapes[0], table: filled }] } }), deps));
+    expect((await table(rezip(p)))?.rows[1][1].fill).toBe('#ffff00');
+    const cleared = await table(edited(p, (x) => x.replace(/<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"\/>/i, '')));
+    expect(cleared?.rows[1][1].runs.map((r) => r.text).join('')).toBe('95%');
+    expect(cleared?.rows[1][1].fill).toBeUndefined();
+  });
 });
 
 describe('charts in Word', () => {

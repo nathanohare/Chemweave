@@ -199,7 +199,7 @@ import { refreshZooms, summaryParts, zoomGrid, zoomShape } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
-import { itemsToSvg } from './render/svg';
+import { cropPicturesForSvg, itemsToSvg } from './render/svg';
 import { itemsToEmfWithPictures, type EmfBox } from './render/emf';
 import type { Item } from './render/vector';
 import { PAPERS, defaultPaper, orient, placeIn, inside, placeSvg, pageSvg } from './print-layout';
@@ -9547,7 +9547,6 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   const CLEAR = 'rgba(0,0,0,0)';
   let w: number, h: number;
   let items: () => { items: Item[]; box: EmfBox };
-  let svg: () => string;
   let png: (k: number) => HTMLCanvasElement;
   if (deck) {
     const i = deck.index;
@@ -9559,7 +9558,6 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);
     items = () => ({ items: recordSlide(page, at.doc).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
-    svg = () => { const p = items(); return itemsToSvg(p.items, p.box); };
     png = (k) => {
       const c = document.createElement('canvas');
       paintSlide(c, w, h, k, page, at.doc);
@@ -9572,7 +9570,6 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     w = b.x2 - b.x1; h = b.y2 - b.y1;
     const back = clear ? [] : [{ kind: 'path' as const, segs: [{ k: 'M' as const, x: b.x1, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y2 }, { k: 'L' as const, x: b.x1, y: b.y2 }, { k: 'Z' as const }], fill: '#ffffff' }];
     items = () => ({ items: [...back, ...pic.items], box: b });
-    svg = () => itemsToSvg([...back, ...pic.items], b);
     png = (k) => {
       const { canvas } = pictureCanvas(doc, pic, k * 72);
       if (clear) return canvas;
@@ -9602,7 +9599,14 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   // (a drawing too big to read back, with large photos in it, is left out, and the message says so)
   if (inside && !fitsInside(inside)) { inside = null; note = ' without the drawing inside (it is too big)'; }
   try {
-    if (type === SVG) await writeFile(target.ref, target.name, inside ? svgWithDrawing(svg(), inside) : svg(), SVG);
+    if (type === SVG) {
+      // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
+      const p = items();
+      const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
+      const text = itemsToSvg(cut.items, p.box);
+      await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
+      if (cut.missed) note += ` without ${cut.missed === 1 ? 'one cropped picture' : `${cut.missed} cropped pictures`} that could not be read`;
+    }
     else if (type === EMF) {
       const p = items();
       // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)

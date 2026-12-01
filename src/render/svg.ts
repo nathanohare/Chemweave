@@ -1,7 +1,8 @@
 // SVG pictures of a drawing, from the same recorded shapes and text as the EMF pictures.
 
 import { Item, Seg, ImageItem, parseColor } from './vector';
-import { EmfBox } from './emf';
+import { EmfBox, placed, type EmfPixels } from './emf';
+import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
 import { cssString } from './css-string';
 
@@ -40,6 +41,32 @@ function svgImage(item: ImageItem): string {
   const id = `crop${++clipCount}`;
   return `<clipPath id="${id}"><rect x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}"${rx}/></clipPath>` +
     `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
+}
+
+/**
+ * The items with each cropped picture cut down to the part shown, for an SVG file someone else
+ * gets: SVG crops with a clip, which leaves the whole picture in the file for anyone to uncrop.
+ * A cropped picture whose pixels can't be read is left out (`missed`), rather than written whole.
+ */
+export async function cropPicturesForSvg(items: Item[], pixels: (src: string) => Promise<EmfPixels | null>): Promise<{ items: Item[]; missed: number }> {
+  let missed = 0;
+  const out: Item[] = [];
+  for (const it of items) {
+    const c = it.kind === 'image' ? it.crop : undefined;
+    if (it.kind !== 'image' || !c || !(c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) { out.push(it); continue; }
+    const px = await pixels(it.src).catch(() => null);
+    // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
+    const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px) : null;
+    if (!got) { missed++; continue; }
+    const png = rgbaToPng(got.pixels.rgba instanceof Uint8Array ? got.pixels.rgba : new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, got.pixels.rgba.length), got.pixels.w, got.pixels.h);
+    let bin = '';
+    for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
+    const rest: ImageItem = { ...it, src: `data:image/png;base64,${btoa(bin)}` };
+    delete rest.crop;
+    delete rest.px;
+    out.push(rest);
+  }
+  return { items: out, missed };
 }
 
 /** An SVG file showing the items, one point to one SVG unit, sized in points. */
