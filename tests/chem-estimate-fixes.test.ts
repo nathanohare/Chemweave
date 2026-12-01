@@ -48,8 +48,33 @@ describe('Joback critical point for very large molecules', () => {
     const big = joback(jsonOf('C'.repeat(120)));
     expect(big.tb).not.toBeNull();
     expect(big.tc).toBeNull();
+    // and past the bracket's peak (S = 0.4825), where Tc/Tb would grow without bound: C40 (S =
+    // 0.75) gets none, C20 (S = 0.37) keeps one
+    expect(joback(jsonOf('C'.repeat(40))).tc).toBeNull();
+    expect(joback(jsonOf('C'.repeat(20))).tc).not.toBeNull();
+  });
+  it('gives no critical pressure where its bracket nears zero', () => {
+    // Pc = (0.113 + 0.0032 nA - S)^-2: decahydroxybiphenyl's bracket is close to 0 (Pc about
+    // 2100 bar, far above any real organic compound; water is 221 bar, CRC Handbook)
+    expect(joback(jsonOf('Oc1c(O)c(O)c(-c2c(O)c(O)c(O)c(O)c2O)c(O)c1O')).pc).toBeNull();
+    // benzene keeps it: measured 48.9 bar (CRC Handbook)
+    expect(Math.abs(joback(jsonOf('c1ccccc1')).pc! - 48.9)).toBeLessThan(4);
     // an ordinary molecule keeps it: benzene, measured Tc 562 K (CRC Handbook)
     expect(Math.abs(joback(jsonOf('c1ccccc1')).tc! - 562)).toBeLessThan(20);
+  });
+});
+
+describe('Joback enthalpies', () => {
+  it('leaves out a heat of vaporization or fusion that would come out zero or negative', () => {
+    // perfluoro-C30: each CF2 adds a little less than nothing to the sum, so it goes negative
+    const pf = joback(jsonOf('F' + 'C(F)(F)'.repeat(30) + 'F'));
+    expect(pf.hvap).toBeNull();
+    // ethylene: the sum of ΔHfus is negative
+    expect(joback(jsonOf('C=C')).hfus).toBeNull();
+    // ethanol keeps both
+    const e = joback(jsonOf('CCO'));
+    expect(e.hvap).toBeGreaterThan(0);
+    expect(e.hfus).toBeGreaterThan(0);
   });
 });
 
@@ -66,12 +91,14 @@ describe('vapor pressure outside the method\'s range', () => {
     // 298.15 K, T - c2 reaches zero at Tb = 316.15 / 0.19 = 1664 K and changes sign beyond
     expect(vapourPressure(1700)).toBeNull();
     expect(vapourPressure(2500, 1.3, 600)).toBeNull();
-    // just below the limit the pressure underflows to 0: no estimate rather than "0 Pa"
+    // just below the limit the pressure falls under 1e-30 Pa or underflows to 0: no estimate
+    // rather than "0 Pa" or "1e-300 Pa"
     expect(vapourPressure(1600)).toBeNull();
-    const high = vapourPressure(1400);
+    expect(vapourPressure(1400)).toBeNull();
+    const high = vapourPressure(800);
     expect(high).not.toBeNull();
-    expect(high!).toBeGreaterThan(0);
-    expect(high!).toBeLessThan(1e-6);
+    expect(high!).toBeGreaterThan(1e-30);
+    expect(high!).toBeLessThan(1e-3);
     // ordinary boiling points are unchanged: benzene 80.1 °C, about 12.7 kPa at 25 °C (CRC Handbook)
     expect(Math.abs(vapourPressure(353.2, 1)! / 1000 - 12.7)).toBeLessThan(1);
   });
