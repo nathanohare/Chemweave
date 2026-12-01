@@ -376,15 +376,15 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
     return { s, e };
   };
   /** Whether every arc of a loop has room, its species at these angles on a circle of radius R. */
-  const roomy = (li: number, R: number, sign: number, ang: (k: number) => number | null): boolean => {
+  const roomy = (li: number, R: number, sign: number, ang: (k: number) => number | null, straight?: Set<number>): boolean => {
     const lp = net.loops[li], N = lp.nodes.length;
     const o = { x: 0, y: 0 };
     for (let k = 0; k < N; k++) {
       const a0 = ang(k), a1 = ang((k + 1) % N);
-      // (a step of a stretch two loops share is drawn straight between them, as long as it is
-      // whatever the circle: the short way round the circle, which gets shorter as it grows, is
-      // not where it goes)
-      if (a0 === null || a1 === null || chord.has(lp.links[k])) continue;
+      // (`straight`: steps of a stretch two loops share, drawn straight between them, as long as
+      // they are whatever the circle: the short way round it, which gets shorter as it grows, is
+      // not where they go)
+      if (a0 === null || a1 === null || straight?.has(lp.links[k])) continue;
       const { s, e } = ends(o, R, lp.nodes[k], a0, lp.nodes[(k + 1) % N], a1, sign);
       if (sign * (e - s) * R < sizes.need[lp.links[k]]) return false;
       const inward = sizes.inward?.[lp.links[k]] ?? 0;
@@ -492,7 +492,7 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
     let R = Math.max((c / 2) * 1.0001, 3 * bond, (own.reduce((s, i) => s + size(i) + 3 * bond, 3 * bond) + (size(A) + size(B)) / 2) / (1.5 * Math.PI));
     for (let tries = 0; tries < 24; tries++) {
       const p = place(R);
-      if (roomy(j.child, R, p.s, p.ang)) break;
+      if (roomy(j.child, R, p.s, p.ang, chord)) break;
       R *= 1.12;
     }
     const p = place(R);

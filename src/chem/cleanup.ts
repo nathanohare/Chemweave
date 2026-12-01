@@ -1022,7 +1022,7 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
     const inSet = new Set(ids);
     const edges: [number, number][] = [];
     for (const a of ids) for (const b of g.nbr[a]) if (a < b && inSet.has(b)) edges.push([a, b]);
-    // (squares at least as wide as the longest bond, so a bond covers four at most)
+    // (squares at least as wide as any bond is wide or tall, so a bond covers four at most)
     let size = reach;
     for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
     const span = edges.map(([a, b]) => {
@@ -1096,8 +1096,9 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
   const edgesAt = new Map<number, number[]>();
   edges.forEach(([a, b], i) => { for (const x of [a, b]) { const l = edgesAt.get(x); if (l) l.push(i); else edgesAt.set(x, [i]); } });
   const ringEdge = edges.map(([a, b]) => ringBonds.has(key(a, b)));
-  // (squares at least as wide as the longest bond, so a bond covers four at most; turning or
-  // mirroring a branch doesn't change any bond's length)
+  // (squares at least as wide as any bond is wide or tall as drawn now, so a bond covers a few at
+  // most, nine once a branch is turned: its length stays the same, its width or height can grow by
+  // up to √2. Every square a bond covers is looked in, so this only bounds the work)
   let size = reach;
   for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
   const cellKey = (x: number, y: number) => x + ',' + y;
@@ -1118,6 +1119,38 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
       }
     };
     edges.forEach(([a, b], i) => edgeCells(pos.get(a)!, pos.get(b)!, (k) => { const l = edgeGrid.get(k); if (l) l.push(i); else edgeGrid.set(k, [i]); }));
+    /**
+     * The crossings among a branch's own bonds (its atoms at `at`). Turned or mirrored, the branch
+     * keeps them, but a pair of bonds that lie on top of each other can be read as crossing or
+     * not either way by rounding, so they are counted afresh, as scoring the whole would.
+     */
+    const within = (sideEdges: number[], at: (a: number) => Vec): number => {
+      if (sideEdges.length < 2) return 0;
+      const ends = sideEdges.map((i) => [at(edges[i][0]), at(edges[i][1])]);
+      const span = ends.map(([p, q]) => [Math.floor(Math.min(p.x, q.x) / size), Math.floor(Math.min(p.y, q.y) / size), Math.floor(Math.max(p.x, q.x) / size), Math.floor(Math.max(p.y, q.y) / size)]);
+      const cells = new Map<string, number[]>();
+      span.forEach(([x1, y1, x2, y2], k) => {
+        for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) { const c = cellKey(x, y); const l = cells.get(c); if (l) l.push(k); else cells.set(c, [k]); }
+      });
+      let sc = 0;
+      for (const [c, list] of cells) {
+        if (list.length < 2) continue;
+        const [cx, cy] = c.split(',').map(Number);
+        for (let u = 0; u < list.length; u++) for (let w = u + 1; w < list.length; w++) {
+          const k1 = list[u], k2 = list[w];
+          // (each pair once: in the first square both cover)
+          if (Math.max(span[k1][0], span[k2][0]) !== cx || Math.max(span[k1][1], span[k2][1]) !== cy) continue;
+          const i = sideEdges[k1], j = sideEdges[k2];
+          const [a, b] = edges[i], [cc, d] = edges[j];
+          if (a === cc || a === d || b === cc || b === d) continue;
+          if (ringEdge[i] && ringEdge[j]) continue;
+          // (in the order the whole count takes them, so rounding goes the same way)
+          const [f, g2] = i < j ? [k1, k2] : [k2, k1];
+          if (segmentsCross(ends[f][0], ends[f][1], ends[g2][0], ends[g2][1])) sc += L;
+        }
+      }
+      return sc;
+    };
     /** The crowding between a branch (its atoms at `at`) and the atoms and bonds not in it. */
     const across = (inSide: Set<number>, sideEdges: number[], at: (a: number) => Vec): number => {
       let sc = 0;
@@ -1146,7 +1179,8 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
             const [c, d] = edges[j];
             if (inSide.has(c) || inSide.has(d) || a === c || a === d || b === c || b === d) continue;
             if (ringEdge[i] && ringEdge[j]) continue;
-            if (segmentsCross(p, q, pos.get(c)!, pos.get(d)!)) sc += L;
+            const r = pos.get(c)!, t = pos.get(d)!;
+            if (i < j ? segmentsCross(p, q, r, t) : segmentsCross(r, t, p, q)) sc += L;
           }
         });
       }
@@ -1177,10 +1211,12 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
           }
           const inSide = new Set(side);
           const sideEdges = [...new Set(side.flatMap((a) => edgesAt.get(a) ?? []))];
-          const before = across(inSide, sideEdges, (a) => pos.get(a)!);
+          const here = (a: number) => pos.get(a)!;
+          const before = across(inSide, sideEdges, here) + within(sideEdges, here);
           for (const [f, cost] of tries) {
             const to2 = new Map(side.map((a) => [a, f(pos.get(a)!)]));
-            const sc = now.score - before + across(inSide, sideEdges, (a) => to2.get(a)!) + cost;
+            const there = (a: number) => to2.get(a) ?? pos.get(a)!;
+            const sc = now.score - before + across(inSide, sideEdges, there) + within(sideEdges, there) + cost;
             // (a score worked out by difference can be off by rounding, so one near the best so
             // far, or better, is worked out whole: near-ties then break as they always did)
             if (sc < bestScore + 1e-6 * L) {

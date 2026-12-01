@@ -158,7 +158,9 @@ export function viewRingOf(doc: Doc, atoms: Iterable<number>): { ring: ViewRing 
   if (!ringBondsOk) return { why: 'Only a ring of single bonds can be drawn as a chair or a boat.' };
   // (a hapto bond's middle or a variable attachment over the ring is a point of its own, listed
   // by the ring atoms it sits over; the ring atoms themselves carry nothing to say so)
-  const over = picked.flatMap((id) => (doc.centresOf.get(id) ?? []).map((c) => doc.atoms.get(c)).filter((c) => !!c?.multi));
+  // (only a point over this ring: one over a ring it shares an atom or a bond with is that ring's)
+  const inPicked = new Set(picked);
+  const over = picked.flatMap((id) => (doc.centresOf.get(id) ?? []).map((c) => doc.atoms.get(c)).filter((c) => !!c?.multi && c.multi.every((x) => inPicked.has(x))));
   if (over.some((c) => !c!.variable)) return { why: 'This ring is bonded to a metal through its middle.' };
   if (over.length) return { why: 'A ring with a variable attachment keeps its shape: only a ring on its own can be redrawn.' };
   // the ring's own order: lowest id first, then towards its lower-id neighbour

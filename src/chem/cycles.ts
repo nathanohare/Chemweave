@@ -329,21 +329,23 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
     const j1 = joins.find((j) => j.to === 0 && j.kind !== 'beside');
     const startAngle = !j1 ? -Math.PI / 2 : j1.kind === 'mesh' ? -turn(j1.a + 0.5) : j1.kind === 'share' ? -turn(j1.a) : -turn(j1.a + ((j1.span ?? 2) - 1) / 2);
     const meshes = joins.flatMap((j): [number, number][] => (j.kind === 'mesh' && stepArrows[j.to]?.[j.a] !== undefined && stepArrows[j.loop]?.[j.b] !== undefined ? [[stepArrows[j.to][j.a], stepArrows[j.loop][j.b]]] : []));
+    // a selected structure's compound number (a short caption just under it, or an ID label tied
+    // to it), as it is before the layout: Arrange Scheme moves it along with its structure, and
+    // it is moved to the cycle's place with the rest
+    const numbers = new Set<number>();
+    if (scope.atoms.size) {
+      for (const [s, ls] of labelsOf(schemeItems(doc, m), new Set(), doc, L)) {
+        if (!s.atoms.some((a) => scope.atoms.has(a))) continue;
+        for (const l of ls) if (l.caption !== undefined && !scope.captions.has(l.caption)) numbers.add(l.caption);
+      }
+    }
     const plan = planArrange(doc, m, scope, { kind: 'cycle', anticlockwise: !!look.anticlockwise, reagentArrows: look.reagentArrows, start: refs[0][0], startAngle, meshes });
     if (plan) {
       const added = applyArrange(doc, m, plan, 'Catalytic Cycle');
       made.arrows.push(...added);
       for (const id of added) scope.arrows.add(id);
     }
-    // a selected structure's compound number (a short caption just under it, or an ID label tied
-    // to it) goes with it: Arrange Scheme moved it along, and it is moved to the cycle's place too
-    if (scope.atoms.size) {
-      const items = schemeItems(doc, m);
-      for (const [s, ls] of labelsOf(items, new Set(), doc, L)) {
-        if (!s.atoms.some((a) => scope.atoms.has(a))) continue;
-        for (const l of ls) if (l.caption !== undefined) scope.captions.add(l.caption);
-      }
-    }
+    for (const id of numbers) scope.captions.add(id);
     // the whole thing, with its middle where it was asked for
     const b = selectionBox(doc, scopeSel(scope), m);
     if (b) {

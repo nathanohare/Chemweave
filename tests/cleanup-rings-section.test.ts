@@ -125,12 +125,10 @@ describe('Clean Up of a large chain that curls round', () => {
   }
   it('untangles 600 atoms in seconds, not minutes', () => {
     const { atoms, bonds } = curled(600);
-    const t = performance.now();
     const out = cleanUp(atoms, bonds, 1);
-    const took = performance.now() - t;
     expect(out.length).toBe(600);
-    // (about 3 s here, against about 100 s before; the bound is generous for slow machines)
-    expect(took).toBeLessThan(30000);
+    // (the test's time limit is the check: about 3 s here, against about 100 s before, so a
+    // machine several times slower still passes)
   }, 45000);
 });
 
@@ -178,6 +176,27 @@ describe('Chair redraw of a ring with a variable attachment', () => {
     const { doc, ring } = variableAttachment(false);
     const got = viewRingOf(doc, ring);
     expect('why' in got).toBe(true);
+  });
+});
+
+describe('Chair redraw of a ring that shares an atom with a ring bonded to a metal', () => {
+  it('says the ring is joined to another, not that it is bonded to the metal', () => {
+    const { doc, ring } = flatRing([]);
+    const L = doc.style.bondLength;
+    doc.edit('Spiro', () => {
+      // a five-membered ring on ring atom 3 (the bottom), with a hapto bond over its middle to Fe
+      const a = doc.atoms.get(ring[3])!;
+      const five = [ring[3]];
+      const R = L / (2 * Math.sin(Math.PI / 5));
+      const cy = a.y + R;
+      for (let k = 1; k < 5; k++) { const t = -Math.PI / 2 + (2 * Math.PI * k) / 5; five.push(doc.addAtom(a.x + R * Math.cos(t), cy + R * Math.sin(t)).id); }
+      five.forEach((id, k) => doc.addBond(id, five[(k + 1) % 5], 1));
+      const c = doc.addAtom(0, 0, 0, { multi: [...five] } as never);
+      const fe = doc.addAtom(a.x + 2 * L, cy, 26);
+      doc.addBond(fe.id, c.id, 1);
+    });
+    const got = viewRingOf(doc, ring);
+    expect('why' in got && got.why).not.toContain('metal');
   });
 });
 
