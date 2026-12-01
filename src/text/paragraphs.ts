@@ -280,10 +280,30 @@ export function autoNumLabel(type: string, n: number): string | null {
  * Restart Numbering), and the items after count on.
  */
 export function listInfo(paras: ParaStyle[]): ListInfo[] {
-  const counts: number[] = [];
-  const kinds: (string | undefined)[] = [];
-  const ats: (number | undefined)[] = [];
-  return paras.map((p) => {
+  const c = new ListCounter();
+  return paras.map((p) => c.step(p));
+}
+
+/**
+ * listInfo one paragraph at a time: `step` gives the next paragraph's marker and number, and
+ * `clone` a counter to try a paragraph on without moving this one on (linear where calling
+ * listInfo again for each paragraph would be quadratic).
+ */
+export class ListCounter {
+  private counts: number[] = [];
+  private kinds: (string | undefined)[] = [];
+  private ats: (number | undefined)[] = [];
+
+  clone(): ListCounter {
+    const c = new ListCounter();
+    c.counts = this.counts.slice();
+    c.kinds = this.kinds.slice();
+    c.ats = this.ats.slice();
+    return c;
+  }
+
+  step(p: ParaStyle): ListInfo {
+    const { counts, kinds, ats } = this;
     if (!p.list) { counts.length = 0; kinds.length = 0; ats.length = 0; return { marker: null, start: false }; }
     const level = Math.max(0, Math.min(8, p.level ?? 0));
     if (p.cont) return { marker: null, start: false };
@@ -299,7 +319,7 @@ export function listInfo(paras: ParaStyle[]): ListInfo[] {
     if (p.list === 'bullet') return { marker: p.bullet || BULLETS[level % BULLETS.length], start: false };
     const own = p.numType ? autoNumLabel(p.numType, counts[level]) : null;
     return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (p.startAt && p.startAt > 1 ? p.startAt : 1), n: counts[level] };
-  });
+  }
 }
 
 /** The bullet or number shown in front of each paragraph (null for none). */

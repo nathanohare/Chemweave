@@ -23,11 +23,11 @@ import { PPT_STYLE_IDS, slideCellLook, unstyledRuns } from '../deck/table-styles
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
-import { BULLETS, autoNumLabel, listInfo } from '../text/paragraphs';
+import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
 import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, bytesHash } from './ooxml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
-import { linkFromTarget, officeTarget, slideOfLink } from '../links';
+import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml } from './cdxml';
 import { cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
@@ -3193,13 +3193,18 @@ class Reader {
         runs.push(r);
       }
     });
-    // a list's start kept only where it starts again (PowerPoint puts it on every item)
-    paras.forEach((p, i) => {
-      if (!p.startAt) return;
-      const at = p.startAt, n = listInfo(paras)[i].n;
-      delete p.startAt;
-      if (listInfo(paras)[i].n !== n) p.startAt = at;
+    // a list's start kept only where it starts again (PowerPoint puts it on every item: an item
+    // with the same start as the one before goes on counting). Counted once through with the starts
+    // as PowerPoint has them, not again for each paragraph, which took quadratic time, and not with
+    // the starts already taken off, which had every other item start again (coordinators #235).
+    const counter = new ListCounter();
+    const starts = paras.map((p) => {
+      if (!p.startAt) { counter.step(p); return true; }
+      const { startAt: _, ...bare } = p;
+      const n = counter.clone().step(bare).n;
+      return counter.step(p).n !== n;
     });
+    paras.forEach((p, i) => { if (!starts[i]) delete p.startAt; });
     if (!ph && !runs.some((r) => r.text.trim())) return null;
     // formatting the master gives is left to the master; plain text keeps what it needs
     let out = merge(runs);
@@ -3303,21 +3308,7 @@ function placeSlideLinks(slides: PptxSlide[], ids: Map<number, number>, place: (
     return i === undefined || i < 0 ? null : `#slide-n=${i}`;
   };
   // (looked for value by value, not by writing out the slide, pictures and all, as one string)
-  for (const s of slides) s.contents = relink(s.contents, fix) as Contents;
-}
-
-/** A value with each text in it that `fix` changes (links to slides) changed, copied only where something changed. */
-function relink(v: unknown, fix: (s: string) => string | null): unknown {
-  if (typeof v === 'string') return v.startsWith('#slide') ? fix(v) ?? v : v;
-  if (!v || typeof v !== 'object') return v;
-  if (Array.isArray(v)) {
-    let out: unknown[] | null = null;
-    v.forEach((x, i) => { const y = relink(x, fix); if (y !== x) (out ??= v.slice())[i] = y; });
-    return out ?? v;
-  }
-  let out: Record<string, unknown> | null = null;
-  for (const [k, x] of Object.entries(v)) { const y = relink(x, fix); if (y !== x) (out ??= { ...(v as Record<string, unknown>) })[k] = y; }
-  return out ?? v;
+  for (const s of slides) s.contents = relinkValues(s.contents, fix) as Contents;
 }
 
 function merge(runs: TextRun[]): TextRun[] {
