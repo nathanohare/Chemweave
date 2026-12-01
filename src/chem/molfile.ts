@@ -342,6 +342,17 @@ export function shownValence(doc: Doc, id: number, label: string, z: number, cha
 }
 
 /**
+ * A reaction step's species as molfiles: `file`, the V2000 one an RXN file holds, and `engine`,
+ * the one the chemistry engine reads for its formula and SMILES. With `smiles` (Copy As ▸ Reaction
+ * SMILES) the engine's has the drawn and/or stereo groups too, so the SMILES keeps them as
+ * CXSMILES and a racemate isn't copied as one enantiomer.
+ */
+export function speciesMolfiles(doc: Doc, atomIds: Set<number>, title: string, opts: { species?: MolfileOptions['species']; maps?: boolean; smiles?: boolean }): { file: MolExport; engine: MolExport } {
+  const file = toMolfile(doc, atomIds, title, { species: opts.species, maps: opts.maps });
+  return { file, engine: opts.smiles ? toMolfile(doc, atomIds, title, { species: opts.species, maps: opts.maps, enhanced: true }) : file };
+}
+
+/**
  * The molfile every SMILES export makes (Copy as SMILES, the command line's and MCP server's
  * SMILES, a SMILES list): the engine's molfile with the atom-atom map numbers and the drawn and/or
  * stereo groups, so the SMILES keeps them ([CH3:1], and CXSMILES |&1:…| from the engine).

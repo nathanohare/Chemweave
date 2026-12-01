@@ -8,7 +8,8 @@ import { cleanRef, type RefType } from '../document/references';
 import { cleanLibRef, type LibCollection, type LibraryData, type LibReference } from './library';
 
 /** Read a web address's text (the desktop app reads it itself; a browser where the site allows it). */
-export type WebGet = (url: string) => Promise<string>;
+/** Read an address as text, with these request headers (an API key goes in one, never in the address). */
+export type WebGet = (url: string, headers?: Record<string, string>) => Promise<string>;
 
 type Json = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
@@ -141,16 +142,24 @@ export function zoteroCollections(list: Json[], now = Date.now()): LibCollection
   });
 }
 
+/** A message with the key taken out wherever it shows (as typed or as it is written in an address). */
+function hideKey(text: string, key: string): string {
+  const k = key.trim();
+  if (!k) return text;
+  return text.split(k).join('…').split(encodeURIComponent(k)).join('…');
+}
+
 /** Read every page of a Zotero list (it gives at most 100 at a time). */
 async function zoteroAll(base: string, link: ZoteroLink, query: string, get: WebGet): Promise<Json[]> {
   const out: Json[] = [];
   for (let start = 0; start < 100000; start += 100) {
-    const url = `${ZOTERO_API}/${link.library}/${base}?format=json&limit=100&start=${start}&key=${encodeURIComponent(link.key)}${query}`;
+    // (the key goes in Zotero's own header, so it is never part of an address shown in a message or kept in a log)
+    const url = `${ZOTERO_API}/${link.library}/${base}?format=json&limit=100&start=${start}${query}`;
     let page: unknown;
     try {
-      page = JSON.parse(await get(url));
+      page = JSON.parse(await get(url, { 'Zotero-API-Key': link.key }));
     } catch (e) {
-      const why = e instanceof Error ? e.message : String(e);
+      const why = hideKey(e instanceof Error ? e.message : String(e), link.key);
       throw new Error(/\b40[13]\b/.test(why) ? 'Zotero refused the key: check it at zotero.org/settings/keys (it needs "Allow library access") and the library number.' : `Could not reach Zotero: ${why}`);
     }
     const items = arr(page) as Json[];

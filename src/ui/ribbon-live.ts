@@ -6,7 +6,7 @@
 // tabs offers Reset to Default, Export and Import of the layout, the full Customize window, and
 // Done. The changes are the same RibbonPrefs the Customize window makes, kept with the settings.
 
-import { itemKey, parseRibbons, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
+import { buttonTip, ITEM_BUTTONS, itemKey, parseRibbons, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import type { Pickable } from './toolboxes';
 import { addInfo } from './info-tip';
 
@@ -160,7 +160,7 @@ export class RibbonLive {
       }
       x.textContent = off ? '+' : '×';
       x.title = off ? 'Show this group again' : 'Hide this group';
-      for (const b of g.querySelectorAll<HTMLElement>('button[data-cmd], button[data-sh], button[data-doc], button[data-own-cmd]')) {
+      for (const b of g.querySelectorAll<HTMLElement>(`${ITEM_BUTTONS}, button[data-own-cmd]`)) {
         if (b.closest('.rb-fly-menu, .rb-fold-btn') || !itemKey(b)) continue;
         b.draggable = true;
         b.classList.add('rb-live-item');
@@ -251,14 +251,14 @@ export class RibbonLive {
     for (const [key, g] of info.groups) {
       const seen = new Set<string>();
       const items: Pickable[] = [];
-      for (const b of g.el.querySelectorAll<HTMLElement>('button[data-cmd], button[data-sh], button[data-doc]')) {
+      for (const b of g.el.querySelectorAll<HTMLElement>(ITEM_BUTTONS)) {
         const k = itemKey(b);
         if (!k || seen.has(k) || b.closest('.rb-extra')) continue;
         seen.add(k);
         const t = b.cloneNode(true) as HTMLElement;
         t.querySelectorAll('.rb-icon, .rb-lead, svg, kbd').forEach((x) => x.remove());
         const words = t.textContent!.replace(/[▾…]/g, '').replace(/\s+/g, ' ').trim();
-        items.push({ key: k, label: words.length > 2 ? words : (b.title.split(/[.:;] /)[0] || words) });
+        items.push({ key: k, label: words.length > 2 ? words : (buttonTip(b).split(/[.:;] /)[0] || words) });
       }
       if (items.length) groups.push({ name: `${info.tabs.get(g.tab)?.name ?? ''} › ${g.name}`, items });
       void key;

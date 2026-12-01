@@ -10,7 +10,8 @@ import { askChoice } from './ask';
  * Ask about the stereo groups of `src` (a drawing, or the atoms of a structure about to be put in)
  * that `doc` already uses, if any. True when they are to be renumbered (Renumber, and also a window
  * closed without a choice: the groups then stay apart); false when nothing is shared or the person
- * keeps the numbers. The caller renumbers (renumberStereoGroups, renumberStereoAtoms).
+ * keeps the numbers. Renumbering is what insertDrawing and addMolfile do anyway; on false the
+ * caller passes them `keepGroups`.
  */
 export async function askStereoGroups(doc: Doc, src: Doc | Iterable<Atom>, what = 'pasted'): Promise<boolean> {
   const shared = sharedStereoGroups(doc, src);

@@ -3,7 +3,7 @@
 // that aren't read here, and the picture is ChemDraw's own, so a drawing of it here could only
 // come close.
 
-import { Doc, type Arrow, type Atom, type Caption, type Shape } from '../model';
+import { Doc, enhancedGroupsFor, type Arrow, type Atom, type Caption, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { extractDrawing } from './clipboard';
 import { bytesHash } from './ooxml';
@@ -50,7 +50,7 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec, renumber 
   const ids = new Map<number, number>(), bonds = new Map<number, number>();
   // (multicentre points after the atoms they stand for)
   const atoms = [...src.atoms.values()];
-  const groups = renumber ? enhancedGroupsFor(doc, atoms) : (_t: 'and' | 'or', g: number) => g;
+  const groups = renumber ? enhancedGroupsFor(doc, atoms.map((a) => a.enhStereo)) : (_t: 'and' | 'or', g: number) => g;
   for (const a of [...atoms.filter((x) => !x.multi), ...atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
     if (rest.multi) rest.multi = rest.multi.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);
@@ -113,37 +113,6 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec, renumber 
   return all;
 }
 
-/**
- * The enhanced stereo group numbers a drawing's atoms take when merged into `doc`: their own, but
- * a number `doc` already has for an AND or OR group goes to the next one free, so a group of the
- * drawing merged in never joins a group already there: centres with the same AND or OR number are
- * one group, whatever structure they are in (CTfile Formats, BIOVIA 2020, the V3000 collection
- * block's MDLV30/STERACn and MDLV30/STERELn), and two structures' &1 are two mixtures, not one.
- */
-function enhancedGroupsFor(doc: Doc | Iterable<Atom>, atoms: Atom[]): (type: 'and' | 'or', group: number) => number {
-  const existing = doc instanceof Doc ? doc.atoms.values() : doc;
-  const used = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of existing) { const g = stereoGroupOf(a); if (g) used[g.type].add(g.group); }
-  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
-  if (!used.and.size && !used.or.size) return (_t, g) => g;
-  // (the drawing's own numbers are taken too, so two of its groups never become one)
-  const taken = { and: new Set(used.and), or: new Set(used.or) };
-  for (const a of atoms) { const g = stereoGroupOf(a); if (g) taken[g.type].add(g.group); }
-  // (the search for a free number goes on from the last one found: thousands of groups stay quick)
-  const next = { and: 1, or: 1 };
-  return (type, group) => {
-    const m = map[type];
-    const g = Number(group);
-    if (!m.has(g)) {
-      let n = g;
-      if (used[type].has(g)) { for (n = next[type]; taken[type].has(n); n++); next[type] = n + 1; }
-      taken[type].add(n);
-      m.set(g, n);
-    }
-    return m.get(g)!;
-  };
-}
-
 /** An atom's AND or OR group (type and number as a number), or null for none, abs or a type we don't know. */
 function stereoGroupOf(a: Atom): { type: 'and' | 'or'; group: number } | null {
   const e = a.enhStereo;
@@ -153,33 +122,15 @@ function stereoGroupOf(a: Atom): { type: 'and' | 'or'; group: number } | null {
 /**
  * The AND and OR group labels (`&1`, `or2`) that drawing `src` (or these atoms) uses and `doc`
  * already uses too, AND groups first, each in number order: put in as they are, the two would be
- * one group. `except`: atoms of `doc` not counted (the ones just put in).
+ * one group (insertDrawing and addMolfile give them free numbers unless told to keep them).
  */
-export function sharedStereoGroups(doc: Doc, src: Doc | Iterable<Atom>, except?: Set<number>): string[] {
+export function sharedStereoGroups(doc: Doc, src: Doc | Iterable<Atom>): string[] {
   const key = (g: { type: 'and' | 'or'; group: number }) => `${g.type}:${g.group}`;
   const used = new Set<string>();
-  for (const a of doc.atoms.values()) { const g = stereoGroupOf(a); if (g && !except?.has(a.id)) used.add(key(g)); }
+  for (const a of doc.atoms.values()) { const g = stereoGroupOf(a); if (g) used.add(key(g)); }
   const out = new Map<string, { type: 'and' | 'or'; group: number }>();
   for (const a of src instanceof Doc ? src.atoms.values() : src) { const g = stereoGroupOf(a); if (g && used.has(key(g))) out.set(key(g), g); }
   return [...out.values()].sort((x, y) => (x.type === y.type ? x.group - y.group : x.type === 'and' ? -1 : 1)).map((g) => `${g.type === 'and' ? '&' : 'or'}${g.group}`);
-}
-
-/** Give drawing `src`'s AND and OR groups that `doc` already uses the next free numbers there (src is changed). */
-export function renumberStereoGroups(doc: Doc, src: Doc): void {
-  const atoms = [...src.atoms.values()];
-  const groups = enhancedGroupsFor(doc, atoms);
-  for (const a of atoms) { const g = stereoGroupOf(a); if (g) a.enhStereo = { ...a.enhStereo!, group: groups(g.type, g.group) }; }
-}
-
-/**
- * The same for atoms already put in `doc` (`ids`: a structure pasted as a molfile), against the rest
- * of it; within an edit, so it is undone with them.
- */
-export function renumberStereoAtoms(doc: Doc, ids: number[]): void {
-  const mine = new Set(ids);
-  const atoms = ids.map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a);
-  const groups = enhancedGroupsFor([...doc.atoms.values()].filter((a) => !mine.has(a.id)), atoms);
-  for (const a of atoms) { const g = stereoGroupOf(a); if (g) doc.updateAtom(a.id, { enhStereo: { ...a.enhStereo!, group: groups(g.type, g.group) } }); }
 }
 
 /** What each thing of a drawing merged into another became there, by kind (old id → new id). */

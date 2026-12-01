@@ -10,7 +10,7 @@ import type { StylePreset } from '../drawing-styles';
 import { addMolfile } from '../io/chem-formats';
 import type { ReadGraph } from './molscribe';
 import { inkBox, type Pixels } from './picture';
-import { addReadAt, parseSymbol, readBonds } from './to-drawing';
+import { addReadAt, readBonds, readPlaced } from './to-drawing';
 import { leftover, leftoverPng, partPixels, type StructureInk } from './leftover';
 import { withoutFrames } from './frames';
 import { captionsFrom, findArrows, marksOf, rubOut, textRuns, type FoundText, type Mark, type ReadLine } from './scheme-extras';
@@ -115,9 +115,15 @@ export function editableFromGraph(g: ReadGraph, p: Pixels, frame: ReadFrame, ptP
 /** A reading measured in its picture: the atoms moved onto their lines, and how it was drawn. */
 interface Measured { px: [number, number][]; bonds: MeasureBond[]; labelled: boolean[]; bondPx: number; lwPx: number | null; look: PictureLook }
 
+/** The atoms drawn with a label: all but a plain carbon, and a carbon whose written hydrogens are kept in a label ([CH] on two bonds), as addReadAt places them. */
+export function labelledAtoms(g: ReadGraph): boolean[] {
+  const { atoms, stated } = readPlaced(g);
+  return atoms.map((a, i) => a.z === undefined || a.z !== 6 || a.charge !== 0 || !!a.isotope || !!stated[i].label);
+}
+
 function measureGraph(g: ReadGraph, p: Pixels, frame: ReadFrame, ptPerPx: number, presets: StylePreset[]): Measured {
   const bonds: MeasureBond[] = readBonds(g).map(({ a, b, order, display }) => ({ a, b, order, display }));
-  const labelled = g.symbols.map((sym) => { const a = parseSymbol(sym); return a.z === undefined || a.z !== 6 || a.charge !== 0 || !!a.isotope; });
+  const labelled = labelledAtoms(g);
   const rough = g.coords.map(([x, y]) => [frame.x + x * frame.w, frame.y + y * frame.h] as [number, number]);
   // the reader's grid is 64 steps across: an atom may be up to half a step off
   const reach = Math.max(1.5, Math.max(frame.w, frame.h) / 64);

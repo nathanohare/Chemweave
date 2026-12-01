@@ -59,7 +59,7 @@ function landing(doc: Doc, t: Template, c: ChoiceLike): (number | null)[] {
 export function drawnSignature(t: Template, pl: Placement): string {
   const pts = templatePoints(t, pl);
   const tol = Math.max(1e-6, pl.scale * 0.05);
-  return pts.map((p, i) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''}`).sort().join(' ');
+  return pts.map((p, i) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''}`).sort().join(' ');
 }
 
 /**
@@ -89,9 +89,10 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike): string 
   const label = new Map<number | string, string>();
   for (const id of drawn) {
     const a = doc.atoms.get(id)!;
-    label.set(id, `${a.z}|${a.charge}|${a.label ?? ''}|${a.isotope}|${a.multi ? 'm' : ''}`);
+    label.set(id, `${a.z}|${a.charge}|${a.label ?? ''}|${a.isotope}|${a.radical ?? ''}|${a.multi ? 'm' : ''}`);
   }
-  t.atoms.forEach(([, , el, charge, lab], i) => { if (land[i] === null) label.set(`n${i}`, `${elementNumber(el) ?? 6}|${charge ?? 0}|${lab ?? ''}|0|`); });
+  // (a saved template's atom keeps its isotope and radical: a ¹³C makes another molecule)
+  t.atoms.forEach(([, , el, charge, lab, more], i) => { if (land[i] === null) label.set(`n${i}`, `${elementNumber(el) ?? 6}|${charge ?? 0}|${lab ?? ''}|${more?.iso ?? 0}|${more?.rad ?? ''}|`); });
   const key = (a: number | string, b: number | string) => (String(a) < String(b) ? `${a}~${b}` : `${b}~${a}`);
   const edges = new Map<string, [number | string, number | string, number]>();
   for (const id of drawn) {

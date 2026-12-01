@@ -220,6 +220,11 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
   };
 }
 
+/** A ring-fusion H drawn as a mark, in a mirror image that is the same molecule: toward you for away (H-Dot for H-Dash). */
+export function turnedHDot(h: 'dot' | 'dash'): 'dot' | 'dash' {
+  return h === 'dot' ? 'dash' : 'dot';
+}
+
 /** True when a structure could have a stereo label: a stereo bond, or a double bond with something on both ends. */
 export function mayHaveStereo(doc: Doc, atoms: Iterable<number>): boolean {
   for (const id of atoms) {

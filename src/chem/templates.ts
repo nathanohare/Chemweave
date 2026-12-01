@@ -15,8 +15,20 @@ import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { circleRing } from './aromatic';
 import { bondHapto } from './hapto';
 
-/** x, y, element, then charge and a text label (such as CH2OH) when there is one. */
-export type TemplateAtom = [number, number, string, number?, string?];
+/**
+ * x, y, element, then charge and a text label (such as CH2OH) when there is one, then the atom's
+ * isotope (mass number) and radical when it has either (a saved template keeps a ¹³C or a radical dot).
+ */
+export type TemplateAtom = [number, number, string, number?, string?, TemplateAtomMore?];
+/** An atom's isotope and radical, kept in a template. */
+export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet' }
+const RADICALS = ['singlet', 'doublet', 'triplet'] as const;
+/** A template atom's isotope and radical as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
+function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad'] } {
+  if (!m || typeof m !== 'object') return {};
+  const { iso, rad } = m as TemplateAtomMore;
+  return { ...(Number.isInteger(iso) && iso! > 0 ? { isotope: iso } : {}), ...(RADICALS.includes(rad as never) ? { radical: rad } : {}) };
+}
 /** The two atoms, the bond order, and how it is drawn when not plain. */
 export type TemplateBond = [number, number, number, BondDisplay?];
 
@@ -127,8 +139,11 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   const atoms: TemplateAtom[] = list.map((i) => {
     const a = doc.atoms.get(i)!;
     const t: TemplateAtom = [r3((a.x - cx) / L), r3((a.y - cy) / L), SYMBOLS[a.z] || 'C'];
-    if (a.charge || a.label) t.push(a.charge);
-    if (a.label) t.push(a.label);
+    const more: TemplateAtomMore = { ...(a.isotope ? { iso: a.isotope } : {}), ...(a.radical ? { rad: a.radical } : {}) };
+    const has = more.iso !== undefined || more.rad !== undefined;
+    if (a.charge || a.label || has) t.push(a.charge);
+    if (a.label || has) t.push(a.label ?? '');
+    if (has) t.push(more);
     return t;
   });
   const tb: TemplateBond[] = bonds.map((b) => {
@@ -279,7 +294,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   // molecule: its wedges are turned over below)
   const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale * (pl.mirror ? -1 : 1)) : undefined);
   for (const [id, d] of opts.atomDepth ?? []) if (doc.atoms.get(id)?.depth === undefined) doc.updateAtom(id, { depth: d });
-  t.atoms.forEach(([, , el, charge, label], i) => {
+  t.atoms.forEach(([, , el, charge, label, more], i) => {
     let id = opts.existing?.get(i);
     if (id === undefined && !opts.noMerge) {
       const hit = atomAt(doc, pts[i], tol, used);
@@ -291,7 +306,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       else if (depth && doc.atoms.get(id)!.depth === undefined) doc.updateAtom(id, { depth: depth[i] });
     } else {
       const z = elementNumber(el) ?? 6;
-      id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label } : {}), ...(depth ? { depth: depth[i] } : {}) }).id;
+      id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label } : {}), ...moreOf(more), ...(depth ? { depth: depth[i] } : {}) }).id;
     }
     used.add(id);
     ids.push(id);

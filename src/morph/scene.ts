@@ -274,7 +274,10 @@ function fragmentsOf(doc: Doc, ids: Set<number>): Map<number, string> {
 const ELEMENT = /^[A-Z][a-z]?$/;
 
 function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNode {
-  const info = r.atomInfo(doc, a);
+  // a charge drawn as a separate circled sign (⊕, a radical-ion sign) is shown on the label here:
+  // the animation draws no symbols, and the charge would otherwise vanish
+  const circled = !!a.hideCharge && !!a.charge;
+  const info = circled ? r.atomLayout(doc, { ...a, hideCharge: undefined }) : r.atomInfo(doc, a);
   const color = hexRgb(a.color);
   let label: MLabel | null = null;
   let charge: MCharge | null = null;
@@ -294,7 +297,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const head = spec?.tokens[0]?.text ?? '';
     label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, color };
     if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color };
-  } else if (a.charge && !a.hideCharge) {
+  } else if (a.charge) {
     // a charge beside a bare carbon, placed as the renderer places it
     let sx = 0, sy = 0;
     for (const n of doc.neighbors(a.id)) { const l = Math.hypot(n.x - a.x, n.y - a.y) || 1; sx += (n.x - a.x) / l; sy += (n.y - a.y) / l; }

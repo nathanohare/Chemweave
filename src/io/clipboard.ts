@@ -22,7 +22,7 @@ import { freshGroups } from '../editor/groups';
 import { frameMembers } from '../editor/frames';
 import { pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Doc, applyBase, type MorphStep, type TableData } from '../model';
+import { Doc, applyBase, enhancedGroupsFor, type MorphStep, type TableData } from '../model';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { readCdxml } from './cdxml';
@@ -202,7 +202,7 @@ export function soleTable(doc: Doc): TableData | null {
  * Add everything in `src` to `doc` as one undoable step, centred on `center`, and return the
  * new things (to select them).
  */
-export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'): Selection {
+export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', keepGroups = false): Selection {
   const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
   const b = src.bounds();
   if (!b) return sel;
@@ -212,8 +212,13 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'):
   doc.edit(label, () => {
     // (multicentre points after the atoms they stand for, so they can point at the new ones)
     const atoms = [...src.atoms.values()];
+    // an AND or OR group numbered as one the drawing has already goes to a free number: a pasted
+    // copy of a racemate drawn &1 is a mixture of its own, not one with the &1 already there
+    // (`keepGroups`: the person chose to keep the numbers, askStereoGroups)
+    const groups = keepGroups ? (_t: 'and' | 'or', g: number) => g : enhancedGroupsFor(doc, atoms.map((a) => a.enhStereo));
     for (const a of [...atoms.filter((x) => !x.multi), ...atoms.filter((x) => x.multi)]) {
       const { id, ...rest } = structuredClone(a);
+      if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo = { ...rest.enhStereo, group: groups(rest.enhStereo.type, rest.enhStereo.group ?? 1) };
       if (rest.multi) {
         rest.multi = rest.multi.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);
         if (rest.multi.length < 2) continue;
@@ -471,11 +476,11 @@ export function setPasteFallback(d: Doc, get: () => Promise<Doc | null>): void {
  * drawing read from our whole-drawing format, the CDXML copied beside it is pasted instead
  * (`prepare` fits it first), with a note. The error when nothing could be pasted.
  */
-export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void): Promise<{ sel: Selection; note?: string } | { error: string }> {
+export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void, keepGroups = false): Promise<{ sel: Selection; note?: string } | { error: string }> {
   const put = (d: Doc): Selection => {
     doc.begin('Paste');
     try {
-      const sel = insertDrawing(doc, d, at());
+      const sel = insertDrawing(doc, d, at(), 'Paste', keepGroups);
       after?.(sel);
       doc.commit();
       return sel;
