@@ -1379,6 +1379,8 @@ function absFlag(m: FMol): boolean {
 // ---------------------------------------------------------------- drawing → scene
 
 /** What a format with no multicentre bond says of the hapto and variable attachment bonds left out. */
+/** The note for quadruple bonds, which molfiles (and so these files) can't hold. */
+const quadrupleNote = (n: number | undefined) => (n ? ['quadruple bonds written as single bonds (the file has no quadruple bond)'] : []);
 const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment bonds left out, a hapto complex written as ions (Cp⁻, Fe²⁺) instead (the format has no multicenter bond)'] : []);
 
 /**
@@ -1386,8 +1388,8 @@ const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment
  * Hapto and variable attachment bonds are kept (as molfile multicentre bonds) only with
  * `multicentres`; otherwise left out (a hapto complex then in the engine's ionic form) and counted in `multicentreLeft`.
  */
-export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number } {
-  let multicentreLeft = 0;
+export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number } {
+  let multicentreLeft = 0, quadrupleLeft = 0;
   const multicentres = !!o.multicentres;
   const scene: FScene = { mols: [], arrows: [], pluses: [], texts: [], unit: 1 };
   const unknown = new Set<string>();
@@ -1435,6 +1437,7 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
     const ex = toMolfile(doc, it.atoms, '', { maps: true, files: true, v3000: true, flagOwners: owners, multicentres });
     for (const u of ex.unknownLabels) unknown.add(u);
     multicentreLeft += ex.multicentreLeft ?? 0;
+    quadrupleLeft += ex.quadrupleAsSingle ?? 0;
     const mol = readMolfile(ex.molblock, { keepSup: true });
     if (!mol || !mol.atoms.length) continue;
     const role = roleOf.get(it.ref);
@@ -1456,7 +1459,7 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
     if (it.plus) scene.pluses.push({ x: cx, y: cy });
     else scene.texts.push({ x: cx, y: cy, text: plainText(c.runs).trim() });
   }
-  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft };
+  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft };
 }
 
 /** What a CML or Marvin file can't hold of these molecules, said as notes (review F547). */
@@ -1550,15 +1553,15 @@ export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions
 /** A drawing as a molfile: all its structures (and text read as chemistry) in one. */
 export function writeMolFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
   const ex = molfileToSave(doc, [...doc.atoms.keys()], name, o);
-  return { text: ex.molblock, unknown: ex.unknownLabels, notes: v3000Note(ex.v3000Because) };
+  return { text: ex.molblock, unknown: ex.unknownLabels, notes: [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle)] };
 }
 
 /** A drawing as an SD file: each structure a record of its own (a record V2000 can't hold written as V3000). */
 export function writeSdfFile(doc: Doc, o: CtabOptions = {}): WrittenChem {
-  const { scene, unknown } = docToScene(doc, { multicentres: true });
+  const { scene, unknown, quadrupleLeft } = docToScene(doc, { multicentres: true });
   const recs = scene.mols.map((m, i) => molblockOf([m], m.name ?? `Structure ${i + 1}`, o.v3000));
   const because = [...new Set(recs.map((r) => r.because).filter((b): b is string => !!b))].join('; ');
-  return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : [] };
+  return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: [...(because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : []), ...quadrupleNote(quadrupleLeft)] };
 }
 
 /**
@@ -1569,7 +1572,7 @@ const RXN_PROGRAM_LINE = '      Chemweave';
 
 /** A drawing's first reaction step as an RXN file; throws when there is none. */
 export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
-  const { scene, unknown, step } = docToScene(doc, { multicentres: true });
+  const { scene, unknown, step, quadrupleLeft } = docToScene(doc, { multicentres: true });
   if (!step) throw new Error('There is no reaction to save as RXN: draw the starting materials, an arrow and the products.');
   const of = (role: FRole) => scene.mols.filter((m) => m.role === role);
   const r = of('reactant'), p = of('product'), a = of('agent');
@@ -1580,10 +1583,11 @@ export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
     const block = (tag: string, ms: FMol[]) => ms.length ? [`M  V30 BEGIN ${tag}`, ...ms.flatMap((m) => v3000Ctab(...ctabOf([m]))), `M  V30 END ${tag}`] : [];
     const text = [`$RXN V3000`, name, RXN_PROGRAM_LINE, '', `M  V30 COUNTS ${r.length} ${p.length}${a.length ? ` ${a.length}` : ''}`,
       ...block('REACTANT', r), ...block('PRODUCT', p), ...block('AGENT', a), 'M  END', ''].join('\n');
-    return { text, unknown, notes: v3000Note(because) };
+    return { text, unknown, notes: [...v3000Note(because), ...quadrupleNote(quadrupleLeft)] };
   }
   const text = `$RXN\n${name}\n${RXN_PROGRAM_LINE}\n\n${i3(r.length)}${i3(p.length)}${a.length ? i3(a.length) : ''}\n` + [...r, ...p, ...a].map((m) => '$MOL\n' + molblockOf([m], m.name ?? '').text).join('');
-  return { text, unknown };
+  const notes = quadrupleNote(quadrupleLeft);
+  return { text, unknown, ...(notes.length ? { notes } : {}) };
 }
 
 /** Scales a bond-length-1 scene to a format's bond length (and flips y for y-down formats). */
@@ -1723,7 +1727,7 @@ export function writeMrvFile(doc: Doc): WrittenChem {
     out.push(`  <MTextBox id="o${oid++}" fontScale="10.0" halign="CENTER" valign="TOP" autoSize="true"><Field name="text"><![CDATA[${t.text.replace(/]]>/g, ']]]]><![CDATA[>')}]]></Field><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y - h / 2)}"/><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y - h / 2)}"/></MTextBox>`);
   }
   out.push('</MDocument>', '</cml>');
-  const notes = [...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft)];
+  const notes = [...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft)];
   return { text: out.join('\n') + '\n', unknown: got.unknown, ...(notes.length ? { notes } : {}) };
 }
 
@@ -1764,7 +1768,7 @@ export function writeCmlFile(doc: Doc): WrittenChem {
   for (const m of scene.mols.filter((q) => !q.role || !got.step)) out.push(molXml(m, '  '));
   out.push('</cml>');
   const maps = scene.mols.reduce((t, m) => t + m.atoms.filter((a) => a.map).length, 0);
-  return { text: out.join('\n') + '\n', unknown: got.unknown, notes: [...(maps > linked ? ['atom-atom map numbers outside the reaction, or with no partner on the other side, left out (CML keeps a map only as a link from a starting material atom to a product atom)'] : []), ...bondNotes(scene.mols, false), ...multicentreNote(got.multicentreLeft)] };
+  return { text: out.join('\n') + '\n', unknown: got.unknown, notes: [...(maps > linked ? ['atom-atom map numbers outside the reaction, or with no partner on the other side, left out (CML keeps a map only as a link from a starting material atom to a product atom)'] : []), ...bondNotes(scene.mols, false), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft)] };
 }
 
 /**
@@ -1811,7 +1815,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
     const x1 = +fx(t.x - w / 2), y1 = +fx(t.y + h / 2), x2 = +fx(t.x + w / 2), y2 = +fx(t.y - h / 2);
     nodes.push({ type: 'text', data: { content, position: { x: x1, y: y1, z: 0 }, pos: [{ x: x1, y: y1, z: 0 }, { x: x1, y: y2, z: 0 }, { x: x2, y: y2, z: 0 }, { x: x2, y: y1, z: 0 }] } });
   }
-  const notes = multicentreNote(got.multicentreLeft);
+  const notes = [...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft)];
   return { text: JSON.stringify({ root: { nodes }, ...out }, null, 2) + '\n', unknown: got.unknown, ...(notes.length ? { notes } : {}) };
 }
 
@@ -1836,5 +1840,5 @@ export function writeChemDoodleJson(doc: Doc): WrittenChem & { leftOut: number }
   const singlet = scene.mols.some((m) => m.atoms.some((a) => a.rad === 1));
   return { text: JSON.stringify(j) + '\n', unknown: got.unknown, leftOut: scene.texts.length + scene.pluses.length, notes: [...(maps ? ['atom-atom map numbers left out (ChemDoodle JSON has no place for them)'] : []),
     ...(singlet ? ['singlet radicals written as two radical electrons (ChemDoodle JSON has no singlet; they open again as triplets)'] : []), ...(scene.mols.some((m) => m.bonds.some((b) => b.hbond)) ? ['hydrogen bonds written as single bonds (ChemDoodle JSON has no hydrogen bond)'] : []),
-    ...multicentreNote(got.multicentreLeft)] };
+    ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft)] };
 }

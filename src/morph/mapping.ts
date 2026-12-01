@@ -194,6 +194,9 @@ export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>):
     if (kekule?.has(ka)) continue;
     const a = A.bonds.get(ka), b = B.bonds.get(kb);
     if (!a || !b || !Number.isInteger(a.order) || !Number.isInteger(b.order)) continue;
+    // (an aromatic bond, dashed or in a circle ring, is no whole count of pairs: a Kekulé ring
+    // drawn again as aromatic makes and breaks no π bond)
+    if (a.aromatic || b.aromatic || a.delocal || b.delocal) continue;
     for (let i = b.order; i < a.order; i++) piLost.push([a.b, a.e]);
     for (let i = a.order; i < b.order; i++) piGained.push([b.b, b.e]);
   }

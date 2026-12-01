@@ -700,7 +700,7 @@ export class TextEditing {
     for (const [k, r] of this.t.runs.entries()) {
       const italic = !!r.italic;
       if (r.sub || r.sup) for (let i = 0; i < r.text.length; i++) looks.push({ pos: r.sub ? 'sub' : 'sup', italic });
-      else if (r.formula) for (const p of rt.formulaRunParts(this.t.runs, k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic });
+      else if (r.formula) for (const p of rt.formulaRunParts(this.t.runs, k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
       else for (let i = 0; i < r.text.length; i++) looks.push({ pos: 'base', italic });
     }
     this.lookCache = { t: this.t, looks };

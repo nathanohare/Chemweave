@@ -1,0 +1,8 @@
+Fixed: SI Project: Import SI now fills the HRMS, IR and enantiomeric excess of a compound page that only holds the program's own choices (ESI, [M+H]+, ATR, HPLC), instead of reporting them as kept.
+Fixed: SI Project: typing in the Live Preview of a long field with a great deal of formatting puts the text where it was typed instead of putting it near the start of the formatting. Where the change can't be placed for certain, it is refused rather than misplaced.
+Fixed: Document: No Markup and Original no longer show, print or export a table that the view leaves out, in the body or in headers and footers, so a table changed by Compare appears once, not twice. Tracked changes in header and footer text now show in each view as they do in the body.
+Fixed: Document: the chemistry check no longer offers to turn an atom count into a charge in a formula that is already formatted, such as C₁₂H₂₅⁻.
+Fixed: Spreadsheet: refreshing a query, or Refresh All, while switching to another workbook no longer writes the results into the workbook now showing.
+Fixed: Slides: Presenter View no longer stops responding when a slide with a set time is the last slide.
+Fixed: Canvas: a single Cl, Br, F or I in a label now bonds to the atom before it, and the groups after it bond to that atom too: ClPPh2, ClNH2 and ClOH bond to the P, N or O, and CH2ClCH3, NClMe, CHClBr and CH2ClOH no longer chain through the halogen. Labels already drawn this way read differently when opened.
+Fixed: Spreadsheet: deleting, loading or making a query while switching to another workbook no longer acts on the workbook now showing.

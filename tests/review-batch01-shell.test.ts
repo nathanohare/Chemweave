@@ -408,12 +408,12 @@ describe('F335: changing Outline the Rest of a Group redraws', () => {
 describe('F336: a descriptor text box whose structure can\'t be weighed is not sent again and again', () => {
   it('the structure tried is remembered and skipped until it changes', () => {
     const b = body('refreshDescriptors', 'async function refreshDescriptors(');
-    expect(b.indexOf('if (descriptorFailed.get(drawing)?.get(c.id) === sig) continue;')).toBeLessThan(b.indexOf('await weighed(atoms)'));
+    expect(b.indexOf('if (descriptorFailed.get(drawing)?.get(c.id) === sig) continue;')).toBeLessThan(b.indexOf('await weighed(atoms, groups)'));
     // (only what the engine answered it can't weigh: not loaded yet, or stopped, is asked again)
     expect(b).toMatch(/if \(!r\) \{\n.*\n\s*if \(!refused\) continue;\n\s*const tried = descriptorFailed\.get\(drawing\)/);
     const w = body('weighed', 'async function weighed(');
     expect(w).toContain("if (!chem.ready || !atoms.size) return { r: null, refused: false };");
-    expect(w).toContain('{ r: null, refused: !!r }');
+    expect(w).toContain('{ r: null, refused: !!r, ex }');
   });
 });
 

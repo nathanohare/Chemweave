@@ -80,7 +80,7 @@ export const CYCLE_PRESETS: CyclePreset[] = [
   {
     id: 'heck', name: 'Mizoroki–Heck reaction', group: 'classic', blurb: 'Neutral pathway: alkene binding, migratory insertion, β-hydride elimination, base.',
     spec: { loops: [{
-      stations: ['Pd^0L_2', 'ArPd^{II}XL_2', 'ArPd^{II}XL(alkene)', 'RCH(Ar)CH_2Pd^{II}XL', 'HPd^{II}XL_2'],
+      stations: ['Pd^0L_2', 'ArPd^{II}XL_2', 'ArPd^{II}XL(alkene)', 'ArCH_2CH(R)Pd^{II}XL', 'HPd^{II}XL_2'],
       steps: [OA(), st('—', 'alkene coordination', 'RCH=CH_2', 'L'), st('MI', 'migratory insertion'), st('β-H', 'β-hydride elimination', 'L', 'ArCH=CHR'), st('—', 'base', 'base', 'base·HX')],
     }] },
   },
@@ -129,7 +129,7 @@ export const CYCLE_PRESETS: CyclePreset[] = [
       loops: [
         {
           stations: ['PdCl_4^{2−}', '[PdCl_3(C_2H_4)]^−', 'PdCl_2(H_2O)(C_2H_4)', '[PdCl_2(CH_2CH_2OH)]^−', 'Pd^0'],
-          steps: [st('—', 'alkene coordination', 'C_2H_4', 'Cl^−'), st('—', 'ligand exchange', 'H_2O', 'Cl^−'), st('—', 'hydroxypalladation', 'H_2O', 'H_3O^+'), st('β-H', 'β-hydride elimination', '', 'CH_3CHO, HCl, Cl^−'), st('—', 'reoxidation', '', '')],
+          steps: [st('—', 'alkene coordination', 'C_2H_4', 'Cl^−'), st('—', 'ligand exchange', 'H_2O', 'Cl^−'), st('—', 'hydroxypalladation', 'H_2O', 'H_3O^+'), st('β-H', 'β-hydride elimination', '', 'CH_3CHO, HCl, Cl^−'), st('—', 'reoxidation', '2 Cl^−', '')],
           middle: 'Pd',
         },
         { stations: ['2 CuCl_2', '2 CuCl'], steps: [st('—', 'reoxidation'), st('—', 'air oxidation', '½ O_2, 2 HCl', 'H_2O')], middle: 'Cu' },

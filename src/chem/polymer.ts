@@ -3,7 +3,7 @@
 // times, ChemDraw's "Multiple Group"). Which atoms are inside and which bonds cross the brackets
 // are worked out from where things are drawn, so moving atoms in or out changes the unit.
 
-import type { Doc, Shape, Bond } from '../model';
+import { Doc, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul } from '../geom';
 
@@ -117,4 +117,125 @@ export function repeatLabelPlace(s: Shape, size: number, width: number): Vec {
   const out = { x: -lip.x, y: -lip.y };
   const x = low.x + out.x * size * 0.3 - (out.x < -0.5 ? width : 0);
   return { x, y: low.y + size * 0.31 };
+}
+
+/** The most atoms a structure with numbered repeat groups is drawn out to (a bracket labelled 5000 is weighed by counting instead). */
+export const REPEAT_ATOM_CAP = 2000;
+
+export interface RepeatExpansion {
+  /** The structure with its numbered repeat groups drawn out: a group labelled 3 is three units. */
+  doc: Doc;
+  /** The atoms of that structure in the new doc. */
+  ids: number[];
+  /** The atoms made for the extra units: they are not in the drawing. */
+  copies: Set<number>;
+  /** The repeat groups of the structure that were not drawn out (a polymer's n, a count too big or a group that has no one way to repeat). */
+  left: RepeatGroup[];
+  /**
+   * Bonds of the drawing that join other atoms in the new doc: a chain's far crossing bond goes
+   * from the last unit, so a bracket beside it (a polymer's n) is cut there, not at the atoms
+   * it joined in the drawing. By the drawing's bond id, the two atoms it now joins.
+   */
+  moved: Map<number, [number, number]>;
+}
+
+/**
+ * A structure with each numbered repeat group (a Multiple Group, labelled 3) drawn out in full, so
+ * that the molecule is the one the label says and every property of it (formula, mass, SMILES,
+ * name, CAS number, NMR) is of that one molecule. A group with two bonds crossing its brackets is
+ * a chain, the units joined end to end with the structure's two outside bonds at the ends; one
+ * with one crossing bond is that many copies on the same outside atom (the CH3 of C(CH3)3). A
+ * group with any other number of crossing bonds, a unit with a hapto point in it, or too many
+ * atoms is left as it is (listed in "left"), as is a polymer (a letter). Null when no group was
+ * drawn out. The drawing itself is not changed.
+ */
+export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): RepeatExpansion | null {
+  const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id)));
+  const mine = groups.filter((g) => g.inner.some((id) => ids.has(id)));
+  const todo: RepeatGroup[] = [];
+  const left: RepeatGroup[] = mine.filter((g) => g.count === null);
+  const used = new Set<number>();
+  const taken = new Set<number>();
+  let size = ids.size;
+  for (const g of mine.filter((x) => x.count !== null)) {
+    // (a count of 1 is the structure as drawn)
+    if (g.count === 1) continue;
+    const n = g.count!;
+    const ok = (g.crossing.length === 1 || g.crossing.length === 2)
+      && g.inner.every((id) => ids.has(id) && !taken.has(id) && !doc.atoms.get(id)!.multi)
+      && g.crossing.every((c) => !used.has(c.bond) && ids.has(doc.bonds.get(c.bond)!.a1) && ids.has(doc.bonds.get(c.bond)!.a2))
+      && size + (n - 1) * g.inner.length <= REPEAT_ATOM_CAP;
+    if (!ok) { left.push(g); continue; }
+    size += (n - 1) * g.inner.length;
+    g.inner.forEach((id) => taken.add(id));
+    g.crossing.forEach((c) => used.add(c.bond));
+    todo.push(g);
+  }
+  if (!todo.length) return null;
+  const tmp = new Doc();
+  tmp.style = doc.style;
+  const copies = new Set<number>();
+  const moved = new Map<number, [number, number]>();
+  // what ties an atom to one place in the drawing is not carried to a copy of it
+  const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
+  tmp.edit('expand', () => {
+    const order = [...ids].sort((p, q) => Number(!!doc.atoms.get(p)!.multi) - Number(!!doc.atoms.get(q)!.multi));
+    for (const id of order) {
+      const { x, y, z, ...rest } = doc.atoms.get(id)!;
+      tmp.addAtom(x, y, z, { ...rest, id });
+    }
+    const seen = new Set<number>();
+    for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
+      if (seen.has(bid)) continue;
+      seen.add(bid);
+      const b = doc.bonds.get(bid)!;
+      if (!ids.has(b.a1) || !ids.has(b.a2)) continue;
+      const { a1, a2, order: o, display, ...rest } = b;
+      tmp.addBond(a1, a2, o, display, rest);
+    }
+    for (const g of todo) {
+      const inner = new Set(g.inner);
+      const internal = [...new Set(g.inner.flatMap((id) => [...(doc.adj.get(id) ?? [])]))].map((bid) => doc.bonds.get(bid)!).filter((b) => inner.has(b.a1) && inner.has(b.a2));
+      // the units are laid out one period apart (the way between the brackets), so none sit on another
+      const mid = (s: [Vec, Vec]) => ({ x: (s[0].x + s[1].x) / 2, y: (s[0].y + s[1].y) / 2 });
+      const m0 = mid(g.spines[0]), m1 = mid(g.spines[1]);
+      const step = g.other === g.label ? { x: 0, y: 0 } : { x: m1.x - m0.x, y: m1.y - m0.y };
+      const chain = g.crossing.length === 2;
+      // the end that joins the one before (on the first bracket's side) and the end that joins the next
+      const [left0, right0] = chain ? (g.crossing[0].spine <= g.crossing[1].spine ? [g.crossing[0], g.crossing[1]] : [g.crossing[1], g.crossing[0]]) : [g.crossing[0], g.crossing[0]];
+      const unit: Map<number, number>[] = [new Map(g.inner.map((id) => [id, id]))];
+      for (let k = 1; k < g.count!; k++) {
+        const map = new Map<number, number>();
+        for (const id of g.inner) {
+          const { x, y, z, id: _id, ...rest } = doc.atoms.get(id)!;
+          for (const f of OWN) delete (rest as Record<string, unknown>)[f];
+          const a = tmp.addAtom(x + step.x * k, y + step.y * k, z, rest);
+          map.set(id, a.id);
+          copies.add(a.id);
+        }
+        for (const b of internal) {
+          const { id: _id, a1, a2, order: o, display, ...rest } = b;
+          tmp.addBond(map.get(a1)!, map.get(a2)!, o, display, rest);
+        }
+        unit.push(map);
+      }
+      const bondOf = (c: RepeatGroup['crossing'][number]) => doc.bonds.get(c.bond)!;
+      // the same bond as drawn, from an atom of the unit to the atom outside (or the next unit): the inner end where it was
+      const join = (c: RepeatGroup['crossing'][number], from: number, to: number) => {
+        const { id: _id, a1, a2: _a2, order: o, display, ...rest } = bondOf(c);
+        if (a1 === c.inner) tmp.addBond(from, to, o, display, rest); else tmp.addBond(to, from, o, display, rest);
+      };
+      const outer = (c: RepeatGroup['crossing'][number]) => { const b = bondOf(c); return b.a1 === c.inner ? b.a2 : b.a1; };
+      if (chain) {
+        // the outside bond at the far end moves to the last unit, and each unit joins the next
+        tmp.removeBond(right0.bond);
+        join(right0, unit[unit.length - 1].get(right0.inner)!, outer(right0));
+        moved.set(right0.bond, [unit[unit.length - 1].get(right0.inner)!, outer(right0)]);
+        for (let k = 1; k < unit.length; k++) join(right0, unit[k - 1].get(right0.inner)!, unit[k].get(left0.inner)!);
+      } else {
+        for (let k = 1; k < unit.length; k++) join(g.crossing[0], unit[k].get(g.crossing[0].inner)!, outer(g.crossing[0]));
+      }
+    }
+  });
+  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved };
 }

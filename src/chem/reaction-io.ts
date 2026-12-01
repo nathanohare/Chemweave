@@ -176,6 +176,7 @@ export function parseRxn(text: string): ReactionParts<string> | null {
     mols.push(lines.slice(start, i + 1).join('\n') + '\n');
     i++;
   }
-  if (mols.length < nr + np) return null;
+  // (every species the counts line names, agents too: a file cut short is not read as a smaller reaction)
+  if (mols.length < nr + np + na) return null;
   return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np, nr + np + na) };
 }

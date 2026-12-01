@@ -89,8 +89,12 @@ describe('losing nothing across an await', () => {
     expect(d.indexOf('here.left()')).toBeLessThan(d.indexOf('descriptorName('));
     const a = fn('async function runAnalysis(');
     expect(a).toContain('const stale = () =>');
-    expect(a.indexOf('if (stale()) return;')).toBeLessThan(a.indexOf('const at = index.get(g.inner[0])'));
-    expect(a).not.toContain('doc.bonds.get(c.bond)!');
+    // (the repeat loop now lives in withUnits, which runAnalysis gives its stale test)
+    expect(a).toContain('await withUnits(exports[i], res.results[i], stale)');
+    const u = fn('async function withUnits(');
+    expect(u.indexOf('if (stale()) return null;')).toBeGreaterThan(u.indexOf('await chem.fragments'));
+    expect(u.indexOf('if (stale()) return null;')).toBeLessThan(u.indexOf('const at = index.get(g.inner[0])'));
+    expect(u).not.toContain('doc.bonds.get(c.bond)!');
     const f = fn('async function fragmentAt(');
     expect(f.indexOf('!doc.atoms.has(id)')).toBeGreaterThan(f.indexOf('await chem.fragments'));
     expect(f.indexOf('!doc.atoms.has(id)')).toBeLessThan(f.indexOf('const all = [...frag]'));

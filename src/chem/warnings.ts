@@ -10,7 +10,7 @@ import { metalCarbonyl } from './hapto';
 import { aromaticBondInRing } from './aromatic';
 import { stereoDisagrees } from './stereo';
 import { SYMBOLS, elementNumber, maxValence, minValence, valenceOfBonds } from './elements';
-import { bracketsUnbalanced, labelDonates, labelGraph, labelOverValent, tokenize } from './labels';
+import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelOverValent, tokenize } from './labels';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -99,19 +99,22 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
   const z = a.label ? 6 : a.z;
   const bonds = valenceOfBonds(orders, z);
   // a label giving a metal a lone pair or π-bond (PPh3, NH3, COD) takes no valence from it
-  const ext = a.label && toMetal && labelDonates(a.label, Math.max(0, bonds - toMetal)) ? Math.max(0, bonds - toMetal) : bonds;
+  // (a contracted label stands for the group it keeps, whatever its text says)
+  const own = a.group ? atomLabelGraph(a, 0) : undefined;
+  const ext = a.label && toMetal && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
   if (a.label) {
-    if (bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
-    else if (!labelGraph(a.label, ext)) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
+    if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
+    else if (!atomLabelGraph(a, ext)) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
       // (a bridging OMe or Cl may go past its valence by its bonds to metals)
-      const over = metal ? [] : labelOverValent(a.label, ext, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal);
+      // (a contracted group's valence was checked as drawn before it was contracted)
+      const over = metal || a.group ? [] : labelOverValent(a.label, ext, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal);
       if (over.length) {
         const o = over[0];
         const charge = maxValence(o.z, a.charge) === o.max ? a.charge : 0;
         out.push(tooManyText(`${SYMBOLS[o.z] ?? '?'} in “${a.label}”`, o.z, charge, o.used, o.max));
-      } else if (!a.asTyped) {
+      } else if (!a.asTyped && !a.group) {
         // (typed on its own, N or NH2 is that atom or radical as written)
         const few = tooFewBonds(a, orders);
         if (few) out.push(few);
