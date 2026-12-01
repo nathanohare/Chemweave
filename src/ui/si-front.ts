@@ -1,12 +1,13 @@
 // An SI project's front matter (SPEC §13k.4), on the project's own page: the cover page (its
-// heading, the title, authors with their affiliations and who is corresponding, the
-// affiliations, the space between them and an extra text), the table of contents (its title and
-// how much it lists) and the General Information text with its heading. Kept in project.json
+// heading, the title, authors with the marks of their notes and who is corresponding, the
+// author notes (affiliations or notes such as "contributed equally") and an extra text; its
+// spacing is on the ribbon's Cover Page tab), the table of contents (its title and what it
+// lists) and the text block (General Information unless its heading is changed). Kept in project.json
 // and front/*.txt as SI Assistant keeps them.
 
 import type { Json, SiProject } from '../si/project';
 import { COVER_HEADINGS } from '../si/compile-doc';
-import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_KEYS, TOC_LIST_LABELS, coverGaps, storeCoverGaps, storeTocLists, tocLists } from '../si/front-layout';
+import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, textBlockName, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
 import { SiRichBox } from './si-rich';
 import { frontSrc } from '../si/source-map';
 import { addInfo } from './info-tip';
@@ -18,7 +19,7 @@ export interface SiFrontHost {
   mentionable(): { id: string; label: string; text: string }[];
   /** Saved: the tab's name follows the title. */
   titleChanged(): void;
-  /** Draw the page again (an author or affiliation added, moved or taken off). */
+  /** Draw the page again (an author or author note added, moved or taken off). */
   redraw(): void;
 }
 
@@ -35,6 +36,8 @@ const rows = (v: unknown): Json[] => (Array.isArray(v) ? v.filter((x): x is Json
 export class SiFrontPage {
   readonly el = el('div', 'si-front');
   readonly boxes: SiRichBox[] = [];
+  /** The cover page's spacing boxes, shown in the ribbon's Cover Page tab (SiMode puts them there). */
+  readonly coverSpacing = el('div', 'rb-row si-cover-spacing');
 
   constructor(private host: SiFrontHost) { this.build(); }
 
@@ -97,6 +100,7 @@ export class SiFrontPage {
     i.max = '400';
     i.step = '1';
     i.value = String(value);
+    i.disabled = this.p.readOnly;
     i.setAttribute('aria-label', `${label} (points)`);
     let last = i.value;
     let timer = 0;
@@ -118,10 +122,9 @@ export class SiFrontPage {
   }
 
   /** "+ Add Author" under a list (the same as Insert ▸ Author). */
-  private addButton(text: string, title: string, act: () => void): HTMLButtonElement {
+  private addButton(text: string, act: () => void): HTMLButtonElement {
     const b = el('button', 'si-link si-front-add', `+ ${text}`);
     b.type = 'button';
-    b.title = title;
     b.disabled = this.p.readOnly;
     b.addEventListener('click', act);
     return b;
@@ -138,11 +141,9 @@ export class SiFrontPage {
 
   private build(): void {
     const p = this.p;
-    // ---- the cover page
-    const cover = el('div', 'si-card');
-    const ch = el('h3', 'si-sub', 'Cover page');
-    addInfo(ch, 'The first page of the compiled SI: its heading, the title, the authors (with their affiliations’ letters, and * for the corresponding authors, whose emails print under the affiliations), the affiliations and an extra text. Insert ▸ Author and Affiliation add them.');
-    cover.append(ch);
+    // ---- the cover page (its spacing is on the ribbon's Cover Page tab: coverSpacing)
+    const cover = el('div', 'si-card si-front-cover');
+    cover.append(el('h3', 'si-sub', 'Cover page'));
     const grid = el('div', 'si-front-grid');
     const coverSet = dict(this.s.cover);
     const auto = COVER_HEADINGS[str(this.s.journal_style)] ?? 'Supporting Information';
@@ -153,30 +154,30 @@ export class SiFrontPage {
       void this.save();
     }));
     grid.append(el('span', 'si-front-lab', 'Title'), this.input(str(this.s.title), 'The title of the paper', 'Title', (v) => { this.s.title = v; void this.save().then(() => this.host.titleChanged()); }, 'si-front-title'));
-    // the space above the heading and after each part, in points (SI Assistant gets the nearest single spacing)
-    const gaps = el('div', 'si-front-gaps');
-    const now = coverGaps(this.s);
-    for (const g of COVER_GAP_KEYS) {
-      const box = this.number(now[g], COVER_GAP_LABELS[g], (v) => { const all = coverGaps(this.s); all[g] = v; storeCoverGaps(this.s, all); void this.save(); });
-      const lab = el('label', 'si-front-gap');
-      lab.append(el('span', '', COVER_GAP_LABELS[g]), box, el('span', 'muted', 'pt'));
-      gaps.append(lab);
-    }
-    const spLab = el('span', 'si-front-lab si-front-top', 'Spacing');
-    addInfo(spLab, 'The space on the cover page, in points: above the heading (to start it further down the page), and after the heading, the title, the author line, the last affiliation and the email line.');
-    grid.append(spLab, gaps);
     cover.append(grid);
+    // the space above the heading and after each part, in points (SI Assistant gets the nearest single spacing)
+    const now = coverGaps(this.s);
+    const cols: HTMLElement[] = [];
+    COVER_GAP_KEYS.forEach((g, i) => {
+      const box = this.number(now[g], COVER_GAP_LABELS[g], (v) => { const all = coverGaps(this.s); all[g] = v; storeCoverGaps(this.s, all); void this.save(); });
+      box.classList.add('rb-num');
+      const lab = el('label', 'rb-field si-front-gap');
+      lab.title = i === 0 ? 'Space above the cover heading, in points (to start it further down the page)' : `Space ${COVER_GAP_LABELS[g].toLowerCase()}, in points`;
+      lab.append(el('span', 'si-front-gap-name', COVER_GAP_LABELS[g]), box, 'pt');
+      if (i % 2 === 0) cols.push(el('div', 'rb-col'));
+      cols[cols.length - 1]!.append(lab);
+    });
+    this.coverSpacing.append(...cols);
 
     // authors
     const authors = rows(this.s.authors);
-    const aHead = el('div', 'si-front-head', 'Authors');
-    cover.append(aHead);
+    cover.append(el('div', 'si-front-head', 'Authors'));
     const aList = el('div', 'si-front-list');
     authors.forEach((a, i) => {
       const r = el('div', 'si-front-author');
       const name = this.input(str(a.name), 'Name', `Author ${i + 1}`, (v) => { a.name = v; void this.save(); }, 'si-front-name');
-      const affs = this.input((Array.isArray(a.affiliations) ? a.affiliations : []).map(String).join(', '), 'a, b', `Author ${i + 1}'s affiliations`, (v) => { a.affiliations = v.split(/[\s,;]+/).filter(Boolean); void this.save(); }, 'si-front-marks');
-      affs.title = 'The letters of the author’s affiliations (as in the list below), printed after the name';
+      const affs = this.input((Array.isArray(a.affiliations) ? a.affiliations : []).map(String).join(', '), 'a, b', `Author ${i + 1}'s note marks`, (v) => { a.affiliations = v.split(/[\s,;]+/).filter(Boolean); void this.save(); }, 'si-front-marks');
+      affs.title = 'The marks of the author’s notes (as in Author Notes below), printed after the name';
       const corr = el('input');
       corr.type = 'checkbox';
       corr.checked = !!a.corresponding;
@@ -191,22 +192,22 @@ export class SiFrontPage {
       r.append(name, affs, corrLab, email, el('span', 'si-fill'), up, rm);
       aList.append(r);
     });
-    cover.append(aList, this.addButton('Add Author', 'A new author at the end of the list (Insert ▸ Author)', () => this.add('author')));
+    cover.append(aList, this.addButton('Add Author', () => this.add('author')));
 
-    // affiliations
+    // author notes: affiliations, "these authors contributed equally", a present address… (kept as SI Assistant's affiliations)
     const affs = rows(this.s.affiliations);
-    cover.append(el('div', 'si-front-head', 'Affiliations'));
+    cover.append(el('div', 'si-front-head', 'Author Notes'));
     const fList = el('div', 'si-front-list');
     affs.forEach((f, i) => {
       const r = el('div', 'si-front-aff');
-      const mark = this.input(str(f.marker), 'a', `Affiliation ${i + 1}'s letter`, (v) => { f.marker = v; void this.save(); }, 'si-front-mark');
-      const text = this.input(str(f.text), 'Department, university, city, country', `Affiliation ${i + 1}`, (v) => { f.text = v; void this.save(); }, 'si-front-afftext');
+      const mark = this.input(str(f.marker), 'a', `Author note ${i + 1}'s mark`, (v) => { f.marker = v; void this.save(); }, 'si-front-mark');
+      const text = this.input(str(f.text), 'An affiliation, or a note such as “These authors contributed equally.”', `Author note ${i + 1}`, (v) => { f.text = v; void this.save(); }, 'si-front-afftext');
       const up = this.mini('▲', 'Move up', () => this.listEdit(() => { affs.splice(i - 1, 0, ...affs.splice(i, 1)); this.s.affiliations = affs; }), i === 0);
-      const rm = this.mini('✕', 'Take this affiliation off', () => this.listEdit(() => { affs.splice(i, 1); this.s.affiliations = affs; }));
+      const rm = this.mini('✕', 'Take this note off', () => this.listEdit(() => { affs.splice(i, 1); this.s.affiliations = affs; }));
       r.append(mark, text, up, rm);
       fList.append(r);
     });
-    cover.append(fList, this.addButton('Add Affiliation', 'A new affiliation at the end of the list, with the next letter (Insert ▸ Affiliation)', () => this.add('affiliation')));
+    cover.append(fList, this.addButton('Add Author Note', () => this.add('affiliation')));
 
     // the cover's extra text
     const extraHead = el('div', 'si-front-head', 'Extra text');
@@ -223,26 +224,52 @@ export class SiFrontPage {
     const toc = el('div', 'si-card');
     const th = el('h3', 'si-sub', 'Table of contents');
     th.dataset.siToc = '';
-    addInfo(th, 'On the page after the cover, with page numbers (S1, S2…).');
     toc.append(th);
     const tg = el('div', 'si-front-grid');
     const tocSet = dict(this.s.toc);
     const setToc = (k: string, v: unknown): void => { this.s.toc = { ...dict(this.s.toc), [k]: v }; void this.save(); };
     tg.append(el('span', 'si-front-lab', 'Title'), this.input(typeof tocSet.title === 'string' ? tocSet.title : 'Table of Contents', 'No title', 'Contents title', (v) => setToc('title', v)));
-    // a switch for each kind of heading (SI Assistant gets the nearest of its depths)
+    // a switch for each kind of heading, as a tree: a child kind is listed only when its parent is (SI Assistant gets the nearest of its depths)
     const lists = el('div', 'si-front-lists');
     const on = tocLists(this.s);
-    for (const k of TOC_LIST_KEYS) {
+    const ticks = new Map<keyof TocLists, HTMLInputElement>();
+    const info = dict(this.s.general_information);
+    const blockName = textBlockName(this.s);
+    const tick = (k: keyof TocLists, cls: string): HTMLLabelElement => {
       const c = el('input');
       c.type = 'checkbox';
       c.checked = on[k];
-      c.addEventListener('change', () => { const l = tocLists(this.s); l[k] = c.checked; storeTocLists(this.s, l); void this.save(); });
-      const lab = el('label', 'si-part');
-      lab.append(c, TOC_LIST_LABELS[k]);
-      lists.append(lab);
+      c.addEventListener('change', () => { const l = tocLists(this.s); l[k] = c.checked; storeTocLists(this.s, l); paint(); void this.save(); });
+      ticks.set(k, c);
+      const lab = el('label', `si-part ${cls}`);
+      lab.append(c, k === 'general' ? blockName : TOC_LIST_LABELS[k]);
+      if (k === 'general') lab.dataset.siTocBlock = '';
+      // (two kinds read "Headings in text": the screen reader hears whose)
+      if (k === 'headings') c.setAttribute('aria-label', 'Headings in section text');
+      if (k === 'generalHeadings') c.setAttribute('aria-label', 'Headings in the text block’s text');
+      return lab;
+    };
+    const paint = (): void => {
+      for (const [parent, kids] of TOC_TREE) {
+        const off = !ticks.get(parent)!.checked;
+        for (const k of kids) {
+          const c = ticks.get(k)!;
+          c.disabled = off || this.p.readOnly;
+          const lab = c.parentElement!;
+          lab.classList.toggle('si-toc-off', off);
+          lab.title = off ? `Listed only when ${ticks.get(parent)!.parentElement!.textContent} is listed` : '';
+        }
+      }
+    };
+    for (const [parent, kids] of TOC_TREE) {
+      lists.append(tick(parent, 'si-toc-parent'));
+      const sub = el('div', 'si-toc-kids');
+      for (const k of kids) sub.append(tick(k, 'si-toc-kid'));
+      lists.append(sub);
     }
+    paint();
     const lLab = el('span', 'si-front-lab si-front-top', 'Lists');
-    addInfo(lLab, 'The headings the table of contents lists, each kind on its own. Headings in section text are the headings typed in Custom sections and General Information.');
+    addInfo(lLab, 'The headings the table of contents lists. The kinds on the right of a kind are listed only when it is: a sub-section without its section has nowhere to go. Headings in text are the headings typed in a section’s text or the text block’s.');
     tg.append(lLab, lists);
     const linkTick = el('input');
     linkTick.type = 'checkbox';
@@ -256,17 +283,20 @@ export class SiFrontPage {
     toc.append(tg);
     this.el.append(toc);
 
-    // ---- General Information
+    // ---- the text block (General Information by default: its heading names it)
     const gi = el('div', 'si-card');
-    const gh = el('h3', 'si-sub', 'General Information');
-    addInfo(gh, 'Printed after the contents, before the first section: materials, instruments and methods. Mention compounds with @ and cite references as in other texts. Leave the heading empty to print the text without one.');
+    const gh = el('h3', 'si-sub', 'Text block');
+    addInfo(gh, 'Printed after the table of contents, before the first section: materials, instruments and general methods, or anything else. Its heading names it; leave the heading empty to print the text without one. Mention compounds with @ and cite references as in other texts.');
     gi.append(gh);
     const gg = el('div', 'si-front-grid');
-    const info = dict(this.s.general_information);
-    gg.append(el('span', 'si-front-lab', 'Heading'), this.input(info.heading === undefined ? 'General Information' : str(info.heading), 'No heading', 'General Information heading', (v) => {
+    gg.append(el('span', 'si-front-lab', 'Heading'), this.input(info.heading === undefined ? 'General Information' : str(info.heading), 'No heading', 'Text block heading', (v) => {
       const g = { ...dict(this.s.general_information) };
       if (v === 'General Information') delete g.heading; else g.heading = v;
       if (Object.keys(g).length) this.s.general_information = g; else delete this.s.general_information;
+      // (the contents' switch for it is named by its heading)
+      const lab = lists.querySelector<HTMLElement>('[data-si-toc-block]');
+      if (lab?.lastChild) lab.lastChild.textContent = v || 'Text block';
+      paint();
       void this.save();
     }));
     gi.append(gg);
@@ -278,7 +308,7 @@ export class SiFrontPage {
     this.el.append(gi);
   }
 
-  /** Insert ▸ Author or Affiliation: a new row at the end, its first box ready to type in. */
+  /** Insert ▸ Author or Author Note: a new row at the end, its first box ready to type in. */
   add(what: 'author' | 'affiliation'): void {
     if (what === 'author') {
       const list = rows(this.s.authors);
