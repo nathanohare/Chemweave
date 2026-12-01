@@ -149,7 +149,7 @@ describe('Import SI: a Word SI with sections, figures, tables and references', (
     await addSpectraSection(p);
     const res = await A.applyPlan(p, plan, 'Invented SI.docx');
     expect([res.general, res.references, res.figures, res.tables]).toEqual([true, 3, 1, 1]);
-    expect(res.cover).toEqual(['title', 'authors', 'affiliations']);
+    expect(res.cover).toEqual(['title', 'authors', 'author notes']);
     const s = p.settings;
     expect(s.title).toBe('Invented Esters: A Test SI');
     const authors = s.authors as Json[];

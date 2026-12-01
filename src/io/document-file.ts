@@ -27,7 +27,13 @@ export function adoptSaved(doc: Doc, text: string): void {
   }
   if (count !== src.ord.size) return;
   const orig = new Map<string, Entity>();
-  for (const [kind, m] of maps) for (const e of m.values()) orig.set(kind + e.id, structuredClone(e));
-  doc.source = { text, ord: src.ord, orig, maxId: src.maxId };
+  const loaded = new WeakSet<Entity>();
+  for (const [kind, m] of maps) for (const e of m.values()) { orig.set(kind + e.id, structuredClone(e)); loaded.add(e); }
+  // the page, document style and background as just written, so a later change to them is
+  // written too (without them the next save would leave the file's as they were)
+  doc.source = {
+    text, ord: src.ord, orig, maxId: src.maxId, loaded,
+    page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]),
+  };
   doc.reserveIds(src.maxId); // ids the file uses inside abbreviations stay taken
 }

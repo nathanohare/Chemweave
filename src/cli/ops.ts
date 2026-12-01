@@ -3,6 +3,7 @@
 // and describe what is in one. The app's own readers, writers and renderer do the work, so a file
 // made here is the same as one saved from the app.
 
+import { sdTitle } from '../io/sd-text';
 import { Doc } from '../model';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
@@ -18,7 +19,8 @@ import { cxSmiles } from '../chem/reaction-io';
 import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
-import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask, EngineBrokeError } from './engine';
+import { flatten3D as flatten3DWith } from '../io/molfile-3d';
+import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -91,33 +93,8 @@ function sceneDoc(format: ChemFormat, text: string): Doc | null {
 /** How many atoms of a file had no place in it (no coordinates) and were left out of the drawing read from it. */
 const leftOutOf = new WeakMap<Doc, number>();
 
-/** Whether a molfile has atoms off the page's plane: a 3-D structure, which holds its configuration in the geometry (z), not in wedges. */
-function is3D(mol: string): boolean {
-  const lines = mol.split(/\r?\n/);
-  if (/V3000/.test(lines[3] ?? '')) {
-    return lines.some((l) => { const f = l.trim().split(/\s+/); return /^M$/.test(f[0]) && f[1] === 'V30' && f.length > 6 && /^\d+$/.test(f[2]) && Math.abs(Number(f[6])) > 1e-4; });
-  }
-  const n = Number(lines[3]?.slice(0, 3));
-  for (let i = 0; i < n; i++) if (Math.abs(Number(lines[4 + i]?.slice(20, 30))) > 1e-4) return true;
-  return false;
-}
-
-/**
- * A 3-D molfile's structure laid out flat with its stereochemistry kept: a drawing holds only x and
- * y, so a configuration given by z alone (a conformer from a modeling program) would be lost. The
- * engine reads the configuration from the geometry, and the structure is laid out again from its
- * SMILES. A structure with no stereochemistry, or one the engine can't read, is kept as it is.
- */
-async function flatten3D(molblock: string): Promise<string> {
-  if (!is3D(molblock)) return molblock;
-  try {
-    const smiles = await molToSmiles(molblock);
-    if (!smiles || !/[@/\\]/.test(smiles)) return molblock;
-    return (await smilesToMol(smiles)) ?? molblock;
-  } catch {
-    return molblock;
-  }
-}
+/** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts), through this engine. */
+const flatten3D = async (molblock: string): Promise<string> => (await flatten3DWith(molblock, { flatten3D: flattenMol })).molblock;
 
 /** The smallest and largest of numbers (a loop, so a very large drawing can't overflow the stack). */
 function range(values: Iterable<number>): [number, number] {
@@ -350,7 +327,7 @@ export function sdFile(drawings: Drawing[]): Written {
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {
       // (the record's first line is its name: BIOVIA CTfile Formats, molfile header block)
-      const name = partName(d, i, recs.length).replace(/[\r\n]/g, ' ').slice(0, 80);
+      const name = sdTitle(partName(d, i, recs.length));
       // (a function, so a $ in the name is not a pattern for replace)
       const named = r.replace(/^[^\n]*/, () => name);
       text += named + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';

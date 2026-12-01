@@ -2,21 +2,132 @@
 // condition, written as Excel writes it (">5", "<>done", "Pd*", 7, TRUE). Also the wildcard
 // matching (* ? and ~) shared with the lookups and SEARCH.
 
-import { Arg, Block, FnDef, asBlock, at, isBlock, scalar } from './args';
+import { Arg, Block, FnDef, asBlock, at, isBlock, omitted, scalar } from './args';
 import { CellError, ERR, EXCEL_ERRORS, Value, compareValues, isError, readTyped, sigFigs15 } from './values';
 import { MAX_COLS, MAX_ROWS } from './refs';
 
-/** A pattern with Excel's wildcards: * any run of characters, ? any one, ~ before either (or ~) takes it as itself. */
-export function wildcardRegex(pattern: string, anchored = true): RegExp {
-  let src = '';
+/** The most runs of * a wildcard pattern may have (more than Excel's 255-character criteria can hold). */
+export const MAX_WILDCARD_STARS = 255;
+
+/** A wildcard pattern with too many runs of * to match. */
+export class WildcardTooLong extends RangeError {
+  constructor() {
+    super(`The pattern has too many * wildcards (at most ${MAX_WILDCARD_STARS})`);
+    this.name = 'WildcardTooLong';
+  }
+}
+
+/** The regular-expression sources of the pieces between runs of *, each a fixed-length run of characters and ?. */
+function wildcardPieces(pattern: string): string[] {
+  const pieces: string[] = [''];
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
-    if (ch === '~' && i + 1 < pattern.length && '*?~'.includes(pattern[i + 1])) { src += '\\' + pattern[++i]; continue; }
-    if (ch === '*') src += '[\\s\\S]*';
-    else if (ch === '?') src += '[\\s\\S]';
-    else src += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (ch === '~' && i + 1 < pattern.length && '*?~'.includes(pattern[i + 1])) {
+      // ~~ is a tilde, which needs no escape (and with the u flag must not have one)
+      const lit = pattern[++i];
+      pieces[pieces.length - 1] += lit === '~' ? '~' : '\\' + lit;
+      continue;
+    }
+    if (ch === '*') { if (pieces[pieces.length - 1] !== '' || pieces.length === 1) pieces.push(''); }
+    else if (ch === '?') pieces[pieces.length - 1] += '[\\s\\S]';
+    else pieces[pieces.length - 1] += ch.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   }
-  return new RegExp(anchored ? `^${src}$` : src, 'i');
+  if (pieces.length - 1 > MAX_WILDCARD_STARS) throw new WildcardTooLong();
+  return pieces;
+}
+
+/**
+ * The regular-expression source for a pattern with Excel's wildcards: * any run of characters, ?
+ * any one, ~ before either (or ~) takes it as itself. `anchored` matches the whole text; `greedy`
+ * lets each * take as much as it can (Replace), otherwise as little.
+ *
+ * One [\s\S]* per * would let the regex engine try every way of sharing the text between the
+ * stars, which for "***...x" or "*a*a*a...b" takes longer than the age of the universe on a
+ * cell of a few dozen characters. So runs of * count as one, and each piece between two stars
+ * is matched where it first occurs, without going back (a lookahead and a backreference make
+ * it atomic). The first occurrence always leaves the most room for the rest, so this matches
+ * exactly the texts the plain pattern does, and the match covers the same characters. Matching a
+ * whole text (`anchored`) takes time about the length of the text times the length of the
+ * pattern; a regular expression looking for the pattern anywhere in a text tries each starting
+ * place in turn, so that can take time about the square of the text's length (wildcardFinder
+ * looks without that).
+ *
+ * Each piece between stars is one group in the regular expression, and the regex engine runs out
+ * of stack at a few thousand, so a pattern with more than MAX_WILDCARD_STARS runs of * is refused
+ * with a WildcardTooLong error (Excel takes at most 255 characters in a criterion or in Find
+ * What, so it never has more than 128).
+ */
+export function wildcardSource(pattern: string, anchored: boolean, greedy: boolean): string {
+  const pieces = wildcardPieces(pattern);
+  // "a**" leaves ['a', ''] and "**" leaves ['', ''], as one star would
+  let src = pieces[0];
+  if (pieces.length > 1) {
+    for (let k = 1; k < pieces.length - 1; k++) src += `(?=([\\s\\S]*?${pieces[k]}))\\${k}`;
+    const last = pieces[pieces.length - 1];
+    src += (anchored || greedy ? '[\\s\\S]*' : '[\\s\\S]*?') + last;
+  }
+  return anchored ? `^${src}$` : src;
+}
+
+/** A wildcard pattern looked for anywhere in a text (SEARCH, and Find and Replace without Match Entire Cell Contents). */
+export interface WildcardFinder {
+  /** The pattern has a *. */
+  stars: boolean;
+  /** The first match at or after `from`: where it starts and ends, or null when there is none. */
+  find(text: string, from?: number): { index: number; end: number } | null;
+}
+
+/**
+ * A wildcard pattern to look for anywhere in a text, as wildcardSource reads it (`greedy` lets each
+ * * take as much as it can, for Replace), ignoring case unless `matchCase`, and reading a pair of
+ * UTF-16 surrogates as one character with `unicode`.
+ *
+ * A regular expression looked for anywhere tries each starting place in turn, and with a * each
+ * try can run to the end of the text, so a pattern with a * that is not in a long cell took time
+ * about the square of its length (about half a second for "a*b" in a cell of 32,767 a's). But a
+ * match can only start where the piece before the first * occurs, and if the rest of the pattern
+ * (which starts with a *) is not found after the first such place, it is not found after any later
+ * one either. So only that first place is tried, and looking takes time about the length of the
+ * text times the length of the pattern, as matching a whole text does.
+ */
+export function wildcardFinder(pattern: string, o: { matchCase?: boolean; unicode?: boolean; greedy?: boolean } = {}): WildcardFinder {
+  const pieces = wildcardPieces(pattern);
+  const flags = `${o.matchCase ? '' : 'i'}${o.unicode ? 'u' : ''}`;
+  const head = wildcardCompiled(pieces[0], flags + 'g');
+  if (pieces.length === 1) {
+    return {
+      stars: false,
+      find(text, from = 0) {
+        head.lastIndex = from;
+        const m = head.exec(text);
+        return m ? { index: m.index, end: m.index + m[0].length } : null;
+      },
+    };
+  }
+  let rest = '';
+  for (let k = 1; k < pieces.length - 1; k++) rest += `(?=([\\s\\S]*?${pieces[k]}))\\${k}`;
+  rest += (o.greedy ? '[\\s\\S]*' : '[\\s\\S]*?') + pieces[pieces.length - 1];
+  const tail = wildcardCompiled(rest, flags + 'y');
+  return {
+    stars: true,
+    find(text, from = 0) {
+      head.lastIndex = from;
+      const m = head.exec(text);
+      if (!m) return null;
+      tail.lastIndex = m.index + m[0].length;
+      return tail.exec(text) ? { index: m.index, end: tail.lastIndex } : null;
+    },
+  };
+}
+
+/** A pattern with Excel's wildcards: * any run of characters, ? any one, ~ before either (or ~) takes it as itself. */
+export function wildcardRegex(pattern: string, anchored = true): RegExp {
+  return wildcardCompiled(wildcardSource(pattern, anchored, false), 'i');
+}
+
+/** The one place a regular expression is built from a wildcard pattern: from wildcardPieces' escaped pieces only. */
+function wildcardCompiled(src: string, flags: string): RegExp {
+  return new RegExp(src, flags);
 }
 
 export const hasWildcards = (s: string): boolean => /[*?~]/.test(s);
@@ -139,7 +250,9 @@ const oneCondition = (kind: Total): FnDef => ({
     if (!isBlock(args[0])) return ERR.value('The first argument must be a range of cells');
     const range = args[0];
     const c = scalar(args[1]);
-    let target = args.length > 2 && args[2] !== '' ? asBlock(args[2]) : range;
+    // an empty slot, SUMIF(A1:A9,">0",), is left out. A written "" is not: it is read the same way
+    // as a "" from a cell, a sum range of one cell holding no number (SUMIF 0, AVERAGEIF #DIV/0!)
+    let target = omitted(args, 2) ? range : asBlock(args[2]);
     // Excel reads the sum range from its top-left cell, as large as the range tested
     // (SUMIF(A1:A10,">0",B1) adds B1:B10), however either was given (a reference, a LET name)
     if (target.at && (target.h !== range.h || target.w !== range.w)) {

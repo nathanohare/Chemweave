@@ -79,6 +79,13 @@ export interface MolfileOptions {
   /** Write each attachment point's kind as its "*" atom's isotope (src/chem/attach-codes.ts), for Hammett's reference position. */
   attachKinds?: boolean;
   /**
+   * For telling structures apart by their SMILES: each generic atom (R1, R2, Ar, a label that
+   * can't be read) is written with an isotope numbering its label, so R1 and R2 give different
+   * SMILES ([1*], [2*]) rather than the same "*". The map is shared by every structure compared,
+   * so the same label gets the same number in each; new labels are added to it.
+   */
+  genericKeys?: Map<string, number>;
+  /**
    * For a file other programs open (Save As MOL, SDF, RXN, MRV, KET, CML): the structure as drawn,
    * not as the chemistry engine needs it. Labels that can't be read are kept as aliases; R1, R2 are
    * R# atoms with their numbers; an abbreviation's atoms are laid out at bond length away from the
@@ -142,14 +149,19 @@ export function needsV3000(atoms: MAtom[], bonds: MBond[]): string | null {
   if (bonds.some((b) => b.order === 10)) why.push('hydrogen bonds');
   if (atoms.some((a) => a.enh && a.enh.type !== 'abs')) why.push('and/or stereo groups');
   if (bonds.some((b) => b.endpts)) why.push('hapto (multicenter) or variable attachment bonds');
-  // (V2000's map number has three columns, mmm; V3000's has no such limit)
-  const maps = maps999(atoms);
-  if (maps) why.push(maps);
+  const fields = atomFieldsV3000(atoms);
+  if (fields) why.push(fields);
   return why.length ? why.join(' and ') : null;
 }
 
-/** Why the atom-atom map numbers can't go in V2000 (more than three digits), or null. */
-const maps999 = (atoms: MAtom[]) => (atoms.some((a) => (a.map ?? 0) > 999) ? 'atom-atom map numbers over 999' : null);
+/** Reasons to use V3000 for atom fields that have only three columns in V2000. */
+function atomFieldsV3000(atoms: MAtom[]): string | null {
+  const why: string[] = [];
+  if (atoms.some((a) => (a.map ?? 0) > 999)) why.push('atom-atom map numbers over 999');
+  if (atoms.some((a) => a.iso > 999)) why.push('isotope numbers over 999');
+  if (atoms.some((a) => (a.rg ?? 0) > 999)) why.push('R-group numbers over 999');
+  return why.length ? why.join(' and ') : null;
+}
 
 /** Text on one line, for a molfile's name line, an alias or a superatom's label: a line break in it would start a new line of the file. */
 const oneLine = (t: string) => t.replace(/[\r\n\t\f\v\u2028\u2029]+/g, ' ');
@@ -332,6 +344,17 @@ export function shownValence(doc: Doc, id: number, label: string, z: number, cha
   // and Check Structure says so: review F8a-R05)
   if (shown >= ruleHydrogens(z, own, charge, a?.radical)) return undefined;
   return own + shown;
+}
+
+/**
+ * A reaction step's species as molfiles: `file`, the V2000 one an RXN file holds, and `engine`,
+ * the one the chemistry engine reads for its formula and SMILES. With `smiles` (Copy As ▸ Reaction
+ * SMILES) the engine's has the drawn and/or stereo groups too, so the SMILES keeps them as
+ * CXSMILES and a racemate isn't copied as one enantiomer.
+ */
+export function speciesMolfiles(doc: Doc, atomIds: Set<number>, title: string, opts: { species?: MolfileOptions['species']; maps?: boolean; smiles?: boolean }): { file: MolExport; engine: MolExport } {
+  const file = toMolfile(doc, atomIds, title, { species: opts.species, maps: opts.maps });
+  return { file, engine: opts.smiles ? toMolfile(doc, atomIds, title, { species: opts.species, maps: opts.maps, enhanced: true }) : file };
 }
 
 /**
@@ -568,7 +591,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       attach.set(id, atoms.length);
       const rad = a.radical === 'singlet' || carbene.has(id) ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0;
       const sym = dummyLabel ? generic : SYMBOLS[a.z] || generic;
-      if (sym === generic) genericAt.push([atoms.length, a.label ?? '']);
+      if (sym === generic) genericAt.push([atoms.length, (a.label ?? '').trim()]);
       const iso = opts.attachKinds && a.attach ? attachCode(a.attach, a.attachNum) : a.isotope;
       // an R group numbered as drawn (R1) is an R# atom with its number (BIOVIA CTfile: M  RGP, RGROUPS=)
       const rg = files && dummyLabel ? /^R(\d+)$/.exec(a.label!) : null;
@@ -634,7 +657,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const ang = (k * 2.4);
       const r = k === 0 ? 0 : 0.35 + 0.05 * k;
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
-      if (sym === generic) genericAt.push([atoms.length, `${a.label}/${k}`]);
+      // (named by the group it stands for, R1 of OR1 or R1, so the same group matches in any label)
+      if (sym === generic) genericAt.push([atoms.length, ga.generic ?? (g.atoms.length === 1 ? a.label!.trim() : `${a.label}/${k}`)]);
       atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0), iso: k === 0 && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}) });
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
@@ -709,6 +733,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   }
 
   hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
+  if (opts.genericKeys) {
+    const keys = opts.genericKeys;
+    for (const [i, label] of genericAt) {
+      const k = `${label}\u0000${atoms[i].iso}`;
+      if (!keys.has(k)) keys.set(k, keys.size + 1);
+      atoms[i] = { ...atoms[i], iso: keys.get(k)! };
+    }
+  }
   const head = [name.slice(0, 80), molProgramLine(), ''];
   // The chiral flag (BIOVIA CTfile: 1 = the wedges show the absolute configuration, 0 = only the
   // relative one; review F1-R02): 1 only where the drawing says so, by an Abs chiral flag beside the
@@ -731,7 +763,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const racRel = flags.has('Racemic') || flags.has('Relative');
   // (V2000's counts line has three columns for each count: more than 999 atoms or bonds, the
   // engine's molfile included, go as V3000)
-  const big = atoms.length > 999 || bonds.length > 999 ? 'more than 999 atoms or bonds' : maps999(atoms);
+  const big = atoms.length > 999 || bonds.length > 999 ? 'more than 999 atoms or bonds' : atomFieldsV3000(atoms);
   // (a Rac or Rel flag on wedged centres: V2000 can say only 0, the same as no flag; V3000's
   // and/or groups say which, review F1b-R13)
   const flagGroups = files && racRel && bonds.some((b) => (b.stereo === 1 || b.stereo === 6) && map[b.a] >= 0 && flagOf.get(map[b.a])?.flag !== 'Absolute' && !!flagOf.get(map[b.a])) ? 'a Rac or Rel chiral flag' : null;
@@ -751,6 +783,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const groups = opts.enhanced && atoms.some((t) => t.enh && t.enh.type !== 'abs') ? 'and/or stereo groups' : null;
   const because = opts.v3000 ? null : (files ? needsV3000(atoms, bonds) ?? flagGroups ?? mixedAbs : groups) ?? big;
   const v3 = !!(opts.v3000 || because);
+  // (keys in a V3000 molfile, for any reason: a key over 999, which doesn't fit V2000's three-column
+  // M  ISO field, many atoms, or V3000 asked for. The chemistry engine reads a V3000 "*" as an
+  // any-atom query and drops its MASS, but keeps the MASS of an "R" atom, a dummy atom to it too:
+  // checked with RDKit 2026.09.1. So every keyed generic atom goes as R, or two keys would merge.)
+  if (opts.genericKeys && v3) for (const [i] of genericAt) if (atoms[i].sym === '*') atoms[i] = { ...atoms[i], sym: 'R' };
   if (files && v3 && mixedAbs) {
     let nextAnd = 0;
     for (const t of atoms) if (t.enh?.type === 'and') nextAnd = Math.max(nextAnd, t.enh.group ?? 1);

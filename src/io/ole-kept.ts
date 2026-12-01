@@ -3,7 +3,7 @@
 // that aren't read here, and the picture is ChemDraw's own, so a drawing of it here could only
 // come close.
 
-import { Doc, type Arrow, type Atom, type Caption, type Shape } from '../model';
+import { Doc, enhancedGroupsFor, type Arrow, type Caption, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { extractDrawing } from './clipboard';
 import { bytesHash } from './ooxml';
@@ -50,7 +50,7 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec, renumber 
   const ids = new Map<number, number>(), bonds = new Map<number, number>();
   // (multicentre points after the atoms they stand for)
   const atoms = [...src.atoms.values()];
-  const groups = renumber ? enhancedGroupsFor(doc, atoms) : (_t: 'and' | 'or', g: number) => g;
+  const groups = renumber ? enhancedGroupsFor(doc, atoms.map((a) => a.enhStereo)) : (_t: 'and' | 'or', g: number) => g;
   for (const a of [...atoms.filter((x) => !x.multi), ...atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
     if (rest.multi) rest.multi = rest.multi.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);
@@ -113,32 +113,6 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec, renumber 
   return all;
 }
 
-/**
- * The enhanced stereo group numbers a drawing's atoms take when merged into `doc`: their own, but
- * a number `doc` already has for an AND or OR group goes to the next one free, so a group of the
- * drawing merged in never joins a group already there: centres with the same AND or OR number are
- * one group, whatever structure they are in (CTfile Formats, BIOVIA 2020, the V3000 collection
- * block's MDLV30/STERACn and MDLV30/STERELn), and two structures' &1 are two mixtures, not one.
- */
-function enhancedGroupsFor(doc: Doc, atoms: Atom[]): (type: 'and' | 'or', group: number) => number {
-  const used = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of doc.atoms.values()) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
-  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
-  if (!used.and.size && !used.or.size) return (_t, g) => g;
-  // (the drawing's own numbers are taken too, so two of its groups never become one)
-  const taken = { and: new Set(used.and), or: new Set(used.or) };
-  for (const a of atoms) if (a.enhStereo && a.enhStereo.type !== 'abs') taken[a.enhStereo.type].add(a.enhStereo.group ?? 1);
-  return (type, group) => {
-    const m = map[type];
-    if (!m.has(group)) {
-      let n = group;
-      if (used[type].has(group)) for (n = 1; taken[type].has(n); n++);
-      taken[type].add(n);
-      m.set(group, n);
-    }
-    return m.get(group)!;
-  };
-}
 
 /** What each thing of a drawing merged into another became there, by kind (old id → new id). */
 export type MergedIds = Record<RefKind, Map<number, number>>;

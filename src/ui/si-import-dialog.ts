@@ -40,7 +40,7 @@ export interface SiImportChoice {
 const WARN = '⚠ ';
 const NEW_SECTION = '__new__';
 const KIND_NOTES: Record<string, string> = {
-  general: 'Goes to the front matter’s General Information page',
+  general: 'Goes to the text block on the project’s page',
   text: 'A section', data: 'A section of compounds',
   references: 'The reference list (see “References”)',
   spectra: 'Spectra: not imported (Chemweave prints its own Spectra section)',
@@ -423,19 +423,19 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
 
     function coverPage(cover: ImportedCover): HTMLElement {
       const f = el('div', 'si-imp-form');
-      row(f, '', el('span', 'muted', 'For the project’s own cover page, where it has no title, authors or affiliations yet.'));
+      row(f, '', el('span', 'muted', 'For the project’s own cover page, where it has no title, authors or author notes yet.'));
       row(f, 'Title', lineBox(cover.title, (v) => { cover.title = v.trim(); }, 'Title'));
       const authors = el('table', 'si-imp-table');
       const drawAuthors = (): void => {
         authors.replaceChildren();
         const hr = el('tr');
-        for (const t of ['Name', 'Affiliations (marks)', 'Corresponding', 'Email', '']) hr.append(el('th', '', t));
+        for (const t of ['Name', 'Note marks', 'Corresponding', 'Email', '']) hr.append(el('th', '', t));
         authors.append(hr);
         cover.authors.forEach((a, i) => {
           const tr = el('tr');
           const td = (n: Node): void => { const c = el('td'); c.append(n); tr.append(c); };
           td(lineBox(a.name, (v) => { a.name = v.trim(); }, 'Name'));
-          td(lineBox(a.affiliations.join(', '), (v) => { a.affiliations = v.split(',').map((m) => m.trim()).filter(Boolean); }, 'Affiliation marks'));
+          td(lineBox(a.affiliations.join(', '), (v) => { a.affiliations = v.split(',').map((m) => m.trim()).filter(Boolean); }, 'Author note marks'));
           const star = el('input');
           star.type = 'checkbox';
           star.checked = a.corresponding;
@@ -459,17 +459,17 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       row(f, 'Authors', box);
       const affs = el('table', 'si-imp-table');
       const hr = el('tr');
-      for (const t of ['Mark', 'Affiliation']) hr.append(el('th', '', t));
+      for (const t of ['Mark', 'Author note']) hr.append(el('th', '', t));
       affs.append(hr);
       for (const a of cover.affiliations) {
         const tr = el('tr');
         const m = el('td'), t = el('td');
         m.append(lineBox(a.marker, (v) => { a.marker = v.trim(); }, 'Mark'));
-        t.append(lineBox(a.text, (v) => { a.text = v.trim(); }, 'Affiliation'));
+        t.append(lineBox(a.text, (v) => { a.text = v.trim(); }, 'Author note'));
         tr.append(m, t);
         affs.append(tr);
       }
-      row(f, 'Affiliations', affs);
+      row(f, 'Author Notes', affs);
       row(f, 'As printed', textBox(cover.lines.join('\n'), null, 8, 'As printed'));
       return f;
     }
@@ -772,7 +772,7 @@ export function importSummary(result: ApplyResult, plan: ImportPlan): string[] {
     lines.push([got, pics].filter(Boolean).join('; ') + (missing ? `${got || pics ? '; ' : ''}${missing} have no structure yet: paste them from ChemDraw.` : '.'));
   }
   if (result.spectra) lines.push(`${result.spectra} spectra attached to their compounds.`);
-  const other = [...(result.general ? ['the General Information page'] : []), ...(result.sections.length ? [`${result.sections.length} section(s)`] : []), ...(result.figures || result.tables ? [`${result.figures} figure(s) and ${result.tables} table(s)`] : [])];
+  const other = [...(result.general ? ['the text block'] : []), ...(result.sections.length ? [`${result.sections.length} section(s)`] : []), ...(result.figures || result.tables ? [`${result.figures} figure(s) and ${result.tables} table(s)`] : [])];
   if (other.length) lines.push(`Made: ${other.join(', ')}.`);
   if (result.references || result.references_known) lines.push(`${result.references} reference(s) added${result.references_known ? ` (${result.references_known} the project already had)` : ''}; numbered citations in the imported text are linked to them.`);
   if (result.cover.length) lines.push(`Cover page: ${result.cover.join(', ')} filled in.`);

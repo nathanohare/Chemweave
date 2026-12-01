@@ -1,0 +1,1 @@
+Added: Canvas: electron counting adds a note in the Analysis panel when a bare O, S or N drawn with too small a charge (O⁻ rather than O²⁻) on a metal drawn with a + charge is read as an oxide, sulfide or nitride, and says how to count it as a ligand with its own charge instead.

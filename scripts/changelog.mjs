@@ -21,10 +21,10 @@
 //
 // Only Node's own modules, so it runs without npm ci.
 
-import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 export const REPO = 'nathanohare/Chemweave';
 export const DIR = 'changes';
@@ -393,7 +393,10 @@ function push(version, dry = false) {
   console.log(`Pushed CHANGELOG.md for ${version}`);
 }
 
-const run = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+// (the real paths compared, as scripts/is-main.mjs does, inline here: this script is also copied
+// on its own into a scratch repository by tests/changelog.test.ts)
+const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+const run = !!process.argv[1] && real(fileURLToPath(import.meta.url)) === real(process.argv[1]);
 if (run) {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === 'check') check(rest[0], rest[1]);

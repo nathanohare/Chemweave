@@ -54,7 +54,7 @@ import { readCml } from './io/cml';
 import { ChemClient } from './chem/client';
 import type { FragmentResult } from './worker/chem-worker';
 import { COMMON_ADDUCTS } from './chem/hrms';
-import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCas, pubchemSafetyRecord, isCas as isCasNumber } from './chem/pubchem';
+import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
@@ -74,7 +74,7 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type RepeatUnit, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, descriptorSig, nearestStructure, placeAttached, structureBox, weighInputs } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, type RowMass } from './chem/rgroup';
@@ -83,7 +83,7 @@ import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
-import { smilesMolfile, toMolfile, type MolExport } from './chem/molfile';
+import { smilesMolfile, speciesMolfiles, toMolfile, type MolExport } from './chem/molfile';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
@@ -98,7 +98,7 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
-import { copyDrawing, notCopied, copyImage, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedPicture, packFormats } from './io/clipboard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
@@ -125,7 +125,7 @@ import type { TextFormat } from './text/format';
 import { shapeMathPicture, shapeMathScale, shapeMathSize } from './deck/equation';
 import { solid } from './deck/background';
 import { pictureFormat } from './ui/picture-dialog';
-import { fxPng } from './render/picture-fx';
+import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
@@ -223,12 +223,12 @@ import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs, ELECTRON_METHODS, type ElectronMethod } from './chem/electrons';
-import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, tokenize as tokenizeLabel, isGenericLabel, isElementList } from './chem/labels';
+import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList, anyGroupNames } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
-import { selectedGroup } from './chem/group-smiles';
+import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
-import { idText, labelClashes, parseIdStart, type IdStyle } from './chem/compound-numbers';
+import { idText, labelClashes, parseIdStart, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isReactionArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -237,6 +237,7 @@ import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionS
 import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
+import { flatten3D, flattenNote, is3D } from './io/molfile-3d';
 import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
 import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
@@ -291,7 +292,7 @@ import { groupLabel, neighbours, newmanConformers, newmanView, norm360, sameAtom
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice } from './ui/newman-chart-tab';
-import { parseNewmanPrefs, structureKey, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import { newmanCentres, parseNewmanPrefs, structureKey, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues } from './editor/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
 import type { QmOptions } from './chem/qm-input';
@@ -325,7 +326,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, keptMolfileDoc, molfileToSave } from './io/chem-formats';
+import { addMolfile, keptMolfileDoc, molfileToSave, readMolfile } from './io/chem-formats';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { StructurePictures } from './ui/structure-pictures';
@@ -377,7 +378,7 @@ import { cappedText, proposalTarget, readsDrawing, TEXT_CAP } from './ai/assista
 import type { AssistantBar } from './ui/assistant-bar';
 import { aiSettingsDialog } from './ui/ai-settings';
 import { freeSpace } from './editor/free-space';
-import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, type ImportHost } from './ui/import-structures';
+import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
@@ -392,7 +393,7 @@ import { parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
 import type { KnowledgeBaseHost, KnowledgeBaseWindow } from './ui/knowledge-base';
-import { joinAttachment, looksLikeSmiles, type KbLayout } from './kb/tables';
+import { joinAttachment, type KbLayout } from './kb/tables';
 import { UiInspector, devToolFor, isTypingTarget, setAppKeys, type DrawingObject } from './ui/ui-inspector';
 import { drawingObject, type DrawingKind } from './ui/drawing-object';
 import { AnnotateWindow } from './ui/annotate-window';
@@ -1425,8 +1426,9 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     return;
   }
   if (here.left()) return;
-  // a Smart Scheme's dashed species box selected: what is pasted becomes that species
-  const holder = editor.selectedHolder();
+  // a Smart Scheme's dashed species box selected: what is pasted becomes that species (not what is
+  // dropped somewhere: a drop goes where it was dropped)
+  const holder = at ? null : editor.selectedHolder();
   if (holder !== null) { await pasteIntoSpeciesBox(holder, got); return; }
   if (got.kind === 'drawing') {
     if (isEmpty(got.doc)) { flash('There is nothing to paste.'); return; }
@@ -1585,6 +1587,12 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c);
   let mb: string | null = text.includes('M  END') ? text : null;
   const here = sameDrawing('The pasted structure');
+  // a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept
+  if (mb && is3D(mb)) {
+    const f = await flatten3D(mb, chem);
+    mb = f.molblock;
+    if (f.failed) flash(flattenNote(1), 8000);
+  }
   // (a CXSMILES keeps its enhanced stereo, coordinates and labels; what a drawing can't hold is said)
   const cx = mb ? null : cxSmiles(text);
   // (a structure the engine can't take, or an engine that stopped, is said even on a quiet paste, and
@@ -2727,7 +2735,8 @@ function newmanWork(frontId: number, backId: number) {
           }
           const profile = fitProfile(points);
           const view = newmanView(m, xyz0, f, b, { drawn });
-          return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method };
+          const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, f, b);
+          return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method, ...(centres ? { centres } : {}) };
         })();
         scans.set(key, p);
         p.catch(() => scans.delete(key));
@@ -2789,7 +2798,9 @@ interface ChartScan {
   back: NewmanGroup[];
   phi0: number;
   method: string;
+  centres?: [NewmanCentre, NewmanCentre];
 }
+
 
 /** The chart a choice on the Energy Chart tab makes. */
 function torsionData(s: ChartScan, c: ChartChoice, look = newmanPrefs.look): TorsionData {
@@ -2798,6 +2809,7 @@ function torsionData(s: ChartScan, c: ChartChoice, look = newmanPrefs.look): Tor
     profile: s.profile, extrema: s.extrema, front: s.front, back: s.back, phi0: s.phi0, a: c.a, d: c.d,
     unit: c.unit, insets: c.insets, names: c.names, barriers: c.barriers, barrierColor: newmanPrefs.chart.barrierColor,
     digits: 1, w: 26 * L, h: 8 * L, method: s.method, look: structuredClone(look), sawhorse: c.sawhorse, points: s.points, layout: c.layout,
+    ...(s.centres ? { centres: s.centres } : {}),
   };
 }
 
@@ -2822,6 +2834,8 @@ function paintTorsionPreview(d: TorsionData, canvas: HTMLCanvasElement): void {
 function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf: NewmanConformer, frontId: number, backId: number, look = newmanPrefs.look, kind = choice.kind): NewmanData {
   const [f, b] = choice.reversed ? [backId, frontId] : [frontId, backId];
   look = { ...look, ideal: choice.ideal, wedges: choice.wedges, rs: choice.rs, text: { ...choice.text } };
+  const mol = readMolfile(w.ex.molblock);
+  const centres = choice.reversed ? newmanCentres(doc, mol, w.ex.map, w.bi, w.fi) : newmanCentres(doc, mol, w.ex.map, w.fi, w.bi);
   return {
     kind, front: conf.view.front, back: conf.view.back, turn: choice.turn,
     conformer: choice.source === 'drawn' ? 0 : choice.index,
@@ -2830,6 +2844,7 @@ function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf
     source: choice.source,
     look: structuredClone(look),
     link: { atoms: w.ids, front: f, back: b, key: structureKey(doc, w.ids) },
+    ...(centres ? { centres } : {}),
   };
 }
 
@@ -3422,7 +3437,7 @@ const picked: Picked = {
  */
 function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefined {
   switch (cmd) {
-    case 'contract-label': case 'define-nickname': { const g = selectedGroup(doc, editor.sel.atoms); return 'error' in g ? g.error : null; }
+    case 'contract-label': case 'define-nickname': { const g = selectedGroup(doc, editor.sel.atoms); return 'error' in g ? g.error : groupStereoLoss(doc, editor.sel.atoms); }
     case 'arrange-row': case 'arrange-column': case 'arrange-grid': {
       const quick = whyNot(cmd, picked);
       if (quick || lazy) return quick;
@@ -3470,7 +3485,7 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  * and its products, each read by the chemistry engine; text that isn't a compound (a solvent and
  * temperature, a yield) comes back as the conditions.
  */
-async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false): Promise<StepSpecies[]> {
+async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false): Promise<StepSpecies[]> {
   const { step, items, m } = got;
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
@@ -3478,9 +3493,11 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   for (const w of stepMembers(doc, step.roles, items, m)) {
     const name = w.cap ? plainText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') { rows.push({ role: 'Conditions', name, atoms: [] }); continue; }
-    const ex = toMolfile(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps });
+    // (`enhanced`: the engine is shown the and/or stereo groups too, so the SMILES keeps them as
+    // CXSMILES; the molfile kept for RXN stays V2000)
+    const { file: ex, engine } = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
     at.push(rows.length);
-    mols.push({ molblock: ex.molblock, map: ex.map });
+    mols.push({ molblock: engine.molblock, map: engine.map });
     rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock });
   }
   const res = mols.length ? await chem.analyze(mols).catch(() => null) : null;
@@ -3540,11 +3557,20 @@ async function assistantItems(): Promise<SendItem[] | null> {
   if (steps.length) {
     const lines: string[] = [];
     for (const [i, step] of steps.entries()) {
-      const rows = await stepSpecies({ step, items: schemeAt, m });
+      // (with the and/or stereo groups, as Copy Reaction as SMILES writes them: a racemate isn't
+      // sent as one enantiomer)
+      const rows = await stepSpecies({ step, items: schemeAt, m }, false, true);
       if (gone()) return null;
+      const species = rows.filter((r) => r.role !== 'Conditions');
       const part = (role: StoichRole) => rows.filter((r) => r.role === role).map((r) => r.smiles ?? `[${r.name || 'unreadable structure'}]`);
       const conditions = rows.filter((r) => r.role === 'Conditions').map((r) => r.name).filter(Boolean);
-      lines.push(`Step ${i + 1}: ${part('Starting material').join('.')}>${part('Reagent').join('.')}>${part('Product').join('.')}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
+      // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
+      // otherwise the species as they are, each one's own groups dropped, round the one not read
+      const bare = (x: string) => cxSmiles(x)?.smiles ?? x;
+      const text = species.every((r) => r.smiles)
+        ? reactionSmiles({ reactants: part('Starting material'), agents: part('Reagent'), products: part('Product') })
+        : `${part('Starting material').map(bare).join('.')}>${part('Reagent').map(bare).join('.')}>${part('Product').map(bare).join('.')}`;
+      lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
     }
     items.push({ id: 'scheme', label: steps.length === 1 ? 'the reaction step as reaction SMILES, with its conditions' : `the scheme's ${steps.length} steps as reaction SMILES, with their conditions`, text: lines.join('\n'), on: !picked.length });
   }
@@ -3875,7 +3901,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   if (!chem.ready) { flash('The chemistry engine is still loading.'); return; }
   const got = pickedStep('copy');
   if (!got) return;
-  const rows = await stepSpecies(got, true);
+  const rows = await stepSpecies(got, true, as === 'smiles');
   const bad = rows.filter((r) => r.role !== 'Conditions' && !r.smiles);
   if (bad.length) { flash(`Not copied: ${bad.map((r) => r.name || 'a structure').join(', ')} can't be read as a compound (check its valences).`, 8000); return; }
   const parts = <T,>(f: (r: StepSpecies) => T) => ({
@@ -3975,13 +4001,9 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
 /** How Number Compounds counted last time (offered again). */
 const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: true, align: true };
 
-/**
- * Each structure's key for "the same structure, the same ID": its canonical SMILES (with
- * stereo), by atom. Structures the chemistry engine can't read have none.
- */
+/** Each structure's key for "the same structure, the same ID" (compound-numbers.ts, structureKeys), by atom. */
 async function structureKeys(only?: Iterable<number>): Promise<Map<number, string>> {
-  const out = new Map<number, string>();
-  if (!chem.ready) return out;
+  if (!chem.ready) return new Map();
   // (only the structures asked about: the others are not written out and sent to the engine)
   let frags = doc.fragments().filter((f) => f.size);
   if (only) {
@@ -3991,14 +4013,7 @@ async function structureKeys(only?: Iterable<number>): Promise<Map<number, strin
     for (const a of only) { const f = owner.get(a); if (f) hit.add(f); }
     frags = frags.filter((f) => hit.has(f));
   }
-  const mols = frags.map((f) => { const ex = toMolfile(doc, f); return { molblock: ex.molblock, map: ex.map }; });
-  if (!mols.length) return out;
-  const res = await chem.analyze(mols).catch(() => null);
-  frags.forEach((f, i) => {
-    const r = res?.results[i];
-    if (r && !r.error && r.smiles) for (const a of f) out.set(a, r.smiles);
-  });
-  return out;
+  return structureKeysOf(doc, frags, (mols) => chem.analyze(mols));
 }
 
 /** Space left between things set out in a row, column or grid: as last chosen, or one and a half bonds. */
@@ -4110,8 +4125,8 @@ async function cleanUpChoices(): Promise<void> {
     const d = extractDrawing(doc, sel);
     d.bulk(() => {
       for (const o of pickOf(k, turn, mirror)) {
-        for (const [id, p] of o.pos) if (d.atoms.has(id)) d.updateAtom(id, { x: p.x, y: p.y });
-        for (const [id, look] of o.displays) if (d.bonds.has(id)) d.updateBond(id, { display: look });
+        for (const [id, p] of o.pos) if (d.atoms.has(id)) d.updateAtom(id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) });
+        for (const [id, look] of o.displays) if (d.bonds.has(id)) { const e = o.ends?.get(id); d.updateBond(id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }); }
       }
     });
     const pic = recordPicture(d, 6);
@@ -4473,6 +4488,9 @@ async function deleteTemplate(): Promise<void> {
 async function defineNickname(): Promise<void> {
   const g = selectedGroup(doc, editor.sel.atoms);
   if ('error' in g) { flash(g.error, 6000); return; }
+  // (its SMILES has no stereo marks: a group with wedges or E/Z would be defined without them)
+  const lost = groupStereoLoss(doc, editor.sel.atoms);
+  if (lost) { flash(lost, 6000); return; }
   const got = await ask('Define Abbreviation', [{ name: 'name', label: 'Abbreviation', value: '' }],
     { ok: 'Define', note: `Select a group attached to a structure by one bond. Its abbreviation can then be typed as an atom label (like Boc or TBS), with formula and mass calculated. The group is ${g.smiles}.` });
   const name = got?.name.trim();
@@ -4623,6 +4641,8 @@ async function builtInNamesFor(smiles: string): Promise<string[]> {
 async function contractLabel(): Promise<void> {
   const g = selectedGroup(doc, editor.sel.atoms);
   if ('error' in g) { flash(g.error, 6000); return; }
+  const lost = groupStereoLoss(doc, editor.sel.atoms);
+  if (lost) { flash(lost, 6000); return; }
   const here = sameDrawing('Contracting the label', 'done');
   // when the selection is a group the program already has a name for (Ph, TBS, Boc), offer that name
   const same = await builtInNamesFor(g.smiles);
@@ -4703,7 +4723,8 @@ async function mapAtomsCommand(): Promise<void> {
     kept = applyAtomMap(doc, res, { numbers: got.numbers === 'true', colours: got.colours === 'true', bonds: got.bonds === 'true' });
   });
   editor.changed();
-  const top = Math.max(0, ...res.numbers.values());
+  // (atoms followed through the scheme: one map number each; numbers no longer run from 1 when one step is mapped again)
+  const top = new Set(res.numbers.values()).size;
   const notes = [
     `Mapped ${top} atom${top === 1 ? '' : 's'} across ${res.steps} step${res.steps === 1 ? '' : 's'}`,
     `${res.made.length} bond${res.made.length === 1 ? '' : 's'} made, ${res.broken.length} broken`,
@@ -5045,7 +5066,7 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
     const deck = tab.deck;
     const back = (await import('./io/pptx-read')).readPptx(data);
     // the deck's own slides, as the file was written from them (not Slide Master view's pages)
-    return deck.outOfView(() => {
+    return deck.asSaved(() => {
       const diffs: RtDifference[] = [];
       if (back.slides.length !== deck.slides.length) diffs.push({ what: 'Slides', kind: 'changed', field: 'count', before: String(deck.slides.length), after: String(back.slides.length) });
       // everything a slide holds but its drawing (compared above) and its numbers in this deck
@@ -5244,6 +5265,7 @@ const FILE_PICTURE_SCALE = 2;
 
 const sheetFiles: SheetFileDeps = {
   settled: () => sheetChem.settled(),
+  flattenMolfile: (molblock) => flatten3D(molblock, chem),
   box: (s, style) => picturesFor(style).box(s),
   // the picture covers the cell as the grid shows it: its fill, and the structure where it sits
   picture: async (s, style, cell) => {
@@ -5395,6 +5417,7 @@ const ws: Workspace = new Workspace(doc, {
     write: async (d, name, notes) => (await import('./io/doc-files')).writeDocumentFile(d, name, docFiles, notes),
   },
   newStyle: (mode) => { const n = mode === 'si' ? null : modeStyleFor(mode); return n ? styleNamed(n, ownStyles) ?? null : null; },
+  flattenMolfile: (molblock) => flatten3D(molblock, chem),
   newPage: () => (defaultPage ? { ...defaultPage } : null),
   newMaster: (m) => { const t = themeById(slideTemplate); return t && t.id !== 'plain' ? applyTemplate(m, t) : null; },
   // (AutoSave leaves a drawing alone while a structure is being drawn in its place for a cell, a figure, an SI compound,
@@ -5439,6 +5462,8 @@ const keeper = new Keeper({
   refresh: () => { renderTabs(); updateTitle(); tickAutoSave(); },
   // (copies an update's restart kept because the recovery copies couldn't be made then: not needed now)
   allKept: () => { void import('./keep/restart').then(({ settleRestart }) => settleRestart(keepStore())).catch(() => {}); },
+  // (as AutoSave, recovery copies leave a drawing alone while a structure is drawn in its place: beforeWrite above)
+  lent: (t) => drawingLent(t),
 });
 // The web version: a notice when a newer version is published, and a reload that keeps unsaved work
 /** The page is reloading for a new version with every unsaved tab copied: no "Leave site?" question. */
@@ -6927,6 +6952,9 @@ function flipped(r: boolean | 'stereo'): void {
 
 /** Undo and Redo: in Slides mode the deck's history covers every slide and the slide list; a sheet has its own. */
 function undo(): void {
+  // a change still waiting in the chart pane goes onto the page first (as the pane's own Ctrl+Z
+  // does), so Undo takes it back, and it can't come back later over what was undone
+  flushChartPaneNow();
   if (siActive()) { void siMode?.undo(false).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.undo(); return; }
   if (docActive()) { docMode.run('undo'); return; }
@@ -6940,6 +6968,7 @@ function undo(): void {
 }
 
 function redo(): void {
+  flushChartPaneNow();
   if (siActive()) { void siMode?.undo(true).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.redo(); return; }
   if (docActive()) { docMode.run('redo'); return; }
@@ -7533,9 +7562,9 @@ library.onChange(() => { referencesWindow.fill(); });
 window.addEventListener('beforeunload', () => { void library.flush(); });
 
 /** A web address's text: the desktop app reads it itself, a browser where the site allows it (PubMed and Zotero do). */
-async function webText(url: string): Promise<string> {
-  if (isTauri()) return new TextDecoder().decode(new Uint8Array(await invoke<ArrayBuffer>('web_get', { url })));
-  const res = await fetch(url);
+async function webText(url: string, headers?: Record<string, string>): Promise<string> {
+  if (isTauri()) return new TextDecoder().decode(new Uint8Array(await invoke<ArrayBuffer>('web_get', { url, headers })));
+  const res = await fetch(url, headers ? { headers } : undefined);
   if (!res.ok) throw new Error(`answered with an error (${res.status}).`);
   return res.text();
 }
@@ -7790,12 +7819,22 @@ const compoundHost = {
   },
   fromMolfiles: async (mbs) => {
     const w = await weighMolfiles(mbs);
+    // (a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
+    // of it, one at a time; the record itself is what is kept)
+    const drawn: string[] = [];
+    let flatFailed = 0;
+    for (const mb of mbs) {
+      const f = is3D(mb) ? await flatten3D(mb, chem) : null;
+      drawn.push(f ? f.molblock : mb);
+      if (f?.failed) flatFailed++;
+    }
+    if (flatFailed) flash(flattenNote(flatFailed), 8000);
     return mbs.map((mb, i) => {
       const r = w[i];
       if (!r) return null;
       const d = new Doc();
       // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
-      try { d.bulk(() => { addMolfile(d, mb, 0, 0, { fromFile: true }); }); } catch { return null; }
+      try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true }); }); } catch { return null; }
       return { molfile: mb, smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: d.contents() };
     });
   },
@@ -7877,10 +7916,6 @@ const knowledgeBaseHost = {
     },
   },
   cidForCas: (cas: string) => pubchemCidForCas(cas),
-  lookUpSafety: (q: string) => {
-    const t = q.trim();
-    return pubchemSafetyRecord(isCasNumber(t) ? { cas: t } : looksLikeSmiles(t) ? { smiles: t } : { name: t });
-  },
   contains: async (q: string, smiles: string[]) => (chem.ready ? (await chem.substructureIn('knowledge-base', smiles, q)).results : null),
   selected: async () => {
     const got = await selectedForLibrary();
@@ -8376,9 +8411,8 @@ const importHost: ImportHost = {
 async function importPicture(): Promise<void> {
   finishTyping();
   const sel = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => s?.kind === 'picture' && !!s.src);
-  const pics: { name: string; bytes: Uint8Array; mime: string }[] = sel.length
-    ? sel.map((s, i) => ({ name: sel.length > 1 ? `Picture ${i + 1}` : 'Selected picture', ...fromDataUrl(s.src!) }))
-    : await pickPicture().then((p) => (p ? [p] : []));
+  // (a cropped picture is read as it is shown: the part its crop hides is never read or sent)
+  const pics: PictureFile[] = sel.length ? selectedPictures(sel) : await pickPicture().then((p) => (p ? [p] : []));
   await readPictures(pics);
 }
 
@@ -8448,7 +8482,7 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
   });
 }
 
-async function readPictures(pics: { name: string; bytes: Uint8Array; mime: string }[]): Promise<void> {
+async function readPictures(pics: PictureFile[]): Promise<void> {
   await importPictureFiles(importHost, pics);
 }
 
@@ -9221,7 +9255,7 @@ async function batchConvert(): Promise<void> {
   Object.assign(batchChoices, v);
   const format = v.format as BatchFormat;
   if (format === 'smi' && !chem.ready) { flash('The chemistry engine is still loading.'); return; }
-  const deps: BatchDeps = { style: { ...doc.style }, smilesToMol: (smi) => chem.smilesToMol(smi), molToSmiles: (mb) => chem.molToSmiles(mb) };
+  const deps: BatchDeps = { style: { ...doc.style }, smilesToMol: (smi) => chem.smilesToMol(smi), molToSmiles: (mb) => chem.molToSmiles(mb), flatten3D: (mb) => chem.flatten3D(mb) };
   const needsChem = files.some((f) => /\.(smi|smiles)$/i.test(f.name));
   if (needsChem && !chem.ready) { flash('The chemistry engine is still loading; try again in a moment.'); return; }
   const toFolder = desktopApp && v.to === 'folder';
@@ -9239,13 +9273,14 @@ async function batchConvert(): Promise<void> {
   const taken = (name: string) => pathExists(inFolder(name));
   const out: { stem: string; bytes: Uint8Array }[] = [];
   const lines: string[] = [];
-  let failed = 0, empty = 0, done = 0, smiName = 'converted.smi';
+  let failed = 0, empty = 0, done = 0, flatFailed = 0, smiName = 'converted.smi';
   const enc = new TextEncoder();
   flash('Converting…');
   for (const f of files) {
     let got: Awaited<ReturnType<typeof readBatchFile>>;
     try { got = await readBatchFile(f.name, f.bytes, deps); } catch { failed++; continue; }
     failed += got.failed;
+    flatFailed += got.flatFailed;
     for (const it of got.items) {
       if (format === 'smi') {
         const line = await smilesLine(it, deps);
@@ -9279,7 +9314,7 @@ async function batchConvert(): Promise<void> {
     return;
   }
   const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
-  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : ''].filter(Boolean).join('; ');
+  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : ''].filter(Boolean).join('; ');
   flash(`Converted ${done} structure${done === 1 ? '' : 's'} into ${where}${notes ? ` (${notes})` : ''}.`, notes ? 8000 : 4000);
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
@@ -9330,10 +9365,32 @@ function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
 /** What watches a PDF being saved (SI Compile to PDF's progress window): hidden while the Save As window shows, told how far along the writing is. */
 interface PdfWatch { hide(): void; show(): void; progress(done: number, total: number): Promise<void>; readonly cancelled: boolean }
 
+/** The pictures in a tab that may carry effects (its slides, master and layouts, a document's pictures and figures, or the drawing). */
+function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
+  const out: FxPicture[] = [];
+  const add = (shapes: Iterable<Shape> | undefined) => { for (const s of shapes ?? []) if (s.kind === 'picture') out.push(s); };
+  if (tab.document && tab.mode === 'document') {
+    for (const o of Object.values(tab.document.t.objects)) {
+      if (o?.kind === 'picture') out.push(o);
+      else if (o?.kind === 'drawing') add(o.contents.shapes);
+    }
+  } else if (tab.deck) {
+    const deck = tab.deck;
+    for (const i of slides ?? deck.slides.map((_s, k) => k)) add(deck.docOf(i).shapes.values());
+    add(deck.master.items?.shapes);
+    for (const l of deck.master.layouts ?? []) add(l.items?.shapes);
+  } else add(ws.docOf(tab).shapes.values());
+  return out;
+}
+
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
   const tab = ws.active, deck = tab.deck;
+  // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
+  await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
+  // (another tab chosen meanwhile: what is exported would no longer be this tab's)
+  if (ws.active !== tab) return;
   let pages: PdfPage[];
   // (the drawing to attach, written once a place is chosen)
   let attach: (() => PdfAttachment[]) | null = null;
@@ -9396,6 +9453,10 @@ async function printNow(): Promise<void> {
   if (ws.active.mode === 'document') await loadDocMode();
   if (ws.active.mode === 'sheet') await loadSheetMode();
   const tab = ws.active, deck = tab.deck;
+  if (!sheetActive()) {
+    await fxPicturesReady(tabPictures(tab));
+    if (ws.active !== tab) return;
+  }
   if (sheetActive()) {
     const area = !!sheetMode.view.sheet?.pageSetup?.printArea?.length;
     const v = await ask('Print', [
@@ -9522,6 +9583,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
+  await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
+  if (ws.active !== tab) return;
   const dpi = Math.max(30, Math.min(2400, Number(v.dpi) || 300));
   const clear = v.bg === 'clear';
   const CLEAR = 'rgba(0,0,0,0)';
@@ -9590,7 +9653,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       const k = bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS);
       const c = png(k);
       const got = Math.round((c.width / w) * 72);
-      if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)`;
+      // (before any note already made: the drawing left out is still said)
+      if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
       if (type === TIFF) {
         const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
         await writeFile(target.ref, target.name, writeTiff(px, c.width, c.height, (c.width / w) * 72, clear), TIFF);
@@ -9724,8 +9788,11 @@ async function textToStructure(text: string, style: DocStyle, smilesOnly = false
   if (!t) return { error: 'Type a name or SMILES.' };
   if (!chem.ready) return { error: 'The chemistry engine is still loading; try again in a moment.' };
   let got: { mb: string; attach: number[]; warnings: string[] } | null = null;
-  const mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s));
-  if (mb) got = { mb, attach: [], warnings: [] };
+  let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s));
+  // (a molfile typed or pasted in whose stereo is given only by 3-D coordinates is laid out flat with it kept)
+  const flatNotes: string[] = [];
+  if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) flatNotes.push(flattenNote(1)); }
+  if (mb) got = { mb, attach: [], warnings: flatNotes };
   else if (smilesOnly) return { error: `"${t}" isn't SMILES.` };
   else {
     const named = await nameToMolfile(t);
@@ -9768,7 +9835,7 @@ async function writeCells(own: string, text: string, html: string): Promise<void
 
 /** CDXML text on the clipboard as a drawing, or null when it can't be read (then it is pasted as text: review F329). */
 function cdxmlOnClipboard(text: string): Doc | null {
-  try { return readCdxml(text).doc; } catch { return null; }
+  try { return markIfLastCopy(text, readCdxml(text).doc); } catch { return null; }
 }
 
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
@@ -10179,7 +10246,8 @@ function loadDocMode(): Promise<DocumentMode> {
       editDiagram: (contents) => documentDiagram(contents),
       copyDrawing: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
       copiedOther: () => forgetCopy(),
-      copyPicture: (src) => copyImage(src),
+      lastCopyStamp: () => lastCopyStamp(),
+      copyPicture: (src, crop) => copyImage(src, crop),
       readPaste: (e) => readDocPaste(e),
       toStructure: (text, style) => textToStructure(text, style),
       pickPicture: () => pickPicture(),
@@ -10348,6 +10416,8 @@ function loadSiMode(): Promise<SiMode> {
     applyIconSet(document.querySelector('#si-ribbon') ?? document);
     // the SI Project ribbon, made only now, leads with the File tab too
     if (menusInFile) addFileTabs(() => openBackstage());
+    // (View ▸ Ribbon ▸ Customize the Ribbon: your changes to it, its gear and right-click menu)
+    siRibbonMade(document.querySelector<HTMLElement>('#si-ribbon')!);
     if (ws.active.mode === 'si') siMode.show(ws.active);
     if (menusInFile) placeOneRow();
     return siMode;
@@ -11698,13 +11768,15 @@ function docKey(e: KeyboardEvent): boolean {
 /** What's on the clipboard for a paste into a document: a drawing (from here or ChemDraw), text, or a picture. */
 async function readDocPaste(e: ClipboardEvent | null): Promise<DocPaste> {
   const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
+  // (the last drawing copied here, read back: which copy it is, so a figure cut here comes back whole)
   const drawingOf = (d: Doc): Contents => { fitPasted(d, docStyle()); return d.contents(); };
+  const drawn = (d: Doc): DocPaste => { const own = ownCopyStamp(d); return { drawing: drawingOf(d), ...(own ? { own } : {}) }; };
   if (nativeClipboard) {
     const got = await nativeClipboardDrawing();
-    if (got) return { drawing: drawingOf(got) };
+    if (got) return drawn(got);
     const t = await nativeFirst(['CF_UNICODETEXT']);
     const text = t ? dec(t[1]) : '';
-    if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
+    if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
     const h = await nativeFirst(['HTML Format']);
     const html = h ? fromCfHtml(h[1]) : undefined;
     if (text || html) return { text, html };
@@ -11712,11 +11784,11 @@ async function readDocPaste(e: ClipboardEvent | null): Promise<DocPaste> {
     return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime } } : {};
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
-  if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
+  if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it, or there is no text)
   const p = e ? await readPasteEvent(e, true) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
-  if (p?.kind === 'drawing') return { drawing: drawingOf(p.doc) };
+  if (p?.kind === 'drawing') return drawn(p.doc);
   if (text) return { text };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
   return {};
@@ -16152,7 +16224,7 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
       if (!r) return;
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
-      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: descriptorSig(doc, f, editor.measure(), groups) }, true));
+      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: descriptorSig(doc, f, editor.measure(), groups, show.includes('name')) }, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });
@@ -16182,8 +16254,9 @@ async function refreshDescriptors(): Promise<void> {
         if (a?.role !== 'descriptors' || a.keepText) continue;
         const atoms = attachedAtoms(doc, a);
         // (the structure and what else its numbers depend on: grouped ions, repeat counts)
-        const sig = descriptorSig(doc, atoms, editor.measure(), groups);
-        if (!atoms.size || sig === a.sig) continue;
+        // (with its stereochemistry when the name is shown: an (R) name doesn't stay on the (S) structure)
+        const { sig, current } = descriptorSigNow(doc, a, atoms, editor.measure(), groups);
+        if (!atoms.size || current) continue;
         const drawing = doc.contentsKey;
         if (descriptorFailed.get(drawing)?.get(c.id) === sig) continue;
         const version = doc.version;
@@ -16221,7 +16294,8 @@ function rGroupNames(ids: Set<number>): string[] {
   const out = new Set<string>();
   for (const id of ids) {
     const a = doc.atoms.get(id);
-    if (a?.label) for (const t of tokenizeLabel(a.label)) if (t.kind === 'generic') out.add(t.text);
+    // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
+    if (a) for (const t of anyGroupNames(a)) out.add(t);
   }
   return [...out].sort((p, q) => p.localeCompare(q, undefined, { numeric: true }));
 }
@@ -16320,8 +16394,10 @@ async function runAnalysis(force: boolean): Promise<void> {
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
   if (nameShown && results.some((r) => !r.error && r.smiles)) startNamerSoon();
   // measured bench values: looked up by themselves only when Settings ▸ Analysis says so (it sends the SMILES)
-  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !rGroupNames(frags[i]).length && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
-  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !rGroupNames(frags[i]).length && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
+  // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
+  const anyGroup = (i: number) => !!rGroupNames(frags[i]).length || !!exports[i].generic.length;
+  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
+  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
   saySelection(results);
   // the ribbon's Analysis box: the first structure's formula (and how many more), weight, exact mass and m/z
   const firstAt = results.findIndex((r) => !r.error && r.formula);
@@ -16453,7 +16529,9 @@ async function rGroupTable(): Promise<void> {
   let masses: RowMass[] = rows.map(() => null);
   if (cols.formula) {
     const mols = rows.map((r) => substituted(doc, ids, Object.fromEntries(labels.map((l, k) => [l, r.values[k]]))));
-    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length);
+    // (a compound with a label left that could be anything, R, Ar, OAr, has no one formula or mass, #366;
+    // a plain attachment point, with no label, is no such group)
+    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length && !mols[i].generic.some(([, l]) => l));
     const res = await chem.analyze(mols.map((m) => ({ molblock: m.molblock, map: m.map }))).catch(() => null);
     if (here.left()) return;
     masses = rows.map((_, i) => {
@@ -16996,6 +17074,7 @@ stylePanel.onEquationColour = (ids, color) => {
   editor.changed();
 };
 stylePanel.applyLabel = (id, text) => editor.applyLabel(id, text);
+stylePanel.setCharge = (id, charge) => editor.setCharge(id, charge, false);
 stylePanel.tie = (ids) => tieCaptions(ids);
 stylePanel.bracketPartner = { state: () => editor.bracketPartnerState(), toggle: () => editor.toggleBracketPartner() };
 
@@ -17978,7 +18057,7 @@ const structureRail: HTMLButtonElement[] = [];
 for (const [cmd, label, title] of [
   ['name-to-structure', 'From<br>Name', 'Structure from Name: type a name, get its structure'],
   ['compound-library', 'Compound<br>Library', 'Compound Library: your saved compounds, to insert'],
-  ['knowledge-base', 'Knowledge<br>Base', 'Knowledge Base: solvents, pKa values, reagent safety and more'],
+  ['knowledge-base', 'Knowledge<br>Base', 'Knowledge Base: solvents, pKa values, physical constants and more'],
 ] as const) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -18657,9 +18736,14 @@ const toolboxEditor = new ToolboxEditor({
 let ribbonPrefs: RibbonsPrefs = {};
 /** The ribbons as they came (read the first time they are laid out). */
 let ribbonInfo: RibbonInfo[] | null = null;
-const ribbonsNow = () => (ribbonInfo ??= readRibbons());
+const ribbonsNow = (): RibbonInfo[] => {
+  ribbonInfo ??= readRibbons();
+  // (SI Project's ribbon is made when its mode is first opened: read then)
+  if (!ribbonInfo.some((r) => r.id === 'si')) ribbonInfo.push(...readRibbons(['si']));
+  return ribbonInfo;
+};
 /** The ribbon each mode shows (drawings have none: the Slides one is offered). */
-const RIBBON_OF_MODE: Record<string, string> = { slides: 'slides', document: 'doc', sheet: 'sheet', design: 'design', drawing: 'slides' };
+const RIBBON_OF_MODE: Record<string, string> = { slides: 'slides', document: 'doc', sheet: 'sheet', design: 'design', si: 'si', drawing: 'slides' };
 
 /** Lay every ribbon out with your changes. */
 function applyRibbons(): void {
@@ -18705,8 +18789,8 @@ ribbonLive.install();
   canvasRibbon.tabEnd.after(gear);
 }
 // right-click a ribbon's tabs (or a group's name) to customize it
-for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['sheet', '#sheet-ribbon'], ['design', '#design-ribbon']] as const) {
-  $(id).addEventListener('contextmenu', (e) => {
+function ribbonContextMenu(mode: string, el: HTMLElement): void {
+  el.addEventListener('contextmenu', (e) => {
     if (!(e.target as Element).closest('.rb-tabs, .rb-label')) return;
     e.preventDefault();
     showContextMenu(e.clientX, e.clientY, [
@@ -18714,6 +18798,14 @@ for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['
       { cmd: 'collapse-ribbon', label: ribbonCollapsed() ? 'Show the Whole Ribbon' : 'Collapse the Ribbon' },
     ], { key: (c) => commandKey(c), run: (c) => (c === 'customize-ribbon' ? ribbonEditor.open(RIBBON_OF_MODE[mode]) : command(c)) });
   });
+}
+for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['sheet', '#sheet-ribbon'], ['design', '#design-ribbon']] as const) ribbonContextMenu(mode, $(id));
+/** SI Project's ribbon, made when its mode is first opened: laid out with your changes, its gear and right-click menu added. */
+function siRibbonMade(el: HTMLElement): void {
+  ribbonsNow();
+  if (ribbonPrefs.si) applyRibbons();
+  ribbonLive.install();
+  ribbonContextMenu('si', el);
 }
 
 /** View > Toolboxes > Customize Toolboxes, at a toolbox (My Toolbox unless one is named). */

@@ -2,6 +2,7 @@
 // once (CDXML, CDX, molfile, SVG, PNG or a SMILES list), saved in a zip or a folder. Each record of
 // an SD file and each line of a SMILES file becomes a file of its own.
 
+import { flatten3D } from './molfile-3d';
 import { Doc } from '../model';
 import type { DocStyle } from '../style';
 import { readCdxml } from './cdxml';
@@ -13,6 +14,7 @@ import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-forma
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvg, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
+import { fxPicturesReady } from '../render/picture-fx';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -35,6 +37,8 @@ export interface BatchDeps {
   style: DocStyle;
   smilesToMol(smiles: string): Promise<string | null>;
   molToSmiles(molblock: string): Promise<string | null>;
+  /** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts); left out where there is no engine. */
+  flatten3D?(molblock: string): Promise<string | null>;
 }
 
 /**
@@ -133,23 +137,39 @@ function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true):
   }
 }
 
+/** A 3-D molfile laid out flat by the engine, or the molfile as it is. */
+const flat = async (molblock: string, deps: BatchDeps, flatFailed: { n: number }): Promise<string> => {
+  if (!deps.flatten3D) return molblock;
+  const f = await flatten3D(molblock, { flatten3D: deps.flatten3D });
+  if (f.failed) flatFailed.n++;
+  return f.molblock;
+};
+
 /**
  * The drawings in one file: one for a drawing or molfile, one per record of an SD file or line of
  * a SMILES file. Records that can't be read are counted in `failed`.
  */
-export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number }> {
+export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number }> {
   const ext = extensionOf(file), stem = stemOf(file);
   const text = () => new TextDecoder().decode(bytes);
   const items: BatchItem[] = [];
   let failed = 0;
+  // (3-D structures the engine couldn't lay out flat: read as their x-y projection)
+  const flatFailed = { n: 0 };
   if (ext === 'cdx') items.push({ name: stem, doc: readCdxml(cdxToCdxml(bytes)).doc });
   else if (ext === 'cdxml') items.push({ name: stem, doc: readCdxml(text()).doc });
-  else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) { const d = sceneDoc(file, text(), deps.style); if (d) items.push({ name: stem, doc: d }); else failed++; }
-  else if (ext === 'sdf' || ext === 'sd') {
-    splitSdf(text()).forEach((r, i) => {
-      const d = molDoc(r.molblock, deps.style, true);
-      if (d) items.push({ name: r.name || `${stem}_${i + 1}`, doc: d }); else failed++;
-    });
+  else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
+    // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
+    const t = ext === 'mol' ? await flat(text(), deps, flatFailed) : text();
+    const d = sceneDoc(file, t, deps.style);
+    if (d) items.push({ name: stem, doc: d }); else failed++;
+  } else if (ext === 'sdf' || ext === 'sd') {
+    let i = 0;
+    for (const r of splitSdf(text())) {
+      i++;
+      const d = molDoc(await flat(r.molblock, deps, flatFailed), deps.style, true);
+      if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
+    }
   } else if (ext === 'smi' || ext === 'smiles') {
     let i = 0;
     for (const r of splitSmilesList(text())) {
@@ -159,7 +179,7 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
       if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
     }
   } else failed++;
-  return { items, failed };
+  return { items, failed, flatFailed: flatFailed.n };
 }
 
 /**
@@ -169,6 +189,8 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
 export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false): Promise<Uint8Array | string | null> {
   const d = it.doc;
   const own = () => { const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  // (pictures with effects still loading would go into a picture plain)
+  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));

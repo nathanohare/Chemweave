@@ -20,8 +20,8 @@
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 import { unzipSync, strFromU8 } from 'fflate';
+import { isMain } from './is-main.mjs';
 
 const SALT = 'chemweave-privacy:';
 
@@ -184,4 +184,4 @@ function main(argv) {
   return problems.length ? 1 : 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exit(main(process.argv.slice(2)));
+if (isMain(import.meta.url)) process.exit(main(process.argv.slice(2)));

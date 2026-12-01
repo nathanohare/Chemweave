@@ -11,7 +11,8 @@
 
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
-import { Range, colName, quoteSheet, keyOf } from './refs';
+import { Range, colName, quoteSheet, keyOf, parseCellRef } from './refs';
+import { readsAsFormula } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
 import type { FitKind } from './fit';
@@ -609,4 +610,19 @@ export function titleWithLook(t: { title?: string; titleRuns?: TitleRun[] }, loo
 export function retitle(was: { title?: string; titleRuns?: TitleRun[] }, typed: string): { title?: string; titleRuns?: TitleRun[] } {
   if (typed.trim() === (was.title ?? '').trim()) return { title: was.title, titleRuns: was.titleRuns };
   return { title: typed.trim() || undefined, titleRuns: undefined };
+}
+
+/**
+ * Whether a series name typed in Add Series means a cell (=B2, $C$10, A1) rather than the name
+ * itself. C10, CO2 and B2 are both: such text is a cell only when written with = or $, when it
+ * can't be read as a chemical formula, or when that cell has something in it (`filled`, by
+ * 0-based row and column); otherwise it is the name as typed.
+ */
+export function seriesNameIsCell(text: string, filled: (row: number, col: number) => boolean): boolean {
+  const t = text.trim();
+  const bare = t.replace(/^=/, '');
+  const ref = parseCellRef(bare);
+  if (!ref) return false;
+  if (t.startsWith('=') || bare.includes('$') || !readsAsFormula(bare)) return true;
+  return filled(ref.row, ref.col);
 }

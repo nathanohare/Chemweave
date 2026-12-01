@@ -6,6 +6,7 @@
 // deleted ones are removed and new ones are added. A new drawing is written from scratch in
 // the same form ChemDraw uses, so ChemDraw opens both.
 
+import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, type HighlightStyle, type MorphStep } from '../model';
 import { interpretArrow, isReactionArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
@@ -245,7 +246,7 @@ class CdxmlWriter {
 
   private openSource(): void {
     const src = this.doc.source!, text = src.text;
-    const start = text.search(/<CDXML[\s>]/);
+    const start = cdxmlRootAt(text);
     this.prolog = start > 0 ? text.slice(0, start) : NEW_PROLOG;
     // (the reader's copy holds our tags' values as they are; one parsed here gets the same)
     if (!src.xml) { src.xml = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml'); decodeTags(src.xml.documentElement); hoistOwnTags(src.xml.documentElement); }
@@ -466,8 +467,11 @@ class CdxmlWriter {
     }
     const i = this.colors.indexOf(h, 2);
     if (i >= 2) return i;
-    const [r, g, b] = [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
-    this.colortable.appendChild(this.el('color', { r: r.toFixed(4), g: g.toFixed(4), b: b.toFixed(4) }));
+    // six decimals, rounded up, as cdx.ts reads a CDX colour table: ChemDraw's code reads a channel
+    // as value x 255 rounded down (CDXMLParser.cpp in Revvity's ChemDraw library), so 0.4980 for 127
+    // would come back as 126
+    const [r, g, b] = [1, 3, 5].map((k) => String(Math.ceil((parseInt(h.slice(k, k + 2), 16) / 255) * 1e6) / 1e6));
+    this.colortable.appendChild(this.el('color', { r, g, b }));
     this.colors.push(h);
     return this.colors.length - 1;
   }
@@ -888,7 +892,13 @@ class CdxmlWriter {
   private atomGroup(n: Element, a: Atom): void {
     for (const c of kids(n)) if (c.nodeName === 'objecttag' && [GROUP_TAG, ALT_TAG, MAP_TAG, FOCAL_TAG, ECOUNT_TAG, TURN_MORPH_TAG].includes(c.getAttribute('Name') ?? '')) n.removeChild(c);
     // (with the label it belongs to: a label retyped in ChemDraw no longer takes this group)
-    if (a.group && a.label) n.appendChild(this.el('objecttag', { TagType: 'String', Name: GROUP_TAG, Value: JSON.stringify({ label: a.label, smiles: a.group }), Visible: 'no' }));
+    // (and the text the label is written as, which can differ: OMe running left is MeO, CO2 with a charge CO2−)
+    // (read from the label's text as written here, the way the reader matches it: a label kept as
+    // the file had it, with ChemDraw's minus sign, is not always the text this program would write)
+    if (a.group && a.label) {
+      const shown = kids(n).find((k) => k.nodeName === 't')?.textContent ?? this.autoText(a).text;
+      n.appendChild(this.el('objecttag', { TagType: 'String', Name: GROUP_TAG, Value: JSON.stringify(shown === a.label ? { label: a.label, smiles: a.group } : { label: a.label, shown, smiles: a.group }), Visible: 'no' }));
+    }
     if (a.alt) n.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: a.alt, Visible: 'no' }));
     if (a.mapNo) n.appendChild(this.el('objecttag', { TagType: 'String', Name: MAP_TAG, Value: String(a.mapNo), Visible: 'no' }));
     if (a.focal) n.appendChild(this.el('objecttag', { TagType: 'String', Name: FOCAL_TAG, Value: 'yes', Visible: 'no' }));
@@ -1000,7 +1010,11 @@ class CdxmlWriter {
   private shownSpec(a: Atom): ReturnType<typeof labelSpec> {
     const doc = this.doc;
     if (a.bare && !a.label && doc.degree(a.id) === 0) return null;
-    return labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    const spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    // (laid out without a mass number: ChemDraw draws it itself, from the node's Isotope, beside
+    // the text placed as before)
+    if (spec) delete spec.isotope;
+    return spec;
   }
 
   /** Text of an atom's label as ChemDraw stores it ("OH", "NH3+", "OMe"), and its hydrogen count. */
@@ -2737,7 +2751,7 @@ class CdxmlWriter {
     switch (ref[0]) {
       case 'a': return this.fragOfAtom.get(id)?.getAttribute('id') ?? null;
       case 'c': return this.doc.captions.has(id) ? this.source('c', id, ['t'])?.getAttribute('id') ?? String(id) : null;
-      case 's': return this.doc.shapes.has(id) ? this.source('s', id, SHAPE_ELEMENTS)?.getAttribute('id') ?? String(id) : null;
+      case 's': return this.doc.shapes.has(id) ? this.source('s', id, TAGGED_SHAPE_ELEMENTS)?.getAttribute('id') ?? String(id) : null;
     }
     return null;
   }
@@ -2833,6 +2847,8 @@ class CdxmlWriter {
     if (kind === 'a') return this.fragOfAtom.get(id) ?? null;
     // (a table written again is the new element, not the one read)
     if (kind === 's' && this.tableEls.has(id)) return this.tableEls.get(id)!;
+    // (not a ring fill's ColoredMolecularArea: it sits in its structure's fragment, so grouping or
+    // stacking it would take the whole structure along)
     const names = kind === 'c' ? ['t'] : kind === 'r' ? ['arrow', 'graphic', 'curve'] : SHAPE_ELEMENTS;
     return this.source(kind, id, names) ?? (kind === 'r' ? this.findArrow(id) : null) ?? ided(id, names);
   }
@@ -3081,7 +3097,7 @@ class CdxmlWriter {
     for (const c of doc.captions.values()) put('c', c.id, ['t'], c.piece);
     // (curved and elbow arrows are written as curves; review F105)
     for (const r of doc.arrows.values()) put('r', r.id, ['arrow', 'graphic', 'curve'], r.piece);
-    for (const s of doc.shapes.values()) put('s', s.id, SHAPE_ELEMENTS, s.piece);
+    for (const s of doc.shapes.values()) put('s', s.id, TAGGED_SHAPE_ELEMENTS, s.piece);
     // the two halves of a bracket pair drawn with the bracket tool (a click on one selects both)
     for (const s of doc.shapes.values()) if (s.kind === 'bracket') put('s', s.id, ['graphic'], s.bracketPair, BRACKET_PAIR_TAG, 'bracketPair');
   }
@@ -3098,7 +3114,7 @@ class CdxmlWriter {
     if (this.unchangedSinceRead()) return;
     const doc = this.doc;
     const ided = this.idedFinder();
-    const SHAPE_NAMES = SHAPE_ELEMENTS;
+    const SHAPE_NAMES = TAGGED_SHAPE_ELEMENTS;
     const ARROW_NAMES = ['arrow', 'graphic', 'curve'];
     const elOf = (kind: RefKind, id: number): Element | null => {
       const names = kind === 'a' ? ['n'] : kind === 'b' ? ['b'] : kind === 'c' ? ['t'] : kind === 'r' ? ARROW_NAMES : SHAPE_NAMES;
@@ -3330,6 +3346,8 @@ function shift(e: Element, dx: number, dy: number): void {
 
 /** The elements a shape may have been read from (for its group, place in the stacking order, tags and steps). */
 const SHAPE_ELEMENTS = ['graphic', 'embeddedobject', 'table', 'group', 'curve', ...CD_OBJECTS];
+/** The elements a shape's own tags (name, hidden, animation piece) can be put on: a ring fill is written as a ColoredMolecularArea in its structure. */
+const TAGGED_SHAPE_ELEMENTS = [...SHAPE_ELEMENTS, 'ColoredMolecularArea'];
 
 /** The points of a ChemDraw TLC plate or spectrum, and of what it holds (an Rf label's place). */
 const CD_POSITION_ATTRS = [...POSITION_ATTRS, 'TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'];

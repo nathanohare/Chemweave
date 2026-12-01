@@ -1,0 +1,6 @@
+Fixed: Charts: a chart change undone with Undo on the ribbon while the chart pane is open no longer comes back, when you save or a moment after a change still being made in the pane.
+Fixed: Charts: Copy and Cut in the chart pane's data grid with a whole column, a whole row or the whole sheet selected work at once instead of freezing the app.
+Fixed: Energy Diagram: free and electronic energies are never mixed on one axis: importing a second pathway's files without frequency jobs changes every pathway to electronic energies, and choosing ΔG or ΔH on the axis when a file has none leaves every pathway, and the axis, as they were.
+Fixed: Lab Calculator: typing the limiting reagent's amount no longer changes the amount already typed for the reagent; the equivalents follow it instead.
+Fixed: Gel: adding a marker lane to a gel that has bands keeps their sizes (a 3 kb band stays 3 kb): the marker's sizes are given in the gel's unit, and a protein marker is not added to a gel whose bands are in bp or kb, nor a DNA ladder to one in kDa. A gel with no bands yet takes the marker's unit.
+Fixed: Spreadsheet: Format Painter onto whole columns, whole rows or the whole sheet works at once instead of freezing the app. A format of one look covers them to the end of the sheet; a block of different formats is repeated over the rows and columns in use.

@@ -509,6 +509,16 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     placeGlyphs(texts, L.glyphs, at, L.color, alpha);
     box(key, L.boxes.map((r) => shiftR(r, at)), alpha, at);
   };
+  /**
+   * The two labels' glyphs the bonds meet read the same, so that glyph can stay solid and travel.
+   * (The same head element is not enough: in a hyphenated or right-to-left label the glyph on the
+   * atom is not the head element's, and BnO going to HO would keep "Bn" and never show "H".)
+   */
+  const sameAttach = (la: NonNullable<MNode['label']>, lb: NonNullable<MNode['label']>) => {
+    if (!la.attach || la.attach !== lb.attach) return false;
+    const ta = la.glyphs.filter((g) => g.attach).map((g) => g.text), tb = lb.glyphs.filter((g) => g.attach).map((g) => g.text);
+    return ta.length === tb.length && ta.every((x, i) => x === tb[i]);
+  };
   for (const [a, na] of A.nodes) {
     const la = na.label;
     if (!la) continue;
@@ -520,7 +530,7 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
       placeGlyphs(texts, la.glyphs, at, lerpC(la.color, lb.color, t), 1, lb.glyphs, t);
       const rects = la.boxes.length === lb.boxes.length ? la.boxes.map((r, i) => lerpR(r, lb.boxes[i], t)) : la.boxes;
       box(ka(a), rects.map((r) => shiftR(r, at)), 1, at);
-    } else if (lb && la.attach && la.attach === lb.attach) {
+    } else if (lb && sameAttach(la, lb)) {
       // the atom keeps its place while what hangs off it changes: the glyph the bonds meet stays
       // solid and travels; only the rest dissolves (or travels, when it is the same)
       const ga = la.glyphs.filter((g) => g.attach), gb = lb.glyphs.filter((g) => g.attach);
@@ -546,7 +556,7 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     if (a !== undefined) {
       const la = A.nodes.get(a)!.label;
       if (la && (la.shown === lb.shown && la.glyphs.length === lb.glyphs.length)) continue;
-      if (la && la.attach && la.attach === lb.attach) continue; // drawn with the start's label
+      if (la && sameAttach(la, lb)) continue; // drawn with the start's label
       if (la) {
         // dissolving in on the start atom's track
         placeGlyphs(texts, lb.glyphs, PB.get(b)!, lb.color, fadeIn);

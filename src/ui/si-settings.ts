@@ -62,7 +62,7 @@ async function output(p: SiProject, host: SiSettingsHost): Promise<void> {
     { name: 'h1', label: 'NMR reports added for you', value: '', type: 'heading', help: '¹⁹F NMR reports are always added for compounds containing F.' },
     { name: 'p31', label: 'A ³¹P NMR report when the structure contains P', value: String(!!s.auto_nmr_31P), type: 'checkbox' },
     { name: 'b11', label: 'An ¹¹B NMR report when the structure contains B', value: String(!!s.auto_nmr_11B), type: 'checkbox' },
-  ], { ok: 'Save', note: 'The title, authors, cover page, contents and General Information are on the project’s page (its name at the top of the list). Spectra pages are set on the Spectra section’s page.' });
+  ], { ok: 'Save', note: 'The title, authors, cover page, contents and text block are on the project’s page (its name at the top of the list). Spectra pages are set on the Spectra section’s page.' });
   if (!got || p.readOnly) return;
   await host.save(() => {
     s.journal_style = got.style;
@@ -87,7 +87,7 @@ async function headings(p: SiProject, host: SiSettingsHost): Promise<void> {
     ...[0, 1, 2, 3].map((i): Field => ({ name: `l${i}`, label: `Level ${i + 1}`, value: level(i), options: counts })),
     { name: 'chain', label: 'Show the numbers of the headings above (1.2.3)', value: String(own.chain), type: 'checkbox', help: 'On: 1.2.3 (or A.1.2). Off: only the heading’s own number, as in an outline.' },
     { name: 'end', label: 'After the number', value: own.end in ENDS ? own.end : '.', options: Object.entries(ENDS).map(([value, label]) => ({ value, label })) },
-    { name: 'text', label: 'Also number headings typed in texts', value: String(own.text), type: 'checkbox', help: 'Headings typed in a section’s text, and the General Information heading.' },
+    { name: 'text', label: 'Also number headings typed in texts', value: String(own.text), type: 'checkbox', help: 'Headings typed in a section’s text, and the text block’s heading.' },
   ];
   const formatOf = (v: Record<string, string>): HeadingFormat => ({ levels: [0, 1, 2, 3].map((i) => v[`l${i}`] as CountStyle), chain: v.chain === 'true', end: v.end ?? '.', text: v.text === 'true' });
   const shown = (v: Record<string, string>): HeadingFormat | null => {

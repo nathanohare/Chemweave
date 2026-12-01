@@ -12,7 +12,7 @@ import { colName, parseCellRef } from '../sheet/refs';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId,
+  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -102,7 +102,7 @@ export class SheetCharts {
     const s = this.sheet;
     const box = p.make(300, 300);
     const rows = box.cells.length, cols = Math.max(...box.cells.map((r) => r.length));
-    const spot = presetSpot(s, v.sel.active.r, v.sel.active.c, rows, cols);
+    const spot = presetSpot(s, v.sel.active.r, v.sel.active.c, rows, cols, box.chart.w, box.chart.h);
     if (!spot) { this.host.flash('There is no room left on the sheet for this template.', 6000); return; }
     const { row: r0, col: c0 } = spot;
     // (its references, to its own sheet from A1, moved to where its data goes)
@@ -284,7 +284,7 @@ export class SheetCharts {
     ], { ok: 'Add', note: 'Type ranges such as C2:C10, or Sheet2!C2:C10 for another sheet.' });
     if (!got || !got.y.trim()) return;
     const y = this.asRef(got.y)!;
-    const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), name: /^=|^[A-Z]+\d+$/i.test(got.name.trim()) && parseCellRef(got.name.trim().replace(/^=/, '')) ? this.asRef(got.name) : got.name.trim() || undefined });
+    const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), name: seriesNameIsCell(got.name, (r, col) => !!this.sheet.cell(r, col)?.structure || (this.sheet.value(r, col) ?? '') !== '') ? this.asRef(got.name) : got.name.trim() || undefined });
     this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add series');
   }
 

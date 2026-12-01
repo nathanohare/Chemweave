@@ -166,7 +166,7 @@ function isotopeKey(sym: string, massNumber: number): string {
 }
 
 /** Counts for a formula with isotopes in brackets, e.g. "C5[13C]H6Br". */
-function labeledFormula(text: string): Counts {
+export function labeledFormula(text: string): Counts {
   const counts: Counts = new Map();
   const re = /\[(\d+)([A-Z][a-z]?)\](\d*)/g;
   for (const m of text.matchAll(re)) {
@@ -243,7 +243,21 @@ const EXPLICIT_CHARGE = [
   notAfter(new RegExp(`\\s+(?:(?<n>[${DIGITS}]+)\\s*)?(?<signs>[${SIGNS}]+)\\s*(?<n2>[${DIGITS}]*)$`), /\s/),
   new RegExp(`(?<n>)(?<signs>[${SIGNS}])(?<n2>[0-9]+)$`),
 ];
-const BRACKETED_ION = new RegExp(`^\\[(?<f>[A-Z].*)\\][${RADICAL}]?(?<n>[${DIGITS}]*)(?<signs>[${SIGNS}]+)(?<n2>[${DIGITS}]*)$`);
+// (the formula in the brackets may start with a group, as [(C5H5)2Fe]2+ or [(bpy)3Ru]2+; the
+// brackets must be one pair, so [C5H5][Fe]2+ is not taken for one: see outerPair)
+// (read as typed, spaces kept, and a run of plain digits never joined with raised ones: in
+// "[(C5H5)2Fe]2 2+" and "[(C5H5)2Fe]2²⁺" the first 2 is a count, not part of a charge of 22)
+const BRACKETED_ION = new RegExp(`^\\[(?<f>[A-Z([].*)\\][${RADICAL}]?(?<n>[0-9]*|[${SUPER}]*)(?<signs>[${SIGNS}]+)(?<n2>[0-9]*|[${SUPER}]*)$`);
+/** Does the "[" that starts `t` close at its last "]"? */
+const outerPair = (t: string): boolean => {
+  let depth = 0;
+  const end = t.lastIndexOf(']');
+  for (let i = 0; i < end; i++) {
+    if (t[i] === '[') depth++;
+    else if (t[i] === ']' && --depth === 0) return false;
+  }
+  return true;
+};
 const CHARGE_HINT = 'Write a charge at the end of the formula, as in C₁₀H₈N₂²⁺, “C10H8N2++”, “C10H8N2 2+” or “C6H6+•”.';
 
 function chargeFrom(g: Record<string, string>, text: string): number {
@@ -263,8 +277,13 @@ const stripEnd = (t: string, chars: string): string => { let e = t.length; while
 export function parseMFormulaAndCharge(text: string): [Counts, number] {
   let cleaned = stripEnd(subToPlain(text ?? '').trim(), RADICAL + ' \t');
   let charge = 0;
-  const b = BRACKETED_ION.exec(cleaned.replace(/ /g, ''));
-  if (b) {
+  const b = BRACKETED_ION.exec(cleaned);
+  // (brackets that aren't one pair round the ion, as in [C5H5]Fe[C5H5]+, are read as groups; with a
+  // number before the charge, as in [C5H5][Fe]2+, that number could be the last group's count or
+  // the charge, so it is asked about)
+  const pair = !!b && outerPair(cleaned);
+  if (b && !pair && /^[0-9]/.test(b.groups!.n)) throw new ChemError(`In “${text.trim()}”, the number before the charge could be a count or the charge: put the whole ion in one pair of brackets, or write the charge raised, as ²⁺.`);
+  if (b && pair) {
     charge = chargeFrom(b.groups!, text);
     cleaned = b.groups!.f;
   } else {

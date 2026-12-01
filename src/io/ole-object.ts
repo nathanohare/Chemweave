@@ -4,7 +4,7 @@
 // in the file's own program when the object is double-clicked). Written from Microsoft's
 // published descriptions ([MS-CFB], [MS-OLEDS]) and the Office Open XML standard.
 
-import { cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
+import { cfbAllStreams, cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
 import { isCdx } from './cdx';
 import { dataUrl, fromDataUrl } from '../render/images';
 import type { Embedded } from '../document/document';
@@ -77,8 +77,8 @@ export function chemdrawCdx(bin: Uint8Array): Uint8Array | null {
   try {
     if (isCdx(bin)) return bin;
     if (!isCfb(bin)) return null;
-    const streams = cfbStreams(bin);
-    return [...streams.values()].find(isCdx) ?? streams.get('CONTENTS') ?? null;
+    // (a CDX stream wherever it is kept; otherwise the top folder's CONTENTS)
+    return [...cfbAllStreams(bin).values()].find(isCdx) ?? cfbStreams(bin).get('CONTENTS') ?? null;
   } catch {
     return null;
   }
@@ -319,17 +319,17 @@ export function setInstalledChemdrawProg(prog: string | null | undefined): void 
  * its files), when the object is ChemDraw's; null for anything else. The object is ChemDraw's when
  * the part is CDX itself, or the compound file's class or program name (or `prog`, the name the
  * file gives the object) is ChemDraw's. A Word or Excel object can hold a ChemDraw drawing among
- * its own objects (every stream of every folder is read as one), or a stream named CONTENTS of
- * its own, and is still a Word or Excel object.
+ * its own objects (in a folder of its own: every stream of every folder is looked at), or a
+ * stream named CONTENTS of its own, and is still a Word or Excel object.
  */
 export function chemdrawInObject(cfb: Uint8Array, prog = ''): Uint8Array | null {
   if (isCdx(cfb)) return cfb;
   if (!isCfb(cfb)) return null;
   try {
     if (!isChemDraw(prog) && !isChemDraw(progIdOf(cfb) ?? '') && cfbClass(cfb) !== CHEMDRAW_CLASS) return null;
-    const streams = cfbStreams(cfb);
-    const contents = streams.get('CONTENTS');
-    return contents && isCdx(contents) ? contents : [...streams.values()].find(isCdx) ?? contents ?? null;
+    // (the top folder's CONTENTS first; else a CDX stream wherever it is kept; else that CONTENTS)
+    const contents = cfbStreams(cfb).get('CONTENTS');
+    return contents && isCdx(contents) ? contents : [...cfbAllStreams(cfb).values()].find(isCdx) ?? contents ?? null;
   } catch {
     return null;
   }

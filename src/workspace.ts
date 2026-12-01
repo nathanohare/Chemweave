@@ -4,6 +4,8 @@
 // tool works the same everywhere; the other tabs wait in documents of their own (Doc.swap).
 // New, Open, Save, Save As, Close and the unsaved-changes questions go through here.
 
+import { startsAsCdxml } from './io/cdxml-sniff';
+import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, keepOnPage, type PageSetup } from './model';
 import { atFirstPage } from './page-grid';
@@ -85,6 +87,8 @@ export interface Tab {
 export type SaveHow = 'saved' | 'autosaved';
 
 export interface WorkspaceHooks {
+  /** A 3-D molfile laid out flat with its stereochemistry kept, by the chemistry engine (src/io/molfile-3d.ts); left out where there is no engine. */
+  flattenMolfile?(molblock: string): Promise<Flattened>;
   /** A canvas in the split screen, beside a document or sheet, was asked for: it gets the keys and menus there. */
   besideKeys?(tab: Tab): void;
   /** Before another tab shows: finish any typing, remember the view. */
@@ -697,9 +701,16 @@ export class Workspace {
       else if (isCdx(bytes)) ({ ok, recovered } = await this.openDrawing(cdxToCdxml(bytes), name, ref));
       else {
         const text = new TextDecoder().decode(bytes);
-        const fmt = FOREIGN_EXTENSIONS.includes(ext) || !/^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML/i.test(text) ? chemFormatOf(file, text) : null;
+        const fmt = FOREIGN_EXTENSIONS.includes(ext) || !startsAsCdxml(text) ? chemFormatOf(file, text) : null;
         if (!fmt && ext === 'json') throw new Error('it isn\'t a Ketcher (KET) or ChemDoodle JSON file');
-        if (fmt) ok = this.openForeign(fmt, text, name, ref);
+        if (fmt === 'mol') {
+          // stereo given only by 3-D coordinates is kept: such a structure is laid out flat by the engine
+          // (an SD file opens as a sheet, which does the same for each record: src/io/sheet-files.ts)
+          const hook = this.hooks.flattenMolfile;
+          const flat = hook ? await flattenFile(text, 'mol', hook) : { text, failed: 0 };
+          ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text });
+          if (flat.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
+        } else if (fmt) ok = this.openForeign(fmt, text, name, ref);
         else ({ ok, recovered } = await this.openDrawing(text, name, ref));
       }
       // a damaged file opened anyway is a new drawing: it isn't the file (not in Recent, nothing to write back to)
@@ -739,17 +750,18 @@ export class Workspace {
     return t.deck?.edits === 0 ? t : null;
   }
 
-  /** Another program's chemistry file (molfile, RXN, MRV, KET, CML, ChemDoodle JSON) as a drawing in the style new drawings start with. */
-  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef): boolean {
+  /** Another program's chemistry file (molfile, RXN, MRV, KET, CML, ChemDoodle JSON) as a drawing in the style new drawings start with. `v3000From`: the file as it came, when `text` is a flattened copy of it. */
+  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef, o: { v3000From?: string } = {}): boolean {
     const scene = readScene(fmt, text);
     if (!scene) throw new Error(`it isn't a ${FORMAT_NAMES[fmt]} Chemweave can read`);
     const style = this.hooks.newStyle?.('drawing') ?? new Doc().style;
+    // (a structure the engine laid out from 3-D keeps the file's own "either" bonds and has its chiral flag set)
     const { doc, stats } = sceneToDoc(scene, style, this.hooks.newPage?.() ?? null, { fromFile: true });
     const spare = this.spare();
     const t = this.makeTab('drawing', name, ref);
     t.stash = doc;
     // a V3000 file is saved back as V3000
-    if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(text)) t.v3000 = true;
+    if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(o.v3000From ?? text)) t.v3000 = true;
     // a Ketcher file named .json is saved back as Ketcher, not as ChemDoodle JSON
     if (fmt === 'ket' && extensionOf(name) === 'json') t.ketJson = true;
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
@@ -869,13 +881,21 @@ export class Workspace {
   /**
    * Open a copy (a recovery copy, an earlier version, the file as changed on disk) in a tab that
    * takes the given name and file, unsaved if `dirty`. `file` is the copy's own name, which says
-   * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking.
+   * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking;
+   * when that tab was closed while the copy was read, or `still` says no, the copy is not kept.
    */
-  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab }): Promise<Tab | null> {
+  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab; still?: () => boolean }): Promise<Tab | null> {
     const before = this.active;
+    if (as.replace && !this.tabs.includes(as.replace)) return null;
     if (!(await this.openBytes(bytes, as.name, { kind: 'none' }, file))) return null;
     const t = this.active;
     if (t === before) return null;
+    // (reading took a while: the tab it was to replace is gone, or changed so that it mustn't be replaced)
+    if (as.replace && (!this.tabs.includes(as.replace) || (as.still && !as.still()))) {
+      this.drop(t);
+      if (this.tabs.includes(before)) this.activate(before);
+      return null;
+    }
     // a damaged drawing opened anyway is a new drawing, never its file: Save doesn't write over the original
     // (reloading a file that has been damaged since, say)
     const own = !this.notTheFile;
@@ -1035,8 +1055,8 @@ export class Workspace {
       const { writePptx } = await import('./io/pptx-write');
       // (each slide's drawing copied as it is now: writing takes a while, and meanwhile the person may go to
       // another slide or tab, which swaps drawings in and out of the app's document)
-      // (in Slide Master view, the deck's own slides and master, as they were when it opened)
-      const bytes = await writePptx(deck.outOfView(() => ({
+      // (in Slide Master view, the deck's own slides with the master and layouts as the view has them now)
+      const bytes = await writePptx(deck.asSaved(() => ({
         size: deck.size, master: deck.master, design: tab.mode === 'design', sections: deck.sectionCounts(), settings: deck.settings, kept: deck.kept, oleKept: deck.oleKept, picKept: deck.picKept,
         slides: deck.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: frozenCopy(deck.docOf(i)), notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook, transition: s.transition, anims: s.anims, comments: s.comments, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, refs: s.refs, refLook: s.refLook, refList: s.refList, zotero: s.zotero, ownItems: s.ownItems })),
       })), { ...this.hooks.pptx, title: name.replace(/\.[^.]+$/, '') });

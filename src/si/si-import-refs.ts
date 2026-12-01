@@ -11,6 +11,7 @@
 //   the program's citations (@cite{r-…}); numbers with no reference are left as they are.
 
 import { blankRef, cleanRef, type Reference } from '../document/references';
+import { elementNumber } from '../chem/elements';
 import { finditer, fullmatch, isDigit, isUpper, isSpace, match, rx, search, split, strip, rstrip, sub } from './py';
 
 export interface ImportedReference {
@@ -302,6 +303,29 @@ export function numbersOf(spec: string): string[] | null {
 // Words a superscript number after which is not a citation: units, substituent labels and groups, single letters.
 const NOT_BEFORE = rx('(?:(?:[A-Za-z]|[a-zµμ]?m|[kM]?Hz|[kmµμ]?[gL]|[mµμ]?mol|[mµ]?M|min|cm|mm|nm|Å|eV|kJ|kcal|cal|bar|Pa|ppm|Ar|Het|Nu|PG|Ln|Me|Et|Pr|Bu|Ph|Bn|Ts|Ms|Tf|Ac|Bz|Boc|Cbz|Si|Sn|Ge|Pd|Pt|Rh|Ir|Ru|Cu|Ni|Co|Fe|Zn|Mg|Li|Na|Cs|Al|Ti|Zr)\\s?)$', '', (m, t) => m.index === 0 || !/[A-Za-z]/.test(t[m.index - 1]));
 
+/**
+ * Is the text before a superscript number one after which it is no citation, whatever comes before
+ * that: a power of ten (10⁴, 2.0 × 10⁴, ~10⁴, ca.10³, not 2010), an orbital (sp³ in C(sp³)–H and Csp³, but not "grasp"), a
+ * Greek letter (η⁵, κ², μ³, Δ⁹) or a subscript (t₂g⁶ written t_{2g}^{6}). A number otherwise
+ * (compound 12, 2019, CDCl3, DMSO-d6) can be followed by a citation.
+ */
+const notAfter = (before: string): boolean =>
+  /(?:^|[^A-Za-z0-9])10$/.test(before) || (/sp$/.test(before) && !/[a-z]sp$/.test(before))
+  || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || (/_\{[^{}]*\}$/.test(before) && !formulaCount(before));
+
+/**
+ * A subscript that is a formula's count: digits after an element's symbol or a closing bracket
+ * (CDCl_{3}, Na_{2}, Fe(CN)_{6}), after which a superscript number can be a citation. Any other
+ * subscript (t_{2g}, e_{g}, d_{xy}, [α]_{D}, k_{obs}, x_{1}) labels what the superscript counts.
+ */
+function formulaCount(before: string): boolean {
+  const m = /(?:(?:^|[^A-Za-z])([A-Z][a-z]?)|[A-Z][a-z]?([A-Z][a-z]?)|[)\]])_\{\d+\}$/.exec(before);
+  if (!m) return false;
+  const sym = m[1] ?? m[2];
+  // (T alone is a term symbol or a time, T_{1}, not tritium)
+  return sym === undefined || (sym !== 'T' && elementNumber(sym) !== undefined);
+}
+
 /** Words after a bracketed pair that make it a reaction's order ("[3,3] sigmatropic", "[1,2] shift", "[2,3] Wittig"), not a citation. */
 const REACTION_ORDER = /^\s+(?:sigmatropic|shifts?|rearrangements?|migrations?|cycloadditions?|annulations?|dipolar|electrocycli[cz]\w*|cyclizations?|hydride|alkyl|aryl|Wittig|Brook|Stevens|Meisenheimer|Claisen|Cope)\b/i;
 
@@ -318,7 +342,7 @@ export function linkCitations(markup: string, numbers: Map<string, string[]>): s
   let out = sub(rx('\\^\\{(\\d+[a-z]?(?:\\s*[,–—-]\\s*\\d+[a-z]?)*)\\}'), (m) => {
     const before = markup.slice(0, m.index);
     const after = markup.slice(m.end, m.end + 1);
-    if (!before || isSpace(before.slice(-1)) || search(NOT_BEFORE, before) || (after && (isUpper(after) || isDigit(after)))) return m[0];   // (an isotope "^{13}C", a unit, R^{1}…)
+    if (!before || isSpace(before.slice(-1)) || search(NOT_BEFORE, before) || notAfter(before) || (after && (isUpper(after) || isDigit(after)))) return m[0];   // (an isotope "^{13}C", a unit, R^{1}…)
     return cite(m.group(1)!) ?? m[0];
   }, markup);
   // (not a ring locant or a name's bracket: "benzo[d][1,3]dioxole", "[3,3]-sigmatropic", "cucurbit[7]uril",

@@ -2,7 +2,7 @@
 // VALUE, CONCAT, TEXTJOIN and TEXTSPLIT.
 
 import { Arg, FnDef, MAX_ARRAY, array, flat, numArg, omitted, optBool, optNumber, scalar, textArg } from './args';
-import { wildcardRegex } from './fn-criteria';
+import { wildcardFinder } from './fn-criteria';
 import { formatValue } from './numfmt';
 import { CellError, ERR, Value, isError, maxOf, toNumber, toText } from './values';
 
@@ -33,9 +33,7 @@ const finder = (search: boolean): FnDef => ({
     if (what === '') return start;
     let i: number;
     if (search) {
-      const re = wildcardRegex(what, false);
-      const m = re.exec(within.slice(start - 1));
-      i = m ? m.index + start - 1 : -1;
+      i = wildcardFinder(what).find(within, start - 1)?.index ?? -1;
     } else i = within.indexOf(what, start - 1);
     return i < 0 ? ERR.value(`"${what}" is not in the text`) : i + 1;
   },

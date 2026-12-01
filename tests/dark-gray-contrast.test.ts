@@ -24,7 +24,7 @@ describe('the WCAG ratio written here', () => {
     // WCAG: black on white is 21:1, a color on itself 1:1
     expect(ratio('#000000', '#ffffff')).toBeCloseTo(21, 5);
     expect(ratio('#777777', '#777777')).toBeCloseTo(1, 5);
-    // the sweep's measured failures: #677084 on the Dark Gray ribbon (#d3d6db) 3.41, in dialogs (#dfe1e5) 3.79
+    // the sweep's measured failures: #677084 on the Dark Gray ribbon as it was then (#d3d6db) 3.41, in dialogs (#dfe1e5) 3.79
     expect(ratio('#677084', '#d3d6db')).toBeCloseTo(3.41, 2);
     expect(ratio('#677084', '#dfe1e5')).toBeCloseTo(3.79, 2);
   });
@@ -56,6 +56,27 @@ describe('Dark Gray muted text', () => {
     expect(ratio(band['--muted'], rule(':root[data-gray]')['--chrome'])).toBeGreaterThanOrEqual(3);
     // full Dark: the dark theme's muted on its darkest band (#14171b, measured by the sweep)
     expect(ratio('#9aa3b5', '#14171b')).toBeGreaterThanOrEqual(3);
+  });
+  it('the ribbon is the darker gray and the pasteboard the lighter one (the maintainer\'s pick, 2026-12-01)', () => {
+    const root = rule(':root[data-gray]');
+    expect(root['--rb-surface']).toBe('#b4b8bf');
+    expect(root['--surround']).toBe('#d3d6db');
+    expect(ribbon['--panel']).toBe(root['--rb-surface']);
+  });
+  it('the mode colors and Color by Type hues are deepened on the ribbon, to 3:1 or more on it and its hover fill', () => {
+    const deep = rule(':root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel');
+    // each default mode color (src/ui/mode-colours.ts) and hue, mixed with black as the rule says
+    const mixed = (hex: string, pct: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * pct / 100).toString(16).padStart(2, '0')).join('');
+    expect(deep['--accent']).toContain('70%, #000');
+    for (const c of ['#0e7c93', '#c8572a', '#1e8a50', '#2647a8', '#7b3fbf', '#8a2c6f']) {
+      expect(ratio(mixed(c, 70), ribbon['--panel']), c).toBeGreaterThanOrEqual(3);
+      expect(ratio(mixed(c, 70), ribbon['--accent-soft']), c).toBeGreaterThanOrEqual(3);
+    }
+    for (const k of ['blue', 'green', 'red', 'amber', 'purple', 'teal']) {
+      const m = /color-mix\(in srgb, (#[0-9a-f]{6}) (\d+)%, #000\)/.exec(deep[`--hue-${k}`])!;
+      expect(ratio(mixed(m[1], Number(m[2])), ribbon['--accent-soft']), k).toBeGreaterThanOrEqual(3);
+      expect(ratio(mixed(m[1], Number(m[2])), ribbon['--panel']), k).toBeGreaterThanOrEqual(3);
+    }
   });
   it('a pressed ribbon button\'s words take the text color in the dark themes', () => {
     expect(css).toContain(":root[data-gray] .ribbon button[aria-pressed='true'], :root[data-theme='dark'] .ribbon button[aria-pressed='true'] { color: var(--text); }");

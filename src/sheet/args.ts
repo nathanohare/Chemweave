@@ -152,19 +152,34 @@ export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
   return out;
 }
 
-/** Whether optional argument i was left out (missing, or an empty slot as in ROUND(A1,)). */
-export const omitted = (args: Arg[], i: number): boolean => i >= args.length || args[i] === '';
+/** The empty slots (as in ROUND(A1,)) of the arguments a function is given, by position. */
+const EMPTY_SLOTS = new WeakMap<Arg[], ReadonlySet<number>>();
+
+/** Mark which of a function's arguments are empty slots, so that omitted() tells them from a written "". */
+export function markEmptySlots(args: Arg[], slots: ReadonlySet<number>): Arg[] {
+  if (slots.size) EMPTY_SLOTS.set(args, slots);
+  return args;
+}
+
+/** Whether optional argument i was left out (missing, or an empty slot as in ROUND(A1,)); a written "" is not left out. */
+export const omitted = (args: Arg[], i: number): boolean => i >= args.length || (EMPTY_SLOTS.get(args)?.has(i) ?? false);
 
 /** Optional number argument i, `dflt` when left out. */
 export function optNumber(args: Arg[], i: number, dflt: number): number | CellError {
-  return omitted(args, i) ? dflt : toNumber(scalar(args[i]));
+  if (omitted(args, i)) return dflt;
+  // a written "" (or a "" from a cell) is text, not a number: #VALUE! as in Excel, so MATCH(x, r, "")
+  // is neither the default (sorted) match nor read as 0 (exact)
+  const v = scalar(args[i]);
+  return v === '' ? ERR.value('"" is not a number') : toNumber(v);
 }
 
 /** Optional TRUE/FALSE argument i: `dflt` when missing; an empty slot is FALSE, as Excel reads VLOOKUP(x,A:B,2,). */
 export function optBool(args: Arg[], i: number, dflt: boolean): boolean | CellError {
   if (i >= args.length) return dflt;
+  if (omitted(args, i)) return false;
+  // a blank cell is FALSE; a written "" is text, not TRUE or FALSE (#VALUE!), as in Excel
   const v = scalar(args[i]);
-  return v === '' || v === null ? false : toBool(v);
+  return v === null ? false : toBool(v);
 }
 
 /** Argument i as a number. */

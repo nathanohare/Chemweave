@@ -21,6 +21,7 @@ import { readFileSync, writeFileSync, readdirSync, existsSync, statSync, unlinkS
 import { join, dirname, resolve, relative, posix } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = process.env.GITHUB_REPOSITORY || 'nathanohare/Chemweave';
@@ -428,7 +429,7 @@ export function writeWiki(dir, files) {
 
 // ---------------------------------------------------------------------------------------------
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const arg = process.argv[2];
   if (!arg) {
     console.error('usage: node scripts/build-wiki.mjs <wiki folder> | --check');

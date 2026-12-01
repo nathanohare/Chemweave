@@ -261,7 +261,7 @@ function paren(text: string, start: number): [string, number] {
   return [text.slice(start + 1), text.length];
 }
 
-export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]\\s*)+|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[⁺⁻])?|\\bM\\s*[+•·]');
+export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]\\s*)+|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b)*(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM\\s*[+•·]');
 
 const SUPER_PLAIN: Record<string, string> = { '⁺': '+', '⁻': '−', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
 const superToPlain = (s: string): string => s.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPER_PLAIN[c]!);
@@ -309,11 +309,12 @@ export function parseHrms(text: string): [Values, string, string] {
   const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s*(?:m/z)?\\s*[:=]?\\s*(?P<v>\\d+\\.\\d+)', 'i'), text);
   if (found) value.found = found.group('v');
   let calcd = '', formula = '';
-  // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+"
-  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?[A-Z][A-Za-z0-9]*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
+  // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
+  // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off)
+  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9])*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
   if (c) {
-    const f = (c.group('f') ?? '').replace(/[[\]()\s]/g, '');
-    if (fullmatch(rx('(?:[A-Z][a-z]?\\d*)+[+\\-−]?'), f) && /\d/.test(f)) formula = f;
+    const f = (c.group('f') ?? '').replace(/\s/g, '').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && /\d/.test(f.replace(/\[\d+/g, '['))) formula = f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
   }
@@ -327,7 +328,8 @@ export function mFormula(ionFormula: string, adduct: string, calcd: string): str
   if (!ionFormula || !adduct) return '';
   let counts: chem.Counts, add: chem.Adduct;
   try {
-    counts = chem.parseFormula(rstrip(ionFormula, '+-−'));
+    // (with its isotope labels, as in C[13C]H5O2: a labeled ion gives a labeled M)
+    counts = chem.labeledFormula(rstrip(ionFormula, '+-−'));
     add = chem.parseAdduct(adduct);
   } catch { return ''; }
   const t = calcd ? Number(calcd) : NaN;
@@ -705,12 +707,25 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
         const g = mFormula(formula, value.adduct, calcd);
         if (g) value.formula = g + (sign === '+' ? '+' : '-');
       } else {
-        const tries = sign === '+' ? ['[M+H]+', '[M+Na]+', '[M+K]+', '[M]+'] : ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M]−'];
         const bare = rstrip(formula, '+-−');
+        // ([M+H]+ always fits the calculated m/z, since M is worked out from the ion: an ion with
+        // sodium, potassium or lithium in it is tried as that metal's adduct first, as C8H8NaO2+ is
+        // the [M+Na]+ of C8H8O2 rather than the [M+H]+ of C8H7NaO2; both fit, so a warning says so
+        // and the adduct can be changed by hand, for a compound that is itself a sodium salt)
+        let ionCounts: chem.Counts = new Map();
+        try { ionCounts = chem.labeledFormula(bare); } catch { /* (read below as before) */ }
+        const metals = ['[M+Na]+', '[M+K]+', '[M+Li]+'].filter((a) => ionCounts.has(a.slice(3, -2)));
+        const tries = sign === '+' ? [...metals, ...['[M+H]+', '[M+Na]+', '[M+K]+', '[M]+'].filter((a) => !metals.includes(a))] : ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M]−'];
         for (const adduct of tries) {
           const g = mFormula(bare, adduct, calcd);
-          if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.parseFormula(bare)) !== g)) { value.adduct = adduct; value.formula = g; break; }
+          if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = g; break; }
         }
+        const protonated = tries.find((a) => a.includes('+H]'))!;
+        // (only a fit that takes the H off: with no calculated value the printed formula itself is
+        // accepted as M, which is no [M+H]+ of anything, as for C2F3NaO2+ with no H)
+        let other = metals.includes(value.adduct) ? mFormula(bare, protonated, calcd) : '';
+        if (other && other === chem.hillFormula(chem.labeledFormula(bare))) other = '';
+        if (other) into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
       }
       f = value.formula ?? '';
     } else f = mFormula(formula, value.adduct ?? '', calcd);

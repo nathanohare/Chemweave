@@ -26,7 +26,7 @@
 
 import type { Atom, Bond, Contents } from '../model';
 import { isMetalAtom, outsideValence, PARTIAL } from '../model';
-import { elementNumber, hasImplicitH, lowestValence, SYMBOLS } from '../chem/elements';
+import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, metalBondRoom, saturatedOnium, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, withoutDoctype } from './xml';
@@ -173,12 +173,12 @@ const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false };
  * Each atom's bond orders that count toward its valence, its hydrogen atoms drawn, and whether it
  * has an aromatic bond, in one pass over the bonds. Counted as the drawing counts them
  * (Doc.valenceSum): not dative, hydrogen, ionic or partial bonds, and bonds to metals only as far
- * as the atom's lowest valence has room (PMe3 on a metal has no P–H, a bridging Cl no H).
+ * as the atom's next normal valence has room (PMe3 on a metal has no P–H, a bridging Cl no H).
  */
 function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   const at = new Map(atoms.map((a) => [a.id, a]));
-  const acc = new Map<number, { own: number; toMetal: number; drawn: number; aromatic: boolean }>();
-  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, drawn: 0, aromatic: false }); return s; };
+  const acc = new Map<number, { own: number; toMetal: number; drawn: number; aromatic: boolean; arom: number }>();
+  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, drawn: 0, aromatic: false, arom: 0 }); return s; };
   for (const b of bonds) {
     for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
       const s = get(id), other = at.get(otherId);
@@ -186,16 +186,30 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
       if (b.order === 1.5) s.aromatic = true;
       if (outsideValence(b)) continue;
       if (isMetalAtom(other)) s.toMetal += b.order;
-      else s.own += b.order;
+      else { s.own += b.order; if (b.order === 1.5) s.arom++; }
     }
   }
+  // (each atom's bonds that count, for an ylide's carbanion next to its onium: chem/elements.ts, givesPairToMetal)
+  const counted = new Map<number, { other: Atom | undefined; order: number }[]>();
+  for (const b of bonds) {
+    if (outsideValence(b)) continue;
+    for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) counted.set(id, [...(counted.get(id) ?? []), { other: at.get(otherId), order: b.order }]);
+  }
+  const nextToOnium = (id: number) => (counted.get(id) ?? []).some(({ other: n }) => {
+    if (!n || n.label || isMetalAtom(n)) return false;
+    const bs = counted.get(n.id) ?? [];
+    return saturatedOnium(n.z, n.charge, bs.map((b) => b.order), bs.some((b) => isMetalAtom(b.other)));
+  });
   const out = new Map<number, BondStat>();
   for (const [id, s] of acc) {
     const a = at.get(id);
     let toMetal = s.toMetal;
+    // (an uncharged O, S, Se or Te between two aromatic bonds gives a lone pair: they count as single, as Doc.valenceSum counts them)
+    if (a && s.arom === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) s.own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
-      const low = lowestValence(a.z, a.charge);
-      if (low !== undefined) toMetal = Math.min(toMetal, Math.max(0, low - Math.ceil(s.own - 1e-6) - radicalElectrons(a.radical)));
+      const room = metalBondRoom(a.z, s.own, a.charge, radicalElectrons(a.radical));
+      if (room !== undefined) toMetal = Math.min(toMetal, room);
+      if (a.charge < 0 && givesPairToMetal(a.z, a.charge, (counted.get(id) ?? []).filter((b) => isMetalAtom(b.other)).map((b) => b.order), nextToOnium(id))) toMetal = 0;
     }
     out.set(id, { sum: s.own + toMetal, drawn: s.drawn, aromatic: s.aromatic });
   }

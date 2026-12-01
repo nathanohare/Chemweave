@@ -4,6 +4,7 @@
 // Office) are kept as they are, and shown through an SVG copy so they stay sharp.
 
 import { emfToSvg, emfSize } from './emf-read';
+import { rasterSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -168,12 +169,19 @@ export function dataUrl(bytes: Uint8Array, mime: string): string {
   return `data:${mime};base64,${btoa(s)}`;
 }
 
-/** The bytes and type of a data URL. */
+/**
+ * The bytes and type of a data URL. Parameters between the type and the data (such as
+ * `;charset=utf-8`, RFC 2397) are skipped; `;base64` is the last of them when the data is base64
+ * (spaces around it allowed). The `data:` scheme is matched in any case, as URL schemes are, and
+ * the type is given in lower case, as types are case-insensitive (RFC 2045, section 5.1), so
+ * `data:IMAGE/PNG;base64,...` is the PNG picture every writer knows.
+ */
 export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array } {
-  const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(src);
+  const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/is.exec(src);
   if (!m) throw new Error('Not a data URL');
-  const mime = m[1];
-  if (m[2]) {
+  const mime = m[1].trim().toLowerCase();
+  if (!mime) throw new Error('Not a data URL');
+  if (/;\s*base64\s*$/i.test(m[2])) {
     const bin = atob(m[3]);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -247,19 +255,8 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    if (mime === 'image/png' && b.length >= 24) return { w: dv.getUint32(16), h: dv.getUint32(20) };
-    if (mime === 'image/gif' && b.length > 10) return { w: dv.getUint16(6, true), h: dv.getUint16(8, true) };
-    if (mime === 'image/bmp' && b.length > 26) return { w: Math.abs(dv.getInt32(18, true)), h: Math.abs(dv.getInt32(22, true)) };
-    if (mime === 'image/jpeg') {
-      let i = 2;
-      while (i + 9 < b.length) {
-        if (b[i] !== 0xff) { i++; continue; }
-        const m = b[i + 1];
-        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: dv.getUint16(i + 7), h: dv.getUint16(i + 5) };
-        if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
-        i += 2 + dv.getUint16(i + 2);
-      }
-    }
+    const raster = rasterSize(b, mime);
+    if (raster) return raster;
     if (mime === 'image/x-emf' && b.length > 40) {
       // its intended size (the frame, in hundredths of a millimetre), as pixels at 96 per inch
       const pt = emfSize(b);
@@ -327,4 +324,13 @@ export async function imagePixels(src: string): Promise<{ w: number; h: number; 
   const rgba = g.getImageData(0, 0, w, h).data;
   c.width = c.height = 0;   // (its memory freed now)
   return { w, h, rgba };
+}
+
+/** The part of a W × H picture a crop (fractions cut off each side) leaves, in whole pixels (at least one). */
+export function croppedPixels(W: number, H: number, crop?: { l: number; t: number; r: number; b: number }): { x: number; y: number; w: number; h: number } {
+  const f = (v: number | undefined) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v!)) : 0);
+  if (!crop) return { x: 0, y: 0, w: W, h: H };
+  const x = Math.min(W - 1, Math.round(f(crop.l) * W)), y = Math.min(H - 1, Math.round(f(crop.t) * H));
+  const x2 = Math.max(x + 1, Math.round((1 - f(crop.r)) * W)), y2 = Math.max(y + 1, Math.round((1 - f(crop.b)) * H));
+  return { x, y, w: Math.min(W, x2) - x, h: Math.min(H, y2) - y };
 }

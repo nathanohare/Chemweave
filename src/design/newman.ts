@@ -12,7 +12,7 @@ import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers } from '../editor/frames';
 import { tokenize } from '../chem/labels';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
-import { elementNumber, GROUP_LIKE } from '../chem/elements';
+import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
 import { OLD_RING_ARC, type EyeStyle, type NewmanLook } from './newman-prefs';
 import { frameRedrawn } from './frame-redrawn';
@@ -43,6 +43,47 @@ export interface NewmanData {
   /** Where the conformation came from: the most stable, as drawn, or a turned angle. */
   source: 'stable' | 'drawn' | 'angle';
   look: NewmanLook;
+  /**
+   * The front and back atoms' elements, charges and isotopes, as on the structure (a sawhorse
+   * draws its two atoms as these). Not set (older files): both are carbon.
+   */
+  centres?: [NewmanCentre, NewmanCentre];
+}
+
+/** One of the two atoms a projection looks down the bond between. */
+export interface NewmanCentre { z: number; charge?: number; isotope?: number; radical?: 'singlet' | 'doublet' | 'triplet' }
+
+/**
+ * The front and back atoms of a projection (molfile atoms f and b of the structure's export,
+ * `mol` that molfile as read back, `map` its atoms' drawn ids) as the 3-D model has them: the
+ * element, charge and isotope from the molfile, so a bond to a label uses its expanded atom.
+ * The drawn atom gives the radical, and the charge and isotope when there is no molfile.
+ * Undefined when either atom can't be found.
+ */
+export function newmanCentres(doc: Doc, mol: { atoms: { sym: string; charge?: number; iso?: number }[] } | null, map: number[], f: number, b: number): [NewmanCentre, NewmanCentre] | undefined {
+  const one = (i: number): NewmanCentre | undefined => {
+    const id = map[i];
+    const a = id !== undefined && id >= 0 ? doc.atoms.get(id) : undefined;
+    const m = mol?.atoms[i];
+    const z = (m && elementNumber(m.sym)) ?? a?.z;
+    if (z === undefined) return undefined;
+    // (a label's charge is on its atoms in the molfile; the drawn atom's when the molfile has none)
+    const charge = m ? m.charge ?? 0 : a?.charge ?? 0;
+    // (the molfile's when there is one: a label's drawn atom can carry an isotope its expanded atom hasn't)
+    const isotope = m ? m.iso : a?.isotope;
+    return { z, ...(charge ? { charge } : {}), ...(isotope ? { isotope } : {}), ...(a?.radical ? { radical: a.radical } : {}) };
+  };
+  const cf = one(f), cb = one(b);
+  return cf && cb ? [cf, cb] : undefined;
+}
+
+/** A centre as saved, with anything a file got wrong left out (an unknown element is carbon). */
+function cleanCentre(k: NewmanCentre | undefined): NewmanCentre {
+  const z = k && Number.isInteger(k.z) && k.z > 1 && SYMBOLS[k.z] ? k.z : 6;
+  const charge = k && Number.isInteger(k.charge) && Math.abs(k.charge!) <= 8 ? k.charge! : 0;
+  const isotope = k && Number.isInteger(k.isotope) && k.isotope! > 0 && k.isotope! < 400 ? k.isotope! : 0;
+  const radical = k && (k.radical === 'singlet' || k.radical === 'doublet' || k.radical === 'triplet') ? k.radical : undefined;
+  return { z, ...(charge ? { charge } : {}), ...(isotope ? { isotope } : {}), ...(radical ? { radical } : {}) };
 }
 
 export interface NewmanParts { captions: number[]; arrows: number[]; shapes: number[]; atoms?: number[]; /** How much smaller than asked the labels were written to fit (1: full size). */ scale?: number }
@@ -306,8 +347,18 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
   const ends: { ring: boolean; front: boolean; at: Vec }[] = [];
   /** Each group's bond (from its atom to the group) and about half the width of its name. */
   const tips: { from: Vec; at: Vec; box: Box | null }[] = [];
-  const centre = (z0: number) => doc.addAtom(page(sawView(0, 0, z0)).x, page(sawView(0, 0, z0)).y, 6, look.rs ? { showStereo: true } : {});
-  const cf = centre(0), cbk = centre(sep);
+  // each atom as the structure's (an O or N of a C–O or C–N bond stays O or N; review #412)
+  // every hydrogen on either atom is drawn as one of its groups, so an atom other than carbon is
+  // labelled with its bare symbol, which has no hydrogens of its own (nitromethane's N+ is not NH+,
+  // a sulfoxide's S is not SH: the groups' bonds are all drawn single)
+  const centre = (z0: number, saved?: NewmanCentre) => {
+    const k = cleanCentre(saved);
+    return doc.addAtom(page(sawView(0, 0, z0)).x, page(sawView(0, 0, z0)).y, k.z, {
+      ...(look.rs ? { showStereo: true } : {}), ...(k.z !== 6 ? { label: SYMBOLS[k.z] } : {}),
+      ...(k.charge ? { charge: k.charge } : {}), ...(k.isotope ? { isotope: k.isotope } : {}), ...(k.radical ? { radical: k.radical } : {}),
+    });
+  };
+  const cf = centre(0, d.centres?.[0]), cbk = centre(sep, d.centres?.[1]);
   out.atoms!.push(cf.id, cbk.id);
   doc.addBond(cf.id, cbk.id);
   const side = (gs: NewmanGroup[], atom: number, z0: number, dz: number, turn: number, isFront: boolean) => {

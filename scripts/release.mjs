@@ -22,7 +22,7 @@
 
 import { readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './is-main.mjs';
 
 const REPO = 'nathanohare/Chemweave';
 const CONF = 'src-tauri/tauri.conf.json';
@@ -122,7 +122,7 @@ export function newestTag(tags) {
 }
 
 const [cmd, version, ...rest] = process.argv.slice(2);
-const run = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const run = isMain(import.meta.url);
 if (run && !/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`Not a version: ${version}`);
 
 if (!run) {

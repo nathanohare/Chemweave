@@ -11,6 +11,7 @@ import { EmbeddedFont, TrueType, subsetTag, type PdfFontSource } from './pdf-fon
 import { hasKana, type FallbackFile, type PdfFallbackSource } from './pdf-fallback';
 import { visualText } from '../text/bidi';
 import { fontKind } from '../text/font-measure';
+import { cropFraction } from '../render/crop';
 
 export interface PdfPage {
   /** Page size in points. */
@@ -186,6 +187,8 @@ export function jpegInfo(b: Uint8Array): { w: number; h: number; components: 1 |
   while (i + 9 < b.length) {
     if (b[i] !== 0xff) { i++; continue; }
     const m = b[i + 1];
+    // (FF fill bytes may come before a marker: ITU T.81, B.1.1.2)
+    if (m === 0xff) { i++; continue; }
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
       const n = b[i + 9];
       return n === 1 || n === 3 || n === 4 ? { h: v.getUint16(i + 5), w: v.getUint16(i + 7), components: n } : null;
@@ -588,7 +591,7 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
       } else {
         const n = await imageRef(it.src);
         const c = it.crop ?? { l: 0, t: 0, r: 0, b: 0 };
-        const W = it.w / Math.max(0.01, 1 - c.l - c.r), H = it.h / Math.max(0.01, 1 - c.t - c.b);
+        const W = it.w / cropFraction(c.l, c.r), H = it.h / cropFraction(c.t, c.b);
         ops.push('q');
         clipOps(it.clip);
         if (it.rot) {

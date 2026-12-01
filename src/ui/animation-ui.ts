@@ -237,10 +237,7 @@ export class AnimationUI {
       pathSel.add(o);
     }
     pathSel.addEventListener('change', () => { const k = pathSel.value as PathKind; if (k) this.applyPath(k); });
-    ribbon.querySelector('[data-an="reverse-path"]')!.addEventListener('click', () => {
-      const a = this.anims()[this.current()[0]];
-      if (a?.effect === 'path') this.changePicked({ path: reversePath(a.path ?? 'M 0 0 E') }, 'Reverse path direction');
-    });
+    ribbon.querySelector('[data-an="reverse-path"]')!.addEventListener('click', () => this.reversePaths());
     // by paragraph, and triggers
     const seq = this.$<HTMLSelectElement>('#an-seq');
     seq.addEventListener('change', () => this.changePicked({ byPara: seq.value === 'para' ? true : undefined }, seq.value === 'para' ? 'Animate by paragraph' : 'Animate as one object'));
@@ -611,7 +608,8 @@ export class AnimationUI {
     // motion path, paragraphs, trigger
     const pathSel = this.$<HTMLSelectElement>('#an-path');
     if (document.activeElement !== pathSel) pathSel.value = a?.effect === 'path' ? a.pathKind ?? 'custom' : '';
-    (this.ribbon.querySelector('[data-an="reverse-path"]') as HTMLButtonElement).disabled = a?.effect !== 'path';
+    // (any motion path among those picked can be turned round, not only when the first one is a path)
+    (this.ribbon.querySelector('[data-an="reverse-path"]') as HTMLButtonElement).disabled = !cur.some((i) => anims[i]?.effect === 'path');
     const seq = this.$<HTMLSelectElement>('#an-seq');
     seq.disabled = !a || a.target.kind !== 'caption';
     seq.value = a?.byPara ? 'para' : 'one';
@@ -714,6 +712,14 @@ export class AnimationUI {
     const anims = [...rest.slice(0, where), ...fresh, ...rest.slice(where)];
     this.picked = fresh.length ? where : null;
     this.setAnims(anims, fresh.length ? '3-D Rotation' : 'Remove 3-D Rotation');
+  }
+
+  /** Reverse Path Direction: each selected motion path turned round on its own (not the first one's copied to all). One undo step. */
+  private reversePaths(): void {
+    const cur = this.current();
+    if (!cur.some((i) => this.anims()[i]?.effect === 'path')) return;
+    const anims = this.anims().map((a, i) => (cur.includes(i) && a.effect === 'path' ? { ...a, path: reversePath(a.path ?? 'M 0 0 E') } : a));
+    this.setAnims(anims, 'Reverse path direction');
   }
 
   private changePicked(change: Partial<Anim>, label: string): void {

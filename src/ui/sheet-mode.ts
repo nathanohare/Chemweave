@@ -9,7 +9,7 @@ import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
-import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, filterConditionError } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
@@ -24,7 +24,7 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, Value, maxOf } from '../sheet/values';
-import { listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
+import { isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { parseDelimited, toDelimited } from '../sheet/csv';
@@ -1214,9 +1214,9 @@ export class SheetMode {
     if (R.r1 === R.r2 && R.c1 === R.c2) { this.host.flash('Select two or more cells to merge.'); return; }
     if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
     const filled = s.keysIn(R).filter((k) => s.cells.get(k)?.input || s.cells.get(k)?.structure);
-    if (filled.length > 1) this.host.flash('Merging keeps only the top-left value, as in Excel (Undo brings the others back).', 6000);
+    if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
     this.edit('Merge and center', (sh) => {
-      for (const k of filled) if (k !== keyOf(R.r1, R.c1)) sh.setCell(rowOf(k), colOf(k), { style: sh.cell(rowOf(k), colOf(k))?.style });
+      // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
     });
@@ -1650,10 +1650,17 @@ export class SheetMode {
     const apply = () => {
       const text = val.value.trim();
       if (!text) return;
-      m.remove();
-      if (op.value === 'contains') { void this.setCondition(col, { kind: 'contains', text }); return; }
       const n = Number(text);
-      void this.setCondition(col, { kind: 'compare', op: op.value as CompareOp, value: text !== '' && Number.isFinite(n) ? n : text });
+      const condition: Condition = op.value === 'contains' ? { kind: 'contains', text }
+        : { kind: 'compare', op: op.value as CompareOp, value: Number.isFinite(n) ? n : text };
+      const error = filterConditionError(condition);
+      if (error) {
+        this.host.flash(`${error}. Use fewer * in the filter value.`, 6000);
+        val.focus();
+        return;
+      }
+      m.remove();
+      void this.setCondition(col, condition);
     };
     go.addEventListener('click', apply);
     val.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); apply(); } });
@@ -1916,18 +1923,21 @@ export class SheetMode {
       { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '% of the tallest' },
       { name: 'found', label: 'Columns for the peaks found, with the error in ppm', value: 'true', type: 'checkbox' },
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
-    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula typed here. The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
+    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here (text that could also be a cell, such as C10, is the formula unless that cell has something in it; write $C$10 for the cell). The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
     if (!got) return;
-    const text = got.source.trim();
+    // (a formula with real subscripts, C₁₀H₁₂N₂O as the messages write it, is the same formula)
+    const text = got.source.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
     if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
-    const cellRef = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(text);
+    // (a cell counts as filled only with a structure or text: a number or an error is no compound)
+    const cellRef = isotopeCell(text, (rr, cc) => { const v = s.value(rr, cc); return !!s.cell(rr, cc)?.structure || (typeof v === 'string' && v !== ''); });
     let source: string, compound: string, iso: IsotopeSource | null = null;
     if (cellRef) {
       const ref = `$${cellRef[1].toUpperCase()}$${cellRef[2]}`;
       const rr = Number(cellRef[2]) - 1, cc = colIndex(cellRef[1].toUpperCase());
       const val = s.value(rr, cc);
       source = ref;
-      if (typeof val === 'string' && readsAsFormula(val)) { compound = `=${ref}`; iso = { formula: val }; }
+      // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: #373)
+      if (typeof val === 'string' && !s.cell(rr, cc)?.structure && readsAsFormula(val)) { compound = `=${ref}`; iso = { formula: val }; }
       else {
         compound = `=FORMULA(${ref})`;
         // the structure's formula, to know how many peaks to list
@@ -1943,8 +1953,19 @@ export class SheetMode {
       compound = text;
       iso = { formula: text };
     } else {
-      this.host.flash(`"${text}" is not a cell or a formula. Write a cell such as B2, or a formula such as C10H12N2O (each element once).`, 8000);
-      return;
+      // SMILES typed here (C1NO1), read as ISOMZ("C1NO1") reads it (#373)
+      // (CXSMILES has a space before its |…| part: only a quote can't go in the formulas)
+      const ask1 = () => (text.includes('"') ? null : this.chem.smiles(text));
+      let m = ask1();
+      if (m && isError(m) && m.code === '#BUSY!') { await this.chem.settled(); m = ask1(); }
+      if (!m || isError(m)) {
+        this.host.flash(`"${text}" is not a cell, a formula or SMILES. Write a cell such as B2, a formula such as C₁₀H₁₂N₂O (each element once), or SMILES.`, 8000);
+        return;
+      }
+      source = `"${text}"`;
+      // its formula, as for a cell holding SMILES: the ring digits of C1NO1 are no counts to lower
+      compound = `=FORMULA(${source})`;
+      iso = { mol: m };
     }
     const ion = got.ion.trim() || '[M+H]+';
     const min = Number(got.min);
@@ -1961,16 +1982,22 @@ export class SheetMode {
     };
     while (!free(col) && col < MAX_COLS - width) col++;
     const t = isotopeTable({ sheet: s.name, at: { row: region.r1, col }, source, compound, ion, peaks, found, chart: got.chart as IsotopeChartKind });
-    const chart = t.chart ? v.clearOfCharts(t.chart) : null;
-    this.edit('Insert isotope pattern', (sh) => {
+    // the sheet it was asked on, even if another is showing now (the chemistry engine may have
+    // taken a while): the free cells were found there
+    const shown = v.sheet === s;
+    const chart = t.chart ? (shown ? v.clearOfCharts(t.chart) : t.chart) : null;
+    const range = { r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 };
+    const fill = (sh: Sheet) => {
       for (const x of t.cells) {
         if (x.input) sh.setInput(x.row, x.col, x.input);
         if (x.style) sh.patchStyle({ r1: x.row, c1: x.col, r2: x.row, c2: x.col }, x.style);
       }
       for (const [cc, w] of t.widths) sh.setColWidth(cc, w);
       if (chart) sh.setCharts([...sh.charts, chart]);
-    }, () => ({ r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 }));
-    if (chart) v.pickChart(chart.id);
+    };
+    if (shown) this.edit('Insert isotope pattern', fill, () => range);
+    else if (!this.editSheet(s, 'Insert isotope pattern', fill, range)) return;
+    if (chart && shown) v.pickChart(chart.id);
     this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow.' : 'The ion can be changed in its cell; the peaks follow.', 8000);
   }
 
@@ -2384,12 +2411,15 @@ export class SheetMode {
     const target: Range = { r1: top, c1: left, r2: top + block.rows * timesR - 1, c2: left + block.cols * timesC - 1 };
     // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were)
     const cutClip = fromClip && this.clip!.cut ? this.clip! : null;
+    // cut cells only move whole, as in Excel: pasting just their values or formatting would empty
+    // the old place of what isn't pasted (review: Cut then Paste Formatting deleted the values)
+    if (cutClip && what !== 'all') { this.host.flash(`${what === 'values' ? 'Paste Values' : 'Paste Formatting'} works on copied cells: copy them (Ctrl+C) rather than cut them.`, 6000); return; }
     const cut = cutClip && cutClip.sheet.wb === wb && wb.sheets.includes(cutClip.sheet) ? cutClip : null;
     const b = block;
     this.edit(cut ? 'Move' : 'Paste', (sh) => {
       if (cut) {
         // moving: the old place is emptied first (where it doesn't overlap the new one)
-        cut.sheet.moveTo(cut.range, sh, { row: top, col: left }, what);
+        cut.sheet.moveTo(cut.range, sh, { row: top, col: left });
         return;
       }
       for (let i = 0; i < timesR; i++) for (let j = 0; j < timesC; j++) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, what);

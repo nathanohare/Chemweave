@@ -3,13 +3,13 @@
 // The shifts come from the lookup in src/chem/nmr (public/nmr/nmr-hose.dat), loaded on first use.
 
 import type { NamerGraph } from '../chem/namer-graph';
-import { protonGroups } from '../chem/nmr/coupling';
+import { MULT_OPTS, multiplet, predictCouplings, protonGroups } from '../chem/nmr/coupling';
 import { envCodes } from '../chem/nmr/env';
 import { ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
 import { netInBackground } from '../chem/nmr/net-client';
-import { predictSpectrum, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
+import { GEM_SP3, MIN_GAP, predictSpectrum, predictedGaps, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
 import { exchangeRange, type ExchangeRange } from '../chem/nmr/exchange';
 import { spectrumInBackground } from '../chem/nmr/spectrum-client';
 import { graphCouplings3d, type ProtonJ } from '../chem/nmr/karplus';
@@ -69,24 +69,62 @@ const X_EL: Record<XNucleus, string> = { '19F': 'F', '31P': 'P' };
 /** Spectrometer frequency of each nucleus at a 1H frequency (MHz). */
 export const NUC_MHZ = (nuc: Nucleus, mhz: number) => Math.round(mhz * { '1H': 1, '13C': 0.2515, '19F': 0.9408, '31P': 0.4048 }[nuc]);
 
-/** Smallest predicted gap (ppm) shown as two rows. */
-const MIN_GAP = 0.02;
 
-/** The CH2 rows split in two where its protons are predicted apart (gap by atom, ppm); the 13C value stays on the first. */
+const MULT_PARTS = /sext|sept|oct|non|[dtqp]/g;
+const PART_N: Record<string, number> = { d: 1, t: 2, q: 3, p: 4, sext: 5, sept: 6, oct: 7, non: 8 };
+
+/** A first-order multiplet's couplings with how many partners each has ('dt', [7.9, 1.6]: 7.9 Hz to one, 1.6 Hz to two); null when its letters don't say. */
+function partnersOf(mult: string, j: number[]): [number, number][] | null {
+  if (mult === 's') return [];
+  const parts = mult.match(MULT_PARTS);
+  if (!parts || parts.join('') !== mult || parts.length !== j.length) return null;
+  return parts.map((x, k) => [j[k], PART_N[x]]);
+}
+
+/** One partner less for the coupling nearest `j` Hz (one within 1.5 Hz of it). */
+function dropPartner(ps: [number, number][], j: number): void {
+  let best = -1;
+  ps.forEach(([x], k) => { if (Math.abs(x - j) <= 1.5 && (best < 0 || Math.abs(x - j) < Math.abs(ps[best][0] - j))) best = k; });
+  if (best < 0) return;
+  if (--ps[best][1] === 0) ps.splice(best, 1);
+}
+
+/**
+ * The CH2 rows split in two where its protons are predicted apart (gap by atom, ppm); the 13C value
+ * stays on the first. Each proton's multiplet is the row's, with:
+ * - an sp3 CH2: its partner's geminal coupling, once: the one the couplings already give a
+ *   diastereotopic CH2 (coupling.ts gem-sp3), else about 12.5 Hz, as the spectrum takes it;
+ * - a terminal =CH2: no geminal coupling to speak of (2J of an sp2 CH2 is about 0 to 3 Hz,
+ *   Pretsch et al., Structure Determination of Organic Compounds, 4th ed., 2009, 1H NMR alkenes),
+ *   and only one of the two couplings across the double bond: the downfield proton the trans one
+ *   and the upfield proton the cis one, as the spectrum simulates them (spectrum.ts).
+ */
 export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerGraph): NmrRow[] {
   const out: NmrRow[] = [];
+  const cs = predictCouplings(g);
   for (const r of rows) {
-    const a0 = g.atoms[r.atoms[0]];
+    const i = r.atoms[0], a0 = g.atoms[i];
     const ds = r.atoms.map((a) => gap[a]);
     const d = ds.every((x) => x !== undefined) ? ds.reduce((t, x) => t + x, 0) / ds.length : 0;
     if (!r.h1 || r.exch || a0.el !== 'C' || a0.h !== 2 || !(d >= MIN_GAP)) { out.push(r); continue; }
-    // each proton now also couples to its partner (geminal, about 12.5 Hz for an sp3 CH2)
-    const mult = !r.mult || r.mult === 'm' || r.mult.startsWith('br') ? r.mult : (r.mult === 's' ? 'd' : `d${r.mult}`);
-    const j = r.mult && r.mult !== 'm' && !r.mult.startsWith('br') ? [12.5, ...(r.j ?? [])].sort((x, y) => y - x) : r.j;
-    const m = mult && mult.length > 4 ? 'm' : mult;
+    const sp2 = g.bonds.some((b) => (b.u === i || b.v === i) && b.o === 2);
+    const gem = cs.some((c) => c.a === i && c.b === i && c.kind === 'gem-sp3');
+    // across the double bond to a CH: proton 0 (downfield) trans, proton 1 cis
+    const vinyl = sp2 ? cs.filter((c) => (c.kind === 'cis' || c.kind === 'trans') && (c.a === i || c.b === i) && g.atoms[c.a === i ? c.b : c.a].h === 1) : [];
+    const own = (k: 0 | 1): { mult?: string; j?: number[] } => {
+      // (a multiplet with its partner's coupling is still a multiplet, and a broad row shows no
+      // couplings to add one to: either stays as it is, with or without a geminal partner)
+      if (!r.mult || r.mult === 'm' || r.mult.startsWith('br')) return { mult: r.mult, j: r.mult === 'm' ? [] : r.j };
+      const ps = partnersOf(r.mult, r.j ?? []);
+      if (!ps) return { mult: 'm', j: [] };
+      if (sp2) { for (const c of vinyl) if ((c.kind === 'cis') === (k === 0)) dropPartner(ps, Math.abs(c.j)); }
+      else if (!gem) ps.push([Math.abs(GEM_SP3), 1]);
+      const m = multiplet(ps, MULT_OPTS.merge, MULT_OPTS.min);
+      return { mult: m.mult, j: m.mult === 'm' ? [] : m.j };
+    };
     const hi = r.h1.value + d / 2, lo = r.h1.value - d / 2;
-    out.push({ ...r, h1: { ...r.h1, value: hi }, hCount: r.hCount / 2, mult: m, j: m === 'm' ? [] : j, pair: 'hi', lo });
-    out.push({ ...r, c13: null, h1: { ...r.h1, value: lo }, hCount: r.hCount / 2, mult: m, j: m === 'm' ? [] : j, pair: 'lo' });
+    out.push({ ...r, h1: { ...r.h1, value: hi }, hCount: r.hCount / 2, ...own(0), pair: 'hi', lo });
+    out.push({ ...r, c13: null, h1: { ...r.h1, value: lo }, hCount: r.hCount / 2, ...own(1), pair: 'lo' });
   }
   return out;
 }
@@ -578,8 +616,7 @@ export class NmrPanel {
         if (graph.atoms[gr.atoms[0]].el === 'C') { r.mult = gr.mult; r.j = gr.j; } else { r.mult = 'br s'; r.j = []; }
       }
       for (const r of rows) if (r.exch) for (const a of r.atoms) h1[a] = NaN;
-      const netGap: Record<number, number> = {};
-      for (const sh of shifts) if (sh.h1gap !== undefined && sh.h1gap >= MIN_GAP && graph.atoms[sh.atom].h === 2 && !Number.isNaN(h1[sh.atom])) netGap[sh.atom] = sh.h1gap;
+      const netGap = predictedGaps(graph, shifts, h1);
       this.shown.set(i, { rows, ids, ring, graph, h1, codes, rowOf, specs: new Map(), pending: new Set(), molblock: item.molblock, heavy, baseRows: rows, baseRowOf: rowOf, netGap });
       this.render(i, d);
       // a measured list checked before was compared with the last prediction (another solvent, say): check it again against this one
