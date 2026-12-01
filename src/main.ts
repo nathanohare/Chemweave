@@ -233,7 +233,7 @@ import { arrowKind, schemeItems, isReactionArrow, reactionSteps, plainMeasure, t
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionCxLeftOut, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
@@ -3966,6 +3966,8 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
     // dragging it move all of it (review F020)
     selectPastedReaction(made, caps, arrows);
     await keepPasteInside();
+    const lost = rxnFile ? [] : reactionCxLeftOut(text);
+    if (lost.length) flash(`Pasted without its ${lost.join(' and ')}: Chemweave doesn't read these from a reaction SMILES yet.`, 6000);
   } catch (err) {
     flash(String(err));
   }
