@@ -97,10 +97,11 @@ const BUILT_IN = new Set(FUNCTION_NAMES);
 /**
  * The tokens (by place in `all`) that are names LET and LAMBDA give, where they are given and
  * where they are used: only inside their own LET or LAMBDA (a LET's name from the argument after
- * it on), and a function call only when no built-in function has that name. So in
- * LET(sum, SUM(A1:A5), sum*2) the SUM call and in LET(x, 1, x) + x the last x are left alone.
+ * it on). A function call by such a name is one only when the name holds a LAMBDA there, or no
+ * built-in function (`builtIn`, in capitals) has that name. So in LET(sum, SUM(A1:A5), sum*2) the
+ * SUM call and in LET(x, 1, x) + x the last x are left alone.
  */
-function boundTokens(all: Token[]): Set<number> {
+function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<number> {
   const out = new Set<number>();
   // each ( with its ) and the commas between them at its own level
   const close = new Map<number, number>(), commas = new Map<number, number[]>();
@@ -118,33 +119,40 @@ function boundTokens(all: Token[]): Set<number> {
     for (let k = lo; k < hi; k++) if (all[k].t !== 'ws') at.push(k);
     return at.length === 1 && all[at[0]].t === 'name' ? at[0] : null;
   };
-  const walk = (lo: number, hi: number, bound: ReadonlySet<string>): void => {
+  const nameOf = (i: number) => (all[i] as { v: string }).v.toUpperCase();
+  /** `bound`: the names given here, and whether each holds a LAMBDA. */
+  const walk = (lo: number, hi: number, bound: ReadonlyMap<string, boolean>): void => {
     for (let i = lo; i < hi; i++) {
       const tok = all[i];
-      if (tok.t === 'fn' && (tok.v.toUpperCase() === 'LET' || tok.v.toUpperCase() === 'LAMBDA')) {
+      const fn = tok.t === 'fn' ? tok.v.toUpperCase() : '';
+      if (fn === 'LET' || fn === 'LAMBDA') {
         const o = next(i + 1);
         const c = close.get(o);
         if (all[o]?.t === '(' && c !== undefined) {
           const cuts = [o, ...commas.get(o)!, c];
           const args = cuts.slice(1).map((e, k) => [cuts[k] + 1, e] as const);
-          const scope = new Set(bound);
+          const scope = new Map(bound);
           args.forEach(([a, b], k) => {
             const last = k === args.length - 1;
-            const nm = !last && (tok.v.toUpperCase() === 'LAMBDA' || k % 2 === 0) ? nameIn(a, b) : null;
-            if (nm !== null) { out.add(nm); if (tok.v.toUpperCase() === 'LAMBDA') scope.add((all[nm] as { v: string }).v.toUpperCase()); return; }
+            const nm = !last && (fn === 'LAMBDA' || k % 2 === 0) ? nameIn(a, b) : null;
+            if (nm !== null) { out.add(nm); if (fn === 'LAMBDA') scope.set(nameOf(nm), false); return; }
             walk(a, b, scope);
             // (a LET's name counts from the argument after its value)
-            if (tok.v.toUpperCase() === 'LET' && k % 2 === 1) { const n = nameIn(...args[k - 1]); if (n !== null) scope.add((all[n] as { v: string }).v.toUpperCase()); }
+            if (fn === 'LET' && k % 2 === 1) {
+              const n = nameIn(...args[k - 1]);
+              const v = all[next(a)];
+              if (n !== null) scope.set(nameOf(n), v?.t === 'fn' && v.v.toUpperCase() === 'LAMBDA');
+            }
           });
           i = c;
           continue;
         }
       }
       if (tok.t === 'name' && bound.has(tok.v.toUpperCase())) out.add(i);
-      else if (tok.t === 'fn' && bound.has(tok.v.toUpperCase()) && !BUILT_IN.has(tok.v.toUpperCase())) out.add(i);
+      else if (fn && bound.has(fn) && (bound.get(fn) || !builtIn(fn))) out.add(i);
     }
   };
-  walk(0, all.length, new Set());
+  walk(0, all.length, new Map());
   return out;
 }
 
@@ -154,7 +162,7 @@ function boundTokens(all: Token[]): Set<number> {
  * is how Excel works it out anyway, so it is left out). Newer functions' _xlfn. prefixes are
  * added by the caller.
  */
-export function fileFormula(text: string, dynamic: boolean): string {
+export function fileFormula(text: string, dynamic: boolean, /** Excel's own functions this program doesn't have (capitals). */ excelOnly?: ReadonlySet<string>): string {
   const toks = tokens(text);
   const t = tree(text);
   if (!toks || !t) {
@@ -167,7 +175,7 @@ export function fileFormula(text: string, dynamic: boolean): string {
   const all = toks.all;
   // (the names LET and LAMBDA give, where they hold; none for a formula nested too deep to follow, which Excel's limit of 64 levels never reaches)
   let bound: Set<number>;
-  try { bound = boundTokens(all); } catch { bound = new Set(); }
+  try { bound = boundTokens(all, (n) => BUILT_IN.has(n) || !!excelOnly?.has(n)); } catch { bound = new Set(); }
   return written(all, 0, all.length, dynamic, bound);
 }
 

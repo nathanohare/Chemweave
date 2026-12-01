@@ -503,4 +503,16 @@ describe('structures read from SD files', () => {
     expect(back.sheets[0].cell(1, 0)?.structure?.source).toBeUndefined();
     expect(sdfText(back.sheets[0], back.drawingStyle).split('$$$$').length).toBe(2);
   });
+
+  it('keeps a molfile whose comment line starts with >, and takes none with a record end or data of its own', async () => {
+    const rec = (comment: string) => ['methanol', '  test3d', comment, '  2  1  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0', '    1.4300    0.0000    0.3100 O   0  0  0  0  0  0  0  0  0  0  0  0', '  1  2  1  0', 'M  END'].join('\n');
+    const { book } = readSdf(rec('> made by hand') + '\n$$$$\n', 'Data');
+    const bytes = await writeXlsx(book, pictures);
+    expect((await readXlsx(bytes)).book.sheets[0].cell(1, 0)?.structure?.source?.molblock).toContain('> made by hand');
+    for (const extra of ['\\n$$$$ trailing\\n', '\\n><Field>\\nvalue']) {
+      const tampered = patch(bytes, 'customXml/item1.xml', (t) => t.replace('M  END', () => 'M  END' + extra));
+      expect((await readXlsx(tampered)).book.sheets[0].cell(1, 0)?.structure?.source).toBeUndefined();
+    }
+  });
 });

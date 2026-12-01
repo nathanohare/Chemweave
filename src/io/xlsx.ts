@@ -190,6 +190,8 @@ const XLFN = new Set(['AGGREGATE', 'BETA.DIST', 'BETA.INV', 'BINOM.DIST', 'BINOM
   'RANDARRAY', 'EXPAND', 'WRAPROWS', 'WRAPCOLS', 'SORTBY']);
 // (SORTBY came later than these, and Excel writes it with only _xlfn.)
 const XLWS = new Set(['FILTER', 'SORT']);
+/** Excel's newer functions, for telling a LET name from a call of one (fileFormula). */
+const EXCEL_FUNCTIONS: ReadonlySet<string> = new Set([...XLFN, ...XLWS]);
 
 /**
  * The errors a cell's value can be in the file. Excel keeps the newer ones (#SPILL!, #CALC!,
@@ -844,7 +846,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // a legacy array formula (Ctrl+Shift+Enter) goes back as one, over its block, unless something here is in its way
           const legacy = cell?.array && (cell.array.rows * cell.array.cols === 1 || sp) ? (sp ? rangeName(sp) : ref) : null;
           const dynamic = !legacy && (!!sp || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames));
-          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic), book.excelPrefixes);
+          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), book.excelPrefixes);
           if (legacy) legacyRef = legacy;
           else if (dynamic) { arrayRef = sp ? rangeName(sp) : ref; anyDynamic = true; }
         }
@@ -1236,7 +1238,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const nameXml = book.liveNames().map((n) => {
     const local = n.sheet ? ` localSheetId="${book.sheets.indexOf(n.sheet)}"` : '';
     const f = n.formula.startsWith('=') ? n.formula : '=' + n.formula;
-    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true), book.excelPrefixes))}</definedName>`;
+    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true, EXCEL_FUNCTIONS), book.excelPrefixes))}</definedName>`;
   });
   const allNames = [...filterNames, ...printTitleNames, ...nameXml, ...gridNames];
   pkg.add('xl/workbook.xml',

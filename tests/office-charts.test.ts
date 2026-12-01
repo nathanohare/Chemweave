@@ -98,12 +98,20 @@ describe('a chart with its own data', () => {
       { ref: "'Run 2'!$B$2:$B$4", values: ['7', '8', '9'] },
     ]);
     expect(boxData(back).map((d) => d.ys)).toEqual([[1, 2, 3], [7, 8, 9]]);
-    // a sheet with no room to its right stays where it was (its numbers kept while nothing collides)
+    // a sheet whose cells are clear of the first's stays where it was: the grid stays small
     const far = boxFromCaches({ ...chart, series: [{ ...chart.series[0], x: undefined, y: '=Sheet1!$XFC$2:$XFC$4' }, { ...chart.series[1], x: undefined, y: '=S2!$B$2:$B$4' }] }, [
       { ref: 'Sheet1!$XFC$2:$XFC$4', values: ['1', '2', '3'] },
       { ref: 'S2!$B$2:$B$4', values: ['7', '8', '9'] },
     ]);
     expect(boxData(far).map((d) => d.ys)).toEqual([[1, 2, 3], [7, 8, 9]]);
+    expect(Math.max(...far.cells.slice(4).map((r) => r.length))).toBeLessThanOrEqual(2);
+    // one that collides goes to the first clear columns, left of the first sheet when that is where they are
+    const left = boxFromCaches({ ...chart, series: [{ ...chart.series[0], x: undefined, y: '=Sheet1!$XFC$2:$XFC$4' }, { ...chart.series[1], x: undefined, y: '=S2!$XFC$2:$XFC$4' }] }, [
+      { ref: 'Sheet1!$XFC$2:$XFC$4', values: ['1', '2', '3'] },
+      { ref: 'S2!$XFC$2:$XFC$4', values: ['7', '8', '9'] },
+    ]);
+    expect(boxData(left).map((d) => d.ys)).toEqual([[1, 2, 3], [7, 8, 9]]);
+    expect(left.chart.series[1].y).toBe('=Sheet1!$A$2:$A$4');
   });
 
   it('puts back a block written bottom to top, and every cell of a block', () => {

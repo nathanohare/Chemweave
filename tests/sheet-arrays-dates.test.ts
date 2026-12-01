@@ -424,6 +424,10 @@ describe('Excel files', () => {
     // (an array written out has commas of its own)
     expect(fileFormula('=LET(x,{1,2},y,3,x+y)', true)).toBe('LET(_xlpm.x,{1,2},_xlpm.y,3,_xlpm.x+_xlpm.y)');
     expect(fileFormula('=LET(a,{1,2,3,4;5,6,7,8},b,1,a+b)', true)).toBe('LET(_xlpm.a,{1,2,3,4;5,6,7,8},_xlpm.b,1,_xlpm.a+_xlpm.b)');
+    // a name that holds a LAMBDA is called by its name even when a built-in has it
+    expect(fileFormula('=LET(sum,LAMBDA(x,x*2),sum(3))', true)).toBe('LET(_xlpm.sum,LAMBDA(_xlpm.x,_xlpm.x*2),_xlpm.sum(3))');
+    // Excel's own functions this program doesn't have are built-ins too
+    expect(fileFormula('=LET(gamma,2,GAMMA(gamma))', true, new Set(['GAMMA']))).toBe('LET(_xlpm.gamma,2,GAMMA(_xlpm.gamma))');
     // and inside @
     expect(fileFormula('=LET(x,A1:A3,@(x))+@x', true)).toBe('LET(_xlpm.x,A1:A3,_xlfn.SINGLE(_xlpm.x))+_xlfn.SINGLE(x)');
   });

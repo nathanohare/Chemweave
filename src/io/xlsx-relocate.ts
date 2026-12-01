@@ -279,11 +279,14 @@ export function restoreSheet(
     // Excel's formatting, with what it couldn't hold put back
     const style = x.fix ? tidy({ ...cur?.style, ...x.fix } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
-      // (with the molfile it was read from, while it is one molfile and nothing more: an SD file saves
-      // it back as read, so it can't hold a record's end or data lines of its own)
+      // (with the molfile it was read from, while it is one molfile and nothing more, as an SD file is
+      // read: an SD file saves it back as read, so no line may end its record ($$$$…), and its first
+      // M  END is its last line, with no data lines after it)
       const mb = x.source?.molblock;
-      const one = typeof mb === 'string' && /\nM {2}END\s*$/.test(mb) && !mb.split(/\r\n?|\n/).some((l) => l === '$$$$' || l.startsWith('> '));
-      const src = one ? { molblock: mb, print: structurePrint(x.structure) } : undefined;
+      const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
+      const end = lines.findIndex((l) => l.startsWith('M  END'));
+      const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
+      const src = one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined;
       s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });
       out.structures++;
       // a row grown to fit it here (Excel was given a set height): it keeps fitting

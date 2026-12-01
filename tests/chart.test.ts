@@ -318,6 +318,24 @@ describe('charts in Excel files', () => {
     expect(back.charts[0].series[0].fit?.kind).toBe('linear');
   });
 
+  it('reads Excel\'s trendline when its settings were changed there, and a kept fit of no known kind is never kept', async () => {
+    const wb = kinetics();
+    const s = wb.sheet;
+    const c = chartFromRange(s, r(0, 0, 8, 2), 'scatter');
+    c.series[0].fit = { kind: 'order1' };
+    wb.edit('chart', () => s.setCharts([c]));
+    const f = unzipSync(await writeXlsx(wb, pictures));
+    // (in Excel: the trendline's intercept set)
+    f['xl/charts/chart1.xml'] = new TextEncoder().encode(strFromU8(f['xl/charts/chart1.xml']).replace('<c:trendlineType val="exp"/>', '<c:trendlineType val="exp"/><c:intercept val="2"/>'));
+    const back = (await readXlsx(zipSync(f))).book.sheet;
+    expect(back.charts[0].series[0].fit).toMatchObject({ kind: 'exp', intercept: 2 });
+    // a kept chart whose fit kind is a number: Excel's chart is read instead
+    c.series[0].fit = { kind: 5 as never };
+    wb.edit('chart', () => s.setCharts([c]));
+    const odd = (await readXlsx(await writeXlsx(wb, pictures))).book.sheet;
+    expect(typeof (odd.charts[0].series[0].fit?.kind ?? '')).toBe('string');
+  });
+
   it('reads a column chart as Excel writes one (theme colours, stacked, bar direction)', () => {
     const xmlText = `<?xml version="1.0"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
       <c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/>

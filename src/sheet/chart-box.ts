@@ -167,7 +167,9 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) continue;
     blocks.push({ sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2, values });
   }
-  // where each sheet's cells go: the first sheet's where they are, each other's to the right of those before
+  // where each sheet's cells go: the first sheet's where they are; each other's where they are when
+  // that is clear of the sheets before (a column apart), else in the first clear columns from the left,
+  // so the grid stays as small as the data; a sheet with no clear columns left is not shown
   const sheetName = blocks[0]?.sheet;
   // (each sheet's leftmost and rightmost columns, in the order the sheets come)
   const span = new Map<string, { left: number; right: number }>();
@@ -178,12 +180,14 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     else { was.left = Math.min(was.left, b.c1); was.right = Math.max(was.right, b.c2); }
   }
   const shift = new Map<string, number>();
-  let free = 0;
+  const taken: [number, number][] = [];
+  const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
   for (const [key, { left, right }] of span) {
-    // (a sheet with no room left to the right stays where it is, as all sheets did before)
-    const by = shift.size && right + Math.max(0, free - left) < MAX_COLS ? Math.max(0, free - left) : 0;
-    shift.set(key, by);
-    free = Math.max(free, right + by + 2);
+    const w = right - left;
+    const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
+    if (at === undefined) { shift.set(key, NaN); continue; }
+    shift.set(key, at - left);
+    taken.push([at, at + w]);
   }
   const cells: string[][] = [];
   const put = (r: number, c: number, t: string) => {
@@ -194,6 +198,7 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
   };
   for (const b of blocks) {
     const by = shift.get(b.sheet.toLowerCase())!;
+    if (Number.isNaN(by)) continue;
     const rows = b.r2 - b.r1 + 1, cols = b.c2 - b.c1 + 1;
     b.values.forEach((v, k) => {
       // down a column, across a row, or a block row by row, as far as the values go (a block's cache
@@ -210,8 +215,9 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     c = mapChartRefs(c, (f) => mapRefs(f, (r) => {
       const by = r.sheet !== undefined ? shift.get(r.sheet.toLowerCase()) : undefined;
       if (by === undefined || r.sheet!.toLowerCase() === name.toLowerCase()) return r;
-      // (a reference with no cache that would go past the last column has no cells)
-      if (r.a.col + by >= MAX_COLS || (r.b && r.b.col + by >= MAX_COLS)) return { ...r, broken: true };
+      // (a sheet with no room, or a reference with no cache that would go off the sheet, has no cells)
+      const off = (col: number) => Number.isNaN(by) || col + by < 0 || col + by >= MAX_COLS;
+      if (off(r.a.col) || (r.b && off(r.b.col))) return { ...r, broken: true };
       return { ...r, sheet: name, a: { ...r.a, col: r.a.col + by }, ...(r.b ? { b: { ...r.b, col: r.b.col + by } } : {}) };
     }));
   }

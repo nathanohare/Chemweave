@@ -64,7 +64,7 @@ import { mediaMime } from '../deck/media';
 import { readChart, rethemed } from './office-chart';
 import { freshBox, sameBoxData, sizedBox, type ChartBox } from '../sheet/chart-box';
 import { cleanLook, type RunLook } from '../sheet/rich-text';
-import { NOTE_BULLET, notesLookOf, type NotesLook } from '../deck/notes-look';
+import { NOTE_BULLET, notesCharLooks, notesLookOf, type NotesLook } from '../deck/notes-look';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { canvasTag, readCanvasTag, withCameraMoves, type CanvasData } from '../deck/canvas';
 import { slidePrint, type CanvasKeep } from '../deck/canvas-export';
@@ -3288,7 +3288,7 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
         const { notesLook: nl, ...rest } = c;
         const notes = typeof c.notes === 'string' ? c.notes : '';
         // (the notes' formatting only while it is for these notes)
-        k = { ...rest, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') ? { notesLook: nl } : {}) };
+        k = { ...rest, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') && nl.runs.reduce((n, r) => n + r.text.length, 0) === notes.length ? { notesLook: nl } : {}) };
       }
     }
     return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree) : '', ...(k ? { keep: k } : {}) };
@@ -3336,18 +3336,18 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
       ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}), ...(s.zotero ? { zotero: s.zotero } : {}),
       ...(s.ownItems ? { ownItems: true } : {}),
     });
-    // its notes, as kept, with their formatting; or as PowerPoint has them, when they were changed there
-    // (a file's notes are read without the spaces they end in, and line breaks may be read another way:
-    // they count as the same notes)
+    // its notes, as kept, with their formatting; or as PowerPoint has them, when their text or formatting
+    // was changed there (a file's notes are read without the spaces they end in, and with \n line breaks)
     const last = out[out.length - 1];
-    const words = (t: string) => t.split(/\s+/).filter(Boolean).join(' ');
-    if (words(s.notes) !== words(keep.notes)) {
+    const trimmed = keep.notes.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+    const keptLook = keep.notesLook ?? (s.notes === keep.notes ? s.notesLook : undefined);
+    const looks = (t: string, l: NotesLook | undefined) => JSON.stringify(notesCharLooks(t, l).slice(0, s.notes.length));
+    if (s.notes !== trimmed || looks(keep.notes, keep.notesLook) !== looks(s.notes, s.notesLook)) {
       last.notes = s.notes;
-      if (s.notesLook) last.notesLook = s.notesLook;
+      if (s.notesLook) last.notesLook = s.notesLook; else delete last.notesLook;
       if (s.notesKept) last.notesKept = s.notesKept;
     } else {
-      const look = keep.notesLook ?? (s.notes === keep.notes ? s.notesLook : undefined);
-      if (look) last.notesLook = look;
+      if (keptLook) last.notesLook = keptLook;
       if (s.notesKept) last.notesKept = s.notesKept;
     }
     i = j;

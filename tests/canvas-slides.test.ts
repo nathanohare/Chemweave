@@ -444,6 +444,42 @@ describe('a canvas slide as a slide for each keyframe', () => {
     expect(back.canvas).toBeDefined();
     expect(back.notes).toBe('Say that');
   });
+
+  it('takes notes formatting changed in PowerPoint, and turns down a kept formatting that doesn\'t fit its notes', async () => {
+    const { d, host } = deck();
+    d.addCanvasSlide();
+    host.edit('Text', () => { host.addCaption({ x: 1200, y: 100, runs: [{ text: 'Step two' }], justify: 'left' }); });
+    d.setCanvas({ keys: [{ id: 1, x: 0, y: 0, zoom: 1 }, { id: 2, x: 960, y: 0, zoom: 1 }] });
+    const own = { notes: 'Say this', notesLook: { text: 'Say this', runs: [{ text: 'Say ', bold: true }, { text: 'this' }] } };
+    const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, canvas: s.canvas, anims: s.anims, ...(s.canvas ? own : {}) })) }, opts);
+    const files = unzipSync(bytes);
+    const notesPart = Object.keys(files).find((f) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(f) && strFromU8(files[f]).includes('this'))!;
+    // in PowerPoint: the bold taken off
+    const plain = zipSync({ ...files, [notesPart]: strToU8(strFromU8(files[notesPart]).replace(/ b="1"/g, '')) });
+    const back = readPptx(plain).slides[1];
+    expect(back.canvas).toBeDefined();
+    expect(back.notes).toBe('Say this');
+    expect(back.notesLook).toBeUndefined();
+    // a kept formatting whose runs are longer than the notes: left out (the notes' formatting as the file has it instead)
+    const tagged = Object.keys(files).filter((f) => /^ppt\/tags\/tag\d+\.xml$/.test(f) && strFromU8(files[f]).includes('notesLook'));
+    expect(tagged.length).toBeGreaterThan(0);
+    const long = zipSync({ ...files, ...Object.fromEntries(tagged.map((f) => [f, strToU8(strFromU8(files[f]).replace('&quot;this&quot;', '&quot;' + 'x'.repeat(5000) + '&quot;'))])) });
+    expect(strFromU8(unzipSync(long)[tagged[0]])).toContain('x'.repeat(5000));
+    expect(readPptx(long).slides[1].notesLook?.runs.map((r) => r.text).join('')).toBe('Say this');
+  });
+
+  it('writes notes formatting changed here, not the notes PowerPoint had', () => {
+    const { d } = deck();
+    d.slides[0].notes = 'Say this';
+    d.slides[0].notesKept = { text: 'Say this', xml: '<p:txBody/>', rels: [] } as never;
+    d.setNotes('Say this', 0, { text: 'Say this', runs: [{ text: 'Say this', bold: true }] });
+    expect(d.slides[0].notesKept).toBeUndefined();
+    d.undo();
+    expect(d.slides[0].notesKept).toBeDefined();
+    // the same text with the same formatting keeps them
+    d.setNotes('Say that', 0);
+    expect(d.slides[0].notesKept).toBeDefined();
+  });
 });
 
 describe('show extras: detours, spotlights, compound numbers', () => {

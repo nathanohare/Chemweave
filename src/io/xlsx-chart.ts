@@ -111,12 +111,17 @@ const FIT_TYPE: Record<FitKind, [string, number?] | null> = {
 
 /**
  * The fit Excel is given for a series' fit, as it reads back from Excel's trendline ('' for none): a
- * first-order decay comes back as an exponential, and a second-order, Arrhenius or Eyring fit not at all.
+ * first-order decay comes back as an exponential, and a second-order, Arrhenius or Eyring fit not at all
+ * (so a trendline Excel can't hold, such as a moving average, can't be told from none).
  */
 export function excelFitKind(f: SeriesFit | undefined): string {
-  // (only the fits there are: a kind from a file's kept chart could be any text, 'constructor' too)
-  const t = f && Object.prototype.hasOwnProperty.call(FIT_TYPE, f.kind) ? FIT_TYPE[f.kind] : null;
-  return t ? t.join('') : '';
+  if (!f) return '';
+  // (only the fits there are: a kind from a file's kept chart could be anything, 'constructor' too, and
+  // never stands in for Excel's)
+  if (typeof f.kind !== 'string' || !Object.prototype.hasOwnProperty.call(FIT_TYPE, f.kind)) return '?';
+  const t = FIT_TYPE[f.kind];
+  // (with what Excel is given of it, so a trendline changed in Excel counts as changed)
+  return t ? [t.join(''), f.intercept ?? '', f.forward || '', f.backward || '', !!f.showEq, !!f.showR2].join('|') : '';
 }
 
 function trendlineXml(f: SeriesFit, color: string): string {
