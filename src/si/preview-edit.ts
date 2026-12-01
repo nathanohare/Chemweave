@@ -87,6 +87,9 @@ function gapIn(spans: readonly SourceSpan[], start: number, end: number, joins?:
   return false;
 }
 
+/** The most changes (characters taken out and put in) in the middle of a text that are lined up one by one. */
+const LINE_UP_MOST = 2000;
+
 /**
  * A diff of `a` and `b` (Myers, O((n+m)·d)): for each character of `b`, the character of `a` it
  * is (-1 for one only in `b`). A run of characters taken out of `a` next to a run put in `b` is
@@ -109,7 +112,8 @@ export function lineUp(a: string, b: string): number[] {
   // each round's values before it (only the diagonals it can reach), to walk back
   const trace: { lo: number; v: Int32Array }[] = [];
   let D = -1;
-  for (let d = 0; d <= max && D < 0; d++) {
+  // (an edit past LINE_UP_MOST changes is a rewrite of the middle: it is not lined up, rather than held in memory round by round)
+  for (let d = 0; d <= Math.min(max, LINE_UP_MOST) && D < 0; d++) {
     trace.push({ lo: -d - 1, v: V.slice(off - d - 1, off + d + 2) });
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && V[off + k - 1] < V[off + k + 1]) ? V[off + k + 1] : V[off + k - 1] + 1;
@@ -119,6 +123,7 @@ export function lineUp(a: string, b: string): number[] {
       if (x >= n && y >= m) { D = d; break; }
     }
   }
+  if (D < 0) return out;
   type Step = 0 | 1 | 2; // same, taken out of A, put in B
   const steps: Step[] = [];
   let x = n, y = m;

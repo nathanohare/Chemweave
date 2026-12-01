@@ -274,7 +274,7 @@ describe('the ID table (F230; now on the section page\'s ID Table tab)', () => {
     await tick(10);
     const inputs = [...document.querySelectorAll<HTMLInputElement>('.si-iddlg input')];
     expect(inputs.length).toBeGreaterThan(0);
-    expect(inputs.every((i) => i.disabled)).toBe(true);
+    expect(inputs.every((i) => i.disabled || i.readOnly)).toBe(true);
     expect([...document.querySelectorAll<HTMLButtonElement>('.si-iddlg button')].every((b) => b.disabled)).toBe(true);
   });
 

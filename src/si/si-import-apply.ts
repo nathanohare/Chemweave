@@ -14,7 +14,7 @@
 //
 // New sections go before the Spectra section, so they print before the spectra.
 
-import { ALL_FIELDS, type FieldEntry } from './fields';
+import { ALL_FIELDS, partText, type FieldDef, type FieldEntry } from './fields';
 import { journalOf } from './journal';
 import { clean as cleanLayout } from './spectra';
 import { compoundName, compoundsOf, fieldKeys, idTableOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
@@ -542,6 +542,9 @@ async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCom
   await setStructure(project, comp, c, opts);
 }
 
+/** Whether any box of a field with several (a yield's percent, say) has something typed in. */
+const partlyTyped = (def: FieldDef, value: unknown): boolean => def.kind === 'parts' && isObj(value) && Object.values(value).some((x) => partText(x).trim() !== '');
+
 /** Fill the existing compound's empty fields; the labels of those left as they were. */
 async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer): Promise<string[]> {
   const kept: string[] = [];
@@ -552,7 +555,8 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
   for (const [key, value] of Object.entries(values)) {
     const def = ALL_FIELDS.get(key)!;
     // (a value typed in is kept even when its field was taken off the page: removing a field keeps its value)
-    if (project.fieldFilled(comp, def)) { kept.push(def.label); continue; }
+    // (a field with only some of its boxes typed in is not empty either: the imported value would replace what was typed)
+    if (project.fieldFilled(comp, def) || partlyTyped(def, v[key])) { kept.push(def.label); continue; }
     v[key] = value;
     added.push(key);
   }

@@ -465,11 +465,15 @@ const NUMPRESS = ['MS:1002312', 'MS:1002313', 'MS:1002314', 'MS:1002746', 'MS:10
 
 export function readMzml(text: string): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], levels: (number | null)[] = [];
+  // (parameters kept once in a group at the top and named by the spectra and arrays that have them: MSConvert and others write the usual ones so)
+  const groups = new Map<string, string>();
+  for (const g of elements(text, 'referenceableParamGroup')) { const id = attr(g.attrs, 'id'); if (id) groups.set(id, g.inner); }
+  const withGroups = (part: string): string => part + [...part.matchAll(/<(?:[\w.-]+:)?referenceableParamGroupRef\s[^>]*?\bref\s*=\s*["']([^"']+)["']/g)].map((m) => groups.get(m[1]) ?? '').join('');
   for (const sp of elements(text, 'spectrum')) {
     const listAt = sp.inner.search(/<(?:[\w.-]+:)?binaryDataArrayList/);
     const own = listAt >= 0 ? sp.inner.slice(0, listAt) : sp.inner;
     let level: number | null = null, profile: boolean | null = null;
-    for (const p of elements(own, 'cvParam')) {
+    for (const p of elements(withGroups(own), 'cvParam')) {
       const acc = attr(p.attrs, 'accession');
       if (acc === MZML.level) level = Math.trunc(Number(attr(p.attrs, 'value') || 1));
       else if (acc === MZML.centroid) profile = false;
@@ -479,7 +483,7 @@ export function readMzml(text: string): ReportData {
     if (level !== null && level !== 1) continue;
     const arrays: { mz?: number[]; i?: number[] } = {};
     for (const bda of elements(sp.inner, 'binaryDataArray')) {
-      const accs = accessions(bda.inner);
+      const accs = accessions(withGroups(bda.inner));
       if (NUMPRESS.some((a) => accs.has(a))) throw new ReportReadError("This mzML file is compressed with MS-Numpress, which Chemweave can't read. Convert it again with MSConvert with Numpress switched off.");
       const bin = /<(?:[\w.-]+:)?binary(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?binary>/.exec(bda.inner);
       let raw = base64Bytes(bin ? bin[1] : '');

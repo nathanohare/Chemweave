@@ -396,6 +396,15 @@ export class DocView {
     return { x: vx - pos.x, y: vy - pos.y + best.top };
   }
 
+  /** How far across page `page` (points) a point on screen is, though it may be nearer another page (pages side by side). */
+  xOnPage(clientX: number, page: PageBox): number {
+    const r = this.scroller.getBoundingClientRect();
+    const vx = (clientX - r.left + this.scroller.scrollLeft - this.ox) / this.zoom;
+    const lay = this.layout;
+    if (!lay || this.hiding || this.endless || (!this.sideways && this.perRow === 1)) return vx;
+    return vx - this.place(page, lay).x;
+  }
+
   /**
    * Whether a point on screen (client coordinates) is on a page drawn (or, in the views without
    * pages, on the white sheet), not on the grey round the pages: the I-beam is shown only there,
