@@ -421,6 +421,9 @@ describe('Excel files', () => {
     expect(fileFormula('=LET(a,b,b,2,a+b)', true)).toBe('LET(_xlpm.a,b,_xlpm.b,2,_xlpm.a+_xlpm.b)');
     // a LAMBDA given a name by LET, called by that name
     expect(fileFormula('=LET(f,LAMBDA(x,x*2),f(3))', true)).toBe('LET(_xlpm.f,LAMBDA(_xlpm.x,_xlpm.x*2),_xlpm.f(3))');
+    // (an array written out has commas of its own)
+    expect(fileFormula('=LET(x,{1,2},y,3,x+y)', true)).toBe('LET(_xlpm.x,{1,2},_xlpm.y,3,_xlpm.x+_xlpm.y)');
+    expect(fileFormula('=LET(a,{1,2,3,4;5,6,7,8},b,1,a+b)', true)).toBe('LET(_xlpm.a,{1,2,3,4;5,6,7,8},_xlpm.b,1,_xlpm.a+_xlpm.b)');
     // and inside @
     expect(fileFormula('=LET(x,A1:A3,@(x))+@x', true)).toBe('LET(_xlpm.x,A1:A3,_xlfn.SINGLE(_xlpm.x))+_xlfn.SINGLE(x)');
   });

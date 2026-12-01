@@ -7,9 +7,14 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { pictureCanvas, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../src/render/picture';
 import { Doc } from '../src/model';
 
+const fills: (string | number)[][] = [];
+
 beforeAll(() => {
   // (jsdom draws nothing: a context whose every method does nothing)
-  const ctx = new Proxy({}, { get: (_t, k) => (k === 'canvas' ? undefined : k === 'measureText' ? () => ({ width: 0 }) : () => undefined) });
+  const ctx = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (t, k) => (k in t ? t[k] : k === 'canvas' ? undefined : k === 'measureText' ? () => ({ width: 0 }) : k === 'fillRect' ? (...a: number[]) => { fills.push([String(t.fillStyle), ...a]); } : () => undefined),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
   HTMLCanvasElement.prototype.getContext = (() => ctx) as unknown as HTMLCanvasElement['getContext'];
 });
 
@@ -28,5 +33,11 @@ describe('Export Picture bitmap size', () => {
     const { canvas } = pictureCanvas(new Doc(), pic as never, 600);
     // √(12e6 / 1e6) ≈ 3.46 px a point
     expect(canvas.width).toBe(Math.ceil(1000 * Math.sqrt(12)));
+  });
+
+  it('paints the background on the same canvas, first', () => {
+    fills.length = 0;
+    const { canvas } = pictureCanvas(new Doc(), { box: { x1: 0, y1: 0, x2: 100, y2: 50 }, items: [] } as never, 144, undefined, { background: '#ffffff' });
+    expect(fills[0]).toEqual(['#ffffff', 0, 0, canvas.width, canvas.height]);
   });
 });

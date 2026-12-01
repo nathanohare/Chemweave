@@ -427,6 +427,23 @@ describe('a canvas slide as a slide for each keyframe', () => {
     expect(back.slides[1].canvas).toEqual(d.slides[1].canvas);
     expect(back.slides[1]).toMatchObject(own);
   });
+
+  it('keeps the notes\' formatting when they end in a line break, and takes notes changed in PowerPoint', async () => {
+    const { d, host } = deck();
+    d.addCanvasSlide();
+    host.edit('Text', () => { host.addCaption({ x: 1200, y: 100, runs: [{ text: 'Step two' }], justify: 'left' }); });
+    d.setCanvas({ keys: [{ id: 1, x: 0, y: 0, zoom: 1 }, { id: 2, x: 960, y: 0, zoom: 1 }] });
+    const own = { notes: 'Say this\n', notesLook: { text: 'Say this\n', runs: [{ text: 'Say ', bold: true }, { text: 'this\n' }] }, zotero: { id: 'z1', code: 'ADDIN ZOTERO_ITEM', text: '(1)' } };
+    const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, canvas: s.canvas, anims: s.anims, ...(s.canvas ? own : {}) })) }, opts);
+    expect(readPptx(bytes).slides[1]).toMatchObject(own);
+    // the notes changed in PowerPoint on the canvas slide's first slide
+    const files = unzipSync(bytes);
+    const notesPart = Object.keys(files).find((f) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(f) && strFromU8(files[f]).includes('this'))!;
+    const changed = zipSync({ ...files, [notesPart]: strToU8(strFromU8(files[notesPart]).replace('this', 'that')) });
+    const back = readPptx(changed).slides[1];
+    expect(back.canvas).toBeDefined();
+    expect(back.notes).toBe('Say that');
+  });
 });
 
 describe('show extras: detours, spotlights, compound numbers', () => {

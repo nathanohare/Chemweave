@@ -68,14 +68,16 @@ export function bitmapScale(pw: number, ph: number, dpi: number, maxSide = MAX_S
  * (the resolution used is returned with it). Browser only.
  */
 export function pictureCanvas(doc: Doc, p: Picture, dpi = 300, /** Change the renderer first, as for recordPicture. */ setup?: (r: Renderer) => void,
-  /** The largest bitmap allowed (Export Picture's: EXPORT_MAX_SIDE and EXPORT_MAX_PIXELS). */ limits?: { maxSide: number; maxPixels: number }): { canvas: HTMLCanvasElement; dpi: number } {
+  /** The largest bitmap allowed (Export Picture's: EXPORT_MAX_SIDE and EXPORT_MAX_PIXELS), and a color to paint under the drawing. */ opts?: { maxSide?: number; maxPixels?: number; background?: string }): { canvas: HTMLCanvasElement; dpi: number } {
   const pw = p.box.x2 - p.box.x1, ph = p.box.y2 - p.box.y1;
-  const k = bitmapScale(pw, ph, dpi, limits?.maxSide, limits?.maxPixels);
+  const k = bitmapScale(pw, ph, dpi, opts?.maxSide, opts?.maxPixels);
   const w = Math.max(1, Math.ceil(pw * k)), h = Math.max(1, Math.ceil(ph * k));
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
+  // (on the same canvas: a second one of a large export's size would double the memory it takes)
+  if (opts?.background) { ctx.fillStyle = opts.background; ctx.fillRect(0, 0, w, h); }
   ctx.setTransform(k, 0, 0, k, -p.box.x1 * k, -p.box.y1 * k);
   const r = new Renderer(noCanvas, noCanvas);
   r.showWarnings = false;

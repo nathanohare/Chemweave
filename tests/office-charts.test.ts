@@ -98,6 +98,12 @@ describe('a chart with its own data', () => {
       { ref: "'Run 2'!$B$2:$B$4", values: ['7', '8', '9'] },
     ]);
     expect(boxData(back).map((d) => d.ys)).toEqual([[1, 2, 3], [7, 8, 9]]);
+    // a sheet with no room to its right stays where it was (its numbers kept while nothing collides)
+    const far = boxFromCaches({ ...chart, series: [{ ...chart.series[0], x: undefined, y: '=Sheet1!$XFC$2:$XFC$4' }, { ...chart.series[1], x: undefined, y: '=S2!$B$2:$B$4' }] }, [
+      { ref: 'Sheet1!$XFC$2:$XFC$4', values: ['1', '2', '3'] },
+      { ref: 'S2!$B$2:$B$4', values: ['7', '8', '9'] },
+    ]);
+    expect(boxData(far).map((d) => d.ys)).toEqual([[1, 2, 3], [7, 8, 9]]);
   });
 
   it('puts back a block written bottom to top, and every cell of a block', () => {

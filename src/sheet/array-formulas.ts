@@ -104,9 +104,12 @@ function boundTokens(all: Token[]): Set<number> {
   const out = new Set<number>();
   // each ( with its ) and the commas between them at its own level
   const close = new Map<number, number>(), commas = new Map<number, number[]>();
+  // (an array written out, {1,2}, has commas of its own: -1 stands for its brace)
   const open: number[] = [];
   all.forEach((t, i) => {
-    if (t.t === '(') { open.push(i); commas.set(i, []); } else if (t.t === ')') { const o = open.pop(); if (o !== undefined) close.set(o, i); } else if (t.t === ',' && open.length) commas.get(open[open.length - 1])!.push(i);
+    if (t.t === '(') { open.push(i); commas.set(i, []); } else if (t.t === ')') { const o = open.pop(); if (o !== undefined && o >= 0) close.set(o, i); } else if (t.t === '{') open.push(-1);
+    else if (t.t === '}') open.pop();
+    else if (t.t === ',' && open.length && open[open.length - 1] >= 0) commas.get(open[open.length - 1])!.push(i);
   });
   const next = (i: number) => { let j = i; while (all[j]?.t === 'ws') j++; return j; };
   /** The one name an argument is, if it is just a name. */
@@ -162,8 +165,9 @@ export function fileFormula(text: string, dynamic: boolean): string {
     return raw.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((p, i) => (i % 2 ? p : p.replace(/@\s*\(/g, dynamic ? '_xlfn.SINGLE(' : '('))).join('');
   }
   const all = toks.all;
-  // (the names LET and LAMBDA give, where they hold)
-  const bound = boundTokens(all);
+  // (the names LET and LAMBDA give, where they hold; none for a formula nested too deep to follow, which Excel's limit of 64 levels never reaches)
+  let bound: Set<number>;
+  try { bound = boundTokens(all); } catch { bound = new Set(); }
   return written(all, 0, all.length, dynamic, bound);
 }
 

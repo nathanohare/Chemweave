@@ -35,6 +35,7 @@ import { ISOTOPE_FUNCTIONS } from '../sheet/isotopes';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich-text';
 import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
+import { structurePrint } from '../sheet/structure-doc';
 import type { Contents } from '../model';
 import type { ExcelStyles, ExcelLook, NamedCellStyle } from '../sheet/workbook';
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
@@ -270,8 +271,8 @@ export interface ModelCell {
    */
   fix?: { chem?: boolean; numFmt?: string | null };
   structure?: Contents;
-  /** The molfile a structure was read from (an SD file's record), kept so it saves back as read while unchanged. */
-  source?: { molblock: string; print: string };
+  /** The molfile a structure was read from (an SD file's record), while the structure is unchanged, so it saves back as read. */
+  source?: { molblock: string };
   /** A formula using chemistry, saved as its value. */
   formula?: string;
   /** The last row and column of the array it spilled (its other cells were saved as values). */
@@ -812,7 +813,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         // (unset is written as false or null: the file can't hold "undefined")
         const fix = cell?.structure ? { chem: !!own?.chem, numFmt: own?.numFmt ?? null } : own?.chem ? { chem: true } : undefined;
         const input = s.effectiveInput(r, c);
-        if (cell?.structure) entry = { r, c, wrote: null, fix, structure: cell.structure.contents, ...(cell.structure.source ? { source: cell.structure.source } : {}) };
+        if (cell?.structure) entry = { r, c, wrote: null, fix, structure: cell.structure.contents, ...(cell.structure.source && structurePrint(cell.structure.contents) === cell.structure.source.print ? { source: { molblock: cell.structure.source.molblock } } : {}) };
         else if (s.defAt(r, c)) entry = { r, c, wrote: null, fix, computed: true };
         else if (input?.startsWith('=') && usesChemistry(input)) {
           const sp = s.spills.get(k);

@@ -490,4 +490,17 @@ describe('structures read from SD files', () => {
     // the record goes back to an SD file as it was read, z coordinates and all
     expect(sdfText(back.sheets[0], back.drawingStyle)).toContain('    1.4300    0.0000    0.3100 O');
   });
+
+  it('takes no records of its own from a file\'s kept molfile', async () => {
+    const rec = ['methanol', '  test3d', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0', '    1.4300    0.0000    0.3100 O   0  0  0  0  0  0  0  0  0  0  0  0', '  1  2  1  0', 'M  END'].join('\n');
+    const { book } = readSdf(rec + '\n$$$$\n', 'Data');
+    const bytes = await writeXlsx(book, pictures);
+    // a file changed to carry a second record inside the kept molfile
+    const tampered = patch(bytes, 'customXml/item1.xml', (t) => t.replace('M  END', () => 'M  END\\n$$$$\\nextra\\n\\n\\n  0  0  0  0  0  0  0  0  0  0999 V2000\\nM  END'));
+    expect(strFromU8(parts(tampered)['customXml/item1.xml'])).toContain('extra');
+    const back = (await readXlsx(tampered)).book;
+    expect(back.sheets[0].cell(1, 0)?.structure?.source).toBeUndefined();
+    expect(sdfText(back.sheets[0], back.drawingStyle).split('$$$$').length).toBe(2);
+  });
 });

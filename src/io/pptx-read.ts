@@ -3284,7 +3284,12 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
       const c = JSON.parse(keep) as CanvasKeep;
       // the canvas's keyframes as a tag gives them, so only sound ones come back
       const canvas = c?.canvas ? readCanvasTag(canvasTag(c.canvas)) : null;
-      if (canvas && c.contents && Array.isArray(c.contents.atoms)) k = { ...c, canvas, notes: typeof c.notes === 'string' ? c.notes : '' };
+      if (canvas && c.contents && Array.isArray(c.contents.atoms)) {
+        const { notesLook: nl, ...rest } = c;
+        const notes = typeof c.notes === 'string' ? c.notes : '';
+        // (the notes' formatting only while it is for these notes)
+        k = { ...rest, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') ? { notesLook: nl } : {}) };
+      }
     }
     return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree) : '', ...(k ? { keep: k } : {}) };
   } catch {
@@ -3327,11 +3332,24 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
       // (the comments on every keyframe slide of the canvas)
       ...(slides.slice(i, j).some((x) => x.comments?.length) ? { comments: slides.slice(i, j).flatMap((x) => x.comments ?? []) } : {}), ...(s.hf ? { hf: s.hf } : {}),
       // (what the first slide carries for the canvas slide as it was: its references, their look and
-      // list, its Zotero links, its own layout items, and its notes' formatting while they are its notes)
+      // list, its Zotero links and its own layout items)
       ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}), ...(s.zotero ? { zotero: s.zotero } : {}),
       ...(s.ownItems ? { ownItems: true } : {}),
-      ...(s.notes === keep.notes && s.notesLook ? { notesLook: s.notesLook } : {}), ...(s.notes === keep.notes && s.notesKept ? { notesKept: s.notesKept } : {}),
     });
+    // its notes, as kept, with their formatting; or as PowerPoint has them, when they were changed there
+    // (a file's notes are read without the spaces they end in, and line breaks may be read another way:
+    // they count as the same notes)
+    const last = out[out.length - 1];
+    const words = (t: string) => t.split(/\s+/).filter(Boolean).join(' ');
+    if (words(s.notes) !== words(keep.notes)) {
+      last.notes = s.notes;
+      if (s.notesLook) last.notesLook = s.notesLook;
+      if (s.notesKept) last.notesKept = s.notesKept;
+    } else {
+      const look = keep.notesLook ?? (s.notes === keep.notes ? s.notesLook : undefined);
+      if (look) last.notesLook = look;
+      if (s.notesKept) last.notesKept = s.notesKept;
+    }
     i = j;
   }
   return { slides: out, place, edited, joined };

@@ -168,17 +168,21 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
   }
   // where each sheet's cells go: the first sheet's where they are, each other's to the right of those before
   const sheetName = blocks[0]?.sheet;
-  const shift = new Map<string, number>();
-  let free = 0;
+  // (each sheet's leftmost and rightmost columns, in the order the sheets come)
+  const span = new Map<string, { left: number; right: number }>();
   for (const b of blocks) {
     const key = b.sheet.toLowerCase();
-    if (shift.has(key)) continue;
-    const mine = blocks.filter((x) => x.sheet.toLowerCase() === key);
-    const left = Math.min(...mine.map((x) => x.c1)), right = Math.max(...mine.map((x) => x.c2));
-    const by = shift.size ? Math.max(0, free - left) : 0;
-    if (right + by >= MAX_COLS) { shift.set(key, NaN); continue; }
+    const was = span.get(key);
+    if (!was) span.set(key, { left: b.c1, right: b.c2 });
+    else { was.left = Math.min(was.left, b.c1); was.right = Math.max(was.right, b.c2); }
+  }
+  const shift = new Map<string, number>();
+  let free = 0;
+  for (const [key, { left, right }] of span) {
+    // (a sheet with no room left to the right stays where it is, as all sheets did before)
+    const by = shift.size && right + Math.max(0, free - left) < MAX_COLS ? Math.max(0, free - left) : 0;
     shift.set(key, by);
-    free = right + by + 2;
+    free = Math.max(free, right + by + 2);
   }
   const cells: string[][] = [];
   const put = (r: number, c: number, t: string) => {
@@ -189,13 +193,12 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
   };
   for (const b of blocks) {
     const by = shift.get(b.sheet.toLowerCase())!;
-    if (Number.isNaN(by)) continue;
     const rows = b.r2 - b.r1 + 1, cols = b.c2 - b.c1 + 1;
     b.values.forEach((v, k) => {
-      // down a column, across a row, or a block: row by row when it holds a value for each cell, else
-      // (a category of several levels) down its last column, or across its last row
-      let r: number, c: number;
-      if (cols === 1) { r = b.r1 + k; c = b.c1; } else if (rows === 1) { r = b.r1; c = b.c1 + k; } else if (b.values.length >= rows * cols) { r = b.r1 + Math.floor(k / cols); c = b.c1 + (k % cols); } else if (b.values.length === rows) { r = b.r1 + k; c = b.c2; } else { r = b.r2; c = b.c1 + k; }
+      // down a column, across a row, or a block row by row, as far as the values go (a block's cache
+      // order is a best reading: Word and PowerPoint chart caches here are one row or column)
+      const r = cols === 1 ? b.r1 + k : rows === 1 ? b.r1 : b.r1 + Math.floor(k / cols);
+      const c = cols === 1 ? b.c1 : rows === 1 ? b.c1 + k : b.c1 + (k % cols);
       if (r <= b.r2 && c <= b.c2) put(r, c + by, v);
     });
   }
@@ -206,7 +209,8 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     c = mapChartRefs(c, (f) => mapRefs(f, (r) => {
       const by = r.sheet !== undefined ? shift.get(r.sheet.toLowerCase()) : undefined;
       if (by === undefined || r.sheet!.toLowerCase() === name.toLowerCase()) return r;
-      if (Number.isNaN(by)) return { ...r, broken: true };
+      // (a reference with no cache that would go past the last column has no cells)
+      if (r.a.col + by >= MAX_COLS || (r.b && r.b.col + by >= MAX_COLS)) return { ...r, broken: true };
       return { ...r, sheet: name, a: { ...r.a, col: r.a.col + by }, ...(r.b ? { b: { ...r.b, col: r.b.col + by } } : {}) };
     }));
   }

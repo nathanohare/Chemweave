@@ -11,7 +11,7 @@ import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-formats';
 import { allSpecies } from '../chem/species';
-import { recordPicture, pictureCanvas, canvasPng, pictureSvg } from '../render/picture';
+import { recordPicture, pictureCanvas, canvasPng, pictureSvg, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
@@ -180,7 +180,8 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     case 'png': {
       const p = recordPicture(d, 4);
       if (!p) return null;
-      const { canvas, dpi: got } = pictureCanvas(d, p, dpi);
+      // (up to Export Picture's own limits, as a PNG saved from the drawing would be)
+      const { canvas, dpi: got } = pictureCanvas(d, p, dpi, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS });
       const png = pngWithDpi(new Uint8Array(await (await canvasPng(canvas)).arrayBuffer()), got);
       const inside = keep ? own() : null;
       return inside ? pngWithDrawing(png, inside) : png;

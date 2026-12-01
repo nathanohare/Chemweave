@@ -17,6 +17,7 @@ import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, MAX_COLS, MAX_ROWS 
 import { formulaRefs, mapRefs, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { isCard } from '../sheet/compound';
+import { structurePrint } from '../sheet/structure-doc';
 import { xml } from './ooxml';
 import type { ModelSheet, Wrote } from './xlsx';
 
@@ -278,8 +279,11 @@ export function restoreSheet(
     // Excel's formatting, with what it couldn't hold put back
     const style = x.fix ? tidy({ ...cur?.style, ...x.fix } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
-      // (with the molfile it was read from, while it is a well-formed one: an SD file saves it back as read)
-      const src = x.source && typeof x.source.molblock === 'string' && typeof x.source.print === 'string' ? { molblock: x.source.molblock, print: x.source.print } : undefined;
+      // (with the molfile it was read from, while it is one molfile and nothing more: an SD file saves
+      // it back as read, so it can't hold a record's end or data lines of its own)
+      const mb = x.source?.molblock;
+      const one = typeof mb === 'string' && /\nM {2}END\s*$/.test(mb) && !mb.split(/\r\n?|\n/).some((l) => l === '$$$$' || l.startsWith('> '));
+      const src = one ? { molblock: mb, print: structurePrint(x.structure) } : undefined;
       s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });
       out.structures++;
       // a row grown to fit it here (Excel was given a set height): it keeps fitting
