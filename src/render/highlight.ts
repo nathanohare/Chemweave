@@ -85,10 +85,12 @@ export function highlightPieces(bonds: [Vec, Vec][], atoms: { at: Vec; label: Re
 /** Whether a piece has shrunk to nothing (no radius, or a band of no width). */
 function vanished(pc: Piece): boolean {
   if (pc.kind !== 'poly') return !(pc.r > 0);
+  // (the area taken from the first corner, so a band far from the page's origin doesn't lose it to rounding)
   let a = 0;
-  for (let i = 0; i < pc.pts.length; i++) {
-    const p = pc.pts[i], q = pc.pts[(i + 1) % pc.pts.length];
-    a += p.x * q.y - q.x * p.y;
+  const o = pc.pts[0];
+  for (let i = 1; i + 1 < pc.pts.length; i++) {
+    const p = pc.pts[i], q = pc.pts[i + 1];
+    a += (p.x - o.x) * (q.y - o.y) - (q.x - o.x) * (p.y - o.y);
   }
   return !(Math.abs(a) > 1e-9);
 }

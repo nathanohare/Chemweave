@@ -221,7 +221,8 @@ const isLower = (c: string): boolean => c >= 'a' && c <= 'z';
  * - a compound's number at the start ("13c_…", "11b_…", "2H_…"): used only when nothing else is named.
  */
 export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {}): string[] {
-  const stem = name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '');
+  // (superscript mass numbers, ²⁹Si{¹H}, as plain ones; no longer than a file name can be, so text from a project file is read quickly)
+  const stem = name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).slice(0, 255);
   const hits: { at: number; n: string; named: boolean; braced: boolean; weak: boolean }[] = [];
   for (let i = 0; i < stem.length; i++) {
     if (!isDigit(stem[i]) || (i > 0 && isDigit(stem[i - 1]))) continue;
@@ -234,15 +235,18 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
       let k = i;
       while (k > 0 && isLetter(stem[k - 1])) k--;
       const run = stem.slice(k, i);
-      if (!(run.length >= 3 || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
+      // (a word, not the end of a formula written out: "CHCO2H" ends in 2H as a formula's count, not as deuterium)
+      const formula = /^(?:[A-Z][a-z]?)+$/.test(run) && [...run.matchAll(/[A-Z][a-z]?/g)].every((e) => ELEMENT_SYMBOLS.has(e[0]));
+      if (!((run.length >= 3 && !formula) || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
     }
     for (const len of [2, 1]) {
       const el = stem.slice(j, j + len);
       if (el.length !== len || ![...el].every(isLetter)) continue;
       const listed = LISTED.get(`${stem.slice(i, j)}${el}`.toLowerCase());
       const rest = stem.slice(j + len);
-      const named = /^[\s_-]*nmr/i.test(rest) || rest.startsWith('{');
-      if (!listed && !(named && ELEMENT_SYMBOLS.has(el))) continue;
+      const named = /^[\s_-]*nmr/i.test(rest) || /^\s*\{/.test(rest);
+      // (a mass number no smaller than the element's number of protons: "1B NMR" is compound 1B's spectrum, not a boron isotope)
+      if (!listed && !(named && ELEMENT_SYMBOLS.has(el) && Number(stem.slice(i, j)) >= SYMBOLS.indexOf(el))) continue;
       // (after it: not a number; a small letter only where it starts a word, not where it makes an element of a formula: "13Cdept" but not "13ClO")
       const next = rest.charAt(0);
       if (isDigit(next)) continue;
@@ -266,7 +270,9 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
       break;
     }
   }
-  const strong = hits.filter((h) => !h.weak && !(h.braced && hits.some((o) => !o.weak && !o.braced && o.at < h.at)));
+  // (a braced nucleus, decoupled, is the spectrum's own only with no plain one before it)
+  const plainAt = Math.min(...hits.filter((o) => !o.weak && !o.braced).map((o) => o.at));
+  const strong = hits.filter((h) => !h.weak && !(h.braced && plainAt < h.at));
   const order = (list: typeof hits) => list.sort((p, q) => Number(q.named) - Number(p.named) || p.at - q.at).map((h) => h.n);
   return strong.length ? order(strong) : order(hits.filter((h) => h.weak));
 }
@@ -281,13 +287,14 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   const own = new Set<string>(SPECTRUM_TYPES);
   // (read as any name first; only when that finds nothing, as an NMR spectrum's: "2H.pdf" names its nucleus, but "2h_29Si.pdf" is compound 2h's 29Si spectrum)
   const file = String(item.file ?? '');
-  const named = nucleiInFileName(file).find((n) => !own.has(n)) ?? nucleiInFileName(file, { lenient: true }).find((n) => !own.has(n));
+  const named = nucleiInFileName(file).find((n) => !own.has(n));
   if (named) return named;
+  // (then the compound's one NMR report of another nucleus, before a name read as any NMR spectrum's: "2h.pdf" of compound 2h is its own)
   if (c) {
     const found = [...new Set(listValue(c, 'nmr').map((r) => (r && typeof r === 'object' ? String((r as Json).nucleus ?? '') : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();
     if (found.length === 1) return found[0];
   }
-  return null;
+  return nucleiInFileName(file, { lenient: true }).find((n) => !own.has(n)) ?? null;
 }
 
 /** [frequency "400 MHz", solvent as the report writes it] from the compound's NMR report for this nucleus. */

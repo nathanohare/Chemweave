@@ -7586,9 +7586,11 @@ function twoD(name: string): boolean {
   if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
   // (also run on from a nucleus: "15NHMBC")
   const kinds = /(?:^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))(?:g|ed|me|dqf)?(?:cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor)(?:[^a-z0-9]|$)/gi;
+  // (a 1-D experiment says so anywhere in the name, as a word of its own: "3a_1D_1H_NOESY", "NOESY_1D"; not the end of a compound's number, "11d")
+  const oneD = /(?:^|[^A-Za-z0-9])1D(?:[^A-Za-z0-9]|$)/i.test(name);
   for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
     // (the text before it: "1D NOESY", "1D-TOCSY")
-    if (!/1D[\s_-]*$/i.test(name.slice(0, m.index + 1))) return true;
+    if (!oneD && !/(?:^|[^A-Za-z0-9])1D[\s_-]*$/i.test(name.slice(0, m.index + 1))) return true;
     kinds.lastIndex = m.index + 1;
   }
   return false;

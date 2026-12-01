@@ -1260,7 +1260,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         const filled = ot.includes('Filled') || ot.includes('Shaded');
         const orb = type === 'Orbital' ? g.getAttribute('OrbitalType') : null;
         // shadow size, as a box's, in hundredths of the oval's line width
-        const shadowSize = () => { const ss = g.getAttribute('ShadowSize'); return ot.includes('Shadow') && ss !== null && Number.isFinite(Number(ss)) ? { shadowSize: (Number(ss) / 100) * num(g, 'LineWidth', st.lineWidth) } : {}; };
+        const shadowSize = () => { const ss = g.getAttribute('ShadowSize'); return ot.includes('Shadow') && ss !== null && Number.isFinite(Number(ss)) ? { shadowSize: Math.max(0, (Number(ss) / 100) * num(g, 'LineWidth', st.lineWidth)) } : {}; };
         const oval = () => add({ ...base, ...(orb ? { orbital: orb } : {}), kind: 'oval', x1: cen[0] - rx, y1: cen[1] - ry, x2: cen[0] + rx, y2: cen[1] + ry, ...(rot ? { rot } : {}), filled, ...(ot.includes('Shaded') ? { fill: 'shaded' as const } : {}), dashed: ot.includes('Dashed'), bold: ot.includes('Bold'), shadow: ot.includes('Shadow'), ...shadowSize() });
         // a plain circle kept with a structure may be an aromatic ring's circle (checked once the bonds are in)
         if (g.parentElement?.nodeName === 'fragment' && ot.includes('Circle') && !filled) pendingCircles.push({ x: cen[0], y: cen[1], oval });
