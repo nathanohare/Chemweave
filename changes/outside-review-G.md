@@ -1,0 +1,4 @@
+Fixed: Copy and paste: in a browser, a drawing copied in another Chemweave window now pastes whole, with its text, arrows and shapes, instead of only its structures read from the SMILES copied beside it.
+Fixed: Copy and paste: in a browser, pasting a picture from another program that happens to be the same size as a drawing copied earlier now pastes that picture, not the earlier drawing; the same SMILES copied as text from somewhere else now pastes as that text.
+Fixed: Copy and paste: Cut no longer deletes a ChemDraw picture that can't be shown or copied here; it is left in place and the message says so. ChemDraw bracketed groups and chemical properties kept with a drawing now go with a copy and paste.
+Fixed: Copy and paste: drawings from ChemDraw files with large object numbers, and energy diagrams with an empty column, now paste whole between windows instead of falling back to the plainer copy.

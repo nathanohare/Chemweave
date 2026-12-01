@@ -150,8 +150,8 @@ describe('the lock is lost while the project is open', () => {
     await tick(20);
     expect(said.length).toBe(1);
     expect(p.readOnly).toBe(true);
-    // the fields of the page on screen should be disabled now, as on a project opened read-only
-    expect(partInputs().filter((i) => !i.disabled).length).toBe(0);
+    // the fields of the page on screen should be locked now (read-only, so their text can still be copied), as on a project opened read-only
+    expect(partInputs().filter((i) => !i.disabled && !i.readOnly).length).toBe(0);
   });
 
   it('text typed in a text box stays on screen when its save is refused', async () => {

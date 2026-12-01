@@ -153,6 +153,7 @@ export class SheetOutline {
     const cols: [string, string][] = [];
     for (let c = R.c1; c <= R.c2; c++) cols.push([String(c), s.shownText(R.r1, c) || `Column ${colName(c)}`]);
     const w = new ToolWindow('Subtotal');
+    w.bind(() => this.view.wb, this.view.wb, s);
     if (t.header === null) w.note(`No header row was found, so row ${R.r1 + 1} is read as the headings (it is not subtotaled). Close this window and put headings over the data if that is not right.`);
     const by = w.select('At each change in', cols, cols[0][0]);
     const fn = w.select('Use function', SUBTOTAL_FUNCTIONS.map(([n, k]) => [String(k), n] as [string, string]), '9');

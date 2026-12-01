@@ -304,7 +304,7 @@ export class SiTableEditor {
         const box = new SiRichBox(typeof cell.text === 'string' ? cell.text : '', {
           label: this.host.label,
           mentionable: this.host.mentionable,
-          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; void this.save(); } },
+          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; void this.save().then((ok) => { if (!ok) box.unsaved(); }); } },
         }, true);
         box.el.addEventListener('focus', () => { if (!this.shift && !this.refocusing) this.pick(s.r, s.c, false); });
         td.addEventListener('mousedown', (e) => {
@@ -447,11 +447,13 @@ export class SiTableEditor {
 
   // ------------------------------------------------------------------ changes
 
-  private save(): Promise<void> {
+  /** Save the table; false when it could not be (said to the person). */
+  private save(): Promise<boolean> {
+    let ok = true;
     this.pending = this.pending.then(async () => {
-      try { await this.host.project.writeTable(this.host.section, this.t!); } catch (e) { this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`); }
+      try { await this.host.project.writeTable(this.host.section, this.t!); } catch (e) { ok = false; this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`); }
     }).then(() => {}, () => {});
-    return this.pending;
+    return this.pending.then(() => ok);
   }
 
   /**

@@ -133,3 +133,13 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
   }
   return unshown;
 }
+
+/**
+ * What Place on Page says when a stereocentre can't be drawn clearly from the view. `undone`: the
+ * rotation was taken back; `step`: the rotation made a step of its own in the drawing's history
+ * (when it moved nothing there is no 3-D Rotation to undo, so the person isn't told to undo one).
+ */
+export function unclearStereoMessage(undone: boolean, step: boolean): string {
+  const what = 'A stereocenter can\'t be drawn clearly from this angle (a bond points straight at you).';
+  return undone || !step ? `${what} Rotate the model slightly and place it again.` : `${what} Undo the 3-D Rotation, rotate the model slightly and place it again.`;
+}

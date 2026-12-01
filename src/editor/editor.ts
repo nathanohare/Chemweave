@@ -28,7 +28,7 @@ import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlace
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
-import { cleanUpOptions, type CleanUpOption } from '../chem/cleanup';
+import { cleanUpOptions, ringBondTest, turnedOver, type CleanUpOption } from '../chem/cleanup';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
 import { tidyStyle } from '../render/highlight';
@@ -3082,7 +3082,8 @@ export class Editor {
         const a = startAtom ?? doc.addAtom(start.x, start.y);
         const pts = chainPoints(a, p, bondLength(doc, a), doc.style.chainAngle, this.chainFirstUp(a, p));
         let cur = a;
-        for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i]);
+        // (a chain drawn along a bond leaves it as it is: a double bond stays double)
+        for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true);
         this.lastEdited = cur.id;
       });
     } else if (t.kind === 'ring') {
@@ -4860,7 +4861,7 @@ export class Editor {
     doc.edit('Chain', () => {
       const pts = bonds ? chainFrom(doc, from, p, bonds, doc.style.chainAngle) : [];
       let cur = from !== null ? doc.atoms.get(from)! : doc.addAtom(p.x, p.y);
-      for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i]);
+      for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true);
       this.lastEdited = cur.id;
     });
     this.setKeyHot({ kind: 'atom', id: this.lastEdited! });
@@ -5971,13 +5972,16 @@ export class Editor {
     const snap = snapshot(doc, this.sel, this.measure());
     const c = this.turnCentre(b);
     const f = axis === 'h' ? mirrorX(c.x) : mirrorY(c.y);
-    const swap: Partial<Record<BondDisplay, BondDisplay>> = { wedge: 'hashWedge', hollowWedge: 'hashWedge', hashWedge: 'wedge', bold: 'hash', hash: 'bold' };
-    // the bonds flipped: those selected, and those between selected atoms
-    const wedged = [...doc.bonds.values()].filter((x) => swap[x.display] && (this.sel.bonds.has(x.id) || (this.sel.atoms.has(x.a1) && this.sel.atoms.has(x.a2))));
+    // the bonds flipped: those selected, those between selected atoms, and those the flip moves
+    // with a selected auto-fit frame (its contents go with it); their stereo bonds turned over
+    // as Clean Up's flipped layouts turn them (a dashed one too; not a ring's bold edge)
+    const moved = new Set(snap.bonds.map((x) => x.id));
+    const inRing = ringBondTest(doc);
+    const wedged = [...doc.bonds.values()].filter((x) => (this.sel.bonds.has(x.id) || moved.has(x.id)) && turnedOver(doc, x, inRing) !== x.display).map((x) => [x.id, turnedOver(doc, x, inRing)] as const);
     const name = `Flip ${axis === 'h' ? 'Horizontal' : 'Vertical'}${keep ? ', Keeping Configuration' : ''}`;
     doc.edit(name, () => {
       transform(doc, snap, f, true);
-      if (keep) for (const x of wedged) doc.updateBond(x.id, { display: swap[x.display]! });
+      if (keep) for (const [id, display] of wedged) doc.updateBond(id, { display });
     });
     this.changed();
     return !keep && wedged.length ? 'stereo' : true;
@@ -5989,14 +5993,15 @@ export class Editor {
    */
   reorient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[], name = 'Orient Like'): void {
     const doc = this.doc;
-    const swap: Partial<Record<BondDisplay, BondDisplay>> = { wedge: 'hashWedge', hollowWedge: 'hashWedge', hashWedge: 'wedge', bold: 'hash', hash: 'bold' };
     doc.edit(name, () => {
+      // (ring bonds found once: moving atoms and turning bonds over doesn't change which are in rings)
+      const inRing = ringBondTest(doc);
       for (const m of moves) {
         const atoms = new Set(m.atoms);
         const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
         const snap = snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure());
         transform(doc, snap, m.f, m.mirror);
-        if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = swap[b.display]; if (to) doc.updateBond(id, { display: to }); }
+        if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = turnedOver(doc, b, inRing); if (to !== b.display) doc.updateBond(id, { display: to }); }
       }
     });
     this.changed();
@@ -6044,9 +6049,10 @@ export class Editor {
    * drawn; pressing it again straight away steps through other layouts and turns of the same
    * structures. `seeds` are other starting places for atoms (the chemistry engine's layouts),
    * tried for ring systems that need untangling. Returns which way was used (and how many there
-   * are), or false when there was nothing to change (an already tidy structure is left as it is).
+   * are), false when there was nothing to change (an already tidy structure is left as it is), or
+   * 'kept' when a structure was left as drawn because no tidy layout keeps a large ring's double bond.
    */
-  cleanUp(seeds: Map<number, Vec>[] = []): false | { k: number; of: number; label: string } {
+  cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | { k: number; of: number; label: string } {
     const doc = this.doc;
     const frags = this.cleanUpTargets();
     const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
@@ -6065,9 +6071,9 @@ export class Editor {
       did = this.tidyLayout() || did;
     });
     if (!did) {
-      // already tidy: leave it as it is (Clean Up Options... still shows the other ways)
+      // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;
-      return false;
+      return options.some((o) => o[0].held) ? 'kept' : false;
     }
     // the tidying round them (a scheme, a grid) may have moved whole structures: the other ways
     // go where each structure is now, so stepping through them doesn't undo that
@@ -6407,7 +6413,8 @@ export class Editor {
     const key = this.stepsKey(this.selectedSteps());
     const c = this.reactionCycle;
     if (c && c.version === this.doc.version && c.key === key) return this.cleanUpReaction();
-    if (!this.cleanUp(seeds)) return this.cleanUpReaction();
+    const tidied = this.cleanUp(seeds);
+    if (!tidied || tidied === 'kept') return this.cleanUpReaction();
     // (pressed again: the arrows fit their text, rather than stepping through other layouts)
     this.cleanCycle = null;
     this.reactionCycle = { version: this.doc.version, key, fitted: false };
@@ -10072,16 +10079,47 @@ export function freeCharge(doc: Doc, id: number, box: Rect): number {
  */
 export function removeShapeAndCharge(doc: Doc, id: number): void {
   const s = doc.shapes.get(id);
-  const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
+  const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1, RadicalCation: 1, RadicalAnion: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
   doc.removeShape(id);
+  if (s?.kind === 'symbol' && s.symbol === 'Electron') {
+    // A radical's dot: the radical goes with it once no other dot or radical-ion symbol shows one,
+    // as the radical isn't drawn any other way. (Whether the dot or something else made the atom
+    // a radical isn't kept; a radical with nothing showing it would change its hydrogens unseen.)
+    const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
+    const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+    const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
+    if (owner?.radical === 'doublet' && !radicalDotsOf(doc, owner).length && !radicalIonsOf(doc, owner).length) doc.updateAtom(owner.id, { radical: undefined });
+    return;
+  }
   if (!s || !sign) return;
+  // (a radical cation or anion symbol gave its atom a radical as well as the charge)
+  const ion = s.symbol === 'RadicalCation' || s.symbol === 'RadicalAnion';
   const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
   const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.hideCharge && Math.sign(a.charge) === sign).sort((p, q) => dist(p, c) - dist(q, c))[0];
+  const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.hideCharge && Math.sign(a.charge) === sign && (!ion || !!a.radical)).sort((p, q) => dist(p, c) - dist(q, c))[0];
   if (!owner || !owner.hideCharge || Math.sign(owner.charge) !== sign) return;
   const charge = owner.charge - sign;
-  const left = circledChargesOf(doc, owner).length;
-  doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined });
+  const left = circledChargesOf(doc, owner).length + radicalIonsOf(doc, owner).length;
+  // the radical goes too, unless another dot or radical-ion symbol still shows one
+  const dots = ion && !radicalIonsOf(doc, owner).length && !radicalDotsOf(doc, owner).length;
+  doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined, ...(dots ? { radical: undefined } : {}) });
+}
+
+/** Symbols of a kind beside an atom: stuck to it, or (not stuck to any) within most of a bond length of it. */
+function symbolsBeside(doc: Doc, a: Atom, kinds: string[]): Shape[] {
+  const L = doc.style.bondLength;
+  return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && kinds.includes(s.symbol ?? '')
+    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L));
+}
+
+/** The radical cation and anion symbols beside an atom. */
+function radicalIonsOf(doc: Doc, a: Atom): Shape[] {
+  return symbolsBeside(doc, a, ['RadicalCation', 'RadicalAnion']);
+}
+
+/** The radical dots beside an atom. */
+function radicalDotsOf(doc: Doc, a: Atom): Shape[] {
+  return symbolsBeside(doc, a, ['Electron']);
 }
 
 /** The charge signs (⊕, ⊖, or + and − moved off a label) beside an atom: within most of a bond length of it. */

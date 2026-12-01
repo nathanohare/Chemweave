@@ -14,13 +14,13 @@ import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, applyBase } from '../model';
+import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableData, applyBase } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
-import { slideIdLinks } from '../links';
+import { slideIdLinks, slideOfLink, mapLinks } from '../links';
 import type { Transition, Anim } from './animation';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
@@ -931,10 +931,10 @@ const copyMotion = (m: Motion): Motion => ({
 });
 
 /** A slide copied out of a deck (Copy, or Reuse Slides): its layout, drawing, notes and the rest. */
-export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion }
+export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number }
 
 /** Slides copied out of a deck, with the size and master they were made for (and the references their lines show). */
-export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[] }
+export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number; /** They come from another version of this presentation (Compare): its slide numbers are this deck's. */ version?: boolean }
 
 /** Give a slide's drawing a master's drawing style and text styles (a title slide's in its own colours), and its background's colour. */
 function styleWith(d: Doc, m: Master, layout: LayoutId, own?: Background): void {
@@ -961,11 +961,73 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
   }
   for (const c of [...d.captions.values()]) if (!c.ph || placeholders) d.updateCaption(c.id, at(c.x, c.y));
   for (const r of [...d.arrows.values()]) {
-    d.updateArrow(r.id, { tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y), ...(k !== 1 ? { headLength: r.headLength * k, headWidth: r.headWidth * k } : {}) });
+    d.updateArrow(r.id, {
+      tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y),
+      ...(k !== 1 ? {
+        headLength: r.headLength * k, headWidth: r.headWidth * k,
+        // (its own line width, a bold shaft, the gap between shafts and a dashed one's dashes go with it)
+        ...(r.lineWidth !== undefined ? { lineWidth: r.lineWidth * k } : {}), ...(r.boldWidth !== undefined ? { boldWidth: r.boldWidth * k } : {}),
+        ...(r.shaftSpacing !== undefined ? { shaftSpacing: r.shaftSpacing * k } : {}), ...(r.hashSpacing !== undefined ? { hashSpacing: r.hashSpacing * k } : {}),
+      } : {}),
+    });
   }
   for (const s of [...d.shapes.values()]) {
     const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
-    d.updateShape(s.id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+    d.updateShape(s.id, {
+      x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
+      // a freeform's corners and a table's columns, rows and drawn structures go with the box (text keeps its size)
+      ...(s.poly ? { poly: s.poly.map((q) => at(q.x, q.y)) } : {}),
+      ...(k !== 1 && s.lineWidth !== undefined ? { lineWidth: s.lineWidth * k } : {}),
+      // (a rounded corner and a shadow as big as the shape now is)
+      ...(k !== 1 && s.radius !== undefined ? { radius: s.radius * k } : {}),
+      ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
+      ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
+      ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+    });
+  }
+}
+
+/** A table with its columns, row heights, line widths and drawn structures scaled by k (the size of its text is kept). */
+function scaleTableGeometry(t: TableData, k: number): TableData {
+  return {
+    ...t,
+    cols: t.cols.map((w) => w * k),
+    rows: t.rows.map((row) => row.map((c) => (c.fig ? { ...c, fig: { w: c.fig.w * k, h: c.fig.h * k } } : c))),
+    ...(t.rowH ? { rowH: t.rowH.map((r) => (r ? { ...r, h: r.h * k } : r)) } : {}),
+    ...(t.lineW !== undefined ? { lineW: t.lineW * k } : {}),
+    ...(t.edges ? { edges: t.edges.map((row) => row.map((e) => ({ left: e.left * k, top: e.top * k, bottom: e.bottom * k, right: e.right * k }))) } : {}),
+  };
+}
+
+/** The links in a slide's text and shapes pointed somewhere else by `f` (null: no link). Call inside a change. */
+function relinkSlides(d: Doc, f: (link: string) => string | null): void {
+  for (const c of [...d.captions.values()]) {
+    if (!c.runs.some((r) => r.link)) continue;
+    const runs = mapLinks(c.runs, f);
+    if (runs !== c.runs) d.updateCaption(c.id, { runs });
+  }
+  for (const sh of [...d.shapes.values()]) {
+    const patch: Partial<Shape> = {};
+    if (sh.link) {
+      const to = f(sh.link);
+      if (to !== sh.link) patch.link = to ?? undefined;
+    }
+    // (text in a shape, and in a table's cells)
+    if (sh.text) {
+      const runs = mapLinks(sh.text.runs, f);
+      if (runs !== sh.text.runs) patch.text = { ...sh.text, runs };
+    }
+    if (sh.table) {
+      let changed = false;
+      const rows = sh.table.rows.map((row) => row.map((cell) => {
+        const runs = mapLinks(cell.runs, f);
+        if (runs === cell.runs) return cell;
+        changed = true;
+        return { ...cell, runs };
+      }));
+      if (changed) patch.table = { ...sh.table, rows };
+    }
+    if (Object.keys(patch).length) d.updateShape(sh.id, patch);
   }
 }
 
@@ -1050,7 +1112,11 @@ type HistoryEntry =
   | { kind: 'slide'; slide: Slide }
   | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide };
 
+let deckUids = 0;
+
 export class Deck {
+  /** A number of its own, so slides copied out of it tell which deck they came from. */
+  readonly uid = ++deckUids;
   size: SlideSize = { ...WIDE };
   master: Master = defaultMaster();
   slides: Slide[] = [];
@@ -2175,10 +2241,11 @@ export class Deck {
     return {
       size: { ...this.size },
       master: structuredClone(this.master),
+      origin: this.uid,
       ...(refs.length ? { refs: structuredClone(refs) } : {}),
       slides: sorted.map((i) => {
         const s = this.slides[i];
-        return { layout: s.layout, contents: structuredClone(this.docOf(i).contents()), notes: s.notes, motion: copyMotion(s) };
+        return { layout: s.layout, contents: structuredClone(this.docOf(i).contents()), notes: s.notes, motion: copyMotion(s), id: s.id };
       }),
     };
   }
@@ -2208,21 +2275,29 @@ export class Deck {
     if (!old || from.slides.length !== 1) return false;
     const { slides: [made], master } = this.adopt(from, false);
     // it keeps the old slide's number: custom shows and links to the slide name it by that (F855)
+    // (and a link in it to itself follows)
+    const was = made.id;
     made.id = old.id;
+    made.doc.bulk(() => relinkSlides(made.doc, (link) => (slideOfLink(link) === was ? `#slide=${old.id}` : link)));
     if (old.section !== undefined) made.section = old.section;
     const beforeMaster = this.master;
     const beforeIndex = this.index;
+    // the references the slide shows come with it (as when it is pasted), and its lines point at this deck's
+    const refs = this.adoptRefs(from, [made]);
+    const beforeRefs = this.settings.refs;
+    const useRefs = (r: DeckRefs | undefined) => { if (refs) { if (r) this.settings.refs = r; else delete this.settings.refs; } };
     const useMaster = (m: Master) => { if (this.master !== m) { this.master = m; this.restyleAll(); } };
-    const put = (s: Slide, m: Master, go: number) => {
+    const put = (s: Slide, m: Master, go: number, r: DeckRefs | undefined) => {
       this.detachKeep(() => { const k = this.slides.indexOf(s === made ? old : made); if (k >= 0) this.slides[k] = s; });
       useMaster(m);
+      useRefs(r);
       this.refreshCites();
       // (the slide keeps its number, so nothing else tells the slide list that its picture is of another drawing now)
       this.looks++;
       this.goFresh(go);
     };
-    const doIt = () => put(made, master ?? beforeMaster, i);
-    const undoIt = () => put(old, beforeMaster, beforeIndex);
+    const doIt = () => put(made, master ?? beforeMaster, i, refs);
+    const undoIt = () => put(old, beforeMaster, beforeIndex, beforeRefs);
     doIt();
     this.record(label, undoIt, doIt, made);
     return true;
@@ -2272,6 +2347,23 @@ export class Deck {
       if (resized && !keep) made.doc.bulk(() => this.fitPlaceholders(made.doc, lay, target));
       return made;
     });
+    // links to slides (#slide=id) name a slide by its number in the deck they came from: those go to the pasted copies, or stay as they were
+    // when they still name the same slide in this deck, and are let go when they would name another slide here
+    const copyOf = new Map<number, number>();
+    from.slides.forEach((c, k) => { if (c.id !== undefined) copyOf.set(c.id, slides[k].id); });
+    const sameDeck = from.origin === this.uid;
+    for (const made of slides) {
+      made.doc.bulk(() => relinkSlides(made.doc, (link) => {
+        const n = slideOfLink(link);
+        if (n === null) return link;
+        const here = this.slides.some((x) => x.id === n);
+        if (sameDeck && here) return link;
+        const copy = copyOf.get(n);
+        if (copy !== undefined) return `#slide=${copy}`;
+        // (another version of this presentation numbers its slides as this one does: links to slides here stay)
+        return sameDeck || (from.version && here) ? link : null;
+      }));
+    }
     return { slides, master };
   }
 

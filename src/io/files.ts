@@ -5,6 +5,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { FileStamp } from '../keep/recovery';
 import { wellFormed } from './xml';
+import { baseName } from './path-name';
 
 /** Where a drawing lives, so Save can write back to it. */
 export type FileRef =
@@ -107,10 +108,7 @@ export function pickFilePath(filters: { name: string; extensions: string[] }[]):
   return pickPath(filters);
 }
 
-/** File name without folders. */
-export function baseName(path: string): string {
-  return path.split(/[\\/]/).pop() || path;
-}
+export { baseName };
 
 /** Same name with a different extension: "Scheme 1.cdxml" → "Scheme 1.mol". */
 export function withExtension(name: string, ext: string): string {

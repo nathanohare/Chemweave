@@ -20,7 +20,7 @@
 import type { BorderLine, CellBorders, CellMargins, Justify, TableCell, TableData } from '../model';
 import type { Json } from './project';
 import { FORMAT_KEY, cellAt, colCount, isJsonObject, rowsOf, spans } from './tables';
-import { evenColumns, fillColumns } from '../table';
+import { coveringCell, evenColumns, fillColumns, spanOf } from '../table';
 
 export { FORMAT_KEY };
 
@@ -161,7 +161,9 @@ export function fitColumnWidths(ranges: readonly (readonly (CellWidthRange | nul
   });
   const isTyped = (k: number): boolean => typed[k] !== null && typed[k] !== undefined;
   const loose = Array.from({ length: n }, (_, k) => k).filter((k) => !isTyped(k));
-  const room = Math.max(0, avail - typed.slice(0, n).reduce<number>((a, w) => a + (w ?? 0), 0));
+  // (typed widths that fill the text, or leave less than the narrowest columns need, leave the others the narrowest column, not nothing)
+  const left = avail - typed.slice(0, n).reduce<number>((a, w) => a + (w ?? 0), 0);
+  const room = Math.max(left, Math.min(avail, loose.length * FIT_MIN));
   const share = (want: (k: number) => number, extra: number, ks: number[]): void => {
     const total = ks.reduce((a, k) => a + want(k), 0);
     for (const k of ks) out[k] += total > 0 ? (extra * want(k)) / total : extra / ks.length;
@@ -182,8 +184,44 @@ export function fitColumnWidths(ranges: readonly (readonly (CellWidthRange | nul
     const left = avail - out.reduce((a, b) => a + b, 0);
     const extra = Math.min(x.max - have, left);
     if (extra > 0) share((k) => out[k], extra, ks);
+    // its widest piece (a picture) still wider than the columns it spans: the columns outside it that are wider than their own words give up room
+    const need = x.min - have - Math.max(0, extra);
+    const others = loose.filter((k) => !ks.includes(k) && out[k] > lo[k]);
+    const slack = others.reduce((a, k) => a + out[k] - lo[k], 0);
+    const take = Math.min(need, slack);
+    if (take > 0) {
+      for (const k of others) out[k] -= (take * (out[k] - lo[k])) / slack;
+      share((k) => out[k], take, ks);
+    }
   }
   return out.map((w, k) => (isTyped(k) ? Math.round(w * 100) / 100 : up(w)));
+}
+
+/**
+ * Whether a column border (`k`, 1 to the number of columns: the right edge of column k - 1) is
+ * inside a cell spanning columns in this row, where no line is drawn. A cell merged down from a
+ * row above counts too (the row it covers has no cell of its own to ask).
+ */
+export function borderInsideSpan(td: TableData, row: number, k: number): boolean {
+  for (let c = 0; c < k; c++) {
+    const o = coveringCell(td, row, c);
+    if (o.c < k && o.c + spanOf(td, o.r, o.c) > k) return true;
+  }
+  return false;
+}
+
+/**
+ * Where a column border dragged in the Live Preview may go (points on the page): an inside border
+ * between its two columns, each keeping `min`, the right edge no wider than the text unless the
+ * table already is. `xs` are the columns' edges from the table's left (`left`). Two columns
+ * already narrower than twice `min` leave the border where it is (never bounds that cross).
+ */
+export function borderDragRange(xs: readonly number[], k: number, left: number, textW: number, min = 18): { lo: number; hi: number } {
+  const n = xs.length - 1;
+  const at = left + xs[k];
+  const lo = left + xs[k - 1] + min;
+  const hi = k < n ? left + xs[k + 1] - min : Math.max(lo, left + Math.max(textW, xs[n]));
+  return { lo: Math.min(lo, at), hi: Math.max(hi, at) };
 }
 
 /**
@@ -221,6 +259,32 @@ export function setColumnWidthsCm(t: Json, cm: readonly number[]): void {
   if (cm.length !== colCount(t) || cm.some((w) => !Number.isFinite(w) || w <= 0)) return;
   storeWidths(t, cm.map((w) => Math.min(999, w)));
   unfit(t);
+}
+
+/**
+ * A column border dragged in the Live Preview, applied to the table as it is stored now: column
+ * `col` grows by `by` points and the column to its right (if any) shrinks by the same, the
+ * others keeping the widths they had. `shown` is each column's width in the Preview when the drag
+ * began (points), `textW` the text's width. When the stored widths would show as `shown` (a table
+ * AutoFit to Window, or shrunk to the text, shows widths that are not the ones typed), the shown
+ * widths are written, as the border was seen; when they would not (a second drag made before the
+ * Preview was drawn again from the first), the stored typed widths are kept, so the first drag's
+ * widths stay. The move is held to what leaves every column at least 18 points wide, never dropped.
+ */
+export function moveColumnBorder(t: Json, shown: readonly number[], col: number, by: number, textW?: number): void {
+  const n = colCount(t);
+  if (shown.length !== n || col < 0 || col >= n || !Number.isFinite(by)) return;
+  const typed = columnWidthsCm(t, n);
+  // (the table as drawn from what is stored, apart from the columns fitting their text, which are measured)
+  const drawn = textW === undefined ? null : siColumns(t, n, textW).cols;
+  const asShown = drawn !== null && typed.every((w, k) => w === null || Math.abs(drawn[k] - shown[k]) < 1);
+  const pt = typed.map((w, k) => (w === null || asShown ? shown[k] : w * PT_PER_CM));
+  const next = col + 1 < n ? col + 1 : -1;
+  const lo = -Math.max(0, pt[col] - FIT_MIN), hi = next >= 0 ? Math.max(0, pt[next] - FIT_MIN) : Infinity;
+  const move = Math.max(lo, Math.min(hi, by));
+  pt[col] += move;
+  if (next >= 0) pt[next] -= move;
+  setColumnWidthsCm(t, pt.map((w) => w / PT_PER_CM));
 }
 
 function unfit(t: Json): void {

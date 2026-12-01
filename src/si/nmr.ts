@@ -131,7 +131,7 @@ export function peaks(text: string): Peak[] {
   const data = dataPart(text);
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
+  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   let pos = 0;
   for (;;) {
     pattern.lastIndex = pos;

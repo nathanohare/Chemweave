@@ -12,8 +12,11 @@ export class NativeReadError extends Error {}
 /** The page's answer to a 'decode': what the decoder wrote, or why it failed. */
 export interface DecodedMsg { type: 'decoded'; req: number; seq?: Int32Array; scores?: Float32Array; hidden?: Float32Array; dim?: number; error?: string }
 
+/** How long a picture may wait for the native reader's answer before it counts as failed (the page then reads with WebAssembly). One that never answers would otherwise hold up every picture after it. */
+export const DECODE_TIMEOUT_MS = 90_000;
+
 /** Sends pictures to the page to read natively and matches its answers to them. */
-export function pageDecoder(post: (m: { type: 'decode'; req: number; rgba: Uint8ClampedArray }, transfer: Transferable[]) => void) {
+export function pageDecoder(post: (m: { type: 'decode'; req: number; rgba: Uint8ClampedArray }, transfer: Transferable[]) => void, timeoutMs = DECODE_TIMEOUT_MS) {
   let next = 1;
   const waiting = new Map<number, { ok: (d: Decoded) => void; fail: (e: Error) => void }>();
   return {
@@ -21,7 +24,10 @@ export function pageDecoder(post: (m: { type: 'decode'; req: number; rgba: Uint8
     decode(rgba: Uint8ClampedArray): Promise<Decoded> {
       return new Promise((ok, fail) => {
         const req = next++;
-        waiting.set(req, { ok, fail });
+        const timer = setTimeout(() => {
+          if (waiting.delete(req)) fail(new NativeReadError('The native reader did not answer in time.'));
+        }, timeoutMs);
+        waiting.set(req, { ok: (d) => { clearTimeout(timer); ok(d); }, fail: (e) => { clearTimeout(timer); fail(e); } });
         post({ type: 'decode', req, rgba }, [rgba.buffer]);
       });
     },

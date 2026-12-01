@@ -16,6 +16,11 @@ type Point =
   | { cal: true; year?: number; month: number; months: 1 | 3; day?: number }
   | { cal: false; n: number; word: string };
 
+/** The days in a month (February has 29 when the year is not known, so a date that can be real somewhere is read). */
+function daysIn(year: number | undefined, month: number): number {
+  return new Date(Date.UTC(year ?? 2000, month + 1, 0)).getUTCDate();
+}
+
 /** A month from its name or an abbreviation of at least three letters ("Sept" too); -1 if none. */
 function monthNamed(word: string): number {
   const w = word.toLowerCase().replace(/\.$/, '');
@@ -32,6 +37,8 @@ function readPoint(raw: string): Point | null {
   if (iso) {
     const month = Number(iso[2]) - 1;
     if (month < 0 || month > 11) return null;
+    // (a day the month hasn't, such as 2026-02-31, is no date: it would be taken for a day in the next month)
+    if (iso[3] && (Number(iso[3]) < 1 || Number(iso[3]) > daysIn(Number(iso[1]), month))) return null;
     return { cal: true, year: Number(iso[1]), month, months: 1, ...(iso[3] ? { day: Number(iso[3]) } : {}) };
   }
   const quarter = /^q([1-4])(?: (\d{4}))?$/i.exec(s);
@@ -46,10 +53,13 @@ function readPoint(raw: string): Point | null {
     else if (/^\d{1,2}$/.test(w) && day === undefined && Number(w) >= 1 && Number(w) <= 31) day = Number(w);
     else other = true;
   }
+  // (a day the month hasn't, "Apr 31", is no date, and not a counted step called "Apr")
+  if (month >= 0 && !other && day !== undefined && day > daysIn(year, month)) return null;
   if (month >= 0 && !other) return { cal: true, month, months: 1, ...(year !== undefined ? { year } : {}), ...(day !== undefined ? { day } : {}) };
   // a counted step: a number, perhaps after a word or two ("Week 3", "Batch 12")
   const step = /^(?:(\p{L}[\p{L} ]*?) )?(\d+(?:\.\d+)?)$/u.exec(s);
-  if (step) return { cal: false, n: Number(step[2]), word: step[1] ?? '' };
+  // (a number too big to count one by one along an axis isn't a step)
+  if (step && Number(step[2]) <= 1e9) return { cal: false, n: Number(step[2]), word: step[1] ?? '' };
   return null;
 }
 
@@ -123,7 +133,10 @@ export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null
     }
     const a = r.a, b = r.b?.cal ? r.b : undefined;
     let ya = a.year ?? b?.year ?? lastYear;
+    // (29 February of a year that has none is no date)
+    const real = (p: Extract<Point, { cal: true }>, y: number) => p.day === undefined || p.day <= daysIn(y, p.month);
     if (!b) {
+      if (!real(a, ya)) return null;
       lastYear = ya;
       const [s, e] = calDays(a, ya);
       // a single day is a milestone at its start; a month or quarter, at its middle
@@ -133,6 +146,7 @@ export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null
     let yb = b.year ?? ya;
     if (a.year === undefined && b.year !== undefined && calDays(a, ya)[0] >= calDays(b, yb)[1]) ya -= 1;
     if (b.year === undefined && calDays(b, yb)[1] <= calDays(a, ya)[0]) yb += 1;
+    if (!real(a, ya) || !real(b, yb)) return null;
     lastYear = yb;
     const from = calDays(a, ya)[0], to = calDays(b, yb)[1];
     return to > from ? { from, to, point: false } : null;
@@ -154,7 +168,7 @@ export function axisMarks(axis: TimeAxis, most: number): { at: number; text: str
     let every = 1;
     for (let mag = 1; (hi - lo) / every > room; mag *= 10) every = [1, 2, 5, 10].map((k) => k * mag).find((k) => (hi - lo) / k <= room) ?? 10 * mag;
     const out: { at: number; text: string }[] = [];
-    for (let n = Math.ceil(lo / every) * every; n < hi; n += every) out.push({ at: n, text: axis.stepWord ? `${axis.stepWord} ${n}` : String(n) });
+    for (let n = Math.ceil(lo / every) * every; n < hi && out.length <= room; n += every) out.push({ at: n, text: axis.stepWord ? `${axis.stepWord} ${n}` : String(n) });
     return out;
   }
   // the finest of days, weeks, months, quarters and years that fits; years then thinned to round numbers

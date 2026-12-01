@@ -22,9 +22,10 @@ export interface BondChanges { breaking: BondChange[]; forming: BondChange[] }
 
 /**
  * Whole bond orders: an aromatic (1.5) bond is no count of pairs. (The scene draws an aromatic
- * bond as two lines, order 2 with its `aromatic` flag, so the flag is what says so; review F653.)
+ * bond as two lines, order 2 with its `aromatic` flag, and a circle ring's bonds as order 1 with
+ * `delocal`, so the flags are what say so; review F653.)
  */
-const pairs = (b: { order: number; aromatic?: boolean } | undefined) => (b && !b.aromatic && Number.isInteger(b.order) ? b.order : null);
+const pairs = (b: { order: number; aromatic?: boolean; delocal?: boolean } | undefined) => (b && !b.aromatic && !b.delocal && Number.isInteger(b.order) ? b.order : null);
 
 export function bondChanges(s: Step): BondChanges {
   const breaking: BondChange[] = [], forming: BondChange[] = [];

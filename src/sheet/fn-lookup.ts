@@ -188,7 +188,9 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
       const v = vector(args[1]);
       if (!v) return ERR.value('XLOOKUP looks in one row or one column');
       const ret = asBlock(args[2]);
-      const byCol = asBlock(args[1]).w === 1 && asBlock(args[1]).h > 1;
+      // (one cell to look in is read as a column when what is returned from is one row, as Excel does)
+      const look = asBlock(args[1]);
+      const byCol = look.w === 1 && (look.h > 1 || ret.h === 1);
       if ((byCol ? ret.h : ret.w) !== v.n) return ERR.value('The range to return from must be as long as the range looked in');
       const mode = optNumber(args, 4, 0), search = optNumber(args, 5, 1);
       if (isError(mode)) return mode;

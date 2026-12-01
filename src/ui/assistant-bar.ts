@@ -14,8 +14,8 @@ export interface AssistantHost {
   prefs(): AiPrefs;
   savePrefs(p: AiPrefs): void;
   mode(): AssistantMode;
-  /** What could be sent from the page as it is now. */
-  items(): Promise<SendItem[]>;
+  /** What could be sent from the page as it is now; null when another tab, slide or page came to the front while it was being read. */
+  items(): Promise<SendItem[] | null>;
   /** Carry out an accepted proposal (one step of Undo); what happened. */
   apply(a: AssistantAction): Promise<string>;
   /** Select a scheme step's arrow; false when there is no such step. */
@@ -32,6 +32,11 @@ export interface AssistantHost {
   area(): DOMRect | null;
   /** The tab in use: the conversation starts afresh in another one. */
   tab(): object;
+  /**
+   * Which page the tab shows now (its drawing, a slide or a Design page), as a few values that are
+   * the same only while the same page is in front: a proposal is for the page the question was about.
+   */
+  page?(): readonly unknown[];
 }
 
 const MODE_HINT: Record<AssistantMode, string> = {
@@ -40,6 +45,7 @@ const MODE_HINT: Record<AssistantMode, string> = {
   design: 'Ask about the structures on this page, or ask for one',
   document: 'Ask for help writing: "write the experimental for step 2", "tighten this paragraph"',
   sheet: 'Ask about the selected cells',
+  si: 'Ask about chemistry or writing: nothing from the project is sent',
 };
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
@@ -243,13 +249,18 @@ export class AssistantBar {
     this.input.disabled = this.sendBtn.disabled = !ready;
     if (p.provider === 'none') this.setup();
     else if (!p.assistant) this.consent(p);
-    this.items = await this.fetchItems();
+    this.items = (await this.fetchItems()) ?? [];
     this.drawChips();
   }
 
-  /** What could be sent now: each item as the page offers it, unless the person turned it on or off. */
-  private async fetchItems(): Promise<SendItem[]> {
-    return (await this.host.items().catch(() => [])).map((i) => ({ ...i, on: this.choice.get(i.id) ?? i.on }));
+  /**
+   * What could be sent now: each item as the page offers it, unless the person turned it on or off.
+   * Null when another tab, slide or page came to the front while it was read (what was read is of
+   * the page that was left, so none of it is used).
+   */
+  private async fetchItems(): Promise<SendItem[] | null> {
+    const got = await this.host.items().catch(() => []);
+    return got && got.map((i) => ({ ...i, on: this.choice.get(i.id) ?? i.on }));
   }
 
   private drawChips(): void {
@@ -332,7 +343,15 @@ export class AssistantBar {
     this.fit();
     const convo = this.convo;
     // what is on the page now (the selection may have changed since the bar opened)
-    this.items = await this.fetchItems();
+    const page = this.pageNow();
+    const got = await this.fetchItems();
+    if (got === null || this.host.tab() !== tab || !this.samePosition(page, this.pageNow())) {
+      // (reading the page takes a moment: if another tab, slide or page came to the front, what was read is of that one)
+      if (convo === this.convo && !this.input.value) { this.input.value = question; this.fit(); }
+      if (convo === this.convo) this.note('Another tab or page came to the front while the question was being prepared, so nothing was sent. Try again.', 'warn');
+      return;
+    }
+    this.items = got;
     this.drawChips();
     const mode = this.host.mode();
     const q = buildQuestion(this.items, question, mode);
@@ -343,7 +362,7 @@ export class AssistantBar {
     try {
       const answer = await aiAsk(p, q);
       if (convo !== this.convo) { wait.remove(); return; }
-      this.answer(answer, tab, wait);
+      this.answer(answer, tab, page, wait);
     } catch (e) {
       if (convo !== this.convo) { wait.remove(); return; }
       // (in the place of its Thinking… line: under its own question, however the answers are ordered)
@@ -353,11 +372,11 @@ export class AssistantBar {
   }
 
   /** The answer's words, then a card for each change it proposes. */
-  private answer(text: string, tab: object, wait?: HTMLElement): void {
+  private answer(text: string, tab: object, page: readonly unknown[], wait?: HTMLElement): void {
     const { prose, actions } = parseAnswer(text);
     const d = h('div', 'ai-it');
     for (const para of prose.split(/\n{2,}/).filter((x) => x.trim())) d.append(h('p', '', para.trim()));
-    for (const a of actions) d.append(this.card(a, tab));
+    for (const a of actions) d.append(this.card(a, tab, page));
     if (!d.childNodes.length) d.append(h('p', 'ai-muted', '(No answer.)'));
     // in the place of its Thinking… line, so each answer sits under its own question
     if (wait?.isConnected) wait.replaceWith(d); else this.msgs.append(d);
@@ -369,11 +388,16 @@ export class AssistantBar {
     return this.host.position?.() ?? [];
   }
 
+  /** Which page the tab shows (nothing to tell it by when the host doesn't say). */
+  private pageNow(): readonly unknown[] {
+    return this.host.page?.() ?? [];
+  }
+
   private samePosition(a: readonly unknown[], b: readonly unknown[]): boolean {
     return a.length === b.length && a.every((x, i) => x === b[i]);
   }
 
-  private card(a: AssistantAction, tab: object): HTMLElement {
+  private card(a: AssistantAction, tab: object, page: readonly unknown[]): HTMLElement {
     const c = h('div', 'ai-prop');
     if (a.type === 'check') {
       c.append(h('b', '', 'Check'));
@@ -405,6 +429,7 @@ export class AssistantBar {
     // a proposal is for the tab it was asked in: the bar can stay open while another tab is chosen
     const accept = button('Accept', () => void (async () => {
       if (this.host.tab() !== tab) { status.textContent = 'This was asked about another tab. Go back to that tab to accept it.'; return; }
+      if (!this.samePosition(page, this.pageNow())) { status.textContent = 'This was asked about another slide or page. Go back to it to accept it.'; return; }
       accept.disabled = reject.disabled = true;
       const start = this.position();
       const said = await this.host.apply(a).catch((e) => `Could not: ${String(e)}`);

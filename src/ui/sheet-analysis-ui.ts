@@ -8,6 +8,7 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
+import { cellHoldsContent } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
 import { Range, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
@@ -79,6 +80,8 @@ export class SheetAnalysis {
   private window(title: string, cls = ''): ToolWindow {
     const w = new ToolWindow(title, cls);
     w.home = this.view.sheet?.name ?? null;
+    // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since
+    w.bind(() => this.view.wb, this.view.wb, this.view.sheet);
     return w;
   }
 
@@ -548,7 +551,7 @@ export class SheetAnalysis {
     const go = () => this.place(r, target, label, chart);
     if ('sheet' in target) {
       const R: Range = { r1: target.at.row, c1: target.at.col, r2: target.at.row + h - 1, c2: target.at.col + w - 1 };
-      const busy = target.sheet.keysIn(R).some((k) => { const c = target.sheet.cells.get(k); return !!(c?.input || c?.structure); });
+      const busy = target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
         return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Press Overwrite to write over the data in it.` })
           .then((ok) => { if (!ok) return 'Choose another output range.'; go(); return null; });
@@ -590,7 +593,7 @@ export class SheetAnalysis {
         if (c) sheet.setCharts([...sheet.charts, c]);
       }
     }, v.place());
-    if ('newSheet' in target) v.goSheet(wb.sheets.indexOf(sheet!));
+    if ('newSheet' in target || sheet! !== v.sheet) v.goSheet(wb.sheets.indexOf(sheet!));
     v.select({ r1: at!.row, c1: at!.col, r2: at!.row + r.cells.length - 1, c2: at!.col + Math.max(0, (r.cells[0]?.length ?? 1) - 1) });
     v.refresh();
   }
@@ -842,6 +845,8 @@ export class SheetAnalysis {
 
   /** Keep the model on its own (Close, a failed run, Cancel in Solver Results), as one step. */
   private saveSolverModel(s: Sheet, mm: SolverModel): void {
+    // (the model belongs to the sheet it was set up on; not kept when that sheet or workbook is no longer the one showing)
+    if (!this.wb.sheets.includes(s)) return;
     const next = this.solverNames(s, mm);
     if (next) this.wb.edit('Solver model', () => this.wb.setNames(next), this.view.place());
   }

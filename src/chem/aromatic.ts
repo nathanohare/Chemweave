@@ -2,8 +2,9 @@
 // `circle`, so they draw as single lines round a circle; turning the circle off puts alternating
 // single and double bonds back (a Kekulé structure).
 
-import type { Doc } from '../model';
-import { implicitHydrogens, maxValence, SYMBOLS } from './elements';
+import { isMetalAtom, outsideValence, type Doc } from '../model';
+import { labelOverValent } from './labels';
+import { implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import type { Vec } from '../geom';
 
 const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(',');
@@ -170,15 +171,16 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   if (n === 6) return free.length === 0;
   if (free.length !== 1) return false;
   const a = doc.atoms.get(free[0])!;
-  if (n === 5) return [7, 8, 15, 16, 34].includes(a.z) || a.charge < 0;
+  // (the atom gives the ring a lone pair: an N⁺R₂ or an SO₂ has none to give)
+  if (n === 5) return a.charge < 0 || ([7, 8, 15, 16, 34].includes(a.z) && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
   return a.charge > 0;
 }
 
-/** Rings that use these bonds (every ring in the drawing when `bonds` is empty). */
-export function ringsAmong(doc: Doc, bonds: Iterable<number>): number[][] {
+/** Rings that use these bonds (every ring in the drawing when `bonds` is empty), up to `maxSize` atoms. */
+export function ringsAmong(doc: Doc, bonds: Iterable<number>, maxSize = 8): number[][] {
   const seen = new Map<string, number[]>();
   const ids = [...bonds];
-  for (const id of ids.length ? ids : doc.bonds.keys()) for (const r of ringsThroughBond(doc, id)) seen.set(key(r), r);
+  for (const id of ids.length ? ids : doc.bonds.keys()) for (const r of ringsThroughBond(doc, id, maxSize)) seen.set(key(r), r);
   return [...seen.values()];
 }
 
@@ -207,7 +209,8 @@ export function circleRing(doc: Doc, ring: number[]): void {
 /**
  * Put alternating single and double bonds back in circled rings among these bonds (all, when
  * empty). Every carbon gets one double bond; N, O, S and charged atoms may go without (pyrrole
- * NH, furan O). Returns how many rings changed, or −1 when no such pattern exists.
+ * NH, furan O), and no atom is given more bonds than it can have. Returns how many rings
+ * changed, or −1 when no such pattern exists.
  */
 export function kekulize(doc: Doc, bonds: Iterable<number>): number {
   const rings = ringsAmong(doc, bonds).filter((r) => isCircleRing(doc, r));
@@ -222,7 +225,9 @@ export function kekulize(doc: Doc, bonds: Iterable<number>): number {
     const b = doc.bonds.get(id)!;
     for (const a of [b.a1, b.a2]) for (const n of doc.adj.get(a) ?? []) { const o = doc.bonds.get(n)!; if (o.circle && o.order === 1.5 && !todo.has(n)) stack.push(n); }
   }
-  const chosen = kekuleDoubles(doc, todo);
+  // (strict: an atom takes a double bond only when it has room for one, so a neutral ring O is
+  // never left trivalent)
+  const chosen = kekuleDoubles(doc, todo, true);
   if (!chosen) return -1;
   const paired = new Set([...chosen].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }));
   const atoms = [...new Set([...todo].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }))];
@@ -249,14 +254,23 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false): Set<
     return [...(doc.adj.get(id) ?? [])].some((bid) => !todo.has(bid) && doc.bonds.get(bid)!.order === 2);
   };
   // (strict: only an atom with room for one more bond takes a double bond, so the neutral O of
-  // a ring ether isn't made an oxonium)
+  // a ring ether isn't made an oxonium. A dative or partial bond, and a bond to a metal, take
+  // none of that room, as in Doc.valenceSum: a pyridine N on Pd or giving its pair to BF3 keeps
+  // its double bond. A labelled atom is checked against its label: "O" is still a divalent O.)
   const room = (id: number) => {
+    if (!strict) return true;
     const a = doc.atoms.get(id)!;
-    const max = maxValence(a.z, a.charge);
-    if (!strict || a.label || max === undefined) return true;
+    if (isMetalAtom(a)) return true;
     let used = 0;
-    for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; used += todo.has(bid) ? 1 : b.order === 1.5 ? 1 : b.order; }
-    return used + 1 <= max;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (todo.has(bid)) { used += 1; continue; }
+      if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) continue;
+      used += b.order === 1.5 ? 1 : b.order;
+    }
+    if (a.label) return !!a.group || labelOverValent(a.label, used + 1, a.charge).length === 0;
+    const max = maxValence(a.z, a.charge);
+    return max === undefined || used + 1 <= max;
   };
   const paired = new Map<number, number>();
   const chosen = new Set<number>();

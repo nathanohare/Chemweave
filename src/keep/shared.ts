@@ -7,6 +7,7 @@
 // owner files of their own; those are read too, never written.
 
 import type { FileStamp } from './recovery';
+import { splitPath, windowsPath } from '../io/path-name';
 
 export function sameStamp(a: FileStamp | null, b: FileStamp | null): boolean {
   if (!a || !b) return a === b;
@@ -14,11 +15,8 @@ export function sameStamp(a: FileStamp | null, b: FileStamp | null): boolean {
   return a.size === b.size && Math.abs(a.modified - b.modified) < 1000;
 }
 
-/** Split a path into its folder (with the separator) and file name. */
-export function splitPath(path: string): { folder: string; name: string } {
-  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  return { folder: path.slice(0, i + 1), name: path.slice(i + 1) };
-}
+// (splitPath: a path's folder, with its separator, and file name; a backslash splits only a Windows path)
+export { splitPath };
 
 /** The lock file this app (and LibreOffice) puts beside a file. */
 export function lockPath(path: string): string {
@@ -61,6 +59,18 @@ export function lockText(me: { user: string; host: string }, session: string, at
   const clean = (s: string) => s.replace(/[,;\r\n]/g, ' ').trim();
   const when = `${two(at.getDate())}.${two(at.getMonth() + 1)}.${at.getFullYear()} ${two(at.getHours())}:${two(at.getMinutes())}`;
   return `${clean(me.user)},${clean(me.user)},${clean(me.host)},${when},${MARK}${clean(session)};`;
+}
+
+/**
+ * What write_lock_file said when the lock file was already there: the holder it names, or null
+ * when the answer is any other failure. A lock file this app's own session wrote (another tab
+ * of the same file) is the app's own, so it counts as taken: `mine` is then true.
+ */
+export function lockAlreadyHeld(err: unknown, session: string): { holder: Holder | null; mine: boolean } | null {
+  const text = String(err instanceof Error ? err.message : err);
+  if (!text.startsWith('held:')) return null;
+  const holder = parseLock(text.slice('held:'.length));
+  return { holder, mine: !!holder && holder.by === 'app' && holder.session === session };
 }
 
 export function parseLock(text: string): Holder | null {
@@ -111,5 +121,5 @@ export function oneDriveConflictPath(path: string, host: string): string | null 
 
 /** Whether a path is in a OneDrive or SharePoint folder (where the conflict copies come from). */
 export function inOneDrive(path: string): boolean {
-  return /[\\/](OneDrive|SharePoint)( - [^\\/]+)?[\\/]/i.test(path);
+  return (windowsPath(path) ? /[\\/](OneDrive|SharePoint)( - [^\\/]+)?[\\/]/i : /\/(OneDrive|SharePoint)( - [^/]+)?\//i).test(path);
 }

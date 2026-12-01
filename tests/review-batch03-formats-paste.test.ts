@@ -201,9 +201,9 @@ describe('CML, Save dialog, fitting, tables, workspaces, plates (F554, F575, F57
 
   it('F554: atoms with only 3D coordinates are not piled up at the origin (Chem4Word)', () => {
     const cml = `<cml xmlns="${CML_NS}"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="1" y2="1"/><atom id="a2" elementType="O" x3="1" y3="2" z3="0"/></atomArray></molecule></cml>`;
-    const c = readCml(cml)!;
-    expect(c.atoms).toHaveLength(1);
-    expect(c.atoms[0].z).toBe(6);
+    // (nor left out: a Word structure that loses an atom here would lose it in Word too when saved
+    // again, so it isn't read at all and Word keeps Chem4Word's own picture and CML)
+    expect(readCml(cml)).toBeNull();
   });
 
   it('F575: a name with a dot in it still gets the extension', () => {

@@ -324,8 +324,9 @@ export function viewBetween(a: Keyframe, b: Keyframe, p: number, move: CameraMov
   const cy = (ra.y1 + ra.y2) / 2 + ((rb.y1 + rb.y2 - ra.y1 - ra.y2) / 2) * e;
   let lz = Math.log(a.zoom) + (Math.log(b.zoom) - Math.log(a.zoom)) * e;
   if (move === 'fly') {
-    const top = Math.log(wideZoom(a, b, size));
-    lz += Math.max(0, top - Math.max(Math.log(a.zoom), Math.log(b.zoom))) * Math.sin(Math.PI * e);
+    // (the pull-back is what the glide's middle lacks of the wide view: it is as wide as that at the half way point, whatever the two zooms)
+    const top = Math.log(wideZoom(a, b, size)), mid = (Math.log(a.zoom) + Math.log(b.zoom)) / 2;
+    lz += Math.max(0, top - mid) * Math.sin(Math.PI * e);
   }
   const z = Math.exp(lz), w = size.w * z, h = size.h * z;
   return { x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 };

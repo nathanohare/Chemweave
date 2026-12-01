@@ -147,7 +147,9 @@ fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
     let target = PathBuf::from(path);
     let tmp = temp_beside(&target, NEXT.fetch_add(1, Ordering::Relaxed));
     // (a rename a sync program or antivirus holds up for a moment is tried again)
-    std::fs::write(&tmp, bytes)
+    // (made with the target's permissions, so a private file stays private)
+    folders::create_replacing(&tmp, &target)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
         .and_then(|_| folders::rename_retrying(&tmp, &target))
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
@@ -247,11 +249,16 @@ async fn update_check(webview: tauri::Webview, channel: String, target: Option<S
 }
 
 #[cfg(desktop)]
-/// Help > Check for Updates in a portable copy on Windows: download the newer portable app,
-/// check its signature, put it in place of this one and start it. Reports how far the download
-/// has got (0 to 1, or -1 when the size isn't known).
+/// The new portable app, downloaded and checked by portable_download_update, waiting for
+/// portable_install_update to put it in place.
+static PORTABLE_DOWNLOADED: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+
+#[cfg(desktop)]
+/// Help > Check for Updates in a portable copy on Windows, first step: download the newer
+/// portable app and check its signature, reporting how far the download has got (0 to 1, or -1
+/// when the size isn't known). Nothing is changed yet: if this fails, the app carries on as it is.
 #[tauri::command]
-async fn portable_install_update(app: tauri::AppHandle, channel: Option<String>, on_progress: tauri::ipc::Channel<f64>) -> Result<(), String> {
+async fn portable_download_update(app: tauri::AppHandle, channel: Option<String>, on_progress: tauri::ipc::Channel<f64>) -> Result<(), String> {
     if !cfg!(windows) || portable::get().is_none() {
         return Err("Only portable copies on Windows update themselves in place.".into());
     }
@@ -261,6 +268,7 @@ async fn portable_install_update(app: tauri::AppHandle, channel: Option<String>,
         .map_err(|e| e.to_string())?
         .ok_or("There is no newer version.")?;
     let mut got = 0usize;
+    // (the updater checks the signature as it downloads)
     let bytes = update
         .download(
             |chunk, total| {
@@ -271,8 +279,39 @@ async fn portable_install_update(app: tauri::AppHandle, channel: Option<String>,
         )
         .await
         .map_err(|e| e.to_string())?;
+    *PORTABLE_DOWNLOADED.lock().map_err(|_| "The download could not be kept.".to_string())? = Some(bytes);
+    Ok(())
+}
+
+#[cfg(desktop)]
+/// The update was given up after it was downloaded (the app could not tidy up for closing): the
+/// downloaded app is dropped from memory, so a later attempt starts afresh.
+#[tauri::command]
+fn portable_forget_download() {
+    if let Ok(mut held) = PORTABLE_DOWNLOADED.lock() {
+        *held = None;
+    }
+}
+
+#[cfg(desktop)]
+/// Second step, once the app has tidied up for closing: put the downloaded app in place of this
+/// one and start it.
+#[tauri::command]
+async fn portable_install_update(app: tauri::AppHandle) -> Result<(), String> {
+    if !cfg!(windows) || portable::get().is_none() {
+        return Err("Only portable copies on Windows update themselves in place.".into());
+    }
+    let bytes = PORTABLE_DOWNLOADED
+        .lock()
+        .map_err(|_| "The download could not be read.".to_string())?
+        .take()
+        .ok_or("The new version hasn't been downloaded.")?;
     let exe = std::env::current_exe().map_err(|e| format!("Could not find the running app: {e}"))?;
-    portable::swap_in(&exe, &bytes)?;
+    // (off the async threads: the renames wait and try again when another program holds a file)
+    let swap_exe = exe.clone();
+    tauri::async_runtime::spawn_blocking(move || portable::swap_in(&swap_exe, &bytes))
+        .await
+        .map_err(|e| e.to_string())??;
     // let go of the single-instance lock first: the new copy would otherwise find this one still
     // holding it, hand its start over to it and quit, and this one then exits too. (On the main
     // thread, which made it: the lock's window and mutex belong to that thread.)
@@ -304,6 +343,16 @@ fn update_check() -> Option<()> {
 fn portable_install_update() -> Result<(), String> {
     Err("Updates come from the App Store.".into())
 }
+
+#[cfg(mobile)]
+#[tauri::command]
+fn portable_download_update() -> Result<(), String> {
+    Err("Updates come from the App Store.".into())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn portable_forget_download() {}
 
 #[tauri::command]
 fn settings_path(app: tauri::AppHandle) -> Result<String, String> {
@@ -349,7 +398,7 @@ fn settings_set_aside(app: tauri::AppHandle) -> Result<String, String> {
     let path = settings_file(&app)?;
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let aside = path.with_file_name(format!("settings.damaged-{secs}.json"));
-    std::fs::rename(&path, &aside).map_err(|e| format!("Could not move {} aside: {e}", path.display()))?;
+    folders::rename_retrying(&path, &aside).map_err(|e| format!("Could not move {} aside: {e}", path.display()))?;
     Ok(aside.to_string_lossy().into_owned())
 }
 
@@ -460,6 +509,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn saving_keeps_a_private_file_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ci-save-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("private.cdxml");
+        std::fs::write(&path, "before").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        super::write_bytes(&path.to_string_lossy(), b"after").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "after");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // (and a file shared with the group stays so)
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+        super::write_bytes(&path.to_string_lossy(), b"again").unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o664);
+        // an SI project file too
+        let project = dir.join("NaBH4 SI");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("project.json"), "{}").unwrap();
+        let file = dir.join("NaBH4 SI.chemsi");
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        super::si_file::pack(&project, &file, &[]).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn decodes_file_names() {
         assert_eq!(percent_decode("C%3A%5CUsers%5Cn%C3%BC%5CTalk%201.pptx").unwrap(), "C:\\Users\\nü\\Talk 1.pptx");
@@ -504,13 +582,15 @@ fn mac_title_bar(window: tauri::WebviewWindow, own: bool) -> Result<(), String> 
         window
             .set_title_bar_style(if own { TitleBarStyle::Overlay } else { TitleBarStyle::Visible })
             .map_err(|e| e.to_string())?;
-        // (a raw pointer can't cross threads; AppKit is only touched on the main thread)
-        let ns = window.ns_window().map_err(|e| e.to_string())? as usize;
+        // (the window is asked for its NSWindow on the main thread, where it is used: a pointer taken
+        // here could be left dangling if the window closed before the main thread got to it)
+        let w = window.clone();
         window
             .run_on_main_thread(move || {
+                let Ok(ns) = w.ns_window() else { return };
                 // NSWindowTitleVisibility: 0 visible, 1 hidden
                 let visibility: isize = if own { 1 } else { 0 };
-                // SAFETY: the window's own NSWindow, alive while its Tauri window is, on the main thread.
+                // SAFETY: the window's own NSWindow, just asked for on the main thread, which is where AppKit is touched.
                 unsafe {
                     let ns = ns as *mut objc2::runtime::AnyObject;
                     let _: () = objc2::msg_send![ns, setTitleVisibility: visibility];
@@ -656,6 +736,8 @@ pub fn run() {
             settings_set_aside,
             portable_info,
             update_check,
+            portable_download_update,
+            portable_forget_download,
             portable_install_update,
             live::live_set,
             live::live_reply,

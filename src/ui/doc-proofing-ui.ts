@@ -7,6 +7,7 @@
 import * as rt from '../richtext';
 import type { DocFile } from '../document/doc-file';
 import { countDocument } from '../document/word-count';
+import { proofedPlace, proofedRuns } from '../document/revisions';
 import type { Issue } from '../text/chemtext';
 import { grammarIssues } from '../text/grammar';
 import type { Speller } from '../text/spelling';
@@ -51,7 +52,13 @@ export function proofProblems(text: string, spell: [number, number][], issues: I
   if (grammar) out.push(...(Array.isArray(grammar) ? grammar : grammarProblems(text)));
   // a grammar slip inside a misspelled word is left for the spelling
   out.sort((a, b) => a.start - b.start || (a.kind === 'spelling' ? -1 : 1));
-  return out.filter((p, i) => i === 0 || !(p.kind === 'grammar' && out.slice(0, i).some((q) => q.kind !== 'grammar' && q.start <= p.start && q.end >= p.end)));
+  // (sorted by start, every problem before one starts no later: so the farthest end so far says whether one covers it)
+  let covered = -1;
+  return out.filter((p) => {
+    const inside = p.kind === 'grammar' && covered >= p.end;
+    if (p.kind !== 'grammar') covered = Math.max(covered, p.end);
+    return !inside;
+  });
 }
 
 /** The grammar slips in a text, paragraph by paragraph. */
@@ -140,14 +147,36 @@ export class DocProofingUI {
 
   // ---------------------------------------------------------------- spelling and grammar
 
-  private problems(): ProofProblem[] {
+  /** The problems found in the document as it is, kept while the text, the checks and the settings stay as they were (a step on is then not a new check of everything). */
+  private found: { t: unknown; spell: unknown; issues: unknown; speller: unknown; grammar: ProofProblem[] | false; text: string; list: ProofProblem[] } | null = null;
+
+  private proofed(): { text: string; list: ProofProblem[] } {
     const f = this.host.file();
-    if (!f) return [];
+    if (!f) return { text: '', list: [] };
     const c = this.host.checks();
+    const speller = this.host.speller();
+    if (this.grammar && this.grammarOf?.t !== f.t) {
+      // (without the text tracked as deleted, so a word replaced reads as the new word)
+      const read = proofedRuns(f.t.runs);
+      const plain = rt.plainText(f.t.runs);
+      this.grammarOf = { t: f.t, list: grammarProblems(read.at ? rt.plainText(read.runs) : plain).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
+    }
+    const grammar = this.grammar && this.grammarOf ? this.grammarOf.list : false;
+    const k = this.found;
+    if (k && k.t === f.t && k.spell === c.spell && k.issues === c.issues && k.speller === speller && k.grammar === grammar) return k;
     const text = rt.plainText(f.t.runs);
-    if (this.grammar && this.grammarOf?.t !== f.t) this.grammarOf = { t: f.t, list: grammarProblems(text) };
-    return proofProblems(text, c.spell, c.issues, this.host.speller(), this.grammar && this.grammarOf ? this.grammarOf.list : false)
-      .filter((p) => !this.skipped.has(`${p.kind}:${p.start}:${text.slice(p.start, p.end)}`));
+    this.found = { t: f.t, spell: c.spell, issues: c.issues, speller, grammar, text, list: proofProblems(text, c.spell, c.issues, speller, grammar) };
+    return this.found;
+  }
+
+  /** The document's text: the one already worked out for these problems when it is the same text. */
+  private textOf(f: DocFile): string { return this.found?.t === f.t ? this.found.text : rt.plainText(f.t.runs); }
+
+  private skippedKey(p: ProofProblem, text: string): string { return `${p.kind}:${p.start}:${text.slice(p.start, p.end)}`; }
+
+  private problems(): ProofProblem[] {
+    const { text, list } = this.proofed();
+    return list.filter((p) => !this.skipped.has(this.skippedKey(p, text)));
   }
 
   /**
@@ -159,7 +188,7 @@ export class DocProofingUI {
     const f = this.host.file();
     const here = this.shownIn;
     // (the text is replaced by every edit, so the same text is the same offsets: the same words by chance, one character of a slip, do not do)
-    if (f && here && here.file === f && here.t === f.t && rt.plainText(f.t.runs).slice(p.start, p.end) === here.text) return true;
+    if (f && here && here.file === f && here.t === f.t && this.textOf(f).slice(p.start, p.end) === here.text) return true;
     this.host.flash('The text has changed since it was found: looking again.');
     this.next();
     return false;
@@ -184,18 +213,25 @@ export class DocProofingUI {
 
   /** On to the next problem from where the pane is. */
   private next(): void {
-    const all = this.problems();
+    const { text, list } = this.proofed();
+    // (the list is in order of where each starts: the first at or after a place is found by halving, and those left out are stepped over)
+    const firstFrom = (from: number, before: number): ProofProblem | undefined => {
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].start < from) lo = mid + 1; else hi = mid; }
+      for (let i = lo; i < list.length && list[i].start < before; i++) if (!this.skipped.has(this.skippedKey(list[i], text))) return list[i];
+      return undefined;
+    };
     const limit = this.wrapped && this.startedAt > 0 ? this.startedAt : Infinity;
-    let p = all.find((x) => x.start >= this.pos && x.start < limit);
+    let p = firstFrom(this.pos, limit);
     if (!p && !this.wrapped) {
       // on from the start of the document, up to where the check began
       this.wrapped = true;
       this.pos = 0;
-      p = all.find((x) => x.start < this.startedAt);
+      p = firstFrom(0, this.startedAt);
     }
     this.current = p ?? null;
     const f = this.host.file();
-    this.shownIn = p && f ? { file: f, t: f.t, text: rt.plainText(f.t.runs).slice(p.start, p.end) } : null;
+    this.shownIn = p && f ? { file: f, t: f.t, text: text.slice(p.start, p.end) } : null;
     this.render();
     if (p) this.host.show(p.start, p.end);
   }
@@ -224,7 +260,7 @@ export class DocProofingUI {
       pane.body.append(row);
       return;
     }
-    const text = rt.plainText(f.t.runs);
+    const text = this.textOf(f);
     const kindName = p.kind === 'spelling' ? 'Spelling' : p.kind === 'grammar' ? 'Grammar' : 'Chemistry formatting';
     pane.body.append(el('div', `pp-kind pp-${p.kind}`, kindName), el('div', 'pp-message', p.message));
     // the words round it, the problem marked
@@ -315,6 +351,8 @@ export class DocProofingUI {
     }
     const word = text.slice(a, b).trim();
     if (!word || word.includes('\n')) { this.host.flash('Put the cursor in a word (or select one) to look it up.'); return; }
+    // (the word is what goes to the thesaurus's server: never a selected sentence)
+    if (/\s/.test(word) || word.length > 40) { this.host.flash('Select one word to look up: only that word is sent to the thesaurus.'); return; }
     if (!this.thesaurus) {
       this.thesaurus = new FloatBox('Thesaurus', () => {});
       this.thesaurus.el.classList.add('thesaurus');

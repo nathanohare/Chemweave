@@ -9,6 +9,7 @@
 // table, and its title and footnotes are captions grouped with it, each tagged with its part.
 
 import type { Justify, TableCell, TableData } from '../model';
+import { coveringCell } from '../table';
 
 export const TABLE_TAG = 'Chem Illustrator table';
 export const TABLE_PART_TAG = 'Chem Illustrator table part';
@@ -57,8 +58,10 @@ export function tableBorders(t: TableData, lw: number): Borders[][] {
     for (let r = 0; r < n; r++) {
       for (let c = 0; c < m; c++) {
         const b = out[r][c];
-        b.top = b.bottom = lw;
-        // no line runs through a joined cell
+        // no line runs through a joined cell, across or down (a cell merged into the rows under it)
+        const me = coveringCell(t, r, c), other = (rr: number, cc: number) => { const o = coveringCell(t, rr, cc); return o.r !== me.r || o.c !== me.c; };
+        b.top = r === 0 || other(r - 1, c) ? lw : 0;
+        b.bottom = r === n - 1 || other(r + 1, c) ? lw : 0;
         b.left = c === 0 || owner(r, c) !== owner(r, c - 1) ? lw : 0;
         b.right = c === m - 1 || owner(r, c) !== owner(r, c + 1) ? lw : 0;
       }
@@ -215,6 +218,9 @@ export function parseTableTag(value: string | null): TableTag | null {
 export interface ReadCell { x1: number; y1: number; x2: number; y2: number; cell: TableCell; borders: Borders }
 
 /** Cells read from the pages of a ChemDraw table, put in their rows and columns by their places. */
+/** The most places (rows times columns) a table read from a file may have. */
+const MAX_TABLE_SLOTS = 250_000;
+
 export function gridOf(cells: ReadCell[]): { rows: ReadCell[][]; cols: number[] } | null {
   if (!cells.length) return null;
   const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
@@ -225,6 +231,9 @@ export function gridOf(cells: ReadCell[]): { rows: ReadCell[][]; cols: number[] 
   }
   xs.sort((a, b) => a - b);
   ys.sort((a, b) => a - b);
+  // (cells that don't make a grid, each in a row and column of its own, would make one of every
+  // row and column pair: millions from a few thousand cells; such a table isn't read)
+  if (xs.length * ys.length > MAX_TABLE_SLOTS) return null;
   const rows: (ReadCell | null)[][] = ys.map(() => xs.map(() => null));
   for (const c of cells) {
     const r = ys.findIndex((y) => near(y, c.y1)), k = xs.findIndex((x) => near(x, c.x1));

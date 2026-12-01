@@ -24,11 +24,17 @@ export function ringGeometry(doc: Doc, ring: number[]): Pick<Shape, 'poly' | 'x1
   return { poly, x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
 }
 
-/** The rings wholly among these bonds (every ring in the drawing when none are given). */
-export function ringsIn(doc: Doc, bonds: Iterable<number>): number[][] {
+/** The rings wholly among these bonds (every ring in the drawing when none are given), up to `maxSize` atoms. */
+export function ringsIn(doc: Doc, bonds: Iterable<number>, maxSize = 8): number[][] {
   const set = new Set(bonds);
-  return ringsAmong(doc, set).filter((r) => !set.size || ringBonds(doc, r).every((b) => set.has(b)));
+  return ringsAmong(doc, set, maxSize).filter((r) => !set.size || ringBonds(doc, r).every((b) => set.has(b)));
 }
+
+/** The largest ring Fill Rings looks for: macrocycles too (a crown ether, a porphyrin's inner ring). */
+export const FILL_MAX_RING = 30;
+
+/** Is each atom of the ring bonded to the next, round to the first? */
+const closed = (doc: Doc, ring: number[]) => ring.length >= 3 && ring.every((id, i) => !!doc.bondBetween(id, ring[(i + 1) % ring.length]));
 
 /**
  * Fill the rings wholly among these bonds (inside an edit). Rings that are filled already keep
@@ -36,7 +42,7 @@ export function ringsIn(doc: Doc, bonds: Iterable<number>): number[][] {
  */
 export function fillRings(doc: Doc, bonds: Iterable<number>, look: Partial<Shape> = {}): number[] {
   const out: number[] = [];
-  for (const ring of ringsIn(doc, bonds)) {
+  for (const ring of ringsIn(doc, bonds, FILL_MAX_RING)) {
     const had = ringFillOf(doc, ring);
     if (had) { out.push(had.id); continue; }
     const s = doc.addShape({ kind: 'ring', ring, ...ringGeometry(doc, ring), filled: true, fillColor: RING_FILL_COLOUR, z: -1000, ...look });
@@ -47,12 +53,12 @@ export function fillRings(doc: Doc, bonds: Iterable<number>, look: Partial<Shape
 
 /**
  * At the end of a change (`before` holds how the changed things were): ring fills whose atoms
- * moved take their new places, and fills that lost an atom go.
+ * moved take their new places, and fills that lost an atom, or a bond round the ring, go.
  */
 export function refitRingFills(doc: Doc, before: ReadonlyMap<string, Entity | null>): void {
   for (const s of [...doc.shapes.values()]) {
     if (s.kind !== 'ring' || !s.ring) continue;
-    if (!s.ring.every((id) => doc.atoms.has(id))) { doc.removeShape(s.id); continue; }
+    if (!s.ring.every((id) => doc.atoms.has(id)) || !closed(doc, s.ring)) { doc.removeShape(s.id); continue; }
     if (!before.has('s' + s.id) && !s.ring.some((id) => before.has('a' + id))) continue;
     const g = ringGeometry(doc, s.ring);
     const moved = !s.poly || s.poly.length !== g.poly!.length || s.poly.some((p, i) => Math.abs(p.x - g.poly![i].x) + Math.abs(p.y - g.poly![i].y) > 1e-6);
@@ -69,7 +75,8 @@ export function ringFillsOn(doc: Doc, atoms: ReadonlySet<number>): number[] {
 
 /**
  * Find the ring under each saved ring fill (a file keeps only the corner points): the ring in
- * the drawing whose atoms sit on those corners. Fills with no ring there stay as saved.
+ * the drawing whose atoms sit on those corners, each bonded to the next. Fills with no ring
+ * there (atoms on the corners that aren't bonded round) stay as saved.
  */
 export function attachRingFills(doc: Doc, tol = 0.5): void {
   for (const s of [...doc.shapes.values()]) {
@@ -84,6 +91,6 @@ export function attachRingFills(doc: Doc, tol = 0.5): void {
       if (best === undefined) break;
       ids.push(best);
     }
-    if (ids.length === s.poly.length && new Set(ids).size === ids.length) doc.updateShape(s.id, { ring: ids });
+    if (ids.length === s.poly.length && new Set(ids).size === ids.length && closed(doc, ids)) doc.updateShape(s.id, { ring: ids });
   }
 }

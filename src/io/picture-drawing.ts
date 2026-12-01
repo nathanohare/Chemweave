@@ -136,6 +136,9 @@ function base64(bytes: Uint8Array): string {
 
 /** The SVG with the drawing in a <metadata> element just inside its root element. */
 export function svgWithDrawing(svg: string, cdxml: string): string {
+  if (!/<svg\b/.test(svg)) return svg;
+  // (a picture that already holds one, as when an exported SVG is exported again, keeps only the new one)
+  svg = withoutDrawing(svg);
   // the root's start tag, with any ">" inside quoted attribute values skipped
   const open = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(svg);
   if (!open) return svg;
@@ -147,6 +150,17 @@ export function svgWithDrawing(svg: string, cdxml: string): string {
   // an empty root written <svg …/>: opened and closed around the metadata
   if (open[0].endsWith('/>')) return `${svg.slice(0, at - 2)}>${meta}</svg>${svg.slice(at)}`;
   return svg.slice(0, at) + meta + svg.slice(at);
+}
+
+/** The SVG without the drawing element of ours, wherever it sits in a <metadata> element (the other things in it stay; one left empty goes). */
+function withoutDrawing(svg: string): string {
+  const ours = /<(?:[\w.-]+:)?drawing\b[^>]*\bid=(["'])chemweave-drawing\1[^>]*>[^<]*<\/(?:[\w.-]+:)?drawing>/g;
+  return svg.replace(/<metadata(?:\s[^>]*[^>/])?\s*>[\s\S]*?<\/metadata>/g, (block) => {
+    if (!/chemweave-drawing/.test(block)) return block;
+    const open = /^<metadata(?:\s[^>]*)?>/.exec(block)![0];
+    const inner = block.slice(open.length, block.length - '</metadata>'.length).replace(ours, '');
+    return inner.trim() ? open + inner + '</metadata>' : '';
+  });
 }
 
 /** The drawing in an SVG made by svgWithDrawing (as CDXML text), or null when there is none. */
@@ -223,13 +237,16 @@ function objectAt(text: string, n: string, g: string): number {
 
 /** The stream of the object starting at `objAt` (at its " obj"), unpacked, as text; null when it has none or can't be read. */
 function streamText(pdf: Uint8Array, text: string, objAt: number): string | null {
-  const streamAt = text.indexOf('stream', objAt);
-  if (streamAt < 0 || streamAt - objAt > WINDOW) return null;
+  // (the keyword after the dictionary's closing >>, not the word "stream" inside a name or a string in it)
+  // (looked for in the window only, not on to the end of a big file)
+  const found = />>\s*stream(?:\r\n|\n|\r)/.exec(text.slice(objAt, objAt + WINDOW + 32));
+  if (!found) return null;
+  found.index += objAt;
+  const streamAt = found.index + found[0].indexOf('stream');
+  if (streamAt - objAt > WINDOW) return null;
   const dict = text.slice(objAt, streamAt);
   if (dict.includes('endobj')) return null;
-  let dataAt = streamAt + 6;
-  if (text[dataAt] === '\r') dataAt++;
-  if (text[dataAt] === '\n') dataAt++;
+  const dataAt = found.index + found[0].length;
   const length = streamLength(text, dict);
   const endAt = length !== null && text.startsWith('endstream', skipSpace(text, dataAt + length)) ? dataAt + length : text.indexOf('endstream', dataAt);
   if (endAt < 0) return null;

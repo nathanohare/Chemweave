@@ -48,7 +48,9 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void)
     const next: AiPrefs = { provider, model: r.model.trim(), base: r.base.trim(), localOnly: r.localOnly === 'true', assistant: cur.assistant,
       ...(r.look === 'pane' || r.look === 'window' ? { assistantLook: r.look } : {}),
       ...(r.sendDocument === 'true' ? { sendDocument: true } : {}) };
-    if (provider === 'compatible' && !/^https?:\/\//i.test(next.base)) {
+    // (taking a key away needs no address: it is removed for whatever address it was kept for)
+    const forgetting = r.forget === 'true';
+    if (provider === 'compatible' && !/^https?:\/\//i.test(next.base) && !forgetting) {
       await ask('AI Model', [], { noCancel: true, note: 'For Other, type the service\'s address, starting with http:// or https://.' });
       cur = next;
       typed = { key: r.key, remember: r.remember === 'true' };
@@ -64,7 +66,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void)
       }
     }
     try {
-      if (r.forget === 'true') await setAiKey(next, '');
+      if (forgetting) await setAiKey({ ...next, base: '' }, ''); // (for Other, whatever address it was kept for)
       else if (r.key.trim()) await setAiKey(next, r.key.trim(), r.remember === 'true');
       else await rememberAiKey(next, r.remember === 'true');
     } catch (e) {
@@ -73,6 +75,10 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void)
     }
     save(next);
     if (provider === 'none') return;
+    if (forgetting && provider === 'compatible' && !/^https?:\/\//i.test(next.base)) {
+      await ask('AI Model', [], { noCancel: true, note: 'The saved key was removed. For Other, type the service\'s address, starting with http:// or https://, to link a model.' });
+      return;
+    }
     const blocked = localOnlyBlock(next);
     if (blocked) {
       const again = await ask('AI Model', [], { ok: 'Change', note: blocked });

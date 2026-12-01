@@ -123,6 +123,9 @@ const FIXED_CATIONS: Record<string, number> = { Li: 1, Na: 1, K: 1, Rb: 1, Cs: 1
 const HALIDES = new Set(['F', 'Cl', 'Br', 'I']);
 const CATION_ENTRIES = ['NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN'];
 
+/** The most of one ion a salt written as one formula is read with. */
+const MAX_SALT_COUNT = 24;
+
 /** A salt written as one formula: a cation (with a count) and an anion from the list (NaBF4, K2CO3, Ca(OTf)2, NBu4PF6). */
 function readSalt(body: string): Species | null {
   const cations = [...Object.keys(FIXED_CATIONS), ...CATION_ENTRIES].sort((a, b) => b.length - a.length);
@@ -135,7 +138,13 @@ function readSalt(body: string): Species | null {
     let m = 1;
     const bm = /^\(([^()]+)\)(\d+)$/.exec(rest);
     if (bm) { rest = bm[1]; m = Number(bm[2]); }
+    // a halide's count needs no brackets (MgCl2, ZnCl2, CaBr2)
+    const hm = !bm && /^(F|Cl|Br|I)(\d+)$/.exec(rest);
+    if (hm) { rest = hm[1]; m = Number(hm[2]); }
     if (!rest) continue;
+    // (a salt has a few of each ion: Na4294967296(Cl)4294967296 is not one, and would not fit in memory)
+    // (and at least one of each: Na0Cl0 is nothing)
+    if (n > MAX_SALT_COUNT || m > MAX_SALT_COUNT || n < 1 || m < 1) continue;
     const halide = HALIDES.has(rest) ? { names: [rest], smiles: `[${rest}-]`, name: `${rest === 'F' ? 'fluor' : rest === 'Cl' ? 'chlor' : rest === 'Br' ? 'brom' : 'iod'}ide`, kind: 'anion' as const } : null;
     const anion = halide ?? lookUp(rest, 0) ?? lookUp(rest, -1);
     const cat = FIXED_CATIONS[c] ? null : lookUp(c, 1);
@@ -203,6 +212,8 @@ function writtenH(body: string): number | null {
  */
 function readFormula(body: string, written: number): Species | null {
   if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(body)) return null;
+  // (a count of 0, or one written starting with 0, is no count: Na0Cl0 is not sodium chloride)
+  if (/[A-Za-z)\]]0/.test(body)) return null;
   const toks = tokenize(body);
   const parts = toks.filter((t) => t.kind !== 'other');
   if (!parts.length || toks.some((t) => t.kind === 'generic' || (t.kind === 'other' && !/^[()]$/.test(t.text)))) return null;
@@ -306,7 +317,8 @@ const RADICAL_NAMES: Record<string, string> = {
  * radical it stands for, the bond it would make to a molecule left as an unpaired electron.
  */
 function readFragment(body: string): Species | null {
-  if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(body)) return null;
+  // (tBu and t-Bu start with their lower-case prefix)
+  if (NOT_FORMULAS.test(body) || !(/^[A-Z(\[]/.test(body) || Object.prototype.hasOwnProperty.call(RADICAL_NAMES, body))) return null;
   const toks = tokenize(body);
   if (!toks.some((t) => t.kind !== 'other') || toks.some((t) => t.kind === 'generic' || (t.kind === 'other' && !/^[()]$/.test(t.text)))) return null;
   const g0 = labelGraph(body, 1);
@@ -320,7 +332,7 @@ function readFragment(body: string): Species | null {
   }
   const h = writtenH(body);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
-  return { body, written: 0, charge: netCharge(g), graph: g, name: RADICAL_NAMES[body] ?? `${body} radical`, kind: 'radical' };
+  return { body, written: 0, charge: netCharge(g), graph: g, name: (Object.prototype.hasOwnProperty.call(RADICAL_NAMES, body) ? RADICAL_NAMES[body] : undefined) ?? `${body} radical`, kind: 'radical' };
 }
 
 /** What a text box can hold besides what reads by itself. */
@@ -481,11 +493,22 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   else if (!forced && !mayHold(c)) r = { species: null, why: 'tied', forced };
   else if (!forced && s.arrowText.has(c.id)) r = { species: null, why: 'arrow', forced };
   else {
-    const sp = readSpecies(plainText(c.runs), { fragments: c.chem === true });
+    const sp = readSpecies(chemText(c.runs), { fragments: c.chem === true });
     r = sp ? { species: sp, forced } : { species: null, why: 'unread', forced };
   }
   s.read.set(c.id, r);
   return r;
+}
+
+/**
+ * A text box's text as chemistry reads it: digits set as subscript written as subscript digits
+ * and digits and signs set as superscript as superscript ones (SO₄²⁻), so a charge typed raised
+ * isn't read as part of the formula (SO42-).
+ */
+export function chemText(runs: Caption['runs']): string {
+  const SUBS = '₀₁₂₃₄₅₆₇₈₉', SUPS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+  return runs.map((r) => (r.sup ? r.text.replace(/[0-9]/g, (d) => SUPS[+d]).replace(/\+/g, '⁺').replace(/[-−–]/g, '⁻')
+    : r.sub ? r.text.replace(/[0-9]/g, (d) => SUBS[+d]) : r.text)).join('');
 }
 
 /** The species a text box stands for in this drawing, or null when it is text. */
@@ -538,10 +561,10 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
   }
   if (sp?.caution) return `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}${sp.caution}.`;
   if (!r.species && r.why === 'unread') {
-    const e = wrongSignEntry(plainText(c.runs));
+    const e = wrongSignEntry(chemText(c.runs));
     if (e) {
       const q = netCharge(entryGraph(e));
-      return `“${speciesText(splitCharge(plainText(c.runs).trim())!.body)}” is listed as ${q < 0 ? 'an anion' : 'a cation'} (${e.name}): check the charge.`;
+      return `“${speciesText(splitCharge(chemText(c.runs).trim())!.body)}” is listed as ${q < 0 ? 'an anion' : 'a cation'} (${e.name}): check the charge.`;
     }
   }
   if (!r.species && r.forced && c.chem && r.why === 'unread') return `“${plainText(c.runs).trim()}” is set to Chemical but can't be read as chemistry, so it's excluded from the formula and mass.`;
@@ -560,7 +583,7 @@ export interface PlacedSpecies { graph: MiniGraph; x: number; y: number }
 export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | null {
   const r = captionReading(doc, c, m);
   if (r.species || r.why !== 'arrow') return r.species;
-  return readSpecies(plainText(c.runs));
+  return readSpecies(chemText(c.runs));
 }
 
 /**

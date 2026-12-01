@@ -99,6 +99,18 @@ export function readTyped(input: string): Typed {
   return { value: input };
 }
 
+/**
+ * Excel's automatic percent entry: a number typed into a cell already formatted as a percentage
+ * is a percentage when it is 1 or more (95 is 95%), and a fraction already below 1 (0.5 is 50%).
+ * Returns what to keep as the cell's typing (95 becomes 95%, so the formula bar shows what is meant).
+ */
+export function percentEntry(input: string, numFmt: string | undefined): string {
+  if (!numFmt || !/%/.test(numFmt.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''))) return input;
+  const s = input.trim();
+  if (!NUMBER.test(s) || /e/i.test(s) || Math.abs(Number(s)) < 1) return input;
+  return `${s}%`;
+}
+
 /** A value as a number for arithmetic (empty is 0, TRUE is 1, number-like text is read). */
 export function toNumber(v: Value): number | CellError {
   if (v === null) return 0;

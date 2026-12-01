@@ -9,6 +9,8 @@ class Kv {
   async get(k: string) { return (this.m.get(k)?.v as string) ?? null; }
   async put(k: string, v: unknown, o?: { metadata?: unknown }) { this.m.set(k, { v, meta: o?.metadata }); }
   async getWithMetadata(k: string) { const e = this.m.get(k); return { value: e?.v ?? null, metadata: e?.meta ?? null }; }
+  async delete(k: string) { this.m.delete(k); }
+  async list(o: { prefix?: string; limit?: number } = {}) { return { keys: [...this.m.keys()].filter((k) => k.startsWith(o.prefix ?? '')).sort().slice(0, o.limit ?? 1000).map((name) => ({ name })) }; }
 }
 
 let calls: { url: string; body: Record<string, unknown> }[];
@@ -86,6 +88,31 @@ describe('the relay', () => {
     expect(check({ title: 'x', email: 'not an email' })).toBe('That email address doesn’t look right.');
     expect(check({ title: 'x', picture: { type: 'image/svg+xml', data: 'AA==' } })).toBe('Pictures can be PNG, JPEG, GIF or WebP.');
     expect(check({ title: 'x', visibility: 'anything' })).toMatchObject({ visibility: 'private', kind: 'comment' });
+  });
+  it('turns away a picture that is not whole base64 with a 400, before it counts against the hour', async () => {
+    // (base64 is groups of four characters, the last one padded with = : RFC 4648, section 4)
+    for (const data of ['A', 'abc', 'iVBORw0KGgo', 'iVBO=Rw0', '', 'iVBORw0KGgo=\n']) {
+      expect(check({ title: 'x', picture: { type: 'image/png', data } }), JSON.stringify(data)).toBe('The picture couldn’t be read.');
+    }
+    for (const data of ['AA==', 'AAA=', 'AAAA', png.data]) expect(check({ title: 'x', picture: { type: 'image/png', data } })).toMatchObject({ picture: { data } });
+    const res = await post({ title: 'x', visibility: 'public', picture: { type: 'image/png', data: 'abc' } });
+    expect(res.status).toBe(400);
+    expect(calls).toEqual([]);
+    // (two reports an hour are allowed here, and both still go through: the bad one was not counted)
+    expect((await post({ title: 'x' })).status).toBe(200);
+    expect((await post({ title: 'x' })).status).toBe(200);
+  });
+  it('turns away a long malformed picture with a 400 at once (no slow pattern, no stack overflow), and an over-long one by its size first', async () => {
+    // (4,000,000 characters is 3,000,000 bytes: within the limit, so it is the shape that is refused; the "=" in the middle must not match)
+    const long = 'A'.repeat(1_999_999) + '=' + 'A'.repeat(2_000_000);
+    const started = Date.now();
+    const res = await post({ title: 'x', visibility: 'public', picture: { type: 'image/png', data: long } });
+    expect(res.status).toBe(400);
+    expect(check({ title: 'x', picture: { type: 'image/png', data: 'A'.repeat(4_000_000 - 1) + '!' } })).toBe('The picture couldn’t be read.');
+    // (over the limit: the size is said, whatever the text is)
+    expect(check({ title: 'x', picture: { type: 'image/png', data: '!'.repeat(4_100_000) } })).toBe('The picture is too large (3 MB at most).');
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(calls).toEqual([]);
   });
 });
 

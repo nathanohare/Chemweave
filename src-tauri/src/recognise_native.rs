@@ -49,9 +49,46 @@ pub async fn recognise_native_runtime(app: tauri::AppHandle) -> Result<(), Strin
 }
 
 /// Lets go of the native model (after the page fell back to WebAssembly), freeing its memory.
-#[tauri::command]
+/// (Off the main thread: it waits for a picture still being read, which a stalled one never ends.)
+#[tauri::command(async)]
 pub fn recognise_native_release() {
     desktop::release();
+}
+
+/// Run `f` on the model in `slot` (loaded with `load` when `pack` is not the one it holds). One
+/// picture at a time. A panic inside (the runtime's, on a pack that is not what it should be)
+/// becomes an error and lets the model go, so it is loaded afresh next time; it never leaves
+/// the slot poisoned and the native reader dead until the app restarts.
+#[cfg(any(not(any(target_os = "android", target_os = "ios")), test))]
+fn with_slot<M, T>(
+    slot: &std::sync::Mutex<Option<(String, M)>>,
+    pack: &str,
+    load: impl FnOnce() -> Result<M, String>,
+    f: impl FnOnce(&mut M) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut guard = match slot.lock() {
+        Ok(g) => g,
+        Err(p) => {
+            // an earlier panic left the slot poisoned: what it holds is not trusted
+            let mut g = p.into_inner();
+            *g = None;
+            slot.clear_poison();
+            g
+        }
+    };
+    if guard.as_ref().map_or(true, |(p, _)| p != pack) {
+        *guard = None;
+        let model = load()?;
+        *guard = Some((pack.to_string(), model));
+    }
+    let model = &mut guard.as_mut().unwrap().1;
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(model))) {
+        Ok(r) => r,
+        Err(_) => {
+            *guard = None;
+            Err("The native reader failed on this picture.".into())
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -74,7 +111,7 @@ mod desktop {
     static MODEL: Mutex<Option<(String, Model)>> = Mutex::new(None);
 
     fn runtime(app: &tauri::AppHandle) -> Result<ort::environment::Environment, String> {
-        let mut rt = RUNTIME.lock().map_err(|_| "The native reader failed earlier.".to_string())?;
+        let mut rt = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
         if rt.is_none() {
             *rt = Some(load(app));
         }
@@ -123,21 +160,16 @@ mod desktop {
     }
 
     pub fn release() {
-        if let Ok(mut slot) = MODEL.lock() {
-            *slot = None;
-        }
+        let mut slot = MODEL.lock().unwrap_or_else(|p| p.into_inner());
+        *slot = None;
+        MODEL.clear_poison();
     }
 
     /// The pack's model, loaded when the pack changes (or the first time).
     fn with_model<T>(app: &tauri::AppHandle, pack: &str, f: impl FnOnce(&mut Model) -> Result<T, String>) -> Result<T, String> {
         let env = runtime(app)?;
-        let mut slot = MODEL.lock().map_err(|_| "The native reader failed earlier.".to_string())?;
-        if slot.as_ref().map_or(true, |(p, _)| p != pack) {
-            *slot = None;
-            let model = Model::load(&env, &crate::recognise::pack_folder(app, pack)?)?;
-            *slot = Some((pack.to_string(), model));
-        }
-        f(&mut slot.as_mut().unwrap().1)
+        let folder = crate::recognise::pack_folder(app, pack)?;
+        super::with_slot(&MODEL, pack, || Model::load(&env, &folder), f)
     }
 
     pub fn ready(app: &tauri::AppHandle, pack: &str) -> Result<(), String> {
@@ -166,6 +198,49 @@ mod desktop {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    #[test]
+    fn a_panic_in_a_read_is_an_error_and_does_not_kill_the_native_reader() {
+        let slot: Mutex<Option<(String, u32)>> = Mutex::new(None);
+        let loads = std::cell::Cell::new(0);
+        let load = || {
+            loads.set(loads.get() + 1);
+            Ok(7u32)
+        };
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {})); // (the panic below is the point of the test)
+        let got: Result<u32, String> = super::with_slot(&slot, "p", &load, |_| panic!("no output named `logp`"));
+        std::panic::set_hook(hook);
+        assert_eq!(got, Err("The native reader failed on this picture.".to_string()));
+        assert!(!slot.is_poisoned(), "the slot is not left poisoned");
+        // the next picture loads the model afresh and is read
+        let again = super::with_slot(&slot, "p", &load, |m| Ok(*m + 1));
+        assert_eq!(again, Ok(8));
+        assert_eq!(loads.get(), 2);
+        // and a model that is there is kept for the next picture, until the pack changes
+        assert_eq!(super::with_slot(&slot, "p", &load, |m| Ok(*m)), Ok(7));
+        assert_eq!(loads.get(), 2);
+        assert_eq!(super::with_slot(&slot, "q", &load, |m| Ok(*m)), Ok(7));
+        assert_eq!(loads.get(), 3);
+    }
+
+    #[test]
+    fn a_slot_poisoned_by_an_earlier_panic_is_reset_not_refused() {
+        let slot: std::sync::Arc<Mutex<Option<(String, u32)>>> = std::sync::Arc::new(Mutex::new(Some(("p".into(), 1))));
+        let s2 = slot.clone();
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let _ = std::thread::spawn(move || {
+            let _held = s2.lock().unwrap();
+            panic!("died holding the slot");
+        })
+        .join();
+        std::panic::set_hook(hook);
+        assert!(slot.is_poisoned());
+        let got = super::with_slot(&slot, "p", || Ok(5u32), |m| Ok(*m));
+        assert_eq!(got, Ok(5), "loaded again rather than refused");
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[test]
     fn a_missing_library_is_said_plainly() {

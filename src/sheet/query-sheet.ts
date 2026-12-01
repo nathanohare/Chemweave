@@ -9,6 +9,7 @@ import { valueInput } from './workbook';
 import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, rangeName, sameRange } from './refs';
 import { isError, type Value } from './values';
 import { mapRefs } from './formula';
+import { cellHoldsContent } from './cell-holds';
 import { newTable, DEFAULT_TABLE_STYLE, type TableDef } from './table-styles';
 import { tableNameFor, type QTable, type Query } from './query';
 
@@ -97,8 +98,7 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
   for (let r = R.r1; r <= r2; r++) {
     for (let c = R.c1; c <= c2; c++) {
       if (own && inRange(own.range, r, c)) continue;
-      const cell = s.cell(r, c);
-      if (cell?.input || cell?.structure) return true;
+      if (cellHoldsContent(s.cell(r, c))) return true;
     }
   }
   return false;
@@ -109,7 +109,7 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
  * a new table with its top left cell at `at`. Returns the table, the query's columns (for the
  * query's `loaded`), and how many values were errors (left blank, as Power Query loads them).
  */
-export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTable, own: TableDef | null, q: Query): { table: TableDef; cols: string[]; errors: number } {
+export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTable, own: TableDef | null, q: Query): { table: TableDef; cols: string[]; errors: number; formats: { col: string; kind: 'date' | 'percent' }[] } {
   const added = own ? addedColumns(s, own, t, q) : [];
   const R = resultRange(at, t, added.length, !!own?.totals);
   // a table with a Total Row keeps it, under the new records: what it held (its label and its
@@ -165,10 +165,25 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
       s.setInput(r, c, valueInput(v));
     }
   });
-  // dates and percentages show as such
+  // dates and percentages show as such; a column the last load showed so and that no longer is one shows 42 as 42
+  // (the format that load gave it goes, a format chosen by hand stays)
+  const prior = new Map((q.formats ?? []).map((x) => [headKey(x.col), x.kind]));
+  const formats: { col: string; kind: 'date' | 'percent' }[] = t.rows.length ? [] : (q.formats ?? []);
   t.types.forEach((k, j) => {
-    if (k !== 'date' && k !== 'percent') return;
     if (!t.rows.length) return;
+    if (k !== 'date' && k !== 'percent') {
+      const was = prior.get(headKey(cols[j]));
+      if (!was) return;
+      const fmt = was === 'date' ? DATE_FORMAT : PERCENT_FORMAT;
+      let from = -1;
+      for (let r = R.r1 + 1; r <= dataEnd + 1; r++) {
+        const hit = r <= dataEnd && s.cell(r, place[j])?.style?.numFmt === fmt;
+        if (hit && from < 0) from = r;
+        if (!hit && from >= 0) { s.patchStyle({ r1: from, c1: place[j], r2: r - 1, c2: place[j] }, { numFmt: undefined }); from = -1; }
+      }
+      return;
+    }
+    formats.push({ col: cols[j], kind: k });
     s.patchStyle({ r1: R.r1 + 1, c1: place[j], r2: dataEnd, c2: place[j] }, { numFmt: k === 'date' ? DATE_FORMAT : PERCENT_FORMAT });
   });
   if (totals && totalsRow !== null) {
@@ -220,7 +235,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     s.setTables([...s.tables, table]);
     if (!s.filter) s.setFilter({ range: R, conditions: {} });
   }
-  return { table, cols: t.cols, errors };
+  return { table, cols, errors, formats };
 }
 
 /** Column widths for a new load: wide enough for the header and the first rows' text, within reason. */

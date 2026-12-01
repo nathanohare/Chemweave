@@ -177,6 +177,26 @@ describe('other programs\u2019 data in Word files', () => {
     expect(out['customXml/item2.xml']).toBe(OTHER_XML);
   });
 
+  it('does not write one copy\'s change into the CML another copy shares (outside review #223)', async () => {
+    // Word copies a Chem4Word control with its tag, so two controls can name one CML part. Changing
+    // one copy here must not change the structure the other shows in Chem4Word.
+    const files = unzipSync(wordFile());
+    const doc0 = strFromU8(files['word/document.xml']);
+    const chem = /<w:p><w:sdt><w:sdtPr><w:alias w:val="Chemistry"\/>.*?<\/w:sdt><\/w:p>/.exec(doc0)![0];
+    files['word/document.xml'] = u8(doc0.replace(chem, chem + chem.replace('w:id w:val="99"', 'w:id w:val="100"').replace('docPr id="5" name="Group 5"', 'docPr id="6" name="Group 6"')));
+    const { doc } = await readDocx(zipSync(files), readDeps);
+    const drawings = Object.values(doc.objects).filter((o) => o.kind === 'drawing');
+    expect(drawings).toHaveLength(2);
+    const one = drawings[0];
+    if (one.kind !== 'drawing') throw new Error('no drawing');
+    one.contents = { ...one.contents, bonds: one.contents.bonds.map((b, i) => (i === 2 ? { ...b, order: 2 } : b)) };
+    const out = parts(await writeDocx(doc, deps, 't'));
+    expect(out['customXml/item3.xml']).toBe(CML);
+    // and both open here as they were saved (the changed one from this program's own part)
+    const back = Object.values((await readDocx(await writeDocx(doc, deps, 't'), readDeps)).doc.objects).filter((o) => o.kind === 'drawing');
+    expect(back.map((o) => o.kind === 'drawing' && o.contents.bonds.map((b) => b.order))).toEqual([[1, 2, 2], [1, 2, 1]]);
+  });
+
   it('works out relationship targets between parts', () => {
     expect(relativeTarget('word/document.xml', 'customXml/item2.xml')).toBe('../customXml/item2.xml');
     expect(relativeTarget('customXml/item2.xml', 'customXml/itemProps2.xml')).toBe('itemProps2.xml');

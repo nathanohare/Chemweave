@@ -111,7 +111,8 @@ function parseSections(code: string): Section[] {
       const j = code.indexOf(']', i);
       const inner = code.slice(i + 1, j < 0 ? code.length : j);
       i = j < 0 ? code.length : j;
-      const c = COLORS[inner.toLowerCase()];
+      const key = inner.toLowerCase();
+      const c = Object.prototype.hasOwnProperty.call(COLORS, key) ? COLORS[key] : undefined;
       if (c) cur.color = c;
       const cond = /^(<=|>=|<>|<|>|=)\s*(-?[\d.]+)$/.exec(inner);
       if (cond) cur.condition = { op: cond[1], value: Number(cond[2]) };
@@ -202,7 +203,7 @@ function formatFraction(v: number, sec: Section, f: Fraction, signed: boolean): 
   const x = hasWhole ? a - whole : a;
   const fixed = /^[1-9]\d*$/.test(f.den);
   let n: number, d: number;
-  if (fixed) { d = Number(f.den); n = Math.round(x * d); } else [n, d] = nearestFraction(x, Math.pow(10, f.den.length));
+  if (fixed) { d = Number(f.den); n = Math.round(x * d); } else [n, d] = nearestFraction(x, Math.min(Math.pow(10, f.den.length), 100000));
   if (hasWhole && n === d) { whole += 1; n = 0; }
   const zero = whole === 0 && n === 0;
   const pad = (t: string, code: string, end: 'start' | 'end') => {
@@ -262,7 +263,7 @@ export function formatValue(v: Value, code?: string): Shown {
     const secs = parseSections(fmt);
     const textSec = secs.length >= 4 ? secs[3] : secs.find((s) => s.parts.some((p) => p.k === 'code' && p.s.includes('@')));
     if (!textSec) return { text: v, align: 'left' };
-    const text = textSec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? v : p.s.replace(/@/g, v))).join('');
+    const text = textSec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? v : p.s.replace(/@/g, () => v))).join('');
     return { text, color: textSec.color, align: 'left' };
   }
   if (!fmt) return { text: generalNumber(v), align: 'right' };

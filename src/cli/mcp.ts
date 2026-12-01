@@ -4,12 +4,13 @@
 // MCP specification's stdio transport says (modelcontextprotocol.io, "Transports", 2025-06-18).
 // Nothing is written to standard output except protocol messages; notes go to standard error.
 
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type OutFormat, type Drawing } from './ops';
+import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type OutFormat, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { picturePng, checkColor, type PngOptions } from './png';
-import { recordPicture } from '../render/picture';
+import { cliMeasure } from './png-fonts';
+import { recordPicture, type Picture } from '../render/picture';
 import { callApp } from './live';
 
 /** The protocol versions this server speaks, newest first. */
@@ -32,24 +33,57 @@ const VIEW_SIDE = 1200;
 /** Below this many dpi, a picture's small text may not be readable. */
 const READABLE_DPI = 40;
 
+/** How light a CSS color is, from 0 (black) to 1 (white); null for one this doesn't read (taken as dark). */
+function lightness(color: string): number | null {
+  const c = color.trim().toLowerCase();
+  if (c === 'white') return 1;
+  let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(c);
+  if (m) {
+    const h = m[1].length === 3 ? [...m[1]].map((x) => x + x).join('') : m[1];
+    return [0, 2, 4].reduce((t, i) => t + parseInt(h.slice(i, i + 2), 16), 0) / (3 * 255);
+  }
+  m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(c);
+  return m ? (Number(m[1]) + Number(m[2]) + Number(m[3])) / (3 * 255) : null;
+}
+
 /**
- * A drawing as a PNG picture for the assistant to look at: white behind it, at most VIEW_SIDE
- * pixels a side, with a note when it had to be made small or had characters no font has. A
- * picture that fails gives a note instead (the file it goes with is written already).
+ * What a picture for the assistant is put on: white, unless everything drawn is nearly white (a
+ * drawing made for a dark slide), which white would hide.
  */
-async function view(d: Drawing): Promise<Content[]> {
+function previewBackground(p: Picture): string {
+  let any = false;
+  for (const it of p.items) {
+    if (it.kind === 'image') return 'white';
+    for (const c of it.kind === 'text' ? [it.color] : [it.fill, it.stroke?.color]) {
+      if (!c || c === 'none' || c === 'transparent') continue;
+      const l = lightness(c);
+      if (l === null || l < 0.9) return 'white';
+      any = true;
+    }
+  }
+  return any ? '#202020' : 'white';
+}
+
+/**
+ * A drawing as a PNG picture for the assistant to look at: white behind it (dark behind a drawing
+ * that is all white), at most VIEW_SIDE pixels a side, with a note when it had to be made small or
+ * had characters no font has. A picture that fails gives a note instead (the file it goes with is
+ * written already), or with `strict` fails the call.
+ */
+async function view(d: Drawing, strict = false): Promise<Content[]> {
   try {
-    const p = recordPicture(d.doc, 4);
+    const p = recordPicture(d.doc, 4, undefined, cliMeasure);
     if (!p) return [];
     const side = Math.max(p.box.x2 - p.box.x1, p.box.y2 - p.box.y1, 1);
     // (150 dpi, or less so the longest side fits)
-    const { png, dpi, notes } = await picturePng(p, { dpi: Math.min(150, (VIEW_SIDE / side) * 72), background: 'white' });
+    const { png, dpi, notes } = await picturePng(p, { dpi: Math.min(150, (VIEW_SIDE / side) * 72), background: previewBackground(p) });
     const small = dpi < READABLE_DPI ? [`The drawing is large, so this picture is only ${dpi} dpi and small text may not be readable; convert_file to PNG at a higher dpi shows it in detail.`] : [];
     return [
       { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' },
       ...[...small, ...notes.map((n) => `Picture: ${n}.`)].map((text) => ({ type: 'text' as const, text })),
     ];
   } catch (e) {
+    if (strict) throw new Error(`No picture could be made: ${(e as Error).message}`);
     return [{ type: 'text', text: `No picture: ${(e as Error).message}` }];
   }
 }
@@ -69,16 +103,49 @@ async function pngArgs(args: Record<string, unknown>): Promise<PngOptions> {
   return o;
 }
 
+/** A plain message for a file that can't be read (not there, a folder), or the error as it is. */
+function fileError(path: string, e: unknown): Error {
+  const code = (e as NodeJS.ErrnoException).code;
+  if (code === 'ENOENT') return new Error(`${path} is not there.`);
+  if (code === 'EISDIR') return new Error(`${path} is a folder; give a file.`);
+  return e as Error;
+}
+
 /** A file given to a tool, read, with a plain message when it isn't there. */
 async function readInput(path: string): Promise<Uint8Array> {
   try {
     return new Uint8Array(await readFile(path));
   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') throw new Error(`${path} is not there.`);
-    if (code === 'EISDIR') throw new Error(`${path} is a folder; give a file.`);
-    throw e;
+    throw fileError(path, e);
   }
+}
+
+/** Says (as readInput does) when a file a tool will read isn't there, without reading it. */
+async function needFile(path: string): Promise<void> {
+  try {
+    if ((await stat(path)).isDirectory()) throw Object.assign(new Error('folder'), { code: 'EISDIR' });
+  } catch (e) {
+    throw fileError(path, e);
+  }
+}
+
+/** The "index" of a tool: a whole number from 0 (given as text too), or 0 when left out. */
+function indexArg(args: Record<string, unknown>): number {
+  const v = args.index;
+  if (v === undefined || v === null || v === '') return 0;
+  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) throw new Error(`"index" must be a whole number from 0, not ${JSON.stringify(v)}.`);
+  return n;
+}
+
+/** One record of a file by its "index", or why there is none (the index is past the end, or its record could not be read). */
+async function recordAt(path: string, args: Record<string, unknown>): Promise<{ d: Drawing; i: number; total: number }> {
+  const i = indexArg(args);
+  const { drawings, unread, total } = await readDrawings(path, await readInput(path), { offset: i, limit: 1 });
+  const d = drawings[0];
+  if (d) return { d, i, total };
+  if (i < total) throw new Error(unreadNote(path, unread) || `${path}: record ${i} could not be read.`);
+  throw new Error(total === 1 ? `${path} holds one drawing: leave "index" out, or give 0.` : total ? `${path} holds ${total} drawings: "index" goes from 0 to ${total - 1}.` : `${path} has nothing to show.`);
 }
 
 const PNG_PROPS = {
@@ -144,7 +211,7 @@ const TOOLS: Tool[] = [
   {
     name: 'read_drawing',
     title: 'Read a chemistry file',
-    description: `Read a drawing or structure file (${IN_EXTENSIONS.join(', ')}) and report what is in it: for each drawing (each record of an SD or SMILES file), the objects it holds, its text, and each structure's SMILES, formula, molecular weight, exact mass, charge, InChI and InChIKey. Records that can't be read are listed.`,
+    description: `Read a drawing or structure file (${IN_EXTENSIONS.join(', ')}) and report what is in it: for each drawing (each record of an SD or SMILES file), the objects it holds, its text, and each structure's SMILES, formula, molecular weight, exact mass, charge, InChI and InChIKey. Records that can't be read are listed (those on the page asked for). Each drawing's index is its place in the file, counting from 0; view_drawing and app_add_file take it.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -156,16 +223,18 @@ const TOOLS: Tool[] = [
     },
     async run(args) {
       const path = resolve(str(args, 'path'));
-      const { drawings, unread } = await readDrawings(path, await readInput(path));
       const limit = typeof args.limit === 'number' && args.limit >= 1 ? Math.floor(args.limit) : READ_LIMIT;
       const offset = typeof args.offset === 'number' && args.offset >= 0 ? Math.floor(args.offset) : 0;
+      // (only this page is read and described; "index" is each record's place in the whole file, so it doesn't change when one before it can't be read)
+      const { drawings, unread, total } = await readDrawings(path, await readInput(path), { offset, limit });
       const shown = [];
-      for (const d of drawings.slice(offset, offset + limit)) shown.push({ ...(await describe(d)), text: captionTexts(d.doc) });
+      for (const d of drawings) shown.push({ index: d.index, ...(await describe(d)), text: captionTexts(d.doc) });
+      const note = unreadNote(path, unread);
       return JSON.stringify({
         drawings: shown,
-        total: drawings.length,
-        ...(offset + limit < drawings.length ? { more: `${drawings.length - offset - limit} more; ask again with "offset": ${offset + limit}` } : {}),
-        ...(unread.count ? { unread: unreadNote(path, unread) } : {}),
+        total,
+        ...(offset + limit < total ? { more: `${total - offset - limit} more; ask again with "offset": ${offset + limit}` } : {}),
+        ...(note ? { unread: note } : {}),
       }, null, 1);
     },
   },
@@ -190,6 +259,7 @@ const TOOLS: Tool[] = [
       const outArg = str(args, 'output', false), dirArg = str(args, 'output_dir', false);
       if (!outArg === !dirArg) throw new Error('Give either "output" or "output_dir".');
       const format = outFormat(args, outArg);
+      await needFile(input);
       const r = await convertFile(input, { format, ...(outArg ? { output: resolve(outArg) } : { outDir: resolve(dirArg) }), overwrite: args.overwrite === true, used: new Map(), png: await pngArgs(args) });
       const lines = [...r.wrote.map((w) => `Wrote ${w} (${format}).`), ...r.notes.map((n) => `Note: ${n}`), ...r.problems.map((p) => p.replace(/\(ask to overwrite to replace it\)/, '(pass "overwrite": true to replace it)'))];
       if (!r.wrote.length) throw new Error(lines.join('\n') || 'Nothing was written.');
@@ -199,11 +269,11 @@ const TOOLS: Tool[] = [
   {
     name: 'draw_structures',
     title: 'Draw structures from SMILES or names',
-    description: `Draw one or more structures, given as SMILES or chemical names (names are read by OPSIN), laid out as Chemweave lays out pasted SMILES, side by side in one drawing, and save it. Formats: ${FORMAT_LIST}.`,
+    description: `Draw one or more structures, given as SMILES or systematic (IUPAC) chemical names (names are read by OPSIN, which often does not know common, drug and natural-product names such as strychnine: give a SMILES for those), laid out as Chemweave lays out pasted SMILES, side by side in one drawing, and save it. Formats: ${FORMAT_LIST}.`,
     inputSchema: {
       type: 'object',
       properties: {
-        structures: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'SMILES strings or chemical names.' },
+        structures: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'SMILES strings or systematic (IUPAC) names; give a SMILES for a common, drug or natural-product name.' },
         kind: { type: 'string', enum: ['auto', 'smiles', 'name'], description: 'How to read them: "auto" (default) tries SMILES, then a name.' },
         output: { type: 'string', description: 'The file to write; its extension gives the format unless "format" is given.' },
         format: { type: 'string', enum: OUT_FORMATS.map((f) => f.format) },
@@ -233,11 +303,11 @@ const TOOLS: Tool[] = [
   {
     name: 'structure_info',
     title: 'Describe a structure',
-    description: 'For a SMILES string or a chemical name: the SMILES as Chemweave writes it, formula, molecular weight, exact mass, charge, InChI and InChIKey. Nothing is saved.',
+    description: 'For a SMILES string or a systematic (IUPAC) chemical name (OPSIN reads names; it often does not know common, drug and natural-product names such as strychnine: give a SMILES for those): the SMILES as Chemweave writes it, formula, molecular weight, exact mass, charge, InChI and InChIKey. Nothing is saved.',
     inputSchema: {
       type: 'object',
       properties: {
-        structure: { type: 'string', description: 'A SMILES string or a chemical name.' },
+        structure: { type: 'string', description: 'A SMILES string or a systematic (IUPAC) name; give a SMILES for a common, drug or natural-product name.' },
         kind: { type: 'string', enum: ['auto', 'smiles', 'name'] },
       },
       required: ['structure'],
@@ -260,14 +330,10 @@ const TOOLS: Tool[] = [
       required: ['path'],
     },
     async run(args) {
-      const path = resolve(str(args, 'path'));
-      const { drawings } = await readDrawings(path, await readInput(path));
-      const i = typeof args.index === 'number' ? Math.floor(args.index) : 0;
-      const d = drawings[i];
-      if (!d) throw new Error(drawings.length === 1 ? `${path} holds one drawing: leave "index" out, or give 0.` : drawings.length ? `${path} holds ${drawings.length} drawings: "index" goes from 0 to ${drawings.length - 1}.` : `${path} has nothing to show.`);
-      const picture = await view(d);
+      const { d, i, total } = await recordAt(resolve(str(args, 'path')), args);
+      const picture = await view(d, true);
       if (!picture.length) throw new Error(`${d.name}: the drawing is empty.`);
-      return [{ type: 'text', text: `${d.name}${drawings.length > 1 ? ` (${i + 1} of ${drawings.length})` : ''}` }, ...picture];
+      return [{ type: 'text', text: `${d.name}${total > 1 ? ` (${i + 1} of ${total})` : ''}` }, ...picture];
     },
   },
   {
@@ -300,11 +366,11 @@ const TOOLS: Tool[] = [
   {
     name: 'app_add_structures',
     title: 'Draw structures in the open Chemweave tab',
-    description: `Draw structures, given as SMILES or chemical names, in the tab in front in Chemweave (a Canvas, slide or Design page), side by side as a paste would be, or in place of the structures selected there ("replace"). It is one Undo step for the person, and the new structures are selected. ${LIVE_NOTE}`,
+    description: `Draw structures, given as SMILES or systematic (IUPAC) chemical names (give a SMILES for a common, drug or natural-product name, which names often do not cover), in the tab in front in Chemweave (a Canvas, slide or Design page), side by side as a paste would be, or in place of the structures selected there ("replace"). It is one Undo step for the person, and the new structures are selected. ${LIVE_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
-        structures: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'SMILES strings or chemical names.' },
+        structures: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'SMILES strings or systematic (IUPAC) names; give a SMILES for a common, drug or natural-product name.' },
         kind: { type: 'string', enum: ['auto', 'smiles', 'name'], description: 'How to read them: "auto" (default) tries SMILES, then a name.' },
         replace: { type: 'boolean', description: 'In place of the selected structures: each structure with a selected atom is removed whole (default false: added beside what is there).' },
       },
@@ -332,11 +398,7 @@ const TOOLS: Tool[] = [
       required: ['path'],
     },
     async run(args) {
-      const path = resolve(str(args, 'path'));
-      const { drawings } = await readDrawings(path, await readInput(path));
-      const i = typeof args.index === 'number' ? Math.floor(args.index) : 0;
-      const d = drawings[i];
-      if (!d) throw new Error(drawings.length ? `${path} holds ${drawings.length} drawing${drawings.length === 1 ? '' : 's'}: "index" goes from 0 to ${drawings.length - 1}.` : `${path} has nothing to add.`);
+      const { d } = await recordAt(resolve(str(args, 'path')), args);
       const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true });
       return String(got.done ?? 'Done.');
     },
@@ -374,7 +436,7 @@ const TOOLS: Tool[] = [
   {
     name: 'app_set_si_field',
     title: 'Set a field of a compound in the open SI Project',
-    description: `Set one field of one compound in the SI Project in front in Chemweave, as one Undo step for the person. "value" is in the form compound.json keeps it (see app_read_si and the guide's Fields table): a parts field ("yield", "hrms", "mp"…) an object of its parts, each as text with the digits as printed ({"percent": "92", "mass": "28.4", "mass_unit": "mg"}; only the parts given change), or the text alone for a one-part field ("name", "physical_state"); a text field ("procedure", "notes", "si_text", a long-text custom field) its text in the project's markup ("procedure" may also be {"text", "gp", "values"}, "gp" a general procedure's name or id, or {"id", "name"} as app_read_si gives it); "hrms" may also set "species" and "formula" (its "reports" are files); "references" {"text", "refs"}; "nmr" a list of {"nucleus", "text"} (app_add_si_nmr adds reports instead); "structure" a V2000 molfile, a SMILES or a name. Files (spectra, additional files, stored files) can't be set. Text already in the field is never replaced unless "replace" is true: pass it only when the chemist agreed. An empty field, or a part still at its default, is filled without it. The value is checked as the page checks it (choices such as units, numbers, adducts, nuclei, mentions and citations that name something in the project; no [MISSING] markers in boxes: leave the box empty and use app_flag_si_field), spaces around a box's value are dropped, and a value with problems saves nothing and says why. Only the SI Project in front is changed, and not while the person is typing in it (try again in a moment). ${LIVE_NOTE}`,
+    description: `Set one field of one compound in the SI Project in front in Chemweave, as one Undo step for the person. "value" is in the form compound.json keeps it (see app_read_si and the guide's Fields table): a parts field ("yield", "hrms", "mp"…) an object of its parts, each as text with the digits as printed ({"percent": "92", "mass": "28.4", "mass_unit": "mg"}; only the parts given change), or the text alone for a one-part field ("name", "physical_state"); a text field ("procedure", "notes", "si_text", a long-text custom field) its text in the project's markup ("procedure" may also be {"text", "gp", "values"}, "gp" a general procedure's name or id, or {"id", "name"} as app_read_si gives it); "hrms" may also set "species" and "formula" (its "reports" are files); "references" {"text", "refs"}; "nmr" a list of {"nucleus", "text"} (app_add_si_nmr adds reports instead); "structure" a V2000 molfile, a SMILES or a systematic name (a SMILES for a common, drug or natural-product name). Files (spectra, additional files, stored files) can't be set. Text already in the field is never replaced unless "replace" is true: pass it only when the chemist agreed. An empty field, or a part still at its default, is filled without it. The value is checked as the page checks it (choices such as units, numbers, adducts, nuclei, mentions and citations that name something in the project; no [MISSING] markers in boxes: leave the box empty and use app_flag_si_field), spaces around a box's value are dropped, and a value with problems saves nothing and says why. Only the SI Project in front is changed, and not while the person is typing in it (try again in a moment). ${LIVE_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -481,7 +543,7 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
         protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'chemweave', title: 'Chemweave', version },
-        instructions: 'Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer: give full paths, since a relative one is taken from the folder the server was started in (in Claude Desktop, not one the user chose). Existing files are only replaced when "overwrite" is true, and a file being read is never replaced. The app_ tools work with the Chemweave window the person has open (when its live link is on): read the drawings in its tabs, and add structures, drawings and text to the tab in front; read an open SI Project, and fill in fields, NMR reports and flags of the one in front (while it is open, use these rather than editing its files); each change is one Undo step.',
+        instructions: `Chemweave reads, converts and draws chemistry files (ChemDraw CDXML and CDX, molfiles, SD, SMILES, RXN, Marvin, CML, Ketcher) and saves pictures (SVG, PNG, EMF, PDF); view_drawing and draw_structures show a picture so you can check the result. Paths are files on this computer: give full paths, since a relative one is taken from the folder the server was started in (in Claude Desktop, not one the user chose). Existing files are only replaced when "overwrite" is true, and a file being read is never replaced. The app_ tools work with the Chemweave window the person has open (when its live link is on): read the drawings in its tabs, and add structures, drawings and text to the tab in front; read an open SI Project, and fill in fields, NMR reports and flags of the one in front (while it is open, use these rather than editing its files); each change is one Undo step. ${NAME_NOTE}`,
       });
     }
     case 'ping': return reply({});
