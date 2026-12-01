@@ -4,7 +4,7 @@
 // route line or input, and the last geometry. Read from the plain text the programs write.
 
 import { SYMBOLS } from './elements';
-import { baseName } from '../io/files';
+import { baseName } from '../io/path-name';
 
 export interface QmAtom { el: string; x: number; y: number; z: number }
 

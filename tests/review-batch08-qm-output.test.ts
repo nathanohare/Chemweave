@@ -1,5 +1,3 @@
-// @vitest-environment jsdom
-//
 // Review batch 08, F406 to F410: Gaussian routes read as Gaussian takes them, and species names
 // from file names. Gaussian 16 User's Reference (gaussian.com/route, /scrf, /dft, /keywords):
 // the route starts with # and an optional print level (#N, #P, #T) before a space; keywords may
