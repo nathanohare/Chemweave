@@ -12,6 +12,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { createRequire } from 'node:module';
 import { labelSmiles, expandWithMolblock } from '../src/chem/expand';
+import * as labels from '../src/chem/labels';
 import { restyleAlkyl } from '../src/text/alkyl-restyle';
 import { toMolfile } from '../src/chem/molfile';
 import { isGenericLabel } from '../src/chem/labels';
@@ -348,5 +349,112 @@ describe('#373: a labeled SMILES with no count after its label is not a formula'
     // HDO: 1.00782503223 + 2.01410177812 + 15.99491461957 = 19.01684142992; + proton = 20.024118
     expect(calc('=ISOMZ(B2,"[M+H]+",0)', { B2: '[2H]O' })).toBeCloseTo(20.024118, 4);
     expect(calc('=ISOMZ("[2H]O","[M+H]+",0)', {})).toBeCloseTo(20.024118, 4);
+  });
+});
+
+// Outside reviews of this change: the findings checked and fixed below.
+
+describe('#351 (outside review): Delete takes the symbols that showed what it clears', () => {
+  // ethane's CH3–CH3, one carbon made a radical with the Radical tool's dot, or given a circled charge
+  function ethane(): { doc: Doc; ed: Editor; id: number } {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Build', () => { const a = doc.addAtom(0, 0), b = doc.addAtom(30, 0); doc.addBond(a.id, b.id); id = b.id; });
+    return { doc, ed: editorFor(doc), id };
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const place = (ed: Editor, kind: string, id: number) => (ed as any).placeSymbol(kind, { kind: 'atom', id }, { x: 30, y: 0 });
+
+  it('a radical dot goes with the radical, and Undo brings both back in one step', () => {
+    const { doc, ed, id } = ethane();
+    place(ed, 'Electron', id);
+    expect(doc.atoms.get(id)!.radical).toBe('doublet');
+    expect(doc.shapes.size).toBe(1);
+    ed.atomKey(id, 'clear');
+    expect(doc.atoms.get(id)!.radical).toBeUndefined();
+    expect(doc.shapes.size).toBe(0);
+    doc.undo();
+    expect(doc.atoms.get(id)!.radical).toBe('doublet');
+    expect(doc.shapes.size).toBe(1);
+  });
+
+  it('a circled charge and a radical cation symbol go with the charge they showed', () => {
+    for (const kind of ['CirclePlus', 'RadicalCation']) {
+      const { doc, ed, id } = ethane();
+      place(ed, kind, id);
+      expect(doc.atoms.get(id)!.charge).toBe(1);
+      ed.atomKey(id, 'clear');
+      const a = doc.atoms.get(id)!;
+      expect([a.charge, a.hideCharge, a.radical, doc.shapes.size]).toEqual([0, undefined, undefined, 0]);
+    }
+  });
+});
+
+describe('#351 (outside review): a contracted label typed over loses the mass number its group had', () => {
+  it('[13CH2]CC contracted, then typed over as OMe, is no oxygen-13', () => {
+    const doc = new Doc();
+    let c1 = 0;
+    const sel: number[] = [];
+    doc.edit('Build', () => {
+      const ring = doc.addAtom(0, 0), a = doc.addAtom(30, 0, 6, { isotope: 13 }), b = doc.addAtom(60, 0), c = doc.addAtom(90, 0);
+      doc.addBond(ring.id, a.id); doc.addBond(a.id, b.id); doc.addBond(b.id, c.id);
+      c1 = a.id;
+      sel.push(a.id, b.id, c.id);
+    });
+    const ed = editorFor(doc);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const x of sel) (ed as any).sel.atoms.add(x);
+    expect(ed.contractLabel('PrX')).toBeNull();
+    expect(doc.atoms.get(c1)!.group).toContain('13C');
+    doc.edit('Label', () => ed.applyLabel(c1, 'OMe'));
+    expect(doc.atoms.get(c1)!.isotope || 0).toBe(0);
+    expect(toMolfile(doc, doc.atoms.keys()).molblock).not.toContain('M  ISO');
+    // (an isotope set with the new label is kept)
+    doc.edit('Label', () => doc.updateAtom(c1, { label: 'PrX', group: '[13CH2]CC' }));
+    doc.edit('Label', () => doc.updateAtom(c1, { label: 'Et', isotope: 13 }));
+    expect(doc.atoms.get(c1)!.isotope).toBe(13);
+  });
+});
+
+describe('#366 (outside review): numbered and primed Het and Ar, and Expand Label', () => {
+  it('Het1, Het\' and Ar\' are generic labels and R-Group Table columns', () => {
+    for (const l of ['Het1', "Het'", "Ar'", 'Het12', "Ar2'"]) expect(isGenericLabel(l)).toBe(true);
+    for (const l of ['He', 'Hex', 'Arg']) expect(isGenericLabel(l)).toBe(false);
+    const doc = new Doc();
+    const ids: number[] = [];
+    doc.edit('Build', () => {
+      const c = doc.addAtom(0, 0), h = doc.addAtom(30, 0, 6, { label: 'Het1' }), a = doc.addAtom(-30, 0, 6, { label: "Ar'" });
+      doc.addBond(c.id, h.id); doc.addBond(c.id, a.id);
+      ids.push(c.id, h.id, a.id);
+    });
+    expect(rGroupsOf(doc, ids).map((g) => g.label).sort()).toEqual(["Ar'", 'Het1']);
+  });
+
+  it('Expand Label has nothing to draw for Ar or Het, rather than a * atom', () => {
+    expect(labelSmiles({ label: 'Ar' } as never, 1)).toBeNull();
+    expect(labelSmiles({ label: 'Het' } as never, 1)).toBeNull();
+  });
+
+  it('the Analysis panel counts a contracted label whose group has a wildcard (OR1 for O*), not one without', () => {
+    expect(labels.anyGroupNames({ label: 'OR1', group: 'O*' })).toEqual(['OR1']);
+    expect(labels.anyGroupNames({ label: 'Ar', group: 'c1ccccc1' })).toEqual([]);
+    expect(labels.anyGroupNames({ label: 'OAr' })).toEqual(['Ar']);
+    expect(labels.anyGroupNames({ label: 'Het1' })).toEqual(['Het1']);
+    expect(labels.anyGroupNames({ label: 'OMe' })).toEqual([]);
+  });
+});
+
+describe('#373 (outside review): formulas the ring rule or the SMILES rule took', () => {
+  it('two counts between the same two atoms are no ring: C12NO12 and C10NO10 are formulas', () => {
+    // (as SMILES each would close two rings between the same carbon and oxygen, which no SMILES reader allows)
+    for (const f of ['C12NO12', 'C10NO10', 'C11NO11']) expect(readsAsFormula(f)).toBe(true);
+    // a ring is still a ring: C12NO1S2 closes 1 onto the oxygen and 2 onto the sulfur
+    for (const s of ['C1NO1', 'C12NO1S2', 'C2NO2']) expect(readsAsFormula(s)).toBe(false);
+  });
+
+  it('text that is no SMILES is the formula: Na[37Cl], [37Cl]- and Na', () => {
+    // (Na needs brackets in SMILES, and a charge goes inside them: OpenSMILES specification, Atoms)
+    for (const f of ['Na[37Cl]', '[37Cl]-', 'Na', 'K[37Cl]']) expect(readsAsFormula(f)).toBe(true);
+    for (const s of ['CO', 'CN', '[13C]O', 'C[37Cl]', '[3H]OC']) expect(readsAsFormula(s)).toBe(false);
   });
 });

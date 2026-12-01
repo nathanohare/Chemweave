@@ -35,7 +35,11 @@ export function readsAsFormula(text: string): boolean {
     seen.add(g[1]);
   }
   // (the mass number of a labeled atom is no count: [3H]OC is SMILES, [13C]H4 a formula)
-  return (/\d/.test(m[1].replace(/\[[^\]]*\]/g, '')) || seen.has('H')) && !ringSmiles(t);
+  const bare = m[1].replace(/\[[^\]]*\]/g, ' ');
+  // text SMILES can't be is the formula: an element outside SMILES's organic subset with no
+  // brackets (Na[37Cl]) or a charge outside the brackets ([37Cl]-)
+  const notSmiles = !!m[2] || !!m[3] || [...bare.matchAll(/[A-Z][a-z]?/g)].some((g) => !/^(?:B|C|N|O|P|S|F|Cl|Br|I)$/.test(g[0]));
+  return (/\d/.test(bare) || seen.has('H') || notSmiles) && !ringSmiles(t);
 }
 
 /**
@@ -50,13 +54,16 @@ function ringSmiles(t: string): boolean {
   if (parts.map((p) => p[0]).join('') !== t) return false;
   const single = (p: RegExpMatchArray) => /^(?:F|Cl|Br|I|\[\d+H\])$/.test(p[1]);
   const open = new Map<string, number>();
+  const pairs = new Set<string>();
   let closed = 0;
   for (let i = 0; i < parts.length; i++) {
     for (const d of parts[i][2]) {
       const from = open.get(d);
       if (from === undefined) { open.set(d, i); continue; }
-      // (a closure onto the same or the next atom would be a second bond to it, so not a ring)
-      if (i - from < 2 || parts.slice(from, i + 1).some(single)) return false;
+      // (a closure onto the same or the next atom would be a second bond to it, so not a ring;
+      // nor two closures between the same two atoms, as the counts of C12NO12 or C10NO10 would be)
+      if (i - from < 2 || parts.slice(from, i + 1).some(single) || pairs.has(`${from} ${i}`)) return false;
+      pairs.add(`${from} ${i}`);
       open.delete(d);
       closed++;
     }

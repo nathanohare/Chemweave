@@ -1918,7 +1918,8 @@ export class SheetMode {
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
     ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here (text that is both, such as C10, is the formula unless that cell has something in it; write $C$10 for the cell). The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
     if (!got) return;
-    const text = got.source.trim();
+    // (a formula with real subscripts, C₁₀H₁₂N₂O as the messages write it, is the same formula)
+    const text = got.source.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
     if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
     // (a cell counts as filled only with a structure or text: a number or an error is no compound)
     const cellRef = isotopeCell(text, (rr, cc) => { const v = s.value(rr, cc); return !!s.cell(rr, cc)?.structure || (typeof v === 'string' && v !== ''); });
@@ -1946,7 +1947,8 @@ export class SheetMode {
       iso = { formula: text };
     } else {
       // SMILES typed here (C1NO1), read as ISOMZ("C1NO1") reads it (#373)
-      const ask1 = () => (/["\s]/.test(text) ? null : this.chem.smiles(text));
+      // (CXSMILES has a space before its |…| part: only a quote can't go in the formulas)
+      const ask1 = () => (text.includes('"') ? null : this.chem.smiles(text));
       let m = ask1();
       if (m && isError(m) && m.code === '#BUSY!') { await this.chem.settled(); m = ask1(); }
       if (!m || isError(m)) {
@@ -1954,7 +1956,8 @@ export class SheetMode {
         return;
       }
       source = `"${text}"`;
-      compound = text;
+      // its formula, as for a cell holding SMILES: the ring digits of C1NO1 are no counts to lower
+      compound = `=FORMULA(${source})`;
       iso = { mol: m };
     }
     const ion = got.ion.trim() || '[M+H]+';
@@ -1972,16 +1975,22 @@ export class SheetMode {
     };
     while (!free(col) && col < MAX_COLS - width) col++;
     const t = isotopeTable({ sheet: s.name, at: { row: region.r1, col }, source, compound, ion, peaks, found, chart: got.chart as IsotopeChartKind });
-    const chart = t.chart ? v.clearOfCharts(t.chart) : null;
-    this.edit('Insert isotope pattern', (sh) => {
+    // the sheet it was asked on, even if another is showing now (the chemistry engine may have
+    // taken a while): the free cells were found there
+    const shown = v.sheet === s;
+    const chart = t.chart ? (shown ? v.clearOfCharts(t.chart) : t.chart) : null;
+    const range = { r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 };
+    const fill = (sh: Sheet) => {
       for (const x of t.cells) {
         if (x.input) sh.setInput(x.row, x.col, x.input);
         if (x.style) sh.patchStyle({ r1: x.row, c1: x.col, r2: x.row, c2: x.col }, x.style);
       }
       for (const [cc, w] of t.widths) sh.setColWidth(cc, w);
       if (chart) sh.setCharts([...sh.charts, chart]);
-    }, () => ({ r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 }));
-    if (chart) v.pickChart(chart.id);
+    };
+    if (shown) this.edit('Insert isotope pattern', fill, () => range);
+    else if (!this.editSheet(s, 'Insert isotope pattern', fill, range)) return;
+    if (chart && shown) v.pickChart(chart.id);
     this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow.' : 'The ion can be changed in its cell; the peaks follow.', 8000);
   }
 

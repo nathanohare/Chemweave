@@ -2441,7 +2441,11 @@ export class Doc {
     const n = { ...a, ...patch, id };
     // a contracted label's group belongs to the label it was made with: new label text (typed,
     // replaced, pasted or set in the Properties pane) stands for what it says, not the old group (#351)
-    if ('label' in patch && n.label !== a.label && !('group' in patch)) delete n.group;
+    // (the mass number it kept was the group's attachment atom's: [13CH2]CC contracted as a label, #351)
+    if ('label' in patch && n.label !== a.label && !('group' in patch)) {
+      if (a.group && !('isotope' in patch)) n.isotope = 0;
+      delete n.group;
+    }
     // a multicentre point always sits in the middle of its atoms, wherever it is asked to go
     if (n.multi) { const c = this.centreOf(n); if (c) { n.x = c.x; n.y = c.y; } }
     this.rawSet('a', id, n);
