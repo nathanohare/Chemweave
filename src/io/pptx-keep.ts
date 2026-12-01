@@ -237,8 +237,9 @@ export function textSig(c: Pick<Caption, 'runs' | 'paras'>): string {
 
 /** A bodyPr with the caption's columns (numCol, spcCol: 21.1.2.1.1) in place of those it had. */
 function withColumns(bp: string, c: Pick<Caption, 'cols' | 'colGap' | 'wrap'>, emu: (pt: number) => number): string {
-  // (columns only in a box that wraps, as the writer writes them afresh)
-  const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${Math.round(emu(c.colGap))}"` : ''}` : '';
+  // (columns only in a box that wraps, as the writer writes them afresh; one column said outright, since a
+  // placeholder would otherwise take its layout's columns again)
+  const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${Math.round(emu(c.colGap))}"` : ''}` : ' numCol="1"';
   return bp.replace(/^<a:bodyPr\b([^>]*?)(\/?)>/, (_, at: string, end: string) => `<a:bodyPr${at.replace(/\s(?:numCol|spcCol)="[^"]*"/g, '')}${cols}${end}>`);
 }
 

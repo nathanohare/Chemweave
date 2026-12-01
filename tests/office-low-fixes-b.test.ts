@@ -324,7 +324,10 @@ describe('#298 PowerPoint text boxes and paragraphs', () => {
     expect(now?.bodyPr).toMatch(/anchor="ctr"/);
     // (no gap between columns is written as one, not left to PowerPoint's 0.1 in)
     expect(frameNow({ ...c, colGap: 0, pbox: pbox! }, emu)?.bodyPr).toMatch(/spcCol="0"/);
-    expect(frameNow({ ...c, cols: undefined, colGap: undefined, pbox: pbox! }, emu)?.bodyPr).not.toMatch(/numCol/);
+    // (back to one column: said outright, as a placeholder would take its layout's columns again)
+    const one = frameNow({ ...c, cols: undefined, colGap: undefined, pbox: pbox! }, emu)?.bodyPr;
+    expect(one).toMatch(/numCol="1"/);
+    expect(one).not.toMatch(/spcCol/);
   });
 
   it('numbers items from the list\'s start, not a hard number on each', () => {
