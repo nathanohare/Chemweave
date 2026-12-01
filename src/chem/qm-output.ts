@@ -106,7 +106,7 @@ const POST_SCF: { route: RegExp; name: string; key: string; re: RegExp }[] = [
   { route: plain('mp3'), name: 'MP3', key: 'EUMP3=', re: line('EUMP3=') },
   { route: /\b[ru]?o?mp2\b/i, name: 'MP2', key: 'EUMP2 =', re: line('EUMP2 =') },
   // a double hybrid's SCF energy leaves out its MP2-like part: "E2(B2PLYP) = … E(B2PLYP) = …"
-  // (with the open-shell forms UB2PLYP, ROB2PLYP and the R written out: SHELL)
+  // (also with R, U or RO in front: RB2PLYP, UB2PLYP, ROB2PLYP)
   { route: /\b(?:r|u|ro)?(b2plyp|mpw2plyp|b2gpplyp|dsdpbep86|pbe0dh|pbeqidh)/i, name: 'double hybrid', key: 'E2(', re: new RegExp(`E2\\([^)]*\\)\\s*=\\s*-?\\d+\\.\\d+(?:[DE][+-]?\\d+)?\\s+E\\([^)]*\\)\\s*=\\s*${E}`) },
 ];
 /**
@@ -364,6 +364,9 @@ function readGaussianJob(text: string, name: string): QmResult {
       else if (found && e !== null) note = `The log also has a ${found.name} energy that its route (${method}) doesn't ask for: not used.`;
       else if (other) missing = other[1].toUpperCase();
       else if (!scfJob && CORR_LINE.test(text)) missing = (method || 'post-SCF').toUpperCase();
+      // (a double hybrid this reader doesn't know, named like a DFT method, PBE… or mPW…: its own
+      // E2(…) line says so)
+      else if (scfJob && method && text.toUpperCase().includes(`E2(${method.toUpperCase().replace(/^(?:RO|R|U)(?=[A-Z])/, '')})`)) missing = method.toUpperCase();
     }
   }
   // the last frequency job: the negative frequencies it lists

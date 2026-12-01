@@ -112,12 +112,20 @@ describe('HRMS m/z', () => {
     expect(parseAdduct('[M+Na]⁺')).toMatchObject({ z: 1, label: '[M+Na]+' });
     expect(parseAdduct('[M+2H]²⁺')).toMatchObject({ z: 2 });
     expect(parseAdduct('M+Na⁺')).toMatchObject({ z: 1, label: '[M+Na]+' });
-    // (⁷Li is a mass number, not seven lithium atoms)
-    expect(() => parseAdduct('[M+⁷Li]+')).toThrow(/mass number/);
-    expect(() => parseAdduct('M+⁷Li⁺')).toThrow(/mass number/);
-    // (a raised count inside the brackets is not read as a plain one)
-    expect(() => parseAdduct('[M+²H]+')).toThrow();
-    expect(() => parseAdduct('[M+H²]+')).toThrow();
+    // (⁷Li is a mass number, not seven lithium atoms: the isotope is weighed, ⁷Li 7.0160034 u and
+    // ⁶Li 6.0151229 u, NIST "Atomic Weights and Isotopic Compositions")
+    for (const t of ['[M+⁷Li]+', 'M+⁷Li⁺', '[M + ⁷Li]⁺']) {
+      const a = parseAdduct(t);
+      expect([a.n, a.z, a.label, a.parts.length, a.parts[0].count], t).toEqual([1, 1, '[M+⁷Li]+', 1, 1]);
+      expect(a.parts[0].mass, t).toBeCloseTo(7.0160034, 5);
+    }
+    expect(parseAdduct('[M+⁶Li]+').parts[0].mass).toBeCloseTo(6.0151229, 5);
+    expect(() => parseAdduct('[M+⁹⁹Li]+')).toThrow(/not an isotope/);
+    // (a raised number before M is the number of M; a radical mark before the charge is read)
+    expect(parseAdduct('²M+H')).toMatchObject({ n: 2, z: 1, label: '[2M+H]+' });
+    expect(parseAdduct('[M]•⁺')).toMatchObject({ n: 1, z: 1, parts: [] });
+    // (a raised number after an element without brackets is the charge, never its count)
+    expect(parseAdduct('M+H²⁺')).toMatchObject({ z: 2, label: '[M+H]2+' });
   });
   it('gives m/z with the electron mass taken into account', () => {
     expect(ionMz(M, '[M+H]+')).toBeCloseTo(181.0495352, 6);

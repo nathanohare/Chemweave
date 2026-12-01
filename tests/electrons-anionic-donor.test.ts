@@ -167,19 +167,22 @@ describe('anionic donors: a charge is counted once', () => {
     expect(c.ligands.find((r) => r.name === 'P')?.type).toBe('L');
   });
 
-  it('a mu-O- on plain bonds between two Fe3+ is X to one and L to the other: Fe(III) and Fe(III)', () => {
+  it('a mu-O2- on plain bonds between two Fe3+ is an oxide, X to each: Fe(III) and Fe(III)', () => {
+    // [Fe³⁺–O²⁻–Fe³⁺], the μ-oxo diiron(III) core: the bridging oxide counts −2 (IUPAC 2016 definition
+    // of the oxidation state: Karen et al., Pure Appl. Chem. 2016, 88, 831), so each Fe stays Fe(III)
+    // and the oxide is one X to each (Green, J. Organomet. Chem. 1995, 500, 127).
     const doc = new Doc();
     const fe1 = doc.edit('fe', () => {
       const a = doc.addAtom(0, 0, 26, { charge: 3 });
       const b = doc.addAtom(40, 0, 26, { charge: 3 });
-      const o = doc.addAtom(20, 10, 8, { charge: -1 });
+      const o = doc.addAtom(20, 10, 8, { charge: -2 });
       doc.addBond(a.id, o.id, 1);
       doc.addBond(b.id, o.id, 1);
       return a.id;
     });
     const [m1, m2] = countElectrons(doc, fe1);
     expect([m1.oxidation, m2.oxidation]).toEqual([3, 3]);
-    expect([m1.x + m2.x, m1.l + m2.l]).toEqual([1, 1]);
+    expect([m1.x, m2.x, m1.l + m2.l]).toEqual([1, 1, 0]);
   });
 });
 
@@ -215,15 +218,19 @@ describe('anionic donors bridging two metals', () => {
   });
 });
 
-describe('oxo anions drawn covalent, and charges out on a ligand arm', () => {
-  /** A metal z with `oxo` M=O and `minus` [O-]–M on plain bonds, as permanganate [O-][Mn](=O)(=O)=O. */
-  function oxoAnion(z: number, oxo: number, minus: number) {
+// Oxides, and charges away from the metal. The rule used: the oxidation state is the charge left
+// on the metal when every ligand takes its bonding pairs as a closed-shell ion, so a bonded O with
+// nothing else on it is O²⁻ and a charge out on a ligand's arm stays with that ligand (IUPAC 2016
+// definition of the oxidation state: Karen et al., Pure Appl. Chem. 2016, 88, 831).
+describe('oxo anions, and charges away from the metal', () => {
+  /** A metal z of `charge` with `oxo` M=O and `minus` [O-]–M (or O²⁻ with `o2`) on plain bonds. */
+  function oxoAnion(z: number, oxo: number, minus: number, charge = 0, o2 = false) {
     const doc = new Doc();
     const m = doc.edit('m', () => {
-      const m = doc.addAtom(0, 0, z);
+      const m = doc.addAtom(0, 0, z, charge ? { charge } : {});
       for (let i = 0; i < oxo + minus; i++) {
         const ang = (i / (oxo + minus)) * 2 * Math.PI;
-        const o = doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 8, i < minus ? { charge: -1 } : {});
+        const o = doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 8, i < minus ? { charge: o2 ? -2 : -1 } : {});
         doc.addBond(m.id, o.id, i < minus ? 1 : 2);
       }
       return m.id;
@@ -231,22 +238,28 @@ describe('oxo anions drawn covalent, and charges out on a ligand arm', () => {
     return countElectrons(doc, m)[0];
   }
 
+  // MnO₄⁻ is manganese(VII), d⁰, and CrO₄²⁻ chromium(VI), d⁰ (Greenwood and Earnshaw, Chemistry of
+  // the Elements, 2nd ed., Butterworth-Heinemann, 1997, sections 24.3.3 and 23.3.3), however the
+  // charges are drawn; each oxide is X₂ (Green's classification).
   it('permanganate drawn [O-][Mn](=O)(=O)=O is Mn(VII), d0', () => {
-    // MnO₄⁻: manganese(VII), d⁰ (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.,
-    // Butterworth-Heinemann, 1997, section 24.3.3). Each oxide is X₂ (Green's classification), so
-    // x = 8 and the charge −1: oxidation state 8 − 1 = 7.
     const c = oxoAnion(25, 3, 1);
-    expect([c.x, c.charge, c.oxidation, c.dn]).toEqual([8, -1, 7, 0]);
+    expect([c.x, c.charge, c.metalCharge, c.oxidation, c.dn]).toEqual([8, -1, -1, 7, 0]);
     expect(c.ligands.find((r) => r.name === 'O')?.auto).toBe('X2');
   });
-
-  it('chromate drawn [O-][Cr](=O)(=O)[O-] is Cr(VI), d0', () => {
-    // CrO₄²⁻: chromium(VI), d⁰ (Greenwood and Earnshaw, 2nd ed., section 23.3.3).
-    const c = oxoAnion(24, 2, 2);
-    expect([c.x, c.charge, c.oxidation, c.dn]).toEqual([8, -2, 6, 0]);
+  it('permanganate drawn [Mn+3] with four [O-] (net -1) is Mn(VII), d0', () => {
+    const c = oxoAnion(25, 0, 4, 3);
+    expect([c.x, c.charge, c.oxidation, c.dn]).toEqual([8, -1, 7, 0]);
+  });
+  it('chromate drawn [O-][Cr](=O)(=O)[O-], or [Cr+6] with four O2-, is Cr(VI), d0', () => {
+    for (const c of [oxoAnion(24, 2, 2), oxoAnion(24, 0, 4, 6, true)]) expect([c.x, c.charge, c.oxidation, c.dn]).toEqual([8, -2, 6, 0]);
+  });
+  it('[Fe+]-[O-], net 0, is an Fe=O oxo: Fe(II)', () => {
+    // the O bonded to nothing else is O²⁻, so FeO drawn with charges is Fe(II), as FeO itself is
+    const c = oxoAnion(26, 0, 1, 1);
+    expect([c.x, c.charge, c.oxidation]).toEqual([2, 0, 2]);
   });
 
-  it('the X2 worked out for a covalent O- can still be set by hand', () => {
+  it('the X2 worked out for an oxide can still be set by hand', () => {
     const doc = new Doc();
     const mn = doc.edit('m', () => {
       const m = doc.addAtom(0, 0, 25);
@@ -258,6 +271,129 @@ describe('oxo anions drawn covalent, and charges out on a ligand arm', () => {
     const c = countElectrons(doc, mn)[0];
     expect([c.ligands[0].type, c.ligands[0].auto, c.x]).toEqual(['X', 'X2', 1]);
   });
+
+  it('a bridging O- between two neutral Fe gives each the same X', () => {
+    const doc = new Doc();
+    const fe1 = doc.edit('fe', () => {
+      const a = doc.addAtom(0, 0, 26), b = doc.addAtom(40, 0, 26), o = doc.addAtom(20, 10, 8, { charge: -1 });
+      doc.addBond(a.id, o.id, 1);
+      doc.addBond(b.id, o.id, 1);
+      return a.id;
+    });
+    const [m1, m2] = countElectrons(doc, fe1);
+    expect([m1.x, m2.x, m1.l, m2.l]).toEqual([1, 1, 0, 0]);
+  });
+
+  it('[Zn(OMe)4]2- drawn ionically, Zn2+ with four CH3-O-, stays Zn(II), d10', () => {
+    // tetramethoxozincate(II): the methoxides are CH₃O⁻ ions, so Zn is Zn(II)
+    const doc = new Doc();
+    const zn = doc.edit('zn', () => {
+      const zn = doc.addAtom(0, 0, 30, { charge: 2 });
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * 2 * Math.PI;
+        const o = doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 8, { charge: -1 });
+        doc.addBond(o.id, doc.addAtom(40 * Math.cos(ang), 40 * Math.sin(ang), 6).id, 1);
+        doc.addBond(zn.id, o.id, 1);
+      }
+      return zn.id;
+    });
+    const c = countElectrons(doc, zn)[0];
+    expect([c.x, c.charge, c.oxidation, c.dn]).toEqual([4, -2, 2, 10]);
+  });
+
+  /** Neutral Fe with one ligand O–G on a plain bond, G drawn charge-separated. */
+  function onO(build: (doc: Doc, o: number) => void) {
+    const doc = new Doc();
+    const fe = doc.edit('fe', () => {
+      const fe = doc.addAtom(0, 0, 26);
+      const o = doc.addAtom(20, 0, 8);
+      doc.addBond(fe.id, o.id, 1);
+      build(doc, o.id);
+      return fe.id;
+    });
+    return countElectrons(doc, fe)[0];
+  }
+  it('perchlorate and mesylate drawn charge-separated on a neutral Fe give Fe(I)', () => {
+    // Fe–OClO₃ and Fe–OSO₂CH₃, neutral as drawn: each ligand is one X (the ClO₄⁻ or CH₃SO₃⁻ ion
+    // in the ionic count), so Fe(I)
+    const perchlorate = onO((doc, o) => {
+      const cl = doc.addAtom(40, 0, 17, { charge: 3 });
+      doc.addBond(o, cl.id, 1);
+      for (let k = 0; k < 3; k++) doc.addBond(cl.id, doc.addAtom(60, 10 * k, 8, { charge: -1 }).id, 1);
+    });
+    const mesylate = onO((doc, o) => {
+      const s = doc.addAtom(40, 0, 16, { charge: 2 });
+      doc.addBond(o, s.id, 1);
+      for (let k = 0; k < 2; k++) doc.addBond(s.id, doc.addAtom(60, 10 * k, 8, { charge: -1 }).id, 1);
+      doc.addBond(s.id, doc.addAtom(40, 20, 6).id, 1);
+    });
+    for (const c of [perchlorate, mesylate]) expect([c.x, c.charge, c.oxidation]).toEqual([1, 0, 1]);
+  });
+  it('a perchlorate given by an arrow from its O- to Fe+ is X, Fe(I)', () => {
+    // [Fe(OClO₃)]: Fe⁺ and ClO₄⁻, net 0, Fe(I)
+    const doc = new Doc();
+    const fe = doc.edit('fe', () => {
+      const fe = doc.addAtom(0, 0, 26, { charge: 1 });
+      const o = doc.addAtom(20, 0, 8, { charge: -1 });
+      const cl = doc.addAtom(40, 0, 17, { charge: 3 });
+      doc.addBond(o.id, cl.id, 1);
+      for (let k = 0; k < 3; k++) doc.addBond(cl.id, doc.addAtom(60, 10 * k, 8, { charge: -1 }).id, 1);
+      doc.addBond(o.id, fe.id, 1, 'dative');
+      return fe.id;
+    });
+    const c = countElectrons(doc, fe)[0];
+    expect([c.x, c.l, c.charge, c.oxidation]).toEqual([1, 0, 0, 1]);
+  });
+  it('Fe-CH2-COO- on a neutral Fe is Fe(I): the carboxylate is out on the arm', () => {
+    // the alkyl is one X; the carboxylate's charge stays with the ligand (⁻CH₂COO⁻ as a whole)
+    const doc = new Doc();
+    const fe = doc.edit('fe', () => {
+      const fe = doc.addAtom(0, 0, 26);
+      const c1 = doc.addAtom(20, 0, 6), c2 = doc.addAtom(40, 0, 6);
+      doc.addBond(fe.id, c1.id, 1);
+      doc.addBond(c1.id, c2.id, 1);
+      doc.addBond(c2.id, doc.addAtom(50, 10, 8).id, 2);
+      doc.addBond(c2.id, doc.addAtom(50, -10, 8, { charge: -1 }).id, 1);
+      return fe.id;
+    });
+    const c = countElectrons(doc, fe)[0];
+    expect([c.x, c.charge, c.metalCharge, c.oxidation]).toEqual([1, -1, 0, 1]);
+  });
+
+  /** [Fe²⁺] with two η⁵ C₅H₄⁻ rings by their middles, the first carrying `sub` on one carbon. */
+  function ferrocene(sub: 'carboxylate' | 'sulfonate' | 'ammonium') {
+    const doc = new Doc();
+    const fe = doc.edit('fe', () => {
+      const fe = doc.addAtom(0, 0, 26, { charge: 2 });
+      for (const [side, withSub] of [[-1, true], [1, false]] as const) {
+        const ring: number[] = [];
+        for (let i = 0; i < 5; i++) {
+          const ang = (i / 5) * 2 * Math.PI;
+          ring.push(doc.addAtom(20 * Math.cos(ang), side * 30 + 20 * Math.sin(ang), 6, i === 0 ? { charge: -1 } : {}).id);
+        }
+        for (let i = 0; i < 5; i++) doc.addBond(ring[i], ring[(i + 1) % 5], i === 1 || i === 3 ? 2 : 1);
+        const mid = doc.addAtom(0, side * 30, 0, { multi: ring.slice() });
+        doc.addBond(fe.id, mid.id, 1);
+        if (!withSub) continue;
+        if (sub === 'ammonium') { doc.addBond(ring[2], doc.addAtom(40, -40, 7, { charge: 1 }).id, 1); continue; }
+        const x = doc.addAtom(40, -40, sub === 'carboxylate' ? 6 : 16);
+        doc.addBond(ring[2], x.id, 1);
+        doc.addBond(x.id, doc.addAtom(50, -50, 8).id, 2);
+        if (sub === 'sulfonate') doc.addBond(x.id, doc.addAtom(50, -30, 8).id, 2);
+        doc.addBond(x.id, doc.addAtom(60, -40, 8, { charge: -1 }).id, 1);
+      }
+      return fe.id;
+    });
+    return countElectrons(doc, fe)[0];
+  }
+  for (const sub of ['carboxylate', 'sulfonate', 'ammonium'] as const) {
+    it(`${sub === 'ammonium' ? 'an' : 'a'} ${sub} group on a ferrocene ring leaves Fe(II), d6, 18 electrons`, () => {
+      // ferrocene is Fe(II), d⁶, 18 electrons (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th
+      // ed., section 13.3.1); a charged group on a ring carbon takes none of the metal's electrons
+      const c = ferrocene(sub);
+      expect([c.oxidation, c.dn, c.electrons]).toEqual([2, 6, 18]);
+    });
+  }
 
   /** Pd with four phosphines PMe₂–CH₂CH₂–G by arrows, G a sulfonate (–SO₃⁻) or an ammonium (–NH₃⁺) group. */
   function chargedArms(arm: 'sulfonate' | 'ammonium') {
@@ -286,13 +422,13 @@ describe('oxo anions drawn covalent, and charges out on a ligand arm', () => {
   }
 
   for (const arm of ['sulfonate', 'ammonium'] as const) {
-    it(`four phosphines with a charged ${arm} arm leave Pd(0), d10, 18 electrons`, () => {
+    it(`four phosphines with a charged ${arm} arm leave Pd(0), d10, 18 electrons, the complex's charge shown in full`, () => {
       // Pd(PR₃)₄ is Pd(0), d¹⁰, 18 electrons (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th
-      // ed., section 13.3.1). A charge out on a ligand's arm takes none of the metal's electrons, so
-      // it leaves the oxidation state alone (IUPAC 2016 definition: Karen et al., Pure Appl. Chem.
-      // 2016, 88, 831), as for the sulfonated phosphine TPPTS.
+      // ed., section 13.3.1). A charge out on a ligand's arm takes none of the metal's electrons, as
+      // for the sulfonated phosphine TPPTS; the complex's charge is still ∓4.
       const c = chargedArms(arm);
-      expect([c.l, c.x, c.charge, c.oxidation, c.dn, c.electrons]).toEqual([4, 0, 0, 0, 10, 18]);
+      expect([c.l, c.x, c.charge, c.metalCharge, c.oxidation, c.dn, c.electrons]).toEqual([4, 0, arm === 'sulfonate' ? -4 : 4, 0, 0, 10, 18]);
+      expect(c.notes.some((n) => n.includes('away from the metal'))).toBe(true);
     });
   }
 });

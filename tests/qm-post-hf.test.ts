@@ -42,11 +42,18 @@ describe('Gaussian energies beyond SCF', () => {
   });
 
   it('reads an open-shell or R-prefixed double hybrid\'s whole energy (UB2PLYP, ROB2PLYP, UmPW2PLYP)', () => {
-    for (const route of ['#p ub2plyp/def2tzvp', '#p rob2plyp/def2tzvp', '#p rb2plypd3/def2tzvp', '#p umpw2plyp/def2tzvp']) {
-      const r = readQmOutput(log(route, [' E2(B2PLYP) =    -0.1043765230D+00 E(B2PLYP) =    -0.76402115870D+02']), 'oh.log')!;
-      expect(r.scf).toBeCloseTo(-76.40211587, 8);
-      expect(r.energyFrom).toBe('B2PLYP');
+    for (const [route, name] of [['#p ub2plyp/def2tzvp', 'B2PLYP'], ['#p rob2plyp/def2tzvp', 'B2PLYP'], ['#p rb2plypd3/def2tzvp', 'B2PLYPD3'], ['#p umpw2plyp/def2tzvp', 'MPW2PLYP']]) {
+      const r = readQmOutput(log(route, [` E2(${name}) =    -0.1043765230D+00 E(${name}) =    -0.76402115870D+02`]), 'oh.log')!;
+      expect(r.scf, route).toBeCloseTo(-76.40211587, 8);
+      expect(r.energyFrom, route).toBe(name);
     }
+  });
+
+  it('says a double hybrid named like a DFT method (PBE..., mPW...) was not read when its E2 line is there', () => {
+    const r = readQmOutput(log('#p upbe2dhx/def2tzvp', [' E2(PBE2DHX) =    -0.1043765230D+00 E(PBE2DHX) =    -0.76402115870D+02']), 'oh.log')!;
+    expect(r.missing).toBe('UPBE2DHX');
+    // (a plain DFT job has no E2 line: its SCF energy is its answer)
+    expect(readQmOutput(log('#p upbe0/def2tzvp', []), 'oh.log')!.missing).toBeUndefined();
   });
 
   it('says a double hybrid it doesn\'t know was not read, rather than taking the SCF energy', () => {
