@@ -10,6 +10,7 @@ import { Item, Seg, VecPath, outlineOfPrevious, parseColor } from './vector';
 import type { EmfBox } from './emf';
 import { textPieces, standardFont, type PdfImage } from '../io/pdf';
 import { lzw } from './tiff';
+import { cropFraction } from './crop';
 
 const num = (v: number): string => {
   const r = Math.round(v * 1000) / 1000;
@@ -110,7 +111,7 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
       body.push('grestore');
     } else {
       const c = it.crop ?? { l: 0, t: 0, r: 0, b: 0 };
-      const iw = it.w / Math.max(0.01, 1 - c.l - c.r), ih = it.h / Math.max(0.01, 1 - c.t - c.b);
+      const iw = it.w / cropFraction(c.l, c.r), ih = it.h / cropFraction(c.t, c.b);
       // turned about its middle and flipped about it (as the PDF has it), then cut to its box, rounded when it is
       const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
       const turn = it.rot || it.flipH || it.flipV
