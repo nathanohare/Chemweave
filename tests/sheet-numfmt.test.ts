@@ -108,6 +108,17 @@ describe('HRMS m/z', () => {
     expect(() => parseAdduct('[M+H2O]')).toThrow(/charge/);
     expect(() => parseAdduct('hello')).toThrow(/adduct/);
   });
+  it('reads raised charges after the bracket but never a mass number inside it as a count', () => {
+    expect(parseAdduct('[M+Na]⁺')).toMatchObject({ z: 1, label: '[M+Na]+' });
+    expect(parseAdduct('[M+2H]²⁺')).toMatchObject({ z: 2 });
+    expect(parseAdduct('M+Na⁺')).toMatchObject({ z: 1, label: '[M+Na]+' });
+    // (⁷Li is a mass number, not seven lithium atoms)
+    expect(() => parseAdduct('[M+⁷Li]+')).toThrow(/mass number/);
+    expect(() => parseAdduct('M+⁷Li⁺')).toThrow(/mass number/);
+    // (a raised count inside the brackets is not read as a plain one)
+    expect(() => parseAdduct('[M+²H]+')).toThrow();
+    expect(() => parseAdduct('[M+H²]+')).toThrow();
+  });
   it('gives m/z with the electron mass taken into account', () => {
     expect(ionMz(M, '[M+H]+')).toBeCloseTo(181.0495352, 6);
     expect(ionMz(M, '[M+Na]+')).toBeCloseTo(203.0314794, 6);

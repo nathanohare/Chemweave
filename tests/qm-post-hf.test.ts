@@ -41,6 +41,19 @@ describe('Gaussian energies beyond SCF', () => {
     expect(r.energyFrom).toBe('B2PLYPD3');
   });
 
+  it('reads an open-shell or R-prefixed double hybrid\'s whole energy (UB2PLYP, ROB2PLYP, UmPW2PLYP)', () => {
+    for (const route of ['#p ub2plyp/def2tzvp', '#p rob2plyp/def2tzvp', '#p rb2plypd3/def2tzvp', '#p umpw2plyp/def2tzvp']) {
+      const r = readQmOutput(log(route, [' E2(B2PLYP) =    -0.1043765230D+00 E(B2PLYP) =    -0.76402115870D+02']), 'oh.log')!;
+      expect(r.scf).toBeCloseTo(-76.40211587, 8);
+      expect(r.energyFrom).toBe('B2PLYP');
+    }
+  });
+
+  it('says a double hybrid it doesn\'t know was not read, rather than taking the SCF energy', () => {
+    const r = readQmOutput(log('#p xdh-dbl/def2tzvp', [' E2(XDHDBL) =    -0.1043765230D+00 E(XDHDBL) =    -0.76402115870D+02']), 'oh.log')!;
+    expect(r.missing).toBe('XDH-DBL');
+  });
+
   it('reads the ONIOM extrapolated energy', () => {
     const r = readQmOutput(log('#p oniom(b3lyp/6-31g(d):pm6) opt', [' ONIOM: extrapolated energy =    -232.123456789']), 'big.log')!;
     expect(r.scf).toBeCloseTo(-232.123456789, 9);

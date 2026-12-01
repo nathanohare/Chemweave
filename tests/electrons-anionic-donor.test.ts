@@ -214,3 +214,85 @@ describe('anionic donors bridging two metals', () => {
     }
   });
 });
+
+describe('oxo anions drawn covalent, and charges out on a ligand arm', () => {
+  /** A metal z with `oxo` M=O and `minus` [O-]–M on plain bonds, as permanganate [O-][Mn](=O)(=O)=O. */
+  function oxoAnion(z: number, oxo: number, minus: number) {
+    const doc = new Doc();
+    const m = doc.edit('m', () => {
+      const m = doc.addAtom(0, 0, z);
+      for (let i = 0; i < oxo + minus; i++) {
+        const ang = (i / (oxo + minus)) * 2 * Math.PI;
+        const o = doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 8, i < minus ? { charge: -1 } : {});
+        doc.addBond(m.id, o.id, i < minus ? 1 : 2);
+      }
+      return m.id;
+    });
+    return countElectrons(doc, m)[0];
+  }
+
+  it('permanganate drawn [O-][Mn](=O)(=O)=O is Mn(VII), d0', () => {
+    // MnO₄⁻: manganese(VII), d⁰ (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.,
+    // Butterworth-Heinemann, 1997, section 24.3.3). Each oxide is X₂ (Green's classification), so
+    // x = 8 and the charge −1: oxidation state 8 − 1 = 7.
+    const c = oxoAnion(25, 3, 1);
+    expect([c.x, c.charge, c.oxidation, c.dn]).toEqual([8, -1, 7, 0]);
+    expect(c.ligands.find((r) => r.name === 'O')?.auto).toBe('X2');
+  });
+
+  it('chromate drawn [O-][Cr](=O)(=O)[O-] is Cr(VI), d0', () => {
+    // CrO₄²⁻: chromium(VI), d⁰ (Greenwood and Earnshaw, 2nd ed., section 23.3.3).
+    const c = oxoAnion(24, 2, 2);
+    expect([c.x, c.charge, c.oxidation, c.dn]).toEqual([8, -2, 6, 0]);
+  });
+
+  it('the X2 worked out for a covalent O- can still be set by hand', () => {
+    const doc = new Doc();
+    const mn = doc.edit('m', () => {
+      const m = doc.addAtom(0, 0, 25);
+      const o = doc.addAtom(20, 0, 8, { charge: -1 });
+      doc.addBond(m.id, o.id, 1);
+      return m.id;
+    });
+    doc.edit('set', () => { doc.atoms.get(mn)!.ecount = { types: { [typeKey('O', 'X2')]: 'X' } }; });
+    const c = countElectrons(doc, mn)[0];
+    expect([c.ligands[0].type, c.ligands[0].auto, c.x]).toEqual(['X', 'X2', 1]);
+  });
+
+  /** Pd with four phosphines PMe₂–CH₂CH₂–G by arrows, G a sulfonate (–SO₃⁻) or an ammonium (–NH₃⁺) group. */
+  function chargedArms(arm: 'sulfonate' | 'ammonium') {
+    const doc = new Doc();
+    const pd = doc.edit('pd', () => {
+      const pd = doc.addAtom(0, 0, 46);
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * 2 * Math.PI, at = (r: number) => [r * Math.cos(ang), r * Math.sin(ang)] as const;
+        const p = doc.addAtom(...at(20), 15);
+        for (const k of [0, 1]) doc.addBond(p.id, doc.addAtom(at(20)[0] + 10 * k, at(20)[1] + 10, 6).id, 1);
+        const c1 = doc.addAtom(...at(35), 6), c2 = doc.addAtom(...at(50), 6);
+        doc.addBond(p.id, c1.id, 1);
+        doc.addBond(c1.id, c2.id, 1);
+        if (arm === 'sulfonate') {
+          const s = doc.addAtom(...at(65), 16);
+          doc.addBond(c2.id, s.id, 1);
+          doc.addBond(s.id, doc.addAtom(at(65)[0] + 10, at(65)[1], 8).id, 2);
+          doc.addBond(s.id, doc.addAtom(at(65)[0] - 10, at(65)[1], 8).id, 2);
+          doc.addBond(s.id, doc.addAtom(...at(80), 8, { charge: -1 }).id, 1);
+        } else doc.addBond(c2.id, doc.addAtom(...at(65), 7, { charge: 1 }).id, 1);
+        doc.addBond(p.id, pd.id, 1, 'dative');
+      }
+      return pd.id;
+    });
+    return countElectrons(doc, pd)[0];
+  }
+
+  for (const arm of ['sulfonate', 'ammonium'] as const) {
+    it(`four phosphines with a charged ${arm} arm leave Pd(0), d10, 18 electrons`, () => {
+      // Pd(PR₃)₄ is Pd(0), d¹⁰, 18 electrons (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th
+      // ed., section 13.3.1). A charge out on a ligand's arm takes none of the metal's electrons, so
+      // it leaves the oxidation state alone (IUPAC 2016 definition: Karen et al., Pure Appl. Chem.
+      // 2016, 88, 831), as for the sulfonated phosphine TPPTS.
+      const c = chargedArms(arm);
+      expect([c.l, c.x, c.charge, c.oxidation, c.dn, c.electrons]).toEqual([4, 0, 0, 0, 10, 18]);
+    });
+  }
+});

@@ -51,6 +51,17 @@ describe('F217: bracketed locants in names are not citations', () => {
   });
 });
 
+describe('superscripts that are orbitals, powers and hapticities are not citations', () => {
+  const refs = new Map([['2', ['r-2']], ['3', ['r-3']], ['4', ['r-4']], ['5', ['r-5']]]);
+  it('keeps sp^{3}, Csp^{3}, 10^{4}, eta^{5}, kappa^{2} and Delta^{4} as they are', () => {
+    for (const t of ['C(sp^{3})–H activation', 'a Csp^{3}–H bond', 'sp^{2} carbon', 'k = 2.0 × 10^{4} M^{-1}', '(η^{5}-C5H5)', 'κ^{2}-N,O', 'a Δ^{4} alkene']) expect(linkCitations(t, refs)).toBe(t);
+  });
+  it('still links a superscript citation after a word or a closing bracket', () => {
+    expect(linkCitations('as reported^{3}.', refs)).toBe('as reported@cite{r-3}.');
+    expect(linkCitations('the method (ref)^{2}.', refs)).toBe('the method (ref)@cite{r-2}.');
+  });
+});
+
 describe('F222: an optical rotation without "="', () => {
   // (the forms of the ACS Guide to Scholarly Communication: "[α]D20 +12.3 (c 1.0, CHCl3)")
   it('reads the whole value', () => {

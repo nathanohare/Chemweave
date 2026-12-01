@@ -64,7 +64,14 @@ export interface Adduct {
 export function parseAdduct(text: string): Adduct {
   // (a charge raised as ⁺ ⁻ ² … is read as + − 2 …)
   const raised: Record<string, string> = { '⁺': '+', '⁻': '-', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
-  const s = text.replace(/\s+/g, '').replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!).replace(/[−–]/g, '-').replace(/[·•]$/, '');
+  // (only after the closing bracket, or at the end without one: inside, a raised number before an
+  // element is a mass number, as in [M+⁷Li]+, which this calculator doesn't weigh, never a count)
+  const t = text.replace(/\s+/g, '');
+  const iso = /[⁰¹²³⁴⁵⁶⁷⁸⁹]+[A-Z][a-z]?/.exec(t);
+  if (iso) throw new Error(`“${text}” has a mass number (${iso[0]}), which isn't read here: each element is weighed as its most abundant isotope. Write the element without it (D for ²H).`);
+  const close = t.lastIndexOf(']') + 1;
+  const tail = close ? t.slice(close) : /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*$/.exec(t)![0];
+  const s = (t.slice(0, t.length - tail.length) + tail.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!)).replace(/[−–]/g, '-').replace(/[·•]$/, '');
   const m = /^\[?(\d*)M((?:[+-]\d*[A-Za-z][A-Za-z0-9]*)*)\]?(\d*)([+-]?)\.?$/.exec(s);
   if (!m) throw new Error(`“${text}” is not an adduct Chemweave can read. Write it like “[M+H]+”, “[M+Na]+” or “[M-H]-”.`);
   const n = m[1] ? Number(m[1]) : 1;

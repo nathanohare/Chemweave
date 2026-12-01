@@ -239,9 +239,37 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       queue.push([n, m]);
     }
   }
+  // Only the charges on the metals and on or next to the donor atoms are the complex's charge as the
+  // metal sees it: a sulfonate or an ammonium group out on a ligand's arm (a water-soluble
+  // phosphine, an amino acid side chain) charges the ligand but takes or gives the metal no
+  // electrons, so it changes neither the oxidation state nor the electron count (IUPAC 2016
+  // oxidation state: Karen et al., Pure Appl. Chem. 2016, 88, 831). Counted: the donor atoms (an
+  // η ring's atoms too), the atoms bonded to them ([O+] of CO drawn [C-]≡[O+]) and, through an
+  // unsaturated atom, the ones two bonds away (the O⁻ of a carboxylate given through its C=O).
+  const donorAtoms = new Set<number>();
+  for (const m of metals) {
+    for (const n of neighbours(doc, m)) {
+      if (isMetalId.has(n) || !frag.has(n)) continue;
+      donorAtoms.add(n);
+      for (const r of doc.atoms.get(n)?.multi ?? []) donorAtoms.add(r);
+    }
+  }
+  const unsaturated = (id: number) => !!doc.atoms.get(id)?.multi?.length || !!doc.centresOf.get(id)?.length
+    || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order > 1 && !outsideValence(b) && !isMetalId.has(b.a1 === id ? b.a2 : b.a1); });
+  const chargeNear = new Set<number>(donorAtoms);
+  for (const d of donorAtoms) {
+    for (const n of neighbours(doc, d)) {
+      if (isMetalId.has(n) || !frag.has(n)) continue;
+      chargeNear.add(n);
+      if (!unsaturated(n)) continue;
+      for (const n2 of neighbours(doc, n)) if (!isMetalId.has(n2) && frag.has(n2)) chargeNear.add(n2);
+    }
+  }
+  /** The charge of an atom that counts against a metal (none for a charge out on a ligand's arm). */
+  const chargeOf = (id: number) => (isMetalId.has(id) || chargeNear.has(id) ? doc.atoms.get(id)?.charge ?? 0 : 0);
   for (const id of frag) {
-    const a = doc.atoms.get(id)!;
-    if (a.charge && near.has(id)) share.set(near.get(id)!, share.get(near.get(id)!)! + a.charge);
+    const q = chargeOf(id);
+    if (q && near.has(id)) share.set(near.get(id)!, share.get(near.get(id)!)! + q);
   }
 
   const rows = new Map<number, LigandCount[]>(metals.map((m) => [m, []]));
@@ -258,9 +286,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   /** X a ligand's charged atoms already give by their own bonds (or a charged η ring by its odd atom), by atom: that much of the charge is balanced already. */
   const xCredit = new Map<number, number>();
   const credit = (atom: number, x: number) => {
-    const c = -(doc.atoms.get(atom)?.charge ?? 0);
-    if (c > 0 && x > 0) xCredit.set(atom, Math.min(c, (xCredit.get(atom) ?? 0) + x));
+    const c = -chargeOf(atom);
+    const before = xCredit.get(atom) ?? 0;
+    if (c > 0 && x > 0) xCredit.set(atom, Math.min(c, before + x));
+    return (xCredit.get(atom) ?? 0) - before;
   };
+  /** Charged atoms whose own plain bond to a metal was taken as X, with how much of the charge that bond took (see below). */
+  const chargedX: { metal: number; row: LigandCount; took: number }[] = [];
   const xSoFar = new Map<number, number>(metals.map((m) => [m, 0]));
   const notes = new Map<number, string[]>(metals.map((m) => [m, []]));
 
@@ -332,9 +364,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         const m = metalOf(b);
         if (left >= b.order) {
           left -= b.order;
-          add(m, { name: b.order === 3 ? `≡${name}` : b.order === 2 ? `=${name}` : name, l: 0, x: b.order, z: 0 });
+          const row = add(m, { name: b.order === 3 ? `≡${name}` : b.order === 2 ? `=${name}` : name, l: 0, x: b.order, z: 0 });
           xSoFar.set(m, xSoFar.get(m)! + b.order);
-          credit(id, b.order);
+          const took = credit(id, b.order);
+          if (took > 0) chargedX.push({ metal: m, row, took });
         } else pair(id, m, name);
       }
     };
@@ -370,6 +403,26 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     share1(SYMBOLS[a.z] ?? '?', room, plain);
   }
 
+  // A charged atom on a plain bond to a metal ([O⁻]–M, [N⁻]R–M) is drawn one of two ways. Drawn
+  // ionic, the metal carries the positive charge its anion balances (Fe⁺–⁻N…, a μ-O⁻ between two
+  // Fe³⁺): the line stands for the anion's pair and the bond's X already balances the charge. Drawn
+  // covalent, the metal has no such charge and the O⁻ is a formal charge of the whole ion, as in
+  // permanganate [O-][Mn](=O)(=O)=O and chromate: the O⁻ is then an oxide, O²⁻, X₂ like the other
+  // oxo groups (Mn(VII) and Cr(VI): Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.,
+  // 1997, sections 24.3 and 23.3). So the charge is set against the metal's own positive charge
+  // first, and what is left of it adds one X to that bond for each negative charge.
+  const pool = new Map<number, number>(metals.map((m) => [m, Math.max(0, doc.atoms.get(m)!.charge)]));
+  for (const { metal, row, took } of chargedX) {
+    const balanced = Math.min(took, pool.get(metal)!);
+    pool.set(metal, pool.get(metal)! - balanced);
+    const extra = took - balanced;
+    if (!extra) continue;
+    const x = row.x + extra;
+    const e = electronsOf(0, x);
+    Object.assign(row, { x, neutral: e.neutral, ionic: e.ionic, type: typeCode(0, x, 0), auto: typeCode(0, x, 0) });
+    xSoFar.set(metal, xSoFar.get(metal)! + extra);
+  }
+
   // An anionic ligand drawn with its charge (cyanide as [C-]≡N, an amide as [N-]R₂, acetylacetonate
   // with an O⁻) gives its pair as an anion: X in Green's classification, not L. Its charge is
   // counted in the complex's charge, so as L it would leave the metal that many oxidation states
@@ -389,7 +442,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       ligandOf.set(atom, atom);
       while (stack.length) {
         const id = stack.pop()!;
-        const q = doc.atoms.get(id)?.charge ?? 0;
+        const q = chargeOf(id);
         net += q + (xCredit.get(id) ?? 0);
         if (q < 0 && near.has(id)) to.add(near.get(id)!);
         for (const n of neighbours(doc, id)) {
@@ -401,7 +454,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       charge.set(atom, net);
       chargedTo.set(atom, to);
     }
-    const own = (p: { atom: number }) => Math.min(0, doc.atoms.get(p.atom)?.charge ?? 0);
+    const own = (p: { atom: number }) => Math.min(0, chargeOf(p.atom));
     const away = (p: { atom: number; metal: number }) => (chargedTo.get(ligandOf.get(p.atom)!)!.has(p.metal) ? 0 : 1);
     for (const { row } of [...pairs].sort((p, q) => own(p) - own(q) || away(p) - away(q) || p.atom - q.atom || p.metal - q.metal).filter((p) => {
       const lig = ligandOf.get(p.atom)!, left = charge.get(lig)!;

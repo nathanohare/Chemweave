@@ -164,6 +164,22 @@ describe('Import SI: the hydride-loss adduct [M−H]⁺ (issue #891)', () => {
       expect(found, `in a report: ${written}`).toBe(want);
     }
   });
+  it('keeps a plain + or - written after a bare adduct: M-H+ is [M−H]+, not [M−H]−', () => {
+    for (const [written, want] of [['M-H+', '[M−H]+'], ['M−H+', '[M−H]+'], ['M+Na+', '[M+Na]+'], ['M+H-', '[M+H]−'], ['M-H-', '[M−H]−']]) {
+      const found = I.parseHrms(`HRMS (ESI) m/z: ${written} calcd for C7H7 91.0542; found 91.0540`)[0].adduct;
+      expect(found, `in a report: ${written}`).toBe(want);
+    }
+    // (a + or - that starts the next group or a number is not the charge: M+H-H2O, M+H+2Na)
+    expect(I.parseHrms('HRMS (ESI) m/z: M+H-H2O calcd for C7H7 91.0542; found 91.0540')[0].adduct).not.toBe('[M+H]−');
+  });
+  it('reads an ion formula with sodium and no adduct as [M+Na]+, not [M+H]+ of a formula with sodium', () => {
+    // Methyl benzoate, C8H8O2 (PubChem CID 7150; monoisotopic mass 136.052430). Its [M+Na]+,
+    // C8H8NaO2+: 136.052430 + 22.989769 (Na, NIST Atomic Weights and Isotopic Compositions)
+    // − 0.000549 (e⁻, CODATA 2018) = 159.04165.
+    const c = I.parseCompound('1', 'methyl benzoate', []);
+    I.parseData('HRMS (ESI) m/z: calcd for C8H8NaO2+ 159.0417; found 159.0415.', c);
+    expect([c.values.hrms?.adduct, c.values.hrms?.formula]).toEqual(['[M+Na]+', 'C8H8O2']);
+  });
   it('takes the adduct off the ion formula to give M, with or without a calculated value', () => {
     expect(I.mFormula('C7H7', '[M−H]+', '91.0542')).toBe('C7H8');
     expect(I.mFormula('C7H7', '[M−H]+', '')).toBe('C7H8');

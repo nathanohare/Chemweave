@@ -247,6 +247,15 @@ describe('formulas typed and written', () => {
     expect(f('[Cu(NH3)4]SO4')).toBe('CuH12N4O4S');
     // with a charge and an isotope label
     expect(f('[Fe(C5H5)2]+')).toBe('C10H10Fe 1');
+    // a bracketed ion that starts with a group, with a number before its charge: the number is the
+    // charge, not a count of the ion (ferrocenium, from ferrocene C10H10Fe, PubChem CID 7611;
+    // [Ru(bpy)3]2+: three 2,2'-bipyridines, C10H8N2 (PubChem CID 1474), on Ru, so C30H24N6Ru)
+    expect(f('[(C5H5)2Fe]2+')).toBe('C10H10Fe 2');
+    expect(f('[(C10H8N2)3Ru]2+')).toBe('C30H24N6Ru 2');
+    expect(f('[[13C]H3(CH2)2]+')).toBe('C2[13C]H7 1');
+    // (brackets that aren't one pair round the ion: read as groups, or asked about with a number)
+    expect(f('[C5H5]Fe[C5H5]+')).toBe('C10H10Fe 1');
+    expect(() => parseMFormulaAndCharge('[C5H5][Fe]2+')).toThrow(/count or the charge/);
     expect(f('C5[13C]H6(OH)2')).toBe('C5[13C]H8O2');
     // still refused, with the reason
     expect(() => parseMFormulaAndCharge('Fe(C5H5')).toThrow(ChemError);
