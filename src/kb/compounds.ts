@@ -85,21 +85,28 @@ function pressureAfter(rest: string): { mmHg: number; length: number } | null {
 const nearNormal = (mmHg: number): boolean => mmHg >= 700 && mmHg <= 800;
 
 /**
- * Trouton's rule: the entropy of vaporization at the normal boiling point is about 88 J/(mol·K)
- * for most liquids (P. W. Atkins and J. de Paula, Physical Chemistry, 9th ed., §4.3), so ΔS/R ≈ 10.6.
+ * The effective entropy of vaporization, ΔS/R, that carries a boiling point measured at reduced
+ * pressure to 1 atm. Trouton's rule gives about 88 J/(mol·K) at the normal boiling point (ΔS/R ≈ 10.6;
+ * P. W. Atkins and J. de Paula, Physical Chemistry), but over a long extrapolation that overshoots,
+ * by a median 17 °C on the compounds below, because the heat of vaporization is larger at the lower
+ * temperature. So the value is fitted (scripts/kb/calibrate-bp-estimate.mjs) on the 15 compounds
+ * whose HSDB records give the boiling point at both 760 mmHg and 1 to 300 mmHg (36 pairs): the median
+ * of each compound's ΔS/R is 12.69 (105.5 J/(mol·K)). Left out of the fit one compound at a time, it
+ * predicts their boiling points with a median error of −1 °C and a mean absolute error of 10 °C
+ * (Trouton: +17 °C and 24 °C); the worst, 52 °C, is a compound that hydrogen-bonds (4-aminophenol).
  */
-const TROUTON = 88 / 8.314;
+export const BP_ENTROPY = 12.7;
 /** What an estimated boiling point's note says about it (after the measurement, never cut). */
-export const ESTIMATE_NOTE = 'estimated at 1 atm (760 mmHg) with the Clausius–Clapeyron equation and Trouton\'s rule, the assumption a boiling point nomograph is drawn on. It is usually too high, by about 20 °C from 10 mmHg and more from lower pressures or for compounds that hydrogen-bond.';
+export const ESTIMATE_NOTE = 'estimated at 1 atm (760 mmHg) with the Clausius–Clapeyron equation, as a boiling point nomograph does, its one constant fitted to compounds whose boiling points are known at both pressures. Typically within about 10 °C; compounds that hydrogen-bond, or values from very low pressures, can be off by 30 °C or more.';
 
 /**
  * The boiling point at 760 mmHg (°C) estimated from one measured at `mmHg`: the Clausius–Clapeyron
- * equation with Trouton's rule, the assumption a boiling point nomograph is drawn on. With
- * ΔH = ΔS·Tb, ln(760/P) = (ΔS/R)(Tb/T − 1), so Tb = T·(1 + ln(760/P)/(ΔS/R)), in kelvin.
+ * equation with a constant entropy of vaporization (`BP_ENTROPY`). With ΔH = ΔS·Tb,
+ * ln(760/P) = (ΔS/R)(Tb/T − 1), so Tb = T·(1 + ln(760/P)/(ΔS/R)), in kelvin.
  */
 export function boilingAtOneAtm(c: number, mmHg: number): number {
   const t = c + 273.15;
-  return t * (1 + Math.log(760 / mmHg) / TROUTON) - 273.15;
+  return t * (1 + Math.log(760 / mmHg) / BP_ENTROPY) - 273.15;
 }
 
 const num = (s: string): number => Number(s.replace('−', '-').replace(/[\s,]/g, ''));

@@ -1,0 +1,2 @@
+Changed: Knowledge Base: a boiling point estimated at 1 atm from one measured at reduced pressure is now fitted to compounds whose boiling points are known at both pressures, so it is no longer about 17 °C too high (typically within about 10 °C).
+Fixed: Analysis panel and Lab Calculator: a PubChem value written with thousands commas ("2,550 °C") or a tolerance ("326 +/- 4 °C") is read whole, and a gas or vapor density is no longer taken as the liquid's density for mass and volume calculations.

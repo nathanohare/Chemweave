@@ -7,11 +7,12 @@
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
 // sign), though one after an abbreviation's point is ("b.p.78 °C"). Where a range is written
 // ("-42 to -41 °C", "40-42 °C", "0.86-0.88 g/cm3", "10-12 mm Hg") or an uncertainty
-// ("1.2±0.1 g/cm3") its first number is read. (Literal patterns, written out in each: no lookbehind, for old WebKit.)
-const toNum = (s: string) => Number(s.replace('−', '-'));
+// ("1.2±0.1 g/cm3", "326 +/- 4 °C", "-192.7 + or - 2 °C") its first number is read. Thousands are
+// read whole ("2,550 °C"). (Literal patterns, written out in each: no lookbehind, for old WebKit.)
+const toNum = (s: string) => Number(s.replace('−', '-').replace(/,/g, ''));
 
-const TEMPERATURE = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±)\s*[−-]?\d+(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
-const DENSITY = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±)\s*\d+(?:\.\d+)?)?\s*(g\s*\/\s*(?:cu\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m3|m³|cu\s*m))/i;
+const TEMPERATURE = /(?:^|[^\d.,]|[^\d]\.)([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/\s*[−-]|\+\s*or\s*[−-])\s*[−-]?\d+(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
+const DENSITY = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/\s*[−-]|\+\s*or\s*[−-])\s*\d+(?:\.\d+)?)?\s*(g\s*\/\s*(?:cu\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m3|m³|cu\s*m))/i;
 const RELATIVE_DENSITY = /(?:relative density|specific gravity)(?:\s*\([^)]*\))?[^:\d]*:?\s*([−-]?\d+(?:\.\d+)?)/i;
 const PRESSURE = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±)\s*\d+(?:\.\d+)?)?\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i;
 
@@ -28,9 +29,15 @@ export function readTemperature(texts: string[]): number | null {
   return null;
 }
 
-/** A density in g/mL from text such as "0.9819 g/cu cm at 20 °C", "1.05 g/mL", "Relative density (water = 1): 0.98" or "0.98". */
+/**
+ * A density in g/mL from text such as "0.9819 g/cu cm at 20 °C", "1.05 g/mL", "Relative density
+ * (water = 1): 0.98" or "0.98". A gas's or vapor's density ("1.45 (relative gas density)", "(air = 1)",
+ * "0.637 (GAS)") is not one: the Lab Calculator works out a liquid's volume from it.
+ */
 export function readDensity(texts: string[]): number | null {
-  for (const t of texts) {
+  // each part of a text on its own ("0.637 (GAS); 1.434 @ 20 °C (LIQ)": the liquid's)
+  for (const t of texts.flatMap((x) => x.split(';'))) {
+    if (/air\s*=|gas density|vapou?r density|\(\s*gas\b|\bgas\s*:/i.test(t)) continue;
     const unit = DENSITY.exec(t);
     if (unit) { const v = toNum(unit[1]); return /^kg/i.test(unit[2]) ? v / 1000 : v; }
     const rel = RELATIVE_DENSITY.exec(t);
