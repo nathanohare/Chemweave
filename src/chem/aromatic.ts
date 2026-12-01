@@ -2,7 +2,8 @@
 // `circle`, so they draw as single lines round a circle; turning the circle off puts alternating
 // single and double bonds back (a Kekulé structure).
 
-import type { Doc } from '../model';
+import { isMetalAtom, outsideValence, type Doc } from '../model';
+import { labelOverValent } from './labels';
 import { implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import type { Vec } from '../geom';
 
@@ -253,14 +254,23 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false): Set<
     return [...(doc.adj.get(id) ?? [])].some((bid) => !todo.has(bid) && doc.bonds.get(bid)!.order === 2);
   };
   // (strict: only an atom with room for one more bond takes a double bond, so the neutral O of
-  // a ring ether isn't made an oxonium)
+  // a ring ether isn't made an oxonium. A dative or partial bond, and a bond to a metal, take
+  // none of that room, as in Doc.valenceSum: a pyridine N on Pd or giving its pair to BF3 keeps
+  // its double bond. A labelled atom is checked against its label: "O" is still a divalent O.)
   const room = (id: number) => {
+    if (!strict) return true;
     const a = doc.atoms.get(id)!;
-    const max = maxValence(a.z, a.charge);
-    if (!strict || a.label || max === undefined) return true;
+    if (isMetalAtom(a)) return true;
     let used = 0;
-    for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; used += todo.has(bid) ? 1 : b.order === 1.5 ? 1 : b.order; }
-    return used + 1 <= max;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (todo.has(bid)) { used += 1; continue; }
+      if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) continue;
+      used += b.order === 1.5 ? 1 : b.order;
+    }
+    if (a.label) return !!a.group || labelOverValent(a.label, used + 1, a.charge).length === 0;
+    const max = maxValence(a.z, a.charge);
+    return max === undefined || used + 1 <= max;
   };
   const paired = new Map<number, number>();
   const chosen = new Set<number>();
