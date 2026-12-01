@@ -961,7 +961,8 @@ export interface OverValent { atom: number; z: number; used: number; max: number
  * written out (the = of CH=CH2, the # or ≡ of C≡CH) for the bond to the next atom.
  */
 type Item = { tok: Token } | GroupItem | BondItem;
-interface GroupItem { group: Item[]; count: number; charge: string }
+/** `hang`: a group that hangs off the atom before it, whatever free valence its own atoms have (a halogen moved in front of the atom it is on). */
+interface GroupItem { group: Item[]; count: number; charge: string; hang?: boolean }
 interface BondItem { bond: number }
 
 const isH = (it: Item) => 'tok' in it && it.tok.kind === 'el' && it.tok.text === 'H';
@@ -1128,7 +1129,8 @@ class LabelBuilder {
       }
       run = [];
       let n = Math.max(1, t.count);
-      const prev = items[k - 1];
+      const prev = items[k - 1], next = items[k + 1];
+      const oxoNext = !!next && 'tok' in next && next.tok.kind === 'el' && next.tok.text === 'O';
       if (t.kind === 'generic' && /^R\d$/.test(t.text) && !t.rNum && prev && 'tok' in prev && prev.tok.kind === 'el') {
         // NR2, SiR3: R groups counted, not the R2 of a numbered set (OR², CO₂R², SO₂R³; see rNumberDigits)
         n = Number(t.text[1]);
@@ -1176,6 +1178,11 @@ class LabelBuilder {
           if (b >= 0) this.bond(b, last);
           else if (r === 0) this.backbone = last;
         }
+      } else if (oneBond(z) && z !== 1 && n === 1 && b >= 0 && order === 1 && !oneBond(this.g.atoms[b].z) && !oxoNext) {
+        // a single Cl, Br or F makes its one bond and the label goes on from the atom before it
+        // (NClMe, CHClBr, PClPh), unless an O follows, as on the Cl of OClO3 (the oxo branch above)
+        last = this.add(z, { ...extra });
+        this.bond(b, last);
       } else if (z === 1 && n === 1 && b >= 0 && order === 1) {
         // a D or T on the atom before, as H is (CD=CD2: the chain goes on from the C, not the D)
         last = this.add(z, { ...extra });
@@ -1212,7 +1219,7 @@ class LabelBuilder {
     let open = 0, tail = 0;
     for (let i = 0; i < n; i++) { const o = sub.open(i); open += o; if (o > 0) tail = i; }
     // (CH2)3 and (CH2CH2O)n are links in a chain; (OH)2, (CH3)2 and (Ph)3 hang off the atom before
-    const chain = open >= 2 || this.backbone < 0;
+    const chain = !it.hang && (open >= 2 || this.backbone < 0);
     if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();
     for (let r = 0; r < it.count; r++) {
       const off = this.g.atoms.length;
@@ -1374,7 +1381,14 @@ function leadingGroupsFirst(items: Item[]): Item[] | null {
   // (one group before an O, N, S or P still moves it to the front: MeOH and MeNH2 given to a metal
   // give it the O's or N's lone pair, so that atom comes first)
   if (groups < 1 || (groups < 2 && !DONOR_ATOMS.has(atom.tok.text))) return null;
-  return [atom, ...items.slice(0, k), ...items.slice(k + 1)];
+  // (a single Cl, Br or F makes its one bond and ends there: wrapped as a group so that the groups
+  // after it, and the hydrogens, hang off the atom (ClPPh2, ClNH2, ClOH), not off the halogen)
+  const front = items.slice(0, k).map((it): Item => {
+    if (!('tok' in it)) return it;
+    const t = it.tok;
+    return t.kind === 'el' && Math.max(1, t.count) === 1 && !t.charge ? { group: [it], count: 1, charge: '', hang: true } : it;
+  });
+  return [atom, ...front, ...items.slice(k + 1)];
 }
 
 /** Atoms with a lone pair to give, for leadingGroupsFirst. */

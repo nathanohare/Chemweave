@@ -741,10 +741,10 @@ export class SheetQueries {
   /**
    * What refreshing a query with its results `t` would do: a problem to report, or the writing
    * (to run inside an edit) and whether it would cover cells that have something in them. Null
-   * when the query has gone.
+   * when the query has gone. It is worked out for `wb`, the workbook the results were read for,
+   * which may not be the one showing now.
    */
-  private refreshPlan(q: Query, t: QTable): { problem: string } | { label: string; cover: boolean; write: () => string | null } | null {
-    const wb = this.wb;
+  private refreshPlan(wb: Workbook, q: Query, t: QTable): { problem: string } | { label: string; cover: boolean; write: () => string | null } | null {
     const cur = wb.queries.find((x) => x.id === q.id);
     if (!cur) return null;
     const place = queryTable(wb, cur);
@@ -770,24 +770,31 @@ export class SheetQueries {
    * what went wrong (or that the person said no to covering cells), or null when it is done.
    */
   async refresh(q: Query, quiet = false): Promise<string | null> {
+    // (the source takes time to read, and another workbook may be showing when it is back: query
+    // numbers repeat from file to file, so its results must not go into that one)
+    const wb = this.wb;
+    const moved = `${q.name} was not refreshed: another workbook is showing now.`;
     let t: QTable;
     try {
       t = await runQuery(q);
     } catch (e) {
       return `${q.name}: ${(e as Error).message}`;
     }
-    const plan = this.refreshPlan(q, t);
+    if (this.wb !== wb) return moved;
+    const plan = this.refreshPlan(wb, q, t);
     if (!plan) return null;
     if ('problem' in plan) return plan.problem;
     if (plan.cover) {
       if (quiet) return `${q.name}: the new results would cover cells beside the table. Refresh it on its own to replace them.`;
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `${q.name} has grown: its results would cover cells that have something in them. Replace what is there?` });
       if (!ok) return `${q.name} was not refreshed.`;
+      // (the question may have been open while the person went to another workbook)
+      if (this.wb !== wb) return moved;
     }
     const v = this.host.view;
     v.commitEdit();
     let said: string | null = null;
-    this.wb.edit(plan.label, () => { said = plan.write(); }, v.place());
+    wb.edit(plan.label, () => { said = plan.write(); }, v.place());
     v.refresh();
     return said;
   }
@@ -807,7 +814,9 @@ export class SheetQueries {
   async readQueries(): Promise<{ problems: string[]; write: () => string[] }> {
     const problems: string[] = [];
     const read: { q: Query; t: QTable }[] = [];
-    for (const q of this.wb.queries.slice()) {
+    // (the workbook the sources were read for: the writing goes into it, whichever one is showing later)
+    const wb = this.wb;
+    for (const q of wb.queries.slice()) {
       try {
         read.push({ q, t: await runQuery(q) });
       } catch (e) {
@@ -817,7 +826,7 @@ export class SheetQueries {
     const write = (): string[] => {
       const out: string[] = [];
       for (const { q, t } of read) {
-        const plan = this.refreshPlan(q, t);
+        const plan = this.refreshPlan(wb, q, t);
         if (!plan) continue;
         if ('problem' in plan) { out.push(plan.problem); continue; }
         if (plan.cover) { out.push(`${q.name}: the new results would cover cells beside the table. Refresh it on its own to replace them.`); continue; }

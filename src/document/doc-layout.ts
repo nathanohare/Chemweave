@@ -351,6 +351,8 @@ export class DocLayouter {
       part = [];
     };
     for (const r of frame.runs) {
+      // a table or block a markup view leaves out (deleted in No Markup, inserted in Original) is hidden text: no rows, no room
+      if (r.hide) { part.push(r); at += r.text.length; continue; }
       const tb = r.obj !== undefined ? table?.(r.obj) ?? null : null;
       if (tb) {
         // a table: a line for each row, the caret passing over the whole table as its one character

@@ -152,12 +152,14 @@ export function isFormula(word: string): boolean {
  * and of the sign (text/charge-digits.ts reads it, by the IUPAC rule: a sign no letter or digit
  * follows). Empty when there is none (C6H12-based, C6H12-1,2-diol, Fe2(SO4)3 with no sign).
  */
-function chargeAfter(text: string, m: Found): Set<number> {
+function chargeAfter(text: string, m: Found, look: (i: number) => CharLook): Set<number> {
   const sign = text[m.end];
   if (!sign || !/[+\-−]/.test(sign)) return new Set();
   const saved = chargeNote.text;
   const edits = chargeDigitEdits(text.slice(m.start, m.end + 2), () => false, 0, m.end - m.start + 1);
   chargeNote.text = saved;
+  // already written as a charge (C12H₂₅⁻, C6H₁₂⁺: sign raised, digits before it lowered): the digits are the person's own count. Typing lowers every digit but never raises the sign, so a plain sign after lowered digits (SO₄₂-) still gets its Fix
+  if (look(m.end).pos === 'sup' && edits.some((e) => look(e.start + m.start).pos === 'sub')) return new Set();
   return new Set(edits.map((e) => e.start + m.start));
 }
 
@@ -253,7 +255,7 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
   }
   for (const m of formulaMatches(text, leave)) {
     // an ion's charge written after its formula (SO42−, Cr2O72-, B12H122-): the charge's digit and sign are raised, the digits before it are the count (the IUPAC rule of charge-digits.ts); a hyphen a name goes on after (C6H12-based) is no charge
-    const charge = chargeAfter(text, m);
+    const charge = chargeAfter(text, m, look);
     const todo: FixEdit[] = [];
     let fixed = '';
     for (let i = m.start; i < m.end; i++) {
