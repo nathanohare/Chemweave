@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { captionRuns, fieldTexts, newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
 import { parseTextTag, runsFromChemDraw, textSum } from '../src/text/chemdraw-text';
 import { grouped, groupOf, restackedGroup, stackOrder } from '../src/document/arrange';
-import { findIssues, typingFormats } from '../src/text/chemtext';
+import { findIssues } from '../src/text/chemtext';
 import { formulaMatches as siFormulaMatches } from '../src/si/chemtext';
 import { mathText } from '../src/document/math';
 import { DocLayouter } from '../src/document/doc-layout';
@@ -411,13 +411,6 @@ describe('a hyphen after a formula', () => {
       expect(issue.edits.every((e) => e.pos === 'sub'), word).toBe(true);
       expect(issue.end - issue.start, word).toBe(fixed.length);
     }
-  });
-  it('is raised as it is typed, when the word ends after it', () => {
-    const typed = 'Cr2O72- ';
-    // (the digits went down as the hyphen was typed)
-    const look = (i: number) => ({ pos: /\d/.test(typed[i]) ? ('sub' as const) : ('base' as const), italic: false });
-    const edits = typingFormats(typed, 7, look);
-    expect(edits.filter((e) => e.pos === 'sup').map((e) => [e.start, e.end])).toEqual([[5, 6], [6, 7]]);
   });
 });
 

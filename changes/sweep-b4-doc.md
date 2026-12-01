@@ -23,7 +23,7 @@ Fixed: Document: a Word file with a very large list start number or protection s
 Fixed: Document: an embedded file saved in its program after the object changed no longer overwrites the object's newer file.
 Fixed: Document: pasting a cross-reference from another document no longer points it at an unrelated caption or compound number here.
 Fixed: Copy and paste: opening a ChemDraw file with unreadable Chemweave text data no longer stops the import.
-Fixed: Document: a hyphen after a formula is a charge only at the end of the word, so C6H12-based is not turned into an ion, and B12H122- is read as B12H12 with a 2- charge; charges are raised as you type them too.
+Fixed: Document: a hyphen after a formula is a charge only at the end of the word, so C6H12-based is not turned into an ion, and B12H122- is read as B12H12 with a 2- charge. (Typing still lowers every digit; Raise Charge Digits raises a charge.)
 Fixed: Document: the U2OS cell line, UV lamps and wavelengths (UV254) and Ho2C are no longer taken for formulas, and the Supporting Information engine knows the same elements as the Document.
 Fixed: Document: when two quick saves of an embedded file finish out of order, the one saved last is the one kept.
 Fixed: Document: No Markup also leaves out deleted floating figures and deleted footnotes when counting room and numbering notes.

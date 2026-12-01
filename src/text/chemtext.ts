@@ -308,12 +308,6 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
   }
   for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
-  // an ion's charge after a formula of this word (Cr2O72- then a space): raised, as the check reads it
-  for (const m of formulaMatches(upto, leave)) {
-    if (m.start < wordStart || m.end + 1 !== end) continue;
-    const charge = chargeAfter(upto, m);
-    for (const i of charge) if (look(i).pos !== 'sup') out.push({ start: i, end: i + 1, pos: 'sup' });
-  }
   // a nucleus in this word ("13C{1H}"), or just before an "NMR" typed now ("1H NMR")
   for (const m of text.slice(0, end + 1).matchAll(NUCLEUS)) {
     const nucEnd = m.index! + m[0].length;
