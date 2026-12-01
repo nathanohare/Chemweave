@@ -265,6 +265,94 @@ export function isMetalAtom(a: Atom | undefined): boolean {
 }
 
 /**
+ * Which ring N (or P) atoms drawn between two aromatic (1½) bonds carry an H, for the aromatic
+ * ring system holding `start`: true for each such N that has one (pyrrole's, indole's N1, one
+ * N of purine), false for one that doesn't (pyridine's, the N3 of imidazole). It is a Kekulé
+ * structure for the system: every neutral carbon, N⁺ or O⁺ takes one double bond among its
+ * aromatic bonds, an N with a third bond (N-methylpyrrole) or a ring O or S takes none, and an
+ * N with only its two ring bonds either takes one (pyridine-type) or has an H instead
+ * (pyrrole-type), as few having an H as the system allows. Where tautomers make that a choice
+ * (imidazole, pyrazole, triazoles, tetrazole, purine), the H goes on the N drawn first (lowest
+ * id); an N with a dative bond or a bond to a metal keeps its pair for that and takes the double
+ * bond where it can, as does one labeled "N" by hand; one labeled "NH" has its H. Only the
+ * unlabeled N and P are in the result.
+ * A system with no such structure (an odd number of carbons) gives none an H, as before.
+ */
+function ringNH(doc: Doc, start: number): Map<number, boolean> {
+  const out = new Map<number, boolean>();
+  // the system: atoms joined by counted 1½ bonds between non-metals
+  const ring = (bid: number) => {
+    const b = doc.bonds.get(bid)!;
+    return b.order === 1.5 && !outsideValence(b) && !isMetalAtom(doc.atoms.get(b.a1)) && !isMetalAtom(doc.atoms.get(b.a2));
+  };
+  const atoms = [start];
+  const seen = new Set(atoms);
+  for (let k = 0; k < atoms.length; k++) for (const bid of doc.adj.get(atoms[k]) ?? []) {
+    if (!ring(bid)) continue;
+    const b = doc.bonds.get(bid)!;
+    const o = b.a1 === atoms[k] ? b.a2 : b.a1;
+    if (!seen.has(o)) { seen.add(o); atoms.push(o); }
+  }
+  // what each atom takes: 'must' one double bond, 'none', or a number, the cost of going without
+  const kind = new Map<number, 'must' | 'none' | number>();
+  const candidates: number[] = [];
+  for (const id of atoms) {
+    const a = doc.atoms.get(id)!;
+    let k = 0, other = 0, extra = false;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (ring(bid)) k++;
+      else if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) extra = true;
+      else other += b.order;
+    }
+    let what: 'must' | 'none' | number = 0;
+    // (a label written by hand stands: an NH or a drawn H has its H, a bare "N" its double bond)
+    if (a.label) what = a.label === SYMBOLS[a.z] ? 3 : 'none';
+    else if (a.radical) what = 0;
+    else if (a.z === 6) what = !a.charge && 4 - other - k >= 1 ? 'must' : 'none';
+    else if (a.z === 7 || a.z === 15) {
+      if (a.charge > 0) what = 4 - other - k >= 1 ? 'must' : 'none';
+      else if (a.charge < 0) what = 'none';
+      else if (k === 2 && other === 0) { what = extra ? 2 : 1; if (!extra) candidates.push(id); }
+      else what = 3 - other - k >= 1 ? 0 : 'none';
+    } else if (AROMATIC_CHALCOGENS.has(a.z)) what = a.charge > 0 && 3 - other - k >= 1 ? 'must' : 'none';
+    else if (a.z === 5) what = 'none';
+    kind.set(id, what);
+  }
+  if (!candidates.length) return out;
+  // (ties go to the N drawn first: a slightly lower cost for going without the lower the id)
+  candidates.sort((x, y) => x - y);
+  const cost = new Map<number, number>();
+  for (const id of atoms) { const w = kind.get(id)!; if (typeof w === 'number') cost.set(id, w); }
+  candidates.forEach((id, r) => cost.set(id, 1 - 2 ** -(r + 2)));
+  for (const id of atoms) { const w = kind.get(id); if (w === 2) cost.set(id, 2 - 2 ** -(candidates.length + 2)); }
+  const order = atoms.filter((id) => kind.get(id) !== 'none');
+  const pos = new Map(order.map((id, i) => [id, i]));
+  const partners = order.map((id) => (doc.adj.get(id) ?? []).filter(ring).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; }).filter((o) => pos.has(o)));
+  const matched = new Set<number>();
+  const without = new Set<number>();
+  let best = Infinity, bestWithout: Set<number> | null = null, steps = 0;
+  const solve = (i: number, spent: number): void => {
+    if (++steps > 50000 || spent >= best - 1e-12) return;
+    if (i === order.length) { best = spent; bestWithout = new Set(without); return; }
+    const id = order[i];
+    if (matched.has(id)) { solve(i + 1, spent); return; }
+    for (const o of partners[i]) {
+      if (matched.has(o) || pos.get(o)! < i) continue;
+      matched.add(id); matched.add(o);
+      solve(i + 1, spent);
+      matched.delete(id); matched.delete(o);
+    }
+    const w = kind.get(id);
+    if (w !== 'must') { without.add(id); solve(i + 1, spent + cost.get(id)!); without.delete(id); }
+  };
+  solve(0, 0);
+  const found = bestWithout as Set<number> | null;
+  for (const id of candidates) out.set(id, !!found?.has(id));
+  return out;
+}
+
+/**
  * Does a label stand for a metal? A label read as a group is one when the atom it is bonded by is
  * a metal (PdCl2, SnBu3, Ti(OiPr)3), or when the metal written first is in it (L2PdCl2, Cs2CO3,
  * LiNMe2); not when its text only starts like one: PtBu2 is a P with two tert-butyls, NiPr2 an N
@@ -2000,6 +2088,7 @@ export class Doc {
   restoreVersion(version: number): void {
     this.version = version;
     this.boundsMemo = null;
+    this.nhMemo = null;
   }
 
   /** Give up the step being made: what it changed goes back as it was, with nothing to undo or redo. */
@@ -2790,12 +2879,29 @@ export class Doc {
     // S⁺) is one of the ring's double bonds, as for carbon. One with a single 1.5 bond is a
     // delocalized carboxylate or nitro O, not in a ring: that bond counts in full (no OH).
     if (a && aromatic === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) own -= 1;
+    // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
+    // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
+    else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
       const room = metalBondRoom(a.z, own, a.charge, rad);
       if (room !== undefined) toMetal = Math.min(toMetal, room);
     }
     return own + toMetal + rad;
   }
+
+  /** Does this ring N carry an H (see ringNH)? Worked out once per ring system for each version of the drawing. */
+  private hasRingNH(atomId: number): boolean {
+    if (this.nhMemo?.version !== this.version) this.nhMemo = { version: this.version, nh: new Map() };
+    const memo = this.nhMemo.nh;
+    if (!memo.has(atomId)) {
+      const found = ringNH(this, atomId);
+      memo.set(atomId, false);
+      for (const [id, h] of found) memo.set(id, h);
+    }
+    return memo.get(atomId)!;
+  }
+
+  private nhMemo: { version: number; nh: Map<number, boolean> } | null = null;
 
   bondOrderSum(atomId: number): number {
     let s = 0;

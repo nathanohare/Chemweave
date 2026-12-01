@@ -1222,9 +1222,12 @@ class LabelBuilder {
           if (b >= 0) this.bond(b, last);
           else if (r === 0) this.backbone = last;
         }
-      } else if (oneBond(z) && z !== 1 && n === 1 && b >= 0 && order === 1 && !oneBond(this.g.atoms[b].z) && !(oxoNext && this.g.atoms[b].z === 8) && !twiceNext) {
+      } else if (oneBond(z) && z !== 1 && n === 1 && b >= 0 && order === 1 && !oneBond(this.g.atoms[b].z) && !(oxoNext && this.g.atoms[b].z === 8) && !twiceNext
+        && !(more && this.open(b) - 1 < ligandBonds(next) && hypervalentNext(z, next))) {
         // a single Cl, Br or F makes its one bond and the label goes on from the atom before it
-        // (NClMe, CHClBr, CH2ClOH, PClPh), unless an O follows an O, as on the Cl of OClO3 (the oxo branch above)
+        // (NClMe, CHClBr, CHBrCl2, CH2ClOH, PClPh), unless an O follows an O, as on the Cl of OClO3
+        // (the oxo branch above), or the atom before has no room left for what follows: then the
+        // halogen is a hypervalent centre and takes it (PhICl2, PhIO2, PhI(OAc)2, OCl=O)
         last = this.add(z, { ...extra });
         this.bond(b, last);
       } else if (z === 1 && n === 1 && b >= 0 && order === 1) {
@@ -1311,6 +1314,26 @@ function terminal(it: Item): boolean {
  * Elements that make one bond in a label: H and the halogens (whose highest valence is 7, as in
  * IF7, though in CCl3 or SiCl3 each makes one), and anything whose highest valence is 1.
  */
+/** Bonds what comes next in a label makes to the atom before it: Cl2 two, (OAc)2 two, =O two, O or Me one, H none. */
+function ligandBonds(it: Item | undefined): number {
+  if (!it) return 0;
+  if (isBond(it)) return it.bond;
+  if ('group' in it) return Math.max(1, it.count);
+  if (it.tok.kind === 'el' && it.tok.text === 'H') return 0;
+  return Math.max(1, it.tok.count);
+}
+
+/**
+ * Can what follows a single halogen be its own ligands (a hypervalent halogen)? Any group or atom
+ * after an iodine (PhICl2, PhI(OAc)2, PhIO); after a Cl or Br, only a written double bond or two or
+ * more O (OCl=O, ClO2), as an OH after one is the atom before's (CH2ClOH). Never after an F.
+ */
+function hypervalentNext(z: number, it: Item | undefined): boolean {
+  if (!it || z === 9) return false;
+  if (z === 53) return !('tok' in it && it.tok.kind === 'el' && it.tok.text === 'H');
+  return isBond(it) || ('tok' in it && it.tok.kind === 'el' && it.tok.text === 'O' && it.tok.count > 1);
+}
+
 function oneBond(z: number): boolean {
   return z === 1 || z === 9 || z === 17 || z === 35 || z === 53 || z === 85 || (maxValence(z) ?? 2) <= 1;
 }
@@ -1363,6 +1386,11 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
   if (!units || units.length < 2) return null;
   const first = units[0][0];
   const el = (u: Item[] | undefined, sym: string, count = 1) => !!u && u.length === 1 && 'tok' in u[0] && u[0].tok.kind === 'el' && u[0].tok.text === sym && u[0].tok.count <= count && !u[0].tok.charge;
+  // ICl2, IF2, I(OAc)2, IO2, ClO2 written forwards: a hypervalent halogen joined by itself, its
+  // ligands after it (not BrCH2, read from the CH2)
+  const second = units[1][0];
+  if (units[0].length === 1 && ['Cl', 'Br', 'I'].some((x) => el(units[0], x)) && units[1].length === 1
+    && ('group' in second || ('tok' in second && second.tok.kind === 'el' && (oneBond(elementNumber(second.tok.text) ?? 0) && second.tok.text !== 'H' || (second.tok.text === 'O' && second.tok.count > 1))))) return null;
   // O2C and S2 written first: a carboxyl or the like read from its C (O2C, O2CH). With more after
   // the C or S (O2CMe, O2CPh, O2SMe) it is an ester's O written forwards, –O–C(=O)Me: one O
   // joins, the other is the C's oxo.
@@ -1425,6 +1453,9 @@ function leadingGroupsFirst(items: Item[]): Item[] | null {
   // (one group before an O, N, S or P still moves it to the front: MeOH and MeNH2 given to a metal
   // give it the O's or N's lone pair, so that atom comes first)
   if (groups < 1 || (groups < 2 && !DONOR_ATOMS.has(atom.tok.text))) return null;
+  // (PhIO is iodosylbenzene, PhI=O: an I after a group holds what follows it, not PhOI)
+  const last = items[k - 1];
+  if (k >= 2 && 'tok' in last && last.tok.kind === 'el' && last.tok.text === 'I' && last.tok.count <= 1 && !last.tok.charge) return null;
   // (a single Cl, Br or F makes its one bond and ends there: wrapped as a group so that the groups
   // after it, and the hydrogens, hang off the atom (ClPPh2, ClNH2, ClOH), not off the halogen)
   const front = items.slice(0, k).map((it): Item => {
