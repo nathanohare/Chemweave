@@ -17,5 +17,4 @@ Fixed: Canvas: a catalytic cycle whose steps branch and join many times no longe
 Fixed: Canvas: the Mizoroki–Heck cycle shows the alkylpalladium that gives the linear product, and the Wacker cycle's reoxidation takes the two chlorides it needs.
 Fixed: Spreadsheet: a Hammett core whose marked positions are on a saturated ring is refused, and one that fits a structure two ways with different groups says so instead of picking one.
 Fixed: Canvas: Animate Reaction no longer shows bonds made or broken where a ring is drawn in its Kekulé form in one structure and as aromatic (dashed or with a circle) in the next.
-Fixed: Copy and paste: pasting a reaction SMILES with enhanced stereo or other CXSMILES extras now says what was left out, instead of dropping it silently.
 Fixed: Spreadsheet: the Stoichiometry Table reads a reagent typed with real subscripts and superscripts (SO₄²⁻) as that species, and such a text box opened from a CDXML file is read as chemistry by itself rather than set to Chemical by hand.

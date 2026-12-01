@@ -11,7 +11,7 @@ import { Doc, type Arrow } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { applyArrange, planArrange, type Scope } from '../src/chem/scheme-arrange';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
-import { parseRxn, reactionCxLeftOut, rxnBlock } from '../src/chem/reaction-io';
+import { parseRxn, rxnBlock } from '../src/chem/reaction-io';
 import { formatPrefs } from '../src/chem/smart-format';
 
 const all = (): Scope => ({ atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() });
@@ -105,11 +105,6 @@ describe('reactions as text', () => {
     expect(parseRxn(whole)!.agents.length).toBe(1);
     const cut = whole.slice(0, whole.lastIndexOf('$MOL'));
     expect(parseRxn(cut)).toBeNull();
-  });
-  it('names the CXSMILES extras a pasted reaction leaves out (ChemAxon Extended SMILES: &1 and/or groups)', () => {
-    expect(reactionCxLeftOut('C[C@H](N)C(=O)O>>C[C@H](N)C(=O)OC |&1:1,o1:9|')).toEqual(['enhanced stereo (and/or groups)']);
-    expect(reactionCxLeftOut('CCO>>CC=O')).toEqual([]);
-    expect(reactionCxLeftOut('CCO>>CC=O |$R1;;;$|')).toEqual(['other CXSMILES extras']);
   });
 });
 
