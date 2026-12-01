@@ -12,7 +12,6 @@ import { parseMarkup } from './markup';
 import { findSolvent } from './nmr';
 import { fieldDef } from './fields';
 import { markFloat } from './pyjson';
-import { notAfter } from '../regex-behind';
 
 export const PER_PAGE = [1, 2, 4] as const;
 export const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
@@ -198,6 +197,41 @@ export function attachmentDir(c: SiCompound, key: string): string {
   return def?.subdir ?? (key === 'spectra' ? 'spectra' : 'files');
 }
 
+/**
+ * The NMR nuclei a spectrum's file name names, in the order they come ("3a_29Si{1H}.pdf": 29Si;
+ * a nucleus in braces is the one decoupled, not the one seen). A nucleus stands on its own: not
+ * inside a longer number or word, nor in a formula ("C10H15N", "C11H13Cl"). A one-letter element
+ * in small letters at the start is a compound's number ("2h_13C.pdf", "11b_IR.pdf"), and 1H or 2H
+ * followed by a hyphen and a word is a name's indicated hydrogen ("1H-indole", "2H-chromene").
+ * Deuterium needs a capital H, or "NMR" or a brace after it ("2H NMR", "2H{1H}"): "2h" alone is a
+ * compound's number.
+ */
+export function nucleiInFileName(name: string): string[] {
+  const stem = name.replace(/^.*[\\/]/, '').replace(/\.[a-z0-9]{1,5}$/i, '');
+  const low = stem.toLowerCase();
+  const word = /[0-9a-z]/i;
+  const found: { at: number; n: string }[] = [];
+  for (const n of NUCLEI) {
+    const want = n.toLowerCase();
+    for (let i = low.indexOf(want); i >= 0; i = low.indexOf(want, i + 1)) {
+      const before = i > 0 ? stem[i - 1] : '';
+      const rest = stem.slice(i + want.length);
+      if (word.test(before) || before === '{') continue;
+      // ("13CNMR": run on into "NMR"; any other letter or digit after makes it part of something longer)
+      if (word.test(rest.charAt(0)) && !/^nmr/i.test(rest)) continue;
+      const nmr = /^[\s_-]*nmr/i.test(rest) || rest.startsWith('{');
+      const el = stem.slice(i + want.length - n.replace(/^\d+/, '').length, i + want.length);
+      if (!nmr) {
+        if (el.length === 1 && el === el.toLowerCase() && (i === 0 || n === '2H')) continue;
+        if (n === '2H' && i === 0) continue;
+        if ((n === '1H' || n === '2H') && /^-[a-z]/.test(rest)) continue;
+      }
+      found.push({ at: i, n });
+    }
+  }
+  return found.sort((p, q) => p.at - q.at).map((f) => f.n);
+}
+
 const isNucleus = (t: string): boolean => (NUCLEI as readonly string[]).includes(t) || /^\d+[A-Z][a-z]?$/.test(t);
 
 /** The nucleus of an NMR spectrum ("1H"), or null for anything else (HPLC, IR, 2D NMR…). */
@@ -207,9 +241,8 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   if (kind !== 'Other NMR') return null;
   const own = new Set<string>(SPECTRUM_TYPES);
   const others = (NUCLEI as readonly string[]).filter((n) => !own.has(n));
-  const file = String(item.file ?? '');
-  const stem = file.replace(/^.*[\\/]/, '').replace(/\.[^.]*$/, '');
-  for (const n of [...others].sort((a, b) => b.length - a.length)) if (notAfter(new RegExp(`${n}(?![a-z])`), /[0-9A-Za-z]/).test(stem)) return n;
+  const named = nucleiInFileName(String(item.file ?? '')).find((n) => others.includes(n));
+  if (named) return named;
   if (c) {
     const found = [...new Set(listValue(c, 'nmr').map((r) => (r && typeof r === 'object' ? String((r as Json).nucleus ?? '') : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();
     if (found.length === 1) return found[0];
