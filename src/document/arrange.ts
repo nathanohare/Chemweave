@@ -96,6 +96,27 @@ export function restacked(t: DocText, id: number, how: Restack): DocText {
   return withFloats(t, order.map((x, z) => [x, { z }]));
 }
 
+/**
+ * Bring Forward, Send Backward, Bring to Front or Send to Back for a group: its figures move as
+ * one block (keeping the order they have), one place past the nearest figure outside the group.
+ */
+export function restackedGroup(t: DocText, ids: number[], how: Restack): DocText {
+  const order = stackOrder(t);
+  const members = order.filter((id) => ids.includes(id));
+  if (!members.length) return t;
+  const rest = order.filter((id) => !members.includes(id));
+  if (how === 'front') rest.push(...members);
+  else if (how === 'back') rest.unshift(...members);
+  else if (how === 'forward') {
+    const above = order[order.lastIndexOf(members[members.length - 1]) + 1];
+    rest.splice(above === undefined ? rest.length : rest.indexOf(above) + 1, 0, ...members);
+  } else {
+    const below = order[order.indexOf(members[0]) - 1];
+    rest.splice(below === undefined ? 0 : rest.indexOf(below), 0, ...members);
+  }
+  return withFloats(t, rest.map((x, z) => [x, { z }]));
+}
+
 /** The figures grouped with this one (itself included), in the order of the text. */
 export function groupOf(t: Pick<DocText, 'runs' | 'objects'>, id: number): number[] {
   const g = floatOf(t.objects[id])?.group;

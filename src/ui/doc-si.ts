@@ -41,6 +41,8 @@ export interface DocSiHost {
   si(): SiAccess | null;
   /** Show the side panel, where the Linked SI panel is. */
   reveal?(): void;
+  /** Stop typing into the table cell or text box (what was typed stays), before the document is changed under it. */
+  stopBox?(): void;
 }
 
 const short = (s: string, n = 48): string => (s.length > n ? s.slice(0, n - 2).trimEnd() + '…' : s);
@@ -268,6 +270,8 @@ export class DocSiUI {
   useSiValue(x: SiFinding): boolean {
     const f = this.f;
     if (!f) return false;
+    // (a cell being typed into is finished first: its editor holds the cell's text, and would write it back over the SI's value)
+    if (f.box) this.host.stopBox?.();
     const t = useSiValue(f.t, x);
     if (!t) return false;
     f.ed.update(t, 'Use SI value');
@@ -289,7 +293,12 @@ export class DocSiUI {
       'Compounds the manuscript gives values for must be in the SI, with the same yield, ee and dr. Values in sentences are notes only.');
     this.host.focus();
     // (all the values replaced are one step of Undo)
-    if (pick === 'fix') { let n = 0; this.f?.ed.together(() => { for (const x of fixable) if (this.useSiValue(x)) n++; }); this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.`); }
+    if (pick === 'fix') {
+      let n = 0;
+      // (from the last place in a cell to the first, so a value of another length doesn't move the places still to come)
+      const last = [...fixable].sort((a, b) => (a.at?.table ?? 0) - (b.at?.table ?? 0) || (a.at?.row ?? 0) - (b.at?.row ?? 0) || (a.at?.col ?? 0) - (b.at?.col ?? 0) || (b.at?.start ?? 0) - (a.at?.start ?? 0));
+      if (this.f?.box) this.host.stopBox?.();
+      this.f?.ed.together(() => { for (const x of last) if (this.useSiValue(x)) n++; }); this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.`); }
   }
 
   /** The SI field, or compound number linked to an SI compound, under a point (its object id), from the laid-out text. */

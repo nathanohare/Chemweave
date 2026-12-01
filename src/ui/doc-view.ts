@@ -776,7 +776,11 @@ export class DocView {
       if (o) {
         onPageOf(o);
         ctx.fillStyle = SELECTION;
-        for (const r of ov.editing.selection) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+        for (const r of ov.editing.selection) {
+          // (a table's first object is on its first page: each line of a cell's selection is on the page it lies on, as the caret is)
+          if (ov.editing.cell) at(this.pageAt(lay, r.y1));
+          ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+        }
       }
       if (o && !ov.editing.cell) {
         ctx.strokeStyle = OBJECT_FRAME;

@@ -31,7 +31,7 @@ export const HAMMETT_QUANTITIES: { what: HammettWhat; label: string; help: strin
 
 /** What is asked for, from the ways it may be written ("σ", "sigma_p", "σp"…); null when unknown. */
 export function hammettWhat(text: string): HammettWhat | null {
-  const sign = /[+⁺]\s*$/.test(text) ? '+' : /[-−⁻]\s*$/.test(text) && !/[\s_]-\s*$/.test(text) ? '-' : '';
+  const sign = /[+⁺]\s*$/.test(text) ? '+' : /[-−⁻]\s*$/.test(text) ? '-' : '';
   const t = text.trim().replace(/σ/g, 's').replace(/[+⁺\-−⁻]\s*$/, '').replace(/[\s_-]/g, '').toLowerCase();
   if (sign) return t === 's' || t === 'sp' || t === 'sigma' || t === 'sigmap' || t === 'para' ? (sign === '+' ? 'spPlus' : 'spMinus') : null;
   if (t === 's' || t === 'sigma') return 'sigma';
@@ -74,6 +74,8 @@ export function hammettValue(res: HammettResult | CellError, what: HammettWhat, 
     if (what !== 'sigma') key = what;
     else if (s.place === 'meta') key = 'sm';
     else if (s.place === 'para' || orthoSp) key = 'sp';
+    // an ortho position holding no group (H) adds nothing, as σ of H is 0, so it needn't stop the others being added
+    else if (s.row === H_ROW) continue;
     else return ERR.na('Hammett σ is for meta and para groups: an ortho group has none (give "ortho=sp" to use σp)');
     const v = h[key];
     if (v === null || v === undefined) return ERR.na(`The table has no ${HAMMETT_QUANTITIES.find((q) => q.what === key)?.label ?? key} for ${h.group}`);

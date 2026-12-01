@@ -545,9 +545,18 @@ export function niceTicks(lo: number, hi: number, want = 5, step?: number): { mi
 
 /** Ticks for a log axis: the powers of ten covering the range. */
 export function logTicks(lo: number, hi: number): { min: number; max: number; ticks: number[] } {
-  const a = Math.floor(Math.log10(Math.max(lo, 1e-300))), b = Math.ceil(Math.log10(Math.max(hi, 1e-300)));
+  // (a cell can hold Infinity: the range is that of the numbers there are, so an end that is not a number takes the other's value)
+  const ok = (x: number) => Number.isFinite(x) && x > 0;
+  if (!ok(hi)) hi = ok(lo) ? lo : 10;
+  if (!ok(lo)) lo = hi;
+  const a = Math.floor(Math.log10(Math.max(lo, 1e-300))), b = Math.ceil(Math.log10(hi));
+  // a very wide range (1e-300 to 1e300) is labeled at every few powers, not at hundreds of them
+  const step = Math.max(1, Math.ceil((Math.max(b, a + 1) - a) / 30));
   const ticks: number[] = [];
-  for (let e = a; e <= Math.max(b, a + 1); e++) ticks.push(Math.pow(10, e));
+  for (let e = a; e < Math.max(b, a + 1) + step; e += step) {
+    ticks.push(Math.pow(10, Math.min(e, 308)));
+    if (e >= Math.max(b, a + 1)) break;
+  }
   return { min: ticks[0], max: ticks[ticks.length - 1], ticks };
 }
 

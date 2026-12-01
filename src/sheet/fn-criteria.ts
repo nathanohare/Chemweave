@@ -3,7 +3,7 @@
 // matching (* ? and ~) shared with the lookups and SEARCH.
 
 import { Arg, Block, FnDef, asBlock, at, isBlock, scalar } from './args';
-import { CellError, ERR, Value, compareValues, isError, readTyped, sigFigs15 } from './values';
+import { CellError, ERR, EXCEL_ERRORS, Value, compareValues, isError, readTyped, sigFigs15 } from './values';
 import { MAX_COLS, MAX_ROWS } from './refs';
 
 /** A pattern with Excel's wildcards: * any run of characters, ? any one, ~ before either (or ~) takes it as itself. */
@@ -64,7 +64,8 @@ export function criterion(c: Value): (v: Value) => boolean {
     if (op === '' || op === '=' || op === '<>') return negate((v) => v === b);
     return (v) => typeof v === 'boolean' && compares(op, compareValues(v, b));
   }
-  if (/^#/.test(operand)) {
+  // only an error's own code ("#N/A") asks for errors; other text starting with # ("#101") is ordinary text
+  if (EXCEL_ERRORS.includes(up) || up === '#CIRC!' || up === '#BUSY!') {
     if (op === '' || op === '=' || op === '<>') return negate((v) => isError(v) && v.code === up);
   }
   if (op === '' || op === '=' || op === '<>') {

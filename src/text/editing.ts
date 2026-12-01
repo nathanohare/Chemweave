@@ -601,6 +601,12 @@ export class TextEditing {
     this.commit(kind, { ...this.t, paras }, this.anchor, this.focus);
   }
 
+  /** Change each of the paragraphs from `first` to `last` by its own patch, in one change (one relayout, one step to undo). */
+  setEachPara(first: number, last: number, patch: (p: ParaStyle, i: number) => Partial<ParaStyle>, kind: string | null): void {
+    const paras = fitParas(this.t.paras, paraCount(this.text)).map((p, i) => (i < first || i > last ? p : cleanPara({ ...p, ...patch(p, i) })));
+    this.commit(kind, { ...this.t, paras }, this.anchor, this.focus);
+  }
+
   /**
    * Line up the selected paragraphs. When that is all of them, the whole text is lined up that
    * way (which is also what ChemDraw can show); otherwise just those paragraphs.

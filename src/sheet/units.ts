@@ -52,10 +52,13 @@ export function unitOfFormat(code: string | undefined): Unit | null {
 
 /** A number typed with a unit after it ("-78 °C", "5 mol%", "1.2 equiv"): its value and format. */
 export function readWithUnit(s: string): { value: number; format: string } | null {
-  const m = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))\s*(\S.*)$/.exec(s);
+  const m = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))(\s*)(\S.*)$/.exec(s);
   if (!m) return null;
-  const u = UNITS.find((x) => x.typed.test(m[2].trim()));
+  const u = UNITS.find((x) => x.typed.test(m[3].trim()));
   if (!u) return null;
+  // a bare C or h glued to an unsigned number (13C, 1H, 3h, 25C) is more likely a nucleus label or a compound code
+  // than a temperature or a time: those need a space (25 C, 3 h), or the degree sign (25°C); a signed -78C is a temperature
+  if (!m[2] && !/^[+\-−]/.test(m[1]) && ((u.unit === '°C' && m[3] === 'C') || (u.unit === 'h' && /^h$/i.test(m[3])))) return null;
   const num = m[1].replace('−', '-');
   const decimals = num.includes('.') ? num.split('.')[1].length : 0;
   return { value: Number(num), format: unitFormat(u, decimals) };

@@ -23,7 +23,7 @@ import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocEntries, tocLevelStyle, tocLines, tofEntries, type TocEntry } from './toc';
 import { EMPTY_INDEX, emptyToa, indexItems, listLines, toaItems, type ListItem } from './index-toa';
-import { ALL_MARKUP, authorColours, changesIn, hasChanges, showChanges, type ReviewView } from './revisions';
+import { ALL_MARKUP, authorColours, changesIn, goneInView, hasChanges, showChanges, type ReviewView } from './revisions';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
 import { borderRoom, paraFrames, type ParaFrame, type ParaSpan } from './para-borders';
@@ -487,7 +487,7 @@ export class DocLayouter {
     const n = paraCount(text);
     const paras = laidParas(fitParas(t.paras, n));
     const markers = listMarkers(paras);
-    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount);
+    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, hasChanges(t.runs) ? (r) => goneInView(r, this.review) : undefined);
     const hyph = hyphenation(t.hyphen);
     const paraRuns = splitParagraphs(t.runs);
     const marks = paragraphMarks(t.runs);
@@ -741,7 +741,7 @@ export class DocLayouter {
     const lineFeet = (l: LaidLine): number[] => {
       if (only?.notesAtEnd) return [];
       const out: number[] = [];
-      for (const g of l.pieces) { const o = g.obj !== undefined ? t.objects[g.obj] : undefined; if (o?.kind === 'note' && !o.end && !out.includes(g.obj!)) out.push(g.obj!); }
+      for (const g of l.pieces) { const o = g.obj !== undefined && !g.hidden ? t.objects[g.obj] : undefined; if (o?.kind === 'note' && !o.end && !out.includes(g.obj!)) out.push(g.obj!); }
       return out;
     };
     const putNote = (id: number, x: number, y: number, w: number, line: number) => {
@@ -858,7 +858,7 @@ export class DocLayouter {
       for (const r of paraRuns[p] ?? []) {
         const fl = r.obj !== undefined ? floatOf(t.objects[r.obj]) : undefined;
         const s = r.obj !== undefined ? sizes.get(r.obj) : undefined;
-        if (!fl || !s || fl.hidden || fl.yFrom || (fl.wrap !== 'topBottom' && fl.wrap !== 'square')) continue;
+        if (!fl || !s || fl.hidden || goneInView(r, this.review) || fl.yFrom || (fl.wrap !== 'topBottom' && fl.wrap !== 'square')) continue;
         const [, et, , eb] = extentOf(r.obj!);
         most = Math.max(most, fl.y + s.h + et + eb);
       }
@@ -955,7 +955,8 @@ export class DocLayouter {
           const fl = r.obj !== undefined ? floatOf(t.objects[r.obj]) : undefined;
           const s = r.obj !== undefined ? sizes.get(r.obj) : undefined;
           // (hidden in the Selection Pane: not on the page, and the text doesn't go round it)
-          if (!fl || !s || fl.hidden) continue;
+          // (and a figure in text the markup view leaves out, as deleted text in No Markup, is not on the page either)
+          if (!fl || !s || fl.hidden || goneInView(r, this.review)) continue;
           const [el, et, er, eb] = extentOf(r.obj!);
           const bw = s.w + el + er, bh = s.h + et + eb;
           // (lined up in the margins or on the page whatever its width, as Word's Alignment, else at x)
@@ -990,11 +991,13 @@ export class DocLayouter {
       let i = 0;
       let onPage = 0;
       while (i < pl.length) {
-        const ft = lineFeet(pl[i]);
+        let ft = lineFeet(pl[i]);
         if (hasContent && cursor + hs[i] > textH - footArea(ft) + 0.01) {
           // its last line isn't left alone at the top of the next page either
           if (pl.length - i === 1 && onPage >= 3) {
             i--;
+            // (the line taken back to the next page brings its own footnotes)
+            ft = lineFeet(pl[i]);
             lines.pop();
             while (objects.length && objects[objects.length - 1].line === lines.length && !objects[objects.length - 1].wrap) objects.pop();
             feet = feet.filter((f) => f.line !== lines.length);
@@ -1011,7 +1014,7 @@ export class DocLayouter {
         for (const id of ft) feet.push({ id, line: lines.length - 1 });
         for (const g of placed.pieces) {
           const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-          if (s && !fields.has(g.obj!) && !floating(g.obj!)) objects.push({ id: g.obj!, page: pageIdx, x: g.x + extentOf(g.obj!)[0], y: placed.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: lines.length - 1 });
+          if (s && !g.hidden && !fields.has(g.obj!) && !floating(g.obj!)) objects.push({ id: g.obj!, page: pageIdx, x: g.x + extentOf(g.obj!)[0], y: placed.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: lines.length - 1 });
         }
         cursor += hs[i];
         hasContent = true;
@@ -1063,7 +1066,8 @@ export class DocLayouter {
         const ox = x + tb.xs[c] + m.left, oy = top + m.top + tb.drop[r][c] - cl.box.y1;
         for (const cline of cl.lines) for (const g of cline.pieces) {
           const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-          if (s && !fields.has(g.obj!)) objects.push({ id: g.obj!, page, x: ox + g.x + extentOf(g.obj!)[0], y: oy + cline.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line });
+          // (not a figure in text the markup view leaves out, as in the body)
+          if (s && !g.hidden && !fields.has(g.obj!)) objects.push({ id: g.obj!, page, x: ox + g.x + extentOf(g.obj!)[0], y: oy + cline.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line });
         }
       });
     };
@@ -1188,7 +1192,7 @@ export class DocLayouter {
         const picsIn = (lay: TextLayout, dx: number, dy: number) => {
           for (const l of lay.lines) for (const g of l.pieces) {
             const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-            if (!s || t.objects[g.obj!]?.kind === 'field') continue;
+            if (!s || g.hidden || t.objects[g.obj!]?.kind === 'field') continue;
             placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h, w: s.w, h: s.h, line: -1 });
           }
         };
