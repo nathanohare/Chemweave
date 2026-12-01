@@ -499,25 +499,30 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       drawBrackets();
       redraw();
     });
-    // energies from files follow the axis: free energies for ΔG, enthalpies for ΔH, electronic energies for E
-    $<HTMLSelectElement>('select[name=quantity]').addEventListener('change', () => {
+    // energies from files follow the axis: free energies for ΔG, enthalpies for ΔH, electronic
+    // energies for E. As on import, one kind for every pathway: when a file lacks the kind chosen,
+    // no pathway changes over and the axis stays as it was (energies typed over a file's go with
+    // the axis as typed)
+    const quantitySel = $<HTMLSelectElement>('select[name=quantity]');
+    let quantityWas = quantitySel.value;
+    quantitySel.addEventListener('change', () => {
       read();
-      const kind = energyKind($<HTMLSelectElement>('select[name=quantity]').value);
+      const kind = energyKind(quantitySel.value);
       const note = $<HTMLParagraphElement>('.energy-import-note');
-      const missing = new Set<string>();
-      paths.forEach((_, j) => {
-        // (an energy typed over a file's has no energy of the file's left on it: it stays as typed)
-        const cells = rows.map((r) => r[j]).filter((c) => c?.ehs && c.eh !== undefined);
-        if (!cells.length) return;
-        if (cells.some((c) => c.ehs![kind] === undefined)) { for (const c of cells) if (c.ehs![kind] === undefined) missing.add(c.label || '?'); return; }
-        for (const c of cells) c.eh = c.ehs![kind];
-      });
+      // (an energy typed over a file's has no energy of the file's left on it: it stays as typed)
+      const cells = rows.flatMap((r) => paths.map((_, j) => r[j])).filter((c) => c?.ehs && c.eh !== undefined);
+      const missing = new Set(cells.filter((c) => c.ehs![kind] === undefined).map((c) => c.label || '?'));
+      if (missing.size) {
+        const wanted = quantitySel.value;
+        quantitySel.value = quantityWas;
+        note.hidden = false;
+        note.textContent = `${kind === 'G' ? 'No free energy' : kind === 'H' ? 'No enthalpy' : 'No electronic energy'} in the file for ${[...missing].join(', ')} (it needs a frequency job): the axis stays ${quantityWas} and the energies are unchanged, rather than show ${wanted} for some energies and not others.`;
+        return;
+      }
+      for (const c of cells) c.eh = c.ehs![kind];
+      quantityWas = quantitySel.value;
       relative();
       draw();
-      if (missing.size) {
-        note.hidden = false;
-        note.textContent = `${kind === 'G' ? 'No free energy' : kind === 'H' ? 'No enthalpy' : 'No electronic energy'} in the file for ${[...missing].join(', ')} (it needs a frequency job): the energies are unchanged.`;
-      }
       redraw();
     });
 
@@ -667,6 +672,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         for (const c of fromFiles) if (c.ehs![kind] !== undefined) c.eh = c.ehs![kind];
       }
       $<HTMLSelectElement>('select[name=quantity]').value = quantity;
+      quantityWas = quantity;
       relative();
       draw();
       const theory = got.find((r) => r.theory)?.theory ?? '';

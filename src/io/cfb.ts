@@ -108,9 +108,8 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class'): Map<string, Uin
     : chain(e.start, fat, sector)).subarray(0, e.size);
   // the folder tree: each storage's entries hang off its child as a tree of siblings (left and
   // right); a damaged file can point back at an entry already seen, which is read only once
-  if (!root) return out;
-  const seen = new Set<number>([entries.indexOf(root)]);
-  const todo: [number, string][] = [[root.child, '']];
+  const seen = new Set<number>(root ? [entries.indexOf(root)] : []);
+  const todo: [number, string][] = root ? [[root.child, '']] : [];
   while (todo.length) {
     const [i, path] = todo.pop()!;
     if (i >= entries.length || seen.has(i)) continue;
@@ -120,6 +119,8 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class'): Map<string, Uin
     if (e.type === 2 && !out.has(path + e.name)) out.set(path + e.name, stream(e));
     else if (e.type === 1 && want === 'all') todo.push([e.child, `${path}${e.name}/`]);
   }
+  // a tree too damaged to find any stream in (or no root at all): every stream, by name, as listed
+  if (!out.size) for (const e of entries) if (e.type === 2 && !out.has(e.name)) out.set(e.name, stream(e));
   return out;
 }
 

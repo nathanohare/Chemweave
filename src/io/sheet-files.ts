@@ -232,19 +232,20 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle, drawn
 }
 
 /**
- * An SD data item as a cell's typing: the item exactly as written. A plain number stays a number
- * (for sorting and formulas) when it is written the way the number is, as is a plain percentage
- * (85%); anything else the sheet would read differently (a formula, a date, 1.50, 00123, TRUE) is
- * kept as text.
+ * An SD data item as a cell's typing: the item exactly as written. A number stays a number (for
+ * sorting and formulas), however it is written (7.50, 1e-5, .5, +3), as does a plain percentage
+ * (85%); the cell keeps the item as typed, and saving writes it back so (sdfItemText). Anything
+ * the sheet would read as something else (a formula, a date, 00123, TRUE, 1,234) is kept as text.
  */
 function sdfInput(v: string): string {
   const t = readTyped(v);
   if (t.formula === undefined && t.value === v && v[0] !== "'") return v;
-  if (typeof t.value === 'number' && !t.format && String(t.value) === v) return v;
-  // a plain percentage (85%, 12.5%) shows again just as written, so it can stay a number too
-  if (typeof t.value === 'number' && /^-?(?:0|[1-9]\d*)(?:\.\d+)?%$/.test(v)) return v;
+  if (typeof t.value === 'number' && SD_NUMBER.test(v)) return v;
   return `'${v}`;
 }
+
+/** A number in an SD data item that stays a number: no leading zeros (00123 is a code), or a plain percentage. */
+const SD_NUMBER = /^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$|^-?(?:0|[1-9]\d*)(?:\.\d+)?%$/;
 
 /** A molfile (V2000 or V3000) drawn in a style, through the same reader as File > Open (null when it can't be read). */
 export function molblockContents(molblock: string, style: DocStyle, opts: { fromFile?: boolean } = {}): Contents | null {
@@ -268,13 +269,19 @@ function structureColumn(s: Sheet): number {
 }
 
 /**
- * A cell as an SD data item: as it shows, except a number typed in a cell with no number format of
- * its own, which is written in full (General shows 1.23456789012345 as 1.23456789).
+ * A cell as an SD data item: as it shows, except a number typed into the cell and shown in the
+ * format its typing gave it (none, or 1.00E-05 for 1e-5), which is written as typed: 7.50 stays
+ * 7.50, and General's 1.23456789 is written in full. A format chosen for the cell is kept.
  */
 function sdfItemText(s: Sheet, r: number, c: number): string {
   const input = s.cell(r, c)?.input;
   const v = s.values.get(keyOf(r, c));
-  if (input && !input.startsWith('=') && typeof v === 'number' && !s.styleAt(r, c)?.numFmt) return String(v);
+  if (input && typeof v === 'number') {
+    const typed = readTyped(input);
+    const fmt = s.styleAt(r, c)?.numFmt;
+    const same = typed.format ? fmt === typed.format : !fmt || fmt === 'General';
+    if (typed.formula === undefined && typed.value === v && same) return input.trim();
+  }
   return cellText(s, r, c);
 }
 
@@ -283,19 +290,23 @@ const TITLE = Symbol('title');
 
 /** A sheet as an SD file: a record for each row with a structure, the other columns as data items named by their headers. */
 export function sdfText(s: Sheet, style: DocStyle): string {
-  const col = structureColumn(s);
+  const isHead = (r: number, c: number) => /^structures?$/i.test(s.shownText(r, c).trim());
+  let col = structureColumn(s);
+  // (records with no atoms only: the column headed Structure, as an SD file opens)
+  for (let r = 0; col < 0 && r <= Math.min(s.lastRow, 20); r++) for (let c = 0; col < 0 && c <= s.lastCol; c++) if (isHead(r, c)) col = c;
   if (col < 0) throw new Error('There are no structures in this sheet to save as an SD file.');
-  // the header row: the first row with text and no structure in the structure column
-  // (found upward from the first structure, past blank rows between them)
+  // the header row: the row whose structure column reads "Structure" (as an SD file opens), above
+  // the first structure; else the frozen header row; else the first row with text and no
+  // structure in the structure column (found upward from the first structure, past blank rows)
   let first = 0;
   while (first <= s.lastRow && !s.cell(first, col)?.structure) first++;
-  let headRow = first - 1;
   const hasText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) return true; return false; };
-  // frozen header rows (as an SD file opens) are the header, whatever is under them: a first
-  // record with no atoms has no structure, and must not be taken for the header
+  let headRow = first - 1;
+  while (headRow >= 0 && !isHead(headRow, col)) headRow--;
+  // (a first record with no atoms has no structure, and must not be taken for the header)
   const frozen = s.frozen.rows;
-  if (frozen > 0 && frozen - 1 < first && hasText(frozen - 1)) headRow = frozen - 1;
-  else while (headRow >= 0 && !hasText(headRow)) headRow--;
+  if (headRow < 0 && frozen > 0 && frozen - 1 < first && hasText(frozen - 1)) headRow = frozen - 1;
+  else if (headRow < 0) { headRow = first - 1; while (headRow >= 0 && !hasText(headRow)) headRow--; }
   const names: [number, string][] = [];
   for (let c = 0; c <= s.lastCol; c++) {
     if (c === col) continue;

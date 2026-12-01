@@ -21,6 +21,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { folderPlace, pdfFileName, isAttachmentName } from '../src/library/library-store';
 import { cfbStreams, writeCfb } from '../src/io/cfb';
+import { chemdrawInObject } from '../src/io/ole-object';
 import { readSdf, sdfText, parseSdf } from '../src/io/sheet-files';
 import { syncZotero } from '../src/library/online';
 import { emptyLibrary } from '../src/library/library';
@@ -102,6 +103,41 @@ describe('compound files with folders', () => {
   });
 });
 
+describe('compound files with folders (review)', () => {
+  // a compound file whose entry 1 is a folder (storage) holding entry 2
+  function withFolder(inner: Uint8Array): Uint8Array {
+    const b = writeCfb([['Folder', new Uint8Array(0)], ['Drawing', inner]]);
+    const dv = new DataView(b.buffer);
+    const entry = (i: number) => 512 * (dv.getUint32(0x30, true) + 1) + 128 * i;
+    const FREE = 0xffffffff;
+    const link = (i: number, left: number, right: number, child: number) => {
+      dv.setUint32(entry(i) + 68, left, true);
+      dv.setUint32(entry(i) + 72, right, true);
+      dv.setUint32(entry(i) + 76, child, true);
+    };
+    link(0, FREE, FREE, 1);
+    link(1, FREE, FREE, 2);
+    link(2, FREE, FREE, FREE);
+    b[entry(1) + 66] = 1;
+    dv.setUint32(entry(1) + 120, 0, true);
+    return b;
+  }
+  // the first bytes of a CDX file ("VjCD0100", ChemDraw's published CDX format description)
+  const cdx = new Uint8Array([0x56, 0x6a, 0x43, 0x44, 0x30, 0x31, 0x30, 0x30, 4, 3, 2, 1, 0, 0, 0, 0]);
+
+  it('finds a ChemDraw drawing kept in a folder of the object', () => {
+    expect(chemdrawInObject(withFolder(cdx), 'ChemDraw.Document.6.0')).toEqual(cdx);
+  });
+
+  it('reads every stream by name from a file whose folder tree is damaged', () => {
+    const b = withFolder(new TextEncoder().encode('DATA'));
+    const dv = new DataView(b.buffer);
+    // the root's child points nowhere
+    dv.setUint32(512 * (dv.getUint32(0x30, true) + 1) + 76, 0xffffffff, true);
+    expect(new TextDecoder().decode(cfbStreams(b).get('Drawing'))).toBe('DATA');
+  });
+});
+
 // methane, CH4 (PubChem CID 297: molecular weight 16.04 g/mol), hand-written to the V2000 layout
 const METHANE = `methane\n  test\n\n  1  0  0  0  0  0  0  0  0  0999 V2000
     0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
@@ -118,6 +154,24 @@ describe('SD files through a spreadsheet', () => {
     expect(back.map((r) => r.data)).toEqual([[['ID', 'CPD-1'], ['MW', '0']], [['ID', 'CPD-2'], ['MW', '16.04']]]);
   });
 
+  it('finds the header by its Structure cell: with panes unfrozen, under a title row, or with no structure drawn', () => {
+    const text = `${EMPTY}\n> <ID>\nCPD-1\n\n$$$$\n${METHANE}\n> <ID>\nCPD-2\n\n$$$$\n`;
+    // View > Freeze Panes > Unfreeze Panes: the first record (no atoms) is still a record
+    const { book } = readSdf(text, 'Compounds');
+    book.sheet.setFrozen(0, 0);
+    let back = parseSdf(sdfText(book.sheet, book.drawingStyle));
+    expect(back.map((r) => r.data)).toEqual([[['ID', 'CPD-1']], [['ID', 'CPD-2']]]);
+    // a title row typed above the header (panes unfrozen) is neither the header nor a record
+    book.sheet.insertRows(0, 1);
+    book.sheet.setInput(0, 1, 'Example Lab compounds');
+    book.sheet.setFrozen(0, 0);
+    back = parseSdf(sdfText(book.sheet, book.drawingStyle));
+    expect(back.map((r) => r.data)).toEqual([[['ID', 'CPD-1']], [['ID', 'CPD-2']]]);
+    // records with no atoms only: saved, not refused
+    const only = readSdf(`${EMPTY}\n> <ID>\nCPD-1\n\n$$$$\n`, 'Compounds').book;
+    expect(parseSdf(sdfText(only.sheet, only.drawingStyle)).map((r) => r.data)).toEqual([[['ID', 'CPD-1']]]);
+  });
+
   it('keeps each data item exactly as written, not as the sheet would read it typed', () => {
     const items: [string, string][] = [['Formula', '=1+2'], ['Purity', '1.50'], ['Code', '00123'], ['Ratio', '1.23456789012345'], ['Date', '1/2'], ['Flag', 'TRUE'], ['Note', "'quoted"], ['Yield', '85%'], ['Grouped', '1,234'], ['MW', '16.04']];
     const text = `${METHANE}\n${items.map(([k, v]) => `> <${k}>\n${v}\n`).join('\n')}\n$$$$\n`;
@@ -129,8 +183,27 @@ describe('SD files through a spreadsheet', () => {
     // a number written plainly stays a number, for sorting and formulas
     expect(s.values.get(1 * 16384 + 11)).toBe(16.04);
     expect(s.values.get(1 * 16384 + 9)).toBeCloseTo(0.85, 10);
+    // however it is written (1.50 with its trailing zero too), and the code with leading zeros is text
+    expect(s.values.get(1 * 16384 + 3)).toBe(1.5);
+    expect(s.values.get(1 * 16384 + 4)).toBe('00123');
     const back = parseSdf(sdfText(s, book.drawingStyle));
     expect(back[0].data).toEqual(items);
+  });
+
+  it('keeps numbers written in any form as numbers, and writes each back as written', () => {
+    // molar mass of glucose, C6H12O6: 180.16 g/mol (PubChem CID 5793), written with a trailing zero
+    const items: [string, string][] = [['MW', '180.160'], ['Purity', '7.50'], ['Conc', '1e-5'], ['Eq', '1.0'], ['Part', '.5'], ['Shift', '+3']];
+    const text = `${METHANE}\n${items.map(([k, v]) => `> <${k}>\n${v}\n`).join('\n')}\n$$$$\n`;
+    const { book } = readSdf(text, 'Compounds');
+    const s = book.sheet;
+    book.recalc();
+    expect(items.map((_, i) => s.values.get(1 * 16384 + 2 + i))).toEqual([180.16, 7.5, 1e-5, 1, 0.5, 3]);
+    const back = parseSdf(sdfText(s, book.drawingStyle));
+    expect(back[0].data).toEqual(items);
+    // a value changed is written as the sheet shows it
+    s.setInput(1, 3, '7.6');
+    book.recalc();
+    expect(parseSdf(sdfText(s, book.drawingStyle))[0].data[1]).toEqual(['Purity', '7.6']);
   });
 });
 

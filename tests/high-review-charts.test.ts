@@ -13,10 +13,14 @@
 //
 // Values: 1 kb = 1000 bp (SI prefix kilo-, BIPM SI Brochure, 9th ed., 2019, Table 7); 1 hartree =
 // 627.509474 kcal/mol (CODATA 2018, hartree energy 4.3597447222071e-18 J times the Avogadro
-// constant over 4184 J/kcal); equivalents are the reagent's amount over the limiting reagent's
-// (any textbook, e.g. Zubrick, The Organic Chem Lab Survival Manual, "equivalents"). Energies in the
-// made-up output files are invented for the test.
+// constant over 4184 J/kcal); equivalents are the reagent's amount of substance over the limiting
+// reagent's, a molar ratio (amount of substance n = m/M: IUPAC Green Book, Quantities, Units and
+// Symbols in Physical Chemistry, 3rd ed., 2007, section 2.10; equivalents and the limiting reagent:
+// Harwood, Moody and Percy, Experimental Organic Chemistry, 2nd ed., Blackwell, 1999, on
+// stoichiometry and yield). Energies in the made-up output files are invented for the test.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -30,6 +34,7 @@ import type { PlateData } from '../src/design/plates';
 import { Workbook } from '../src/sheet/workbook';
 import { MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
 import { paintCells } from '../src/format-painter';
+import { flushChartPaneNow } from '../src/ui/chart-pane-hub';
 
 beforeAll(() => {
   const dlg = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
@@ -82,6 +87,27 @@ describe('the chart pane', () => {
     flushChartPane();
     expect(p.now!.chart.kind).toBe('column');
     expect(p.commits).toHaveLength(1);
+  });
+
+  it('Undo on the ribbon with a pane change still waiting takes that change back, and it never comes back', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    pane().querySelector<HTMLButtonElement>('.cpane-kinds [data-kind="line"]')!.click();
+    // within the moment the pane waits: the change is not on the page yet
+    expect(p.commits).toHaveLength(0);
+    // the ribbon's Undo and Redo put the pane's waiting change on the page first (main.ts, read below)
+    flushChartPaneNow();
+    p.b.undo();
+    vi.advanceTimersByTime(1000);
+    flushChartPane();
+    expect(p.now!.chart.kind).toBe('column');
+    expect(p.commits).toHaveLength(1);
+    const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
+    for (const head of ['function undo(): void {', 'function redo(): void {']) {
+      const at = main.indexOf(head);
+      expect(main.slice(at, main.indexOf('\n}\n', at)).split('\n').slice(0, 5).join('\n')).toContain('flushChartPaneNow();');
+    }
   });
 
   it('Copy with a whole column selected copies only the rows in use', async () => {
@@ -159,6 +185,38 @@ describe('the Energy Diagram window', () => {
     expect(out.paths[0].points[1].eh).toBe(-76.38);
     // pathway 2: 0.01 hartree = 6.28 kcal/mol
     expect(out.paths[1].points[1].g).toBeCloseTo(6.28, 2);
+  });
+
+  it('choosing ΔG on the axis when one pathway has no free energies changes no pathway, and the axis stays', async () => {
+    window.requestAnimationFrame = () => 0;
+    // both pathways in electronic energies; only pathway A's files had frequency jobs
+    const editing: EnergyData = {
+      quantity: 'ΔE', unit: 'kcal/mol', style: 'levels', values: true, digits: 2, axis: true, barrier: false, w: 300, h: 180,
+      paths: [
+        { name: 'A', color: '#000000', points: [
+          { label: 'SM', g: 0, eh: -76.40, ehs: { G: -76.39, E: -76.40 } },
+          { label: 'P', g: 12.55, eh: -76.38, ehs: { G: -76.375, E: -76.38 } },
+        ] },
+        { name: 'B', color: '#cc0000', points: [
+          { label: 'x', g: 0, eh: -76.50, ehs: { E: -76.50 } },
+          { label: 'y', g: 6.28, eh: -76.49, ehs: { E: -76.49 } },
+        ] },
+      ],
+    };
+    const got = askEnergy(editing, { w: 300, h: 180 });
+    await new Promise((r) => setTimeout(r, 0));
+    const d = [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].pop()!;
+    const sel = d.querySelector<HTMLSelectElement>('select[name=quantity]')!;
+    sel.value = 'ΔG';
+    fire(sel, 'change');
+    expect(sel.value).toBe('ΔE');
+    expect(d.querySelector('.energy-import-note')!.textContent).toContain('the axis stays ΔE');
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    const out = (await got)!;
+    expect(out.quantity).toBe('ΔE');
+    // pathway A still in electronic energies: (−76.38 − −76.40) hartree × 627.509474 = 12.55 kcal/mol
+    expect(out.paths[0].points[1].eh).toBe(-76.38);
+    expect(out.paths[0].points[1].g).toBeCloseTo(12.55, 2);
   });
 });
 
@@ -281,5 +339,28 @@ describe('Format Painter onto whole columns, rows or the sheet', () => {
     paintCells(s, block, { r1: 0, c1: 2, r2: MAX_ROWS - 1, c2: 2 });
     expect(s.cells.size).toBeLessThan(100);
     expect([0, 1, 2].map((r) => !!s.styleAt(r, 2)?.bold)).toEqual([true, false, true]);
+  });
+
+  it('a block of two looks dragged over a large range that does not run to the end of the sheet paints all of it', () => {
+    const s = book();
+    const block = s.copy({ r1: 0, c1: 0, r2: 1, c2: 0 });
+    // C1:C100000 (100,000 cells, past the 50,000 painted one by one before, under the 2,000,000 cap)
+    paintCells(s, block, { r1: 0, c1: 2, r2: 99_999, c2: 2 });
+    expect([0, 1, 50_000, 50_001, 99_998, 99_999].map((r) => !!s.styleAt(r, 2)?.bold)).toEqual([true, false, true, false, true, false]);
+  });
+
+  it('a whole row painted onto a whole column (or the sheet) is not pasted once for each of a million rows', () => {
+    const s = book();
+    // row 6, italic (a row of one look)
+    s.patchStyle({ r1: 5, c1: 0, r2: 5, c2: MAX_COLS - 1 }, { italic: true });
+    const block = s.copy({ r1: 5, c1: 0, r2: 5, c2: MAX_COLS - 1 });
+    const paste = s.paste.bind(s);
+    let n = 0;
+    vi.spyOn(s, 'paste').mockImplementation((...a: Parameters<typeof paste>) => { if (++n > 100) throw new Error('a paste for every row'); return paste(...a); });
+    paintCells(s, block, { r1: 0, c1: 2, r2: MAX_ROWS - 1, c2: 2 });
+    expect(n).toBeLessThan(100);
+    expect(s.styleAt(1, 1)?.italic).toBe(true);
+    expect(s.styleAt(500_000, 7)?.italic).toBe(true);
+    expect(s.styleAt(MAX_ROWS - 1, MAX_COLS - 1)?.italic).toBe(true);
   });
 });

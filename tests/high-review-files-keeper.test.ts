@@ -95,6 +95,76 @@ describe('a file missing for a while', () => {
   });
 });
 
+describe('a file missing for a while (review)', () => {
+  it('stops an AutoSave let go before the disk check has noticed, instead of making the file again', async () => {
+    const tab = tabOf({ dirty: true });
+    const { keeper } = keeperWith(tab);
+    disk.stamp = null;
+    expect(await keeper.beforeWrite(tab, tab.ref, tab.name, 'autosaved')).toBe('stop');
+    expect(keeper.isPaused(tab)).toBe(true);
+    expect(hasNotice('disk-1')).toBe(true);
+    // saving by hand still recreates it
+    expect(await keeper.beforeWrite(tab, tab.ref, tab.name, 'saved')).toBe('go');
+  });
+
+  it('coming back as it was lifts only its own pause, not one AutoSave failing had set', async () => {
+    const tab = tabOf({ dirty: true });
+    const { keeper } = keeperWith(tab);
+    keeper.autoSaveFailed(tab, 'The disk is full.');
+    disk.stamp = null;
+    await priv(keeper).checkDisk(tab);
+    disk.stamp = { modified: 1, size: 10 };
+    await priv(keeper).checkDisk(tab);
+    expect(keeper.isPaused(tab)).toBe(true);
+  });
+
+  it('an AutoSave already writing when the file went missing leaves AutoSave paused', async () => {
+    const tab = tabOf({ dirty: true });
+    const { keeper } = keeperWith(tab);
+    expect(await keeper.beforeWrite(tab, tab.ref, tab.name, 'autosaved')).toBe('go');
+    keeper.written(tab);
+    disk.stamp = null;
+    await priv(keeper).checkDisk(tab);
+    keeper.saved(tab, new Uint8Array(1), 'autosaved', tab.ref);
+    expect(keeper.isPaused(tab)).toBe(true);
+    expect(hasNotice('disk-1')).toBe(true);
+  });
+});
+
+describe('Reload on a changed-on-disk notice (review)', () => {
+  it('asks again, with the words for discarding, when the tab was changed after the notice came', async () => {
+    const tab = tabOf();
+    const { keeper, opened } = keeperWith(tab);
+    await priv(keeper).changedOnDisk(tab, { modified: 5, size: 20 });
+    tab.dirty = true;
+    button('Reload').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(opened).toEqual([]);
+    expect(button('Reload and Discard Mine')).toBeTruthy();
+    // and then it does as asked
+    button('Reload and Discard Mine').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(opened).toHaveLength(1);
+  });
+
+  it('gives up when the tab is edited while the file is read', async () => {
+    const tab = tabOf();
+    const { keeper, opened } = keeperWith(tab);
+    disk.onRead = () => { tab.dirty = true; };
+    expect(await keeper.reload(tab)).toBe(false);
+    expect(opened).toEqual([]);
+  });
+
+  it('stays up after Open Their Version, to choose once the two are compared', async () => {
+    const tab = tabOf({ dirty: true });
+    const { keeper } = keeperWith(tab);
+    await priv(keeper).changedOnDisk(tab, { modified: 5, size: 20 });
+    button('Open Their Version').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(hasNotice('disk-1')).toBe(true);
+  });
+});
+
 describe('an automatic reload', () => {
   it('gives up when the tab is edited while the file is read', async () => {
     const tab = tabOf();

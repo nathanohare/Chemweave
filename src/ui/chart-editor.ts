@@ -482,8 +482,9 @@ class ChartPane {
     const k = e.key.toLowerCase();
     if (k === 'c' || k === 'x') {
       // (as far as the cells in use go: a whole column, row or sheet is a million rows or more)
+      // (the sheet's own clip: the rows in use reach as far as its data columns go too)
       const S = view.sel.range;
-      const R = { r1: S.r1, c1: S.c1, r2: Math.min(S.r2, sheet.lastRow), c2: Math.min(S.c2, sheet.lastCol) };
+      const R = sheet.clip(S) ?? { r1: S.r1, c1: S.c1, r2: S.r1 - 1, c2: S.c1 - 1 };
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];

@@ -7,22 +7,55 @@ use std::time::Duration;
 /// The largest answer read (a web table or data file, not a download of anything else).
 const MAX_BYTES: usize = 50 * 1024 * 1024;
 
+/// Where an address's user name and password (if any) end and its host begins, where the host
+/// (with its port) ends, and where its path begins, as byte offsets into the text after "://". The
+/// host part ends at the first `/`, `?`, `#` or backslash; a user name and password end at the last
+/// `@` before it. Text that only looks like a host with a password in it (`user:pa?ss@host`,
+/// `user:pa/ss@host`: a colon followed by no port number) is taken to run to the last `@` of the
+/// address, so none of it shows; with no `@` at all, only what comes before the colon is kept.
+fn authority(rest: &str) -> (usize, usize, usize) {
+    let stop = |s: &str| s.find(['/', '?', '#', '\\']).unwrap_or(s.len());
+    let end = stop(rest);
+    let cand = &rest[..end];
+    let port = |s: &str| s.split_once(':').is_none_or(|(_, p)| p.chars().all(|c| c.is_ascii_digit()));
+    let plain = if cand.starts_with('[') { port(cand.rsplit_once(']').map_or("", |(_, p)| p)) } else { port(cand) };
+    let at = if cand.contains('@') { cand.rfind('@') } else if plain { None } else { rest.rfind('@') };
+    match at {
+        Some(at) => {
+            let to = at + 1 + stop(&rest[at + 1..]);
+            (at + 1, to, to)
+        }
+        None if plain => (0, end, end),
+        None => (0, cand.find(':').unwrap_or(end), rest.len()),
+    }
+}
+
 /// An address as said in a message: without its query, fragment or user name and password, which
 /// can hold a key (`?key=...`) that must not be shown or written to a log.
 fn shown_url(url: &str) -> String {
-    let cut = url.find(['?', '#']).unwrap_or(url.len());
-    let url = &url[..cut];
-    match url.find("://") {
-        Some(i) => {
-            let rest = &url[i + 3..];
-            let host_end = rest.find('/').unwrap_or(rest.len());
-            match rest[..host_end].rfind('@') {
-                Some(at) => format!("{}{}", &url[..i + 3], &rest[at + 1..]),
-                None => url.to_string(),
-            }
-        }
-        None => url.to_string(),
-    }
+    let Some(i) = url.find("://") else {
+        return url[..url.find(['?', '#']).unwrap_or(url.len())].to_string();
+    };
+    let rest = &url[i + 3..];
+    let (from, to, path) = authority(rest);
+    let after = &rest[path..];
+    format!("{}{}{}", &url[..i + 3], &rest[from..to], &after[..after.find(['?', '#']).unwrap_or(after.len())])
+}
+
+/// The host of an address (lower case, without its port), or None.
+fn host_of(url: &str) -> Option<String> {
+    let i = url.find("://")?;
+    let rest = &url[i + 3..];
+    let (from, to, _) = authority(rest);
+    let host = &rest[from..to];
+    let host = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or(host) } else { host.split(':').next().unwrap_or(host) };
+    if host.is_empty() { None } else { Some(host.to_ascii_lowercase()) }
+}
+
+/// Whether a redirect from one address to another may be followed when the request carries
+/// headers of the caller's (a key): only to the same host, so the key is never sent elsewhere.
+fn may_follow_keyed(from: &str, to: &str) -> bool {
+    matches!((host_of(from), host_of(to)), (Some(a), Some(b)) if a == b)
 }
 
 /// `headers`: sent with the request (Zotero's API key goes in one, never in the address).
@@ -36,8 +69,26 @@ pub async fn web_get(url: String, headers: Option<std::collections::HashMap<Stri
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
+    // headers of the caller's (Zotero's API key) go only to the host asked: a redirect to another
+    // host is not followed (reqwest takes off only its own sensitive headers, not these)
+    let keyed = headers.as_ref().is_some_and(|h| !h.is_empty());
+    let redirects = if keyed {
+        reqwest::redirect::Policy::custom(|attempt| {
+            let first = attempt.previous().first().map(|u| u.as_str().to_string()).unwrap_or_default();
+            if attempt.previous().len() >= 10 {
+                attempt.error("too many redirects")
+            } else if may_follow_keyed(&first, attempt.url().as_str()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        })
+    } else {
+        reqwest::redirect::Policy::default()
+    };
     let client = reqwest::Client::builder()
         .user_agent(concat!("Chemweave/", env!("CARGO_PKG_VERSION")))
+        .redirect(redirects)
         // (only a transfer that stalls is cut off, however long a big file takes to arrive)
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(30))
@@ -137,6 +188,23 @@ mod tests {
         assert_eq!(shown_url("https://example.org/a#key=SECRET"), "https://example.org/a");
         assert_eq!(shown_url("https://jdoe:SECRET@example.org/data.csv"), "https://example.org/data.csv");
         assert_eq!(shown_url("https://example.org/a@b"), "https://example.org/a@b");
+        // a password with ? or / in it (not allowed there unencoded, but typed so): none of it shows
+        assert_eq!(shown_url("https://jdoe:pa?ss@example.org/x"), "https://example.org/x");
+        assert_eq!(shown_url("https://jdoe:pa/ss@example.org/x"), "https://example.org/x");
+        assert_eq!(shown_url("https://jdoe:pa#ss@example.org/x"), "https://example.org/x");
+        assert!(!shown_url("https://jdoe:pa?ss").contains("pa"));
+        // a port, and an IPv6 address with one, are not taken for a password
+        assert_eq!(shown_url("http://localhost:8080/a?key=SECRET"), "http://localhost:8080/a");
+        assert_eq!(shown_url("http://[::1]:8080/a"), "http://[::1]:8080/a");
+    }
+
+    #[test]
+    fn a_key_is_never_sent_on_to_another_host() {
+        assert!(may_follow_keyed("https://api.zotero.org/users/1/items", "https://api.zotero.org/users/1/items?start=50"));
+        assert!(may_follow_keyed("https://API.zotero.org/a", "https://api.zotero.org:443/b"));
+        assert!(!may_follow_keyed("https://api.zotero.org/a", "https://example.org/b"));
+        assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org@example.org/b"));
+        assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org.example.org/b"));
     }
 
     #[test]
