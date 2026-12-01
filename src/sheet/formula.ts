@@ -196,7 +196,8 @@ export function untokenize(tokens: Token[]): string {
 
 export type Node =
   | { t: 'num'; v: number }
-  | { t: 'str'; v: string }
+  /** Text; `missing` marks an empty argument slot, as in ROUND(A1,), which is worked out as "" but counts as left out (unlike a written ""). */
+  | { t: 'str'; v: string; missing?: true }
   | { t: 'bool'; v: boolean }
   | { t: 'err'; v: string }
   | { t: 'ref'; v: RefToken; i?: number }
@@ -259,8 +260,8 @@ export function parseFormula(text: string): Node {
     const args: Node[] = [];
     if (peek()?.t === ')') { p++; return args; }
     for (;;) {
-      // an empty argument (as in ROUND(A1,)) counts as nothing
-      if (peek()?.t === ',' || peek()?.t === ')') args.push({ t: 'str', v: '' });
+      // an empty argument (as in ROUND(A1,)) counts as nothing; a written "" is text, not a left-out argument
+      if (peek()?.t === ',' || peek()?.t === ')') args.push({ t: 'str', v: '', missing: true });
       else args.push(expr(1));
       const sep = toks[p++];
       if (sep?.t === ')') break;

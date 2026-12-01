@@ -1,0 +1,216 @@
+// Electron counting: an anionic ligand drawn with its charge on the donor atom (cyanide as
+// [C-]≡N) is an X ligand, whether it is bonded to the metal by a dative arrow, a plain bond or as a
+// label. Counted as L, its charge left the metal four oxidation states too low in [Fe(CN)₆]⁴⁻.
+
+import { describe, expect, it } from 'vitest';
+import { Doc } from '../src/model';
+import { countElectrons, typeKey } from '../src/chem/electrons';
+
+type Mode = 'dative' | 'plain' | 'label' | 'label on a plain bond';
+
+/** Fe²⁺ with six cyanides, each drawn [C-]≡N (or as a CN label with charge −1). */
+function ferrocyanide(mode: Mode) {
+  const doc = new Doc();
+  const fe = doc.edit('fe', () => {
+    const fe = doc.addAtom(0, 0, 26, { charge: 2 });
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * 2 * Math.PI;
+      if (mode === 'label' || mode === 'label on a plain bond') {
+        const c = doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 6, { label: 'CN', charge: -1 });
+        if (mode === 'label') doc.addBond(c.id, fe.id, 1, 'dative');
+        else doc.addBond(fe.id, c.id, 1);
+        continue;
+      }
+      const c = doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 6, { charge: -1 });
+      const n = doc.addAtom(40 * Math.cos(ang), 40 * Math.sin(ang), 7);
+      doc.addBond(c.id, n.id, 3);
+      if (mode === 'dative') doc.addBond(c.id, fe.id, 1, 'dative');
+      else doc.addBond(fe.id, c.id, 1);
+    }
+    return fe.id;
+  });
+  return countElectrons(doc, fe)[0];
+}
+
+describe('anionic donors', () => {
+  // [Fe(CN)₆]⁴⁻ (hexacyanoferrate(II)) is Fe(II), d⁶, an 18-electron complex: Miessler, Fischer and
+  // Tarr, Inorganic Chemistry, 5th ed. (Pearson, 2014), section 13.3.1 (CN⁻ counted as a two-electron
+  // anionic donor, X in Green's classification: Green, J. Organomet. Chem. 1995, 500, 127).
+  for (const mode of ['dative', 'plain', 'label', 'label on a plain bond'] as Mode[]) {
+    const how = { dative: 'dative bonds', plain: 'plain bonds', label: 'CN labels on dative bonds', 'label on a plain bond': 'CN labels on plain bonds' }[mode];
+    it(`[Fe(CN)6]4- drawn with ${how} is Fe(II), d6, 18 electrons, [MX6]4-`, () => {
+      const c = ferrocyanide(mode);
+      expect([c.l, c.x, c.charge, c.oxidation, c.dn, c.electrons, c.ionicTotal]).toEqual([0, 6, -4, 2, 6, 18, 18]);
+      expect(c.classification).toBe('[MX₆]⁴⁻');
+      expect(c.ligands[0].auto).toBe('X');
+    });
+  }
+
+  it('CO drawn with formal charges, [C-]≡[O+], stays an L ligand: Cr(CO)6 is Cr(0), 18 electrons', () => {
+    // Cr(CO)₆: Cr(0), d⁶, 18 electrons (Miessler, Fischer and Tarr, 5th ed., section 13.3.1).
+    const doc = new Doc();
+    const cr = doc.edit('cr', () => {
+      const cr = doc.addAtom(0, 0, 24);
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * 2 * Math.PI;
+        const c = doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 6, { charge: -1 });
+        const o = doc.addAtom(40 * Math.cos(ang), 40 * Math.sin(ang), 8, { charge: 1 });
+        doc.addBond(c.id, o.id, 3);
+        doc.addBond(c.id, cr.id, 1, 'dative');
+      }
+      return cr.id;
+    });
+    const c = countElectrons(doc, cr)[0];
+    expect([c.l, c.x, c.oxidation, c.electrons]).toEqual([6, 0, 0, 18]);
+  });
+
+  it('the X worked out for an anionic donor can still be set by hand', () => {
+    const doc = new Doc();
+    const fe = doc.edit('fe', () => {
+      const fe = doc.addAtom(0, 0, 26, { charge: 2 });
+      const c = doc.addAtom(20, 0, 6, { charge: -1 });
+      const n = doc.addAtom(40, 0, 7);
+      doc.addBond(c.id, n.id, 3);
+      doc.addBond(c.id, fe.id, 1, 'dative');
+      return fe.id;
+    });
+    expect(countElectrons(doc, fe)[0].ligands[0].type).toBe('X');
+    doc.edit('set', () => { doc.atoms.get(fe)!.ecount = { types: { [typeKey('C', 'X')]: 'L' } }; });
+    const c = countElectrons(doc, fe)[0];
+    expect([c.ligands[0].type, c.ligands[0].auto, c.l, c.x]).toEqual(['L', 'X', 1, 0]);
+  });
+
+  it('a Cl label with charge -1 on plain bonds is X: [FeCl4]2- is Fe(II), d6, 14 electrons', () => {
+    // [FeCl₄]²⁻, tetrachloroferrate(II): Fe(II), d⁶ (Miessler, Fischer and Tarr, 5th ed.; Cl⁻ is X in
+    // Green's classification), so 6 + 4 × 2 = 14 electrons counted ionic.
+    const doc = new Doc();
+    const fe = doc.edit('fe', () => {
+      const fe = doc.addAtom(0, 0, 26, { charge: 2 });
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * 2 * Math.PI;
+        const cl = doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 17, { label: 'Cl', charge: -1 });
+        doc.addBond(fe.id, cl.id, 1);
+      }
+      return fe.id;
+    });
+    const c = countElectrons(doc, fe)[0];
+    expect([c.l, c.x, c.charge, c.oxidation, c.dn, c.electrons]).toEqual([0, 4, -2, 2, 6, 14]);
+  });
+
+  it('a neutral ammonia label on an arrow stays L: [Pt(NH3)4]2+ is Pt(II), d8, 16 electrons', () => {
+    // [Pt(NH₃)₄]²⁺: Pt(II), d⁸, square planar, 16 electrons (Miessler, Fischer and Tarr, 5th ed.,
+    // sections 10.6 and 13.3).
+    const doc = new Doc();
+    const pt = doc.edit('pt', () => {
+      const pt = doc.addAtom(0, 0, 78, { charge: 2 });
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * 2 * Math.PI;
+        const n = doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 7, { label: 'NH3' });
+        doc.addBond(n.id, pt.id, 1, 'dative');
+      }
+      return pt.id;
+    });
+    const c = countElectrons(doc, pt)[0];
+    expect([c.l, c.x, c.oxidation, c.dn, c.electrons]).toEqual([4, 0, 2, 8, 16]);
+  });
+});
+
+// The counting rule used below: an X ligand adds one to the oxidation state and an L ligand none,
+// and the oxidation state is the number of X plus the charge (Green, J. Organomet. Chem. 1995, 500,
+// 127; Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., section 13.3.1). A ligand's
+// charge balances one X once only, however many donors it has.
+describe('anionic donors: a charge is counted once', () => {
+  it('an N- whose own plain bond is X, tethered to a neutral amine arrow, leaves the amine L: MLX, Fe(I)', () => {
+    // Fe⁺ with ⁻N–CH₂–CH₂–NH₂: the N⁻ gives X (its charge balanced by it), the NH₂ an L.
+    // Fe(I) is d⁷: 8 + 1 + 2 = 11 electrons counted neutral.
+    const doc = new Doc();
+    const fe = doc.edit('fe', () => {
+      const fe = doc.addAtom(0, 0, 26, { charge: 1 });
+      const n1 = doc.addAtom(20, 0, 7, { charge: -1 });
+      const c1 = doc.addAtom(40, 0, 6);
+      const c2 = doc.addAtom(40, 20, 6);
+      const n2 = doc.addAtom(20, 20, 7);
+      doc.addBond(fe.id, n1.id, 1);
+      doc.addBond(n1.id, c1.id, 1);
+      doc.addBond(c1.id, c2.id, 1);
+      doc.addBond(c2.id, n2.id, 1);
+      doc.addBond(n2.id, fe.id, 1, 'dative');
+      return fe.id;
+    });
+    const c = countElectrons(doc, fe)[0];
+    expect([c.l, c.x, c.oxidation, c.electrons]).toEqual([1, 1, 1, 11]);
+  });
+
+  it('a charged eta5 ring tethered to a phosphine arrow keeps the phosphine L: ML3X, Fe(I), 15 electrons', () => {
+    // Fe⁺ with an η⁵-C₅H₄⁻ ring (L₂X, its X balancing the ring's charge) whose CH₂PH₂ arm gives an
+    // L: ML₃X, net charge 0, Fe(I), 8 + 5 + 2 = 15 electrons counted neutral.
+    const doc = new Doc();
+    const fe = doc.edit('fe', () => {
+      const fe = doc.addAtom(0, 0, 26, { charge: 1 });
+      const ring: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        const ang = (i / 5) * 2 * Math.PI;
+        ring.push(doc.addAtom(20 * Math.cos(ang), -30 + 20 * Math.sin(ang), 6, i === 0 ? { charge: -1 } : {}).id);
+      }
+      for (let i = 0; i < 5; i++) doc.addBond(ring[i], ring[(i + 1) % 5], i === 1 || i === 3 ? 2 : 1);
+      const mid = doc.addAtom(0, -30, 0, { multi: ring.slice() });
+      doc.addBond(fe.id, mid.id, 1);
+      const ch2 = doc.addAtom(40, -30, 6);
+      const p = doc.addAtom(30, 0, 15);
+      doc.addBond(ring[2], ch2.id, 1);
+      doc.addBond(ch2.id, p.id, 1);
+      doc.addBond(p.id, fe.id, 1, 'dative');
+      return fe.id;
+    });
+    const c = countElectrons(doc, fe)[0];
+    expect([c.l, c.x, c.oxidation, c.electrons]).toEqual([3, 1, 1, 15]);
+    expect(c.ligands.find((r) => r.name === 'P')?.type).toBe('L');
+  });
+
+  it('a mu-O- on plain bonds between two Fe3+ is X to one and L to the other: Fe(III) and Fe(III)', () => {
+    const doc = new Doc();
+    const fe1 = doc.edit('fe', () => {
+      const a = doc.addAtom(0, 0, 26, { charge: 3 });
+      const b = doc.addAtom(40, 0, 26, { charge: 3 });
+      const o = doc.addAtom(20, 10, 8, { charge: -1 });
+      doc.addBond(a.id, o.id, 1);
+      doc.addBond(b.id, o.id, 1);
+      return a.id;
+    });
+    const [m1, m2] = countElectrons(doc, fe1);
+    expect([m1.oxidation, m2.oxidation]).toEqual([3, 3]);
+    expect([m1.x + m2.x, m1.l + m2.l]).toEqual([1, 1]);
+  });
+});
+
+describe('anionic donors bridging two metals', () => {
+  /** Two Pd (charges q1, q2) bridged by `n` Cl⁻ by arrows, those to the second metal drawn first when `second`. */
+  function bridged(q1: number, q2: number, n: number, second: boolean) {
+    const doc = new Doc();
+    const m1 = doc.edit('pd', () => {
+      const m1 = doc.addAtom(0, 0, 46, q1 ? { charge: q1 } : {});
+      const m2 = doc.addAtom(40, 0, 46, q2 ? { charge: q2 } : {});
+      const cls = Array.from({ length: n }, (_, i) => doc.addAtom(20, i ? -15 : 15, 17, { charge: -1 }));
+      for (const m of second ? [m2, m1] : [m1, m2]) for (const cl of cls) doc.addBond(cl.id, m.id, 1, 'dative');
+      return m1.id;
+    });
+    return countElectrons(doc, m1);
+  }
+
+  it('one Cl- bridging Pd+ and Pd(0) gives Pd(I) and Pd(0) whichever arrow is drawn first', () => {
+    // The Cl⁻ is X to the Pd⁺ (Pd(I)–Cl) and gives a lone pair, L, to the Pd(0).
+    for (const second of [false, true]) {
+      const [a, b] = bridged(1, 0, 1, second);
+      expect([a.oxidation, b.oxidation, a.x, a.l, b.x, b.l]).toEqual([1, 0, 1, 0, 0, 1]);
+    }
+  });
+
+  it('two Cl- bridging two Pd+ give Pd(I) and Pd(I), 13 electrons each, whichever arrows are drawn first', () => {
+    // [Pd(μ-Cl)₂Pd]: two X and two L shared between the metals, net charge 0, so Pd(I) each, d⁹:
+    // 10 + 1 + 2 = 13 electrons counted neutral.
+    for (const second of [false, true]) {
+      const [a, b] = bridged(1, 1, 2, second);
+      expect([a.oxidation, b.oxidation, a.electrons, b.electrons]).toEqual([1, 1, 13, 13]);
+    }
+  });
+});
