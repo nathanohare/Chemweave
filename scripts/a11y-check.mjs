@@ -12,8 +12,9 @@
 //   A11Y_URL=… node scripts/a11y-check.mjs --write   rewrites scripts/a11y-known.mjs with what it finds now
 // (only after fixing what can be fixed: every line written there is a known gap).
 import fs from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { KNOWN_A11Y } from './a11y-known.mjs';
+import { isMain } from './is-main.mjs';
 
 // (worked out when the check runs, so that a test can load this file in jsdom)
 const axePath = () => fileURLToPath(new URL('../node_modules/axe-core/axe.min.js', import.meta.url));
@@ -298,7 +299,7 @@ export function compareA11y(found, known = KNOWN_A11Y) {
 }
 
 // ------------------------------------------------ on its own
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (isMain(import.meta.url)) {
   const { launch } = await import('../bench/browser.mjs');
   const url = process.env.A11Y_URL || 'http://localhost:5173/';
   const browser = await launch();

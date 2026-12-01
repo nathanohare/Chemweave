@@ -9,7 +9,7 @@ import { ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
 import { netInBackground } from '../chem/nmr/net-client';
-import { predictSpectrum, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
+import { MIN_GAP, predictSpectrum, predictedGaps, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
 import { exchangeRange, type ExchangeRange } from '../chem/nmr/exchange';
 import { spectrumInBackground } from '../chem/nmr/spectrum-client';
 import { graphCouplings3d, type ProtonJ } from '../chem/nmr/karplus';
@@ -69,8 +69,6 @@ const X_EL: Record<XNucleus, string> = { '19F': 'F', '31P': 'P' };
 /** Spectrometer frequency of each nucleus at a 1H frequency (MHz). */
 export const NUC_MHZ = (nuc: Nucleus, mhz: number) => Math.round(mhz * { '1H': 1, '13C': 0.2515, '19F': 0.9408, '31P': 0.4048 }[nuc]);
 
-/** Smallest predicted gap (ppm) shown as two rows. */
-const MIN_GAP = 0.02;
 
 /** The CH2 rows split in two where its protons are predicted apart (gap by atom, ppm); the 13C value stays on the first. */
 export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerGraph): NmrRow[] {
@@ -578,8 +576,7 @@ export class NmrPanel {
         if (graph.atoms[gr.atoms[0]].el === 'C') { r.mult = gr.mult; r.j = gr.j; } else { r.mult = 'br s'; r.j = []; }
       }
       for (const r of rows) if (r.exch) for (const a of r.atoms) h1[a] = NaN;
-      const netGap: Record<number, number> = {};
-      for (const sh of shifts) if (sh.h1gap !== undefined && sh.h1gap >= MIN_GAP && graph.atoms[sh.atom].h === 2 && !Number.isNaN(h1[sh.atom])) netGap[sh.atom] = sh.h1gap;
+      const netGap = predictedGaps(graph, shifts, h1);
       this.shown.set(i, { rows, ids, ring, graph, h1, codes, rowOf, specs: new Map(), pending: new Set(), molblock: item.molblock, heavy, baseRows: rows, baseRowOf: rowOf, netGap });
       this.render(i, d);
       // a measured list checked before was compared with the last prediction (another solvent, say): check it again against this one
