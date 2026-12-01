@@ -13,6 +13,12 @@ import { panelProps } from '../src/chem/props';
 import { ionInfo } from '../src/ui/analysis-panel';
 import { readCdxml } from '../src/io/cdxml';
 import type { FragmentResult } from '../src/worker/chem-worker';
+import { molProps } from '../src/chem/props';
+import { parseFormula } from '../src/sheet/formula';
+import { evaluate, type EvalHost } from '../src/sheet/evaluate';
+import { cellName } from '../src/sheet/refs';
+import { CellError, type Value } from '../src/sheet/values';
+import type { MolProps } from '../src/sheet/properties';
 
 describe('Isotope Pattern: a cell or a formula', () => {
   const none = () => false;
@@ -58,13 +64,46 @@ describe('isotope labels in the Analysis panel pattern', () => {
     // − 0.000549 (electron) = 62.0318 u, from the same AME2020 masses
     expect(c13.pattern![0].mz).toBeCloseTo(62.0318, 3);
   });
-  it('gives no pattern, rather than a wrong one, for a label the table has no mass for', () => {
-    // tritium and 14C have no entry in the table of stable isotopes
-    expect(ion('[3H]C(=O)O').pattern).toBeNull();
+  it('gives no pattern, rather than a wrong one, for a label the table has no mass for; tritium at its own mass', () => {
+    // 14C has no entry in the table of stable isotopes
     expect(ion('[14CH3]C(=O)O').pattern).toBeNull();
+    // tritium is weighed at its own mass, not as 1H: [3H]acetic acid starts 3H − 1H = 3.0160492779 −
+    // 1.00782503223 = 2.0082242457 u above acetic acid (AME2020, Chinese Physics C 2021, 45, 030003)
+    expect(ion('[3H]CC(=O)O').pattern![0].mz - ion('CC(=O)O').pattern![0].mz).toBeCloseTo(2.0082242457, 5);
     // deuterium is counted as D, and keeps its pattern: CD3COOH [M+H]+ starts 3 × 1.006277 u
     // (2H − 1H, AME2020) above acetic acid's
     expect(ion('[2H]C([2H])([2H])C(=O)O').pattern![0].mz - ion('CC(=O)O').pattern![0].mz).toBeCloseTo(3 * 1.006277, 4);
+  });
+});
+
+describe('tritium in ISOMZ', () => {
+  // the structure in a cell as SMILES, its properties from RDKit as the sheet's chemistry engine gives them
+  const calc = (f: string, cells: Record<string, Value>) => {
+    const at = (row: number, col: number) => cells[cellName(row, col)] ?? null;
+    const host: EvalHost = {
+      value: (_s, row, col) => at(row, col),
+      block: () => [[null]],
+      hasSheet: () => true,
+      molecule: (src) => {
+        const smi = 'smiles' in src ? src.smiles : String(at(src.row, src.col) ?? '');
+        const p = molProps(RDKit, smi);
+        return 'error' in p ? new CellError('#VALUE!', p.error) : (p as MolProps);
+      },
+    };
+    const v = evaluate(parseFormula(f), host);
+    return v instanceof CellError ? v.code : v;
+  };
+  it('weighs a [3H] label at its own mass, as a label, not as 1H and not as no pattern', () => {
+    // Masses from AME2020 (Chinese Physics C 2021, 45, 030003), as NIST's "Atomic Weights and
+    // Isotopic Compositions" lists them: 1H 1.00782503223, 3H 3.0160492779, 12C 12, 16O 15.99491461957 u;
+    // electron 0.000548579909 u (CODATA 2018).
+    // [3H]methanol CH3OT, [M+H]+ = CH4OT+: 12 + 4 × 1.00782503223 + 15.99491461957 + 3.0160492779
+    // − 0.000548579909 = 35.0417154 (as 1H it would be 33.0335)
+    expect(calc('=ISOMZ(B2,"[M+H]+",0)', { B2: '[3H]OC' })).toBeCloseTo(35.0417154, 5);
+    // [3H]methane CH3T, [M+H]+ = CH4T+: 12 + 4 × 1.00782503223 + 3.0160492779 − 0.000548579909 = 19.0468008
+    expect(calc('=ISOMZ(B2,"[M+H]+",0)', { B2: '[3H]C' })).toBeCloseTo(19.0468008, 5);
+    // the label is all 3H, so M is the tallest peak
+    expect(calc('=ISOABUND(B2,"[M+H]+",0)', { B2: '[3H]OC' })).toBeCloseTo(100, 6);
   });
 });
 

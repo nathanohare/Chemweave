@@ -34,7 +34,8 @@ export function readsAsFormula(text: string): boolean {
     if (seen.has(g[1]) || !isotopesOf(g[1])) return false;
     seen.add(g[1]);
   }
-  return /\d/.test(m[1]) || seen.has('H');
+  // (the mass number of a labeled atom is no count: [3H]OC is SMILES, [13C]H4 a formula)
+  return /\d/.test(m[1].replace(/\[[^\]]*\]/g, '')) || seen.has('H');
 }
 
 /**
