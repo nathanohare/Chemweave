@@ -454,8 +454,9 @@ export function joback(json: string): JobackResult {
       if (tN && hs[a] === 0) { add('-CN', a, tN[0]); continue; }
     }
     if (z[a] === 7) {
-      const os = nb[a].filter(([b]) => z[b] === 8 && terminal(b));
-      if (os.length === 2 && nb[a].length === 3 && chg[a] + os.reduce((s, [b]) => s + chg[b], 0) === 0) add('-NO2', a, ...os.map(([b]) => b));
+      // (its two O have no H and one is N=O: N(OH)2 is no nitro group)
+      const os = nb[a].filter(([b]) => z[b] === 8 && terminal(b) && !hs[b]);
+      if (os.length === 2 && nb[a].length === 3 && !hs[a] && os.some(([, bo]) => bo === 2) && chg[a] + os.reduce((s, [b]) => s + chg[b], 0) === 0) add('-NO2', a, ...os.map(([b]) => b));
     }
   }
 
@@ -506,6 +507,9 @@ export function joback(json: string): JobackResult {
         else return fail('Joback\'s method has no group for S with more than two bonds (sulfoxides, sulfones).');
         break;
       default:
+        // the halogen groups are a halogen with one single bond to carbon, as in the organic
+        // halides of Joback and Reid's data: not a hypervalent one (PhI(OAc)2) or HCl, Cl2
+        if (deg !== 1 || h || doubles || triples || z[nb[a][0][0]] !== 6) return fail(`Joback's method has no group for ${({ 9: 'fluorine', 17: 'chlorine', 35: 'bromine', 53: 'iodine' } as Record<number, string>)[z[a]]} bonded like this.`);
         add('-' + sym, a);
     }
   }

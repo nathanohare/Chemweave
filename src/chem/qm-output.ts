@@ -466,12 +466,33 @@ function routeBasis(b: string): string {
   return b;
 }
 
+/** A method's bracketed options without the settings: CCSD(T,MaxCyc=100) → CCSD(T), MP2(Full) as it is. */
+function methodOptions(m: string): string {
+  return m.replace(/\(([^()]*)\)$/, (_, inner: string) => {
+    const keep = inner.split(',').map((x) => x.trim()).filter((x) => x && !x.includes('='));
+    return keep.length ? `(${keep.join(',')})` : '';
+  });
+}
+
 /** "#p opt freq b3lyp/6-31g(d) empiricaldispersion=gd3bj scrf=(smd,solvent=thf)" → "B3LYP-D3(BJ)/6-31G(d), SMD(THF)". */
 export function gaussianTheory(route: string): string {
   const r = route.replace(ROUTE_HASH, '');
-  const mb = /(?:^|\s)([^\s=/]+)\/([^\s=]+)/.exec(r);
-  let method = mb ? methodName(mb[1]) : '';
+  // method/basis: a method may carry options in brackets, ccsd(t,maxcyc=100)/cc-pvtz, whose
+  // settings (with '=') are left out of the name; an IOp(3/76=…) is an internal option, not a
+  // method and basis
+  let mb: RegExpExecArray | null = null;
+  for (const m of r.matchAll(/(?:^|\s)([^\s=/()]+(?:\([^()]*\))?|[^\s=/]+)\/([^\s=]+)/g)) {
+    if (/^iop\(/i.test(m[1])) continue;
+    mb = m as RegExpExecArray;
+    break;
+  }
+  let method = mb ? methodName(methodOptions(mb[1])) : '';
   const basis = mb ? basisName(routeBasis(mb[2])) : '';
+  // a composite method has no basis set of its own: cbs-qb3, g4, g3mp2, w1u
+  if (!mb) {
+    const c = /(?:^|\s)(cbs-(?:qb3|apno|4m|4o|lq)|g[1-4](?:mp2)?(?:b3)?|w1(?:u|bd|ro)?)(?=[\s(]|$)/i.exec(r)?.[1].toLowerCase();
+    if (c) method = c.replace(/mp2$/, '(MP2)').replace(/^cbs-/, 'CBS-').toUpperCase();
+  }
   // (Gaussian takes the keyword shortened, em=gd3bj, and its option with or without '='. A route
   // wrapped over lines is joined with nothing between, so a keyword may follow the one before it
   // with no space: no word boundary is asked for, only that em isn't the end of a longer word)

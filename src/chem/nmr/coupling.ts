@@ -232,8 +232,36 @@ export function partnerCount(g: JGraph, c: Coupling, other: number): number {
   return g.atoms[other].h;
 }
 
+/**
+ * The (J, number of partners) pairs that split the protons of atom `rep`, whose equivalent atoms
+ * are `same`. `only`: for one proton of a terminal =CH2, the one coupling across the double bond
+ * it has ('trans' or 'cis'), the other left out.
+ */
+export function protonPartners(g: JGraph, cs: Coupling[], rep: number, same: Set<number>, only?: 'cis' | 'trans'): [number, number][] {
+  const partners: [number, number][] = [];
+  for (const c of cs) {
+    if (c.a !== rep && c.b !== rep) continue;
+    const other = c.a === rep ? c.b : c.a;
+    if (other === rep) { partners.push([c.j, 1]); continue; } // geminal / vinyl pair partner
+    if (same.has(other) && g.atoms[other].el !== 'F') continue; // equivalent protons do not split each other
+    if (only && (c.kind === 'cis' || c.kind === 'trans') && c.kind !== only) continue;
+    partners.push([c.j, partnerCount(g, c, other)]);
+  }
+  return partners;
+}
+
+/** A terminal =CH2 at atom i: two protons, one trans and one cis to the H across the double bond. */
+export function isVinylCH2(g: JGraph, cs: Coupling[], i: number): boolean {
+  if (g.atoms[i].h !== 2) return false;
+  const kinds = new Set(cs.filter((c) => (c.a === i) !== (c.b === i) && (c.kind === 'cis' || c.kind === 'trans')).map((c) => c.kind));
+  return kinds.size === 2;
+}
+
 /** Proton groups (hydrogens on atoms with the same environment code are equivalent) with their
- *  predicted first-order multiplets. shifts: predicted 1H shift per heavy atom (NaN when none). */
+ *  predicted first-order multiplets. shifts: predicted 1H shift per heavy atom (NaN when none).
+ *  A terminal =CH2 is two protons with different multiplets (one has the trans coupling, the other
+ *  the cis one), so while they share one shift its group is an 'm' (its two protons are split
+ *  apart in the NMR table when a gap between them is predicted). */
 export function protonGroups(g: JGraph, shifts: number[], codes: string[]): ProtonGroup[] {
   const cs = predictCouplings(g);
   const cls = new Map<string, number[]>();
@@ -246,16 +274,14 @@ export function protonGroups(g: JGraph, shifts: number[], codes: string[]): Prot
   const out: ProtonGroup[] = [];
   for (const atoms of cls.values()) {
     const rep = atoms[0], same = new Set(atoms);
-    const partners: [number, number][] = [];
-    for (const c of cs) {
-      if (c.a !== rep && c.b !== rep) continue;
-      const other = c.a === rep ? c.b : c.a;
-      if (other === rep) { partners.push([c.j, 1]); continue; } // geminal / vinyl pair partner
-      if (same.has(other) && g.atoms[other].el !== 'F') continue; // equivalent protons do not split each other
-      partners.push([c.j, partnerCount(g, c, other)]);
+    const shift = atoms.reduce((t, i) => t + shifts[i], 0) / atoms.length, n = atoms.reduce((t, i) => t + g.atoms[i].h, 0);
+    if (isVinylCH2(g, cs, rep)) {
+      const own = (['trans', 'cis'] as const).map((k) => multiplet(protonPartners(g, cs, rep, same, k), MULT_OPTS.merge, MULT_OPTS.min));
+      out.push({ atoms, shift, n, mult: 'm', j: [], reach: Math.max(...own.map((m) => m.reach)) });
+      continue;
     }
-    const m = multiplet(partners, MULT_OPTS.merge, MULT_OPTS.min);
-    out.push({ atoms, shift: atoms.reduce((t, i) => t + shifts[i], 0) / atoms.length, n: atoms.reduce((t, i) => t + g.atoms[i].h, 0), mult: m.mult, j: m.j, reach: m.reach });
+    const m = multiplet(protonPartners(g, cs, rep, same), MULT_OPTS.merge, MULT_OPTS.min);
+    out.push({ atoms, shift, n, mult: m.mult, j: m.j, reach: m.reach });
   }
   return out;
 }

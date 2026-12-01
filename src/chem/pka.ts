@@ -122,6 +122,10 @@ export function estimatePka(json: string): PkaSite[] {
         if (arom.has(x)) return 'aryl';
         if (oxo(x).length === 2 || (others.filter((b) => z[b] === 8 && deg(b) === 1).length === 2)) return 'NO2';
         if (nb[x].some(([b, bo]) => b === from && bo === 3)) return 'CN';
+        // an N with a double or triple bond (azide, azo, isocyanate, imine N, nitroso, isocyanide):
+        // no constant here for these (they are not amino groups), so a ring with one gets no
+        // Hammett estimate
+        if (nb[x].some(([, bo]) => bo >= 2)) return 'unsatN';
         if (others.some(isCarbonyl)) return 'NHCOR';
         if (others.some(isSulfonyl)) return 'NHSO2R';
         if (chg[x] > 0) return 'NH3';
@@ -153,15 +157,19 @@ export function estimatePka(json: string): PkaSite[] {
     return 'alkyl';
   };
 
-  /** Taft σ* of the group that starts at atom a (attached to `from`); H is 0.49. */
-  const sigmaStar = (a: number, from: number, depth = 0): number => {
+  /** Taft σ* of the group that starts at atom a (attached to `from`); H is 0.49. `path`: the atoms
+   *  already walked, from the ionising group on, which a ring (cyclopropyl) leads back to and
+   *  which are not counted again. */
+  const sigmaStar = (a: number, from: number, depth = 0, path: number[] = [from]): number => {
     if (z[a] === 6 && sp3C(a)) {
       const parts: number[] = [];
+      const here = [...path, a];
       for (const b of heavy(a)) {
-        if (b === from) continue;
-        if (depth < 3 && sp3C(b)) parts.push(0.4 * sigmaStar(b, a, depth + 1) - 0.1);
+        if (b === from || path.includes(b)) continue;
+        if (depth < 3 && sp3C(b)) parts.push(0.4 * sigmaStar(b, a, depth + 1, here) - 0.1);
         else parts.push(0.4 * g(b, a));
       }
+      if (parts.some(Number.isNaN)) return NaN;
       // several pulling groups on one carbon add up less than fully (CHCl2, CCl3)
       const pos = parts.filter((p) => p > 0).sort((p, q) => q - p);
       return pos.reduce((s, p, k) => s + p * 0.85 ** k, 0) + parts.filter((p) => p <= 0).reduce((s, p) => s + p, 0);
@@ -173,7 +181,7 @@ export function estimatePka(json: string): PkaSite[] {
     if (z[a] === 6 && arom.has(a)) return G.aryl + 0.3 * Math.max(0, ...ringsOf(a).map(aromNs));
     let k = key(a, from);
     if ((k === 'NH2' || k === 'NHR' || k === 'NR2') && amineN(a)) k = 'NH3';
-    return G[k] ?? 0;
+    return k === 'unsatN' ? NaN : G[k] ?? 0;
   };
 
   /** An sp3 amine nitrogen: not aromatic, not on a ring carbon, carbonyl, sulfonyl, C=N, N or O. */
@@ -211,7 +219,8 @@ export function estimatePka(json: string): PkaSite[] {
         if (ring.includes(x) || x === skip) continue;
         // a ring fused on (both atoms in another ring with this one) counts once, from one side
         if (arom.has(x) && sameRing(x, c) && heavy(x).some((y) => y !== c && ring.includes(y))) continue;
-        sum += sigma(SIGMA[key(x, c)] ?? [0, 0, 0], d);
+        const k = key(x, c);
+        sum += k === 'unsatN' ? NaN : sigma(SIGMA[k] ?? [0, 0, 0], d);
         if (d === 1) ortho++;
       }
     }
@@ -220,8 +229,12 @@ export function estimatePka(json: string): PkaSite[] {
 
   const sites: PkaSite[] = [];
   const add = (atom: number, kind: 'acid' | 'base', pka: number, group: string) => {
+    // (NaN: a group the rules have no constant for, so no estimate)
+    if (!Number.isFinite(pka)) return;
     if (kind === 'acid' ? pka <= 16 : pka >= -2) sites.push({ atom, kind, pka: r1(pka), group });
   };
+  /** An amine's increment for group k one (0) or two (1) carbons away; NaN for a group with none. */
+  const inc = (k: string, at: 0 | 1) => (k === 'unsatN' ? NaN : AMINE_INC[k]?.[at] ?? 0);
   const attachedAryl = (a: number) => heavy(a).find((b) => arom.has(b) && z[b] === 6);
 
   for (let a = 0; a < n; a++) {
@@ -348,12 +361,12 @@ export function estimatePka(json: string): PkaSite[] {
                 if (sp3C(y)) {
                   for (const w of heavy(y)) {
                     if (w === x || w === a || sp3C(w)) continue;
-                    v += 0.45 * (AMINE_INC[key(w, y)]?.[1] ?? 0);
+                    v += 0.45 * inc(key(w, y), 1);
                   }
-                } else v += AMINE_INC[key(y, x)]?.[1] ?? 0;
+                } else v += inc(key(y, x), 1);
               }
             } else if (arom.has(x) && ringsOf(x).some((r) => aromNs(r) > 0)) v += -1.8; // a heteroaryl
-            else v += AMINE_INC[key(x, ca)]?.[0] ?? 0;
+            else v += inc(key(x, ca), 0);
           }
         }
         add(a, 'base', v, carbons.length === 3 ? 'tertiary amine' : carbons.length === 2 ? 'secondary amine' : carbons.length === 1 ? 'primary amine' : 'ammonia');
@@ -431,7 +444,7 @@ export function estimatePka(json: string): PkaSite[] {
             if (r5.includes(x)) continue;
             if (arom.has(x) && sameRing(x, c)) { v -= 0.75; continue; } // a fused ring (counted from both carbons)
             const k = key(x, c);
-            const s = SIGMA[k]?.[1] ?? 0;
+            const s = k === 'unsatN' ? NaN : SIGMA[k]?.[1] ?? 0;
             if (k === 'NH2' || k === 'NHR' || k === 'NR2') v += between ? 2.9 : 1.5;
             else if (k === 'Me' || k === 'alkyl') v += between ? 0.9 : 0.5;
             else v -= 4 * Math.max(0, s);

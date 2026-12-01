@@ -3,7 +3,7 @@
 // The shifts come from the lookup in src/chem/nmr (public/nmr/nmr-hose.dat), loaded on first use.
 
 import type { NamerGraph } from '../chem/namer-graph';
-import { MULT_OPTS, multiplet, predictCouplings, protonGroups } from '../chem/nmr/coupling';
+import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners } from '../chem/nmr/coupling';
 import { envCodes } from '../chem/nmr/env';
 import { ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
@@ -111,7 +111,14 @@ export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerG
     const gem = cs.some((c) => c.a === i && c.b === i && c.kind === 'gem-sp3');
     // across the double bond to a CH: proton 0 (downfield) trans, proton 1 cis
     const vinyl = sp2 ? cs.filter((c) => (c.kind === 'cis' || c.kind === 'trans') && (c.a === i || c.b === i) && g.atoms[c.a === i ? c.b : c.a].h === 1) : [];
+    const vinylCH2 = sp2 && isVinylCH2(g, cs, i);
     const own = (k: 0 | 1): { mult?: string; j?: number[] } => {
+      // a terminal =CH2's row is an 'm' (its two protons differ): each proton's own multiplet from
+      // the couplings, the trans one for the downfield proton and the cis one for the upfield one
+      if (vinylCH2 && r.mult && !r.mult.startsWith('br')) {
+        const m = multiplet(protonPartners(g, cs, i, new Set(r.atoms), k === 0 ? 'trans' : 'cis'), MULT_OPTS.merge, MULT_OPTS.min);
+        return { mult: m.mult, j: m.mult === 'm' ? [] : m.j };
+      }
       // (a multiplet with its partner's coupling is still a multiplet, and a broad row shows no
       // couplings to add one to: either stays as it is, with or without a geminal partner)
       if (!r.mult || r.mult === 'm' || r.mult.startsWith('br')) return { mult: r.mult, j: r.mult === 'm' ? [] : r.j };
