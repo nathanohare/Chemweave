@@ -47,9 +47,31 @@ export interface DocSiHost {
 
 const short = (s: string, n = 48): string => (s.length > n ? s.slice(0, n - 2).trimEnd() + '…' : s);
 
+/**
+ * The SI projects documents may read without being asked: those linked or read at the person's
+ * command in this session, and those open in tabs. A document opened from a file names its SI
+ * project's path itself (any folder, a network share too), so that is not read just because the
+ * document was opened, as Word doesn't update a document's links to other files without asking:
+ * a command (Update from SI, SI Compound, the panel's Read SI) reads it.
+ */
+const allowedSi = new Set<string>();
+
+/** May the linked SI at this path be read without the person asking? */
+export function siReadAllowed(link: SiLink, si: SiAccess): boolean {
+  return allowedSi.has(link.path) || si.open().some((l) => l.path === link.path);
+}
+
+/** The person asked for the SI at this path to be read (or linked it): it is read from now on. */
+export function allowSiRead(path: string): void {
+  allowedSi.add(path);
+}
+
 export class DocSiUI {
   /** The last check's findings (for Use SI Value). */
   findings: SiFinding[] = [];
+
+  /** Documents already told that their linked SI is read only when asked. */
+  private told = new WeakSet<DocFile>();
 
   constructor(private host: DocSiHost) {}
 
@@ -61,6 +83,14 @@ export class DocSiUI {
     const link = f?.t.siLink;
     if (!f || !si) { if (!quiet) this.host.flash('SI projects open in the desktop app.'); return null; }
     if (!link) { if (!quiet) this.host.flash('Link this document to its SI project first: References ▸ Linked SI.', 6000); return null; }
+    // (read only when asked for, or once it has been: see allowedSi)
+    if (!siReadAllowed(link, si)) {
+      if (quiet) {
+        if (!this.told.has(f)) { this.told.add(f); this.host.flash(`This document links to the SI project at ${short(link.path, 60)}. It is read when you ask: References ▸ Update from SI.`, 8000); }
+        return null;
+      }
+      allowSiRead(link.path);
+    }
     if (fresh) await si.reread?.(link).catch(() => {});
     const view = await si.view(link);
     return view ? { link, view } : null;
@@ -93,6 +123,7 @@ export class DocSiUI {
     if (got.which === 'other') link = await si.pick();
     else if (got.which.startsWith('open:')) link = open.find((l) => 'open:' + l.path === got.which) ?? null;
     if (!link) return;
+    allowSiRead(link.path);
     const linkedNow = link.path !== cur?.path || link.title !== cur?.title;
     if (linkedNow) f.ed.update({ ...f.t, siLink: link } as DocText, 'Link SI');
     const linkedAs = f.t;
@@ -397,6 +428,13 @@ export class DocSiPanel {
     if (!f || !si || !link) { this.sec.hidden = true; return; }
     this.sec.hidden = false;
     const seq = ++this.seq;
+    // a link the document came with is read only when the person asks (see allowedSi)
+    if (!siReadAllowed(link, si)) {
+      const p = el('p', 'muted', `Linked to the SI project at ${short(link.path, 80)}, not read yet. `);
+      p.append(button('Read SI', 'Read the linked SI project and bring the SI fields up to date', () => { allowSiRead(link.path); void this.ui.update(false, false, true).then(() => this.refresh()); }));
+      this.body.replaceChildren(p);
+      return;
+    }
     const view = await si.view(link);
     if (seq !== this.seq || this.host.file() !== f) return;
     if (!view) { this.body.replaceChildren(el('p', 'muted', `The SI project “${short(link.title || link.path)}” can’t be read here. Open it (File ▸ Open SI Project…) and it links again.`)); return; }

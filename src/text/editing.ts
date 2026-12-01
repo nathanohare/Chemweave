@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
 import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
-import { trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
+import { parseRev, trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
 import { linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
 import { paintParas, paintRange, paintRuns, paraLook, picksParagraph, runLook, type TextLook } from '../format-painter';
 
@@ -481,8 +481,40 @@ export class TextEditing {
     if (a === b) return;
     const runs = rt.changeCase(this.t.runs, a, b, mode);
     // nothing to change (no letters, or already in that case): no step of Undo
-    if (rt.plainText(runs) === this.text) return;
-    this.commit('case', { ...this.t, runs }, this.anchor, this.focus);
+    const before = this.text, after = rt.plainText(runs);
+    if (after === before) return;
+    const who = this.track?.();
+    if (!who) { this.commit('case', { ...this.t, runs }, this.anchor, this.focus); return; }
+    // tracked, as Word tracks it: each run of letters that changed is marked deleted and its new
+    // case inserted after it; text already marked deleted is left as it is
+    const deleted = new Uint8Array(before.length);
+    let at = 0;
+    for (const r of this.t.runs) {
+      if (r.rev && parseRev(r.rev)?.kind === 'del') deleted.fill(1, at, at + r.text.length);
+      at += r.text.length;
+    }
+    const spans: [number, number, number][] = [];
+    if (after.length === before.length) {
+      for (let i = a; i < b;) {
+        if (before[i] === after[i] || deleted[i]) { i++; continue; }
+        let j = i;
+        while (j < b && before[j] !== after[j] && !deleted[j]) j++;
+        spans.push([i, j, j]);
+        i = j;
+      }
+    } else spans.push([a, b, b + after.length - before.length]);
+    if (!spans.length) return;
+    let t: RichText = this.t;
+    let grow = 0;
+    for (let k = spans.length - 1; k >= 0; k--) {
+      const [s, e, e2] = spans[k];
+      const n = rt.plainText(t.runs).length;
+      t = trackedReplace(t, s, e, rt.sliceRuns(runs, s, e2), undefined, who).t;
+      grow += rt.plainText(t.runs).length - n;
+    }
+    // the selection still covers the words, now with their old case before the new
+    const moved = (x: number) => (x >= b ? x + grow : x);
+    this.commit('case', t, moved(this.anchor), moved(this.focus));
   }
 
   /** Clear Formatting: the selection back to plain text (or what is typed next, with nothing selected). */
@@ -492,7 +524,7 @@ export class TextEditing {
       this.onChange('selection');
       return;
     }
-    this.commit('style', { ...this.t, runs: rt.clearFormatting(this.t.runs, this.start, this.end) }, this.anchor, this.focus);
+    this.commit('style', { ...this.t, runs: this.restyled(rt.clearFormatting(this.t.runs, this.start, this.end)) }, this.anchor, this.focus);
   }
 
   /** Format Painter: the look of the selection (and of its paragraph, for a caret or whole paragraphs). */
@@ -508,7 +540,10 @@ export class TextEditing {
     const text = this.text;
     const [a, b] = paintRange(text, this.start, this.end);
     if (a === b && !look.para) return false;
-    const t: RichText = { ...this.t, runs: paintRuns(this.t.runs, a, b, look.run) };
+    // while changes are tracked, the look the text had is kept as a formatting change
+    const painted = paintRuns(this.t.runs, a, b, look.run);
+    const who = this.track?.();
+    const t: RichText = { ...this.t, runs: who && trackingFormatting() && b > a ? trackFormatting(this.t.runs, painted, a, b, who) : painted };
     if (look.para) t.paras = paintParas(this.t.paras, paraAt(text, a), paraAt(text, b), look.para);
     this.commit('Format Painter', t, this.anchor, this.focus);
     return true;

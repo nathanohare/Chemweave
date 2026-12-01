@@ -360,9 +360,12 @@ export class DocPanel {
   }
 
   /** The section the caret is in (sections have their own page setup, header and footer). */
-  private section(t: DocText): Section {
+  private section(t: DocText, secs = sectionsOf(t)): Section {
     const f = this.host.file();
-    return sectionAt(sectionsOf(t), f ? paraAt(f.ed.text, f.ed.focus) : 0);
+    // typing into a header or footer: its section (the body's caret may be in another)
+    const hf = f?.box?.hf;
+    if (hf) return secs[hf.section] ?? secs[0];
+    return sectionAt(secs, f ? paraAt(f.ed.text, f.ed.focus) : 0);
   }
 
   /** Change the section the caret is in (or, for the page setup, every section when Apply to says so). */
@@ -548,7 +551,7 @@ export class DocPanel {
     put('s-keep', st.keepNext);
     // the section the caret is in: its page and its header and footer
     const secs = sectionsOf(t);
-    const sec = sectionAt(secs, paraAt(ed === f.ed ? ed.text : f.ed.text, f.ed.focus));
+    const sec = this.section(t, secs);
     for (const n of this.secNotes) {
       n.hidden = secs.length < 2;
       n.textContent = `Section ${sec.index + 1} of ${secs.length} (the one the cursor is in).`;

@@ -10,7 +10,9 @@
 //   ([Fe(CN)6]4- → [Fe(CN)₆]⁴⁻, [Co(NH3)6]3+, [M+10H]10+);
 // - two or more digits after an element or a ")": the last one is the charge and the rest the
 //   count before it (SO42- → SO₄²⁻, PO43-, Cr2O72-, S2O82-, Hg22+, B12H122-, Fe(CN)63-);
-//   if that last digit is 0 it is all count and nothing is raised (C60-);
+//   if that last digit is 0 it is all count and nothing is raised (C60-); after a lone element a
+//   last digit of 5 or more is no charge such an ion has (C78+, a fullerene cation), so it is left
+//   and said why;
 // - one digit after a formula of two or more elements, or after a ")": it is the count of what
 //   comes before it and the charge is 1, so nothing is raised (NH4+, BF4-, PF6-, NO3-, ClO4-,
 //   HSO4-, H2PO4-, MnO4-, CH3+, NBu4+);
@@ -57,6 +59,9 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
       const formula = text.slice(s, at);
       const symbols = formula.match(/[A-Z][a-z]?/g) ?? [];
       if (!symbols.length || symbols.some((x) => elementNumber(x) === undefined && !/^(Me|Et|Pr|Bu|Ph|Ac|Bn|Bz|Ts|Ms|Tf|Cp|Py)$/.test(x))) continue;
+      // (but no lone element's ion carries a charge of 5 or more: C78+ is a fullerene cation,
+      // C₇₈⁺, not C₇⁸⁺, so that is left as typed and said why)
+      if (digits.length >= 2 && formula === symbols[0] && +digits[digits.length - 1] >= 5) { unsure.push(formula + digits + m[2]); continue; }
       if (digits.length >= 2) n = 1;
       // (a metal and one O with a lone digit and a + sign: an oxo cation, VO²⁺ or VO₂⁺, TiO²⁺ or TiO₂⁺)
       else if (m[2] === '+' && symbols.length === 2 && formula === symbols.join('') && symbols[1] === 'O' && !NON_METALS.has(symbols[0])) { unsure.push(formula + digits + m[2]); continue; }

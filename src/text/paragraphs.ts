@@ -119,7 +119,16 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
   // pasted paragraphs replace the style of the one pasted into when they start it
-  if (insertedParas?.[0] && breaks > 0 && start === paraRange(text, a).start) mid[0] = cleanPara(insertedParas[0]);
+  // (but a section break, bookmarks, index entries and marked citations are where the paragraph
+  // is, not how it looks: they stay, so pasting at a section's first paragraph keeps the section)
+  if (insertedParas?.[0] && breaks > 0 && start === paraRange(text, a).start) {
+    const keep: Partial<ParaStyle> = {};
+    if (base.section) keep.section = base.section;
+    if (base.marks) keep.marks = base.marks;
+    if (base.xe) keep.xe = base.xe;
+    if (base.ta) keep.ta = base.ta;
+    mid[0] = cleanPara({ ...insertedParas[0], ...keep });
+  }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }
 
