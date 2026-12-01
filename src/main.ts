@@ -9554,7 +9554,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     items = () => ({ items: [...back, ...pic.items], box: b });
     svg = () => itemsToSvg([...back, ...pic.items], b);
     png = (k) => {
-      const { canvas } = pictureCanvas(doc, pic, k * 72);
+      // (within Export Picture's own limits, which k was worked out for, not the smaller ones for copies)
+      const { canvas } = pictureCanvas(doc, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS });
       if (clear) return canvas;
       const c = document.createElement('canvas');
       c.width = canvas.width; c.height = canvas.height;

@@ -67,9 +67,10 @@ export function bitmapScale(pw: number, ph: number, dpi: number, maxSide = MAX_S
  * The drawing painted on a canvas at `dpi` dots per inch, or fewer for very large drawings
  * (the resolution used is returned with it). Browser only.
  */
-export function pictureCanvas(doc: Doc, p: Picture, dpi = 300, /** Change the renderer first, as for recordPicture. */ setup?: (r: Renderer) => void): { canvas: HTMLCanvasElement; dpi: number } {
+export function pictureCanvas(doc: Doc, p: Picture, dpi = 300, /** Change the renderer first, as for recordPicture. */ setup?: (r: Renderer) => void,
+  /** The largest bitmap allowed (Export Picture's: EXPORT_MAX_SIDE and EXPORT_MAX_PIXELS). */ limits?: { maxSide: number; maxPixels: number }): { canvas: HTMLCanvasElement; dpi: number } {
   const pw = p.box.x2 - p.box.x1, ph = p.box.y2 - p.box.y1;
-  const k = bitmapScale(pw, ph, dpi);
+  const k = bitmapScale(pw, ph, dpi, limits?.maxSide, limits?.maxPixels);
   const w = Math.max(1, Math.ceil(pw * k)), h = Math.max(1, Math.ceil(ph * k));
   const canvas = document.createElement('canvas');
   canvas.width = w;
