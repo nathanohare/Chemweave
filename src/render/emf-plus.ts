@@ -191,112 +191,119 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
   };
 
   for (const c of chunks) {
-    const dv = new DataView(c.buffer, c.byteOffset, c.byteLength);
-    const f32 = (o: number) => dv.getFloat32(o, true);
+    const all = new DataView(c.buffer, c.byteOffset, c.byteLength);
     for (let off = 0; off + 12 <= c.length;) {
-      const type = dv.getUint16(off, true), flags = dv.getUint16(off + 2, true);
-      const size = dv.getUint32(off + 4, true), dataSize = dv.getUint32(off + 8, true);
+      const type = all.getUint16(off, true), flags = all.getUint16(off + 2, true);
+      const size = all.getUint32(off + 4, true), dataSize = all.getUint32(off + 8, true);
       if (size < 12 || off + size > c.length || 12 + dataSize > size) break;
       const o = off + 12;
       const d = c.subarray(o, o + dataSize);
+      // (reads of this record stop at the end of its own data: one that asks for more than the record holds leaves the record
+      // out, not the whole picture, and never takes numbers from the next record)
+      const dv = new DataView(c.buffer, c.byteOffset, o + dataSize);
+      const f32 = (at: number) => dv.getFloat32(at, true);
       off += size;
-      switch (type) {
-        case R.Header: if (dataSize >= 16) dpi = dv.getUint32(o + 8, true) || 96; break;
-        case R.EndOfFile: return { body, defs, images };
-        case R.Object: {
-          const id = flags & 0xff, otype = (flags >> 8) & 0x7f;
-          if (flags & 0x8000) {
-            // one part of an object too big for one record: the total size, then this part
-            if (dataSize < 4) break;
-            if (!part || part.id !== id) part = { id, type: otype, total: dv.getUint32(o, true), got: [], size: 0 };
-            part.got.push(d.subarray(4)); part.size += dataSize - 4;
-          } else if (part && part.id === id) {
-            part.got.push(d); part.size += dataSize;
-          } else { object(id, otype, d); break; }
-          if (part && (part.size >= part.total || !(flags & 0x8000))) {
-            const all = new Uint8Array(part.size);
-            let at = 0;
-            for (const g of part.got) { all.set(g, at); at += g.length; }
-            object(part.id, part.type, all.subarray(0, part.total || all.length));
-            part = null;
+      try {
+        switch (type) {
+          case R.Header: if (dataSize >= 16) dpi = dv.getUint32(o + 8, true) || 96; break;
+          case R.EndOfFile: return { body, defs, images };
+          case R.Object: {
+            const id = flags & 0xff, otype = (flags >> 8) & 0x7f;
+            if (flags & 0x8000) {
+              // one part of an object too big for one record: the total size, then this part
+              if (dataSize < 4) break;
+              if (!part || part.id !== id) part = { id, type: otype, total: dv.getUint32(o, true), got: [], size: 0 };
+              part.got.push(d.subarray(4)); part.size += dataSize - 4;
+            } else if (part && part.id === id) {
+              part.got.push(d); part.size += dataSize;
+            } else { object(id, otype, d); break; }
+            if (part && (part.size >= part.total || !(flags & 0x8000))) {
+              const all = new Uint8Array(part.size);
+              let at = 0;
+              for (const g of part.got) { all.set(g, at); at += g.length; }
+              object(part.id, part.type, all.subarray(0, part.total || all.length));
+              part = null;
+            }
+            break;
           }
-          break;
-        }
-        case R.Clear: {
-          // (ARGB; a clear one, which is what programs write, does nothing on a white page)
-          const argb = dv.getUint32(o, true), a = argb >>> 24;
-          if (a > 0) {
-            const hex = '#' + (argb & 0xffffff).toString(16).padStart(6, '0');
-            body.push(`<rect x="${num(frame[0])}" y="${num(frame[1])}" width="${num(frame[2])}" height="${num(frame[3])}" fill="${hex}"${a < 255 ? ` fill-opacity="${num(a / 255)}"` : ''}/>`);
+          case R.Clear: {
+            // (ARGB; a clear one, which is what programs write, does nothing on a white page)
+            const argb = dv.getUint32(o, true), a = argb >>> 24;
+            if (a > 0) {
+              const hex = '#' + (argb & 0xffffff).toString(16).padStart(6, '0');
+              body.push(`<rect x="${num(frame[0])}" y="${num(frame[1])}" width="${num(frame[2])}" height="${num(frame[3])}" fill="${hex}"${a < 255 ? ` fill-opacity="${num(a / 255)}"` : ''}/>`);
+            }
+            break;
           }
-          break;
+          case R.DrawImage: {
+            if (dataSize < 24) break;
+            const src: [number, number, number, number] = [f32(o + 8), f32(o + 12), f32(o + 16), f32(o + 20)];
+            const short = (flags & 0x4000) !== 0;
+            if (dataSize < (short ? 32 : 40)) break;
+            const [x, y, w, h] = short
+              ? [dv.getInt16(o + 24, true), dv.getInt16(o + 26, true), dv.getInt16(o + 28, true), dv.getInt16(o + 30, true)]
+              : [f32(o + 24), f32(o + 28), f32(o + 32), f32(o + 36)];
+            draw(flags & 0xff, src, [x, y], [x + w, y], [x, y + h]);
+            break;
+          }
+          case R.DrawImagePoints: {
+            // (points given relative to each other aren't read)
+            if (dataSize < 28 || flags & 0x0800) break;
+            const src: [number, number, number, number] = [f32(o + 8), f32(o + 12), f32(o + 16), f32(o + 20)];
+            const short = (flags & 0x4000) !== 0;
+            if (dv.getUint32(o + 24, true) !== 3 || dataSize < 28 + (short ? 12 : 24)) break;
+            const pt = (i: number): [number, number] => short
+              ? [dv.getInt16(o + 28 + i * 4, true), dv.getInt16(o + 30 + i * 4, true)]
+              : [f32(o + 28 + i * 8), f32(o + 32 + i * 8)];
+            draw(flags & 0xff, src, pt(0), pt(1), pt(2));
+            break;
+          }
+          case R.Save: case R.BeginContainerNoParams: stack.set(dv.getUint32(o, true), { world, unit, scale, clip }); break;
+          case R.BeginContainer: {
+            // a new space: the source rectangle mapped onto the destination one
+            if (dataSize < 36) break;
+            stack.set(dv.getUint32(o + 32, true), { world, unit, scale, clip });
+            const [dx, dy, dw, dh] = [f32(o), f32(o + 4), f32(o + 8), f32(o + 12)];
+            const [sx, sy, sw, sh] = [f32(o + 16), f32(o + 20), f32(o + 24), f32(o + 28)];
+            if (sw && sh) world = mul([dw / sw, 0, 0, dh / sh, dx - (sx * dw) / sw, dy - (sy * dh) / sh], world);
+            break;
+          }
+          case R.Restore: case R.EndContainer: {
+            const got = stack.get(dv.getUint32(o, true));
+            if (got) ({ world, unit, scale, clip } = got);
+            break;
+          }
+          case R.SetWorldTransform: if (dataSize >= 24) world = [f32(o), f32(o + 4), f32(o + 8), f32(o + 12), f32(o + 16), f32(o + 20)]; break;
+          case R.ResetWorldTransform: world = IDENTITY; break;
+          case R.MultiplyWorldTransform: case R.TranslateWorldTransform: case R.ScaleWorldTransform: case R.RotateWorldTransform: {
+            let m: M;
+            if (type === R.MultiplyWorldTransform) { if (dataSize < 24) break; m = [f32(o), f32(o + 4), f32(o + 8), f32(o + 12), f32(o + 16), f32(o + 20)]; }
+            else if (type === R.TranslateWorldTransform) m = [1, 0, 0, 1, f32(o), f32(o + 4)];
+            else if (type === R.ScaleWorldTransform) m = [f32(o), 0, 0, f32(o + 4), 0, 0];
+            else { const a = (f32(o) * Math.PI) / 180; m = [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]; }
+            // (flag A: after the present transform; otherwise before it)
+            world = flags & 0x2000 ? mul(world, m) : mul(m, world);
+            break;
+          }
+          case R.SetPageTransform: unit = flags & 0xff; scale = f32(o) || 1; break;
+          case R.ResetClip: clip = null; break;
+          case R.SetCompositingMode: break; // (how colours mix: drawn over as usual; it leaves the clip alone)
+          case R.SetClipRect: {
+            if (dataSize < 16) break;
+            const mode = (flags >> 8) & 0x0f;
+            const d2 = deviceRect(f32(o), f32(o + 4), f32(o + 8), f32(o + 12), T());
+            // replace, or intersect with the clip there is (the other combinations keep it as it is)
+            if (mode !== 0 && mode !== 1) break;
+            const cid = `emfclip${++clipIds}`;
+            const from = mode === 1 ? clip : null;
+            defs.push(`<clipPath id="${cid}"${from ? ` clip-path="url(#${from})"` : ''}><path d="${d2}"/></clipPath>`);
+            clip = cid;
+            break;
+          }
+          default: break;
         }
-        case R.DrawImage: {
-          if (dataSize < 24) break;
-          const src: [number, number, number, number] = [f32(o + 8), f32(o + 12), f32(o + 16), f32(o + 20)];
-          const short = (flags & 0x4000) !== 0;
-          if (dataSize < (short ? 32 : 40)) break;
-          const [x, y, w, h] = short
-            ? [dv.getInt16(o + 24, true), dv.getInt16(o + 26, true), dv.getInt16(o + 28, true), dv.getInt16(o + 30, true)]
-            : [f32(o + 24), f32(o + 28), f32(o + 32), f32(o + 36)];
-          draw(flags & 0xff, src, [x, y], [x + w, y], [x, y + h]);
-          break;
-        }
-        case R.DrawImagePoints: {
-          // (points given relative to each other aren't read)
-          if (dataSize < 28 || flags & 0x0800) break;
-          const src: [number, number, number, number] = [f32(o + 8), f32(o + 12), f32(o + 16), f32(o + 20)];
-          const short = (flags & 0x4000) !== 0;
-          if (dv.getUint32(o + 24, true) !== 3 || dataSize < 28 + (short ? 12 : 24)) break;
-          const pt = (i: number): [number, number] => short
-            ? [dv.getInt16(o + 28 + i * 4, true), dv.getInt16(o + 30 + i * 4, true)]
-            : [f32(o + 28 + i * 8), f32(o + 32 + i * 8)];
-          draw(flags & 0xff, src, pt(0), pt(1), pt(2));
-          break;
-        }
-        case R.Save: case R.BeginContainerNoParams: stack.set(dv.getUint32(o, true), { world, unit, scale, clip }); break;
-        case R.BeginContainer: {
-          // a new space: the source rectangle mapped onto the destination one
-          if (dataSize < 36) break;
-          stack.set(dv.getUint32(o + 32, true), { world, unit, scale, clip });
-          const [dx, dy, dw, dh] = [f32(o), f32(o + 4), f32(o + 8), f32(o + 12)];
-          const [sx, sy, sw, sh] = [f32(o + 16), f32(o + 20), f32(o + 24), f32(o + 28)];
-          if (sw && sh) world = mul([dw / sw, 0, 0, dh / sh, dx - (sx * dw) / sw, dy - (sy * dh) / sh], world);
-          break;
-        }
-        case R.Restore: case R.EndContainer: {
-          const got = stack.get(dv.getUint32(o, true));
-          if (got) ({ world, unit, scale, clip } = got);
-          break;
-        }
-        case R.SetWorldTransform: if (dataSize >= 24) world = [f32(o), f32(o + 4), f32(o + 8), f32(o + 12), f32(o + 16), f32(o + 20)]; break;
-        case R.ResetWorldTransform: world = IDENTITY; break;
-        case R.MultiplyWorldTransform: case R.TranslateWorldTransform: case R.ScaleWorldTransform: case R.RotateWorldTransform: {
-          let m: M;
-          if (type === R.MultiplyWorldTransform) { if (dataSize < 24) break; m = [f32(o), f32(o + 4), f32(o + 8), f32(o + 12), f32(o + 16), f32(o + 20)]; }
-          else if (type === R.TranslateWorldTransform) m = [1, 0, 0, 1, f32(o), f32(o + 4)];
-          else if (type === R.ScaleWorldTransform) m = [f32(o), 0, 0, f32(o + 4), 0, 0];
-          else { const a = (f32(o) * Math.PI) / 180; m = [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]; }
-          // (flag A: after the present transform; otherwise before it)
-          world = flags & 0x2000 ? mul(world, m) : mul(m, world);
-          break;
-        }
-        case R.SetPageTransform: unit = flags & 0xff; scale = f32(o) || 1; break;
-        case R.ResetClip: clip = null; break;
-        case R.SetCompositingMode: break; // (how colours mix: drawn over as usual; it leaves the clip alone)
-        case R.SetClipRect: {
-          if (dataSize < 16) break;
-          const mode = (flags >> 8) & 0x0f;
-          const d2 = deviceRect(f32(o), f32(o + 4), f32(o + 8), f32(o + 12), T());
-          // replace, or intersect with the clip there is (the other combinations keep it as it is)
-          if (mode !== 0 && mode !== 1) break;
-          const cid = `emfclip${++clipIds}`;
-          const from = mode === 1 ? clip : null;
-          defs.push(`<clipPath id="${cid}"${from ? ` clip-path="url(#${from})"` : ''}><path d="${d2}"/></clipPath>`);
-          clip = cid;
-          break;
-        }
-        default: break;
+      } catch (e) {
+        if (!(e instanceof RangeError)) throw e;
       }
     }
   }

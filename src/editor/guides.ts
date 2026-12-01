@@ -202,5 +202,16 @@ export function ticksBetween(a: number, b: number, origin: number, g: Pick<Canva
     const major = Math.abs(near(t, g.major, origin) - t) < 1e-6;
     out.push({ at: t, major });
   }
+  // a major tick off the minor ones (the spacings need not divide) is drawn too, since a snap to major goes there
+  // (nothing to add when major is a whole number of minor steps: every major tick is one of them already)
+  const ratio = g.major / step;
+  if (step === g.minor && g.major >= minGap && g.major > 0 && Math.abs(ratio - Math.round(ratio)) > 1e-9) {
+    const key = (t: number) => Math.round(t * 1e6);
+    const have = new Set(out.map((o) => key(o.at)));
+    for (let t = origin + Math.ceil((a - origin) / g.major) * g.major; t <= b; t += g.major) {
+      if (!have.has(key(t))) out.push({ at: t, major: true });
+    }
+    out.sort((p, q) => p.at - q.at);
+  }
   return out;
 }

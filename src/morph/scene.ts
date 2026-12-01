@@ -320,7 +320,8 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
     order: b.order === 1.5 && b.circle ? 1 : order,
     aromatic: b.order === 1.5 && !b.circle,
     display: b.display, dpos: b.dpos, z: bondLayer(b), color: hexRgb(b.color),
-    w: b.display === 'bold' && order === 1 ? bondWidths(st, b).boldWidth : st.lineWidth * k, s: k, rungs,
+    // (a bold triple bond is drawn at the bold width too: its lines share one width here)
+    w: b.display === 'bold' && (order === 1 || order === 3) ? bondWidths(st, b).boldWidth : st.lineWidth * k, s: k, rungs,
   };
 }
 

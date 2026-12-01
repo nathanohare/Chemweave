@@ -3964,6 +3964,8 @@ html.touch-ui .menu button { padding: 10px 12px; font-size: var(--fs-lg); }
 html.touch-ui .menu { min-width: 280px; }
 html.touch-ui .tool { width: 44px; height: 42px; }
 html.touch-ui .tool-group { grid-template-columns: repeat(2, 44px); gap: 4px; }
+/* (a narrow window keeps the single column of the narrow tool group above, which the touch rule has the same weight as) */
+@media (max-width: 760px) { html.touch-ui .tool-group { grid-template-columns: 44px; } }
 html.touch-ui .tool-group > .tb-cmd.tb-icon, html.touch-ui .tb-cmd.tb-icon { width: 42px; height: 42px; }
 html.touch-ui .tb-cells > .tb-gap { width: 44px; height: 42px; }
 html.touch-ui .toolbox.vertical .tb-body:has(> .tb-cmd) { width: 90px; }

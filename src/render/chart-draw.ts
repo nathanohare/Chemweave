@@ -231,16 +231,26 @@ export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | '
     const f = log ? (Math.log10(v) - Math.log10(min)) / (Math.log10(max) - Math.log10(min)) : (v - min) / (max - min);
     return reverse ? 1 - f : f;
   };
-  const decimals = step > 0 && step < 1 ? Math.min(10, Math.ceil(-Math.log10(step) - 1e-9) + (/[^0]5$|25$/.test(String(step)) && step < 1 ? 0 : 0)) : 0;
+  const decimals = step > 0 && step < 1 ? Math.ceil(-Math.log10(step) - 1e-9) : 0;
   const label = (v: number) => {
     if (a.numFmt) return formatValue(v, a.numFmt).text;
     if (log || step >= 1 || step === 0) return generalNumber(v);
-    return v.toFixed(Math.max(decimals, decimalsIn(step)));
+    const d = Math.max(decimals, decimalsIn(step));
+    if (d <= 10) return v.toFixed(d);
+    // a step this small is written by its size: ticks near zero in exponent form (1E-12, 2E-12), ticks far from it, where
+    // the step is only the last digits (1.00000000001, 1.00000000002), in as many decimals as tell them apart (a double
+    // holds about 15 digits)
+    return Math.abs(v) < step * 1e3 ? generalNumber(v) : v.toFixed(Math.min(d, 15));
   };
   return { min, max, ticks, log, reverse, step, frac, label };
 }
 
-const decimalsIn = (v: number) => { const s = String(Number(v.toPrecision(10))); const i = s.indexOf('.'); return i < 0 ? 0 : s.length - i - 1; };
+const decimalsIn = (v: number) => {
+  // (a small step is written 1e-12 or 2.5e-7: the decimals are the mantissa's, moved by the exponent)
+  const [m, e] = String(Number(v.toPrecision(10))).split('e');
+  const i = m.indexOf('.');
+  return Math.max(0, (i < 0 ? 0 : m.length - i - 1) - Number(e ?? 0));
+};
 
 // ---------------------------------------------------------------- shapes
 
@@ -445,9 +455,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const ncat = boxes ? boxes.cats.length : Math.max(0, ...data.map((d) => d.ys.length));
   const lim = { l: [Infinity, -Infinity], r: [Infinity, -Infinity] };
   let xlo = Infinity, xhi = -Infinity;
-  const grow = (v: number, side: 'l' | 'r' = 'l') => { const L = lim[side]; if (Number.isFinite(v)) { if (v < L[0]) L[0] = v; if (v > L[1]) L[1] = v; } };
+  // (a log axis has no place for zero or a negative value: they must not pull its range down to the 1 it falls back to)
+  const logSide = { l: !!(horizontal ? chart.x : chart.y).log, r: !!chart.y2?.log };
+  const grow = (v: number, side: 'l' | 'r' = 'l') => { const L = lim[side]; if (Number.isFinite(v) && (v > 0 || !logSide[side])) { if (v < L[0]) L[0] = v; if (v > L[1]) L[1] = v; } };
   const growY = (v: number) => grow(v);
-  const growX = (v: number) => { if (Number.isFinite(v)) { if (v < xlo) xlo = v; if (v > xhi) xhi = v; } };
+  const growX = (v: number) => { if (Number.isFinite(v) && (v > 0 || !chart.x.log)) { if (v < xlo) xlo = v; if (v > xhi) xhi = v; } };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
@@ -539,6 +551,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     }));
   })() : null;
   const endOf = (i: number, j: number, v: number) => (ends ? ends[i][j] : v);
+  /** Where an error bar's end falls: on a log axis an end at or below zero runs off the axis' lower edge (not to NaN, which drops the bar). */
+  const errAt = (v: number, i = -1) => {
+    const ax = horizontal ? vAxis : i >= 0 ? axisOf(i) : vAxis;
+    if (ax.log && !(v > 0)) return horizontal ? X(ax.reverse ? 1 : 0) : Y(ax.reverse ? 1 : 0);
+    return valAt(v, i);
+  };
   const inside = (x: number, y: number) => x >= plot.x - 0.5 && x <= plot.x + plot.w + 0.5 && y >= plot.y - 0.5 && y <= plot.y + plot.h + 0.5;
 
   // grid lines
@@ -751,17 +769,21 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
         const c = bars ? barMid(i, j) : ptX(d, j);
         const e = endOf(i, j, v);
         const hi = e + (d.plus![j] || 0), lo = e - (d.minus![j] || 0);
+        // on a log axis a point that is not plotted (zero or less) has no bars, and an end cut off at the axis' edge no cap
+        const logAx = horizontal ? vAxis.log : axisOf(i).log;
+        if (logAx && !(e > 0)) return;
+        const capped = (t: boolean) => !logAx || (t ? hi : lo) > 0;
         if (horizontal) {
-          const seg = clipSegment(valAt(lo), c, valAt(hi), c, plot);
+          const seg = clipSegment(errAt(lo), c, errAt(hi), c, plot);
           if (!seg) return;
           ctx.moveTo(seg[0], c); ctx.lineTo(seg[2], c);
-          for (const x of ends.map((t) => valAt(t ? hi : lo))) if (x >= plot.x && x <= plot.x + plot.w) { ctx.moveTo(x, c - 3); ctx.lineTo(x, c + 3); }
+          for (const x of ends.filter(capped).map((t) => errAt(t ? hi : lo))) if (x >= plot.x && x <= plot.x + plot.w) { ctx.moveTo(x, c - 3); ctx.lineTo(x, c + 3); }
         } else {
           if (!Number.isFinite(c)) return;
-          const seg = clipSegment(c, valAt(hi, i), c, valAt(lo, i), plot);
+          const seg = clipSegment(c, errAt(hi, i), c, errAt(lo, i), plot);
           if (!seg) return;
           ctx.moveTo(c, seg[1]); ctx.lineTo(c, seg[3]);
-          for (const y of ends.map((t) => valAt(t ? hi : lo, i))) if (y >= plot.y && y <= plot.y + plot.h) { ctx.moveTo(c - 3, y); ctx.lineTo(c + 3, y); }
+          for (const y of ends.filter(capped).map((t) => errAt(t ? hi : lo, i))) if (y >= plot.y && y <= plot.y + plot.h) { ctx.moveTo(c - 3, y); ctx.lineTo(c + 3, y); }
         }
       });
       ctx.stroke();
@@ -779,7 +801,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   // fitted lines and their equations
   const fitLabels: ChartHits['fitLabels'] = [];
   const taken: [number, number][] = [];
-  data.forEach((d, i) => d.ys.forEach((v, j) => { const x = isBar(i) ? barMid(i, j) : ptX(d, j), y = valAt(v, i); if (Number.isFinite(x) && Number.isFinite(y)) taken.push([x, y]); }));
+  // (a horizontal bar chart runs its categories down the page and its values across: x and y swap)
+  const at = (c: number, v: number, i = -1): [number, number] => (horizontal ? [valAt(v, i), c] : [c, valAt(v, i)]);
+  data.forEach((d, i) => d.ys.forEach((v, j) => { const [x, y] = at(isBar(i) ? barMid(i, j) : ptX(d, j), v, i); if (Number.isFinite(x) && Number.isFinite(y)) taken.push([x, y]); }));
   chart.series.forEach((s, i) => {
     const f = fits[i], d = data[i];
     if (!f || !s.fit || !d) return;
@@ -787,7 +811,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const a = least(xs), b = most(xs);
     for (let k = 0; k <= 40; k++) {
       const x = a + ((b - a) * k) / 40, y = fitAt(f, x);
-      const px = xAxis ? X(xAxis.frac(x)) : catAt(x - 1), py = valAt(y);
+      const [px, py] = at(xAxis ? X(xAxis.frac(x)) : catAt(x - 1), y);
       if (Number.isFinite(px) && Number.isFinite(py)) taken.push([px, py]);
     }
   });
@@ -799,10 +823,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (f.kind === 'log' || f.kind === 'power') a = Math.max(a, least(xs.filter((x) => x > 0)) * 0.01);
     const toX = (x: number) => (xAxis ? X(xAxis.frac(x)) : catAt(x - 1));
     const pts: [number, number][] = [];
-    const n = f.kind === 'linear' ? 1 : 80;
+    // (a straight fit is two points, unless an axis bends it)
+    const n = f.kind === 'linear' && !vAxis.log && !xAxis?.log ? 1 : 80;
+    // (on a log x axis the samples are evenly spread along the axis, so the curve is as smooth at the left as at the right)
+    const along = !!xAxis?.log && a > 0 && b > 0;
     for (let k = 0; k <= n; k++) {
-      const x = a + ((b - a) * k) / n, y = fitAt(f, x);
-      pts.push([toX(x), Number.isFinite(y) && (!vAxis.log || y > 0) ? Y(vAxis.frac(y)) : NaN]);
+      const x = along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n, y = fitAt(f, x);
+      pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
     const color = s.fit.color ?? d.color;
     ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineCap = 'butt';
