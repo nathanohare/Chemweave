@@ -19,6 +19,7 @@ import { partPixels, schemeParts } from '../recognise/leftover';
 import { withoutFrames } from '../recognise/frames';
 import { findArrows, rubOut, type ReadLine } from '../recognise/scheme-extras';
 import { fromDataUrl } from '../render/images';
+import { cropFraction } from '../render/crop';
 import { drawnPixels, isDrawnPicture } from './drawn-pixels';
 import { decodePicture } from './import-structures';
 
@@ -62,8 +63,8 @@ function vectorPixels(o: Picture, got: { mime: string; bytes: Uint8Array }, most
   const cr = o.crop;
   // (with no size, the image's own is already the whole image)
   return drawnPixels(got.bytes, got.mime, most, (own) => ({
-    w: o.w ? o.w / Math.max(0.01, 1 - (cr?.l ?? 0) - (cr?.r ?? 0)) : own.w * 0.75,
-    h: o.h ? o.h / Math.max(0.01, 1 - (cr?.t ?? 0) - (cr?.b ?? 0)) : own.h * 0.75,
+    w: o.w ? o.w / cropFraction(cr?.l ?? 0, cr?.r ?? 0) : own.w * 0.75,
+    h: o.h ? o.h / cropFraction(cr?.t ?? 0, cr?.b ?? 0) : own.h * 0.75,
   }));
 }
 
