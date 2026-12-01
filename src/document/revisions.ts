@@ -315,31 +315,39 @@ export function parseFmt(s: string | undefined): FormatChange | null {
  * inserted while tracking needs no mark (rejecting takes it away anyway).
  */
 export function trackFormatting(before: TextRun[], after: TextRun[], start: number, end: number, who: { author: string; date: string }): TextRun[] {
-  const cuts = new Set<number>([start, end]);
+  return trackFormattingIn(before, after, [[start, end]], who);
+}
+
+/** The same for several places (sorted and apart, as Find gives them), in one pass over the text, not one for each. */
+export function trackFormattingIn(before: TextRun[], after: TextRun[], places: readonly (readonly [number, number])[], who: { author: string; date: string }): TextRun[] {
+  const cuts = new Set<number>([0]);
+  for (const [s, e] of places) { cuts.add(s); cuts.add(e); }
   let at = 0;
   for (const r of before) { at += r.text.length; cuts.add(at); }
   at = 0;
   for (const r of after) { at += r.text.length; cuts.add(at); }
-  const marks = [...cuts].filter((x) => x >= start && x <= end).sort((x, y) => x - y);
-  const mid: TextRun[] = [];
-  // each stretch between two cuts lies in one run of each: walk both lists once
-  let bi = 0, bAt = 0, ai = 0, aAt = 0;
+  const n = at;
+  const marks = [...cuts].filter((x) => x >= 0 && x <= n).sort((x, y) => x - y);
+  const out: TextRun[] = [];
+  // each stretch between two cuts lies in one run of each, and in one place or none: walk them all once
+  let bi = 0, bAt = 0, ai = 0, aAt = 0, pi = 0;
   for (let i = 0; i + 1 < marks.length; i++) {
     const a = marks[i], b = marks[i + 1];
     while (bi < before.length && bAt + before[bi].text.length <= a) bAt += before[bi++].text.length;
     while (ai < after.length && aAt + after[ai].text.length <= a) aAt += after[ai++].text.length;
+    while (pi < places.length && places[pi][1] <= a) pi++;
+    const inside = pi < places.length && places[pi][0] <= a && b <= places[pi][1];
     const was = bi < before.length ? before[bi] : undefined;
     const here = ai < after.length ? [{ ...after[ai], text: after[ai].text.slice(a - aAt, b - aAt) }] : [];
     for (const r of here) {
-      if (!was || r.obj !== undefined || parseRev(r.rev)?.kind === 'ins') { mid.push(r); continue; }
+      if (!inside || !was || r.obj !== undefined || parseRev(r.rev)?.kind === 'ins') { out.push(r); continue; }
       const first = parseFmt(was.fmt)?.old ?? lookOf(rt.styleOf(was));
       const same = rt.sameStyle(first, lookOf(rt.styleOf(r)));
       const { fmt: _f, ...rest } = r;
-      mid.push(same ? rest : { ...rest, fmt: fmtText({ ...who, old: first }) });
+      out.push(same ? rest : { ...rest, fmt: fmtText({ ...who, old: first }) });
     }
   }
-  const n = rt.plainText(after).length;
-  return rt.normalizeRuns([...rt.sliceRuns(after, 0, start), ...mid, ...rt.sliceRuns(after, end, n)]);
+  return rt.normalizeRuns(out);
 }
 
 /** Accept (keep the new look) or reject (put back the old look) the formatting changes between two places. */

@@ -6,7 +6,7 @@
 import type { DocFile } from '../document/doc-file';
 import type { DocText } from '../document/document';
 import { OBJECT_CHAR } from '../document/document';
-import { trackFormatting, trackingFormatting } from '../document/revisions';
+import { trackFormattingIn, trackingFormatting } from '../document/revisions';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
 import { findAll, lookPatch, replaceRanges, trackedReplaceRanges, withoutDeleted, type FindOptions, type ReplaceLook } from '../document/find';
@@ -208,7 +208,7 @@ export class DocFind {
   /** A change of look only (no replacement text), marked as a formatting change when changes are tracked and so are formatting changes (as formatting by hand is). */
   private formatTracked(before: TextRun[], after: TextRun[], hits: [number, number][], keep: boolean): TextRun[] {
     const who = keep && trackingFormatting() ? this.host.file()?.ed.track?.() : null;
-    return who ? hits.reduce((runs, [a, b]) => trackFormatting(before, runs, a, b, who), after) : after;
+    return who ? trackFormattingIn(before, after, hits, who) : after;
   }
 
   /** Replace the selected place, then go to the next. */

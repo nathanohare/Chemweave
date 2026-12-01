@@ -17,6 +17,8 @@ import { combineDocuments, compareDocuments } from '../src/document/compare';
 import { COVER_END_MARK, COVER_MARK, removeCover } from '../src/document/quick-parts';
 import { pastedObjects } from '../src/document/document';
 import { findAll } from '../src/document/find';
+import { trackFormatting, trackFormattingIn } from '../src/document/revisions';
+import * as rt from '../src/richtext';
 import { firstNumber } from '../src/document/sort';
 import { proofProblems, type ProofProblem } from '../src/ui/doc-proofing-ui';
 import type { TableData, TextRun } from '../src/model';
@@ -391,5 +393,29 @@ describe('a hyphen after a formula', () => {
     const look = (i: number) => ({ pos: /\d/.test(typed[i]) ? ('sub' as const) : ('base' as const), italic: false });
     const edits = typingFormats(typed, 7, look);
     expect(edits.filter((e) => e.pos === 'sup').map((e) => [e.start, e.end])).toEqual([[5, 6], [6, 7]]);
+  });
+});
+
+describe('tracked formatting of many places at once (Replace All with a look)', () => {
+  const who = { author: 'Researcher', date: '2026-01-01T00:00:00Z' };
+  it('marks the same as one place after another', () => {
+    const before: TextRun[] = [{ text: 'in vacuo and in vacuo, then ' }, { text: 'in vacuo', bold: true }, { text: ' again.' }];
+    const text = rt.plainText(before);
+    const hits = findAll(text, 'in vacuo');
+    const after = hits.reduce((runs, [a, b]) => rt.applyStyle(runs, a, b, { italic: true }), before);
+    const one = hits.reduce((runs, [a, b]) => trackFormatting(before, runs, a, b, who), after);
+    expect(trackFormattingIn(before, after, hits, who)).toEqual(one);
+    expect(one.filter((r) => r.fmt).map((r) => r.text)).toEqual(['in vacuo', 'in vacuo', 'in vacuo']);
+  });
+  it('takes one pass, not one for each place', () => {
+    const before: TextRun[] = Array.from({ length: 6000 }, (_v, i) => ({ text: i % 2 ? 'in vacuo ' : 'word ' }));
+    const text = rt.plainText(before);
+    const hits = findAll(text, 'in vacuo');
+    const after = rt.applyStyle(before, 0, text.length, { italic: true });
+    const t0 = Date.now();
+    const got = trackFormattingIn(before, after, hits, who);
+    expect(hits).toHaveLength(3000);
+    expect(got.filter((r) => r.fmt).length).toBeGreaterThan(0);
+    expect(Date.now() - t0).toBeLessThan(1500);
   });
 });
