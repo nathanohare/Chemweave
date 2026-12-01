@@ -160,7 +160,7 @@ export class PresenterView {
     const actions = (this.actions = new ShowActions(deck, player, this.els.canvas, {
       go: (i) => this.go(i, false), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
       zoomed: (i, rect, out) => this.link?.send({ kind: 'zoom', i, rect: frac(rect), out }),
-      tapped: (fx, fy) => this.link?.send({ kind: 'tap', fx, fy }),
+      tapped: (x, y) => this.link?.send({ kind: 'tap', x, y }),
       flew: (key, go) => this.link?.send({ kind: 'fly', key, go }),
     }));
     const ink = (this.ink = new ShowInk(this.els.cur, this.els.canvas, {

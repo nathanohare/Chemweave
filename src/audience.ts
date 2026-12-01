@@ -18,8 +18,10 @@ let blank: 'black' | 'white' | 'end' | null = null;
 // the presenter's ink and laser, drawn over the slides
 let ink: ShowInk | null = null;
 
-registerBundledFonts(() => player?.refresh());
-onImageReady(() => player?.refresh());
+// (fonts and pictures arriving late are drawn again, but not over a black or white screen)
+const again = () => { player?.forget(); paint(); };
+registerBundledFonts(again);
+onImageReady(again);
 
 function size(): void {
   player?.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
@@ -28,6 +30,7 @@ function size(): void {
 }
 
 function paint(): void {
+  player?.hideMedia(!!blank);
   if (!blank) { player?.paint(); return; }
   const dpr = window.devicePixelRatio || 1;
   const ctx = canvas.getContext('2d')!;
@@ -72,7 +75,9 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     player.zoom(m.i, { x1: m.rect.x1 * w, y1: m.rect.y1 * h, x2: m.rect.x2 * w, y2: m.rect.y2 * h }, m.out);
   } else if (m.kind === 'tap' && player) {
-    const x = m.fx * canvas.clientWidth, y = m.fy * canvas.clientHeight;
+    // (the slide's point placed where this window shows the slide)
+    const at = player.slidePlace;
+    const x = at.x + m.x * at.k, y = at.y + m.y * at.k;
     if (!player.clickMedia(x, y)) player.fireTrigger(x, y);
   }
   else if (m.kind === 'fly') player?.flyTo(m.key, m.go);

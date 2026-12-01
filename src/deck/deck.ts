@@ -2377,7 +2377,14 @@ export class Deck {
     const slides = this.slides.slice();
     const before = slides.map((s) => (s.hf ? { ...s.hf } : undefined));
     const picked = indices ? new Set(indices.map((i) => this.slides[i]).filter(Boolean)) : null;
-    const after = slides.map((s, k) => (picked ? (picked.has(s) ? { ...show } : before[k]) : undefined));
+    // Apply: the other slides go on showing what they showed, though the master's text or settings
+    // changed (a footer typed for this slide alone isn't shown on slides that had none)
+    const shown = (mm: Master, s: Slide, hf?: SlideHF) => ({ number: showsNumber(mm, s.layout, hf), footer: showsFooter(mm, s.layout, hf), date: showsDate(mm, s.layout, hf) });
+    const kept = (s: Slide, k: number): SlideHF | undefined => {
+      const was = shown(beforeMaster, s, before[k]), now = shown(m, s, before[k]);
+      return was.number === now.number && was.footer === now.footer && was.date === now.date ? before[k] : { ...before[k], ...was };
+    };
+    const after = slides.map((s, k) => (picked ? (picked.has(s) ? { ...show } : kept(s, k)) : undefined));
     const master: Master = picked ? m : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
     if (!master.footerOff) delete master.footerOff;
     const put = (mm: Master, hfs: (SlideHF | undefined)[]) => {

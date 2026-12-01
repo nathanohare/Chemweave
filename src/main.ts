@@ -5963,9 +5963,11 @@ function deckChanged(deck: Deck): void {
     slideList.switched();
     if (sorterOn) sorterList.switched();
     outlineView.mark(deck.index);
+    notesView.sync();
   } else {
     slideList.refresh();
     if (sorterOn) sorterList.refresh();
+    notesView.sync();
   }
   showSlideState();
   if (ws.active.mode === 'design') showDesignState();

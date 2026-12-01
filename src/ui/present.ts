@@ -120,7 +120,8 @@ export class Presenter {
   } | null = null;
 
   constructor() {
-    onImageReady(() => { if (this.root) this.player?.refresh(); });
+    // (not painted over a black or white screen: the next paint shows the new pictures)
+    onImageReady(() => { if (this.root) { this.player?.forget(); this.paint(); } });
   }
 
   get running(): boolean {
@@ -221,7 +222,7 @@ export class Presenter {
     if (this.rehearse?.rec) this.startCountdown();
     this.showCursor();
     // painted again once the fonts it asked for have come (not when none was still to come)
-    if (document.fonts && document.fonts.status !== 'loaded') void document.fonts.ready.then(() => { if (this.player === player) player.refresh(); });
+    if (document.fonts && document.fonts.status !== 'loaded') void document.fonts.ready.then(() => { if (this.player === player) { player.forget(); this.paint(); } });
   }
 
   /** The wheel's travel so far towards one step, when it last turned, and until when it is let go after a step. */
@@ -824,6 +825,7 @@ export class Presenter {
   private paint(): void {
     const canvas = this.canvas, root = this.root;
     if (!canvas || !root) return;
+    this.player?.hideMedia(!!this.blank);
     if (!this.blank) { this.player?.paint(); return; }
     const w = root.clientWidth || window.innerWidth, h = root.clientHeight || window.innerHeight;
     const dpr = window.devicePixelRatio || 1;

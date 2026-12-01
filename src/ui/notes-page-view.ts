@@ -115,6 +115,20 @@ export class NotesPageView {
     paintSome();
   }
 
+  /**
+   * The notes shown made what the slides now hold (Undo and Redo change a note without changing
+   * the slides' list, so the pages aren't built again): a page left showing an undone note would
+   * write it back when its box loses focus.
+   */
+  sync(): void {
+    const d = this.hooks.deck();
+    if (!this.shown || !d) return;
+    this.el.querySelectorAll<HTMLTextAreaElement>('textarea.np-notes').forEach((ta, i) => {
+      const s = d.slides[i];
+      if (s && ta !== document.activeElement && ta.value !== s.notes) ta.value = s.notes;
+    });
+  }
+
   /** Which building of the pages is current (the pictures of an older one stop being painted when a newer begins). */
   private round = 0;
 

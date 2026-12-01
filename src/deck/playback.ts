@@ -924,9 +924,21 @@ export class Player {
 
   /** Paint the slide again from scratch (a picture or font has loaded). */
   refresh(): void {
+    this.forget();
+    this.paint();
+  }
+
+  /** Let the slide's pictures go, to be made again when next painted (fonts or pictures arrived), without painting now (the screen is blacked out). */
+  forget(): void {
     this.framesBy.clear();
     this.mini = null;
-    this.paint();
+  }
+
+  private mediaHidden = false;
+  /** Videos hidden while the screen is blacked or whited out (B or W): they play on behind it, as the slide does. */
+  hideMedia(on: boolean): void {
+    this.mediaHidden = on;
+    for (const v of this.vids.values()) if (!v.media.audio) v.el.style.visibility = on ? 'hidden' : '';
   }
 
   /** The show stops: everything moving, and every sound, stops with it. */
@@ -994,6 +1006,7 @@ export class Player {
         el.style.pointerEvents = 'none';
         el.style.objectFit = 'fill';
         if (m.audio) el.style.display = 'none';
+        else if (this.mediaHidden) el.style.visibility = 'hidden';
         host.append(el);
         const win = () => playWindow(m, Number.isFinite(el.duration) ? el.duration : m.length);
         el.addEventListener('loadedmetadata', () => { if (el.currentTime < win().start) el.currentTime = win().start; });
