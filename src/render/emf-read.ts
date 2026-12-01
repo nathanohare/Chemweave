@@ -714,7 +714,10 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         break;
       }
       case 41: { // AngleArc
-        const cx = i32(o + 8), cy = i32(o + 12), r = u32(o + 16), a0 = dv.getFloat32(o + 20, true), sweep = dv.getFloat32(o + 24, true);
+        const cx = i32(o + 8), cy = i32(o + 12), r = u32(o + 16), a0 = dv.getFloat32(o + 20, true), sweep0 = dv.getFloat32(o + 24, true);
+        // (a sweep that is not a number, or is many turns, is no arc to draw point by point: one turn at most)
+        if (!Number.isFinite(a0) || !Number.isFinite(sweep0)) break;
+        const sweep = Math.max(-360, Math.min(360, sweep0));
         const pts: [number, number][] = [];
         const n = Math.max(4, Math.ceil(Math.abs(sweep) / 5));
         for (let i = 0; i <= n; i++) { const a = ((a0 + (sweep * i) / n) * Math.PI) / 180; pts.push([cx + r * Math.cos(a), cy - r * Math.sin(a)]); }

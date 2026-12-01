@@ -192,7 +192,9 @@ function main(version, outDir) {
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
     // (packed where it is, then copied out: no paths on the command line, which Windows' shell would split at spaces)
     run(npm, ['pack', '--loglevel=error'], pkg, 1);
-    cpSync(join(pkg, `chemweave-${version}.tgz`), join(out, `chemweave-${version}.tgz`));
+    // (the .tgz goes to the out folder only once the built version is known to match, below, so a mismatch leaves no package there)
+    const tgz = join(work, `chemweave-${version}.tgz`);
+    cpSync(join(pkg, `chemweave-${version}.tgz`), tgz);
     rmSync(join(pkg, `chemweave-${version}.tgz`));
     // the Claude Desktop extension: the same files with their node_modules, and the manifest
     const bundle = join(work, 'bundle');
@@ -201,6 +203,7 @@ function main(version, outDir) {
     run(npm, ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], server);
     const { tools, version: built } = serverTools(join(server, 'chemweave.mjs'));
     if (built !== version) throw new Error(`The command line was built as version ${built}, not ${version}: build it with CHEMWEAVE_VERSION=${version} npm run build:cli`);
+    cpSync(tgz, join(out, `chemweave-${version}.tgz`));
     writeFileSync(join(bundle, 'manifest.json'), JSON.stringify(mcpbManifest(version, tools), null, 2) + '\n');
     cpSync(join(ROOT, 'src-tauri', 'icons', '128x128.png'), join(bundle, 'icon.png'));
     const entries = {};

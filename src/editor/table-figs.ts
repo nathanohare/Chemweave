@@ -9,6 +9,7 @@ import type { Rect, Vec } from '../geom';
 import { partAt, spanOf, type TableLayout } from '../table';
 import { selectionBox, type Measure, type Selection } from './arrange';
 import { followPins, hasPins } from '../chem/pins';
+import { refitRingFills } from '../chem/ring-fill';
 
 const atomsOnly = (atoms: Set<number>): Selection => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 const mid = (b: Rect): Vec => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
@@ -103,9 +104,18 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       const now = mid(b);
       const dx = want.x - now.x, dy = want.y - now.y;
       if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) continue;
-      for (const id of f) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: a.x + dx, y: a.y + dy }); }
+      for (const id of f) {
+        const a = doc.atoms.get(id)!;
+        // (what follows this refit, the labels and the frames, looks for the atoms that changed in `before`, which Doc.commit
+        // hands each refit as a copy of the edit's own record (the edit's own keeps these atoms too, as updateAtom notes them
+        // there): the atoms moved here are added to the copy, as they were before, so those later refits see them)
+        if (!before.has('a' + id)) (before as Map<string, Entity | null>).set('a' + id, { ...a });
+        doc.updateAtom(id, { x: a.x + dx, y: a.y + dy });
+      }
       moved = true;
     }
   }
   if (moved && hasPins(doc)) followPins(doc);
+  // the ring fills ran before this: they follow the atoms moved here
+  if (moved) refitRingFills(doc, before);
 }

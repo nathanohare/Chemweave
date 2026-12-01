@@ -91,16 +91,21 @@ export async function callApp(call: Record<string, unknown>, file = liveFile()):
       got = await post(port, key, body);
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
-      if (code === 'ECONNREFUSED') throw new Error(NOT_ON);
+      // (the link was restarted since the file was read: its new port is in the file, read once more; still refused, it is off)
+      // (a moment first: the app writes the new file as it restarts, and the file may still be the old one)
+      if (code === 'ECONNREFUSED') { if (attempt === 0) { await new Promise((r) => setTimeout(r, 150)); continue; } throw new Error(NOT_ON); }
       if (code === 'ECONNRESET' || code === 'EPIPE') throw new Error('Chemweave closed the connection before answering: it may have just closed, or turned the live link off. Try again.');
       if ((e as Error).message === 'timed out') throw new Error('Chemweave didn\'t answer in time. It may be asking the person whether to allow this assistant: ask them to look at the Chemweave window.');
       throw e;
     }
     if (got.status === 401 && attempt === 0) continue;
-    let answer: Record<string, unknown> = {};
-    try { answer = JSON.parse(got.text) as Record<string, unknown>; } catch { /* (said below) */ }
+    let parsed: unknown;
+    try { parsed = JSON.parse(got.text); } catch { /* (said below) */ }
+    // (an answer is an object: null, a list, a number or nothing at all is not one)
+    const answer = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
     if (got.status === 503) throw new Error('Chemweave didn\'t answer in time. It may be asking the person whether to allow this assistant: ask them to look at the Chemweave window.');
-    if (got.status !== 200) throw new Error(`Chemweave refused the request (${got.status}${typeof answer.error === 'string' ? `: ${answer.error}` : ''}).`);
+    if (got.status !== 200) throw new Error(`Chemweave refused the request (${got.status}${typeof answer?.error === 'string' ? `: ${answer.error}` : ''}).`);
+    if (!answer) throw new Error('Chemweave\'s answer was not understood: it may be an older version than the command line. Update Chemweave, then try again.');
     if (answer.waiting === true) throw new AwaitingApproval(typeof answer.error === 'string' && answer.error.startsWith('Waiting for approval') ? answer.error : AWAITING);
     if (typeof answer.error === 'string') throw new Error(answer.error);
     return answer;
