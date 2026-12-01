@@ -224,7 +224,11 @@ export function isotopePattern(counts: Map<string, number>, z: number, min = 0.1
   return all && all.filter((g) => g.rel >= min);
 }
 
+/** The most atoms of one element whose pattern is worked out (no molecule has more; a typo such as C2000000 would take minutes). */
+const PATTERN_MOST_ATOMS = 20_000;
+
 function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] | null {
+  for (const n of counts.values()) if (n > PATTERN_MOST_ATOMS) return null;
   let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0) };
   for (const [el, n] of counts) {
     const iso = ISOTOPES[el];

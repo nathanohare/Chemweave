@@ -151,3 +151,15 @@ describe('a dismissed finding in a project with no user name set (the web versio
     expect((c.data.dismissed as Record<string, { by: string }>).k2.by).toBe('Researcher');
   });
 });
+
+import { isotopePattern as analysisPattern } from '../src/chem/analysis';
+
+describe('the isotope pattern of the Analysis panel and spreadsheet', () => {
+  it('a formula with an absurd atom count has no pattern, at once, not after minutes', () => {
+    const t0 = Date.now();
+    expect(analysisPattern(new Map([['C', 2_000_000], ['H', 4_000_000]]), 1)).toBeNull();
+    expect(Date.now() - t0).toBeLessThan(1000);
+    // (an ordinary one is worked out as before)
+    expect(analysisPattern(new Map([['C', 2], ['H', 6], ['O', 1]]), 1)?.length).toBeGreaterThan(0);
+  });
+});
