@@ -18,7 +18,6 @@ import { Deck } from '../src/deck/deck';
 import { AnimationUI } from '../src/ui/animation-ui';
 import { newAnim, pathPoints, type Anim } from '../src/deck/animation';
 import { emfToSvg } from '../src/render/emf-read';
-import { rasterSize } from '../src/render/image-header';
 import { imageSize } from '../src/render/images';
 import { fxPicturesReady } from '../src/render/picture-fx';
 
@@ -150,7 +149,6 @@ describe('bitmap sizes from their headers', () => {
   it('skips JPEG fill bytes before a marker (ITU T.81, B.1.1.2)', () => {
     // SOI, an APP0 segment of 4 bytes, two fill bytes, then SOF0: 8 bits, 30 high, 40 wide
     const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xff, 0xff, 0xc0, 0, 11, 8, 0, 30, 0, 40, 1, 1, 0x11, 0, 0, 0]);
-    expect(rasterSize(jpeg, 'image/jpeg')).toEqual({ w: 40, h: 30 });
     expect(imageSize(jpeg, 'image/jpeg')).toEqual({ w: 40, h: 30 });
   });
   const riff = (chunk: string, body: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0], [...'WEBP'].map((c) => c.charCodeAt(0)), [...chunk].map((c) => c.charCodeAt(0)), [0, 0, 0, 0], body));
