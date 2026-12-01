@@ -301,7 +301,7 @@ describe('tables read whole, without a search', () => {
     tab('Physical Constants').click();
     box().value = 'acetone';
     box().dispatchEvent(new Event('input'));
-    await until(() => tab('Physical Constants').lastElementChild!.textContent !== '3583');
+    await until(() => tab('Physical Constants').lastElementChild!.textContent !== '3578');
     expect(box().hidden).toBe(false);
     expect(drawBtn().hidden).toBe(false);
     expect(tab('Solvents').lastElementChild!.textContent).toBe('64');

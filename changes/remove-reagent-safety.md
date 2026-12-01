@@ -1,2 +1,3 @@
 Removed: Knowledge Base: the Reagent Safety table, with its hazard tiers, badges, Have ready and Incident columns, Rate from PubChem, and the abbreviations only it used (IDLH, LD50, Tier and others). Physical Constants and pKa in Water stay, and their data no longer carries hazard values.
 Changed: Knowledge Base: the window opens on Physical Constants, and its rows link to PubChem and EROS but no longer to the NIOSH Pocket Guide.
+Fixed: Knowledge Base: Physical Constants no longer lists five reagents (hydrogen fluoride pyridine, urea hydrogen peroxide, Raney nickel, borane THF complex, petroleum ether) with the formula and data of other compounds.

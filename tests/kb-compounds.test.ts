@@ -70,6 +70,13 @@ describe('the shipped data', () => {
     }
   });
 
+  it('leaves out the five compounds whose CIDs pointed at other compounds', () => {
+    // PubChem: CID 2724467 is C10H6Na2O10S2, 31296 CHBr2Cl, 62619 C14H18Cl2O3, 6365270 C10H21O2Sn,
+    // 21889599 C10H18N2O8, none of them the reagent named (HF·pyridine, urea·H2O2, Raney Ni, BH3·THF, petroleum ether)
+    const cids = new Set([...COMPOUND_RECORDS, ...EXTRA_RECORDS].map((r) => r.cid));
+    for (const c of [2724467, 31296, 62619, 6365270, 21889599]) expect(cids.has(c), String(c)).toBe(false);
+  });
+
   it('has no Reagent Safety table and no safety files left behind', () => {
     expect(BUILT_IN_TABLES.map((t) => t.id)).not.toContain('reagent-safety');
     expect(LATER_ROWS.map((l) => l.table)).toEqual(['physical-constants']);

@@ -1,7 +1,9 @@
 # Compounds in the Knowledge Base's Physical Constants and pKa in Water tables.
 # One per line: the name shown | the name (or CID:n) PubChem is asked for, when different.
 # No CAS numbers: they need a licence to publish (see build-compounds.mjs).
-# Kept to reagents, solvents and gases a synthetic lab actually uses.
+# Kept to reagents, solvents and gases a synthetic lab actually uses. Left out until each has the
+# right PubChem CID: hydrogen fluoride pyridine, urea hydrogen peroxide, Raney nickel, borane
+# tetrahydrofuran complex and petroleum ether (their CIDs pointed at other compounds).
 
 # Solvents
 Acetone
@@ -36,7 +38,6 @@ Methanol
 N-Methyl-2-pyrrolidone
 Nitromethane
 Pentane | n-pentane
-Petroleum ether | CID:21889599
 Pyridine
 Tetrahydrofuran
 Toluene
@@ -54,7 +55,6 @@ Propylene carbonate
 Hydrochloric acid | hydrogen chloride
 Hydrobromic acid | hydrogen bromide
 Hydrofluoric acid | hydrogen fluoride
-Hydrogen fluoride pyridine | CID:2724467
 Triethylamine trihydrofluoride
 Sulfuric acid
 Nitric acid
@@ -120,7 +120,6 @@ Sodium borohydride
 Sodium cyanoborohydride
 Sodium triacetoxyborohydride
 Lithium borohydride
-Borane tetrahydrofuran complex | CID:6365270
 Borane dimethyl sulfide complex | borane dimethyl sulfide
 9-Borabicyclo[3.3.1]nonane | 9-BBN
 Lithium triethylborohydride
@@ -131,7 +130,6 @@ Sodium | sodium metal
 Potassium | potassium metal
 Magnesium
 Zinc
-Raney nickel | CID:62619
 Palladium on carbon | palladium
 Platinum(IV) oxide | platinum dioxide
 Hydrogen
@@ -152,7 +150,6 @@ Dess-Martin periodinane
 2-Iodoxybenzoic acid
 meta-Chloroperoxybenzoic acid | 3-chloroperbenzoic acid
 Hydrogen peroxide
-Urea hydrogen peroxide | CID:31296
 tert-Butyl hydroperoxide
 Oxone | potassium peroxymonosulfate
 Sodium hypochlorite
