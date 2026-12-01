@@ -309,11 +309,12 @@ export function parseHrms(text: string): [Values, string, string] {
   const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s*(?:m/z)?\\s*[:=]?\\s*(?P<v>\\d+\\.\\d+)', 'i'), text);
   if (found) value.found = found.group('v');
   let calcd = '', formula = '';
-  // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+"
-  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?[A-Z][A-Za-z0-9]*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
+  // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
+  // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off)
+  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9])*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
   if (c) {
-    const f = (c.group('f') ?? '').replace(/[[\]()\s]/g, '');
-    if (fullmatch(rx('(?:[A-Z][a-z]?\\d*)+[+\\-−]?'), f) && /\d/.test(f)) formula = f;
+    const f = (c.group('f') ?? '').replace(/\s/g, '').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && /\d/.test(f.replace(/\[\d+/g, '['))) formula = f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
   }
@@ -327,7 +328,8 @@ export function mFormula(ionFormula: string, adduct: string, calcd: string): str
   if (!ionFormula || !adduct) return '';
   let counts: chem.Counts, add: chem.Adduct;
   try {
-    counts = chem.parseFormula(rstrip(ionFormula, '+-−'));
+    // (with its isotope labels, as in C[13C]H5O2: a labeled ion gives a labeled M)
+    counts = chem.labeledFormula(rstrip(ionFormula, '+-−'));
     add = chem.parseAdduct(adduct);
   } catch { return ''; }
   const t = calcd ? Number(calcd) : NaN;
@@ -709,7 +711,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
         const bare = rstrip(formula, '+-−');
         for (const adduct of tries) {
           const g = mFormula(bare, adduct, calcd);
-          if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.parseFormula(bare)) !== g)) { value.adduct = adduct; value.formula = g; break; }
+          if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = g; break; }
         }
       }
       f = value.formula ?? '';

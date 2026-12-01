@@ -296,6 +296,12 @@ export class ChemClient {
   }
 
   /** The engine's own 2-D layouts of a molfile (atoms in the same order; y down, in bond lengths). */
+  /** A 3-D molfile laid out flat with its stereochemistry kept (null when the engine can't read it). */
+  async flatten3D(molblock: string): Promise<string | null> {
+    const r = await this.request<Extract<ChemResponse, { type: 'flatten3D' }>>((id) => ({ type: 'flatten3D', id, molblock }));
+    return r.molblock;
+  }
+
   async layouts(molblock: string): Promise<[number, number][][]> {
     const r = await this.request<Extract<ChemResponse, { type: 'layouts' }>>((id) => ({ type: 'layouts', id, molblock }));
     return r.coords;
