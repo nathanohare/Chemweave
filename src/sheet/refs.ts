@@ -118,3 +118,11 @@ export function quoteSheet(name: string): string {
   const bare = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) && !parseCellRef(name) && !/^R(\d+)?C(\d+)?$|^[RC]$/i.test(name) && !/^(true|false)$/i.test(name);
   return bare ? name : `'${name.replace(/'/g, "''")}'`;
 }
+
+/** The sheet part of a 3-D reference from sheet a through sheet b, as Excel writes it: Sheet1:Sheet3, or 'My data:Other'
+ * quoted as a whole when either name needs quotes (Excel can't read 'My data':'Other'). */
+export function quoteSheets(a: string, b: string): string {
+  if (a === b) return quoteSheet(a);
+  const qa = quoteSheet(a), qb = quoteSheet(b);
+  return qa === a && qb === b ? `${a}:${b}` : `'${`${a}:${b}`.replace(/'/g, "''")}'`;
+}

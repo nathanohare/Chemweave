@@ -5,7 +5,7 @@
 // (SpreadsheetML drawing, 20.5).
 
 import { xml, xmlAttr, hex6, kids, kid, rAttr } from './ooxml';
-import { applyColorMods } from './dml-color';
+import { applyColorMods, dmlFraction } from './dml-color';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop } from '../sheet/sheet-objects';
@@ -327,9 +327,10 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       o.kind = 'picture';
       o.src = src;
       // cropped in Excel (Picture Format > Crop): the part of the picture shown, in 1000ths of a percent
+      // or written with a % sign (dmlFraction); a negative side is an inset, kept as it is
       const sr = kid(kid(el, 'blipFill'), 'srcRect');
       if (sr) {
-        const f = (k: string) => Math.max(0, Number(sr.getAttribute(k) ?? 0) / 100000 || 0);
+        const f = (k: string) => dmlFraction(sr.getAttribute(k));
         // kept only as pictureCrop checks it, so no side is ever left non-finite in the model
         const crop = pictureCrop({ ...o, crop: { l: f('l'), t: f('t'), r: f('r'), b: f('b') } });
         if (crop) o.crop = crop;

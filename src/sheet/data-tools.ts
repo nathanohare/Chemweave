@@ -10,8 +10,9 @@ import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } f
 import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
+import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
-import { wildcardSource } from './fn-criteria';
+import { wildcardFinder, wildcardSource } from './fn-criteria';
 
 // ---------------------------------------------------------------- areas
 
@@ -84,6 +85,42 @@ export function findPattern(o: FindOptions, global = false): RegExp {
   return new RegExp(wildcardSource(o.text, !!o.whole, global), `${o.matchCase ? '' : 'i'}${global ? 'g' : ''}u`);
 }
 
+/** The words looked for, made ready once for many texts (Find All, Replace All). */
+export interface FindMatcher {
+  /** The words are in the text (anywhere in it, or the whole of it with Match Entire Cell Contents). */
+  test(text: string): boolean;
+  /** The text with the words replaced (all of them, or the whole text with Match Entire Cell Contents). */
+  replace(text: string, by: string): string;
+}
+
+/** The words looked for as a FindMatcher, its patterns built once. */
+export function findMatcher(o: FindOptions): FindMatcher {
+  if (o.whole) {
+    const re = findPattern(o);
+    return { test: (text) => re.test(text), replace: (text, by) => (re.test(text) ? by : text) };
+  }
+  // anywhere: without trying every starting place in a long text (see wildcardFinder). Each *
+  // takes as much as it can, as Replace wants; whether there is a match doesn't depend on that.
+  const f = wildcardFinder(o.text, { matchCase: o.matchCase, unicode: true, greedy: true });
+  let all: RegExp | null = null;
+  return {
+    test: (text) => f.find(text) !== null,
+    replace: (text, by) => {
+      // with a *, the first match runs to the last place the piece after the last * occurs (or to
+      // the end), so there is no second one: it is found once, without the regex engine trying
+      // every later starting place, which takes time about the square of a long text's length
+      if (f.stars) {
+        const hit = f.find(text);
+        // an empty match (a lone * on an empty text aside) is not a hit
+        return !hit || (hit.end === hit.index && text !== '') ? text : text.slice(0, hit.index) + by + text.slice(hit.end);
+      }
+      // the replacement is taken as it is ($ has no special meaning); an empty match is not a hit
+      all ??= findPattern(o, true);
+      return text.replace(all, (m) => (m === '' && text !== '' ? m : by));
+    },
+  };
+}
+
 /** The text a cell is searched in, by Look In. */
 export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions['lookIn'] = 'formulas'): string | null {
   if (lookIn === 'notes') {
@@ -102,7 +139,7 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
 /** The cells that hold the words looked for, in the order Find Next visits them. */
 export function findCells(s: Sheet, o: FindOptions, within: Range | null = null): { r: number; c: number }[] {
   if (!o.text) return [];
-  const re = findPattern(o);
+  const test = findMatcher(o).test;
   const keys = new Set<number>(o.lookIn === 'notes' ? s.notes.keys() : [...s.cells.keys(), ...s.values.keys()]);
   // property columns' cells that are worked out are in values; a filter or chart doesn't matter here
   const hits: { r: number; c: number }[] = [];
@@ -112,17 +149,14 @@ export function findCells(s: Sheet, o: FindOptions, within: Range | null = null)
     const m = s.mergeAt(r, c);
     if (m && (m.r1 !== r || m.c1 !== c)) continue;
     const text = searchedText(s, r, c, o.lookIn);
-    if (text !== null && re.test(text)) hits.push({ r, c });
+    if (text !== null && test(text)) hits.push({ r, c });
   }
   return hits.sort(o.byColumns ? (a, b) => a.c - b.c || a.r - b.r : (a, b) => a.r - b.r || a.c - b.c);
 }
 
 /** Text with the words looked for replaced (all of them, or the whole text with Match Entire Cell Contents). */
 export function replaceIn(text: string, o: FindOptions, by: string): string {
-  if (o.whole) return findPattern(o).test(text) ? by : text;
-  // the replacement is taken as it is ($ has no special meaning)
-  // an empty match (a lone * after a greedy match has taken the text) is not a hit
-  return text.replace(findPattern(o, true), (m) => (m === '' && text !== '' ? m : by));
+  return findMatcher(o).replace(text, by);
 }
 
 /**
@@ -130,11 +164,11 @@ export function replaceIn(text: string, o: FindOptions, by: string): string {
  * Replace does. Structures and cells worked out by a property column are left alone. True when
  * the cell changed.
  */
-export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: string): boolean {
+export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: string, m: FindMatcher = findMatcher(o)): boolean {
   const cell = s.cell(r, c);
   if (!cell?.input || cell.structure) return false;
-  if (!findPattern(o).test(cell.input)) return false;
-  const next = replaceIn(cell.input, o, by);
+  if (!m.test(cell.input)) return false;
+  const next = m.replace(cell.input, by);
   if (next === cell.input) return false;
   s.setInput(r, c, next);
   return true;
@@ -562,7 +596,9 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       const from = block.cells[si]?.[sj];
       const r = at.row + i, c = at.col + j;
       if (r >= MAX_ROWS || c >= MAX_COLS) continue;
-      const blank = !from?.input && !from?.structure;
+      // (a cell an array spilled into has no input but shows a value: not blank for Paste Values)
+      const spilled = from?.input === undefined && block.shown?.[si]?.[sj] !== undefined;
+      const blank = !from?.input && !from?.structure && !spilled;
       if (o.skipBlanks && blank) continue;
       const old = s.cell(r, c);
       if (o.what === 'notes') {
@@ -575,7 +611,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       let input = from?.input;
       const shown = block.shown?.[si]?.[sj];
       const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
-      if (input?.startsWith('=')) {
+      if (valuesOnly && input === undefined && shown !== undefined) input = shown;
+      else if (input?.startsWith('=')) {
         if (valuesOnly && shown !== undefined) input = shown;
         else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + si, col: block.origin.col + sj }, { row: r, col: c });
         else if (block.origin) input = shiftFormula(input, r - (block.origin.row + si), c - (block.origin.col + sj));
@@ -707,17 +744,7 @@ export function splitText(text: string, o: SplitOptions): string[] {
  */
 export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): number {
   let widest = 0;
-  const end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
-  const lines: { r: number; parts: string[] }[] = [];
-  for (let r = R.r1; r <= end; r++) {
-    const cell = s.cell(r, R.c1);
-    if (cell?.structure || cell?.input?.startsWith('=')) continue;
-    const v = s.values.get(keyOf(r, R.c1));
-    if (v === undefined || v === null || v === '') continue;
-    const text = typeof v === 'string' ? v : s.shownText(r, R.c1);
-    lines.push({ r, parts: splitText(text, o) });
-  }
-  for (const { r, parts } of lines) {
+  for (const { r, parts } of splitLines(s, R, o)) {
     let col = dest.col;
     parts.forEach((p, i) => {
       const f = o.formats?.[i] ?? 'general';
@@ -732,6 +759,40 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
     widest = Math.max(widest, col - dest.col);
   }
   return widest;
+}
+
+/** The cells of a Text to Columns that are split, and their pieces (formulas and structures stay as they are). */
+function splitLines(s: Sheet, R: Range, o: SplitOptions): { r: number; parts: string[] }[] {
+  const end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
+  const lines: { r: number; parts: string[] }[] = [];
+  for (let r = R.r1; r <= end; r++) {
+    const cell = s.cell(r, R.c1);
+    if (cell?.structure || cell?.input?.startsWith('=')) continue;
+    const v = s.values.get(keyOf(r, R.c1));
+    if (v === undefined || v === null || v === '') continue;
+    const text = typeof v === 'string' ? v : s.shownText(r, R.c1);
+    lines.push({ r, parts: splitText(text, o) });
+  }
+  return lines;
+}
+
+/**
+ * How many cells a Text to Columns would write over that hold something (a value, a formula or a
+ * structure), other than the cells being split: Excel asks before replacing them.
+ */
+export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): number {
+  let n = 0;
+  for (const { r, parts } of splitLines(s, R, o)) {
+    const row = dest.row + (r - R.r1);
+    let col = dest.col;
+    parts.forEach((_, i) => {
+      if ((o.formats?.[i] ?? 'general') === 'skip') return;
+      const c = s.cell(row, col);
+      if (!(row === r && col === R.c1) && (c?.input || c?.structure)) n++;
+      col++;
+    });
+  }
+  return n;
 }
 
 // ---------------------------------------------------------------- Remove Duplicates
@@ -831,7 +892,19 @@ function rowKey(s: Sheet, cols: number[], head: number | null, first: number, la
     if (s.cell(r, c)?.structure) return true;
     return !!chemical.get(c) && moleculeLike(s.shownText(r, c).trim());
   };
-  return (r) => cols.map((c) => (exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase())).join('\u0001');
+  // a drawing with no molecule worked out (still calculating, which shows as …, an error, or no
+  // SMILES: a diagram, or no chemistry engine) is matched by the drawing itself, never by what it
+  // shows: two different drawings both showing … are not duplicates (review: Remove Duplicates
+  // deleted them while they calculated)
+  const one = (r: number, c: number): string => {
+    const v = s.value(r, c);
+    // anything still being worked out (a drawing, =MW(…), a property column) matches nothing yet
+    if (isError(v) && v.code === '#BUSY!') return `\u0002${r}:${c}`;
+    const st = s.cell(r, c)?.structure;
+    if (st && (typeof v !== 'string' || v === '')) return '#' + structurePrint(st.contents);
+    return exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase();
+  };
+  return (r) => cols.map((c) => one(r, c)).join('\u0001');
 }
 
 /**
@@ -840,22 +913,24 @@ function rowKey(s: Sheet, cols: number[], head: number | null, first: number, la
  * drawn benzene is not cyclohexane and c1ccccc1 is not C1CCCCC1) are taken out, and the rows
  * below move up within the block. Returns how many went and how many stay.
  */
-export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boolean): { removed: number; kept: number } {
+export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boolean): { removed: number; kept: number; busy?: number } {
   const first = header ? R.r1 + 1 : R.r1;
   const last = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
   const seen = new Set<string>();
   const keep: number[] = [];
   const key = rowKey(s, cols, header ? R.r1 : null, first, last);
+  let busy = 0;
   for (let r = first; r <= last; r++) {
     const id = key(r);
+    if (cols.some((c) => { const v = s.value(r, c); return isError(v) && v.code === '#BUSY!'; })) busy++;
     if (seen.has(id)) continue;
     seen.add(id);
     keep.push(r);
   }
   const total = Math.max(0, last - first + 1);
-  if (keep.length === total) return { removed: 0, kept: total };
+  if (keep.length === total) return { removed: 0, kept: total, ...(busy ? { busy } : {}) };
   moveRowsUp(s, { ...R, r1: first, r2: last }, keep);
-  return { removed: total - keep.length, kept: keep.length };
+  return { removed: total - keep.length, kept: keep.length, ...(busy ? { busy } : {}) };
 }
 
 /** The given rows of a block, in order, moved to its top (formulas and notes with them); the rest of the block emptied. */

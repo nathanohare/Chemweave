@@ -184,6 +184,9 @@ export class PresenterView {
     this.clock();
     this.layout();
     const first = player.order && !player.order.includes(from) ? player.first : from;
+    // the sound of videos comes from the audience's window, which opens next: quiet until it says
+    // whether there is one, so the first slide's media aren't heard here meanwhile
+    player.quiet = true;
     player.show(Math.max(0, Math.min(deck.slides.length - 1, first)), { transition: true });
     const link = (this.link = new ShowLink('presenter', (m) => this.heard(m), this.showId));
     await link.open();
@@ -241,6 +244,7 @@ export class PresenterView {
       if (this.player) this.player.quiet = got.where !== 'none';
     } catch {
       this.audience = 'none';
+      if (this.player) this.player.quiet = false;
     }
     this.update();
   }
@@ -249,6 +253,8 @@ export class PresenterView {
   private heard(m: ShowMessage): void {
     if (!this.deck || !this.player) return;
     if (m.kind === 'hello') {
+      // (an audience window loaded again after a reload: its sound is heard there again)
+      this.player.quiet = true;
       this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.reached, ...(this.player.showPos >= 0 ? { pos: this.player.showPos } : {}) });
       if (this.blank) this.link?.send({ kind: 'blank', how: this.blank });
       for (const [i, strokes] of this.ink?.all() ?? []) this.link?.send({ kind: 'ink', i, strokes });
@@ -258,6 +264,8 @@ export class PresenterView {
     } else if (m.kind === 'bye') {
       this.audience = 'none';
       this.audienceWin = null;
+      // the audience's window is gone: the sound comes from here again
+      this.player.quiet = false;
       this.update();
     }
   }

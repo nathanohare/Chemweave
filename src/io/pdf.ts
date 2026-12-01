@@ -191,6 +191,8 @@ export function jpegInfo(b: Uint8Array): { w: number; h: number; components: 1 |
   while (i + 9 < b.length) {
     if (b[i] !== 0xff) { i++; continue; }
     const m = b[i + 1];
+    // (FF fill bytes may come before a marker: ITU T.81, B.1.1.2)
+    if (m === 0xff) { i++; continue; }
     // APP14 "Adobe" (Adobe Technical Note 5116, the DCT filter's Adobe marker)
     if (m === 0xee && b[i + 4] === 0x41 && b[i + 5] === 0x64 && b[i + 6] === 0x6f && b[i + 7] === 0x62 && b[i + 8] === 0x65) adobe = true;
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
