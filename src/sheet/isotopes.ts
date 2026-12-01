@@ -6,10 +6,12 @@
 // The pattern is the one the Analysis panel shows (src/chem/analysis.ts): isotopologues one mass
 // unit apart are summed into one peak at their mean m/z, as a mass spectrometer shows them.
 
-import { isotopePattern, ionCounts, formulaCounts, isotopesOf, type IsotopePeak } from '../chem/analysis';
+import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, type IsotopePeak } from '../chem/analysis';
+export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
 import { withoutCharge } from '../chem/formula';
 import { CellError, ERR, type Value } from './values';
+import { colIndex } from './refs';
 import type { MolProps } from './properties';
 
 export const ISOTOPE_FUNCTIONS: Record<string, { label: string; help: string }> = {
@@ -32,7 +34,21 @@ export function readsAsFormula(text: string): boolean {
     if (seen.has(g[1]) || !isotopesOf(g[1])) return false;
     seen.add(g[1]);
   }
-  return /\d/.test(m[1]) || seen.has('H');
+  // (the mass number of a labeled atom is no count: [3H]OC is SMILES, [13C]H4 a formula)
+  return /\d/.test(m[1].replace(/\[[^\]]*\]/g, '')) || seen.has('H');
+}
+
+/**
+ * Insert ▸ Isotope Pattern's compound text read as a cell (B2, $C$10), or null to read it as a
+ * formula. CO2, C10 and B2 are both: such text is a cell only when written with $ or when that cell
+ * has something in it (`filled`, by 0-based row and column); otherwise it is the formula.
+ */
+export function isotopeCell(text: string, filled: (row: number, col: number) => boolean): RegExpExecArray | null {
+  const m = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(text.trim());
+  if (!m) return null;
+  if (text.includes('$') || !readsAsFormula(text)) return m;
+  const row = Number(m[2]) - 1, col = colIndex(m[1].toUpperCase());
+  return row >= 0 && col >= 0 && filled(row, col) ? m : null;
 }
 
 /**
@@ -45,26 +61,6 @@ export function formulaWithCharge(text: string): { counts: Map<string, number>; 
   const counts = formulaCounts(m[1].trim());
   if (!counts) return null;
   return { counts, charge: m[3] ? (m[3] === '+' ? 1 : -1) * (m[2] ? Number(m[2]) : 1) : 0 };
-}
-
-/**
- * Atoms labeled with a mass number in a SMILES ([13CH3], [18O-]) moved from their element's count to
- * a count of their own ([13C]): a formula (C2H6O) can't say which atoms they are, SMILES can. Null when
- * an isotope is labeled that the table doesn't have. (An H labeled 2 is D in the formula already.)
- */
-export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
-  const out = new Map(counts);
-  for (const m of smiles.matchAll(/\[(\d+)(as|se|[A-Z][a-z]?|[bcnops])/g)) {
-    const el = m[2][0].toUpperCase() + m[2].slice(1);
-    if (el === 'H' && (m[1] === '2' || m[1] === '3')) continue;
-    const label = `[${m[1]}${el}]`;
-    if (!isotopesOf(label)) return null;
-    const have = out.get(el) ?? 0;
-    if (have < 1) continue;
-    if (have === 1) out.delete(el); else out.set(el, have - 1);
-    out.set(label, (out.get(label) ?? 0) + 1);
-  }
-  return out;
 }
 
 /** The molecule an isotope function was given: a structure's properties, or a formula. */

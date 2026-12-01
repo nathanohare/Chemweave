@@ -29,12 +29,22 @@ export function formulaCounts(formula: string): Map<string, number> | null {
 }
 
 /**
+ * Labels with no natural abundance that a compound is still labeled with, by their mass (u):
+ * tritium, radioactive and so not among an element's isotopes, weighs its own mass as a label
+ * rather than counting as 1H. Mass from AME2020 (Chinese Physics C 2021, 45, 030003), as NIST's
+ * "Atomic Weights and Isotopic Compositions" lists it: 3H 3.0160492779 u.
+ */
+const LABEL_ONLY: Record<string, number> = { '[3H]': 3.0160492779 };
+
+/**
  * The isotopes of an element, or of a labeled one such as [13C] (the one isotope with that mass
- * number, all of it). Undefined for an element not in the table or a mass number it has no isotope of.
+ * number, all of it). Undefined for an element not in the table or a mass number it has no isotope of
+ * (tritium, in LABEL_ONLY, is the one radioactive label weighed).
  */
 export function isotopesOf(el: string): [number, number][] | undefined {
   const known = ISOTOPES[el];
   if (known) return known;
+  if (LABEL_ONLY[el] !== undefined) return [[LABEL_ONLY[el], 100]];
   const m = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(el);
   const hit = m && ISOTOPES[m[2]]?.find(([mass]) => Math.round(mass) === Number(m[1]));
   return hit ? [[hit[0], 100]] : undefined;
@@ -222,6 +232,27 @@ export interface IsotopePeak {
 
 /** Patterns already worked out (the Analysis panel asks again on every change). */
 const patterns = new Map<string, IsotopePeak[] | null>();
+
+/**
+ * Atoms labeled with a mass number in a SMILES ([13CH3], [18O-]) moved from their element's count to
+ * a count of their own ([13C]): a formula (C2H6O) can't say which atoms they are, SMILES can. Null when
+ * an isotope is labeled that the table doesn't have, such as 14C, so no pattern is given rather than a
+ * wrong one; tritium ([3H]) is weighed at its own mass. (An H labeled 2 is D in the formula already.)
+ */
+export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
+  const out = new Map(counts);
+  for (const m of smiles.matchAll(/\[(\d+)(as|se|[A-Z][a-z]?|[bcnops])/g)) {
+    const el = m[2][0].toUpperCase() + m[2].slice(1);
+    if (el === 'H' && m[1] === '2') continue;
+    const label = `[${m[1]}${el}]`;
+    if (!isotopesOf(label)) return null;
+    const have = out.get(el) ?? 0;
+    if (have < 1) continue;
+    if (have === 1) out.delete(el); else out.set(el, have - 1);
+    out.set(label, (out.get(label) ?? 0) + 1);
+  }
+  return out;
+}
 
 /**
  * The isotope pattern of an ion with these element counts and charge z, as a mass spectrometer

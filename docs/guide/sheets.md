@@ -281,7 +281,7 @@ To compare a measured HRMS isotope pattern with the calculated one:
 1. Put the compound in a cell: draw a structure, or type SMILES or a formula such as `C14H12BrNO`.
 2. With that cell selected, choose **Home** tab ▸ **Isotopes** (or **Insert ▸ Isotope Pattern…**, or the right-click menu).
 3. Fill in the window:
-   - **Compound:** the cell you are on, or a formula typed in.
+   - **Compound:** the cell you are on, or a formula typed in. Text such as `CO2` or `C10` that is both a cell and a formula is read as the formula unless that cell holds a structure or text; write `$CO$2` for the cell.
    - **Ion:** [M+H]+ to start; pick another or type any adduct ([M+Na]+, [M−H]−, [M+2H]2+…).
    - **List peaks down to:** 0.5% of the tallest peak; lower it to list more small peaks.
    - **Columns for the peaks found, with the error in ppm.**
