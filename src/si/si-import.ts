@@ -265,6 +265,7 @@ export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z
 
 const SUPER_PLAIN: Record<string, string> = { '⁺': '+', '⁻': '−', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
 const superToPlain = (s: string): string => s.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPER_PLAIN[c]!);
+const plainToSuper = (s: string): string => s.replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)]);
 
 /**
  * "[M + H]+" → "[M+H]+", "[M−H]−" kept, "M+Na" → "[M+Na]+". The charge is read as it is written
@@ -323,8 +324,12 @@ export function parseHrms(text: string): [Values, string, string] {
 
 const positive = (c: chem.Counts): chem.Counts => new Map([...c].filter(([, n]) => n > 0));
 
-/** The neutral M formula from the ion formula printed with "calcd for": the adduct taken off. "" when it can't be told. */
-export function mFormula(ionFormula: string, adduct: string, calcd: string): string {
+/**
+ * The neutral M formula from the ion formula printed with "calcd for": the adduct taken off. "" when
+ * it can't be told. `o.labeled`: the line or the compound's name says the compound is labeled or
+ * enriched (see naturalPeak); `o.natural`: the isotope labels read as a natural peak's are added to it.
+ */
+export function mFormula(ionFormula: string, adduct: string, calcd: string, o: { labeled?: (isotope: string) => boolean; natural?: string[] } = {}): string {
   if (!ionFormula || !adduct) return '';
   let counts: chem.Counts, add: chem.Adduct;
   try {
@@ -337,10 +342,17 @@ export function mFormula(ionFormula: string, adduct: string, calcd: string): str
   const candidates: chem.Counts[] = [];
   const stripped = new Map(counts);
   let ok = true;
-  // (D is [2H] and T is [3H], whichever way the ion and the adduct write them: [M+D]+ of C2H6[2H]O)
-  const same: Record<string, string> = { D: '2H', '2H': 'D', T: '3H', '3H': 'T' };
+  // (the adduct's atom as the ion writes it: D is [2H] and T is [3H] ([M+D]+ of C2H6[2H]O), and an
+  // element of one isotope may carry its mass number ([M+Na]+ of C6H6O[23Na]))
+  const asWritten = (el: string): string => {
+    if (stripped.has(el)) return el;
+    const other = ({ D: '2H', '2H': 'D', T: '3H', '3H': 'T' } as Record<string, string>)[el];
+    if (other && stripped.has(other)) return other;
+    try { const top = `${chem.naturalIsotopes(el)[0][0]}${el}`; if (stripped.has(top)) return top; } catch { /* no such element */ }
+    return el;
+  };
   for (const [adds, n] of add.delta) {
-    const el = !stripped.has(adds) && same[adds] && stripped.has(same[adds]) ? same[adds] : adds;
+    const el = asWritten(adds);
     stripped.set(el, (stripped.get(el) ?? 0) - n);
     if (stripped.get(el)! < 0) ok = false;
   }
@@ -355,41 +367,63 @@ export function mFormula(ionFormula: string, adduct: string, calcd: string): str
   if (ok) candidates.push(positive(stripped));
   candidates.push(positive(counts));     // the printed formula is M's already
   for (const cand of candidates) {
-    let mzs: number[];
+    let mz: number, mzs: number[];
     try {
       const info = chem.infoFromCounts(cand);
+      mz = chem.ionMz(info, adduct).mz;
       // (the printed value may be for an isotope peak, e.g. the ⁸¹Br one)
-      mzs = [chem.ionMz(info, adduct).mz, ...chem.isotopePattern(info, adduct, 20.0).map((pk) => pk.mz)];
+      mzs = [mz, ...chem.isotopePattern(info, adduct, 20.0).map((pk) => pk.mz)];
     } catch { continue; }
-    if (target === null || mzs.some((mz) => Math.abs(mz - target) < 0.003)) return chem.hillFormula(naturalPeak(cand, adduct, target) ?? cand);
+    if (target === null || mzs.some((x) => Math.abs(x - target) < 0.003)) {
+      // (a label naming a natural peak only when the printed m/z is the labeled ion's own)
+      const plain = target !== null && Math.abs(mz - target) < 0.003 ? naturalPeak(cand, o.labeled ?? (() => false)) : null;
+      if (plain) o.natural?.push(...plain.isotopes);
+      return chem.hillFormula(plain?.counts ?? cand);
+    }
   }
   return '';
 }
 
 /**
- * M without the isotope labels that only pick out a peak of the natural compound: a label on an
- * isotope that is 5% or more of the element in nature (⁸¹Br, ³⁷Cl, ⁶⁵Cu) names the isotope peak
- * the m/z was worked out for ("calcd for C2H5[81Br]"), not a labeled compound, and the unlabeled M
- * gives that peak. Labels used to make labeled compounds (¹³C, ²H, ¹⁵N, ¹⁸O) are rarer than that
- * and stay. null when there is no such label, or the unlabeled M doesn't give the m/z.
+ * M without the isotope labels that only pick out a peak of the natural compound: "calcd for
+ * C2H5[81Br]" is the m/z of bromoethane's ⁸¹Br peak, which writers (and Chemweave's own SI) give
+ * with the isotope named. A label is read so when its isotope is 5% or more of the element in
+ * nature (⁸¹Br, ³⁷Cl, ⁶⁵Cu), so that the natural compound has that peak, and nothing says the
+ * compound is labeled (`labeled`, by the isotope as "81Br"). ¹⁰B and ⁶Li, common in nature but
+ * also enriched on purpose (boronophenylalanine-¹⁰B), stay labels, as do ¹³C, ²H, ¹⁵N and ¹⁸O.
+ * null when no label is read so.
  */
-function naturalPeak(cand: chem.Counts, adduct: string, target: number | null): chem.Counts | null {
-  const plain: chem.Counts = new Map();
-  let changed = false;
+function naturalPeak(cand: chem.Counts, labeled: (isotope: string) => boolean): { counts: chem.Counts; isotopes: string[] } | null {
+  const counts: chem.Counts = new Map();
+  const isotopes: string[] = [];
   for (const [k, n] of cand) {
     const [sym, mass] = chem.splitKey(k);
     let common = false;
-    if (mass) { try { common = chem.naturalIsotopes(sym).some(([a, , fraction]) => a === mass && fraction >= 0.05); } catch { /* not in nature */ } }
+    if (mass && sym !== 'B' && sym !== 'Li' && !labeled(k)) {
+      try { common = chem.naturalIsotopes(sym).some(([a, , fraction]) => a === mass && fraction >= 0.05); } catch { /* not in nature */ }
+    }
+    if (common) isotopes.push(k);
     const key = common ? sym : k;
-    if (common) changed = true;
-    plain.set(key, (plain.get(key) ?? 0) + n);
+    counts.set(key, (counts.get(key) ?? 0) + n);
   }
-  if (!changed) return null;
-  try {
-    const info = chem.infoFromCounts(plain);
-    const mzs = [chem.ionMz(info, adduct).mz, ...chem.isotopePattern(info, adduct, 20.0).map((pk) => pk.mz)];
-    return target === null || mzs.some((mz) => Math.abs(mz - target) < 0.003) ? plain : null;
-  } catch { return null; }
+  return isotopes.length ? { counts, isotopes } : null;
+}
+
+/**
+ * Whether the compound's name or its HRMS line (leaving out the printed formula) says it is labeled
+ * with this isotope ("81Br", also written ⁸¹Br, [81Br] or 81Br-), or labeled or enriched at all.
+ */
+function saysLabeled(name: string, line: string): (isotope: string) => boolean {
+  const text = `${name} ${line.replace(/\bcalc(?:ulate)?d\.?\s*(?:mass\s*)?(?:for\s*)?[^\s;,]*/i, '')}`;
+  const plain = superToPlain(text);
+  if (/\b(?:labell?ed|enriched)\b/i.test(plain)) return () => true;
+  // (each isotope named: 81Br, 81-Br, [81Br], Br-81)
+  const named = new Set<string>();
+  // (the character before each is checked by hand: no lookbehind, for older WebKit)
+  const before = (m: RegExpMatchArray) => plain[(m.index ?? 0) - 1] ?? '';
+  for (const m of plain.matchAll(/(\d+)\s*-?\s*([A-Z][a-z]?)(?![a-z])/g)) if (!/\d/.test(before(m))) named.add(m[1] + m[2]);
+  for (const m of plain.matchAll(/([A-Z][a-z]?)-(\d+)(?!\d)/g)) if (!/[A-Za-z]/.test(before(m))) named.add(m[2] + m[1]);
+  return (isotope) => named.has(isotope);
 }
 
 export function parseIr(text: string): Values {
@@ -726,6 +760,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
   if (kind === 'hrms') {
     const [value, calcd, formula] = parseHrms(piece);
     if (!value.found && !calcd) return false;
+    // (isotope labels that only name a natural peak, unless the name or line says it is labeled)
+    const labeled = saysLabeled(into.name, piece), natural: string[] = [];
     if ('hrms' in values) return false;          // (a second HRMS: kept as text)
     let f: string;
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
@@ -733,20 +769,26 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';
       if (search(rx('ium\\b|\\bsalt\\b|\\bate\\b', 'i'), into.name)) {
         value.adduct = `[M]${sign}`;
-        const g = mFormula(formula, value.adduct, calcd);
+        const g = mFormula(formula, value.adduct, calcd, { labeled, natural });
         if (g) value.formula = g + (sign === '+' ? '+' : '-');
       } else {
         const tries = sign === '+' ? ['[M+H]+', '[M+Na]+', '[M+K]+', '[M]+'] : ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M]−'];
         const bare = rstrip(formula, '+-−');
         for (const adduct of tries) {
-          const g = mFormula(bare, adduct, calcd);
-          if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = g; break; }
+          const g = mFormula(bare, adduct, calcd, { labeled, natural: [] });
+          if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = mFormula(bare, adduct, calcd, { labeled, natural }); break; }
         }
       }
       f = value.formula ?? '';
-    } else f = mFormula(formula, value.adduct ?? '', calcd);
-    if (f) value.formula = f;
-    else if (formula && calcd && value.adduct) {
+    } else f = mFormula(formula, value.adduct ?? '', calcd, { labeled, natural });
+    if (f) {
+      value.formula = f;
+      // (said, so a labeled compound read as the natural one can be put right)
+      if (natural.length) {
+        const named = natural.map((k) => k.replace(/^(\d+)/, (d) => plainToSuper(d))).join(', ');
+        into.warnings.push(`HRMS: ${formula.replace(/[+\-−]$/, '')} was read as the ${named} peak of the natural compound, ${f.replace(/[+\-−]$/, '')}. If the compound is labeled, add the label to its formula or name.`);
+      }
+    } else if (formula && calcd && value.adduct) {
       into.warnings.push(`HRMS: the formula printed (${formula}) does not give the calculated m/z printed (${calcd}) for ${value.adduct}; check which is wrong. No formula was taken from it.`);
     }
     into.hrms_calcd = calcd;

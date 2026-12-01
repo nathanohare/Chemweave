@@ -56,8 +56,46 @@ describe('Import SI: outside reviews of #921', () => {
     const c = I.parseCompound('1', 'bromoethane', []);
     I.parseData('HRMS (EI) m/z: [M]+ calcd for C2H5[81Br] 109.9549; found 109.9547.', c);
     expect(c.values.hrms?.formula).toBe('C2H5Br');
-    expect(c.warnings).toEqual([]);
+    // (and says so, so a labeled compound read this way can be put right)
+    expect(c.warnings).toEqual(['HRMS: C2H5[81Br] was read as the ⁸¹Br peak of the natural compound, C2H5Br. If the compound is labeled, add the label to its formula or name.']);
     // (a 13C label, rare in nature, still makes a labeled compound: the test above)
     expect(I.mFormula('C[13C]H5O2', '[M+H]+', '62.0318')).toBe('C[13C]H4O2');
   });
 });
+
+describe('Import SI: second reviews of the #921 fixes', () => {
+  // Masses: 12C 12 by definition; 1H 1.00782503, 10B 10.01293686, 16O 15.99491462, 23Na 22.98976928,
+  // 37Cl 36.96590260 (Atomic Mass Evaluation 2020, as in NIST's Atomic Weights and Isotopic
+  // Compositions); e⁻ 0.00054858 (CODATA 2018).
+
+  it('keeps a ³⁷Cl label when the compound is named as labeled', () => {
+    // chlorobenzene-37Cl, C6H5[37Cl]+ = 72 + 5 × 1.00782503 + 36.96590260 − 0.00054858 = 114.00448
+    const c = I.parseCompound('1', 'chlorobenzene-37Cl', []);
+    I.parseData('HRMS (EI) m/z: [M]+ calcd for C6H5[37Cl] 114.0045; found 114.0043.', c);
+    expect(c.values.hrms?.formula).toBe('C6H5[37Cl]');
+    expect(c.warnings).toEqual([]);
+    // (unnamed, the same line is the natural compound's ³⁷Cl peak)
+    expect(I.mFormula('C6H5[37Cl]', '[M]+', '114.0045')).toBe('C6H5Cl');
+  });
+
+  it('keeps a ¹⁰B label, which is enriched on purpose', () => {
+    // phenylboronic acid-10B, C6H7[10B]O2+ = 72 + 7 × 1.00782503 + 10.01293686 + 2 × 15.99491462
+    // − 0.00054858 = 121.05699
+    expect(I.mFormula('C6H7[10B]O2', '[M]+', '121.0570')).toBe('C6H7[10B]O2');
+  });
+
+  it('keeps the label when no m/z is printed', () => {
+    expect(I.mFormula('C2H5[81Br]', '[M]+', '')).toBe('C2H5[81Br]');
+  });
+
+  it('reads two labels on a natural peak alike (1,4-dichlorobenzene\'s [37Cl]2 peak)', () => {
+    // C6H4[37Cl]2+ = 72 + 4 × 1.00782503 + 2 × 36.96590260 − 0.00054858 = 149.96256
+    expect(I.mFormula('C6H4[37Cl]2', '[M]+', '149.9626')).toBe('C6H4Cl2');
+  });
+
+  it('takes the Na of [M+Na]+ off an ion written with [23Na]', () => {
+    // phenol + Na: C6H6O[23Na]+ = 72 + 6 × 1.00782503 + 15.99491462 + 22.98976928 − 0.00054858 = 117.03109
+    expect(I.mFormula('C6H6O[23Na]', '[M+Na]+', '117.0311')).toBe('C6H6O');
+  });
+});
+

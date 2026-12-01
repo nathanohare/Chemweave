@@ -12,8 +12,7 @@
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 import { Range, colName, quoteSheet, keyOf, parseCellRef } from './refs';
-import { readsAsFormula } from './isotopes';
-import { elementNumber } from '../chem/elements';
+import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
 import type { FitKind } from './fit';
@@ -616,20 +615,19 @@ export function retitle(was: { title?: string; titleRuns?: TitleRun[] }, typed: 
  * when that cell has something in it (`filled`, by 0-based row and column); otherwise it is the
  * name as typed.
  */
-export function seriesNameIsCell(text: string, filled: (row: number, col: number) => boolean): boolean {
+export function seriesNameIsCell(text: string, filled: (row: number, col: number) => boolean, sheetExists: (name: string) => boolean = () => true): boolean {
   const t = text.trim();
   const bare = t.replace(/^=/, '');
-  // (on another sheet: Sheet2!C10, 'My Data'!$C$10)
-  const other = /^(?:'(?:[^']|'')+'|[^'!]+)!(.+)$/.exec(bare);
-  if (other) return !!parseCellRef(other[1]);
+  // (on another sheet: Sheet2!C10, 'My Data'!$C$10; "Run 1!B2" with no sheet Run 1 is a name)
+  const other = /^(?:'((?:[^']|'')+)'|([^'!]+))!(.+)$/.exec(bare);
+  if (other) return !!parseCellRef(other[3]) && sheetExists(other[1] !== undefined ? other[1].replace(/''/g, "'") : other[2]);
   const ref = parseCellRef(bare);
   if (!ref) return false;
-  if (t.startsWith('=') || bare.includes('$') || !readsAsFormula(bare, (el) => elementNumber(el.replace(/^\[\d+|\]$/g, '')) !== undefined)) return true;
+  if (t.startsWith('=') || bare.includes('$') || !readsAsFormula(bare, anyElement)) return true;
   return filled(ref.row, ref.col);
 }
 
-/** Whether a cell has something in it for Add Series: a structure, a value, or a formula (even one that gives "" for now). */
+/** Whether a cell has something in it for Add Series: a structure, a value, or a formula (even one that gives "" for now, or a property column's). */
 export function seriesCellFilled(sheet: Sheet, row: number, col: number): boolean {
-  const c = sheet.cell(row, col);
-  return !!c?.structure || !!c?.input || (sheet.value(row, col) ?? '') !== '';
+  return !!sheet.cell(row, col)?.structure || !!sheet.effectiveInput(row, col) || (sheet.value(row, col) ?? '') !== '';
 }

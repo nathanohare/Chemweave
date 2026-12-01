@@ -12,12 +12,16 @@ import { parseAdduct, type Adduct } from '../chem/hrms';
 import { withoutCharge } from '../chem/formula';
 import { CellError, ERR, type Value } from './values';
 import { colIndex } from './refs';
+import { elementNumber } from '../chem/elements';
 import type { MolProps } from './properties';
 
 export const ISOTOPE_FUNCTIONS: Record<string, { label: string; help: string }> = {
   ISOMZ: { label: 'Isotope peak m/z', help: 'm/z of a peak of the isotope pattern: ISOMZ(B2,"[M+H]+",2) for M+2. B2 can be a structure, SMILES or a formula such as C10H12N2O' },
   ISOABUND: { label: 'Isotope peak height (%)', help: 'Height of a peak of the isotope pattern as % of the tallest: ISOABUND(B2,"[M+H]+",2)' },
 };
+
+/** Any element, with or without a mass number ([13C]), including those with no stable isotope (T, Tc): for telling a formula from a cell. */
+export const anyElement = (el: string): boolean => elementNumber(el.replace(/^\[\d+|\]$/g, '')) !== undefined;
 
 /**
  * Does this text read as a molecular formula rather than SMILES? A formula names each element
@@ -79,7 +83,8 @@ function ringSmiles(t: string): boolean {
 export function isotopeCell(text: string, filled: (row: number, col: number) => boolean): RegExpExecArray | null {
   const m = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(text.trim());
   if (!m) return null;
-  if (text.includes('$') || !readsAsFormula(text)) return m;
+  // (TcO2 and T2 are formulas, though no isotope pattern can be worked out for them)
+  if (text.includes('$') || !readsAsFormula(text, anyElement)) return m;
   const row = Number(m[2]) - 1, col = colIndex(m[1].toUpperCase());
   return row >= 0 && col >= 0 && filled(row, col) ? m : null;
 }
