@@ -118,7 +118,9 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
  * the ring by no bond, so the ring and the metal are laid out as separate pieces. Afterwards
  * (this function, on each layout) each ring's middle is put back at the middle of its ring: the
  * metal's piece is moved, as a whole, so its first ring's middle lands there, and any other ring
- * on that metal (ferrocene's second Cp) is moved to its middle.
+ * on that metal (ferrocene's second Cp) is moved to its middle. Rings tied into one piece (an
+ * ansa-metallocene's, by their bridge) can't each be moved: the metal's piece goes where it fits
+ * them best, and each ring's middle is put at its ring.
  */
 function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: CleanBond[]): (out: Vec[]) => void {
   const centres: [number, number[]][] = [];
@@ -136,12 +138,23 @@ function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: C
     const shift = (piece: number, dx: number, dy: number) => {
       for (let i = 0; i < out.length; i++) if (find(i) === piece) out[i] = { x: out[i].x + dx, y: out[i].y + dy };
     };
+    const midOf = (ring: number[]) => ({ x: ring.reduce((s, i) => s + out[i].x, 0) / ring.length, y: ring.reduce((s, i) => s + out[i].y, 0) / ring.length });
     for (const [c, ring] of centres) {
-      const mid = { x: ring.reduce((s, i) => s + out[i].x, 0) / ring.length, y: ring.reduce((s, i) => s + out[i].y, 0) / ring.length };
+      const mid = midOf(ring);
       const metal = find(c), own = find(ring[0]);
       if (metal === own) { out[c] = mid; continue; }
-      if (!placed.has(metal)) { shift(metal, mid.x - out[c].x, mid.y - out[c].y); placed.add(metal); placed.add(own); }
-      else if (!placed.has(own)) { shift(own, out[c].x - mid.x, out[c].y - mid.y); placed.add(own); }
+      if (!placed.has(metal)) {
+        // (every ring of this metal in that same piece, as an ansa-metallocene's two Cp rings tied
+        // by their bridge: the metal's piece goes where it fits them all best, on average)
+        const same = centres.filter(([c2, r2]) => find(c2) === metal && find(r2[0]) === own);
+        let dx = 0, dy = 0;
+        for (const [c2, r2] of same) { const m = midOf(r2); dx += m.x - out[c2].x; dy += m.y - out[c2].y; }
+        shift(metal, dx / same.length, dy / same.length);
+        placed.add(metal);
+        placed.add(own);
+      } else if (!placed.has(own)) { shift(own, out[c].x - mid.x, out[c].y - mid.y); placed.add(own); continue; }
+      // both pieces placed: the ring's middle goes to the ring, so the ring stays on its metal
+      out[c] = midOf(ring);
     }
   };
 }

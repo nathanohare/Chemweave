@@ -20,6 +20,8 @@ import { expandNumbered, repeatGroups } from '../src/chem/polymer';
 import { descriptorSig, structureSig } from '../src/editor/attached';
 import { toMolfile } from '../src/chem/molfile';
 import { labelGraph } from '../src/chem/labels';
+import { bondHapto } from '../src/chem/hapto';
+import { cleanUpWays } from '../src/chem/cleanup';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -342,5 +344,42 @@ describe('condensed labels read as the groups they stand for', () => {
     expect(g.atoms[0].z).toBe(8);
     expect(g.atoms.some((a) => a.dummy)).toBe(true);
     expect(g.atoms[g.atoms.length - 1].dummy).toBe(true);
+  });
+});
+
+describe('Clean Up on an ansa-metallocene', () => {
+  it('keeps both rings at the ends of their hapto bonds when a bridge ties them into one piece', () => {
+    // an ansa-zirconocene: Zr between two η⁵-Cp rings joined by a Me2Si bridge (Crabtree, The
+    // Organometallic Chemistry of the Transition Metals, ch. 5, ansa-metallocenes); two Cl on the Zr
+    const doc = new Doc();
+    let zr = 0;
+    const rings: number[][] = [];
+    doc.edit('b', () => {
+      zr = doc.addAtom(100, 100, 40).id;
+      for (const cy of [60, 140]) {
+        const n = 5, r = 14.4 / (2 * Math.sin(Math.PI / n));
+        const cp = Array.from({ length: n }, (_, i) => doc.addAtom(100 + 1.3 * r * Math.cos((2 * Math.PI * i) / n + 0.3), cy + 0.8 * r * Math.sin((2 * Math.PI * i) / n + 0.3)).id);
+        cp.forEach((id, i) => doc.addBond(id, cp[(i + 1) % n], i === 0 || i === 2 ? 2 : 1));
+        bondHapto(doc, zr, cp);
+        rings.push(cp);
+      }
+      const si = doc.addAtom(70, 100, 14).id;
+      doc.addBond(si, rings[0][2]);
+      doc.addBond(si, rings[1][2]);
+      for (const dx of [-14, 0]) doc.addBond(si, doc.addAtom(55 + dx, 100 + (dx ? 8 : -8)).id);
+      for (const dy of [-12, 12]) doc.addBond(zr, doc.addAtom(125, 100 + dy, 17).id);
+    });
+    const ways = cleanUpWays(doc, doc.fragmentOf(zr));
+    expect(ways[0].moves.length).toBeGreaterThan(0);
+    const pos = new Map([...doc.atoms.values()].map((a) => [a.id, { x: a.x, y: a.y }]));
+    for (const [id, p] of ways[0].moves) pos.set(id, p);
+    for (const cp of rings) {
+      const centre = [...doc.atoms.values()].find((a) => a.multi && a.multi.every((m) => cp.includes(m)))!;
+      const mx = cp.reduce((s, i) => s + pos.get(i)!.x, 0) / cp.length, my = cp.reduce((s, i) => s + pos.get(i)!.y, 0) / cp.length;
+      expect(pos.get(centre.id)!.x).toBeCloseTo(mx, 6);
+      expect(pos.get(centre.id)!.y).toBeCloseTo(my, 6);
+      // and each ring's middle stays within reach of its metal (not left a structure's width away)
+      expect(Math.hypot(mx - pos.get(zr)!.x, my - pos.get(zr)!.y)).toBeLessThan(4 * 14.4);
+    }
   });
 });
