@@ -721,7 +721,10 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
           if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = g; break; }
         }
         const protonated = tries.find((a) => a.includes('+H]'))!;
-        const other = metals.includes(value.adduct) ? mFormula(bare, protonated, calcd) : '';
+        // (only a fit that takes the H off: with no calculated value the printed formula itself is
+        // accepted as M, which is no [M+H]+ of anything, as for C2F3NaO2+ with no H)
+        let other = metals.includes(value.adduct) ? mFormula(bare, protonated, calcd) : '';
+        if (other && other === chem.hillFormula(chem.labeledFormula(bare))) other = '';
         if (other) into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
       }
       f = value.formula ?? '';
