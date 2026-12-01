@@ -651,6 +651,8 @@ export class KnowledgeBaseWindow {
     th.dataset.col = c.key;
     if (c.numeric || c.shift) th.classList.add('num');
     if (c.narrow) th.classList.add('narrow');
+    // (a column with notes keeps a slot for their "i" at the right: the heading lines up with the numbers)
+    if (c.note) th.classList.add('kb-has-notes');
     // what the scale means: hover for the tip, a click pins it (and doesn't sort)
     if (c.info) th.append(' ', infoIcon(prettyChem(c.info)));
     const sortable = !c.picture && c !== LOOK_UP;
@@ -934,7 +936,7 @@ export class KnowledgeBaseWindow {
       if (!c.picture) this.sizeCell(td, widths[c.key]);
       if (this.compact) {
         // the whole text when the pointer rests on a cut-off cell; the structure beside the name
-        const text = td.textContent ?? '';
+        const text = td.querySelector('.info-icon') ? '' : td.textContent ?? '';
         if (text.length > 20 && !td.title) td.title = text;
         if (c.key === lead && t.picture && !t.structure) this.structureOnHover(td, () => t.picture!(m.row) ?? null);
       }
@@ -969,7 +971,14 @@ export class KnowledgeBaseWindow {
       if (t.pictureSize) td.style.width = td.style.minWidth = `${t.pictureSize}px`;
       return td;
     }
-    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v) : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
+    // (a negative number shows a minus sign, not a hyphen; it is copied as a plain number)
+    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace(/^-/, '−') : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
+    // the source's own words on the value (a pressure, "decomposes", a value given in °F) behind an "i"
+    if (c.note) td.classList.add('kb-has-notes');
+    if (c.estimate && m.row[c.estimate]) td.classList.add('kb-est');
+    const note = c.note ? m.row[c.note] : null;
+    // (shown with minus signs for negative values, S27; searched as the source wrote it)
+    if (typeof note === 'string' && note) td.append(infoIcon(note.replace(/(^|[\s(~<>=:;,/])-(?=\d)/g, '$1−'), 'kb-cell-info'));
     if (c.key === 'name' && t.structure) this.structureOnHover(td, () => t.structure!(m.row));
     return td;
   }

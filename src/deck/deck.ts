@@ -18,6 +18,7 @@ import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Sha
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
+import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
@@ -1068,31 +1069,63 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
       if (to === undefined || !a.turnMorph) continue;
       d.updateAtom(to, { turnMorph: turnMorphFor(a.turnMorph, (x) => atoms.get(x)) });
     }
+    const bonds = new Map<number, number>();
     for (const b of c.bonds) {
       const a1 = atoms.get(b.a1), a2 = atoms.get(b.a2);
       if (a1 === undefined || a2 === undefined) continue;
-      added.bonds.add(d.addBond(a1, a2, b.order, b.display, { ...(({ id: _i, ...rest }) => rest)(structuredClone(b)), a1, a2 }).id);
+      const id = d.addBond(a1, a2, b.order, b.display, { ...(({ id: _i, ...rest }) => rest)(structuredClone(b)), a1, a2 }).id;
+      bonds.set(b.id, id);
+      added.bonds.add(id);
     }
     // (text tied to a structure, and arrows stuck to shapes, are kept where they are, untied)
-    for (const x of c.captions) { const { id: _i, attach: _a, ...rest } = structuredClone(x); added.captions.add(d.addCaption(rest).id); }
-    for (const x of c.arrows) { const { id: _i, from: _f, to: _t, ...rest } = structuredClone(x); added.arrows.add(d.addArrow(rest).id); }
-    for (const x of c.shapes) { const { id: _i, ...rest } = structuredClone(x); added.shapes.add(d.addShape(rest).id); }
+    const captions = new Map<number, number>(), arrows = new Map<number, number>(), shapes = new Map<number, number>();
+    for (const x of c.captions) { const { id: _i, attach: _a, ...rest } = structuredClone(x); const id = d.addCaption(rest).id; captions.set(x.id, id); added.captions.add(id); }
+    for (const x of c.arrows) { const { id: _i, from: _f, to: _t, ...rest } = structuredClone(x); const id = d.addArrow(rest).id; arrows.set(x.id, id); added.arrows.add(id); }
+    for (const x of c.shapes) { const { id: _i, ...rest } = structuredClone(x); const id = d.addShape(rest).id; shapes.set(x.id, id); added.shapes.add(id); }
+    // a diagram's frame (Smart Scheme, energy diagram) names the copies of its members, not the master's
+    remapFrames(d, { atoms, captions, arrows, shapes });
+    // and so does every other reference: a scheme arrow's roles, pins, a ring fill's atoms, crossings
+    const by: Record<RefKind, Map<number, number>> = { a: atoms, b: bonds, c: captions, r: arrows, s: shapes };
+    const idOf: IdOf = (kind, id) => by[kind].get(id);
+    // (fields already handled above: a turn step's pairing, untied text and arrow ends, frames)
+    const skip = new Set(['turnMorph', 'attach', 'from', 'to', 'frame']);
+    const follow = (kind: RefKind, x: object, to: number | undefined, put: (id: number, patch: Record<string, unknown>) => void) => {
+      if (to === undefined) return;
+      const o = x as Record<string, unknown>;
+      const patch: Record<string, unknown> = {};
+      for (const f of REF_FIELDS[kind]) if (!skip.has(f) && o[f] !== undefined) patch[f] = remapField(kind, f, structuredClone(o[f]), idOf, false);
+      if (Object.keys(patch).length) put(to, patch);
+    };
+    for (const x of c.atoms) follow('a', x, atoms.get(x.id), (id, p) => d.updateAtom(id, p));
+    for (const x of c.bonds) follow('b', x, bonds.get(x.id), (id, p) => d.updateBond(id, p));
+    for (const x of c.arrows) follow('r', x, arrows.get(x.id), (id, p) => d.updateArrow(id, p));
+    for (const x of c.shapes) follow('s', x, shapes.get(x.id), (id, p) => d.updateShape(id, p));
   }
   freshGroups(d, added);
 }
 
 /**
+ * What tells a copy of a layout item from a slide's own thing in the same place: what it is and
+ * what it shows (its picture, design shape, symbol, text, media), not its look (a copy may be
+ * restyled, and a file saved and opened again gives it fields in another order).
+ */
+const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.video?.src ?? '', s.geo ?? '', s.symbol ?? '', s.bracket ?? '', s.text?.runs.map((r) => r.text).join('') ?? '']);
+
+/**
  * The copies of the master's and layout's items on a slide's drawing taken off (Lock Layout
- * Items): those still where the layout has them; ones moved on the slide stay as its own.
+ * Items): those still where the layout has them and showing the same thing (picture, shape, text);
+ * ones moved, or given other content, on the slide stay as its own.
  */
 function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void {
   const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
   for (const c of [masterToo ? m.items : undefined, layoutDef(m, layout).items]) {
     if (!c) continue;
-    for (const x of c.shapes) { const y = [...d.shapes.values()].find((s) => s.kind === x.kind && near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2)); if (y) d.removeShape(y.id); }
+    // a copy is the same thing in the same place: a slide's own picture that happens to have the
+    // same bounds (a full-slide picture over a full-slide background) is not one
+    for (const x of c.shapes) { const key = itemKey(x); const y = [...d.shapes.values()].find((s) => near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2) && itemKey(s) === key); if (y) d.removeShape(y.id); }
     for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) d.removeCaption(y.id); }
     for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y)); if (y) d.removeArrow(y.id); }
-    for (const x of c.atoms) { const y = [...d.atoms.values()].find((s) => s.z === x.z && near(s.x, x.x) && near(s.y, x.y)); if (y) d.removeAtom(y.id); }
+    for (const x of c.atoms) { const y = [...d.atoms.values()].find((s) => s.z === x.z && (s.label ?? '') === (x.label ?? '') && near(s.x, x.x) && near(s.y, x.y)); if (y) d.removeAtom(y.id); }
   }
 }
 

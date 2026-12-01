@@ -1,0 +1,1 @@
+Fixed: Canvas: an ylide drawn with a plain bond to a metal, such as Pd–CH₂⁻–P⁺Me₃, keeps its CH₂ and counts in the electron count as a lone-pair donor like a phosphine, instead of as a CH with a charge away from the metal; CML files give it CH₂ too.
