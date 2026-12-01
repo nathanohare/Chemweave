@@ -4,7 +4,7 @@
 // modes' (the maintainer's request, 2026-12-01): its tabs and groups read, laid out with your
 // changes, and its buttons copied into groups of your own, where they run as on the ribbon.
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { applyRibbon, findItem, itemKey, parseRibbons, readRibbons } from '../src/ui/ribbon-custom';
+import { applyRibbon, findItem, itemKey, ITEM_PATTERNS, parseRibbons, readRibbons } from '../src/ui/ribbon-custom';
 import { flashes, makeMode, modalWindows, openProject, show, tabOf, tick } from './review-batch06-helpers';
 
 beforeAll(modalWindows);
@@ -40,6 +40,14 @@ describe('the SI ribbon in Customize the Ribbon', () => {
     // and each key finds its own button again
     for (const k of ['si-scheme:align@right', 'si-scheme:align', 'si-paint:_', 'si:live-preview']) expect(itemKey(findItem(ribbon(), k)!)).toBe(k);
     expect(findItem(ribbon(), 'si:no-such-command')).toBeUndefined();
+  });
+
+  it('accepts every kind of command it reads, in both patterns', () => {
+    for (const k of ITEM_PATTERNS.kinds) {
+      expect(ITEM_PATTERNS.item.test(`${k}:x`), k).toBe(true);
+      expect(ITEM_PATTERNS.groupItem.test(`g:font ${k}:x`), k).toBe(true);
+    }
+    expect(ITEM_PATTERNS.item.test('si-tab:home')).toBe(false);
   });
 
   it('keeps saved SI layouts, and only commands that make sense', () => {

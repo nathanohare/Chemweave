@@ -38,9 +38,11 @@ const ITEM_KINDS = ['cmd', 'sh', 'doc', 'si', 'si-para', 'si-pv', 'si-tbl', 'si-
 const BARE = '_';
 const NAME = /^[\w-]{1,60}$/;
 const GROUP = /^(?:g:[\w-]{1,60}|own:[a-z0-9]{1,16})$/;
-const KIND_RE = ITEM_KINDS.join('|');
-const ITEM = new RegExp(`^(?:${KIND_RE}):[^\\s"'<>\`]{1,80}$`);
-const GROUP_ITEM = new RegExp(`^g:[\\w-]{1,60} (?:${KIND_RE}):[^\\s"'<>\`]{1,80}$`);
+// (the kinds as ITEM_KINDS lists them; tests/si-ribbon-custom.test.ts checks the two agree)
+const ITEM = /^(?:cmd|sh|doc|si|si-para|si-pv|si-tbl|si-place|si-fig|si-figplace|si-attach|si-xray|si-ms|si-dash|si-spectrum|si-scheme|si-fmt|si-font|si-paint|si-paste-menu):[^\s"'<>`]{1,80}$/;
+const GROUP_ITEM = /^g:[\w-]{1,60} (?:cmd|sh|doc|si|si-para|si-pv|si-tbl|si-place|si-fig|si-figplace|si-attach|si-xray|si-ms|si-dash|si-spectrum|si-scheme|si-fmt|si-font|si-paint|si-paste-menu):[^\s"'<>`]{1,80}$/;
+/** (for the test that ITEM, GROUP_ITEM and ITEM_KINDS list the same kinds) */
+export const ITEM_PATTERNS = { kinds: ITEM_KINDS, item: ITEM, groupItem: GROUP_ITEM };
 /** Every button that runs a command a ribbon can be customized with (see itemKey). */
 export const ITEM_BUTTONS = ITEM_KINDS.map((k) => `button[data-${k}]`).join(', ');
 const camel = (k: string): string => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
