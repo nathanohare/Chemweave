@@ -4,7 +4,7 @@
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, type Adduct } from '../chem/hrms';
-import { ionCounts, isotopePattern, elementalAnalysis, type IsotopePeak, type JobackResult } from '../chem/analysis';
+import { ionCounts, isotopePattern, elementalAnalysis, labeledCounts, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
 import { chargeText, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
@@ -46,13 +46,19 @@ export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
   }
   // a structure that is already charged is its own ion
   if (r.charge !== 0) adduct = { n: 1, parts: [], z: r.charge, label: '[M]' + (Math.abs(r.charge) > 1 ? Math.abs(r.charge) : '') + (r.charge > 0 ? '+' : '-') };
-  const counts = r.props ? ionCounts(new Map(Object.entries(r.props.counts)), adduct) : null;
+  const base = r.props ? new Map(Object.entries(r.props.counts)) : null;
+  const counts = base ? ionCounts(base, adduct) : null;
   if (!counts) return null;
   const formula = hillFormula(Object.fromEntries(counts));
+  // the pattern from the atoms as labeled ([13C], [18O]), as the m/z already is: element counts
+  // alone would start the pattern at the unlabeled mass; an isotope label the table doesn't know
+  // gives no pattern rather than a wrong one
+  const labeled = base && r.smiles ? labeledCounts(base, r.smiles) : base;
+  const ionLabeled = labeled ? ionCounts(labeled, adduct) : null;
   // m/z from the same masses the rest of the panel uses
   // (RDKit's exact mass of a charged structure already has its electrons added or taken away)
   const mz = r.charge !== 0 ? r.exact / Math.abs(r.charge) : ionMz(r.exact, adduct);
-  return { adduct, formula, mz, pattern: isotopePattern(counts, adduct.z) };
+  return { adduct, formula, mz, pattern: ionLabeled ? isotopePattern(ionLabeled, adduct.z) : null };
 }
 
 /** Elemental analysis numbers for a structure, Hill order. */
@@ -423,7 +429,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       case 'electrons': return extras.electrons ? wrap(extras.electrons) : '';
       case 'iso': {
         if (!ion) return '';
-        if (!(ion.pattern && ion.pattern.length)) return wrap('<p class="muted small">No isotope pattern: an element in it isn\'t in the isotope table.</p>');
+        if (!(ion.pattern && ion.pattern.length)) return wrap('<p class="muted small">No isotope pattern for this ion: an element or isotope label in it isn\'t in the isotope table, or the ion loses a labeled atom.</p>');
         // the peaks of 0.5 % or more (with any between), so a Br6 or Cl4 cluster shows its tallest peaks
         const pat = ion.pattern;
         const big = pat.map((q, k) => (q.rel >= 0.5 ? k : -1)).filter((k) => k >= 0);

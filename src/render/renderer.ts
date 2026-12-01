@@ -1826,10 +1826,11 @@ export class Renderer {
       case 'geo': this.drawGeo(ctx, s, x, y, w, h, lw); break;
       case 'rect': {
         // ChemDraw's defaults: corners of six line widths, a light grey shadow of four
-        const r = s.rounded ? Math.min(s.radius ?? 6 * lw, w / 2, h / 2) : 0;
+        // (never negative, whatever a file said: a canvas throws on a negative corner radius)
+        const r = s.rounded ? Math.max(0, Math.min(s.radius ?? 6 * lw, w / 2, h / 2)) : 0;
         if (s.shadow) {
           // the shadow shows only where it sticks out, so anything under the box stays visible
-          const d = s.shadowSize ?? 4 * lw;
+          const d = Math.max(0, s.shadowSize ?? 4 * lw);
           ctx.save();
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
