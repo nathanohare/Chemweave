@@ -44,6 +44,20 @@ const WEB = !process.env.TAURI_ENV_PLATFORM;
 const BUILD_ID = `${(process.env.GITHUB_SHA ?? 'local').slice(0, 12)}-${Date.now().toString(36)}`;
 const STAMP = WEB ? '-[hash]' : '';
 
+/**
+ * Files fetched by a name the code doesn't choose, so they keep their plain names on the web too:
+ * Tesseract (the text reader for Make Editable, src/recognise/text-reader.ts) is given only the
+ * folder of its model and fetches eng.traineddata.gz from it by that name. The model is the same
+ * in every version, so an open page of an older version still finds the one it needs.
+ */
+export const PLAIN_ASSETS: ReadonlySet<string> = new Set(['eng.traineddata.gz']);
+
+/** The name pattern of an asset in the build (Rollup's assetFileNames). */
+export function assetFileName(asset: { names?: readonly string[]; name?: string }): string {
+  const names = asset.names ?? (asset.name ? [asset.name] : []);
+  return names.some((n) => PLAIN_ASSETS.has(n)) ? '[name][extname]' : `[name]${STAMP}[extname]`;
+}
+
 // (the id goes in the pages, not the code, so two builds of the same code have the same file names)
 function webVersion(): Plugin {
   return {
@@ -73,7 +87,7 @@ export default defineConfig({
     rollupOptions: {
       // the app, and the audience's window for presenter view
       input: { app: 'index.html', audience: 'audience.html' },
-      output: { entryFileNames: `[name]${STAMP}.js`, assetFileNames: `[name]${STAMP}[extname]`, chunkFileNames: `[name]${STAMP}.js` },
+      output: { entryFileNames: `[name]${STAMP}.js`, assetFileNames: assetFileName, chunkFileNames: `[name]${STAMP}.js` },
     },
   },
   // color-mix() has a plain fallback for Safari before 16.2

@@ -21,6 +21,7 @@ import { DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_
 import { formulaRefs, normalizeFormula } from '../sheet/formula';
 import { Chart, chartData } from '../sheet/chart';
 import { drawChart, hitPart, ChartHits, Box } from '../render/chart-draw';
+import { cropFraction } from '../render/crop';
 import { DashboardView } from './dashboard-view';
 import { newDashboard, Tile } from '../sheet/dashboard';
 import { Validation, passes, invalidCells } from '../sheet/validation';
@@ -1186,7 +1187,7 @@ export class SheetView {
       if (img && c && img.naturalWidth && img.naturalHeight) {
         // only the part the crop keeps, stretched over the box
         const nw = img.naturalWidth, nh = img.naturalHeight;
-        ctx.drawImage(img, c.l * nw, c.t * nh, (1 - c.l - c.r) * nw, (1 - c.t - c.b) * nh, 0, 0, w, h);
+        ctx.drawImage(img, c.l * nw, c.t * nh, cropFraction(c.l, c.r) * nw, cropFraction(c.t, c.b) * nh, 0, 0, w, h);
       } else if (img) ctx.drawImage(img, 0, 0, w, h);
       else { ctx.fillStyle = '#f0f1f4'; ctx.fillRect(0, 0, w, h); }
       if (look.line !== 'none') { ctx.strokeStyle = look.line; ctx.lineWidth = lw; ctx.strokeRect(0, 0, w, h); }

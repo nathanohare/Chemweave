@@ -40,6 +40,30 @@ describe('pictures cropped in Excel', () => {
     expect(dr).toContain('<a:srcRect l="10000" t="5000" r="20000" b="25000"/>');
   });
 
+  it('opens, prints and saves a crop that leaves half a percent of the width', async () => {
+    const { book } = await readXlsx(await excelCropped('<a:srcRect l="99500" b="99000"/>'));
+    const o = book.sheet.objects[0];
+    expect(o.crop).toEqual({ l: 0.995, t: 0, r: 0, b: 0.99 });
+    const svg = new DOMParser().parseFromString(objectSvg(o), 'image/svg+xml');
+    const img = svg.getElementsByTagName('image')[0];
+    expect(img.parentElement?.getAttribute('overflow')).toBe('hidden');
+    expect(Number(img.getAttribute('width'))).toBeCloseTo(o.w * 200, 2);
+    expect(Number(img.getAttribute('height'))).toBeCloseTo(o.h * 100, 2);
+    const dr = strFromU8(unzipSync(await writeXlsx(book, pictures))['xl/drawings/drawing1.xml']);
+    expect(dr).toContain('<a:srcRect l="99500" t="0" r="0" b="99000"/>');
+  });
+
+  it('keeps a crop that leaves a tenth of a percent, and drops one that leaves less', async () => {
+    const { book: kept } = await readXlsx(await excelCropped('<a:srcRect l="99900"/>'));
+    expect(pictureCrop(kept.sheet.objects[0])).toEqual({ l: 0.999, t: 0, r: 0, b: 0 });
+    // (l="99999" keeps a thousandth of a percent: drawn, it would be the picture 100,000 times its size)
+    const { book } = await readXlsx(await excelCropped('<a:srcRect l="99999"/>'));
+    const o = book.sheet.objects[0];
+    expect(pictureCrop(o)).toBeNull();
+    const img = new DOMParser().parseFromString(objectSvg(o), 'image/svg+xml').getElementsByTagName('image')[0];
+    expect(Number(img.getAttribute('width'))).toBeCloseTo(o.w, 2);
+  });
+
   it('keep the valid sides of a crop whose other side is not a finite number', async () => {
     // 1e309 is past the largest double, so Number() gives Infinity
     const { book } = await readXlsx(await excelCropped('<a:srcRect l="1e309" t="10000"/>'));

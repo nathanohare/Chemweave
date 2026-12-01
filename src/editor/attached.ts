@@ -3,12 +3,15 @@
 // the end of every change, inside the same undo step, as frames are. Moving one by hand keeps
 // the new place (as a gap and a shift from the middle of its side), so it follows from there.
 
-import type { AttachSide, Attachment, Caption, Doc, Entity } from '../model';
+import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
 import type { Rect, Vec } from '../geom';
 import { POINTS, selectionBox, type Measure } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons } from '../chem/species';
 import { repeatGroups, type RepeatGroup } from '../chem/polymer';
+import { stereoAnchor, stereoSense } from '../chem/stereo';
+import { flatStandIn } from '../chem/ring-views';
+import { defaultDescriptors } from '../chem/analysis-prefs';
 
 /** The name of the tag that saves a caption's tie in a CDXML file. */
 export const ATTACH_TAG = 'Chem Illustrator attached';
@@ -131,6 +134,70 @@ export function structureSig(doc: Doc, atoms: Set<number>, more: readonly string
 }
 
 /**
+ * A structure's drawn stereochemistry, for a descriptor that shows its name ((R) or (S), (E) or
+ * (Z)): structureSig leaves out wedges and positions, so a centre inverted (a wedge made a hash,
+ * a structure flipped) would keep the old name. Atoms are told apart by their element, label,
+ * charge and bonds refined by their neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107),
+ * without ids or positions. Each stereo bond gives its centre's neighbours in turn round it from
+ * the stereo bond, with a hash read as a wedge going the other way round; each double bond gives
+ * whether its first-ranked neighbours are on the same side. Moving or turning the structure
+ * leaves it the same; mirroring it, or changing a wedge or a double bond's geometry, changes it.
+ */
+export function stereoSig(doc: Doc, atoms: Set<number>): string {
+  const ids = [...atoms].filter((id) => doc.atoms.has(id));
+  // a ring drawn as a chair or boat shows its configuration by its shape and depths: read as the
+  // chemistry engine is shown it, flat with wedges (flatStandIn), so mirroring the chair counts
+  const stand = flatStandIn(doc, new Set(ids));
+  const at = (id: number): { x: number; y: number } => stand?.moves.get(id) ?? doc.atoms.get(id)!;
+  const shown = (b: Bond): Bond => { const n = stand?.bonds.get(b.id); return n ? { ...b, ...n } : b; };
+  let rank = new Map<number, string>();
+  for (const id of ids) {
+    const a = doc.atoms.get(id)!;
+    rank.set(id, `${a.label ? '' : a.z}:${a.charge}:${a.isotope || ''}:${a.label ?? ''}:${doc.degree(id)}`);
+  }
+  const nbrs = (id: number) => (doc.adj.get(id) ?? []).flatMap((bid) => {
+    const b = doc.bonds.get(bid);
+    const n = b && (b.a1 === id ? b.a2 : b.a1);
+    return b && n !== undefined && atoms.has(n) && doc.atoms.has(n) ? [{ b, n }] : [];
+  });
+  for (let round = 0; round < 6; round++) {
+    const next = new Map<number, string>();
+    for (const id of ids) next.set(id, hashText(`${rank.get(id)}(${nbrs(id).map((x) => `${x.b.order}${rank.get(x.n)}`).sort().join(',')})`));
+    rank = next;
+  }
+  const parts: string[] = [];
+  for (const drawn of doc.bonds.values()) {
+    if (!atoms.has(drawn.a1) || !atoms.has(drawn.a2)) continue;
+    const b = shown(drawn);
+    const sense = stereoSense(b);
+    if (sense === 'up' || sense === 'down') {
+      const c = stereoAnchor(doc, b);
+      const ca = c !== null && doc.atoms.has(c) ? { id: c, ...at(c) } : undefined;
+      if (!ca) continue;
+      const far = c === b.a1 ? b.a2 : b.a1;
+      const round = nbrs(ca.id).map((x) => ({ n: x.n, ang: Math.atan2(at(x.n).y - ca.y, at(x.n).x - ca.x) }));
+      const from = round.find((x) => x.n === far)?.ang ?? 0;
+      // anticlockwise on the page (y grows downward) from the stereo bond
+      const turn = (v: number) => ((from - v) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+      const order = round.filter((x) => x.n !== far).sort((p, q) => turn(p.ang) - turn(q.ang)).map((x) => rank.get(x.n));
+      if (sense === 'down') order.reverse();
+      parts.push(`s:${rank.get(ca.id)}:${rank.get(far)}:${order.join(',')}`);
+    } else if (b.order === 2 && b.display !== 'wavy') {
+      // (a crossed double bond, drawn wavy, has no geometry to keep)
+      const p = { id: b.a1, ...at(b.a1) }, q = { id: b.a2, ...at(b.a2) };
+      const best = (end: number, other: number) => nbrs(end).filter((x) => x.n !== other).sort((x, y) => (rank.get(x.n)! < rank.get(y.n)! ? -1 : 1))[0];
+      const u = best(p.id, q.id), v = best(q.id, p.id);
+      if (!u || !v) continue;
+      const side = (o: { x: number; y: number }) => Math.sign((q.x - p.x) * (o.y - p.y) - (q.y - p.y) * (o.x - p.x));
+      const same = side(at(u.n)) * side(at(v.n));
+      const ends = [rank.get(p.id)!, rank.get(q.id)!].sort().join('=');
+      parts.push(`d:${ends}:${same > 0 ? 'cis' : same < 0 ? 'trans' : '-'}`);
+    }
+  }
+  return hashText(parts.sort().join('|'));
+}
+
+/**
  * What a structure is weighed with by the Analysis panel and Attach Descriptors: its atoms with
  * the counterions drawn and grouped with it, the ion text boxes grouped with it, and the repeat
  * groups (`groups`, every one in the drawing: pass them in to look them up once for many structures).
@@ -141,20 +208,45 @@ export function weighInputs(doc: Doc, atoms: Set<number>, m?: Measure, groups: R
   return { atoms: f, ions: groupedIons(doc, f, m), groups };
 }
 
+/** Does a descriptor caption show the structure's name (its own choice, or Settings ▸ Analysis for new ones)? */
+export function showsName(a: Pick<Attachment, 'show'>): boolean {
+  return (a.show ?? defaultDescriptors()).includes('name');
+}
+
 /**
  * A descriptor's signature: the structure (structureSig) and what else its formula and masses
  * depend on, so they are worked out again when that changes too: the counterions drawn and
  * grouped with it, the text of the ion text boxes grouped with it, and the label of each repeat
  * bracket round its atoms (a count changed from 3 to 4). Ids are left out, as in structureSig.
  */
-export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[]): string {
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false): string {
   const w = weighInputs(doc, atoms, m, groups);
   const more: string[] = [];
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
   if (ionAtoms.length) more.push(`ions:${structureSig(doc, new Set(ionAtoms))}`);
   for (const c of w.ions) more.push(`ion:${chemText(c.runs)}`);
   for (const g of w.groups) if (g.inner.some((id) => w.atoms.has(id))) more.push(`repeat:${g.text}:${g.inner.length}:${g.crossing.length}`);
+  // (a name says the configuration too, so it is worked out again when a wedge or a geometry changes)
+  if (withStereo) more.push(`stereo:${stereoSig(doc, atoms)}`);
   return structureSig(doc, atoms, more);
+}
+
+/**
+ * A descriptor caption's signature now (with the stereochemistry when it shows the name), and
+ * whether its text is still current. A signature saved before it held the stereochemistry that
+ * still matches the structure is taken up as it is now, without the engine being asked again, an
+ * undo step or the file marked changed: it is set in place, as it only says what the text was
+ * worked out for, and goes to the file with the next save.
+ */
+export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[]): { sig: string; current: boolean } {
+  const named = showsName(a);
+  const sig = descriptorSig(doc, atoms, m, groups, named);
+  if (sig === a.sig) return { sig, current: true };
+  if (named && a.sig !== undefined && a.sig === descriptorSig(doc, atoms, m, groups, false)) {
+    a.sig = sig;
+    return { sig, current: true };
+  }
+  return { sig, current: false };
 }
 
 /** A short hash of some text (two 32-bit FNV-1a runs), the same in every session. */
@@ -393,7 +485,7 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
     f ??= named;
     // descriptors saved with a signature keep it, so they are redone if the structure no longer
     // matches it (changed in ChemDraw); older files had none, so theirs are taken to match
-    if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? descriptorSig(doc, f, m) } : {}) } });
+    if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? descriptorSig(doc, f, m, undefined, showsName(c.attach)) } : {}) } });
     else doc.updateCaption(c.id, { attach: undefined });
   }
 }

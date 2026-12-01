@@ -85,7 +85,7 @@ describe('the Knowledge Base window, searched by structure', { timeout: 30000 },
 
   it('shows the compound itself, then the ones containing it, each under a heading', async () => {
     const kb = new KnowledgeBaseWindow(host());
-    await openOn(kb, 'Reagent Safety');
+    await openOn(kb, 'Physical Constants');
     const box = document.querySelector<HTMLInputElement>('.kb-window input[type=search]')!;
     box.value = 'O=C(C)C';
     box.dispatchEvent(new Event('input'));
@@ -94,10 +94,11 @@ describe('the Knowledge Base window, searched by structure', { timeout: 30000 },
     expect(rows.slice(0, 2)).toEqual(['# This compound (1)', 'Acetone']);
     const inside = rows.slice(rows.findIndex((t) => t?.startsWith('# Containing')) + 1);
     expect(inside).toContain('2-Octanone');
-    expect(inside).toContain('Methyl vinyl ketone');
+    // cyclohexanone holds acetone's C–C(=O)–C unit inside its ring (both ketones; PubChem CIDs 7967 and 180)
+    expect(inside).toContain('Cyclohexanone');
     expect(inside).not.toContain('Acetone');
     expect(inside).not.toContain('Ethyl acetate');
-    expect(document.querySelector('.kb-window .kb-tab.on')!.textContent).toMatch(/^Reagent Safety/);
+    expect(document.querySelector('.kb-window .kb-tab.on')!.textContent).toMatch(/^Physical Constants/);
   });
 
   it('keeps the compound itself first when a column is sorted', async () => {
@@ -297,10 +298,10 @@ describe('tables read whole, without a search', () => {
     if (!HTMLDialogElement.prototype.show) HTMLDialogElement.prototype.show = function () { this.open = true; };
     const kb = new KnowledgeBaseWindow(host());
     await kb.open();
-    tab('Reagent Safety').click();
+    tab('Physical Constants').click();
     box().value = 'acetone';
     box().dispatchEvent(new Event('input'));
-    await until(() => tab('Reagent Safety').lastElementChild!.textContent !== '5559');
+    await until(() => tab('Physical Constants').lastElementChild!.textContent !== '3578');
     expect(box().hidden).toBe(false);
     expect(drawBtn().hidden).toBe(false);
     expect(tab('Solvents').lastElementChild!.textContent).toBe('64');
@@ -314,7 +315,7 @@ describe('tables read whole, without a search', () => {
     expect(document.querySelectorAll('.kb-window .kb-mx-row')).toHaveLength(31);
     expect(document.querySelector('.kb-window .hit')).toBeNull();
     // back on a table that is searched, the search is still there
-    tab('Reagent Safety').click();
+    tab('Physical Constants').click();
     expect(box().hidden).toBe(false);
     expect(box().value).toBe('acetone');
   });

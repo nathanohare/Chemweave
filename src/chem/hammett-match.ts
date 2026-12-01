@@ -181,7 +181,7 @@ function fromCore(RDKit: any, input: string, core: string): HammettResult {
     if (!Array.isArray(matches) || !matches.length) return { error: 'This structure doesn\'t contain the marked core' };
 
     const table = tableBySmiles(RDKit);
-    let best: HammettSite[] | null = null, bestScore = -1;
+    let best: HammettSite[] | null = null, bestScore = -Infinity;
     // other ways round with as many groups that put other groups at the marked positions
     const key = (ss: HammettSite[]) => ss.map((x) => `${x.place} ${x.smiles}${x.fused ? ' fused' : ''}`).sort().join('|');
     const ties = new Set<string>(), tied: HammettSite[][] = [];

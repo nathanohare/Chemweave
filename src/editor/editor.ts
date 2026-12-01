@@ -29,7 +29,7 @@ import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { cleanUpOptions, type CleanUpOption } from '../chem/cleanup';
-import { mirrorRule } from '../chem/stereo';
+import { mirrorRule, turnedHDot } from '../chem/stereo';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
 import { tidyStyle } from '../render/highlight';
@@ -63,7 +63,7 @@ import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes,
 import { freeSpace } from './free-space';
 import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
 import { setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
-import { selectedGroup } from '../chem/group-smiles';
+import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { circleRing, circleRings, kekulize } from '../chem/aromatic';
@@ -90,7 +90,7 @@ import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
-import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
+import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
@@ -103,6 +103,7 @@ import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend,
 import { isEmptyText } from '../deck/deck';
 import { crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
+import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
 import { BEND, BRUSH, ROTATE, handleCursor, turnedHandleCursor, pointerFor } from './cursors';
 import { flatten, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, type Prepared } from './perspective';
@@ -2321,7 +2322,7 @@ export class Editor {
       }
       case 'element': {
         const sym = SYMBOLS[this.element];
-        if (h && h.kind === 'atom') doc.edit(`Make ${sym}`, () => this.applyLabel(h.id, sym));
+        if (h && h.kind === 'atom') doc.edit(`Make ${sym}`, () => this.applyLabel(h.id, sym, true));
         else if (!h) doc.edit(`Add ${sym}`, () => { this.lastEdited = doc.addAtom(p.x, p.y, this.element).id; });
         else return;
         this.changed();
@@ -3981,10 +3982,11 @@ export class Editor {
   /**
    * Give an atom a charge (the + and − keys), inside an edit. A charge of one is shown in a
    * circle when circled charges are chosen (Edit > Settings) or the atom's charge is already
-   * circled; otherwise, and for larger charges, as a plain sign by the atom.
+   * circled; otherwise, and for larger charges, as a plain sign by the atom. `circled` false
+   * (the Style panel's Charge box) circles only a charge that is circled already.
    */
-  setCharge(id: number, charge: number): void {
-    applyCharge(this.doc, id, charge, this.options.circledCharges, (a, size) => this.openSpot(a, size).at);
+  setCharge(id: number, charge: number, circled = this.options.circledCharges): void {
+    applyCharge(this.doc, id, charge, circled, (a, size) => this.openSpot(a, size).at);
   }
 
   /**
@@ -4839,7 +4841,7 @@ export class Editor {
     this.element = z;
     const ids = [...this.sel.atoms].filter((id) => this.doc.atoms.has(id));
     if (ids.length) {
-      this.doc.edit(`Make ${SYMBOLS[z]}`, () => { for (const id of ids) this.applyLabel(id, SYMBOLS[z]); });
+      this.doc.edit(`Make ${SYMBOLS[z]}`, () => { for (const id of ids) this.applyLabel(id, SYMBOLS[z], true); });
       this.changed();
     }
     this.setTool('element');
@@ -5999,7 +6001,8 @@ export class Editor {
     this.changed();
     // (a plain flip makes the mirror image only where there is a configuration: depth on a plain
     // cyclohexane chair shows none)
-    if (!keep && (wedged.length || (deep.length && depthShowsStereo(doc, deep)))) return 'stereo';
+    // (an H-Dot or H-Dash shows a configuration too)
+    if (!keep && (wedged.length || ids.some((id) => doc.atoms.get(id)?.hDot) || (deep.length && depthShowsStereo(doc, deep)))) return 'stereo';
     return true;
   }
 
@@ -6168,7 +6171,10 @@ export class Editor {
         const z = o.depth?.has(id) ? o.depth.get(id) : a.depth;
         // (a depth changed keeps the 3-D place in step, as the Perspective tools keep it)
         const deep = z !== a.depth ? { depth: z, ...(a.xyz ? { xyz: z === undefined ? undefined : [p.x, p.y, -z] as [number, number, number] } : {}) } : {};
-        if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth) moves.push([id, { x: p.x, y: p.y, ...deep }]);
+        // (an H-Dot or H-Dash turned over with a flipped layout)
+        const h = o.hDot?.get(id);
+        const dot = h && a.hDot && h !== a.hDot ? { hDot: h } : {};
+        if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth || 'hDot' in dot) moves.push([id, { x: p.x, y: p.y, ...deep, ...dot }]);
       }
       for (const [id, d] of o.displays) {
         const b = doc.bonds.get(id);
@@ -6678,6 +6684,9 @@ export class Editor {
     const doc = this.doc;
     const g = selectedGroup(doc, this.sel.atoms);
     if ('error' in g) return g.error;
+    // (its SMILES has no stereo marks and its drawn atoms go: refused rather than lost)
+    const lost = groupStereoLoss(doc, this.sel.atoms);
+    if (lost) return lost;
     const label = name.trim();
     if (!label) return 'Type a name for the label.';
     // a built-in nickname is fine when the selection is that group (Ph, TBS, Boc), not otherwise
@@ -6686,7 +6695,29 @@ export class Editor {
     if (!same) addNicknames({ [label]: g.smiles });
     const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));
     doc.edit('Contract Label', () => {
+      // the signs the group's other atoms had (the ⊖ of a nitro group's O⁻, a radical's dot) go
+      // with them: stuck to one, or nearest one of them (not a neighbour outside the group)
+      const SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus', 'RadicalCation', 'RadicalAnion', 'Electron', 'LonePair'];
+      const gone = new Set<number>();
+      for (const id of ids) { const a = doc.atoms.get(id); if (a) for (const s of ownSymbols(doc, a, SIGNS)) gone.add(s.id); }
+      for (const id of gone) doc.removeShape(id);
       for (const id of ids) doc.removeAtom(id);
+      // the group's SMILES holds the first atom's charge and isotope already, so the atom keeps
+      // neither (nor a sign showing the charge, an H-Dot, a stereo mark or label marks, which the
+      // new label has no use for); expanding it again would count the charge twice (a charge-separated NO2 as NO2+).
+      // A radical isn't in the SMILES, so it stays on the atom, with its dots.
+      const start = doc.atoms.get(g.start);
+      if (start) {
+        // (its own signs only: one nearer the neighbour outside the group is the neighbour's)
+        for (const s of ownSymbols(doc, start, ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'])) doc.removeShape(s.id);
+        // (a radical cation's •+ gives way to a plain radical dot where it was)
+        for (const s of ownSymbols(doc, start, ['RadicalCation', 'RadicalAnion'])) {
+          doc.removeShape(s.id);
+          doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: s.x1, y1: s.y1, x2: s.x1, y2: s.y1, ...(s.color ? { color: s.color } : {}), ...(s.pin ? { pin: makePin(doc, 'atom', [g.start], { x: s.x1, y: s.y1 }) ?? undefined } : {}) });
+        }
+        // (and the old label's marks, its characters' look, which belong to other text)
+        doc.updateAtom(g.start, { charge: 0, hideCharge: undefined, isotope: 0, hDot: undefined, enhStereo: undefined, labelMarks: undefined });
+      }
       this.applyLabel(g.start, label);
       doc.updateAtom(g.start, { group: g.smiles });
     });
@@ -7722,24 +7753,39 @@ export class Editor {
 
   // ------------------------------------------------------------------ labels and text
 
-  /** Set an atom's label from typed text: plain elements become automatic labels (OH ↔ HO). */
-  applyLabel(id: number, text: string): void {
+  /**
+   * Set an atom's label from typed text: plain elements become automatic labels (OH ↔ HO). A
+   * symbol that is also one of the program's group nicknames (Ac acetyl, Pr propyl, Np naphthyl,
+   * Ts tosyl) is that group when typed on an atom with one bond at most; `asElement` (the periodic
+   * table's pick) makes it the element (actinium) instead.
+   */
+  applyLabel(id: number, text: string, asElement = false): void {
     const doc = this.doc;
     const t = text.trim();
     // a charge shown by a sign that is no longer there (deleted before signs took their charge
-    // with them, #253): the label typed now says what the atom is, without it
+    // with them, #253): the label typed now says what the atom is, without it (a radical
+    // cation's or anion's •+ or •− shows the charge too)
     const was = doc.atoms.get(id);
-    if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
+    if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length && !radicalIonsOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
     if (!t) { doc.updateAtom(id, { label: null, z: 6, fileLabel: false }); return; }
     const z = elementNumber(t);
-    if (z !== undefined && t !== 'D' && t !== 'T') { doc.updateAtom(id, { label: null, z, fileLabel: false }); return; }
+    // (a group only where it is one of the program's own nicknames, and on an atom with one bond
+    // at most: Pr or Np at a metal's place, with several bonds or a dative one, stays the element;
+    // Am, Bk, Cm, Es, No and Pm have no group of their own and are always the element)
+    // (an atom that is that element already stays it: its label box closed with only the look of
+    // its letters changed, say)
+    const own = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)).filter((b) => !!b);
+    const already = !!was && !was.label && SYMBOLS[was.z] === t;
+    const asGroup = !asElement && !already && typedGroup(t) && own.length <= 1 && !own.some((b) => b!.display === 'dative');
+    if (z !== undefined && t !== 'D' && t !== 'T' && !asGroup) { doc.updateAtom(id, { label: null, z, fileLabel: false }); return; }
     // "OH", "NH2", "HO", "H2N", "CH3": element with its normal hydrogens → automatic label
     const toks = tokenize(t);
     const els = toks.filter((k) => k.kind === 'el');
     if (els.length === toks.length && toks.length === 2 && !toks.some((k) => k.charge)) {
       const hTok = toks.find((k) => k.text === 'H');
       const heavy = toks.find((k) => k.text !== 'H');
-      if (hTok && heavy) {
+      // (one heavy atom only: C2H3 and O2H are labels of their own, not a C or an O)
+      if (hTok && heavy && heavy.count === 1) {
         const hz = elementNumber(heavy.text)!;
         const bos = doc.valenceSum(id);
         const a = doc.atoms.get(id)!;
@@ -7750,7 +7796,8 @@ export class Editor {
       }
     }
     const head = toks[0];
-    const hz = head && head.kind === 'el' ? elementNumber(head.text) ?? 6 : 6;
+    // (a group-like symbol alone is a group on a carbon, as a Newman projection writes it)
+    const hz = head && head.kind === 'el' && !asGroup ? elementNumber(head.text) ?? 6 : 6;
     doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined });
   }
 
@@ -8429,7 +8476,8 @@ export class Editor {
     // one element with or without hydrogens (N, NH2, H2O) is shown and read just as written
     // until it is bonded (Doc.addBond), not with the hydrogens worked out (NH3, OH2)
     const el = ELEMENT_WITH_H.exec(text)?.[1];
-    const z = el && el !== 'D' && el !== 'T' ? elementNumber(el) : undefined;
+    // (Ac, Pr, Np and Ts written alone are the groups, as typed on an atom: applyLabel)
+    const z = el && el !== 'D' && el !== 'T' && !typedGroup(text) ? elementNumber(el) : undefined;
     let id = 0;
     doc.edit('Text to Atom', () => {
       doc.removeCaption(caption);
@@ -9313,7 +9361,7 @@ export class Editor {
     if (crop?.src) {
       const c = crop.crop ?? { l: 0, t: 0, r: 0, b: 0 };
       const x1 = Math.min(crop.x1, crop.x2), y1 = Math.min(crop.y1, crop.y2), w = Math.abs(crop.x2 - crop.x1), hh = Math.abs(crop.y2 - crop.y1);
-      const W = w / Math.max(0.01, 1 - c.l - c.r), H = hh / Math.max(0.01, 1 - c.t - c.b);
+      const W = w / cropFraction(c.l, c.r), H = hh / cropFraction(c.t, c.b);
       const img = imageFor(crop.src);
       ctx.save();
       const turn = shapeTurn(crop);
@@ -10087,14 +10135,37 @@ export function applyCharge(doc: Doc, id: number, charge: number, circled: boole
   const a = doc.atoms.get(id);
   if (!a) return;
   const near = circledChargesOf(doc, a);
+  // a radical cation's or anion's •+ or •− shows the charge too: with a charge of one it takes the
+  // new sign where it is; with any other it gives way to a plain radical dot in the same place
+  // (the atom stays a radical) and the charge shows in the label
+  const ions = a.hideCharge ? radicalIonsOf(doc, a) : [];
+  if (ions.length && Math.abs(charge) === 1) {
+    for (const s of ions) doc.updateShape(s.id, { symbol: charge > 0 ? 'RadicalCation' : 'RadicalAnion' });
+    for (const s of near) doc.removeShape(s.id);
+    doc.updateAtom(id, { charge, hideCharge: true });
+    return;
+  }
+  for (const s of ions) {
+    doc.removeShape(s.id);
+    const dot = { x: s.x1, y: s.y1 };
+    const pin = s.pin ? makePin(doc, 'atom', [id], dot) ?? undefined : undefined;
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: dot.x, y1: dot.y, x2: dot.x, y2: dot.y, ...(s.color ? { color: s.color } : {}), ...(pin ? { pin } : {}) });
+  }
   const ring = circled || (!!a.hideCharge && near.length > 0);
+  if (ring && Math.abs(charge) === 1 && near.length) {
+    // the sign already drawn takes the new charge where it is (moved or stuck to the atom)
+    const [keep, ...rest] = near;
+    const plain = keep.symbol === 'Plus' || keep.symbol === 'Minus';
+    doc.updateShape(keep.id, { symbol: plain ? (charge > 0 ? 'Plus' : 'Minus') : charge > 0 ? 'CirclePlus' : 'CircleMinus' });
+    for (const s of rest) doc.removeShape(s.id);
+    doc.updateAtom(id, { charge, hideCharge: true });
+    return;
+  }
   for (const s of near) doc.removeShape(s.id);
   if (ring && Math.abs(charge) === 1) {
     const size = 4.5;
     const at = spot(doc.atoms.get(id)!, size);
-    // a sign already moved off the label stays a plain sign
-    const plain = near.some((s) => s.symbol === 'Plus' || s.symbol === 'Minus');
-    doc.addShape({ kind: 'symbol', symbol: plain ? (charge > 0 ? 'Plus' : 'Minus') : charge > 0 ? 'CirclePlus' : 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
+    doc.addShape({ kind: 'symbol', symbol: charge > 0 ? 'CirclePlus' : 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
     doc.updateAtom(id, { charge, hideCharge: true });
   } else doc.updateAtom(id, { charge, hideCharge: undefined });
 }
@@ -10125,8 +10196,9 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   doc.removeShape(id);
   if (s?.kind === 'symbol' && s.symbol === 'Electron') {
     // A radical's dot: the radical goes with it once no other dot or radical-ion symbol shows one,
-    // as the radical isn't drawn any other way. (Whether the dot or something else made the atom
-    // a radical isn't kept; a radical with nothing showing it would change its hydrogens unseen.)
+    // as deleting the dot says the atom isn't a radical (left a radical, it would get a dot drawn
+    // for it again: render/radical-dots.ts). (Whether the dot or something else made the atom a
+    // radical isn't kept.)
     const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
@@ -10154,6 +10226,20 @@ function symbolsBeside(doc: Doc, a: Atom, kinds: string[]): Shape[] {
     && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L));
 }
 
+/**
+ * Symbols of a kind that are an atom's own: stuck to it, or (stuck to none) within most of a bond
+ * length of it and nearer it than any other atom, so a sign beside a neighbour isn't taken for it.
+ */
+export function ownSymbols(doc: Doc, a: Atom, kinds: string[]): Shape[] {
+  const L = doc.style.bondLength;
+  return symbolsBeside(doc, a, kinds).filter((s) => {
+    if (s.pin) return true;
+    const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+    const mine = dist(c, a);
+    return ![...doc.atomsNear(c, 0.8 * L)].some((o) => o.id !== a.id && dist(c, o) < mine);
+  });
+}
+
 /** The radical cation and anion symbols beside an atom. */
 function radicalIonsOf(doc: Doc, a: Atom): Shape[] {
   return symbolsBeside(doc, a, ['RadicalCation', 'RadicalAnion']);
@@ -10162,6 +10248,16 @@ function radicalIonsOf(doc: Doc, a: Atom): Shape[] {
 /** The radical dots beside an atom. */
 function radicalDotsOf(doc: Doc, a: Atom): Shape[] {
   return symbolsBeside(doc, a, ['Electron']);
+}
+
+/**
+ * Is typed label text a group rather than the element of the same symbol: a symbol that is also
+ * one of the program's own group nicknames (Ac acetyl, Pr propyl, Np naphthyl, Ts tosyl). Am, Bk,
+ * Cm, Es, No and Pm have no such group, so are the elements.
+ */
+export function typedGroup(text: string): boolean {
+  const t = text.trim();
+  return GROUP_LIKE.has(t) && isBuiltInNickname(t);
 }
 
 /** The charge signs (⊕, ⊖, or + and − moved off a label) beside an atom: within most of a bond length of it. */
@@ -10194,13 +10290,15 @@ export function ringsWereFilled(msg: string): boolean {
 
 /**
  * A mirror image turned over through the page, so it is the same molecule: each atom's depth (a
- * chair's, a 3-D template's) the other way, its 3-D place kept in step as the Perspective tools
+ * chair's, a 3-D template's) and ring-fusion H-Dot or H-Dash the other way, its 3-D place kept in step as the Perspective tools
  * keep it, and crossing bonds stacked again by the new depths. Call inside an edit.
  */
 function turnDepthsOver(doc: Doc, ids: Iterable<number>): void {
   const turned: number[] = [];
   for (const id of ids) {
     const a = doc.atoms.get(id);
+    // a ring-fusion H-Dot (toward you) is an H-Dash (away) in the mirror image, and back
+    if (a?.hDot) doc.updateAtom(id, { hDot: turnedHDot(a.hDot) });
     if (!a || a.depth === undefined) continue;
     const depth = -a.depth;
     doc.updateAtom(id, { depth, ...(a.xyz ? { xyz: [a.x, a.y, -depth] as [number, number, number] } : {}) });

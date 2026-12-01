@@ -240,7 +240,7 @@ async function setCover(project: SiProject, plan: ImportPlan, result: ApplyResul
   }
   if (cover.affiliations.length && !(Array.isArray(s.affiliations) && s.affiliations.length)) {
     s.affiliations = cover.affiliations.map((a) => ({ ...a }));
-    result.cover.push('affiliations');
+    result.cover.push('author notes');
     changed = true;
   }
   if (changed) await project.saveSettings();

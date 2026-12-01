@@ -56,11 +56,11 @@ export interface NewmanCentre { z: number; charge?: number; isotope?: number; ra
 /**
  * The front and back atoms of a projection (molfile atoms f and b of the structure's export,
  * `mol` that molfile as read back, `map` its atoms' drawn ids) as the 3-D model has them: the
- * element and charge from the molfile, so a bond to a label (MeO, Me2N, NH3+) is to its O or N+
- * and not to the carbon the label is drawn on, and the isotope and radical from the drawn atom.
+ * element, charge and isotope from the molfile, so a bond to a label uses its expanded atom.
+ * The drawn atom gives the radical, and the charge and isotope when there is no molfile.
  * Undefined when either atom can't be found.
  */
-export function newmanCentres(doc: Doc, mol: { atoms: { sym: string; charge?: number }[] } | null, map: number[], f: number, b: number): [NewmanCentre, NewmanCentre] | undefined {
+export function newmanCentres(doc: Doc, mol: { atoms: { sym: string; charge?: number; iso?: number }[] } | null, map: number[], f: number, b: number): [NewmanCentre, NewmanCentre] | undefined {
   const one = (i: number): NewmanCentre | undefined => {
     const id = map[i];
     const a = id !== undefined && id >= 0 ? doc.atoms.get(id) : undefined;
@@ -69,7 +69,9 @@ export function newmanCentres(doc: Doc, mol: { atoms: { sym: string; charge?: nu
     if (z === undefined) return undefined;
     // (a label's charge is on its atoms in the molfile; the drawn atom's when the molfile has none)
     const charge = m ? m.charge ?? 0 : a?.charge ?? 0;
-    return { z, ...(charge ? { charge } : {}), ...(a?.isotope ? { isotope: a.isotope } : {}), ...(a?.radical ? { radical: a.radical } : {}) };
+    // (the molfile's when there is one: a label's drawn atom can carry an isotope its expanded atom hasn't)
+    const isotope = m ? m.iso : a?.isotope;
+    return { z, ...(charge ? { charge } : {}), ...(isotope ? { isotope } : {}), ...(a?.radical ? { radical: a.radical } : {}) };
   };
   const cf = one(f), cb = one(b);
   return cf && cb ? [cf, cb] : undefined;
