@@ -917,12 +917,12 @@ export class SheetView {
   }
 
   /** A new chart moved down below any chart it would cover. */
-  clearOfCharts(c: Chart): Chart {
+  clearOfCharts(c: Chart, sheet = this.sheet!): Chart {
     let cur = c;
     const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     for (let k = 0; k < 50; k++) {
       const b = this.chartBox(cur);
-      const hit = this.sheet!.charts.find((o) => o.id !== cur.id && overlap(b, this.chartBox(o)));
+      const hit = sheet.charts.find((o) => o.id !== cur.id && overlap(b, this.chartBox(o)));
       if (!hit) break;
       const ob = this.chartBox(hit);
       const sheetX = this.cols.pos(cur.at.col) + cur.at.dx * this.zoom;
