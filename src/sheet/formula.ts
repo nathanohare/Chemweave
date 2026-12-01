@@ -500,6 +500,11 @@ export function qualifyRefs(text: string, sheet: string): string {
   return mapRefs(text, (r) => (r.sheet === undefined ? { ...r, sheet } : r));
 }
 
+/** A formula after a sheet is deleted: what it pointed at on that sheet is #REF! (a new sheet of the same name is not what it meant). */
+export function breakSheetInFormula(text: string, name: string): string {
+  return mapRefs(text, (r) => (r.sheet !== undefined && r.sheet.toLowerCase() === name.toLowerCase() && !r.broken ? { ...r, broken: true } : r));
+}
+
 /** Rename a sheet in a formula's references. */
 export function renameSheetInFormula(text: string, from: string, to: string): string {
   return mapRefs(text, (r) => (r.sheet !== undefined && r.sheet.toLowerCase() === from.toLowerCase() ? { ...r, sheet: to } : r));

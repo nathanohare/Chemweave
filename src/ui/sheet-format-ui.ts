@@ -9,7 +9,7 @@ import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Cell, Sheet } from '../sheet/workbook';
 import { cellHoldsContent } from '../sheet/cell-holds';
-import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS } from '../sheet/refs';
+import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour,
@@ -51,10 +51,12 @@ export class SheetFormatting {
   }
 
   /** The selection, or the table around the active cell when one cell is selected. */
-  private target(): Range {
+  target(): Range {
     const v = this.host.view;
     const R = v.sel.range;
     if (R.r1 === R.r2 && R.c1 === R.c2) return R;
+    // whole columns and rows stop at the cells in use; any other block is the cells selected, empty ones too (data typed there later is formatted)
+    if (R.r2 < MAX_ROWS - 1 && R.c2 < MAX_COLS - 1) return R;
     return this.sheet.clip(R) ?? R;
   }
 
@@ -545,7 +547,8 @@ export class SheetFormatting {
     if (!range) { this.host.flash('The cells don\'t read as a range (like A1:D20).'); return; }
     if (s.tables.some((t) => rangesOverlap(t.range, range))) { this.host.flash('Those cells overlap a table already.'); return; }
     const header = got.header === 'true';
-    const t = newTable(header ? range : { ...range, r1: range.r1 - 1 < 0 ? range.r1 : range.r1 }, s.tables, style, header);
+    // (table names are the workbook's, not a sheet's: Table1 on one sheet makes the next one Table2)
+    const t = newTable(header ? range : { ...range, r1: range.r1 - 1 < 0 ? range.r1 : range.r1 }, s.wb.sheets.flatMap((x) => x.tables), style, header);
     this.host.edit('Format as table', (sh) => {
       let tr = range;
       if (!header) {

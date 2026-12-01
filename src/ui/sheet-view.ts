@@ -937,7 +937,8 @@ export class SheetView {
     const s = this.sheet!;
     const dpr = window.devicePixelRatio || 1;
     const scale = this.zoom * dpr;
-    const key = `${this.wb!.edits}|${scale}|${this.wb!.sheets.map((x) => x.values.size).join(',')}`;
+    // (the values of every sheet, as worked out: chemistry answers arriving change them without an edit)
+    const key = `${this.wb!.edits}|${scale}|${this.wb!.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
     const got = this.chartCache.get(c.id);
     if (got && got.chart === c && got.key === key && got.hits) return got;
     const canvas = got?.canvas ?? document.createElement('canvas');
@@ -2901,7 +2902,7 @@ export class SheetView {
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
           for (const { sel, lastR, lastC } of filled) {
             for (let r = sel.r1; r <= lastR; r++) for (let c = sel.c1; c <= lastC; c++) {
-              if (text.startsWith('=')) s.paste({ row: r, col: c }, block, 'values');
+              if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
               else s.typeInput(r, c, text, runs);
             }
           }
@@ -2938,6 +2939,11 @@ export class SheetView {
   private typedPasses(s: Sheet, rule: Validation, r: number, c: number, text: string): boolean {
     const typed = readTyped(text);
     if (typed.formula) return true;
+    // a custom rule's formula reads the workbook: with the typing in the cell, not what it held before
+    if (rule.kind === 'custom') {
+      const host = this.wb!.validationHost(s);
+      return this.wb!.trial(() => s.typeInput(r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
+    }
     const shown = formatValue(typed.value, s.styleAt(r, c)?.numFmt ?? typed.format).text;
     return passes(rule, typed.value, shown, s, this.wb!.validationHost(s), r, c);
   }
@@ -3006,14 +3012,19 @@ export class SheetView {
       return;
     }
     let { r, c } = sel.active;
-    if (dr) {
-      r += dr;
-      if (r > R.r2) { r = R.r1; c = c + 1 > R.c2 ? R.c1 : c + 1; }
-      if (r < R.r1) { r = R.r2; c = c - 1 < R.c1 ? R.c2 : c - 1; }
-    } else {
-      c += dc;
-      if (c > R.c2) { c = R.c1; r = r + 1 > R.r2 ? R.r1 : r + 1; }
-      if (c < R.c1) { c = R.c2; r = r - 1 < R.r1 ? R.r2 : r - 1; }
+    // (hidden rows and columns are passed over, as in Excel: it moves among the cells shown)
+    const s = this.sheet!;
+    for (let guard = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1); guard > 0; guard--) {
+      if (dr) {
+        r += dr;
+        if (r > R.r2) { r = R.r1; c = c + 1 > R.c2 ? R.c1 : c + 1; }
+        if (r < R.r1) { r = R.r2; c = c - 1 < R.c1 ? R.c2 : c - 1; }
+      } else {
+        c += dc;
+        if (c > R.c2) { c = R.c1; r = r + 1 > R.r2 ? R.r1 : r + 1; }
+        if (c < R.c1) { c = R.c2; r = r - 1 < R.r1 ? R.r2 : r - 1; }
+      }
+      if (!s.hiddenRows.has(r) && !s.hiddenCols.has(c)) break;
     }
     this.sels.set(this.sheet!, { ...sel, active: { r, c } });
     this.reveal(r, c);
@@ -3026,7 +3037,11 @@ export class SheetView {
     const sel = this.sel;
     const R = sel.range, { r, c } = sel.active;
     const width = R.c2 - R.c1 + 1, size = width * (R.r2 - R.r1 + 1);
-    const i = (r - R.r1) * width + (c - R.c1) + dir;
+    let i = (r - R.r1) * width + (c - R.c1) + dir;
+    // (past the hidden rows and columns)
+    const s = this.sheet!;
+    const hidden = (k: number) => s.hiddenRows.has(R.r1 + Math.floor(k / width)) || s.hiddenCols.has(R.c1 + (k % width));
+    while (i >= 0 && i < size && hidden(i)) i += dir;
     if (i >= 0 && i < size) {
       this.sels.set(this.sheet!, { ...sel, active: { r: R.r1 + Math.floor(i / width), c: R.c1 + (i % width) } });
     } else {
@@ -3034,7 +3049,12 @@ export class SheetView {
       const all = [R, ...sel.more!];
       const next = all[(dir > 0 ? 1 : all.length - 1) % all.length];
       const rest = dir > 0 ? [...all.slice(2), R] : [R, ...all.slice(1, -1)];
-      const at = dir > 0 ? { r: next.r1, c: next.c1 } : { r: next.r2, c: next.c2 };
+      const width2 = next.c2 - next.c1 + 1, size2 = width2 * (next.r2 - next.r1 + 1);
+      let j = dir > 0 ? 0 : size2 - 1;
+      const hidden2 = (k: number) => s.hiddenRows.has(next.r1 + Math.floor(k / width2)) || s.hiddenCols.has(next.c1 + (k % width2));
+      while (j >= 0 && j < size2 && hidden2(j)) j += dir;
+      if (j < 0 || j >= size2) j = dir > 0 ? 0 : size2 - 1;   // (a block with nothing shown: its corner)
+      const at = { r: next.r1 + Math.floor(j / width2), c: next.c1 + (j % width2) };
       this.sels.set(this.sheet!, { active: at, anchor: at, range: next, more: rest });
     }
     this.reveal(this.sel.active.r, this.sel.active.c);

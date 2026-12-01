@@ -45,8 +45,16 @@ function check(label: string, on: boolean): { row: HTMLLabelElement; box: HTMLIn
   return { row: r, box };
 }
 
-/** A list item as typed into a cell (an item starting with = stays text, not a formula). */
-const asInput = (t: string): string => (readTyped(t).formula ? `'${t}` : t);
+/**
+ * A list item as typed into a cell. An item starting with = stays text, not a formula, and so does
+ * an identifier that reading it as a number would change (00123 would become 123, and a code of
+ * more than 15 digits would lose its last ones).
+ */
+export const asInput = (t: string): string => {
+  const typed = readTyped(t);
+  const identifier = typeof typed.value === 'number' && !typed.format && /^[+-]?(?:0\d|\d{16})/.test(t.trim());
+  return typed.formula || identifier ? `'${t}` : t;
+};
 
 export class SheetValidation {
   constructor(private host: ValidationUiHost) {}

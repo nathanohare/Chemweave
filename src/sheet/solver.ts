@@ -360,6 +360,9 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
   const EPS = 1e-9;
   /** Simplex iterations for the objective `obj` (costs by column); false when unbounded. */
   const run = (obj: number[], allowed: (k: number) => boolean): boolean => {
+    // a reduced cost counts as negative when it is below zero by a small part of the costs' own size
+    // (a fixed 1e-9 would call a model with costs near 1e-10 finished at its start)
+    const rcEps = EPS * Math.max(0, ...obj.map(Math.abs));
     for (let iter = 0; iter < 50000; iter++) {
       // reduced costs
       let enter = -1;
@@ -367,7 +370,7 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
         if (!allowed(k) || basis.includes(k)) continue;
         let rc = obj[k];
         for (let i = 0; i < m; i++) rc -= obj[basis[i]] * T[i][k];
-        if (rc < -EPS) { enter = k; break; }
+        if (rc < -rcEps) { enter = k; break; }
       }
       if (enter < 0) return true;
       let leave = -1, best = Infinity;

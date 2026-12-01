@@ -53,7 +53,9 @@ const headKey = (v: unknown): string => (typeof v === 'string' || typeof v === '
 
 /**
  * The columns of a query's table that were added by hand, which a refresh keeps: those whose
- * header isn't one of the query's columns (the ones it loaded last, and the new results'). For a
+ * header isn't one of the query's columns (the ones it loaded last, and the new results'). A new
+ * result column with the header of a column made by hand doesn't take that column over: the hand's
+ * column is kept (and given a numbered header, as Excel does for repeats). For a
  * query that doesn't know what it loaded (from an older file), only columns holding structures or
  * formulas, which a query never loads. Each comes with the header of the query column it follows
  * that is still in the results ('' for the start of the table).
@@ -66,7 +68,9 @@ export function addedColumns(s: Sheet, own: TableDef, t: QTable, q: Query): { co
   let after = '';
   for (let c = O.c1; c <= O.c2; c++) {
     const h = headKey(s.value(O.r1, c));
-    if (fresh.has(h) && h) { after = h; continue; }
+    // a query column: one it loaded last, or (an older file that can't say) any in the new results; when it
+    // knows what it loaded, a header new to the results over a column made by hand is the hand's
+    if (fresh.has(h) && h && (!loaded || loaded.has(h))) { after = h; continue; }
     if (loaded ? loaded.has(h) && h : !madeByHand(s, O, c)) continue;
     out.push({ col: c, after });
   }
@@ -156,6 +160,17 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     if (k.from !== k.to) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all');
     s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null });
     if (k.from !== k.to && k.width !== undefined) s.setColWidth(k.to, k.width);
+  }
+  // a kept column whose header is now also a query column's gets a numbered one: a table's headers are all different
+  const heads = new Set(cols.map(headKey));
+  for (const k of kept) {
+    const h = headKey(s.value(R.r1, k.to));
+    if (!h || !heads.has(h)) { heads.add(h); continue; }
+    const name = String(s.value(R.r1, k.to)).trim();
+    let n = 2;
+    while (heads.has(headKey(`${name}${n}`))) n++;
+    heads.add(headKey(`${name}${n}`));
+    s.setInput(R.r1, k.to, `${name}${n}`);
   }
   cols.forEach((name, j) => s.setInput(R.r1, place[j], valueInput(name)));
   t.rows.forEach((row, i) => {

@@ -54,8 +54,16 @@ const BOOK_TYPES: FileType[] = [
 
 const isUrl = (s: string) => /^https?:\/\//i.test(s.trim());
 
-/** Files picked this session in a browser, by name (a browser can't open a file again by its path). */
-const picked = new Map<string, Uint8Array>();
+/**
+ * Files picked this session in a browser, by name, for each workbook (a browser can't open a file
+ * again by its path; and a file of the same name that another workbook's query picked is not this one).
+ */
+const picked = new WeakMap<Workbook, Map<string, Uint8Array>>();
+const pickedIn = (wb: Workbook): Map<string, Uint8Array> => {
+  let m = picked.get(wb);
+  if (!m) picked.set(wb, (m = new Map()));
+  return m;
+};
 
 /** A web address read (in the desktop app, by the app; in a browser, where the site allows it). */
 async function readUrl(url: string): Promise<Uint8Array> {
@@ -77,7 +85,7 @@ async function readUrl(url: string): Promise<Uint8Array> {
 }
 
 /** A source file read again: by its path (desktop), from this session's copy, or asked for. */
-async function readFile(file: string, types: FileType[]): Promise<Uint8Array> {
+async function readFile(file: string, types: FileType[], wb: Workbook): Promise<Uint8Array> {
   if (isUrl(file)) return readUrl(file);
   if (desktop && (windowsPath(file) ? /[\\/]/ : /\//).test(file)) {
     try {
@@ -87,13 +95,13 @@ async function readFile(file: string, types: FileType[]): Promise<Uint8Array> {
     }
   }
   const name = baseName(file);
-  const have = picked.get(name);
+  const have = pickedIn(wb).get(name);
   if (have) return have;
   const ok = await ask('Find the File', [], { ok: 'Choose…', note: `This query reads ${name}. A browser can't reopen files automatically: choose the file again.` });
   if (!ok) throw new Error(`${name} wasn't chosen.`);
   const got = await openBytesDialog('Data files', types);
   if (!got) throw new Error(`${name} wasn't chosen.`);
-  picked.set(name, got.bytes);
+  pickedIn(wb).set(name, got.bytes);
   return got.bytes;
 }
 
@@ -171,21 +179,21 @@ function sourceTable(src: QuerySource, got: Fetched): { table: QTable; headed: b
   }
 }
 
-async function fetchSource(src: QuerySource): Promise<Fetched> {
+async function fetchSource(src: QuerySource, wb: Workbook): Promise<Fetched> {
   switch (src.kind) {
-    case 'text': return { bytes: await readFile(src.file, TEXT_TYPES) };
-    case 'json': return { bytes: src.url ? await readUrl(src.url) : await readFile(src.file ?? '', JSON_TYPES) };
+    case 'text': return { bytes: await readFile(src.file, TEXT_TYPES, wb) };
+    case 'json': return { bytes: src.url ? await readUrl(src.url) : await readFile(src.file ?? '', JSON_TYPES, wb) };
     case 'web': return { bytes: await readUrl(src.url) };
     case 'workbook': {
-      const bytes = await readFile(src.file, BOOK_TYPES);
+      const bytes = await readFile(src.file, BOOK_TYPES, wb);
       return { bytes, book: await readBook(bytes, src.file) };
     }
   }
 }
 
 /** A query's results now: the source read again and every step run. */
-export async function runQuery(q: Query): Promise<QTable> {
-  const got = sourceTable(q.source, await fetchSource(q.source));
+export async function runQuery(q: Query, wb: Workbook): Promise<QTable> {
+  const got = sourceTable(q.source, await fetchSource(q.source, wb));
   const res = runSteps(got.table, q.steps);
   if ('error' in res) throw new Error(`Step ${res.step + 1} (${stepName(q.steps[res.step])}): ${res.error}`);
   return res.table;
@@ -237,7 +245,7 @@ export class SheetQueries {
     const got = await openBytesDialog('Text and CSV files', TEXT_TYPES);
     if (!got) return;
     const file = got.ref.kind === 'path' ? got.ref.path : got.name;
-    picked.set(got.name, got.bytes);
+    pickedIn(wb).set(got.name, got.bytes);
     const ext = got.name.replace(/^.*\./, '').toLowerCase();
     this.start({ kind: 'text', file, delimiter: ext === 'tsv' ? '\t' : 'auto' }, { bytes: got.bytes }, got.name, wb);
   }
@@ -246,7 +254,7 @@ export class SheetQueries {
     const wb = this.wb;
     const got = await openBytesDialog('JSON files', JSON_TYPES);
     if (!got) return;
-    picked.set(got.name, got.bytes);
+    pickedIn(wb).set(got.name, got.bytes);
     let path = '';
     try {
       path = jsonPaths(JSON.parse(decodeText(got.bytes)))[0] ?? '';
@@ -300,7 +308,7 @@ export class SheetQueries {
     const wb = this.wb;
     const got = await openBytesDialog('Workbooks', BOOK_TYPES);
     if (!got) return;
-    picked.set(got.name, got.bytes);
+    pickedIn(wb).set(got.name, got.bytes);
     let book: Workbook;
     try {
       book = await readBook(got.bytes, got.name);
@@ -531,7 +539,7 @@ export class SheetQueries {
           if (src.kind === 'workbook') {
             try { book = await readBook(g.bytes, g.name); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
           }
-          picked.set(g.name, g.bytes);
+          pickedIn(this.wb).set(g.name, g.bytes);
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
           // (the settings as they are now, not as they were when this button was drawn)
           q.source = { ...q.source, file } as QuerySource;
@@ -612,7 +620,7 @@ export class SheetQueries {
     name.blur();
     if (!fetched) {
       // an existing query: read its source again to show it
-      void fetchSource(q.source).then((g) => { fetched = g; reparse(); renderSettings(); render(); }, (e: Error) => { problem = e.message; render(); });
+      void fetchSource(q.source, this.wb).then((g) => { fetched = g; reparse(); renderSettings(); render(); }, (e: Error) => { problem = e.message; render(); });
     }
   }
 
@@ -787,7 +795,7 @@ export class SheetQueries {
     const moved = `${q.name} was not refreshed: another workbook is showing now.`;
     let t: QTable;
     try {
-      t = await runQuery(q);
+      t = await runQuery(q, wb);
     } catch (e) {
       return `${q.name}: ${(e as Error).message}`;
     }
@@ -829,7 +837,7 @@ export class SheetQueries {
     const wb = this.wb;
     for (const q of wb.queries.slice()) {
       try {
-        read.push({ q, t: await runQuery(q) });
+        read.push({ q, t: await runQuery(q, wb) });
       } catch (e) {
         problems.push(`${q.name}: ${(e as Error).message}`);
       }
