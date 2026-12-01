@@ -5,6 +5,7 @@
 
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
+import { baseName } from '../io/path-name';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -257,7 +258,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     pick.type = 'button';
     pick.textContent = 'Browse…';
     pick.hidden = !isTauri();
-    pick.addEventListener('click', () => void browse().then((p) => { if (p) { pathIn.value = p; if (!textIn.value) textIn.value = p.split(/[\\/]/).pop() ?? p; } }));
+    pick.addEventListener('click', () => void browse().then((p) => { if (p) { pathIn.value = p; if (!textIn.value) textIn.value = baseName(p); } }));
     const fileRow = row('File', pathIn, pick);
     addInfo(fileRow.firstElementChild, 'Canvases, documents, presentations and spreadsheets open here; other files open in their default program. A relative path is relative to this file.');
     file.append(fileRow);
