@@ -8,7 +8,6 @@
 
 import { describe, it, expect } from 'vitest';
 import { bookFromText, csvText, parseSdf, readSdf, readSdRecords, sdfText, sheetRows } from '../src/io/sheet-files';
-import { sdValue, sdHeader } from '../src/io/sd-text';
 import { compoundSdf } from '../src/ui/compound-library';
 import { parseHtmlTable } from '../src/io/table-clip';
 import { tableFromCells } from '../src/table';
@@ -87,7 +86,9 @@ describe('SD export from the Compound Library (coordinators #524)', () => {
     expect(back[0].data.find(([k]) => k === 'Notes')?.[1]).toBe('first\n $$$$ not the end');
   });
 
-  it('keeps lines and headers as the SD format allows them', () => {
+  it('keeps lines and headers as the SD format allows them', async () => {
+    // (a module new with this fix: imported here, so the file still loads on the code before it)
+    const { sdValue, sdHeader } = await import('../src/io/sd-text');
     expect(sdValue('\n a\n\n b \n')).toBe(' a\n b ');
     expect(sdHeader('Melting\npoint <°C>')).toBe('Melting point °C');
   });
