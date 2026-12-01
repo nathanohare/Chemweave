@@ -159,7 +159,7 @@ describe('CDX oval types with Plain', () => {
     expect(first(round(doc('', arrow)), 'graphic').getAttribute('ArrowType')).toBe('FullHead');
   });
 
-  it('reads Plain as no bit only in an OvalType: a bond Order of "Plain 2" is no order and is left out, not a double bond', () => {
+  it('reads a bond Order of "Plain 2" as no order, left out, not a double bond (Plain adds no bit everywhere else)', () => {
     const bond = '<fragment id="2"><n id="3" p="100 100"/><n id="4" p="114 100"/><b id="5" B="3" E="4" Order="Plain 2"/></fragment>';
     expect(first(round(doc('', bond)), 'b').getAttribute('Order')).toBeNull();
   });
