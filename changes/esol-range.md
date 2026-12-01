@@ -1,0 +1,1 @@
+Fixed: Analysis panel: very polar large molecules (long polyols and polyamines) no longer show a water solubility of millions of mol/L and the Henry's law constant worked out from it; both are left out where the estimate goes beyond any real solubility.
