@@ -64,6 +64,26 @@ describe('Undo of a file that could not be read before it was written', () => {
   });
 });
 
+describe('Undo of a file that cannot be read as it is put back', () => {
+  it('does not make Redo take the file away', async () => {
+    const f = new MemoryFolder('Example');
+    f.files.set('project.json', new TextEncoder().encode('{}'));
+    f.files.set('notes.txt', new TextEncoder().encode('old'));
+    const j = new JournalFolder(f);
+    await j.step('Edit', async () => { await j.writeText('notes.txt', 'new'); });
+    // (readable when Undo checks the file is as the step left it; then not, when it is put back)
+    const read = f.readBytes.bind(f);
+    let reads = 0;
+    f.readBytes = async (rel: string) => { if (rel === 'notes.txt' && ++reads > 1) throw new Error('Access denied'); return read(rel); };
+    await j.undo();
+    expect(new TextDecoder().decode(f.files.get('notes.txt'))).toBe('old');
+    f.readBytes = read;
+    await j.redo().catch(() => null);
+    // (what the file held when it was put back is not known: Redo does not delete it as a file that was not there)
+    expect(f.files.has('notes.txt')).toBe(true);
+  });
+});
+
 describe('an extreme crop of a small bitmap', () => {
   it('keeps at least the last pixel, not a blank one beyond it', async () => {
     const { pixelBox } = await import('../src/ui/si-crop');

@@ -260,9 +260,11 @@ export class JournalFolder implements SiFolder {
           // (a Trash entry the move made, empty now, goes too)
           if (c.to.startsWith('trash/')) await this.prune(parentOf(c.to), back);
         } else if (c.before) {
-          const before = await this.inner.readBytes(c.path).catch(() => null);
+          // (a file that is there but can't be read: what it holds is not known, so the step that reverses this can't put it back, and must not take it away as a file that was not there)
+          let unreadable = false;
+          const before = await this.inner.readBytes(c.path).catch(async () => { unreadable = await this.inner.exists(c.path).catch(() => false); return null; });
           await this.inner.writeBytes(c.path, c.before);
-          back.changes.push({ kind: 'write', path: c.path, before, after: fingerprint(c.before) });
+          if (!unreadable) back.changes.push({ kind: 'write', path: c.path, before, after: fingerprint(c.before) });
         } else await this.takeAway(c.path, back);
       }
     } catch (e) {
