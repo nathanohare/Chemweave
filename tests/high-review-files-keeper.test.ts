@@ -252,3 +252,38 @@ describe('recovery copies while a structure is drawn in the tab\'s place', () =>
     expect(await copy()).toBe('the tab\'s drawing, edited');
   });
 });
+
+describe('a recovery copy waiting its turn', () => {
+  it('is not made from a structure being drawn by the time its turn comes', async () => {
+    const tab = tabOf({ dirty: true });
+    let lent = false;
+    let holds = 'the tab\'s drawing';
+    let token = 1;
+    let gate: (() => void) | null = null;
+    const ws = {
+      tabs: [tab], fileTabs: [tab], token: () => token, canAutoSave: () => true,
+      copyOf: async () => {
+        const now = holds;
+        if (!gate) await new Promise<void>((r) => { gate = r; });
+        return { name: 'a.cdxml', data: new TextEncoder().encode(now) };
+      },
+    } as unknown as Workspace;
+    const store = memoryStore();
+    const keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP }), setPrefs: () => {}, flash: () => {}, refresh: () => {}, lent: () => lent }, store);
+    // the first copy is being written; a second round is asked for meanwhile, the tab changed
+    const first = keeper.copyNow();
+    await new Promise((r) => setTimeout(r, 0));
+    token = 2;
+    holds = 'the tab\'s drawing, edited';
+    const second = keeper.copyNow();
+    // before the second round's turn, a structure is drawn in the tab's place
+    lent = true;
+    holds = 'the structure being drawn';
+    token = 3;
+    gate!();
+    expect(await first).toBe(1);
+    expect(await second).toBe(0);
+    const file = [...store.files.keys()].find((k) => k.endsWith('tab-1.cdxml'))!;
+    expect(new TextDecoder().decode((await store.get(file))!)).toBe('the tab\'s drawing');
+  });
+});

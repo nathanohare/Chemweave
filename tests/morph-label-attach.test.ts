@@ -2,13 +2,16 @@
 //
 // Reaction animation: a label whose bonds meet the same element at the start and the end (an
 // O-benzyl ether's oxygen becoming an alcohol's OH, as in a hydrogenolysis of a benzyl ether:
-// Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., 2012, ch. 23). Drawn facing left, the
+// Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., Oxford, 2012). Drawn facing left, the
 // labels read "BnO" and "HO". The glyph kept solid while the rest of the label changes must be the
 // same text at both ends: kept when the two glyphs differ, the end of the animation read "HBn".
 
 import { describe, expect, it } from 'vitest';
-import { MScene, type Glyph, type MLabel, type MNode, type MStyle } from '../src/morph/scene';
+import { MScene, sceneOf, type Glyph, type MLabel, type MNode, type MStyle } from '../src/morph/scene';
 import { frame } from '../src/morph/frame';
+import { Doc } from '../src/model';
+import { Renderer, withMeasure } from '../src/render/renderer';
+import { arialWidth } from '../src/text-metrics';
 
 const STYLE: MStyle = { lineWidth: 0.6, boldWidth: 2, marginWidth: 1.6, hashSpacing: 2.5, bondLength: 14.4, gap: 2.6, wedge: 4.5, labelSize: 10, font: 'Arial' };
 const g = (text: string, dx: number, attach: boolean): Glyph => ({ text, dx, dy: 3.5, size: 10, attach } as Glyph);
@@ -38,4 +41,26 @@ describe('a label that keeps its attaching element', () => {
     expect(mid.filter((p) => p.text === 'O').map((p) => p.alpha)).toEqual([1]);
     expect(shownAt(A, B, 1)).toBe('OH');
   });
+
+  it('ends with the end label, laid out as the drawing lays it out (O-Bn to HO, both facing left)', () => withMeasure((t, s) => arialWidth(t, s), () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    // an ethyl group on each oxygen, to the right, so both labels read towards the left
+    const [a, b] = doc.edit('build', () => [['O-Bn', 0], ['OH', 200]].map(([label, x0]) => {
+      const o = doc.addAtom(Number(x0), 0, 8, { label: String(label) }).id;
+      const c1 = doc.addAtom(Number(x0) + L, 0).id, c2 = doc.addAtom(Number(x0) + 1.87 * L, 0.5 * L).id;
+      doc.addBond(o, c1); doc.addBond(c1, c2);
+      return [o, c1, c2];
+    }));
+    const r = new Renderer({ getContext: () => null } as unknown as HTMLCanvasElement, { getContext: () => null } as unknown as HTMLCanvasElement);
+    const A = sceneOf(doc, a, r), B = sceneOf(doc, b, r);
+    // (the hyphenated label's glyph on the atom is not its O)
+    const la = A.nodes.get(String(a[0]))!.label!;
+    expect(la.shown).toBe('O-Bn');
+    expect(B.nodes.get(String(b[0]))!.label!.shown).toBe('HO');
+    const nmap = new Map(a.map((x, i) => [String(x), String(b[i])]));
+    const texts = (t: number) => frame(A, B, { nmap, bmap: new Map(), shifts: new Map(), slides: [] }, t).texts.filter((p) => p.alpha >= 0.5).sort((p, q) => p.x - q.x).map((p) => p.text).join('');
+    expect(texts(0)).toBe('O-Bn');
+    expect(texts(1)).toBe('HO');
+  }));
 });

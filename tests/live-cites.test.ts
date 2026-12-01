@@ -243,4 +243,30 @@ describe('EndNote citations from two libraries', () => {
     expect(placeRef(refs, fulmer())).toBe('r-1');
     expect(refs.length).toBe(1);
   });
+
+  it('finds the same record of the same library whatever its DOI says now (written another way, or edited)', () => {
+    for (const doi of ['https://doi.org/10.1021/OM100106E', 'doi:10.1021/om100106e', '10.1021/om100106e.x']) {
+      const refs = [fulmer()];
+      expect(placeRef(refs, { ...fulmer(), id: 'r-9', doi }), doi).toBe('r-1');
+      expect(refs.length).toBe(1);
+    }
+  });
+
+  it('with no library id, compares the DOI however it is written', () => {
+    const refs = [ref({ ...fulmer(), live: { app: 'endnote', id: '12' } })];
+    expect(placeRef(refs, ref({ ...fulmer(), id: 'r-9', doi: 'https://dx.doi.org/10.1021/OM100106E', live: { app: 'endnote', id: '12' } }))).toBe('r-1');
+    expect(refs.length).toBe(1);
+  });
+
+  it('with no library id and no DOI, keeps apart records whose titles or years differ', () => {
+    const plain = (over: Partial<Reference>): Reference => ref({ id: 'r-1', title: 'NMR Chemical Shifts of Trace Impurities', year: '2010', live: { app: 'endnote', id: '12' }, ...over });
+    for (const other of [{ title: 'NMR Chemical Shifts of Common Laboratory Solvents as Trace Impurities' }, { year: '1997' }]) {
+      const refs = [plain({})];
+      expect(placeRef(refs, plain({ id: 'r-2', ...other })), JSON.stringify(other)).toBe('r-2');
+      expect(refs.length).toBe(2);
+    }
+    // the same title written with other capitals and punctuation is the same record
+    const refs = [plain({})];
+    expect(placeRef(refs, plain({ id: 'r-2', title: 'NMR chemical shifts of trace impurities.' }))).toBe('r-1');
+  });
 });

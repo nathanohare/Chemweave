@@ -71,8 +71,9 @@ export class JournalFolder implements SiFolder {
    */
   changes = 0;
   /**
-   * Goes up each time a project file is written, moved or put back and that finished: unlike
-   * `changes`, a write that failed before changing anything leaves it as it was.
+   * Goes up each time a project file is changed: a write that finished and changed what the file
+   * held, or a move. Unlike `changes`, a write that failed, or that wrote what the file held
+   * already, leaves it as it was.
    */
   written = 0;
 
@@ -343,12 +344,7 @@ export class JournalFolder implements SiFolder {
   private async wrote(rel: string, bytes: Uint8Array, write: () => Promise<void>): Promise<void> {
     const path = norm(rel);
     this.changes++;
-    const counted = async (): Promise<void> => {
-      try {
-        await write();
-        if (!UNRECORDED.test(path)) this.written++;
-      } finally { this.changes++; }
-    };
+    const counted = async (): Promise<void> => { try { await write(); } finally { this.changes++; } };
     if (UNRECORDED.test(path)) { await counted(); return; }
     while (this.busy) await this.busy;
     // (Undo and Redo wait for it, from reading what the file held to writing it down)
@@ -377,11 +373,12 @@ export class JournalFolder implements SiFolder {
     const touches = (c: Change): boolean => (c.kind === 'write' ? c.path === path : under(path, c.from) || under(path, c.to));
     const last = this.open ? [...this.open.changes].reverse().find(touches) : undefined;
     // (the step's earlier write of this file keeps what the file held before the step)
-    if (last?.kind === 'write') { last.after = fingerprint(bytes); this.record(); return; }
-    if (unreadable) return;
+    if (last?.kind === 'write') { last.after = fingerprint(bytes); this.record(); this.written++; return; }
+    if (unreadable) { this.written++; return; }
     // (a file saved as it was is no change: a text box saved on leaving it, say)
     if (before && sameBytes(before, bytes)) return;
     this.record().changes.push({ kind: 'write', path, before, after: fingerprint(bytes) });
+    this.written++;
   }
 
   writeText(rel: string, text: string): Promise<void> {

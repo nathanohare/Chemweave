@@ -4712,7 +4712,8 @@ async function mapAtomsCommand(): Promise<void> {
     kept = applyAtomMap(doc, res, { numbers: got.numbers === 'true', colours: got.colours === 'true', bonds: got.bonds === 'true' });
   });
   editor.changed();
-  const top = Math.max(0, ...res.numbers.values());
+  // (atoms followed through the scheme: one map number each; numbers no longer run from 1 when one step is mapped again)
+  const top = new Set(res.numbers.values()).size;
   const notes = [
     `Mapped ${top} atom${top === 1 ? '' : 's'} across ${res.steps} step${res.steps === 1 ? '' : 's'}`,
     `${res.made.length} bond${res.made.length === 1 ? '' : 's'} made, ${res.broken.length} broken`,

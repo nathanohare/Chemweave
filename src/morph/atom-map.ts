@@ -44,6 +44,8 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
   let next = 1;
   /** Map numbers already in use, when mapping one step (its starting materials keep theirs). */
   let inUse: Set<number> | null = null;
+  /** That step's products. */
+  let products: number[] = [];
   for (const arrow of arrows) {
     const plan = planOf(doc, { arrow, measure: m });
     const k = plan.kinds.indexOf('morph');
@@ -70,12 +72,12 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     const bmap = matchBonds(A, B, nmap);
     if (opts.arrow !== undefined && !inUse) {
       // one step mapped again: its starting materials keep the numbers they have (from the step
-      // before, so the two still agree), and new ones go on from the highest number left in the
-      // drawing; the products' old numbers are replaced, so they don't count
-      const redone = new Set<number>();
-      for (const id of end) for (const x of doc.fragmentOf(id)) redone.add(x);
+      // before, so the two still agree), and new ones go on from the highest number in the
+      // drawing, so none is given twice (a product the map leaves alone keeps its number, and the
+      // step after still has it)
       inUse = new Set();
-      for (const a of doc.atoms.values()) if (a.mapNo && !redone.has(a.id)) next = Math.max(next, a.mapNo + 1);
+      for (const a of doc.atoms.values()) if (a.mapNo) next = Math.max(next, a.mapNo + 1);
+      products = end;
     }
     for (const id of readingOrder(doc, start)) {
       if (out.numbers.has(id)) continue;
@@ -90,6 +92,14 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     const kept = new Set(bmap.values());
     for (const key of A.bonds.keys()) if (!bmap.has(key)) out.broken.push(Number(key));
     for (const key of B.bonds.keys()) if (!kept.has(key)) out.made.push(Number(key));
+  }
+  // a product atom the step's map leaves without a partner keeps the number it had (the step after
+  // pairs it by that number), unless the map gives that number to another atom now
+  const given = new Set(out.numbers.values());
+  for (const id of products) {
+    if (out.numbers.has(id)) continue;
+    const had = doc.atoms.get(id)?.mapNo;
+    if (had && !given.has(had)) { out.numbers.set(id, had); given.add(had); }
   }
   return out;
 }

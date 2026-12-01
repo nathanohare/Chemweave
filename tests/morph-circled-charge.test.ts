@@ -3,8 +3,8 @@
 // Reaction animations and circled charges. A charge drawn as a separate circled sign (⊕, ⊖, or a
 // radical-ion sign) is left off the atom's label, so an animation that leaves out the sign showed
 // no charge at all. The scheme is the Menshutkin reaction, trimethylamine and methyl iodide to
-// tetramethylammonium iodide (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., 2012,
-// ch. 15): the nitrogen of the product carries +1. (The iodide, a lone atom, is not part of the
+// tetramethylammonium iodide (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., Oxford,
+// 2012): the nitrogen of the product carries +1. (The iodide, a lone atom, is not part of the
 // animation's structures, so it is left out here.)
 
 import { describe, expect, it } from 'vitest';
@@ -52,6 +52,15 @@ describe('animations keep circled charges', () => {
       expect([...copy.shapes.values()].filter((s) => s.kind === 'symbol').map((s) => s.symbol), `pinned ${pinned}`).toEqual(['CirclePlus']);
       expect(copy.shapes.has(plus)).toBe(true);
     }
+  }));
+
+  it('Whole Scheme copies a sign stuck to a copied atom whatever else its pin names', arial(() => {
+    const { doc, ammonium, plus } = menshutkin(true);
+    // (the pin's other atoms set only its direction: one of them no longer in the scheme)
+    const lone = doc.edit('lone', () => doc.addAtom(-40 * doc.style.bondLength, 0, 6).id);
+    doc.edit('pin', () => { const s = doc.shapes.get(plus)!; doc.updateShape(plus, { pin: { ...s.pin!, ref: [ammonium, lone] } }); });
+    expect(doc.shapes.get(plus)!.pin!.ref).toEqual([ammonium, lone]);
+    expect(schemeCopy(doc, planOf(doc)).shapes.has(plus)).toBe(true);
   }));
 
   it('Morph shows the charge of an atom whose sign is circled', arial(() => {

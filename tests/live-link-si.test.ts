@@ -467,6 +467,30 @@ describe('a change whose first write fails', () => {
     await o.mode.undo();
     expect((fileOf(o, a).values as Json).yield).toMatchObject({ percent: '' });
   });
+
+  it('counts as written only a file that changed: not a failed write, nor one that wrote what was there', async () => {
+    const f = new MemoryFolder('Journal');
+    await f.writeText('a.txt', 'one');
+    const j = new JournalFolder(f);
+    const step = await j.step('Write', async () => {
+      const at = j.written;
+      await j.writeText('a.txt', 'one');
+      expect(j.written).toBe(at);
+      const write = f.writeText.bind(f);
+      f.writeText = async () => { throw new Error('The disk is full.'); };
+      await expect(j.writeText('a.txt', 'two')).rejects.toThrow(/disk is full/);
+      f.writeText = write;
+      expect(j.written).toBe(at);
+      await j.writeText('a.txt', 'two');
+      expect(j.written).toBe(at + 1);
+      return j.openStep;
+    });
+    // taken back by the step itself
+    expect(await j.takeBack({ label: 'Write', changes: [] })).toBe(false);
+    expect(await j.takeBack(step!)).toBe(true);
+    expect(await f.readText('a.txt')).toBe('one');
+    expect(j.history(true)).toBeNull();
+  });
 });
 
 describe('the changes asked for in review', () => {
