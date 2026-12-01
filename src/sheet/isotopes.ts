@@ -6,7 +6,8 @@
 // The pattern is the one the Analysis panel shows (src/chem/analysis.ts): isotopologues one mass
 // unit apart are summed into one peak at their mean m/z, as a mass spectrometer shows them.
 
-import { isotopePattern, ionCounts, formulaCounts, isotopesOf, type IsotopePeak } from '../chem/analysis';
+import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, type IsotopePeak } from '../chem/analysis';
+export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
 import { withoutCharge } from '../chem/formula';
 import { CellError, ERR, type Value } from './values';
@@ -59,26 +60,6 @@ export function formulaWithCharge(text: string): { counts: Map<string, number>; 
   const counts = formulaCounts(m[1].trim());
   if (!counts) return null;
   return { counts, charge: m[3] ? (m[3] === '+' ? 1 : -1) * (m[2] ? Number(m[2]) : 1) : 0 };
-}
-
-/**
- * Atoms labeled with a mass number in a SMILES ([13CH3], [18O-]) moved from their element's count to
- * a count of their own ([13C]): a formula (C2H6O) can't say which atoms they are, SMILES can. Null when
- * an isotope is labeled that the table doesn't have. (An H labeled 2 is D in the formula already.)
- */
-export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
-  const out = new Map(counts);
-  for (const m of smiles.matchAll(/\[(\d+)(as|se|[A-Z][a-z]?|[bcnops])/g)) {
-    const el = m[2][0].toUpperCase() + m[2].slice(1);
-    if (el === 'H' && (m[1] === '2' || m[1] === '3')) continue;
-    const label = `[${m[1]}${el}]`;
-    if (!isotopesOf(label)) return null;
-    const have = out.get(el) ?? 0;
-    if (have < 1) continue;
-    if (have === 1) out.delete(el); else out.set(el, have - 1);
-    out.set(label, (out.get(label) ?? 0) + 1);
-  }
-  return out;
 }
 
 /** The molecule an isotope function was given: a structure's properties, or a formula. */

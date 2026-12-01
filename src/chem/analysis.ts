@@ -224,6 +224,27 @@ export interface IsotopePeak {
 const patterns = new Map<string, IsotopePeak[] | null>();
 
 /**
+ * Atoms labeled with a mass number in a SMILES ([13CH3], [18O-]) moved from their element's count to
+ * a count of their own ([13C]): a formula (C2H6O) can't say which atoms they are, SMILES can. Null when
+ * an isotope is labeled that the table doesn't have, such as tritium ([3H]) or 14C, so no pattern is
+ * given rather than a wrong one. (An H labeled 2 is D in the formula already.)
+ */
+export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
+  const out = new Map(counts);
+  for (const m of smiles.matchAll(/\[(\d+)(as|se|[A-Z][a-z]?|[bcnops])/g)) {
+    const el = m[2][0].toUpperCase() + m[2].slice(1);
+    if (el === 'H' && m[1] === '2') continue;
+    const label = `[${m[1]}${el}]`;
+    if (!isotopesOf(label)) return null;
+    const have = out.get(el) ?? 0;
+    if (have < 1) continue;
+    if (have === 1) out.delete(el); else out.set(el, have - 1);
+    out.set(label, (out.get(label) ?? 0) + 1);
+  }
+  return out;
+}
+
+/**
  * The isotope pattern of an ion with these element counts and charge z, as a mass spectrometer
  * shows it: isotopologues one mass unit apart are summed into one peak (M, M+1, M+2…), at their
  * mean m/z. Peaks below `min` % of the tallest are left out. Null when an element is not in the table.

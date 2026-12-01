@@ -4,8 +4,7 @@
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, type Adduct } from '../chem/hrms';
-import { labeledCounts } from '../sheet/isotopes';
-import { ionCounts, isotopePattern, elementalAnalysis, type IsotopePeak, type JobackResult } from '../chem/analysis';
+import { ionCounts, isotopePattern, elementalAnalysis, labeledCounts, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
 import { chargeText, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
@@ -426,7 +425,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       case 'electrons': return extras.electrons ? wrap(extras.electrons) : '';
       case 'iso': {
         if (!ion) return '';
-        if (!(ion.pattern && ion.pattern.length)) return wrap('<p class="muted small">No isotope pattern: an element in it isn\'t in the isotope table.</p>');
+        if (!(ion.pattern && ion.pattern.length)) return wrap('<p class="muted small">No isotope pattern for this ion: an element or isotope label in it isn\'t in the isotope table, or the ion loses a labeled atom.</p>');
         // the peaks of 0.5 % or more (with any between), so a Br6 or Cl4 cluster shows its tallest peaks
         const pat = ion.pattern;
         const big = pat.map((q, k) => (q.rel >= 0.5 ? k : -1)).filter((k) => k >= 0);

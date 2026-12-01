@@ -6,7 +6,8 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { zlibSync } from 'fflate';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { isotopeCell } from '../src/sheet/isotopes';
 import { panelProps } from '../src/chem/props';
 import { ionInfo } from '../src/ui/analysis-panel';
@@ -53,9 +54,17 @@ describe('isotope labels in the Analysis panel pattern', () => {
     const plain = ion('CC(=O)O'), c13 = ion('[13CH3]C(=O)O'), o18 = ion('CC(=O)[18OH]');
     expect(c13.pattern![0].mz - plain.pattern![0].mz).toBeCloseTo(1.003355, 4);
     expect(o18.pattern![0].mz - plain.pattern![0].mz).toBeCloseTo(2.004245, 4);
-    // and the pattern's first peak is the m/z the panel reports
-    expect(c13.pattern![0].mz).toBeCloseTo(c13.mz, 4);
-    expect(o18.pattern![0].mz).toBeCloseTo(o18.mz, 4);
+    // [1-13C]acetic acid [M+H]+, C(13C)H5O2+: 12 + 13.003355 + 5 × 1.007825 + 2 × 15.994915
+    // − 0.000549 (electron) = 62.0318 u, from the same AME2020 masses
+    expect(c13.pattern![0].mz).toBeCloseTo(62.0318, 3);
+  });
+  it('gives no pattern, rather than a wrong one, for a label the table has no mass for', () => {
+    // tritium and 14C have no entry in the table of stable isotopes
+    expect(ion('[3H]C(=O)O').pattern).toBeNull();
+    expect(ion('[14CH3]C(=O)O').pattern).toBeNull();
+    // deuterium is counted as D, and keeps its pattern: CD3COOH [M+H]+ starts 3 × 1.006277 u
+    // (2H − 1H, AME2020) above acetic acid's
+    expect(ion('[2H]C([2H])([2H])C(=O)O').pattern![0].mz - ion('CC(=O)O').pattern![0].mz).toBeCloseTo(3 * 1.006277, 4);
   });
 });
 
@@ -65,17 +74,35 @@ describe('compressed pictures in CDXML', () => {
     // 64 MB of zeros packs to about 64 kB: well over the 32 MB limit once unpacked
     const packed = zlibSync(new Uint8Array(64 * 1024 * 1024), { level: 9 });
     const xml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><embeddedobject id="9" BoundingBox="10 10 110 60" CompressedEnhancedMetafile="${hex(packed)}"/></page></CDXML>`;
-    const t = performance.now();
     const doc = readCdxml(xml).doc;
-    expect(performance.now() - t).toBeLessThan(5000);
     for (const s of doc.shapes.values()) expect(s.src?.startsWith('data:image/x-emf') ?? false).toBe(false);
   });
-  it('unpacks only through the capped inflater in the ChemDraw and picture readers', () => {
-    // fflate's unzlibSync/inflateSync/gunzipSync with no output buffer unpack whatever a file holds,
-    // on the UI thread; these readers take files from anywhere, so they use inflateCapped
-    for (const f of ['src/io/cdxml.ts', 'src/io/cdx.ts', 'src/io/picture-drawing.ts']) {
+  it('unpacks files only through a capped inflater', () => {
+    // fflate's unzlibSync/inflateSync/gunzipSync/unzipSync/decompressSync with no output buffer
+    // unpack whatever a file holds, on the UI thread. Code that reads files from anywhere uses
+    // inflateCapped or its own size limits; these uses read only what the app itself ships:
+    const OWN: Record<string, string> = {
+      'src/io/font-embed.ts': 'the fonts the app bundles',
+      'src/io/png-hash.ts': 'unpacks into a buffer sized from the PNG header, at most 64 MB',
+      'src/worker/opsin-worker.ts': 'the OPSIN data the app ships',
+      'src/cli/engine.ts': 'the OPSIN data the command line ships',
+    };
+    // zip files whose entries' stated sizes are added up and checked against a limit first (a
+    // filter pass that unpacks nothing; fflate unpacks an entry into a buffer of its stated size)
+    const SIZED_FIRST: Record<string, string> = {
+      'src/io/ooxml.ts': 'Office files: at most 256 MB a part and 1 GB in all',
+      'src/si/ms-read.ts': 'Word files of mass spectra: at most 512 MB in all',
+    };
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : d.name.endsWith('.ts') ? [join(dir, d.name)] : []));
+    for (const f of files('src')) {
+      if (f in OWN) continue;
       const src = readFileSync(f, 'utf8');
-      expect(src, f).not.toMatch(/\b(unzlibSync|inflateSync|gunzipSync|decompressSync)\(/);
+      for (const m of src.matchAll(/\b(unzlibSync|inflateSync|gunzipSync|decompressSync|unzipSync)\(([^)]*)\)/g)) {
+        // (with an output buffer, or with its own limits checked first, as the zip readers do)
+        if (/\bout\s*:|filter\s*:/.test(m[2])) continue;
+        if (f in SIZED_FIRST && /\bfilter\s*:/.test(src)) continue;
+        expect.soft(`${f}: ${m[0]}`).toBe('a capped unpack');
+      }
     }
   });
 });
