@@ -6,7 +6,8 @@
 // are imported, so these run on the code before it; tests/cdxml-sniff.test.ts has the rest.)
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { readCdxml, hoistOwnTags, GROUP_TAG } from '../src/io/cdxml';
+import { readCdxml, hoistOwnTags, GROUP_TAG, remark } from '../src/io/cdxml';
+import { NICKNAMES, removeNickname } from '../src/chem/labels';
 import { macPrintInfo, paperOf } from '../src/io/cdxml-print';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { svgWithDrawing, drawingInSvg, drawingInPdf } from '../src/io/picture-drawing';
@@ -107,5 +108,92 @@ describe('a PDF saved again with its attached drawing replaced', () => {
     // an incremental save appends the changed objects, and a new trailer, after the original file
     const pdf = new TextEncoder().encode(`%PDF-1.7\n${obj(1, older)}trailer\n<< >>\n%%EOF\n${obj(2, newer)}trailer\n<< >>\n%%EOF\n`);
     expect(drawingInPdf(pdf)).toBe(newer);
+  });
+});
+
+// From the outside reviews of the fixes above
+describe('outside reviews: CDXML labels and groups', () => {
+  it('a ChemDraw edit from one mark into the next takes both marks (H_{2}SO_{4} edited to HNO3)', () => {
+    expect(remark('H_{2}SO_{4}', 'H2SO4', 'HNO3')).toBe('HNO3');
+    // (a subscript and a superscript are not fused into one subscript)
+    expect(remark('a_{12}b^{34}', 'a12b34', 'aX4')).toBe('aX4');
+    expect(remark('SO_{4}^{2−}', 'SO42−', 'SO3−')).not.toContain('_{3−}');
+  });
+
+  it('a group saved again keeps its structure when its label kept the file\'s own text (CO2− with a minus sign)', () => {
+    // carboxylate, *C(=O)[O-]; the label as ChemDraw writes it, with U+2212
+    const tag = JSON.stringify({ label: 'CO2', shown: 'CO2\u2212', smiles: '*C(=O)[O-]' }).replace(/"/g, '&quot;');
+    const file = cdxml(`<fragment id="10"><n id="11" p="10 10"/><n id="12" p="24 10" NodeType="Fragment" Charge="-1"><objecttag TagType="String" Name="${GROUP_TAG}" Value="${tag}"/><t p="20 14"><s font="3" size="10" face="96">CO2\u2212</s></t></n><b id="13" B="11" E="12"/></fragment>`);
+    const { doc } = readCdxml(file);
+    expect([...doc.atoms.values()].some((a) => a.group === '*C(=O)[O-]')).toBe(true);
+    const other = [...doc.atoms.values()].find((a) => !a.group)!;
+    doc.edit('move', () => doc.moveAtoms([other.id], 5, 0));
+    const back = readCdxml(writeCdxml(doc)).doc;
+    expect([...back.atoms.values()].some((a) => a.group === '*C(=O)[O-]')).toBe(true);
+  });
+
+  it('a group written differently from how it was typed adds its nickname under the typed name only', () => {
+    // a made-up name, so no built-in nickname is in the way; ethoxy, *OCC
+    const tag = JSON.stringify({ label: 'OQz', shown: 'zQO', smiles: '*OCC' }).replace(/"/g, '&quot;');
+    try {
+      readCdxml(cdxml(`<fragment id="10"><n id="11" p="10 10" NodeType="Fragment"><objecttag TagType="String" Name="${GROUP_TAG}" Value="${tag}"/><t><s font="3" size="10" face="96">zQO</s></t></n></fragment>`));
+      expect(NICKNAMES['zQO']).toBeUndefined();
+      expect(NICKNAMES['OQz']).toBe('*OCC');
+    } finally { removeNickname('zQO'); removeNickname('OQz'); }
+  });
+});
+
+describe('outside reviews: page tags and table cells', () => {
+  it('leaves page tags inside a table cell where they are (a cell is a page of its own)', () => {
+    const doc = new DOMParser().parseFromString(cdxml('<table id="5"><page id="6" BoundingBox="0 0 50 20"><t id="7"><s>x</s><objecttag TagType="String" Name="Chem Illustrator guides" Value="[]"/></t></page></table>'), 'application/xml');
+    hoistOwnTags(doc.documentElement);
+    const page = doc.documentElement.querySelector('page')!;
+    expect([...page.children].some((k) => k.nodeName === 'objecttag')).toBe(false);
+    expect(page.querySelector('table t > objecttag')).not.toBeNull();
+  });
+
+  it('reads a table cell from its other box when its BoundingBox is damaged', () => {
+    const table = '<table id="5" BoundingBox="0 0 100 40"><page id="6" BoundingBox="0 0 50 20"><t><s font="3" size="10" face="0">a</s></t></page>'
+      + '<page id="7" BoundingBox="50 y 100 20" BoundsInParent="50 0 100 20"><t><s font="3" size="10" face="0">b</s></t></page></table>';
+    const texts = (d: Doc) => [...d.shapes.values()].flatMap((s) => s.table?.rows.flat().map((c) => c.runs.map((r) => r.text).join('')) ?? []);
+    expect(texts(readCdxml(cdxml(table)).doc)).toContain('b');
+  });
+
+  it('keeps a prolog whose DOCTYPE has an internal subset, and tells it as CDXML', () => {
+    const text = '<?xml version="1.0" encoding="UTF-8" ?><!-- made elsewhere --><!DOCTYPE CDXML [ <!ELEMENT CDXML ANY> ]><CDXML><page id="1"><fragment id="2"><n id="3" p="10 10"/></fragment></page></CDXML>';
+    expect(looksLikeCdxml(text)).toBe(true);
+    const { doc } = readCdxml(text);
+    const a = [...doc.atoms.values()][0];
+    doc.edit('move', () => doc.moveAtoms([a.id], 5, 0));
+    expect(writeCdxml(doc)).toContain('<!-- made elsewhere -->');
+  });
+});
+
+describe('outside reviews: PDF attachments', () => {
+  const obj = (n: number, body: string, type = '') => `${n} 0 obj\n<<${type} /Length ${body.length} >>\nstream\n${body}\nendstream\nendobj\n`;
+  const spec = (n: number, f: number) => `${n} 0 obj\n<< /Type /Filespec /F (a.cdxml) /EF << /F ${f} 0 R >> >>\nendobj\n`;
+  it('gives the replaced attachment when an incremental save redefines the same object without /Type', () => {
+    const older = cdxml('<t id="2"><s>old</s></t>'), newer = cdxml('<t id="2"><s>new</s></t>');
+    const pdf = new TextEncoder().encode(`%PDF-1.7\n${spec(4, 5)}${obj(5, older)}trailer\n<< >>\n%%EOF\n${obj(5, newer)}trailer\n<< >>\n%%EOF\n`);
+    expect(drawingInPdf(pdf)).toBe(newer);
+  });
+  it('still finds a drawing attached first, ahead of many other attachments', () => {
+    const drawing = cdxml('<t id="2"><s>only</s></t>');
+    let body = spec(3, 4) + obj(4, drawing);
+    for (let k = 0; k < 40; k++) body += spec(10 + 2 * k, 11 + 2 * k) + obj(11 + 2 * k, `note ${k}`);
+    expect(drawingInPdf(new TextEncoder().encode(`%PDF-1.7\n${body}trailer\n<< >>\n%%EOF\n`))).toBe(drawing);
+  });
+});
+
+describe('outside reviews: pasted tables and structure text', () => {
+  const paste = (text: string, html = '') => ({ clipboardData: { getData: (t: string) => (t === 'text/plain' ? text : t === 'text/html' ? html : ''), files: [], types: html ? ['text/plain', 'text/html'] : ['text/plain'] } } as unknown as ClipboardEvent);
+  it('pastes cells as a table when one holds M  END', async () => {
+    expect((await readPasteEvent(paste('M  END\tterminator\n'))).kind).toBe('table');
+    const html = '<table><tr><td>M  END</td><td>10.5</td></tr><tr><td>a</td><td>b</td></tr></table>';
+    expect((await readPasteEvent(paste('M  END\t10.5\na\tb\n', html))).kind).toBe('table');
+  });
+  it('pastes a CXSMILES with a tab before its extras as a structure', async () => {
+    // ethanol with an atom label (CXSMILES $…$)
+    expect((await readPasteEvent(paste('CCO\t|$;;tag$|'))).kind).not.toBe('table');
   });
 });

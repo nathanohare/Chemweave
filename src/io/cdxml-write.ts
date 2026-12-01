@@ -893,8 +893,10 @@ class CdxmlWriter {
     for (const c of kids(n)) if (c.nodeName === 'objecttag' && [GROUP_TAG, ALT_TAG, MAP_TAG, FOCAL_TAG, ECOUNT_TAG, TURN_MORPH_TAG].includes(c.getAttribute('Name') ?? '')) n.removeChild(c);
     // (with the label it belongs to: a label retyped in ChemDraw no longer takes this group)
     // (and the text the label is written as, which can differ: OMe running left is MeO, CO2 with a charge CO2−)
+    // (read from the label's text as written here, the way the reader matches it: a label kept as
+    // the file had it, with ChemDraw's minus sign, is not always the text this program would write)
     if (a.group && a.label) {
-      const shown = this.autoText(a).text;
+      const shown = kids(n).find((k) => k.nodeName === 't')?.textContent ?? this.autoText(a).text;
       n.appendChild(this.el('objecttag', { TagType: 'String', Name: GROUP_TAG, Value: JSON.stringify(shown === a.label ? { label: a.label, smiles: a.group } : { label: a.label, shown, smiles: a.group }), Visible: 'no' }));
     }
     if (a.alt) n.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: a.alt, Visible: 'no' }));

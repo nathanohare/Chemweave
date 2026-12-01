@@ -217,15 +217,18 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
     if (starts.length >= MOST_CANDIDATES) break;
   }
   const ef = /\/EF\s*<<[^>]{0,200}?\/U?F\s+(\d+)\s+(\d+)\s+R/g;
-  const named: number[] = [];
+  // (where each object is defined, found in one pass: a reference is then looked up, not searched for)
+  let objects: Map<string, number> | null = null;
   for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) {
-    const at = objectAt(text, m[1], m[2]);
-    if (at >= 0) named.push(at);
+    objects ??= objectsIn(text);
+    const at = objects.get(`${m[1]} ${m[2]}`);
+    if (at !== undefined) starts.push(at);
   }
-  starts.push(...named.slice(-MOST_CANDIDATES));
-  // (the latest first: a PDF saved again incrementally appends a changed attachment after the old one)
-  starts.sort((a, b) => b - a);
-  for (const objAt of starts) {
+  // (the latest first: a PDF saved again incrementally appends a changed attachment after the old
+  // one; and the earliest few too, so one in the original file is still tried behind many others)
+  const all = [...new Set(starts)].sort((a, b) => b - a);
+  const tried = all.length <= MOST_CANDIDATES ? all : [...all.slice(0, MOST_CANDIDATES - EARLIEST), ...all.slice(-EARLIEST)];
+  for (const objAt of tried) {
     const t = streamText(pdf, text, objAt);
     if (t && looksLikeCdxml(t)) return t;
   }
@@ -236,13 +239,29 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
 const MOST_CANDIDATES = 32;
 const WINDOW = 64 * 1024;
 
-/** Where object `n g` starts in the file (at " obj"), or -1. */
+/** Where object `n g` is last defined in the file (at " obj"), or -1 (for one stream's length). */
 function objectAt(text: string, n: string, g: string): number {
   const name = `${n} ${g} obj`;
-  for (let at = text.indexOf(name), k = 0; at >= 0 && k < 8; at = text.indexOf(name, at + 1), k++) {
+  for (let at = text.lastIndexOf(name), k = 0; at >= 0 && k < 8; at = at > 0 ? text.lastIndexOf(name, at - 1) : -1, k++) {
     if (at === 0 || /\s/.test(text[at - 1])) return at + n.length + g.length + 1;
   }
   return -1;
+}
+
+/** Of those, how many are the file's earliest attachments rather than its latest. */
+const EARLIEST = 8;
+
+/**
+ * Where each object "n g" is defined in the file (at its " obj"). The last definition counts: a PDF
+ * saved again incrementally appends a changed object under the same number (ISO 32000-1, 7.5.6).
+ */
+function objectsIn(text: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const re = /(\d+) (\d+) obj\b/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m.index === 0 || /\s/.test(text[m.index - 1])) out.set(`${m[1]} ${m[2]}`, m.index + m[1].length + m[2].length + 1);
+  }
+  return out;
 }
 
 /** The stream of the object starting at `objAt` (at its " obj"), unpacked, as text; null when it has none or can't be read. */

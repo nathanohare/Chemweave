@@ -367,7 +367,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     return l;
   };
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null }
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -487,12 +487,17 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const groupTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === GROUP_TAG)?.getAttribute('Value');
       // (a group saved with its label text counts only while ChemDraw shows that text: a label
       // retyped there, OMe to OEt, means a different group)
+      // (the name a group was typed as, when its tag gives one: the label may be written differently)
+      let groupName: string | undefined;
       if (groupTag) {
         let g: { label?: unknown; shown?: unknown; smiles?: unknown } | null = null;
         try { g = groupTag.trim().startsWith('{') ? JSON.parse(groupTag) : null; } catch { g = null; }
         const shown = kids(n).find((k) => k.nodeName === 't')?.textContent ?? '';
         if (!g) extra.group = groupTag;
-        else if (typeof g.smiles === 'string' && (typeof g.label !== 'string' || g.label === shown || g.shown === shown)) extra.group = g.smiles;
+        else if (typeof g.smiles === 'string' && (typeof g.label !== 'string' || g.label === shown || g.shown === shown)) {
+          extra.group = g.smiles;
+          if (typeof g.label === 'string') groupName = g.label;
+        }
       }
       const altTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ALT_TAG)?.getAttribute('Value');
       if (altTag) extra.alt = altTag;
@@ -569,7 +574,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         else if (la === 'Left') atom.just = 'right';
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
-        pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1 });
+        pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -811,9 +816,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     };
     for (const pg of kids(tbl)) {
       if (pg.nodeName !== 'page') continue;
-      const bb = pts(pg.getAttribute('BoundingBox') ?? pg.getAttribute('BoundsInParent'));
-      // (a damaged cell box, with a number that isn't one, is skipped rather than failing the file)
-      if (bb.length < 4 || !bb.slice(0, 4).every(Number.isFinite)) continue;
+      // (a damaged cell box, with a number that isn't one, gives way to the cell's other box, and a
+      // cell with neither is skipped rather than failing the file)
+      const box = (name: string) => { const b = pts(pg.getAttribute(name) ?? ''); return b.length >= 4 && b.slice(0, 4).every(Number.isFinite) ? b : null; };
+      const bb = box('BoundingBox') ?? box('BoundsInParent');
+      if (!bb) { skip('table cell'); continue; }
       const [x1, y1, x2, y2] = [Math.min(bb[0], bb[2]), Math.min(bb[1], bb[3]), Math.max(bb[0], bb[2]), Math.max(bb[1], bb[3])];
       // ChemDraw leaves out a border as wide as the drawing's lines (and keeps the ones it hides, at 0)
       const borders = { left: st.lineWidth, top: st.lineWidth, bottom: st.lineWidth, right: st.lineWidth };
@@ -1626,7 +1633,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const c of pendingCircles) if (!ringOfCircle(doc, c)) c.oval();
     // Element labels like "OH", "H2N" or "N" become automatic labels (so they re-justify
     // when the structure changes); anything else is kept exactly as written.
-    for (const { atom, text, hShown } of pendingLabels) {
+    for (const { atom, text, hShown, groupName } of pendingLabels) {
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
       const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown);
@@ -1650,8 +1657,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           const turned = drawn(text);
           if (turned !== text && drawn(turned) === text) atom.label = turned;
         }
-        // a contracted label brings its group with it, as a nickname for this session
-        if (atom.group) addNicknames({ [text]: atom.group });
+        // a contracted label brings its group with it, as a nickname for this session, under the name
+        // it was typed as (OMe, not MeO as written running left, which could be another group)
+        if (atom.group) addNicknames({ [groupName ?? text]: atom.group });
         if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
           atom.label = null;
@@ -2066,10 +2074,12 @@ export function remark(v: string, from: string, to: string): string {
   // a change that runs into or out of a mark takes the whole mark, so no brace is left behind
   // (σ_{2s} edited to π2p is π2p, not π2p}; H_{2}O edited to CO is CO, not C}O)
   // (the letters taken in by widening are kept, unmarked, around the change: H_{23} edited to C3 is C3)
+  // (a mark closed in the change is widened first, then one left open: a change from one mark into
+  // the next, H_{2}SO_{4} edited to HNO3, closes one and opens another, and takes both)
   let before = '', after = '';
-  for (let open = depthIn(v, start, end); open !== 0; open = depthIn(v, start, end)) {
-    if (open > 0) { const close = v.indexOf('}', end); if (close < 0) break; after += shownOf(v.slice(end, close + 1)); end = close + 1; }
-    else { const opener = Math.max(v.lastIndexOf('_{', start), v.lastIndexOf('^{', start)); if (opener < 0) break; before = shownOf(v.slice(opener, start)) + before; start = opener; }
+  for (let d = depthIn(v, start, end); d.closed || d.open; d = depthIn(v, start, end)) {
+    if (d.closed) { const opener = Math.max(v.lastIndexOf('_{', start), v.lastIndexOf('^{', start)); if (opener < 0) break; before = shownOf(v.slice(opener, start)) + before; start = opener; }
+    else { const close = v.indexOf('}', end); if (close < 0) break; after += shownOf(v.slice(end, close + 1)); end = close + 1; }
   }
   return v.slice(0, start) + before + mid + after + v.slice(end);
 }
@@ -2079,11 +2089,11 @@ function shownOf(t: string): string {
   return t.replace(/[_^]\{/g, '').replace(/\}/g, '');
 }
 
-/** Marks opened ({) less marks closed (}) in v from `a` to `b`. */
-function depthIn(v: string, a: number, b: number): number {
-  let d = 0;
-  for (let i = a; i < b; i++) { if (v[i] === '{' && /[_^]/.test(v[i - 1] ?? '')) d++; else if (v[i] === '}') d--; }
-  return d;
+/** In v from `a` to `b`: whether a mark opened before `a` is closed there, and whether one opened there is left open. */
+function depthIn(v: string, a: number, b: number): { closed: boolean; open: boolean } {
+  let d = 0, least = 0;
+  for (let i = a; i < b; i++) { if (v[i] === '{' && /[_^]/.test(v[i - 1] ?? '')) d++; else if (v[i] === '}') least = Math.min(least, --d); }
+  return { closed: least < 0, open: d > least };
 }
 /** A number as a caption shows it (minus signs as hyphens), for matching an energy typed over in ChemDraw. */
 // (digits with a sign and decimal point only: not 0x10 or 1e3, which Number() would read; review F1c-R09)
@@ -2438,12 +2448,23 @@ export function hoistOwnTags(root: Element): void {
   // (at any depth: ChemDraw may have grouped the object they were put on, page > group > t > tag;
   // the tags on top-level objects first, where they were put, before any deeper copy that came in
   // with an object pasted from another file)
-  const tags = [...descendants(page)].filter((k) => k.nodeName === 'objecttag' && names.includes(k.getAttribute('Name') ?? '') && k.parentNode !== page);
+  // (not inside a table cell, which is a page of its own: a structure pasted into a cell keeps the
+  // page tags it came with there, and they never become the drawing's)
+  const tags: Element[] = [];
+  const look = (e: Element) => {
+    for (const k of kids(e)) {
+      if (k.nodeName === 'objecttag') { if (e !== page && names.includes(k.getAttribute('Name') ?? '')) tags.push(k); }
+      else if (k.nodeName !== 'page') look(k);
+    }
+  };
+  look(page);
   const top = (k: Element) => k.parentNode?.parentNode === page;
+  // (the page's own tag names gathered once: a page with thousands of pasted copies stays quick)
+  const have = new Set(kids(page).filter((k) => k.nodeName === 'objecttag').map((k) => k.getAttribute('Name') ?? ''));
   for (const k of [...tags.filter(top), ...tags.filter((k) => !top(k))]) {
     const name = k.getAttribute('Name') ?? '';
     k.parentNode?.removeChild(k);
-    if (!ownTagOf(page, name)) page.appendChild(k);
+    if (!have.has(name)) { page.appendChild(k); have.add(name); }
   }
   let byId: Map<string, Element> | null = null;
   for (const st of descendants(page)) {

@@ -16,7 +16,16 @@ export function cdxmlRootAt(text: string): number {
     while (at < text.length && /\s/.test(text[at])) at++;
     if (text.startsWith('<?', at)) { const end = text.indexOf('?>', at + 2); if (end < 0) return -1; at = end + 2; continue; }
     if (text.startsWith('<!--', at)) { const end = text.indexOf('-->', at + 4); if (end < 0) return -1; at = end + 3; continue; }
-    if (/^<!DOCTYPE/i.test(text.slice(at, at + 9))) { const end = text.indexOf('>', at); if (end < 0) return -1; at = end + 1; continue; }
+    if (/^<!DOCTYPE/i.test(text.slice(at, at + 9))) {
+      // (an internal subset, <!DOCTYPE CDXML [ <!ELEMENT CDXML ANY> ]>, has > of its own: the
+      // DOCTYPE ends at the first > after its ])
+      const end = text.indexOf('>', at), open = text.indexOf('[', at);
+      const close = open >= 0 && (end < 0 || open < end) ? text.indexOf(']', open) : -1;
+      const last = close >= 0 ? text.indexOf('>', close) : open >= 0 && open < end ? -1 : end;
+      if (last < 0) return -1;
+      at = last + 1;
+      continue;
+    }
     break;
   }
   return /^<CDXML[\s>/]/i.test(text.slice(at, at + 7)) ? at : -1;
