@@ -67,7 +67,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     wait.hidden = true;
     size();
     // (straight to the steps the presenter has shown: clicking through them would only start every other one)
-    player.show(m.i, { done: m.done });
+    player.show(m.i, { done: m.done, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
   } else if (m.kind === 'next') player?.next();
   else if (m.kind === 'prev') player?.prev();
   else if (m.kind === 'go' && player) {

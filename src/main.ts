@@ -144,6 +144,7 @@ import { LayersPanel } from './ui/layers-panel';
 import { Scrollbars, type ScrollContent } from './ui/scrollbars';
 import { installScrollbarFade } from './ui/scrollbar-fade';
 import type { Presenter, ShowOptions } from './ui/present';
+import { bySlideNow } from './deck/shown-deck';
 import { applyHeaderFooter, editHeaderFooter } from './ui/header-footer-dialog';
 import { ReferencesDialog, editReference, type RefHolder } from './ui/references-dialog';
 import { docHolder, deckHolder } from './ui/ref-holders';
@@ -9063,7 +9064,6 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
     windowed: how.windowed || (setup.type === 'window' && !notes && !how.rehearse), rehearse: how.rehearse, record: how.record,
   };
   editor.paused = true;
-  showDeck = d;
   refreshZooms(d);
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
@@ -9102,9 +9102,6 @@ function clearNarration(which: 'slide' | 'all'): void {
   flash(`Narration cleared from ${ix.length} slide${ix.length > 1 ? 's' : ''}. Their times stay (Clear ▸ Timings takes those off).`);
 }
 
-/** The presentation the show running (or last run) plays: what it keeps (times, narration, ink) goes into this one, whichever tab shows now. */
-let showDeck: Deck | null = null;
-
 /** The slide show and Presenter View: their code loads the first time a show starts. */
 let shows: { presenter: Presenter; presenterView: PresenterView } | null = null;
 let showsLoading: Promise<{ presenter: Presenter; presenterView: PresenterView }> | null = null;
@@ -9126,9 +9123,11 @@ function loadShows(): Promise<{ presenter: Presenter; presenterView: PresenterVi
 function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape: typeof import('./ui/show-ink').inkShape): void {
 
   /** Rehearse Timings and Record, kept: each slide's time, and its narration as a sound on it. */
-  presenter.onRehearsed = (r, shown) => {
-    const d = shown ?? showDeck;
-    if (!d) return;
+  presenter.onRehearsed = (rec, shown) => {
+    if (!shown) return;
+    const d = shown.deck;
+    // (by the slides' numbers now: slides may have been added or moved while it asked)
+    const r = { ...rec, times: bySlideNow(shown, rec.times), recordings: bySlideNow(shown, rec.recordings) };
     // (the presentation was closed while the show played)
     if (ws.tabs.every((t) => t.deck !== d)) { flash('The narration and timings were not kept: the presentation was closed before they were ready.', 8000); return; }
     return (async () => {
@@ -9164,6 +9163,8 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
       d.setTimings(r.times, r.recordings.size ? 'Record Slide Show Timings' : 'Rehearse Timings');
       // narration and timings: one step to undo (review F326)
       if (r.recordings.size) d.joinSince(history, 'Record Slide Show Timings');
+      // (its tab is marked unsaved, though another tab may be showing: the show keeps what it played)
+      ws.noteChange(ws.tabs.find((t) => t.deck === d));
       // the whole show, with the times of slides not played this time (rehearsing from one slide)
       const whole = d.slides.reduce((n, s) => n + (s.hidden ? 0 : s.transition?.advanceAfter ?? 0), 0);
       const silent = r.recordings.size > 0 && !narrated ? ' Nothing was recorded (the microphone gave no sound).' : '';
@@ -9172,14 +9173,16 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
   };
 
   /** Ink drawn in the slide show, kept: shapes on its slides, as one step to undo. */
-  presenter.onKeepInk = presenterView.onKeepInk = (ink, shown) => {
-    const d = shown ?? showDeck;
-    if (!d || !ws.tabs.some((t) => t.deck === d)) return;
+  presenter.onKeepInk = presenterView.onKeepInk = (inked, shown) => {
+    const d = shown?.deck;
+    if (!shown || !d || !ws.tabs.some((t) => t.deck === d)) return;
+    const ink = bySlideNow(shown, inked);
     const indices = [...ink.keys()].filter((i) => i >= 0 && i < d.slides.length);
     if (!indices.length) return;
     d.editSlides('Keep ink', indices, (sd, i) => {
       for (const st of ink.get(i) ?? []) { const sh = inkShape(st); if (sh) sd.addShape(sh); }
     });
+    ws.noteChange(ws.tabs.find((t) => t.deck === d));
     editor.requestScene();
     flash(`Ink kept on ${indices.length} slide${indices.length === 1 ? '' : 's'}. Each line is a shape: move it, recolor it or delete it.`, 6000);
   };
@@ -9187,8 +9190,9 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
   presenter.onEnd = presenterView.onEnd = (i, shown) => {
     editor.paused = false;
     // carry on editing the slide the show ended on (when its presentation is still the one showing)
-    const d = shown ?? showDeck;
-    if (d && deckNow() === d) goSlide(i);
+    const d = shown?.deck;
+    const k = shown ? bySlideNow(shown, new Map([[i, i]])).keys().next().value : undefined;
+    if (d && deckNow() === d && k !== undefined) goSlide(k);
     editor.requestScene();
   };
 }
@@ -9897,7 +9901,7 @@ window.addEventListener('resize', () => { if (place) requestAnimationFrame(place
 // own box, which the drawing area is placed exactly over; the window has its own buttons, not the bar.
 let kbArea: (() => DOMRect | null) | null = null;
 /** The tab the drawing was lent from, as it was (unsaved or not), and the slide's edit hooks, set aside while a box's drawing is in the app's document (the Knowledge Base's Draw window, a structure drawn over a presentation). */
-let kbLent: { tab: Tab; dirty: boolean; changes: number; commit: Doc['onCommit']; amend: Doc['onAmend']; drop: Doc['onDrop'] } | null = null;
+let kbLent: { tab: Tab; dirty: boolean; changes: number; deckEdits?: number; commit: Doc['onCommit']; amend: Doc['onAmend']; drop: Doc['onDrop'] } | null = null;
 
 /** The drawing area over the Draw window's box. */
 function placeKbArea(): void {
@@ -9972,7 +9976,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   // presentation, the slide's undo list would otherwise take its steps, and Undo after it the slide's)
   if (area || ws.active.deck) {
     const t = ws.active;
-    kbLent = { tab: t, dirty: t.dirty, changes: t.changes, commit: doc.onCommit, amend: doc.onAmend, drop: doc.onDrop };
+    kbLent = { tab: t, dirty: t.dirty, changes: t.changes, ...(t.deck ? { deckEdits: t.deck.edits } : {}), commit: doc.onCommit, amend: doc.onAmend, drop: doc.onDrop };
     doc.onCommit = doc.onAmend = doc.onDrop = null;
   }
   if (area) {
@@ -10041,7 +10045,8 @@ function finishCellStructure(keep: boolean): void {
     doc.onCommit = kbLent.commit;
     doc.onAmend = kbLent.amend;
     doc.onDrop = kbLent.drop;
-    ws.forgetLentChanges(kbLent.tab, kbLent);
+    // (the presentation's own changes made meanwhile, such as its speaker notes, still count)
+    if (kbLent.deckEdits === undefined || kbLent.tab.deck?.edits === kbLent.deckEdits) ws.forgetLentChanges(kbLent.tab, kbLent);
     kbLent = null;
   }
   // the drawing beside is back as it was: not changed, at its own zoom

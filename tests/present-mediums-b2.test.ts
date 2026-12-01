@@ -43,6 +43,24 @@ describe('slides pasted from another presentation', () => {
     expect(runs.map((r) => r.cite)).toEqual(['r-own']);
     expect(runs[0].text).not.toBe('[?]');
   });
+
+  it('follow a reference renamed because its id was taken here', () => {
+    const a = deck(2);
+    a.setRefs({ list: [ref('r-b')] });
+    a.setSlideRefs([1], ['r-b']);
+    a.go(1);
+    a.host.edit('Text', () => a.host.addCaption({ x: 50, y: 200, justify: 'left', runs: [{ text: 'Yields' }, { text: '*', cite: 'r-b' }] }));
+    const b = deck(1);
+    // another paper under the same id here
+    b.setRefs({ list: [ref('r-b', { title: 'A different paper', doi: '10.1000/example.1', year: '2001' })] });
+    a.detach();
+    b.attach();
+    b.pasteSlides(a.copySlides([1]));
+    const cite = [...b.docOf(1).captions.values()].flatMap((c) => c.runs).find((r) => r.cite)!.cite!;
+    expect(cite).not.toBe('r-b');
+    expect(b.references.find((r) => r.id === cite)?.title).toBe('Another');
+    expect(b.slides[1].refs).toEqual([cite]);
+  });
 });
 
 // main.ts runs the whole app when imported, so this reads its source

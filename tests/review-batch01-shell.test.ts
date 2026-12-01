@@ -323,7 +323,7 @@ describe('F324: Clear Timings and Clear Narration act on the slides picked where
 });
 
 describe('F325, F326: narration recorded while rehearsing', () => {
-  const b = block('presenter.onRehearsed = (r, shown) => {', '\n  };\n');
+  const b = block('presenter.onRehearsed = (rec, shown) => {', '\n  };\n');
   it('is not put in a presentation closed while the recordings were read', () => {
     const closed = b.indexOf('if (!ws.tabs.some((t) => t.deck === d))');
     expect(closed).toBeGreaterThan(b.indexOf('await recordingToWav'));

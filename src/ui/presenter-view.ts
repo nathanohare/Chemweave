@@ -16,6 +16,7 @@ import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
 import { askKeepInk, systemShortcut, type ShowOptions } from './present';
+import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 
 /** Where the audience's slides went. */
 type Audience = 'other-screen' | 'window' | 'none';
@@ -67,9 +68,9 @@ export class PresenterView {
   private ink: ShowInk | null = null;
 
   /** Called when the show ends (with the slide it ended on, to edit next, and the presentation it showed). */
-  onEnd: (index: number, deck: Deck | null) => void = () => {};
+  onEnd: (index: number, shown: ShownDeck | null) => void = () => {};
   /** Called with the ink drawn in the show, by slide, when the presenter keeps it (on the presentation it showed, whichever is active by then). */
-  onKeepInk: (ink: Map<number, Stroke[]>, deck: Deck | null) => void = () => {};
+  onKeepInk: (ink: Map<number, Stroke[]>, shown: ShownDeck | null) => void = () => {};
 
   constructor() {
     onImageReady(() => { if (this.root) { this.player?.refresh(); this.paintNext(); } });
@@ -195,7 +196,7 @@ export class PresenterView {
   stop(): void {
     if (!this.root) return;
     // (what the show ends with goes to the presentation it showed, though another show may start meanwhile)
-    const deck = this.deck;
+    const shown = shownDeck(this.deck);
     const ink = this.ink?.any ? this.ink.all() : null;
     this.ink?.remove();
     this.ink = null;
@@ -213,8 +214,10 @@ export class PresenterView {
     this.root.remove();
     this.root = null;
     void this.fullscreen(false);
-    this.onEnd(i, deck);
-    this.asked = ink ? askKeepInk().then((keep) => { if (keep) this.onKeepInk(ink, deck); }).catch((e: unknown) => console.error('Ending the show:', e)) : Promise.resolve();
+    this.onEnd(i, shown);
+    // (a show ended while the last one still asks: a quit waits for both)
+    const before = this.asked;
+    this.asked = ink ? Promise.all([before, askKeepInk().then((keep) => { if (keep) this.onKeepInk(ink, shown); })]).then(() => undefined).catch((e: unknown) => console.error('Ending the show:', e)) : before;
   }
 
   /** End the show and wait for what it asks as it ends (keep the ink): before quitting. */
@@ -246,7 +249,7 @@ export class PresenterView {
   private heard(m: ShowMessage): void {
     if (!this.deck || !this.player) return;
     if (m.kind === 'hello') {
-      this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.done });
+      this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.reached, ...(this.player.showPos >= 0 ? { pos: this.player.showPos } : {}) });
       if (this.blank) this.link?.send({ kind: 'blank', how: this.blank });
       for (const [i, strokes] of this.ink?.all() ?? []) this.link?.send({ kind: 'ink', i, strokes });
     } else if (m.kind === 'key') {

@@ -38,7 +38,7 @@ vi.mock('../src/deck/show-link', async (orig) => ({
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { Player } from '../src/deck/playback';
-import { Presenter } from '../src/ui/present';
+import { Presenter, bySlideNow, shownDeck } from '../src/ui/present';
 import { deckData } from '../src/deck/show-link';
 
 const noop = () => undefined;
@@ -75,6 +75,19 @@ describe('an audience window opened during the show', () => {
   });
 });
 
+describe('an audience window opened while a step plays', () => {
+  it('is told of that step as reached', () => {
+    const p = new Player(document.createElement('canvas'), canvasDeck());
+    p.resize(1600, 900, 1);
+    p.show(1);
+    p.next();
+    expect(p.busy).toBe(true);
+    expect(p.done).toBe(0);
+    expect(p.reached).toBe(1);
+    p.stop();
+  });
+});
+
 describe('the end of a show', () => {
   it('names the presentation it showed, whichever is active by then', async () => {
     const d = canvasDeck();
@@ -83,7 +96,18 @@ describe('the end of a show', () => {
     show.onEnd = ended;
     await show.start(d, 0, { windowed: true });
     show.stop();
-    expect(ended).toHaveBeenCalledWith(0, d);
+    expect(ended).toHaveBeenCalledWith(0, expect.objectContaining({ deck: d }));
+  });
+
+  it('keeps what it keeps on the slides it was drawn on, though slides were added or moved meanwhile', () => {
+    const d = canvasDeck();
+    d.addSlide('title-content');
+    const shown = shownDeck(d)!;
+    const [a, b] = d.slides;
+    // while it asked: a slide added at the start, and the last one deleted
+    d.slides.splice(0, d.slides.length, { ...a }, a, b);
+    const now = bySlideNow(shown, new Map([[0, 'first'], [1, 'second'], [2, 'third']]));
+    expect([...now]).toEqual([[1, 'first'], [2, 'second']]);
   });
 });
 
@@ -109,6 +133,15 @@ describe('zooming while looking round a canvas slide', () => {
     expect((p.freeView!.x1 + p.freeView!.x2) / 2).toBeCloseTo(mid.x, 3);
     expect((p.freeView!.y1 + p.freeView!.y2) / 2).toBeCloseTo(mid.y, 3);
     expect(v.x1).not.toBe(0);
+    // at the nearest zoom, turning further leaves the view where it is
+    for (let i = 0; i < 30; i++) p.zoomAt(2, 1500, 800);
+    const near = p.freeView!;
+    p.zoomAt(2, 1500, 800);
+    expect(p.freeView).toEqual(near);
+    // and a wild wheel turn does nothing
+    expect(p.zoomAt(Infinity)).toBe(false);
+    expect(p.zoomAt(0)).toBe(false);
+    expect(p.freeView).toEqual(near);
     p.stop();
   });
 });
