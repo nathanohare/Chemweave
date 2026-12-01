@@ -10,6 +10,9 @@ import { countElectrons } from '../src/chem/electrons';
 import { atomWarnings } from '../src/chem/warnings';
 import { Editor, removeShapeAndCharge } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
+import { stoichRows } from '../src/chem/stoich-rows';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -146,5 +149,34 @@ describe('deleting a radical dot', () => {
     expect(doc.atoms.get(c)!.radical).toBe('doublet');
     expect(doc.atoms.get(c)!.charge).toBe(1);
     host.remove();
+  });
+});
+
+describe('text with real subscripts and superscripts', () => {
+  // sulfate, SO₄²⁻ (PubChem CID 1117), typed with its 4 as a subscript and its 2− raised
+  const sulfate = [{ text: 'SO' }, { text: '4', sub: true }, { text: '2−', sup: true }];
+
+  it('a Stoichiometry Table reads a condition typed as SO₄²⁻ as sulfate', async () => {
+    const doc = new Doc();
+    const cap = doc.edit('c', () => doc.addCaption({ x: 0, y: 0, runs: sulfate, justify: 'left' }));
+    const asked: string[] = [];
+    const rows = await stoichRows(doc, [{ role: 'Conditions', atoms: [], cap, species: [] }], async (mols) => {
+      for (const m of mols) asked.push(m.molblock);
+      return { results: mols.map(() => ({ formula: 'O4S', mw: 96.06 })) };
+    });
+    expect(rows.map((r) => r.role)).toEqual(['Reagent']);
+    expect(asked).toHaveLength(1);
+    // one S and four O
+    const counts = asked[0].split('\n')[3];
+    expect(Number(counts.slice(0, 3))).toBe(5);
+  });
+
+  it('a CDXML round trip leaves SO₄²⁻ read as chemistry by itself, not set to Chemical by hand', () => {
+    const doc = new Doc();
+    doc.edit('c', () => doc.addCaption({ x: 0, y: 0, runs: sulfate, justify: 'left' }));
+    const back = readCdxml(writeCdxml(doc, { name: 't' })).doc;
+    const c = [...back.captions.values()][0];
+    expect(c.runs.map((r) => r.text).join('')).toBe('SO42−');
+    expect(c.chem).toBeUndefined();
   });
 });
