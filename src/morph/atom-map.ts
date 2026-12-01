@@ -109,9 +109,9 @@ const zOf = (doc: Doc) => (k: string): Kind => {
   return a.isotope ? a.z + a.isotope / 1000 : a.z;
 };
 
-/** Only pairs of atoms of the same element. */
+/** Only pairs of atoms of the same element: those chosen by hand (a hydrogen with a deuterium, R with Ar) are the person's to make, so only the element is held to. */
 function sameElement(doc: Doc, m: NodeMap): NodeMap {
-  const z = zOf(doc);
+  const z = (k: string) => doc.atoms.get(Number(k))?.z;
   return new Map([...m].filter(([a, b]) => z(a) === z(b)));
 }
 

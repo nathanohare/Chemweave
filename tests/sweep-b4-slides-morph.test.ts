@@ -111,7 +111,7 @@ import { chemMap } from '../src/morph/atom-map';
 
 describe('Map Atoms', () => {
   /** A centre with two neighbours, listed in one order in the starting material and the other in the product. */
-  function mapped(first: Partial<import('../src/model').Atom>, second: Partial<import('../src/model').Atom>) {
+  function mapped(first: Partial<import('../src/model').Atom>, second: Partial<import('../src/model').Atom>, byHand = false) {
     const doc = new Doc();
     const id: Record<string, number> = {};
     doc.edit('x', () => {
@@ -122,7 +122,8 @@ describe('Map Atoms', () => {
     });
     const r = new Renderer(noCanvas, noCanvas);
     const A = sceneOf(doc, [id.c, id.p, id.q], r), B = sceneOf(doc, [id.c2, id.q2, id.p2], r);
-    const m = chemMap(doc, A, B, new Map());
+    // (a pair chosen by hand: the first atom with the second's partner)
+    const m = chemMap(doc, A, B, new Map(), byHand ? new Map([[String(id.p), String(id.q2)]]) : new Map());
     return { m, id };
   }
   it('does not swap a hydrogen and a deuterium', arial(() => {
@@ -134,6 +135,12 @@ describe('Map Atoms', () => {
     const { m, id } = mapped({ z: 6, label: 'R' }, { z: 6 });
     expect(m.get(String(id.p))).toBe(String(id.p2));
     expect(m.get(String(id.q))).toBe(String(id.q2));
+  }));
+  it('keeps a pair chosen by hand, even of a hydrogen with a deuterium or R with Ar', arial(() => {
+    const hd = mapped({ z: 1 }, { z: 1, isotope: 2 }, true);
+    expect(hd.m.get(String(hd.id.p))).toBe(String(hd.id.q2));
+    const rar = mapped({ z: 6, label: 'R' }, { z: 6, label: 'Ar' }, true);
+    expect(rar.m.get(String(rar.id.p))).toBe(String(rar.id.q2));
   }));
 });
 
