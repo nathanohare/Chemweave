@@ -10,6 +10,7 @@ import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } f
 import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
+import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
 import { wildcardFinder, wildcardSource } from './fn-criteria';
 
@@ -595,7 +596,9 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       const from = block.cells[si]?.[sj];
       const r = at.row + i, c = at.col + j;
       if (r >= MAX_ROWS || c >= MAX_COLS) continue;
-      const blank = !from?.input && !from?.structure;
+      // (a cell an array spilled into has no input but shows a value: not blank for Paste Values)
+      const spilled = from?.input === undefined && block.shown?.[si]?.[sj] !== undefined;
+      const blank = !from?.input && !from?.structure && !spilled;
       if (o.skipBlanks && blank) continue;
       const old = s.cell(r, c);
       if (o.what === 'notes') {
@@ -608,7 +611,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       let input = from?.input;
       const shown = block.shown?.[si]?.[sj];
       const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
-      if (input?.startsWith('=')) {
+      if (valuesOnly && input === undefined && shown !== undefined) input = shown;
+      else if (input?.startsWith('=')) {
         if (valuesOnly && shown !== undefined) input = shown;
         else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + si, col: block.origin.col + sj }, { row: r, col: c });
         else if (block.origin) input = shiftFormula(input, r - (block.origin.row + si), c - (block.origin.col + sj));
@@ -864,7 +868,19 @@ function rowKey(s: Sheet, cols: number[], head: number | null, first: number, la
     if (s.cell(r, c)?.structure) return true;
     return !!chemical.get(c) && moleculeLike(s.shownText(r, c).trim());
   };
-  return (r) => cols.map((c) => (exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase())).join('\u0001');
+  // a drawing with no molecule worked out (still calculating, which shows as …, an error, or no
+  // SMILES: a diagram, or no chemistry engine) is matched by the drawing itself, never by what it
+  // shows: two different drawings both showing … are not duplicates (review: Remove Duplicates
+  // deleted them while they calculated)
+  const one = (r: number, c: number): string => {
+    const v = s.value(r, c);
+    // anything still being worked out (a drawing, =MW(…), a property column) matches nothing yet
+    if (isError(v) && v.code === '#BUSY!') return `\u0002${r}:${c}`;
+    const st = s.cell(r, c)?.structure;
+    if (st && (typeof v !== 'string' || v === '')) return '#' + structurePrint(st.contents);
+    return exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase();
+  };
+  return (r) => cols.map((c) => one(r, c)).join('\u0001');
 }
 
 /**
@@ -873,22 +889,24 @@ function rowKey(s: Sheet, cols: number[], head: number | null, first: number, la
  * drawn benzene is not cyclohexane and c1ccccc1 is not C1CCCCC1) are taken out, and the rows
  * below move up within the block. Returns how many went and how many stay.
  */
-export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boolean): { removed: number; kept: number } {
+export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boolean): { removed: number; kept: number; busy?: number } {
   const first = header ? R.r1 + 1 : R.r1;
   const last = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
   const seen = new Set<string>();
   const keep: number[] = [];
   const key = rowKey(s, cols, header ? R.r1 : null, first, last);
+  let busy = 0;
   for (let r = first; r <= last; r++) {
     const id = key(r);
+    if (cols.some((c) => { const v = s.value(r, c); return isError(v) && v.code === '#BUSY!'; })) busy++;
     if (seen.has(id)) continue;
     seen.add(id);
     keep.push(r);
   }
   const total = Math.max(0, last - first + 1);
-  if (keep.length === total) return { removed: 0, kept: total };
+  if (keep.length === total) return { removed: 0, kept: total, ...(busy ? { busy } : {}) };
   moveRowsUp(s, { ...R, r1: first, r2: last }, keep);
-  return { removed: total - keep.length, kept: keep.length };
+  return { removed: total - keep.length, kept: keep.length, ...(busy ? { busy } : {}) };
 }
 
 /** The given rows of a block, in order, moved to its top (formulas and notes with them); the rest of the block emptied. */
