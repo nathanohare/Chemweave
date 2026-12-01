@@ -27,6 +27,7 @@ import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { Player, SlideFrames } from '../src/deck/playback';
 import { newAnim } from '../src/deck/animation';
+import { PresenterView } from '../src/ui/presenter-view';
 
 const DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHnOcQAAAAABJRU5ErkJggg==';
 const VIDEO = 'data:video/mp4;base64,AAAA';
@@ -85,6 +86,21 @@ describe('an object a motion path brings onto the slide', () => {
     expect(layer.width).toBeGreaterThan(50);
     // and its clip is the part's box, not the slide (which it is outside of)
     expect(rects.some(([, , w, h]) => w > 50 && h > 50)).toBe(true);
+  });
+
+  it('is painted whole when it starts more than a screen off the slide', () => {
+    const d = deckOf();
+    const doc = d.docOf(0);
+    const id = doc.edit('box', () => doc.addShape({ kind: 'rect', x1: -1300, y1: 200, x2: -1200, y2: 280, filled: true } as never)).id;
+    const made: HTMLCanvasElement[] = [];
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, o?: ElementCreationOptions) => {
+      const el = create(tag, o);
+      if (tag === 'canvas') made.push(el as HTMLCanvasElement);
+      return el;
+    }) as typeof document.createElement);
+    new SlideFrames(d.page(0), doc, [{ ...newAnim({ kind: 'shape', id }, 'path'), path: 'M 0 0 L 1500 0 E' }], 960, 540, 1, null);
+    expect(made.find((c) => c.width < 960 || c.height < 540)!.width).toBeGreaterThan(50);
   });
 
   it('is still cut to the slide when it does not move', () => {
@@ -155,6 +171,17 @@ describe('media in the show', () => {
     host.remove();
   });
 
+  it('does not start a looping video again once it was let go', () => {
+    const { host, p, plays, playing } = setup({});
+    p.show(0);
+    const el = host.querySelector('video')!;
+    p.stop();
+    playing.delete(el);
+    el.dispatchEvent(new Event('ended'));
+    expect(plays).toHaveLength(1);
+    host.remove();
+  });
+
   it('keeps a video set to Mute muted when the show is heard again', () => {
     const { host, p } = setup({ mute: true });
     p.show(0);
@@ -164,5 +191,18 @@ describe('media in the show', () => {
     expect(el.muted).toBe(true);
     p.stop();
     host.remove();
+  });
+});
+
+describe('Presenter View and the audience window', () => {
+  it('hears media again when the audience window closes, and not when one loads again', () => {
+    const d = deckOf();
+    const player = { quiet: true, order: null, noAnimation: false, useTimings: false, noNarration: false, i: 0, done: 0 };
+    const fake = { deck: d, player, link: { send: () => undefined }, ink: null, blank: null, audience: 'window', audienceWin: null, update: () => undefined };
+    const heard = (PresenterView.prototype as unknown as { heard(m: unknown): void }).heard;
+    heard.call(fake, { kind: 'bye' });
+    expect(player.quiet).toBe(false);
+    heard.call(fake, { kind: 'hello' });
+    expect(player.quiet).toBe(true);
   });
 });

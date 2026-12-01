@@ -125,6 +125,8 @@ const overlap = (a: Rect, b: Rect) => a.x1 <= b.x2 && b.x1 <= a.x2 && a.y1 <= b.
 /** Everywhere: for an effect that takes a part away from its box (it flies, travels a path, grows or spins). */
 const ANYWHERE: Rect = { x1: -1e6, y1: -1e6, x2: 1e6, y2: 1e6 };
 /** Effects that keep a part within its own box. */
+/** The most pixels a moving part's own canvas may have (Safari's canvas area limit is about 16.7 million). */
+const MAX_LAYER_PIXELS = 16e6;
 const STAYS_PUT = new Set<string>(['appear', 'fade', 'wipe', 'transparency', 'colour']);
 
 /** One slide, painted ready to play at one size. */
@@ -235,15 +237,18 @@ export class SlideFrames {
         }
       }
       // a canvas only the size of the part's box, not of the whole screen (a part that moves may
-      // start off the slide and come on: up to a screen beyond each edge of it is kept)
-      const roams = live.some((a) => !STAYS_PUT.has(a.effect) && partOf(this.parts, a.target) === part);
+      // start off the slide and come on: its whole box, wherever it is, unless that is too big for
+      // a canvas, when up to a screen beyond each edge of the slide is kept)
       const { x: ox, y: oy, k } = this.at;
       const W = this.base.width, H = this.base.height;
-      const lo = (n: number) => (roams ? -n : 0), hi = (n: number) => (roams ? 2 * n : n);
-      const x = Math.max(lo(W), Math.min(hi(W), Math.floor((ox + box.x1 * k) * dpr))), y = Math.max(lo(H), Math.min(hi(H), Math.floor((oy + box.y1 * k) * dpr)));
+      const px = { x1: Math.floor((ox + box.x1 * k) * dpr), y1: Math.floor((oy + box.y1 * k) * dpr), x2: Math.ceil((ox + box.x2 * k) * dpr), y2: Math.ceil((oy + box.y2 * k) * dpr) };
+      const roams = live.some((a) => !STAYS_PUT.has(a.effect) && partOf(this.parts, a.target) === part);
+      const whole = roams && (px.x2 - px.x1) * (px.y2 - px.y1) <= MAX_LAYER_PIXELS;
+      const lo = (n: number) => (whole ? -Infinity : roams ? -n : 0), hi = (n: number) => (whole ? Infinity : roams ? 2 * n : n);
+      const x = Math.max(lo(W), Math.min(hi(W), px.x1)), y = Math.max(lo(H), Math.min(hi(H), px.y1));
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.min(hi(W), Math.ceil((ox + box.x2 * k) * dpr)) - x);
-      canvas.height = Math.max(1, Math.min(hi(H), Math.ceil((oy + box.y2 * k) * dpr)) - y);
+      canvas.width = Math.max(1, Math.min(hi(W), px.x2) - x);
+      canvas.height = Math.max(1, Math.min(hi(H), px.y2) - y);
       const L: Layer = { part, canvas, box, x, y, ...(turner && !turner.empty ? { turner } : {}), ...(roams ? { roams } : {}) };
       this.paintLayer(L, one);
       this.layers.push(L);
@@ -658,12 +663,15 @@ export class MorphFrames {
   private to: Piece[];
   private pairs: [number, number][];
   private at = { x: 0, y: 0, k: 1 };
+  /** The part of the slide shown (the pieces are cut to it). */
+  private shown: Rect = { x1: 0, y1: 0, x2: 0, y2: 0 };
 
   /** `shown`: the parts of the first slide still on it at its end (not those its animations took off). */
   constructor(page0: SlidePage, doc0: Doc, shown: Part[], page1: SlidePage, doc1: Doc, w: number, h: number, private dpr: number, fill: string | null) {
     const empty = (d: Doc) => subDoc(d, () => false);
     paintSlide(this.base0, w, h, dpr, page0, empty(doc0), fill);
     this.at = paintSlide(this.base1, w, h, dpr, page1, empty(doc1), fill);
+    this.shown = shownRect(page1);
     const pieces = (page: SlidePage, doc: Doc, parts: Part[]): Piece[] =>
       parts.filter((p) => p.kind !== 'highlight').map((part) => {
         const one = subDoc(doc, (kind, id) => inPart(part, kind, id));
@@ -678,10 +686,10 @@ export class MorphFrames {
         // painted straight onto a canvas the size of its box, not on a whole screen to be cut from (every part would cost a screen)
         const ctx = c.getContext('2d');
         if (ctx) {
-          const shown = shownRect(page);
+          // (its whole box, off the slide too: a piece may morph onto the slide from off it; draw() cuts to the slide)
           ctx.setTransform(at.k * dpr, 0, 0, at.k * dpr, at.x * dpr - sx, at.y * dpr - sy);
           ctx.beginPath();
-          ctx.rect(Math.max(shown.x1, box.x1), Math.max(shown.y1, box.y1), Math.max(0, Math.min(shown.x2, box.x2) - Math.max(shown.x1, box.x1)), Math.max(0, Math.min(shown.y2, box.y2) - Math.max(shown.y1, box.y1)));
+          ctx.rect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1);
           ctx.clip();
           drawDrawing(ctx, one);
         }
@@ -702,7 +710,11 @@ export class MorphFrames {
     ctx.drawImage(this.base0, 0, 0);
     ctx.globalAlpha = e;
     ctx.drawImage(this.base1, 0, 0);
-    const { x, y, k } = this.at, d = this.dpr;
+    const { x, y, k } = this.at, d = this.dpr, sr = this.shown;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect((x + sr.x1 * k) * d, (y + sr.y1 * k) * d, (sr.x2 - sr.x1) * k * d, (sr.y2 - sr.y1) * k * d);
+    ctx.clip();
     const put = (c: HTMLCanvasElement, r: Rect, alpha: number) => {
       if (alpha <= 0) return;
       ctx.globalAlpha = Math.min(1, alpha);
@@ -717,6 +729,7 @@ export class MorphFrames {
       else { put(A.canvas, r, 1 - e); put(B.canvas, r, e); }
     }
     this.to.forEach((pc, j) => { if (!pairedB.has(j)) put(pc.canvas, pc.box, e); });
+    ctx.restore();
     ctx.globalAlpha = 1;
   }
 }
@@ -966,7 +979,11 @@ export class Player {
   set quiet(on: boolean) {
     if (on === this.hush) return;
     this.hush = on;
-    for (const v of [...this.vids.values(), ...this.carried]) v.el.muted = on || !!v.media.mute;
+    for (const v of [...this.vids.values(), ...this.carried]) {
+      // (its volume and fade set first: play() leaves them while it is muted)
+      if (!on && !v.media.mute) v.el.volume = volumeAt(v.media, v.el.currentTime, Number.isFinite(v.el.duration) ? v.el.duration : v.media.length);
+      v.el.muted = on || !!v.media.mute;
+    }
   }
 
   /**
@@ -1025,7 +1042,9 @@ export class Player {
         }, 40);
         // (the file's own end pauses it before the check above sees it: one that loops starts again here)
         el.addEventListener('ended', () => {
-          if (!m.once) { el.currentTime = win().start; void el.play().catch(() => {}); return; }
+          // (not one let go as the slide changed, nor one with nothing left between its trims to play)
+          if (!el.isConnected) return;
+          if (!m.once) { const w = win(); if (w.end - w.start > 0.1) { el.currentTime = w.start; void el.play().catch(() => {}); } return; }
           if (m.rewind) el.currentTime = win().start;
           this.fullScreen(v!, false);
         });

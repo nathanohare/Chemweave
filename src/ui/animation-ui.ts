@@ -608,7 +608,8 @@ export class AnimationUI {
     // motion path, paragraphs, trigger
     const pathSel = this.$<HTMLSelectElement>('#an-path');
     if (document.activeElement !== pathSel) pathSel.value = a?.effect === 'path' ? a.pathKind ?? 'custom' : '';
-    (this.ribbon.querySelector('[data-an="reverse-path"]') as HTMLButtonElement).disabled = a?.effect !== 'path';
+    // (any motion path among those picked can be turned round, not only when the first one is a path)
+    (this.ribbon.querySelector('[data-an="reverse-path"]') as HTMLButtonElement).disabled = !cur.some((i) => anims[i]?.effect === 'path');
     const seq = this.$<HTMLSelectElement>('#an-seq');
     seq.disabled = !a || a.target.kind !== 'caption';
     seq.value = a?.byPara ? 'para' : 'one';

@@ -3,6 +3,12 @@
 
 /** A PNG, GIF, BMP, JPEG or WebP picture's size in pixels from its header; null when it can't be read. */
 export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
+  const got = headerSize(b, mime);
+  // (a size of nothing, from a damaged or unusual header, is no size)
+  return got && got.w > 0 && got.h > 0 ? got : null;
+}
+
+function headerSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
     if (mime === 'image/png' && b.length >= 24) return { w: dv.getUint32(16), h: dv.getUint32(20) };
@@ -20,15 +26,15 @@ export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number 
         i += 2 + dv.getUint16(i + 2);
       }
     }
-    if (mime === 'image/webp' && b.length >= 30) {
+    if (mime === 'image/webp' && b.length >= 25) {
       // RIFF container, first chunk at 12 (RFC 9649): lossy VP8, lossless VP8L or extended VP8X
       const chunk = String.fromCharCode(b[12], b[13], b[14], b[15]);
-      if (chunk === 'VP8 ') return { w: dv.getUint16(26, true) & 0x3fff, h: dv.getUint16(28, true) & 0x3fff };
+      if (chunk === 'VP8 ' && b.length >= 30 && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a) return { w: dv.getUint16(26, true) & 0x3fff, h: dv.getUint16(28, true) & 0x3fff };
       if (chunk === 'VP8L' && b[20] === 0x2f) {
         const bits = dv.getUint32(21, true);
         return { w: (bits & 0x3fff) + 1, h: ((bits >>> 14) & 0x3fff) + 1 };
       }
-      if (chunk === 'VP8X') return { w: (b[24] | (b[25] << 8) | (b[26] << 16)) + 1, h: (b[27] | (b[28] << 8) | (b[29] << 16)) + 1 };
+      if (chunk === 'VP8X' && b.length >= 30) return { w: (b[24] | (b[25] << 8) | (b[26] << 16)) + 1, h: (b[27] | (b[28] << 8) | (b[29] << 16)) + 1 };
     }
   } catch {
     return null;

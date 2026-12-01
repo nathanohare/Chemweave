@@ -20,6 +20,9 @@ import { newAnim, pathPoints, type Anim } from '../src/deck/animation';
 import { emfToSvg } from '../src/render/emf-read';
 import { imageSize } from '../src/render/images';
 import { fxPicturesReady } from '../src/render/picture-fx';
+import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+import { jpegInfo } from '../src/io/pdf';
 
 const A = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHnOcQAAAAABJRU5ErkJggg==';
 const B = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -57,7 +60,82 @@ describe('Lock Layout Items', () => {
   });
 });
 
+describe('Lock Layout Items after review', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
+  const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
+  const save = (d: Deck) => writePptx(d.outOfView(() => ({ size: d.size, master: d.master, settings: d.settings, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, ownItems: s.ownItems })) })), opts);
+  const reopen = (bytes: Uint8Array): Deck => {
+    const got = readPptx(bytes);
+    const d = new Deck(new Doc());
+    d.load(got.slides.map((s) => d.makeSlide(s.layout, s.contents, s.notes, s, got.master)), got.size, got.master, got.sections, got.settings);
+    d.attach();
+    return d;
+  };
+
+  it('takes off the copies after the file is saved and opened again', async () => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.addSlide('title-content');
+    d.openMasterView();
+    d.go(0);
+    d.host.edit('Shapes', () => {
+      d.host.addShape({ kind: 'rect', x1: 0, y1: 520, x2: 960, y2: 540, color: '#c05428', fill: '#c05428', width: 1 } as never);
+      d.host.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 100, y2: 80, src: A, px: { w: 1, h: 1 } } as never);
+      d.host.addShape({ kind: 'geo', geo: 'star5', x1: 200, y1: 200, x2: 300, y2: 280, text: { runs: [{ text: 'Hi' }] } } as never);
+    });
+    d.closeMasterView();
+    d.setOwnItems([1], true);
+    expect(d.docOf(1).shapes.size).toBe(3);
+    const back = reopen(await save(d));
+    expect(back.docOf(1).shapes.size).toBe(3);
+    back.setOwnItems([1], false);
+    expect(back.docOf(1).shapes.size).toBe(0);
+  });
+
+  it('takes off a pair of brackets and a copy that was recolored', () => {
+    const d = deck();
+    d.master.items = { ...none(), shapes: [
+      { id: 1, kind: 'bracket', x1: 10, y1: 10, x2: 20, y2: 40, bracket: 'square', bracketPair: 3 } as Shape,
+      { id: 2, kind: 'bracket', x1: 50, y1: 10, x2: 60, y2: 40, bracket: 'square', bracketPair: 3 } as Shape,
+      { id: 4, kind: 'rect', x1: 100, y1: 10, x2: 160, y2: 40, color: '#000000' } as Shape,
+    ] };
+    d.setOwnItems([0], true);
+    const doc = d.docOf(0);
+    const box = [...doc.shapes.values()].find((s) => s.kind === 'rect')!;
+    doc.edit('Color', () => doc.updateShape(box.id, { color: '#1e88e5' }));
+    d.setOwnItems([0], false);
+    expect(d.docOf(0).shapes.size).toBe(0);
+  });
+
+  it('keeps the slide\'s own atom with another label in the same place', () => {
+    const d = deck();
+    d.master.items = { ...none(), atoms: [{ id: 1, x: 50, y: 50, z: 6, label: 'Me', charge: 0, isotope: 0, just: 'auto' } as never] };
+    const doc = d.docOf(0);
+    doc.edit('Atom', () => doc.addAtom(50, 50, 6, { label: 'Et' } as never));
+    d.setOwnItems([0], true);
+    d.setOwnItems([0], false);
+    expect([...d.docOf(0).atoms.values()].map((a) => a.label)).toEqual(['Et']);
+  });
+});
+
 describe('Unlock Layout Items with a diagram on the master', () => {
+  it('gives a scheme arrow\'s roles and a pinned shape the copies', () => {
+    const d = deck();
+    const doc = d.docOf(0);
+    doc.edit('Text', () => { for (let i = 0; i < 6; i++) doc.addCaption({ x: 20, y: 300 + i * 20, runs: [{ text: `Own ${i}` }] } as never); });
+    d.master.items = {
+      ...none(),
+      captions: [{ id: 2, x: 100, y: 100, runs: [{ text: 'Reactant' }] } as never, { id: 5, x: 300, y: 100, runs: [{ text: 'Product' }] } as never],
+      arrows: [{ id: 6, tail: { x: 150, y: 100 }, head: { x: 280, y: 100 }, step: { reactants: ['c2'], products: ['c5'], above: [], below: [] } } as never],
+    };
+    d.setOwnItems([0], true);
+    const after = d.docOf(0);
+    const arrow = [...after.arrows.values()][0];
+    const text = (r: string) => after.captions.get(Number(r.slice(1)))?.runs[0].text;
+    expect(arrow.step!.reactants.map(text)).toEqual(['Reactant']);
+    expect(arrow.step!.products.map(text)).toEqual(['Product']);
+  });
+
   it('gives the copied frame the copies of its members', () => {
     const d = deck();
     const doc = d.docOf(0);
@@ -150,6 +228,8 @@ describe('bitmap sizes from their headers', () => {
     // SOI, an APP0 segment of 4 bytes, two fill bytes, then SOF0: 8 bits, 30 high, 40 wide
     const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xff, 0xff, 0xc0, 0, 11, 8, 0, 30, 0, 40, 1, 1, 0x11, 0, 0, 0]);
     expect(imageSize(jpeg, 'image/jpeg')).toEqual({ w: 40, h: 30 });
+    // and so does the PDF writer's own reader (one channel here)
+    expect(jpegInfo(jpeg)).toEqual({ w: 40, h: 30, components: 1 });
   });
   const riff = (chunk: string, body: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0], [...'WEBP'].map((c) => c.charCodeAt(0)), [...chunk].map((c) => c.charCodeAt(0)), [0, 0, 0, 0], body));
   it('reads WebP sizes (RFC 9649): lossy, lossless and extended', () => {

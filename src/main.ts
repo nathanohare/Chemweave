@@ -9366,7 +9366,7 @@ function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
 interface PdfWatch { hide(): void; show(): void; progress(done: number, total: number): Promise<void>; readonly cancelled: boolean }
 
 /** The pictures in a tab that may carry effects (its slides, master and layouts, a document's pictures and figures, or the drawing). */
-function tabPictures(tab: Tab): FxPicture[] {
+function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
   const out: FxPicture[] = [];
   const add = (shapes: Iterable<Shape> | undefined) => { for (const s of shapes ?? []) if (s.kind === 'picture') out.push(s); };
   if (tab.document && tab.mode === 'document') {
@@ -9376,7 +9376,7 @@ function tabPictures(tab: Tab): FxPicture[] {
     }
   } else if (tab.deck) {
     const deck = tab.deck;
-    deck.slides.forEach((_s, i) => add(deck.docOf(i).shapes.values()));
+    for (const i of slides ?? deck.slides.map((_s, k) => k)) add(deck.docOf(i).shapes.values());
     add(deck.master.items?.shapes);
     for (const l of deck.master.layouts ?? []) add(l.items?.shapes);
   } else add(ws.docOf(tab).shapes.values());
@@ -9387,8 +9387,10 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
   const tab = ws.active, deck = tab.deck;
-  // (a picture with effects still loading would go in plain: review #544)
-  await fxPicturesReady(tabPictures(tab));
+  // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
+  await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
+  // (another tab chosen meanwhile: what is exported would no longer be this tab's)
+  if (ws.active !== tab) return;
   let pages: PdfPage[];
   // (the drawing to attach, written once a place is chosen)
   let attach: (() => PdfAttachment[]) | null = null;
@@ -9451,7 +9453,10 @@ async function printNow(): Promise<void> {
   if (ws.active.mode === 'document') await loadDocMode();
   if (ws.active.mode === 'sheet') await loadSheetMode();
   const tab = ws.active, deck = tab.deck;
-  if (!sheetActive()) await fxPicturesReady(tabPictures(tab));
+  if (!sheetActive()) {
+    await fxPicturesReady(tabPictures(tab));
+    if (ws.active !== tab) return;
+  }
   if (sheetActive()) {
     const area = !!sheetMode.view.sheet?.pageSetup?.printArea?.length;
     const v = await ask('Print', [
@@ -9578,7 +9583,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
-  await fxPicturesReady(tabPictures(tab));
+  await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
+  if (ws.active !== tab) return;
   const dpi = Math.max(30, Math.min(2400, Number(v.dpi) || 300));
   const clear = v.bg === 'clear';
   const CLEAR = 'rgba(0,0,0,0)';
