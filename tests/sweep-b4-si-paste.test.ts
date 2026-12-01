@@ -10,6 +10,10 @@ describe('Keep Source Formatting: a pasted table', () => {
     const got = pastedLooks('<table><tr><td></td><td>b</td><td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr></table>');
     expect(got.text).toBe('\tb\tc\nd\te\tf');
   });
+  it('a Word paragraph that starts with a tab does not start the pasted text with one', () => {
+    const got = pastedLooks('<p class=MsoNormal><span style="mso-tab-count:1">&nbsp;&nbsp;&nbsp;&nbsp;</span>Indented text</p>');
+    expect(got.text).toBe('Indented text');
+  });
 });
 
 import { SiPictures, type SiPictureHost } from '../src/ui/si-picture';

@@ -19,7 +19,7 @@ const CELLS = new Set(['TD', 'TH']);
 const APART = new Set([...BLOCKS, ...CELLS, 'UL', 'OL', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'BR', 'HR', 'BLOCKQUOTE', 'PRE']);
 
 /** What pasted HTML holds, in order: words in a look, line breaks, cell breaks, and SI links. */
-type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab' } | { k: 'ref'; ref: string; cls: string; label: string; look: Look };
+type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; cell?: true } | { k: 'ref'; ref: string; cls: string; label: string; look: Look };
 
 /**
  * The pasted HTML as pieces, keeping only bold, italic, underline, sub- and superscript (the one
@@ -76,7 +76,7 @@ function pieces(html: string, cells: boolean): Piece[] {
     const last = out[out.length - 1];
     const inside = startedAt === out.length && !!startedIn && startedIn !== node && startedIn.contains(node);
     const started = (): void => { startedAt = out.length; startedIn = node; };
-    if (cells && CELLS.has(tag) && node.previousElementSibling) { out.push({ k: 'tab' }); started(); }
+    if (cells && CELLS.has(tag) && node.previousElementSibling) { out.push({ k: 'tab', cell: true }); started(); }
     else if (BLOCKS.has(tag) && out.length > 0 && !inside) { out.push({ k: 'br' }); started(); }
     else if (BLOCKS.has(tag) && out.length > 0) { startedIn = node; }
     else if (!cells && CELLS.has(tag) && last && last.k !== 'br' && !(last.k === 'text' && last.s.endsWith(' '))) { out.push({ k: 'text', s: ' ', look: { b: false, i: false, u: false, pos: '' } }); started(); }
@@ -144,8 +144,8 @@ export function pastedLooks(html: string): { text: string; looks: PastedLook[] }
   for (const p of pieces(html, true)) {
     if (p.k === 'text') add(p.s, p.look);
     else if (p.k === 'ref') add(p.label, p.look);
-    // (a tab at the start is a first cell left empty: kept, or the cells after it move left)
-    else { trimEnd(); if (p.k === 'tab') text += '\t'; else if (text) text += '\n'; }
+    // (a tab between cells at the very start is a first cell left empty: kept, or the cells after it move left; a tab Word wrote at the start of a paragraph is not)
+    else { trimEnd(); if (p.k === 'tab') { if (text || p.cell) text += '\t'; } else if (text) text += '\n'; }
   }
   trimEnd();
   // (no line breaks at the end)
