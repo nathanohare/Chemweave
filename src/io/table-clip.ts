@@ -6,6 +6,7 @@ import type { TableData, TextRun } from '../model';
 import { htmlToRich, runsHtml } from '../text/html';
 import { splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
+import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
 
 /** A pasted cell: its text (with bold, italic, subscripts and so on) and how many columns it spans. */
 export interface PastedCell { runs: TextRun[]; span?: number }
@@ -126,4 +127,16 @@ export function pastedTable(html: string | null | undefined, text: string | null
   if (!rows) return null;
   const cells = rows.reduce((n, r) => n + r.length, 0);
   return cells >= 2 ? rows : null;
+}
+
+/**
+ * Structure text that may have a tab in it, read as a structure rather than as cells: a molfile or
+ * SD record (an M  END line, and its fourth line a counts line: numbers, with V2000 or V3000 at its
+ * end in all but old files), an RXN file ($RXN first), or a CXSMILES or reaction SMILES whose |…|
+ * extras follow a tab (CTfile formats; ChemAxon's CXSMILES).
+ */
+export function isStructureText(text: string): boolean {
+  const t = text.replace(/\r\n?/g, '\n');
+  if (/^M {2}END\b/m.test(t) && (/^\$RXN\b/.test(t.trimStart()) || /^ *\d+ *\d+[\d ]*(?:V[23]000)? *$/.test(t.split('\n')[3] ?? ''))) return true;
+  return !!cxSmiles(t) || isReactionSmiles(t);
 }

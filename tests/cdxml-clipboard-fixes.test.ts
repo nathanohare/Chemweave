@@ -247,3 +247,28 @@ describe('outside reviews of the fixes: a DOCTYPE before the drawing', () => {
     expect(isPictureFile(new TextEncoder().encode('<!DOCTYPE svg [ <!ENTITY a "b"> ]><svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(true);
   });
 });
+
+describe('outside reviews of the fixes: structure text and tables on the clipboard', () => {
+  const nav = navigator as unknown as { clipboard?: unknown };
+  const realClip = nav.clipboard;
+  afterEach(() => { forgetCopy(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: realClip }); });
+  // methanol, no tab in it
+  const mol = 'methanol\n  test\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\nM  END\n';
+  const listing = `<table><tr><td><pre>1\n2\n3</pre></td><td><pre>${mol}</pre></td></tr></table>`;
+  const paste = (text: string, html = '') => ({ clipboardData: { getData: (t: string) => (t === 'text/plain' ? text : t === 'text/html' ? html : ''), files: [], types: html ? ['text/plain', 'text/html'] : ['text/plain'] } } as unknown as ClipboardEvent);
+  it('pastes a molfile with no tab as a structure even when a code listing\'s table is around it in the HTML', async () => {
+    expect((await readPasteEvent(paste(mol, listing))).kind).not.toBe('table');
+    const item = { types: ['text/html'], getType: async () => ({ text: async () => listing }) };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => mol, read: async () => [item] } });
+    expect((await readWebClipboard()).kind).not.toBe('table');
+  });
+  it('pastes a molfile without a V2000 stamp as a structure, and cells starting with M  END and V2000 as cells', async () => {
+    // an old molfile: its counts line ends without the version (CTfile formats)
+    const old = 'methane\n  test\n\x09\n  1  0  0  0  0  0  0  0  0  0  1\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END\n';
+    expect((await readPasteEvent(paste(old))).kind).not.toBe('table');
+    expect((await readPasteEvent(paste('M  END\tV2000\nx\ty\n'))).kind).toBe('table');
+  });
+  it('pastes a reaction SMILES whose CXSMILES extras follow a tab as a structure', async () => {
+    expect((await readPasteEvent(paste('CC>>CCO\t|$;;;;tag$|'))).kind).not.toBe('table');
+  });
+});

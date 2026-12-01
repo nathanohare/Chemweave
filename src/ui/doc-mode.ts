@@ -25,7 +25,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
-import { pastedTable, tableHtml, tableTsv } from '../io/table-clip';
+import { isStructureText, pastedTable, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
@@ -6582,6 +6582,8 @@ export function onlyTable(html: string): boolean {
 
 /** Tab-separated text with the same number of cells on every line (cells copied, with no HTML), as rows; else null. */
 export function tsvTable(text: string): ReturnType<typeof pastedTable> {
+  // (a molfile or CXSMILES with a tab in it is a structure's text, pasted as text, not cells)
+  if (isStructureText(text)) return null;
   const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
   const tabs = (l: string) => l.split('\t').length - 1;
   if (!tabs(lines[0]) || lines.some((l) => tabs(l) !== tabs(lines[0]))) return null;

@@ -20,7 +20,7 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { frameMembers } from '../editor/frames';
-import { pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
+import { isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Doc, applyBase, type MorphStep, type TableData } from '../model';
 import type { Vec } from '../geom';
@@ -975,13 +975,12 @@ function smilesShaped(t: string): boolean {
 }
 
 /**
- * Structure text that may have a tab in it, read as a structure before a table: a molfile, SD record
- * or RXN file (an M  END line, and a V2000 or V3000 counts line or $RXN, CTfile formats), or a
- * CXSMILES whose |…| extras follow a tab. Not when the clipboard's HTML has a table: cells copied
- * from a sheet, one of which holds a molfile, are the table.
+ * Whether the clipboard's text is a structure rather than its cells. A table in its HTML wins only
+ * when the text is cells too (it has a tab: Excel's cells, one of which holds a molfile); a page's
+ * code listing or layout table around a molfile with no tab is still the molfile.
  */
-const structureText = (text: string, html?: string | null) =>
-  !/<table\b/i.test(html ?? '') && ((/^M {2}END\b/m.test(text) && /V[23]000|^\$RXN/m.test(text)) || !!cxSmiles(text));
+const structureNotCells = (text: string, html?: string | null) =>
+  isStructureText(text) && !(/<table\b/i.test(html ?? '') && text.includes('\t'));
 
 /** Text that could be a structure (a molfile, one word that could be SMILES, or a CXSMILES with its |…| extras). */
 export function looksLikeChemistry(text: string): boolean {
@@ -1056,8 +1055,7 @@ export async function readNativeClipboard(): Promise<Pasted> {
   const html = await nativeFirst(['HTML Format']);
   const htmlText = html ? fromCfHtml(html[1]) : null;
   // (a molfile, SD record or CXSMILES with a tab in it is a structure, not a table)
-  if (structureText(text, htmlText)) return fromText(text);
-  const table = pastedTable(htmlText, text);
+  const table = structureNotCells(text, htmlText) ? null : pastedTable(htmlText, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
   // a metafile with lines and text (a spectrum or chart from MestReNova or Excel) stays sharp, so it
@@ -1105,8 +1103,8 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
   // an SVG copied from here as text (browsers that can't copy SVG as a picture), with its drawing inside
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
-  if (structureText(text, e.clipboardData?.getData('text/html'))) return fromText(text);
-  const table = pastedTable(e.clipboardData?.getData('text/html'), text);
+  // (a structure's text is never cells: on to the structure below, after a drawing copied here)
+  const table = structureNotCells(text, e.clipboardData?.getData('text/html')) ? null : pastedTable(e.clipboardData?.getData('text/html'), text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) {
     // a structure's text with a picture beside it may be a drawing copied in another window here,
@@ -1163,8 +1161,7 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
-  if (structureText(text, html)) return fromText(text);
-  const table = pastedTable(html, text);
+  const table = structureNotCells(text, html) ? null : pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
   for (const it of items) {
