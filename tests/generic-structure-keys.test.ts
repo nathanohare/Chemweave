@@ -51,6 +51,49 @@ describe('structure keys of generic structures', () => {
     expect(a).not.toBe('');
   });
 
+  it('keeps generic IDs across the V2000 isotope field boundary', () => {
+    // These numbers are dummy-atom IDs (BIOVIA CTfile Formats, V2000 M ISO and V3000 MASS).
+    const keys = new Map(Array.from({ length: 998 }, (_, i) => [`used${i}`, i + 1] as const));
+    expect(toMolfile(d, r1, '', { genericKeys: keys }).molblock).toContain('V2000');
+    const large = toMolfile(d, r2, '', { genericKeys: keys }).molblock;
+    expect(large).toContain('V3000');
+    expect(large).toContain('MASS=1000');
+    const [a, b] = smilesOf(d, [r1, r2], keys);
+    expect(a).toContain('[999*]');
+    expect(b).toContain('[1000*]');
+  });
+
+  it('keeps a small key apart in a structure whose other key is over 999 (both V3000)', () => {
+    // (the V3000 molfile carries every key, not only the one over 999)
+    const e = new Doc();
+    /** Two generic labels on one propane chain: `small` at one end, `large` at the other. */
+    const both = (x: number, small: string, large: string) => {
+      const c1 = e.addAtom(x, 0), c2 = e.addAtom(x + 14, 8), c3 = e.addAtom(x + 28, 0);
+      const s = e.addAtom(x - 14, 8, 6, { label: small }), l = e.addAtom(x + 42, 8, 6, { label: large });
+      e.addBond(c1.id, c2.id); e.addBond(c2.id, c3.id); e.addBond(c1.id, s.id); e.addBond(c3.id, l.id);
+      return [c1.id, c2.id, c3.id, s.id, l.id];
+    };
+    let one: number[] = [], two: number[] = [], a: number[] = [], b: number[] = [];
+    e.bulk(() => { one = withLabel(e, 0, 'R1'); two = withLabel(e, 50, 'R2'); a = both(100, 'R1', 'R7'); b = both(200, 'R2', 'R7'); });
+    // R1 and R2 take keys 1 and 2; 997 other labels follow, so R7 takes 1000
+    const keys = new Map<string, number>();
+    toMolfile(e, one, '', { genericKeys: keys });
+    toMolfile(e, two, '', { genericKeys: keys });
+    for (let i = 0; i < 997; i++) keys.set(`used${i}`, keys.size + 1);
+    const [sa, sb] = smilesOf(e, [a, b], keys);
+    expect(keys.size).toBe(1000);
+    expect(toMolfile(e, a, '', { genericKeys: keys }).molblock).toContain('V3000');
+    expect(sa).toContain('[1000*]');
+    expect(sa).not.toBe(sb);
+  });
+
+  it('uses V3000 for a four-digit R-group number in an exported file', () => {
+    // BIOVIA CTfile Formats, V2000 M RGP and V3000 RGROUPS.
+    const doc = new Doc();
+    const atoms = doc.edit('Draw', () => withLabel(doc, 0, 'R1000'));
+    expect(toMolfile(doc, atoms, '', { files: true }).molblock).toContain('RGROUPS=(1 1000)');
+  });
+
   it('writes no isotope on generic atoms without the option', () => {
     expect(toMolfile(d, r1).molblock).not.toContain('M  ISO');
   });

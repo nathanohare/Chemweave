@@ -5,6 +5,7 @@ import { EmfBox, placed, type EmfPixels } from './emf';
 import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
 import { cssString } from './css-string';
+import { cropFraction } from './crop';
 
 const n = (v: number): string => String(Math.round(v * 100) / 100);
 
@@ -37,7 +38,7 @@ function svgImage(item: ImageItem): string {
     return `<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
   }
   const k = c ?? { l: 0, t: 0, r: 0, b: 0 };
-  const W = it.w / Math.max(0.01, 1 - k.l - k.r), H = it.h / Math.max(0.01, 1 - k.t - k.b);
+  const W = it.w / cropFraction(k.l, k.r), H = it.h / cropFraction(k.t, k.b);
   const id = `crop${++clipCount}`;
   return `<clipPath id="${id}"><rect x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}"${rx}/></clipPath>` +
     `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;

@@ -103,6 +103,7 @@ import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend,
 import { isEmptyText } from '../deck/deck';
 import { crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
+import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
 import { BEND, BRUSH, ROTATE, handleCursor, turnedHandleCursor, pointerFor } from './cursors';
 import { flatten, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, type Prepared } from './perspective';
@@ -9243,7 +9244,8 @@ export class Editor {
     const mk = this.dark ? MARKS.dark : MARKS.light;
     // videos (an animation on a slide) show their first frame here: a play mark says they move
     for (const sh of doc.shapes.values()) {
-      if (sh.kind !== 'picture' || !sh.video) continue;
+      // (not on one hidden in the Selection Pane, which isn't drawn)
+      if (sh.kind !== 'picture' || !sh.video || sh.hidden) continue;
       const r = 9 * px, cx = Math.min(sh.x1, sh.x2) + r + 4 * px, cy = Math.min(sh.y1, sh.y2) + r + 4 * px;
       ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
@@ -9360,7 +9362,7 @@ export class Editor {
     if (crop?.src) {
       const c = crop.crop ?? { l: 0, t: 0, r: 0, b: 0 };
       const x1 = Math.min(crop.x1, crop.x2), y1 = Math.min(crop.y1, crop.y2), w = Math.abs(crop.x2 - crop.x1), hh = Math.abs(crop.y2 - crop.y1);
-      const W = w / Math.max(0.01, 1 - c.l - c.r), H = hh / Math.max(0.01, 1 - c.t - c.b);
+      const W = w / cropFraction(c.l, c.r), H = hh / cropFraction(c.t, c.b);
       const img = imageFor(crop.src);
       ctx.save();
       const turn = shapeTurn(crop);

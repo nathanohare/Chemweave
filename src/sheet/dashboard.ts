@@ -9,7 +9,7 @@ import type { Range } from './refs';
 import { inRange } from './refs';
 import type { Value } from './values';
 import { isError } from './values';
-import { Chart, CategoryPick, SeriesData, readRef, refText, mapChartRefs, levelChart, cellLabel, unionParts } from './chart';
+import { Chart, CategoryPick, SeriesData, readRef, refText, mapChartRefs, levelChart, cellLabel, unionParts, isXY } from './chart';
 import { adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 
 /** Where a tile's rows come from: a table by name (it grows with the table), or a block of cells with a header row. */
@@ -325,7 +325,8 @@ export function aggregate(agg: Aggregate, vals: Value[]): Value {
  * deviation of each group when the chart has error bars. Scatter charts are left as they are.
  */
 export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggregate | undefined): SeriesData[] {
-  if (!agg || kind === 'scatter') return data;
+  // (x-y charts plot each row at its x: nothing to combine, and a bubble's size goes with its row)
+  if (!agg || isXY(kind)) return data;
   return data.map((d) => {
     const order: string[] = [];
     const groups = new Map<string, number[]>();

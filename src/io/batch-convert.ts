@@ -14,6 +14,7 @@ import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-forma
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
+import { fxPicturesReady } from '../render/picture-fx';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -190,6 +191,8 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   const d = it.doc;
   // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
   const own = () => { if (holdsCroppedPicture(d)) return null; const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  // (pictures with effects still loading would go into a picture plain)
+  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
