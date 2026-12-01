@@ -3,7 +3,6 @@
 // mode), and the panels on the right.
 
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
-import { settleStereoGroups } from './ui/stereo-group-ask';
 import './ui/modal-guard';
 // the developer tools' first look at every pointer and key event: before any other module, so before
 // any pointer or key handler the app registers (modal-guard, above, registers none; src/ui/dev-capture.ts)
@@ -328,6 +327,8 @@ import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSource
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, keptMolfileDoc, molfileToSave, readMolfile } from './io/chem-formats';
+import { askStereoGroups } from './ui/stereo-group-ask';
+import { renumberStereoAtoms, renumberStereoGroups } from './io/ole-kept';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { StructurePictures } from './ui/structure-pictures';
@@ -1442,11 +1443,14 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
       if (k < 0.999) fitPasted(got.doc, doc.style, L * k);
     }
-    // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks)
-    await settleStereoGroups(doc, got.doc);
+    // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks;
+    // where the paste goes is taken first, as the window moves the pointer off the page)
+    const point = at ?? pastePoint();
+    const renumber = await askStereoGroups(doc, got.doc).catch(() => true);
     if (here.left()) return;
+    if (renumber) renumberStereoGroups(doc, got.doc);
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, () => at ?? pastePoint(), (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined));
+    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => { fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined); if (renumber) renumberStereoGroups(doc, alt); });
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     if (done.note) flash(done.note, 8000);
@@ -1476,6 +1480,10 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
     if (c) drawing = structureDoc(c, doc.style);
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return; }
+  const here = sameDrawing('The structure');
+  const renumber = await askStereoGroups(doc, drawing).catch(() => true);
+  if (here.left()) return;
+  if (renumber) renumberStereoGroups(doc, drawing);
   editor.fillSpeciesBox(holder, drawing);
 }
 
@@ -1613,11 +1621,20 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!mb && told) return true;
   if (!mb) { if (!quiet) flash('Paste a SMILES string or a molfile.'); return false; }
   const leftOut = cx ? cxSmilesLeftOut(cx.extras) : [];
+  // (a V3000 or CXSMILES stereo group number the drawing already uses: renumber it or keep it, as the person picks)
+  let renumber = false;
+  try {
+    const probe = new Doc();
+    probe.bulk(() => { addMolfile(probe, mb!, 0, 0); });
+    renumber = await askStereoGroups(doc, probe);
+  } catch { renumber = true; }
+  if (here.left()) return true;
   if (leftOut.length) flash(`Pasted the structure; its CXSMILES ${leftOut.join(', ')} are left out, as a drawing has no place for them.`, 6000);
   try {
     let ids: number[] = [];
     doc.edit('Paste', () => {
       ids = addMolfile(doc, mb!, c.x, c.y, { fromFile: text.includes('M  END') });
+      if (renumber) renumberStereoAtoms(doc, ids);
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
@@ -13893,9 +13910,10 @@ splitInsert.addEventListener('click', async () => {
   } else {
     const deck = deckNow();
     fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
-    const into = doc;
-    await settleStereoGroups(into, part, 'inserted');
-    if (doc !== into) return;
+    const here = sameDrawing('The structure', 'inserted');
+    const renumber = await askStereoGroups(doc, part, 'inserted').catch(() => true);
+    if (here.left()) return;
+    if (renumber) renumberStereoGroups(doc, part);
     doc.edit('Insert structure', () => {
       editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert structure');
       editor.placeClear(placingPage());
