@@ -37,9 +37,10 @@ describe('temperatures', () => {
   });
 
   it('works out a boiling point measured only at a lower pressure at 1 atm, marked as an estimate, with the measurement in the note', () => {
-    // The formula, worked by hand with the constant 12.7: Tb = T·(1 + ln(760/P)/12.7). 120 °C at
-    // 10 mmHg: 393.15 K × (1 + ln 76/12.7) = 527.2 K = 254.1 °C.
-    expect(boilingAtOneAtm(120, 10)).toBeCloseTo(254.1, 1);
+    // The formula, worked by hand: Tb = T·(1 + L/(ΔS/R)), L = ln(760/P), ΔS/R = 88/8.314 + 0.63·L.
+    // 120 °C at 10 mmHg: L = ln 76 = 4.3307, ΔS/R = 10.5846 + 2.7283 = 13.3129, and
+    // 393.15 K × (1 + 4.3307/13.3129) = 521.04 K = 247.9 °C.
+    expect(boilingAtOneAtm(120, 10)).toBeCloseTo(247.9, 1);
     // Against measured vapor pressures not in the fit (CRC Handbook of Chemistry and Physics, Vapor
     // Pressure of Water and of Organic Compounds): water boils at 50 °C under 12.35 kPa (92.6 mmHg)
     // and at 100 °C under 1 atm; benzene's vapor pressure is 10.0 kPa (75.0 mmHg) at 20 °C, and it
@@ -48,10 +49,12 @@ describe('temperatures', () => {
     expect(Math.abs(boilingAtOneAtm(20, 75.0) - 80.1)).toBeLessThan(10);
     expect(boilingAtOneAtm(100, 760)).toBeCloseTo(100, 6);
     const c = tempCell('120 °C at 10 mm Hg', 'bp')!;
-    expect(c.value).toBe(254);
+    expect(c.value).toBe(248);
     expect(c.estimate).toBe(true);
     expect(c.note).toMatch(/^Measured: 120 °C at 10 mm Hg\. Shown: estimated at 1 atm/);
-    expect(tempCell('112.5-113.5 @ 8 mm Hg', 'bp')?.value).toBe('251–252');
+    // a range: each end by the same formula (L = ln 95 = 4.5539, ΔS/R = 13.4535; 385.65 K × 1.33849 =
+    // 516.19 K = 243.0 °C, and 386.65 K × 1.33849 = 517.53 K = 244.4 °C)
+    expect(tempCell('112.5-113.5 @ 8 mm Hg', 'bp')?.value).toBe('243–244');
     // the caveat is never cut, however long the measurement
     const long = tempCell(`120 °C at 10 mm Hg; ${'x'.repeat(400)}`, 'bp')!;
     expect(long.note!.endsWith(ESTIMATE_NOTE)).toBe(true);

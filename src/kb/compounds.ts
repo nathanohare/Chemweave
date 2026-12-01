@@ -26,15 +26,19 @@ export interface CompoundRecord {
 
 export const COMPOUND_RECORDS = (data as unknown as { compounds: CompoundRecord[] }).compounds;
 
-/** Vapour pressure in mmHg from texts like "0.677 mm Hg at 25 °C", "65 Pa", "1.2 kPa", "1 atm". */
+/**
+ * Vapour pressure in mmHg from texts like "0.677 mm Hg at 25 °C", "65 Pa", "1.2 kPa", "1 atm" or
+ * "4.5 mPa" (millipascals, told from megapascals, "MPa", by their case); a tolerance after the value
+ * ("20.8 +/- 1 mm Hg") is not read as it.
+ */
 export function vpMmHg(text: string): number | null {
-  const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*[-+−]?\d+|e[-+]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|Pa|atm|bar|psi)\b/i.exec(text);
+  const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*[-+−]?\d+|e[-+]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(text.replace(TOLERANCE, ''));
   if (!m) return null;
   const s = m[1].replace(/,/g, '').replace(/\s/g, '');
   const sci = /^([\d.]+)[xX×]10([-+−]?\d+)$/.exec(s);
   const v = sci ? Number(sci[1]) * 10 ** Number(sci[2].replace('−', '-')) : Number(s);
   const u = m[2].toLowerCase().replace(/\s/g, '');
-  const f = u === 'mmhg' || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062 : u === 'atm' ? 760 : u === 'bar' ? 750.062 : 51.7149;
+  const f = u === 'mmhg' || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062 : u === 'mpa' ? (m[2] === 'mPa' ? 0.00000750062 : 7500.62) : u === 'atm' ? 760 : u === 'bar' ? 750.062 : 51.7149;
   return Number.isFinite(v) ? v * f : null;
 }
 
@@ -69,7 +73,7 @@ const PRESSURE_AFTER = /^\s*(?:mm|torr|kpa|pa\b|atm|bar|psi)/i;
 /** The pressure a boiling point was measured at, right after it ("at 10 mm Hg", "@760 [mm Hg]", "AT 1 ATM"). */
 const PRESSURE = /^\s*(?:at|@|\/)\s*(\d+(?:\.\d+)?)(?:\s*-\s*\d+(?:\.\d+)?)?\s*\[?\s*(mm\s*hg|mmhg|mm|torr|kpa|pa\b|atm|bar)\]?/i;
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
-const TOLERANCE = /\s*(?:±|\+\s*\/\s*[-−]|\+\s*or\s*[-−])\s*\d+(?:\.\d+)?/gi;
+const TOLERANCE = /\s*(?:±|\+\s*\/?\s*[-−]|\+\s*or\s*[-−]|plus or minus)\s*\d+(?:\.\d+)?/gi;
 /** Any temperature, for telling whether another one in the text is the same value in another unit. */
 const ANY_TEMP = /([-−]?\d+(?:\.\d+)?)\s*(?:°\s*([CF])|deg(?:ree)?s?\s*([CF])|([K]))(?![A-Za-z])/g;
 
@@ -85,28 +89,36 @@ function pressureAfter(rest: string): { mmHg: number; length: number } | null {
 const nearNormal = (mmHg: number): boolean => mmHg >= 700 && mmHg <= 800;
 
 /**
- * The effective entropy of vaporization, ΔS/R, that carries a boiling point measured at reduced
- * pressure to 1 atm. Trouton's rule gives about 88 J/(mol·K) at the normal boiling point (ΔS/R ≈ 10.6;
- * P. W. Atkins and J. de Paula, Physical Chemistry), but over a long extrapolation that overshoots,
- * by a median 17 °C on the compounds below, because the heat of vaporization is larger at the lower
- * temperature. So the value is fitted (scripts/kb/calibrate-bp-estimate.mjs) on the 15 compounds
- * whose HSDB records give the boiling point at both 760 mmHg and 1 to 300 mmHg (36 pairs): the median
- * of each compound's ΔS/R is 12.69 (105.5 J/(mol·K)). Left out of the fit one compound at a time, it
- * predicts their boiling points with a median error of −1 °C and a mean absolute error of 10 °C
- * (Trouton: +17 °C and 24 °C); the worst, 52 °C, is a compound that hydrogen-bonds (4-aminophenol).
+ * How a boiling point measured at reduced pressure is carried to 1 atm. Trouton's rule gives the
+ * entropy of vaporization at the normal boiling point, about 88 J/(mol·K) (ΔS/R ≈ 10.58; P. W. Atkins
+ * and J. de Paula, Physical Chemistry), and the Clausius–Clapeyron equation with a constant ΔS
+ * carries a boiling point from one pressure to another, as a boiling point nomograph does. Over a
+ * long extrapolation Trouton's value alone overshoots (by a median 20 °C on the compounds below),
+ * because the heat of vaporization is larger at the lower temperature: the effective ΔS/R of a pair
+ * grows with the distance extrapolated, L = ln(760/P). So ΔS/R = 10.58 + k·L, with k fitted
+ * (scripts/kb/calibrate-bp-estimate.mjs, which tests/kb-bp-calibration.test.ts reruns) on the 18
+ * compounds whose HSDB records give the boiling point at both 760 mmHg and 1 to 300 mmHg (50 pairs;
+ * values the source calls extrapolated or decomposing left out): the median over compounds of each
+ * compound's median k is 0.627. Left out of the fit one compound at a time, it predicts their
+ * boiling points with a median error of −1 °C and a mean absolute error of 8 °C (7.5 °C from 5 to
+ * 20 mmHg, where most of the table's estimates are, but 17 °C from 1 to 5 mmHg); Trouton's value
+ * alone: +20 °C and 23 °C. A single fitted constant does as well overall but runs +6 °C high from 5
+ * to 20 mmHg and +11 °C from 1 to 5 mmHg.
  */
-export const BP_ENTROPY = 12.7;
+export const BP_ENTROPY_SLOPE = 0.63;
+const TROUTON = 88 / 8.314;
 /** What an estimated boiling point's note says about it (after the measurement, never cut). */
-export const ESTIMATE_NOTE = 'estimated at 1 atm (760 mmHg) with the Clausius–Clapeyron equation, as a boiling point nomograph does, its one constant fitted to compounds whose boiling points are known at both pressures. Typically within about 10 °C; compounds that hydrogen-bond, or values from very low pressures, can be off by 30 °C or more.';
+export const ESTIMATE_NOTE = 'estimated at 1 atm (760 mmHg) with the Clausius–Clapeyron equation, as a boiling point nomograph does, using Trouton\'s rule with a correction fitted to compounds whose boiling points are known at both pressures. Usually within about 10 °C from 5 mmHg or more; from below 5 mmHg, or for compounds that hydrogen-bond, it can be off by 20 °C or more.';
 
 /**
  * The boiling point at 760 mmHg (°C) estimated from one measured at `mmHg`: the Clausius–Clapeyron
- * equation with a constant entropy of vaporization (`BP_ENTROPY`). With ΔH = ΔS·Tb,
- * ln(760/P) = (ΔS/R)(Tb/T − 1), so Tb = T·(1 + ln(760/P)/(ΔS/R)), in kelvin.
+ * equation, ln(760/P) = (ΔS/R)(Tb/T − 1) with ΔH = ΔS·Tb, so Tb = T·(1 + L/(ΔS/R)) in kelvin, where
+ * L = ln(760/P) and ΔS/R = 10.58 + `BP_ENTROPY_SLOPE`·L.
  */
 export function boilingAtOneAtm(c: number, mmHg: number): number {
   const t = c + 273.15;
-  return t * (1 + Math.log(760 / mmHg) / BP_ENTROPY) - 273.15;
+  const l = Math.log(760 / mmHg);
+  return t * (1 + l / (TROUTON + BP_ENTROPY_SLOPE * l)) - 273.15;
 }
 
 const num = (s: string): number => Number(s.replace('−', '-').replace(/[\s,]/g, ''));
