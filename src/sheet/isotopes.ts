@@ -6,7 +6,7 @@
 // The pattern is the one the Analysis panel shows (src/chem/analysis.ts): isotopologues one mass
 // unit apart are summed into one peak at their mean m/z, as a mass spectrometer shows them.
 
-import { isotopePattern, ionCounts, formulaCounts, ISOTOPES, type IsotopePeak } from '../chem/analysis';
+import { isotopePattern, ionCounts, formulaCounts, isotopesOf, type IsotopePeak } from '../chem/analysis';
 import { parseAdduct, type Adduct } from '../chem/hrms';
 import { withoutCharge } from '../chem/formula';
 import { CellError, ERR, type Value } from './values';
@@ -25,11 +25,11 @@ export const ISOTOPE_FUNCTIONS: Record<string, { label: string; help: string }> 
  */
 export function readsAsFormula(text: string): boolean {
   const t = text.trim();
-  const m = /^((?:[A-Z][a-z]?\d*)+)(\s+\d+)?([+\-−])?$/.exec(t);
+  const m = /^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)(\s+\d+)?([+\-−])?$/.exec(t);
   if (!m) return false;
   const seen = new Set<string>();
-  for (const g of m[1].matchAll(/([A-Z][a-z]?)(\d*)/g)) {
-    if (seen.has(g[1]) || !ISOTOPES[g[1]]) return false;
+  for (const g of m[1].matchAll(/(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g)) {
+    if (seen.has(g[1]) || !isotopesOf(g[1])) return false;
     seen.add(g[1]);
   }
   return /\d/.test(m[1]) || seen.has('H');
@@ -47,6 +47,26 @@ export function formulaWithCharge(text: string): { counts: Map<string, number>; 
   return { counts, charge: m[3] ? (m[3] === '+' ? 1 : -1) * (m[2] ? Number(m[2]) : 1) : 0 };
 }
 
+/**
+ * Atoms labeled with a mass number in a SMILES ([13CH3], [18O-]) moved from their element's count to
+ * a count of their own ([13C]): a formula (C2H6O) can't say which atoms they are, SMILES can. Null when
+ * an isotope is labeled that the table doesn't have. (An H labeled 2 is D in the formula already.)
+ */
+export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
+  const out = new Map(counts);
+  for (const m of smiles.matchAll(/\[(\d+)(as|se|[A-Z][a-z]?|[bcnops])/g)) {
+    const el = m[2][0].toUpperCase() + m[2].slice(1);
+    if (el === 'H' && (m[1] === '2' || m[1] === '3')) continue;
+    const label = `[${m[1]}${el}]`;
+    if (!isotopesOf(label)) return null;
+    const have = out.get(el) ?? 0;
+    if (have < 1) continue;
+    if (have === 1) out.delete(el); else out.set(el, have - 1);
+    out.set(label, (out.get(label) ?? 0) + 1);
+  }
+  return out;
+}
+
 /** The molecule an isotope function was given: a structure's properties, or a formula. */
 export type IsotopeSource = { mol: MolProps } | { formula: string };
 
@@ -59,10 +79,14 @@ const kept = new Map<string, IsotopePeak[] | null>();
 export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (IsotopePeak | undefined)[]; adduct: Adduct } | CellError {
   let counts: Map<string, number> | null, charge: number;
   if ('mol' in src) {
-    // the formula ends with its charge (C4H12N22+ for a dication, C8H11N4O2+ for a cation), so drop
+    // the formula ends with its charge (C4H12N2 2+ for a dication, C8H11N4O2+ for a cation), so drop
     // exactly that: the count before a single + belongs to the last element
     counts = formulaCounts(withoutCharge(src.mol.formula, src.mol.charge));
     charge = src.mol.charge;
+    if (counts && src.mol.smiles) {
+      counts = labeledCounts(counts, src.mol.smiles);
+      if (!counts) return ERR.value('This structure has an isotope label the isotope pattern doesn\'t know');
+    }
   } else {
     const f = formulaWithCharge(src.formula);
     if (!f) return ERR.value(`"${src.formula}" is not a formula Chemweave can read`);
@@ -89,10 +113,11 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
     kept.set(key, list);
   }
   if (!list) return ERR.value('This structure has an element the isotope pattern doesn\'t know');
-  // place each peak at its nominal offset from the first (z = 2: half a unit of m/z apart)
+  // place each peak at its nominal offset from the lightest isotopologue, M (z = 2: half a unit of m/z apart);
+  // for a very large molecule that one is too small to be kept, and the first peak left is then M+1 or more
   const peaks: (IsotopePeak | undefined)[] = [];
-  const first = list[0]?.mz ?? 0;
-  for (const p of list) peaks[Math.round((p.mz - first) * Math.abs(adduct.z))] = p;
+  const first = list[0];
+  for (const p of list) peaks[p.k ?? Math.round((p.mz - (first?.mz ?? 0)) * Math.abs(adduct.z))] = p;
   return { peaks, adduct };
 }
 
@@ -107,16 +132,19 @@ export function isotopeValue(name: string, src: IsotopeSource, adductText: strin
 }
 
 /**
- * The peaks worth listing, by nominal offset: those at least `min` % of the tallest, and every peak
- * between them (so a list of M, M+1, M+2… has no gaps).
+ * The peaks worth listing, by nominal offset, as the Analysis panel lists them: from the first peak of at
+ * least `min` % of the tallest to the last such one (so there are no gaps), at most 12 of them. For
+ * most molecules that starts at M; for a very large one whose M is too small it starts at M+1 or later,
+ * and each number is still the peak's own offset (M+3 stays M+3).
  */
 export function listedPeaks(src: IsotopeSource, adductText: string, min = 0.5): number[] | CellError {
   const got = ionPeaks(src, adductText);
   if ('code' in got) return got;
-  let last = -1;
-  got.peaks.forEach((p, k) => { if (p && p.rel >= min) last = k; });
+  let first = -1, last = -1;
+  got.peaks.forEach((p, k) => { if (p && p.rel >= min) { if (first < 0) first = k; last = k; } });
   const out: number[] = [];
-  for (let k = 0; k <= last; k++) out.push(k);
+  if (first < 0) return out;
+  for (let k = first; k <= Math.min(last, first + 11); k++) out.push(k);
   return out;
 }
 

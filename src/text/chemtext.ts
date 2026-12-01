@@ -36,12 +36,16 @@ const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MA
 
 // Words that look like formulas but are not: SN1/SN2 mechanisms, transition states, IC50
 // values, photosystems, optical density, supplementary labels, protein and cell-line names.
-const FORMULA_EXCEPTIONS = 'S[NE][12]|TS\\d+|IC\\d+|CC\\d+|[IL]D\\d+|PS[12]|OD\\d+|SI\\d+|NIH3T3|'
-  + 'COVID\\d*|HCT\\d+|HT\\d+|PC\\d+|PI3K\\w*|CDK\\d+|CDC\\d+|CYP\\w+|CB\\d+|'
-  + 'P2[XY]\\d+|INT\\d+|HSP\\d+|NS\\d+|HIV\\d*|NK\\d+|SH[23]|PDK\\d+|CK\\d+|TBK\\d+|'
-  // read as elements once U, V and Ho became elements: the U2OS cell line, UV lamps and UV
-  // wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o
-  + 'U2OS|UV\\d*|Ho2C';
+const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+|NIH3T3|COVID\d*|HCT\d+|HT\d+|PC\d+|PI3K\w*|CDK\d+|CDC\d+|CYP\w+|CB\d+|P2[XY]\d+|INT\d+|HSP\d+|NS\d+|HIV\d*|NK\d+|SH[23]|PDK\d+|CK\d+|TBK\d+|U2OS|UV\d*|Ho2C/;
+// (U2OS, UV\d* and Ho2C: read as elements once U, V and Ho became elements: the U2OS cell line, UV
+// lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o)
+const FORMULA_EXCEPTIONS = EXCEPTION_WORDS.source;
+
+/** Is this whole word one of those (SN2, IC50, HCT116), so not a formula whatever its letters? */
+export function isFormulaException(word: string): boolean {
+  const m = EXCEPTION_WORDS.exec(word);
+  return !!m && m.index === 0 && m[0].length === word.length;
+}
 // Molecules of one element. Their names are also atom labels ("1H, H2", "N2-alkylation"), so
 // they count as formulas only in context: halogens and ozone unless next to a dash, the
 // others only when the words around them show the gas ("under N2", "H2 (1 atm)").

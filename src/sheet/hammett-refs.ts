@@ -49,6 +49,33 @@ export interface RefMarks {
 }
 
 /**
+ * Is a six-carbon ring (atom ids in order round it) aromatic, as the chemistry engine HAMMETT asks
+ * reads it? Every ring carbon is neutral and has just one double bond (a Kekulé one, or two or more
+ * aromatic 1½ bonds) that stays in the ring system: none to a carbonyl oxygen or a vinyl group, no
+ * triple bond, so cyclohexane, a cyclohexadiene and a quinone are not, and a ring of a naphthalene
+ * is whichever way its double bonds are drawn.
+ */
+function isBenzeneRing(doc: Doc, ring: number[]): boolean {
+  const inRing = new Set(ring);
+  for (const id of ring) {
+    const a = doc.atoms.get(id)!;
+    if (a.z !== 6 || a.charge) return false;
+    let doubles = 0, aromatic = 0;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (b.order === 3) return false;
+      if (b.order === 2) {
+        const other = b.a1 === id ? b.a2 : b.a1;
+        if (!inRing.has(other) && !ringsThroughBond(doc, bid).length) return false;
+        doubles++;
+      } else if (b.order === 1.5) aromatic++;
+    }
+    if (doubles + (aromatic >= 2 ? 1 : 0) !== 1) return false;
+  }
+  return true;
+}
+
+/**
  * The first attachment point the reference picks out, with the o, m and p places of the
  * benzene ring it sits on. Null when there's no such point or it isn't on a six-carbon ring.
  */
@@ -63,6 +90,7 @@ export function refMarks(doc: Doc, ref: string): RefMarks | null {
       if (ring.length !== 6 || !ring.includes(start.id)) continue;
       const atoms = ring.map((id) => doc.atoms.get(id)!);
       if (atoms.some((a) => a.z !== 6 || a.attach || a.label)) continue;
+      if (!isBenzeneRing(doc, ring)) continue;
       const i = ring.indexOf(start.id);
       const centre = { x: atoms.reduce((s, a) => s + a.x, 0) / 6, y: atoms.reduce((s, a) => s + a.y, 0) / 6 };
       const places = atoms.flatMap((a, j) => {

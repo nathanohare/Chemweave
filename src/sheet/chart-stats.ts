@@ -85,11 +85,14 @@ export function boxStats(values: number[], opts: BoxOptions = {}): BoxStats | nu
   const reach = 1.5 * (q3 - q1);
   // one pass splits the points (no search of the whisker list for each point)
   const inside: number[] = [], outliers: number[] = [];
-  for (const v of xs) (v >= q1 - reach - 1e-12 && v <= q3 + reach + 1e-12 ? inside : outliers).push(v);
+  // (the slack for rounding is in step with the numbers: a fixed 1e-12 is bigger than nanomolar values)
+  const slack = 1e-12 * Math.max(Math.abs(q1), Math.abs(q3), reach);
+  for (const v of xs) (v >= q1 - reach - slack && v <= q3 + reach + slack ? inside : outliers).push(v);
   return {
     q1, median, q3,
-    lo: inside.length ? inside[0] : q1,
-    hi: inside.length ? inside[inside.length - 1] : q3,
+    // (a whisker never ends inside the box: with every point inside it on one side, there is none on that side)
+    lo: inside.length ? Math.min(q1, inside[0]) : q1,
+    hi: inside.length ? Math.max(q3, inside[inside.length - 1]) : q3,
     mean: xs.reduce((a, b) => a + b, 0) / xs.length,
     outliers, inside, n: xs.length,
   };
