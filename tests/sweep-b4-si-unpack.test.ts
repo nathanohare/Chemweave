@@ -61,4 +61,21 @@ describe('saving a project in the web version', () => {
     expect(() => packMemory(f, [], { bytes: 10 })).toThrow(/too much/);
     expect(packMemory(f, [], { entries: 3 }).length).toBeGreaterThan(0);
   });
+
+  it('saves a project the desktop opens, and warns when this web version could not reopen it', async () => {
+    const { packMemory, reopenWarning, MAX_UNPACKED, MAX_PACK_BYTES } = await import('../src/si/unpack-memory');
+    const { MemoryFolder } = await import('../src/si/folder');
+    expect(MAX_PACK_BYTES).toBe(64 * 1024 ** 3);
+    const f = new MemoryFolder('Example');
+    f.files.set('project.json', strToU8('{"title": "Example"}'));
+    expect(reopenWarning(f)).toBeNull();
+    // (the web's own open limit lowered for the test: more than that is saved, with the warning)
+    f.files.set('a.txt', strToU8('one'));
+    expect(packMemory(f, [], { bytes: 100 }).length).toBeGreaterThan(0);
+    expect(MAX_UNPACKED).toBeLessThan(MAX_PACK_BYTES);
+    const big = { length: MAX_UNPACKED + 1 } as unknown as Uint8Array;
+    f.files.set('big.bin', big);
+    expect(reopenWarning(f)).toMatch(/can't open it again/);
+    expect(() => packMemory(f, [], { entries: 1 })).toThrow(/too many files/);
+  });
 });
