@@ -1722,7 +1722,8 @@ export class SheetView {
   /** The values a sparkline charts (null for empty cells; hidden rows and columns left out unless the group shows them). */
   private sparkValues(s: Sheet, g: SparklineGroup): { values: (number | null)[][]; min?: number; max?: number } {
     const wb = this.wb!;
-    const key = `${wb.edits}|${s.valuesGen}|${s.uid}`;
+    // (every sheet's values: a sparkline may chart cells of another sheet, whose answers can arrive on their own)
+    const key = `${wb.edits}|${wb.sheets.map((x) => x.valuesGen).join(',')}|${s.uid}`;
     if (this.sparkCache?.key !== key) this.sparkCache = { key, values: new Map(), limits: new Map() };
     const c = this.sparkCache;
     let values = c.values.get(g);
@@ -2938,11 +2939,17 @@ export class SheetView {
   /** Would typing this into a cell pass its rule? (A formula's answer isn't known yet, so it passes, and Circle Invalid Data finds it.) */
   private typedPasses(s: Sheet, rule: Validation, r: number, c: number, text: string): boolean {
     const typed = readTyped(text);
-    if (typed.formula) return true;
+    // in a cell formatted as Text what is typed stays text: a formula is its own letters, 00123 is five characters long
+    const asText = s.styleAt(r, c)?.numFmt === '@';
+    if (typed.formula && !asText) return true;
     // a custom rule's formula reads the workbook: with the typing in the cell, not what it held before
     if (rule.kind === 'custom') {
       const host = this.wb!.validationHost(s);
       return this.wb!.trial(() => s.typeInput(r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
+    }
+    if (asText) {
+      const own = text.startsWith("'") ? text.slice(1) : text;
+      return passes(rule, own === '' ? null : own, own, s, this.wb!.validationHost(s), r, c);
     }
     const shown = formatValue(typed.value, s.styleAt(r, c)?.numFmt ?? typed.format).text;
     return passes(rule, typed.value, shown, s, this.wb!.validationHost(s), r, c);

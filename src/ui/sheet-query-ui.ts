@@ -59,6 +59,10 @@ const isUrl = (s: string) => /^https?:\/\//i.test(s.trim());
  * again by its path; and a file of the same name that another workbook's query picked is not this one).
  */
 const picked = new WeakMap<Workbook, Map<string, Uint8Array>>();
+/** A picked file's place in the cache: for its query, by name (two queries may read different files of the same name). */
+const pickKey = (queryId: number, name: string): string => `${queryId}|${name}`;
+/** Keep the file picked for a query of a workbook (a browser reads it again from this, not from its path). */
+export const rememberFile = (wb: Workbook, queryId: number, name: string, bytes: Uint8Array): void => { pickedIn(wb).set(pickKey(queryId, name), bytes); };
 const pickedIn = (wb: Workbook): Map<string, Uint8Array> => {
   let m = picked.get(wb);
   if (!m) picked.set(wb, (m = new Map()));
@@ -85,7 +89,7 @@ async function readUrl(url: string): Promise<Uint8Array> {
 }
 
 /** A source file read again: by its path (desktop), from this session's copy, or asked for. */
-async function readFile(file: string, types: FileType[], wb: Workbook): Promise<Uint8Array> {
+async function readFile(file: string, types: FileType[], wb: Workbook, queryId: number): Promise<Uint8Array> {
   if (isUrl(file)) return readUrl(file);
   if (desktop && (windowsPath(file) ? /[\\/]/ : /\//).test(file)) {
     try {
@@ -95,13 +99,13 @@ async function readFile(file: string, types: FileType[], wb: Workbook): Promise<
     }
   }
   const name = baseName(file);
-  const have = pickedIn(wb).get(name);
+  const have = pickedIn(wb).get(pickKey(queryId, name));
   if (have) return have;
   const ok = await ask('Find the File', [], { ok: 'Choose…', note: `This query reads ${name}. A browser can't reopen files automatically: choose the file again.` });
   if (!ok) throw new Error(`${name} wasn't chosen.`);
   const got = await openBytesDialog('Data files', types);
   if (!got) throw new Error(`${name} wasn't chosen.`);
-  pickedIn(wb).set(name, got.bytes);
+  pickedIn(wb).set(pickKey(queryId, name), got.bytes);
   return got.bytes;
 }
 
@@ -179,13 +183,13 @@ function sourceTable(src: QuerySource, got: Fetched): { table: QTable; headed: b
   }
 }
 
-async function fetchSource(src: QuerySource, wb: Workbook): Promise<Fetched> {
+async function fetchSource(src: QuerySource, wb: Workbook, queryId: number): Promise<Fetched> {
   switch (src.kind) {
-    case 'text': return { bytes: await readFile(src.file, TEXT_TYPES, wb) };
-    case 'json': return { bytes: src.url ? await readUrl(src.url) : await readFile(src.file ?? '', JSON_TYPES, wb) };
+    case 'text': return { bytes: await readFile(src.file, TEXT_TYPES, wb, queryId) };
+    case 'json': return { bytes: src.url ? await readUrl(src.url) : await readFile(src.file ?? '', JSON_TYPES, wb, queryId) };
     case 'web': return { bytes: await readUrl(src.url) };
     case 'workbook': {
-      const bytes = await readFile(src.file, BOOK_TYPES, wb);
+      const bytes = await readFile(src.file, BOOK_TYPES, wb, queryId);
       return { bytes, book: await readBook(bytes, src.file) };
     }
   }
@@ -193,7 +197,7 @@ async function fetchSource(src: QuerySource, wb: Workbook): Promise<Fetched> {
 
 /** A query's results now: the source read again and every step run. */
 export async function runQuery(q: Query, wb: Workbook): Promise<QTable> {
-  const got = sourceTable(q.source, await fetchSource(q.source, wb));
+  const got = sourceTable(q.source, await fetchSource(q.source, wb, q.id));
   const res = runSteps(got.table, q.steps);
   if ('error' in res) throw new Error(`Step ${res.step + 1} (${stepName(q.steps[res.step])}): ${res.error}`);
   return res.table;
@@ -245,7 +249,6 @@ export class SheetQueries {
     const got = await openBytesDialog('Text and CSV files', TEXT_TYPES);
     if (!got) return;
     const file = got.ref.kind === 'path' ? got.ref.path : got.name;
-    pickedIn(wb).set(got.name, got.bytes);
     const ext = got.name.replace(/^.*\./, '').toLowerCase();
     this.start({ kind: 'text', file, delimiter: ext === 'tsv' ? '\t' : 'auto' }, { bytes: got.bytes }, got.name, wb);
   }
@@ -254,7 +257,6 @@ export class SheetQueries {
     const wb = this.wb;
     const got = await openBytesDialog('JSON files', JSON_TYPES);
     if (!got) return;
-    pickedIn(wb).set(got.name, got.bytes);
     let path = '';
     try {
       path = jsonPaths(JSON.parse(decodeText(got.bytes)))[0] ?? '';
@@ -308,7 +310,6 @@ export class SheetQueries {
     const wb = this.wb;
     const got = await openBytesDialog('Workbooks', BOOK_TYPES);
     if (!got) return;
-    pickedIn(wb).set(got.name, got.bytes);
     let book: Workbook;
     try {
       book = await readBook(got.bytes, got.name);
@@ -367,6 +368,8 @@ export class SheetQueries {
       return;
     }
     const q: Query = { id: newQueryId(), name: newQueryName(name, this.wb.queries.map((x) => x.name)), source, steps: firstSteps(raw.table, raw.headed), table: null };
+    // the file just picked is the one this query reads again in a browser (which can't open a file by its path)
+    if ('file' in source && source.file && got.bytes && !isUrl(source.file)) rememberFile(wb, q.id, baseName(source.file), got.bytes);
     this.editor(q, got, true);
   }
 
@@ -539,7 +542,7 @@ export class SheetQueries {
           if (src.kind === 'workbook') {
             try { book = await readBook(g.bytes, g.name); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
           }
-          pickedIn(this.wb).set(g.name, g.bytes);
+          rememberFile(this.wb, q.id, g.name, g.bytes);
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
           // (the settings as they are now, not as they were when this button was drawn)
           q.source = { ...q.source, file } as QuerySource;
@@ -620,7 +623,7 @@ export class SheetQueries {
     name.blur();
     if (!fetched) {
       // an existing query: read its source again to show it
-      void fetchSource(q.source, this.wb).then((g) => { fetched = g; reparse(); renderSettings(); render(); }, (e: Error) => { problem = e.message; render(); });
+      void fetchSource(q.source, this.wb, q.id).then((g) => { fetched = g; reparse(); renderSettings(); render(); }, (e: Error) => { problem = e.message; render(); });
     }
   }
 

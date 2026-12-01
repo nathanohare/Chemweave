@@ -104,6 +104,8 @@ export interface ClipboardCells {
   text?: string;
   /** Set when this clipboard holds our own cells whenever they were the last thing copied, and holds none: another program has put this there. */
   foreign?: boolean;
+  /** The mark of the copy made here that the clipboard's HTML carries (see COPY_MARK), when it was read for it. */
+  copyId?: string;
   picture?: boolean;
 }
 
@@ -126,7 +128,7 @@ export interface SheetModeHost {
   /** Put one structure on the clipboard as a drawing (for ChemDraw, Word and PowerPoint). */
   copyStructure(contents: Contents, style: DocStyle): Promise<string>;
   /** Read the clipboard for a paste (from the paste event in a browser). */
-  readCells(e: ClipboardEvent | null): Promise<ClipboardCells>;
+  readCells(e: ClipboardEvent | null, markNeeded?: boolean): Promise<ClipboardCells>;
   /** Ask for the name put on notes and comments (true when one was given). */
   askName(): Promise<boolean>;
   /** Ask for a picture file (Insert > Pictures). */
@@ -136,6 +138,10 @@ export interface SheetModeHost {
 }
 
 const OWN_KIND = 'chem-illustrator-cells';
+
+/** The attribute of the HTML table a copy puts on the clipboard that names the copy (a browser keeps no format of our own to say it). */
+export const COPY_MARK = 'data-cw-copy';
+let copyCount = 0;
 
 const n2 = (x: number): number => Math.round(x * 100) / 100;
 
@@ -199,7 +205,7 @@ export class SheetMode {
   /** The dashboard sheet the ribbon was last set up for. */
   private dashShown: Sheet | null = null;
   /** The last cells copied here: pasting the same text back uses these (formulas, structures and formats kept). */
-  private clip: { text: string; own: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean } | null = null;
+  private clip: { text: string; own: string; id: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean } | null = null;
   /** Why commands cannot run here, the costly answers kept until the sheet or selection changes. */
   readonly canRun = new SheetCanRun();
 
@@ -2156,7 +2162,10 @@ export class SheetMode {
     const stack = areas.every((a) => a.c1 === areas[0].c1 && a.c2 === areas[0].c2);
     if (areas.length > 1 && (!side && !stack || cut)) { this.host.flash(cut && (side || stack) ? 'Cut can\'t be used on several selected areas at once.' : 'That command can\'t be used on a selection of several areas that don\'t line up.'); return; }
     const sel = { r1: Math.min(...areas.map((a) => a.r1)), c1: Math.min(...areas.map((a) => a.c1)), r2: Math.max(...areas.map((a) => a.r2)), c2: Math.max(...areas.map((a) => a.c2)) };
-    const R = s.clip(sel) ?? { r1: sel.r1, c1: sel.c1, r2: sel.r1, c2: sel.c1 };
+    // (one block stops at the cells in use; of several, only a whole column or row does, so an empty area is still an area)
+    const R = areas.length > 1
+      ? { ...sel, r2: sel.r2 >= MAX_ROWS - 1 ? Math.min(sel.r2, Math.max(s.lastRow, s.lastDataRow, sel.r1)) : sel.r2, c2: sel.c2 >= MAX_COLS - 1 ? Math.min(sel.c2, Math.max(s.lastCol, sel.c1)) : sel.c2 }
+      : s.clip(sel) ?? { r1: sel.r1, c1: sel.c1, r2: sel.r1, c2: sel.c1 };
     if (!cut && areas.length === 1 && R.r1 === R.r2 && R.c1 === R.c2 && s.cell(R.r1, R.c1)?.structure) {
       const st = s.cell(R.r1, R.c1)!.structure!;
       try {
@@ -2182,11 +2191,13 @@ export class SheetMode {
     const rows: string[][] = rowList.map((r) => colList.map((c) => this.cellText(s, r, c)));
     const text = toDelimited(rows, '\t').replace(/\r\n$/, '') + '\r\n';
     const own = JSON.stringify({ kind: OWN_KIND, version: 1, block });
-    this.clip = { text, own, block, sheet: s, range: R, cut };
+    const id = `${Date.now().toString(36)}${(++copyCount).toString(36)}`;
+    this.clip = { text, own, id, block, sheet: s, range: R, cut };
     v.copied = { sheet: s, range: R };
     v.refresh();
     try {
-      await this.host.writeCells(own, text, this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }));
+      // (the table carries the copy's mark: what is on the clipboard later is this copy when the mark is the same)
+      await this.host.writeCells(own, text, this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `));
       const n = rowList.length * colList.length;
       this.host.flash(`${cut ? 'Cut' : 'Copied'} ${n === 1 ? cellName(rowList[0], colList[0]) : `${rowList.length} × ${colList.length} cells`}${cut ? ': paste to move them' : ''}. Excel gets the values, and SMILES for structures.`);
     } catch (e) {
@@ -2334,7 +2345,8 @@ export class SheetMode {
   private async readBlock(e: ClipboardEvent | null): Promise<{ got: ClipboardCells; block: CellBlock | null; fromClip: boolean } | null> {
     let got: ClipboardCells;
     try {
-      got = await this.host.readCells(e);
+      // (a cut pending: the clipboard's mark says whether it is still that copy, in browsers that can't keep our own cells)
+      got = await this.host.readCells(e, !!this.clip?.cut);
     } catch (err) {
       this.host.flash('Could not read the clipboard: ' + String(err));
       return null;
@@ -2343,7 +2355,7 @@ export class SheetMode {
     let fromClip = false;
     // the copy made here: the clipboard's own cells are the very ones put there (when it has them), or, where it can't hold them,
     // its text is the same; text another program put there is never taken for a cut or copy made here
-    const ours = this.clip && !got.foreign && (got.own !== undefined ? got.own === this.clip.own : got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip.text));
+    const ours = this.clip && !got.foreign && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id : got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip.text));
     if (this.clip && ours) {
       block = this.clip.block;
       fromClip = true;
@@ -2358,7 +2370,7 @@ export class SheetMode {
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
       const rows = parseDelimited(got.text, 'auto');
       const width = maxOf(rows.map((x) => x.length));
-      block = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null };
+      block = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null, foreign: true };
     }
     return { got, block, fromClip };
   }
@@ -2373,6 +2385,7 @@ export class SheetMode {
     if (!read) return;
     const { block, fromClip } = read;
     if (!block) { this.host.flash('Copy some cells first: Paste Special pastes cells.'); return; }
+    if (block.rows * block.cols > MAX_PASTE_CELLS) { this.host.flash('That is too many cells to paste at once.'); return; }
     if (fromClip && this.clip!.cut) { this.host.flash('Paste Special works on copied cells: copy them (Ctrl+C) rather than cut them.', 6000); return; }
     const at = { row: v.sel.range.r1, col: v.sel.range.c1 };
     const src = fromClip ? { sheet: this.clip!.sheet, range: this.clip!.range } : null;
@@ -2407,8 +2420,8 @@ export class SheetMode {
     const selRows = R.r2 - R.r1 + 1, selCols = R.c2 - R.c1 + 1;
     const timesR = selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
     const timesC = selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
-    // (as many cells as a copy takes at most: more would keep the sheet busy for minutes)
-    if (timesR * timesC > 1 && timesR * timesC * block.rows * block.cols > MAX_PASTE_CELLS) { this.host.flash('That is too many cells to paste at once. Select fewer cells to fill.'); return; }
+    // (as many cells as a copy takes at most, a block alone or repeated: more would keep the sheet busy for minutes)
+    if (timesR * timesC * block.rows * block.cols > MAX_PASTE_CELLS) { this.host.flash('That is too many cells to paste at once. Copy fewer cells, or select fewer to fill.'); return; }
     const top = timesR > 1 || timesC > 1 ? R.r1 : r, left = timesR > 1 || timesC > 1 ? R.c1 : c;
     const target: Range = { r1: top, c1: left, r2: top + block.rows * timesR - 1, c2: left + block.cols * timesC - 1 };
     // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were)

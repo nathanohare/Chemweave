@@ -162,15 +162,16 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     if (k.from !== k.to && k.width !== undefined) s.setColWidth(k.to, k.width);
   }
   // a kept column whose header is now also a query column's gets a numbered one: a table's headers are all different
+  // (the names in use are taken first, so only the column that clashes is renamed, and to a name nobody has)
   const heads = new Set(cols.map(headKey));
-  for (const k of kept) {
-    const h = headKey(s.value(R.r1, k.to));
-    if (!h || !heads.has(h)) { heads.add(h); continue; }
+  const clashing = kept.filter((k) => { const h = headKey(s.value(R.r1, k.to)); return h && heads.has(h); });
+  for (const k of kept) if (!clashing.includes(k)) heads.add(headKey(s.value(R.r1, k.to)));
+  for (const k of clashing) {
     const name = String(s.value(R.r1, k.to)).trim();
     let n = 2;
     while (heads.has(headKey(`${name}${n}`))) n++;
     heads.add(headKey(`${name}${n}`));
-    s.setInput(R.r1, k.to, `${name}${n}`);
+    s.setInput(R.r1, k.to, valueInput(`${name}${n}`));
   }
   cols.forEach((name, j) => s.setInput(R.r1, place[j], valueInput(name)));
   t.rows.forEach((row, i) => {
