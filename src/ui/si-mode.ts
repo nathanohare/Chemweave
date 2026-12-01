@@ -80,7 +80,7 @@ import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
-import { addInfo } from './info-tip';
+import { addInfo, infoIcon } from './info-tip';
 import { computeLabels, type SiLabels } from '../si/labels';
 import { projectWarnings, type ProjectWarning } from '../si/project-warnings';
 import { openTrash } from './si-trash';
@@ -270,6 +270,7 @@ const RIBBON = `
       <button role="tab" data-si-tab="dash" aria-selected="false" class="rb-context" hidden title="Shown on the Dashboard and on a Data section's page">Dashboard</button>
       <button role="tab" data-si-tab="scheme" aria-selected="false" class="rb-context" hidden title="Shown on a scheme page">Scheme</button>
       <button role="tab" data-si-tab="spectrum" aria-selected="false" class="rb-context" hidden title="Shown on a compound's spectra page">Spectrum</button>
+      <button role="tab" data-si-tab="cover" aria-selected="false" class="rb-context" hidden title="Shown while you are editing the cover page">Cover Page</button>
     </div>
   </div>
   <div class="rb-panel" data-si-panel="insert" hidden>
@@ -320,7 +321,7 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
         <button data-si="add-author" title="Add an author to the cover page (on the project's page)">Author</button>
-        <button data-si="add-affiliation" title="Add an affiliation to the cover page, with the next free letter">Affiliation</button>
+        <button data-si="add-affiliation" title="Add an author note to the cover page (an affiliation, or a note such as &quot;These authors contributed equally&quot;), with the next free letter">Author Note</button>
       </div>
     </div><div class="rb-label">Cover Page</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -469,6 +470,9 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-fig="remove-figure" data-ic="delete" title="Take the figure and its caption out of the text (its picture stays in images/)"><span class="rb-icon">✕</span>Delete Figure</button>
     </div><div class="rb-label">Figure</div></div>
+  </div>
+  <div class="rb-panel" data-si-panel="cover" hidden>
+    <div class="rb-group"><div class="rb-row" data-si-cover-spacing></div><div class="rb-label">Spacing</div></div>
   </div>
   <div class="rb-panel" data-si-panel="attach" hidden>
     <div class="rb-group"><div class="rb-row">
@@ -915,6 +919,8 @@ export class SiMode {
     this.ribbon.setAttribute('aria-label', 'SI Project');
     this.ribbon.hidden = true;
     this.ribbon.innerHTML = RIBBON;
+    // what SI Project mode is, behind an "i" at the right of the tab row (where Canvas mode's warnings are)
+    this.ribbon.querySelector('.rb-tabs')!.append(infoIcon('SI Project mode builds a Supporting Information from its sections, compounds and references; the Live Preview shows it as it compiles. An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left, or the project’s name for its cover page, table of contents and text block.', 'si-mode-info'));
     // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
     fillListPickers(this.ribbon);
     this.viewState();
@@ -1631,6 +1637,15 @@ export class SiMode {
     this.attachPage = x;
     tab.hidden = !x;
     if (!x && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
+  }
+
+  /** The Cover Page tab: shown while the cover page is being edited (and brought forward the first time a click or Tab goes into it). */
+  private coverShown(on: boolean, bringForward: boolean): void {
+    const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="cover"]')!;
+    const was = !tab.hidden;
+    tab.hidden = !on;
+    if (!on && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
+    if (on && bringForward && !was) this.showRibbonTab('cover');
   }
 
   private xrayShown(x: SiXrayPage | null): void {
@@ -2905,6 +2920,7 @@ export class SiMode {
     this.schemeShown(null);
     this.spectraShown(null);
     this.front = null;
+    this.coverShown(keep === 'cover' && this.pick.kind === 'project', false);
     // (the reference list's Edit and Delete act on the reference picked on the References page)
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si="ref-edit"], [data-si="ref-delete"]')) b.disabled = this.pick.kind !== 'references';
     this.msShown(null);
@@ -2977,19 +2993,20 @@ export class SiMode {
   private projectPage(out: HTMLElement): void {
     const p = this.project!;
     const card = el('div', 'si-card');
-    const h = el('h2', 'si-title', p.title);
-    addInfo(h, 'An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left.');
-    card.append(h);
+    card.append(el('h2', 'si-title', p.title));
+    // the file on a line of its own (a long path), then the project's facts on one line between separators
+    const file = el('div', 'si-facts-file');
+    file.append(el('span', 'si-facts-name', 'File'), el('span', 'si-facts-path', p.file ?? p.fileName ?? (p.readOnly ? 'Open read-only' : 'Not saved yet')));
+    card.append(file);
     const rows: [string, string][] = [
-      ['File', p.file ?? p.fileName ?? (p.readOnly ? 'Open read-only' : 'Not saved yet')],
       ['Journal style', String(p.settings.journal_style ?? 'ACS')],
       ['Sections', String(p.sections.length)],
       ['Compounds', String(p.compounds.length)],
       ['References', String(p.references.length)],
     ];
     if (p.savedBy) rows.push(['Last saved by', `version ${p.savedBy}`]);
-    const t = el('table', 'si-facts');
-    for (const [a, b] of rows) { const tr = el('tr'); tr.append(el('th', '', a), el('td', '', b)); t.append(tr); }
+    const t = el('div', 'si-facts');
+    for (const [a, b] of rows) { const f = el('span', 'si-fact'); f.append(el('span', 'si-facts-name', a), ' ', el('span', 'si-facts-value', b)); t.append(f); }
     card.append(t);
     if (!p.sections.length) card.append(el('p', 'muted', 'No sections yet: New Section makes one (a Data section holds compounds).'));
     out.append(card);
@@ -3003,6 +3020,16 @@ export class SiMode {
     });
     this.front = front;
     out.append(front.el);
+    // the Cover Page tab: its spacing boxes, shown while the cover page is being edited
+    this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]')?.replaceChildren(front.coverSpacing);
+    const cover = front.el.querySelector<HTMLElement>('.si-front-cover');
+    const into = (e: Event): void => {
+      if (this.front !== front) return;
+      const inCover = !!cover && cover.contains(e.target as Node);
+      this.coverShown(inCover, inCover);
+    };
+    out.addEventListener('focusin', into);
+    out.addEventListener('pointerdown', into);
     // (a read-only project's cover page: its buttons too (move, remove), as its boxes (renderPage))
     if (p.readOnly) for (const x of front.el.querySelectorAll<HTMLButtonElement>('button')) x.disabled = true;
   }

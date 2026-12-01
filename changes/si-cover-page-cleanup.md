@@ -1,0 +1,6 @@
+Changed: SI Project: the cover page's spacing moved to a new Cover Page tab on the ribbon, which appears while you edit the cover page.
+Changed: SI Project: Affiliations are now Author Notes, so the same superscript letters can mark an affiliation or a note such as "These authors contributed equally" (Insert ▸ Author Note).
+Changed: SI Project: the table of contents' Lists show which kinds sit under which (sub-sections, general procedures and compounds under Sections; HRMS reports under Spectra; headings in the text block under it). A kind is listed only when the one it sits under is, and the text block's headings have a switch of their own.
+Changed: SI Project: the General Information card is now a general Text block; its Heading (General Information by default) names it, in the table of contents too.
+Changed: SI Project: the project's facts (journal style, sections, compounds, references) are on one line, and the "i" about SI Project mode is at the right end of the ribbon's tab row.
+Changed: SI Project: gray text is a shade darker, headings inside a card are in small caps, the card headings sit closer to the top of their card, the bar between the page and the Live Preview is darker with a shadow, and "i" tips that only repeated a heading are gone.

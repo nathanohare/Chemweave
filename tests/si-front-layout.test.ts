@@ -9,7 +9,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { SiProject, type Json } from '../src/si/project';
 import { molFacts } from '../src/si/chem';
 import { compileSi } from '../src/si/compile-doc';
-import { STANDARD_COVER_GAPS, coverGaps, nearestDepth, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../src/si/front-layout';
+import { STANDARD_COVER_GAPS, coverGaps, nearestDepth, storeCoverGaps, storeTocLists, tocListed, tocLists, type TocLists } from '../src/si/front-layout';
 import { columnWidths, hiddenFixed, movedColumns, chosenColumns, type Scope } from '../src/si/dashboard';
 import { readScene, sceneToDoc } from '../src/io/chem-formats';
 import { ACS_1996 } from '../src/style';
@@ -53,7 +53,7 @@ describe('cover gaps', () => {
 });
 
 describe('what the contents list', () => {
-  const all = (on: boolean): TocLists => ({ sections: on, subsections: on, headings: on, general: on, procedures: on, compounds: on, spectra: on, hrms: on, references: on });
+  const all = (on: boolean): TocLists => ({ sections: on, subsections: on, headings: on, general: on, generalHeadings: on, procedures: on, compounds: on, spectra: on, hrms: on, references: on });
 
   it('follows SI Assistant’s depth when no switch is set', () => {
     expect(tocLists({ toc: { depth: 'sections' } })).toMatchObject({ sections: true, subsections: false, procedures: false, compounds: false, general: true, references: true });
@@ -77,6 +77,23 @@ describe('what the contents list', () => {
     expect(tocLists(s)).toEqual(l);
     expect(nearestDepth({ ...all(false), headings: true })).toBe('subsections');
     expect(nearestDepth(all(false))).toBe('sections');
+  });
+
+  it('list a kind under another only when that one is listed too', () => {
+    // (Word's outline levels: a level-2 heading in the contents sits under its level-1 heading)
+    expect(tocListed({ ...all(true), sections: false })).toEqual({ ...all(true), sections: false, subsections: false, procedures: false, compounds: false, headings: false });
+    expect(tocListed({ ...all(true), spectra: false, general: false })).toEqual({ ...all(true), spectra: false, hrms: false, general: false, generalHeadings: false });
+    // (a child switched off stays off; its parent on changes nothing)
+    expect(tocListed({ ...all(false), sections: true })).toEqual({ ...all(false), sections: true });
+  });
+
+  it('give the text block’s headings their own switch, following the section text’s in older projects', () => {
+    // (switches written before the text block's had its own: it follows Headings in section text)
+    expect(tocLists({ toc: { depth: 'compounds', lists: { ...all(true), generalHeadings: undefined, headings: false, for: 'compounds' } } }).generalHeadings).toBe(false);
+    const s: Json = {};
+    storeTocLists(s, { ...all(true), generalHeadings: false });
+    expect(tocLists(s)).toEqual({ ...all(true), generalHeadings: false });
+    expect(nearestDepth({ ...all(false), generalHeadings: true })).toBe('subsections');
   });
 
   it('give way to a depth changed in SI Assistant since', () => {
@@ -145,6 +162,18 @@ describe('compiled', () => {
     expect(some.some((h) => /^General Procedure/.test(h))).toBe(false);
     expect(some.some((h) => h.startsWith('1-Phenylethan-1-ol'))).toBe(true);
     expect(every.some((h) => /^General Procedure/.test(h))).toBe(true);
+  });
+
+  it('lists no compound or general procedure when sections are not listed', async () => {
+    const f = folder();
+    const pj = json(f, 'project.json');
+    const lists = { sections: false, subsections: true, headings: true, general: true, generalHeadings: true, procedures: true, compounds: true, spectra: true, hrms: true, references: true };
+    put(f, 'project.json', { ...pj, toc: { depth: 'compounds', lists: { ...lists, for: 'compounds' } } });
+    const got = listed(await compile(f));
+    expect(got).not.toContain('Synthesis and Characterization');
+    expect(got.some((h) => h.startsWith('1-Phenylethan-1-ol'))).toBe(false);
+    expect(got.some((h) => /^General Procedure/.test(h))).toBe(false);
+    expect(got).toContain('References');
   });
 });
 

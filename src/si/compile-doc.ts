@@ -42,7 +42,7 @@ import { inlineIds, inlineMol } from './scheme-edit';
 import { headerFooter, pageLookOn, pageOf } from './page-setup';
 import { siDrawingStyle } from './drawing-style';
 import { countText, headingFormat, headingNumber, type CountStyle } from './heading-format';
-import { coverGaps, tocLists, type TocLists } from './front-layout';
+import { coverGaps, tocListed, tocLists, type TocLists } from './front-layout';
 import { TITLE_SRC, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
@@ -296,7 +296,7 @@ class Compiler {
     this.styles = this.b.doc.styles;
     this.report = p.idReport();
     this.labels = new Labels(labelRules(p.settings));
-    this.lists = tocLists(p.settings);
+    this.lists = tocListed(tocLists(p.settings));
     this.excluded = new Set(list(p.settings.export_excluded).map(String));
     this.leave = { words };
     this.helpers = p.settings.format_text !== false;
@@ -880,7 +880,7 @@ class Compiler {
     const info = dict(this.p.settings.general_information);
     const title = info.heading === undefined ? 'General Information' : str(info.heading).trim();
     if (title) this.para([R(this.numbered(1, true) + title)], { style: this.headingStyle(1, this.lists.general) }, 'General Information');
-    await this.richText(text, title || 'General Information', await this.owner('general'), 1, this.lists.headings ? 2 : 0, true, true, frontSrc('general'));
+    await this.richText(text, title || 'General Information', await this.owner('general'), 1, this.lists.generalHeadings ? 2 : 0, true, true, frontSrc('general'));
     return true;
   }
 
