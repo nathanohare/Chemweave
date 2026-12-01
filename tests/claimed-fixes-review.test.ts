@@ -12,7 +12,8 @@ import { Editor, removeShapeAndCharge } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { stoichRows } from '../src/chem/stoich-rows';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { readCdxml } from '../src/io/cdxml';
+import { readCdxml, RING_TAG } from '../src/io/cdxml';
+import { inPlaceSmiles } from '../src/chem/expand';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -178,5 +179,37 @@ describe('text with real subscripts and superscripts', () => {
     const c = [...back.captions.values()][0];
     expect(c.runs.map((r) => r.text).join('')).toBe('SO42−');
     expect(c.chem).toBeUndefined();
+  });
+});
+
+describe('rings over eight atoms and contracted groups with two bonds', () => {
+  it('a variable attachment round a ten-membered ring from a ChemDraw file keeps its ring', () => {
+    // methylcyclodecane drawn with a variable attachment round the whole ring (cyclodecane,
+    // PubChem CID 9265, a ten-membered carbocycle)
+    const doc = new Doc();
+    doc.edit('b', () => {
+      const ids = ring(doc, Array(10).fill(6), Array(10).fill(1), 100, 100);
+      const v = doc.addAtom(100, 100, 0, { multi: ids.slice(), ringOf: ids.slice(), variable: true });
+      doc.addBond(v.id, doc.addAtom(100, 60).id);
+    });
+    // as ChemDraw writes it: without this program's tag for the ring
+    const xml = writeCdxml(doc, { name: 't' }).replace(new RegExp(`<objecttag[^>]*Name="${RING_TAG}"[^>]*/>`, 'g'), '');
+    expect(xml.includes(RING_TAG)).toBe(false);
+    const back = readCdxml(xml).doc;
+    const v = [...back.atoms.values()].find((a) => a.variable)!;
+    expect(v.ringOf?.length).toBe(10);
+  });
+
+  it('a contracted label with two bonds is drawn out in place from the group it keeps', () => {
+    // diphenylphosphino (PPh2, from diphenylphosphine, PubChem CID 70017) contracted under a
+    // label of the user's own, bonded to a palladium and to a carbon as in a chelate
+    const doc = new Doc();
+    const p = doc.edit('b', () => {
+      const p = doc.addAtom(0, 0, 15, { label: 'Lp', group: 'P(c1ccccc1)c1ccccc1' });
+      doc.addBond(p.id, doc.addAtom(-15, 0, 46).id);
+      doc.addBond(p.id, doc.addAtom(15, 0).id);
+      return p.id;
+    });
+    expect(inPlaceSmiles(doc, doc.atoms.get(p)!)).toBe('P(c1ccccc1)c1ccccc1');
   });
 });

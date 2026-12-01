@@ -13,7 +13,7 @@ import { soundPlateDSplit } from '../design/dsplit';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
-import { attachRingFills, ringGeometry, ringsIn } from '../chem/ring-fill';
+import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
 import { Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, PARTIAL, PAPER, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
@@ -23,7 +23,7 @@ import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { addNicknames, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
-import { ringBonds, ringsThroughBond } from '../chem/aromatic';
+import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { DEG } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
@@ -939,10 +939,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
 
   const headOf = (v: string | null): Arrow['headStyle'] => (v === 'Full' ? 'full' : v === 'HalfLeft' ? 'halfLeft' : v === 'HalfRight' ? 'halfRight' : 'none');
 
-  /** The smallest ring holding all of these atoms. */
+  /**
+   * The smallest ring holding all of these atoms, of up to as many atoms as Fill Rings finds (a
+   * macrocycle too). Only rings through the first atom's bonds are looked at.
+   */
   const smallestRing = (atoms: number[]): number[] | null => {
     let best: number[] | null = null;
-    for (const r of ringsIn(doc, [])) if ((!best || r.length < best.length) && atoms.every((id) => r.includes(id))) best = r;
+    if (!atoms.length) return null;
+    for (const r of ringsAmong(doc, doc.adj.get(atoms[0]) ?? [], FILL_MAX_RING)) if ((!best || r.length < best.length) && atoms.every((id) => r.includes(id))) best = r;
     return best;
   };
 

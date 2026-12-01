@@ -7,7 +7,7 @@ import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
-import { NICKNAMES, labelGraph, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, labelGraph, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto } from './templates';
 import { ligandByAbbr } from './ligands';
 
@@ -340,11 +340,13 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
   const smi = labelSmiles(a, deg);
-  const g = smi ? labelGraph(a.label, deg) : null;
+  // (a contracted label is read by the group it keeps, as labelSmiles reads it, not by its text)
+  const g = smi ? atomLabelGraph(a, deg) : null;
   if (!smi || !g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy)) return null;
   const head = g.atoms[0];
   const sym = SYMBOLS[head.z];
-  if (!sym || !a.label.startsWith(sym) || a.label[sym.length] === 'H' || head.charge) return null;
+  if (!sym || head.charge) return null;
+  if (!a.group && (!a.label.startsWith(sym) || a.label[sym.length] === 'H')) return null;
   // a bond to a metal is a dative one, not counted against the atom's valence
   const outside = (doc.adj.get(a.id) ?? []).filter((bid) => {
     const b = doc.bonds.get(bid)!;

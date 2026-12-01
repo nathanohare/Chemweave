@@ -31,7 +31,7 @@ export function ringsIn(doc: Doc, bonds: Iterable<number>, maxSize = 8): number[
 }
 
 /** The largest ring Fill Rings looks for: macrocycles too (a crown ether, a porphyrin's inner ring). */
-const FILL_MAX_RING = 30;
+export const FILL_MAX_RING = 30;
 
 /** Is each atom of the ring bonded to the next, round to the first? */
 const closed = (doc: Doc, ring: number[]) => ring.length >= 3 && ring.every((id, i) => !!doc.bondBetween(id, ring[(i + 1) % ring.length]));
