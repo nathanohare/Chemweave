@@ -7,12 +7,32 @@ use std::time::Duration;
 /// The largest answer read (a web table or data file, not a download of anything else).
 const MAX_BYTES: usize = 50 * 1024 * 1024;
 
+/// An address as said in a message: without its query, fragment or user name and password, which
+/// can hold a key (`?key=...`) that must not be shown or written to a log.
+fn shown_url(url: &str) -> String {
+    let cut = url.find(['?', '#']).unwrap_or(url.len());
+    let url = &url[..cut];
+    match url.find("://") {
+        Some(i) => {
+            let rest = &url[i + 3..];
+            let host_end = rest.find('/').unwrap_or(rest.len());
+            match rest[..host_end].rfind('@') {
+                Some(at) => format!("{}{}", &url[..i + 3], &rest[at + 1..]),
+                None => url.to_string(),
+            }
+        }
+        None => url.to_string(),
+    }
+}
+
+/// `headers`: sent with the request (Zotero's API key goes in one, never in the address).
 #[tauri::command]
-pub async fn web_get(url: String) -> Result<tauri::ipc::Response, String> {
+pub async fn web_get(url: String, headers: Option<std::collections::HashMap<String, String>>) -> Result<tauri::ipc::Response, String> {
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
         return Err("Only http:// and https:// addresses can be read.".into());
     }
+    let shown = shown_url(&url);
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
@@ -23,20 +43,24 @@ pub async fn web_get(url: String) -> Result<tauri::ipc::Response, String> {
         .read_timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("Could not get ready to read the address: {e}"))?;
-    let res = client
-        .get(&url)
+    let mut req = client.get(&url);
+    for (k, v) in headers.unwrap_or_default() {
+        req = req.header(k, v);
+    }
+    // (reqwest's own message names the whole address, key and all: it is left out)
+    let res = req
         .send()
         .await
-        .map_err(|e| format!("Could not read {url}: {e}"))?;
+        .map_err(|e| format!("Could not read {shown}: {}", e.without_url()))?;
     if !res.status().is_success() {
-        return Err(format!("{url} answered with an error ({}).", res.status()));
+        return Err(format!("{shown} answered with an error ({}).", res.status()));
     }
     if res.content_length().is_some_and(|n| n as usize > MAX_BYTES) {
         return Err("The answer is larger than 50 MB.".into());
     }
     let bytes = read_capped(res, MAX_BYTES)
         .await
-        .map_err(|e| format!("Could not read {url}: {e}"))?
+        .map_err(|e| format!("Could not read {shown}: {}", e.without_url()))?
         .ok_or("The answer is larger than 50 MB.")?;
     Ok(tauri::ipc::Response::new(bytes))
 }
@@ -105,6 +129,14 @@ mod tests {
         assert!(got.is_none());
         // only a little more than the limit was taken (the socket buffers hold the rest)
         assert!(sent.load(Ordering::SeqCst) < 200_000_000, "{}", sent.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_message_never_shows_a_key_in_the_address() {
+        assert_eq!(shown_url("https://api.zotero.org/users/1/items?format=json&key=SECRET"), "https://api.zotero.org/users/1/items");
+        assert_eq!(shown_url("https://example.org/a#key=SECRET"), "https://example.org/a");
+        assert_eq!(shown_url("https://jdoe:SECRET@example.org/data.csv"), "https://example.org/data.csv");
+        assert_eq!(shown_url("https://example.org/a@b"), "https://example.org/a@b");
     }
 
     #[test]

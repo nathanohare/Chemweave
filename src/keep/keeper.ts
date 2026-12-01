@@ -29,6 +29,8 @@ export interface KeeperHost {
 const desktop = isTauri();
 /** How often the timer looks for work. */
 const TICK_MS = 2000;
+/** The "told" mark for a tab whose file has gone missing. */
+const MISSING = 'missing';
 /** How often files are checked for changes made elsewhere, and for lock files. */
 const DISK_MS = 5000;
 const LOCK_MS = 15000;
@@ -419,11 +421,19 @@ export class Keeper {
     const disk = await stampOf(t.ref);
     // this app wrote the file meanwhile (or is writing it): the stamp read may be from half way through
     if (this.isWriting(t) || (this.writes.get(t.id) ?? 0) !== writes) return;
-    if (!this.ws.tabs.includes(t) || sameStamp(disk, t.stamp)) return;
+    if (!this.ws.tabs.includes(t)) return;
+    if (sameStamp(disk, t.stamp)) {
+      // back as it was after being missing for a while (a sync putting it back): AutoSave goes on again
+      if (this.told.get(t.id) === MISSING) { this.told.delete(t.id); this.paused.delete(t.id); closeNotice(`disk-${t.id}`); }
+      return;
+    }
     if (!disk) {
-      if (t.ref.kind !== 'path') return;
-      // moved, renamed or deleted: said once; saving puts it back
-      t.stamp = null;
+      if (t.ref.kind !== 'path' || this.told.get(t.id) === MISSING) return;
+      // moved, renamed or deleted: said once; saving by hand puts it back. The tab keeps the file's
+      // stamp, so a file that comes back changed (a sync, a copy put back) is still noticed, and
+      // AutoSave waits meanwhile rather than writing a file in its place.
+      this.told.set(t.id, MISSING);
+      this.paused.add(t.id);
       notice(`disk-${t.id}`, `${t.name} isn’t there any more`, `${t.ref.path} was moved, renamed or deleted, or its drive is offline. Your work is still in this tab: Save recreates the file, or Save As saves it elsewhere.`, [
         { label: 'Save As…', run: () => void this.ws.saveAs(t), main: true },
         { label: 'OK', run: () => {} },
@@ -431,7 +441,7 @@ export class Keeper {
       return;
     }
     if (!t.dirty && this.prefs.changedOnDisk === 'reload') {
-      if (await this.reload(t)) this.host.flash(`${t.name} was changed outside Chemweave, so it has been reloaded.`, 6000);
+      if (await this.reload(t, true)) this.host.flash(`${t.name} was changed outside Chemweave, so it has been reloaded.`, 6000);
       return;
     }
     await this.changedOnDisk(t, disk);
@@ -449,16 +459,26 @@ export class Keeper {
       (t.dirty ? ' You also have unsaved changes. Reload discards them, Keep My Version overwrites theirs on the next save, and Open Their Version opens theirs in a new tab to compare.' : ' Reload shows their version; Keep My Version leaves the tab as it is.'), [
         { label: t.dirty ? 'Reload and Discard Mine' : 'Reload', run: () => void this.reload(t), main: !t.dirty },
         { label: 'Keep My Version', run: keepMine, main: t.dirty },
-        { label: 'Open Their Version', run: () => { keepMine(); void this.openDiskCopy(t); } },
+        // (AutoSave stays paused: their version is only opened beside, so the next save of this tab
+        // still asks before writing over it)
+        { label: 'Open Their Version', run: () => void this.openDiskCopy(t) },
       ]);
   }
 
-  /** Read the tab's file again, in place of what the tab has. */
-  async reload(t: Tab): Promise<boolean> {
-    const bytes = await readRef(t.ref);
+  /**
+   * Read the tab's file again, in place of what the tab has. `auto`: the app reloads by itself (the
+   * tab had no unsaved changes), so it gives up when the tab is changed meanwhile.
+   */
+  async reload(t: Tab, auto = false): Promise<boolean> {
+    const ref = t.ref;
+    // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
+    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && !(auto && t.dirty);
+    const bytes = await readRef(ref);
+    if (!still()) return false;
     if (!bytes) { this.host.flash(`Couldn’t read ${t.name} again.`); return false; }
-    const stamp = await stampOf(t.ref);
-    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref: t.ref, dirty: false, stamp, replace: t });
+    const stamp = await stampOf(ref);
+    if (!still()) return false;
+    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still });
     return !!n;
   }
 

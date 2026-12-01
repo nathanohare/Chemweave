@@ -8,7 +8,7 @@ import { duplicateFinder, type Reference } from '../document/references';
 import {
   applyRefList, collectionAndInside, collectionsOf, newId, parseTags, tagsOf, type LibraryData, type LibReference,
 } from '../library/library';
-import type { Library } from '../library/library-store';
+import { pdfFileName, type Library } from '../library/library-store';
 import { applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
 import type { HolderPanelContext, RefHolder } from './references-dialog';
 import { ask } from './ask';
@@ -229,7 +229,8 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     if (!r) { ctx.flash('Click a reference in your library first.'); return; }
     const f = await host.pickPdf();
     if (!f) return;
-    const name = `${r.id}.pdf`;
+    // (a plain file name made from the id: an id from a shared library file can hold ../ or a drive)
+    const name = pdfFileName(r.id);
     try {
       await lib.place.writeFile(name, f.bytes);
     } catch (e) {

@@ -881,13 +881,21 @@ export class Workspace {
   /**
    * Open a copy (a recovery copy, an earlier version, the file as changed on disk) in a tab that
    * takes the given name and file, unsaved if `dirty`. `file` is the copy's own name, which says
-   * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking.
+   * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking;
+   * when that tab was closed while the copy was read, or `still` says no, the copy is not kept.
    */
-  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab }): Promise<Tab | null> {
+  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab; still?: () => boolean }): Promise<Tab | null> {
     const before = this.active;
+    if (as.replace && !this.tabs.includes(as.replace)) return null;
     if (!(await this.openBytes(bytes, as.name, { kind: 'none' }, file))) return null;
     const t = this.active;
     if (t === before) return null;
+    // (reading took a while: the tab it was to replace is gone, or changed so that it mustn't be replaced)
+    if (as.replace && (!this.tabs.includes(as.replace) || (as.still && !as.still()))) {
+      this.drop(t);
+      if (this.tabs.includes(before)) this.activate(before);
+      return null;
+    }
     // a damaged drawing opened anyway is a new drawing, never its file: Save doesn't write over the original
     // (reloading a file that has been damaged since, say)
     const own = !this.notTheFile;

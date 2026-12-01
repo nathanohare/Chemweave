@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+//
+// Outside review, high-severity file bugs (group "files"): a file changed or missing on disk while
+// it is open. Open Their Version must not let AutoSave write over their version; a file missing
+// for a moment must still be checked when it comes back; an automatic reload must not throw away
+// edits made, or reopen a tab closed, while the file was being read.
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () => { throw new Error('no desktop'); } }));
+// the file on disk, as the tests set it; reading it can be held up to change the tab meanwhile
+const disk = vi.hoisted(() => ({
+  stamp: { modified: 1, size: 10 } as { modified: number; size: number } | null,
+  onRead: null as null | (() => void),
+}));
+vi.mock('../src/io/files', async (orig) => ({
+  ...(await orig<typeof import('../src/io/files')>()),
+  stampOf: async () => disk.stamp,
+  readRef: async () => { disk.onRead?.(); return new TextEncoder().encode('their version'); },
+}));
+
+import { Keeper } from '../src/keep/keeper';
+import { memoryStore } from '../src/keep/store';
+import { DEFAULT_KEEP, type KeepPrefs } from '../src/keep/prefs';
+import { hasNotice } from '../src/ui/keep-ui';
+import { Doc } from '../src/model';
+import { Workspace, type WorkspaceHooks, type Tab } from '../src/workspace';
+
+function tabOf(over: Partial<Tab> = {}): Tab {
+  return { id: 1, name: 'a.cdxml', ref: { kind: 'path', path: '/w/a.cdxml' }, stamp: { modified: 1, size: 10 }, dirty: false, mode: 'drawing', ...over } as unknown as Tab;
+}
+
+function keeperWith(tab: Tab, prefs: Partial<KeepPrefs> = {}) {
+  const tabs = [tab];
+  const opened: unknown[] = [];
+  const ws = {
+    tabs, fileTabs: tabs, token: () => 1, canAutoSave: () => true,
+    openAs: async (_b: Uint8Array, _f: string, as: unknown) => { opened.push(as); return {} as Tab; },
+  } as unknown as Workspace;
+  const p = { ...DEFAULT_KEEP, recoveryMinutes: 0, ...prefs };
+  const keeper = new Keeper({ ws, prefs: () => p, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
+  return { keeper, tabs, opened };
+}
+
+const priv = (k: Keeper) => k as unknown as { checkDisk(t: Tab): Promise<void>; changedOnDisk(t: Tab, d: { modified: number; size: number }): Promise<void> };
+
+const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.keep-notice button')].find((b) => b.textContent === label)!;
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+  disk.stamp = { modified: 1, size: 10 };
+  disk.onRead = null;
+});
+
+describe('Open Their Version', () => {
+  it('leaves AutoSave paused and the tab’s stamp as it was, so their version is not written over', async () => {
+    const tab = tabOf({ dirty: true });
+    const { keeper, opened } = keeperWith(tab);
+    await priv(keeper).changedOnDisk(tab, { modified: 5, size: 20 });
+    expect(keeper.isPaused(tab)).toBe(true);
+    button('Open Their Version').click();
+    await new Promise((r) => setTimeout(r, 0));
+    // their version opened beside
+    expect(opened).toHaveLength(1);
+    expect(keeper.isPaused(tab)).toBe(true);
+    expect(tab.stamp).toEqual({ modified: 1, size: 10 });
+  });
+});
+
+describe('a file missing for a while', () => {
+  it('pauses AutoSave, keeps the stamp, and notices the file coming back changed', async () => {
+    const tab = tabOf({ dirty: true });
+    const { keeper } = keeperWith(tab);
+    disk.stamp = null;
+    await priv(keeper).checkDisk(tab);
+    expect(hasNotice('disk-1')).toBe(true);
+    expect(tab.stamp).toEqual({ modified: 1, size: 10 });
+    expect(keeper.isPaused(tab)).toBe(true);
+    // it comes back changed (a sync bringing in someone else's version): asked about, still paused
+    disk.stamp = { modified: 9, size: 30 };
+    await priv(keeper).checkDisk(tab);
+    expect(document.querySelector('.keep-notice strong')!.textContent).toBe('a.cdxml changed on disk');
+    expect(keeper.isPaused(tab)).toBe(true);
+  });
+
+  it('goes back to AutoSave when the file comes back as it was', async () => {
+    const tab = tabOf({ dirty: true });
+    const { keeper } = keeperWith(tab);
+    disk.stamp = null;
+    await priv(keeper).checkDisk(tab);
+    disk.stamp = { modified: 1, size: 10 };
+    await priv(keeper).checkDisk(tab);
+    expect(keeper.isPaused(tab)).toBe(false);
+    expect(hasNotice('disk-1')).toBe(false);
+  });
+});
+
+describe('an automatic reload', () => {
+  it('gives up when the tab is edited while the file is read', async () => {
+    const tab = tabOf();
+    const { keeper, opened } = keeperWith(tab, { changedOnDisk: 'reload' });
+    disk.stamp = { modified: 5, size: 20 };
+    disk.onRead = () => { tab.dirty = true; };
+    await priv(keeper).checkDisk(tab);
+    expect(opened).toEqual([]);
+  });
+
+  it('doesn’t reopen a tab closed while the file is read', async () => {
+    const tab = tabOf();
+    const { keeper, tabs, opened } = keeperWith(tab, { changedOnDisk: 'reload' });
+    disk.stamp = { modified: 5, size: 20 };
+    disk.onRead = () => { tabs.splice(0, 1); };
+    await priv(keeper).checkDisk(tab);
+    expect(opened).toEqual([]);
+  });
+
+  it('a copy meant to replace a tab closed meanwhile opens no tab', async () => {
+    const hooks: WorkspaceHooks = {
+      leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {},
+      pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+      measure: (t: string, s: number) => t.length * s * 0.5,
+      sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
+      documents: { read: async () => { throw new Error('no documents here'); }, write: async () => new Uint8Array() },
+    };
+    const ws = new Workspace(new Doc(), hooks);
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const d = new Doc();
+    d.bulk(() => { d.addAtom(0, 0, 6); });
+    const bytes = new TextEncoder().encode(writeCdxml(d, { name: 'b.cdxml', textMeasure: hooks.measure }));
+    await ws.openBytes(bytes, 'b.cdxml', { kind: 'none' });
+    const old = ws.active;
+    ws.newDrawing();
+    await ws.close(old);
+    const count = ws.tabs.length;
+    const t = await ws.openAs(bytes, 'b.cdxml', { name: 'b.cdxml', ref: { kind: 'path', path: '/w/b.cdxml' }, dirty: false, stamp: null, replace: old });
+    expect(t).toBeNull();
+    expect(ws.tabs.length).toBe(count);
+    // and one the caller says must no longer be replaced (edited meanwhile) is not replaced
+    await ws.openBytes(bytes, 'b.cdxml', { kind: 'none' });
+    const live = ws.active;
+    const n = ws.tabs.length;
+    const u = await ws.openAs(bytes, 'b.cdxml', { name: 'b.cdxml', ref: { kind: 'path', path: '/w/b.cdxml' }, dirty: false, stamp: null, replace: live, still: () => false });
+    expect(u).toBeNull();
+    expect(ws.tabs.includes(live)).toBe(true);
+    expect(ws.tabs.length).toBe(n);
+  });
+});

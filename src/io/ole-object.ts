@@ -4,7 +4,7 @@
 // in the file's own program when the object is double-clicked). Written from Microsoft's
 // published descriptions ([MS-CFB], [MS-OLEDS]) and the Office Open XML standard.
 
-import { cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
+import { cfbAllStreams, cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
 import { isCdx } from './cdx';
 import { dataUrl, fromDataUrl } from '../render/images';
 import type { Embedded } from '../document/document';
@@ -77,8 +77,8 @@ export function chemdrawCdx(bin: Uint8Array): Uint8Array | null {
   try {
     if (isCdx(bin)) return bin;
     if (!isCfb(bin)) return null;
-    const streams = cfbStreams(bin);
-    return [...streams.values()].find(isCdx) ?? streams.get('CONTENTS') ?? null;
+    // (a CDX stream wherever it is kept; otherwise the top folder's CONTENTS)
+    return [...cfbAllStreams(bin).values()].find(isCdx) ?? cfbStreams(bin).get('CONTENTS') ?? null;
   } catch {
     return null;
   }

@@ -11,7 +11,7 @@ import { addMolfile, writeMolFile } from './chem-formats';
 import { Workbook, Sheet } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
 import { keyOf, fixSheetName } from '../sheet/refs';
-import { isError, CellError } from '../sheet/values';
+import { isError, CellError, readTyped } from '../sheet/values';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
@@ -221,7 +221,7 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle, drawn
       const byName = new Map(rec.data);
       for (const f of fields) {
         const v = byName.get(f);
-        if (v !== undefined && v !== '') s.setInput(r, c, v.includes('\n') ? v : v.trim());
+        if (v !== undefined && v !== '') s.setInput(r, c, sdfInput(v.includes('\n') ? v : v.trim()));
         c++;
       }
     });
@@ -229,6 +229,21 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle, drawn
   });
   const warnings = failed ? [`${failed} structure${failed > 1 ? 's' : ''} could not be read.`] : [];
   return { book: wb, warnings };
+}
+
+/**
+ * An SD data item as a cell's typing: the item exactly as written. A plain number stays a number
+ * (for sorting and formulas) when it is written the way the number is, as is a plain percentage
+ * (85%); anything else the sheet would read differently (a formula, a date, 1.50, 00123, TRUE) is
+ * kept as text.
+ */
+function sdfInput(v: string): string {
+  const t = readTyped(v);
+  if (t.formula === undefined && t.value === v && v[0] !== "'") return v;
+  if (typeof t.value === 'number' && !t.format && String(t.value) === v) return v;
+  // a plain percentage (85%, 12.5%) shows again just as written, so it can stay a number too
+  if (typeof t.value === 'number' && /^-?(?:0|[1-9]\d*)(?:\.\d+)?%$/.test(v)) return v;
+  return `'${v}`;
 }
 
 /** A molfile (V2000 or V3000) drawn in a style, through the same reader as File > Open (null when it can't be read). */
@@ -252,6 +267,17 @@ function structureColumn(s: Sheet): number {
   return best;
 }
 
+/**
+ * A cell as an SD data item: as it shows, except a number typed in a cell with no number format of
+ * its own, which is written in full (General shows 1.23456789012345 as 1.23456789).
+ */
+function sdfItemText(s: Sheet, r: number, c: number): string {
+  const input = s.cell(r, c)?.input;
+  const v = s.values.get(keyOf(r, c));
+  if (input && !input.startsWith('=') && typeof v === 'number' && !s.styleAt(r, c)?.numFmt) return String(v);
+  return cellText(s, r, c);
+}
+
 /** Marks the title column's entry among a record's data items. */
 const TITLE = Symbol('title');
 
@@ -265,7 +291,11 @@ export function sdfText(s: Sheet, style: DocStyle): string {
   while (first <= s.lastRow && !s.cell(first, col)?.structure) first++;
   let headRow = first - 1;
   const hasText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) return true; return false; };
-  while (headRow >= 0 && !hasText(headRow)) headRow--;
+  // frozen header rows (as an SD file opens) are the header, whatever is under them: a first
+  // record with no atoms has no structure, and must not be taken for the header
+  const frozen = s.frozen.rows;
+  if (frozen > 0 && frozen - 1 < first && hasText(frozen - 1)) headRow = frozen - 1;
+  else while (headRow >= 0 && !hasText(headRow)) headRow--;
   const names: [number, string][] = [];
   for (let c = 0; c <= s.lastCol; c++) {
     if (c === col) continue;
@@ -275,10 +305,11 @@ export function sdfText(s: Sheet, style: DocStyle): string {
   const titleCol = names.find(([, h]) => /^(name|compound|title)$/i.test(h))?.[0];
   const out: string[] = [];
   const last = Math.max(s.lastRow, s.lastDataRow);
-  for (let r = first; r <= last; r++) {
+  // (from under the header: records with no structure above the first drawn one are records too)
+  for (let r = headRow + 1; r <= last; r++) {
     const st = s.cell(r, col)?.structure;
     // (the title column's text is the record's title, not a data item; another column of the same header is one)
-    const data = names.map(([c, h]) => [c === titleCol ? TITLE : h, cellText(s, r, c)] as const).filter(([, v]) => v !== '');
+    const data = names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([, v]) => v !== '');
     if (!st && !data.length) continue;
     // a record read from an SD file goes back as it was while its drawing is unchanged; any other
     // is written as a file molfile (labels kept as aliases, abbreviations as superatom groups)
