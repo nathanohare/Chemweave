@@ -565,3 +565,205 @@ describe('Values from files and cells that are out of range', () => {
     expect(isCard({ cid: 2244, name: 'aspirin', fields: { Formula: ['C9H8O4'] } })).toBe(false);
   });
 });
+
+import { regression, anovaTwoNoRep, anovaTwoRep, randomNumbers, type ToolOutput } from '../src/sheet/analysis-tools';
+
+describe('Analysis tools', () => {
+  const find = (out: ToolOutput | string, label: string, col: number): unknown => {
+    if (typeof out === 'string') throw new Error(out);
+    return out.cells.find((r) => r[0] === label)?.[col];
+  };
+
+  it('Regression counts the degrees of freedom of the columns it kept when one is a combination of the others', () => {
+    // x2 = 2 x1: one column is dropped, so the regression has 1 degree of freedom, the residual 6 - 2 = 4, the total 5
+    const y = [2.1, 3.9, 6.2, 7.8, 10.1, 12.2];
+    const x1 = [1, 2, 3, 4, 5, 6];
+    const out = regression(y, [x1, x1.map((v) => 2 * v)], {});
+    expect(find(out, 'Regression', 1)).toBe(1);
+    expect(find(out, 'Residual', 1)).toBe(4);
+    expect(find(out, 'Total', 1)).toBe(5);
+  });
+
+  it('Two-factor ANOVA never gives a negative sum of squares for the error on additive data', () => {
+    let worst = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      const a = [0.1 * seed, 0.37 * seed, 0.73 / seed, 1.1], b = [0.3, 0.7 * seed, 0.01 * seed];
+      const block = a.map((x) => b.map((y) => x + y));
+      const out = anovaTwoNoRep(block, ['1', '2', '3', '4'], ['A', 'B', 'C'], 0.05);
+      worst = Math.min(worst, find(out, 'Error', 2) as number);
+    }
+    expect(worst).toBe(0);
+    const reps = [[null, 'x', 'y']];
+    for (let s = 0; s < 3; s++) for (let r = 0; r < 2; r++) reps.push([r ? null : `S${s}`, 0.1 * (s + 1) + 0.3 + 0.01 * r, 0.1 * (s + 1) + 0.7 + 0.01 * r] as never);
+    const two = anovaTwoRep(reps as never, 2, 0.05);
+    expect(find(two, 'Interaction', 1) as number).toBeGreaterThanOrEqual(0);
+  });
+
+  it('Random Number Generation finishes patterned series that float precision cannot step, and turns away NaN settings and endless binomials', () => {
+    const t = Date.now();
+    const got = randomNumbers({ kind: 'patterned', from: 1e16, to: 1e16 + 4, step: 1, repeatEach: 1, repeatSeq: 1 }, 1, 1, Math.random);
+    expect(typeof got === 'string' || got.cells.length <= 5).toBe(true);
+    expect(Date.now() - t).toBeLessThan(2000);
+    expect(typeof randomNumbers({ kind: 'binomial', p: 0.5, trials: 1e12 }, 1, 100, Math.random)).toBe('string');
+    expect(typeof randomNumbers({ kind: 'discrete', values: [1, 2], probs: [NaN, NaN] }, 1, 5, Math.random)).toBe('string');
+    expect(typeof randomNumbers({ kind: 'uniform', from: NaN, to: 3 }, 1, 5, Math.random)).toBe('string');
+    expect(typeof randomNumbers({ kind: 'normal', mean: NaN, sd: 1 }, 1, 5, Math.random)).toBe('string');
+  });
+});
+
+describe('F distribution functions', () => {
+  it('F.TEST does not round the tail to 0 for a huge variance ratio', () => {
+    const p = calcOne('=F.TEST(A1:A4,B1:B4)', { A1: '1', A2: '1000', A3: '2000', A4: '5000', B1: '1', B2: '1.0001', B3: '1.0002', B4: '1.0003' });
+    expect(p as number).toBeGreaterThan(0);
+    expect(p as number).toBeLessThan(1e-6);
+  });
+
+  it('F.INV gives a positive answer for a tiny probability, and F.INV(0.05,10,5) is the reciprocal of the upper 5% point of F(5,10)', () => {
+    // upper 5% point of F with 5 and 10 degrees of freedom is 3.326 (standard F tables), so F.INV(0.05,10,5) = 1/3.326 = 0.3007
+    expect(calcOne('=F.INV(0.05,10,5)') as number).toBeCloseTo(0.3007, 3);
+    // a tiny probability is given back by F.DIST at the answer
+    expect((calcOne('=F.DIST(F.INV(1E-12,5,5),5,5,TRUE)') as number) / 1e-12).toBeCloseTo(1, 4);
+    expect(calcOne('=F.INV(0.95,5,10)') as number).toBeCloseTo(3.326, 3);
+  });
+});
+
+function calcOne(formula: string, cells: Record<string, string> = {}) {
+  const wb = new Workbook(['Sheet1']);
+  const s = wb.sheets[0];
+  wb.edit('t', () => {
+    for (const [ref, v] of Object.entries(cells)) s.setInput(Number(ref.slice(1)) - 1, ref.charCodeAt(0) - 65, v);
+    s.setInput(0, 5, formula);
+  });
+  return s.value(0, 5);
+}
+
+import { boxStats } from '../src/sheet/chart-stats';
+import { sparkLimits } from '../src/sheet/sparklines';
+
+describe('Box and sparkline limits', () => {
+  it('a box plot whisker does not end inside the box, and tiny values are not all taken as equal', () => {
+    // QUARTILE.EXC of [0,0,0,0,0,100] is q1 = 0, q3 = 25: the 100 is an outlier, and the upper whisker has nothing to reach
+    const b = boxStats([0, 0, 0, 0, 0, 100])!;
+    expect(b.q3).toBe(25);
+    expect(b.hi).toBe(25);
+    expect(b.outliers).toEqual([100]);
+    // values around 1e-9 (nanomolar): 1e-9 spread, an outlier at 1e-3 is an outlier
+    const nano = boxStats([1e-9, 2e-9, 3e-9, 4e-9, 5e-9, 1e-3])!;
+    expect(nano.outliers).toEqual([1e-3]);
+  });
+
+  it('a one-sided custom sparkline limit with no numbers gives no limits, and Minimum above Maximum is put right', () => {
+    const g = { kind: 'line' } as never;
+    expect(sparkLimits(g, [], { min: 0 })).toBeUndefined();
+    expect(sparkLimits(g, [1, 2], { min: 5, max: 3 })).toEqual({ min: 3, max: 5 });
+  });
+});
+
+import { renameInFormula } from '../src/sheet/names';
+
+describe('Text formats and renamed names', () => {
+  it('the @ format puts text in as it is, even with $ in it', () => {
+    expect(formatValue('a$&b$$c', '@').text).toBe('a$&b$$c');
+    expect(formatValue('x$&', '"Lot "@').text).toBe('Lot x$&');
+  });
+
+  it('renaming a name leaves a built-in function of the same spelling alone, unless the name is a LAMBDA', () => {
+    expect(renameInFormula('=SUM(A1)+SUM', 'SUM', 'Total', false)).toBe('=SUM(A1)+Total');
+    expect(renameInFormula('=SUM(2,3)+SUM', 'SUM', 'Total')).toBe('=Total(2,3)+Total');
+  });
+});
+
+describe('Dates', () => {
+  it('ISOWEEKNUM of 1 January 1900 is week 52 (of 1899), not 0', () => {
+    // Excel counts serial 1 (1 January 1900) as a Sunday, so it ends a week that belongs to the year before
+    expect(calcOne('=ISOWEEKNUM(DATE(1900,1,1))')).toBe(52);
+    expect(calcOne('=ISOWEEKNUM(DATE(2021,1,3))')).toBe(53); // ISO 8601: Sunday 3 January 2021 is in week 53 of 2020
+  });
+});
+
+import { adjustFormula } from '../src/sheet/formula';
+
+describe('Inserting rows near the end of the sheet', () => {
+  it('stops a whole-column range at the last row and turns a cell pushed off into #REF!', () => {
+    expect(adjustFormula('=SUM(A1:A1048576)', 'Sheet1', { sheet: 'Sheet1', axis: 'row', at: 0, count: 1 })).toBe('=SUM(A2:A1048576)');
+    expect(adjustFormula('=A1048576', 'Sheet1', { sheet: 'Sheet1', axis: 'row', at: 0, count: 1 })).toBe('=#REF!');
+  });
+});
+
+describe('LET names and defined names', () => {
+  it('a LET name hides a defined name of the same spelling when a reference is wanted (ROW)', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheets[0];
+    wb.edit('t', () => {
+      wb.setNames([{ name: 'x', formula: '=Sheet1!$A$7' }]);
+      s.setInput(0, 3, '=LET(x,B3:B4,ROW(x))');
+    });
+    expect(s.value(0, 3)).toBe(3);
+  });
+});
+
+import { readWithUnit } from '../src/sheet/units';
+
+describe('Typed units', () => {
+  it('1H and 13C stay text, while 1 h, 3h, 5 C and -78 °C are numbers with a unit', () => {
+    expect(readWithUnit('1H')).toBeNull();
+    expect(readWithUnit('13C')).toBeNull();
+    expect(readWithUnit('3h')?.value).toBe(3);
+    expect(readWithUnit('1 h')?.value).toBe(1);
+    expect(readWithUnit('5 C')?.value).toBe(5);
+    expect(readWithUnit('-78 °C')?.value).toBe(-78);
+    expect(readWithUnit('-78°C')?.value).toBe(-78);
+    expect(readWithUnit('-78C')?.value).toBe(-78);
+  });
+});
+
+import { chemPieces } from '../src/sheet/cell-text';
+
+describe('Chemistry look in a cell', () => {
+  it('does not lower the 2 of SN2 or the numbers of PC12, but still lowers those of CH2Cl2', () => {
+    expect(chemPieces('SN2').every((p) => p.pos === 'base')).toBe(true);
+    expect(chemPieces('PC12').every((p) => p.pos === 'base')).toBe(true);
+    expect(chemPieces('CH2Cl2').some((p) => p.pos === 'sub')).toBe(true);
+  });
+});
+
+import { tableCellLook } from '../src/sheet/table-styles';
+
+describe('Dark table styles', () => {
+  it('give body cells a dark fill for their white text when banded rows are off', () => {
+    const t = { ...newTable({ r1: 0, c1: 0, r2: 4, c2: 2 }, [], 'TableStyleDark1'), bandRows: false };
+    const look = tableCellLook(t, 2, 1)!;
+    expect(look.color).toBe('#ffffff');
+    expect(look.fill).toBeTruthy();
+    expect(look.fill).not.toBe('#ffffff');
+  });
+});
+
+describe('Analysis output on another existing worksheet', () => {
+  it('brings that worksheet to the front before selecting the results', async () => {
+    const wb = new Workbook(['Sheet1', 'Sheet2']);
+    wb.edit('fill', () => { for (let r = 0; r < 4; r++) wb.sheets[0].setInput(r, 0, String(r + 1)); });
+    wb.build(() => {});
+    const state = { cur: 0 };
+    const goes: number[] = [];
+    const view = {
+      wb, get sheet() { return wb.sheets[state.cur]; },
+      get sel() { return { range: { r1: 0, c1: 0, r2: 0, c2: 0 }, active: { r: 0, c: 0 } }; },
+      commitEdit() {}, goSheet(i: number) { state.cur = i; goes.push(i); }, select() {}, refresh() {}, focus() {}, place: () => undefined,
+    };
+    HTMLDialogElement.prototype.show ||= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close ||= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+    const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), flash() {} });
+    (ui as unknown as { openTool(t: string): void }).openTool('Descriptive Statistics');
+    const d = [...document.querySelectorAll('dialog.tool-window')].pop() as HTMLDialogElement;
+    const boxes = [...d.querySelectorAll<HTMLInputElement>('input.ref-box')];
+    boxes[0].value = 'Sheet1!$A$1:$A$4';
+    boxes[1].value = 'Sheet2!$A$1';
+    boxes[1].dispatchEvent(new Event('input')); // typing there picks "Output Range"
+    expect(wb.sheets.length).toBe(2);
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(wb.sheets[1].cell(0, 0)).toBeDefined();
+    expect(goes).toEqual([1]);
+  });
+});

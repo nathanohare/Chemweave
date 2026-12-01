@@ -349,7 +349,7 @@ export class SheetFormulas {
       wb.setNames(next);
       // only the formulas that mean this name: a workbook name and a sheet's own name of the same
       // spelling are two names, and a formula follows the one it resolves to
-      for (const { from, to, was } of renames) wb.rewriteAllFormulas((f, home) => (resolveName(before, from, wb.sheetNamed(home)) === was ? renameInFormula(f, from, to) : f));
+      for (const { from, to, was } of renames) wb.rewriteAllFormulas((f, home) => (resolveName(before, from, wb.sheetNamed(home)) === was ? renameInFormula(f, from, to, /^=?\s*LAMBDA\s*\(/i.test(was.formula)) : f));
     }, v.place());
     v.refresh();
   }

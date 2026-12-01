@@ -748,13 +748,18 @@ function refOf(n: Node, host: EvalHost): RefToken | CellError {
   if (n.t === 'fn' && n.name === 'OFFSET') return offsetRef(n.args, host);
   if (n.t === 'err') return new CellError(n.v);
   if (n.t === 'name') {
+    // a LET or LAMBDA name comes first: it hides a defined name of the same spelling, as it does when the formula is worked out
+    const key = n.v.toUpperCase();
+    if (host.vars?.has(key)) {
+      const v = host.vars.get(key);
+      if (isBlock(v as Arg) && (v as Block).at) {
+        const b = v as Block;
+        return blockRef(b.sheet, b.at!.r, b.at!.c, b.at!.r + b.h - 1, b.at!.c + b.w - 1);
+      }
+      return ERR.value('A cell reference is needed here');
+    }
     const r = host.nameRef?.(n.v);
     if (r) return r;
-    const v = host.vars?.get(n.v.toUpperCase());
-    if (isBlock(v as Arg) && (v as Block).at) {
-      const b = v as Block;
-      return blockRef(b.sheet, b.at!.r, b.at!.c, b.at!.r + b.h - 1, b.at!.c + b.w - 1);
-    }
   }
   return ERR.value('A cell reference is needed here');
 }

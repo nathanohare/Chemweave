@@ -593,7 +593,7 @@ export class SheetAnalysis {
         if (c) sheet.setCharts([...sheet.charts, c]);
       }
     }, v.place());
-    if ('newSheet' in target) v.goSheet(wb.sheets.indexOf(sheet!));
+    if ('newSheet' in target || sheet! !== v.sheet) v.goSheet(wb.sheets.indexOf(sheet!));
     v.select({ r1: at!.row, c1: at!.col, r2: at!.row + r.cells.length - 1, c2: at!.col + Math.max(0, (r.cells[0]?.length ?? 1) - 1) });
     v.refresh();
   }

@@ -263,7 +263,7 @@ export function formatValue(v: Value, code?: string): Shown {
     const secs = parseSections(fmt);
     const textSec = secs.length >= 4 ? secs[3] : secs.find((s) => s.parts.some((p) => p.k === 'code' && p.s.includes('@')));
     if (!textSec) return { text: v, align: 'left' };
-    const text = textSec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? v : p.s.replace(/@/g, v))).join('');
+    const text = textSec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? v : p.s.replace(/@/g, () => v))).join('');
     return { text, color: textSec.color, align: 'left' };
   }
   if (!fmt) return { text: generalNumber(v), align: 'right' };

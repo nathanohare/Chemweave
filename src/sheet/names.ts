@@ -68,14 +68,14 @@ export function refersTo(sheet: string, r: Range): string {
   return `=${quoteSheet(sheet)}!${a === b ? a : `${a}:${b}`}`;
 }
 
-/** A formula with a name changed (renaming in the Name Manager): LAMBDA names called as functions too. */
-export function renameInFormula(formula: string, from: string, to: string): string {
+/** A formula with a name changed (renaming in the Name Manager): LAMBDA names called as functions too (`calls`; off for a name that isn't a LAMBDA, so a built-in function of the same spelling keeps its name). */
+export function renameInFormula(formula: string, from: string, to: string, calls = true): string {
   let toks;
   try { toks = tokenize(formula.startsWith('=') ? formula.slice(1) : formula); } catch { return formula; }
   const low = from.toLowerCase();
   let changed = false;
   const out = toks.map((t) => {
-    if ((t.t === 'name' || t.t === 'fn') && t.v.toLowerCase() === low) { changed = true; return to; }
+    if ((t.t === 'name' || (calls && t.t === 'fn')) && t.v.toLowerCase() === low) { changed = true; return to; }
     return t.t === 'ref' ? untokenize([t]) : t.s;
   });
   return changed ? (formula.startsWith('=') ? '=' : '') + out.join('') : formula;

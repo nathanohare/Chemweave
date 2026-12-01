@@ -663,7 +663,7 @@ export class SheetQueries {
       else {
         const text = a.cell.trim();
         const bang = text.lastIndexOf('!');
-        const sheet = bang >= 0 ? wb.sheetNamed(text.slice(0, bang).replace(/^'(.*)'$/, '$1')) : s;
+        const sheet = bang >= 0 ? wb.sheetNamed(text.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'")) : s;
         const refText = text.slice(bang + 1);
         const block = parseRange(refText);
         const ref = parseCellRef(refText) ?? (block ? { row: block.r1, col: block.c1 } : null);

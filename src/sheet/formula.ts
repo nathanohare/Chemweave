@@ -449,11 +449,17 @@ export function adjustRef(r: RefToken, home: string, ch: SheetChange): RefToken 
   // a block typed backwards (A10:A5) is the same block put in order
   if (r.b && pos(r.a) > pos(r.b)) r = { ...r, a: set(r.a, pos(r.b)), b: set(r.b, pos(r.a)) };
   if (ch.count > 0) {
+    // (as Excel does: a cell pushed off the sheet's last row or column becomes #REF!, and a block's far end stops at the edge)
+    const limit = (ch.axis === 'row' ? MAX_ROWS : MAX_COLS) - 1;
     const shift = (c: CellRef) => (pos(c) >= ch.at ? set(c, pos(c) + ch.count) : c);
-    if (r.kind === 'cell') return { ...r, a: shift(r.a) };
+    if (r.kind === 'cell') {
+      const a = shift(r.a);
+      return pos(a) > limit ? { ...r, broken: true } : { ...r, a };
+    }
     // a block grows when rows go in below its first row
-    const a = r.a, b = r.b!;
-    return { ...r, a: shift(a), b: pos(b) >= ch.at ? set(b, pos(b) + ch.count) : b };
+    const a = shift(r.a), b = r.b!;
+    if (pos(a) > limit) return { ...r, broken: true };
+    return { ...r, a, b: pos(b) >= ch.at ? set(b, Math.min(limit, pos(b) + ch.count)) : b };
   }
   const n = -ch.count, end = ch.at + n - 1;
   if (r.kind === 'cell') {

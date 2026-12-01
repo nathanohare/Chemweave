@@ -72,8 +72,9 @@ const F_TEST: FnDef = {
     const v = (xs: number[]) => { const m = xs.reduce((s, x) => s + x, 0) / xs.length; return xs.reduce((s, x) => s + (x - m) ** 2, 0) / (xs.length - 1); };
     const va = v(a), vb = v(b);
     if (va === 0 || vb === 0) return ERR.div0('A variance is 0');
-    const F = va / vb, p = fCdf(F, a.length - 1, b.length - 1);
-    return 2 * Math.min(p, 1 - p);
+    // (each tail worked out on its own: 1 minus the lower tail is 0 once F is large)
+    const F = va / vb, d1 = a.length - 1, d2 = b.length - 1;
+    return 2 * Math.min(fCdf(F, d1, d2), fTail(F, d1, d2));
   },
 };
 
@@ -168,7 +169,9 @@ export const ANALYSIS_FUNCTIONS: Record<string, FnDef> = {
       const d = dfs(n);
       if (isError(d)) return d;
       if (n[0] < 0 || n[0] >= 1) return ERR.num('The chance must be at least 0, and below 1');
-      return n[0] === 0 ? 0 : fInvTail(1 - n[0], d[0], d[1]);
+      if (n[0] === 0) return 0;
+      // (a small chance from the other tail of the reversed ratio, which 1 − p can't give: it is 1 below 1e-16)
+      return n[0] < 0.5 ? 1 / fInvTail(n[0], d[1], d[0]) : fInvTail(1 - n[0], d[0], d[1]);
     },
   },
   'F.INV.RT': F_INV_RT,
