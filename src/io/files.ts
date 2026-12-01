@@ -5,6 +5,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { FileStamp } from '../keep/recovery';
 import { wellFormed } from './xml';
+import { baseName } from './path-name';
 
 /** Where a drawing lives, so Save can write back to it. */
 export type FileRef =
@@ -107,14 +108,7 @@ export function pickFilePath(filters: { name: string; extensions: string[] }[]):
   return pickPath(filters);
 }
 
-/**
- * File name without folders. A Windows path (a drive letter or \\server, or any path on Windows) breaks
- * at either slash; on Mac and Linux only / separates, and a backslash is part of a file's name.
- */
-export function baseName(path: string): string {
-  const windows = /^[A-Za-z]:|^\\\\/.test(path) || (typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent));
-  return path.split(windows ? /[\\/]/ : '/').pop() || path;
-}
+export { baseName };
 
 /** Same name with a different extension: "Scheme 1.cdxml" → "Scheme 1.mol". */
 export function withExtension(name: string, ext: string): string {
