@@ -16,6 +16,7 @@ import { MAX_SPIN, passwordOpens, passwordOpensAsync, spinAllowed, wordHash, wor
 import { combineDocuments, compareDocuments } from '../src/document/compare';
 import { COVER_END_MARK, COVER_MARK, removeCover } from '../src/document/quick-parts';
 import { pastedObjects } from '../src/document/document';
+import { useSiValue } from '../src/si/manuscript';
 import { findAll } from '../src/document/find';
 import { trackFormatting, trackFormattingIn } from '../src/document/revisions';
 import * as rt from '../src/richtext';
@@ -436,5 +437,23 @@ describe('tracked formatting of many places at once (Replace All with a look)', 
     expect(hits).toHaveLength(3000);
     expect(got.filter((r) => r.fmt).length).toBeGreaterThan(0);
     expect(Date.now() - t0).toBeLessThan(1500);
+  });
+});
+
+describe('Use SI Value in a cell with more than the number', () => {
+  const cellOf = (t: DocText) => ((t.objects[2] as { table: TableData }).table.rows[0][1].runs.map((r) => r.text).join(''));
+  const make = (text: string): DocText => ({
+    ...newDocument(), runs: [{ text: 'T\n' }, objectRun(2, {})], paras: [{}, {}],
+    objects: { 2: { kind: 'table', table: { cols: [100, 100], rows: [[{ runs: [{ text: '2a' }] }, { runs: [{ text }] }]], head: 0, lines: 'grid' } } } as never,
+  });
+  const finding = (manuscript: string, start: number, end: number) => ({ level: 'problem', key: 'k', id: '2a', what: 'yield', manuscript, si: '85', where: '', message: '', at: { table: 2, row: 0, col: 1, start, end } }) as never;
+  it('puts the value in the place found, where the recorded text starts with another value (quant. (99%))', () => {
+    const text = 'quant. (99%)';
+    const got = useSiValue(make(text), finding(text, 8, 11));
+    expect(got).not.toBeNull();
+    expect(cellOf(got!)).toBe('quant. (85%)');
+  });
+  it('still turns the change down when the place no longer holds a value the check saw', () => {
+    expect(useSiValue(make('quant. (97%)'), finding('quant. (99%)', 8, 11))).toBeNull();
   });
 });
