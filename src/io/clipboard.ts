@@ -22,7 +22,7 @@ import { freshGroups } from '../editor/groups';
 import { frameMembers } from '../editor/frames';
 import { pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Doc, applyBase, type MorphStep, type TableData } from '../model';
+import { Doc, applyBase, enhancedGroupsFor, type MorphStep, type TableData } from '../model';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { readCdxml } from './cdxml';
@@ -212,8 +212,12 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'):
   doc.edit(label, () => {
     // (multicentre points after the atoms they stand for, so they can point at the new ones)
     const atoms = [...src.atoms.values()];
+    // an AND or OR group numbered as one the drawing has already goes to a free number: a pasted
+    // copy of a racemate drawn &1 is a mixture of its own, not one with the &1 already there
+    const groups = enhancedGroupsFor(doc, atoms.map((a) => a.enhStereo));
     for (const a of [...atoms.filter((x) => !x.multi), ...atoms.filter((x) => x.multi)]) {
       const { id, ...rest } = structuredClone(a);
+      if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo = { ...rest.enhStereo, group: groups(rest.enhStereo.type, rest.enhStereo.group ?? 1) };
       if (rest.multi) {
         rest.multi = rest.multi.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);
         if (rest.multi.length < 2) continue;

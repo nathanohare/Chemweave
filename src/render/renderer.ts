@@ -5,6 +5,7 @@
 // fast however big the document is. Label layouts and bond geometry are cached per atom
 // and bond and only recomputed near what changed.
 
+import { radicalDotSpots, RADICAL_DOT } from './radical-dots';
 import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, type TextBase, type HighlightStyle } from '../model';
 import { centredSpots, fullStyle, highlightPieces, highlightSizes, movePieces, tracePieces, type Piece } from './highlight';
 import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionOf, type FxLayer, type FxPaint, type FxStep, type HighlightFx, type Region, shapeShadow } from './highlight-fx';
@@ -1116,6 +1117,7 @@ export class Renderer {
         curFont = this.drawCarbonCharge(ctx, doc, a);
       }
       if (a.hDot && !info.layout) this.drawHDot(ctx, doc, a);
+      if (a.radical) this.drawRadicalDots(ctx, doc, a, info);
       if (a.showNumber && a.atomNumber) curFont = this.drawAtomNumber(ctx, doc, a, curFont);
       if (hasAttachDiamond(a)) curFont = this.drawAttachDiamond(ctx, doc, a, curFont);
       if (a.attach === 'Star') this.drawAttachStar(ctx, doc, a);
@@ -1754,6 +1756,18 @@ export class Renderer {
       const w = 2.5 * lw, cx = a.x - lw / 2;
       for (const k of [3.5, 6]) ctx.rect(cx - w / 2, a.y + (down ? -k : k) * lw - lw / 2, w, lw);
     }
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** A radical's dots that no symbol on the drawing shows (one read from a molfile or SMILES). */
+  private drawRadicalDots(ctx: CanvasRenderingContext2D, doc: Doc, a: Atom, info: AtomCache): void {
+    const spots = radicalDotSpots(doc, a, info.layout?.boxes ?? [], doc.style.labelSize * (a.s ?? 1));
+    if (!spots.length) return;
+    ctx.save();
+    ctx.fillStyle = a.color ?? '#000';
+    ctx.beginPath();
+    for (const p of spots) { ctx.moveTo(p.x + RADICAL_DOT, p.y); ctx.arc(p.x, p.y, RADICAL_DOT, 0, Math.PI * 2); }
     ctx.fill();
     ctx.restore();
   }
