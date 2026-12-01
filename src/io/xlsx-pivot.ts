@@ -245,11 +245,11 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     let x = Number(item);
     if (own.length) {
       const it = own[x];
-      const t = it?.getAttribute('t');
-      if (!it || (t !== null && t !== 'data') || it.getAttribute('x') === null) continue;
+      const kind = it?.getAttribute('t');
+      if (!it || (kind !== null && kind !== 'data') || !/^\d+$/.test(it.getAttribute('x') ?? '')) continue;
       x = Number(it.getAttribute('x'));
     }
-    if (x < shared[fi].length) hidden[names[fi]] = shared[fi].filter((_, k) => k !== x);
+    if (Number.isInteger(x) && x >= 0 && x < shared[fi].length) hidden[names[fi]] = shared[fi].filter((_, k) => k !== x);
   }
   const values: PivotValueField[] = kids(kid(t, 'dataFields'), 'dataField').map((d) => {
     const field = names[Number(d.getAttribute('fld'))] ?? '';

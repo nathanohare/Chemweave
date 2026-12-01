@@ -23,6 +23,9 @@ import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
 import { unitEntry } from './units';
+
+/** Typing that starts as a number (the only kind that can carry a unit). */
+const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
 import { formatValue } from './numfmt';
@@ -816,9 +819,12 @@ export class Sheet {
   setInput(row: number, col: number, input: string): void {
     const old = this.cell(row, col);
     let style = old ? old.style : this.emptyStyle(row, col);
-    const unit = unitEntry(input, this.styleAt(row, col)?.numFmt);
-    input = unit.input;
-    if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
+    // (only typing that starts as a number can carry a unit: anything else skips the format lookup)
+    if (UNIT_START.test(input)) {
+      const unit = unitEntry(input, this.styleAt(row, col)?.numFmt);
+      input = unit.input;
+      if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
+    }
     const text = input.startsWith('=') ? normalizeFormula(input, this.wb.nameCase()) : input;
     const typed = readTyped(text);
     if (typed.format && !this.styleAt(row, col)?.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: typed.format });
@@ -1402,7 +1408,14 @@ export class Sheet {
       // Paste Values puts in what the formulas showed (worked out when copied)
       if (what === 'values' && (input === undefined || input.startsWith('=')) && block.shown?.[i]?.[j] !== undefined) input = block.shown[i][j];
       else if (input?.startsWith('=') && block.origin) input = shiftFormula(input, row - (block.origin.row + i), col - (block.origin.col + j));
-      const style = what === 'values' ? old?.style : src?.style;
+      let style = what === 'values' ? old?.style : src?.style;
+      // text pasted from another program is typing: a number with another unit than the cell's
+      // is converted or kept as text, as when typed (unitEntry)
+      if (!block.origin && input && UNIT_START.test(input)) {
+        const unit = unitEntry(input, style?.numFmt);
+        input = unit.input;
+        if (unit.numFmt) style = patchStyleWith(style, { numFmt: unit.numFmt });
+      }
       const same = what === 'all' && input === src?.input;
       const runs = same ? runsOf(src) : undefined;
       // a Compound card goes with its name, and a legacy array formula stays one

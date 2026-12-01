@@ -19,7 +19,7 @@ import { VectorContext } from '../src/render/vector';
 import { unitEntry, formatUnit, unitFormat, UNITS } from '../src/sheet/units';
 import { Workbook } from '../src/sheet/workbook';
 import { ERR } from '../src/sheet/values';
-import { removeDuplicates } from '../src/sheet/data-tools';
+import { removeDuplicates, pasteSpecial } from '../src/sheet/data-tools';
 import { SHEET_TEMPLATES } from '../src/sheet/templates';
 import { rig, stubBrowser } from './review-batch12-harness';
 import type { Contents } from '../src/model';
@@ -50,6 +50,7 @@ describe('An Excel PivotTable report filter showing one item', () => {
 
   it('an item past the list, or the subtotal item, filters nothing', () => {
     expect(readPivot(table(' item="9"'), cache, 'Data')?.hidden.Solvent).toBeUndefined();
+    expect(readPivot(table(' item="-1"'), cache, 'Data')?.hidden.Solvent).toBeUndefined();
     expect(readPivot(table(' item="3"'), cache, 'Data')?.hidden.Solvent).toBeUndefined();
     expect(readPivot(table(''), cache, 'Data')?.hidden.Solvent).toBeUndefined();
   });
@@ -91,6 +92,14 @@ describe('Rotated ellipses in vector export', () => {
     }
   });
 
+  it('a radius below zero draws nothing, where a canvas would refuse it', () => {
+    const ctx = new VectorContext();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, -20, 5, 0, 0, 2 * Math.PI);
+    ctx.stroke();
+    expect(ctx.items).toEqual([]);
+  });
+
   it('no turn draws as before', () => {
     const b = box(0);
     expect([b.x1, b.x2, b.y1, b.y2].map((n) => Math.round(n * 1e6) / 1e6)).toEqual([30, 70, 45, 55]);
@@ -105,6 +114,30 @@ describe('A number typed with another unit', () => {
     expect(formatUnit(mL)).toBe('mL');
     expect(formatUnit('0.0" mol %";"−"0.0" mol %"')).toBe('mol %');
     expect(formatUnit('0.00')).toBeNull();
+    // the ways Excel writes a unit after a number
+    expect(formatUnit('0.0 "mL"')).toBe('mL');
+    expect(formatUnit('0.0\\ "mL"')).toBe('mL');
+    expect(formatUnit('[Blue]0.0" mL"')).toBe('mL');
+    expect(formatUnit('0.00" ml"')).toBe('mL');
+    expect(formatUnit('General" uL"')).toBe('µL');
+    // not a plain number: not judged
+    expect(formatUnit('yyyy-mm-dd')).toBeUndefined();
+    expect(formatUnit('0.0%')).toBeUndefined();
+  });
+
+  it('a cell\'s own unit, however its format writes it, keeps the typed number', () => {
+    for (const f of ['0.0 "mL"', '0.0\\ "mL"', '[Blue]0.0" mL"', '0.0" ml"']) expect(unitEntry('5 mL', f)).toEqual({ input: '5 mL' });
+    expect(unitEntry('500 uL', '0.0 "mL"')).toEqual({ input: '0.5' });
+    // a date or text format is left to the typing, as before
+    expect(unitEntry('5 mL', 'yyyy-mm-dd')).toEqual({ input: '5 mL' });
+  });
+
+  it('g, L and mM typed into a cell showing a size of the same quantity are converted', () => {
+    expect(unitEntry('1 L', mL)).toEqual({ input: '1000' });
+    expect(unitEntry('2 g', unitFormat(unit('mg')))).toEqual({ input: '2000' });
+    expect(unitEntry('5 mM', unitFormat(unit('M'))).input).toBe('0.005');
+    // and stay as typed where they can't be
+    expect(unitEntry('1 L', unitFormat(unit('mg')))).toEqual({ input: '1 L' });
   });
 
   it('another size of the same quantity is converted to the cell\'s unit', () => {
@@ -135,8 +168,17 @@ describe('A number typed with another unit', () => {
     expect(unitEntry('500 uL', '0.0')).toEqual({ input: "'500 uL" });
   });
 
-  it('a percentage typed into a cell showing a literal % is that many percent', () => {
+  it('a percentage typed into a cell showing a literal % or mol% is that many percent', () => {
     expect(unitEntry('95%', '0" %";"−"0" %"')).toEqual({ input: '95' });
+    expect(unitEntry('5%', unitFormat(unit('mol%')))).toEqual({ input: '5' });
+  });
+
+  it('text pasted from another program is converted as typing is', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('t', () => s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { numFmt: mL }));
+    wb.edit('p', () => s.paste({ row: 0, col: 0 }, { rows: 1, cols: 1, cells: [[{ input: '500 uL' }]], origin: null }, 'values'));
+    expect(s.value(0, 0)).toBe(0.5);
   });
 
   it('in the stock solution template, 500 µL wanted weighs for 0.5 mL', () => {
@@ -164,6 +206,20 @@ describe('Paste Values of a spilled array', () => {
     expect(s.cell(0, 4)?.input).toBe('=SEQUENCE(3)');
     expect([0, 1, 2].map((r) => s.value(r, 4))).toEqual([1, 2, 3]);
   });
+
+  it('Paste Special ▸ Values, transposed too, pastes every value', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('t', () => s.setInput(0, 0, '=SEQUENCE(3)'));
+    const block = s.copy({ r1: 0, c1: 0, r2: 2, c2: 0 });
+    wb.edit('p', () => pasteSpecial(s, { row: 0, col: 2 }, block, { what: 'values' }));
+    expect([0, 1, 2].map((r) => s.cell(r, 2)?.input)).toEqual(['1', '2', '3']);
+    wb.edit('p', () => pasteSpecial(s, { row: 5, col: 0 }, block, { what: 'values', transpose: true }));
+    expect([0, 1, 2].map((c) => s.cell(5, c)?.input)).toEqual(['1', '2', '3']);
+    // and Skip Blanks doesn't take them for blanks
+    wb.edit('p', () => pasteSpecial(s, { row: 0, col: 4 }, block, { what: 'values', skipBlanks: true }));
+    expect([0, 1, 2].map((r) => s.cell(r, 4)?.input)).toEqual(['1', '2', '3']);
+  });
 });
 
 const drawing = (n: number) => ({ atoms: Array.from({ length: n }, (_, i) => ({ id: i + 1, x: i * 10, y: 0, element: 'C' })), bonds: [], captions: [], arrows: [], shapes: [] }) as unknown as Contents;
@@ -174,11 +230,32 @@ describe('Remove Duplicates on structures not worked out yet', () => {
     const s = wb.sheet;
     wb.chem = { structure: () => ERR.busy(), smiles: () => ERR.busy() };
     wb.edit('t', () => { s.setStructure(0, 0, drawing(1)); s.setStructure(1, 0, drawing(2)); s.setStructure(2, 0, drawing(2)); });
-    let got = { removed: 0, kept: 0 };
+    let got: { removed: number; kept: number; busy?: number } = { removed: 0, kept: 0 };
+    wb.edit('r', () => { got = removeDuplicates(s, { r1: 0, c1: 0, r2: 2, c2: 0 }, [0], false); });
+    // nothing still being worked out is matched yet: all are kept, and counted as waiting
+    expect(got).toEqual({ removed: 0, kept: 3, busy: 3 });
+  });
+
+  it('formulas still calculating are not duplicates either', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.chem = { structure: () => ERR.busy(), smiles: () => ERR.busy() };
+    wb.edit('t', () => { s.setInput(0, 0, '=MW("CCO")'); s.setInput(1, 0, '=MW("CC(=O)O")'); s.setInput(2, 0, '=MW("c1ccccc1")'); });
+    expect(s.shownText(0, 0)).toBe(s.shownText(1, 0));
+    let got: { removed: number; kept: number; busy?: number } = { removed: 0, kept: 0 };
+    wb.edit('r', () => { got = removeDuplicates(s, { r1: 0, c1: 0, r2: 2, c2: 0 }, [0], false); });
+    expect(got.removed).toBe(0);
+  });
+
+  it('a drawing that can\'t be read is matched by the drawing', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.chem = { structure: () => ERR.value('unreadable'), smiles: () => ERR.value('unreadable') };
+    wb.edit('t', () => { s.setStructure(0, 0, drawing(1)); s.setStructure(1, 0, drawing(2)); s.setStructure(2, 0, drawing(2)); });
+    let got: { removed: number; kept: number; busy?: number } = { removed: 0, kept: 0 };
     wb.edit('r', () => { got = removeDuplicates(s, { r1: 0, c1: 0, r2: 2, c2: 0 }, [0], false); });
     // the third is drawn exactly as the second, so it is the one duplicate
     expect(got).toEqual({ removed: 1, kept: 2 });
-    expect(s.cell(0, 0)?.structure?.contents.atoms.length).toBe(1);
     expect(s.cell(1, 0)?.structure?.contents.atoms.length).toBe(2);
   });
 
@@ -186,7 +263,7 @@ describe('Remove Duplicates on structures not worked out yet', () => {
     const wb = new Workbook(['Sheet1']);
     const s = wb.sheet;
     wb.edit('t', () => { s.setStructure(0, 0, drawing(1)); s.setStructure(1, 0, drawing(3)); });
-    let got = { removed: 0, kept: 0 };
+    let got: { removed: number; kept: number; busy?: number } = { removed: 0, kept: 0 };
     wb.edit('r', () => { got = removeDuplicates(s, { r1: 0, c1: 0, r2: 1, c2: 0 }, [0], false); });
     expect(got).toEqual({ removed: 0, kept: 2 });
   });

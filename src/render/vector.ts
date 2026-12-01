@@ -122,6 +122,8 @@ export class VecPath {
   }
 
   ellipse(x: number, y: number, rx: number, ry: number, rotation: number, a0: number, a1: number, ccw = false): void {
+    // (a radius below zero or not a number draws nothing, where a canvas would throw)
+    if (!(rx >= 0 && ry >= 0 && Number.isFinite(rx) && Number.isFinite(ry))) return;
     // (turned by rotation about its centre, as a canvas does: a thermal ellipsoid's tilt, for one)
     this.ellipseArc(x, y, rx, ry, a0, a1, ccw, true, Number.isFinite(rotation) ? rotation : 0);
   }
