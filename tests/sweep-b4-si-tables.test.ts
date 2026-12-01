@@ -49,6 +49,21 @@ describe('a cell’s widths, measured', () => {
     expect(second.min).toBeGreaterThan(first.min + 50);
   });
 
+  it('a cached drawing is measured again when it is laid out wider, without its contents making the key', () => {
+    const cache = new Map<string, CellWidthRange>();
+    const doc = newDocument();
+    const cell: TableCell = { runs: [{ text: OBJECT_CHAR, obj: 3, ...font }] };
+    // (contents that cannot be written out: a key made from them by JSON would throw)
+    const contents = { get nodes(): never { throw new Error('contents were read for the key'); } } as never;
+    doc.objects[3] = { kind: 'drawing', contents };
+    const at = (w: number) => new DocLayouter({ measure, drawingSize: () => ({ w, h: 50 }) });
+    const first = cellWidthRanges(at(60), doc, one(cell), cache)[0][0]!;
+    const again = cellWidthRanges(at(60), doc, one(cell), cache)[0][0]!;
+    expect(again).toBe(first);
+    const wider = cellWidthRanges(at(160), doc, one(cell), cache)[0][0]!;
+    expect(wider.max).toBeGreaterThan(first.max + 50);
+  });
+
   it('a citation is text in the line: "word[cite]" is not broken in front of the citation', () => {
     const d: DocText = { ...newDocument(), references: [{ id: 'r1', type: 'article', authors: ['Doe, J.'], title: 'Placeholder', journal: 'J. Example', year: '2000', volume: '1', issue: '', pages: '1', doi: '', url: '', publisher: '', note: '' }] } as DocText;
     d.objects[7] = { kind: 'cite', refs: ['r1'] };
