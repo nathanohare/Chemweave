@@ -184,7 +184,9 @@ export function plan(changed, atHead, atBase, labels, body = '') {
  * @returns {{ rows: { n: number, text: string, status: 'shown' | 'untested' | 'failed', tests: string[], reason: string }[], errors: string[], warnings: string[] }}
  */
 export function perFix(fixes, entries, caughtNames, ranNames = caughtNames, testFiles = null) {
-  const covers = (ref, name) => name === ref || (name.startsWith(ref) && name[ref.length] === ' ');
+  // Vitest joins describe and test names with spaces; " > " between them (as people tend to write) means the same
+  const flat = (ref) => { const i = ref.indexOf(' > '); return i < 0 ? ref : ref.slice(0, i + 3) + ref.slice(i + 3).split(' > ').join(' '); };
+  const covers = (ref, name) => { const r = flat(ref); return name === r || (name.startsWith(r) && name[r.length] === ' '); };
   const rows = [];
   const errors = [];
   const warnings = [];

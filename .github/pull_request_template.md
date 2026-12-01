@@ -10,7 +10,7 @@
 
 ## Fix tests
 
-<!-- Only for a pull request whose change files gain `Fixed:` lines. One line for each new `Fixed:` line, numbered 1, 2, 3 ... in the order the Fix tests check lists them (change files by file name, then top to bottom). Say which test fails on the code before that fix and passes with it: `tests/<file> > <test name>` (the name as Vitest writes it, a describe block's name and the test's joined by spaces; the start of a name covers every test under it, e.g. a describe block; separate several with `; `). If no test can show the bug, write `no failing test: <why>`. Two or more fixes need this section (the check fails without it). Example:
+<!-- Only for a pull request whose change files gain `Fixed:` lines. One line for each new `Fixed:` line, numbered 1, 2, 3 ... in the order the Fix tests check lists them (change files by file name, then top to bottom). Say which test fails on the code before that fix and passes with it: `tests/<file> > <test name>` (the name as Vitest writes it, a describe block's name and the test's joined by spaces or ` > `; the start of a name covers every test under it, e.g. a describe block; separate several with `; `). If no test can show the bug, write `no failing test: <why>`. Two or more fixes need this section (the check fails without it). Example:
 
 1. tests/example.test.ts > adds numbers carries past ten
 2. no failing test: only shows in the real program (the Real-program check below)

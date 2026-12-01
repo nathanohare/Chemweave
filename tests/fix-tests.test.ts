@@ -190,6 +190,12 @@ describe('which tests show which fix', () => {
   const ran = [...caughtNames, 'tests/a.test.ts > group adds zero', 'tests/a.test.ts > passes always'];
   const e = (n: number, ...refs: string[]) => ({ n, refs, reason: null });
 
+  it('" > " between a describe and its test means the same as the space Vitest puts there', () => {
+    const r = perFix(fixes.slice(0, 1), [e(1, 'tests/a.test.ts > group > subtracts')], caughtNames, ran, ['tests/a.test.ts']);
+    expect(r.errors).toEqual([]);
+    expect(r.rows[0].tests).toEqual(['tests/a.test.ts > group subtracts']);
+  });
+
   it('an exact name, a describe prefix, and a file are matched; "adds" does not match "adds zero"', () => {
     const r = perFix(fixes, [e(1, 'tests/a.test.ts > group adds'), e(2, 'tests/a.test.ts > group'), e(3, 'tests/b.test.ts')], caughtNames, ran, ['tests/a.test.ts', 'tests/b.test.ts']);
     expect(r.errors).toEqual([]);
