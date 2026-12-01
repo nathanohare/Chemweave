@@ -226,6 +226,9 @@ function electronsOf(l: number, x: number): { neutral: number; ionic: number } {
  * Count the electrons of every metal in the structure containing `atomId`. Metals of the f-block,
  * and "M" or other labels that don't name one metal, are left out.
  */
+/** The names of the ions a bare atom bonded only to metals is read as (IUPAC ionic approximation). */
+const BARE_ION: Record<number, string> = { 7: 'a nitride', 8: 'an oxide', 15: 'a phosphide', 16: 'a sulfide', 34: 'a selenide', 52: 'a telluride' };
+
 export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const frag = doc.fragmentOf(atomId);
   const metals = [...frag].filter((id) => isMetalAtom(doc.atoms.get(id))).sort((a, b) => a - b);
@@ -396,6 +399,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // so a bridging one gives each metal the same; what is still missing is added to its X bonds,
   // the metals with fewest added so far first. Its charge is counted against the metal.
   const bare = new Set<number>();
+  // (the metals drawn with a + charge that hold a bare atom drawn with a − charge: the drawing may
+  // have meant an ionic ligand such as a hydroxide drawn without its H, so a note says how it was
+  // read; the maintainer's choice, 2026-12-01)
+  const bareOnPlus = new Map<number, string>();
   const pairsOf = new Map<number, typeof pairs>();
   for (const p of pairs) pairsOf.set(p.atom, [...(pairsOf.get(p.atom) ?? []), p]);
   for (const id of frag) {
@@ -412,6 +419,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     if (!xs.length && !ls.length) continue;
     bare.add(id);
     ownCounted.delete(id);
+    // (only where the drawn charge is less than the ion's, as O⁻ for O²⁻: a bridging Cl⁻ is read as drawn)
+    const ion = BARE_ION[a.z];
+    if (ion && chargeAt(id) < 0 && -chargeAt(id) < v) for (const n of nb) if (chargeAt(n) > 0 && !bareOnPlus.has(n)) bareOnPlus.set(n, `${SYMBOLS[a.z]} bonded only to metals is read as ${ion}`);
     let missing = v - xs.reduce((s, r) => s + r.x, 0);
     const setX = (row: LigandCount, x: number) => {
       const e = electronsOf(0, x), t = typeCode(0, x, 0);
@@ -572,6 +582,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const charge = settings.charge ?? autoCharge;
     const away = autoCharge - counted.get(m)!;
     const q = charge - away;
+    const plusBare = bareOnPlus.get(m);
+    if (plusBare) notes.get(m)!.push(`A ${plusBare}, though it is drawn with a − charge on a metal drawn with a + charge. If it is an ionic ligand (a hydroxide or alkoxide, say), draw its H or group, or set its ligand type by hand.`);
     if (away) notes.get(m)!.push(`A charge of ${signed(away)} on the ligands, away from the metal, isn't counted against it.`);
     // (never above the group number, which would leave fewer than no d electrons: a drawing that
     // gives more, such as Zn²⁺ with bare O⁻, is shown at the group number with a note)
