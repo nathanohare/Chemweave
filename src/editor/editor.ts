@@ -10081,6 +10081,16 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   const s = doc.shapes.get(id);
   const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1, RadicalCation: 1, RadicalAnion: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
   doc.removeShape(id);
+  if (s?.kind === 'symbol' && s.symbol === 'Electron') {
+    // A radical's dot: the radical goes with it once no other dot or radical-ion symbol shows one,
+    // as the radical isn't drawn any other way. (Whether the dot or something else made the atom
+    // a radical isn't kept; a radical with nothing showing it would change its hydrogens unseen.)
+    const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
+    const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+    const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
+    if (owner?.radical === 'doublet' && !radicalDotsOf(doc, owner).length && !radicalIonsOf(doc, owner).length) doc.updateAtom(owner.id, { radical: undefined });
+    return;
+  }
   if (!s || !sign) return;
   // (a radical cation or anion symbol gave its atom a radical as well as the charge)
   const ion = s.symbol === 'RadicalCation' || s.symbol === 'RadicalAnion';

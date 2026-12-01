@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+//
 // Review findings on the claimed-issue fixes (batch 3). Each expected structure is a textbook
 // compound with its source named beside it, never the program's own answer.
 
@@ -6,6 +8,8 @@ import { Doc, type BondDisplay } from '../src/model';
 import { circleRing, kekulize, ringBonds } from '../src/chem/aromatic';
 import { countElectrons } from '../src/chem/electrons';
 import { atomWarnings } from '../src/chem/warnings';
+import { Editor, removeShapeAndCharge } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -98,5 +102,49 @@ describe('warnings on a contracted label', () => {
       return g;
     });
     expect(atomWarnings(doc, doc.atoms.get(lab)!)).toEqual([]);
+  });
+});
+
+describe('deleting a radical dot', () => {
+  const editorOn = (doc: Doc) => {
+    window.requestAnimationFrame = () => 0;
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas');
+    const host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    ed.paused = true;
+    return { ed, host, place: (kind: string, id: number) => (ed as unknown as { placeSymbol(k: string, h: unknown, p: unknown): void }).placeSymbol(kind, { kind: 'atom', id }, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }) };
+  };
+
+  it('takes away the radical the dot gave its atom, in one undo step', () => {
+    // the ethyl radical, CH3CH2• (one electron on the CH2: Clayden, Organic Chemistry, 2nd ed., ch. 37)
+    const doc = new Doc();
+    let c = 0;
+    doc.edit('Build', () => { c = doc.addAtom(100, 100).id; doc.addBond(c, doc.addAtom(114.4, 100).id); });
+    const { host, place } = editorOn(doc);
+    place('Electron', c);
+    expect(doc.atoms.get(c)!.radical).toBe('doublet');
+    const dot = [...doc.shapes.values()].find((s) => s.symbol === 'Electron')!;
+    doc.edit('Delete', () => removeShapeAndCharge(doc, dot.id));
+    expect(doc.atoms.get(c)!.radical).toBeFalsy();
+    doc.undo();
+    expect(doc.atoms.get(c)!.radical).toBe('doublet');
+    expect(doc.shapes.has(dot.id)).toBe(true);
+    host.remove();
+  });
+
+  it('keeps the radical while another dot or radical-ion symbol still shows it', () => {
+    const doc = new Doc();
+    let c = 0;
+    doc.edit('Build', () => { c = doc.addAtom(100, 100).id; doc.addBond(c, doc.addAtom(114.4, 100).id); });
+    const { host, place } = editorOn(doc);
+    place('Electron', c);
+    place('RadicalCation', c);
+    const dot = [...doc.shapes.values()].find((s) => s.symbol === 'Electron')!;
+    doc.edit('Delete', () => removeShapeAndCharge(doc, dot.id));
+    expect(doc.atoms.get(c)!.radical).toBe('doublet');
+    expect(doc.atoms.get(c)!.charge).toBe(1);
+    host.remove();
   });
 });
