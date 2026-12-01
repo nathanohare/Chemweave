@@ -192,10 +192,14 @@ export function selectedPictures(shapes: { src?: string; crop?: PictureCrop }[])
   return pics.map((s, i) => ({ name: pics.length > 1 ? `Picture ${i + 1}` : 'Selected picture', ...fromDataUrl(s.src), ...(s.crop ? { crop: { ...s.crop } } : {}) }));
 }
 
-/** A picture's pixels as it is shown: only the part its crop leaves, so nothing hidden by the crop is read or sent to an AI model. */
-export async function picturePixels(p: PictureFile, decode: (bytes: Uint8Array, mime: string) => Promise<Pixels | null> = decodePicture): Promise<Pixels | null> {
+/**
+ * A picture's pixels as it is shown: only the part its crop leaves, so nothing hidden by the crop
+ * is read or sent to an AI model. Null when it can't be read as a picture, 'too large' when the
+ * part shown is too large to make.
+ */
+export async function picturePixels(p: PictureFile, decode: (bytes: Uint8Array, mime: string) => Promise<Pixels | null> = decodePicture): Promise<Pixels | 'too large' | null> {
   const px = await decode(p.bytes, p.mime);
-  return px && shownPart(px, p.crop);
+  return px && (shownPart(px, p.crop) ?? 'too large');
 }
 
 /** File > Import > Import Structures from Picture (or Paste Picture as Structure): the pictures read, and the review screen. */
@@ -205,7 +209,8 @@ export async function importPictureFiles(host: ImportHost, pics: PictureFile[]):
   host.flash(pics.length === 1 ? 'Reading the picture…' : 'Reading the pictures…');
   for (const p of pics) {
     const px = await picturePixels(p);
-    if (px) found.push({ where: p.name, pixels: px });
+    if (px === 'too large') host.flash(`${p.name} is too large to read as it is cropped; crop it closer to the drawing.`);
+    else if (px) found.push({ where: p.name, pixels: px });
     else host.flash(`${p.name} can't be read as a picture.`);
   }
   // none could be read: the message naming the file stays

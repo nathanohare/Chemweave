@@ -19,6 +19,8 @@ export interface ReadAtom {
   h: number;
   /** Written in brackets, so `h` is all its hydrogens ([CH2] has two, and so is a radical with one bond). */
   bracket?: boolean;
+  /** Written as a stereocentre ([C@H], [C@@H]). */
+  centre?: boolean;
 }
 
 const AROMATIC = new Set(['b', 'c', 'n', 'o', 'p', 's', 'se', 'as', 'te']);
@@ -50,7 +52,7 @@ export function parseSymbol(sym: string): ReadAtom {
       }
       // deuterium and tritium are hydrogen of mass 2 and 3 ([2H] and [3H]), as the rest of the app keeps them
       const isotope = m[1] ? parseInt(m[1], 10) : el === 'D' ? 2 : el === 'T' ? 3 : 0;
-      return { z, charge, aromatic: low, h: m[4] ? (m[5] ? parseInt(m[5], 10) : 1) : 0, ...(isotope ? { isotope } : {}), ...(bracket ? { bracket: true } : {}) };
+      return { z, charge, aromatic: low, h: m[4] ? (m[5] ? parseInt(m[5], 10) : 1) : 0, ...(isotope ? { isotope } : {}), ...(bracket ? { bracket: true } : {}), ...(m[3] ? { centre: true } : {}) };
     }
   }
   return { label: plain === '*' ? 'R' : plain, charge: 0, aromatic: false, h: 0 };
@@ -61,19 +63,44 @@ export interface ReadBond { a: number; b: number; order: number; display: 'solid
 /**
  * The bonds read, each pair once. A wedge or hash has its narrow end at its stereocentre: the
  * reader's bond types run both ways (a wedge from a to b is a hash from b to a, molscribe.ts
- * bondsFrom), so the bond is drawn from the end the reader wrote as a stereocentre ([C@H],
- * [C@@H]), whichever of the two was read first, and from the first otherwise.
+ * bondsFrom), so the bond is drawn from the end more likely to be its stereocentre, whichever of
+ * the two was read first. The decoder mostly writes its atoms without stereo (C, not [C@@H]: the
+ * stereo comes from the bond reader, parity.ts), so the ends are weighed in turn by: written as a
+ * stereocentre ([C@H], [C@@H]); three bonds or more (an atom with one or two can't be one); no
+ * double, triple or aromatic bond; no other wedge or hash of its own (each stereocentre is
+ * usually drawn with one); and, only where all of that is the same, the end read first.
  */
 export function readBonds(g: ReadGraph): ReadBond[] {
   const out: ReadBond[] = [];
   const n = g.symbols.length;
+  const type = (a: number, b: number) => g.edges[a]?.[b] || g.edges[b]?.[a] || 0;
+  const degree: number[] = [], multiple: boolean[] = [], stereo: number[] = [];
+  for (let i = 0; i < n; i++) {
+    let d = 0, m = false, s = 0;
+    for (let j = 0; j < n; j++) {
+      if (j === i) continue;
+      const t = type(i, j);
+      if (!t) continue;
+      d++;
+      if (t === 2 || t === 3 || t === 4) m = true;
+      if (t === 5 || t === 6) s++;
+    }
+    degree.push(d); multiple.push(m); stereo.push(s);
+  }
   const centre = (i: number) => (g.symbols[i] ?? '').includes('@');
+  // how likely an end is to be the stereocentre, most telling first
+  const weight = (i: number) => [centre(i) ? 1 : 0, degree[i] >= 3 ? 1 : 0, multiple[i] ? 0 : 1, stereo[i] > 1 ? 0 : 1];
+  const fromB = (a: number, b: number) => {
+    const wa = weight(a), wb = weight(b);
+    for (let k = 0; k < wa.length; k++) if (wa[k] !== wb[k]) return wb[k] > wa[k];
+    return false;
+  };
   for (let a = 0; a < n; a++) {
     for (let b = a + 1; b < n; b++) {
       const t = g.edges[a]?.[b] ?? 0;
       if (!t) continue;
       if (t === 5 || t === 6) {
-        if (centre(b) && !centre(a)) {
+        if (fromB(a, b)) {
           // drawn from b: its own reading, or the same bond seen from the other end
           const back = g.edges[b]?.[a] ?? 0;
           const tb = back === 5 || back === 6 ? back : t === 5 ? 6 : 5;
@@ -162,38 +189,57 @@ export function addRead(doc: Doc, g: ReadGraph, w: number, h: number, cx: number
 }
 
 /**
- * An atom in brackets has all its hydrogens written ([CH2], [CH], [NH], [O]): where that is fewer
- * than the valence rule gives for its bonds, the atom is a radical with the rest (one short a
- * doublet, two short a carbene, kept as a triplet as a molfile's RAD 3 is), so [CH2]C is the ethyl
- * radical, not ethane; any other count is kept in its label (CH, NH4), as a file's stated count is.
- * An atom read without brackets has the hydrogens the rule gives.
+ * An atom in brackets has its hydrogens written ([CH2], [CH], [NH], [O]); as in any SMILES, a
+ * hydrogen read as an atom of its own is one of its bonds, not one of these (OpenSMILES
+ * specification, Hydrogens), so the rule counts it with the bonds. Where the count is fewer than
+ * the valence rule gives, the atom is a radical with the rest (one short a doublet, two short a
+ * carbene, kept as a triplet as a molfile's RAD 3 is), so [CH2]C is the ethyl radical, not ethane.
+ * A stereocentre ([C@H]) is never made a radical: one short there is a bond the reader missed, so
+ * it keeps the hydrogens written in its label (CH), which stays right once that bond is drawn, and
+ * is reported as a problem. Any other count below the rule is kept in its label, as a file's stated
+ * count is; a count above the rule can only be a misreading, and the rule's count is kept. An atom
+ * read without brackets has the hydrogens the rule gives.
  */
-function statedHydrogens(a: ReadAtom, bondOrderSum: number): { radical?: 'doublet' | 'triplet'; label?: string } {
+function statedHydrogens(a: ReadAtom, bondOrderSum: number): { radical?: 'doublet' | 'triplet'; label?: string; missedBond?: boolean } {
   if (!a.bracket || a.z === undefined || a.z === 1) return {};
   const rule = ruleHydrogens(a.z, bondOrderSum, a.charge);
-  if (a.h === rule) return {};
+  if (a.h >= rule) return {};
   const short = rule - a.h;
+  const label = statedHLabel(a.z, a.h, bondOrderSum, a.charge);
+  if (a.centre) return { ...(label ? { label } : {}), missedBond: true };
   if (short === 1 && ruleHydrogens(a.z, bondOrderSum, a.charge, 'doublet') === a.h) return { radical: 'doublet' };
   if (short === 2 && ruleHydrogens(a.z, bondOrderSum, a.charge, 'triplet') === a.h) return { radical: 'triplet' };
-  const label = statedHLabel(a.z, a.h, bondOrderSum, a.charge);
   return label ? { label } : {};
 }
 
-/** Add what was read to the drawing with each atom at the point given (drawing points). */
-export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Placed {
+/** What was read as it is placed: its atoms, bonds (aromatic rings given double bonds), each atom's stated hydrogens, and the problems found. */
+export function readPlaced(g: ReadGraph): { atoms: ReadAtom[]; bonds: ReadBond[]; stated: { radical?: 'doublet' | 'triplet'; label?: string }[]; problems: string[] } {
   const atoms = g.symbols.map(parseSymbol);
   const bonds = readBonds(g);
   const problems: string[] = [];
   const kekule = kekulize(atoms, bonds);
   if (!kekule) problems.push('An aromatic ring could not be given alternating double bonds; check its bonds.');
-  const ids: number[] = [];
   const bondSum = atoms.map(() => 0);
   for (const b of bonds) { bondSum[b.a] += b.order; bondSum[b.b] += b.order; }
-  atoms.forEach((a, i) => {
+  let missed = false;
+  const stated = atoms.map((a, i) => {
     // (an aromatic atom in a ring left without its double bonds keeps the rule's hydrogens)
-    const stated = a.z === undefined || (a.aromatic && !kekule) ? {} : statedHydrogens(a, bondSum[i]);
+    if (a.z === undefined || (a.aromatic && !kekule)) return {};
+    const { missedBond, ...s } = statedHydrogens(a, bondSum[i]);
+    if (missedBond) missed = true;
+    return s;
+  });
+  if (missed) problems.push('A stereocenter was read with too few bonds; check its bonds.');
+  return { atoms, bonds, stated, problems };
+}
+
+/** Add what was read to the drawing with each atom at the point given (drawing points). */
+export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Placed {
+  const { atoms, bonds, stated, problems } = readPlaced(g);
+  const ids: number[] = [];
+  atoms.forEach((a, i) => {
     const atom = doc.addAtom(pts[i][0], pts[i][1], a.z ?? 6, {
-      charge: a.charge, label: a.z === undefined ? a.label ?? 'R' : null, ...(a.isotope ? { isotope: a.isotope } : {}), ...stated,
+      charge: a.charge, label: a.z === undefined ? a.label ?? 'R' : null, ...(a.isotope ? { isotope: a.isotope } : {}), ...stated[i],
     });
     ids.push(atom.id);
   });

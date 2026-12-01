@@ -3,16 +3,17 @@
 // "0.9819 g/cu cm at 20 °C", "20.8 mm Hg at 25 °C"), and the lab calculations the Analysis panel
 // shows (the mass and volume of 0.5 mmol, say).
 
-// A number, with its sign; a number written right after a digit or a point is never one (in
-// "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus sign). Where a
-// range is written ("-42 to -41 °C", "40-42 °C", "0.86-0.88 g/cm3", "10-12 mm Hg") its first
-// number is read. (Literal patterns, written out in each: no lookbehind, for old WebKit.)
+// A number, with its sign; a number written right after a digit, or after a decimal point, is
+// never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
+// sign), though one after an abbreviation's point is ("b.p.78 °C"). Where a range is written
+// ("-42 to -41 °C", "40-42 °C", "0.86-0.88 g/cm3", "10-12 mm Hg") or an uncertainty
+// ("1.2±0.1 g/cm3") its first number is read. (Literal patterns, written out in each: no lookbehind, for old WebKit.)
 const toNum = (s: string) => Number(s.replace('−', '-'));
 
-const TEMPERATURE = /(?:^|[^\d.])([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-)\s*[−-]?\d+(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
-const DENSITY = /(?:^|[^\d.])([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-)\s*\d+(?:\.\d+)?)?\s*(g\s*\/\s*(?:cu\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m3|m³|cu\s*m))/i;
+const TEMPERATURE = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±)\s*[−-]?\d+(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
+const DENSITY = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±)\s*\d+(?:\.\d+)?)?\s*(g\s*\/\s*(?:cu\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m3|m³|cu\s*m))/i;
 const RELATIVE_DENSITY = /(?:relative density|specific gravity)(?:\s*\([^)]*\))?[^:\d]*:?\s*([−-]?\d+(?:\.\d+)?)/i;
-const PRESSURE = /(?:^|[^\d.])([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-)\s*\d+(?:\.\d+)?)?\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i;
+const PRESSURE = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±)\s*\d+(?:\.\d+)?)?\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i;
 
 /** A temperature in °C from text such as "115.2 °C", "239 °F (NTP, 1992)" or "388 K"; null if none is written. */
 export function readTemperature(texts: string[]): number | null {
@@ -68,7 +69,7 @@ function toKpa(v: number, unit: string): number {
 /** A refractive index (n, about 1.3–1.8) from text such as "1.5095 at 20 °C/D". */
 export function readRefractiveIndex(texts: string[]): number | null {
   for (const t of texts) {
-    const m = /(?:^|[^\d.])(1\.\d{2,5})\b/.exec(t);
+    const m = /(?:^|[^\d.]|[^\d]\.)(1\.\d{2,5})\b/.exec(t);
     if (m) return Number(m[1]);
   }
   return null;

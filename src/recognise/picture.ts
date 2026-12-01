@@ -14,10 +14,13 @@ export interface PictureCrop { l: number; t: number; r: number; b: number }
  * large to make (over 25 million pixels).
  */
 export function shownPart(p: Pixels, c: PictureCrop | undefined): Pixels | null {
-  if (!c || !(c.l || c.t || c.r || c.b)) return p;
+  if (!c) return p;
+  // (a side whose crop isn't a number, from a damaged file, is taken as not cropped)
+  const [l, t, r, b] = [c.l, c.t, c.r, c.b].map((x) => (Number.isFinite(x) ? x : 0));
+  if (!(l || t || r || b)) return p;
   // the frame the picture is shown in, edge by edge, as pixels of it
   const W = p.width, H = p.height;
-  const x0 = Math.round(c.l * W), x1 = Math.round((1 - c.r) * W), y0 = Math.round(c.t * H), y1 = Math.round((1 - c.b) * H);
+  const x0 = Math.round(l * W), x1 = Math.round((1 - r) * W), y0 = Math.round(t * H), y1 = Math.round((1 - b) * H);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   if (w * h > 25e6) return null;
   const data = new Uint8ClampedArray(w * h * 4).fill(255);

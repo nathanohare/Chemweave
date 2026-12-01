@@ -112,6 +112,8 @@ export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerG
     // across the double bond to a CH: proton 0 (downfield) trans, proton 1 cis
     const vinyl = sp2 ? cs.filter((c) => (c.kind === 'cis' || c.kind === 'trans') && (c.a === i || c.b === i) && g.atoms[c.a === i ? c.b : c.a].h === 1) : [];
     const own = (k: 0 | 1): { mult?: string; j?: number[] } => {
+      // (a multiplet with its partner's coupling is still a multiplet, and a broad row shows no
+      // couplings to add one to: either stays as it is, with or without a geminal partner)
       if (!r.mult || r.mult === 'm' || r.mult.startsWith('br')) return { mult: r.mult, j: r.mult === 'm' ? [] : r.j };
       const ps = partnersOf(r.mult, r.j ?? []);
       if (!ps) return { mult: 'm', j: [] };
