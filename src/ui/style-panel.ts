@@ -1894,7 +1894,7 @@ export class StylePanel {
       }
       tr([ligandText(r), type, ...(neutralOn ? [String(r.neutral * r.count)] : []), ...(ionicOn ? [String(r.ionic * r.count)] : [])]);
     }
-    if (c.charge) tr([`Charge ${signed(c.charge)}`, '', ...(neutralOn ? [signed(-c.charge)] : []), ...(ionicOn ? [`in d${sup(c.dn)}`] : [])]);
+    if (c.metalCharge) tr([`Charge ${signed(c.metalCharge)}`, '', ...(neutralOn ? [signed(-c.metalCharge)] : []), ...(ionicOn ? [`in d${sup(c.dn)}`] : [])]);
     tr(['Total', '', ...(neutralOn ? [String(c.electrons)] : []), ...(ionicOn ? [String(c.ionicTotal)] : [])], 'ec-total');
     box.append(table);
     // an oxidation state set by hand that the ligand types don't give: the two totals differ, and say why
@@ -1927,7 +1927,7 @@ export class StylePanel {
     q.value = String(c.charge);
     q.placeholder = String(c.autoCharge);
     if (c.settings.charge !== undefined) q.classList.add('own');
-    q.title = c.settings.charge !== undefined ? `Set by hand (the drawing has ${signed(c.autoCharge)}); clear the box to use the drawing's charge` : 'The charges drawn on the complex, added up; type another to use it here';
+    q.title = c.settings.charge !== undefined ? `Set by hand (the drawing has ${signed(c.autoCharge)}); clear the box to use the drawing's charge` : 'The charges drawn on the complex, added up; type another to use it here. A charge out on a ligand\'s arm, away from the metal, is left out of the count';
     const setQ = () => {
       const v = q.value.trim() === '' ? undefined : Math.round(Number(q.value));
       if (v !== undefined && (!Number.isFinite(v) || Math.abs(v) > 8)) return;
