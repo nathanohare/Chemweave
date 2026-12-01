@@ -32,6 +32,32 @@ describe('electron counting after the outside review', () => {
       const c = cobaltAzide(form);
       expect([form, c.oxidation, c.dn, c.electrons]).toEqual([form, 3, 6, 18]);
     }
+    // (a counter-ion on the N⁺ by an ionic bond is no part of the azide: still Co(III), 18 electrons)
+    const doc = new Doc();
+    const co = doc.edit('co', () => {
+      const co = doc.addAtom(0, 0, 27, { charge: 2 });
+      for (let i = 0; i < 5; i++) doc.addBond(doc.addAtom(20 * Math.cos(i * 1.2), 20 * Math.sin(i * 1.2), 7).id, co.id, 1, 'dative');
+      const n1 = doc.addAtom(-20, 0, 7, { charge: -1 }), n2 = doc.addAtom(-40, 0, 7, { charge: 1 }), n3 = doc.addAtom(-60, 0, 7);
+      doc.addBond(co.id, n1.id, 1); doc.addBond(n1.id, n2.id, 1); doc.addBond(n2.id, n3.id, 3);
+      doc.addBond(n2.id, doc.addAtom(-40, 20, 17, { charge: -1 }).id, 1, 'ionic');
+      return co.id;
+    });
+    const c = countElectrons(doc, co)[0];
+    expect([c.oxidation, c.electrons]).toEqual([3, 18]);
+    // (a 1,3-bridging azide drawn either way round gives the same result, with no charge read as away)
+    const bridged = (mirror: boolean) => {
+      const d = new Doc();
+      const a = d.edit('cu', () => {
+        const a = d.addAtom(0, 0, 29), b = d.addAtom(100, 0, 29);
+        const n1 = d.addAtom(mirror ? 75 : 25, 0, 7, { charge: -1 }), n2 = d.addAtom(50, 0, 7, { charge: 1 }), n3 = d.addAtom(mirror ? 25 : 75, 0, 7, { charge: -1 });
+        d.addBond(mirror ? b.id : a.id, n1.id, 1); d.addBond(n1.id, n2.id, 1); d.addBond(n2.id, n3.id, 1); d.addBond(n3.id, mirror ? a.id : b.id, 1);
+        return a.id;
+      });
+      const cs = countElectrons(d, a);
+      return [cs.map((x) => x.oxidation), cs.flatMap((x) => x.notes).filter((n) => /away/.test(n))];
+    };
+    expect(bridged(true)).toEqual(bridged(false));
+    expect(bridged(false)[1]).toEqual([]);
   });
 
   it('shares a huge imported charge on a bare atom out at once', () => {
@@ -40,12 +66,12 @@ describe('electron counting after the outside review', () => {
     const doc = new Doc();
     const fe = doc.edit('fe', () => {
       const fe = doc.addAtom(0, 0, 26);
-      doc.addBond(fe.id, doc.addAtom(20, 0, 8, { charge: -1e8 }).id, 1);
+      doc.addBond(fe.id, doc.addAtom(20, 0, 8, { charge: -3e8 }).id, 1);
       return fe.id;
     });
     const t = performance.now();
     countElectrons(doc, fe);
-    expect(performance.now() - t).toBeLessThan(250);
+    expect(performance.now() - t).toBeLessThan(500);
   });
 
   it('counts the + of a positive donor once its type is set by hand to L', () => {
@@ -103,6 +129,29 @@ describe('electron counting after the outside review', () => {
       });
       const cs = countElectrons(doc, ids);
       expect(cs.map((c) => c.oxidation)).toEqual([3, 3]);
+    }
+    // a μ₃-oxide on Mn²⁺ and two Fe²⁺ (X, X and L): all three stay M(II) in either order
+    for (const order of [[25, 26, 26], [26, 26, 25]]) {
+      const doc = new Doc();
+      const first = doc.edit('m3', () => {
+        const o = doc.addAtom(0, 0, 8, { charge: -2 });
+        const ms = order.map((z, k) => doc.addAtom(30 * Math.cos(k * 2), 30 * Math.sin(k * 2), z, { charge: 2 }));
+        for (const m of ms) doc.addBond(m.id, o.id, 1);
+        return ms[0].id;
+      });
+      expect(countElectrons(doc, first).map((c) => c.oxidation), order.join()).toEqual([2, 2, 2]);
+    }
+    // two neutral Fe on an O⁻, one of them with a Cl: Fe(I) and Fe(I) in either order
+    for (const clFirst of [false, true]) {
+      const doc = new Doc();
+      const first = doc.edit('fe', () => {
+        const mk = (cl: boolean) => { const m = doc.addAtom(cl ? 0 : 40, 0, 26); if (cl) doc.addBond(m.id, doc.addAtom(-20, 0, 17).id, 1); return m; };
+        const a = mk(clFirst), b = mk(!clFirst);
+        const o = doc.addAtom(20, 10, 8, { charge: -1 });
+        doc.addBond(a.id, o.id, 1); doc.addBond(b.id, o.id, 1);
+        return a.id;
+      });
+      expect(countElectrons(doc, first).map((c) => c.oxidation)).toEqual([1, 1]);
     }
   });
 

@@ -11,6 +11,7 @@
 //   the program's citations (@cite{r-…}); numbers with no reference are left as they are.
 
 import { blankRef, cleanRef, type Reference } from '../document/references';
+import { elementNumber } from '../chem/elements';
 import { finditer, fullmatch, isDigit, isUpper, isSpace, match, rx, search, split, strip, rstrip, sub } from './py';
 
 export interface ImportedReference {
@@ -310,14 +311,20 @@ const NOT_BEFORE = rx('(?:(?:[A-Za-z]|[a-zµμ]?m|[kM]?Hz|[kmµμ]?[gL]|[mµμ]?
  */
 const notAfter = (before: string): boolean =>
   /(?:^|[^A-Za-z0-9])10$/.test(before) || (/sp$/.test(before) && !/[a-z]sp$/.test(before))
-  || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || ORBITAL_SUB.test(before);
+  || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || (/_\{[^{}]*\}$/.test(before) && !formulaCount(before));
 
 /**
- * A subscript that names an orbital or term symbol (t_{2g}, e_{g}, a_{1g}, t_{1u}, b_{2}, ¹A_{1g}),
- * after which a superscript number is its electron count (t_{2g}^{6}); a formula's count (CDCl_{3})
- * is not one, so a citation after it is linked.
+ * A subscript that is a formula's count: digits after an element's symbol or a closing bracket
+ * (CDCl_{3}, Na_{2}, Fe(CN)_{6}), after which a superscript number can be a citation. Any other
+ * subscript (t_{2g}, e_{g}, d_{xy}, [α]_{D}, k_{obs}, x_{1}) labels what the superscript counts.
  */
-const ORBITAL_SUB = /(?:^|[^A-Za-z])[\d¹²³]?[abetABET]_\{\d?[gu]?\}$/;
+function formulaCount(before: string): boolean {
+  const m = /(?:(?:^|[^A-Za-z])([A-Z][a-z]?)|[A-Z][a-z]?([A-Z][a-z]?)|[)\]])_\{\d+\}$/.exec(before);
+  if (!m) return false;
+  const sym = m[1] ?? m[2];
+  // (T alone is a term symbol or a time, T_{1}, not tritium)
+  return sym === undefined || (sym !== 'T' && elementNumber(sym) !== undefined);
+}
 
 /** Words after a bracketed pair that make it a reaction's order ("[3,3] sigmatropic", "[1,2] shift", "[2,3] Wittig"), not a citation. */
 const REACTION_ORDER = /^\s+(?:sigmatropic|shifts?|rearrangements?|migrations?|cycloadditions?|annulations?|dipolar|electrocycli[cz]\w*|cyclizations?|hydride|alkyl|aryl|Wittig|Brook|Stevens|Meisenheimer|Claisen|Cope)\b/i;
