@@ -1,7 +1,9 @@
 // Checks on the simulated 1H spectrum: equivalent protons split into separate clusters (Balanced)
-// stay one line, Balanced keeps close to the exact simulation (Accurate) where Accurate is exact,
-// and each first-order multiplet in the plot spans what the table's multiplet says, at every
-// quality.
+// stay one line (against a cited spectrum), and two internal-consistency checks: Balanced keeps
+// close to the exact simulation (Accurate) where Accurate is exact, and each first-order
+// multiplet in the plot spans what the table's multiplet says, on every quality. The consistency
+// checks compare the program with itself, not with measured values: they catch one part
+// drifting from another (as the plot once dropped the table's H-F couplings).
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
@@ -32,7 +34,7 @@ describe('equivalent protons in separate clusters', () => {
     });
   }
 
-  it('Balanced stays close to the exact simulation for nearly equal shifts', () => {
+  it('consistency: Balanced stays close to the exact simulation for nearly equal shifts', () => {
     // Accurate simulates the six CH2 of a ring exactly (729 states); Balanced splits them. With the
     // shifts set 0-40 Hz apart, the summed difference between the two line shapes (each area 1)
     // was 13.3 when the couplings between clusters were all kept; it must stay well below that.
@@ -61,12 +63,13 @@ beforeAll(async () => {
   RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
 }, 30000);
 
-describe('the plotted spectrum against the table', () => {
+describe('consistency: the plotted spectrum against the table', () => {
   // Textbook molecules whose groups are first order once their shifts are set 1.5 ppm apart. A
   // multiplet's span is the sum of J times the number of partners; couplings the table leaves out
-  // (below its resolution limit) may widen the plotted one by their own sum. A terminal =CH2 is not
-  // checked: the table lists its two protons as one group with both couplings, while the
-  // simulation gives each proton its own.
+  // (below its resolution limit) may widen the plotted one by their own sum. Not checked: a
+  // terminal =CH2, which the table lists as one 2H group with both couplings while the simulation
+  // gives each proton its own (the table's simplification, not a plot error), and groups the table
+  // calls 'm', which have no span to compare.
   const MOLS = ['CCOC(C)=O', 'CCC(C)=O', 'CC(C)Cl', 'CF', 'CCF', 'CC(F)F', 'OCC(F)(F)F', 'CC(F)(F)F', 'CC(F)(F)C', 'ClC=C', 'C=Cc1ccccc1', 'CCOCC', 'CC(C)OC(C)=O', 'CCC#N', 'CCCBr'];
   const L: Record<string, number> = { s: 0, d: 1, t: 2, q: 3, p: 4, sext: 5, sept: 6, oct: 7, non: 8 };
   for (const smi of MOLS) {

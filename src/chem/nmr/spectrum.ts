@@ -154,7 +154,15 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
   // largest composite state space, prod (nH + 1), held to 2^cap (the same as cap separate spins).
   // Atoms join along their strongest couplings first (|J| / shift difference: how far from first
   // order the pair is); couplings left between clusters are kept as weak couplings (J Iz Iz),
-  // which is exact to first order, so every multiplet keeps all its splittings.
+  // which is exact to first order, so every multiplet keeps its splittings, except between
+  // protons closer in shift than their J (see the scaling below).
+  // A coupling to another cluster's proton, scaled down where their shifts are closer than |J|
+  const xJ = (a: number, x: number) => {
+    const j = Math.abs(J(a, x));
+    if (!j || isF(x)) return j;
+    const d = Math.abs(h1[a] - h1[x]) * sf / j;
+    return d < 1 ? j * d * d : j;
+  };
   const hAtoms = g.atoms.map((_, i) => i).filter((i) => !Number.isNaN(h1[i]) && g.atoms[i].h > 0);
   const jAt = new Map<string, number>();
   for (const c of cs) jAt.set(`${Math.min(c.a, c.b)},${Math.max(c.a, c.b)}`, c.j);
@@ -209,14 +217,15 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     // weakest long-range couplings of a crowded cluster are left out)
     let states = atoms.reduce((t, a) => t * statesOf(a), 1);
     const xs: number[] = [], xf: number[] = [];
-    const jTo = (x: number) => Math.max(...atoms.map((a) => Math.abs(J(a, x))));
+    // neighbours ranked by their coupling as simulated, so one scaled to nothing takes no budget
+    const jTo = (x: number) => Math.max(...atoms.map((a) => xJ(a, x)));
     // a unit's cost: the composite states the simulation uses (k + 1 for k F coupled alike to
     // this cluster, as in a CF3), else 2 per F
     const fCost = (u: number[]) => (u.every((f) => atoms.every((a) => J(a, f) === J(a, u[0]))) ? u.length + 1 : 2 ** u.length);
     const near = [
       ...hAtoms.filter((x) => !inC.has(x)).map((x) => ({ h: x, fs: [] as number[], j: jTo(x), f: statesOf(x) })),
       ...fUnits.map((u) => ({ h: -1, fs: u, j: Math.max(...u.map(jTo)), f: fCost(u) })),
-    ].filter((c) => c.j > 0).sort((p, q) => q.j - p.j);
+    ].filter((c) => c.j > 0.05).sort((p, q) => q.j - p.j);
     for (const c of near) {
       if (states * c.f > X_BUDGET * limit) continue;
       states *= c.f;

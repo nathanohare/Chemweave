@@ -446,7 +446,8 @@ export function joback(json: string): JobackResult {
         else if (h === 2) add('-NH2', a);
         else if (h === 1) add(ring ? '>NH (ring)' : '>NH', a);
         else if (deg === 3 && !ring) add('>N-', a);
-        else return fail('Joback\'s method has no group for a ring N with three bonds (as in N-methylpiperidine).');
+        else if (deg === 3) return fail('Joback\'s method has no group for a ring N with three bonds (as in N-methylpiperidine).');
+        else return fail('Joback\'s method has no group for ammonia or an N like this one.');
         break;
       case 'S':
         if (deg === 1 && h === 1 && !doubles) add('-SH', a);

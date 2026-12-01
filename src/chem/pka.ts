@@ -376,9 +376,10 @@ export function estimatePka(json: string): PkaSite[] {
         if (nb[c].some(([b, bo]) => b !== a && bo >= 2)) continue;
         const ns = nb[c].filter(([b, bo]) => b !== a && z[b] === 7 && bo === 1).map(([b]) => b);
         const allN = [a, ...ns];
-        // an N-cyano or N-nitro amidine or guanidine is hardly basic at all (cyanoguanidine pKb 14.4,
-        // so pKaH about -0.4: Güthner and Mertschenk, "Cyanamides", Ullmann's Encyclopedia of
-        // Industrial Chemistry, Wiley-VCH): no estimate rather than one near guanidine's
+        // an N-cyano or N-nitro amidine, guanidine or imine is hardly basic at all (cyanoguanidine
+        // pKb 14.4, so pKaH about -0.4: Güthner and Mertschenk, "Cyanamides", Ullmann's
+        // Encyclopedia of Industrial Chemistry, Wiley-VCH; nitroguanidines: Bonner and Lockhart,
+        // J. Chem. Soc. 1958, 3858): no estimate rather than one near guanidine's
         const cyano = (b: number) => z[b] === 6 && nb[b].some(([d, bo]) => bo === 3 && z[d] === 7);
         const nitro = (b: number) => z[b] === 7 && heavy(b).filter((d) => z[d] === 8).length === 2;
         if (allN.some((m) => heavy(m).some((b) => b !== c && (cyano(b) || nitro(b))))) continue;
@@ -396,7 +397,8 @@ export function estimatePka(json: string): PkaSite[] {
       // hydroxylamines and hydrazines
       if (deg(a) + hs[a] === 3 && nb[a].every(([, bo]) => bo === 1) && !heavy(a).some((b) => isCarbonyl(b) || isSulfonyl(b) || arom.has(b))) {
         if (heavy(a).some((b) => z[b] === 8)) add(a, 'base', 5.9, 'hydroxylamine N');
-        else if (heavy(a).some((b) => z[b] === 7 && !arom.has(b) && !heavy(b).some(isCarbonyl))) add(a, 'base', 8.1, 'hydrazine N');
+        // not a nitramine or nitrosamine N (N-NO2, N-N=O), which is no hydrazine and hardly basic
+        else if (heavy(a).some((b) => z[b] === 7 && !arom.has(b) && !heavy(b).some(isCarbonyl) && !heavy(b).some((d) => z[d] === 8))) add(a, 'base', 8.1, 'hydrazine N');
       }
     }
     // aromatic N with a lone pair in the ring's plane (pyridine-type)

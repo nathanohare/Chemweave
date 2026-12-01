@@ -41,6 +41,13 @@ describe('Joback groups for formic acid and formates', () => {
   });
 });
 
+describe('Joback messages', () => {
+  it('names ammonia, not a ring N, when an N has no group', () => {
+    expect(joback(jsonOf('N')).missing).toMatch(/ammonia/);
+    expect(joback(jsonOf('CN1CCCCC1')).missing).toMatch(/ring N with three bonds/);
+  });
+});
+
 describe('vapor pressure outside the method\'s range', () => {
   it('gives no estimate once T is below the constant c2 (Tb above about 1664 K at 25 °C)', () => {
     // c2 = -18 + 0.19 Tb (Lyman, Handbook of Chemical Property Estimation Methods, ch. 14): at
