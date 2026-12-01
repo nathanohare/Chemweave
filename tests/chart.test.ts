@@ -294,6 +294,16 @@ describe('charts in Excel files', () => {
     }
   });
 
+  it('opens a file whose kept chart names a fit there is none of', async () => {
+    const wb = kinetics();
+    const s = wb.sheet;
+    const c = chartFromRange(s, r(0, 0, 8, 2), 'scatter');
+    c.series[0].fit = { kind: 'constructor' as never };
+    wb.edit('chart', () => s.setCharts([c]));
+    const back = (await readXlsx(await writeXlsx(wb, pictures))).book.sheet;
+    expect(back.charts).toHaveLength(1);
+  });
+
   it('reads Excel\'s trendline when it was changed there from what a chemistry fit was given', async () => {
     const wb = kinetics();
     const s = wb.sheet;

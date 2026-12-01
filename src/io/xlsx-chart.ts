@@ -114,12 +114,13 @@ const FIT_TYPE: Record<FitKind, [string, number?] | null> = {
  * first-order decay comes back as an exponential, and a second-order, Arrhenius or Eyring fit not at all.
  */
 export function excelFitKind(f: SeriesFit | undefined): string {
-  const t = f ? FIT_TYPE[f.kind] : null;
+  // (only the fits there are: a kind from a file's kept chart could be any text, 'constructor' too)
+  const t = f && Object.prototype.hasOwnProperty.call(FIT_TYPE, f.kind) ? FIT_TYPE[f.kind] : null;
   return t ? t.join('') : '';
 }
 
 function trendlineXml(f: SeriesFit, color: string): string {
-  const t = FIT_TYPE[f.kind];
+  const t = Object.prototype.hasOwnProperty.call(FIT_TYPE, f.kind) ? FIT_TYPE[f.kind] : null;
   if (!t) return '';
   const [type, order] = t;
   return `<c:trendline><c:spPr><a:ln w="19050" cap="rnd">${fill(f.color ?? color)}<a:prstDash val="sysDash"/></a:ln></c:spPr>` +
