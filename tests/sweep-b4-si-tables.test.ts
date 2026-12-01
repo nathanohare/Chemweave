@@ -70,7 +70,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { SiProject, type Json } from '../src/si/project';
 import { compileSi } from '../src/si/compile-doc';
 import { newTable, merge } from '../src/si/tables';
-import { PT_PER_CM, borderDragRange, borderInsideSpan, columnWidthsCm, moveColumnBorder, setColumnWidthsCm, siTableData } from '../src/si/table-format';
+import { FORMAT_KEY, PT_PER_CM, borderDragRange, borderInsideSpan, columnWidthsCm, moveColumnBorder, setColumnWidthsCm, siTableData } from '../src/si/table-format';
 
 describe('column borders in the Live Preview', () => {
   it('a border inside a cell merged two rows by two columns has no line in either row', () => {
@@ -101,11 +101,49 @@ describe('column borders in the Live Preview', () => {
     setColumnWidthsCm(t, [4, 4, 4]);
     const shown = [4, 4, 4].map((w) => w * PT_PER_CM);
     // first drag: border 1 moves right by 1 cm
-    moveColumnBorder(t, shown, 0, PT_PER_CM);
+    moveColumnBorder(t, shown, 0, PT_PER_CM, 468);
     expect(columnWidthsCm(t, 3)).toEqual([5, 3, 4]);
     // second drag, from the same (old) Preview: border 2 moves right by 0.5 cm
-    moveColumnBorder(t, shown, 1, 0.5 * PT_PER_CM);
+    moveColumnBorder(t, shown, 1, 0.5 * PT_PER_CM, 468);
     expect(columnWidthsCm(t, 3)).toEqual([5, 3.5, 3.5]);
+  });
+
+  it('a border dragged on a table AutoFit to Window with typed widths moves from the widths shown, not the typed ones', () => {
+    const t: Json = newTable('t-1', 2, 3);
+    setColumnWidthsCm(t, [2, 2, 2]);
+    t[FORMAT_KEY] = { fit: 'window' };
+    // drawn the text's width (468 pt), each column a third
+    const shown = [156, 156, 156];
+    moveColumnBorder(t, shown, 0, 20, 468);
+    expect(columnWidthsCm(t, 3).map((w) => Math.round((w ?? 0) * PT_PER_CM))).toEqual([176, 136, 156]);
+  });
+
+  it('a border dragged on a table shrunk to the text with fit_width moves from the shrunk widths', () => {
+    const t: Json = newTable('t-1', 2, 2);
+    setColumnWidthsCm(t, [10, 10]);
+    t.fit_width = true;
+    const shown = [234, 234];
+    moveColumnBorder(t, shown, 0, -34, 468);
+    expect(columnWidthsCm(t, 2).map((w) => Math.round((w ?? 0) * PT_PER_CM))).toEqual([200, 268]);
+  });
+
+  it('a border dragged past a neighbor is held to the narrowest column, not dropped', () => {
+    const t: Json = newTable('t-1', 2, 2);
+    setColumnWidthsCm(t, [4, 4]);
+    const shown = [4, 4].map((w) => w * PT_PER_CM);
+    moveColumnBorder(t, shown, 0, 1000, 468);
+    const w = columnWidthsCm(t, 2).map((x) => (x ?? 0) * PT_PER_CM);
+    expect(w[1]).toBeCloseTo(18, 0);
+    expect(w[0] + w[1]).toBeCloseTo(8 * PT_PER_CM, 0);
+    moveColumnBorder(t, w, 0, -1000, 468);
+    expect(columnWidthsCm(t, 2).map((x) => (x ?? 0) * PT_PER_CM)[0]).toBeCloseTo(18, 0);
+  });
+
+  it('typed columns that leave less than the narrowest columns need still leave them that', () => {
+    const r = { min: 10, max: 200 };
+    const cols = fitColumnWidths([[r, r, r]], 3, 468, [450, null, null]);
+    expect(cols[1]).toBeGreaterThanOrEqual(18);
+    expect(cols[2]).toBeGreaterThanOrEqual(18);
   });
 });
 

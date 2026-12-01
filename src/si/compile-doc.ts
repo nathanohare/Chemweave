@@ -247,7 +247,7 @@ interface UndrawnPlace { owner: string; field: string; file: string }
 class Compiler {
   readonly b = new DocBuilder();
   /** The SI's tables that fit their text (AutoFit to Contents): their objects, the widths typed for their columns (points) and the text's width they are set in. */
-  readonly fits: { obj: number; typed: (number | null)[]; textW: number; stretch?: boolean }[] = [];
+  readonly fits: { obj: number; typed: (number | null)[]; textW: number; stretch?: boolean; shrink?: boolean }[] = [];
   /** The SI's own tables, as the document has them (CompiledSi.tables). */
   readonly tables: SiTableRef[] = [];
   /** Project Settings ▸ Styles ▸ Caption: its alignment and space after win over the captions' own (a figure's own alignment still wins). */
@@ -819,7 +819,7 @@ class Compiler {
     // (fitting its text: its columns AutoFit to Contents once the whole document is made, the typed ones kept)
     // (the typed widths as the table prints them: shrunk to the text with SI Assistant's fit_width)
     const typed = columnWidthsCm(data, nCols).map((w, k) => (w === null ? null : shape.cols[k] ?? w * PT_PER_CM));
-    if (shape.autofit) this.fits.push({ obj, typed, textW: this.textW });
+    if (shape.autofit) this.fits.push({ obj, typed, textW: this.textW, ...(data.fit_width === true ? { shrink: true } : {}) });
     // (AutoFit to Window with no widths typed: fitted to the text first, then stretched to the text's width, as Word does)
     else if (tableFormat(data).fit === 'window' && typed.every((w) => w === null)) this.fits.push({ obj, typed, textW: this.textW, stretch: true });
     const notes = list(data.footnotes).map(str).filter((n) => n.trim());
@@ -1856,6 +1856,8 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
     let cols = fitColumnWidths(ranges[i], o.table.cols.length, f.textW, f.typed);
     const sum = cols.reduce((a, b) => a + b, 0);
     if (f.stretch && sum > 0) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
+    // (SI Assistant's fit_width: columns that come to more than the text, the narrowest ones kept, are shrunk to it alike)
+    else if (f.shrink && sum > f.textW) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
     done.objects[f.obj] = { ...o, table: { ...o.table, cols } };
   });
   return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables };

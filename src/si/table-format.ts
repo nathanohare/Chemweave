@@ -161,9 +161,9 @@ export function fitColumnWidths(ranges: readonly (readonly (CellWidthRange | nul
   });
   const isTyped = (k: number): boolean => typed[k] !== null && typed[k] !== undefined;
   const loose = Array.from({ length: n }, (_, k) => k).filter((k) => !isTyped(k));
-  // (typed widths that fill the text, all of it, leave the others the narrowest column, not nothing; a little room left is shared out as it is)
+  // (typed widths that fill the text, or leave less than the narrowest columns need, leave the others the narrowest column, not nothing)
   const left = avail - typed.slice(0, n).reduce<number>((a, w) => a + (w ?? 0), 0);
-  const room = left >= 1 ? left : Math.min(avail, loose.length * FIT_MIN);
+  const room = Math.max(left, Math.min(avail, loose.length * FIT_MIN));
   const share = (want: (k: number) => number, extra: number, ks: number[]): void => {
     const total = ks.reduce((a, k) => a + want(k), 0);
     for (const k of ks) out[k] += total > 0 ? (extra * want(k)) / total : extra / ks.length;
@@ -264,18 +264,27 @@ export function setColumnWidthsCm(t: Json, cm: readonly number[]): void {
 /**
  * A column border dragged in the Live Preview, applied to the table as it is stored now: column
  * `col` grows by `by` points and the column to its right (if any) shrinks by the same, the
- * others keeping their typed widths (a column fitting its text starts at `shown`, its width in the
- * Preview, in points). So a second drag made before the Preview was drawn again from the first
- * leaves the first one's widths as they are.
+ * others keeping the widths they had. `shown` is each column's width in the Preview when the drag
+ * began (points), `textW` the text's width. When the stored widths would show as `shown` (a table
+ * AutoFit to Window, or shrunk to the text, shows widths that are not the ones typed), the shown
+ * widths are written, as the border was seen; when they would not (a second drag made before the
+ * Preview was drawn again from the first), the stored typed widths are kept, so the first drag's
+ * widths stay. The move is held to what leaves every column at least 18 points wide, never dropped.
  */
-export function moveColumnBorder(t: Json, shown: readonly number[], col: number, by: number): void {
+export function moveColumnBorder(t: Json, shown: readonly number[], col: number, by: number, textW?: number): void {
   const n = colCount(t);
-  if (shown.length !== n || col < 0 || col >= n) return;
+  if (shown.length !== n || col < 0 || col >= n || !Number.isFinite(by)) return;
   const typed = columnWidthsCm(t, n);
-  const cm = typed.map((w, k) => w ?? shown[k] / PT_PER_CM);
-  cm[col] += by / PT_PER_CM;
-  if (col + 1 < n) cm[col + 1] -= by / PT_PER_CM;
-  setColumnWidthsCm(t, cm);
+  // (the table as drawn from what is stored, apart from the columns fitting their text, which are measured)
+  const drawn = textW === undefined ? null : siColumns(t, n, textW).cols;
+  const asShown = drawn !== null && typed.every((w, k) => w === null || Math.abs(drawn[k] - shown[k]) < 1);
+  const pt = typed.map((w, k) => (w === null || asShown ? shown[k] : w * PT_PER_CM));
+  const next = col + 1 < n ? col + 1 : -1;
+  const lo = -Math.max(0, pt[col] - FIT_MIN), hi = next >= 0 ? Math.max(0, pt[next] - FIT_MIN) : Infinity;
+  const move = Math.max(lo, Math.min(hi, by));
+  pt[col] += move;
+  if (next >= 0) pt[next] -= move;
+  setColumnWidthsCm(t, pt.map((w) => w / PT_PER_CM));
 }
 
 function unfit(t: Json): void {

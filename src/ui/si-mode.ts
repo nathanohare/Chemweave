@@ -4704,7 +4704,7 @@ export class SiMode {
     if (p !== this.project) return;
     const apply = (t: Json): void => {
       // (the border's move on the table as it is now: a drag made before the Preview was drawn from the one before leaves that one's widths)
-      if ('widths' in change) { if (change.shift) { const { col, by } = change.shift; const shown = change.widths.slice(); shown[col] -= by; if (col + 1 < shown.length) shown[col + 1] += by; moveColumnBorder(t, shown, col, by); } else setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM)); }
+      if ('widths' in change) { if (change.shift) { const { col, by } = change.shift; const shown = change.widths.slice(); shown[col] -= by; if (col + 1 < shown.length) shown[col + 1] += by; moveColumnBorder(t, shown, col, by, this.tableTextWidth(s)); } else setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM)); }
       else setColumnWidthCm(t, change.fit, null, this.tableTextWidth(s));
     };
     const now = await p.readTable(s, ref.id);
