@@ -11,7 +11,7 @@ import { SheetView } from './sheet-view';
 import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
-import { Workbook, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
+import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
 import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parseDelimited } from '../sheet/csv';
@@ -481,17 +481,15 @@ class ChartPane {
     if (!ctrl) return false;
     const k = e.key.toLowerCase();
     if (k === 'c' || k === 'x') {
-      // (as far as the cells in use go: a whole column, row or sheet is a million rows or more)
-      // (the sheet's own clip: the rows in use reach as far as its data columns go too)
-      const S = view.sel.range;
-      const R = sheet.clip(S) ?? { r1: S.r1, c1: S.c1, r2: S.r1 - 1, c2: S.c1 - 1 };
+      const R = paneCopyRange(sheet, view.sel.range);
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];
         for (let c = R.c1; c <= R.c2; c++) out.push(sheet.cell(r, c)?.input ?? '');
         rows.push(out.join('\t'));
       }
-      void navigator.clipboard?.writeText(rows.join('\n')).catch(() => {});
+      // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
+      void navigator.clipboard?.writeText(rows.length ? rows.join('\n') + '\n' : '').catch(() => {});
       if (k === 'x') wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
       return true;
     }
@@ -504,7 +502,8 @@ class ChartPane {
     if (!wb || !sheet || !view) return;
     const rows = parseDelimited(text, 'auto');
     if (!rows.length) return;
-    const width = Math.max(...rows.map((x) => x.length));
+    let width = 0;
+    for (const x of rows) width = Math.max(width, x.length);
     const block: CellBlock = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null };
     const { r, c } = view.sel.active;
     wb.edit('Paste', () => sheet.paste({ row: r, col: c }, block, 'all'));
@@ -547,3 +546,6 @@ export function chartPaneBinding(): ChartBinding | null {
 
 /** The chart's size in points (its pixels at 96 to the inch). */
 export const chartPoints = (c: Chart): { w: number; h: number } => ({ w: c.w / PX_PER_PT, h: c.h / PX_PER_PT });
+
+/** The cells the Chart Pane's Copy and Cut take: as the sheet's own Copy (copyRange). */
+export const paneCopyRange = copyRange;
