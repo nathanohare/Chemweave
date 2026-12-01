@@ -2,8 +2,10 @@
 //
 // Outside review, follow-up: turning a structure over (Flip, Preserve Stereochemistry; Orient
 // Like; Clean Up Options' flipped choices) swaps only the bonds that say which way a stereocentre
-// points, dashed ones included, and leaves a ring's bold edge (the front of a Haworth drawing)
-// alone. And Clean Up that finds no tidy layout keeping a ring double bond's geometry says so.
+// points, dashed ones included. Flip and Orient Like leave a ring's bold edge (the front of a
+// Haworth drawing) alone; Clean Up, which makes the ring a regular polygon, turns it over where the
+// chemistry engine reads it for a stereocentre, so its flipped choices are the same molecule. And
+// Clean Up that finds no tidy layout keeping a ring double bond's geometry says so.
 //
 // L-alanine, PubChem CID 5950 (isomeric SMILES as PubChem lists it). A plain dashed bond is read
 // as pointing away from the viewer, as a hashed one is (as ChemDraw reads it: src/chem/stereo.ts).
@@ -110,11 +112,22 @@ describe('a ring\'s bold edge is perspective, not a stereo bond to swap', () => 
     expect(ed.flip('h')).toBe(true);
   });
 
-  it('Clean Up Options\' flipped choices leave it bold', () => {
+  it('Clean Up Options\' flipped choices turn it over where it is read for a stereocentre, keeping the molecule', () => {
     const { doc, edge } = boldEdge();
+    const want = smilesOf(doc);
+    expect(want).toMatch(/@/);
     const flipped = cleanUpOptions(doc, doc.fragments()[0]).filter((o) => /Flipped/.test(o.label));
     expect(flipped.length).toBeGreaterThan(0);
-    for (const o of flipped) expect(o.displays.get(edge), o.label).toBe('bold');
+    for (const o of flipped) {
+      expect(o.displays.get(edge), o.label).toBe('hash');
+      const d = new Doc();
+      d.bulk(() => {
+        const ids = new Map<number, number>();
+        for (const a of doc.atoms.values()) { const p = o.pos.get(a.id)!; ids.set(a.id, d.addAtom(p.x, p.y, a.z).id); }
+        for (const b of doc.bonds.values()) d.addBond(ids.get(b.a1)!, ids.get(b.a2)!, b.order, o.displays.get(b.id) ?? b.display);
+      });
+      expect(smilesOf(d), o.label).toBe(want);
+    }
   });
 
   it('Orient Like, turned over, leaves it bold', () => {
@@ -144,8 +157,9 @@ describe('Clean Up keeps a stereocentre shown only by a ring\'s bold bond', () =
     });
     const want = smilesOf(doc);
     expect(want).toMatch(/@/);
-    // every layout Clean Up offers but the mirror images (which keep a ring's bold edge as it is)
-    const opts = cleanUpOptions(doc, doc.fragments()[0]).filter((o) => !/Flipped/.test(o.label));
+    // every layout Clean Up offers, the mirror images too
+    const opts = cleanUpOptions(doc, doc.fragments()[0]);
+    expect(opts.some((o) => /Flipped/.test(o.label))).toBe(true);
     for (const o of opts) {
       const d = new Doc();
       d.bulk(() => {

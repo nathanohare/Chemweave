@@ -348,7 +348,7 @@ const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin
  * Where everything goes to draw the ring as `view`, with ring atom i at shape place pos[i],
  * keeping each substituent on its face. The ring keeps its middle; substituents move as a piece.
  */
-export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[], faces: Map<number, Face>, L: number, centre: Vec): RingLayout | null {
+export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[], faces: Map<number, Face>, L: number, centre: Vec, from: RingView = 'flat'): RingLayout | null {
   const moves: RingLayout['moves'] = new Map();
   const bonds: RingLayout['bonds'] = new Map();
   const ringAt: Vec[] = [];
@@ -357,6 +357,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   // flat view: substituents whose first atom is a stereocentre wedged on the bond to the ring
   const ownWedges: { x: ViewRing['subs'][number]; ring: number; display: BondDisplay }[] = [];
   if (view === 'flat') {
+    // from a chair or boat: the ring carbons on which it shows a group of no given face wavy
+    const centres = from === 'flat' ? new Set<number>() : new Set(vr.ring.filter((id) => ringStereocentre(doc, vr, id)));
     vr.ring.forEach((_, i) => ringAt.push({ x: centre.x + L * HEXAGON[pos[i]].x, y: centre.y + L * HEXAGON[pos[i]].y }));
     const nz = Math.sign(normalOf(ringAt.map((p): V3 => [p.x, p.y, 0]))[2]) || 1;
     vr.ring.forEach((id, i) => {
@@ -375,7 +377,10 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // (only a plain single bond can show a face as a wedge: a C=O, a dative or an ionic bond
         // keeps its look)
         const f = b.order === 1 && !outsideValence(b) ? faces.get(x.first) ?? 0 : 0;
-        const display: BondDisplay = f === 0 ? (wedgeFrom(doc, b, id) ? 'solid' : b.display) : f * nz > 0 ? 'wedge' : 'hashWedge';
+        // (a wavy bond the chair or boat shows a group of no given face with, on a ring stereocenter
+        // with another in the ring, is a plain bond again on the flat ring, which says the same)
+        const chairWavy = centres.size > 1 && centres.has(id) && b.order === 1 && b.display === 'wavy' && unknownFrom(doc, b, id);
+        const display: BondDisplay = f === 0 ? (wedgeFrom(doc, b, id) || chairWavy ? 'solid' : b.display) : f * nz > 0 ? 'wedge' : 'hashWedge';
         // a wedge that starts at the substituent shows the substituent's own stereocentre: it is
         // moved to another of that centre's bonds (below, once the atoms are placed) so this bond
         // can show the ring's face, or kept where it is when it can't be
@@ -599,6 +604,8 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
   let out: RingLayout | null = null;
   // a second shaped ring that the first one's redrawing moves (two chairs in one structure)
   let later = false;
+  // shaped rings that can't be redrawn flat (fused or bridged, as a decalin drawn as two chairs)
+  const kept: number[][] = [];
   const done = new Set<string>();
   const looked = new Set<number>();
   for (const id of atoms) {
@@ -621,7 +628,7 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
         const rough = fitView(doc, { ring: r, subs: [] });
         if (rough.view === 'flat' || rough.misfit >= FITS) continue;
         const got = viewRingOf(doc, r);
-        if (!('ring' in got)) continue;
+        if (!('ring' in got)) { kept.push(r); continue; }
         const vr = got.ring;
         const fit = fitView(doc, vr);
         if (fit.view === 'flat' || fit.misfit >= FITS) continue;
@@ -635,6 +642,13 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
         for (const [k, v] of lay.moves) if (!out.moves.has(k)) out.moves.set(k, v);
         for (const [k, v] of lay.bonds) out.bonds.set(k, v);
       }
+    }
+  }
+  if (kept.length) {
+    const wedges = depthWedges(doc, kept, out);
+    if (wedges.size) {
+      out ??= { moves: new Map(), bonds: new Map() };
+      for (const [k, v] of wedges) if (!out.bonds.has(k)) out.bonds.set(k, v);
     }
   }
   if (out && later) {
@@ -654,6 +668,56 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
       for (const [k, v] of more.moves) out.moves.set(k, v);
       for (const [k, v] of more.bonds) out.bonds.set(k, v);
     }
+  }
+  return out;
+}
+
+/**
+ * Wedges that show the engine the configuration of each atom of shaped rings that stay as drawn
+ * (fused or bridged: a trans- or cis-decalin drawn as two chairs, from a template or Fuse Ring):
+ * read from the atoms' depths, which a ring drawn in perspective has (the template's 3-D shape),
+ * the atoms staying where they are drawn. An atom whose own bonds already show its configuration
+ * (a wedge, or a plain bold or hashed bond read for it), or that it or a neighbour has no depth
+ * for, is left to the drawing. Each wedge starts at its atom, on one of its plain single bonds
+ * not wedged for another atom, wedged or hashed whichever gives the handedness its depths give.
+ */
+function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null): Map<number, { display: BondDisplay; a1: number; a2: number }> {
+  const out = new Map<number, { display: BondDisplay; a1: number; a2: number }>();
+  const at = (id: number) => lay?.moves.get(id) ?? doc.atoms.get(id)!;
+  const centres = [...new Set(rings.flat())].sort((a, b) => a - b);
+  const det = (u: number[], w: number[], e: number[]) => u[0] * (w[1] * e[2] - w[2] * e[1]) - u[1] * (w[0] * e[2] - w[2] * e[0]) + u[2] * (w[0] * e[1] - w[1] * e[0]);
+  const minus = (u: number[], w: number[]) => u.map((t, k) => t - w[k]);
+  // handedness of the neighbours' directions (in id order), as moveOwnWedge reads it
+  const hand = (v: number[][]) => {
+    const d = v.length === 3 ? det(v[0], v[1], v[2]) : det(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0]));
+    return { sign: Math.abs(d) < 0.05 ? 0 : Math.sign(d), size: Math.abs(d) };
+  };
+  for (const c of centres) {
+    const nbrs = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
+    if (nbrs.length < 3 || nbrs.length > 4 || nbrs.some((x) => x.order !== 1)) continue;
+    if (nbrs.some((x) => stereoAnchor(doc, x) === c) || nbrs.some((x) => lay?.bonds.has(x.id))) continue;
+    const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
+    nbrs.sort((u, w) => other(u) - other(w));
+    const p = at(c);
+    if (p.depth === undefined || nbrs.some((x) => at(other(x)).depth === undefined)) continue;
+    const want = hand(nbrs.map((x) => {
+      const q = at(other(x));
+      const d = [q.x - p.x, q.y - p.y, q.depth! - p.depth!];
+      const l = Math.hypot(d[0], d[1], d[2]) || 1;
+      return d.map((t) => t / l);
+    })).sign;
+    if (!want) continue;
+    const flat = nbrs.map((x) => { const q = at(other(x)), dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; });
+    let best: { bond: Bond; sign: number; size: number } | null = null;
+    nbrs.forEach((x, k) => {
+      if (x.display !== 'solid' || out.has(x.id)) return;
+      for (const sign of [1, -1]) {
+        const h = hand(flat.map((v, j) => [v[0], v[1], j === k ? sign : 0]));
+        if (h.sign === want && (!best || h.size > best.size)) best = { bond: x, sign, size: h.size };
+      }
+    });
+    const b = best as { bond: Bond; sign: number } | null;
+    if (b) out.set(b.bond.id, { display: b.sign > 0 ? 'wedge' : 'hashWedge', a1: c, a2: other(b.bond) });
   }
   return out;
 }
@@ -723,7 +787,7 @@ export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
   const atoms = vr.ring.map((id) => doc.atoms.get(id)!);
   const centre = { x: atoms.reduce((s, a) => s + a.x, 0) / 6, y: atoms.reduce((s, a) => s + a.y, 0) / 6 };
   const L = doc.style.bondLength * (atoms[0].s ?? 1);
-  const lay = layoutRing(doc, vr, view, pos, faces, L, centre);
+  const lay = layoutRing(doc, vr, view, pos, faces, L, centre, now);
   if (lay) applyLayout(doc, lay);
   return view;
 }

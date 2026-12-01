@@ -215,6 +215,19 @@ function turnsOver(doc: Doc, b: Bond, inRing: (b: Bond) => boolean): boolean {
   return isWedge(b.display) || !inRing(b);
 }
 
+/**
+ * Does Clean Up's flipped layout turn this bond over? Every bond turnsOver does, and a ring's
+ * plain bold, hashed or dashed bond too when it is read for an atom with three or more bonds:
+ * the chemistry engine reads it as that stereocentre's wedge (stereoAnchor), and Clean Up has
+ * made the ring a regular polygon, so it is no longer the front edge of a ring in perspective. Kept
+ * as it was, the flipped layout would be the mirror image at that centre.
+ */
+function turnsOverInCleanUp(doc: Doc, b: Bond, inRing: (b: Bond) => boolean): boolean {
+  if (turnsOver(doc, b, inRing)) return true;
+  const at = stereoAnchor(doc, b);
+  return at !== null && stereoSense(b) !== 'either' && doc.degree(at) >= 3;
+}
+
 /** A display turned over: a wedge becomes a hashed wedge and back, a plain bold bond a plain hashed one and back, and a dashed one (read as away from the viewer) bold. */
 function turnedDisplay(d: BondDisplay): BondDisplay {
   if (d === 'bold') return 'hash';
@@ -262,7 +275,7 @@ export interface CleanUpOption {
   displays: Map<number, BondDisplay>;
   /** What it is, for the Clean Up Options window ("Best fit", "Layout 2", "Turned 30° left"…). */
   label: string;
-  /** The stereo bonds among them, turned over in a mirror image (not a ring's bold edge: see turnsOver). */
+  /** The stereo bonds among them, turned over in a mirror image (see turnsOverInCleanUp). */
   stereo?: Set<number>;
   /** Left as drawn: no tidy layout keeps a large ring's double bond the way it is drawn. */
   held?: boolean;
@@ -279,7 +292,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   const base = new Map([...f].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
   const bonds = bondsWithin(doc, f);
   const inRing = ringBondTest(doc);
-  const stereo = new Set(bonds.filter((b) => turnsOver(doc, b, inRing)).map((b) => b.id));
+  const stereo = new Set(bonds.filter((b) => turnsOverInCleanUp(doc, b, inRing)).map((b) => b.id));
   const opts: CleanUpOption[] = ways.map((w, i) => {
     const pos = new Map(base);
     for (const [id, p] of w.moves) pos.set(id, p);
