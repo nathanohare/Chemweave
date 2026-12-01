@@ -636,11 +636,12 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
     }
     case 'bits16': case 'bits8': {
       let bits = 0, plain = false;
-      for (const word of v.split(/\s+/)) {
+      for (const word of v.trim().split(/\s+/).filter(Boolean)) {
         const x = p.values![word];
-        // "Plain" beside other words (an OvalType of "Plain Dashed") adds no bit, where the property
-        // has no name for 0: the other words are kept, and "Plain" alone is still written as nothing
-        if (x === undefined && word === 'Plain') { plain = true; continue; }
+        // "Plain" beside other words in an OvalType ("Plain Dashed") adds no bit, as OvalType has no
+        // name for 0: the other words are kept, and "Plain" alone is still written as nothing (only
+        // there: in a bond's Order, "Plain" is no value and the whole order is left out)
+        if (x === undefined && word === 'Plain' && p === P.OvalType) { plain = true; continue; }
         if (x === undefined) return null;
         bits |= x;
       }
@@ -653,15 +654,18 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
 }
 
 /**
- * A CDXML colour-table channel (0 to 1) as CDX's 16-bit number. One on the 8-bit grid, as far as
- * four decimals hold it (older Chemweave builds wrote 0.4980 for 127: 0.00005 x 255 is under 0.015),
- * goes as that 8-bit value x 257 (127 is 0x7F7F), so ChemDraw reads the same shade; any other keeps
- * its 16 bits.
+ * A CDXML colour-table channel (0 to 1) as CDX's 16-bit number. One written to four decimals or
+ * fewer, which cannot hold 16 bits (older Chemweave builds wrote 0.4980 for 127), goes as the 8-bit
+ * value it is nearest, x 257 (127 is 0x7F7F), when it is within 0.015 of one (0.00005 x 255 is
+ * under that), so ChemDraw reads the same shade; one written to more decimals keeps its 16 bits
+ * (0.498039 is 0x7F7F, 0.498055 is 0x7F80).
  */
-function channel16(x: number): number {
+function channel16(text: string): number {
+  const x = Number(text);
   const v = Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
+  const decimals = /\.(\d*)/.exec(text.trim())?.[1].length ?? 0;
   const k = Math.round(v * 255);
-  return Math.abs(v * 255 - k) <= 0.015 ? k * 257 : Math.round(v * 65535);
+  return decimals <= 4 && Math.abs(v * 255 - k) <= 0.015 ? k * 257 : Math.round(v * 65535);
 }
 
 function writeProp(out: Bytes, tag: number, data: ArrayLike<number>): void {
@@ -803,7 +807,7 @@ export function cdxmlToCdx(xml: string): Uint8Array {
       const colors = kids(c).filter((k) => k.nodeName === 'color');
       const b = new Bytes();
       b.u16(colors.length);
-      for (const k of colors) for (const ch of ['r', 'g', 'b']) b.u16(channel16(Number(k.getAttribute(ch) ?? 0)));
+      for (const k of colors) for (const ch of ['r', 'g', 'b']) b.u16(channel16(k.getAttribute(ch) ?? '0'));
       writeProp(out, TAG_COLORTABLE, b.done());
     } else if (c.nodeName === 'fonttable') {
       const fonts = kids(c).filter((k) => k.nodeName === 'font');

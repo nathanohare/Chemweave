@@ -98,6 +98,14 @@ describe('CDX colours saved by earlier versions', () => {
     const cdx = cdxmlToCdx(doc('<color r="0.500008" g="0" b="1"/>', ''));
     expect(colorTable(cdx).slice(6)).toEqual([0x8000, 0, 0xffff]);
   });
+
+  it('keeps 16-bit colours one to three steps off the 8-bit grid (0x7F80, 0x7F7E, 0x0001, 0xFFFE) through a CDX round trip', () => {
+    // each value / 65535 to six decimals, as cdx.ts writes a CDX colour into CDXML
+    const cdx = cdxmlToCdx(doc('<color r="0.498055" g="0.498024" b="0.000016"/><color r="0.999985" g="0.502007" b="0.000046"/>', ''));
+    const want = [0x7f80, 0x7f7e, 0x0001, 0xfffe, 0x8080 + 3, 0x0003];
+    expect(colorTable(cdx).slice(6)).toEqual(want);
+    expect(colorTable(cdxmlToCdx(cdxToCdxml(cdx))).slice(6)).toEqual(want);
+  });
 });
 
 describe('CDX oval types with Plain', () => {
@@ -112,5 +120,16 @@ describe('CDX oval types with Plain', () => {
       expect(cdx[at + 4] | (cdx[at + 5] << 8)).toBe(want === 'Dashed' ? 8 : 24);
       expect(first(round(doc('', oval(type))), 'graphic').getAttribute('OvalType')).toBe(want);
     }
+  });
+
+  it('keeps the other words when the OvalType has spaces around it', () => {
+    for (const type of [' Plain Dashed ', 'Plain Dashed ', '  Dashed']) {
+      expect(first(round(doc('', oval(type))), 'graphic').getAttribute('OvalType')).toBe('Dashed');
+    }
+  });
+
+  it('reads Plain as no bit only in an OvalType: a bond Order of "Plain 2" is no order and is left out, not a double bond', () => {
+    const bond = '<fragment id="2"><n id="3" p="100 100"/><n id="4" p="114 100"/><b id="5" B="3" E="4" Order="Plain 2"/></fragment>';
+    expect(first(round(doc('', bond)), 'b').getAttribute('Order')).toBeNull();
   });
 });
