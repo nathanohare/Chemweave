@@ -155,7 +155,7 @@ export function svgWithDrawing(svg: string, cdxml: string): string {
 /** The SVG without the drawing element of ours, wherever it sits in a <metadata> element (the other things in it stay; one left empty goes). */
 function withoutDrawing(svg: string): string {
   const ours = /<(?:[\w.-]+:)?drawing\b[^>]*\bid=(["'])chemweave-drawing\1[^>]*>[^<]*<\/(?:[\w.-]+:)?drawing>/g;
-  return svg.replace(/<metadata(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/metadata>/g, (block) => {
+  return svg.replace(/<metadata(?:\s[^>]*[^>/])?\s*>[\s\S]*?<\/metadata>/g, (block) => {
     if (!/chemweave-drawing/.test(block)) return block;
     const open = /^<metadata(?:\s[^>]*)?>/.exec(block)![0];
     const inner = block.slice(open.length, block.length - '</metadata>'.length).replace(ours, '');
