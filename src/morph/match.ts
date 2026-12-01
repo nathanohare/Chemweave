@@ -8,6 +8,7 @@
 import type { Vec } from '../geom';
 import { linearSumAssignment, procrustes, apply } from './assign';
 import type { MNode, MScene } from './scene';
+import { isotopeClash } from './kind';
 
 export type NodeMap = Map<string, string>;
 
@@ -15,15 +16,12 @@ export type NodeMap = Map<string, string>;
 const lab = (n: MNode): string => n.label?.canon ?? '';
 /** The element a label's bonds meet ("" for a plain carbon). */
 const attachOf = (n: MNode): string => (n.label ? n.label.attach : '');
-/** A plain element's atomic number and mass ("8^18" → [8, 18]); null for a group label. */
-const plain = (n: MNode): [number, number] | null => {
-  const m = /^(\d+)(?:\^(\d+))?$/.exec(n.el);
-  return m ? [Number(m[1]), Number(m[2] ?? 0)] : null;
-};
-/** Two plain atoms of one element with different masses (¹⁸O and O, D and H). */
-const otherIsotope = (x: MNode, y: MNode): boolean => { const p = plain(x), q = plain(y); return !!p && !!q && p[0] === q[0] && p[1] !== q[1]; };
+/** The element and mass an atom is, or a group label's bonds meet ("8^18"), for holding isotopes apart. */
+const massOf = (n: MNode): string => n.at ?? n.el;
+/** Two atoms of one element with different masses (¹⁸O and O, D and H, an ¹⁸OMe label and a plain O). */
+const otherIsotope = (x: MNode, y: MNode): boolean => { const p = massOf(x).split('^')[0], q = massOf(y).split('^')[0]; return p === q && isotopeClash(massOf(x), massOf(y)); };
 /** A labeled isotope and an atom of another element: never paired (or a chain would turn end for end, C for O, to dodge an ¹⁸O). */
-const isotopeAway = (x: MNode, y: MNode): boolean => { const p = plain(x), q = plain(y); return !!p && !!q && p[0] !== q[0] && !!(p[1] || q[1]); };
+const isotopeAway = (x: MNode, y: MNode): boolean => { const p = massOf(x).split('^')[0], q = massOf(y).split('^')[0]; return p !== q && isotopeClash(massOf(x), massOf(y)); };
 /**
  * What pairing an atom with one of another isotope costs in the assignment: more than with an
  * atom of another element (16), so an ¹⁸O is not traded for a carbon, but less than two such

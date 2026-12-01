@@ -11,6 +11,8 @@ import { arialWidth } from '../src/text-metrics';
 import { sceneOf } from '../src/morph/scene';
 import { resolve } from '../src/morph/mapping';
 import { chemMap, mapAtoms } from '../src/morph/atom-map';
+import { turnPairs } from '../src/morph/turn';
+import { addNicknames } from '../src/chem/labels';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
@@ -279,4 +281,203 @@ describe('group labels across a reaction in Map Atoms', () => {
     // and no carbon of the benzene is given to the acyl carbon
     for (const k of bz) expect(map.numbers.get(k)).not.toBe(map.numbers.get(ketone[1]));
   }));
+});
+
+// Findings of the outside reviews of this change, checked and fixed.
+
+describe('outside reviews: Map Atoms and hand-chosen pairs, and labels on the product side', () => {
+  // anisole, Ph–O–CH3 (Ph a label), cleaved to phenol with its ring drawn out (Clayden, Greeves and
+  // Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 23: cleaving a methyl ether)
+  const ring = (x: number): Spec[] => [0, 1, 2, 3, 4, 5].map((i) => [x + L * Math.cos((Math.PI / 3) * i), 100 + L * Math.sin((Math.PI / 3) * i), 6]);
+  const phenolBonds: [number, number, number?][] = [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0], [0, 6]];
+  it('keeps a pair chosen by hand, even where a group label would fit the atom better', arial(() => {
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [];
+    doc.edit('Build', () => {
+      a = mol(doc, [[0, 100, 6, { label: 'Ph' }], [W, 100 - L / 2, 8], [2 * W, 100, 6]], [[0, 1], [1, 2]]);
+      b = mol(doc, [...ring(200), [200 + 2 * L, 100, 8]], phenolBonds);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    const A = sceneOf(doc, a, r), B = sceneOf(doc, b, r);
+    // the methyl carbon pinned to the ring carbon bonded to the oxygen, the oxygens to each other
+    const forced = new Map([[String(a[2]), String(b[0])], [String(a[1]), String(b[6])]]);
+    const m = chemMap(doc, A, B, new Map(), forced);
+    expect(m.get(String(a[2]))).toBe(String(b[0]));
+    expect(m.has(String(a[0]))).toBe(false);
+  }));
+
+  it('pairs a Ph label in the product with the ring carbon of a drawn phenol, not the new methyl', arial(() => {
+    // phenol, ring drawn out, O-methylated to anisole written Ph–O–CH3
+    const { sm, products: [p], map } = reaction([[...ring(20), [20 + 2 * L, 100, 8]], phenolBonds],
+      [[[[140, 100, 6, { label: 'Ph' }], [140 + W, 100 - L / 2, 8], [140 + 2 * W, 100, 6]], [[0, 1], [1, 2]]]], 70);
+    expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[6]));
+    expect(map.numbers.get(p[0])).toBe(map.numbers.get(sm[0]));
+    expect(map.numbers.get(p[2])).not.toBe(map.numbers.get(sm[0]));
+  }));
+
+  it('gives the second Ph of benzophenone a carbon of the benzene it came from', arial(() => {
+    // benzoyl chloride + benzene (drawn) → benzophenone, Ph–CO–Ph, + Cl (a Friedel–Crafts acylation, Clayden ch. 21)
+    const bz: Spec[] = ring(40);
+    const { sms: [acyl, benz], products: [ketone], map } = reaction(
+      [[[[0, 100, 6, { label: 'Ph' }], [W, 100 - L / 2, 6], [W, 100 - 1.5 * L, 8], [2 * W, 100, 17]], [[0, 1], [1, 2, 2], [1, 3]]],
+        [bz, [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0]]]],
+      [[[[120, 100, 6, { label: 'Ph' }], [120 + W, 100 - L / 2, 6], [120 + W, 100 - 1.5 * L, 8], [120 + 2 * W, 100, 6, { label: 'Ph' }]], [[0, 1], [1, 2, 2], [1, 3]]],
+        [[[170, 100, 17]], []]], 70);
+    const fromAcyl = map.numbers.get(acyl[0]);
+    const other = [ketone[0], ketone[3]].find((k) => map.numbers.get(k) !== fromAcyl)!;
+    expect(benz.map((k) => map.numbers.get(k))).toContain(map.numbers.get(other));
+  }));
+
+  it('does not give a Boc label\'s number to an isopropyl drawn on the same nitrogen', arial(() => {
+    // Boc-protected aniline, Ph–NH–Boc, deprotected and alkylated to Ph–NH–CH(CH3)2: the CH is new
+    const { sm, products: [p], map } = reaction(
+      [[[0, 100, 6, { label: 'Ph' }], [W, 100 - L / 2, 7], [2 * W, 100, 6, { label: 'Boc' }]], [[0, 1], [1, 2]]],
+      [[[[140, 100, 6, { label: 'Ph' }], [140 + W, 100 - L / 2, 7], [140 + 2 * W, 100, 6], [140 + 3 * W, 100 - L / 2, 6], [140 + 2 * W, 100 + L, 6]], [[0, 1], [1, 2], [2, 3], [2, 4]]]], 70);
+    expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[1]));
+    expect(map.numbers.get(p[2])).not.toBe(map.numbers.get(sm[2]));
+  }));
+
+  it('does not pair two different groups written as formulas (C6H5 and C2H5)', arial(() => {
+    // benzyl bromide and 1-bromopropane, each written with its group as a formula, on one side each
+    const { sm, products: [p], map } = reaction(
+      [[[0, 100, 6, { label: 'C6H5' }], [W, 100 - L / 2, 6], [2 * W, 100, 35]], [[0, 1], [1, 2]]],
+      [[[[140, 100, 6, { label: 'C2H5' }], [140 + W, 100 - L / 2, 6], [140 + 2 * W, 100, 35]], [[0, 1], [1, 2]]]], 70);
+    expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[1]));
+    expect(map.numbers.get(p[0])).not.toBe(map.numbers.get(sm[0]));
+  }));
+
+  it('pairs a big unchanged chain ending in Ph with the same chain, its ring drawn out', arial(() => {
+    // a 150-carbon chain with a phenyl at its end, redrawn with the phenyl ring drawn out
+    const n = 150;
+    const chain = (x: number): Spec[] => Array.from({ length: n }, (_, i) => [x + i * W, 100 - (i % 2) * L / 2, 6] as Spec);
+    const cb: [number, number][] = Array.from({ length: n - 1 }, (_, i) => [i, i + 1]);
+    const { sm, products: [p], map } = reaction(
+      [[...chain(0), [-W, 100 - L / 2, 6, { label: 'Ph' }]], [...cb, [0, n]]],
+      [[[...chain(3000), ...ring(3000 - 2 * L)], [...cb, [n + 1, n + 2, 2], [n + 2, n + 3], [n + 3, n + 4, 2], [n + 4, n + 5], [n + 5, n + 6, 2], [n + 6, n + 1], [0, n]]]], 2500);
+    for (const i of [0, 75, 149]) expect(map.numbers.get(p[i])).toBe(map.numbers.get(sm[i]));
+  }), 60000);
+});
+
+describe('outside reviews: what an atom is', () => {
+  /** A carbon with two labels, in one order and in the other order in the product: whether the labels keep their partners. */
+  function keptApart(p: Partial<Atom>, q: Partial<Atom>): boolean {
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [];
+    doc.edit('Build', () => {
+      a = mol(doc, [[0, 0, 6], [30, 0, 6, p], [-30, 0, 6, q], [0, 30, 8]], [[0, 1], [0, 2], [0, 3]]);
+      b = mol(doc, [[300, 0, 6], [270, 0, 6, q], [330, 0, 6, p], [300, 30, 8]], [[0, 1], [0, 2], [0, 3]]);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    const m = chemMap(doc, sceneOf(doc, a, r), sceneOf(doc, b, r), new Map());
+    return m.get(String(a[1])) === String(b[2]) && m.get(String(a[2])) === String(b[1]);
+  }
+  /** One label on an oxygen, and another (or the same written otherwise) on the product's: whether they pair. */
+  function pairs(p: Partial<Atom>, q: Partial<Atom>): boolean {
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [];
+    doc.edit('Build', () => {
+      a = mol(doc, [[0, 0, 6], [30, 0, 8], [60, 0, 6, p]], [[0, 1], [1, 2]]);
+      b = mol(doc, [[300, 0, 6], [330, 0, 8], [360, 0, 6, q]], [[0, 1], [1, 2]]);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    return chemMap(doc, sceneOf(doc, a, r), sceneOf(doc, b, r), new Map()).get(String(a[2])) === String(b[2]);
+  }
+
+  it('Ph and Cy, and allyl and propyl, are different groups', arial(() => {
+    expect(keptApart({ label: 'Ph' }, { label: 'Cy' })).toBe(true);
+    expect(keptApart({ label: 'Allyl' }, { label: 'Pr' })).toBe(true);
+  }));
+
+  it('a ring hydrogenated keeps its atom, and Ph3P is PPh3, its rings drawn Kekulé or aromatic', arial(() => {
+    // benzyl alcohol hydrogenated to cyclohexylmethanol, both written with labels
+    const { sm, products: [p], map } = reaction(
+      [[[0, 100, 6, { label: 'Ph' }], [W, 100 - L / 2, 6], [2 * W, 100, 8]], [[0, 1], [1, 2]]],
+      [[[[140, 100, 6, { label: 'Cy' }], [140 + W, 100 - L / 2, 6], [140 + 2 * W, 100, 8]], [[0, 1], [1, 2]]]], 70);
+    expect(map.numbers.get(p[0])).toBe(map.numbers.get(sm[0]));
+    expect(pairs({ z: 15, label: 'Ph3P' }, { z: 15, label: 'PPh3' })).toBe(true);
+  }));
+
+  it('does not swap a CD3 and a CH3 label', arial(() => {
+    expect(keptApart({ label: 'CD3' }, { label: 'CH3' })).toBe(true);
+    expect(keptApart({ label: 'CH3' }, { label: 'CD3' })).toBe(true);
+  }));
+
+  it('reads a contracted label by the group it keeps, and a count written as a subscript', arial(() => {
+    addNicknames({ Qx: 'CCCC' });
+    // Qx contracted from an ethyl (it keeps CC) though Qx now means butyl: an ethyl still, and no butyl
+    expect(pairs({ label: 'Qx', group: 'CC' }, { label: 'Et' })).toBe(true);
+    expect(pairs({ label: 'Qx', group: 'CC' }, { label: 'Bu' })).toBe(false);
+    expect(pairs({ z: 14, label: 'SiMe₃' }, { z: 14, label: 'TMS' })).toBe(true);
+  }));
+
+  it('keeps an isotope apart on a label it can\'t read, and in a label written backwards (¹⁸O2N)', arial(() => {
+    expect(pairs({ label: 'Zqx', isotope: 13 }, { label: 'Zqx' })).toBe(false);
+    // (¹⁸O2N's bonds meet its nitrogen, no ¹⁸N: it pairs with a nitrogen drawn plainly, with its ¹⁸O drawn on it)
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [];
+    doc.edit('Build', () => {
+      a = mol(doc, [[0, 0, 6], [30, 0, 7, { label: '18O2N' }]], [[0, 1]]);
+      b = mol(doc, [[300, 0, 6], [330, 0, 7], [345, -15, 8, { isotope: 18 }], [345, 15, 8, { isotope: 18 }]], [[0, 1], [1, 2, 2], [1, 3]]);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    expect(chemMap(doc, sceneOf(doc, a, r), sceneOf(doc, b, r), new Map()).get(String(a[1]))).toBe(String(b[1]));
+  }));
+});
+
+describe('outside reviews: isotopes in Animate Reaction', () => {
+  it('does not pair an ¹⁸OMe label with a plain OMe label drawn in its place', arial(() => {
+    // methyl propanoate drawn twice, CH3–CH2–C(=O)–OMe, the first with its OMe oxygen ¹⁸O
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [];
+    const ester = (x: number, iso: number): Spec[] => [[x, 100, 6], [x + W, 100 - L / 2, 6], [x + 2 * W, 100, 6], [x + 2 * W, 100 + L, 8], [x + 3 * W, 100 - L / 2, 8, { label: 'OMe', isotope: iso }]];
+    const bonds: [number, number, number?][] = [[0, 1], [1, 2], [2, 3, 2], [2, 4]];
+    doc.edit('Build', () => { a = mol(doc, ester(0, 18), bonds); b = mol(doc, ester(200, 0), bonds); });
+    const r = new Renderer(noCanvas, noCanvas);
+    const { nmap } = resolve({}, sceneOf(doc, a, r), sceneOf(doc, b, r));
+    expect(nmap.get(String(a[2]))).toBe(String(b[2]));
+    expect(nmap.has(String(a[4]))).toBe(false);
+  }));
+
+  it('does not land an ¹⁸OH on a plain OH when a group turns about a bond', arial(() => {
+    // pentan-1-ol, its end (C4, C5 and the OH) swung across the C2–C3 bond's line, the carbons
+    // paired and the oxygen left to land; ¹⁸O on one side only
+    const pts: [number, number][] = [[-L, L], [0, 0], [L, 0], [1.5 * L, 0.87 * L], [2.5 * L, 0.87 * L], [3 * L, 1.74 * L]];
+    const bonds: [number, number, number?][] = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]];
+    for (const iso of [0, 18]) {
+      const doc = new Doc();
+      let a: number[] = [], b: number[] = [];
+      doc.edit('Build', () => {
+        a = mol(doc, pts.map(([x, y], i) => [x, y + 100, i === 5 ? 8 : 6, i === 5 ? { isotope: iso } : undefined] as Spec), bonds);
+        b = mol(doc, pts.map(([x, y], i) => [x + 200, (i >= 3 ? -y : y) + 100, i === 5 ? 8 : 6] as Spec), bonds);
+      });
+      const r = new Renderer(noCanvas, noCanvas);
+      const A = sceneOf(doc, a, r), B = sceneOf(doc, b, r);
+      const core = new Map(a.slice(0, 5).map((k, i) => [String(k), String(b[i])]));
+      const got = turnPairs(A, B, core).get(String(a[5]));
+      // (unlabeled, the turned OH lands on the OH: the check is about the isotope, not the turn)
+      if (iso) expect(got).toBeUndefined();
+      else expect(got).toBe(String(b[5]));
+    }
+  }));
+});
+
+describe('outside reviews: a written group label and the atom drawn out, and long labels', () => {
+  it('gives a MeO2C label the number of the acid carbon it came from, not a methyl\'s', arial(() => {
+    // isobutyric acid, (CH3)2CH–CO2H, esterified to methyl isobutyrate written MeO2C–CH(CH3)2 (Clayden ch. 10)
+    const { sm, products: [p], map } = reaction(
+      [[[0, 100, 6], [W, 100 - L / 2, 6], [W, 100 - 1.5 * L, 6], [2 * W, 100, 6], [2 * W, 100 + L, 8], [3 * W, 100 - L / 2, 8]], [[0, 1], [1, 2], [1, 3], [3, 4, 2], [3, 5]]],
+      [[[[140, 100, 6, { label: 'MeO2C' }], [140 + W, 100 - L / 2, 6], [140 + W, 100 - 1.5 * L, 6], [140 + 2 * W, 100, 6]], [[0, 1], [1, 2], [1, 3]]]], 70);
+    expect(map.numbers.get(p[0])).toBe(map.numbers.get(sm[3]));
+    expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[1]));
+  }));
+
+  it('reads a label that stands for 2000 atoms quickly', arial(() => {
+    // a polyethylene chain written as one label on each side
+    const t0 = Date.now();
+    const { sm, products: [p], map } = reaction(
+      [[[0, 100, 8], [W, 100 - L / 2, 6, { label: '(CH2)2000H' }]], [[0, 1]]],
+      [[[[140, 100, 8], [140 + W, 100 - L / 2, 6, { label: '(CH2)2000H' }]], [[0, 1]]]], 70);
+    expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[1]));
+    expect(Date.now() - t0).toBeLessThan(2000);
+  }), 60000);
 });

@@ -9,6 +9,7 @@ import type { Vec } from '../geom';
 import { median, procrustes, apply } from './assign';
 import { doubleRing, alternating, type MScene } from './scene';
 import { matchBonds, type NodeMap } from './match';
+import { isotopeClash } from './kind';
 
 export interface TurnPlan {
   bond: string | null;
@@ -244,7 +245,10 @@ export function turnPairs(A: MScene, B: MScene, nmap: NodeMap, tol = 0.45): Node
       if (d < bd) { bd = d; bj = j; }
     }
     if (!bj || bd > near) continue;
-    if ((A.nodes.get(k)!.label?.shown ?? '') !== (B.nodes.get(bj)!.label?.shown ?? '')) continue;
+    const na = A.nodes.get(k)!, nb = B.nodes.get(bj)!;
+    if ((na.label?.shown ?? '') !== (nb.label?.shown ?? '')) continue;
+    // (nor an ¹⁸OH landing on a plain OH: the text shown is the same, the isotope is in the atom)
+    if (isotopeClash(na.at ?? na.el, nb.at ?? nb.el)) continue;
     out.set(k, bj);
     used.add(bj);
   }
