@@ -412,7 +412,7 @@ const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremes
 
 /**
  * An ORCA output: each $new_job job read on its own (ORCA prints a "JOB NUMBER n" banner before
- * each job after the first), then made into one result as for Gaussian (combineJobs). A later job
+ * each job after the first, and perhaps before the first too), then made into one result as for Gaussian (combineJobs). A later job
  * keeps the earlier job's settings it doesn't change (ORCA manual, "General Structure of the Input
  * File": the flags of the previous job are transferred), so a job whose keyword line names no
  * method (! TightSCF) is at the level of the job before it.
@@ -421,15 +421,19 @@ function readOrca(text: string, name: string): QmResult {
   const input = [...text.matchAll(/^\|\s*\d+>\s*(.*)$/gm)].map((m) => m[1]);
   const inputs: string[][] = [[]];
   for (const l of input) if (/^\s*\$new_job\b/i.test(l)) inputs.push([]); else inputs[inputs.length - 1].push(l);
-  const banners = [...text.matchAll(/^[ \t$]*JOB NUMBER\s+\d+[ \t$]*\r?$/gm)].map((m) => m.index);
+  const banners = [...text.matchAll(/^[ \t$]*JOB NUMBER\s+(\d+)[ \t$]*\r?$/gm)].map((m) => ({ at: m.index, n: Number(m[1]) }));
   const unfinished = !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000));
   const theories: string[] = [];
   for (const job of inputs) theories.push(orcaTheory(job) || theories[theories.length - 1] || '');
   // one job (or jobs whose banners weren't found: the last job's level, as its energy is the last)
   if (inputs.length < 2 || !banners.length) return { ...readOrcaJob(text, name, theories[theories.length - 1]), unfinished };
-  const starts = [0, ...banners];
-  const jobs = starts.map((at, i) => text.slice(at, starts[i + 1] ?? text.length));
-  return combineJobs(jobs.map((t, i) => readOrcaJob(t, name, theories[Math.min(i, theories.length - 1)])), unfinished);
+  // Each job at the level its banner's number names. Whether job 1 has a banner of its own isn't
+  // relied on: text before the first banner is job 1 when that banner is a later job's, and only
+  // the header (the input echoed) when it is job 1's own.
+  const jobs: { n: number; text: string }[] = [];
+  if (banners[0].n > 1) jobs.push({ n: 1, text: text.slice(0, banners[0].at) });
+  banners.forEach((b, i) => jobs.push({ n: b.n, text: text.slice(b.at, banners[i + 1]?.at ?? text.length) }));
+  return combineJobs(jobs.map((j) => readOrcaJob(j.text, name, theories[Math.max(0, Math.min(j.n - 1, theories.length - 1))])), unfinished);
 }
 
 /** One ORCA job, at the level of theory given. */
