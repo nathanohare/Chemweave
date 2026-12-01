@@ -1,6 +1,6 @@
-# Compounds in the Knowledge Base's Reagent Safety and Physical Constants tables.
+# Compounds in the Knowledge Base's Physical Constants and pKa in Water tables.
 # One per line: the name shown | the name (or CID:n) PubChem is asked for, when different.
-# No CAS numbers: they need a licence to publish (see build-safety.mjs).
+# No CAS numbers: they need a licence to publish (see build-compounds.mjs).
 # Kept to reagents, solvents and gases a synthetic lab actually uses.
 
 # Solvents

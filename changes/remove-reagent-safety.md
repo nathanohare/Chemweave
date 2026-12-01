@@ -1,0 +1,1 @@
+Removed: Knowledge Base: the Reagent Safety table, with its hazard tiers, badges, Have ready and Incident columns and Rate from PubChem. Physical Constants and pKa in Water stay, and their data no longer carries hazard values.

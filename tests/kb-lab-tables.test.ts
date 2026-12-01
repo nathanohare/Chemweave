@@ -89,8 +89,8 @@ describe('Acids and Bases', () => {
 
   it('sits in the window after Solvents and Miscibility', () => {
     const ids = BUILT_IN_TABLES.map((t) => t.id);
-    expect(ids.slice(1, 4)).toEqual(['solvents', 'miscibility', 'acids-bases']);
-    for (const gone of ['nmr-solvents', 'handling', 'techniques', 'solubility', 'green-nmr']) expect(ids).not.toContain(gone);
+    expect(ids.slice(0, 3)).toEqual(['solvents', 'miscibility', 'acids-bases']);
+    for (const gone of ['nmr-solvents', 'handling', 'techniques', 'solubility', 'green-nmr', 'reagent-safety']) expect(ids).not.toContain(gone);
   });
 });
 

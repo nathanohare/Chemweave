@@ -1,38 +1,9 @@
-// The ICH Q3C classes, the pKa in Water table, Hammett constants and the skin permeability estimate.
+// The ICH Q3C classes, the pKa in Water table and Hammett constants.
 
 import { describe, expect, it } from 'vitest';
 import { ICH_Q3C, PKA_TABLE } from '../src/kb/property-tables';
 import { SOLVENTS_TABLE } from '../src/kb/solvents';
-import { logKowOf, skinKp, type SafetyRecord } from '../src/kb/safety';
-import { REAGENT_SAFETY, SAFETY_RECORDS } from '../src/kb/safety-tables';
 import { findRows } from '../src/kb/tables';
-
-const base = (over: Partial<SafetyRecord>): SafetyRecord => ({
-  name: 'x', cid: 1, cas: null, formula: null, mw: 100, smiles: 'CCO', idlh: null, lethal: [], vp: null, bp: null, mp: null,
-  density: null, flash: null, ghs: null, alerts: [], skin: false, incompatible: null, niosh: null, ...over,
-});
-
-describe('skin permeability estimate', () => {
-  it('follows Potts–Guy and prefers a measured log Kow', () => {
-    const r = base({ mw: 100, logKow: { text: 'log Kow = 2.0', source: 'HSDB' }, xlogp: 5 });
-    expect(logKowOf(r)).toEqual({ value: 2, source: 'HSDB' });
-    expect(Math.log10(skinKp(r)!.kp)).toBeCloseTo(-2.72 + 1.42 - 0.61, 5);
-    expect(logKowOf(base({ xlogp: 1.5 }))!.source).toMatch(/XLogP3/);
-  });
-
-  it('leaves out salts, metals and big molecules', () => {
-    expect(skinKp(base({ smiles: '[Na+].[Cl-]', xlogp: 0 }))).toBeNull();
-    expect(skinKp(base({ smiles: 'CC[Zn]CC', xlogp: 2 }))).toBeNull();
-    expect(skinKp(base({ mw: 700, xlogp: 2 }))).toBeNull();
-  });
-
-  it('puts small lipophilic compounds that go through skin in the high band', () => {
-    const named = (n: string) => SAFETY_RECORDS.find((r) => r.name === n)!;
-    expect(skinKp(named('Toluene'))?.band).toBe('high');
-    expect(skinKp(named('Methanol'))?.band).toBe('low');
-    expect(REAGENT_SAFETY.columns.map((c) => c.key)).toContain('kp');
-  });
-});
 
 describe('solvents', () => {
   it('gives each solvent its ICH Q3C class', () => {
