@@ -694,7 +694,18 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
     // Reversed: rest of the label to the left, abbreviations kept whole (THPO, not PHTO), and a
     // bracketed group with its count too ((t-Bu)2P, not )2t-Bu(P).
     // what is inside brackets reads backwards too ((HO)2B, (MeO)2HC), as ChemDraw writes it
-    const leftTokens: Token[] = (bracketUnits(tail) ?? tail.map((t) => [t])).reverse()
+    // a charge written at the end (CO2−, NMe3+) stays at the end, after the atom (O2C−, Me3N+),
+    // not inside the reversed text
+    const lastTok = tail[tail.length - 1];
+    let endCharge: Piece[] = [];
+    let units = bracketUnits(tail) ?? tail.map((t) => [t]);
+    if (lastTok?.charge && lastTok.kind !== 'other') {
+      const bare = { ...lastTok, charge: '' };
+      const full = tokenPieces(lastTok, sd, mk);
+      endCharge = lastTok.chargeAt !== undefined ? full.filter((p) => p.at !== undefined && p.at >= lastTok.chargeAt!) : full.slice(tokenPieces(bare, sd, mk).length);
+      units = units.map((u) => u.map((t) => (t === lastTok ? bare : t)));
+    }
+    const leftTokens: Token[] = units.reverse()
       .flatMap((u) => (u.length > 3 ? [u[0], ...u.slice(1, -1).reverse(), u[u.length - 1]] : u));
     const leftPieces: Piece[] = [];
     for (const t of leftTokens) leftPieces.push(...tokenPieces(t, sd, mk));
@@ -712,7 +723,7 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
       headStart = measure(last, size) / 2 - (hw - small);
     }
     pushPieces(leftPieces, headStart - w);
-    const x = pushPieces(headPieces, headStart);
+    const x = pushPieces(endCharge, pushPieces(headPieces, headStart));
     if (chargeText) pushCharge(x);
   }
   let charge: number | undefined;

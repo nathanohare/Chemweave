@@ -281,3 +281,15 @@ describe('#187 molfile path: a charged ring of aromatic bonds written for export
     r.forEach(([z], i) => { if (z === 8) expect(valence[i]).toBeLessThanOrEqual(2); });
   });
 });
+
+describe('a charged label on the left of its bond (#278)', () => {
+  it('keeps the charge at the end of the reversed label', () => {
+    const measure = (t: string, sz: number) => t.length * sz * 0.6;
+    for (const [label, want] of [['CO2−', 'O2C−'], ['NMe3+', 'Me3N+']]) {
+      // the bond goes right, so the label runs to the left
+      const lay = layoutLabel({ tokens: tokenize(label), hCount: 0, charge: 0 }, [{ x: 1, y: 0 }], 10, measure);
+      const text = [...lay.runs].sort((p, q) => p.dx - q.dx).map((r) => r.text).join('');
+      expect(text).toBe(want);
+    }
+  });
+});
