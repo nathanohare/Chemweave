@@ -55,7 +55,7 @@ export interface MNode {
   frag: string;
   /** ChemDraw's AtomID from the file, for mapping files shared with the Python cdxmorph. */
   num?: string;
-  /** The element as its atomic number ("6"), with its isotope ("8^18"), or a group label ("label:Ph"): for pairing two drawings of one molecule (atomKind). */
+  /** The element as its atomic number ("6"), with its isotope ("8^18"), or a group label ("group:…"), for pairing (atomKind in kind.ts). */
   el: string;
   /** A 3-D position (a pose ChemDraw built from a crystal file): x and y are where it is drawn. */
   xyz?: [number, number, number];
@@ -293,9 +293,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const spec = labelSpec(a.z, a.label, 0, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), false, !!a.showCarbon);
     const canon = spec ? spec.tokens.map((t) => t.text + (t.count > 1 ? t.count : '')).join('') + (spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '') : shown;
     const head = spec?.tokens[0]?.text ?? '';
-    // (an isotope is part of the element the bonds meet: an ¹⁸O never stands in for a plain O)
-    const iso = a.isotope && !(a.z === 1 && (head === 'D' || head === 'T')) ? String(a.isotope) : '';
-    label = { shown, canon: iso + canon, attach: ELEMENT.test(head) ? iso + head : '', glyphs, boxes, color };
+    label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, color };
     if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color };
   } else if (a.charge && !a.hideCharge) {
     // a charge beside a bare carbon, placed as the renderer places it

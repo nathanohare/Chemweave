@@ -1,50 +1,87 @@
 // What an atom is, for pairing atoms across a reaction step (Map Atoms, and the animation's own
-// pairing): its element and isotope, or, for a label that stands for a group (R, Ar, Ph, Boc, Ts),
-// the label itself. Such a label is stored as a carbon, so by element alone a phenyl would pair
-// with a Boc group or with any carbon of the skeleton; and an ¹⁸O would pair with a plain oxygen.
+// pairing): its element and isotope, or, for a label that stands for a group (Ph, Boc, CO2Me), the
+// group it stands for. Such a label is stored as one atom (often a carbon), so by element alone a
+// phenyl would pair with a Boc group or with any carbon of the skeleton, and an ¹⁸O with a plain O.
 
-import type { Atom } from '../model';
-import { tokenize, labelGraph, isGenericLabel } from '../chem/labels';
+import { ELEMENT_WITH_H, type Atom } from '../model';
+import { tokenize, labelGraph, isGenericLabel, type MiniGraph } from '../chem/labels';
 import { SYMBOLS, elementNumber } from '../chem/elements';
 
 /** Labels that stand for any group (R, R1, R', Ar, X, Het, Alk, Nu…), not for an atom. */
 const GENERIC = /^(?:R|Ar|X|Het|Alk|Hal|Nu|E|G|Q|L|M|Y|Z)\d*'*$/;
+const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/** A mass number written before the label's first element: 18OH, ¹⁸OH, 13CH3. */
+const MASS = /^(\d+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=[A-Z])/;
 
-/** The element (and mass) a label's bonds meet, when that atom is the atom itself; null for a group. */
-function labelAtom(label: string): { z: number; iso: number } | null {
-  let out: { z: number; iso: number } | null = null;
-  const g = isGenericLabel(label) ? null : labelGraph(label);
-  const at = g?.atoms[0];
-  if (g && at && !at.dummy && at.z > 0) {
-    // the atom the bonds meet is the atom itself when the label is that one atom (Me, D, Cl) or
-    // writes it as an element (OMe, MeO, CO2Et, NHBoc, CF3); not when it is an abbreviation (Ph, Boc, Ac)
-    const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1);
-    const written = tokenize(label).some((t) => t.kind === 'el' && (t.text === 'D' || t.text === 'T' ? 1 : elementNumber(t.text)) === at.z);
-    if (heavy.length <= 1 || written) out = { z: at.z, iso: at.iso ?? 0 };
-  } else if (!g) {
-    // (a label that can't be read as a formula: by its first element, when it starts with one)
-    const head = tokenize(label)[0];
-    const z = head?.kind === 'el' ? elementNumber(head.text) : undefined;
-    if (z !== undefined && !isGenericLabel(label)) out = { z, iso: head.text === 'D' ? 2 : head.text === 'T' ? 3 : 0 };
-  }
-  return out;
+export interface AtomKind {
+  /**
+   * The same for two atoms only when one can become the other in a reaction: "8" for oxygen,
+   * "8^18" for ¹⁸O, "1^2" for deuterium (as D or as hydrogen of mass 2), "6" for a Me label (one
+   * carbon), "group:…" for a group label (the same for every way of writing that group: Ph and
+   * C6H5, TMS and SiMe3, Boc and CO2tBu), "label:R" for a label that stands for any group.
+   */
+  key: string;
+  /** For a group label: the element (and mass) of the atom its bonds meet, as an element key ("6" for Ph, "16" for Ts). */
+  attach?: string;
+  /** For a group label: that atom is written as an element in the label (OMe, CO2Me), not hidden in an abbreviation (Ph, Boc). */
+  written?: boolean;
 }
 
-/**
- * A key that is the same for two atoms only when one can become the other in a reaction: "8" for
- * oxygen, "8^18" for ¹⁸O, "1^2" for deuterium (as D or as hydrogen with mass 2), "6" for a Me label
- * (one carbon), and "label:Ph" for a phenyl label. A label that writes the atom its bonds meet as
- * an element (OMe, CO2Et, NHBoc, CF3) is that element: the O of an OMe is the O of the alcohol it
- * came from.
- */
-export function atomKind(a: Pick<Atom, 'z' | 'label' | 'isotope'>): string {
-  let z = a.z, iso = a.isotope || 0;
-  const label = a.label?.trim();
-  if (label && !(GENERIC.test(label) && label === SYMBOLS[a.z])) {
-    const at = isGenericLabel(label) || GENERIC.test(label) ? null : labelAtom(label);
-    if (!at) return `label:${label}`;
-    z = at.z;
-    iso = iso || at.iso;
+const elKey = (z: number, iso: number) => (iso ? `${z}^${iso}` : String(z));
+
+/** What an atom is, for pairing (see AtomKind). */
+export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'>): AtomKind {
+  let iso = a.isotope || 0;
+  let label = a.label?.trim();
+  if (!label || (GENERIC.test(label) && label === SYMBOLS[a.z])) return { key: elKey(a.z, iso) };
+  if (isGenericLabel(label) || GENERIC.test(label)) return { key: `label:${label}` };
+  const mass = MASS.exec(label);
+  if (mass) {
+    const digits = [...mass[1]].map((c) => (SUPERSCRIPT.includes(c) ? String(SUPERSCRIPT.indexOf(c)) : c)).join('');
+    iso = iso || Number(digits);
+    label = label.slice(mass[1].length);
   }
-  return iso ? `${z}^${iso}` : String(z);
+  const g = labelGraph(label);
+  const at = g?.atoms[0];
+  if (g && at && !at.dummy && at.z > 0) {
+    const atIso = iso || at.iso || 0;
+    // one atom with its hydrogens (Me, OH, D, Cl, 13CH3): that atom
+    if (!g.atoms.some((x, i) => i > 0 && (x.dummy || x.z !== 1))) return { key: elKey(at.z, atIso) };
+    const written = tokenize(label).some((t) => t.kind === 'el' && (t.text === 'D' || t.text === 'T' ? 1 : elementNumber(t.text)) === at.z);
+    return { key: `group:${canonical(g, atIso)}`, attach: elKey(at.z, atIso), written };
+  }
+  if (!g) {
+    // a label that can't be read as a formula: an element only when it is that element with its
+    // hydrogens and charge (NH, NH3+), never by its first letters (Py is not P, nor Naph Na)
+    const el = ELEMENT_WITH_H.exec(label.replace(/\d*[+\-−]+\d*$/, ''))?.[1];
+    const z = el === undefined ? undefined : elementNumber(el);
+    if (z !== undefined) return { key: elKey(z, iso || (el === 'D' ? 2 : el === 'T' ? 3 : 0)) };
+  }
+  return { key: `label:${label}` };
+}
+
+/** The pairing key alone (see AtomKind.key). */
+export const atomKind = (a: Pick<Atom, 'z' | 'label' | 'isotope'>): string => kindOf(a).key;
+
+/**
+ * A string that is the same for two group graphs with the same atoms joined the same way, rooted
+ * at the atom bonded to the structure. Hydrogens and bond orders are left out, so a group keeps
+ * its key however it is written (Ph and C6H5) and as its bonds change (Ph and Cy).
+ */
+function canonical(g: MiniGraph, rootIso: number): string {
+  const n = g.atoms.length;
+  const keep = g.atoms.map((x, i) => i === 0 || x.dummy || x.z !== 1);
+  const nbr: number[][] = g.atoms.map(() => []);
+  for (const b of g.bonds) if (keep[b.a] && keep[b.b]) { nbr[b.a].push(b.b); nbr[b.b].push(b.a); }
+  let lab = g.atoms.map((x, i) => (x.dummy ? '*' : elKey(x.z, i === 0 ? rootIso : x.iso ?? 0)) + (i === 0 ? '!' : ''));
+  // (Weisfeiler–Lehman rounds, each label hashed short so it doesn't grow)
+  for (let r = 0; r < n; r++) lab = lab.map((l, i) => hash(l + '(' + nbr[i].map((j) => lab[j]).sort().join(',') + ')'));
+  return lab.filter((_, i) => keep[i]).sort().join('.') + '|' + lab[0];
+}
+
+/** FNV-1a, as eight hex digits. */
+function hash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, '0');
 }

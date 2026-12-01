@@ -6,7 +6,7 @@
 // there fixes the map too.
 
 import type { Doc } from '../model';
-import { atomKind } from './kind';
+import { kindOf, type AtomKind } from './kind';
 import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
@@ -96,16 +96,16 @@ const HINT_LIMIT = 50 * 50;
 
 /**
  * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor ¹⁸O an
- * oxygen), or for a label that stands for a group (R, Ar, Ph, Boc) the label itself, so it is not
- * taken for the carbon it is stored as, nor for another group (see atomKind).
+ * oxygen), or for a label that stands for a group (R, Ph, Boc) the group, so it is not taken for the
+ * carbon it is stored as, nor for another group, however it is written (see kindOf).
  */
 type Kind = string | undefined;
-const zOf = (doc: Doc) => {
-  const seen = new Map<string, Kind>();
-  return (k: string): Kind => {
+const kindsOf = (doc: Doc) => {
+  const seen = new Map<string, AtomKind | undefined>();
+  return (k: string): AtomKind | undefined => {
     if (seen.has(k)) return seen.get(k);
     const a = doc.atoms.get(Number(k));
-    const kind = a ? atomKind(a) : undefined;
+    const kind = a ? kindOf(a) : undefined;
     seen.set(k, kind);
     return kind;
   };
@@ -122,7 +122,8 @@ function sameElement(doc: Doc, m: NodeMap): NodeMap {
  * possible. Pairs in `forced` (chosen by hand) come first; `hint` (the animation's pairing) breaks ties.
  */
 export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap = new Map()): NodeMap {
-  const z = zOf(doc);
+  const info = kindsOf(doc);
+  const z = (k: string): Kind => info(k)?.key;
   const order = (sc: MScene, u: string, v: string) => { const k = sc.bondBetween(u, v); return k === undefined ? 0 : sc.bonds.get(k)!.order; };
   const deg = (sc: MScene, u: string) => (sc.nbr.get(u) ?? []).length;
   const ringA = ringAtoms(A), ringB = ringAtoms(B);
@@ -218,6 +219,35 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         if (pruned && kept === most) break;
       }
       if (best && (round === 0 || best.kept > before)) { m = best.m; used = best.used; more = true; }
+    }
+  }
+  // Last, a group label with an atom of the element its bonds meet, drawn out on the other side
+  // (Ph with the ring carbon it is bonded through, OMe with the O of the alcohol it came from), or
+  // with another group written with that atom (CO2Me with CO2H); only beside a pair already made,
+  // keeping the bond between them, and never one abbreviation with another (Ph with Boc).
+  const through = (x: AtomKind | undefined, y: AtomKind | undefined) => {
+    if (!x || !y || x.key === y.key) return false;
+    if (x.attach && y.attach) return !!x.written && !!y.written && x.attach === y.attach;
+    return x.attach ? x.attach === y.key : !!y.attach && y.attach === x.key;
+  };
+  for (let added = true; added;) {
+    added = false;
+    for (const x of A.nodes.keys()) {
+      if (m.has(x)) continue;
+      let best: string | null = null, bestScore = -1;
+      for (const a of A.nbr.get(x) ?? []) {
+        const b = m.get(a);
+        if (b === undefined) continue;
+        for (const y of B.nbr.get(b) ?? []) {
+          if (used.has(y) || !through(info(x), info(y))) continue;
+          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0);
+          if (score > bestScore) { best = y; bestScore = score; }
+        }
+      }
+      if (best === null) continue;
+      m.set(x, best);
+      used.add(best);
+      added = true;
     }
   }
   // an element with one atom left over on each side: those two
