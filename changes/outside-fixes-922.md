@@ -6,3 +6,4 @@ Fixed: Copy and paste: a molfile with no tab in it pastes as a structure again w
 Fixed: Copy and paste: on the canvas, an old molfile without a version stamp and a reaction SMILES with CXSMILES extras after a tab paste as structures, not tables, and cells that only start with a molfile's last line paste as cells.
 Fixed: Copy and paste: a CXSMILES with a tab in it, copied from another Chemweave window, pastes as its drawing again instead of as its SMILES text.
 Fixed: Document: a CXSMILES or reaction SMILES with a tab before its extras pastes as text, not as a two-cell table.
+Fixed: Files: an abbreviation saved by an older version and written turned round in a CDXML file (SCl written as ClS) adds only the name it was typed as to the abbreviations when the file is opened.

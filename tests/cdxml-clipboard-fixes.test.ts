@@ -272,3 +272,16 @@ describe('outside reviews of the fixes: structure text and tables on the clipboa
     expect((await readPasteEvent(paste('CC>>CCO\t|$;;;;tag$|'))).kind).not.toBe('table');
   });
 });
+
+describe('outside reviews of the fixes: an older group tag', () => {
+  it('adds its nickname under the label turned back, not as written running left (ClS for SCl)', () => {
+    // a tag from before labels were kept in it: only the SMILES (ethoxy, *OCC, a stand-in group)
+    const x = cdxml('<fragment id="10"><n id="11" p="40 10"/><n id="12" p="24 10" NodeType="Fragment" LabelDisplay="Right"><objecttag TagType="String" Name="Chem Illustrator group" Value="*OCC"/><t p="20 14"><s font="3" size="10" face="96">ClS</s></t></n><b id="13" B="11" E="12"/></fragment>');
+    try {
+      const atom = [...readCdxml(x).doc.atoms.values()].find((a) => a.group)!;
+      expect(atom.label).toBe('SCl');
+      expect(NICKNAMES['ClS']).toBeUndefined();
+      expect(NICKNAMES['SCl']).toBe('*OCC');
+    } finally { removeNickname('ClS'); removeNickname('SCl'); }
+  });
+});
