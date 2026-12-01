@@ -104,7 +104,7 @@ export function propertyValue(name: string, m: MolProps, extra: Value[] = []): V
     case 'HBD': return m.hbd;
     case 'HBA': return m.hba;
     case 'ROTB': return m.rotb;
-    case 'LOGS': return m.logS ?? ERR.na('No estimate');
+    case 'LOGS': return m.logS ?? ERR.na('No estimate (no rule covers the structure, or it is beyond the equation\'s range)');
     case 'PKA': return m.pka ?? ERR.na('No acidic group the rules cover');
     case 'PKAH': return m.pkaH ?? ERR.na('No basic group the rules cover');
     case 'BP': return m.bp == null ? ERR.na('No Joback estimate for this structure') : m.bp - 273.15;
