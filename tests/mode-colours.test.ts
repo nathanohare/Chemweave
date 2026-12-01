@@ -53,7 +53,7 @@ describe('mode colours', () => {
   });
   it('reads saved choices, ignoring anything that is not a colour', () => {
     expect(parseModeColours(undefined)).toEqual(DEFAULT_MODE_COLOURS);
-    expect(parseModeColours({ style: 'window', drawing: '#00AA00', slides: 'orange' })).toEqual({ style: 'window', drawing: '#00aa00', slides: '#c8572a', sheet: '#1e8a50', document: '#2647a8', design: '#7b3fbf', si: '#b4234f' });
+    expect(parseModeColours({ style: 'window', drawing: '#00AA00', slides: 'orange' })).toEqual({ style: 'window', drawing: '#00aa00', slides: '#c8572a', sheet: '#1e8a50', document: '#2647a8', design: '#7b3fbf', si: '#8a2c6f' });
     expect(parseModeColours({ sheet: '#AA0000' }).sheet).toBe('#aa0000');
     expect(parseModeColours({ document: '#0000AA' }).document).toBe('#0000aa');
     expect(parseModeColours({ style: 'rainbow' }).style).toBe('accent');
@@ -66,6 +66,13 @@ describe('mode colours', () => {
     expect(parseSettings(JSON.stringify({ modeColours: old })).modeColours.drawing).toBe('#0e7c93');
     // (only the canvases' colour changed: the others, and a colour of the user's own, stay as saved)
     expect(parseModeColours({ ...old, drawing: '#3366cc', document: '#2f6fdf' })).toMatchObject({ drawing: '#3366cc', document: '#2f6fdf' });
+  });
+  it('reads the old SI crimson, saved before the plum, as the plum', () => {
+    // every settings file saved before 2026-12-01 holds the crimson, though nobody chose it
+    expect(parseModeColours({ ...DEFAULT_MODE_COLOURS, si: '#B4234F' }).si).toBe('#8a2c6f');
+    expect(parseSettings(JSON.stringify({ modeColours: { si: '#b4234f' } })).modeColours.si).toBe('#8a2c6f');
+    // (a colour of the person's own stays)
+    expect(parseModeColours({ si: '#aa3366' }).si).toBe('#aa3366');
   });
   it('keeps them in the settings file', () => {
     expect(parseSettings(null).modeColours).toEqual(DEFAULT_MODE_COLOURS);
