@@ -66,6 +66,8 @@ export interface Adduct {
  * plain message when the text can't be read.
  */
 export function parseAdduct(text: string): Adduct {
+  // (no adduct is this long: a cap keeps a long run of raised digits from slowing the reading below)
+  if (text.replace(/\s+/g, '').length > 100) throw new Error(`“${text.slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   // (a charge raised as ⁺ ⁻ ² … is read as + − 2 …)
   const raised: Record<string, string> = { '⁺': '+', '⁻': '-', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
   const plain = (d: string) => d.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!);
@@ -74,6 +76,9 @@ export function parseAdduct(text: string): Adduct {
   // the end without one, where it is the charge, never a count)
   // (a radical's mark at the end, M+•, M+H+•, is left off first)
   let t = text.replace(/\s+/g, '').replace(/[·•.]+$/, '').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
+  // (a charge written half raised is read whole: M²+ and M2⁺ are M²⁺, and so is [M+2H]²+; a plain
+  // number before a raised sign is the charge only straight after M or the closing bracket)
+  t = t.replace(/^(\[?\d*M\]?|.*\])([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([+\-−])$/, (_, a: string, d: string, sg: string) => a + plain(d) + sg).replace(/^(\[?\d*M\]?|.*\])(\d+)([⁺⁻])$/, (_, a: string, d: string, sg: string) => a + d + plain(sg));
   const close = t.lastIndexOf(']') + 1;
   let tail = close ? t.slice(close) : /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*$/.exec(t)![0];
   let head = t.slice(0, t.length - tail.length).replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([A-Z][a-z]?)/g, (all, d: string, sym: string) => {
@@ -81,7 +86,9 @@ export function parseAdduct(text: string): Adduct {
     return `[${plain(d)}${sym}]`;
   });
   if (!close && /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(tail) && !head.startsWith('[')) head = `[${head}]`;
-  tail = plain(tail).replace(/[·•.]/g, '');
+  // (a radical's dot next to the sign, [M]•+ or [M].+; one inside the charge, [M+H]1.5+ or 1·5+, is
+  // kept, so it is refused rather than read as 15+)
+  tail = plain(tail).replace(/[·•.]+(?=[+-]$)/, '').replace(/([+-])[·•.]+$/, '$1');
   t = head + tail;
   const s = t.replace(/[−–]/g, '-');
   const m = /^\[?(\d*)M((?:[+-]\d*(?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)*)\]?(\d*)([+-]?)$/.exec(s);
