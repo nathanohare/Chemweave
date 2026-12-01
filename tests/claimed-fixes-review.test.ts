@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type BondDisplay } from '../src/model';
 import { circleRing, kekulize, ringBonds } from '../src/chem/aromatic';
+import { countElectrons } from '../src/chem/electrons';
+import { atomWarnings } from '../src/chem/warnings';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -51,5 +53,50 @@ describe('Remove Aromatic Circles on a ring bonded to a metal or boron', () => {
     fur.edit('c', () => circleRing(fur, f));
     expect(fur.edit('k', () => kekulize(fur, []))).toBe(1);
     expect(orders(fur, f).filter((o) => o === 2)).toHaveLength(2);
+  });
+});
+
+describe('electron count of labelled ligands', () => {
+  it('a contracted PPh3 whose label can\'t be read counts as L by the group it keeps', () => {
+    // Fe(CO)4(PPh3): Fe(0), group 8, four CO and one PPh3, each an L ligand giving 2 electrons:
+    // 8 + 10 = 18 (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., Table 13.1;
+    // triphenylphosphine PubChem CID 11776)
+    const doc = new Doc();
+    const fe = doc.edit('b', () => {
+      const fe = doc.addAtom(0, 0, 26).id;
+      for (let k = 0; k < 4; k++) doc.addBond(fe, doc.addAtom(-5, 15 + 5 * k, 6, { label: 'CO' }).id);
+      doc.addBond(fe, doc.addAtom(-20, 0, 15, { label: 'Lgx', group: 'P(c1ccccc1)(c1ccccc1)c1ccccc1' }).id);
+      return fe;
+    });
+    const c = countElectrons(doc, fe)[0];
+    expect([c.l, c.x, c.oxidation, c.electrons]).toEqual([5, 0, 0, 18]);
+  });
+
+  it('a label or a ligand in a metal label that is a built-in word gives no NaN', () => {
+    for (const label of ['constructor', 'toString', '__proto__', 'Pd(constructor)2']) {
+      const doc = new Doc();
+      const m = doc.edit('b', () => {
+        if (label.startsWith('Pd')) return doc.addAtom(0, 0, 46, { label }).id;
+        const m = doc.addAtom(0, 0, 46).id;
+        doc.addBond(m, doc.addAtom(15, 0, 6, { label }).id);
+        return m;
+      });
+      for (const c of countElectrons(doc, m)) for (const v of [c.l, c.x, c.z, c.electrons]) expect(Number.isNaN(v), label).toBe(false);
+    }
+  });
+});
+
+describe('warnings on a contracted label', () => {
+  it('a contracted group whose label text can\'t be read gives no "can\'t be read" warning', () => {
+    // a tert-butyl group (2-methylpropan-2-yl, PubChem CID 6386 for 2-methylpropane) contracted
+    // under a label of the user's own making, bonded to a benzene carbon
+    const doc = new Doc();
+    const lab = doc.edit('b', () => {
+      const c = doc.addAtom(0, 0).id;
+      const g = doc.addAtom(15, 0, 6, { label: 'Grp', group: 'C(C)(C)C' }).id;
+      doc.addBond(c, g);
+      return g;
+    });
+    expect(atomWarnings(doc, doc.atoms.get(lab)!)).toEqual([]);
   });
 });

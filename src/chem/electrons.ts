@@ -20,7 +20,7 @@
 
 import { Doc, isMetalAtom, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
 import { SYMBOLS, elementNumber, isMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
-import { labelDonates, labelGraph } from './labels';
+import { atomLabelGraph, labelDonates } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -116,7 +116,8 @@ export function expectedCount(c: { group: number; dn: number; l: number; x: numb
 }
 
 /** Ligand labels whose class is not simply one L or one X: π ligands and chelates written as labels. */
-const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = {
+// (no prototype: a label such as "constructor" or "toString" isn't one of these)
+const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Object.assign(Object.create(null) as Record<string, { l: number; x: number; hapto?: number }>, {
   Cp: { l: 2, x: 1, hapto: 5 }, 'Cp*': { l: 2, x: 1, hapto: 5 }, Ind: { l: 2, x: 1, hapto: 5 },
   COD: { l: 2, x: 0 }, cod: { l: 2, x: 0 }, NBD: { l: 2, x: 0 }, nbd: { l: 2, x: 0 },
   C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 },
@@ -124,7 +125,7 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = {
   BINAP: { l: 2, x: 0 }, Xantphos: { l: 2, x: 0 }, bpy: { l: 2, x: 0 }, bipy: { l: 2, x: 0 }, phen: { l: 2, x: 0 },
   tmeda: { l: 2, x: 0 }, TMEDA: { l: 2, x: 0 }, en: { l: 2, x: 0 }, DME: { l: 2, x: 0 }, dme: { l: 2, x: 0 },
   acac: { l: 1, x: 1 }, hfac: { l: 1, x: 1 },
-};
+});
 
 /** The group number of a d-block (or s- or p-block) metal; f-block metals aren't counted. */
 export function groupNumber(z: number): number | null {
@@ -331,8 +332,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0 }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); }
         continue;
       }
-      if (labelDonates(a.label, others)) { for (const b of plain) add(metalOf(b), { name: a.label, l: 1, x: 0, z: 0 }); continue; }
-      const g = labelGraph(a.label, 0);
+      // (a contracted label is read by the group it keeps, not its text)
+      const g = atomLabelGraph(a, 0);
+      if (labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) add(metalOf(b), { name: a.label, l: 1, x: 0, z: 0 }); continue; }
       const head = g?.atoms[0];
       const low = head && !head.dummy ? lowestValence(head.z, (head.charge ?? 0) + a.charge) : undefined;
       const inner = g ? valenceOfBonds(g.bonds.filter((x) => x.a === 0 || x.b === 0).map((x) => x.order), head?.z) + (head?.hCount ?? 0) : 0;
