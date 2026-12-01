@@ -122,7 +122,9 @@ describe('the chart pane', () => {
     grid.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', ctrlKey: true, bubbles: true }));
     grid.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true }));
     expect(copied).toHaveLength(1);
-    const lines = copied[0].split('\n');
+    // (each row ends in a line break, as Excel's copy does)
+    expect(copied[0].endsWith('\n')).toBe(true);
+    const lines = copied[0].slice(0, -1).split('\n');
     expect(lines.length).toBeLessThan(1000);
     expect(lines).toEqual(start.cells.map((r) => r[0] ?? ''));
   });

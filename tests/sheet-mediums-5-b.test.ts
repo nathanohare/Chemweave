@@ -5,12 +5,13 @@
 // records that can't be drawn and a frozen title row; and the Chart Pane's Copy. Files are built
 // here; the molfile is a textbook molecule (ethanol).
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { paintCells } from '../src/format-painter';
 import { readSdf, sdfText, parseSdf } from '../src/io/sheet-files';
 import { paneCopyRange } from '../src/ui/chart-editor';
 import { Workbook } from '../src/sheet/workbook';
 import { MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
+import { rig, stubBrowser } from './review-batch12-harness';
 
 /** A V2000 molfile from atoms (symbol, x, y) and bonds (from, to, order), numbered from 1 (CTfile formats). */
 function molfile(title: string, atoms: [string, number, number][], bonds: [number, number, number][]): string {
@@ -119,5 +120,92 @@ describe('the Chart Pane\'s Copy and Cut (coordinators #559)', () => {
     wb.build(() => wb.sheet.setInput(0, 0, 'a'));
     expect(paneCopyRange(wb.sheet, { r1: 0, c1: 0, r2: 1, c2: 2 })).toEqual({ r1: 0, c1: 0, r2: 1, c2: 2 });
     expect(paneCopyRange(wb.sheet, { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 })).toEqual({ r1: 0, c1: 0, r2: 0, c2: 0 });
+  });
+});
+
+describe('review round on the fixes above (coordinators #559)', () => {
+  const counted = (s: ReturnType<typeof sheetOf>, cap = 100_000) => {
+    const set = s.setCell.bind(s);
+    let n = 0;
+    vi.spyOn(s, 'setCell').mockImplementation((...a: Parameters<typeof set>) => { if (++n > cap) throw new Error('a cell painted for each empty cell'); return set(...a); });
+  };
+  const sheetOf = (wb: Workbook) => wb.sheet;
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('whole rows painted again replace formatting past the columns in use, and bring the copied rows\' own', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => s.setInput(0, 0, 'a'));
+    // rows 6 and 7: italic and plain, with a green block of empty cells over F:J of row 6
+    s.patchStyle({ r1: 5, c1: 0, r2: 5, c2: MAX_COLS - 1 }, { italic: true });
+    s.setRangeStyle({ r1: 5, c1: 5, r2: 5, c2: 9 }, { fill: '#00ff00' });
+    // a red block of empty cells over the rows painted
+    s.setRangeStyle({ r1: 20, c1: 20, r2: 40, c2: 40 }, { fill: '#ff0000' });
+    const block = s.copy({ r1: 5, c1: 0, r2: 6, c2: MAX_COLS - 1 });
+    paintCells(s, block, { r1: 20, c1: 0, r2: 29, c2: MAX_COLS - 1 });
+    expect(s.styleAt(20, 30)?.fill).toBeUndefined();
+    expect(s.styleAt(20, 30)?.italic).toBe(true);
+    expect(s.styleAt(21, 30)?.italic).toBeFalsy();
+    expect(s.styleAt(20, 7)?.fill).toBe('#00ff00');
+    expect(s.styleAt(30, 30)?.fill).toBe('#ff0000');
+  });
+
+  it('many whole rows painted onto as many rows visit only the columns in use', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => s.setInput(0, 0, 'a'));
+    s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: MAX_COLS - 1 }, { italic: true });
+    const block = s.copy({ r1: 0, c1: 0, r2: 1999, c2: MAX_COLS - 1 });
+    counted(s);
+    paintCells(s, block, { r1: 3000, c1: 0, r2: 4999, c2: MAX_COLS - 1 });
+    expect(s.styleAt(3000, 5)?.italic).toBe(true);
+    expect(s.styleAt(3001, 5)?.italic).toBeFalsy();
+  });
+
+  it('whole rows of two looks painted down to the sheet\'s last row paint every row', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => s.setInput(0, 0, 'a'));
+    s.patchStyle({ r1: 5, c1: 0, r2: 5, c2: MAX_COLS - 1 }, { italic: true });
+    s.patchStyle({ r1: 6, c1: 0, r2: 6, c2: MAX_COLS - 1 }, { bold: true });
+    const block = s.copy({ r1: 5, c1: 0, r2: 6, c2: MAX_COLS - 1 });
+    paintCells(s, block, { r1: MAX_ROWS - 3, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 });
+    expect([3, 2, 1].map((k) => [!!s.styleAt(MAX_ROWS - k, 2)?.italic, !!s.styleAt(MAX_ROWS - k, 2)?.bold])).toEqual([[true, false], [false, true], [true, false]]);
+  });
+
+  it('a two-look block painted from C2 to the foot of the sheet makes no cell for each empty row', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setInput(0, 0, 'a'); s.setInput(1, 0, 'b'); s.setInput(3, 2, 'c'); });
+    s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { bold: true });
+    const block = s.copy({ r1: 0, c1: 0, r2: 1, c2: 0 });
+    counted(s);
+    paintCells(s, block, { r1: 1, c1: 2, r2: MAX_ROWS - 1, c2: 2 });
+    expect(s.styleAt(1, 2)?.bold).toBe(true);
+    expect(s.styleAt(2, 2)?.bold).toBeFalsy();
+  });
+
+  it('a frozen header row over a first record with no structure still names the data items', () => {
+    const wb = readSdf(`${ETHANOL}\n> <Yield>\n85\n\n$$$$\n`, 'compounds').book;
+    const s = wb.sheet;
+    wb.build(() => {
+      s.setInput(0, 0, 'Drawn');
+      s.insertRows(1, 1);
+      s.setInput(1, 1, '50');
+      s.setFrozen(1, 0);
+    });
+    const back = parseSdf(sdfText(s, wb.drawingStyle));
+    expect(back.map((r) => r.data)).toEqual([[['Yield', '50']], [['Yield', '85']]]);
+  });
+
+  it('the sheet\'s Copy takes the selection with its blank cells, as Excel does', async () => {
+    stubBrowser();
+    const clip: { text?: string } = {};
+    const { mode, wb } = rig(['Sheet1'], { writeCells: async (_o: string, text: string) => { clip.text = text; } });
+    const s = wb.sheets[0];
+    wb.edit('t', () => { s.setInput(0, 0, 'a'); s.setInput(1, 0, 'b'); });
+    mode.view.select({ r1: 0, c1: 0, r2: 2, c2: 1 }, { r: 0, c: 0 });
+    await mode.copy();
+    expect(clip.text).toBe('a\t\r\nb\t\r\n\t\r\n');
   });
 });

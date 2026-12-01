@@ -396,15 +396,19 @@ export function sdfText(s: Sheet, style: DocStyle): string {
   const hasText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) return true; return false; };
   let headRow = first - 1;
   while (headRow >= 0 && !isHead(headRow, col)) headRow--;
-  // (a first record with no atoms has no structure, and must not be taken for the header: the
-  // frozen row is, when it is the row just above the first structure or the nearest row with text
-  // above it; a frozen title row higher up, over the real header row, is not)
+  // (a first record with no atoms has no structure, and must not be taken for the header, so the
+  // frozen row is the header; but a frozen title row over the real header row is not: a row
+  // between it and the first structure that holds only text, in more cells than the frozen row
+  // or under a frozen row of one cell, is the header)
   const frozen = s.frozen.rows;
   if (headRow < 0) {
     let near = first - 1;
     while (near >= 0 && !hasText(near)) near--;
     const f = frozen - 1;
-    headRow = frozen > 0 && f < first && hasText(f) && (f === first - 1 || f === near) ? f : near;
+    const filled = (r: number) => { let n = 0; for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) n++; return n; };
+    const allText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim() && typeof s.value(r, c) !== 'string') return false; return true; };
+    headRow = frozen > 0 && f < first && hasText(f) ? f : near;
+    if (headRow === f && near > f && allText(near) && (filled(near) > filled(f) || filled(f) === 1)) headRow = near;
   }
   const names: [number, string][] = [];
   for (let c = 0; c <= s.lastCol; c++) {
