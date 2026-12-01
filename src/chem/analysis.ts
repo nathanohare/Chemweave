@@ -565,10 +565,15 @@ function elementName(z: number): string {
 /**
  * Estimated water solubility, log10 of mol/L at 25 °C: Delaney's ESOL equation (J. Chem. Inf.
  * Comput. Sci. 2004, 44, 1000) with Wildman–Crippen logP in place of Daylight's. `ap` is the
- * fraction of heavy atoms that are aromatic. Typical error about 0.8 log units.
+ * fraction of heavy atoms that are aromatic. Typical error about 0.8 log units. Null above
+ * log10(55.5) = 1.74, the molarity of pure water, beyond any real solubility.
  */
-export function esolLogS(clogp: number, mw: number, rotb: number, ap: number): number {
-  return 0.16 - 0.63 * clogp - 0.0062 * mw + 0.066 * rotb - 0.74 * ap;
+export function esolLogS(clogp: number, mw: number, rotb: number, ap: number): number | null {
+  const s = 0.16 - 0.63 * clogp - 0.0062 * mw + 0.066 * rotb - 0.74 * ap;
+  // The equation is linear, so very polar large molecules (polyols, polyamines, salts drawn as
+  // ions, oligosaccharides) run far past anything real (+9 to +11). No solute reaches the molar
+  // concentration of pure water itself, 1000 / 18.015 = 55.5 mol/L: no estimate above that.
+  return s <= Math.log10(1000 / 18.015) ? s : null;
 }
 
 /**
