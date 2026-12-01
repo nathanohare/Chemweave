@@ -15,7 +15,7 @@ import { Workbook, type Sheet, type CellBlock, type Cell } from '../sheet/workbo
 import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parseDelimited } from '../sheet/csv';
-import type { Range } from '../sheet/refs';
+import { MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
 const KIND_ICONS: Record<ChartKind, string> = {
@@ -481,10 +481,7 @@ class ChartPane {
     if (!ctrl) return false;
     const k = e.key.toLowerCase();
     if (k === 'c' || k === 'x') {
-      // (as far as the cells in use go: a whole column, row or sheet is a million rows or more)
-      // (the sheet's own clip: the rows in use reach as far as its data columns go too)
-      const S = view.sel.range;
-      const R = sheet.clip(S) ?? { r1: S.r1, c1: S.c1, r2: S.r1 - 1, c2: S.c1 - 1 };
+      const R = paneCopyRange(sheet, view.sel.range);
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];
@@ -547,3 +544,15 @@ export function chartPaneBinding(): ChartBinding | null {
 
 /** The chart's size in points (its pixels at 96 to the inch). */
 export const chartPoints = (c: Chart): { w: number; h: number } => ({ w: c.w / PX_PER_PT, h: c.h / PX_PER_PT });
+
+/**
+ * The cells the Chart Pane's Copy and Cut take: the selection as it is, blank cells at its end
+ * included (so pasting it clears them, as Excel's copy does); only a whole column, row or sheet,
+ * or a selection of more than a million cells, is cut down to the cells in use (the sheet's own
+ * clip: the rows in use reach as far as its data columns go too).
+ */
+export function paneCopyRange(sheet: Pick<Sheet, 'clip'>, S: Range): Range {
+  const whole = (S.r1 === 0 && S.r2 >= MAX_ROWS - 1) || (S.c1 === 0 && S.c2 >= MAX_COLS - 1);
+  if (!whole && (S.r2 - S.r1 + 1) * (S.c2 - S.c1 + 1) <= 1_000_000) return S;
+  return sheet.clip(S) ?? { r1: S.r1, c1: S.c1, r2: S.r1 - 1, c2: S.c1 - 1 };
+}
