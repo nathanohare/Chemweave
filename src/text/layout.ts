@@ -1037,10 +1037,12 @@ export function placeAt(lay: TextLayout, x: number, y: number): Place {
   let idx = lay.lines.map((_, i) => i);
   // text in columns: the lines of the column nearest the point (they run down it, page after page)
   if (lay.lines.some((l) => l.band)) {
-    const gap = (l: LaidLine) => (l.band ? Math.max(0, l.band[0] - x, x - l.band[1]) : 0);
-    const best = Math.min(...idx.map((i) => gap(lay.lines[i])));
-    const band = lay.lines[idx.find((i) => gap(lay.lines[i]) === best)!].band;
-    if (band) idx = idx.filter((i) => { const b = lay.lines[i].band; return !b || (b[0] === band[0] && b[1] === band[1]); });
+    // (only lines in columns choose the column: a full-width line, a title over them, has none)
+    const gap = (l: LaidLine) => (l.band ? Math.max(0, l.band[0] - x, x - l.band[1]) : Infinity);
+    const banded = idx.filter((i) => lay.lines[i].band);
+    const best = Math.min(...banded.map((i) => gap(lay.lines[i])));
+    const band = lay.lines[banded.find((i) => gap(lay.lines[i]) === best)!].band!;
+    idx = idx.filter((i) => { const b = lay.lines[i].band; return !b || (b[0] === band[0] && b[1] === band[1]); });
   }
   const ls = idx.map((i) => lay.lines[i]);
   let li = ls.length - 1;

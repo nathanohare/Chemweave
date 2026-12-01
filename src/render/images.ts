@@ -335,3 +335,12 @@ export async function imagePixels(src: string): Promise<{ w: number; h: number; 
   c.width = c.height = 0;   // (its memory freed now)
   return { w, h, rgba };
 }
+
+/** The part of a W × H picture a crop (fractions cut off each side) leaves, in whole pixels (at least one). */
+export function croppedPixels(W: number, H: number, crop?: { l: number; t: number; r: number; b: number }): { x: number; y: number; w: number; h: number } {
+  const f = (v: number | undefined) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v!)) : 0);
+  if (!crop) return { x: 0, y: 0, w: W, h: H };
+  const x = Math.min(W - 1, Math.round(f(crop.l) * W)), y = Math.min(H - 1, Math.round(f(crop.t) * H));
+  const x2 = Math.max(x + 1, Math.round((1 - f(crop.r)) * W)), y2 = Math.max(y + 1, Math.round((1 - f(crop.b)) * H));
+  return { x, y, w: Math.min(W, x2) - x, h: Math.min(H, y2) - y };
+}
