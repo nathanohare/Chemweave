@@ -454,9 +454,11 @@ export function joback(json: string): JobackResult {
       if (tN && hs[a] === 0) { add('-CN', a, tN[0]); continue; }
     }
     if (z[a] === 7) {
-      // (its two O have no H and one is N=O: N(OH)2 is no nitro group)
+      // (its two O have no H, one is N=O, and its third atom is a carbon: N(OH)2 and nitric acid
+      // are no nitro groups)
       const os = nb[a].filter(([b]) => z[b] === 8 && terminal(b) && !hs[b]);
-      if (os.length === 2 && nb[a].length === 3 && !hs[a] && os.some(([, bo]) => bo === 2) && chg[a] + os.reduce((s, [b]) => s + chg[b], 0) === 0) add('-NO2', a, ...os.map(([b]) => b));
+      const third = nb[a].find(([b]) => !os.some(([o]) => o === b));
+      if (os.length === 2 && nb[a].length === 3 && !hs[a] && third && z[third[0]] === 6 && os.some(([, bo]) => bo === 2) && chg[a] + os.reduce((s, [b]) => s + chg[b], 0) === 0) add('-NO2', a, ...os.map(([b]) => b));
     }
   }
 
@@ -484,6 +486,8 @@ export function joback(json: string): JobackResult {
         break;
       case 'O':
         if (doubles) add('=O (other)', a);
+        // (an OH on N, S or another element is no alcohol or phenol: nitric acid, a hydroxylamine)
+        else if (deg === 1 && h === 1 && z[nb[a][0][0]] !== 6) return fail('Joback\'s method has no group for an OH that is not on carbon.');
         else if (deg === 1 && h === 1) add(nb[a].some(([b]) => arom.has(b)) ? '-OH (phenol)' : '-OH (alcohol)', a);
         else if (deg === 2) add(ring ? '-O- (ring)' : '-O-', a);
         else return fail('Joback\'s method has no group for water or an O like this one.');
@@ -493,7 +497,7 @@ export function joback(json: string): JobackResult {
           if (h === 1) add('>NH (ring)', a);
           else if (deg === 2) add('-N= (ring)', a);
           else return fail('Joback\'s method has no group for an aromatic N with three bonds (as in N-methylpyrrole).');
-        } else if (triples) return fail('Joback\'s method has no group for this N.');
+        } else if (triples || nb[a].some(([b, bo]) => bo === 2 && z[b] === 8)) return fail('Joback\'s method has no group for this N.');
         else if (doubles) add(h === 1 ? '=NH' : ring ? '-N= (ring)' : '-N=', a);
         else if (h === 2) add('-NH2', a);
         else if (h === 1) add(ring ? '>NH (ring)' : '>NH', a);
@@ -508,7 +512,7 @@ export function joback(json: string): JobackResult {
         break;
       default:
         // the halogen groups are a halogen with one single bond to carbon, as in the organic
-        // halides of Joback and Reid's data: not a hypervalent one (PhI(OAc)2) or HCl, Cl2
+        // halides of the Joback group-contribution data: not a hypervalent one (PhI(OAc)2) or HCl, Cl2
         if (deg !== 1 || h || doubles || triples || z[nb[a][0][0]] !== 6) return fail(`Joback's method has no group for ${({ 9: 'fluorine', 17: 'chlorine', 35: 'bromine', 53: 'iodine' } as Record<number, string>)[z[a]]} bonded like this.`);
         add('-' + sym, a);
     }

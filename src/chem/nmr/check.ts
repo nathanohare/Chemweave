@@ -182,8 +182,9 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // "J = 15.9 Hz, 7.1 Hz" puts later values outside the first match
   for (const m of s.matchAll(/(?:^|,)\s*(\d+(?:\.\d+)?)\s*Hz/g)) { const v = Number(m[1]); if (!js.includes(v)) js.push(v); }
   if (js.length) out.j = js.filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => b - a);
-  // (a count stands on its own, not inside an assignment label such as C3H or H2C)
-  const n = nuc === '1H' ? /(?:^|[^A-Za-z\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(s) : /(?:^|[^A-Za-z\d.])(\d+)\s*C\b/.exec(s);
+  // (a count stands on its own, not inside an assignment label such as C3H or H2C; after an x,
+  // as in 2x1H, it is still read)
+  const n = nuc === '1H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(s) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(s);
   if (n) out.n = Number(n[1]);
   return out;
 }

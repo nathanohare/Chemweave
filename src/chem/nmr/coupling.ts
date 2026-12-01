@@ -250,10 +250,11 @@ export function protonPartners(g: JGraph, cs: Coupling[], rep: number, same: Set
   return partners;
 }
 
-/** A terminal =CH2 at atom i: two protons, one trans and one cis to the H across the double bond. */
-export function isVinylCH2(g: JGraph, cs: Coupling[], i: number): boolean {
+/** A terminal =CH2 at atom i: two protons, one trans and one cis to an H across the double bond
+ *  that is not one of its own equivalent protons (`same`; ethylene's four are one group). */
+export function isVinylCH2(g: JGraph, cs: Coupling[], i: number, same: Set<number> = new Set([i])): boolean {
   if (g.atoms[i].h !== 2) return false;
-  const kinds = new Set(cs.filter((c) => (c.a === i) !== (c.b === i) && (c.kind === 'cis' || c.kind === 'trans')).map((c) => c.kind));
+  const kinds = new Set(cs.filter((c) => (c.a === i) !== (c.b === i) && (c.kind === 'cis' || c.kind === 'trans') && !same.has(c.a === i ? c.b : c.a)).map((c) => c.kind));
   return kinds.size === 2;
 }
 
@@ -275,7 +276,7 @@ export function protonGroups(g: JGraph, shifts: number[], codes: string[]): Prot
   for (const atoms of cls.values()) {
     const rep = atoms[0], same = new Set(atoms);
     const shift = atoms.reduce((t, i) => t + shifts[i], 0) / atoms.length, n = atoms.reduce((t, i) => t + g.atoms[i].h, 0);
-    if (isVinylCH2(g, cs, rep)) {
+    if (isVinylCH2(g, cs, rep, same)) {
       const own = (['trans', 'cis'] as const).map((k) => multiplet(protonPartners(g, cs, rep, same, k), MULT_OPTS.merge, MULT_OPTS.min));
       out.push({ atoms, shift, n, mult: 'm', j: [], reach: Math.max(...own.map((m) => m.reach)) });
       continue;

@@ -111,7 +111,7 @@ export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerG
     const gem = cs.some((c) => c.a === i && c.b === i && c.kind === 'gem-sp3');
     // across the double bond to a CH: proton 0 (downfield) trans, proton 1 cis
     const vinyl = sp2 ? cs.filter((c) => (c.kind === 'cis' || c.kind === 'trans') && (c.a === i || c.b === i) && g.atoms[c.a === i ? c.b : c.a].h === 1) : [];
-    const vinylCH2 = sp2 && isVinylCH2(g, cs, i);
+    const vinylCH2 = sp2 && isVinylCH2(g, cs, i, new Set(r.atoms));
     const own = (k: 0 | 1): { mult?: string; j?: number[] } => {
       // a terminal =CH2's row is an 'm' (its two protons differ): each proton's own multiplet from
       // the couplings, the trans one for the downfield proton and the cis one for the upfield one

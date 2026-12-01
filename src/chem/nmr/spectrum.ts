@@ -3,7 +3,7 @@
 // are single lines; larger coupled groups are split into clusters that fit the quality setting's
 // size limit, with the couplings between clusters kept to first order.
 
-import { MULT_OPTS, partnerCount, predictCouplings, protonGroups, type JGraph, type ProtonGroup } from './coupling';
+import { MULT_OPTS, isVinylCH2, partnerCount, predictCouplings, protonGroups, protonPartners, type JGraph, type ProtonGroup } from './coupling';
 import { lorentzian, mergeLines, transitions, type LineList } from './spin';
 import type { ProtonJ } from './karplus';
 
@@ -144,6 +144,12 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
   // a group's first-order multiplet, for n of its protons (all of them by default)
   const firstOrderGroup = (gr: ProtonGroup, n = gr.n) => {
     const rep = gr.atoms[0], same = new Set(gr.atoms);
+    // a terminal =CH2: half its protons with the trans coupling, half with the cis one (each
+    // proton has only one of them), as the NMR table gives them
+    if (isVinylCH2(g, cs, rep, same)) {
+      for (const k of ['trans', 'cis'] as const) push(firstOrder(gr.shift * sf, protonPartners(g, cs, rep, same, k), n / 2, width));
+      return;
+    }
     const partners: [number, number][] = [];
     for (const c of cs) {
       if (c.a !== rep && c.b !== rep) continue;

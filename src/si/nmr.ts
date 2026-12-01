@@ -99,7 +99,9 @@ export interface Peak {
 }
 export const multiplicity = (p: Peak): string => (p.details ? p.details.split(',')[0].trim().toLowerCase() : '');
 export function integration(p: Peak): number | null {
-  const m = /(\d+(?:\.\d+)?)\s*H\b/.exec(p.details);
+  // (a count stands on its own, not inside an assignment label such as C3H; after an x, as in
+  // 2x1H, it is still read)
+  const m = /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(p.details);
   return m ? Number(m[1]) : null;
 }
 
