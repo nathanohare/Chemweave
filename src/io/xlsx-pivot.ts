@@ -8,7 +8,7 @@
 import { xmlAttr, kids, kid } from './ooxml';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { cellName, parseRange, rangeName, type Range } from '../sheet/refs';
-import { refersTo } from '../sheet/names';
+import { refersTo, nameTarget } from '../sheet/names';
 import type { Value } from '../sheet/values';
 import { isError, maxOf, minOf } from '../sheet/values';
 import type { DataTable } from '../sheet/what-if';
@@ -277,8 +277,41 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   return pt;
 }
 
-/** Do two PivotTables (ours as saved, and one read from Excel's parts) say the same thing? */
-export function samePivot(a: PivotTable, b: PivotTable): boolean {
+/**
+ * Do two PivotTables, ours as saved and one read from Excel's parts, say the same thing? Ours is
+ * taken as the writer puts it in the file and Excel reads it back: a block source (on `home`, the
+ * PivotTable's sheet, when it names none) is written cut down to the rows its records reach, so
+ * Excel's block may end above ours; a name stays a name. Hidden items count only on fields placed
+ * on an axis, and only items the file's cache still lists (`items`: each field's shared items, as
+ * read): the writer leaves the others out. Anything else Excel changed makes them differ.
+ */
+export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, string[]>): boolean {
   const key = (p: PivotTable) => JSON.stringify([p.name, p.at, p.rows, p.cols, p.filters, p.values.map((v) => [v.field, v.fn, v.showAs ?? 'normal'])]);
-  return key(a) === key(b);
+  if (key(a) !== key(b)) return false;
+  // the source
+  const block = (p: PivotTable) => {
+    const t = nameTarget(p.source.trim().replace(/^=/, ''));
+    return t ? { sheet: (t.sheet ?? home).toLowerCase(), range: t.range } : null;
+  };
+  const x = block(a), y = block(b);
+  if (x && y) {
+    if (x.sheet !== y.sheet || x.range.r1 !== y.range.r1 || x.range.c1 !== y.range.c1 || x.range.c2 !== y.range.c2 || y.range.r2 > x.range.r2) return false;
+  } else if (x || y || a.source.trim().replace(/^=/, '').toLowerCase() !== b.source.trim().replace(/^=/, '').toLowerCase()) return false;
+  // the hidden items, in any order
+  const axis = new Set([...a.rows, ...a.cols, ...a.filters]);
+  const hidden = (p: PivotTable, cut: boolean) => Object.keys(p.hidden).filter((f) => axis.has(f)).sort()
+    .map((f) => [f, [...(p.hidden[f] ?? [])].filter((v) => !cut || !items?.[f] || items[f].includes(v)).sort()] as const)
+    .filter(([, v]) => v.length);
+  return JSON.stringify(hidden(a, true)) === JSON.stringify(hidden(b, false));
+}
+
+/** Each cache field's shared items as text, by field name (what samePivot checks hidden items against). */
+export function pivotCacheItems(cache: Document | null): Record<string, string[]> {
+  const out: Record<string, string[]> = Object.create(null);
+  if (!cache) return out;
+  for (const f of kids(kid(cache.documentElement, 'cacheFields'), 'cacheField')) {
+    const name = f.getAttribute('name');
+    if (name) out[name] = [...(kid(f, 'sharedItems')?.children ?? [])].map(readItem).filter((v): v is string => typeof v === 'string');
+  }
+  return out;
 }
