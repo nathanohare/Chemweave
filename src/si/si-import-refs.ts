@@ -310,7 +310,14 @@ const NOT_BEFORE = rx('(?:(?:[A-Za-z]|[a-zµμ]?m|[kM]?Hz|[kmµμ]?[gL]|[mµμ]?
  */
 const notAfter = (before: string): boolean =>
   /(?:^|[^A-Za-z0-9])10$/.test(before) || (/sp$/.test(before) && !/[a-z]sp$/.test(before))
-  || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || /_\{[^{}]*\}$/.test(before);
+  || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || ORBITAL_SUB.test(before);
+
+/**
+ * A subscript that names an orbital or term symbol (t_{2g}, e_{g}, a_{1g}, t_{1u}, b_{2}, ¹A_{1g}),
+ * after which a superscript number is its electron count (t_{2g}^{6}); a formula's count (CDCl_{3})
+ * is not one, so a citation after it is linked.
+ */
+const ORBITAL_SUB = /(?:^|[^A-Za-z])[\d¹²³]?[abetABET]_\{\d?[gu]?\}$/;
 
 /** Words after a bracketed pair that make it a reaction's order ("[3,3] sigmatropic", "[1,2] shift", "[2,3] Wittig"), not a citation. */
 const REACTION_ORDER = /^\s+(?:sigmatropic|shifts?|rearrangements?|migrations?|cycloadditions?|annulations?|dipolar|electrocycli[cz]\w*|cyclizations?|hydride|alkyl|aryl|Wittig|Brook|Stevens|Meisenheimer|Claisen|Cope)\b/i;
