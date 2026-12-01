@@ -49,7 +49,7 @@ import { coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin,
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
-import { wordTablePrint } from './native-print';
+import { wordTablePrint, chartPrintMatches } from './native-print';
 import { citationNumbers, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
 import { retypedDiagram } from '../design/diagrams';
@@ -2832,7 +2832,7 @@ class DocxReader {
       const kept = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
-      const chosen = sizedBox(kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || print === got.print) ? freshBox(kept) : got.box, shown.w, shown.h);
+      const chosen = sizedBox(kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got)) ? freshBox(kept) : got.box, shown.w, shown.h);
       if (chosen !== got.box) rethemed(chosen.chart, (this.chartTheme ??= themeColorsOf(this.pkg, this.main)));
       if (chosen === got.box && got.partial) this.warn('chartParts');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w) : null;

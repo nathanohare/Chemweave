@@ -256,10 +256,10 @@ export class OutlineView {
       if (e.shiftKey && l.startsWith('\t')) p++;
       else if (!e.shiftKey) looks.push({});
       const n = e.shiftKey && l.startsWith('\t') ? l.length - 1 : l.length;
-      looks.push(...all.slice(p, p + n));
+      for (let q = 0; q < n; q++) looks.push(all[p + q] ?? {});
       p += n;
     });
-    looks.push(...all.slice(end));
+    for (let q = end; q < all.length; q++) looks.push(all[q]);
     body.setValueLooks(v.slice(0, start) + moved + v.slice(end), looks);
     // the caret moves with its line's text; several lines stay picked
     if (collapsed && lines.length === 1) { const p = Math.max(start, caret + moved.length - (end - start)); body.setSelectionRange(p, p); }

@@ -584,8 +584,10 @@ export class Presenter {
   /** Go to a slide; `jump` (a number typed, Home, End) forgets zooms to come back from. */
   private go(i: number, jump = true): void {
     this.blank = null;
+    if (this.player) this.player.cover = null;
     if (jump) this.actions?.forgetReturns();
     this.player?.show(Math.max(0, Math.min(this.deck!.slides.length - 1, i)));
+    this.player?.hold(false);
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -823,10 +825,18 @@ export class Presenter {
   }
 
   private paint(): void {
+    if (!this.canvas || !this.root) return;
+    if (this.player) {
+      // (the player paints the black or white screen itself, so nothing moving paints the slide over it)
+      if (!!this.player.cover !== !!this.blank) this.player.cover = this.blank ? () => this.paintBlank() : null;
+      this.player.hold(this.blank === 'black' || this.blank === 'white');
+      this.player.paint();
+    } else if (this.blank) this.paintBlank();
+  }
+
+  private paintBlank(): void {
     const canvas = this.canvas, root = this.root;
-    if (!canvas || !root) return;
-    this.player?.hideMedia(!!this.blank);
-    if (!this.blank) { this.player?.paint(); return; }
+    if (!canvas || !root || !this.blank) return;
     const w = root.clientWidth || window.innerWidth, h = root.clientHeight || window.innerHeight;
     const dpr = window.devicePixelRatio || 1;
     const ctx = canvas.getContext('2d')!;

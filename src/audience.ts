@@ -30,8 +30,14 @@ function size(): void {
 }
 
 function paint(): void {
-  player?.hideMedia(!!blank);
-  if (!blank) { player?.paint(); return; }
+  // (the player paints the black or white screen itself, so nothing moving paints the slide over it)
+  if (player) {
+    if (!!player.cover !== !!blank) player.cover = blank ? paintBlank : null;
+    player.paint();
+  } else if (blank) paintBlank();
+}
+
+function paintBlank(): void {
   const dpr = window.devicePixelRatio || 1;
   const ctx = canvas.getContext('2d')!;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -72,8 +78,8 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
   }
   else if (m.kind === 'blank') { blank = m.how; paint(); }
   else if (m.kind === 'zoom' && player) {
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    player.zoom(m.i, { x1: m.rect.x1 * w, y1: m.rect.y1 * h, x2: m.rect.x2 * w, y2: m.rect.y2 * h }, m.out);
+    const at = player.slidePlace;
+    player.zoom(m.i, { x1: at.x + m.rect.x1 * at.k, y1: at.y + m.rect.y1 * at.k, x2: at.x + m.rect.x2 * at.k, y2: at.y + m.rect.y2 * at.k }, m.out);
   } else if (m.kind === 'tap' && player) {
     // (the slide's point placed where this window shows the slide)
     const at = player.slidePlace;

@@ -153,13 +153,14 @@ export class PresenterView {
     player.useTimings = !opts.manual;
     player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true });
     player.onPastEnd = () => { if (opts.loop) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first }); } else this.setBlank('end'); };
-    const frac = (r: { x1: number; y1: number; x2: number; y2: number }) => {
-      const w = this.els.canvas.clientWidth || 1, h = this.els.canvas.clientHeight || 1;
-      return { x1: r.x1 / w, y1: r.y1 / h, x2: r.x2 / w, y2: r.y2 / h };
+    // (a zoom's box goes to the audience in slide points, as taps do: its window may be another shape)
+    const inSlide = (r: { x1: number; y1: number; x2: number; y2: number }) => {
+      const at = player.slidePlace, k = at.k || 1;
+      return { x1: (r.x1 - at.x) / k, y1: (r.y1 - at.y) / k, x2: (r.x2 - at.x) / k, y2: (r.y2 - at.y) / k };
     };
     const actions = (this.actions = new ShowActions(deck, player, this.els.canvas, {
       go: (i) => this.go(i, false), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
-      zoomed: (i, rect, out) => this.link?.send({ kind: 'zoom', i, rect: frac(rect), out }),
+      zoomed: (i, rect, out) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect), out }),
       tapped: (x, y) => this.link?.send({ kind: 'tap', x, y }),
       flew: (key, go) => this.link?.send({ kind: 'fly', key, go }),
     }));
@@ -280,6 +281,8 @@ export class PresenterView {
     this.blank = how;
     // under a black or white screen the show does not go on by itself
     this.player?.hold(how === 'black' || how === 'white');
+    // (and the presenter's own videos hide under its black or white screen, as the audience's do)
+    this.player?.hideMedia(!!how);
     this.link?.send({ kind: 'blank', how });
     this.update();
   }

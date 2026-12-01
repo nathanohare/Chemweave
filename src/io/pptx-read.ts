@@ -68,7 +68,7 @@ import { NOTE_BULLET, notesLookOf, type NotesLook } from '../deck/notes-look';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { canvasTag, readCanvasTag, withCameraMoves, type CanvasData } from '../deck/canvas';
 import { slidePrint, type CanvasKeep } from '../deck/canvas-export';
-import { textPrint, spPrPrint, slideTablePrint } from './native-print';
+import { textPrint, spPrPrint, slideTablePrint, chartPrintMatches } from './native-print';
 import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
@@ -1569,7 +1569,7 @@ class Reader {
     } catch { kept = null; }
     const pr = kept?.pr;
     if (kept) delete kept.pr;
-    const ours = kept?.chart && Array.isArray(kept.cells) && sameBoxData(kept, got.box) && (typeof pr !== 'string' || pr === got.print);
+    const ours = kept?.chart && Array.isArray(kept.cells) && sameBoxData(kept, got.box) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
     const chosen = sizedBox(ours ? freshBox(kept!) : got.box, w, h);
     // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)
     if (ours) rethemed(chosen.chart, this.theme.colors);

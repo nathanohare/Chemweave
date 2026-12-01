@@ -23,7 +23,10 @@ import { OutlineView } from '../src/ui/outline-view';
 import { slideOutline } from '../src/deck/outline';
 import { editHeaderFooter } from '../src/ui/header-footer-dialog';
 import { ShowActions } from '../src/ui/show-actions';
-import { chartPrint } from '../src/io/native-print';
+import { chartPrint, chartPrintMatches, legacyChartPrint } from '../src/io/native-print';
+import { itemsToEps } from '../src/render/eps';
+import { buildTextBar } from '../src/ui/text-bar';
+import { threadCard } from '../src/ui/comment-cards';
 import { writePdf, jpegInfo } from '../src/io/pdf';
 import { FontBox } from '../src/ui/font-box';
 import { SlideComments } from '../src/ui/slide-comments';
@@ -58,6 +61,32 @@ describe('Notes Page view after Undo', () => {
     expect(ta.value).toBe('');
     ta.dispatchEvent(new Event('blur'));
     expect(d.slides[0].notes).toBe('');
+    view.show(false);
+    parent.remove();
+  });
+
+  it('updates a box with focus left as it was, but not one being typed in', () => {
+    const { d } = deck();
+    d.addSlide('title-content');
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const view = new NotesPageView(parent, { deck: () => d, open: noop });
+    view.show(true);
+    d.setNotes('First', 0);
+    d.setNotes('Second', 1);
+    view.rebuild();
+    const [a, b] = [...parent.querySelectorAll<HTMLTextAreaElement>('textarea.np-notes')];
+    a.focus();
+    d.undo();
+    view.sync();
+    expect(b.value).toBe('');
+    b.value = 'Typed';
+    d.undo();
+    view.sync();
+    expect(a.value).toBe('');
+    expect(b.value).toBe('Typed');
+    b.dispatchEvent(new Event('blur'));
+    expect(d.slides[1].notes).toBe('Typed');
     view.show(false);
     parent.remove();
   });
@@ -117,6 +146,21 @@ describe('Header & Footer', () => {
     expect(d.slides[0].hf).toBeUndefined();
     expect(d.master.footer).toBe('');
   });
+
+  it('Apply pins on the other slides only what would change', () => {
+    const { d } = deck();
+    d.addSlide('title-content');
+    d.setHeaderFooter({ ...d.master, footer: 'Example Lab' }, { number: false, footer: true, date: false }, [1]);
+    expect(d.slides[0].hf).toEqual({ footer: false });
+  });
+
+  it('Apply on a title slide still hides what Don\'t show on title slide hides', () => {
+    const { d } = deck('title');
+    d.setHeaderFooter({ ...d.master, footer: 'Example Lab', footerOffTitle: true, numberTitleSlides: false }, { number: true, footer: true, date: false });
+    d.setHeaderFooter(d.master, { number: true, footer: true, date: false }, [0]);
+    expect(showsNumber(d.master, d.slides[0].layout, d.slides[0].hf)).toBe(false);
+    expect(showsFooter(d.master, d.slides[0].layout, d.slides[0].hf)).toBe(false);
+  });
 });
 
 describe('Summary Zoom with a hidden last slide', () => {
@@ -157,6 +201,18 @@ describe('a chart\'s print', () => {
     expect(chartPrint(theme)).not.toBe(chartPrint(base));
     // where it sits and where its numbers come from aren't part of it
     expect(chartPrint(moved)).toBe(chartPrint(base));
+    // a small axis step changed in Office counts too
+    const step = (v: number) => chartPrint({ ...(base as object), y: { numFmt: '0.0', step: v } } as never);
+    expect(step(0.001)).not.toBe(step(0.004));
+  });
+
+  it('of a file saved before is compared the old way', () => {
+    const c = { id: 1, kind: 'column', series: [{ y: 'A1:A3', color: '#4472c4' }], x: {}, y: { numFmt: '0.0' }, legend: 'right', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 400, h: 300 } as never;
+    const got = { print: chartPrint(c), legacyPrint: legacyChartPrint(c) };
+    expect(chartPrintMatches(legacyChartPrint(c), got)).toBe(true);
+    expect(chartPrintMatches(chartPrint(c), got)).toBe(true);
+    const other = { ...(c as object), y: { numFmt: '0.00%' } } as never;
+    expect(chartPrintMatches(chartPrint(other), got)).toBe(false);
   });
 });
 
@@ -175,6 +231,30 @@ describe('CMYK JPEGs in a PDF', () => {
     const pdfOf = async (b: Uint8Array) => new TextDecoder('latin1').decode(await writePdf([{ w: 100, h: 100, items: [{ kind: 'image', src: 'data:image/jpeg;base64,AAAA', x: 0, y: 0, w: 10, h: 10 }] }], { title: 'T', image: async () => ({ kind: 'jpeg', bytes: b, ...jpegInfo(b)! }) }));
     expect(await pdfOf(plain)).not.toContain('/Decode [1 0 1 0 1 0 1 0]');
     expect(await pdfOf(adobe)).toContain('/Decode [1 0 1 0 1 0 1 0]');
+  });
+  it('and in an EPS', async () => {
+    const epsOf = (b: Uint8Array) => itemsToEps([{ kind: 'image', src: 'x', x: 0, y: 0, w: 10, h: 10 }], { x1: 0, y1: 0, x2: 10, y2: 10 }, async () => ({ kind: 'jpeg', bytes: b, ...jpegInfo(b)! }));
+    expect(await epsOf(plain)).not.toContain('/Decode [1 0 1 0 1 0 1 0]');
+    expect(await epsOf(adobe)).toContain('/Decode [1 0 1 0 1 0 1 0]');
+  });
+});
+
+describe('the text bar\'s color over white default text', () => {
+  it('shows white, and keeps black as the text\'s own color', () => {
+    const got: unknown[] = [];
+    const host = document.createElement('div');
+    document.body.append(host);
+    const bar = buildTextBar(host, {
+      format: (f) => { got.push(f); return true; }, type: () => true, link: noop, back: noop,
+      state: () => ({ style: {}, align: 'left', line: 1, before: 0, after: 0, link: false, defaultColor: '#ffffff' }),
+    });
+    bar.refresh();
+    const color = host.querySelector<HTMLInputElement>('input[type=color]')!;
+    expect(color.value).toBe('#ffffff');
+    color.value = '#000000';
+    color.dispatchEvent(new Event('change'));
+    expect(got).toContainEqual({ kind: 'style', patch: { color: '#000000' } });
+    host.remove();
   });
 });
 
@@ -211,5 +291,25 @@ describe('a comment edit left as it was', () => {
     expect(section.querySelector('.cmt-card')).not.toBe(before);
     section.remove();
     host.remove();
+  });
+
+  it('comes back in any card whose host doesn\'t build it again', () => {
+    const actions = { edit: noop, reply: noop, removeReply: noop, resolve: noop, remove: noop, focus: noop };
+    const card = threadCard({ id: 0, x: 0, y: 0, author: 'Researcher', date: '2026-01-01T00:00:00Z', text: 'Check the scale', replies: [{ author: 'Researcher', date: '2026-01-02T00:00:00Z', text: 'Done' }] } as never, { active: true, editing: false, actions });
+    document.body.append(card);
+    const bar = card.querySelector<HTMLElement>('.cmt-bar')!;
+    [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Edit')!.click();
+    expect(bar.hidden).toBe(true);
+    card.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(bar.hidden).toBe(false);
+    expect(card.querySelector('textarea')).toBeNull();
+    expect(card.querySelector('.cmt-note .cmt-text')!.textContent).toBe('Check the scale');
+    // a reply's Edit
+    const reply = card.querySelector('.cmt-reply')!;
+    [...reply.querySelectorAll('button')].find((b) => b.textContent === 'Edit')!.click();
+    reply.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(reply.querySelector('textarea')).toBeNull();
+    expect(reply.querySelector('.cmt-tools')).not.toBeNull();
+    card.remove();
   });
 });

@@ -941,6 +941,18 @@ export class Player {
     for (const v of this.vids.values()) if (!v.media.audio) v.el.style.visibility = on ? 'hidden' : '';
   }
 
+  private coverWith: (() => void) | null = null;
+  /**
+   * A black or white screen (B or W) over the show: whatever paints the slide (an animation, a
+   * transition, a picture arriving) paints this instead, and videos hide under it. The show goes on
+   * behind it.
+   */
+  get cover(): (() => void) | null { return this.coverWith; }
+  set cover(f: (() => void) | null) {
+    this.coverWith = f;
+    this.hideMedia(!!f);
+  }
+
   /** The show stops: everything moving, and every sound, stops with it. */
   stop(): void {
     this.halt(false);
@@ -1781,6 +1793,7 @@ export class Player {
   }
 
   paint(): void {
+    if (this.coverWith) { this.coverWith(); return; }
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
     const now = performance.now();

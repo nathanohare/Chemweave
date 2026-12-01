@@ -691,7 +691,7 @@ export class CaptionEditor {
       link: () => void this.editLink(),
       state: () => {
         const p = ed.currentPara();
-        return { style: ed.currentStyle(), align: ed.currentAlign(), list: p.list, line: ed.t.lineSpacing ?? 1, before: p.spaceBefore ?? 0, after: p.spaceAfter ?? 0, wrap: ed.t.wrap, link: !!ed.linkHere(), defaultFont: this.h.defaultFont };
+        return { style: ed.currentStyle(), align: ed.currentAlign(), list: p.list, line: ed.t.lineSpacing ?? 1, before: p.spaceBefore ?? 0, after: p.spaceAfter ?? 0, wrap: ed.t.wrap, link: !!ed.linkHere(), defaultFont: this.h.defaultFont, ...(ed.defaults.color ? { defaultColor: ed.defaults.color } : {}) };
       },
       back: () => { if (!this.closed) this.ta.focus({ preventScroll: true }); },
       resized: () => this.place(),
