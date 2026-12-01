@@ -1,5 +1,5 @@
 // Customize the Ribbon (View menu, or right-click a ribbon's tabs): the same jiggling icons as
-// Customize Toolboxes, for the ribbons of Slides, Documents, Sheets and Designs. Pick a ribbon:
+// Customize Toolboxes, for the ribbons of Slides, Documents, Sheets, Designs and SI Projects. Pick a ribbon:
 // its tabs show as a row to drag into your order, rename or hide; the tab picked shows its groups
 // as icons to drag about, drag onto another tab to move them there, or drag out (or ✕) to hide.
 // New Group makes a group of your own, which opens like a folder to drag commands into from the

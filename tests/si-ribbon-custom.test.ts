@@ -97,4 +97,52 @@ describe('the SI ribbon in Customize the Ribbon', () => {
     expect(button('[data-si-tab="home"]').textContent).toBe('Home');
     expect(button('[data-si-tab="review"]').classList.contains('rb-user-hidden')).toBe(false);
   });
+
+  it('keeps a copy\'s pressed and grayed state in step with the ribbon\'s own button', async () => {
+    const proj = await openProject();
+    const mode = makeMode();
+    show(mode, tabOf(proj.p));
+    await tick(30);
+    const [si] = readRibbons(['si']);
+    // (a group of your own on Insert, before View and Home in the page, so the copy comes first there)
+    applyRibbon(si, { groups: { insert: ['own:mine'] }, own: { mine: { title: 'Mine', items: ['si:nav-pane', 'si:show-marks'] } } }, noHooks);
+    const own = ribbon().querySelector<HTMLElement>('[data-si-panel="insert"] .rb-own')!;
+    const copies = (cmd: string) => [...ribbon().querySelectorAll<HTMLButtonElement>(`[data-si="${cmd}"]`)];
+    expect(copies('nav-pane')).toHaveLength(2);
+    own.querySelector<HTMLElement>('[data-si="nav-pane"]')!.click();
+    await tick(10);
+    // both show the Navigation Pane as it is now
+    expect(copies('nav-pane').map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
+    // and Show/Hide ¶ is grayed in both while the Live Preview is off (the helpers start with it off)
+    expect(copies('show-marks').map((b) => b.disabled)).toEqual([true, true]);
+  });
+
+  it('does not bring a tab you hid forward: the first tab showing comes instead', async () => {
+    const proj = await openProject();
+    const mode = makeMode();
+    const tab = tabOf(proj.p);
+    tab.sheetState = { pick: { kind: 'project' } };
+    show(mode, tab);
+    await tick(60);
+    const [si] = readRibbons(['si']);
+    applyRibbon(si, { hiddenTabs: ['home'] }, noHooks);
+    // the Cover Page tab, opened and then left: Home would come back, but it is hidden
+    document.querySelector<HTMLInputElement>('.si-front-cover input')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    button('[data-si-tab="cover"]').click();
+    const toc = [...document.querySelectorAll<HTMLElement>('.si-front .si-card')][1]!.querySelector('input')!;
+    toc.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(button('[data-si-tab="home"]').getAttribute('aria-selected')).toBe('false');
+    expect(button('[data-si-tab="project"]').getAttribute('aria-selected')).toBe('true');
+    expect(ribbon().querySelector<HTMLElement>('[data-si-panel="project"]')!.hidden).toBe(false);
+  });
+});
+
+describe('Customize the Ribbon in the View menu', () => {
+  it('is offered in SI Project mode too', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
+    const item = /<button data-modes="([^"]*)"[^>]*data-cmd="customize-ribbon"/.exec(html)!;
+    expect(item[1].split(' ')).toContain('si');
+  });
 });

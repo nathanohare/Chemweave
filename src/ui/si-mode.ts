@@ -935,7 +935,7 @@ export class SiMode {
     // Bold, Italic… show whether the text being typed has them
     document.addEventListener('selectionchange', () => {
       if (this.ribbon.hidden || !this.typing || document.activeElement !== this.typing) return;
-      for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('.rb-font-group button[data-si-fmt]')) {
+      for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('button[data-si-fmt]')) {
         const c = b.dataset.siFmt!;
         if (['bold', 'italic', 'underline', 'subscript', 'superscript'].includes(c)) b.setAttribute('aria-pressed', String(document.queryCommandState(c)));
       }
@@ -944,7 +944,8 @@ export class SiMode {
     const docRibbon = document.querySelector('#doc-ribbon');
     if (docRibbon) docRibbon.after(this.ribbon); else document.body.prepend(this.ribbon);
     // (the ribbon's buttons leave the typing where it is: formatting and table commands act there)
-    this.ribbon.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('[data-si-fmt], [data-si-tbl], [data-si="symbol"], [data-si="spelling"], [data-si-scheme="align"], [data-si-scheme="insert-structure"], [data-si="paste"], [data-si="cut"], [data-si="copy"], [data-si="select-all"], [data-si-paint], [data-si-paste-menu], [data-si-font], button[data-si-para], [data-si-pv]')) e.preventDefault(); });
+    // (not while the ribbon is being edited with its gear: a press there starts dragging the button)
+    this.ribbon.addEventListener('mousedown', (e) => { if (!this.ribbon.classList.contains('rb-live') && (e.target as HTMLElement).closest('[data-si-fmt], [data-si-tbl], [data-si="symbol"], [data-si="spelling"], [data-si-scheme="align"], [data-si-scheme="insert-structure"], [data-si="paste"], [data-si="cut"], [data-si="copy"], [data-si="select-all"], [data-si-paint], [data-si-paste-menu], [data-si-font], button[data-si-para], [data-si-pv]')) e.preventDefault(); });
     this.ribbon.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('[data-si-paint]')) this.formatPainter(true); });
     // Table Design ▸ Borders: the pen, as Document mode's
     wirePen(this.penControls(), this.tableUI, () => this.activeTable?.refocus());
@@ -1084,6 +1085,13 @@ export class SiMode {
   private typingAt: Range | null = null;
 
   private showRibbonTab(name: string): void {
+    // (a tab hidden in Customize the Ribbon is not brought forward: the first tab showing is)
+    const want = this.ribbon.querySelector<HTMLElement>(`[data-si-tab="${name}"]`);
+    if (want?.classList.contains('rb-user-hidden')) {
+      const first = [...this.ribbon.querySelectorAll<HTMLElement>('.rb-tablist [data-si-tab]')].find((b) => !b.hidden && !b.classList.contains('rb-user-hidden'));
+      if (!first || first === want) return;
+      name = first.dataset.siTab!;
+    }
     for (const b of this.ribbon.querySelectorAll<HTMLElement>('[data-si-tab]')) b.setAttribute('aria-selected', String(b.dataset.siTab === name));
     for (const p of this.ribbon.querySelectorAll<HTMLElement>('[data-si-panel]')) p.hidden = p.dataset.siPanel !== name;
     if (name === 'layout') this.pageLookState();
@@ -1187,7 +1195,7 @@ export class SiMode {
 
   /** Review ▸ Show Comments and Show Resolved show whether they're on. */
   private commentState(): void {
-    const on = (cmd: string, v: boolean): void => { this.ribbon.querySelector(`[data-si="${cmd}"]`)?.setAttribute('aria-pressed', String(v)); };
+    const on = (cmd: string, v: boolean): void => { for (const b of this.ribbon.querySelectorAll(`[data-si="${cmd}"]`)) b.setAttribute('aria-pressed', String(v)); };
     on('show-comments', this.preview?.comments.shown ?? true);
     on('show-resolved', SiMode.showResolved);
   }
@@ -1611,12 +1619,12 @@ export class SiMode {
     if (!x || !this.project) return;
     const st = this.msState(this.project);
     this.ribbon.querySelector<HTMLSelectElement>('select[data-si-ms="ms-filter"]')!.value = st.filter;
-    this.ribbon.querySelector<HTMLElement>('[data-si-ms="ms-dismissed"]')!.setAttribute('aria-pressed', String(st.showDismissed));
+    for (const b of this.ribbon.querySelectorAll('[data-si-ms="ms-dismissed"]')) b.setAttribute('aria-pressed', String(st.showDismissed));
   }
   private async msCommand(cmd: string, value = ''): Promise<void> {
     if (!this.msPage) return;
     await this.msPage.command(cmd, value);
-    if (cmd === 'ms-dismissed' && this.project) this.ribbon.querySelector<HTMLElement>('[data-si-ms="ms-dismissed"]')!.setAttribute('aria-pressed', String(this.msState(this.project).showDismissed));
+    if (cmd === 'ms-dismissed' && this.project) for (const b of this.ribbon.querySelectorAll('[data-si-ms="ms-dismissed"]')) b.setAttribute('aria-pressed', String(this.msState(this.project).showDismissed));
   }
   /** The last manuscript check's result, worked out once from what was read last time (for the tree's count and the Warnings page). */
   private msWarming = new WeakSet<SiProject>();
@@ -1777,8 +1785,7 @@ export class SiMode {
     const st = f.state;
     w.value = st.width ? String(st.width) : '';
     // (Reset Picture only does something to a cropped or rotated picture)
-    const reset = this.ribbon.querySelector<HTMLButtonElement>('[data-si-fig="reset-picture"]');
-    if (reset) reset.disabled = !st.edited;
+    for (const reset of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-fig="reset-picture"]')) reset.disabled = !st.edited;
     this.figurePlaceState();
   }
 
@@ -1876,9 +1883,9 @@ export class SiMode {
     }
     const pg = this.ribbon.querySelector<HTMLElement>('.si-para-group');
     if (pg) { if (on) pg.removeAttribute('title'); else pg.title = SI_PARA_REASON; }
-    const brush = this.ribbon.querySelector<HTMLButtonElement>('[data-si-paint]');
-    if (brush) { brush.disabled = !on; if (!on) this.preview?.stopPainting(); }
-    paintCanRun(this.ribbon.querySelectorAll<HTMLButtonElement>('.rb-font-group button[data-si-fmt]'), 'siFmt', (c) => (SI_FONT_OFF.includes(c) ? (on ? null : SI_FONT_REASON) : undefined));
+    for (const brush of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-paint]')) brush.disabled = !on;
+    if (!on) this.preview?.stopPainting();
+    paintCanRun(this.ribbon.querySelectorAll<HTMLButtonElement>('button[data-si-fmt]'), 'siFmt', (c) => (SI_FONT_OFF.includes(c) ? (on ? null : SI_FONT_REASON) : undefined));
     if (on) {
       for (const el of this.ribbon.querySelectorAll<HTMLInputElement>('.rb-font-group input[data-si-fmt]')) {
         el.disabled = false;
@@ -1983,8 +1990,8 @@ export class SiMode {
   private previewParaState(): void {
     const pv = this.previewTyped;
     const list = pv?.paraValue('list');
-    this.ribbon.querySelector('[data-si-para="bullets"]')?.setAttribute('aria-pressed', String(list === 'bullet'));
-    this.ribbon.querySelector('[data-si-para="numbering"]')?.setAttribute('aria-pressed', String(list === 'number'));
+    for (const b of this.ribbon.querySelectorAll('[data-si-para="bullets"]')) b.setAttribute('aria-pressed', String(list === 'bullet'));
+    for (const b of this.ribbon.querySelectorAll('[data-si-para="numbering"]')) b.setAttribute('aria-pressed', String(list === 'number'));
     this.ruler?.update();
     if (this.paraBox?.box.open) this.paraBox.update();
     if (this.fontBox?.open) this.fontBox.refresh();
@@ -4828,7 +4835,7 @@ export class SiMode {
     this.live.view = this.preview.view;
     // (Table Layout ▸ View Gridlines: faint lines on the tables' edges with no border)
     this.preview.view.gridlines = this.gridlines;
-    this.preview.onPainting = (on) => this.ribbon.querySelector('[data-si-paint]')?.setAttribute('aria-pressed', String(on));
+    this.preview.onPainting = (on) => { for (const b of this.ribbon.querySelectorAll('[data-si-paint]')) b.setAttribute('aria-pressed', String(on)); };
     this.preview.onScrollSettled = () => this.followPreview();
     this.preview.onCaret = () => this.previewParaState();
     const pv = this.preview;
@@ -5527,8 +5534,8 @@ export class SiMode {
     tab.hidden = !t;
     if (!t) { if (tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home'); return; }
     this.ribbon.querySelector<HTMLSelectElement>('select[data-si-dash="filter"]')!.value = filterOf(t.scope);
-    this.ribbon.querySelector<HTMLElement>('[data-si-dash="split"]')!.setAttribute('aria-pressed', String(isSplit(t.scope)));
-    this.ribbon.querySelector<HTMLElement>('[data-si-dash="compact"]')!.setAttribute('aria-pressed', String(isCompact(t.scope)));
+    for (const b of this.ribbon.querySelectorAll('[data-si-dash="split"]')) b.setAttribute('aria-pressed', String(isSplit(t.scope)));
+    for (const b of this.ribbon.querySelectorAll('[data-si-dash="compact"]')) b.setAttribute('aria-pressed', String(isCompact(t.scope)));
   }
 
   private async dashCommand(cmd: string, value = ''): Promise<void> {
@@ -7169,7 +7176,8 @@ export class SiMode {
 
   /** The View tab's buttons pressed or not (Show/Hide ¶, Multiple Pages, Navigation Pane). */
   private viewState(): void {
-    const set = (cmd: string, on: boolean): void => { this.ribbon.querySelector(`[data-si="${cmd}"]`)?.setAttribute('aria-pressed', String(on)); };
+    // (every button for the command: a copy in a group of your own too)
+    const set = (cmd: string, on: boolean): void => { for (const b of this.ribbon.querySelectorAll(`[data-si="${cmd}"]`)) b.setAttribute('aria-pressed', String(on)); };
     set('show-marks', !!this.preview?.showMarks);
     set('view-multiple', !!this.preview?.multiplePages);
     set('nav-pane', !this.pane.classList.contains('si-tree-off'));
@@ -7178,8 +7186,7 @@ export class SiMode {
     if (ru) ru.checked = siPreviewPrefs.ruler;
     // (these change the Live Preview: not while it is off)
     for (const cmd of ['show-marks', 'view-multiple', 'view-ruler']) {
-      const b = this.ribbon.querySelector<HTMLButtonElement | HTMLInputElement>(`[data-si="${cmd}"]`);
-      if (b) b.disabled = !this.liveOn;
+      for (const b of this.ribbon.querySelectorAll<HTMLButtonElement | HTMLInputElement>(`[data-si="${cmd}"]`)) b.disabled = !this.liveOn;
     }
   }
 

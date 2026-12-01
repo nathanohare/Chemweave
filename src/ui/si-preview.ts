@@ -37,7 +37,8 @@ import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFo
 
 /** The SI accent (the bar beside the page chosen, a field's text): the SI color the person chose (View > Mode Colors). */
 function siAccent(): string {
-  const v = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement).getPropertyValue('--tab-si').trim() : '';
+  // (read from the window's own style, where mode-colours.ts sets it: no style recalculation on each paint)
+  const v = document.documentElement.style.getPropertyValue('--mode-si').trim();
   return /^#[0-9a-f]{6}$/i.test(v) ? v : '#8a2c6f';
 }
 /** The SI accent, lightly, as a wash over a field's text. */
