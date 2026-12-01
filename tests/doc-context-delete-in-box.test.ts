@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { docMode } from './doc-mode-harness';
 import { objectRun, paraFromStyle, runStyleOf, newDocument, type DocText } from '../src/document/document';
 import * as rt from '../src/richtext';
+import type { TextRun } from '../src/model';
 
 type Private = { startCell(id: number, r: number, c: number): boolean; startBox(id: number): boolean; startHf(page: number, kind: string): boolean };
 
@@ -90,7 +91,7 @@ describe('Text formatting while a text box is typed into', () => {
     const body = f.t.runs;
     (dm as never as Private).startBox(1);
     f.textEd.select(0, 3);
-    const box = () => (f.t.objects[1] as { runs: rt.TextRun[] }).runs;
+    const box = () => (f.t.objects[1] as { runs: TextRun[] }).runs;
     return { dm, f, body, box };
   };
 
