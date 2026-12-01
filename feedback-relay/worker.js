@@ -146,11 +146,14 @@ export async function takeTurn(kv, ip, perHour) {
   const mine = `${prefix}${String(Date.now()).padStart(15, '0')}:${crypto.randomUUID()}`;
   await kv.put(mine, '1', { expirationTtl: 3700 });
   const { keys } = await kv.list({ prefix, limit: perHour });
-  if (!keys.some((k) => k.name === mine)) {
+  // (a list can lag behind a write, so this request's own claim may be missing from it: the claims
+  // before it then still decide, and it goes ahead when they are fewer than the limit)
+  const listed = keys.some((k) => k.name === mine);
+  if (!listed && keys.length >= perHour) {
     await kv.delete(mine);
     return false;
   }
-  await kv.put(count, String(Math.max(used, keys.length)), { expirationTtl: 3700 });
+  await kv.put(count, String(Math.max(used, keys.length + (listed ? 0 : 1))), { expirationTtl: 3700 });
   return true;
 }
 

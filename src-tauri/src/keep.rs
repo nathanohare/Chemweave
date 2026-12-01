@@ -146,19 +146,67 @@ pub fn write_lock_file(path: String, contents: String) -> Result<(), String> {
     new_lock_file(&p, &contents)
 }
 
-fn new_lock_file(p: &Path, contents: &str) -> Result<(), String> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        opts.attributes(0x2); // FILE_ATTRIBUTE_HIDDEN
+/// A lock file this old with nothing readable in it is debris (an interrupted write, a sync
+/// tool's leftover), not a lock being written this moment.
+const DEBRIS_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether lock file text names a holder, as the app reads one (src/keep/shared.ts parseLock):
+/// at least four comma-separated fields, with a user name or computer name among them.
+fn names_a_holder(text: &str) -> bool {
+    let t = text.trim_end();
+    let t = t.strip_suffix(';').unwrap_or(t);
+    let f: Vec<&str> = t.split(',').collect();
+    if f.len() < 4 {
+        return false;
     }
+    let user = if f[1].trim().is_empty() { f[0].trim() } else { f[1].trim() };
+    !(user.is_empty() && f[2].trim().is_empty())
+}
+
+fn new_lock_file(p: &Path, contents: &str) -> Result<(), String> {
+    new_lock_file_after(p, contents, DEBRIS_AFTER)
+}
+
+/// `debris_after`: how old a lock file that names no one must be to be replaced.
+fn new_lock_file_after(p: &Path, contents: &str, debris_after: std::time::Duration) -> Result<(), String> {
     use std::io::Write;
-    match opts.open(p) {
-        Ok(mut f) => f.write_all(contents.as_bytes()).map_err(|e| format!("Could not write {}: {e}", p.display())),
+    let create = || {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            opts.attributes(0x2); // FILE_ATTRIBUTE_HIDDEN
+        }
+        opts.open(p)
+    };
+    let write = |mut f: std::fs::File| {
+        f.write_all(contents.as_bytes()).map_err(|e| {
+            // (an empty file left behind would look like someone's lock to the next opener)
+            drop(f);
+            let _ = std::fs::remove_file(p);
+            format!("Could not write {}: {e}", p.display())
+        })
+    };
+    match create() {
+        Ok(f) => write(f),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             let there = std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            // a lock file that names no one and has sat there a while is debris: it goes, and the
+            // file is made new once more (when someone else takes it in between, theirs stays)
+            let old = std::fs::metadata(p)
+                .and_then(|m| m.modified())
+                .map_or(true, |t| t.elapsed().map_or(false, |age| age >= debris_after));
+            if !names_a_holder(&there) && old && std::fs::remove_file(p).is_ok() {
+                return match create() {
+                    Ok(f) => write(f),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let now = std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+                        Err(format!("held:{now}"))
+                    }
+                    Err(e) => Err(format!("Could not write {}: {e}", p.display())),
+                };
+            }
             Err(format!("held:{there}"))
         }
         Err(e) => Err(format!("Could not write {}: {e}", p.display())),
@@ -181,7 +229,7 @@ pub fn remove_lock_file(path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_lock_file, new_lock_file};
+    use super::{is_lock_file, names_a_holder, new_lock_file, new_lock_file_after};
     use std::path::Path;
 
     #[test]
@@ -199,6 +247,41 @@ mod tests {
         std::fs::remove_file(&lock).unwrap();
         new_lock_file(&lock, "Other,Other,Other Lab,30.11.2026 10:00,y;").unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_or_unreadable_lock_file_is_replaced_but_a_real_one_never() {
+        let dir = std::env::temp_dir().join(format!("ci-lock-debris-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join(".~lock.Scheme 2.cdxml#");
+        let mine = "Researcher,Researcher,Example Lab,30.11.2026 10:00,x;";
+        let none = std::time::Duration::ZERO;
+        for debris in ["", "  \n", "garbage", "a,b;"] {
+            std::fs::write(&lock, debris).unwrap();
+            // just made: it may be someone's write in progress, so it stays and is reported
+            let e = new_lock_file_after(&lock, mine, std::time::Duration::from_secs(3600)).unwrap_err();
+            assert_eq!(e, format!("held:{debris}"));
+            // left a while: replaced
+            new_lock_file_after(&lock, mine, none).unwrap();
+            assert_eq!(std::fs::read_to_string(&lock).unwrap(), mine);
+            std::fs::remove_file(&lock).unwrap();
+        }
+        // a lock that names its holder is never replaced, however old
+        std::fs::write(&lock, mine).unwrap();
+        let e = new_lock_file_after(&lock, "Other,Other,Other Lab,30.11.2026 10:00,y;", none).unwrap_err();
+        assert_eq!(e, format!("held:{mine}"));
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), mine);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_holder_is_read_as_the_app_reads_it() {
+        assert!(names_a_holder("Researcher,Researcher,Example Lab,30.11.2026 10:00,x;"));
+        assert!(names_a_holder("Researcher,,,30.11.2026 10:00;"));
+        assert!(!names_a_holder(""));
+        assert!(!names_a_holder(",,,;"));
+        assert!(!names_a_holder("a,b,c"));
     }
 
     #[test]

@@ -16,3 +16,4 @@ Fixed: Chemistry: Expand Generic Structure no longer merges choices that were le
 Fixed: Canvas: Picture Format, Remove White Background and Alt Text now mark the drawing as changed, so it is saved and you are asked before closing.
 Fixed: Slides: a comment you are still typing is kept when you save or switch tabs.
 Fixed: Slides: the key view of an animated structure is no longer set on another drawing if you switch drawings while its window is open.
+Fixed: Canvas: when Place on Page can't draw a stereocenter clearly and the rotation made no step of its own, the message no longer tells you to undo a rotation that isn't there.

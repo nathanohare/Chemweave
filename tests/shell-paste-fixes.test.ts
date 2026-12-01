@@ -75,8 +75,8 @@ describe('a drawing copied in the browser and pasted into a Document or Sheet', 
     for (const head of ['async function readCells(', 'async function readDocPaste(']) {
       const b = fn(head);
       const web = b.slice(b.indexOf('const text = e ?'));
-      expect(web.indexOf('readPasteEvent(e)'), head).toBeGreaterThan(-1);
-      expect(web.indexOf('readPasteEvent(e)'), head).toBeLessThan(web.indexOf('if (text) return { text }'));
+      expect(web.indexOf('readPasteEvent(e, true)'), head).toBeGreaterThan(-1);
+      expect(web.indexOf('readPasteEvent(e, true)'), head).toBeLessThan(web.indexOf('if (text) return { text }'));
     }
   });
 });

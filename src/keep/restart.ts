@@ -102,8 +102,12 @@ export interface RestartHooks {
   kept?(tab: Tab): boolean;
   /** A document's or workbook's zoom on screen now, when it is the tab showing (null: the one it keeps). */
   zoomOf?(tab: Tab): number | null;
-  /** A reopened unsaved tab's copy is its recovery copy as it is (it needn't be made again). */
-  adopt?(tab: Tab, file: string, data: Uint8Array): void;
+  /**
+   * A reopened unsaved tab's copy is its recovery copy as it is (it needn't be made again).
+   * `token`: the tab's edit count right after it was opened, so a change made while the other tabs
+   * were still opening is not taken for part of the copy.
+   */
+  adopt?(tab: Tab, file: string, data: Uint8Array, token?: number): void;
 }
 
 /** Tabs whose zoom and scroll are the canvas's (documents and sheets keep theirs elsewhere). */
@@ -328,7 +332,9 @@ export async function forgetRestart(store: KeepStore, made?: number): Promise<vo
   }
   const keep = list.tabs.filter((t) => t.copy && !t.copy.startsWith(mine)).map((t) => ({ ...t, windowOf: undefined }));
   if (!keep.length) { await clear(store); return; }
-  const back: RestartList = { kind: 'restart', made: list.made, tabs: keep, active: -1 };
+  // (the tries made so far and the note about why it didn't install stay with the tabs that stay; the tab positions no longer match, so the split goes)
+  const back: RestartList = { ...list, tabs: keep, active: -1 };
+  delete back.split;
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(back));
   await tidy(store, back);
 }
@@ -376,7 +382,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   const failed: number[] = [];
   const releases: (() => void)[] = [];
   /** Unsaved tabs reopened from their copies: the copy, to be their recovery copy as it is. */
-  const copies: { tab: Tab; file: string; data: Uint8Array }[] = [];
+  const copies: { tab: Tab; file: string; data: Uint8Array; token: number }[] = [];
   // (each tab opened is held, so opening the next one never takes the place of one still new)
   const got = (i: number, t: Tab | null) => { if (t) { opened[i] = t; releases.push(ws.hold(t)); } };
   const isOpen = (path: string) => ws.tabs.find((o) => o.ref.kind === 'path' && samePath(o.ref.path, path)) ?? null;
@@ -412,7 +418,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
           if (taken) separate.push(e.name);
           if (e.v3000) t.v3000 = true;
           if (e.ketJson) t.ketJson = true;
-          if (!e.clean && bytes) copies.push({ tab: t, file: e.copy, data: bytes });
+          if (!e.clean && bytes) copies.push({ tab: t, file: e.copy, data: bytes, token: hooks.adopt ? ws.token(t) : 0 });
           if (e.paused) hooks.pause?.(t);
           // its file moved, deleted or changed since: AutoSave doesn't write it by itself
           if (t.ref.kind === 'path') await guard(t, t.ref.path, e.stamp, e.name);
@@ -483,7 +489,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
     if (ws.pane && was.includes(ws.pane)) ws.reshow();
   }
   // an unsaved tab's copy is its recovery copy, unless it has changed since it opened
-  for (const c of copies) if (ws.tabs.includes(c.tab)) hooks.adopt?.(c.tab, c.file, c.data);
+  for (const c of copies) if (ws.tabs.includes(c.tab)) hooks.adopt?.(c.tab, c.file, c.data, c.token);
   // the unsaved tabs have recovery copies of their own before the restart's copies go
   // (if they couldn't be made, the restart's copies of the unsaved tabs are all there is: they stay for the next start)
   // (tried twice: a write that failed once, such as a file held for a moment, may go the second time)

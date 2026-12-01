@@ -336,6 +336,35 @@ describe('reopening', () => {
   });
 });
 
+describe('a change made while the other tabs are still opening', () => {
+  it('is not taken for part of the recovery copy the tab\u2019s own copy becomes', async () => {
+    const store = memoryStore();
+    const a = workspace();
+    a.ws.newDrawing();
+    await edit(a);
+    a.ws.newDrawing();
+    await edit(a);
+    await keepForRestart(a.ws, store, hooks());
+    const b = workspace();
+    // the first tab is edited once the second has opened (as a keystroke while a long reopen goes on)
+    const real = b.ws.openAs.bind(b.ws);
+    let opened = 0;
+    let first: Tab | null = null;
+    let atOpen = -1;
+    b.ws.openAs = async (...args) => {
+      const t = await real(...args);
+      if (t && ++opened === 1) { first = t; atOpen = b.ws.token(t); }
+      if (t && opened === 2) { b.ws.activate(first!); await edit(b); }
+      return t;
+    };
+    const tokens: number[] = [];
+    await reopenAfterRestart(b.ws, store, hooks({ adopt: (t, _file, _data, token) => { if (t === first) tokens.push(token ?? -1); } }));
+    expect(opened).toBe(2);
+    expect(b.ws.token(first!)).toBeGreaterThan(atOpen);
+    expect(tokens).toEqual([atOpen]);
+  });
+});
+
 describe('when a restart goes wrong', () => {
   async function unsaved(store = memoryStore()) {
     const a = workspace();
@@ -354,6 +383,20 @@ describe('when a restart goes wrong', () => {
     const left = await listOf(store);
     expect(left.tabs.map((t) => t.copy)).toEqual([earlier]);
     expect([...store.files.keys()].sort()).toEqual([`restart/${earlier}`, 'restart/tabs.json'].sort());
+  });
+
+  it('a failed install keeps the earlier list\u2019s tries and its note about why', async () => {
+    const { store, ws } = await unsaved();
+    await keepForRestart(ws, store, hooks(), 1000);
+    const earlier = (await listOf(store)).tabs[0].copy!;
+    await keepForRestart(ws, store, hooks(), 2000);
+    // the list had been tried twice and said why its update didn't install
+    await store.put('restart/tabs.json', bytes(JSON.stringify({ ...(await listOf(store)), tries: 2, note: 'the installer was stopped' })));
+    await forgetRestart(store, 2000);
+    const left = await listOf(store);
+    expect(left.tabs.map((t) => t.copy)).toEqual([earlier]);
+    expect(left.tries).toBe(2);
+    expect(left.note).toBe('the installer was stopped');
   });
 
   it('a failed install that didn’t get as far as its list takes away only its own copies', async () => {

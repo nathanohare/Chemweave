@@ -24,3 +24,22 @@ export function onlyForOtherModes(modes: Map<string, Set<string> | null>, cmd: s
   const set = modes.get(cmd);
   return !!set && !set.has(mode);
 }
+
+let built: Map<string, Set<string> | null> | null = null;
+
+/**
+ * `commandModes` of the page's menus, worked out once (every command run asks, and the menus don't
+ * change while the app runs). A page with no menu items yet isn't remembered, so a call before the
+ * menus exist can't leave it empty for good.
+ */
+export function menuCommandModes(root: ParentNode = document): Map<string, Set<string> | null> {
+  if (built) return built;
+  const got = commandModes(root);
+  if (got.size) built = got;
+  return got;
+}
+
+/** Forget what `menuCommandModes` worked out (for a test, or a page whose menus were rebuilt). */
+export function forgetMenuCommandModes(): void {
+  built = null;
+}

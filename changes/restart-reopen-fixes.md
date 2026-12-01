@@ -5,9 +5,12 @@ Fixed: Desktop app: when the tabs kept over an update can't be reopened after se
 Fixed: Desktop app: after an update, a reopened tab keeps saving a V3000 molfile, SD or RXN file as V3000, a Ketcher file named .json as Ketcher, and a macro-enabled workbook's macros.
 Fixed: Desktop app: after an update, documents and workbooks come back at their zoom, a canvas beside a document comes back at its own zoom, a presentation left in Slide Master view comes back on its slide, other windows of a document come back in their place in the tab row, and a tab without a file (a dropped file) comes back too.
 Fixed: Desktop app: the start after an update reopens the kept tabs before offering unsaved work to recover, and no longer offers the copies of those same tabs again.
-Fixed: Desktop app: on Windows and macOS, opening a file by another spelling of its path (capital letters, \ or /) goes to its tab instead of opening it twice; after an update, unsaved changes to a file open already come back as a separate copy, and the message says so.
+Fixed: Desktop app: on Windows and macOS, opening a file by another spelling of its path (capital letters, \ or /) goes to its tab instead of opening it twice, in Open Workspace, in the lock kept beside a file when two tabs show it, and in Recover Unsaved Work; after an update, unsaved changes to a file open already come back as a separate copy, and the message says so.
 Fixed: Desktop app: after an update, AutoSave waits for a Save by hand before writing unsaved changes to a file (or SI project) that was moved, deleted or changed since, and unsaved changes to an SI project open somewhere else come back apart from its file.
 Fixed: Desktop app: a file that is there but can't be opened after an update is no longer reported as not found.
 Fixed: Files: reloading a file that has been damaged since it was opened opens what can be read as a new drawing, so Save can't write it over the original.
 Fixed: Files: AutoSave leaves RTF and OpenDocument files alone, since they keep a document's structures only as pictures; Save still saves them.
 Changed: Desktop app: reopening unsaved tabs after an update no longer writes each one out again for its recovery copy.
+Fixed: Desktop app: if keeping the tabs for an update fails, closing the window asks about unsaved changes again, and a downloaded portable update that won't be installed is let go.
+Fixed: Desktop app: a change typed while the tabs reopen after an update is still copied for recovery, instead of being taken for part of the reopened copy.
+Fixed: Desktop app: when keeping the tabs for an update fails, the tabs kept by an earlier update that couldn't be reopened keep their count of tries and the note about why the update didn't install.

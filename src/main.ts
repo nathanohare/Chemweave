@@ -85,7 +85,7 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
 import { toMolfile } from './chem/molfile';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
-import { commandModes, onlyForOtherModes } from './ui/command-modes';
+import { menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
@@ -97,7 +97,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
-import { copyDrawing, copyImage, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { pathKey, samePath } from './io/same-path';
+import { copyDrawing, copyImage, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedPicture, packFormats } from './io/clipboard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
@@ -279,7 +280,7 @@ import { groupWarnings } from './ui/warning-groups';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
 import { StructureNamer, confirmedName, nameRuns, type NameTools } from './chem/namer';
-import { placeView } from './chem/place3d';
+import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
 import type { Model3d } from './chem/model3d-build';
@@ -2622,8 +2623,8 @@ async function show3dModel(): Promise<void> {
         // and never an earlier step of the person's when the rotation made none
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {
           undo();
-          flash('A stereocenter can\'t be drawn clearly from this angle (a bond points straight at you). Rotate the model slightly and place it again.', 7000);
-        } else flash('A stereocenter can\'t be drawn clearly from this angle (a bond points straight at you). Undo the 3-D Rotation, rotate the model slightly and place it again.', 7000);
+          flash(unclearStereoMessage(true, true), 7000);
+        } else flash(unclearStereoMessage(false, placed !== stepBefore), 7000);
       }
     }, ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; }));
   } catch (e) {
@@ -7681,6 +7682,8 @@ async function openAt(path: string, spot: Spot | null, atoms: number[] = []): Pr
   if (t.ref.kind !== 'path' || t.ref.path !== path || !spot) return;
   if (t.mode === 'document') await loadDocMode();
   if (t.mode === 'sheet') await loadSheetMode();
+  // (Slide Master view shows layout pages in place of the slides: the slide asked for is in the deck itself)
+  if (spot.kind === 'slide') closeMasterView();
   await new Promise((r) => requestAnimationFrame(() => r(null)));
   if (spot.kind === 'figure') goToIssue({ kind: 'doc-object', id: spot.object });
   else if (spot.kind === 'cell') goToIssue({ kind: 'cell', sheet: spot.sheet, row: spot.row, col: spot.col });
@@ -9329,7 +9332,7 @@ const pageSvgOf = (p: PdfPage) => {
 
 /** File > Print (Ctrl+P): asks how, for drawings, slides and sheets, then opens the system's Print dialog. */
 async function printNow(): Promise<void> {
-  finishTyping();
+  finishTab();
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
   if (ws.active.mode === 'sheet') await loadSheetMode();
@@ -9734,7 +9737,8 @@ async function readCells(e: ClipboardEvent | null): Promise<ClipboardCells> {
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
-  const p = e ? await readPasteEvent(e) : text ? await readWebClipboard() : null;
+  // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it)
+  const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
   if (p?.kind === 'drawing') return { drawing: drawingOf(p.doc) };
   if (text) return { text };
   if (!p) return {};
@@ -10495,12 +10499,8 @@ interface SiFileState {
 const siFileStates = new WeakMap<SiProjectT, SiFileState>();
 /** SI project files being opened now, by path (so one asked for twice opens once). */
 const siOpening = new Set<string>();
-/** A path to compare by: separators and a trailing one aside, and letter case aside where file names ignore it (Windows, macOS). */
-function folderKey(path: string): string {
-  const p = path.replace(/\\/g, '/').replace(/\/+$/, '');
-  return /linux|android/i.test(navigator.userAgent) && !/^[a-z]:\//i.test(p) ? p : p.toLowerCase();
-}
-const samePath = (a: string, b: string): boolean => folderKey(a) === folderKey(b);
+/** A path to compare by (io/same-path.ts: separators and a trailing one aside, and letter case aside where file names ignore it). */
+const folderKey = (path: string): string => pathKey(path);
 const siCall = <T,>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }): Promise<T> => invoke<T>(cmd, args as never, opts as never);
 let siFilesApi: SiFilesT | null = null;
 async function siFiles(): Promise<SiFilesT> {
@@ -11639,10 +11639,11 @@ async function readDocPaste(e: ClipboardEvent | null): Promise<DocPaste> {
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
-  const p = e ? await readPasteEvent(e) : await readWebClipboard();
-  if (p.kind === 'drawing') return { drawing: drawingOf(p.doc) };
+  // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it, or there is no text)
+  const p = e ? await readPasteEvent(e, true) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
+  if (p?.kind === 'drawing') return { drawing: drawingOf(p.doc) };
   if (text) return { text };
-  if (p.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
+  if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
   return {};
 }
 
@@ -12076,7 +12077,7 @@ function runCommand(name: string): boolean {
     if (!ANY_TAB.has(name) && !DOC_ANY.has(name)) return false;
   }
   // the SI Project tab has no drawing of its own: a drawing command run from a shortcut or Command Search would change the hidden one behind it
-  if (siActive() && !ANY_TAB.has(name) && onlyForOtherModes(commandModes(document), name, 'si')) {
+  if (siActive() && !ANY_TAB.has(name) && onlyForOtherModes(menuCommandModes(document), name, 'si')) {
     flash('This command works on a drawing, a slide or a document: open one first.', 6000);
     return true;
   }
@@ -14257,7 +14258,7 @@ const restartHooks: RestartHooks = {
   pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
   secure: () => keeper.copyNow(),
   kept: (t) => keeper.recovery.copied(t.id, ws.token(t)),
-  adopt: (t, file, data) => keeper.adopt(t, file, data),
+  adopt: (t, file, data, token) => keeper.adopt(t, file, data, token),
   zoomOf: (t) => (t !== ws.active ? null : t.mode === 'document' ? docMode?.view.zoom ?? null : t.mode === 'sheet' ? sheetMode?.view.zoom ?? null : null),
 };
 
@@ -14314,6 +14315,8 @@ const updates = new UpdateUI({
   },
   // (only what this attempt kept goes: copies an earlier restart couldn't open stay)
   keepFailed: () => {
+    // (the window closes asking about unsaved work again)
+    closingForUpdate = false;
     const made = restartMade;
     restartMade = null;
     if (made !== null) void import('./keep/restart').then(({ forgetRestart }) => forgetRestart(keepStore(), made)).catch(() => {});
@@ -17482,7 +17485,9 @@ editor.onContextMenu = (e) => {
   // (Repeat Label is for that atom only, unless it was one of several picked, not a whole structure)
   contextAtom = h?.kind === 'atom' ? { id: h.id, all: repeatsOnAll(doc, picked, h.id) } : null;
   rightClickAt = { left: e.clientX, bottom: e.clientY };
-  showContextMenu(e.clientX, e.clientY, drawingMenu(), { run: (cmd) => { fromContextMenu = true; try { void command(cmd); } finally { fromContextMenu = false; } }, key: commandKey });
+  // (a command run by key while the menu is open clears these: the menu's own items still act on what it opened on)
+  const menuBond = contextBond, menuAtom = contextAtom;
+  showContextMenu(e.clientX, e.clientY, drawingMenu(), { run: (cmd) => { contextBond = menuBond; contextAtom = menuAtom; fromContextMenu = true; try { void command(cmd); } finally { fromContextMenu = false; } }, key: commandKey });
 };
 
 stylePanel.cropWithMouse = () => cropPicture();

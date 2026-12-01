@@ -7,7 +7,7 @@
 - Pictures: for private reports they are committed to the private repo under `pictures/`; for public reports they are kept by the relay and served from `/img/<id>`, so the public repo doesn't grow.
 - Every issue gets the `from-app` label, plus `bug`, `enhancement` or `question`.
 
-It costs nothing: Cloudflare's free plan allows 100,000 requests a day, and the KV store it uses for pictures and rate counts is free up to 1 GB.
+It costs nothing at this size: Cloudflare's free plan allows many thousands of requests a day, and the KV store it uses for pictures and rate counts has a free storage allowance. KV's free plan also limits how many writes and lists a day can use (check Cloudflare's current KV limits before raising `PER_HOUR` or expecting many senders). Each accepted report uses two KV writes (its claim and the count) and one list, and a public report's picture one more write; a sender who is over the limit uses a read, or a write, a list and a delete.
 
 ## Spam and safety
 

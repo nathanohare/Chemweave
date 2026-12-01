@@ -974,11 +974,12 @@ export function pasteHoldsDrawing(e: ClipboardEvent): boolean {
  * What a browser paste event holds: a drawing or structure text, else a picture, else other
  * text, else the last drawing copied here.
  */
-export async function readPasteEvent(e: ClipboardEvent): Promise<Pasted> {
+export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<Pasted> {
   const text = e.clipboardData?.getData('text/plain') ?? '';
   if (ownSmiles(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
-  // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
-  if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  // (a table copied here first: one cell's word would otherwise pass for a structure; review F553.
+  // A sheet or document takes the table's own cells instead, so it passes `cells`)
+  if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   if (looksLikeCdxml(text)) return fromText(text);
   // an SVG copied from here as text (browsers that can't copy SVG as a picture), with its drawing inside
   const svgDrawing = svgTextDrawing(text);
@@ -992,12 +993,25 @@ export async function readPasteEvent(e: ClipboardEvent): Promise<Pasted> {
   return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
 }
 
-/** For the Paste menu item in a browser, which gets no paste event. */
-export async function readWebClipboard(): Promise<Pasted> {
+/**
+ * Whether this text, read from the clipboard, could have a drawing of ours beside it: the SMILES of
+ * the last drawing copied here, or structure text (another window's copy puts its SMILES there).
+ * Plain text and a table's cells do not, so a paste of those need not ask the browser for the
+ * clipboard's other formats (Firefox and Safari ask the person each time).
+ */
+export function mayHoldOwnDrawing(text: string): boolean {
+  return ownSmiles(text) || looksLikeChemistry(text);
+}
+
+/**
+ * For the Paste menu item in a browser, which gets no paste event. `cells`: a sheet or document
+ * is pasting, which takes a table copied here as its cells rather than as a drawing.
+ */
+export async function readWebClipboard(cells = false): Promise<Pasted> {
   const text = await navigator.clipboard.readText().catch(() => '');
   if (ownSmiles(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
-  if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   if (looksLikeCdxml(text)) return fromText(text);
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };

@@ -41,9 +41,11 @@ const LIMIT: Duration = Duration::from_secs(15 * 60);
 
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
-/// The xtb programs (by path) the person has confirmed in a window of the app's own this time.
+/// The xtb programs the person has confirmed in a window of the app's own this time, by path and
+/// by the file's size and time of last change (see `program_stamp`).
 /// A page can write a file called xtb.exe anywhere it can write, so a path the page names is
-/// never run until the person has said, natively, that it is the program they chose.
+/// never run until the person has said, natively, that it is the program they chose; a program
+/// replaced since (a different size or time) is asked about again.
 static APPROVED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 /// Bumped by Stop (xtb_stop): an xtb started before it is ended, not left to run to the end.
@@ -56,27 +58,41 @@ fn is_xtb(exe: &str) -> bool {
     name == "xtb" || name == "xtb.exe"
 }
 
+/// The program file's size and when it last changed, as one piece of text ("missing" when it can't
+/// be read: it is then asked about again once it is there).
+fn program_stamp(exe: &str) -> String {
+    match std::fs::metadata(exe) {
+        Ok(m) => {
+            let ms = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+            format!("{}:{ms}", m.len())
+        }
+        Err(_) => "missing".to_string(),
+    }
+}
+
 /// Whether the program may be run: "xtb" (found on PATH) always, a path only once confirmed.
-/// `ask` shows the confirmation (true: the person agreed); it is called at most once per path.
-fn approve(approved: &Mutex<Option<HashSet<String>>>, exe: &str, ask: impl FnOnce() -> bool) -> Result<(), String> {
+/// `stamp` is `program_stamp` of the file: an approval holds for that path and that stamp only.
+/// `ask` shows the confirmation (true: the person agreed); it is called at most once per program.
+fn approve(approved: &Mutex<Option<HashSet<String>>>, exe: &str, stamp: &str, ask: impl FnOnce() -> bool) -> Result<(), String> {
     // (a bare name is looked up on PATH, never in the folder the app happens to be in)
     if !exe.contains(['/', '\\']) {
         return Ok(());
     }
-    if approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).contains(exe) {
+    let key = format!("{exe}\0{stamp}");
+    if approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).contains(&key) {
         return Ok(());
     }
     if !ask() {
         return Err("That xtb program was not confirmed, so it was not run. Choose it again and say Run to allow it.".into());
     }
-    approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).insert(exe.to_string());
+    approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).insert(key);
     Ok(())
 }
 
 /// Ask in a window of the app's own (not the page) before running an xtb program chosen by path.
 fn confirm_path(app: &tauri::AppHandle, exe: &str) -> Result<(), String> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    approve(&APPROVED, exe, || {
+    approve(&APPROVED, exe, &program_stamp(exe), || {
         app.dialog()
             .message(format!("Chemweave is about to run this program on your computer:\n\n{exe}\n\nOnly continue if it is the xtb program you chose."))
             .title("Run This xtb Program?")
@@ -386,19 +402,39 @@ mod tests {
         let approved = Mutex::new(None);
         let mut asked = 0;
         // on PATH: no question
-        assert!(approve(&approved, "xtb", || { asked += 1; false }).is_ok());
+        assert!(approve(&approved, "xtb", "1:1", || { asked += 1; false }).is_ok());
         assert_eq!(asked, 0);
         // a path the page named: asked, and a "no" is final for that try
-        assert!(approve(&approved, "/tmp/x/xtb", || { asked += 1; false }).is_err());
-        assert!(approve(&approved, "/tmp/x/xtb", || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || { asked += 1; false }).is_err());
         assert_eq!(asked, 2);
         // a "yes" is remembered for that path only
-        assert!(approve(&approved, "/tmp/x/xtb", || { asked += 1; true }).is_ok());
-        assert!(approve(&approved, "/tmp/x/xtb", || panic!("asked twice")).is_ok());
-        assert!(approve(&approved, "/tmp/y/xtb", || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || { asked += 1; true }).is_ok());
+        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || panic!("asked twice")).is_ok());
+        assert!(approve(&approved, "/tmp/y/xtb", "1:1", || { asked += 1; false }).is_err());
+        // the same path with another size or time (the program was replaced): asked again
+        assert!(approve(&approved, "/tmp/x/xtb", "2:1", || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", "1:2", || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || panic!("asked again for the same program")).is_ok());
         // a folder that merely has xtb.exe in its name is still a path
-        assert!(approve(&approved, "./xtb.exe", || false).is_err());
-        assert!(approve(&approved, ".\\xtb.exe", || false).is_err());
+        assert!(approve(&approved, "./xtb.exe", "1:1", || false).is_err());
+        assert!(approve(&approved, ".\\xtb.exe", "1:1", || false).is_err());
+    }
+
+    #[test]
+    fn a_program_replaced_in_place_has_another_stamp() {
+        let dir = std::env::temp_dir().join(format!("ci-xtb-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("xtb");
+        let path = exe.to_string_lossy().into_owned();
+        assert_eq!(program_stamp(&path), "missing");
+        std::fs::write(&exe, b"first").unwrap();
+        let first = program_stamp(&path);
+        assert_eq!(first, program_stamp(&path));
+        std::fs::write(&exe, b"a longer program").unwrap();
+        assert_ne!(first, program_stamp(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

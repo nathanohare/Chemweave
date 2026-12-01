@@ -47,7 +47,7 @@ describe('a command the menus give to other kinds of tab, run while an SI Projec
 
   it('runCommand asks before it runs one', () => {
     const b = fn('function runCommand(');
-    expect(b).toContain("siActive() && !ANY_TAB.has(name) && onlyForOtherModes(commandModes(document), name, 'si')");
+    expect(b).toContain("siActive() && !ANY_TAB.has(name) && onlyForOtherModes(menuCommandModes(document), name, 'si')");
     expect(b.indexOf("onlyForOtherModes(")).toBeLessThan(b.indexOf('const run = COMMANDS[name]'));
   });
 });

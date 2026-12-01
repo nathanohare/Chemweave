@@ -1234,7 +1234,7 @@ export class Workspace {
       }
       // (the file's own tab: one already open may be a canvas beside a document, which shows instead)
       const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full });
-      opened.push(ok ? this.tabs.find((t) => t.ref.kind === 'path' && t.ref.path === full) ?? null : null);
+      opened.push(ok ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, full)) ?? null : null);
     }
     // the split screen (the first one listed: workspaces saved before split screen could list one per
     // document, sheet or deck, each with a canvas on its right), then the tab that was showing

@@ -47,14 +47,14 @@ describe('Open Workspace on workspaces that list each other', () => {
     const d = new Doc();
     d.bulk(() => { const a = d.addAtom(0, 0, 6), b = d.addAtom(14, 8, 8); d.addBond(a.id, b.id, 1); });
     disk.clear();
-    disk.set('/home/n/ws/a.cdxml', enc(writeCdxml(d, { name: 'a.cdxml', textMeasure: measure })));
+    disk.set('/home/jdoe/ws/a.cdxml', enc(writeCdxml(d, { name: 'a.cdxml', textMeasure: measure })));
     const A = workspaceText({ tabs: [{ file: 'a.cdxml' }, { file: 'B.ciworkspace' }], active: 0 });
     const B = workspaceText({ tabs: [{ file: 'A.ciworkspace' }], active: 0 });
-    disk.set('/home/n/ws/A.ciworkspace', enc(A));
-    disk.set('/home/n/ws/B.ciworkspace', enc(B));
+    disk.set('/home/jdoe/ws/A.ciworkspace', enc(A));
+    disk.set('/home/jdoe/ws/B.ciworkspace', enc(B));
     const { ws, flashes } = workspace();
     // (a stack overflow, or never finishing, is what the unguarded code does)
-    await ws.openBytes(enc(A), 'A.ciworkspace', { kind: 'path', path: '/home/n/ws/A.ciworkspace' });
+    await ws.openBytes(enc(A), 'A.ciworkspace', { kind: 'path', path: '/home/jdoe/ws/A.ciworkspace' });
     expect(ws.tabs.map((t) => t.name)).toEqual(['a.cdxml']);
     expect(flashes.some((m) => /already being opened/.test(m))).toBe(true);
   });
@@ -63,9 +63,9 @@ describe('Open Workspace on workspaces that list each other', () => {
     disk.clear();
     const { ws } = workspace();
     const text = workspaceText({ tabs: [], active: 0 });
-    await ws.openWorkspace(text, '/home/n/ws/E.ciworkspace');
-    await ws.openWorkspace(text, '/home/n/ws/E.ciworkspace');
-    expect(ws.workspacePath).toBe('/home/n/ws/E.ciworkspace');
+    await ws.openWorkspace(text, '/home/jdoe/ws/E.ciworkspace');
+    await ws.openWorkspace(text, '/home/jdoe/ws/E.ciworkspace');
+    expect(ws.workspacePath).toBe('/home/jdoe/ws/E.ciworkspace');
   });
 });
 
@@ -78,7 +78,7 @@ describe('a canvas beside a document, replaced by Reload from disk', () => {
     ws.noteChange();
     const w = ws.newDocument();
     // (a document opened from a file: a new, untouched one would be taken for a spare and closed by the file opened)
-    w.ref = { kind: 'path', path: '/home/n/ws/w.docx' };
+    w.ref = { kind: 'path', path: '/home/jdoe/ws/w.docx' };
     w.name = 'w.docx';
     ws.setSplit({ left: w, right: d });
     expect(ws.active).toBe(w);
@@ -99,17 +99,17 @@ describe('Open Workspace whose last tab is the one already showing', () => {
     const d = new Doc();
     d.bulk(() => { d.addAtom(0, 0, 6); });
     disk.clear();
-    disk.set('/home/n/ws/a.cdxml', enc(writeCdxml(d, { name: 'a.cdxml', textMeasure: measure })));
-    disk.set('/home/n/ws/w.docx', new Uint8Array([1]));
+    disk.set('/home/jdoe/ws/a.cdxml', enc(writeCdxml(d, { name: 'a.cdxml', textMeasure: measure })));
+    disk.set('/home/jdoe/ws/w.docx', new Uint8Array([1]));
     // what the beside pane was each time a tab was entered
     const entered: (string | undefined)[] = [];
     const later: { ws?: ReturnType<typeof workspace>['ws'] } = {};
     const { ws } = workspace({ enter: () => entered.push(later.ws?.pane?.name) });
     later.ws = ws;
     const doc = ws.newDocument();
-    doc.ref = { kind: 'path', path: '/home/n/ws/w.docx' };
+    doc.ref = { kind: 'path', path: '/home/jdoe/ws/w.docx' };
     doc.name = 'w.docx';
-    await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml', beside: 1 }, { file: 'w.docx' }], active: 1 }), '/home/n/ws/P.ciworkspace');
+    await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml', beside: 1 }, { file: 'w.docx' }], active: 1 }), '/home/jdoe/ws/P.ciworkspace');
     expect(ws.active).toBe(doc);
     expect(ws.pane?.name).toBe('a.cdxml');
     // (the last time the document was entered, the drawing was in beside it)

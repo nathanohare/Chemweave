@@ -20,6 +20,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       return;
     }
     if (cmd === 'portable_install_update') { steps.push('swap'); return; }
+    if (cmd === 'portable_forget_download') { steps.push('forget'); return; }
     throw new Error('unexpected ' + cmd);
   },
 }));
@@ -49,5 +50,13 @@ describe('updating the portable Windows app in place', () => {
     const r = (await findRelease('latest'))!;
     await expect(r.install(() => {}, async () => { steps.push('closing'); })).rejects.toThrow('offline');
     expect(steps).toEqual([]);
+  });
+});
+
+describe('an update given up after it was downloaded', () => {
+  it('drops the downloaded app from memory when the app could not tidy up (closing threw)', async () => {
+    const r = (await findRelease('latest'))!;
+    await expect(r.install(() => {}, async () => { steps.push('closing'); throw new Error('could not keep the tabs'); })).rejects.toThrow('could not keep the tabs');
+    expect(steps).toEqual(['download', 'closing', 'forget']);
   });
 });

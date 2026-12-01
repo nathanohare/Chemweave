@@ -24,7 +24,7 @@ describe('xTB energies', () => {
 });
 
 describe('a lock file that is already there', () => {
-  const me = { user: 'jdoe', host: 'LABPC' };
+  const me = { user: 'jdoe', host: 'EXAMPLE-PC' };
   it('is the holder named in the answer, and ours when it is this session\'s', () => {
     const other = lockAlreadyHeld('held:' + lockText({ user: 'asmith', host: 'OTHERPC' }, 'session-b'), 'session-a')!;
     expect(other.mine).toBe(false);

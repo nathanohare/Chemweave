@@ -6,6 +6,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
 import { type FileRef, stampOf, readRef, readPath, pathExists, baseName, extensionOf, withExtension } from '../io/files';
+import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
 import { Versions, type Version } from './versions';
@@ -252,9 +253,10 @@ export class Keeper {
   }
 
   /** A tab reopened after an update: the copy it opened from is its recovery copy (when it hasn't changed since). */
-  adopt(t: Tab, file: string, data: Uint8Array): void {
+  adopt(t: Tab, file: string, data: Uint8Array, token = this.ws.token(t)): void {
     if (this.ended || !t.dirty) return;
-    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token: this.ws.token(t) }, file, data).catch(() => {});
+    // (`token`: its edit count when it was opened from the copy, so a change since is copied again)
+    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token }, file, data).catch(() => {});
   }
 
   /** Copy every tab with unsaved changes now (and delete copies no longer needed). */
@@ -599,7 +601,7 @@ export class Keeper {
     const lock = this.locks.get(t.id);
     if (!lock || ref.kind !== 'path' || lock !== lockPath(ref.path)) return;
     this.locks.delete(t.id);
-    const other = this.ended ? undefined : this.ws.fileTabs.find((o) => o !== t && o.ref.kind === 'path' && o.ref.path === ref.path);
+    const other = this.ended ? undefined : this.ws.fileTabs.find((o) => o !== t && o.ref.kind === 'path' && samePath(o.ref.path, ref.path));
     if (other) { this.locks.set(other.id, lock); return; }
     if (!this.hasLock(lock)) await invoke('remove_lock_file', { path: lock }).catch(() => {});
     this.noteLocks();
@@ -663,7 +665,7 @@ export class Keeper {
         for (const t of mine) {
           const bytes = await this.recovery.read(s.session, t.file);
           if (!bytes) continue;
-          const taken = t.path && this.ws.fileTabs.some((o) => o.ref.kind === 'path' && o.ref.path === t.path);
+          const taken = t.path && this.ws.fileTabs.some((o) => o.ref.kind === 'path' && samePath(o.ref.path, t.path!));
           const ref: FileRef = t.path && desktop && !taken ? { kind: 'path', path: t.path } : { kind: 'none' };
           const stem = t.name.replace(/\.[^.]*$/, ''), ext = t.name.slice(stem.length);
           const tab = await this.ws.openAs(bytes, t.file, { name: taken ? `${stem} (recovered)${ext}` : t.name, ref, dirty: true, stamp: ref.kind === 'path' ? t.stamp : null });

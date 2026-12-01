@@ -1,9 +1,9 @@
 Fixed: Copy and paste: Paste SMILES takes a molfile whose title line is blank (such as one made by Copy as Molfile).
-Fixed: Copy and paste: in the web version, pasting a structure copied from Chemweave into a Document or Spreadsheet gives the editable drawing instead of its SMILES text.
+Fixed: Copy and paste: in the web version, pasting a structure copied from Chemweave into a Document or Spreadsheet gives the editable drawing instead of its SMILES text (a table copied from Chemweave still pastes as cells), and the Paste menu asks the browser for the clipboard's pictures only when the text may have a drawing beside it.
 Fixed: Canvas: a linked Newman projection that is recalculated after the structure changed again no longer keeps the old conformer.
 Fixed: Canvas: closing the Newman Projection window while an xTB energy chart or conformer search runs now stops xTB, instead of leaving it running.
 Fixed: 3-D Model: the window still opens when the structure can't be turned into a SMILES string, and an older request no longer replaces the model shown for a newer one.
-Fixed: Files: Find Structure in Files selects the structure on the slide it opens, and Check Figure for Journal checks the right keyframe of a canvas slide.
+Fixed: Files: Find Structure in Files selects the structure on the slide it opens (leaving Slide Master view if it is open), and Check Figure for Journal checks the right keyframe of a canvas slide.
 Fixed: SI Project: Compile to PDF and Print wait for Document mode to load, and drawing commands run from a shortcut or Command Search no longer change the hidden drawing behind an SI Project tab.
 Fixed: Desktop app: an object opened in its own program from a document stops being watched once its tab closes, and SVG objects now ask before they open.
 Fixed: Desktop app: Open Workspace no longer loops when a workspace lists a workspace that lists the first again.
@@ -32,3 +32,6 @@ Fixed: Split screen: dragging a document beside a canvas fits the canvas to its 
 Fixed: Canvas: the problems list is checked again when a cell's drawing is replaced by one with the same number of atoms.
 Changed: Canvas: Check Structure is faster on drawings with thousands of problems.
 Under the hood: Developer: the Round-Trip Check no longer reports custom slide shows as changed.
+Fixed: Files: Print finishes a structure still being drawn in a cell or figure first, as Save does.
+Fixed: Canvas: a command picked from the right-click menu on an atom or bond still acts on it when a key was pressed while the menu was open.
+Under the hood: Developer: commands run while an SI Project tab shows no longer search the menus again each time.

@@ -3,7 +3,12 @@
 // Windows takes \ and / alike; Linux tells every letter apart. A file opened by two spellings of
 // its path is then one tab, not two (each saving over the other).
 
-/** Whether file names on this computer ignore case: Windows and macOS do, Linux doesn't. */
+/**
+ * Whether file names on this computer ignore case: Windows and macOS do, Linux doesn't. (macOS is
+ * taken as case-insensitive because that is how its default file system, APFS, is set up; a disk
+ * formatted case-sensitive there would treat two spellings as two files, which is the rarer case.
+ * Two spellings counted as one file only ever errs toward opening the tab already there.)
+ */
 export function pathsIgnoreCase(userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
   return !/linux|android/i.test(userAgent);
 }

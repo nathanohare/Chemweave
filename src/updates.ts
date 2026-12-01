@@ -92,7 +92,13 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
         onProgress.onmessage = (done) => progress(done < 0 ? null : done);
         await invoke('portable_download_update', { channel, onProgress });
         progress(1);
-        await closing?.();
+        try {
+          await closing?.();
+        } catch (e) {
+          // (given up: the downloaded app is not kept in memory for nothing)
+          await invoke('portable_forget_download').catch(() => {});
+          throw e;
+        }
         await invoke('portable_install_update');
         return;
       }

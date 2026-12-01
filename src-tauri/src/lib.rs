@@ -282,6 +282,16 @@ async fn portable_download_update(app: tauri::AppHandle, channel: Option<String>
 }
 
 #[cfg(desktop)]
+/// The update was given up after it was downloaded (the app could not tidy up for closing): the
+/// downloaded app is dropped from memory, so a later attempt starts afresh.
+#[tauri::command]
+fn portable_forget_download() {
+    if let Ok(mut held) = PORTABLE_DOWNLOADED.lock() {
+        *held = None;
+    }
+}
+
+#[cfg(desktop)]
 /// Second step, once the app has tidied up for closing: put the downloaded app in place of this
 /// one and start it.
 #[tauri::command]
@@ -333,6 +343,10 @@ fn portable_install_update() -> Result<(), String> {
 fn portable_download_update() -> Result<(), String> {
     Err("Updates come from the App Store.".into())
 }
+
+#[cfg(mobile)]
+#[tauri::command]
+fn portable_forget_download() {}
 
 #[tauri::command]
 fn settings_path(app: tauri::AppHandle) -> Result<String, String> {
@@ -688,6 +702,7 @@ pub fn run() {
             portable_info,
             update_check,
             portable_download_update,
+            portable_forget_download,
             portable_install_update,
             live::live_set,
             live::live_reply,
