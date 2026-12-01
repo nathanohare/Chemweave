@@ -14,6 +14,8 @@ import { stoichRows } from '../src/chem/stoich-rows';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml, RING_TAG } from '../src/io/cdxml';
 import { inPlaceSmiles } from '../src/chem/expand';
+import { bracketsAround } from '../src/objects';
+import { expandNumbered, repeatGroups } from '../src/chem/polymer';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -211,5 +213,35 @@ describe('rings over eight atoms and contracted groups with two bonds', () => {
       return p.id;
     });
     expect(inPlaceSmiles(doc, doc.atoms.get(p)!)).toBe('P(c1ccccc1)c1ccccc1');
+  });
+});
+
+describe('a numbered repeat beside a polymer bracket', () => {
+  it('the polymer unit is cut where the bonds now are after the numbered group is drawn out', () => {
+    // CH3–[O]n–[CH2]3–CH3 and the same drawn the other way round: the n unit is the single O
+    // (the oxy repeat unit of a polyether; IUPAC, Glossary of basic terms in polymer science,
+    // Pure Appl. Chem. 1996, 68, 2287, "constitutional repeating unit")
+    for (const flip of [false, true]) {
+      const doc = new Doc();
+      doc.edit('d', () => {
+        const a = Array.from({ length: 4 }, (_, i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100, i === (flip ? 2 : 1) ? 8 : 6));
+        for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+        const [l1, r1] = bracketsAround({ x1: 318, y1: 84, x2: 330, y2: 108 }, 'square');
+        doc.addShape(l1);
+        doc.addShape({ ...r1, repeat: flip ? '3' : 'n' });
+        const [l2, r2] = bracketsAround({ x1: 331.5, y1: 84, x2: 343, y2: 108 }, 'square');
+        doc.addShape(l2);
+        doc.addShape({ ...r2, repeat: flip ? 'n' : '3' });
+      });
+      const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
+      const n = x.left.find((g) => g.text === 'n')!;
+      for (const c of n.crossing) {
+        const b = doc.bonds.get(c.bond)!;
+        const [p, q] = x.moved.get(c.bond) ?? [b.a1, b.a2];
+        expect(x.doc.bondBetween(p, q), `flip ${flip}`).toBeTruthy();
+        // one end is the O of the n unit
+        expect([p, q].includes(n.inner[0]), `flip ${flip}`).toBe(true);
+      }
+    }
   });
 });

@@ -16082,7 +16082,7 @@ async function weighed(atoms: Set<number>): Promise<{ r: FragmentResult | null; 
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
-type AnalysisExport = MolExport & { left: RepeatGroup[] };
+type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]> };
 
 /**
  * A structure as the Analysis panel and Attach Descriptors weigh it: its ion text boxes in, and
@@ -16095,7 +16095,12 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   const x = expandNumbered(doc, f, groups);
   if (!x) return { ...toMolfile(doc, f, '', species), left: groups.filter((g) => g.inner.some((id) => f.has(id))) };
   const ex = toMolfile(x.doc, x.ids, '', species);
-  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left };
+  // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
+  // molfile's atom indices, so a bracket beside it is cut where the bond now is
+  const at = new Map(ex.map.map((id, k) => [id, k]));
+  const moved = new Map<number, [number, number]>();
+  for (const [bond, [p, q]] of x.moved) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved };
 }
 
 /**
@@ -16110,7 +16115,7 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult): Promise<ReturnT
   ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
   const units: RepeatUnit[] = [];
   for (const g of ex.left) {
-    const cuts = g.crossing.map((c) => { const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
+    const cuts = g.crossing.map((c) => { const m = ex.moved?.get(c.bond); if (m) return m; const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
       .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
     const pieces = cuts.length ? await chem.fragments(ex.molblock, cuts).catch(() => null) : null;
     const at = index.get(g.inner[0]);

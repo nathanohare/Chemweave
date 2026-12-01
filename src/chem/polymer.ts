@@ -131,6 +131,12 @@ export interface RepeatExpansion {
   copies: Set<number>;
   /** The repeat groups of the structure that were not drawn out (a polymer's n, a count too big or a group that has no one way to repeat). */
   left: RepeatGroup[];
+  /**
+   * Bonds of the drawing that join other atoms in the new doc: a chain's far crossing bond goes
+   * from the last unit, so a bracket beside it (a polymer's n) is cut there, not at the atoms
+   * it joined in the drawing. By the drawing's bond id, the two atoms it now joins.
+   */
+  moved: Map<number, [number, number]>;
 }
 
 /**
@@ -169,6 +175,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   const tmp = new Doc();
   tmp.style = doc.style;
   const copies = new Set<number>();
+  const moved = new Map<number, [number, number]>();
   // what ties an atom to one place in the drawing is not carried to a copy of it
   const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
   tmp.edit('expand', () => {
@@ -223,11 +230,12 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         // the outside bond at the far end moves to the last unit, and each unit joins the next
         tmp.removeBond(right0.bond);
         join(right0, unit[unit.length - 1].get(right0.inner)!, outer(right0));
+        moved.set(right0.bond, [unit[unit.length - 1].get(right0.inner)!, outer(right0)]);
         for (let k = 1; k < unit.length; k++) join(right0, unit[k - 1].get(right0.inner)!, unit[k].get(left0.inner)!);
       } else {
         for (let k = 1; k < unit.length; k++) join(g.crossing[0], unit[k].get(g.crossing[0].inner)!, outer(g.crossing[0]));
       }
     }
   });
-  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left };
+  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved };
 }
