@@ -349,7 +349,26 @@ export function adductDisplay(label: string): string {
 function ionCounts(info: MolInfo, a: Adduct): Counts {
   const out: Counts = new Map();
   for (const [k, n] of info.counts) out.set(k, (out.get(k) ?? 0) + n * a.multimer);
-  for (const [k, n] of a.delta) out.set(k, (out.get(k) ?? 0) + n);
+  for (const [k, n] of a.delta) {
+    let d = n;
+    // a loss takes an element's unlabeled atoms first, then its labeled ones (D and T for H): the
+    // structure's 18O when C[18OH] loses water (as the Analysis panel and the sheet do)
+    const [sym, iso] = splitKey(k);
+    if (d < 0 && !iso) {
+      const from = [k, ...(sym === 'H' ? ['D', 'T'] : []), ...[...out.keys()].filter((x) => { const [s2, i2] = splitKey(x); return i2 > 0 && s2 === sym; })];
+      for (const x of from) {
+        const have = out.get(x) ?? 0;
+        if (x === k || have <= 0) continue;
+        const own = Math.max(0, out.get(k) ?? 0);
+        const short = -d - own;
+        if (short <= 0) break;
+        const take = Math.min(short, have);
+        out.set(x, have - take);
+        d += take;
+      }
+    }
+    out.set(k, (out.get(k) ?? 0) + d);
+  }
   if ([...out.values()].some((n) => n < 0)) throw new ChemError(`${a.label} removes atoms the structure does not have.`);
   for (const [k, n] of out) if (!n) out.delete(k);
   return out;

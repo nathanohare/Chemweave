@@ -37,16 +37,25 @@ export function readsAsFormula(text: string): boolean {
   if (!m) return false;
   const seen = new Set<string>();
   for (const g of m[1].matchAll(/(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g)) {
-    // (C0 has no atom: no formula)
-    if (seen.has(g[1]) || !isotopesOf(g[1]) || (g[2] !== '' && Number(g[2]) === 0)) return false;
+    if (seen.has(g[1]) || !isotopesOf(g[1])) return false;
     seen.add(g[1]);
   }
+  // (C0 has no atom: no formula; C10H0 is one)
+  if (noAtoms(t)) return false;
   // (the mass number of a labeled atom is no count: [3H]OC is SMILES, [13C]H4 a formula)
   const bare = m[1].replace(/\[[^\]]*\]/g, ' ');
   // text SMILES can't be is the formula: an element outside SMILES's organic subset with no
   // brackets (Na[37Cl]) or a charge outside the brackets ([37Cl]-)
   const notSmiles = !!m[2] || !!m[3] || [...bare.matchAll(/[A-Z][a-z]?/g)].some((g) => !/^(?:B|C|N|O|P|S|F|Cl|Br|I)$/.test(g[0]));
   return (/\d/.test(bare) || seen.has('H') || notSmiles) && !ringSmiles(t);
+}
+
+/** Is this text written as a formula whose every count is 0 (C0, C0H0), so it has no atom? */
+export function noAtoms(text: string): boolean {
+  const t = text.trim();
+  if (!/^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)(\s+\d+)?([+\-−])?$/.test(t)) return false;
+  const counts = [...t.matchAll(/(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g)].map((g) => g[1]);
+  return counts.length > 0 && counts.every((c) => c !== '' && Number(c) === 0);
 }
 
 /**
@@ -87,7 +96,8 @@ export function isotopeCell(text: string, filled: (row: number, col: number) => 
   const m = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(text.trim());
   if (!m) return null;
   // no cell past the sheet's edges (C0, XFE2, A2000000): such text is a formula or nothing
-  if (!parseCellRef(`${m[1].toUpperCase()}${m[2]}`)) return null;
+  // (leading zeros are no digits of the row: C00000010 is C10)
+  if (!parseCellRef(`${m[1].toUpperCase()}${m[2].replace(/^0+(?=\d)/, '')}`)) return null;
   if (text.includes('$') || !readsAsFormula(text)) return m;
   const row = Number(m[2]) - 1, col = colIndex(m[1].toUpperCase());
   return row >= 0 && col >= 0 && filled(row, col) ? m : null;

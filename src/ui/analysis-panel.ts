@@ -4,7 +4,7 @@
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, type Adduct } from '../chem/hrms';
-import { ionCounts, isotopePattern, elementalAnalysis, labeledCounts, labeledLoss, type IsotopePeak, type JobackResult } from '../chem/analysis';
+import { ionCounts, isotopePattern, elementalAnalysis, labeledIon, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
 import { chargeText, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
@@ -51,17 +51,17 @@ export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
   if (!counts) return null;
   const formula = hillFormula(Object.fromEntries(counts));
   // the pattern from the atoms as labeled ([13C], [18O]), as the m/z already is: element counts
-  // alone would start the pattern at the unlabeled mass; an isotope label the table doesn't know
-  // gives no pattern rather than a wrong one
-  // (with no SMILES, for a run of atoms too long for it or a numbered repeat group, the labels can't
-  // be placed: no pattern)
-  const labeled = base && r.smiles ? labeledCounts(base, r.smiles) : r.labeled ? null : base;
-  const ionLabeled = labeled ? ionCounts(labeled, adduct) : null;
+  // alone would start the pattern at the unlabeled mass; a label that can't be placed (no SMILES,
+  // for a run of atoms too long for it or a numbered repeat group) or that the table doesn't know
+  // gives no pattern rather than a wrong one; and when such an ion loses atoms, which of them
+  // leave can't be told, so it gets no m/z either (as the sheet's HRMS)
+  const lab = labeledIon(base!, adduct, r.smiles, r.labeled);
+  if (!lab || lab.loss === null) return null;
+  const ionLabeled = lab.counts;
   // m/z from the same masses the rest of the panel uses, less what a loss takes from labeled atoms
   // beyond the unlabeled masses it is worked out with (C[18OH] losing water loses 18O)
   // (RDKit's exact mass of a charged structure already has its electrons added or taken away)
-  const mz = r.charge !== 0 ? r.exact / Math.abs(r.charge)
-    : ionMz(r.exact, adduct) - (labeled && ionLabeled ? labeledLoss(labeled, ionLabeled, adduct.n) / Math.abs(adduct.z) : 0);
+  const mz = r.charge !== 0 ? r.exact / Math.abs(r.charge) : ionMz(r.exact, adduct) - lab.loss / Math.abs(adduct.z);
   return { adduct, formula, mz, pattern: ionLabeled ? isotopePattern(ionLabeled, adduct.z) : null };
 }
 

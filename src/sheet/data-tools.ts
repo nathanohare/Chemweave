@@ -745,6 +745,8 @@ const WORDS = new Set(['no', 'in', 'as', 'be', 'he', 'at', 'am', 'i', 'on', 'of'
 /** Does this read as a formula: element symbols, each with an optional count, and brackets (CO, Co, CoCl2, Ca(OH)2, D2O)? */
 function readsAsFormula(t: string): boolean {
   if (!/^[A-Z]/.test(t) || WORDS.has(t.toLowerCase())) return false;
+  // (every count 0, as C0 or C0H0: no atom, so no formula)
+  if (/^(?:[A-Z][a-z]?0+)+$/.test(t)) return false;
   let depth = 0;
   for (const m of t.matchAll(/([A-Z][a-z]?)\d*|\(|\)\d*|(.)/g)) {
     if (m[2] !== undefined) return false;
