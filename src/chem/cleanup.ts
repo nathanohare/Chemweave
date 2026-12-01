@@ -11,7 +11,7 @@
 import { Vec, add, sub, mul, dist, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
 import { Doc, turnedOverWedge, type Bond, type BondDisplay } from '../model';
 import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
-import { stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay } from './stereo';
+import { stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength } from './chemgeom';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
@@ -219,6 +219,8 @@ export interface CleanUpOption {
   ends?: Map<number, [number, number]>;
   /** Atoms' depths (undefined: none), where they change or are turned over with a mirror image. */
   depth?: Map<number, number | undefined>;
+  /** Ring-fusion H-Dots and H-Dashes, turned over (dot for dash) in a mirror image so each keeps its configuration. */
+  hDot?: Map<number, 'dot' | 'dash'>;
 }
 
 /**
@@ -262,12 +264,14 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   const shaped = shapes && shapedRingIn(doc, f);
   const depth = new Map<number, number | undefined>();
   for (const id of f) { const z = doc.atoms.get(id)!.depth; if (z !== undefined) depth.set(id, shaped ? undefined : z); }
+  const hDot = new Map<number, 'dot' | 'dash'>();
+  for (const id of f) { const h = doc.atoms.get(id)!.hDot; if (h) hDot.set(id, h); }
   const opts: CleanUpOption[] = ways.map((w, i) => {
     const pos = new Map(base);
     for (const [id, p] of w.moves) pos.set(id, p);
     const displays = new Map(bonds.map((b) => [b.id, shaped && wavyFromShape(b) ? 'solid' as BondDisplay : b.display]));
     for (const [id, d] of w.displays) displays.set(id, d);
-    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth } : {}) };
+    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth } : {}), ...(hDot.size ? { hDot } : {}) };
   });
   const best = opts[0];
   opts.push(turnOption(best, 30, false, 'Turned 30° left'), turnOption(best, -30, false, 'Turned 30° right'), turnOption(best, 0, true, 'Flipped left to right'), turnOption(best, 180, true, 'Flipped top to bottom'));
@@ -302,7 +306,8 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
   const displays = new Map(o.displays);
   if (mirror) for (const [id, d] of displays) displays.set(id, o.stereo ? (o.stereo.has(id) ? turnedDisplay(d) : d) : turnedOverWedge(d));
   const depth = o.depth && mirror ? new Map([...o.depth].map(([id, z]) => [id, z === undefined ? undefined : -z])) : o.depth;
-  return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}) };
+  const hDot = o.hDot && mirror ? new Map([...o.hDot].map(([id, h]) => [id, turnedHDot(h)])) : o.hDot;
+  return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}), ...(hDot ? { hDot } : {}) };
 }
 
 /** What an option looks like: its atoms and bond middles about its centre, each with what it is. */

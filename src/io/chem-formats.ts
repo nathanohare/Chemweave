@@ -24,7 +24,7 @@
 //   bonds, s shapes with Line arrows; y downwards).
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
-import { Doc, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles } from '../model';
+import { Doc, enhancedGroupsFor, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles } from '../model';
 import type { DocStyle } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { statedHLabel } from '../chem/hydrogen-count';
@@ -1326,6 +1326,9 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const n = Math.max(1, m.atoms.length);
   const mx = m.atoms.reduce((t, a) => t + a.x, 0) / n, my = m.atoms.reduce((t, a) => t + a.y, 0) / n;
   const ids: number[] = [];
+  // an and or or group numbered as one the drawing has already goes to a free number: each
+  // pasted species (a reaction's, numbered from 1 each) is a group of its own, not joined to one there
+  const groups = enhancedGroupsFor(doc, m.atoms.map((a) => a.enh));
   for (const [i, a] of m.atoms.entries()) {
     if (centres.has(i)) { ids.push(doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, 0, { multi: [] }).id); continue; }
     const z = a.label ? undefined : elementNumber(a.sym);
@@ -1334,7 +1337,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
       charge: a.charge ?? 0, label: z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z), ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
       // a mapped reaction's atom-atom numbers are shown beside the atoms
       ...(a.map ? { mapNo: a.map, atomNumber: String(a.map), showNumber: true } : {}),
-      ...(a.enh ? { enhStereo: { ...a.enh } } : {}),
+      ...(a.enh ? { enhStereo: a.enh.type === 'abs' ? { ...a.enh } : { ...a.enh, group: groups(a.enh.type, a.enh.group ?? 1) } } : {}),
     });
     ids.push(atom.id);
   }

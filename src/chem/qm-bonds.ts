@@ -116,9 +116,18 @@ function guessOrders(atoms: QmAtom[], bonds: QmBond[], nb: number[][]): void {
   }
 }
 
-/** Hydrogens bonded to atom k (by the bonds given). */
+/**
+ * Hydrogens bonded to atom k (by the bonds given) that its label counts: not one that also takes
+ * part in a partial bond (a proton on the move), which the drawing shows as an atom of its own
+ * (skeletonMolfile) with its bond to k, so it isn't drawn twice.
+ */
 export function hydrogensOn(atoms: QmAtom[], bonds: QmBond[], k: number): number {
-  return bonds.filter((b) => !b.partial && (b.i === k || b.j === k) && atoms[b.i === k ? b.j : b.i].el === 'H').length;
+  const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
+  return bonds.filter((b) => {
+    if (b.partial || (b.i !== k && b.j !== k)) return false;
+    const h = b.i === k ? b.j : b.i;
+    return atoms[h].el === 'H' && !moving.has(h);
+  }).length;
 }
 
 /**

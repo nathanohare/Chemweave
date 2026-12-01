@@ -9,6 +9,7 @@ import { POINTS, selectionBox, type Measure } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons } from '../chem/species';
 import { repeatGroups, type RepeatGroup } from '../chem/polymer';
+import { stereoAnchor, stereoSense } from '../chem/stereo';
 
 /** The name of the tag that saves a caption's tie in a CDXML file. */
 export const ATTACH_TAG = 'Chem Illustrator attached';
@@ -131,6 +132,64 @@ export function structureSig(doc: Doc, atoms: Set<number>, more: readonly string
 }
 
 /**
+ * A structure's drawn stereochemistry, for a descriptor that shows its name ((R) or (S), (E) or
+ * (Z)): structureSig leaves out wedges and positions, so a centre inverted (a wedge made a hash,
+ * a structure flipped) would keep the old name. Atoms are told apart by their element, label,
+ * charge and bonds refined by their neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107),
+ * without ids or positions. Each stereo bond gives its centre's neighbours in turn round it from
+ * the stereo bond, with a hash read as a wedge going the other way round; each double bond gives
+ * whether its first-ranked neighbours are on the same side. Moving or turning the structure
+ * leaves it the same; mirroring it, or changing a wedge or a double bond's geometry, changes it.
+ */
+export function stereoSig(doc: Doc, atoms: Set<number>): string {
+  const ids = [...atoms].filter((id) => doc.atoms.has(id));
+  let rank = new Map<number, string>();
+  for (const id of ids) {
+    const a = doc.atoms.get(id)!;
+    rank.set(id, `${a.label ? '' : a.z}:${a.charge}:${a.isotope || ''}:${a.label ?? ''}:${doc.degree(id)}`);
+  }
+  const nbrs = (id: number) => (doc.adj.get(id) ?? []).flatMap((bid) => {
+    const b = doc.bonds.get(bid);
+    const n = b && (b.a1 === id ? b.a2 : b.a1);
+    return b && n !== undefined && atoms.has(n) && doc.atoms.has(n) ? [{ b, n }] : [];
+  });
+  for (let round = 0; round < 6; round++) {
+    const next = new Map<number, string>();
+    for (const id of ids) next.set(id, hashText(`${rank.get(id)}(${nbrs(id).map((x) => `${x.b.order}${rank.get(x.n)}`).sort().join(',')})`));
+    rank = next;
+  }
+  const parts: string[] = [];
+  for (const b of doc.bonds.values()) {
+    if (!atoms.has(b.a1) || !atoms.has(b.a2)) continue;
+    const sense = stereoSense(b);
+    if (sense === 'up' || sense === 'down') {
+      const c = stereoAnchor(doc, b);
+      const ca = c !== null ? doc.atoms.get(c) : undefined;
+      if (!ca) continue;
+      const far = c === b.a1 ? b.a2 : b.a1;
+      const round = nbrs(ca.id).map((x) => ({ n: x.n, ang: Math.atan2(doc.atoms.get(x.n)!.y - ca.y, doc.atoms.get(x.n)!.x - ca.x) }));
+      const at = round.find((x) => x.n === far)?.ang ?? 0;
+      // anticlockwise on the page (y grows downward) from the stereo bond
+      const turn = (v: number) => ((at - v) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+      const order = round.filter((x) => x.n !== far).sort((p, q) => turn(p.ang) - turn(q.ang)).map((x) => rank.get(x.n));
+      if (sense === 'down') order.reverse();
+      parts.push(`s:${rank.get(ca.id)}:${rank.get(far)}:${order.join(',')}`);
+    } else if (b.order === 2 && b.display !== 'wavy') {
+      // (a crossed double bond, drawn wavy, has no geometry to keep)
+      const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+      const best = (end: number, other: number) => nbrs(end).filter((x) => x.n !== other).sort((x, y) => (rank.get(x.n)! < rank.get(y.n)! ? -1 : 1))[0];
+      const u = best(p.id, q.id), v = best(q.id, p.id);
+      if (!u || !v) continue;
+      const side = (o: { x: number; y: number }) => Math.sign((q.x - p.x) * (o.y - p.y) - (q.y - p.y) * (o.x - p.x));
+      const same = side(doc.atoms.get(u.n)!) * side(doc.atoms.get(v.n)!);
+      const ends = [rank.get(p.id)!, rank.get(q.id)!].sort().join('=');
+      parts.push(`d:${ends}:${same > 0 ? 'cis' : same < 0 ? 'trans' : '-'}`);
+    }
+  }
+  return hashText(parts.sort().join('|'));
+}
+
+/**
  * What a structure is weighed with by the Analysis panel and Attach Descriptors: its atoms with
  * the counterions drawn and grouped with it, the ion text boxes grouped with it, and the repeat
  * groups (`groups`, every one in the drawing: pass them in to look them up once for many structures).
@@ -147,13 +206,15 @@ export function weighInputs(doc: Doc, atoms: Set<number>, m?: Measure, groups: R
  * grouped with it, the text of the ion text boxes grouped with it, and the label of each repeat
  * bracket round its atoms (a count changed from 3 to 4). Ids are left out, as in structureSig.
  */
-export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[]): string {
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false): string {
   const w = weighInputs(doc, atoms, m, groups);
   const more: string[] = [];
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
   if (ionAtoms.length) more.push(`ions:${structureSig(doc, new Set(ionAtoms))}`);
   for (const c of w.ions) more.push(`ion:${chemText(c.runs)}`);
   for (const g of w.groups) if (g.inner.some((id) => w.atoms.has(id))) more.push(`repeat:${g.text}:${g.inner.length}:${g.crossing.length}`);
+  // (a name says the configuration too, so it is worked out again when a wedge or a geometry changes)
+  if (withStereo) more.push(`stereo:${stereoSig(doc, atoms)}`);
   return structureSig(doc, atoms, more);
 }
 
