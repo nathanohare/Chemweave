@@ -63,7 +63,7 @@ import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes,
 import { freeSpace } from './free-space';
 import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
 import { setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
-import { selectedGroup } from '../chem/group-smiles';
+import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { circleRing, circleRings, kekulize } from '../chem/aromatic';
@@ -3981,10 +3981,11 @@ export class Editor {
   /**
    * Give an atom a charge (the + and − keys), inside an edit. A charge of one is shown in a
    * circle when circled charges are chosen (Edit > Settings) or the atom's charge is already
-   * circled; otherwise, and for larger charges, as a plain sign by the atom.
+   * circled; otherwise, and for larger charges, as a plain sign by the atom. `circled` false
+   * (the Style panel's Charge box) circles only a charge that is circled already.
    */
-  setCharge(id: number, charge: number): void {
-    applyCharge(this.doc, id, charge, this.options.circledCharges, (a, size) => this.openSpot(a, size).at);
+  setCharge(id: number, charge: number, circled = this.options.circledCharges): void {
+    applyCharge(this.doc, id, charge, circled, (a, size) => this.openSpot(a, size).at);
   }
 
   /**
@@ -6678,6 +6679,9 @@ export class Editor {
     const doc = this.doc;
     const g = selectedGroup(doc, this.sel.atoms);
     if ('error' in g) return g.error;
+    // (its SMILES has no stereo marks and its drawn atoms go: refused rather than lost)
+    const lost = groupStereoLoss(doc, this.sel.atoms);
+    if (lost) return lost;
     const label = name.trim();
     if (!label) return 'Type a name for the label.';
     // a built-in nickname is fine when the selection is that group (Ph, TBS, Boc), not otherwise
@@ -10087,14 +10091,37 @@ export function applyCharge(doc: Doc, id: number, charge: number, circled: boole
   const a = doc.atoms.get(id);
   if (!a) return;
   const near = circledChargesOf(doc, a);
+  // a radical cation's or anion's •+ or •− shows the charge too: with a charge of one it takes the
+  // new sign where it is; with any other it gives way to a plain radical dot in the same place
+  // (the atom stays a radical) and the charge shows in the label
+  const ions = a.hideCharge ? radicalIonsOf(doc, a) : [];
+  if (ions.length && Math.abs(charge) === 1) {
+    for (const s of ions) doc.updateShape(s.id, { symbol: charge > 0 ? 'RadicalCation' : 'RadicalAnion' });
+    for (const s of near) doc.removeShape(s.id);
+    doc.updateAtom(id, { charge, hideCharge: true });
+    return;
+  }
+  for (const s of ions) {
+    doc.removeShape(s.id);
+    const dot = { x: s.x1, y: s.y1 };
+    const pin = s.pin ? makePin(doc, 'atom', [id], dot) ?? undefined : undefined;
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: dot.x, y1: dot.y, x2: dot.x, y2: dot.y, ...(s.color ? { color: s.color } : {}), ...(pin ? { pin } : {}) });
+  }
   const ring = circled || (!!a.hideCharge && near.length > 0);
+  if (ring && Math.abs(charge) === 1 && near.length) {
+    // the sign already drawn takes the new charge where it is (moved or stuck to the atom)
+    const [keep, ...rest] = near;
+    const plain = keep.symbol === 'Plus' || keep.symbol === 'Minus';
+    doc.updateShape(keep.id, { symbol: plain ? (charge > 0 ? 'Plus' : 'Minus') : charge > 0 ? 'CirclePlus' : 'CircleMinus' });
+    for (const s of rest) doc.removeShape(s.id);
+    doc.updateAtom(id, { charge, hideCharge: true });
+    return;
+  }
   for (const s of near) doc.removeShape(s.id);
   if (ring && Math.abs(charge) === 1) {
     const size = 4.5;
     const at = spot(doc.atoms.get(id)!, size);
-    // a sign already moved off the label stays a plain sign
-    const plain = near.some((s) => s.symbol === 'Plus' || s.symbol === 'Minus');
-    doc.addShape({ kind: 'symbol', symbol: plain ? (charge > 0 ? 'Plus' : 'Minus') : charge > 0 ? 'CirclePlus' : 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
+    doc.addShape({ kind: 'symbol', symbol: charge > 0 ? 'CirclePlus' : 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
     doc.updateAtom(id, { charge, hideCharge: true });
   } else doc.updateAtom(id, { charge, hideCharge: undefined });
 }
