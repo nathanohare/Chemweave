@@ -11,6 +11,7 @@ import { ruleHydrogens } from './hydrogen-count';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
+import { makePin, shapeAxis } from './pins';
 
 /** A variable part of a generic structure, and what it can be. */
 export type GenericSite =
@@ -381,7 +382,10 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
         const ref = rest.pin.ref.map((a) => ids.get(a));
         // a lone pair or charge whose atom is in the copy keeps its place against it, even when the atoms that gave it a direction aren't there
         if (ref[0] === undefined || (rest.pin.on !== 'atom' && ref.some((a) => a === undefined))) continue;
-        rest.pin = ref.every((a) => a !== undefined) ? { ...rest.pin, ref: ref as number[], was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : undefined;
+        const was = { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy };
+        // (when only the atoms that turned it are missing, it is stuck again to its atom in the
+        // copy, at the same place, so it still follows that atom)
+        rest.pin = ref.every((a) => a !== undefined) ? { ...rest.pin, ref: ref as number[], was } : makePin(doc, 'atom', [ref[0]], was, shapeAxis(s)) ?? undefined;
       } else if (rest.ring) {
         const ring = rest.ring.map((a) => ids.get(a));
         if (ring.some((a) => a === undefined)) continue;
