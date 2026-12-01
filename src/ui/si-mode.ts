@@ -87,7 +87,7 @@ import { projectWarnings, type ProjectWarning } from '../si/project-warnings';
 import { openTrash } from './si-trash';
 import { compoundsUnder } from '../si/trash';
 import { saveSnapshot } from '../si/snapshot';
-import { journalOf } from '../si/journal';
+import { journalOf, type UndoStep } from '../si/journal';
 import { lookupName, PUBCHEM_PAGE } from '../si/pubchem-name';
 import { PASTE_TYPE_LABELS, guessPastedType, hasFluorine, keptLine, pastedStem } from '../si/spectrum-paste';
 import { FIXED_COLUMNS, sectionPath, availableColumns, buildRows, chosenColumns, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, isSplit, movedColumns, projectScope, sectionScope, setView, statusColors, storeStatusColors, summarize, summaryText, type DashboardFacts, type FixedColumn, type Row, type Scope } from '../si/dashboard';
@@ -3260,7 +3260,8 @@ export class SiMode {
       const textBox = new SiRichBox('', { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.writeGpText(id, v), false, undefined, () => textBox) }, true, 'The procedure as it prints under its heading: To a solution of {starting material} in…');
       this.boxes.push(textBox);
       textBox.el.dataset.src = gpSrc(s.id, id);
-      void p.readGpText(s, id).then((t) => textBox.set(t)).catch(() => { /* (shown empty) */ });
+      // (text that couldn't be read stays locked: typing into the empty box would save over the file)
+      textBox.load(p.readGpText(s, id));
       const sentLab = el('div', 'si-gp-label', 'Compound sentence');
       addInfo(sentLab, 'What each compound made by this procedure prints at the start of its procedure. {GP} is this procedure’s name; {scale}, {yield}, {product} and {purification} come from the compound’s fields; other {placeholders} are typed on the compound.');
       const sentence = new SiRichBox(partText(gp.sentence), { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.updateGeneralProcedure(id, { sentence: v }), false, undefined, () => sentence) }, false, 'Prepared according to {GP} from {starting material} ({scale}).');
@@ -6045,6 +6046,7 @@ export class SiMode {
     const j = journalOf(p.folder);
     let plan: Planned | null = null;
     let wrote = false;
+    let step: UndoStep | null = null;
     let failed: unknown = null;
     try {
       await this.change(p, label, async () => {
@@ -6057,13 +6059,15 @@ export class SiMode {
         const planned = planChange(op, { p, ids, objects: labels ? new Set(labels.byId.keys()) : null }, args, who);
         plan = planned;
         if (!planned.write) return;
-        const before = j?.changes;
+        // (whether a file was changed, not whether one was tried: a first write that failed changed nothing)
+        const before = j?.written;
+        step = j?.openStep ?? null;
         try {
           await planned.write();
           // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
           if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
         } finally {
-          wrote = !j || j.changes !== before;
+          wrote = !j || j.written !== before;
         }
       });
     } catch (e) {
@@ -6078,7 +6082,9 @@ export class SiMode {
       // (part written: taken back whole, as Undo would, leaving nothing to Redo; else said)
       let back = false;
       try {
-        back = !!j && await this.queued(p, () => p.whileSure(() => j.takeBack(label)));
+        // (this change's own step: the one before may have the same name, such as "Set Yield (Claude Code)")
+        const mine = step as UndoStep | null;
+        back = !!j && !!mine && await this.queued(p, () => p.whileSure(() => j.takeBack(mine)));
         if (back) await p.reload();
       } catch { back = false; }
       this.afterLiveChange(p, done, true);

@@ -72,6 +72,15 @@ describe('Attach PDF with a reference id from a shared library file', () => {
     expect(calls.filter((c) => c.cmd === 'write_binary_file' || c.cmd === 'read_binary_file')).toEqual([]);
     expect(await place.readFile('r-0a1b2c.pdf')).not.toBeNull();
   });
+
+  // A shared library file changed by hand could name a program kept in the PDFs' folder: Open PDF
+  // opened whatever file was named in its own program, so it would have started it.
+  it('opens only a PDF in its own program', async () => {
+    const place = folderPlace(folder);
+    for (const bad of ['setup.exe', 'run.bat', 'script.ps1', 'notes.pdf.lnk', 'macro.docm', 'pdf']) expect(await place.filePath(bad), bad).toBeNull();
+    expect(await place.filePath('r-0a1b2c.pdf')).toBe(`${pdfs}/r-0a1b2c.pdf`);
+    expect(await place.filePath('Paper.PDF')).toBe(`${pdfs}/Paper.PDF`);
+  });
 });
 
 describe('compound files with folders', () => {
