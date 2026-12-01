@@ -39,7 +39,7 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     return {
       formula, charge, mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
       clogp: d.CrippenClogP, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
-      logS: esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)),
+      logS: esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) ?? undefined,
       bp: jb?.tb ?? null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,
     };
   } finally {
@@ -135,8 +135,8 @@ export interface PanelProps {
   heavy: number;
   fsp3: number;
   joback: JobackResult;
-  /** Estimated water solubility, log10 mol/L (ESOL). */
-  logS: number;
+  /** Estimated water solubility, log10 mol/L (ESOL); null past the equation's sensible range. */
+  logS: number | null;
   /** Estimated vapour pressure at 25 °C (Pa) and Henry's law constant (Pa·m³/mol); null without a boiling point. */
   vp: number | null;
   henry: number | null;
@@ -196,7 +196,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
     density,
     counts, weights, clogp: d.CrippenClogP, mr: d.CrippenMR, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
-    logS, vp, henry: vp === null ? null : henryConstant(vp, logS), pka,
+    logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,
   };
 }
 

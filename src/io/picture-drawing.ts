@@ -8,7 +8,7 @@
 // The drawing is our own CDXML, the same text File ▸ Save writes, so a picture opened again keeps
 // what a saved .cdxml keeps.
 
-import { startsAsCdxml } from './cdxml-sniff';
+import { doctypeEnd, startsAsCdxml } from './cdxml-sniff';
 import { zlibSync } from 'fflate';
 import { MOST_UNPACKED, inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
@@ -216,18 +216,19 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
     if (near >= 0) starts.push(Math.max(0, i - WINDOW) + near);
     if (starts.length >= MOST_CANDIDATES) break;
   }
-  const ef = /\/EF\s*<<[^>]{0,200}?\/U?F\s+(\d+)\s+(\d+)\s+R/g;
-  // (where each object is defined, found in one pass: a reference is then looked up, not searched for)
-  let objects: Map<string, number> | null = null;
-  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) {
-    objects ??= objectsIn(text);
-    const at = objects.get(`${m[1]} ${m[2]}`);
-    if (at !== undefined) starts.push(at);
+  const ef = /\/EF\s*<<[^>]{0,200}?\/U?F\s+(\d{1,10})\s+(\d{1,5})\s+R/g;
+  // (the objects named, then where each is defined, found in one pass: a reference is then looked
+  // up, not searched for)
+  const wanted: string[] = [];
+  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) wanted.push(`${Number(m[1])} ${Number(m[2])}`);
+  if (wanted.length) {
+    const objects = objectsIn(text, new Set(wanted));
+    for (const key of new Set(wanted)) starts.push(...objects.get(key) ?? []);
   }
   // (the latest first: a PDF saved again incrementally appends a changed attachment after the old
   // one; and the earliest few too, so one in the original file is still tried behind many others)
   const all = [...new Set(starts)].sort((a, b) => b - a);
-  const tried = all.length <= MOST_CANDIDATES ? all : [...all.slice(0, MOST_CANDIDATES - EARLIEST), ...all.slice(-EARLIEST)];
+  const tried = all.length <= MOST_CANDIDATES + EARLIEST ? all : [...all.slice(0, MOST_CANDIDATES), ...all.slice(-EARLIEST)];
   for (const objAt of tried) {
     const t = streamText(pdf, text, objAt);
     if (t && looksLikeCdxml(t)) return t;
@@ -248,18 +249,40 @@ function objectAt(text: string, n: string, g: string): number {
   return -1;
 }
 
-/** Of those, how many are the file's earliest attachments rather than its latest. */
+/** And this many more: the file's earliest attachments, behind its latest. */
 const EARLIEST = 8;
+/** The definitions of one object number kept: its first and its latest (an unpacked attachment can hold text that looks like one). */
+const MOST_DEFINITIONS = 4;
 
 /**
- * Where each object "n g" is defined in the file (at its " obj"). The last definition counts: a PDF
- * saved again incrementally appends a changed object under the same number (ISO 32000-1, 7.5.6).
+ * Where each wanted object "n g" is defined in the file (at its " obj"), its last few definitions:
+ * a PDF saved again incrementally appends a changed object under the same number (ISO 32000-1,
+ * 7.5.6), and an attachment stored unpacked can have "5 0 obj" in its own text, so when the last
+ * isn't a drawing the ones before it are tried.
  */
-function objectsIn(text: string): Map<string, number> {
-  const out = new Map<string, number>();
-  const re = /(\d+) (\d+) obj\b/g;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    if (m.index === 0 || /\s/.test(text[m.index - 1])) out.set(`${m[1]} ${m[2]}`, m.index + m[1].length + m[2].length + 1);
+function objectsIn(text: string, wanted: Set<string>): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  const digit = (c: string | undefined) => c !== undefined && c >= '0' && c <= '9';
+  // (each " obj" found by index, then its two numbers read backwards from it, each a few digits at
+  // most: a regular expression over a long run of digits is tried again at every one of them)
+  for (let at = text.indexOf(' obj'); at >= 0; at = text.indexOf(' obj', at + 4)) {
+    if (/[A-Za-z0-9_]/.test(text[at + 4] ?? '')) continue;
+    let i = at;
+    while (i > 0 && at - i < 5 && digit(text[i - 1])) i--;
+    const g = text.slice(i, at);
+    if (!g || digit(text[i - 1]) || text[i - 1] !== ' ') continue;
+    let j = i - 1;
+    while (j > 0 && i - 1 - j < 10 && digit(text[j - 1])) j--;
+    const n = text.slice(j, i - 1);
+    if (!n || digit(text[j - 1]) || (j > 0 && !/\s/.test(text[j - 1]))) continue;
+    const key = `${Number(n)} ${Number(g)}`;
+    if (!wanted.has(key)) continue;
+    const list = out.get(key) ?? [];
+    // (the first definition and the last few: an attachment's own text with many copies of
+    // "5 0 obj" can't push out the real object, which comes first unless it was replaced)
+    list.push(at);
+    if (list.length > MOST_DEFINITIONS) list.splice(1, 1);
+    out.set(key, list);
   }
   return out;
 }
@@ -330,7 +353,7 @@ export function isPictureFile(b: Uint8Array, ext = ''): boolean {
   let pos = 0;
   for (;;) {
     while (pos < t.length && /\s/.test(t[pos])) pos++;
-    const end = t.startsWith('<?', pos) ? t.indexOf('?>', pos) + 2 : t.startsWith('<!--', pos) ? t.indexOf('-->', pos) + 3 : t.startsWith('<!DOCTYPE', pos) ? t.indexOf('>', pos) + 1 : -1;
+    const end = t.startsWith('<?', pos) ? t.indexOf('?>', pos) + 2 : t.startsWith('<!--', pos) ? t.indexOf('-->', pos) + 3 : t.startsWith('<!DOCTYPE', pos) ? doctypeEnd(t, pos) : -1;
     if (end <= pos) break;
     pos = end;
   }

@@ -16,7 +16,7 @@ export interface RibbonPrefs {
   groups?: Record<string, string[]>;
   hiddenGroups?: string[];
   groupNames?: Record<string, string>;
-  /** Groups of your own: their names and commands ("cmd:", "sh:", "doc:" keys). */
+  /** Groups of your own: their names and commands ("cmd:", "sh:", "doc:", "si…:" keys, see ITEM_KINDS). */
   own?: Record<string, { title: string; items: string[] }>;
   /** Single buttons taken off the ribbon's own groups: "<group key> <command key>" (dragged off while editing the ribbon). */
   hiddenItems?: string[];
@@ -24,14 +24,28 @@ export interface RibbonPrefs {
   extra?: Record<string, string[]>;
 }
 
-/** Every ribbon's changes, by ribbon (sheet, doc, slides, design). */
+/** Every ribbon's changes, by ribbon (sheet, doc, slides, design, si). */
 export type RibbonsPrefs = Record<string, RibbonPrefs>;
 
-export const RIBBON_IDS = ['slides', 'doc', 'sheet', 'design'] as const;
+export const RIBBON_IDS = ['slides', 'doc', 'sheet', 'design', 'si'] as const;
+/**
+ * The kinds of command a ribbon button carries, each the data attribute that names it: "cmd" is a
+ * menu command (data-cmd), "sh" a Spreadsheet one, "doc" a Document one; SI Project mode's buttons
+ * carry data-si, or data-si-<kind> for the commands of a page or a contextual tab.
+ */
+const ITEM_KINDS = ['cmd', 'sh', 'doc', 'si', 'si-para', 'si-pv', 'si-tbl', 'si-place', 'si-fig', 'si-figplace', 'si-attach', 'si-xray', 'si-ms', 'si-dash', 'si-spectrum', 'si-scheme', 'si-fmt', 'si-font', 'si-paint', 'si-paste-menu'] as const;
+/** (SI kinds only) the key of a button whose attribute is there with no value, as Format Painter's */
+const BARE = '_';
 const NAME = /^[\w-]{1,60}$/;
 const GROUP = /^(?:g:[\w-]{1,60}|own:[a-z0-9]{1,16})$/;
-const ITEM = /^(?:cmd|sh|doc):[^\s"'<>`]{1,80}$/;
-const GROUP_ITEM = /^g:[\w-]{1,60} (?:cmd|sh|doc):[^\s"'<>`]{1,80}$/;
+// (the kinds as ITEM_KINDS lists them; tests/si-ribbon-custom.test.ts checks the two agree)
+const ITEM = /^(?:cmd|sh|doc|si|si-para|si-pv|si-tbl|si-place|si-fig|si-figplace|si-attach|si-xray|si-ms|si-dash|si-spectrum|si-scheme|si-fmt|si-font|si-paint|si-paste-menu):[^\s"'<>`]{1,80}$/;
+const GROUP_ITEM = /^g:[\w-]{1,60} (?:cmd|sh|doc|si|si-para|si-pv|si-tbl|si-place|si-fig|si-figplace|si-attach|si-xray|si-ms|si-dash|si-spectrum|si-scheme|si-fmt|si-font|si-paint|si-paste-menu):[^\s"'<>`]{1,80}$/;
+/** (for the test that ITEM, GROUP_ITEM and ITEM_KINDS list the same kinds) */
+export const ITEM_PATTERNS = { kinds: ITEM_KINDS, item: ITEM, groupItem: GROUP_ITEM };
+/** Every button that runs a command a ribbon can be customized with (see itemKey). */
+export const ITEM_BUTTONS = ITEM_KINDS.map((k) => `button[data-${k}]`).join(', ');
+const camel = (k: string): string => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
 const strings = (v: unknown, ok: RegExp, max = 200): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ok.test(x)))].slice(0, max) : []);
 const names = (v: unknown, ok: RegExp): Record<string, string> => {
@@ -94,14 +108,45 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
   return out;
 }
 
-/** A ribbon button's command key ("cmd:", "sh:" or "doc:"), or '' for one with none. */
-export const itemKey = (b: HTMLElement): string => (b.dataset.cmd ? `cmd:${b.dataset.cmd}` : b.dataset.sh ? `sh:${b.dataset.sh}` : b.dataset.doc ? `doc:${b.dataset.doc}` : b.dataset.ownCmd ? `cmd:${b.dataset.ownCmd}` : '');
+/**
+ * A ribbon button's command key ("cmd:", "sh:", "doc:" or an SI kind's, as "si-para:bullets"), or ''
+ * for one with none. An SI button's data-arg follows an "@" (Align Left and Align Right are both
+ * data-si-scheme="align"); an SI attribute with no value is "_".
+ */
+export function itemKey(b: HTMLElement): string {
+  for (const k of ITEM_KINDS) {
+    const v = b.dataset[camel(k)];
+    if (v === undefined) continue;
+    if (!k.startsWith('si')) { if (v) return `${k}:${v}`; continue; }
+    const key = `${k}:${v || BARE}${b.dataset.arg ? `@${b.dataset.arg}` : ''}`;
+    return ITEM.test(key) ? key : '';
+  }
+  return b.dataset.ownCmd ? `cmd:${b.dataset.ownCmd}` : '';
+}
+
+/** A button's tooltip as it was made: not the reason it is grayed now (can-run.ts, SI's Live Preview commands). */
+export const buttonTip = (b: HTMLElement): string => b.getAttribute('aria-label') || b.dataset.canRunTitle || b.dataset.tip || b.title || '';
+
+/** The ribbon's own button for a command key (not a copy in a group of your own), if there is one. */
+export function findItem(root: ParentNode, key: string): HTMLElement | undefined {
+  const i = key.indexOf(':');
+  const kind = key.slice(0, i);
+  if (!(ITEM_KINDS as readonly string[]).includes(kind)) return undefined;
+  let name = key.slice(i + 1), arg: string | undefined;
+  if (kind.startsWith('si')) {
+    const at = name.indexOf('@');
+    if (at >= 0) { arg = name.slice(at + 1); name = name.slice(0, at); }
+    if (name === BARE) name = '';
+  }
+  return [...root.querySelectorAll<HTMLElement>(`button[data-${kind}="${name.replace(/["\\]/g, '\\$&')}"]`)]
+    .find((b) => !b.closest('.rb-own, .rb-extra') && (!kind.startsWith('si') || (b.dataset.arg || undefined) === arg));
+}
 
 /** Single buttons: the ones taken off a group shown or not, and the commands added to it after its own. */
 function applyItems(info: RibbonInfo, key: string, el: HTMLElement, p: RibbonPrefs, hooks: OwnGroupHooks): void {
   el.querySelector(':scope > .rb-row > .rb-extra')?.remove();
   const off = new Set((p.hiddenItems ?? []).filter((x) => x.startsWith(key + ' ')).map((x) => x.slice(key.length + 1)));
-  for (const b of el.querySelectorAll<HTMLElement>('button[data-cmd], button[data-sh], button[data-doc]')) {
+  for (const b of el.querySelectorAll<HTMLElement>(ITEM_BUTTONS)) {
     if (b.closest('.rb-extra, .rb-fold-btn, .rb-fly-menu')) continue;
     b.classList.toggle('rb-user-hidden', off.has(itemKey(b)));
   }
@@ -180,14 +225,14 @@ export interface RibbonInfo {
   own: Map<string, HTMLElement>;
 }
 
-const TAB_ATTR: Record<string, string> = { sheet: 'sh', doc: 'doc', slides: 'sl', design: 'dz' };
-const RIBBON_EL: Record<string, string> = { sheet: '#sheet-ribbon', doc: '#doc-ribbon', slides: '#ribbon', design: '#design-ribbon' };
-const RIBBON_TITLE: Record<string, string> = { slides: 'Presentation', doc: 'Document', sheet: 'Spreadsheet', design: 'Design' };
+const TAB_ATTR: Record<string, string> = { sheet: 'sh', doc: 'doc', slides: 'sl', design: 'dz', si: 'si' };
+const RIBBON_EL: Record<string, string> = { sheet: '#sheet-ribbon', doc: '#doc-ribbon', slides: '#ribbon', design: '#design-ribbon', si: '#si-ribbon' };
+const RIBBON_TITLE: Record<string, string> = { slides: 'Presentation', doc: 'Document', sheet: 'Spreadsheet', design: 'Design', si: 'SI Project' };
 
-/** Read every ribbon in the page as it comes (once, at start). */
-export function readRibbons(): RibbonInfo[] {
+/** Read every ribbon in the page as it comes (once, at start; SI Project's when its mode is first opened). */
+export function readRibbons(ids: readonly string[] = RIBBON_IDS): RibbonInfo[] {
   const out: RibbonInfo[] = [];
-  for (const id of RIBBON_IDS) {
+  for (const id of ids) {
     const el = document.querySelector<HTMLElement>(RIBBON_EL[id]);
     if (!el) continue;
     const info: RibbonInfo = { id, title: RIBBON_TITLE[id], el, plan: { tabs: [] }, tabs: new Map(), groups: new Map(), own: new Map() };
@@ -225,9 +270,8 @@ export interface OwnGroupHooks {
 export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): HTMLElement | null {
   const [kind, ...rest] = key.split(':');
   const name = rest.join(':');
-  const attr = kind === 'cmd' ? 'data-cmd' : kind === 'sh' ? 'data-sh' : kind === 'doc' ? 'data-doc' : '';
-  if (!attr) return null;
-  const src = [...info.el.querySelectorAll<HTMLElement>(`button[${attr}="${CSS.escape(name)}"]`)].find((b) => !b.closest('.rb-own, .rb-extra'));
+  if (!ITEM.test(key)) return null;
+  const src = findItem(info.el, key);
   let b: HTMLElement;
   if (src) {
     b = src.cloneNode(true) as HTMLElement;

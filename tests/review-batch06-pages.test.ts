@@ -218,7 +218,9 @@ describe('the cover page (F962, F963)', () => {
 
   it('a Spacing over the most shows the most that was kept (F962)', async () => {
     const { page, p } = await front();
-    const box = page.el.querySelector<HTMLInputElement>('.si-front-num')!;
+    // (the spacing boxes are on the ribbon's Cover Page tab, not on the page)
+    expect(page.el.querySelector('.si-front-num')).toBeNull();
+    const box = page.coverSpacing.querySelector<HTMLInputElement>('.si-front-num')!;
     box.value = '500';
     box.dispatchEvent(new Event('change', { bubbles: true }));
     await page.settled();

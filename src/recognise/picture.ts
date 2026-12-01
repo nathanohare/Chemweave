@@ -4,6 +4,36 @@
 
 export interface Pixels { width: number; height: number; data: Uint8ClampedArray }
 
+/** Parts of a picture cut off by its crop, as fractions of its width and height from each side (a negative one reaches outward). */
+export interface PictureCrop { l: number; t: number; r: number; b: number }
+
+/**
+ * The part of a picture its crop leaves showing, as pixels: only that part is read or sent to a
+ * reader, never what the crop hides. What lies outside the picture (a crop that reaches outward,
+ * as Word and PowerPoint allow) is white, as it is on the page. Null when that part would be too
+ * large to make (over 25 million pixels).
+ */
+export function shownPart(p: Pixels, c: PictureCrop | undefined): Pixels | null {
+  if (!c) return p;
+  // (a side whose crop isn't a number, from a damaged file, is taken as not cropped)
+  const [l, t, r, b] = [c.l, c.t, c.r, c.b].map((x) => (Number.isFinite(x) ? x : 0));
+  if (!(l || t || r || b)) return p;
+  // the frame the picture is shown in, edge by edge, as pixels of it
+  const W = p.width, H = p.height;
+  const x0 = Math.round(l * W), x1 = Math.round((1 - r) * W), y0 = Math.round(t * H), y1 = Math.round((1 - b) * H);
+  const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+  if (w * h > 25e6) return null;
+  const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  const from = Math.max(x0, 0), to = Math.min(x0 + w, W);
+  if (to > from) {
+    for (let row = 0; row < h; row++) {
+      const sy = y0 + row;
+      if (sy >= 0 && sy < H) data.set(p.data.subarray((sy * W + from) * 4, (sy * W + to) * 4), (row * w + (from - x0)) * 4);
+    }
+  }
+  return { width: w, height: h, data };
+}
+
 /** The part of the picture that isn't white (all of it when it's blank). */
 export function inkBox(p: Pixels): { x: number; y: number; w: number; h: number } {
   let x1 = p.width, y1 = p.height, x2 = -1, y2 = -1;

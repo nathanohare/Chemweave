@@ -1,9 +1,9 @@
-// The pKa in Water table, from the same public-domain records as Reagent Safety (HSDB via PubChem),
+// The pKa in Water table, from the same public-domain records as Physical Constants (HSDB via PubChem),
 // and each solvent's class under the ICH Q3C guideline for residual solvents (ICH Q3C(R8), 2021),
 // which drug regulators in the US, EU and Japan apply, for the Solvents table (solvents.ts). The
 // class and limit are regulatory facts, cited.
 
-import { SAFETY_RECORDS } from './safety-tables';
+import { COMPOUND_RECORDS } from './compounds';
 import type { Cell, KbSource, KbTable } from './tables';
 
 export type IchClass = 'Class 1 (avoid)' | 'Class 2 (limit)' | 'Class 3 (low toxicity)' | 'No adequate data';
@@ -43,7 +43,7 @@ export const PKA_TABLE: KbTable = {
     { key: 'pka', label: 'pKa (as recorded)', prose: true },
     { key: 'formula', label: 'Formula' },
   ],
-  rows: SAFETY_RECORDS.filter((r) => r.pka && /\d/.test(r.pka.text)).map((r): Record<string, Cell> => ({
+  rows: COMPOUND_RECORDS.filter((r) => r.pka && /\d/.test(r.pka.text)).map((r): Record<string, Cell> => ({
     cid: r.cid, name: r.name, pka: cut(r.pka!.text, 200), formula: r.formula, smiles: r.smiles,
   })).sort((a, b) => String(a.name).localeCompare(String(b.name))),
   sources: [{ label: 'Hazardous Substances Data Bank, via PubChem', url: 'https://pubchem.ncbi.nlm.nih.gov/source/hsdb' }],

@@ -1658,8 +1658,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           if (turned !== text && drawn(turned) === text) atom.label = turned;
         }
         // a contracted label brings its group with it, as a nickname for this session, under the name
-        // it was typed as (OMe, not MeO as written running left, which could be another group)
-        if (atom.group) addNicknames({ [groupName ?? text]: atom.group });
+        // it was typed as (OMe, not MeO as written running left, which could be another group): the
+        // tag's own name, or for an older tag with none, the label as turned back above
+        if (atom.group) addNicknames({ [groupName ?? atom.label ?? text]: atom.group });
         if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
           atom.label = null;
