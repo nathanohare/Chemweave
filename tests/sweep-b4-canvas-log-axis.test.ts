@@ -44,6 +44,35 @@ describe('error bars on a log axis', () => {
   });
 });
 
+describe('a fitted line on a log x axis', () => {
+  it('follows its curve closely (the samples are spread along the axis, not along the values)', () => {
+    // y = x exactly; on x from 1 to 1000 (log) and y from 0 to 10 (the line is cut off above), the line is the curve y = 10^(3 f) at a fraction f across
+    const { items } = scatter([1, 10, 100, 1000], [1, 10, 100, 1000], (c) => { c.x.log = true; c.y.min = 0; c.y.max = 10; c.series[0].fit = { kind: 'linear', color: '#123456' }; });
+    const axis = points(paths(items).find((p) => p.stroke?.color === '#bfbfbf')!);
+    const left = Math.min(...axis.map((p) => p.x)), right = Math.max(...axis.map((p) => p.x));
+    const top = Math.min(...axis.map((p) => p.y)), bottom = Math.max(...axis.map((p) => p.y));
+    const fit = paths(items).filter((p) => p.stroke?.color === '#123456').flatMap(points);
+    expect(fit.length).toBeGreaterThan(10);
+    const worst = Math.max(...fit.map((p) => Math.abs(p.y - (bottom - (Math.pow(10, 3 * ((p.x - left) / (right - left))) / 10) * (bottom - top)))));
+    expect(worst).toBeLessThan(3);
+  });
+});
+
+describe('error bar caps on a log axis', () => {
+  const lines = (ys: number[]) => {
+    const { items } = scatter([1, 2], ys, (c) => { c.y.log = true; c.y.min = 0.1; c.series[0].errors = { kind: 'fixed', value: 1 }; });
+    // each line of the bars and each cap starts with a move
+    return paths(items).filter((p) => p.stroke?.color === '#404040').reduce((n, p) => n + p.segs.filter((g) => g.k === 'M').length, 0);
+  };
+  it('has no cap at an end cut off at the axis edge, only at the real ends', () => {
+    // 1 ± 1 is a bar and one cap (its top); 10 ± 1 a bar and two caps
+    expect(lines([1, 10])).toBe(5);
+  });
+  it('draws nothing for a point that is not plotted (zero on a log axis)', () => {
+    expect(lines([0, 10])).toBe(3);
+  });
+});
+
 describe('a fitted line on a log axis', () => {
   it('bends with the axis: many points, not a straight two-point line', () => {
     // y = 10 + 10x exactly (a straight line on a linear axis), on a log value axis it is a curve
@@ -122,5 +151,14 @@ describe('axis tick labels for very small steps', () => {
     expect(a.ticks.map((t) => a.label(t))).toEqual(['0.0', '0.1', '0.2', '0.3', '0.4', '0.5']);
     const b = numAxis(0, 2.5e-7, {}, 'auto');
     expect(b.label(5e-8)).toBe('0.00000005');
+  });
+});
+
+describe('axis tick labels for a tiny step far from zero', () => {
+  it('tell neighbouring ticks apart', () => {
+    const a = numAxis(1.00000000001, 1.00000000005, {}, 'auto');
+    const labels = a.ticks.map((t) => a.label(t));
+    expect(labels.length).toBeGreaterThan(2);
+    expect(new Set(labels).size).toBe(labels.length);
   });
 });

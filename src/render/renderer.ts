@@ -879,7 +879,9 @@ export class Renderer {
     if (isMapNumber(a)) {
       // an atom-map number: in a small box (Chemistry ▸ Map Atoms), in the drawing's look
       const mapLook = docMapLook(doc.style);
-      const look = paintMapBox(ctx, mapBox(p, measureText(a.atomNumber!, p.size)), a.mapNo!, doc.style.lineWidth, mapLook.look, mapLook.custom);
+      // (the box is measured at the weight the number is drawn in: the number's own bold face, or the bold of your own box format)
+      const bold = !!(own?.face && own.face & 1) || (mapLook.look === 'custom' && mapLook.custom.bold);
+      const look = paintMapBox(ctx, mapBox(p, measureText(a.atomNumber!, p.size, FONT_STACK, bold ? 'bold' : '')), a.mapNo!, doc.style.lineWidth, mapLook.look, mapLook.custom);
       ink = look.ink;
       // (not twice: a font with the weight written twice is no font, and the canvas keeps the one before)
       if (look.bold && !(own?.face && own.face & 1)) f = `bold ${f}`;

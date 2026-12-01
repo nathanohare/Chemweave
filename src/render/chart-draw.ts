@@ -236,8 +236,11 @@ export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | '
     if (a.numFmt) return formatValue(v, a.numFmt).text;
     if (log || step >= 1 || step === 0) return generalNumber(v);
     const d = Math.max(decimals, decimalsIn(step));
-    // (more than ten decimals would write every tick of a step like 1e-12 as 0.0000000000: those go in exponent form)
-    return d > 10 ? generalNumber(v) : v.toFixed(d);
+    if (d <= 10) return v.toFixed(d);
+    // a step this small is written by its size: ticks near zero in exponent form (1E-12, 2E-12), ticks far from it, where
+    // the step is only the last digits (1.00000000001, 1.00000000002), in as many decimals as tell them apart (a double
+    // holds about 15 digits)
+    return Math.abs(v) < step * 1e3 ? generalNumber(v) : v.toFixed(Math.min(d, 15));
   };
   return { min, max, ticks, log, reverse, step, frac, label };
 }
@@ -766,17 +769,21 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
         const c = bars ? barMid(i, j) : ptX(d, j);
         const e = endOf(i, j, v);
         const hi = e + (d.plus![j] || 0), lo = e - (d.minus![j] || 0);
+        // on a log axis a point that is not plotted (zero or less) has no bars, and an end cut off at the axis' edge no cap
+        const logAx = horizontal ? vAxis.log : axisOf(i).log;
+        if (logAx && !(e > 0)) return;
+        const capped = (t: boolean) => !logAx || (t ? hi : lo) > 0;
         if (horizontal) {
           const seg = clipSegment(errAt(lo), c, errAt(hi), c, plot);
           if (!seg) return;
           ctx.moveTo(seg[0], c); ctx.lineTo(seg[2], c);
-          for (const x of ends.map((t) => errAt(t ? hi : lo))) if (x >= plot.x && x <= plot.x + plot.w) { ctx.moveTo(x, c - 3); ctx.lineTo(x, c + 3); }
+          for (const x of ends.filter(capped).map((t) => errAt(t ? hi : lo))) if (x >= plot.x && x <= plot.x + plot.w) { ctx.moveTo(x, c - 3); ctx.lineTo(x, c + 3); }
         } else {
           if (!Number.isFinite(c)) return;
           const seg = clipSegment(c, errAt(hi, i), c, errAt(lo, i), plot);
           if (!seg) return;
           ctx.moveTo(c, seg[1]); ctx.lineTo(c, seg[3]);
-          for (const y of ends.map((t) => errAt(t ? hi : lo, i))) if (y >= plot.y && y <= plot.y + plot.h) { ctx.moveTo(c - 3, y); ctx.lineTo(c + 3, y); }
+          for (const y of ends.filter(capped).map((t) => errAt(t ? hi : lo, i))) if (y >= plot.y && y <= plot.y + plot.h) { ctx.moveTo(c - 3, y); ctx.lineTo(c + 3, y); }
         }
       });
       ctx.stroke();
@@ -818,8 +825,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const pts: [number, number][] = [];
     // (a straight fit is two points, unless an axis bends it)
     const n = f.kind === 'linear' && !vAxis.log && !xAxis?.log ? 1 : 80;
+    // (on a log x axis the samples are evenly spread along the axis, so the curve is as smooth at the left as at the right)
+    const along = !!xAxis?.log && a > 0 && b > 0;
     for (let k = 0; k <= n; k++) {
-      const x = a + ((b - a) * k) / n, y = fitAt(f, x);
+      const x = along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n, y = fitAt(f, x);
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
     const color = s.fit.color ?? d.color;

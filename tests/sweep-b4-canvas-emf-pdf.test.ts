@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // EMF+ records cut short at the end of the data leave out that record, not the whole picture.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { playEmfPlus } from '../src/render/emf-plus';
 import { emfToSvg } from '../src/render/emf-read';
 
@@ -50,19 +50,62 @@ describe('an EMF AngleArc record', () => {
   });
 });
 
+/** What the stand-in PDF reader does: how many pages it has, which fail to draw, and whether the file opens at all. */
+const pdf = { pages: 1, broken: new Set<number>(), loadFails: false, loads: 0 };
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
+  GlobalWorkerOptions: { workerSrc: 'stand-in' },
+  getDocument: () => {
+    pdf.loads++;
+    return {
+      promise: pdf.loadFails ? Promise.reject(new Error('damaged')) : Promise.resolve({
+        numPages: pdf.pages,
+        getPage: async (n: number) => ({
+          getViewport: ({ scale }: { scale: number }) => ({ width: 100 * scale, height: 100 * scale }),
+          render: () => ({ promise: pdf.broken.has(n) ? Promise.reject(new Error('bad')) : Promise.resolve() }),
+          cleanup: () => undefined,
+        }),
+      }),
+      destroy: async () => undefined,
+    };
+  },
+}));
+
 describe('pdfPagesKept', () => {
-  it('draws a PDF again after a try that gave nothing (a one-page PDF whose page failed), not keeping the nothing', async () => {
+  beforeEach(() => {
+    pdf.pages = 1; pdf.broken = new Set(); pdf.loadFails = false; pdf.loads = 0;
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      const el = create(tag);
+      if (tag === 'canvas') {
+        const c = el as HTMLCanvasElement;
+        c.getContext = (() => ({ fillRect: () => undefined, fillStyle: '' })) as never;
+        c.toDataURL = () => 'data:image/png;base64,AAAA';
+      }
+      return el;
+    }) as typeof document.createElement);
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+  const later = () => new Promise((ok) => setTimeout(ok, 0));
+
+  it('draws a PDF again when it opened but every page failed this time (a one-page PDF whose canvas failed)', async () => {
     const { pdfPagesKept } = await import('../src/render/pdf-page');
-    const bytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 11]);
-    let tries = 0;
-    const page = { src: 'data:image/png;base64,AA==', w: 10, h: 10, px: 10, of: 1 };
-    const draw = async () => (++tries === 1 ? null : [page]);
-    expect(await pdfPagesKept(bytes, 1, draw)).toBeNull();
-    await Promise.resolve();
-    expect(await pdfPagesKept(bytes, 1, draw)).toEqual([page]);
-    expect(tries).toBe(2);
-    // and a drawn one is kept
-    expect(await pdfPagesKept(bytes, 1, draw)).toEqual([page]);
-    expect(tries).toBe(2);
+    const bytes = new Uint8Array([5, 5, 5, 1]);
+    pdf.broken = new Set([1]);
+    expect(await pdfPagesKept(bytes, 1)).toBeNull();
+    await later();
+    pdf.broken = new Set();
+    expect((await pdfPagesKept(bytes, 1))?.length).toBe(1);
+    expect(pdf.loads).toBe(2);
+  });
+
+  it('keeps the answer for a PDF that will not open at all, so the preview does not read it at every compile', async () => {
+    const { pdfPagesKept } = await import('../src/render/pdf-page');
+    const bytes = new Uint8Array([5, 5, 5, 2]);
+    pdf.loadFails = true;
+    expect(await pdfPagesKept(bytes, 1)).toBeNull();
+    await later();
+    expect(await pdfPagesKept(bytes, 1)).toBeNull();
+    expect(await pdfPagesKept(bytes, 1)).toBeNull();
+    expect(pdf.loads).toBe(1);
   });
 });

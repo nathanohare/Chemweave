@@ -61,6 +61,15 @@ export function failedPage(n: number, size: { w: number; h: number } | null, of:
  * hundreds of spectra) doesn't keep a canvas's memory for every page until it is collected.
  */
 export async function pdfPages(bytes: Uint8Array, most?: number): Promise<PdfPagePicture[] | null> {
+  return (await drawPages(bytes, most)).pages;
+}
+
+/**
+ * pdfPages, saying too whether a null is worth trying again: `retry` is true when the file opened but no page could be
+ * drawn (a canvas that failed this once), false for a file that can't be opened (damaged, password-protected), which will
+ * not open the next time either.
+ */
+async function drawPages(bytes: Uint8Array, most?: number): Promise<{ pages: PdfPagePicture[] | null; retry: boolean }> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
     pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
@@ -102,9 +111,9 @@ export async function pdfPages(bytes: Uint8Array, most?: number): Promise<PdfPag
       }
     }
     // (no page at all could be drawn: as a file that can't be read)
-    return !last || out.some((p) => !p.failed) ? out : null;
+    return !last || out.some((p) => !p.failed) ? { pages: out, retry: false } : { pages: null, retry: true };
   } catch {
-    return null;
+    return { pages: null, retry: false };
   } finally {
     void task.destroy();
   }
@@ -126,7 +135,7 @@ const LATELY_MOST = 2000;
  * known by its length and a 64-bit fingerprint of its bytes, worked out in one pass (the preview
  * reads each file afresh at every compile, so nothing about the bytes themselves can be kept).
  */
-export function pdfPagesKept(bytes: Uint8Array, most = 1, draw: (bytes: Uint8Array, most?: number) => Promise<PdfPagePicture[] | null> = pdfPages): Promise<PdfPagePicture[] | null> {
+export function pdfPagesKept(bytes: Uint8Array, most = 1, draw?: (bytes: Uint8Array, most?: number) => Promise<PdfPagePicture[] | null>): Promise<PdfPagePicture[] | null> {
   const key = `${bytes.length}:${fingerprint64(bytes)}`;
   const at = drawnLately.findIndex((d) => d.key === key && d.most === most);
   if (at >= 0) {
@@ -134,13 +143,15 @@ export function pdfPagesKept(bytes: Uint8Array, most = 1, draw: (bytes: Uint8Arr
     drawnLately.push(hit);
     return hit.pages;
   }
-  const pages = draw(bytes, most);
+  const drawn = draw ? draw(bytes, most).then((pages) => ({ pages, retry: false })) : drawPages(bytes, most);
+  const pages = drawn.then((d) => d.pages);
   const entry = { key, most, pages, cost: 0 };
   drawnLately.push(entry);
   const forget = () => { const i = drawnLately.indexOf(entry); if (i >= 0) drawnLately.splice(i, 1); };
-  // (a failure, the PDF reader not loading for one, is tried again next time)
-  // (as is a PDF with a page that could not be drawn, and one that gave nothing at all: a one-page PDF whose only page failed)
-  pages.then((got) => { if (!got || got.some((p) => p.failed)) { forget(); return; } entry.cost += (got ?? []).reduce((n, p) => n + p.src.length, 0); trim(); }, forget);
+  // (a failure, the PDF reader not loading for one, is tried again next time; so is a PDF with a page that could not be
+  // drawn, and one that opened but gave no page at all, a canvas that failed this once. A PDF that can't be opened at all,
+  // damaged or password-protected, is kept as null: the live preview asks again at every compile and it would never open)
+  drawn.then(({ pages: got, retry }) => { if (retry || got?.some((p) => p.failed)) { forget(); return; } entry.cost += (got ?? []).reduce((n, p) => n + p.src.length, 0); trim(); }, forget);
   trim();
   return pages;
 }

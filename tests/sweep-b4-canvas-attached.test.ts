@@ -113,3 +113,59 @@ describe('a structure re-centred in its table cell', () => {
     expect(at(cid).x).toBeCloseTo(was.x + 50, 1);
   });
 });
+
+describe('guide ticks when major is a whole number of minor steps', () => {
+  it('are the minor ticks, each major one marked, with none twice', async () => {
+    const { ticksBetween } = await import('../src/editor/guides');
+    const ticks = ticksBetween(0, 40, 0, { major: 10, minor: 2 }, 1);
+    expect(ticks).toHaveLength(21);
+    expect(new Set(ticks.map((t) => t.at)).size).toBe(21);
+    expect(ticks.filter((t) => t.major).map((t) => t.at)).toEqual([0, 10, 20, 30, 40]);
+  });
+});
+
+describe('a structure re-centred in its table cell, with a ring fill and a frame on it', () => {
+  it('takes both with it when the table moves', async () => {
+    const { Doc: D } = await import('../src/model');
+    const { emptyTable, layoutTable } = await import('../src/table');
+    const { refitTableFigures } = await import('../src/editor/table-figs');
+    const { refitRingFills, fillRings } = await import('../src/chem/ring-fill');
+    const { refitFrames, frameAround } = await import('../src/editor/frames');
+    const { plainMeasure } = await import('../src/chem/reaction');
+    const { arialWidth } = await import('../src/text-metrics');
+    const layoutOf = (t: import('../src/model').TableData) => layoutTable(t, 10, (s, size) => arialWidth(s, size));
+    const doc = new D();
+    // the editor's order when a change finishes: ring fills, the table's structures, then frames
+    doc.beforeCommit = (before) => {
+      refitRingFills(doc, before);
+      refitTableFigures(doc, before, plainMeasure(doc), layoutOf);
+      refitFrames(doc, before, plainMeasure(doc));
+    };
+    const L = doc.style.bondLength;
+    const t = { ...emptyTable(2, 2, 10), align: ['center', 'center'] as ('center')[] };
+    const lay = layoutOf(t);
+    let tid = 0;
+    const ring: number[] = [];
+    doc.edit('build', () => {
+      tid = doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }).id;
+      for (let i = 0; i < 3; i++) ring.push(doc.addAtom(300 + L * Math.cos((i * 2 * Math.PI) / 3), 300 + L * Math.sin((i * 2 * Math.PI) / 3), 6).id);
+      for (let i = 0; i < 3; i++) doc.addBond(ring[i], ring[(i + 1) % 3], 1);
+    });
+    const cell = { x: (lay.xs[1] + lay.xs[2]) / 2, y: (lay.ys[1] + lay.ys[2]) / 2 };
+    doc.edit('drop', () => doc.moveAtoms(new Set(ring), cell.x - 300, cell.y - 300));
+    doc.edit('fill', () => fillRings(doc, [], { fillColor: '#bfffbf' }));
+    let frame = 0;
+    doc.edit('frame', () => {
+      const sel = { atoms: new Set(ring), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+      const f = frameAround(doc, sel, plainMeasure(doc))!;
+      frame = doc.addShape(f).id;
+    });
+    const ringShape = () => [...doc.shapes.values()].find((s) => s.kind === 'ring')!;
+    const was = { ring: ringShape().x1, frame: doc.shapes.get(frame)!.x1, atom: doc.atoms.get(ring[0])!.x };
+    const s = doc.shapes.get(tid)!;
+    doc.edit('move the table', () => doc.updateShape(tid, { x1: s.x1 + 50, x2: s.x2 + 50 }));
+    expect(doc.atoms.get(ring[0])!.x).toBeCloseTo(was.atom + 50, 1);
+    expect(ringShape().x1).toBeCloseTo(was.ring + 50, 1);
+    expect(doc.shapes.get(frame)!.x1).toBeCloseTo(was.frame + 50, 1);
+  });
+});

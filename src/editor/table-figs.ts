@@ -106,8 +106,9 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) continue;
       for (const id of f) {
         const a = doc.atoms.get(id)!;
-        // (what follows this refit, the labels, frames and ring fills, looks for the atoms that changed in `before`: the ones
-        // moved here are named in it too, as they were before)
+        // (what follows this refit, the labels and the frames, looks for the atoms that changed in `before`, which Doc.commit
+        // hands each refit as a copy of the edit's own record (the edit's own keeps these atoms too, as updateAtom notes them
+        // there): the atoms moved here are added to the copy, as they were before, so those later refits see them)
         if (!before.has('a' + id)) (before as Map<string, Entity | null>).set('a' + id, { ...a });
         doc.updateAtom(id, { x: a.x + dx, y: a.y + dy });
       }

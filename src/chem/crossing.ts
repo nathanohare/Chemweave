@@ -147,20 +147,27 @@ interface GapCache {
   users: Map<number, Set<number>>;
   /** Every bond's entry was worked out at once since the drawing was last changed all over. */
   swept: boolean;
+  /** The made-up bonds (a line to each atom of a hapto bond's ring, with negative ids) that have an entry. */
+  spokes: Set<number>;
 }
 const gapCache = new WeakMap<Doc, GapCache>();
 
 function freshCache(doc: Doc): GapCache {
   let c = gapCache.get(doc);
-  if (!c) gapCache.set(doc, (c = { watch: doc.watchAtoms(), bonds: new Map(), users: new Map(), swept: false }));
+  if (!c) gapCache.set(doc, (c = { watch: doc.watchAtoms(), bonds: new Map(), users: new Map(), swept: false, spokes: new Set() }));
   const w = c.watch;
   if (w.all) {
     w.all = false;
     w.ids.clear();
     c.bonds.clear();
     c.users.clear();
+    c.spokes.clear();
     c.swept = false;
   } else if (w.ids.size) {
+    // (the made-up spoke bonds are in no atom's list of bonds, and a bond anywhere may now cross one: after any change they are
+    // looked at again, which is cheap, there are few; between changes, as in every repaint, what was found is kept)
+    for (const id of c.spokes) c.bonds.delete(id);
+    c.spokes.clear();
     const reach = Math.min(doc.maxBondLength, 200);
     for (const id of w.ids) {
       for (const bid of doc.adj.get(id) ?? []) c.bonds.delete(bid);
@@ -217,10 +224,14 @@ function listedOf(doc: Doc, b: Bond): Bond[] {
 }
 
 function entryOf(doc: Doc, b: Bond): { crossing: number[]; half?: number; gaps?: [number, number][] } {
-  // (a line drawn from a metal to one atom of a hapto bond's ring is a bond made up for the drawing, with a negative id: no
-  // edit names it, so nothing would drop what is kept for it when the ring atom moves; it is looked at again each time)
-  if (b.id < 0) return { crossing: crossingBonds(doc, b).map((o) => o.id) };
   const c = freshCache(doc);
+  // (a line drawn from a metal to one atom of a hapto bond's ring is a bond made up for the drawing, with a negative id: no
+  // edit names it, so freshCache drops all of them after any change; between changes it is kept like any other)
+  if (b.id < 0) {
+    let e = c.bonds.get(b.id);
+    if (!e) { c.bonds.set(b.id, (e = { crossing: crossingBonds(doc, b).map((o) => o.id) })); c.spokes.add(b.id); }
+    return e;
+  }
   let e = c.bonds.get(b.id);
   if (e) return e;
   if (!c.swept && doc.bonds.size > 40) {

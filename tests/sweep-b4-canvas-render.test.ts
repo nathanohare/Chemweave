@@ -47,7 +47,7 @@ describe('an atom-map number in a bold face with a bold map look', () => {
     }) as unknown as CanvasRenderingContext2D;
     const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
     const r = new Renderer(noCanvas, noCanvas) as unknown as { drawAtomNumber(c: CanvasRenderingContext2D, d: Doc, a: unknown, f: string): string };
-    withMeasure((t, size) => t.length * size * 0.5, () => r.drawAtomNumber(ctx, doc, doc.atoms.get(a.id), ''));
+    withMeasure((t, size, _f, style) => t.length * size * (style.includes('bold') ? 0.7 : 0.5), () => r.drawAtomNumber(ctx, doc, doc.atoms.get(a.id), ''));
     return fonts;
   };
   it('writes bold once', () => {
@@ -76,6 +76,8 @@ describe('crossing gaps of a hapto bond drawn to each atom', () => {
     });
     const gaps = () => crossingGapsCached(doc, spoke, 1);
     expect(gaps().length).toBe(1);
+    // (kept between changes: a repaint asks again for every bond)
+    expect(gaps()).toBe(gaps());
     doc.edit('move', () => doc.moveAtoms([ring], 100, 0));
     expect(gaps()).toEqual([]);
   });
@@ -141,5 +143,73 @@ describe('dropping tiles for a huge changed rectangle', () => {
     r.dropTiles(new Doc(), [{ x1: -1e6, y1: -1e6, x2: 100, y2: 100 }]);
     expect(r.tiles.has('0,0')).toBe(false);
     expect(r.tiles.has('50,50')).toBe(true);
+  });
+});
+
+describe('crossing gaps of a hapto spoke when another bond comes to cross it', () => {
+  it('appear after the bond is drawn', () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    let spoke!: Bond, far = 0;
+    doc.edit('draw', () => {
+      const metal = doc.addAtom(100, 200).id, ring = doc.addAtom(80, 100).id;
+      const p = doc.addAtom(300, 150), q = doc.addAtom(350, 150);
+      far = q.id;
+      doc.addBond(p.id, q.id);
+      const real = doc.addBond(metal, doc.addAtom(100, 100).id);
+      spoke = { ...real, id: -(real.id * 64 + 1), a1: metal, a2: ring, order: 1 };
+    });
+    expect(crossingGapsCached(doc, spoke, 1)).toEqual([]);
+    // the far bond's end is dragged across the spoke
+    doc.edit('move', () => doc.moveAtoms([far], -270, 0));
+    expect(crossingGapsCached(doc, spoke, 1).length).toBe(1);
+  });
+});
+
+describe('the box round a bold atom-map number', () => {
+  it('is as wide as the bold number, not the plain one', () => {
+    // (the same text, measured wider in bold here: 0.7 against 0.5 of the size)
+    const plain = bold(undefined, false), own = bold(1, false), look = bold(undefined, true);
+    expect(own).toBeGreaterThan(plain);
+    expect(look).toBeGreaterThan(plain);
+  });
+  function bold(face: number | undefined, boldLook: boolean): number {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996, mapLook: 'custom', mapBox: { fill: '#fbdcc2', pattern: 'none', patternColor: '#c96a2b', border: '#000000', borderWidth: 0.6, text: '#000000', bold: boldLook, shadow: false, rounded: true } };
+    let a!: ReturnType<Doc['addAtom']>;
+    doc.bulk(() => {
+      a = doc.addAtom(0, 0);
+      doc.updateAtom(a.id, { mapNo: 3, atomNumber: '3', showNumber: true, numberLabel: { dx: 8, dy: -8, size: 8, ...(face ? { face } : {}) } });
+    });
+    let width = 0;
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (t, k) => (k === 'roundRect' ? (_x: number, _y: number, w: number) => { width = w; } : k in t ? t[k as string] : () => undefined),
+      set: (t, k, v) => { t[k as string] = v; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+    const r = new Renderer(noCanvas, noCanvas) as unknown as { drawAtomNumber(c: CanvasRenderingContext2D, d: Doc, a: unknown, f: string): string };
+    withMeasure((t, size, _f, style) => t.length * size * (style.includes('bold') ? 0.7 : 0.5), () => r.drawAtomNumber(ctx, doc, doc.atoms.get(a.id), ''));
+    return width;
+  }
+});
+
+describe('a bold triple bond in a morph frame scene', () => {
+  const widthOf = async (order: number, display: Bond['display']) => {
+    const { sceneOf } = await import('../src/morph/scene');
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const ids: number[] = [];
+    doc.bulk(() => {
+      const a = doc.addAtom(0, 0), b = doc.addAtom(20, 0);
+      doc.addBond(a.id, b.id, order, display);
+      ids.push(a.id, b.id);
+    });
+    const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+    const sc = sceneOf(doc, ids, new Renderer(noCanvas, noCanvas));
+    return [...sc.bonds.values()][0].w;
+  };
+  it('is as wide as a bold bond; a plain one is the line width', async () => {
+    expect(await widthOf(3, 'bold')).toBe(ACS_1996.boldWidth);
+    expect(await widthOf(3, 'solid')).toBe(ACS_1996.lineWidth);
   });
 });
