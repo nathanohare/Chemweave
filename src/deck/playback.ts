@@ -1448,9 +1448,10 @@ export class Player {
   /** Zoom by `factor` (over 1: in) keeping the point (px, py) (CSS pixels) where it is; the middle of the slide when not given. */
   zoomAt(factor: number, px?: number, py?: number): boolean {
     if (!this.lookRound()) return false;
-    const v = this.free!.view, at = this.placeOf(v), size = this.deck.size;
-    const sx = px ?? at.x + (size.w * at.k) / 2, sy = py ?? at.y + (size.h * at.k) / 2;
-    const q = { x: v.x1 + (sx - at.x) / at.k, y: v.y1 + (sy - at.y) / at.k };
+    // (the view's place already counts where the view starts: a canvas point is (screen - at) / k)
+    const v = this.free!.view, at = this.placeOf(v);
+    const sx = px ?? at.x + ((v.x1 + v.x2) / 2) * at.k, sy = py ?? at.y + ((v.y1 + v.y2) / 2) * at.k;
+    const q = { x: (sx - at.x) / at.k, y: (sy - at.y) / at.k };
     const z = 1 / factor;
     this.setFreeView({ x1: q.x + (v.x1 - q.x) * z, y1: q.y + (v.y1 - q.y) * z, x2: q.x + (v.x2 - q.x) * z, y2: q.y + (v.y2 - q.y) * z });
     return true;

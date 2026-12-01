@@ -100,12 +100,12 @@ export class Presenter {
   /** The click that ends a drag is not a click on the slide. */
   private dragged = false;
 
-  /** Called when the show ends (with the slide it ended on, to edit next). */
-  onEnd: (index: number) => void = () => {};
-  /** Called with the ink drawn in the show, by slide, when the presenter keeps it. */
-  onKeepInk: (ink: Map<number, Stroke[]>) => void = () => {};
+  /** Called when the show ends (with the slide it ended on, to edit next, and the presentation it showed). */
+  onEnd: (index: number, deck: Deck | null) => void = () => {};
+  /** Called with the ink drawn in the show, by slide, when the presenter keeps it (on the presentation it showed, whichever is active by then). */
+  onKeepInk: (ink: Map<number, Stroke[]>, deck: Deck | null) => void = () => {};
   /** Called at the end of a rehearsal or recording with the times (and recordings) to keep. */
-  onRehearsed: (r: Rehearsal) => void | Promise<void> = () => {};
+  onRehearsed: (r: Rehearsal, deck: Deck | null) => void | Promise<void> = () => {};
 
   private opts: ShowOptions = {};
   /** Rehearse Timings and Record: the bar at the top, when each slide started, the times so far. */
@@ -456,7 +456,7 @@ export class Presenter {
   }
 
   /** The end of a rehearsal: ask whether to keep the new times (and recordings). */
-  private async endRehearsal(r: NonNullable<Presenter['rehearse']>): Promise<void> {
+  private async endRehearsal(r: NonNullable<Presenter['rehearse']>, deck: Deck | null): Promise<void> {
     clearInterval(r.tick);
     if (r.countdown) clearInterval(r.countdown);
     this.endCountdown = null;
@@ -464,7 +464,7 @@ export class Presenter {
     await Promise.race([Promise.all(r.pending), new Promise((done) => setTimeout(done, RECORDING_WAIT_MS))]);
     r.rec?.close();
     if (!r.times.size) return;
-    const lines = rehearsalLines(r.times, r.recordings, this.deck?.slides.length ?? 0);
+    const lines = rehearsalLines(r.times, r.recordings, deck?.slides.length ?? 0);
     const recorded = r.recordings.size > 0;
     const got = await ask(r.rec ? 'Keep Recording?' : 'Keep Timings?', recorded ? [
       { name: 'narration', label: 'Keep the narration too', type: 'checkbox', value: 'true', help: 'Clear to keep only the times (the slides keep any narration they had)' },
@@ -474,7 +474,7 @@ export class Presenter {
       lines,
     });
     // (waited for: the narration is converted before it goes on the slides, and a quit must not go first)
-    if (got) await this.onRehearsed({ times: r.times, recordings: got.narration === 'false' ? new Map() : r.recordings, total: r.before });
+    if (got) await this.onRehearsed({ times: r.times, recordings: got.narration === 'false' ? new Map() : r.recordings, total: r.before }, deck);
   }
 
   /** End the show and wait for what it asks as it ends (keep the rehearsal timings, keep the ink): before quitting. */
@@ -486,6 +486,8 @@ export class Presenter {
   stop(): void {
     this.closeMenu();
     if (!this.root) return;
+    // (what the show ends with goes to the presentation it showed, though another show may start meanwhile)
+    const deck = this.deck;
     // (the rehearsal is let go of now, not when its recordings have finished: a show started in the meantime has its own)
     const rehearsal = this.rehearse;
     if (rehearsal) this.closeSlide();
@@ -508,9 +510,9 @@ export class Presenter {
     this.root = null;
     this.canvas = null;
     if (!this.opts.windowed) void this.fullscreen(false);
-    this.onEnd(i);
-    const after = rehearsal ? this.endRehearsal(rehearsal) : Promise.resolve();
-    this.asked = after.then(() => (ink ? askKeepInk() : false)).then((keep) => { if (keep && ink) this.onKeepInk(ink); }).catch((e: unknown) => console.error('Ending the show:', e));
+    this.onEnd(i, deck);
+    const after = rehearsal ? this.endRehearsal(rehearsal, deck) : Promise.resolve();
+    this.asked = after.then(() => (ink ? askKeepInk() : false)).then((keep) => { if (keep && ink) this.onKeepInk(ink, deck); }).catch((e: unknown) => console.error('Ending the show:', e));
   }
 
   private async fullscreen(on: boolean): Promise<void> {

@@ -66,10 +66,10 @@ export class PresenterView {
   private actions: ShowActions | null = null;
   private ink: ShowInk | null = null;
 
-  /** Called when the show ends (with the slide it ended on, to edit next). */
-  onEnd: (index: number) => void = () => {};
-  /** Called with the ink drawn in the show, by slide, when the presenter keeps it. */
-  onKeepInk: (ink: Map<number, Stroke[]>) => void = () => {};
+  /** Called when the show ends (with the slide it ended on, to edit next, and the presentation it showed). */
+  onEnd: (index: number, deck: Deck | null) => void = () => {};
+  /** Called with the ink drawn in the show, by slide, when the presenter keeps it (on the presentation it showed, whichever is active by then). */
+  onKeepInk: (ink: Map<number, Stroke[]>, deck: Deck | null) => void = () => {};
 
   constructor() {
     onImageReady(() => { if (this.root) { this.player?.refresh(); this.paintNext(); } });
@@ -194,6 +194,8 @@ export class PresenterView {
 
   stop(): void {
     if (!this.root) return;
+    // (what the show ends with goes to the presentation it showed, though another show may start meanwhile)
+    const deck = this.deck;
     const ink = this.ink?.any ? this.ink.all() : null;
     this.ink?.remove();
     this.ink = null;
@@ -211,8 +213,8 @@ export class PresenterView {
     this.root.remove();
     this.root = null;
     void this.fullscreen(false);
-    this.onEnd(i);
-    this.asked = ink ? askKeepInk().then((keep) => { if (keep) this.onKeepInk(ink); }).catch((e: unknown) => console.error('Ending the show:', e)) : Promise.resolve();
+    this.onEnd(i, deck);
+    this.asked = ink ? askKeepInk().then((keep) => { if (keep) this.onKeepInk(ink, deck); }).catch((e: unknown) => console.error('Ending the show:', e)) : Promise.resolve();
   }
 
   /** End the show and wait for what it asks as it ends (keep the ink): before quitting. */

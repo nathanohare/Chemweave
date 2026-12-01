@@ -361,21 +361,52 @@ export function splitCanvases<S extends SplitSlide>(slides: S[], master: Master,
 
 // ---------------------------------------------------------------- telling PowerPoint's changes apart
 
+const COLORS = new Set(['srgbClr', 'schemeClr', 'prstClr']);
+const RUN_LOOKS = new Set(['rPr', 'defRPr', 'endParaRPr']);
+
+/**
+ * The look bits of the print (fills, lines and text looks, which a change in PowerPoint's Format
+ * pane or Font group makes), for an element named `local` with the elements it is in (`up`, nearest
+ * first). Only what PowerPoint keeps as it was when it saves a slide nobody changed: colors and
+ * their changes, no fill, line widths, and bold, italic, underline, strikethrough, size and font.
+ */
+function lookBit(local: string, get: (name: string) => string | null, up: string[]): string | null {
+  const shape = up.includes('spPr'), run = up.some((n) => RUN_LOOKS.has(n));
+  if (!shape && !run && !RUN_LOOKS.has(local)) return null;
+  const where = up.includes('ln') ? 'l' : run ? 'r' : 'f';
+  if (COLORS.has(local)) return `c${where}${local}${get('val') ?? ''}`;
+  if (up.length && COLORS.has(up[0])) return `m${local}${get('val') ?? ''}`;
+  if (local === 'noFill') return `x${where}`;
+  if (local === 'ln' && shape) return `w${get('w') ?? ''}`;
+  if (RUN_LOOKS.has(local)) {
+    const on = (k: string, off: string) => { const v = get(k); return v !== null && v !== '0' && v !== 'false' && v !== off; };
+    return `r${on('b', '0') ? 'b' : ''}${on('i', '0') ? 'i' : ''}${on('u', 'none') ? 'u' : ''}${on('strike', 'noStrike') ? 's' : ''}${get('sz') ?? ''}`;
+  }
+  if (local === 'latin' && run) return `F${get('typeface') ?? ''}`;
+  return null;
+}
+
 /**
  * A print of what a slide holds: each shape's name, place and size and its text, in order, from
- * its shape tree. PowerPoint keeps all of these as they were when it saves a slide nobody changed.
+ * its shape tree, and (prints starting "v2.") its fills, lines and text looks. PowerPoint keeps all
+ * of these as they were when it saves a slide nobody changed. `old`: the print as files saved
+ * before the looks counted have it, to compare with theirs.
  */
-export function slidePrint(tree: Element): string {
+export function slidePrint(tree: Element, old = false): string {
   const bits: string[] = [];
+  const up: string[] = [];
   const walk = (el: Element) => {
     const n = el.localName;
     if (n === 'cNvPr') bits.push(`n${el.getAttribute('name') ?? ''}`);
     else if ((n === 'off' || n === 'ext') && el.parentElement?.localName === 'xfrm') bits.push(`${n}${el.getAttribute('x') ?? el.getAttribute('cx')},${el.getAttribute('y') ?? el.getAttribute('cy')}`);
     else if (n === 't' && el.namespaceURI?.includes('drawingml')) bits.push(`t${el.textContent ?? ''}`);
+    else if (!old) { const b = lookBit(n, (k) => el.getAttribute(k), up); if (b) bits.push(b); }
+    up.unshift(n);
     for (const k of Array.from(el.children)) walk(k);
+    up.shift();
   };
   walk(tree);
-  return printOf(bits);
+  return old ? printOf(bits) : `v2.${printOf(bits)}`;
 }
 
 /** The print's bits as a short text: how many, and an FNV-1a hash of them in hex. */
@@ -390,7 +421,7 @@ const unescape = (t: string) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|q
   hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec)) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[name.toLowerCase()]);
 
 /**
- * slidePrint of a shape tree as written here (well-formed, without a DOCTYPE), read straight from
+ * slidePrint (the "v2." one) of a shape tree as written here (well-formed, without a DOCTYPE), read straight from
  * its text: the same print, without parsing it into a document.
  */
 export function slidePrintXml(xml: string): string {
@@ -417,9 +448,10 @@ export function slidePrintXml(xml: string): string {
     const [prefix, local] = qname.includes(':') ? qname.split(':') : ['', qname];
     if (local === 'cNvPr') bits.push(`n${attr(attrs, 'name') ?? ''}`);
     else if ((local === 'off' || local === 'ext') && top?.name === 'xfrm') bits.push(`${local}${attr(attrs, 'x') ?? attr(attrs, 'cx')},${attr(attrs, 'y') ?? attr(attrs, 'cy')}`);
+    else if (local !== 't') { const b = lookBit(local, (k) => attr(attrs, k), stack.map((e) => e.name).reverse()); if (b) bits.push(b); }
     const el = { name: local, ns, text: '' };
     if (empty) { if (local === 't' && ns.get(prefix)?.includes('drawingml')) bits.push('t'); }
     else stack.push(el);
   }
-  return printOf(bits);
+  return `v2.${printOf(bits)}`;
 }

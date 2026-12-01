@@ -3286,7 +3286,7 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
       const canvas = c?.canvas ? readCanvasTag(canvasTag(c.canvas)) : null;
       if (canvas && c.contents && Array.isArray(c.contents.atoms)) k = { ...c, canvas, notes: typeof c.notes === 'string' ? c.notes : '' };
     }
-    return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree) : '', ...(k ? { keep: k } : {}) };
+    return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...(k ? { keep: k } : {}) };
   } catch {
     return null;
   }
