@@ -8,7 +8,14 @@ Fixed: SI Project cover page: the Extra text and General Information are saved a
 Fixed: SI Project: Keep Source Formatting keeps a pasted table's empty first cell, a Custom width cleared on an older project's figure goes back to the picture's own size, a far-out crop of a small picture keeps its last pixel, and a drawing that can't be saved no longer leaves the command waiting.
 Fixed: SI Project: the HRMS calculation line shows an isotope's mass number as a superscript, a ²⁹Si spectrum file is no longer taken for a proton spectrum, and an NMR range written with a minus sign is one range.
 Fixed: SI Project: Undo no longer takes away a file whose earlier contents could not be read, and replacing a long field in the Live Preview no longer freezes it.
-Fixed: SI Project: a project file too big for the web version, or a Word file with parts said to be huge, is refused before anything is unpacked, a web project with more files or bytes than can be opened again is refused when saving, and an mzML file with its array settings in a group at the top is read.
+Fixed: SI Project: a project file too big for the web version, or a Word file with parts said to be huge, is refused before anything is unpacked, a web project with more files than the desktop app can open is refused when saving (one over what the web version can open again is saved, with a warning that it can't be reopened there), and an mzML file with its array settings in a group at the top is read.
 Fixed: SI Project import: a field the compound already has partly typed (a yield with only the percent) is kept, and an oversized HRMS formula no longer hangs the isotope pattern.
 Fixed: SI Project manuscript check: text read from a Word figure honors its centering and half-turn rotation.
 Fixed: SI Project: a flag, comment, dismissed finding or deletion made with no user name set says "Unnamed" instead of recording a blank name.
+Fixed: SI Project Live Preview: dragging a column border on a table set to AutoFit Window or shrunk to the text now moves it from the widths shown, and a column is held to the narrowest width instead of the drag being dropped.
+Fixed: SI Project tables: typed columns that leave less than the narrowest columns need no longer squeeze the others to nothing, and a table shrunk to the text stays inside it.
+Fixed: SI Project: a spectrum file named like a compound number (2h_IR.pdf, 2H-chromene IR.pdf) is no longer taken for a deuterium NMR spectrum.
+Fixed: SI Project: a Word paragraph pasted with Keep Source Formatting no longer starts with a stray tab, and a drawing in a table cell no longer slows AutoFit down.
+Fixed: SI Project: a failed save of an NMR report's text, a compound's references, an X-ray caption, a table cell or a scheme's conditions is tried again when the box is left.
+Fixed: Isotope pattern: an absurd atom count in the Analysis panel or a spreadsheet no longer hangs the app.
+Fixed: SI Project: a Word file too large to read says so instead of "damaged or locked", and Undo followed by Redo no longer deletes a file that could not be read while it was put back.
