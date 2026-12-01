@@ -2793,8 +2793,28 @@ export class Doc {
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
       const room = metalBondRoom(a.z, own, a.charge, rad);
       if (room !== undefined) toMetal = Math.min(toMetal, room);
+      // an anion next to a saturated onium (the C⁻ of a phosphonium ylide, Pd–CH₂⁻–P⁺Me₃, or the N⁻ of
+      // an iminophosphorane) gives the metal its lone pair: an L donor like PR₃ (Miessler, Fischer and
+      // Tarr, Inorganic Chemistry, 5th ed., section 13.3.1, Table 13.1), so the bond takes none of its
+      // valence and it keeps its hydrogens (CH₂, not CH). An onium with a multiple bond (the N⁺ of an
+      // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
+      if (a.charge < 0 && this.nextToOnium(atomId)) toMetal = 0;
     }
     return own + toMetal + rad;
+  }
+
+  /** Whether an atom is bonded to a saturated onium: an N, P or As (four) or S or Se (three) with a + charge and only single bonds drawn, none to a metal. */
+  private nextToOnium(atomId: number): boolean {
+    for (const bid of this.adj.get(atomId) ?? []) {
+      const b = this.bonds.get(bid)!;
+      if (outsideValence(b)) continue;
+      const nid = b.a1 === atomId ? b.a2 : b.a1, n = this.atoms.get(nid);
+      if (!n || n.charge !== 1 || n.label || ![7, 15, 33, 16, 34].includes(n.z)) continue;
+      // (all its valence drawn as single bonds, as P⁺Ph₃ or S⁺Me₂: no hydrogens left to it and no metal)
+      const own = (this.adj.get(nid) ?? []).map((x) => this.bonds.get(x)!).filter((c) => !outsideValence(c));
+      if (own.length === (n.z === 16 || n.z === 34 ? 3 : 4) && own.every((c) => c.order === 1 && !isMetalAtom(this.atoms.get(c.a1 === nid ? c.a2 : c.a1)))) return true;
+    }
+    return false;
   }
 
   bondOrderSum(atomId: number): number {
