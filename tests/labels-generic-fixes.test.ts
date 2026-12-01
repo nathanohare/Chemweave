@@ -23,6 +23,7 @@ import { evaluate, type EvalHost } from '../src/sheet/evaluate';
 import { CellError, type Value } from '../src/sheet/values';
 import type { MolProps } from '../src/sheet/properties';
 import { readsAsFormula } from '../src/sheet/isotopes';
+import { molProps } from '../src/chem/props';
 
 window.requestAnimationFrame = () => 0;
 
@@ -300,5 +301,52 @@ describe('#373: a ring SMILES is not a formula', () => {
   it('a typed formula still works: ethanol C2H6O', () => {
     // C2H7O+: 2 × 12 + 7 × 1.00782503 + 15.99491462 − 0.00054858 (electron) = 47.049141 (NIST atomic masses)
     expect(calc('=ISOMZ(B3,"[M+H]+",0)', { B3: 'C2H6O' })).toBeCloseTo(47.0491, 3);
+  });
+});
+
+describe('#373: a labeled SMILES with no count after its label is not a formula', () => {
+  // the cell's text worked out by the chemistry engine, as the sheet's engine does for SMILES
+  const calc = (f: string, cells: Record<string, Value>) => {
+    const at = (row: number, col: number) => cells[cellName(row, col)] ?? null;
+    const host = {
+      value: (_s: string | undefined, row: number, col: number) => at(row, col),
+      block: () => [[null]],
+      hasSheet: () => true,
+      molecule: (src: { row: number; col: number } | { smiles: string }) => {
+        const smi = 'smiles' in src ? src.smiles : String(at(src.row, src.col) ?? '');
+        const p = molProps(RDKit, smi);
+        return 'error' in p ? new CellError('#VALUE!', p.error) : (p as MolProps);
+      },
+    } as EvalHost;
+    const v = evaluate(parseFormula(f), host);
+    return v instanceof CellError ? v.code : v;
+  };
+
+  it('reads [13C]O, C[37Cl] and [2H]O as SMILES, and labeled formulas with counts as formulas', () => {
+    // as SMILES these are 13C-labeled hydroxymethylidyne (a bracket atom carries only the hydrogens
+    // written in it, OpenSMILES specification, Bracket Atoms; 13C-methanol is [13CH3]O), 37Cl-chloromethane
+    // and HDO; as formulas they would be 13CO, CCl and DO, none a stable molecule
+    for (const s of ['[13C]O', 'C[37Cl]', '[2H]O', '[13CH3]O']) expect(readsAsFormula(s)).toBe(false);
+    for (const f of ['[13C]O2', '[2H]2O', '[13C]H4', 'C2H6O', 'C[13C]H6O', 'C[37Cl]H3']) expect(readsAsFormula(f)).toBe(true);
+  });
+
+  it('ISOMZ of each counts its implied hydrogens', () => {
+    // Atomic masses from AME2020 (Chinese Physics C 2021, 45, 030003), as NIST's "Atomic Weights and
+    // Isotopic Compositions" lists them: 1H 1.00782503223, 2H 2.01410177812, 12C 12, 13C 13.00335483507,
+    // 16O 15.99491461957, 37Cl 36.965902602 u; proton 1.007276466621 u (CODATA 2018). [M+H]+ = M + proton.
+    // [13C]O, H-O-13C with no H on the carbon (OpenSMILES: a bracket atom has no implied hydrogens), 13CHO:
+    // 13.00335483507 + 1.00782503223 + 15.99491461957 = 30.00609448687; + proton = 31.013371
+    // (read as the formula 13CO it would be 13.00335483507 + 15.99491461957 + proton = 30.005546)
+    expect(calc('=ISOMZ(B2,"[M+H]+",0)', { B2: '[13C]O' })).toBeCloseTo(31.013371, 4);
+    expect(calc('=ISOMZ("[13C]O","[M+H]+",0)', {})).toBeCloseTo(31.013371, 4);
+    // 13C-methanol written with its hydrogens, [13CH3]O, 13CH4O: 13.00335483507 + 4 × 1.00782503223
+    // + 15.99491461957 = 33.02956958356; + proton = 34.036846
+    expect(calc('=ISOMZ(B2,"[M+H]+",0)', { B2: '[13CH3]O' })).toBeCloseTo(34.036846, 4);
+    // CH3 37Cl: 12 + 3 × 1.00782503223 + 36.965902602 = 51.98937769869; + proton = 52.996654
+    expect(calc('=ISOMZ(B2,"[M+H]+",0)', { B2: 'C[37Cl]' })).toBeCloseTo(52.996654, 4);
+    expect(calc('=ISOMZ("C[37Cl]","[M+H]+",0)', {})).toBeCloseTo(52.996654, 4);
+    // HDO: 1.00782503223 + 2.01410177812 + 15.99491461957 = 19.01684142992; + proton = 20.024118
+    expect(calc('=ISOMZ(B2,"[M+H]+",0)', { B2: '[2H]O' })).toBeCloseTo(20.024118, 4);
+    expect(calc('=ISOMZ("[2H]O","[M+H]+",0)', {})).toBeCloseTo(20.024118, 4);
   });
 });
