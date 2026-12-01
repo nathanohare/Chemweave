@@ -32,34 +32,32 @@ export function readsAsFormula(text: string): boolean {
     if (seen.has(g[1]) || !isotopesOf(g[1])) return false;
     seen.add(g[1]);
   }
-  return (/\d/.test(m[1]) || seen.has('H')) && !ringSmiles(t);
+  // (the mass number of a labeled atom is no count: [2H]OC is SMILES, [13C]H4 a formula)
+  return (/\d/.test(m[1].replace(/\[[^\]]*\]/g, '')) || seen.has('H')) && !ringSmiles(t);
 }
 
 /**
- * Is this text a ring written as SMILES that only looks like a formula, as C1NO1 (oxaziridine) or
- * C1OS1 do: atoms of the organic subset, each followed by at most one digit, the digits pairing
- * up with at least one atom between, the first one 1, and no halogen in the ring? A written
- * formula never gives a count of 1, so C2H6O, CO2, C2N2 and N2O4 are still formulas (#373).
+ * Is this text a ring written as SMILES that only looks like a formula, as C1NO1 (oxaziridine),
+ * [13C]1NO1 or C12NO1S2 do: atoms of the organic subset or labeled ones ([13C]), each followed by
+ * ring-closure digits that pair up with at least one atom between, and no atom in a ring that
+ * takes only one bond (a halogen or a hydrogen)? Written formulas give their counts to elements
+ * next to each other or leave them unpaired, so C2H6O, CO2, C2N2 and N2O4 are still formulas (#373).
  */
 function ringSmiles(t: string): boolean {
-  const parts = [...t.matchAll(/(Cl|Br|[BCNOPSFI])(\d?)/g)];
+  const parts = [...t.matchAll(/(\[\d+[A-Z][a-z]?\]|Cl|Br|[BCNOPSFI])(\d*)/g)];
   if (parts.map((p) => p[0]).join('') !== t) return false;
+  const single = (p: RegExpMatchArray) => /^(?:F|Cl|Br|I|\[\d+H\])$/.test(p[1]);
   const open = new Map<string, number>();
   let closed = 0;
   for (let i = 0; i < parts.length; i++) {
-    const d = parts[i][2];
-    if (!d) continue;
-    const from = open.get(d);
-    if (from === undefined) {
-      if (!open.size && !closed && d !== '1') return false;
-      open.set(d, i);
-      continue;
+    for (const d of parts[i][2]) {
+      const from = open.get(d);
+      if (from === undefined) { open.set(d, i); continue; }
+      // (a closure onto the same or the next atom would be a second bond to it, so not a ring)
+      if (i - from < 2 || parts.slice(from, i + 1).some(single)) return false;
+      open.delete(d);
+      closed++;
     }
-    // (a closure onto the next atom would be a second bond to it, so not a ring)
-    if (i - from < 2) return false;
-    if (parts.slice(from, i + 1).some((p) => /^(?:F|Cl|Br|I)$/.test(p[1]))) return false;
-    open.delete(d);
-    closed++;
   }
   return closed > 0 && !open.size;
 }

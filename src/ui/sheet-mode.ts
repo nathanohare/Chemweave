@@ -1914,7 +1914,7 @@ export class SheetMode {
       { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '% of the tallest' },
       { name: 'found', label: 'Columns for the peaks found, with the error in ppm', value: 'true', type: 'checkbox' },
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
-    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula typed here. The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
+    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here. The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
     if (!got) return;
     const text = got.source.trim();
     if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
@@ -1942,8 +1942,17 @@ export class SheetMode {
       compound = text;
       iso = { formula: text };
     } else {
-      this.host.flash(`"${text}" is not a cell or a formula. Write a cell such as B2, or a formula such as C10H12N2O (each element once).`, 8000);
-      return;
+      // SMILES typed here (C1NO1), read as ISOMZ("C1NO1") reads it (#373)
+      const ask1 = () => (/["\s]/.test(text) ? null : this.chem.smiles(text));
+      let m = ask1();
+      if (m && isError(m) && m.code === '#BUSY!') { await this.chem.settled(); m = ask1(); }
+      if (!m || isError(m)) {
+        this.host.flash(`"${text}" is not a cell, a formula or SMILES. Write a cell such as B2, a formula such as C₁₀H₁₂N₂O (each element once), or SMILES.`, 8000);
+        return;
+      }
+      source = `"${text}"`;
+      compound = text;
+      iso = { mol: m };
     }
     const ion = got.ion.trim() || '[M+H]+';
     const min = Number(got.min);

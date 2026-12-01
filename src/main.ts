@@ -16228,7 +16228,8 @@ function rGroupNames(ids: Set<number>): string[] {
   for (const id of ids) {
     const a = doc.atoms.get(id);
     // (Ar and Het are read as abbreviations, for any aryl or heteroaryl group: generic all the same, #366)
-    if (a?.label) for (const t of tokenizeLabel(a.label)) if (t.kind === 'generic' || (t.kind === 'nick' && isGenericLabel(t.text))) out.add(t.text);
+    // (a contracted label stands for its own group, whatever its name reads as)
+    if (a?.label && !a.group) for (const t of tokenizeLabel(a.label)) if (t.kind === 'generic' || (t.kind === 'nick' && isGenericLabel(t.text))) out.add(t.text);
   }
   return [...out].sort((p, q) => p.localeCompare(q, undefined, { numeric: true }));
 }
@@ -16462,8 +16463,9 @@ async function rGroupTable(): Promise<void> {
   let masses: RowMass[] = rows.map(() => null);
   if (cols.formula) {
     const mols = rows.map((r) => substituted(doc, ids, Object.fromEntries(labels.map((l, k) => [l, r.values[k]]))));
-    // (a compound with a group left that could be anything, R, Ar, OAr, has no one formula or mass, #366)
-    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length && !mols[i].generic.length);
+    // (a compound with a label left that could be anything, R, Ar, OAr, has no one formula or mass, #366;
+    // a plain attachment point, with no label, is no such group)
+    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length && !mols[i].generic.some(([, l]) => l));
     const res = await chem.analyze(mols.map((m) => ({ molblock: m.molblock, map: m.map }))).catch(() => null);
     if (here.left()) return;
     masses = rows.map((_, i) => {
