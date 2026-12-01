@@ -45,7 +45,7 @@ export async function readOne(path: string, args: Args = {}, key = 'index'): Pro
 /** The drawing to work on: read from `input`, or a new empty one (named after the output). */
 async function startFrom(input: string, output: string, args: Args): Promise<{ d: Drawing; notes: string[] }> {
   if (input) return readOne(input, args);
-  if (indexGiven(args)) throw new Error('"index" picks a drawing of "input"; there is no input.');
+  if (indexGiven(args)) throw new Error('"index" chooses a drawing of "input", and no "input" was given.');
   const doc = new Doc();
   const stem = output === '-' ? '' : (output.split(/[\\/]/).pop() ?? '').replace(/\.[^.]+$/, '');
   return { d: { name: stem || 'drawing', doc }, notes: [] };

@@ -118,9 +118,9 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
   // (each structure's formula and SMILES first: the measuring below is done all at once)
   let facts: StructureInfo[] | null = null;
   if (chemistry && doc.atoms.size) {
-    facts = await structures(doc).catch((e) => { notes.push(`the structures' formulas and SMILES could not be worked out (${(e as Error).message}); they are compared by their atoms, bonds and stereo only`); return null; });
+    facts = await structures(doc).catch((e) => { notes.push(`the structures' formulas and SMILES could not be calculated (${(e as Error).message}); they are compared by their atoms, bonds and stereo only`); return null; });
     const failed = facts?.filter((f) => f.error).length ?? 0;
-    if (failed) notes.push(`${failed} structure${failed === 1 ? '\'s' : 's\''} formula and SMILES could not be worked out; ${failed === 1 ? 'it is' : 'they are'} compared by atoms, bonds and stereo only`);
+    if (failed) notes.push(`${failed} structure${failed === 1 ? '\'s' : 's\''} formula and SMILES could not be calculated; ${failed === 1 ? 'it is' : 'they are'} compared by atoms, bonds and stereo only`);
   }
   return withHeadlessMeasure(doc, (m) => {
     const capBox = (id: number) => m.captionBox(doc.captions.get(id)!);
