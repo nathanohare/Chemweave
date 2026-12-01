@@ -1,21 +1,22 @@
 // PowerPoint and Word files for the command line and the MCP server: a drawing saved on a blank
 // slide (.pptx) or in a document of its own (.docx) with the app's own writers, and the drawings
 // read back out of such files with the app's own readers, so a test can save a figure to Office,
-// let Office save it again, and compare. Pictures that Office shows are made from the drawing's
-// SVG with resvg (png.ts), since Node has no canvas; fonts are not put inside the files.
+// let Office save it again, and compare. The pictures, ChemDraw objects, alt text and fonts are
+// made with the options the app saves with (src/io/office-options.ts); the pictures are drawn with
+// resvg (png.ts), since Node has no canvas.
 
 import { Doc } from '../model';
 import { ACS_1996, type DocStyle } from '../style';
-import { recordPicture, pictureSvg, pictureEmf } from '../render/picture';
-import { cliMeasure } from './png-fonts';
-import { writeCdxml } from '../io/cdxml-write';
+import { recordPicture } from '../render/picture';
+import { cliMeasure, cliBundledFaces } from './png-fonts';
 import { readCdxml } from '../io/cdxml';
-import { cdxmlToCdx, cdxToCdxml } from '../io/cdx';
+import { cdxToCdxml } from '../io/cdx';
+import { pptxOptionsWith, docxDepsWith, drawingSmilesWith, type OfficePictureDeps } from '../io/office-options';
 import { structureDoc } from '../sheet/structure-doc';
 import { defaultMaster, WIDE } from '../deck/deck';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../document/document';
 import * as rt from '../richtext';
-import { installDom } from './engine';
+import { installDom, molToSmiles } from './engine';
 import { picturePng, svgPng } from './png';
 import type { Drawing, Written } from './ops';
 
@@ -31,20 +32,6 @@ export const OFFICE_OUT_FORMATS: { format: OfficeFormat; about: string }[] = [
   { format: 'docx', about: 'Word document holding the drawing as its one figure' },
 ];
 
-/** The margin round a drawing's picture, in points (as the app's figures have). */
-const MARGIN = 4;
-
-/** A drawing's picture for Office: PNG (300 dpi, as the app's), SVG and its box. */
-async function pictureOf(d: Doc, emf: boolean) {
-  const pic = recordPicture(d, MARGIN, undefined, cliMeasure);
-  if (!pic) return null;
-  const { png } = await picturePng(pic, { dpi: 300 });
-  return { pic, png, svg: pictureSvg(pic), ...(emf ? { emf: pictureEmf(pic) } : {}) };
-}
-
-/** A drawing's structures, for a ChemDraw object inside an Office file. */
-const cdxOf = (d: Doc) => cdxmlToCdx(writeCdxml(d, { name: 'Drawing.cdxml', cdx: true }));
-
 export interface OfficeOptions {
   /**
    * Structures and schemes as ChemDraw objects (a double-click in Office opens them in ChemDraw),
@@ -54,21 +41,28 @@ export interface OfficeOptions {
   chemdrawObjects?: boolean;
 }
 
+/** What the command line draws Office files' pictures with (resvg), with the app's own margins, resolutions, alt text and fonts. */
+function pictures(o: OfficeOptions): OfficePictureDeps {
+  return {
+    png: async (_d, pic, dpi) => (await picturePng(pic, { dpi })).png,
+    svgToPng: (svg, w) => svgPng(svg, w),
+    measure: cliMeasure,
+    cdxMeasure: cliMeasure,
+    smiles: (d) => drawingSmilesWith(d, (mb) => molToSmiles(mb).catch(() => null)),
+    fonts: cliBundledFaces,
+    chemdraw: () => !!o.chemdrawObjects,
+  };
+}
+
 /** A drawing on one blank wide slide, as a PowerPoint file. */
 async function pptxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const { writePptx } = await import('../io/pptx-write');
   const notes: string[] = [];
   const box = recordPicture(d.doc, 0, undefined, cliMeasure)?.box;
   if (box && (box.x1 < 0 || box.y1 < 0 || box.x2 > WIDE.w || box.y2 > WIDE.h)) notes.push(`part of the drawing is off the ${WIDE.w} × ${WIDE.h} pt slide; it is saved where it is`);
-  const data = await writePptx({ size: WIDE, master: defaultMaster(), slides: [{ layout: 'blank', doc: d.doc, notes: '' }] }, {
-    picture: async (doc) => {
-      const p = await pictureOf(doc, !!o.chemdrawObjects);
-      return p && { svg: p.svg, png: p.png, box: p.pic.box, ...(p.emf ? { emf: p.emf } : {}) };
-    },
-    svgToPng: (svg, w) => svgPng(svg, w),
-    title: d.name,
-    chemdrawObjects: !!o.chemdrawObjects,
-  });
+  // (the slide master's drawing style is the drawing's own, so the slide keeps its bond lengths, fonts and colors)
+  const master = { ...defaultMaster(), drawing: { ...d.doc.style } };
+  const data = await writePptx({ size: WIDE, master, slides: [{ layout: 'blank', doc: d.doc, notes: '' }] }, { ...pptxOptionsWith(pictures(o)), title: d.name });
   return { data, notes };
 }
 
@@ -79,17 +73,7 @@ async function docxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const n = runStyleOf(base.styles.Normal);
   const para = paraFromStyle(base.styles.Normal, {});
   const t: DocText = { ...base, drawingStyle: { ...d.doc.style }, runs: rt.normalizeRuns([objectRun(1, n)]), paras: [para], objects: { 1: { kind: 'drawing', contents: d.doc.contents() } } };
-  const data = await writeDocx(t, {
-    picture: async (contents, style) => {
-      const p = await pictureOf(structureDoc(contents, style), !!o.chemdrawObjects);
-      if (!p) return null;
-      const b = p.pic.box;
-      return { png: p.png, svg: p.svg, w: b.x2 - b.x1, h: b.y2 - b.y1, x: b.x1, y: b.y1, ...(p.emf ? { emf: p.emf } : {}) };
-    },
-    svgToPng: (svg, w) => svgPng(svg, w),
-    cdx: (contents, style) => cdxOf(structureDoc(contents, style)),
-    chemdrawObjects: !!o.chemdrawObjects,
-  }, d.name);
+  const data = await writeDocx(t, docxDepsWith(pictures(o)), d.name);
   return { data, notes: [] };
 }
 
@@ -110,22 +94,22 @@ const fromCdxml = (text: string, s: DocStyle) => {
 };
 
 /**
- * The drawings in a PowerPoint file (one per slide that holds anything) or a Word file (one per
+ * The drawings in a PowerPoint file (one per slide, null for a slide that holds nothing) or a Word file (one per
  * drawing, picture of a drawing, or ChemDraw object in it), read as the app opens them.
  */
-export async function readOffice(file: string, bytes: Uint8Array, stem: string): Promise<Drawing[]> {
+export async function readOffice(file: string, bytes: Uint8Array, stem: string): Promise<(Drawing | null)[]> {
   installDom();
   const ext = /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
   const out: Drawing[] = [];
   if (ext === 'pptx') {
     const { readPptx } = await import('../io/pptx-read');
     const r = readPptx(bytes);
-    r.slides.forEach((s, i) => {
+    // (an empty slide keeps its place, as null, so each slide's index is its place in the file)
+    return r.slides.map((s, i) => {
       const c = s.contents;
-      if (!c.atoms.length && !c.captions.length && !c.arrows.length && !c.shapes.length) return;
-      out.push({ name: r.slides.length > 1 ? `${stem} slide ${i + 1}` : stem, doc: structureDoc(c, { ...r.master.drawing ?? style() }) });
+      if (!c.atoms.length && !c.captions.length && !c.arrows.length && !c.shapes.length) return null;
+      return { name: r.slides.length > 1 ? `${stem} slide ${i + 1}` : stem, doc: structureDoc(c, { ...r.master.drawing ?? style() }) };
     });
-    return out;
   }
   const { readDocx } = await import('../io/docx-read');
   const { doc: t } = await readDocx(bytes, {

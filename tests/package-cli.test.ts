@@ -59,7 +59,7 @@ describe('command-line packages', () => {
     expect(p.version).toBe('0.1.5');
     expect(p.bin).toEqual({ chemweave: 'chemweave.mjs' });
     expect(p.license).toBe('GPL-3.0-or-later');
-    expect(p.files).toEqual(expect.arrayContaining(['chemweave.mjs', 'opsin', 'resvg', 'fonts', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'npm-shrinkwrap.json']));
+    expect(p.files).toEqual(expect.arrayContaining(['chemweave.mjs', 'model3d-worker.mjs', 'ocl-resources.json', 'opsin', 'resvg', 'fonts', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'npm-shrinkwrap.json']));
   });
 
   it('makes a Claude Desktop manifest with what the specification requires, listing the server\'s own tools', async () => {

@@ -6,11 +6,14 @@
 // figure (its frame and everything drawn in it) is one object, a structure is one, and each other
 // text, arrow and shape is one.
 
-import type { Doc, Shape } from '../model';
+import { createHash } from 'node:crypto';
+import type { Doc, Shape, Arrow, TextRun } from '../model';
 import { shapeBox } from '../objects';
 import { CHIRAL_FLAGS, enhancedText } from '../model';
-import { figureKind, withHeadlessMeasure } from './figures';
-import { structures, type Drawing } from './ops';
+import { structureFlag } from '../chem/chiral-flag';
+import { withHeadlessMeasure } from './figures';
+import { figureKind, inFileOrder } from './figure-kind';
+import { structures, type Drawing, type StructureInfo } from './ops';
 import { installDom } from './engine';
 
 type Box = { x1: number; y1: number; x2: number; y2: number };
@@ -21,11 +24,13 @@ export interface DrawnObject {
   n: number;
   /** What it is: a figure's kind ("TLC plate", "energy diagram"), "structure", "text", "arrow", or a shape's ("oval", "line", "picture"…). */
   kind: string;
-  /** Its extent on the page, in points (y down). */
+  /** Its extent on the page, in points (y down), before it is turned. */
   box: Box;
+  /** How far it is turned, in degrees clockwise (left out when not turned). */
+  rot?: number;
   /** Its text: a text box's, a figure's labels, a chiral flag's word. */
   text?: string;
-  /** What else tells it apart: a figure's settings, a structure's formula and SMILES. */
+  /** What else tells it apart: a figure's settings, a structure's formula, SMILES, stereo groups and chiral flag, an arrow's heads, a shape's fill and line, a picture's content, a text's formatting. */
   details?: Record<string, unknown>;
   /** For a figure: how many objects are drawn inside it. */
   parts?: number;
@@ -33,16 +38,45 @@ export interface DrawnObject {
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const roundBox = (b: Box): Box => ({ x1: r2(b.x1), y1: r2(b.y1), x2: r2(b.x2), y2: r2(b.y2) });
-const join = (bs: Box[]): Box | null => (bs.length ? { x1: Math.min(...bs.map((b) => b.x1)), y1: Math.min(...bs.map((b) => b.y1)), x2: Math.max(...bs.map((b) => b.x2)), y2: Math.max(...bs.map((b) => b.y2)) } : null);
-const capText = (doc: Doc, id: number) => doc.captions.get(id)?.runs.map((r) => r.text).join('').trim() ?? '';
-const shapeText = (s: Shape) => s.text?.runs.map((r) => r.text).join('').trim() ?? '';
+const join = (bs: Box[]): Box | null => {
+  if (!bs.length) return null;
+  const o = { ...bs[0] };
+  for (const b of bs) { o.x1 = Math.min(o.x1, b.x1); o.y1 = Math.min(o.y1, b.y1); o.x2 = Math.max(o.x2, b.x2); o.y2 = Math.max(o.y2, b.y2); }
+  return o;
+};
+const runsText = (runs: TextRun[] | undefined) => runs?.map((r) => r.text).join('').trim() ?? '';
+const capText = (doc: Doc, id: number) => runsText(doc.captions.get(id)?.runs);
+const shapeText = (s: Shape) => runsText(s.text?.runs);
+const col = (c: string | undefined) => (c ? c.trim().toLowerCase() : undefined);
+const turned = (rot: number | undefined) => { const r = ((Math.round((rot ?? 0) * 10) / 10) % 360 + 360) % 360; return r ? { rot: r } : {}; };
 
-/** A figure's settings that say what it shows (not how it looks), to tell whether a copy kept them. */
+/**
+ * How text is formatted, run by run ("bold", "sub", "Times New Roman 12", "#ff0000"), the runs
+ * that look alike joined: what a copy that keeps the words but not their look changes.
+ */
+function runLook(runs: TextRun[] | undefined): string[] {
+  const out: { look: string; n: number }[] = [];
+  for (const r of runs ?? []) {
+    if (!r.text) continue;
+    const look = [r.bold && 'bold', r.italic && 'italic', r.underline && 'underline', r.sub && 'sub', r.sup && 'sup', r.formula && 'formula', r.strike && 'strike', r.font, r.size !== undefined && `${r2(r.size)} pt`, col(r.color)].filter(Boolean).join(' ') || 'plain';
+    const last = out[out.length - 1];
+    if (last && last.look === look) last.n += [...r.text].length;
+    else out.push({ look, n: [...r.text].length });
+  }
+  // (one plain run says nothing)
+  return out.length === 1 && out[0].look === 'plain' ? [] : out.map((x) => `${x.n}: ${x.look}`);
+}
+
+/** A picture's content, as a short hash of its bytes (two pictures with the same hash are the same picture). */
+const contentHash = (src: string | undefined) => (src ? createHash('sha256').update(src.replace(/^data:[^,]*,/, '')).digest('hex').slice(0, 16) : undefined);
+
+/** A figure's settings that say what it shows and how, to tell whether a copy kept them. */
 function figureDetails(s: Shape): Record<string, unknown> {
   const p = s.plate;
-  if (p?.kind === 'tlc' || p?.kind === 'gel') return { lanes: p.lanes.map((l) => `${l.label}: ${l.marks}`), note: p.note };
+  if (p?.kind === 'tlc') return { lanes: p.lanes.map((l) => `${l.label}: ${l.marks}`), note: p.note, stain: p.look, showRf: p.rf, lines: p.lines, labels: p.labels };
+  if (p?.kind === 'gel') return { lanes: p.lanes.map((l) => `${l.label}${l.ladder ? ' (marker)' : ''}: ${l.marks}`), note: p.note, dye: p.look, unit: p.unit, showSizes: p.sizes, labels: p.labels };
   if (p?.kind === 'mo' && p.mo) return { titles: p.mo.titles, levels: p.mo.levels.map((l) => `${l.column} ${l.label} ×${l.n} ${l.electrons}e`) };
-  if (p?.kind === 'crystal' && p.crystal) return { name: p.crystal.name, atoms: p.crystal.atoms.length, bonds: p.crystal.bonds.length };
+  if (p?.kind === 'crystal' && p.crystal) return { name: p.crystal.name, atoms: p.crystal.atoms.length, bonds: p.crystal.bonds.length, style: p.crystal.view.style };
   if (s.energy) return { quantity: s.energy.quantity, unit: s.energy.unit, paths: s.energy.paths.map((q) => q.points.map((x) => `${x.label} ${x.g ?? '-'}`).join(', ')) };
   if (s.torsion) return { unit: s.torsion.unit, extrema: s.torsion.extrema.map((x) => `${x.kind} ${Math.round(x.phi)}°`) };
   if (s.newman) return { kind: s.newman.kind, front: s.newman.front.map((g) => g.label), back: s.newman.back.map((g) => g.label), turn: s.newman.turn };
@@ -51,17 +85,43 @@ function figureDetails(s: Shape): Record<string, unknown> {
   return {};
 }
 
+/** An arrow's look: its heads, line and kind (curved, equilibrium, no-go…). */
+function arrowDetails(a: Arrow): Record<string, unknown> {
+  return {
+    head: a.headStyle, tail: a.tailStyle, headType: a.headType, line: a.line,
+    ...(a.equilibrium ? { equilibrium: true } : {}), ...(a.noGo ? { noGo: a.noGoKind ?? 'cross' } : {}), ...(a.dipole ? { dipole: true } : {}),
+    ...(a.sweep ? { curved: r2((a.sweep * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
+  };
+}
+
+/** A shape's look: its outline and fill (and a picture's content). */
+function shapeDetails(s: Shape): Record<string, unknown> {
+  return {
+    ...(col(s.color) ? { color: col(s.color) } : {}),
+    ...(s.filled ? { fill: s.fill ?? 'solid', ...(col(s.fillColor) ? { fillColor: col(s.fillColor) } : {}) } : {}),
+    ...(s.dashed ? { dashed: true } : {}), ...(s.dotted ? { dotted: true } : {}),
+    ...(s.lineWidth !== undefined ? { lineWidth: r2(s.lineWidth) } : {}),
+    ...(s.kind === 'picture' ? { content: contentHash(s.src) } : {}),
+  };
+}
+
 /**
  * The objects of a drawing, in the order the file holds them: figures first (each with the parts
  * drawn in it counted, not listed), then structures, text, arrows and other shapes. With
- * `chemistry`, each structure's formula and SMILES (RDKit), as read_drawing gives them.
+ * `chemistry`, each structure's formula and SMILES (RDKit), as read_drawing gives them; when they
+ * can't be worked out, `notes` says so (the structures are still compared by their atoms).
  */
-export async function drawnObjects(doc: Doc, chemistry = true): Promise<DrawnObject[]> {
+export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] = []): Promise<DrawnObject[]> {
   installDom();
   const out: Omit<DrawnObject, 'n'>[] = [];
   const inFigure = { atoms: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
   // (each structure's formula and SMILES first: the measuring below is done all at once)
-  const facts = chemistry && doc.atoms.size ? await structures(doc).catch(() => null) : null;
+  let facts: StructureInfo[] | null = null;
+  if (chemistry && doc.atoms.size) {
+    facts = await structures(doc).catch((e) => { notes.push(`the structures' formulas and SMILES could not be worked out (${(e as Error).message}); they are compared by their atoms, bonds and stereo only`); return null; });
+    const failed = facts?.filter((f) => f.error).length ?? 0;
+    if (failed) notes.push(`${failed} structure${failed === 1 ? '\'s' : 's\''} formula and SMILES could not be worked out; ${failed === 1 ? 'it is' : 'they are'} compared by atoms, bonds and stereo only`);
+  }
   return withHeadlessMeasure(doc, (m) => {
     const capBox = (id: number) => m.captionBox(doc.captions.get(id)!);
     // figures, and other frames that hold parts (a diagram, a frame round a scheme)
@@ -78,46 +138,52 @@ export async function drawnObjects(doc: Doc, chemistry = true): Promise<DrawnObj
       inFigure.shapes.add(s.id);
       const texts = f ? f.captions.map((c) => capText(doc, c)).filter(Boolean) : [];
       out.push({
-        kind: kind ?? 'frame', box: roundBox(shapeBox(s)),
+        kind: kind ?? 'frame', box: roundBox(shapeBox(s)), ...turned(s.rot),
         ...(texts.length ? { text: texts.join(' | ') } : {}),
         ...(kind ? { details: figureDetails(s) } : {}),
         ...(f ? { parts: f.atoms.length + f.captions.length + f.arrows.length + f.shapes.length } : {}),
       });
     }
     // structures (atoms joined by bonds), outside figures
-    const frags = doc.fragments().map((ids) => [...ids].filter((id) => !inFigure.atoms.has(id))).filter((ids) => ids.length);
     const allFrags = doc.fragments();
-    for (const ids of frags) {
+    for (const [i, frag] of allFrags.entries()) {
+      const ids = inFileOrder(doc, frag).filter((id) => !inFigure.atoms.has(id));
+      if (!ids.length) continue;
       const atoms = ids.map((id) => doc.atoms.get(id)!);
       const boxes = atoms.flatMap((a) => { const b = m.atomBoxes(a); return b.length ? b : [{ x1: a.x, y1: a.y, x2: a.x, y2: a.y }]; });
       const bonds = new Set(ids.flatMap((id) => doc.adj.get(id) ?? []));
-      const i = allFrags.findIndex((f) => f.has(ids[0]));
       const fact = facts?.[i];
-      const enh = atoms.map((a) => (a.enhStereo ? enhancedText(a.enhStereo) : '')).filter(Boolean).sort();
+      // stereo groups with their atoms, numbered from 1 in the file's atom order ("&1: 3, 6")
+      const groups = new Map<string, number[]>();
+      atoms.forEach((a, k) => { if (a.enhStereo) { const g = enhancedText(a.enhStereo); groups.set(g, [...(groups.get(g) ?? []), k + 1]); } });
+      const flag = structureFlag(doc, ids);
       out.push({
         kind: 'structure', box: roundBox(join(boxes)!),
         details: {
-          atoms: atoms.filter((a) => !a.multi).length, bonds: bonds.size,
+          atoms: atoms.length, bonds: bonds.size,
           ...(fact?.formula ? { formula: fact.formula } : {}), ...(fact?.smiles ? { smiles: fact.smiles } : {}),
-          ...(enh.length ? { stereoGroups: enh } : {}),
+          ...(groups.size ? { stereoGroups: [...groups].map(([g, ns]) => `${g}: ${ns.join(', ')}`).sort() } : {}),
+          ...(flag?.symbol ? { chiralFlag: String(flag.symbol) } : {}),
         },
       });
     }
     for (const c of doc.captions.values()) {
       if (inFigure.captions.has(c.id)) continue;
-      out.push({ kind: 'text', box: roundBox(capBox(c.id)), text: capText(doc, c.id) });
+      const look = runLook(c.runs);
+      out.push({ kind: 'text', box: roundBox(capBox(c.id)), ...turned(c.rot), text: capText(doc, c.id), ...(look.length ? { details: { format: look } } : {}) });
     }
     for (const a of doc.arrows.values()) {
       if (inFigure.arrows.has(a.id)) continue;
       const pts = [a.tail, a.head];
-      out.push({ kind: 'arrow', box: roundBox(join(pts.map((p) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y })))!) });
+      out.push({ kind: 'arrow', box: roundBox(join(pts.map((p) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y })))!), details: arrowDetails(a) });
     }
     for (const s of doc.shapes.values()) {
       if (inFigure.shapes.has(s.id)) continue;
       const flag = s.kind === 'symbol' && s.symbol && CHIRAL_FLAGS[s.symbol as keyof typeof CHIRAL_FLAGS];
       const kind = flag ? 'chiral flag' : s.kind === 'geo' ? `shape (${s.geo ?? 'geo'})` : s.kind;
       const t = flag ? String(s.symbol) : shapeText(s);
-      out.push({ kind, box: roundBox(shapeBox(s)), ...(t ? { text: t } : {}) });
+      const d = { ...shapeDetails(s), ...(s.text ? (() => { const l = runLook(s.text.runs); return l.length ? { format: l } : {}; })() : {}) };
+      out.push({ kind, box: roundBox(shapeBox(s)), ...turned(s.rot), ...(t ? { text: t } : {}), ...(Object.keys(d).length ? { details: d } : {}) });
     }
     return out.map((o, i) => ({ n: i + 1, ...o }));
   });
@@ -143,6 +209,8 @@ export interface CompareResult {
   /** How far the copy's drawing as a whole sits from the original's (taken off before comparing places). */
   shift: { dx: number; dy: number };
   rows: CompareRow[];
+  /** What the comparison could not look at (structures whose SMILES could not be worked out). */
+  notes: string[];
 }
 
 const centre = (b: Box) => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
@@ -153,34 +221,46 @@ const inside = (p: { x: number; y: number }, b: Box, pad: number) => p.x >= b.x1
 const moveBox = (b: Box, dx: number, dy: number): Box => ({ x1: b.x1 + dx, y1: b.y1 + dy, x2: b.x2 + dx, y2: b.y2 + dy });
 const norm = (t: string | undefined) => (t ?? '').replace(/\s+/g, ' ').trim();
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sizeOf = (b: Box) => ({ w: b.x2 - b.x1, h: b.y2 - b.y1 });
+const median = (xs: number[]) => { const v = [...xs].sort((p, q) => p - q); const k = v.length >> 1; return v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2; };
+const turnOf = (o: DrawnObject) => o.rot ?? 0;
+const turnBy = (a: DrawnObject, b: DrawnObject) => { const d = ((turnOf(b) - turnOf(a)) % 360 + 540) % 360 - 180; return r2(d); };
+
+/** How many ways two objects of one kind differ apart from where they are: text, settings and look, size, turn (0: they are the same object). */
+function unlike(o: DrawnObject, p: DrawnObject, tolerance: number): number {
+  let n = 0;
+  if (norm(o.text) !== norm(p.text)) n++;
+  if (!same(o.details ?? {}, p.details ?? {})) n++;
+  if (o.parts !== p.parts) n++;
+  const a = sizeOf(o.box), b = sizeOf(p.box);
+  if (Math.abs(a.w - b.w) > tolerance || Math.abs(a.h - b.h) > tolerance) n++;
+  if (Math.abs(turnBy(o, p)) > 0.5) n++;
+  return n;
+}
 
 /** Kinds a figure is made of when it comes back in pieces (ovals, lines, text…), not a figure of another kind. */
 const FIGURE_KINDS = new Set(['TLC plate', 'gel', 'MO diagram', 'd-orbital splitting diagram', 'crystal structure', 'energy diagram', 'torsion chart', 'Newman projection', 'sawhorse projection', 'chart', 'equation', 'diagram', 'table', 'frame']);
 
-/**
- * Compare a drawing with its copy, object by object. `tolerance` is how far (points) an object may
- * move or change size and still be the same (3 when not given); the copy as a whole may sit
- * elsewhere on the page (the shift is taken off first, from the extent of all objects).
- */
-export function compareObjects(a: DrawnObject[], b: DrawnObject[], tolerance = 3): CompareResult {
-  const ext = (xs: DrawnObject[]) => join(xs.map((o) => o.box));
-  const ea = ext(a), eb = ext(b);
-  const dx = ea && eb ? r2(ea.x1 - eb.x1) : 0, dy = ea && eb ? r2(ea.y1 - eb.y1) : 0;
+/** The comparison with the copy moved by dx, dy first. */
+function compareAt(a: DrawnObject[], b: DrawnObject[], tolerance: number, dx: number, dy: number): { rows: CompareRow[]; matched: number; alike: number } {
   const bb = b.map((o) => ({ ...o, box: moveBox(o.box, dx, dy) }));
   const used = new Set<number>();
   const rows: CompareRow[] = [];
   const unmatched: DrawnObject[] = [];
-  // the same kind, nearest first: pairs closer than the objects' own size
-  const pairs: { i: number; j: number; d: number }[] = [];
+  // the same kind, within reach: those that are alike in every way but place first, then the nearest
+  const pairs: { i: number; j: number; d: number; u: number }[] = [];
   a.forEach((o, i) => bb.forEach((p, j) => {
     if (o.kind !== p.kind) return;
     const d = dist(o.box, p.box);
     const reach = Math.max(4 * tolerance, 0.5 * Math.hypot(o.box.x2 - o.box.x1, o.box.y2 - o.box.y1));
-    if (d <= reach) pairs.push({ i, j, d });
+    const u = unlike(o, p, tolerance);
+    // (an object exactly like the original may be found further off: moved, but itself)
+    if (d <= reach || (u === 0 && d <= 4 * reach)) pairs.push({ i, j, d, u });
   }));
-  pairs.sort((x, y) => x.d - y.d);
+  pairs.sort((x, y) => (x.u === 0) !== (y.u === 0) ? (x.u === 0 ? -1 : 1) : x.d - y.d || x.u - y.u);
   const pairOf = new Map<number, number>();
   for (const p of pairs) if (!pairOf.has(p.i) && !used.has(p.j)) { pairOf.set(p.i, p.j); used.add(p.j); }
+  let alike = 0;
   a.forEach((o, i) => {
     const j = pairOf.get(i);
     if (j === undefined) { unmatched.push(o); return; }
@@ -190,14 +270,18 @@ export function compareObjects(a: DrawnObject[], b: DrawnObject[], tolerance = 3
     if (d > tolerance) reasons.push(`moved ${r2(d)} pt`);
     const dw = (p.box.x2 - p.box.x1) - (o.box.x2 - o.box.x1), dh = (p.box.y2 - p.box.y1) - (o.box.y2 - o.box.y1);
     if (Math.abs(dw) > tolerance || Math.abs(dh) > tolerance) reasons.push(`resized by ${r2(dw)} × ${r2(dh)} pt`);
+    const t = turnBy(o, p);
+    if (Math.abs(t) > 0.5) reasons.push(`turned by ${t}°`);
     if (norm(o.text) !== norm(p.text)) reasons.push(`text "${norm(o.text)}" became "${norm(p.text)}"`);
     if (o.parts !== undefined && p.parts !== undefined && o.parts !== p.parts) reasons.push(`${o.parts} parts became ${p.parts}`);
     for (const k of new Set([...Object.keys(o.details ?? {}), ...Object.keys(p.details ?? {})])) {
       const x = o.details?.[k], y = p.details?.[k];
       if (!same(x, y)) reasons.push(`${k}: ${JSON.stringify(x ?? null)} became ${JSON.stringify(y ?? null)}`);
     }
+    if (!reasons.length) alike++;
     rows.push({ status: reasons.length ? 'changed' : 'same', kind: o.kind, original: { n: o.n, box: o.box }, copy: { n: p.n, box: b[j].box }, ...(reasons.length ? { reasons } : {}) });
   });
+  const matched = pairOf.size;
   // what is left: an object whose place the copy fills with things of other kinds changed kind
   for (const o of unmatched) {
     const pad = tolerance;
@@ -215,12 +299,49 @@ export function compareObjects(a: DrawnObject[], b: DrawnObject[], tolerance = 3
     rows.push({ status: 'changed kind', kind: o.kind, original: { n: o.n, box: o.box }, ...(only ? { copy: { n: only.p.n, box: b[only.j].box } } : {}), became });
   }
   bb.forEach((p, j) => { if (!used.has(j)) rows.push({ status: 'added', kind: p.kind, copy: { n: p.n, box: b[j].box } }); });
+  return { rows, matched, alike };
+}
+
+/**
+ * How far the copy as a whole may have moved: none, and the median offset of the objects found in
+ * both that are alike in every other way (same kind, text, settings and size). Never from the
+ * drawing's extent, which an object lost or added at its edge would move.
+ */
+function shifts(a: DrawnObject[], b: DrawnObject[], tolerance: number): { dx: number; dy: number }[] {
+  const dxs: number[] = [], dys: number[] = [];
+  for (const o of a) {
+    // (only an object with one look-alike in the copy says how far the copy moved)
+    const like = b.filter((p) => p.kind === o.kind && unlike(o, p, tolerance) === 0);
+    const mine = a.filter((q) => q.kind === o.kind && unlike(o, q, tolerance) === 0);
+    if (like.length !== 1 || mine.length !== 1) continue;
+    const c = centre(o.box), d = centre(like[0].box);
+    dxs.push(c.x - d.x); dys.push(c.y - d.y);
+  }
+  const out = [{ dx: 0, dy: 0 }];
+  if (dxs.length) { const m = { dx: r2(median(dxs)), dy: r2(median(dys)) }; if (m.dx || m.dy) out.push(m); }
+  return out;
+}
+
+/**
+ * Compare a drawing with its copy, object by object. `tolerance` is how far (points) an object may
+ * move or change size and still be the same (3 when not given). The copy as a whole may sit
+ * elsewhere on the page: no move, and the move of the objects it kept unchanged, are both tried,
+ * and the one that finds more objects the same is used.
+ */
+export function compareObjects(a: DrawnObject[], b: DrawnObject[], tolerance = 3, notes: string[] = []): CompareResult {
+  let best: { rows: CompareRow[]; matched: number; alike: number; dx: number; dy: number } | null = null;
+  for (const { dx, dy } of shifts(a, b, tolerance)) {
+    const r = { ...compareAt(a, b, tolerance, dx, dy), dx, dy };
+    if (!best || r.alike > best.alike || (r.alike === best.alike && r.matched > best.matched)) best = r;
+  }
   const summary: Record<CompareStatus, number> = { same: 0, changed: 0, 'changed kind': 0, lost: 0, added: 0 };
-  for (const r of rows) summary[r.status]++;
-  return { summary, shift: { dx: -dx, dy: -dy }, rows };
+  for (const r of best!.rows) summary[r.status]++;
+  return { summary, shift: { dx: -best!.dx, dy: -best!.dy }, rows: best!.rows, notes };
 }
 
 /** Compare two drawings (as read from their files), object by object. */
 export async function compareDrawings(original: Drawing, copy: Drawing, tolerance = 3): Promise<CompareResult> {
-  return compareObjects(await drawnObjects(original.doc), await drawnObjects(copy.doc), tolerance);
+  const na: string[] = [], nb: string[] = [];
+  const a = await drawnObjects(original.doc, true, na), b = await drawnObjects(copy.doc, true, nb);
+  return compareObjects(a, b, tolerance, [...na.map((n) => `the original: ${n}`), ...nb.map((n) => `the copy: ${n}`)]);
 }

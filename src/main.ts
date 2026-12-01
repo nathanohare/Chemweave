@@ -157,7 +157,7 @@ import { DARK_PALETTES, darkPaletteNamed, readingPaletteToKeep, showDarkPage, ty
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureCanvas, canvasPng, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -279,7 +279,7 @@ import { placeView } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, KCAL_PER_HARTREE, refineWithXtb, type XtbOptions } from './chem/xtb';
 import type { Model3d } from './chem/model3d-build';
-import { mergeConformers } from './chem/conformer-rank';
+import { withBondRotamers } from './chem/bond-rotamers';
 import { groupLabel, neighbours, newmanConformers, newmanView, norm360, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
@@ -302,6 +302,7 @@ import { setScreenMeasure, figures } from './document/doc-file';
 import type { DocxDeps } from './io/docx-write';
 import type { DocxReadDeps } from './io/docx-read';
 import { FIGURE_MARGIN } from './document/figures';
+import { pptxOptionsWith, docxDepsWith, drawingSmilesWith, type OfficePictureDeps } from './io/office-options';
 import { recordPages } from './document/doc-paint';
 import { preferredStyle, setPreferredStyle } from './document/cite-styles';
 import { layoutTable } from './table';
@@ -2633,7 +2634,7 @@ function newmanWork(frontId: number, backId: number) {
     if (!p) {
       const opts = { starts: 120, window: 6, rmsd: 0.3 };
       p = method === 'mmff'
-        ? model3d.search(ex.molblock, opts, (done, total) => progress(`Searching conformers… ${done} of ${total}`)).then(checked).then((m) => withBondRotamers(m, ex.molblock, fi, bi, progress))
+        ? model3d.search(ex.molblock, opts, (done, total) => progress(`Searching conformers… ${done} of ${total}`)).then(checked).then((m) => withBondRotamers(m, ex.molblock, fi, bi, (mb, starts, t) => model3d.rotamers(mb, starts, t), progress))
         : modelFor('mmff', progress).then((m) => {
           const t = conformerTools(ex.molblock);
           if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
@@ -2726,19 +2727,6 @@ function newmanWork(frontId: number, backId: number) {
       return { view, energy: null, index: 0 };
     },
   };
-}
-
-/**
- * A conformer search can miss some rotamers about one bond: the lowest conformers are also turned
- * 120° and 240° about it and relaxed, and those not already found are added (populations again).
- */
-async function withBondRotamers(m: Model3d, molblock: string, fi: number, bi: number, progress: (t: string) => void): Promise<Model3d> {
-  const nb = neighbours(m);
-  const a = nb[fi].find((n) => n.atom !== bi)?.atom, d = nb[bi].find((n) => n.atom !== fi)?.atom;
-  if (a === undefined || d === undefined || m.conformers.some((c) => c.energy === null)) return m;
-  progress('Rotating the bond to its other rotamers…');
-  const extra = await model3d.rotamers(molblock, m.conformers.slice(0, 3).map((c) => c.xyz), [a, fi, bi, d]).catch(() => []);
-  return { ...m, conformers: mergeConformers(m.atoms, m.conformers, extra) };
 }
 
 /** A bond's scan, ready to draw as a torsional energy chart. */
@@ -5180,29 +5168,8 @@ const sheetFiles: SheetFileDeps = {
   get chemdrawObjects() { return officeStructures.xlsx === 'chemdraw'; },
 };
 
-/** Pictures of a document's drawings for Word files (300 dots to the inch, as for PowerPoint). */
-const docFiles: DocxDeps = {
-  pages: (t) => paragraphPages.get(t),
-  picture: async (contents, style, frame) => {
-    const d = structureDoc(contents, style);
-    const drawn = recordPicture(d, FIGURE_MARGIN);
-    // a figure: a picture of its whole area (an empty one is clear), never cutting off what reaches past it
-    const fb = frame && { x1: frame.x, y1: frame.y, x2: frame.x + frame.w, y2: frame.y + frame.h };
-    const pic = fb ? { items: drawn?.items ?? [], box: drawn ? { x1: Math.min(fb.x1, drawn.box.x1), y1: Math.min(fb.y1, drawn.box.y1), x2: Math.max(fb.x2, drawn.box.x2), y2: Math.max(fb.y2, drawn.box.y2) } : fb } : drawn;
-    if (!pic) return null;
-    const png = new Uint8Array(await (await canvasPng(pictureCanvas(d, pic).canvas)).arrayBuffer());
-    return { png, svg: pictureSvg(pic), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1, x: pic.box.x1, y: pic.box.y1, ...(officeStructures.docx === 'chemdraw' ? { emf: await pictureEmfWithPictures(pic) } : {}) };
-  },
-  svgToPng,
-  // (WebP for Word; GIF, BMP and WebP for RTF)
-  pictureToPng: bitmapToPng,
-  bakePicture: (p) => fxPng(p, 'baked'),
-  fonts: bundledFaces,
-  smiles: (contents, style) => drawingSmiles(structureDoc(contents, style)),
-  // structures as ChemDraw objects (Settings ▸ General)
-  cdx: (contents, style) => cdxmlToCdx(writeCdxml(structureDoc(contents, style), { name: 'Document drawing.cdxml', textMeasure: measureText, cdx: true })),
-  get chemdrawObjects() { return officeStructures.docx === 'chemdraw'; },
-};
+/** Pictures of a document's drawings for Word files (300 dots to the inch), as the command line makes them too (src/io/office-options.ts). */
+const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t));
 
 /** How structures are saved in Word and PowerPoint files (Settings ▸ General): pictures, or ChemDraw objects. */
 let officeStructures: Settings['officeStructures'] = { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' };
@@ -5360,37 +5327,33 @@ function tickAutoSave(): void {
 }
 
 /**
- * The resolution of the PNG saved beside each structure's SVG in a deck. PowerPoint 2016 and later
- * show the SVG; the PNG is for programs that can't, such as Google Slides and older PowerPoint, and
- * at 150 dots to the inch it is as sharp as a 1080p projector shows a 13.33-inch slide, at a quarter
- * of the size (and encoding time) of 300.
+ * What the app draws Office files' pictures with: a canvas, at the resolution and margins the
+ * command line uses too (src/io/office-options.ts), and Settings ▸ General's choice of pictures or
+ * ChemDraw objects for `kind`.
  */
-const PPTX_FALLBACK_DPI = 150;
+function officePictures(kind: 'pptx' | 'docx'): OfficePictureDeps {
+  return {
+    png: async (d, pic, dpi) => new Uint8Array(await (await canvasPng(pictureCanvas(d, pic, dpi).canvas)).arrayBuffer()),
+    svgToPng,
+    cdxMeasure: measureText,
+    smiles: drawingSmiles,
+    fonts: bundledFaces,
+    bakePicture: (p) => fxPng(p, 'baked'),
+    // (WebP for Word; GIF, BMP and WebP for RTF)
+    pictureToPng: bitmapToPng,
+    chemdraw: () => officeStructures[kind] === 'chemdraw',
+  };
+}
 
 /** How slides are saved for PowerPoint: structures as pictures (PNG and SVG) or ChemDraw objects, the bundled fonts inside. */
 function pptxOptions(): PptxOptions {
-  return {
-    picture: async (d) => {
-      const pic = recordPicture(d, 1);
-      if (!pic) return null;
-      const png = new Uint8Array(await (await canvasPng(pictureCanvas(d, pic, PPTX_FALLBACK_DPI).canvas)).arrayBuffer());
-      // (a ChemDraw object keeps an EMF of it, as ChemDraw does, to show until it is opened)
-      return { svg: pictureSvg(pic), png, box: pic.box, ...(officeStructures.pptx === 'chemdraw' ? { emf: await pictureEmfWithPictures(pic) } : {}) };
-    },
-    svgToPng,
-    bakePicture: (p) => fxPng(p, 'baked'),
-    fonts: bundledFaces,
-    smiles: drawingSmiles,
-    // read when saving (the tab manager keeps these options from the start; Settings ▸ General can change it since)
-    get chemdrawObjects() { return officeStructures.pptx === 'chemdraw'; },
-  };
+  return pptxOptionsWith(officePictures('pptx'));
 }
 
 /** The structures in a drawing as SMILES (for alt text), or null when there are none or the chemistry engine isn't ready. */
 async function drawingSmiles(d: Doc): Promise<string | null> {
-  if (!chem.ready || !d.atoms.size) return null;
-  const { molblock, unknownLabels } = toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d) });
-  return unknownLabels.length ? null : chem.molToSmiles(molblock);
+  if (!chem.ready) return null;
+  return drawingSmilesWith(d, (molblock) => chem.molToSmiles(molblock));
 }
 
 /** The slide deck showing (in Slides mode), or null for a drawing. */

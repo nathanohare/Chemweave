@@ -187,7 +187,8 @@ describe('chiral flags and stereo groups', () => {
     expect([...back.shapes.values()].filter((s) => s.kind === 'symbol').map((s) => s.symbol)).toEqual(['Absolute']);
     const objects = await drawnObjects(back);
     expect(objects.map((o) => o.kind)).toEqual(['structure', 'chiral flag']);
-    expect(objects[0].details?.stereoGroups).toEqual(['&1']);
+    expect(objects[0].details?.stereoGroups).toEqual(['&1: 2']);
+    expect(objects[0].details?.chiralFlag).toBe('Absolute');
     const mol = String((await writeAs({ name: 'ala', doc: d.doc }, 'mol', { v3000: true })).data);
     expect(mol).toMatch(/M {2}V30 BEGIN CTAB/);
     expect(mol).toMatch(/MDLV30\/STERAC1/);

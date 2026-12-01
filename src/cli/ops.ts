@@ -20,6 +20,7 @@ import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_OUT_FORMATS, isOffice, readOffice, writeOffice, type OfficeFormat } from './office';
+import { figuresIn } from './figure-kind';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -243,7 +244,7 @@ export interface Unread { count: number; which: string[]; partial?: string[] }
  * are only counted, in `total`), so a big file is read a page at a time; each drawing's `index` is
  * its record's place in the whole file.
  */
-export async function readDrawings(file: string, bytes: Uint8Array, page?: { offset: number; limit: number }): Promise<{ drawings: Drawing[]; failed: number; unread: Unread; total: number }> {
+export async function readDrawings(file: string, bytes: Uint8Array, page?: { offset: number; limit: number }): Promise<{ drawings: Drawing[]; failed: number; unread: Unread; total: number; empty?: number[] }> {
   installDom();
   const ext = extensionOf(file), stem = stemOf(file);
   const text = () => new TextDecoder().decode(bytes);
@@ -252,11 +253,12 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
   const partial: string[] = [];
   const inPage = (k: number) => !page || (k >= page.offset && k < page.offset + page.limit);
   let total = 1;
+  const empty: number[] = [];
   if (isOffice(ext)) {
-    // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure)
+    // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure; an empty slide keeps its place)
     const all = await readOffice(file, bytes, stem);
     total = all.length;
-    for (const [i, d] of all.entries()) if (inPage(i)) drawings.push({ ...d, index: i });
+    for (const [i, d] of all.entries()) if (inPage(i)) { if (d) drawings.push({ ...d, index: i }); else empty.push(i); }
   }
   // (a file that is one drawing has only record 0)
   else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
@@ -298,7 +300,7 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     } else which.push('its structure');
   }
-  return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total };
+  return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total, ...(empty.length ? { empty } : {}) };
 }
 
 /** "N structures could not be read: ...", for a message, and what was left out of the ones that were read; "" when all was read. */
@@ -347,12 +349,12 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
  * Drawings as one SD file: a record each (a record read from a structure file keeps its name and
  * data fields), and one record per structure of other drawings, each named for its drawing.
  */
-export function sdFile(drawings: Drawing[]): Written {
+export function sdFile(drawings: Drawing[], v3000 = false): Written {
   let text = '';
   const notes: string[] = [];
   for (const d of drawings) {
     if (!d.doc.atoms.size) { notes.push(`${d.name}: no structure to write`); continue; }
-    const w = d.record || d.doc.fragments().length === 1 ? writeMolFile(d.doc, d.name) : writeSdfFile(d.doc);
+    const w = d.record || d.doc.fragments().length === 1 ? writeMolFile(d.doc, d.name, { v3000 }) : writeSdfFile(d.doc, { v3000 });
     notes.push(...unknownNote(w.unknown), ...(w.notes ?? []));
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {
@@ -366,10 +368,29 @@ export function sdFile(drawings: Drawing[]): Written {
   return { data: text, notes };
 }
 
+/** How a drawing is written, beyond its format (as Save As has them). */
+export interface WriteOptions {
+  /** Molfiles, SD and RXN files as V3000 even when V2000 could hold them. */
+  v3000?: boolean;
+  /** Structures in PowerPoint and Word files as ChemDraw objects, not pictures. */
+  chemdrawObjects?: boolean;
+}
+
+/** The formats that hold structures (and some arrows and text) only. */
+const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
+
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
-export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}): Promise<Written> {
+export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
+  const w = await writeDrawingAs(d, format, png, o);
+  // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
+  const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
+  return figs ? { ...w, notes: [...w.notes, `figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] } : w;
+}
+
+async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o: WriteOptions): Promise<Written> {
   installDom();
   const doc = d.doc;
+  const v3000 = !!o.v3000;
   const chem = (w: { text: string; unknown: string[]; notes?: string[] }): Written => ({ data: w.text, notes: [...unknownNote(w.unknown), ...(w.notes ?? [])] });
   // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)
   const picture = () => {
@@ -391,9 +412,9 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
   switch (format) {
     case 'cdxml': return { data: writeCdxml(doc), notes: [] };
     case 'cdx': return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true })), notes: [] };
-    case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name));
-    case 'sdf': needAtoms(); return holds(sdFile(d.each ?? [d]));
-    case 'rxn': return chem(writeRxnFile(doc, d.name));
+    case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
+    case 'sdf': needAtoms(); return holds(sdFile(d.each ?? [d], v3000));
+    case 'rxn': return chem(writeRxnFile(doc, d.name, { v3000 }));
     case 'mrv': return chem(writeMrvFile(doc));
     case 'cml': return chem(writeCmlFile(doc));
     case 'ket': return chem(writeKetFile(doc));
@@ -407,20 +428,20 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
     }
     case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: pictureNote(p, 'left out of the EMF file, which holds the lines and text only') }; }
     case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: pictureNote(p, 'drawn as gray boxes in the PDF file') }; }
-    case 'pptx': case 'docx': return writeOffice(d, format);
+    case 'pptx': case 'docx': return writeOffice(d, format, { chemdrawObjects: o.chemdrawObjects });
   }
 }
 
 /** Drawings in a format that holds many in one file (sdf, smi), or one drawing in any format. */
-export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}): Promise<Written> {
+export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   if (format === 'smi' || format === 'sdf') {
-    const w = format === 'smi' ? await smilesLines(drawings.flatMap((d) => d.each ?? [d])) : sdFile(drawings.flatMap((d) => d.each ?? [d]));
+    const w = format === 'smi' ? await smilesLines(drawings.flatMap((d) => d.each ?? [d])) : sdFile(drawings.flatMap((d) => d.each ?? [d]), !!o.v3000);
     // (nothing to write is said, not written as an empty file)
     if (w.data === '') throw new Error(w.notes.join('; ') || 'no structure to write.');
     return w;
   }
   if (drawings.length !== 1) throw new Error(`a ${format} file holds one drawing, not ${drawings.length}`);
-  return writeDrawing(drawings[0], format, png);
+  return writeDrawing(drawings[0], format, png, o);
 }
 
 /** What is known about one structure of a drawing. */

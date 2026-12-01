@@ -1,0 +1,178 @@
+// What the MCP tools (mcp.ts, figure-tools.ts) and the command-line commands share: reading a
+// tool's arguments (files, an index, the output format, PNG settings) with the same messages, and
+// the picture of a drawing shown to the assistant.
+
+import { readFile, stat } from 'node:fs/promises';
+import { OUT_FORMATS, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing } from './ops';
+import { picturePng, checkColor, type PngOptions } from './png';
+import { cliMeasure } from './png-fonts';
+import { recordPicture, type Picture } from '../render/picture';
+
+export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
+
+type Args = Record<string, unknown>;
+
+/** The longest side, in pixels, of a picture shown to the assistant (bigger ones cost it more and help it little). */
+export const VIEW_SIDE = 1200;
+
+/** Below this many dpi, a picture's small text may not be readable. */
+const READABLE_DPI = 40;
+
+/** How light a CSS color is, from 0 (black) to 1 (white); null for one this doesn't read (taken as dark). */
+function lightness(color: string): number | null {
+  const c = color.trim().toLowerCase();
+  if (c === 'white') return 1;
+  let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(c);
+  if (m) {
+    const h = m[1].length === 3 ? [...m[1]].map((x) => x + x).join('') : m[1];
+    return [0, 2, 4].reduce((t, i) => t + parseInt(h.slice(i, i + 2), 16), 0) / (3 * 255);
+  }
+  m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(c);
+  return m ? (Number(m[1]) + Number(m[2]) + Number(m[3])) / (3 * 255) : null;
+}
+
+/**
+ * What a picture for the assistant is put on: white, unless everything drawn is nearly white (a
+ * drawing made for a dark slide), which white would hide.
+ */
+export function previewBackground(p: Picture): string {
+  let any = false;
+  for (const it of p.items) {
+    if (it.kind === 'image') return 'white';
+    for (const c of it.kind === 'text' ? [it.color] : [it.fill, it.stroke?.color]) {
+      if (!c || c === 'none' || c === 'transparent') continue;
+      const l = lightness(c);
+      if (l === null || l < 0.9) return 'white';
+      any = true;
+    }
+  }
+  return any ? '#202020' : 'white';
+}
+
+/**
+ * A drawing as a PNG picture for the assistant to look at: white behind it (dark behind a drawing
+ * that is all white), at most VIEW_SIDE pixels a side, with a note when it had to be made small or
+ * had characters no font has. A picture that fails gives a note instead (the file it goes with is
+ * written already), or with `strict` fails the call.
+ */
+export async function view(d: Drawing, strict = false): Promise<Content[]> {
+  try {
+    const p = recordPicture(d.doc, 4, undefined, cliMeasure);
+    if (!p) return [];
+    const side = Math.max(p.box.x2 - p.box.x1, p.box.y2 - p.box.y1, 1);
+    // (150 dpi, or less so the longest side fits)
+    const { png, dpi, notes } = await picturePng(p, { dpi: Math.min(150, (VIEW_SIDE / side) * 72), background: previewBackground(p) });
+    const small = dpi < READABLE_DPI ? [`The drawing is large, so this picture is only ${dpi} dpi and small text may not be readable; convert_file to PNG at a higher dpi shows it in detail.`] : [];
+    return [
+      { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' },
+      ...[...small, ...notes.map((n) => `Picture: ${n}.`)].map((text) => ({ type: 'text' as const, text })),
+    ];
+  } catch (e) {
+    if (strict) throw new Error(`No picture could be made: ${(e as Error).message}`);
+    return [{ type: 'text', text: `No picture: ${(e as Error).message}` }];
+  }
+}
+
+/** dpi and background for PNG files, from a tool's arguments (a number given as text is taken too). */
+export async function pngArgs(args: Args): Promise<PngOptions> {
+  const o: PngOptions = {};
+  if (args.dpi !== undefined && args.dpi !== null && args.dpi !== '') {
+    const n = typeof args.dpi === 'string' ? Number(args.dpi) : args.dpi;
+    if (typeof n !== 'number' || !(n >= 10 && n <= 2400)) throw new Error(`"dpi" must be a number from 10 to 2400, not ${JSON.stringify(args.dpi)}.`);
+    o.dpi = n;
+  }
+  if (typeof args.background === 'string' && args.background.trim()) {
+    o.background = args.background.trim();
+    await checkColor(o.background);
+  }
+  return o;
+}
+
+/** A plain message for a file that can't be read (not there, a folder), or the error as it is. */
+export function fileError(path: string, e: unknown): Error {
+  const code = (e as NodeJS.ErrnoException).code;
+  if (code === 'ENOENT') return new Error(`${path} is not there.`);
+  if (code === 'EISDIR') return new Error(`${path} is a folder; give a file.`);
+  return e as Error;
+}
+
+/** A file given to a tool, read, with a plain message when it isn't there. */
+export async function readInput(path: string): Promise<Uint8Array> {
+  try {
+    return new Uint8Array(await readFile(path));
+  } catch (e) {
+    throw fileError(path, e);
+  }
+}
+
+/** Says (as readInput does) when a file a tool will read isn't there, without reading it. */
+export async function needFile(path: string): Promise<void> {
+  try {
+    if ((await stat(path)).isDirectory()) throw Object.assign(new Error('folder'), { code: 'EISDIR' });
+  } catch (e) {
+    throw fileError(path, e);
+  }
+}
+
+/** A whole number from 0 given to a tool or a command (as a number, or as text), or `d` when left out. */
+export function wholeArg(v: unknown, key: string, d = 0, min = 0): number {
+  if (v === undefined || v === null || v === '') return d;
+  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < min) throw new Error(`"${key}" must be a whole number from ${min}, not ${JSON.stringify(v)}.`);
+  return n;
+}
+
+/** A tool's "index" (or the argument `key`): a whole number from 0 (given as text too), or 0 when left out. */
+export function indexArg(args: Args, key = 'index'): number {
+  return wholeArg(args[key], key);
+}
+
+/** Whether a tool's index argument was given at all. */
+export const indexGiven = (args: Args, key = 'index') => args[key] !== undefined && args[key] !== null && args[key] !== '';
+
+/**
+ * One record of a file by its index (`key`, "index" unless named otherwise), or why there is none
+ * (the index is past the end, its record could not be read, or it is an empty slide).
+ */
+export async function recordAt(path: string, args: Args, key = 'index'): Promise<{ d: Drawing; i: number; total: number }> {
+  const i = indexArg(args, key);
+  const { drawings, unread, total, empty } = await readDrawings(path, await readInput(path), { offset: i, limit: 1 });
+  const d = drawings[0];
+  if (d) return { d, i, total };
+  if (empty?.includes(i)) throw new Error(`${path}: slide ${i + 1} (record ${i}) is empty.`);
+  if (i < total) throw new Error(unreadNote(path, unread) || `${path}: record ${i} could not be read.`);
+  throw new Error(total === 1 ? `${path} holds one drawing: leave "${key}" out, or give 0.` : total ? `${path} holds ${total} drawings: "${key}" goes from 0 to ${total - 1}.` : `${path} has nothing to show.`);
+}
+
+/** A note for an input of several drawings when no index was given: which one was used. */
+export function recordNote(path: string, total: number, given: boolean, key = 'index'): string[] {
+  return total > 1 && !given ? [`${path} holds ${total} drawings; record 0 of ${total} was used (give "${key}" for another)`] : [];
+}
+
+export const str = (args: Args, key: string, required = true): string => {
+  const v = args[key];
+  if (typeof v === 'string' && v.trim()) return v;
+  if (required) throw new Error(`"${key}" is needed.`);
+  return '';
+};
+
+/** A format name as given (any case, a leading dot, and the other names of sdf, smi and mol), or null for one not written here. */
+export function formatNamed(name: string): OutFormat | null {
+  const f = name.trim().toLowerCase().replace(/^\./, '');
+  const g = f === 'sd' ? 'sdf' : f === 'smiles' ? 'smi' : f === 'mdl' ? 'mol' : f;
+  return isOutFormat(g) ? g : null;
+}
+
+/** The output format: the one asked for ("format"), or the one the output file's extension names. */
+export function outFormat(args: Args, output: string): OutFormat {
+  const f = str(args, 'format', false);
+  if (f) {
+    const g = formatNamed(f);
+    if (!g) throw new Error(`"${f}" is not a format written here. Formats: ${OUT_FORMATS.map((o) => o.format).join(', ')}.`);
+    return g;
+  }
+  if (!output) throw new Error('Give "format" when writing to "output_dir".');
+  const byName = formatOfName(output);
+  if (!byName) throw new Error(`The format can't be told from ${output}; give "format".`);
+  return byName;
+}

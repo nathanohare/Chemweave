@@ -926,3 +926,24 @@ export function mathText(src: string): string {
   };
   return flat(parseMath(src)).replace(/\s+/g, ' ').trim();
 }
+
+/**
+ * What in a LaTeX equation isn't read as math (the equation window shows it as typed): commands
+ * it doesn't know, and braces that don't pair up. For the command line, which says so.
+ */
+export function mathProblems(src: string): { unknown: string[]; braces: boolean } {
+  const known = new Set<string>([...MATH_NAMES, ...Object.keys(SPACES), 'mathbf', 'operatorname', 'textrm', 'mbox', 'textbf', '{', '}', '%', '$', '#', '&', '_', '|', '\\']);
+  const unknown = new Set<string>();
+  let depth = 0, braces = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '\\') {
+      const m = /^[A-Za-z]+|^./.exec(src.slice(i + 1));
+      const name = m?.[0] ?? '';
+      if (name && !known.has(name)) unknown.add(`\\${name}`);
+      i += name.length;
+    } else if (c === '{') depth++;
+    else if (c === '}') { if (--depth < 0) { braces = true; depth = 0; } }
+  }
+  return { unknown: [...unknown], braces: braces || depth !== 0 };
+}

@@ -4,14 +4,11 @@
 // MCP specification's stdio transport says (modelcontextprotocol.io, "Transports", 2025-06-18).
 // Nothing is written to standard output except protocol messages; notes go to standard error.
 
-import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type OutFormat, type Drawing } from './ops';
+import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
-import { picturePng, checkColor, type PngOptions } from './png';
-import { cliMeasure } from './png-fonts';
-import { recordPicture, type Picture } from '../render/picture';
 import { callApp } from './live';
+import { view, pngArgs, readInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
 import { FIGURE_TOOLS, FIGURE_INSTRUCTIONS } from './figure-tools';
 
 /** The protocol versions this server speaks, newest first. */
@@ -26,129 +23,6 @@ interface Tool {
   run(args: Record<string, unknown>): Promise<string | Content[]>;
 }
 
-type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
-
-/** The longest side, in pixels, of a picture shown to the assistant (bigger ones cost it more and help it little). */
-const VIEW_SIDE = 1200;
-
-/** Below this many dpi, a picture's small text may not be readable. */
-const READABLE_DPI = 40;
-
-/** How light a CSS color is, from 0 (black) to 1 (white); null for one this doesn't read (taken as dark). */
-function lightness(color: string): number | null {
-  const c = color.trim().toLowerCase();
-  if (c === 'white') return 1;
-  let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(c);
-  if (m) {
-    const h = m[1].length === 3 ? [...m[1]].map((x) => x + x).join('') : m[1];
-    return [0, 2, 4].reduce((t, i) => t + parseInt(h.slice(i, i + 2), 16), 0) / (3 * 255);
-  }
-  m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(c);
-  return m ? (Number(m[1]) + Number(m[2]) + Number(m[3])) / (3 * 255) : null;
-}
-
-/**
- * What a picture for the assistant is put on: white, unless everything drawn is nearly white (a
- * drawing made for a dark slide), which white would hide.
- */
-function previewBackground(p: Picture): string {
-  let any = false;
-  for (const it of p.items) {
-    if (it.kind === 'image') return 'white';
-    for (const c of it.kind === 'text' ? [it.color] : [it.fill, it.stroke?.color]) {
-      if (!c || c === 'none' || c === 'transparent') continue;
-      const l = lightness(c);
-      if (l === null || l < 0.9) return 'white';
-      any = true;
-    }
-  }
-  return any ? '#202020' : 'white';
-}
-
-/**
- * A drawing as a PNG picture for the assistant to look at: white behind it (dark behind a drawing
- * that is all white), at most VIEW_SIDE pixels a side, with a note when it had to be made small or
- * had characters no font has. A picture that fails gives a note instead (the file it goes with is
- * written already), or with `strict` fails the call.
- */
-async function view(d: Drawing, strict = false): Promise<Content[]> {
-  try {
-    const p = recordPicture(d.doc, 4, undefined, cliMeasure);
-    if (!p) return [];
-    const side = Math.max(p.box.x2 - p.box.x1, p.box.y2 - p.box.y1, 1);
-    // (150 dpi, or less so the longest side fits)
-    const { png, dpi, notes } = await picturePng(p, { dpi: Math.min(150, (VIEW_SIDE / side) * 72), background: previewBackground(p) });
-    const small = dpi < READABLE_DPI ? [`The drawing is large, so this picture is only ${dpi} dpi and small text may not be readable; convert_file to PNG at a higher dpi shows it in detail.`] : [];
-    return [
-      { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' },
-      ...[...small, ...notes.map((n) => `Picture: ${n}.`)].map((text) => ({ type: 'text' as const, text })),
-    ];
-  } catch (e) {
-    if (strict) throw new Error(`No picture could be made: ${(e as Error).message}`);
-    return [{ type: 'text', text: `No picture: ${(e as Error).message}` }];
-  }
-}
-
-/** dpi and background for PNG files, from a tool's arguments (a number given as text is taken too). */
-async function pngArgs(args: Record<string, unknown>): Promise<PngOptions> {
-  const o: PngOptions = {};
-  if (args.dpi !== undefined && args.dpi !== null && args.dpi !== '') {
-    const n = typeof args.dpi === 'string' ? Number(args.dpi) : args.dpi;
-    if (typeof n !== 'number' || !(n >= 10 && n <= 2400)) throw new Error(`"dpi" must be a number from 10 to 2400, not ${JSON.stringify(args.dpi)}.`);
-    o.dpi = n;
-  }
-  if (typeof args.background === 'string' && args.background.trim()) {
-    o.background = args.background.trim();
-    await checkColor(o.background);
-  }
-  return o;
-}
-
-/** A plain message for a file that can't be read (not there, a folder), or the error as it is. */
-function fileError(path: string, e: unknown): Error {
-  const code = (e as NodeJS.ErrnoException).code;
-  if (code === 'ENOENT') return new Error(`${path} is not there.`);
-  if (code === 'EISDIR') return new Error(`${path} is a folder; give a file.`);
-  return e as Error;
-}
-
-/** A file given to a tool, read, with a plain message when it isn't there. */
-async function readInput(path: string): Promise<Uint8Array> {
-  try {
-    return new Uint8Array(await readFile(path));
-  } catch (e) {
-    throw fileError(path, e);
-  }
-}
-
-/** Says (as readInput does) when a file a tool will read isn't there, without reading it. */
-async function needFile(path: string): Promise<void> {
-  try {
-    if ((await stat(path)).isDirectory()) throw Object.assign(new Error('folder'), { code: 'EISDIR' });
-  } catch (e) {
-    throw fileError(path, e);
-  }
-}
-
-/** The "index" of a tool: a whole number from 0 (given as text too), or 0 when left out. */
-function indexArg(args: Record<string, unknown>): number {
-  const v = args.index;
-  if (v === undefined || v === null || v === '') return 0;
-  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
-  if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) throw new Error(`"index" must be a whole number from 0, not ${JSON.stringify(v)}.`);
-  return n;
-}
-
-/** One record of a file by its "index", or why there is none (the index is past the end, or its record could not be read). */
-async function recordAt(path: string, args: Record<string, unknown>): Promise<{ d: Drawing; i: number; total: number }> {
-  const i = indexArg(args);
-  const { drawings, unread, total } = await readDrawings(path, await readInput(path), { offset: i, limit: 1 });
-  const d = drawings[0];
-  if (d) return { d, i, total };
-  if (i < total) throw new Error(unreadNote(path, unread) || `${path}: record ${i} could not be read.`);
-  throw new Error(total === 1 ? `${path} holds one drawing: leave "index" out, or give 0.` : total ? `${path} holds ${total} drawings: "index" goes from 0 to ${total - 1}.` : `${path} has nothing to show.`);
-}
-
 const PNG_PROPS = {
   dpi: { type: 'number', minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
   background: { type: 'string', description: 'PNG only: a CSS color behind the drawing, such as "white" (default transparent).' },
@@ -156,24 +30,7 @@ const PNG_PROPS = {
 
 const FORMAT_LIST = OUT_FORMATS.map((f) => `${f.format} (${f.about})`).join('; ');
 
-const str = (args: Record<string, unknown>, key: string, required = true): string => {
-  const v = args[key];
-  if (typeof v === 'string' && v.trim()) return v;
-  if (required) throw new Error(`"${key}" is needed.`);
-  return '';
-};
-
 const kindOf = (args: Record<string, unknown>) => (args.kind === 'smiles' || args.kind === 'name' ? args.kind : undefined);
-
-/** The output format: the one asked for, or the one the output file's extension names. */
-function outFormat(args: Record<string, unknown>, output: string): OutFormat {
-  const f = str(args, 'format', false).toLowerCase();
-  if (f) { if (!isOutFormat(f)) throw new Error(`"${f}" is not a format written here. Formats: ${OUT_FORMATS.map((o) => o.format).join(', ')}.`); return f; }
-  if (!output) throw new Error('Give "format" when writing to "output_dir".');
-  const byName = formatOfName(output);
-  if (!byName) throw new Error(`The format can't be told from ${output}; give "format".`);
-  return byName;
-}
 
 /** The assistant using this server, as its client names itself, shown in Chemweave's window when it asks to connect. */
 let client = '';
@@ -227,7 +84,7 @@ const TOOLS: Tool[] = [
       const limit = typeof args.limit === 'number' && args.limit >= 1 ? Math.floor(args.limit) : READ_LIMIT;
       const offset = typeof args.offset === 'number' && args.offset >= 0 ? Math.floor(args.offset) : 0;
       // (only this page is read and described; "index" is each record's place in the whole file, so it doesn't change when one before it can't be read)
-      const { drawings, unread, total } = await readDrawings(path, await readInput(path), { offset, limit });
+      const { drawings, unread, total, empty } = await readDrawings(path, await readInput(path), { offset, limit });
       const shown = [];
       for (const d of drawings) shown.push({ index: d.index, ...(await describe(d)), text: captionTexts(d.doc) });
       const note = unreadNote(path, unread);
@@ -236,6 +93,7 @@ const TOOLS: Tool[] = [
         total,
         ...(offset + limit < total ? { more: `${total - offset - limit} more; ask again with "offset": ${offset + limit}` } : {}),
         ...(note ? { unread: note } : {}),
+        ...(empty?.length ? { empty: `empty slides (no drawing): index ${empty.join(', ')}` } : {}),
       }, null, 1);
     },
   },
@@ -593,20 +451,50 @@ export async function answerLine(line: string, version: string): Promise<Json | 
   return all.length ? all : null;
 }
 
+/** Whether a line is a ping (or a notification), which is answered at once rather than after the calls before it. */
+function quick(line: string): boolean {
+  try {
+    const m = JSON.parse(line) as unknown;
+    return isObject(m) && typeof m.method === 'string' && (m.method === 'ping' || m.method.startsWith('notifications/'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What the server does with each line it reads: tool calls are answered one at a time, in order
+ * (the engines are not made for two requests at once); a ping is answered at once, even while a
+ * long call (a torsion scan, in its worker thread) runs. `done` resolves once every answer is out.
+ */
+export function lineHandler(version: string, write: (json: string) => void): { line(line: string): void; done(): Promise<void> } {
+  let queue = Promise.resolve();
+  const pending = new Set<Promise<void>>();
+  const send = async (line: string) => {
+    const out = await answerLine(line, version);
+    if (out) write(JSON.stringify(out));
+  };
+  return {
+    line(line) {
+      if (!line.trim()) return;
+      if (quick(line)) {
+        const p = send(line).catch((e) => { console.error(e); });
+        pending.add(p);
+        void p.then(() => pending.delete(p));
+        return;
+      }
+      queue = queue.then(() => send(line)).catch((e) => { console.error(e); });
+    },
+    async done() { await queue; await Promise.all(pending); },
+  };
+}
+
 /** Serve MCP on standard input and output until input ends. */
 export async function serve(version: string): Promise<void> {
   // (standard output carries only protocol messages: anything a library logs goes to standard error)
   console.log = console.info = console.debug = (...a: unknown[]) => console.error(...a);
   const { createInterface } = await import('node:readline');
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  // (answered one at a time, in order: the engines are not made for two requests at once)
-  let queue = Promise.resolve();
-  rl.on('line', (line) => {
-    if (!line.trim()) return;
-    queue = queue.then(async () => {
-      const out = await answerLine(line, version);
-      if (out) process.stdout.write(JSON.stringify(out) + '\n');
-    }).catch((e) => { console.error(e); });
-  });
-  await new Promise<void>((done) => rl.on('close', () => { void queue.then(done); }));
+  const h = lineHandler(version, (json) => process.stdout.write(json + '\n'));
+  rl.on('line', (line) => h.line(line));
+  await new Promise<void>((done) => rl.on('close', () => { void h.done().then(done); }));
 }

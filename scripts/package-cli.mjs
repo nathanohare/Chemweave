@@ -92,7 +92,7 @@ export function npmPackage(version, deps) {
     license: 'GPL-3.0-or-later',
     type: 'module',
     bin: { chemweave: 'chemweave.mjs' },
-    files: ['chemweave.mjs', 'opsin', 'ocl-resources.json', 'resvg', 'fonts', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'npm-shrinkwrap.json'],
+    files: ['chemweave.mjs', 'model3d-worker.mjs', 'opsin', 'ocl-resources.json', 'resvg', 'fonts', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'npm-shrinkwrap.json'],
     engines: { node: NODE_VERSION },
     dependencies: deps,
   };

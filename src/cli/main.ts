@@ -4,10 +4,11 @@
 
 import { readFile, access } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, unreadNote, type OutFormat, type Written } from './ops';
+import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, unreadNote, type OutFormat, type Written } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
+import { formatNamed } from './tool-args';
 import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, runFigureCommand } from './figure-tools';
 
 /** --dpi and --background for PNG pictures. */
@@ -93,9 +94,8 @@ async function put(path: string, w: Written, force: boolean): Promise<void> {
 
 function formatFrom(to: string | undefined, output: string | undefined): OutFormat {
   if (to) {
-    const f = to.toLowerCase().replace(/^\./, '');
-    const g = f === 'sd' ? 'sdf' : f === 'smiles' ? 'smi' : f === 'mdl' ? 'mol' : f;
-    if (!isOutFormat(g)) throw new UsageError(`"${to}" is not a format written here (${OUT_FORMATS.map((o) => o.format).join(', ')}).`);
+    const g = formatNamed(to);
+    if (!g) throw new UsageError(`"${to}" is not a format written here (${OUT_FORMATS.map((o) => o.format).join(', ')}).`);
     return g;
   }
   const f = output && output !== '-' ? formatOfName(output) : null;
@@ -230,7 +230,8 @@ export async function run(argv: string[]): Promise<number> {
         return 0;
       case 'mcp': await serve(VERSION); return 0;
       default:
-        if (FIGURE_COMMANDS.includes(command)) return await runFigureCommand(command, rest, v); throw new UsageError(`"${command}" is not a command. Run chemweave --help for the list.`);
+        if (FIGURE_COMMANDS.includes(command)) return await runFigureCommand(command, rest, v, png);
+        throw new UsageError(`"${command}" is not a command. Run chemweave --help for the list.`);
     }
   } catch (e) {
     log(e instanceof Error ? e.message : String(e));

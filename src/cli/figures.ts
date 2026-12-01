@@ -1,20 +1,20 @@
 // Figure objects for the command line and the MCP server: TLC plates, gels, MO diagrams, energy
 // diagrams, torsional energy charts, Newman projections, crystal structures, equations and charts,
 // made from simple settings with the same model code the app's Insert commands use (src/design/,
-// src/chem/), so a file made here holds the same objects as one drawn in the app. Also the chiral
-// flag and enhanced stereo groups of a structure (Chemistry ▸ Chiral Flag, Chemistry ▸ Stereo Group).
+// src/chem/), so a file made here holds the same objects as one drawn in the app (equations aside:
+// the app puts those on slides, designs and documents only). Also the chiral flag and enhanced
+// stereo groups of a structure (Chemistry ▸ Stereo ▸ Chiral Flag, Chemistry ▸ Stereo ▸ Stereo Group).
 //
 // Everything here runs without a window: text is measured with the widths the app's pictures use
 // (Arial's published widths), and 3-D models come from OpenChemLib's MMFF94s+ force field, as in
-// the app. What needs the desktop app (xTB) is refused with a plain reason.
+// the app, worked out in a worker thread with a time limit (model3d-node.ts). What needs the
+// desktop app (xTB) is refused with a plain reason.
 
-import { createRequire } from 'node:module';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Doc, type Shape, type ShapeMath, type EnhancedStereo } from '../model';
 import type { Measure } from '../editor/arrange';
-import { Renderer, withMeasure } from '../render/renderer';
+import { Renderer, withMeasure, FONT_STACK } from '../render/renderer';
 import { cliMeasure } from './png-fonts';
 import { recordPicture } from '../render/picture';
 import { shapeBox } from '../objects';
@@ -40,8 +40,13 @@ import { chartFromRange, type ChartKind } from '../sheet/chart';
 import { PX_PER_PT, sampleCells, type ChartBox } from '../sheet/chart-box';
 import { paintChartBox } from '../render/chart-box-paint';
 import { readStructureText } from './ops';
+import { figureKind, inFileOrder } from './figure-kind';
+export { figureKind };
 import { ask, installDom } from './engine';
-import { svgPng } from './png';
+import { svgPng, checkColor } from './png';
+import { mathProblems } from '../document/math';
+import { modelInWorker, scanInWorker, deadline, MODEL3D_MAX_HEAVY } from './model3d-node';
+import type { Model3d } from '../chem/model3d-build';
 
 type Args = Record<string, unknown>;
 
@@ -78,8 +83,8 @@ function framedAt(doc: Doc, corner: { x: number; y: number }, put: (d: Doc, m: M
   return { x: corner.x - b.x1, y: corner.y - b.y1 };
 }
 
-/** What adding a figure did: the new object's id, its kind as the drawing keeps it, and notes. */
-export interface Added { id: number; kind: string; notes: string[] }
+/** What adding a figure did: the new object's id, its kind as the drawing keeps it, notes, and the files it read (a CIF), which the output must not replace. */
+export interface Added { id: number; kind: string; notes: string[]; read: string[] }
 
 // ------------------------------------------------------------------ measuring text without a window
 
@@ -222,6 +227,9 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
   const d = newPlate('mo', L);
   let spec: MoSpec | null;
   const electrons = p.electrons === undefined ? undefined : Math.round(num(p.electrons, 'electrons', 0, 200));
+  if (p.molecule !== undefined && typeof p.molecule !== 'string') throw new Error(`"molecule" is a ready-made molecule's name (${MO_MOLECULES.map((m) => m.id).join(', ')}), not ${JSON.stringify(p.molecule)}.`);
+  if (p.atoms !== undefined && (!Array.isArray(p.atoms) || p.atoms.some((a) => typeof a !== 'string'))) throw new Error('"atoms" names two atoms, such as ["N", "N"] or ["C", "O"].');
+  if (p.levels !== undefined && (p.molecule !== undefined || p.atoms !== undefined)) throw new Error('Give one of "atoms", "molecule" or "levels".');
   if (typeof p.molecule === 'string') {
     spec = fromMolecule(p.molecule, electrons);
     if (!spec) throw new Error(`"${p.molecule}" is not a ready-made molecule here: ${MO_MOLECULES.map((m) => m.id).join(', ')}.`);
@@ -245,7 +253,7 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
     spec = { levels, titles: [titles[0] ?? '', titles[1] ?? '', titles[2] ?? ''], axis: flag(p.axis, true), rich: true, ...(relative ? { relative: true } : {}) };
     if (!relative) spec = toRelative(spec);
   } else {
-    const atoms = Array.isArray(p.atoms) ? p.atoms : ['H', 'H'];
+    const atoms = Array.isArray(p.atoms) ? p.atoms as string[] : ['H', 'H'];
     if (atoms.length !== 2) throw new Error('"atoms" names two atoms, such as ["N", "N"] or ["C", "O"].');
     spec = fromAtoms(String(atoms[0]), String(atoms[1]), electrons, typeof p.mixing === 'boolean' ? p.mixing : undefined);
     if (!spec) throw new Error(`"atoms" must each be one of ${MO_ATOMS.map((a) => a.id).join(', ')}.`);
@@ -295,21 +303,6 @@ function energyOf(p: Args, L: number): EnergyData {
 }
 
 // ------------------------------------------------------------------ 3-D models (Newman projections, torsion charts)
-
-const require = createRequire(import.meta.url);
-const here = dirname(fileURLToPath(import.meta.url));
-let oclReady = false;
-
-/** OpenChemLib's force field tables, loaded once (beside the built command line, or from its package). */
-async function loadOcl(): Promise<void> {
-  if (oclReady) return;
-  const { Resources } = await import('openchemlib');
-  const beside = join(here, 'ocl-resources.json');
-  const file = existsSync(beside) ? beside : join(dirname(require.resolve('openchemlib')), 'resources.json');
-  if (!existsSync(file)) throw new Error('The 3-D model builder\'s tables (ocl-resources.json) were not found next to the command line.');
-  Resources.registerFromNodejs(file);
-  oclReady = true;
-}
 
 /** A structure drawn from SMILES or a name into the drawing, its top left at `at`; its atom ids in SMILES order. */
 async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: number }): Promise<number[]> {
@@ -369,13 +362,30 @@ function ringBond(doc: Doc, a: number, b: number): boolean {
   return false;
 }
 
-/** The 3-D model of a drawn structure: its conformers (MMFF94s+), and the molfile and its atom map it was made from. */
-async function modelOf(doc: Doc, ids: number[]) {
-  await loadOcl();
-  const { searchModel } = await import('../chem/model3d-build');
+/** How many atoms other than hydrogen a molfile has (its atom block; a V3000 molfile is far past the limit here). */
+function heavyAtoms(molblock: string): number {
+  const lines = molblock.split(/\r?\n/);
+  if (/V3000/.test(lines[3] ?? '')) return Infinity;
+  const n = Number(lines[3]?.slice(0, 3));
+  let k = 0;
+  for (let i = 0; i < n; i++) if ((lines[4 + i]?.slice(31, 34).trim() ?? '') !== 'H') k++;
+  return k;
+}
+
+/**
+ * The 3-D model of a drawn structure for its bond front–back: its conformers (MMFF94s+, with the
+ * bond's other rotamers, as the app's Newman window searches), worked out in a worker thread with a
+ * time limit; and the molfile and its atom map it was made from.
+ */
+async function modelOf(doc: Doc, ids: number[], front: number, back: number) {
   const ex = toMolfile(doc, ids, '');
   if (ex.generic.length) throw new Error('A structure with R groups or labels that can\'t be read has no 3-D shape. Give it as SMILES with atoms only.');
-  const m = searchModel(ex.molblock, { starts: 120, window: 6, rmsd: 0.3 });
+  const heavy = heavyAtoms(ex.molblock);
+  if (heavy > MODEL3D_MAX_HEAVY) throw new Error(`This structure has ${Number.isFinite(heavy) ? heavy : 'too many'} atoms other than hydrogen; 3-D models are made here for up to ${MODEL3D_MAX_HEAVY}, since a bigger one takes minutes. Draw the part round the bond (cut the rest down to methyl groups), or use the Chemweave app.`);
+  const fi = ex.map.indexOf(front), bi = ex.map.indexOf(back);
+  if (fi < 0 || bi < 0) throw new Error('The bond must be between two atoms drawn as atoms, not inside a label.');
+  const left = deadline();
+  const m: Model3d | null = await modelInWorker(ex.molblock, fi, bi, left);
   if (!m || !m.conformers.length) throw new Error('No 3-D shape could be built for this structure.');
   if (!sameAtomOrder({ atoms: m.atoms, bonds: [] }, ex.molblock)) throw new Error('The 3-D model numbered this structure\'s atoms differently from the drawing, so its groups can\'t be labeled.');
   // a group drawn as a label (OTBS, CO2Et) keeps its label in the projection
@@ -384,7 +394,7 @@ async function modelOf(doc: Doc, ids: number[]) {
     const a = id !== undefined && id >= 0 ? doc.atoms.get(id) : undefined;
     return a?.label && (doc.adj.get(a.id) ?? []).length === 1 ? a.label : null;
   };
-  return { m, ex, drawn };
+  return { m, ex, drawn, fi, bi, left };
 }
 
 const XTB = 'xTB energies need the Chemweave desktop app with the xtb program installed; here the MMFF94s+ force field is used. Leave "method" out or give "mmff".';
@@ -395,8 +405,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond to look down.');
   const ids = await drawStructure(doc, smiles, at);
   const [front, back] = bondOf(doc, ids, p.bond);
-  const { m, ex, drawn } = await modelOf(doc, ids);
-  const fi = ex.map.indexOf(front), bi = ex.map.indexOf(back);
+  const { m, drawn, fi, bi } = await modelOf(doc, ids, front, back);
   const conf = Math.round(optNum(p.conformer, 'conformer', 0, 0, m.conformers.length - 1));
   const view = newmanView(m as NewmanMol, m.conformers[conf].xyz, fi, bi, { drawn });
   // (a dihedral asked for: the back atom turned from the conformer until the largest groups are that far apart)
@@ -423,8 +432,7 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond is turned.');
   const ids = await drawStructure(doc, smiles, at);
   const [front, back] = bondOf(doc, ids, p.bond);
-  const { m, ex, drawn } = await modelOf(doc, ids);
-  const fi = ex.map.indexOf(front), bi = ex.map.indexOf(back);
+  const { m, ex, drawn, fi, bi, left } = await modelOf(doc, ids, front, back);
   const xyz0 = m.conformers[0].xyz;
   const v0 = newmanView(m as NewmanMol, xyz0, fi, bi, { drawn });
   if (v0.front.some((g) => g.ring !== undefined)) throw new Error('This bond is in a ring, so it can\'t turn all the way around: there is no torsion chart for it.');
@@ -442,12 +450,17 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
       return { phi: norm360(num(q.phi, `points[${i}].phi`)), energy: num(q.energy, `points[${i}].energy`) };
     });
     if (points.length < 4) throw new Error('"points" needs at least 4 angles to fit a curve to.');
+    const seen = new Set<number>();
+    for (const q of points) {
+      const k = Math.round((q.phi % 360) * 1000) / 1000;
+      if (seen.has(k)) throw new Error(`"points" gives the angle ${k}° twice (0° and 360° are the same angle); give each angle once.`);
+      seen.add(k);
+    }
     const lo = Math.min(...points.map((q) => q.energy));
     points = points.map((q) => ({ phi: q.phi, energy: q.energy - lo }));
     method = text(p.method_name, 'as given');
   } else {
-    const { scanTorsion } = await import('../chem/torsion-scan');
-    const r = scanTorsion(ex.molblock, xyz0, [a, fi, bi, d], { step });
+    const r = await scanInWorker(ex.molblock, xyz0, [a, fi, bi, d], step, left);
     if (!r) throw new Error('This bond can\'t turn (it is in a ring), or no 3-D shape could be built.');
     points = r.points.map((q) => ({ phi: q.phi, energy: q.energy }));
     method = r.relaxed ? `${r.method}, relaxed scan` : `${r.method}, rigid scan`;
@@ -471,10 +484,12 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
 
 // ------------------------------------------------------------------ crystal structures
 
-function crystalOf(p: Args, L: number): PlateData {
+function crystalOf(p: Args, L: number, read: string[]): PlateData {
   let cif = text(p.cif);
-  if (!cif && typeof p.cif_path === 'string') {
-    try { cif = readFileSync(p.cif_path, 'utf8'); } catch { throw new Error(`${p.cif_path} could not be read.`); }
+  if (!cif && typeof p.cif_path === 'string' && p.cif_path.trim()) {
+    const path = resolve(p.cif_path);
+    try { cif = readFileSync(path, 'utf8'); } catch (e) { throw new Error((e as NodeJS.ErrnoException).code === 'ENOENT' ? `${path} is not there.` : `${path} could not be read.`); }
+    read.push(path);
   }
   if (!cif.trim()) throw new Error('Give "cif" (the CIF file\'s text) or "cif_path" (the file).');
   const blocks = readCif(cif);
@@ -503,13 +518,21 @@ function crystalOf(p: Args, L: number): PlateData {
  * app keeps an SVG picture and makes a PNG of it when saving to ChemDraw; with no canvas here, the
  * PNG (about 300 dpi) is made now and kept, and Chemweave draws the equation from its LaTeX on opening.
  */
-async function equationShape(p: Args, at: { x: number; y: number }): Promise<Omit<Shape, 'id'>> {
+async function equationShape(p: Args, at: { x: number; y: number }, notes: string[]): Promise<Omit<Shape, 'id'>> {
   const tex = text(p.tex ?? p.latex).trim();
   if (!tex) throw new Error('"tex" is needed: the equation as LaTeX, such as "K_{eq} = \\frac{[B]}{[A]}".');
-  const math: ShapeMath = { tex, size: optNum(p.size, 'size', 18, 4, 200), color: text(p.color, '#000000'), font: text(p.font, 'Arial') };
+  const color = p.color === undefined ? '#000000' : typeof p.color === 'string' && p.color.trim() ? p.color.trim() : '';
+  if (!color) throw new Error(`"color" is a color, such as #000000 or black, not ${JSON.stringify(p.color)}.`);
+  await checkColor(color);
+  const font = p.font === undefined ? 'Arial' : typeof p.font === 'string' && p.font.trim() && p.font.length <= 100 && !/[<>"{};]/.test(p.font) ? p.font.trim() : '';
+  if (!font) throw new Error(`"font" is a font's name, such as Arial or Times New Roman, not ${JSON.stringify(p.font)}.`);
+  const bad = mathProblems(tex);
+  if (bad.braces) throw new Error(`The LaTeX "${tex}" has a { without its } (or a } without its {).`);
+  const math: ShapeMath = { tex, size: optNum(p.size, 'size', 18, 4, 200), color, font };
   const { w, h } = shapeMathSize(math, cliMeasure);
   const svg = new TextDecoder().decode(fromDataUrl(shapeMathPicture(math, cliMeasure)).bytes);
   const src = dataUrl(await svgPng(svg, Math.max(1, Math.round((w * 300) / 72))), 'image/png');
+  if (bad.unknown.length) notes.push(`LaTeX commands not known here, shown as typed (as the app's equation window shows them): ${bad.unknown.join(', ')}`);
   return { kind: 'picture', x1: at.x, y1: at.y, x2: at.x + w, y2: at.y + h, src, px: { w: Math.round(w), h: Math.round(h) }, math };
 }
 
@@ -558,19 +581,6 @@ async function chartShape(p: Args, at: { x: number; y: number }): Promise<{ shap
 
 // ------------------------------------------------------------------ adding a figure
 
-/** The kind of object a figure is, as the drawing keeps it (what compare_drawings and describe_objects report). */
-export function figureKind(s: Shape): string | null {
-  if (s.plate) return s.plate.kind === 'mo' && s.plate.mo?.dsplit ? 'd-orbital splitting diagram' : ({ tlc: 'TLC plate', gel: 'gel', mo: 'MO diagram', crystal: 'crystal structure' } as const)[s.plate.kind];
-  if (s.energy) return 'energy diagram';
-  if (s.torsion) return 'torsion chart';
-  if (s.newman) return s.newman.kind === 'sawhorse' ? 'sawhorse projection' : 'Newman projection';
-  if (s.chart) return 'chart';
-  if (s.math) return 'equation';
-  if (s.diagram) return 'diagram';
-  if (s.table) return 'table';
-  return null;
-}
-
 /**
  * Add a figure to the drawing (one Undo step, as the app's Insert command is), below what is
  * there unless `params.at` says where. Throws with a plain reason for settings that can't be used.
@@ -581,9 +591,10 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
   const at = cornerFor(doc, params.at);
   let id = -1;
   let notes: string[] = [];
+  const read: string[] = [];
   switch (type) {
     case 'tlc': case 'gel': case 'mo': case 'crystal': {
-      const got = type === 'mo' ? moOf(params, L) : type === 'crystal' ? { data: crystalOf(params, L), notes: [] } : plateOf(type, params, L);
+      const got = type === 'mo' ? moOf(params, L) : type === 'crystal' ? { data: crystalOf(params, L, read), notes: [] } : plateOf(type, params, L);
       notes = got.notes;
       const put = (d: Doc, m: Measure, p: { x: number; y: number }) => putPlate(d, m, got.data, p);
       const where = type === 'crystal' ? at : framedAt(doc, at, put);
@@ -612,9 +623,9 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
       break;
     }
     case 'equation': {
-      const sh = await equationShape(params, at);
+      const sh = await equationShape(params, at, notes);
       doc.edit('Insert Equation', () => { id = doc.addShape(sh).id; });
-      notes.push('in the app, equations go on slides, designs and documents; in a drawing it is a picture that keeps its LaTeX');
+      notes.push('in the app, Insert ▸ Equation puts equations on slides, designs and documents only; in a drawing this is a picture that keeps its LaTeX, which Chemweave draws again on opening');
       break;
     }
     case 'chart': {
@@ -626,17 +637,20 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
   }
   const s = doc.shapes.get(id);
   if (!s) throw new Error('The figure could not be made.');
-  return { id, kind: figureKind(s) ?? s.kind, notes };
+  return { id, kind: figureKind(s) ?? s.kind, notes, read };
 }
 
 // ------------------------------------------------------------------ chiral flags and stereo groups
 
-/** One structure of a drawing: its atom ids in the file's own order (for a structure drawn from SMILES, the SMILES's). */
+/**
+ * One structure of a drawing: its atom ids in the file's own order (the order its atoms were read
+ * or drawn in: for a structure drawn from SMILES, the SMILES's), which set_stereo's atom numbers count in.
+ */
 function structureAtoms(doc: Doc, index: number): number[] {
   const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi));
   if (!frags.length) throw new Error('The drawing has no structure.');
   if (index < 0 || index >= frags.length) throw new Error(`The drawing has ${frags.length} structure${frags.length === 1 ? '' : 's'}: "structure" goes from 1 to ${frags.length}.`);
-  return [...frags[index]];
+  return inFileOrder(doc, frags[index]);
 }
 
 /** The stereocenters of a structure (atom ids), as RDKit finds them (the app's R/S labels). */
@@ -648,45 +662,88 @@ async function stereocentres(doc: Doc, ids: number[]): Promise<number[]> {
   return tags.atoms.map(([i]) => ex.map[i]).filter((id): id is number => id !== undefined && id >= 0);
 }
 
-export interface StereoGroupArg { type: 'abs' | 'and' | 'or' | 'none'; group?: number; atoms?: number[] | 'all' }
+export interface StereoGroupArg { type: 'abs' | 'and' | 'or' | 'none'; group?: number; atoms: number[] | 'all' }
 
-/**
- * Set a structure's chiral flag (Abs, Rel, Rac, or none) and its enhanced stereo groups, as
- * Chemistry ▸ Chiral Flag and Chemistry ▸ Stereo Group do, in one Undo step. Atom numbers count
- * from 1 in the structure's own order. Returns what was done.
- */
-export async function setStereo(doc: Doc, o: { structure?: number; flag?: string; groups?: unknown }): Promise<string[]> {
-  installDom();
-  const ids = structureAtoms(doc, (o.structure ?? 1) - 1);
-  const done: string[] = [];
-  const flagName = o.flag === undefined ? undefined : choice(o.flag, 'flag', ['abs', 'rel', 'rac', 'none', 'absolute', 'relative', 'racemic'], 'none');
-  const groups: StereoGroupArg[] = o.groups === undefined ? [] : list(o.groups, 'groups').map((g, i) => {
-    if (!obj(g)) throw new Error('Each of "groups" is {"type": "abs", "and" or "or", "group": number, "atoms": [atom numbers]}.');
+/** A structure's number ("structure", counting from 1), given as a number or as text. */
+function structureArg(v: unknown): number {
+  if (v === undefined || v === null || v === '') return 1;
+  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) throw new Error(`"structure" must be a whole number from 1, not ${JSON.stringify(v)}.`);
+  return n;
+}
+
+/** The stereo groups asked for: a list, or its JSON text. Each atom once; no atom in two groups. */
+function groupsArg(v: unknown, count: number): StereoGroupArg[] {
+  if (v === undefined || v === null) return [];
+  if (typeof v === 'string') {
+    try { v = JSON.parse(v); } catch { throw new Error('"groups" must be a list (or its JSON text): [{"type": "and", "group": 1, "atoms": [2, 5]}].'); }
+  }
+  const groups = list(v, 'groups').map((g, i): StereoGroupArg => {
+    if (!obj(g)) throw new Error('Each of "groups" is {"type": "abs", "and", "or" or "none", "group": number, "atoms": [atom numbers] or "all"}.');
+    if (g.type === undefined || g.type === '') throw new Error(`groups[${i}] needs "type": abs, and, or, or none.`);
     const type = choice(g.type, `groups[${i}].type`, ['abs', 'and', 'or', 'none'], 'and');
-    const atoms = g.atoms === undefined || g.atoms === 'all' ? 'all' : list(g.atoms, `groups[${i}].atoms`).map((x, j) => Math.round(num(x, `groups[${i}].atoms[${j}]`, 1, ids.length)));
+    let atoms: number[] | 'all' = 'all';
+    if (g.atoms !== undefined && g.atoms !== 'all') {
+      const given = list(g.atoms, `groups[${i}].atoms`);
+      if (!given.length) throw new Error(`groups[${i}].atoms is empty: give atom numbers (from 1 to ${count}), or leave it out for all the structure's stereocenters.`);
+      atoms = [...new Set(given.map((x, j) => num(x, `groups[${i}].atoms[${j}]`, 1, count)))];
+      const odd = atoms.find((n) => !Number.isInteger(n));
+      if (odd !== undefined) throw new Error(`groups[${i}].atoms holds ${odd}: atom numbers are whole numbers.`);
+    }
     return { type, ...(type === 'and' || type === 'or' ? { group: Math.round(optNum(g.group, `groups[${i}].group`, 1, 1, 99)) } : {}), atoms };
   });
+  if (groups.filter((g) => g.atoms === 'all').length && groups.length > 1) throw new Error('A group with all the stereocenters ("atoms" left out or "all") can\'t go with other groups: give each group its atoms.');
+  const owner = new Map<number, number>();
+  groups.forEach((g, i) => {
+    if (g.atoms === 'all') return;
+    for (const n of g.atoms) {
+      const j = owner.get(n);
+      if (j !== undefined) throw new Error(`Atom ${n} is in groups[${j}] and groups[${i}]: an atom is in one stereo group only.`);
+      owner.set(n, i);
+    }
+  });
+  return groups;
+}
+
+const FLAGS = { abs: 'Absolute', absolute: 'Absolute', rel: 'Relative', relative: 'Relative', rac: 'Racemic', racemic: 'Racemic', none: null } as const;
+
+/**
+ * Set a structure's chiral flag (Abs, Rel, Rac, or none) and its enhanced stereo groups, as the
+ * app's Chiral Flag and Stereo Group commands (on the Chemistry menu's Stereo list) do, in one Undo
+ * step. Atom numbers count from 1 in the structure's own order (the file's). Returns what was done.
+ */
+export async function setStereo(doc: Doc, o: { structure?: unknown; flag?: unknown; groups?: unknown }): Promise<string[]> {
+  installDom();
+  const ids = structureAtoms(doc, structureArg(o.structure) - 1);
+  const done: string[] = [];
+  // (an empty flag is never taken as "none": taking a flag off is asked for by name)
+  if (o.flag !== undefined && (typeof o.flag !== 'string' || !o.flag.trim())) throw new Error(`"flag" is abs, rel, rac, or none to take it off; not ${JSON.stringify(o.flag)}.`);
+  const flagName = o.flag === undefined ? undefined : choice(o.flag, 'flag', Object.keys(FLAGS), 'none') as keyof typeof FLAGS;
+  const groups = groupsArg(o.groups, ids.length);
   if (flagName === undefined && !groups.length) throw new Error('Give "flag", "groups", or both.');
-  const centres = groups.length ? new Set(await stereocentres(doc, ids)) : new Set<number>();
+  const flagNow = flagName === undefined ? undefined : FLAGS[flagName];
+  const centres = groups.length || flagNow ? new Set(await stereocentres(doc, ids)) : new Set<number>();
   const changes: { id: number; e: EnhancedStereo | undefined }[] = [];
   for (const g of groups) {
-    const targets = g.atoms === 'all' || g.atoms === undefined ? [...centres] : g.atoms.map((n) => ids[n - 1]);
+    const targets = g.atoms === 'all' ? ids.filter((id) => centres.has(id)) : g.atoms.map((n) => ids[n - 1]);
     if (!targets.length) throw new Error('The structure has no stereocenters to put in a group (draw its wedges, or give @ and @@ in the SMILES).');
-    const notCentre = g.atoms === 'all' ? [] : (g.atoms ?? []).filter((n) => !centres.has(ids[n - 1]) && !doc.atoms.get(ids[n - 1])?.enhStereo);
+    const notCentre = g.atoms === 'all' ? [] : g.atoms.filter((n) => !centres.has(ids[n - 1]) && !doc.atoms.get(ids[n - 1])?.enhStereo);
     if (notCentre.length) done.push(`Note: atom${notCentre.length === 1 ? '' : 's'} ${notCentre.join(', ')} ${notCentre.length === 1 ? 'is' : 'are'} not a stereocenter; set anyway, as asked`);
     const e: EnhancedStereo | undefined = g.type === 'none' ? undefined : g.type === 'abs' ? { type: 'abs' } : { type: g.type, group: g.group ?? 1 };
     for (const id of targets) changes.push({ id, e });
     const nums = targets.map((id) => ids.indexOf(id) + 1).sort((a, b) => a - b);
     done.push(`${g.type === 'none' ? 'Took out of their stereo group' : `Put in ${g.type === 'abs' ? 'abs' : `${g.type === 'and' ? '&' : 'or'}${g.group ?? 1}`}`}: atom${nums.length === 1 ? '' : 's'} ${nums.join(', ')}.`);
   }
+  if (flagNow && !centres.size) done.push(`Note: the structure has no stereocenters, so a ${flagNow} flag says nothing about it; set anyway, as asked`);
   let flagId: number | null = null;
-  const flagNow = flagName === undefined ? undefined : ({ abs: 'Absolute', absolute: 'Absolute', rel: 'Relative', relative: 'Relative', rac: 'Racemic', racemic: 'Racemic', none: null } as const)[flagName as 'abs'];
+  // (the flag's width measured in the fonts the command line's pictures use, as the app measures it with its own)
+  const width = (t: string, size: number) => cliMeasure(t, size, FONT_STACK, '');
   doc.edit(flagName !== undefined && !groups.length ? 'Chiral Flag' : 'Stereo Group', () => {
     for (const c of changes) doc.updateAtom(c.id, { enhStereo: c.e });
     if (flagName !== undefined) {
       const near = structureFlag(doc, ids);
       if (near) doc.removeShape(near.id);
-      if (flagNow) flagId = addChiralFlag(doc, ids, flagNow as ChiralFlag);
+      if (flagNow) flagId = addChiralFlag(doc, ids, flagNow as ChiralFlag, width);
     }
   });
   if (flagName !== undefined) done.push(flagNow ? `Chiral flag set: ${flagNow}${flagId === null ? ' (not placed)' : ''}.` : 'Chiral flag taken off.');
