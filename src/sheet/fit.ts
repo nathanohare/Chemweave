@@ -24,6 +24,8 @@ export interface Fit {
    * Chemistry: order1 and order2 [y₀, k]; arrhenius [A, Ea in J/mol]; eyring [ΔH‡ in J/mol, ΔS‡ in J/(mol·K)]; hammett [c, ρ].
    */
   coef: number[];
+  /** Linear and polynomial: the same polynomial centred and scaled, to work it out from without losing digits (coef is it in x, for the equation). */
+  centred?: Centred;
   /** Arrhenius and Eyring: the temperatures were in °C (273.15 is added to each x). */
   celsius?: boolean;
   r2: number;
@@ -66,6 +68,17 @@ function solve(a: number[][], b: number[]): number[] | null {
 
 /** Polynomial least squares of a degree; `intercept` fixes the value at x = 0. */
 function polyFit(xs: number[], ys: number[], degree: number, intercept?: number): number[] | null {
+  return centredPolyFit(xs, ys, degree, intercept)?.coef ?? null;
+}
+
+/**
+ * A least-squares polynomial: its coefficients in x, and the same polynomial in t = (x − m)/s,
+ * which it is solved in and best worked out from. With x itself (x = 300 to 320, kelvin, say) the
+ * sums of x¹² lose every digit a 6th-order fit needs; centred and scaled to about −1…1 they keep
+ * them (as centring before a polynomial fit is done to keep it well conditioned). A fixed
+ * intercept is kept at x = 0, so then x is scaled only.
+ */
+function centredPolyFit(xs: number[], ys: number[], degree: number, intercept?: number): { coef: number[]; centred: Centred } | null {
   const start = intercept === undefined ? 0 : 1;
   const terms = degree + 1 - start;
   // too few different x values for the terms (every x 0.1, say) has no fit: rounding would
@@ -73,20 +86,39 @@ function polyFit(xs: number[], ys: number[], degree: number, intercept?: number)
   const distinct = new Set(xs.map((x) => Number(x.toPrecision(12))));
   if (intercept !== undefined) distinct.delete(0);
   if (distinct.size < terms) return null;
+  const m = intercept === undefined && xs.length ? xs.reduce((a, x) => a + x, 0) / xs.length : 0;
+  const s = Math.max(...xs.map((x) => Math.abs(x - m))) || 1;
+  const ts = xs.map((x) => (x - m) / s);
   const a = Array.from({ length: terms }, () => new Array<number>(terms).fill(0));
   const b = new Array<number>(terms).fill(0);
-  for (let i = 0; i < xs.length; i++) {
+  for (let i = 0; i < ts.length; i++) {
     const y = ys[i] - (intercept ?? 0);
     for (let j = 0; j < terms; j++) {
-      const pj = Math.pow(xs[i], j + start);
+      const pj = Math.pow(ts[i], j + start);
       b[j] += pj * y;
-      for (let k = 0; k < terms; k++) a[j][k] += pj * Math.pow(xs[i], k + start);
+      for (let k = 0; k < terms; k++) a[j][k] += pj * Math.pow(ts[i], k + start);
     }
   }
   const c = solve(a, b);
   if (!c) return null;
-  return intercept === undefined ? c : [intercept, ...c];
+  const d = intercept === undefined ? c : [intercept, ...c];
+  // in x: Σ dⱼ ((x − m)/s)ʲ = Σ dⱼ s⁻ʲ Σₖ C(j, k) xᵏ (−m)ʲ⁻ᵏ
+  const coef = new Array<number>(d.length).fill(0);
+  for (let j = 0; j < d.length; j++) {
+    let binom = 1;
+    for (let k = 0; k <= j; k++) {
+      coef[k] += d[j] * binom * Math.pow(-m, j - k) / Math.pow(s, j);
+      binom = (binom * (j - k)) / (k + 1);
+    }
+  }
+  return { coef, centred: { m, s, d } };
 }
+
+/** A polynomial in t = (x − m)/s: how a polynomial fit is worked out at a point. */
+export interface Centred { m: number; s: number; d: number[] }
+
+/** A centred polynomial at x (Horner's rule). */
+const centredAt = (c: Centred, x: number) => { const t = (x - c.m) / c.s; let v = 0; for (let j = c.d.length - 1; j >= 0; j--) v = v * t + c.d[j]; return v; };
 
 const polyAt = (c: number[], x: number) => c.reduce((s, ci, i) => s + ci * Math.pow(x, i), 0);
 
@@ -119,11 +151,11 @@ export function fitPoints(kind: FitKind, xs: number[], ys: number[], intercept?:
   if (px.length < degree + 1 - (intercept !== undefined && (kind === 'linear' || kind.startsWith('poly')) ? 1 : 0) || px.length < 2) return null;
   switch (kind) {
     case 'linear': case 'poly2': case 'poly3': case 'poly4': case 'poly5': case 'poly6': {
-      const c = polyFit(px, py, degree, intercept);
-      if (!c) return null;
+      const got = centredPolyFit(px, py, degree, intercept);
+      if (!got) return null;
       // only a line through the origin (intercept 0) takes R² about zero, as LINEST does with no
       // constant; any other fixed intercept takes it about the mean of y
-      return { kind, coef: c, r2: rSquared(py, px.map((x) => polyAt(c, x)), intercept === 0), n: px.length };
+      return { kind, coef: got.coef, centred: got.centred, r2: rSquared(py, px.map((x) => centredAt(got.centred, x)), intercept === 0), n: px.length };
     }
     case 'exp': {
       const ly = py.map(Math.log);
@@ -193,7 +225,7 @@ export function fitAt(f: Fit, x: number): number {
     case 'arrhenius': return t > 0 ? f.coef[0] * Math.exp(-f.coef[1] / (R_GAS * t)) : NaN;
     case 'eyring': return t > 0 ? ((KB * t) / H_PLANCK) * Math.exp(f.coef[1] / R_GAS) * Math.exp(-f.coef[0] / (R_GAS * t)) : NaN;
     case 'hammett': return f.coef[0] + f.coef[1] * x;
-    case 'linear': case 'poly2': case 'poly3': case 'poly4': case 'poly5': case 'poly6': return polyAt(f.coef, x);
+    case 'linear': case 'poly2': case 'poly3': case 'poly4': case 'poly5': case 'poly6': return f.centred ? centredAt(f.centred, x) : polyAt(f.coef, x);
     case 'exp': return f.coef[0] * Math.exp(f.coef[1] * x);
     case 'log': return x > 0 ? f.coef[0] * Math.log(x) + f.coef[1] : NaN;
     case 'power': return x > 0 ? f.coef[0] * Math.pow(x, f.coef[1]) : NaN;
