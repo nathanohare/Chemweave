@@ -35,10 +35,12 @@ export function tidyStyle(s: HighlightStyle): HighlightStyle | undefined {
 
 /** Points turned to go round clockwise on the page (positive area with y down), as arcs do. */
 export function clockwise(pts: Vec[]): Vec[] {
+  // (the area taken from the first point, so points far from the page's origin don't lose it to rounding)
   let a = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i], q = pts[(i + 1) % pts.length];
-    a += p.x * q.y - q.x * p.y;
+  const o = pts[0];
+  for (let i = 1; i + 1 < pts.length; i++) {
+    const p = pts[i], q = pts[i + 1];
+    a += (p.x - o.x) * (q.y - o.y) - (q.x - o.x) * (p.y - o.y);
   }
   return a < 0 ? [...pts].reverse() : pts;
 }

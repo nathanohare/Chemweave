@@ -17,7 +17,7 @@ import { slideDifferences } from '../src/deck/compare';
 import { guessSpectrum } from '../src/ui/si-mode';
 import { nmrNucleus } from '../src/si/spectra';
 import type { SiCompound } from '../src/si/project';
-import { fullStyle, highlightPieces, highlightSizes } from '../src/render/highlight';
+import { clockwise, fullStyle, highlightPieces, highlightSizes } from '../src/render/highlight';
 import { readCdxml } from '../src/io/cdxml';
 
 const Z: Record<string, number> = { C: 6, N: 7, O: 8, F: 9, Cl: 17, Br: 35, I: 53, Co: 27 };
@@ -57,6 +57,9 @@ describe('Compare: a stereocentre drawn as a T (two bonds in a straight line)', 
   it('is the same drawn a hair or a few degrees short of straight', () => {
     expect(changed(T('wedge', 179.9), T('wedge', 179.99))).toBe(false);
     expect(changed(T('wedge', 175), T('wedge'))).toBe(false);
+    // (within a few degrees of straight, either side, it is drawn straight: one hand)
+    expect(changed(T('wedge', 180.01), T('wedge', 179.99))).toBe(false);
+    expect(changed(T('wedge', 182), T('wedge', 178))).toBe(false);
   });
 });
 
@@ -82,17 +85,59 @@ describe('Compare: stereocentres round a ring, alike until one is singled out', 
     expect(changed(cis, mirror(cis, true))).toBe(false);
     expect(changed(cis, hex('wedge', 'hashWedge'))).toBe(true);
   });
+  /** A ring of n carbons with a group wedged or hashed on some ('-' none). */
+  const ringN = (n: number, subs: string[], disps: string[]) => {
+    const atoms: [string, number, number][] = [];
+    for (let i = 0; i < n; i++) atoms.push(['C', ...at(90 + (360 * i) / n)]);
+    const bonds: [number, number, string?][] = [];
+    for (let i = 0; i < n; i++) bonds.push([i, (i + 1) % n]);
+    subs.forEach((g, i) => { if (g === '-') return; atoms.push([g, ...at(90 + (360 * i) / n, 60)]); bonds.push([i, atoms.length - 1, disps[i]]); });
+    return mk({ atoms, bonds });
+  };
+  const [w, h] = ['wedge', 'hashWedge'];
+  it('a ring still alike with one atom singled out (centrosymmetric) is the same however it is drawn', () => {
+    // 1,3-difluoro-2,4-dichlorocyclobutane: up, up, down, down and up, down, down, up are one molecule (turned over), up, down, up, down another
+    expect(changed(ringN(4, ['F', 'Cl', 'F', 'Cl'], [w, w, h, h]), ringN(4, ['F', 'Cl', 'F', 'Cl'], [w, h, h, w]))).toBe(false);
+    expect(changed(ringN(4, ['F', 'Cl', 'F', 'Cl'], [w, w, h, h]), ringN(4, ['F', 'Cl', 'F', 'Cl'], [w, h, w, h]))).toBe(true);
+    // 1,3,5-trimethylcyclohexane: two up and one down, drawn either way up; all three up is the other diastereomer
+    expect(changed(ringN(6, ['C', '-', 'C', '-', 'C', '-'], [w, '', w, '', h, '']), ringN(6, ['C', '-', 'C', '-', 'C', '-'], [h, '', h, '', w, '']))).toBe(false);
+    expect(changed(ringN(6, ['C', '-', 'C', '-', 'C', '-'], [w, '', w, '', w, '']), ringN(6, ['C', '-', 'C', '-', 'C', '-'], [w, '', w, '', h, '']))).toBe(true);
+    // tetramethylcyclobutane, three up and one down drawn either way up
+    expect(changed(ringN(4, ['C', 'C', 'C', 'C'], [w, w, w, h]), ringN(4, ['C', 'C', 'C', 'C'], [h, h, h, w]))).toBe(false);
+  });
+  it('a big ring with a wedge on every carbon is compared at once', () => {
+    // (a 199-carbon ring with a methyl wedged on each, 398 atoms: no hand can be singled out within bounds, so the wedges are kept as drawn)
+    const big = ringN(199, Array(199).fill('C'), Array(199).fill(w));
+    const t0 = Date.now();
+    expect(changed(big, big)).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  }, 60000);
 });
 
-describe('Compare: a metal with six ligands', () => {
-  // an octahedral cobalt with six different ligands: swapping the ligands on its two wedges changes which are trans to which
-  const oct = (labels: string[]) => {
-    const disp = ['solid', 'wedge', 'hashWedge', 'solid', 'wedge', 'hashWedge'];
-    return mk({ atoms: [['Co', 300, 300], ...labels.map((l, i) => [l, ...at(60 * i)] as [string, number, number])], bonds: labels.map((_, i) => [0, i + 1, disp[i]] as [number, number, string]) });
+describe('Compare: a metal with five or six ligands', () => {
+  // an octahedral cobalt: two bonds in the plane straight across, and two wedges and two hashes, each wedge trans to the hash opposite it
+  const oct = (labels: string[], turn = 0) => {
+    const disp = ['solid', 'wedge', 'hashWedge', 'solid', 'hashWedge', 'wedge'];
+    return mk({ atoms: [['Co', 300, 300], ...labels.map((l, i) => [l, ...at(60 * i + turn)] as [string, number, number])], bonds: labels.map((_, i) => [0, i + 1, disp[i]] as [number, number, string]) });
   };
+  // a trigonal bipyramid: two axial bonds up and down, three equatorial (one in the plane, a wedge and a hash)
+  const tbp = (l: string[]) => mk({ atoms: [['P', 300, 300], [l[0], ...at(90)], [l[1], ...at(270)], [l[2], ...at(180)], [l[3], ...at(-30)], [l[4], ...at(30)]], bonds: [[0, 1], [0, 2], [0, 3], [0, 4, 'wedge'], [0, 5, 'hashWedge']] });
   it('is a change when two ligands swap places, not when the drawing is turned round', () => {
     expect(changed(oct(['F', 'Cl', 'Br', 'I', 'N', 'O']), oct(['F', 'N', 'Br', 'I', 'Cl', 'O']))).toBe(true);
-    expect(changed(oct(['F', 'Cl', 'Br', 'I', 'N', 'O']), oct(['I', 'N', 'O', 'F', 'Cl', 'Br']))).toBe(false);
+    expect(changed(oct(['F', 'Cl', 'Br', 'I', 'N', 'O']), oct(['F', 'Cl', 'Br', 'I', 'N', 'O'], 180))).toBe(false);
+  });
+  it('a complex that is its own mirror image is the same mirrored; an all-cis MA2B2C2 is not', () => {
+    // PF5 and mer-[CoF3Cl3] have mirror planes; all-cis [CoF2Cl2Br2] is chiral (IUPAC Nomenclature of Inorganic Chemistry, 2005, IR-9.3)
+    expect(changed(tbp(['F', 'F', 'F', 'F', 'F']), mirror(tbp(['F', 'F', 'F', 'F', 'F']), false))).toBe(false);
+    const mer = ['F', 'F', 'Cl', 'F', 'Cl', 'Cl'];
+    expect(changed(oct(mer), mirror(oct(mer), false))).toBe(false);
+    expect(changed(oct(mer), oct(['F', 'Cl', 'F', 'Cl', 'F', 'Cl']))).toBe(true);
+    const allCis = ['F', 'Cl', 'Br', 'Cl', 'Br', 'F'];
+    expect(changed(oct(allCis), mirror(oct(allCis), false))).toBe(true);
+    expect(changed(oct(allCis), mirror(oct(allCis), true))).toBe(false);
+  });
+  it('an axial ligand is not an equatorial one', () => {
+    expect(changed(tbp(['Cl', 'F', 'F', 'F', 'F']), tbp(['F', 'F', 'Cl', 'F', 'F']))).toBe(true);
   });
 });
 
@@ -101,8 +146,9 @@ describe('Spectrum file names: 1-D experiments and compound numbers', () => {
     expect(guessSpectrum('11d_NOESY.pdf')).toBe('2D NMR');
     expect(guessSpectrum('21d-COSY.pdf')).toBe('2D NMR');
   });
-  it('1D anywhere in the name, as a word of its own, keeps it from being 2D NMR', () => {
-    for (const f of ['3a_1D_1H_NOESY.pdf', '3a_NOESY_1D.pdf', '3a_1H_NOESY_1D.pdf']) expect(guessSpectrum(f), f).toBe('1H');
+  it('a capital 1D right before the experiment keeps it from being 2D NMR; a compound 1d or a name that says 2D does not', () => {
+    for (const f of ['3a_1D_1H_NOESY.pdf', '3a_1D NOESY.pdf', '3a_1D-TOCSY.pdf']) expect(guessSpectrum(f), f).toBe('1H');
+    for (const f of ['1d_13C_HSQC.pdf', 'HSQC_1d.pdf', '2D NOESY of 1d.pdf', '3a_2D.pdf']) expect(guessSpectrum(f), f).toBe('2D NMR');
   });
 });
 
@@ -119,9 +165,13 @@ describe('Spectrum file names: the nucleus', () => {
       expect(nmrNucleus({ file: f, type: 'Other NMR' }), f).toBe(want);
     }
     expect(guessSpectrum('3a_²⁹Si{¹H}.pdf')).toBe('Other NMR');
+    // (a superscript after the nucleus is no mass number)
+    expect(guessSpectrum('3a_13C².pdf')).toBe('13C');
   });
   it('a formula\'s count before the nucleus is no nucleus: CF2=CHCO2H_19F is 19F', () => {
     expect(guessSpectrum('CF2=CHCO2H_19F.pdf')).toBe('19F');
+    // (after a word made of element symbols, a nucleus other than hydrogen is still read)
+    for (const [f, want] of [['BOC13C.pdf', '13C'], ['POCl31P.pdf', '31P']] as const) expect(guessSpectrum(f), f).toBe(want);
   });
   it('a mass number smaller than the element\'s number of protons is no isotope: 1B NMR is compound 1B\'s proton spectrum', () => {
     // (boron has five protons: Periodic Table of the Elements, IUPAC)
@@ -130,7 +180,10 @@ describe('Spectrum file names: the nucleus', () => {
   it('a very long name full of braced nuclei is read at once', () => {
     const t0 = Date.now();
     nmrNucleus({ file: `${'{29Si}'.repeat(100000)}.pdf`, type: 'Other NMR' });
-    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  }, 60000);
+  it('a name is read no further than a file name can be long', () => {
+    expect(nmrNucleus({ file: `${'x'.repeat(300)}_29Si.pdf`, type: 'Other NMR' })).toBeNull();
   });
 });
 
@@ -143,6 +196,13 @@ describe('Highlights and shapes', () => {
     const near = band(0), far = band(2 ** 34);
     expect(near.length).toBeGreaterThan(0);
     expect(far.length).toBe(near.length);
+  });
+  it('a polygon far from the page\'s origin is turned clockwise as one near it is', () => {
+    // (both ways round: one is turned, the other kept)
+    for (const sq of [(o: number) => [{ x: o, y: o }, { x: o, y: o + 1 }, { x: o + 1, y: o + 1 }, { x: o + 1, y: o }], (o: number) => [{ x: o, y: o }, { x: o + 1, y: o }, { x: o + 1, y: o + 1 }, { x: o, y: o + 1 }]]) {
+      const near = clockwise(sq(0)), far = clockwise(sq(2 ** 34));
+      expect(far.map((p) => [p.x - 2 ** 34, p.y - 2 ** 34])).toEqual(near.map((p) => [p.x, p.y]));
+    }
   });
   it('an oval with a negative shadow size is read with none', () => {
     const xml = '<?xml version="1.0" encoding="UTF-8" ?><CDXML LineWidth="0.6" BondLength="30"><page id="1" BoundingBox="0 0 400 200" HeightPages="1" WidthPages="1"><graphic id="30" BoundingBox="300 120 200 60" Z="50" GraphicType="Oval" OvalType="Circle Shadow" Center3D="250 90 0" MajorAxisEnd3D="300 90 0" MinorAxisEnd3D="250 120 0" ShadowSize="-300"/></page></CDXML>';

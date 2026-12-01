@@ -222,7 +222,7 @@ const isLower = (c: string): boolean => c >= 'a' && c <= 'z';
  */
 export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {}): string[] {
   // (superscript mass numbers, ²⁹Si{¹H}, as plain ones; no longer than a file name can be, so text from a project file is read quickly)
-  const stem = name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).slice(0, 255);
+  const stem = name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Za-z])/g, (ds) => [...ds].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('')).slice(0, 255);
   const hits: { at: number; n: string; named: boolean; braced: boolean; weak: boolean }[] = [];
   for (let i = 0; i < stem.length; i++) {
     if (!isDigit(stem[i]) || (i > 0 && isDigit(stem[i - 1]))) continue;
@@ -231,13 +231,14 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
     if (j - i > 3) continue;
     // (the letters before: a separator, a brace, a compound's letter after its number ("3a13C") or a word ("NMR13C"); not an element in a formula)
     const before = i > 0 ? stem[i - 1] : '';
+    // (after a formula's last element, "CHCO2H": its count, never a hydrogen nucleus; after a word, COSY13C or POCl31P, a nucleus)
+    let afterFormula = false;
     if (isLetter(before)) {
       let k = i;
       while (k > 0 && isLetter(stem[k - 1])) k--;
       const run = stem.slice(k, i);
-      // (a word, not the end of a formula written out: "CHCO2H" ends in 2H as a formula's count, not as deuterium)
-      const formula = /^(?:[A-Z][a-z]?)+$/.test(run) && [...run.matchAll(/[A-Z][a-z]?/g)].every((e) => ELEMENT_SYMBOLS.has(e[0]));
-      if (!((run.length >= 3 && !formula) || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
+      afterFormula = /^(?:[A-Z][a-z]?)+$/.test(run) && [...run.matchAll(/[A-Z][a-z]?/g)].every((e) => ELEMENT_SYMBOLS.has(e[0]));
+      if (!(run.length >= 3 || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
     }
     for (const len of [2, 1]) {
       const el = stem.slice(j, j + len);
@@ -254,6 +255,7 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
       // (nor a capital that is an element on its own, as in a formula: "13CO", "29SiO2"; a word's capitals are no formula: "13CDEPT", "13CCDCl3")
       if (isLetter(next) && !isLower(next) && ELEMENT_SYMBOLS.has(next) && !isLetter(rest.charAt(1))) continue;
       const n = listed ?? `${stem.slice(i, j)}${el}`;
+      if (afterFormula && (n === '1H' || n === '2H')) break;
       let weak = false;
       if (!opts.lenient && !named) {
         const hydrogen = n === '1H' || n === '2H';

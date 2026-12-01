@@ -87,7 +87,8 @@ const UP: Record<string, number> = { wedge: 1, hollowWedge: 1, hashWedge: -1 };
  * atom so the centres' hands relative to each other count too: its mirror image, two of its
  * substituents swapped or a diastereomer is a change, and the same molecule turned round, moved,
  * drawn with longer or shorter bonds, flipped over with its wedges turned to hashes, or with its
- * wedge on another bond of the same centre is not.
+ * wedge on another bond of the same centre is not. Centres alike until one atom is singled out (round
+ * a ring) get hands that way; a centre with five or six bonds is told by its cis and trans ligands.
  */
 function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
   const byId = new Map<number, Atom>(c.atoms.map((a) => [a.id, a]));
@@ -113,19 +114,20 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
     const bonds = c.bonds.filter((b) => ids.has(b.a1) && ids.has(b.a2) && byId.has(b.a1) && byId.has(b.a2));
     const around = new Map<number, Bond[]>();
     for (const b of bonds) for (const id of [b.a1, b.a2]) around.set(id, [...(around.get(id) ?? []), b]);
-    // the key, with one atom singled out (`mark`, to tell apart neighbours that are alike, below); `left`: the neighbours still alike
-    // round a wedged centre that got no hand, the atoms of one such kind (null when there are none)
-    const solve = (mark: number | null): { key: string; left: number[] | null } => {
+    // the key, with atoms singled out in turn (`marks`, to tell apart neighbours that are alike, below); `left`: the neighbours still
+    // alike round a wedged centre that got no hand, the atoms of one such kind (null when there are none)
+    const solve = (marks: number[]): { key: string; left: number[] | null } => {
       // each atom starts as what it is; each step adds what it is joined to, and how
-      let sig = new Map<number, string>(frag.map((x) => [x.id, `${x.label ?? `${x.z}${x.charge ? `(${x.charge})` : ''}`}${x.isotope ? `^${x.isotope}` : ''}${x.radical ? `.${x.radical}` : ''}${x.id === mark ? '#' : ''}`]));
+      let sig = new Map<number, string>(frag.map((x) => [x.id, `${x.label ?? `${x.z}${x.charge ? `(${x.charge})` : ''}`}${x.isotope ? `^${x.isotope}` : ''}${x.radical ? `.${x.radical}` : ''}${marks.includes(x.id) ? `#${marks.indexOf(x.id)}` : ''}`]));
       // (a wedge, a hollow wedge and a hash are plain bonds here: which way they point is in the hands worked out below, so the same molecule
       // flipped over with its wedges turned to hashes, or with its wedge put on another bond of the same centre, has the same make-up)
       const stereo = (b: Bond): boolean => UP[b.display] !== undefined;
       const signs = new Map<number, string>();
       const flat = new Set<number>();
+      const poly = new Set<number>();
       // (once the hands are worked out, a wedge or hash from an atom that got none is kept as drawn; a hollow wedge is a wedge)
       let done = false;
-      const plain = (b: Bond): boolean => stereo(b) && (!done || signs.has(b.a1) || flat.has(b.a1));
+      const plain = (b: Bond): boolean => stereo(b) && (!done || signs.has(b.a1) || flat.has(b.a1) || poly.has(b.a1));
       const look = (b: Bond): string => (b.display === 'hollowWedge' ? 'wedge' : b.display);
       const edge = (b: Bond, from: number): string => {
         const other = from === b.a1 ? b.a2 : b.a1;
@@ -153,11 +155,11 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       for (let pass = 0; pass < frag.length; pass++) {
         let found = false;
         for (const x of frag) {
-          if (signs.has(x.id) || flat.has(x.id)) continue;
+          if (signs.has(x.id) || flat.has(x.id) || poly.has(x.id)) continue;
           const ring = around.get(x.id) ?? [];
           if (ring.length < 3 || !ring.some((b) => b.a1 === x.id && stereo(b))) continue;
-          // (five or six bonds, a metal's: no hand as a tetrahedron has one; told by the way round, below)
-          if (ring.length > 4) { flat.add(x.id); continue; }
+          // (five or six bonds, a metal's: told by which ligands are cis and trans, below)
+          if (ring.length > 4) { poly.add(x.id); continue; }
           const up = (b: Bond) => (b.a1 === x.id ? UP[b.display] ?? 0 : 0);
           // the bonds drawn in the plane lean a hair away from the wedges (as they do in three dimensions), so a centre drawn with two of
           // them in a straight line (a T) still has a hand, the one it has drawn a hair short of straight (as the chemistry engine reads it)
@@ -166,15 +168,24 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
             const n = byId.get(b.a1 === x.id ? b.a2 : b.a1)!;
             // (each neighbour one step away: how long a bond is drawn says nothing about the hand)
             const d = Math.hypot(n.x - x.x, n.y - x.y) || 1;
-            return { s: sig.get(n.id)!, v: [(n.x - x.x) / d, (n.y - x.y) / d, up(b) || lean] };
+            return { s: sig.get(n.id)!, v: [(n.x - x.x) / d, (n.y - x.y) / d, up(b) || lean], z: up(b) };
           }).sort((p, q) => (p.s < q.s ? -1 : p.s > q.s ? 1 : 0));
+          // (two bonds in the plane within a few degrees of a straight line are drawn straight: a T, whichever way it is a hair off)
+          for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
+            const p = near[i], q = near[j];
+            if (p.z || q.z || p.v[0] * q.v[0] + p.v[1] * q.v[1] > -Math.cos((2.5 * Math.PI) / 180)) continue;
+            const ux = p.v[0] - q.v[0], uy = p.v[1] - q.v[1], d = Math.hypot(ux, uy);
+            p.v = [ux / d, uy / d, lean];
+            q.v = [-ux / d, -uy / d, lean];
+          }
           // (neighbours that are alike make no hand, yet: either could be told as the other)
           if (near.some((n, k) => k > 0 && n.s === near[k - 1].s)) continue;
           const v = near.map((n) => n.v);
           // three neighbours (a hydrogen not drawn): the volume they make with the centre; four: the one they make with each other
           const [a, b, c] = v.length === 3 ? v : v.slice(1).map((p) => p.map((t, k) => t - v[0][k]));
           const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
-          // (drawn so that no volume shows, a T or a cross: told by the way round instead, below)
+          // (drawn so that no volume shows at all, a wedge and a hash in one straight line through the centre: told by the way round instead,
+          // below; a T has its hand from the lean above)
           if (Math.abs(det) <= 1e-12) { flat.add(x.id); continue; }
           signs.set(x.id, det > 0 ? '+' : '-');
           found = true;
@@ -187,17 +198,45 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       let left: number[] | null = null;
       for (const x of frag) {
         const ring = around.get(x.id) ?? [];
-        if (signs.has(x.id) || flat.has(x.id) || ring.length < 3 || !ring.some((b) => b.a1 === x.id && stereo(b))) continue;
+        if (signs.has(x.id) || flat.has(x.id) || poly.has(x.id) || ring.length < 3 || !ring.some((b) => b.a1 === x.id && stereo(b))) continue;
         const kinds = ring.map((b) => sig.get(b.a1 === x.id ? b.a2 : b.a1)!).sort();
         const alike = kinds.find((k, i) => i > 0 && k === kinds[i - 1]);
         if (alike !== undefined && (left === null || alike < sig.get(left[0])!)) left = frag.filter((y) => sig.get(y.id) === alike).map((y) => y.id);
       }
-      // (still alike with one atom singled out, or too many atoms to single each out: a wedge or hash from such a centre is kept as drawn,
-      // so where they sit still counts)
+      // (while some are still alike, a wedge or hash from such a centre is kept as drawn, so where they sit still counts: the key used
+      // when no more can be singled out)
       done = true;
       if (left) refine();
-      if (mark !== null) left = null;
-      // a centre drawn flat: its neighbours as they go round it, with the wedged and hashed ones marked (a mirror image goes round the other way)
+      // a centre with five or six bonds: which ligands are trans to which (opposite, in three dimensions, a wedge's far end out of the
+      // page), and the turn of each three told apart (a mirror image turns each the other way; an arrangement that is its own mirror
+      // image, MA5 or mer-MA3B3, has no three told apart, so it is the same flipped over)
+      const ligands = (id: number): string => {
+        const x = byId.get(id)!;
+        const ls = (around.get(id) ?? []).map((b) => {
+          const n = byId.get(b.a1 === id ? b.a2 : b.a1)!;
+          const d = Math.hypot(n.x - x.x, n.y - x.y) || 1;
+          const v = [(n.x - x.x) / d, (n.y - x.y) / d, b.a1 === id ? UP[b.display] ?? 0 : 0];
+          const len = Math.hypot(v[0], v[1], v[2]);
+          return { s: sig.get(n.id)!, v: v.map((t) => t / len) };
+        });
+        const out: string[] = [];
+        const dot = (p: number[], q: number[]) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+        // (each ligand told by what it is and what it is trans to, so the three of an all-cis MA2B2C2 are told apart)
+        const tag = ls.map((l, i) => `${l.s}/${ls.filter((m, j) => j !== i && dot(l.v, m.v) < -0.8).map((m) => m.s).sort().join('+')}`);
+        for (let i = 0; i < ls.length; i++) for (let j = i + 1; j < ls.length; j++) {
+          out.push(`${[ls[i].s, ls[j].s].sort().join('-')}${dot(ls[i].v, ls[j].v) < -0.8 ? 't' : 'c'}`);
+          for (let k = j + 1; k < ls.length; k++) {
+            const t = [i, j, k].map((n) => ({ s: tag[n], v: ls[n].v })).sort((p, q) => (p.s < q.s ? -1 : p.s > q.s ? 1 : 0));
+            if (t[0].s === t[1].s || t[1].s === t[2].s) continue;
+            const [a, b, c] = t.map((l) => l.v);
+            const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+            if (Math.abs(det) > 1e-6) out.push(`${t.map((l) => l.s).join('-')}${det > 0 ? '+' : '-'}`);
+          }
+        }
+        return out.sort().join(',');
+      };
+      // a centre drawn with no volume (a wedge and a hash in one line): its neighbours as they go round it, with the wedged and hashed ones
+      // marked (a mirror image goes round the other way)
       const turns = [...flat].map((id) => {
         const x = byId.get(id)!;
         const round = (around.get(id) ?? []).map((b) => {
@@ -208,7 +247,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
         // (the same, flipped over with its wedges turned to hashes, goes round the other way with the marks turned)
         const over = [...round].reverse().map((t) => t.replace(/:([wh])$/, (_, m: string) => (m === 'w' ? ':h' : ':w')));
         return `${sig.get(id)}@${[round, over].flatMap((r) => r.map((_, k) => [...r.slice(k), ...r.slice(0, k)].join(','))).sort()[0]}`;
-      }).sort().join(';');
+      }).concat([...poly].map((id) => `${sig.get(id)}@${ligands(id)}`)).sort().join(';');
       // a double bond's two sides: the substituents on the same side of it (cis) or opposite sides (trans), when each end has substituents that differ
       const geometry = (b: Bond): string => {
         if (b.order !== 2) return '';
@@ -235,9 +274,19 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       return { key: `${atoms}|${joins}${turns ? `|${turns}` : ''}`, left };
     };
     // a wedged centre whose neighbours are alike as far as the drawing tells (round a ring, decalin's and cyclobutane's centres) gets a hand
-    // once one of them is singled out: each of that kind is singled out in turn, and the least key taken, the same whichever was drawn where
-    const first = solve(null);
-    const key = first.left && frag.length <= 400 ? first.left.map((id) => solve(id).key).sort()[0] : first.key;
+    // once one of them is singled out: each of that kind is singled out in turn, and the least key taken, the same whichever was drawn where;
+    // again while some are still alike (a centrosymmetric ring), up to three deep. Kept within bounds (at most 12 of a kind, and 150 keys
+    // in all, the same for every drawing of the molecule): past them, the key with the wedges as drawn
+    const first = solve([]);
+    let tried = 0;
+    const deepest = (marks: number[], r: { key: string; left: number[] | null }): string => {
+      if (!r.left || marks.length >= 3 || r.left.length > 12) return r.key;
+      tried += r.left.length;
+      if (tried > 150) throw new RangeError('too many');
+      return r.left.map((id) => deepest([...marks, id], solve([...marks, id]))).sort()[0];
+    };
+    let key = first.key;
+    if (first.left && frag.length <= 400) { try { key = deepest([], first); } catch { key = first.key; } }
     out.push({ key, x: frag.reduce((s, x) => s + x.x, 0) / frag.length, y: frag.reduce((s, x) => s + x.y, 0) / frag.length });
   }
   return out;
