@@ -955,17 +955,18 @@ export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
     // (a boat's mirror image walks round as itself)
     if (fit.misfit < FITS) { pos = walked(now, fit.pos, step === 'cw' ? 1 : -1, fit.shape); key = fit.shape; }
     else pos = walked('flat', nearestPlaces(doc, vr, 'flat'), step === 'cw' ? 1 : -1);
-  } else if (step === 'flip' && (now === 'chair' || now === 'chair-flip')) {
-    // the other chair, with every axial bond the other way up: the nearest places alone can be
-    // the same conformer again when the chair is drawn turned on the page (by 60° to 105°, say),
-    // so only places that flip it are looked at
-    view = now === 'chair' ? 'chair-flip' : 'chair';
-    const want = -axialFace(shapeOf(now)!, fit.pos, 0);
-    const there = shapeOf(view)!;
-    pos = nearestPlaces(doc, vr, view, (ps) => axialFace(there, ps, 0) === want);
   } else {
     view = step === 'next' ? NEXT[now] : step === 'flip' ? (now === 'chair' ? 'chair-flip' : 'chair') : step;
-    pos = nearestPlaces(doc, vr, view);
+    const isChair = (v: RingView) => v === 'chair' || v === 'chair-flip';
+    if (isChair(now) && isChair(view)) {
+      // from one chair to the other (Ring Flip, Flipped Chair, Tab), every axial bond the other
+      // way up; to the same chair, every one as it is. The nearest places alone can be the wrong
+      // conformer when the chair is drawn turned on the page (by 60° to 105°, say), so only
+      // places that give the right one are looked at.
+      const want = (view === now ? 1 : -1) * axialFace(shapeOf(now)!, fit.pos, 0);
+      const there = shapeOf(view)!;
+      pos = nearestPlaces(doc, vr, view, (ps) => axialFace(there, ps, 0) === want);
+    } else pos = nearestPlaces(doc, vr, view);
   }
   const atoms = vr.ring.map((id) => doc.atoms.get(id)!);
   const centre = { x: atoms.reduce((s, a) => s + a.x, 0) / 6, y: atoms.reduce((s, a) => s + a.y, 0) / 6 };

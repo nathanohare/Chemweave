@@ -58,24 +58,40 @@ describe('Ring Flip of a chair drawn turned on the page', () => {
       return Math.abs(dx * up.y - dy * up.x) < 0.2 * Math.abs(dx * up.x + dy * up.y);
     });
   };
+  /** cis-1,3: one chair has both groups equatorial, the other both axial; drawn as a chair and turned `deg`. */
+  const turnedChair = (deg: number) => {
+    const { doc, ring } = flatRing([[0, 'wedge'], [2, 'wedge']]);
+    step(doc, ring, 'chair');
+    const t = (deg * Math.PI) / 180;
+    doc.edit('Rotate', () => {
+      for (const a of [...doc.atoms.values()]) {
+        const dx = a.x - 200, dy = a.y - 200;
+        doc.updateAtom(a.id, { x: 200 + dx * Math.cos(t) - dy * Math.sin(t), y: 200 + dx * Math.sin(t) + dy * Math.cos(t) });
+      }
+    });
+    expect(viewNow(doc, vrOf(doc, ring)).view, `${deg}°`).toBe('chair');
+    expect(axial(doc, ring, deg), `${deg}°`).toEqual([false, false]);
+    return { doc, ring };
+  };
+  const TURNS = [0, 50, 60, 90, 110, 150, 180, 210, 225, 295, 300, 325];
   it('puts the axial groups equatorial and the equatorial ones axial at any turn', () => {
-    for (const deg of [0, 60, 90, 180, 210, 300]) {
-      // cis-1,3: one chair has both groups equatorial, the other both axial
-      const { doc, ring } = flatRing([[0, 'wedge'], [2, 'wedge']]);
-      step(doc, ring, 'chair');
-      const t = (deg * Math.PI) / 180;
-      doc.edit('Rotate', () => {
-        for (const a of [...doc.atoms.values()]) {
-          const dx = a.x - 200, dy = a.y - 200;
-          doc.updateAtom(a.id, { x: 200 + dx * Math.cos(t) - dy * Math.sin(t), y: 200 + dx * Math.sin(t) + dy * Math.cos(t) });
-        }
-      });
-      expect(viewNow(doc, vrOf(doc, ring)).view, `${deg}°`).toBe('chair');
-      const before = axial(doc, ring, deg);
-      expect(before, `${deg}°`).toEqual([false, false]);
+    for (const deg of TURNS) {
+      const { doc, ring } = turnedChair(deg);
       expect(step(doc, ring, 'flip')).toBe('chair-flip');
       // (the flipped chair is drawn upright)
       expect(axial(doc, ring, 0), `${deg}°`).toEqual([true, true]);
+    }
+  });
+  it('does the same for Flipped Chair and for Tab from a chair, and Chair keeps the conformer', () => {
+    for (const deg of TURNS) {
+      for (const s of ['chair-flip', 'next'] as const) {
+        const { doc, ring } = turnedChair(deg);
+        expect(step(doc, ring, s)).toBe('chair-flip');
+        expect(axial(doc, ring, 0), `${s} at ${deg}°`).toEqual([true, true]);
+      }
+      const { doc, ring } = turnedChair(deg);
+      expect(step(doc, ring, 'chair')).toBe('chair');
+      expect(axial(doc, ring, 0), `chair at ${deg}°`).toEqual([false, false]);
     }
   });
 });
@@ -177,6 +193,18 @@ describe('Clean Up of a variable attachment', () => {
   });
 });
 
+describe('Clean Up of part of a ring with a variable attachment', () => {
+  it('still holds the point at the middle of its atoms when the whole ring is not cleaned up', () => {
+    const { doc, ring, v, cl } = variableAttachment(true, 1.1);
+    const part = new Set([ring[0], ring[1], ring[2], v, cl]);
+    const w = cleanUpWays(doc, part)[0];
+    const at = new Map([...part].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
+    for (const [id, p] of w.moves) at.set(id, p);
+    const a = at.get(ring[0])!, b = at.get(ring[1])!, c = at.get(v)!;
+    expect(Math.hypot(c.x - (a.x + b.x) / 2, c.y - (a.y + b.y) / 2)).toBeLessThan(1e-6);
+  });
+});
+
 describe('a catalytic cycle laid out round a species box larger than the loop', () => {
   it('makes the loop larger rather than putting the other species inside the box', () => {
     const links: NetLink[] = [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 2, to: 0 }];
@@ -219,6 +247,18 @@ describe('Clean Up options', () => {
       for (let i = 0; i < 5; i++) ids.push(doc.addAtom(100 + i * L * 0.866, 100 + (i % 2 ? -L / 2 : 0), i === 0 || i === 4 ? 8 : 6).id);
       for (let i = 0; i < 4; i++) doc.addBond(ids[i], ids[i + 1], 1);
       doc.updateAtom(ids[0], { charge: -1 });
+    });
+    expect(cleanUpOptions(doc, new Set(ids)).map((o) => o.label)).toContain('Flipped left to right');
+  });
+  it('keeps a flip that swaps a radical end with a plain one', () => {
+    // a propyl radical, ·CH2CH2CH3, drawn as a zigzag that looks the same flipped left to right
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ids: number[] = [];
+    doc.bulk(() => {
+      for (let i = 0; i < 3; i++) ids.push(doc.addAtom(100 + i * L * 0.866, 100 + (i % 2 ? -L / 2 : 0)).id);
+      for (let i = 0; i < 2; i++) doc.addBond(ids[i], ids[i + 1], 1);
+      doc.updateAtom(ids[0], { radical: 'doublet' });
     });
     expect(cleanUpOptions(doc, new Set(ids)).map((o) => o.label)).toContain('Flipped left to right');
   });

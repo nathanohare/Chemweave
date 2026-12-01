@@ -134,8 +134,9 @@ function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: C
     const a = doc.atoms.get(id)!;
     // (a variable attachment sits at the middle of its whole ring, as the drawing puts it, not
     // of the atoms it may be on)
+    // (or of its atoms, when the whole ring isn't being cleaned up)
     const ring = a.multi && a.ringOf?.filter((r) => doc.atoms.has(r));
-    const m = ring && ring.length > 2 ? ring : a.multi;
+    const m = ring && ring.length > 2 && ring.every((r) => index.has(r)) ? ring : a.multi;
     if (m?.length && m.every((r) => index.has(r))) centres.push([i, m.map((r) => index.get(r)!)]);
   });
   if (!centres.length) return () => {};
@@ -323,10 +324,13 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
 /** What an option looks like: its atoms and bond middles about its centre, each with what it is. */
 function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
   const c = centroid([...o.pos.values()]);
-  // (an atom's label, charge and mass number too: a flip that swaps two of them is another picture)
+  // (everything drawn on an atom, not only its element: a flip that swaps two labels, charges,
+  // mass numbers, radicals, shown carbons, H-Dots, colors or numbers is another picture)
   const out = [...o.pos].map(([id, p]) => {
     const a = doc.atoms.get(id);
-    return { kind: a ? `a${a.z}|${a.label ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}` : 'a0', p: sub(p, c) };
+    const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
+      a.color ?? '', a.highlight ?? '', a.attach ?? '', a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null]) : 'a0';
+    return { kind, p: sub(p, c) };
   });
   for (const [id, d] of o.displays) {
     const b = doc.bonds.get(id)!;
@@ -1177,10 +1181,13 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
           for (const [f, cost] of tries) {
             const to2 = new Map(side.map((a) => [a, f(pos.get(a)!)]));
             const sc = now.score - before + across(inSide, sideEdges, (a) => to2.get(a)!) + cost;
-            if (sc < bestScore) {
-              bestScore = sc;
-              best = new Map(pos);
-              for (const [a, p] of to2) best.set(a, p);
+            // (a score worked out by difference can be off by rounding, so one near the best so
+            // far, or better, is worked out whole: near-ties then break as they always did)
+            if (sc < bestScore + 1e-6 * L) {
+              const moved = new Map(pos);
+              for (const [a, p] of to2) moved.set(a, p);
+              const whole = crowding(g, moved, ids, labelled, L, ringBonds).score + cost;
+              if (whole < bestScore) { bestScore = whole; best = moved; }
             }
           }
         }
