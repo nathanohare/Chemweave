@@ -13,7 +13,7 @@ import type { MolProps } from '../src/sheet/properties';
 import { Doc, type Contents } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import { addNicknames, isGenericLabel } from '../src/chem/labels';
+import { addNicknames, anyGroupNames, isGenericLabel } from '../src/chem/labels';
 import { labelSmiles } from '../src/chem/expand';
 
 const asked = vi.hoisted(() => ({ answer: null as Record<string, string> | null }));
@@ -34,6 +34,18 @@ describe('a nickname under a name that looks generic', () => {
     // (Ar itself and a Het1 nobody defined are still any group)
     expect(labelSmiles({ label: 'Ar' } as never, 1)).toBeNull();
     expect(isGenericLabel('Het1')).toBe(true);
+  });
+
+  it('a nickname under a name of the generic set (R1, PG) stands for its group too, as the label tokenizer reads it', () => {
+    // a methyl ester under R1 and a methyl carbamate under PG
+    addNicknames({ R1: 'C(=O)OC', PG: 'C(=O)OC' });
+    for (const l of ['R1', 'PG']) {
+      expect(isGenericLabel(l), l).toBe(false);
+      expect(anyGroupNames({ label: l }), l).toEqual([]);
+      expect(labelSmiles({ label: l } as never, 1), l).toBe('C(=O)OC');
+    }
+    // (R2, given no nickname, is still any group)
+    expect(isGenericLabel('R2')).toBe(true);
   });
 });
 
