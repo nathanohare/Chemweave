@@ -166,7 +166,7 @@ function isotopeKey(sym: string, massNumber: number): string {
 }
 
 /** Counts for a formula with isotopes in brackets, e.g. "C5[13C]H6Br". */
-function labeledFormula(text: string): Counts {
+export function labeledFormula(text: string): Counts {
   const counts: Counts = new Map();
   const re = /\[(\d+)([A-Z][a-z]?)\](\d*)/g;
   for (const m of text.matchAll(re)) {

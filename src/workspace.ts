@@ -5,6 +5,7 @@
 // New, Open, Save, Save As, Close and the unsaved-changes questions go through here.
 
 import { startsAsCdxml } from './io/cdxml-sniff';
+import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, keepOnPage, type PageSetup } from './model';
 import { atFirstPage } from './page-grid';
@@ -86,6 +87,8 @@ export interface Tab {
 export type SaveHow = 'saved' | 'autosaved';
 
 export interface WorkspaceHooks {
+  /** A 3-D molfile laid out flat with its stereochemistry kept, by the chemistry engine (src/io/molfile-3d.ts); left out where there is no engine. */
+  flattenMolfile?(molblock: string): Promise<Flattened>;
   /** A canvas in the split screen, beside a document or sheet, was asked for: it gets the keys and menus there. */
   besideKeys?(tab: Tab): void;
   /** Before another tab shows: finish any typing, remember the view. */
@@ -700,7 +703,14 @@ export class Workspace {
         const text = new TextDecoder().decode(bytes);
         const fmt = FOREIGN_EXTENSIONS.includes(ext) || !startsAsCdxml(text) ? chemFormatOf(file, text) : null;
         if (!fmt && ext === 'json') throw new Error('it isn\'t a Ketcher (KET) or ChemDoodle JSON file');
-        if (fmt) ok = this.openForeign(fmt, text, name, ref);
+        if (fmt === 'mol') {
+          // stereo given only by 3-D coordinates is kept: such a structure is laid out flat by the engine
+          // (an SD file opens as a sheet, which does the same for each record: src/io/sheet-files.ts)
+          const hook = this.hooks.flattenMolfile;
+          const flat = hook ? await flattenFile(text, 'mol', hook) : { text, failed: 0 };
+          ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text });
+          if (flat.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
+        } else if (fmt) ok = this.openForeign(fmt, text, name, ref);
         else ({ ok, recovered } = await this.openDrawing(text, name, ref));
       }
       // a damaged file opened anyway is a new drawing: it isn't the file (not in Recent, nothing to write back to)
@@ -740,17 +750,18 @@ export class Workspace {
     return t.deck?.edits === 0 ? t : null;
   }
 
-  /** Another program's chemistry file (molfile, RXN, MRV, KET, CML, ChemDoodle JSON) as a drawing in the style new drawings start with. */
-  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef): boolean {
+  /** Another program's chemistry file (molfile, RXN, MRV, KET, CML, ChemDoodle JSON) as a drawing in the style new drawings start with. `v3000From`: the file as it came, when `text` is a flattened copy of it. */
+  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef, o: { v3000From?: string } = {}): boolean {
     const scene = readScene(fmt, text);
     if (!scene) throw new Error(`it isn't a ${FORMAT_NAMES[fmt]} Chemweave can read`);
     const style = this.hooks.newStyle?.('drawing') ?? new Doc().style;
+    // (a structure the engine laid out from 3-D keeps the file's own "either" bonds and has its chiral flag set)
     const { doc, stats } = sceneToDoc(scene, style, this.hooks.newPage?.() ?? null, { fromFile: true });
     const spare = this.spare();
     const t = this.makeTab('drawing', name, ref);
     t.stash = doc;
     // a V3000 file is saved back as V3000
-    if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(text)) t.v3000 = true;
+    if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(o.v3000From ?? text)) t.v3000 = true;
     // a Ketcher file named .json is saved back as Ketcher, not as ChemDoodle JSON
     if (fmt === 'ket' && extensionOf(name) === 'json') t.ketJson = true;
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);

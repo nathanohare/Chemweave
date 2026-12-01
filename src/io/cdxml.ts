@@ -2,6 +2,7 @@
 // their formatting, arrows, and the common graphics (lines, boxes, circles, brackets,
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
+import { inflateCapped } from './inflate-capped';
 import { labelHydrogens, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
@@ -31,7 +32,6 @@ import { flagOwners, stickFlag } from '../chem/chiral-flag';
 import { kids, descendants, withoutDoctype } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
-import { unzlibSync } from 'fflate';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
@@ -1237,8 +1237,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // corner radius and shadow size are stored in hundredths of the line width
         const lw = num(g, 'LineWidth', st.lineWidth);
         const cr = g.getAttribute('CornerRadius'), ss = g.getAttribute('ShadowSize');
-        if (rect.rounded && cr !== null && Number.isFinite(Number(cr))) rect.radius = (Number(cr) / 100) * lw;
-        if (rect.shadow && ss !== null && Number.isFinite(Number(ss))) rect.shadowSize = (Number(ss) / 100) * lw;
+        // (a negative size in a file is none: a canvas throws on a negative corner radius)
+        if (rect.rounded && cr !== null && Number.isFinite(Number(cr))) rect.radius = Math.max(0, (Number(cr) / 100) * lw);
+        if (rect.shadow && ss !== null && Number.isFinite(Number(ss))) rect.shadowSize = Math.max(0, (Number(ss) / 100) * lw);
         add(rect);
         return;
       }
@@ -2603,7 +2604,8 @@ function pictureOf(el: Element): { src: string; px: { w: number; h: number }; cr
   const unpack = (name: string): Uint8Array | null => {
     const packed = hexBytes(name);
     if (!packed) return null;
-    try { return unzlibSync(packed); } catch { return null; }
+    // capped: a small compressed attribute can unpack to gigabytes on the UI thread
+    return inflateCapped(packed);
   };
   const wmf = hexBytes('WindowsMetafile') ?? unpack('CompressedWindowsMetafile');
   const emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile') ?? (wmf ? emfInWmf(wmf) : null);
