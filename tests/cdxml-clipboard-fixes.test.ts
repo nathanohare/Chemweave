@@ -1,39 +1,17 @@
 // @vitest-environment jsdom
 //
-// Small CDXML, print-record and clipboard fixes (coordinators #297): CDXML with a comment before
-// <CDXML>, ChemDraw text edits on sub/superscript labels, damaged table cells, page tags in a
-// grouped object, a contracted group's label as written, a very large custom page, and the
-// browser paste order for an SVG that carries a drawing.
+// Small CDXML, print-record and clipboard fixes (coordinators #297): damaged table cells, page tags
+// in a grouped object, a contracted group's label as written, a very large custom page, and the
+// browser paste order for an SVG that carries a drawing. (Only modules that existed before the fix
+// are imported, so these run on the code before it; tests/cdxml-sniff.test.ts has the rest.)
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { startsAsCdxml } from '../src/io/cdxml-sniff';
-import { readCdxml, remark, hoistOwnTags, GROUP_TAG } from '../src/io/cdxml';
+import { readCdxml, hoistOwnTags, GROUP_TAG } from '../src/io/cdxml';
 import { macPrintInfo, paperOf } from '../src/io/cdxml-print';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { svgWithDrawing } from '../src/io/picture-drawing';
 import { readWebClipboard, forgetCopy } from '../src/io/clipboard';
 import { Doc } from '../src/model';
-
-describe('telling CDXML text', () => {
-  it('takes a comment or processing instruction before <CDXML>', () => {
-    expect(startsAsCdxml('<?xml version="1.0"?><!-- made elsewhere --><!DOCTYPE CDXML SYSTEM "x.dtd"><CDXML>')).toBe(true);
-    expect(startsAsCdxml('<?xml version="1.0"?>\n<?xml-stylesheet href="a"?>\n<!DOCTYPE CDXML>\n<!-- a -->\n<CDXML BondLength="14.4">')).toBe(true);
-    expect(startsAsCdxml('  <CDXML/>')).toBe(true);
-    expect(startsAsCdxml('<?xml version="1.0"?><svg/>')).toBe(false);
-    expect(startsAsCdxml('<!-- never closed <CDXML>')).toBe(false);
-    expect(startsAsCdxml('<CDXMLX>')).toBe(false);
-  });
-});
-
-describe('a ChemDraw text edit on a label with sub- and superscripts', () => {
-  it('takes the whole mark when the change runs into or out of it', () => {
-    expect(remark('σ_{2s}', 'σ2s', 'π2p')).toBe('π2p');
-    expect(remark('H_{2}O', 'H2O', 'CO')).toBe('CO');
-    // a change inside the mark keeps it, and letters added after it go after it
-    expect(remark('H_{2}O', 'H2O', 'H3O')).toBe('H_{3}O');
-    expect(remark('Li_{2}', 'Li2', 'Li2+')).toBe('Li_{2}+');
-  });
-});
 
 const cdxml = (body: string) => `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${body}</page></CDXML>`;
 
