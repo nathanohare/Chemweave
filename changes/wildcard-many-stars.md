@@ -1,0 +1,1 @@
+Fixed: Spreadsheet: a wildcard with many asterisks (for example `***************x` in COUNTIF, SUMIF, MATCH, VLOOKUP, SEARCH, AutoFilter, Advanced Filter or Find and Replace) no longer freezes the app; it is answered at once and matches the same cells as before, and a pattern with more than 255 runs of asterisks gives #VALUE! or a message instead of an error.

@@ -21,7 +21,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync, openSync, closeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TAG = 'CHEMWEAVE-KWIN-PROBE ';
@@ -348,7 +349,7 @@ async function main(argv) {
   return failed ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   main(process.argv).then((code) => process.exit(code), (e) => {
     console.error(e instanceof Error ? e.message : e);
     process.exit(1);

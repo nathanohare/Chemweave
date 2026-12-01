@@ -88,11 +88,11 @@ export function speakerPng(): string {
  * on it at 0:00. Anything else is given back as it is.
  */
 export function playableUrl(src: string): { url: string; done: () => void } {
-  const m = /^data:([^;,]+)(;base64)?,/.exec(src);
+  const m = /^data:([^;,]+)((?:;[^;,]*)*),/i.exec(src);
   if (!m || typeof URL.createObjectURL !== 'function') return { url: src, done: () => {} };
   try {
     const body = src.slice(m[0].length);
-    const bytes = m[2] ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(body));
+    const bytes = /;\s*base64\s*$/i.test(m[2]) ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(body));
     const url = URL.createObjectURL(new Blob([bytes], { type: m[1] }));
     return { url, done: () => URL.revokeObjectURL(url) };
   } catch {

@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { ico, icns } from './make-app-icons.mjs';
+import { isMain } from './is-main.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'src-tauri', 'icons');
@@ -97,4 +98,4 @@ async function main() {
   console.log('make-file-icons: wrote src-tauri/icons/chemsi.ico, chemsi.icns and chemsi-<size>.png');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (isMain(import.meta.url)) await main();
