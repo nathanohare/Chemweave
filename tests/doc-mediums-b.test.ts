@@ -259,7 +259,7 @@ describe('Document mode', () => {
     expect(f.t.runs.some((r) => r.obj !== undefined)).toBe(false);
   }, 60000);
 
-  it('puts the second table right after the first, not after the next paragraph', async () => {
+  it('puts the second table right after the first and not after the next paragraph', async () => {
     const { docMode } = await import('./doc-mode-harness');
     const { dm, f } = await docMode({ runs: [{ text: 'AAA\nBBB' }], paras: [{}, {}] });
     withClipboard(dm, async () => ({}));
