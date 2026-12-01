@@ -200,6 +200,25 @@ export function metalBondRoom(z: number, own: number, charge = 0, radical = 0): 
   return VALENCES[z] ? implicitHydrogens(z, own, charge, radical) : undefined;
 }
 
+/**
+ * An anion with a lone pair (C⁻, N⁻, O⁻, P⁻, S⁻…) on one single bond to a metal and bonded to a
+ * saturated onium (see `saturatedOnium`) gives the metal that lone pair: an ylide's carbanion,
+ * Pd–CH₂⁻–P⁺Me₃, or an iminophosphorane's N⁻, is an L donor like PR₃ (Miessler, Fischer and Tarr,
+ * Inorganic Chemistry, 5th ed., section 13.3.1, Table 13.1), so the bond to the metal takes none of
+ * its valence and it keeps its hydrogens (CH₂, not CH). An onium with a multiple bond (the N⁺ of an
+ * azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
+ * Shared by Doc.valenceSum, the CML writer and the template icons, so they count hydrogens alike.
+ */
+export function givesPairToMetal(z: number, charge: number, metalOrders: number[], nextToOnium: boolean): boolean {
+  return charge === -1 && PAIR_ANIONS.has(z) && metalOrders.length === 1 && metalOrders[0] === 1 && nextToOnium;
+}
+const PAIR_ANIONS: ReadonlySet<number> = new Set([6, 7, 8, 15, 16, 33, 34]);
+
+/** A saturated onium: N, P or As with four single bonds drawn, or S or Se with three, a + charge, and none to a metal (bonds that count: not dative, ionic or partial). */
+export function saturatedOnium(z: number, charge: number, orders: number[], toMetal: boolean): boolean {
+  return charge === 1 && !toMetal && orders.length === (z === 16 || z === 34 ? 3 : [7, 15, 33].includes(z) ? 4 : -1) && orders.every((o) => o === 1);
+}
+
 /** O, S, Se and Te: in an aromatic ring with no charge they give the ring a lone pair (furan, thiophene), so take no hydrogen. */
 export const AROMATIC_CHALCOGENS: ReadonlySet<number> = new Set([8, 16, 34, 52]);
 

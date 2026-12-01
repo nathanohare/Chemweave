@@ -22,6 +22,10 @@ import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
+import { unitEntry } from './units';
+
+/** Typing that starts as a number (the only kind that can carry a unit). */
+const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
 import { formatValue } from './numfmt';
@@ -841,10 +845,20 @@ export class Sheet {
     }
   }
 
-  /** Type into a cell. The text replaces anything in it (a structure too); formatting stays, and a format suggested by the typing is added. */
+  /**
+   * Type into a cell. The text replaces anything in it (a structure too); formatting stays, and a
+   * format suggested by the typing is added. A number typed with a unit into a cell whose format
+   * has another is converted to the cell's unit, or kept as text when it can't be (unitEntry).
+   */
   setInput(row: number, col: number, input: string): void {
     const old = this.cell(row, col);
     let style = old ? old.style : this.emptyStyle(row, col);
+    // (only typing that starts as a number can carry a unit: anything else skips the format lookup)
+    if (UNIT_START.test(input)) {
+      const unit = unitEntry(input, this.styleAt(row, col)?.numFmt);
+      input = unit.input;
+      if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
+    }
     const text = input.startsWith('=') ? normalizeFormula(input, this.wb.nameCase()) : input;
     const typed = readTyped(text);
     if (typed.format && !this.styleAt(row, col)?.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: typed.format });
@@ -1275,9 +1289,30 @@ export class Sheet {
     this.assign('merges', list);
   }
 
-  /** Merge a block into one cell (keeping the top-left cell's content, as Excel does). Blocks it overlaps are unmerged first. */
+  /**
+   * Merge a block into one cell; blocks it overlaps are unmerged first. The top-left cell keeps its
+   * value; when it is empty, the first value in the block (by rows, then columns) moves there, so a
+   * lone value is never lost. The other cells are emptied but keep their formats.
+   */
   merge(r: Range): void {
     if (r.r1 === r.r2 && r.c1 === r.c2) return;
+    // (a lone apostrophe is an empty cell typed as text: nothing to keep)
+    const held = (k: number) => { const c = this.cells.get(k); return !!((c?.input && c.input !== "'") || c?.structure); };
+    if (!held(keyOf(r.r1, r.c1))) {
+      const first = this.keysIn(r).filter(held).sort((a, b) => rowOf(a) - rowOf(b) || colOf(a) - colOf(b))[0];
+      if (first !== undefined) {
+        // moved as Cut and Paste does (formulas that read it follow), in the top-left cell's own
+        // format, with the value's number format when that one has none (a date stays a date); the
+        // cell it came from keeps its own format
+        const home = this.cells.get(keyOf(r.r1, r.c1))?.style;
+        const own = this.cells.get(first)!.style;
+        const style = own?.numFmt && !home?.numFmt ? { ...home, numFmt: own.numFmt } : home;
+        this.move({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, { row: r.r1, col: r.c1 });
+        const c = this.cells.get(keyOf(r.r1, r.c1));
+        if (c) this.setCell(r.r1, r.c1, { ...c, style });
+        if (own) this.setCell(rowOf(first), colOf(first), { ...this.cells.get(first), style: own });
+      }
+    }
     for (const k of this.keysIn(r)) {
       if (rowOf(k) === r.r1 && colOf(k) === r.c1) continue;
       const c = this.cells.get(k)!;
@@ -1440,10 +1475,17 @@ export class Sheet {
       // text from another program goes into a cell formatted as Text as text (00123, =1+1)
       if (block.foreign && input && !input.startsWith("'") && this.keepsText(row, col)) input = `'${input}`;
       // Paste Values puts in what the formulas showed (worked out when copied)
-      if (what === 'values' && input?.startsWith('=') && block.shown?.[i]?.[j] !== undefined) input = block.shown[i][j];
+      if (what === 'values' && (input === undefined || input.startsWith('=')) && block.shown?.[i]?.[j] !== undefined) input = block.shown[i][j];
       else if (input?.startsWith('=') && block.origin) input = shiftFormula(input, row - (block.origin.row + (block.rowFrom?.[i] ?? i)), col - (block.origin.col + (block.colFrom?.[j] ?? j)));
       // (text from another program has no formatting: the cells keep theirs)
-      const style = what === 'values' || block.foreign ? old?.style : src?.style;
+      let style = what === 'values' || block.foreign ? old?.style : src?.style;
+      // text pasted from another program is typing: a number with another unit than the cell's
+      // is converted or kept as text, as when typed (unitEntry)
+      if (!block.origin && input && UNIT_START.test(input)) {
+        const unit = unitEntry(input, style?.numFmt);
+        input = unit.input;
+        if (unit.numFmt) style = patchStyleWith(style, { numFmt: unit.numFmt });
+      }
       const same = what === 'all' && input === src?.input;
       const runs = same ? runsOf(src) : undefined;
       // a Compound card goes with its name, and a legacy array formula stays one
@@ -1467,9 +1509,10 @@ export class Sheet {
   /**
    * Cut and Paste on this sheet: the block goes to its new place as it is (its formulas aren't
    * moved by the distance, as a copy's are), and formulas anywhere that pointed at its cells point
-   * at them in their new place, as in Excel.
+   * at them in their new place, as in Excel. Cut cells only move whole (there is no Paste Values
+   * or Formatting of cut cells, as in Excel), since their old place is emptied of everything.
    */
-  move(from: Range, at: { row: number; col: number }, what: 'all' | 'values' | 'formats' = 'all'): Range {
+  move(from: Range, at: { row: number; col: number }): Range {
     const dr = at.row - from.r1, dc = at.col - from.c1;
     // a block that would run off the sheet isn't moved at all, as Excel refuses it: emptying it
     // here and placing only what fits would lose the rest (#372)
@@ -1479,7 +1522,7 @@ export class Sheet {
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc);
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: follow(c.input, this.name) } : c)));
     this.wb.rewriteAllFormulas(follow);
-    return this.paste(at, { ...block, origin: null }, what);
+    return this.paste(at, { ...block, origin: null }, 'all');
   }
 
   /**
@@ -1487,8 +1530,8 @@ export class Sheet {
    * place is emptied, and formulas anywhere that pointed at its cells point at them in their new
    * place (with the sheet's name). The block's own formulas keep pointing at the cells they did.
    */
-  moveTo(from: Range, dest: Sheet, at: { row: number; col: number }, what: 'all' | 'values' | 'formats' = 'all'): Range {
-    if (dest === this) return this.move(from, at, what);
+  moveTo(from: Range, dest: Sheet, at: { row: number; col: number }): Range {
+    if (dest === this) return this.move(from, at);
     const dr = at.row - from.r1, dc = at.col - from.c1;
     if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
     const block = this.copy(from);
@@ -1497,7 +1540,7 @@ export class Sheet {
     // (a formula that moves to another sheet names the sheet its other references are on)
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: qualifyRefs(follow(c.input, this.name), this.name) } : c)));
     this.wb.rewriteAllFormulas(follow);
-    return dest.paste(at, { ...block, origin: null }, what);
+    return dest.paste(at, { ...block, origin: null }, 'all');
   }
 
   /**
@@ -1533,7 +1576,9 @@ export class Sheet {
         const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
         const runs = runsOf(c);
         line.push(input || c?.structure || style || c?.link ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}) } : undefined);
-        if (input?.startsWith('=')) { formulas = true; seen.push(valueInput(this.value(row, col))); } else seen.push(undefined);
+        // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
+        // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
+        if (input?.startsWith('=')) { formulas = true; seen.push(valueInput(this.value(row, col))); } else if (ownerCopied && !input) seen.push(valueInput(this.value(row, col))); else seen.push(undefined);
       }
       cells.push(line);
       shown.push(seen);

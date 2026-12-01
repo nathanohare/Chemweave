@@ -239,6 +239,8 @@ class Builder {
   objects: Record<number, DocObject>;
   private next: number;
   private copied = new Map<number, number>();
+  /** The other document's objects that matched one of the base's (the base's kept in their place). */
+  private matched = new Map<number, number>();
 
   constructor(base: DocText, private other: DocText, private refMap: Map<string, string>, private baseDoc: 0 | 1) {
     this.objects = { ...base.objects };
@@ -256,6 +258,22 @@ class Builder {
     }
     if (!run.rev) { const { rev: _r, ...r } = run; run = r; }
     this.cells.push({ ...c, run });
+  }
+
+  /** Cells of the two documents that matched: an object of the other's that matched stands for the base's one. */
+  pair(a: Cell, b: Cell): void {
+    const [o, base] = a.doc === this.baseDoc ? [b, a] : [a, b];
+    if (o.run.obj !== undefined && base.run.obj !== undefined) this.pairIds(o.run.obj, base.run.obj);
+  }
+
+  /** The other's object `oid` matched the base's `bid`, and so did what each holds, in order (a caption in a matched table or text box). */
+  private pairIds(oid: number, bid: number): void {
+    if (this.matched.has(oid)) return;
+    this.matched.set(oid, bid);
+    const a = this.other.objects[oid], b = this.objects[bid];
+    if (!a || !b) return;
+    const ia = innerObjects(a), ib = innerObjects(b);
+    if (ia.length === ib.length) ia.forEach((x, i) => this.pairIds(x, ib[i]));
   }
 
   /** The other document's object `id` as one of the result's (with what it holds). */
@@ -282,6 +300,13 @@ class Builder {
 
   /** The runs and paragraphs: each paragraph takes the settings of the paragraph its end came from. */
   text(docs: [DocText, DocText], lastPara: ParaStyle): { runs: TextRun[]; paras: ParaStyle[] } {
+    // cross-references brought over follow their caption: its copy, or the base's caption it matched
+    for (const [was, nid] of this.copied) {
+      const o = this.objects[nid];
+      if (o?.kind !== 'ref' || this.other.objects[was]?.kind !== 'ref') continue;
+      const to = this.copied.get(o.target) ?? this.matched.get(o.target);
+      this.objects[nid] = { ...o, target: to ?? -1 };
+    }
     const runs = rt.normalizeRuns(this.cells.map((c) => ({ ...c.run, text: c.ch })));
     const paras: ParaStyle[] = [];
     for (const c of this.cells) if (c.ch === '\n' && c.run.obj === undefined) paras.push({ ...(docs[c.doc].paras[c.para] ?? {}) });
@@ -307,7 +332,7 @@ export function compareDocuments(original: DocText, revised: DocText, opts: Comp
   const ins = revText({ kind: 'ins', ...who }), del = revText({ kind: 'del', ...who });
   let i = 0, j = 0;
   for (const op of ops) {
-    if (op === 'eq') { const t = tb[j++]; i++; for (let k = t.start; k < t.end; k++) out.push(cb[k], undefined); }
+    if (op === 'eq') { const t = tb[j++], u = ta[i++]; for (let k = t.start; k < t.end; k++) { out.push(cb[k], undefined); if (ca[u.start + k - t.start]) out.pair(ca[u.start + k - t.start], cb[k]); } }
     else if (op === 'del') { const t = ta[i++]; for (let k = t.start; k < t.end; k++) out.push(ca[k], del); }
     else { const t = tb[j++]; for (let k = t.start; k < t.end; k++) out.push(cb[k], ins); }
   }
@@ -359,6 +384,8 @@ export function combineDocuments(original: DocText, revised: DocText, opts: Comp
   const gaps = (go: Cell[] | null, gr: Cell[] | null) => {
     for (const c of go ?? []) out.push(c, null);
     if (gr && (!go || gapText(gr, keys) !== gapText(go, keys))) for (const c of gr) out.push(c, null);
+    // (the same inserted by both: the revised copy's objects are the original's)
+    else if (gr && go) go.forEach((c, i) => { if (gr[i]) out.pair(c, gr[i]); });
   };
   let i = 0, j = 0;
   for (const op of ops) {
@@ -366,6 +393,7 @@ export function combineDocuments(original: DocText, revised: DocText, opts: Comp
       const t = ta[i++], u = tb[j++];
       for (let k = 0; k < t.end - t.start; k++) {
         const co = so.base[t.start + k], cr = sr.base[u.start + k];
+        if (cr) out.pair(co, cr);
         gaps(so.gaps[t.start + k], sr.gaps[u.start + k]);
         // deleted by either: the original's mark first
         if (isDel(co)) out.push(co, null);
