@@ -462,6 +462,12 @@ export function unzipDocx(bytes: Uint8Array, max = DOCX_MAX_UNPACKED): Record<st
   try { return unzipSync(bytes); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }
 }
 
+/** Why a Word file could not be read, for the person: too large to unpack, or else (`why`) damaged. */
+export function docxProblem(name: string, e: unknown, why: string): string {
+  if (errName(e) === 'TooLarge') return `“${name}” is too large to read (it unpacks to more than ${DOCX_MAX_UNPACKED / 1024 / 1024} MB).`;
+  return `“${name}” could not be opened as a Word document (${errName(e)}). ${why}`;
+}
+
 export function readDocx(name: string, bytes: Uint8Array, progress: Progress = null): Source {
   const src = newSource(name, 'docx');
   let z: Record<string, Uint8Array>;
@@ -472,7 +478,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
     if (!z['word/document.xml']) { const e = new Error('word/document.xml'); e.name = 'KeyError'; throw e; }
     doc = parseXml(dec.decode(z['word/document.xml']));
   } catch (e) {
-    src.error = `“${name}” could not be opened as a Word document (${errName(e)}). It may be damaged; save it again from Word.`;
+    src.error = docxProblem(name, e, 'It may be damaged; save it again from Word.');
     return src;
   }
   const rels = new Map<string, string>();

@@ -43,7 +43,28 @@ describe('a Word file with parts said to be huge', () => {
     expect(() => unzipDocx(z)).toThrow(/too large/);
     expect(unpacked.flat()).toEqual([]);
     expect(DOCX_MAX_UNPACKED).toBe(512 * 1024 * 1024);
-    expect(readDocx('Example.docx', z).error).toMatch(/TooLarge/);
+    // (said as too large to read, not as damaged or locked, which it is not)
+    const said = readDocx('Example.docx', z).error!;
+    expect(said).toMatch(/too large to read/);
+    expect(said).not.toMatch(/damaged|locked/);
+    const { readSiDocx } = await import('../src/si/si-import-read');
+    const imported = readSiDocx('Example.docx', z).error!;
+    expect(imported).toMatch(/too large to read/);
+    expect(imported).not.toMatch(/damaged|locked/);
+    // (and the check for a file Chemweave saved unpacks no more than its app.xml, whatever the rest says)
+    const { savedHere } = await import('../src/si/snapshot-docx');
+    const mine = zipSync({ 'docProps/app.xml': strToU8('<Properties><Application>Chemweave</Application></Properties>'), 'word/media/image1.png': new Uint8Array(100) });
+    unpacked.length = 0;
+    expect(savedHere(mine)).toBe(true);
+    expect(unpacked.flat()).toEqual(['docProps/app.xml']);
+    const big = zipSync({ 'docProps/app.xml': strToU8('<Properties><Application>Chemweave</Application></Properties>'), 'word/media/image1.png': new Uint8Array(100) });
+    const dv2 = new DataView(big.buffer, big.byteOffset, big.byteLength);
+    for (let i = 0; i + 46 < big.length; i++) {
+      if (dv2.getUint32(i, true) !== 0x02014b50) continue;
+      const n = dv2.getUint16(i + 28, true);
+      if (new TextDecoder().decode(big.subarray(i + 46, i + 46 + n)) === 'word/media/image1.png') dv2.setUint32(i + 24, 600 * 1024 * 1024, true);
+    }
+    expect(savedHere(big)).toBe(false);
     // (a small one is read as before)
     expect(Object.keys(unzipDocx(zipSync({ 'word/document.xml': strToU8('<w:document/>') })))).toEqual(['word/document.xml']);
   });
