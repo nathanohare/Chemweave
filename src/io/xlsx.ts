@@ -23,8 +23,8 @@ import { fromDataUrl } from '../render/images';
 import { GRID_NAME, gridOf, gridNameXml, readGridName, restoreSheet, moveFilter, STILL, type Grid } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
-import { keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
-import { normalizeFormula, shiftFormula } from '../sheet/formula';
+import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
+import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { DefinedName, isBuiltInName } from '../sheet/names';
@@ -33,11 +33,12 @@ import { readTyped, isError, CellError, Value } from '../sheet/values';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
 import { PROPERTIES } from '../sheet/properties';
 import { ISOTOPE_FUNCTIONS } from '../sheet/isotopes';
+import { CHEM_FUNCTIONS } from '../sheet/fn-chem';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich-text';
 import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
 import type { Contents } from '../model';
-import type { ExcelStyles, ExcelLook, NamedCellStyle } from '../sheet/workbook';
+import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/workbook';
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
@@ -48,12 +49,12 @@ import { Dashboard, seenTileId } from '../sheet/dashboard';
 import { condFormatsXml, dxfXml, tableXml, readDxfs, readCondFormats, readTable, sameRules, queryHolds } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
 import { seenCondFormatId } from '../sheet/conditional';
-import { TableDef, tableColumnNames, seenTableId } from '../sheet/table-styles';
+import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
 import { dataUrlBytes, bytesDataUrl, seenObjectId } from '../sheet/sheet-objects';
-import { dataTableXml, readDataTable, pivotParts, readPivot, samePivot, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
-import { type DataTable, seenDataTableId } from '../sheet/what-if';
-import { type PivotTable, seenPivotId } from '../sheet/pivot';
+import { dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
+import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-if';
+import { type PivotTable, seenPivotId, newPivotId } from '../sheet/pivot';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
 import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme } from './xlsx-view';
 import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, frozenViewTopLeft, withDxfs } from './xlsx-view';
@@ -175,7 +176,8 @@ export const BUILTIN_FORMATS: Record<number, string> = {
 };
 
 // FIELDVALUE too: Excel has it, but for its own data types, and would find no compound here
-const CHEM_FUNCTION = new RegExp(`\\b(${[...Object.keys(PROPERTIES), ...Object.keys(ISOTOPE_FUNCTIONS), 'HAMMETT', 'FIELDVALUE'].join('|')})\\s*\\(`, 'i');
+// (and the chemistry functions that need no structure: SIGMA)
+const CHEM_FUNCTION = new RegExp(`\\b(${[...Object.keys(PROPERTIES), ...Object.keys(ISOTOPE_FUNCTIONS), ...Object.keys(CHEM_FUNCTIONS), 'HAMMETT', 'FIELDVALUE'].join('|')})\\s*\\(`, 'i');
 // Functions newer than Excel 2007 are written in the file with a prefix (_xlfn.), which Excel
 // needs to know them; reading a file takes the prefix off, so saving puts it back.
 const XLFN = new Set(['AGGREGATE', 'BETA.DIST', 'BETA.INV', 'BINOM.DIST', 'BINOM.INV', 'CEILING.MATH', 'CHISQ.DIST', 'CHISQ.DIST.RT',
@@ -257,6 +259,33 @@ export function usesChemistry(formula: string): boolean {
   return CHEM_FUNCTION.test(formula.replace(/"(?:[^"]|"")*"/g, '""'));
 }
 
+/** The names a formula uses (defined names, and LAMBDA names called as functions), in capitals. */
+function namesUsed(formula: string): string[] {
+  try {
+    return tokenize(formula).flatMap((t) => (t.t === 'name' || t.t === 'fn' ? [String(t.v).toUpperCase()] : []));
+  } catch {
+    // a formula this program can't read (a name with its sheet, Data!Loc): every word outside its
+    // text strings, so a chemistry name in it is still found
+    return (formula.replace(/"(?:[^"]|"")*"/g, '').match(/[A-Za-z_\\][\w.]*/g) ?? []).map((w) => w.toUpperCase());
+  }
+}
+
+/**
+ * A test for formulas that use chemistry, directly or through a defined name (=MolWt with MolWt
+ * standing for =MW(A1)), followed name by name: Excel can't work those out either.
+ */
+export function chemistryTest(book: Workbook): (formula: string) => boolean {
+  const chem = new Set<string>();
+  const names = book.names.map((n) => ({ name: n.name.toUpperCase(), uses: namesUsed(n.formula), direct: usesChemistry(n.formula) }));
+  for (const n of names) if (n.direct) chem.add(n.name);
+  // (each pass adds names that use one found; a chain of names ends within as many passes)
+  for (let changed = chem.size > 0; changed;) {
+    changed = false;
+    for (const n of names) if (!chem.has(n.name) && n.uses.some((u) => chem.has(u))) { chem.add(n.name); changed = true; }
+  }
+  return (formula) => usesChemistry(formula) || (chem.size > 0 && namesUsed(formula).some((u) => chem.has(u)));
+}
+
 // ---------------------------------------------------------------- what only this program reads
 
 /** What a cell held when saved, to tell on opening whether Excel changed it. */
@@ -309,6 +338,8 @@ export interface ModelSheet {
   charts?: Chart[];
   /** A dashboard sheet: Excel was given a stand-in (charts and cells), this is the dashboard itself. */
   dashboard?: Dashboard;
+  /** The stand-in's cells and the values they were saved with, to tell cells added or changed in Excel. */
+  standIn?: [number, Wrote][];
   /** Data tables and PivotTables as this program holds them (with their ids, which charts point at). */
   dataTables?: DataTable[];
   pivots?: PivotTable[];
@@ -697,6 +728,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     return ref;
   };
 
+  const chemFormula = chemistryTest(book);
   for (let si = 0; si < book.sheets.length; si++) {
     const own = book.sheets[si];
     // a dashboard goes to Excel as a stand-in sheet of charts and cells
@@ -710,6 +742,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     // (an Excel chart's own part is in the file already)
     if (s.charts.length && !own.dashboard) ms.charts = s.charts.map(({ file: _file, ...c }) => c);
     if (own.dashboard) ms.dashboard = own.dashboard;
+    const standWrote: [number, Wrote][] | null = standIn ? [] : null;
+    if (standWrote) ms.standIn = standWrote;
     if (s.dataTables.length) ms.dataTables = s.dataTables;
     if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots;
     // a data table's TABLE() formula sits on its first result cell
@@ -836,7 +870,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         const input = s.effectiveInput(r, c);
         if (cell?.structure) entry = { r, c, wrote: null, fix, structure: cell.structure.contents };
         else if (s.defAt(r, c)) entry = { r, c, wrote: null, fix, computed: true };
-        else if (input?.startsWith('=') && usesChemistry(input)) {
+        else if (input?.startsWith('=') && chemFormula(input)) {
           const sp = s.spills.get(k);
           entry = { r, c, wrote: null, fix, formula: input, ...(sp ? { spill: [sp.r2, sp.c2] as [number, number] } : {}) };
         } else if (input?.startsWith('=') && header === undefined) {
@@ -892,6 +926,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
             : `<c r="${ref}"${sAttr} t="s"><v>${strings.index(wrote, chem, wrote === v ? runsOf(cell) : undefined, style)}</v></c>`;
         }
         if (entry) entry.wrote = wrote;
+        if (standWrote) standWrote.push([k, wrote]);
         // (a rich value's cell holds the error Excel shows where it can't show the value)
         if (vm !== undefined && !f && typeof v === 'string' && FILE_ERRORS.includes(v)) body = `<c r="${ref}"${sAttr} t="e"><v>${v}</v></c>`;
         if (body) cells.push(body);
@@ -1042,7 +1077,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         ? Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => {
           const input = s.effectiveInput(R.r2, R.c1 + i);
           if (!input) return null;
-          return input.startsWith('=') ? (usesChemistry(input) ? null : { formula: input }) : s.shownText(R.r2, R.c1 + i);
+          return input.startsWith('=') ? (chemFormula(input) ? null : { formula: input }) : s.shownText(R.r2, R.c1 + i);
         })
         : null;
       const tpath = `xl/tables/table${tableNo}.xml`;
@@ -1696,6 +1731,40 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
 
   // (the hidden sheet saved here to hold long drop-down lists is not one of the workbook's own)
   const allSheetEls = kids(kid(root, 'sheets'), 'sheet');
+  // that sheet's cells, by column: the lists as they are now (edited in Excel, or as saved)
+  const listCells = new Map<number, Map<number, string>>();
+  const listEl = model?.listSheet ? allSheetEls.find((el) => el.getAttribute('name') === model.listSheet) : undefined;
+  const listPath = listEl ? rels.get(rAttr(listEl, 'id') ?? '')?.target : undefined;
+  for (const row of kids(kid(listPath ? pkg.xml(listPath)?.documentElement ?? null : null, 'sheetData'), 'row')) {
+    for (const c of kids(row, 'c')) {
+      const at = parseCellRef(c.getAttribute('r') ?? '');
+      if (!at) continue;
+      const t = c.getAttribute('t'), v = kid(c, 'v')?.textContent ?? '';
+      const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : v;
+      let col = listCells.get(at.col);
+      if (!col) listCells.set(at.col, (col = new Map()));
+      col.set(at.row, text);
+    }
+  }
+  /** A list's items when its source is on that hidden sheet (null for any other source). */
+  const listItems = (value1: string | undefined): string[] | null => {
+    if (!model?.listSheet || !value1?.startsWith('=')) return null;
+    const bang = value1.lastIndexOf('!');
+    const sheetPart = value1.slice(1, bang);
+    const name = sheetPart.startsWith("'") ? sheetPart.slice(1, -1).replace(/''/g, "'") : sheetPart;
+    const R = bang > 0 && name === model.listSheet ? parseRange(value1.slice(bang + 1).replace(/\$/g, '')) : null;
+    if (!R) return null;
+    const out: string[] = [];
+    // (the cells the sheet has, in order, not every cell of the reference: a hostile one may be the whole sheet)
+    for (const c of [...listCells.keys()].filter((c) => c >= R.c1 && c <= R.c2).sort((a, b) => a - b)) {
+      const col = listCells.get(c)!;
+      for (const r of [...col.keys()].filter((r) => r >= R.r1 && r <= R.r2).sort((a, b) => a - b)) {
+        const x = col.get(r)!;
+        if (x !== '') out.push(x);
+      }
+    }
+    return out;
+  };
   const sheetEls = allSheetEls.filter((el) => !model?.listSheet || el.getAttribute('name') !== model.listSheet);
   if (!sheetEls.length) throw new Error('This workbook has no sheets.');
   const names = sheetEls.map((s, i) => s.getAttribute('name') || `Sheet${i + 1}`);
@@ -1742,6 +1811,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   }
 
   const filters: { s: Sheet; f: Filter }[] = [];
+  /** Tables made in Excel: given ids once every saved table's id is known (so none is shared). */
+  const foreignTables: TableDef[] = [];
+  // (PivotTables and data tables made or changed in Excel: their ids too, once every saved one is known)
+  const foreignPivots: PivotTable[] = [];
+  const foreignDataTables: DataTable[] = [];
+  const foreignCharts: Chart[] = [];
+  /** Cells added or changed in Excel on dashboards' stand-ins, by dashboard. */
+  const excelCells: { after: Sheet; cells: [number, Cell][]; changed: number }[] = [];
   const sheetDocs: { name: string; ws: Element | null; sheetId?: number }[] = [];
   let unknownFormulas = 0;
   /** Formulas reading other workbooks ([1]Sheet1!A1): kept for Excel, not worked out here. */
@@ -2032,13 +2109,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const mover = ms.grid ? readGridName(gridName?.textContent, ms.grid) : STILL;
         const sizeCol = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
         const sizeRow = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? s.fittedRows.get(r) ?? DEFAULT_ROW_H);
-        const got = restoreSheet(s, ms, raw, mover, dr ? structurePictures(dr, sizeCol, sizeRow) : new Map(), sameWrote, HIDDEN);
+        // (a cell an array formula fills, other than the formula's own)
+        const inArray = (r: number, c: number) => (arrays.get(Math.floor(r / 16)) ?? []).some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c));
+        const got = restoreSheet(s, ms, raw, mover, dr ? structurePictures(dr, sizeCol, sizeRow) : new Map(), sameWrote, HIDDEN, inArray);
         restored.structures += got.structures;
         restored.changed += got.changed;
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
-          if (i >= 0) filters[i].f = mine;
+          if (i >= 0 && filterAsExcel(mine, filters[i].f)) filters[i].f = mine;
         }
       }
 
@@ -2067,6 +2146,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         }
         const mine = ms?.tables?.find((t) => t.name === got.table.name && sameRange(t.range, got.table.range) && t.range.r2 === got.table.range.r2);
         if (mine) seenTableId(mine.id);
+        else foreignTables.push(got.table);
         tables.push(mine ? { ...got.table, id: mine.id, ...(mine.custom ? { custom: mine.custom } : {}), ...(got.table.style === 'none' && mine.style !== 'none' ? { style: mine.style } : {}) } : got.table);
         const afr = got.autoFilter ? parseRange(got.autoFilter.getAttribute('ref') ?? '') : null;
         if (got.autoFilter && afr) {
@@ -2081,7 +2161,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       // the sheet's one filter, from its tables' (each table has its buttons): ours where we saved it,
       // else one that filters something, else (a file not saved here) the first table's
       if (!filters.some((f) => f.s === s)) {
-        const ours = ms?.filter ? tableFilters.find((x) => sameRange(ms.filter!.range, x.range)) : undefined;
+        const ours = ms?.filter ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions })) : undefined;
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
         if (pick) filters.push({ s, f: ours && ms?.filter ? ms.filter : { range: pick.range, conditions: pick.conditions } });
       }
@@ -2091,6 +2171,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         s.setDataTables(dataTables.map((t) => {
           const mine = ms?.dataTables?.find((x) => sameRange(x.ref, t.ref) && x.ref.r2 === t.ref.r2);
           if (mine) seenDataTableId(mine.id);
+          else foreignDataTables.push(t);
           return mine ?? t;
         }));
       }
@@ -2099,10 +2180,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (r.type !== PIVOT_REL.table) continue;
         const td = pkg.xml(r.target);
         const cacheTarget = [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target;
-        const got = td ? readPivot(td, cacheTarget ? pkg.xml(cacheTarget) : null, s.name) : null;
+        const cacheDoc = cacheTarget ? pkg.xml(cacheTarget) : null;
+        const got = td ? readPivot(td, cacheDoc, s.name) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const mine = ms?.pivots?.find((p) => p.name === got.name);
-        if (mine && samePivot(mine, got)) { seenPivotId(mine.id); pivots.push({ ...mine, last: mine.last ?? got.last }); } else pivots.push(got);
+        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc))) { seenPivotId(mine.id); pivots.push({ ...mine, last: mine.last ?? got.last }); } else { pivots.push(got); foreignPivots.push(got); }
       }
       if (pivots.length) s.setPivots(pivots);
 
@@ -2166,12 +2248,29 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           for (const l of got.lost ?? []) notKept.add(l);
           if (mine && sameChartData(mine, got.chart)) { seenChartId(mine.id); const { alt: _was, placement: _had, ...kept } = mine; charts.push(withFile({ ...kept, at, w: got.chart.w, h: got.chart.h, ...placement, ...alt })); continue; }
           if (got.partial) notKept.add('parts of combined charts');
-          charts.push(withFile({ ...got.chart, ...alt, ...placement }));
+          const made = withFile({ ...got.chart, ...alt, ...placement });
+          charts.push(made);
+          if (!mine) foreignCharts.push(made);
         }
         if (charts.length) s.setCharts(charts);
       }
       // a dashboard: the stand-in Excel was given goes, and the dashboard comes back
       if (ms?.dashboard) {
+        // cells added or changed in Excel (not as the stand-in was saved) go to a sheet of their
+        // own beside it, said on opening, so nothing typed there is lost (files saved before the
+        // stand-in was listed: none told apart)
+        // (the whole sheet as Excel saved it goes there, so formulas typed in Excel find the cells
+        // they read, wherever rows were put in or taken out)
+        if (ms.standIn) {
+          const saved = new Map(ms.standIn);
+          let changed = 0;
+          for (const [k, cell] of s.cells) {
+            if (!cell.input && !cell.structure) continue;
+            const w = saved.get(k);
+            if (w === undefined || cell.input?.startsWith('=') || !sameWrote(raw.get(k) ?? null, w)) changed++;
+          }
+          if (changed) excelCells.push({ after: s, cells: [...s.cells], changed });
+        }
         if (s.lastRow >= 0) s.clear({ r1: 0, c1: 0, r2: Math.max(0, s.lastRow), c2: Math.max(0, s.lastCol) }, 'all');
         s.setCharts([]);
         for (const t of ms.dashboard.tiles) { seenTileId(t.id); if (t.kind === 'chart') seenTileId(t.chart.id); }
@@ -2229,8 +2328,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         for (const [k, n] of notes) s.setNote(rowOf(k), colOf(k), n);
       }
       const dv = readValidations(ws, date1904 ? DAYS_1900_TO_1904 : 0).map((v) => {
-        const typed = v.kind === 'list' ? model?.lists?.find((l) => '=' + l.ref === v.value1) : undefined;
-        return typed ? { ...v, value1: typed.text } : v;
+        const items = v.kind === 'list' ? listItems(v.value1) : null;
+        if (!items) return v;
+        // the list as typed here while the hidden sheet still holds it, else as Excel left it there
+        const typed = model?.lists?.find((l) => '=' + l.ref === v.value1);
+        const same = typed && typed.text.split(',').map((x) => x.trim()).filter((x) => x !== '').join('\u0000') === items.join('\u0000');
+        return { ...v, value1: same ? typed.text : items.join(', ') };
       });
       if (dv.length) s.setValidations(dv);
       const sparks = readSparklines(ws, s.name, colourOf);
@@ -2286,7 +2389,33 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   });
   // a filter goes back as it was: the rows it hid are hidden already
   if (filters.length) book.build(() => { for (const { s, f } of filters) s.restoreFilter(f); });
-  book.active = Math.min(Math.max(0, activeTab), book.sheets.length - 1);
+  for (const t of foreignTables) t.id = newTableId();
+  for (const p of foreignPivots) p.id = newPivotId();
+  for (const t of foreignDataTables) t.id = newDataTableId();
+  for (const c of foreignCharts) c.id = newChartId();
+  // the sheet the file had active (found before sheets are put in below, which would shift it)
+  const activeSheet = book.sheets[Math.min(Math.max(0, activeTab), book.sheets.length - 1)];
+  // cells added or changed in Excel on a dashboard's stand-in: the sheet as Excel saved it, on a
+  // sheet of its own after the dashboard; formulas naming the dashboard's sheet name the new one
+  if (excelCells.length) {
+    book.build(() => {
+      for (const { after, cells, changed } of excelCells) {
+        const taken = new Set(book.sheets.map((x) => x.name.toLowerCase()));
+        let name = '';
+        for (let n = 1; !name || taken.has(name.toLowerCase()); n++) {
+          const tail = n === 1 ? ' (Excel)' : ` (Excel ${n})`;
+          name = after.name.slice(0, 31 - tail.length) + tail;
+        }
+        const sheet = book.addSheet(name, book.sheets.indexOf(after) + 1);
+        for (const [k, cell] of cells) {
+          const input = cell.input?.startsWith('=') ? renameSheetInFormula(cell.input, after.name, name) : cell.input;
+          sheet.setCell(rowOf(k), colOf(k), input === cell.input ? cell : { ...cell, input });
+        }
+        warnings.push(`The dashboard ${after.name} was changed in Excel (${changed} cell${changed > 1 ? 's' : ''} added or changed). A dashboard holds no cells, so the sheet as Excel saved it is on the sheet ${name}, next to it.`);
+      }
+    });
+  }
+  book.active = Math.max(0, book.sheets.indexOf(activeSheet));
   book.excel = richValues ? { ...bookKept, richValues } : bookKept;
   // the people of threaded comments, with the ids the file gave them (and their sign-in names), to write back the same
   const people = personsDoc ? Array.from(personsDoc.getElementsByTagNameNS('*', 'person')).flatMap((p) => {
@@ -2521,6 +2650,31 @@ function unescapeWildcards(t: string): string | null {
     out += ch;
   }
   return out;
+}
+
+/**
+ * Does our own copy of a filter say what Excel's does, as Excel would read ours? Only then is ours
+ * taken (it holds what Excel can't: a substructure, a test Excel's part can't say); a filter
+ * changed in Excel is Excel's.
+ */
+export function filterAsExcel(ours: Filter, excel: Filter): boolean {
+  if (!sameRange(ours.range, excel.range)) return false;
+  const asRead = (f: Filter, own: boolean): string => {
+    const out: string[] = [];
+    for (const [c, cond] of Object.entries(f.conditions).sort(([a], [b]) => Number(a) - Number(b))) {
+      let back: Condition | null = cond;
+      if (own) {
+        const x = filterColumnXml(Number(c) - f.range.c1, cond);
+        const el = x ? new DOMParser().parseFromString(`<f xmlns="${MAIN}">${x}</f>`, 'application/xml').documentElement.firstElementChild : null;
+        back = el ? readFilterColumn(el) : null;
+      }
+      // (a list of items in any order: Excel may write them in its own)
+      if (back && 'allowed' in back && Array.isArray(back.allowed)) back = { ...back, allowed: [...back.allowed].sort() } as Condition;
+      if (back) out.push(`${c}:${JSON.stringify(back)}`);
+    }
+    return out.join('|');
+  };
+  return asRead(ours, true) === asRead(excel, false);
 }
 
 /** A filter column as a condition (null for kinds not read yet: top 10, colours, dates). */
