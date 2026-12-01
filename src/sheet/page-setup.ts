@@ -109,7 +109,14 @@ export function shiftSetup(ps: PageSetup, axis: 'row' | 'col', at: number, count
     if (count > 0) return i + count;
     return i >= at - count ? i + count : null;
   };
+  // (whole columns or rows end on the sheet's last row or column and stay whole, $A:$F as Excel keeps
+  // it; nothing moves past the sheet's end, which would save as a cell no sheet has)
+  const last = axis === 'row' ? MAX_ROWS - 1 : MAX_COLS - 1;
   const span = (lo: number, hi: number): [number, number] | null => {
+    const t = spanOf(lo, hi);
+    return t && hi >= last ? [t[0], last] : t && [Math.min(t[0], last), Math.min(t[1], last)];
+  };
+  const spanOf = (lo: number, hi: number): [number, number] | null => {
     if (count > 0) return [lo >= at ? lo + count : lo, hi >= at ? hi + count : hi];
     const n = -count, end = at + n - 1;
     if (lo > end) return [lo - n, hi - n];

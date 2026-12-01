@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, XlsxPictures } from '../src/io/xlsx';
-import { paginate, PageSetup, headerRuns, readHeaderFooter, headerFooterText, codesToWords, wordsToCodes, withSetup, toggleBreak } from '../src/sheet/page-setup';
+import { paginate, shiftSetup, PageSetup, headerRuns, readHeaderFooter, headerFooterText, codesToWords, wordsToCodes, withSetup, toggleBreak } from '../src/sheet/page-setup';
 import { SheetObject, shapePath, newObjectId } from '../src/sheet/sheet-objects';
 import { readBlock, drawingColour } from '../src/io/xlsx-print';
 
@@ -34,6 +34,13 @@ describe('pagination', () => {
     expect(Math.max(...cols.pages.map((p) => p.rows[1]))).toBe(99);
     const rows = paginate({ printArea: [{ r1: 2, c1: 0, r2: 4, c2: 16383 }] }, sizes(), used);
     expect(Math.max(...rows.pages.map((p) => p.cols[1]))).toBe(19);
+    // whole columns stay whole when rows are deleted or inserted, and never run past the sheet's end
+    for (const count of [-1, 3]) {
+      const moved = shiftSetup({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, 'row', 2, count);
+      expect(moved.printArea).toEqual([{ r1: 0, c1: 0, r2: 1048575, c2: 5 }]);
+      expect(paginate(moved, sizes(), used).pages.length).toBe(block.pages.length);
+    }
+    expect(shiftSetup({ printArea: [{ r1: 2, c1: 0, r2: 4, c2: 16383 }] }, 'col', 1, -2).printArea).toEqual([{ r1: 2, c1: 0, r2: 4, c2: 16383 }]);
     // nothing in use: the area's first row or column only
     expect(paginate({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, sizes(), null).pages.length).toBe(1);
   });
