@@ -153,6 +153,9 @@ export const builtInNicknames = (): [string, string][] => [...BUILT_IN].map((n) 
 /** Whether two spellings read as the same group (sameReading), kept as worked out. */
 const SAME_READING = new Map<string, boolean>();
 
+/** Counts each change to the nicknames, so what is worked out from them and kept can be told stale. */
+export let nicknameVersion = 0;
+
 /**
  * Add nicknames of the person's own (or ones a drawing brings with it): name → SMILES, the
  * first atom being where it joins. Built-in names are left as they are. Returns the names added.
@@ -165,7 +168,7 @@ export function addNicknames(more: Record<string, string>): string[] {
     nickCache.delete(name);
     added.push(name);
   }
-  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); SAME_READING.clear(); }
+  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); SAME_READING.clear(); nicknameVersion++; }
   return added;
 }
 
@@ -177,6 +180,7 @@ export function removeNickname(name: string): void {
   NICK_NAMES = nickNames();
   graphCache.clear();
   SAME_READING.clear();
+  nicknameVersion++;
 }
 
 export interface Token {

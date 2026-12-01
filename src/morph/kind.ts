@@ -4,7 +4,7 @@
 // phenyl would pair with a Boc group or with any carbon of the skeleton, and an ¹⁸O with a plain O.
 
 import { ELEMENT_WITH_H, type Atom } from '../model';
-import { tokenize, atomLabelGraph, isGenericLabel, type MiniGraph } from '../chem/labels';
+import { tokenize, atomLabelGraph, isGenericLabel, nicknameVersion, type MiniGraph } from '../chem/labels';
 import { SYMBOLS, elementNumber } from '../chem/elements';
 
 /** Labels that stand for any group (R, R1, R', Ar, X, Het, Alk, Nu…), not for an atom. */
@@ -59,7 +59,8 @@ const KINDS = new Map<string, AtomKind>();
 
 /** What an atom is, for pairing (see AtomKind). */
 export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }): AtomKind {
-  const id = `${a.z}|${a.isotope || 0}|${a.label ?? ''}|${a.group ?? ''}`;
+  // (with the nicknames' version: a label read by a nickname is read again once the nicknames change)
+  const id = `${nicknameVersion}|${a.z}|${a.isotope || 0}|${a.label ?? ''}|${a.group ?? ''}`;
   let k = KINDS.get(id);
   if (!k) {
     k = kindNow(a);

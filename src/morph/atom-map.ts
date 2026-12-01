@@ -161,9 +161,12 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
    */
   const through = (x: AtomKind | undefined, y: AtomKind | undefined) => {
     if (!x || !y || x.key === y.key) return false;
-    // (two labels written with that atom and more than carbon and hydrogen, CO2Me and CO2H; not C6H5 and C2H5, other groups)
-    // (or two labels for one skeleton, Ph and Cy as a ring is hydrogenated, Ph3P and PPh3)
-    if (x.attach && y.attach) return (!!x.main && !!y.main && x.attach === y.attach) || (!!x.skeleton && x.skeleton === y.skeleton);
+    // (two labels for one skeleton, Ph and Cy as a ring is hydrogenated, Ph3P and PPh3; or two written with that atom when one has
+    // more than carbon and hydrogen, CO2Me and CO2H, C6H5 and C6H4NO2, CH2CH3 and CH2CH2Br; never two hydrocarbons, C6H5 and C2H5)
+    if (x.attach && y.attach) {
+      if (x.skeleton && x.skeleton === y.skeleton) return true;
+      return x.attach === y.attach && !!x.written && !!y.written && (!!x.main || !!y.main);
+    }
     return x.attach ? x.attach === y.key : !!y.attach && y.attach === x.key;
   };
 
