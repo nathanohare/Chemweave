@@ -55,6 +55,11 @@ describe('Find', () => {
     expect(findAll(text, 'CH2Cl2')).toEqual([[10, 16]]);
     expect(findAll(text, 'CH₂Cl₂')).toEqual([[10, 16]]);
   });
+  it('does not take a superscript character for the plain digit (2 is not in m², nor 10 in 10⁻³)', () => {
+    expect(findAll('An area of 5 m² and 10⁻³ M.', '2')).toEqual([]);
+    expect(findAll('An area of 5 m² and 10⁻³ M.', '-3')).toEqual([]);
+    expect(findAll('Area 2 m², Cl₂ and 2.', '2').map(([a]) => a)).toEqual([5, 13, 19]);
+  });
 });
 
 describe('Sort', () => {
