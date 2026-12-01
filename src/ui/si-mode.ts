@@ -7576,6 +7576,21 @@ function shortRef(r: Json): string {
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
 }
 
+/** Whether a file name names a nucleus other than the common ones (29Si, 77Se), standing alone (not inside a longer number or word). */
+function otherNucleusIn(name: string): boolean {
+  const low = name.toLowerCase();
+  for (const n of NUCLEI) {
+    if (['1H', '13C', '19F', '31P', '11B', '2H'].includes(n)) continue;
+    const want = n.toLowerCase();
+    for (let i = low.indexOf(want); i >= 0; i = low.indexOf(want, i + 1)) {
+      const before = i > 0 ? low[i - 1] : '';
+      const after = low[i + want.length] ?? '';
+      if (!/[0-9]/.test(before) && !/[0-9a-z]/.test(after)) return true;
+    }
+  }
+  return false;
+}
+
 /** "2b_13C.pdf" is a ¹³C NMR spectrum; "2h_IR.pdf" an IR one (2h a compound's number). */
 export function guessSpectrum(name: string): string {
   if (/hplc|sfc/i.test(name)) return 'HPLC/SFC';
@@ -7585,7 +7600,7 @@ export function guessSpectrum(name: string): string {
   const m = /(?:^|[^0-9])(1H|13C|19F|31P|11B)(?:[^0-9]|$)/i.exec(name);
   if (m) return m[1].toUpperCase();
   // (another nucleus, 29Si or 77Se: an NMR spectrum of its own kind, not a proton one)
-  if (new RegExp(`(?:^|[^0-9])(?:${NUCLEI.filter((n) => !['1H', '13C', '19F', '31P', '11B', '2H'].includes(n)).join('|')})(?:[^0-9a-z]|$)`, 'i').test(name)) return 'Other NMR';
+  if (otherNucleusIn(name)) return 'Other NMR';
   return '1H';
 }
 
