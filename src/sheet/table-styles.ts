@@ -187,6 +187,10 @@ let nextTableId = 1;
 export function seenTableId(id: number): void {
   if (id >= nextTableId) nextTableId = id + 1;
 }
+/** An id no table has yet (for one read from a file). */
+export function newTableId(): number {
+  return nextTableId++;
+}
 
 /** A new table over a range. */
 export function newTable(range: Range, existing: TableDef[], style = DEFAULT_TABLE_STYLE, header = true): TableDef {

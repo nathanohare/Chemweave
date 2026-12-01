@@ -3,6 +3,7 @@
 // and describe what is in one. The app's own readers, writers and renderer do the work, so a file
 // made here is the same as one saved from the app.
 
+import { sdTitle } from '../io/sd-text';
 import { Doc } from '../model';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
@@ -326,7 +327,7 @@ export function sdFile(drawings: Drawing[]): Written {
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {
       // (the record's first line is its name: BIOVIA CTfile Formats, molfile header block)
-      const name = partName(d, i, recs.length).replace(/[\r\n]/g, ' ').slice(0, 80);
+      const name = sdTitle(partName(d, i, recs.length));
       // (a function, so a $ in the name is not a pattern for replace)
       const named = r.replace(/^[^\n]*/, () => name);
       text += named + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
