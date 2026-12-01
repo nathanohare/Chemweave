@@ -10,7 +10,11 @@
 // - Eyring:       ln(k/T) = ln(kB/h) + ΔS‡/R − ΔH‡/(R·T)
 // - Hammett:      log(kX/kH) = ρ·σ (+ c)          (against the substituent constant σ)
 
-export type FitKind = 'linear' | 'poly2' | 'poly3' | 'exp' | 'log' | 'power' | ChemFitKind;
+export type FitKind = 'linear' | PolyKind | 'exp' | 'log' | 'power' | ChemFitKind;
+/** Polynomials of order 2 to 6 (Excel's range for a polynomial trendline). */
+export type PolyKind = 'poly2' | 'poly3' | 'poly4' | 'poly5' | 'poly6';
+/** A polynomial fit's order (1 for a straight line), or 0 for another kind. */
+export const polyOrder = (k: FitKind): number => (k === 'linear' ? 1 : /^poly[2-6]$/.test(k) ? Number(k.slice(4)) : 0);
 export type ChemFitKind = 'order1' | 'order2' | 'arrhenius' | 'eyring' | 'hammett';
 
 export interface Fit {
@@ -28,7 +32,7 @@ export interface Fit {
 }
 
 export const FIT_NAMES: Record<FitKind, string> = {
-  linear: 'Linear', poly2: 'Polynomial (x²)', poly3: 'Polynomial (x³)', exp: 'Exponential', log: 'Logarithmic', power: 'Power',
+  linear: 'Linear', poly2: 'Polynomial (x²)', poly3: 'Polynomial (x³)', poly4: 'Polynomial (x⁴)', poly5: 'Polynomial (x⁵)', poly6: 'Polynomial (x⁶)', exp: 'Exponential', log: 'Logarithmic', power: 'Power',
   order1: 'First-Order Decay', order2: 'Second-Order Decay', arrhenius: 'Arrhenius (k Against T)', eyring: 'Eyring (k Against T)', hammett: 'Hammett (Against σ)',
 };
 
@@ -111,10 +115,10 @@ export function fitPoints(kind: FitKind, xs: number[], ys: number[], intercept?:
     px.push(x); py.push(y);
   }
   if (isChemFit(kind)) return chemFit(kind, px, py, intercept, celsius);
-  const degree = kind === 'poly2' ? 2 : kind === 'poly3' ? 3 : 1;
+  const degree = polyOrder(kind) || 1;
   if (px.length < degree + 1 - (intercept !== undefined && (kind === 'linear' || kind.startsWith('poly')) ? 1 : 0) || px.length < 2) return null;
   switch (kind) {
-    case 'linear': case 'poly2': case 'poly3': {
+    case 'linear': case 'poly2': case 'poly3': case 'poly4': case 'poly5': case 'poly6': {
       const c = polyFit(px, py, degree, intercept);
       if (!c) return null;
       // only a line through the origin (intercept 0) takes R² about zero, as LINEST does with no
@@ -189,7 +193,7 @@ export function fitAt(f: Fit, x: number): number {
     case 'arrhenius': return t > 0 ? f.coef[0] * Math.exp(-f.coef[1] / (R_GAS * t)) : NaN;
     case 'eyring': return t > 0 ? ((KB * t) / H_PLANCK) * Math.exp(f.coef[1] / R_GAS) * Math.exp(-f.coef[0] / (R_GAS * t)) : NaN;
     case 'hammett': return f.coef[0] + f.coef[1] * x;
-    case 'linear': case 'poly2': case 'poly3': return polyAt(f.coef, x);
+    case 'linear': case 'poly2': case 'poly3': case 'poly4': case 'poly5': case 'poly6': return polyAt(f.coef, x);
     case 'exp': return f.coef[0] * Math.exp(f.coef[1] * x);
     case 'log': return x > 0 ? f.coef[0] * Math.log(x) + f.coef[1] : NaN;
     case 'power': return x > 0 ? f.coef[0] * Math.pow(x, f.coef[1]) : NaN;
@@ -212,13 +216,13 @@ export function fitEquation(f: Fit, digits = 4): string {
   const n = (v: number) => fitNumber(v, digits);
   const signed = (v: number) => (v < 0 ? ` − ${n(-v)}` : ` + ${n(v)}`);
   switch (f.kind) {
-    case 'linear': case 'poly2': case 'poly3': {
+    case 'linear': case 'poly2': case 'poly3': case 'poly4': case 'poly5': case 'poly6': {
       const parts: string[] = [];
       for (let i = f.coef.length - 1; i >= 0; i--) {
         const c = f.coef[i];
         // a zero term is left out (y = 2x for a line through the origin), but a lone zero stays
         if (c === 0 && (i > 0 || parts.length)) continue;
-        const term = i === 0 ? '' : i === 1 ? 'x' : `x${i === 2 ? '²' : '³'}`;
+        const term = i === 0 ? '' : i === 1 ? 'x' : `x${'⁰¹²³⁴⁵⁶'[i]}`;
         if (!parts.length) parts.push(`${n(c)}${term}`);
         else parts.push(`${signed(c)}${term}`);
       }

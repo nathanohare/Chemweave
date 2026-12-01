@@ -268,6 +268,9 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
 
 /** Do two PivotTables (ours as saved, and one read from Excel's parts) say the same thing? */
 export function samePivot(a: PivotTable, b: PivotTable): boolean {
-  const key = (p: PivotTable) => JSON.stringify([p.name, p.at, p.rows, p.cols, p.filters, p.values.map((v) => [v.field, v.fn, v.showAs ?? 'normal'])]);
+  // (its source as written either way: = and $ signs and case aside; the items hidden in each field, in any order)
+  const source = (p: PivotTable) => p.source.replace(/^=/, '').replace(/\$/g, '').toUpperCase();
+  const hidden = (p: PivotTable) => Object.keys(p.hidden).filter((f) => p.hidden[f]?.length).sort().map((f) => [f, [...p.hidden[f]].sort()]);
+  const key = (p: PivotTable) => JSON.stringify([p.name, p.at, source(p), p.rows, p.cols, p.filters, p.values.map((v) => [v.field, v.fn, v.showAs ?? 'normal']), hidden(p)]);
   return key(a) === key(b);
 }

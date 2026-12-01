@@ -206,7 +206,11 @@ export function restoreSheet(
   // where each cell is now: first where the grid says it is (or under its picture), then by its value
   const at = new Map<number, { r: number; c: number }>();
   const claimed = new Set<number>();
-  const holds = (i: number, r: number, c: number) => !claimed.has(keyOf(r, c)) && same(raw.get(keyOf(r, c)) ?? null, ms.cells[i].wrote);
+  // (a structure, property value or chemistry formula was saved as its value: a cell holding a
+  // formula now was given one in Excel, and is that formula, even with the same value)
+  const savedAsValue = (i: number) => !!(ms.cells[i].structure || ms.cells[i].computed || ms.cells[i].formula);
+  const holds = (i: number, r: number, c: number) => !claimed.has(keyOf(r, c)) && same(raw.get(keyOf(r, c)) ?? null, ms.cells[i].wrote)
+    && !(savedAsValue(i) && !!s.cell(r, c)?.input?.startsWith('='));
   const claim = (i: number, r: number, c: number) => { at.set(i, { r, c }); claimed.add(keyOf(r, c)); };
   ms.cells.forEach((x, i) => {
     const r = m.row(x.r), c = m.col(x.c);
