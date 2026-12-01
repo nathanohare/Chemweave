@@ -453,7 +453,7 @@ class Reader {
       if (hf && (hf.header || hf.footer || hf.date || !hf.pageNumbers)) this.masterOut.notesHF = hf;
     }
     this.slidePaths = slidePaths;
-    let slides = slidePaths.map((p) => this.slide(p));
+    let slides = slidePaths.map((p) => this.withSlidesTheme(p, () => this.slide(p)));
     this.unusedLayouts();
     this.finishArt();
     // canvas slides saved as a slide for each keyframe, together again
@@ -476,9 +476,16 @@ class Reader {
     if (sections) summaryEnds(slides, sections);
     // Set Up Show, and custom shows
     const props = this.r.relOfType(main, REL.presProps);
-    const show = readShowPr(props ? this.r.xml(props)?.documentElement ?? null : null);
-    const customShows = readCustShows(root, (rid) => { const t = rels.get(rid)?.target; return t ? place(slidePaths.indexOf(t)) : -1; }, (el) => rAttr(el, 'id'))
-      .map((c) => ({ ...c, slides: c.slides.filter((x, k, all) => all.indexOf(x) === k) }));
+    let show = readShowPr(props ? this.r.xml(props)?.documentElement ?? null : null);
+    // (From/To count the file's slides: a canvas's keyframe slides are one slide here; coordinators #232)
+    if (show && joined.joined && (show.from !== undefined || show.to !== undefined)) {
+      const last = slidePaths.length;
+      const at = (v: number) => place(Math.min(last, Math.max(1, v)) - 1) + 1;
+      show = { ...show, ...(show.from !== undefined ? { from: at(show.from) } : {}), ...(show.to !== undefined ? { to: at(show.to) } : {}) };
+    }
+    // (a canvas's keyframe slides, one after another, are its one slide; a slide the show plays twice stays twice)
+    const customShows = readCustShows(root, (rid) => { const t = rels.get(rid)?.target; return t ? slidePaths.indexOf(t) : -1; }, (el) => rAttr(el, 'id'))
+      .map((c) => ({ ...c, slides: c.slides.filter((x, k, all) => !(k > 0 && x !== all[k - 1] && place(x) === place(all[k - 1]))).map(place) }));
     const vp = this.r.relOfType(main, REL.viewProps);
     let view = readViewProps(vp ? this.r.xml(vp)?.documentElement : null);
     // PowerPoint 2013 and later keep the guides in presentation.xml (moved there, they are only there)
@@ -503,23 +510,71 @@ class Reader {
   }
 
   private readTheme(): void {
-    const map = kid(this.master.doc.documentElement, 'clrMap');
-    if (map) for (const a of Array.from(map.attributes)) this.clrMap[a.name] = a.value;
+    const t = this.themeOf(this.master.path);
+    this.clrMap = { ...this.clrMap, ...t.clrMap };
     this.masterClrMap = { ...this.clrMap };
-    const themePath = this.r.relOfType(this.master.path, REL.theme);
+    this.theme = t.theme;
+    this.themeFills = t.fills;
+    this.themePath = t.path;
+  }
+
+  /** Each master's theme and color map, read once (a deck can have several masters, each with its own theme). */
+  private themes = new Map<string, { theme: Theme; fills: Element | null; path: string | null; clrMap: Record<string, string> }>();
+
+  private themeOf(masterPath: string): { theme: Theme; fills: Element | null; path: string | null; clrMap: Record<string, string> } {
+    const had = this.themes.get(masterPath);
+    if (had) return had;
+    const clrMap: Record<string, string> = {};
+    const map = kid(this.part(masterPath)?.doc.documentElement ?? null, 'clrMap');
+    if (map) for (const a of Array.from(map.attributes)) clrMap[a.name] = a.value;
+    const themePath = this.r.relOfType(masterPath, REL.theme);
     const th = themePath ? this.r.xml(themePath) : null;
     const el = kid(th?.documentElement, 'themeElements');
+    const theme: Theme = { colors: {}, major: 'Arial', minor: 'Arial' };
     for (const c of kids(kid(el, 'clrScheme'))) {
       const v = kids(c)[0];
       if (!v) continue;
-      this.theme.colors[c.localName] = v.localName === 'sysClr' ? v.getAttribute('lastClr') ?? '000000' : v.getAttribute('val') ?? '000000';
+      theme.colors[c.localName] = v.localName === 'sysClr' ? v.getAttribute('lastClr') ?? '000000' : v.getAttribute('val') ?? '000000';
     }
-    this.themeFills = kid(el, 'fmtScheme');
-    this.themePath = themePath;
     const fonts = kid(el, 'fontScheme');
-    this.theme.major = kid(fonts, 'majorFont', 'latin')?.getAttribute('typeface') || 'Arial';
-    this.theme.minor = kid(fonts, 'minorFont', 'latin')?.getAttribute('typeface') || 'Arial';
+    theme.major = kid(fonts, 'majorFont', 'latin')?.getAttribute('typeface') || 'Arial';
+    theme.minor = kid(fonts, 'minorFont', 'latin')?.getAttribute('typeface') || 'Arial';
+    const out = { theme, fills: kid(el, 'fmtScheme'), path: themePath, clrMap };
+    this.themes.set(masterPath, out);
+    return out;
   }
+
+  /**
+   * Read a slide with the theme and color map of its layout's master: a slide on a second
+   * master's layout shows that master's theme colors and fonts, not the first master's
+   * (coordinators #234). The deck's own master and theme are back once it is read.
+   */
+  private withSlidesTheme<T>(path: string, read: () => T): T {
+    const lp = this.r.relOfType(path, REL.slideLayout);
+    const mp = lp ? this.r.relOfType(lp, REL.slideMaster) : null;
+    if (!mp || mp === this.master.path || !this.part(mp)) return read();
+    const was = { theme: this.theme, fills: this.themeFills, path: this.themePath, master: this.masterClrMap, map: this.clrMap };
+    const t = this.themeOf(mp);
+    this.theme = t.theme;
+    this.themeFills = t.fills;
+    this.themePath = t.path;
+    this.masterClrMap = { ...USUAL_CLRMAP, ...t.clrMap };
+    this.clrMap = { ...this.masterClrMap };
+    this.otherTheme = true;
+    try {
+      return read();
+    } finally {
+      this.theme = was.theme;
+      this.themeFills = was.fills;
+      this.themePath = was.path;
+      this.masterClrMap = was.master;
+      this.clrMap = was.map;
+      this.otherTheme = false;
+    }
+  }
+
+  /** While a slide on another master's layout is read (its theme colors aren't the deck theme's). */
+  private otherTheme = false;
 
   private color(el: Element | null, ph: Element | null = null): string | null {
     const p = ph ? colorIn(ph, this.theme, this.clrMap)?.slice(1) ?? null : null;
@@ -535,7 +590,7 @@ class Reader {
   private noteThemeColor(holder: Element, hex: string): void {
     const c = kids(holder).find((k) => /Clr$/.test(k.localName));
     const scheme = c?.localName === 'schemeClr' ? c.getAttribute('val') : null;
-    if (!c || !scheme || scheme === 'phClr' || this.themeColors.has(hex)) return;
+    if (!c || !scheme || scheme === 'phClr' || this.otherTheme || this.themeColors.has(hex)) return;
     const mods = kids(c).filter((k) => !/^alpha/.test(k.localName)).map((k): [string, string] => [k.localName, k.getAttribute('val') ?? '']);
     this.themeColors.set(hex, { scheme, ...(mods.length ? { mods } : {}) });
   }
@@ -829,6 +884,18 @@ class Reader {
     return out;
   }
 
+  /** The color map a slide shows its theme colors through: its own, else its layout's, else the master's. */
+  private slideMap(s: Part, layout: Part | null): Record<string, string> {
+    return { ...this.masterClrMap, ...((layout && this.overrideOf(layout)) ?? {}), ...(this.overrideOf(s) ?? {}) };
+  }
+
+  /** `read` with theme colors going through `map`, the color map before it back after. */
+  private withMap<T>(map: Record<string, string>, read: () => T): T {
+    const was = this.clrMap;
+    this.clrMap = map;
+    try { return read(); } finally { this.clrMap = was; }
+  }
+
   /** A layout's or slide's own color map (clrMapOvr), when it has one. */
   private overrideOf(part: Part): Record<string, string> | null {
     const o = kid(part.doc.documentElement, 'clrMapOvr', 'overrideClrMapping');
@@ -947,7 +1014,7 @@ class Reader {
     const layoutPath = this.r.relOfType(path, REL.slideLayout);
     const layout = this.part(layoutPath);
     // theme colors go through the slide's color map: its own, else its layout's, else the master's
-    this.clrMap = { ...this.masterClrMap, ...((layout && this.overrideOf(layout)) ?? {}), ...(this.overrideOf(s) ?? {}) };
+    this.clrMap = this.slideMap(s, layout);
     // every theme color on the slide, also where its text and shapes come from our tags (a file saved here)
     for (const c of Array.from(s.doc.getElementsByTagNameNS(NS.a, 'schemeClr'))) if (c.parentElement) this.color(c.parentElement);
     const tags = this.tagsOf(path, kid(s.doc.documentElement, 'cSld'));
@@ -1014,7 +1081,11 @@ class Reader {
     const comments = this.comments(path);
     const lay: LayoutId = hasLayout(this.masterOut, id) ? id : 'title-content';
     // the background PowerPoint shows (the slide's, else its layout's, else the master's): the slide's own when ours would differ
-    const shown = this.background(s) ?? (layout ? this.background(layout) : null) ?? slideBackground(this.masterOut, lay);
+    // (its theme colors through the slide's color map, as the rest of the slide: clrMapOvr; coordinators #234)
+    // (a master's background shown through a slide's or layout's own map is the slide's own: a dark variant)
+    const ovr = !!(this.overrideOf(s) || (layout && this.overrideOf(layout)));
+    const masterPart = ovr && layout ? this.part(this.r.relOfType(layout.path, REL.slideMaster)) : null;
+    const shown = this.withMap(this.slideMap(s, layout), () => this.background(s) ?? (layout ? this.background(layout) : null) ?? (masterPart ? this.background(masterPart) : null)) ?? slideBackground(this.masterOut, lay);
     const background = sameBackground(shown, slideBackground(this.masterOut, lay)) ? undefined : shown;
     const hideGraphics = /^(0|false)$/.test(root.getAttribute('showMasterSp') ?? '');
     // Hide Slide: PowerPoint's show="0"
@@ -1030,6 +1101,11 @@ class Reader {
     else if (!m.footer.trim() && has('ftr')) own.footer = true;
     else if (!m.footer.trim() && /^[01]$/.test(tags[TAG.slideFooter] ?? '')) own.footer = tags[TAG.slideFooter] === '1';
     if (has('dt') !== showsDate(m, lay)) own.date = has('dt');
+    // a footer with text of its own (PowerPoint keeps each slide's footer text; coordinators #234)
+    const ftr = kids(s.tree, 'sp').find((sp) => phOf(sp)?.type === 'ftr');
+    const ftrText = ftr ? this.plain(ftr) : null;
+    // (whether it shows is settled above: it is on the slide)
+    if (ftrText !== null && ftrText.trim() && ftrText !== m.footer) own.footerText = ftrText;
     const hf = Object.keys(own).length ? own : undefined;
     // a canvas slide saved here
     const canvas = readCanvasTag(tags[TAG.canvas]);
@@ -1338,44 +1414,61 @@ class Reader {
    * where PowerPoint shows it in the text box. False when the text box holds no equation.
    */
   private equation(s: Part, layout: Part | null, sp: Element, t: Xf, doc: Doc): boolean {
-    const m = sp.getElementsByTagNameNS(NS_A14, 'm')[0];
-    const maths = m ? Array.from(m.getElementsByTagNameNS(NS_M, 'oMath')) : [];
+    // (every equation in the box: PowerPoint puts one in each paragraph that has one; coordinators #234)
+    const all = Array.from(sp.getElementsByTagNameNS(NS_A14, 'm'));
     const frame = boxOf(kid(sp, 'spPr', 'xfrm'), t);
-    if (!maths.length || !frame) return false;
-    const fromFile = maths.map((x) => ommlToTex(x)).join(' \\quad ');
-    if (!fromFile.trim()) return false;
-    const rPr = m.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null;
-    const sz = Number(rPr?.getAttribute('sz'));
+    if (!frame) return false;
+    const eqs = all.map((m) => ({ m, tex: Array.from(m.getElementsByTagNameNS(NS_M, 'oMath')).map((x) => ommlToTex(x)).join(' \\quad ') })).filter((e) => e.tex.trim());
+    if (!eqs.length) return false;
 
     let ours: ShapeMath | null = null;
     try {
       const tag = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.math];
       ours = tag ? JSON.parse(tag) as ShapeMath : null;
     } catch { ours = null; }
-    // the LaTeX typed here, unless PowerPoint's copy says something else now
-    const same = !!ours?.tex && texOfOmml(ours.tex) === fromFile;
-    const math: ShapeMath = {
-      tex: same ? ours!.tex : fromFile,
-      size: same ? ours!.size : sz > 0 ? sz / 100 : 18,
-      color: this.color(kid(rPr, 'solidFill')) ?? ours?.color ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
-      font: ours?.font ?? this.masterOut.bodyFont,
-    };
+    const one = eqs.length === 1;
+    const made = eqs.map(({ m, tex: fromFile }) => {
+      const rPr = m.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null;
+      const sz = Number(rPr?.getAttribute('sz'));
+      // the LaTeX typed here, unless PowerPoint's copy says something else now (only one equation is saved here in a box)
+      const same = one && !!ours?.tex && texOfOmml(ours.tex) === fromFile;
+      const math: ShapeMath = {
+        tex: same ? ours!.tex : fromFile,
+        size: same ? ours!.size : sz > 0 ? sz / 100 : 18,
+        color: this.color(kid(rPr, 'solidFill')) ?? ours?.color ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
+        font: ours?.font ?? this.masterOut.bodyFont,
+      };
+      const nat = shapeMathSize(math, arialMeasure);
+      const k = sz > 0 ? sz / 100 / math.size : 1;
+      return { m, math, nat, w: nat.w * k, h: nat.h * k, same };
+    });
     // saved here: the box it had; made or changed in PowerPoint: the equation's own size at its text size, in the middle of its text box
-    const nat = shapeMathSize(math, arialMeasure);
-    const k = sz > 0 ? sz / 100 / math.size : 1;
+    // (several: one under another, in the middle of the box together)
     const cx = (frame.x1 + frame.x2) / 2, cy = (frame.y1 + frame.y2) / 2;
-    let box: Rect = same ? frame : { x1: cx - (nat.w * k) / 2, y1: cy - (nat.h * k) / 2, x2: cx + (nat.w * k) / 2, y2: cy + (nat.h * k) / 2 };
-    // text typed beside the equation in the same box ("+c" after it): the box comes in as text,
-    // with room left where the equation is, and the equation goes in that room
+    const total = made.reduce((n, e) => n + e.h, 0);
+    let y = cy - total / 2;
+    const boxes: Rect[] = made.map((e) => {
+      const b = e.same ? frame : { x1: cx - e.w / 2, y1: y, x2: cx + e.w / 2, y2: y + e.h };
+      y += e.h;
+      return b;
+    });
+    // text typed beside an equation in the same box ("+c" after it): the box comes in as text,
+    // with room left where each equation is, and the equation goes in that room
     const words = Array.from(sp.getElementsByTagNameNS(NS.a, 't')).filter((x) => !x.closest('oMath, oMathPara') && (x.textContent ?? '').trim());
-    if (words.length && m.closest('p')?.parentElement?.localName === 'txBody') {
-      this.inlineMath = { w: nat.w * k, h: nat.h * k, at: null };
+    if (words.length && made.every((e) => e.m.closest('p')?.parentElement?.localName === 'txBody')) {
+      this.inlineMath = { list: made.map((e) => ({ w: e.w, h: e.h, m: e.m })), at: made.map(() => null) };
       this.shape(s, layout, sp, t, doc);
-      const at = this.inlineMath.at as { x: number; y: number } | null;
+      const at = this.inlineMath.at;
       this.inlineMath = null;
-      if (at) box = { x1: at.x, y1: at.y - (nat.h * k) / 2, x2: at.x + nat.w * k, y2: at.y + (nat.h * k) / 2 };
+      made.forEach((e, i) => {
+        const a = at[i];
+        if (a) boxes[i] = { x1: a.x, y1: a.y - e.h / 2, x2: a.x + e.w, y2: a.y + e.h / 2 };
+      });
     }
-    doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: shapeMathPicture(math, arialMeasure), px: { w: Math.round(nat.w), h: Math.round(nat.h) }, math, ...turn(frame) });
+    made.forEach((e, i) => {
+      const box = boxes[i];
+      doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: shapeMathPicture(e.math, arialMeasure), px: { w: Math.round(e.nat.w), h: Math.round(e.nat.h) }, math: e.math, ...turn(frame) });
+    });
     return true;
   }
 
@@ -1383,7 +1476,7 @@ class Reader {
    * An equation with text beside it in one PowerPoint text box, while that box's text is read:
    * its size, and where its middle-left comes on the slide (set once the text is laid out).
    */
-  private inlineMath: { w: number; h: number; at: { x: number; y: number } | null } | null = null;
+  private inlineMath: { list: { w: number; h: number; m: Element }[]; at: ({ x: number; y: number } | null)[] } | null = null;
 
   /** The invisible frame of a diagram saved here, round the shapes its group brought in, keeping its text (with any words changed in PowerPoint). */
   private diagramFrame(tag: string, off: Element, ext: Element, t: Xf, doc: Doc, hadShapes: Set<number>, hadArrows: Set<number>): void {
@@ -2932,7 +3025,7 @@ class Reader {
     const paras: ParaStyle[] = [];
     let lineSpacing: number | undefined, lineHeight: number | undefined;
     const ps = kids(body, 'p');
-    let mathAt = -1;
+    const mathAt: { at: number; i: number }[] = [];
     ps.forEach((p, pi) => {
       const pPr = kid(p, 'pPr');
       const lvl = Math.max(0, Math.min(8, Number(pPr?.getAttribute('lvl') ?? 0)));
@@ -3011,8 +3104,10 @@ class Reader {
         if (k.localName === 'm') {
           // the equation's room: en spaces as wide as it (it is drawn over them)
           const size = Math.round(firstSize * 10) / 10;
-          mathAt = runs.reduce((n, r) => n + r.text.length, 0);
-          runs.push({ text: '\u2002'.repeat(Math.max(1, Math.ceil(this.inlineMath!.w / (size / 2)))), size });
+          const i = this.inlineMath!.list.findIndex((e) => e.m === k);
+          if (i < 0) continue;
+          mathAt.push({ at: runs.reduce((n, r) => n + r.text.length, 0), i });
+          runs.push({ text: '\u2002'.repeat(Math.max(1, Math.ceil(this.inlineMath!.list[i].w / (size / 2)))), size });
           continue;
         }
         const rPr = kid(k, 'rPr');
@@ -3147,10 +3242,12 @@ class Reader {
     const height = lay.lines.length ? lay.box.y2 - lay.box.y1 : 0;
     const shift = anchor === 'ctr' ? (room - height) / 2 : anchor === 'b' ? room - height : 0;
     c.y = box.y1 + tI + shift + PPT_ASCENT * first;
-    if (this.inlineMath && mathAt >= 0 && lay.lines.length) {
-      const at = caretPos(lay, mathAt), line = lay.lines[at.line];
-      const size = line.size || sizeFor;
-      this.inlineMath.at = { x: c.x + at.x, y: c.y + line.y - lay.lines[0].y - size * 0.3 };
+    if (this.inlineMath && lay.lines.length) {
+      for (const { at: n, i } of mathAt) {
+        const at = caretPos(lay, n), line = lay.lines[at.line];
+        const size = line.size || sizeFor;
+        this.inlineMath.at[i] = { x: c.x + at.x, y: c.y + line.y - lay.lines[0].y - size * 0.3 };
+      }
     }
     return c;
   }
@@ -3324,8 +3421,8 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
       ...(keep.anims?.length ? { anims: keep.anims } : {}),
       ...(keep.transition ? { transition: keep.transition } : {}), ...(keep.background ? { background: keep.background } : {}),
       ...(keep.hideGraphics ? { hideGraphics: true } : {}), ...(keep.hidden ? { hidden: true } : {}),
-      // (the comments on every keyframe slide of the canvas)
-      ...(slides.slice(i, j).some((x) => x.comments?.length) ? { comments: slides.slice(i, j).flatMap((x) => x.comments ?? []) } : {}), ...(s.hf ? { hf: s.hf } : {}),
+      // (the comments on every keyframe slide of the canvas, numbered afresh: each slide's start from 0; coordinators #232)
+      ...(slides.slice(i, j).some((x) => x.comments?.length) ? { comments: slides.slice(i, j).flatMap((x) => x.comments ?? []).map((c, k) => ({ ...c, id: k })) } : {}), ...(s.hf ? { hf: s.hf } : {}),
     });
     i = j;
   }

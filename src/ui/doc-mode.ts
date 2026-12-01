@@ -3676,6 +3676,47 @@ export class DocumentMode {
     this.editChart(id);
   }
 
+  /**
+   * Take a figure out of the place that holds it, as the page's own Delete does: from the text, or
+   * from the text box, note or table cell it is in (typed into first, as a click there does), as a
+   * step of Undo of its own. False when it is somewhere this does not reach (a header or footer
+   * that is not open).
+   */
+  private deleteFigure(f: DocFile, id: number, label: string): boolean {
+    const del = (box: NonNullable<DocFile['box']>, at: number): void => {
+      // (its own step, and typing in the box afterwards starts another)
+      if (!box.hf) box.recorded = false;
+      box.ed.select(at, at + 1);
+      box.ed.replaceSelection([], undefined, label);
+      if (!box.hf) box.recorded = false;
+    };
+    const there = (ed: DocFile['ed']): number | undefined => objectOffsets(ed.t.runs).get(id);
+    // in the box being typed in (a table cell, a text box, a note or a header)
+    if (f.box) {
+      const at = there(f.box.ed);
+      if (at !== undefined) { del(f.box, at); return true; }
+    }
+    // in the text
+    const at = there(f.ed);
+    if (at !== undefined) {
+      this.stopBox();
+      f.ed.select(at, at + 1);
+      f.ed.replaceSelection([], undefined, label);
+      return true;
+    }
+    // in a table cell, a text box or a note: typed into, then taken out of its text
+    const cell = cellHolding(f.t, id);
+    const holder = cell ? null : Object.entries(f.t.objects).find(([, o]) => (o.kind === 'textbox' || o.kind === 'note') && o.runs.some((r) => r.obj === id));
+    if (cell) { if (!this.startCell(cell.id, cell.r, cell.c)) return false; }
+    else if (holder) { this.stopBox(); if (!this.startBox(Number(holder[0]))) return false; }
+    else return false;
+    const box = f.box;
+    const inside = box ? there(box.ed) : undefined;
+    if (!box || inside === undefined) return false;
+    del(box, inside);
+    return true;
+  }
+
   /** A chart's data and settings (double-click it), in the chart pane beside the page; it keeps the size it is shown at. */
   private editChart(id: number): void {
     const f = this.file!;
@@ -3709,9 +3750,7 @@ export class DocumentMode {
       },
       remove: () => {
         if (!obj()) return;
-        const at = objectOffsets(f.t.runs).get(id);
-        if (at !== undefined && !f.box) { f.ed.select(at, at + 1); f.ed.replaceSelection([], undefined, 'Delete chart'); }
-        else this.host.flash('Click the chart and press Delete to remove it.');
+        if (!this.deleteFigure(f, id, 'Delete chart')) this.host.flash('Click the chart and press Delete to remove it.');
         this.focus();
       },
       undo: () => { if (this.file === f) this.undo(false); },

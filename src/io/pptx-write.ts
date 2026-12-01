@@ -50,7 +50,7 @@ import { viewPropsXml, slideGuidesExt } from '../deck/guides';
 import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
 import {
-  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, showsDate, dateText, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
+  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
@@ -1260,7 +1260,7 @@ class Writer {
     const m = this.deck.master;
     const d = decorFrames(this.deck.size, m);
     if (showsNumber(m, s.layout, s.hf)) out.push(footerShape(id++, 'Slide Number', '<p:ph type="sldNum" sz="quarter" idx="12"/>', d.number, m, String(index + 1), true));
-    if (showsFooter(m, s.layout, s.hf)) out.push(footerShape(id++, 'Footer', '<p:ph type="ftr" sz="quarter" idx="11"/>', d.footer, m, m.footer, true));
+    if (showsFooter(m, s.layout, s.hf)) out.push(footerShape(id++, 'Footer', '<p:ph type="ftr" sz="quarter" idx="11"/>', d.footer, m, footerText(m, s.hf), true));
     if (showsDate(m, s.layout, s.hf)) out.push(footerShape(id++, 'Date', '<p:ph type="dt" sz="half" idx="10"/>', d.date, m, dateText(m), true));
     // its reference lines (or the References slide's list), as a text box made from the references
     const refs = slideRefBlock(this.deck.settings?.refs, this.deck.slides, index);
@@ -2611,8 +2611,12 @@ export function writePptx(deck: DeckData, opts: PptxOptions): Promise<Uint8Array
   return new Writer(withCanvasesSplit(deck), opts).build();
 }
 
-/** The deck with each canvas slide as a slide for each keyframe (canvas-export.ts), its sections counting them. */
-function withCanvasesSplit(deck: DeckData): DeckData {
+/**
+ * The deck with each canvas slide as a slide for each keyframe (canvas-export.ts), its sections
+ * counting them, and Set Up Show's From/To range and custom shows naming them (coordinators #232):
+ * a range or custom show with a canvas slide in it plays every slide it became.
+ */
+export function withCanvasesSplit(deck: DeckData): DeckData {
   if (!deck.slides.some((s) => s.canvas)) return deck;
   const split = deck.slides.map((s, i) => splitCanvas(s, deck.master, deck.size, i));
   let at = 0;
@@ -2621,7 +2625,31 @@ function withCanvasesSplit(deck: DeckData): DeckData {
     at += sec.count;
     return { ...sec, count };
   });
-  return { ...deck, slides: split.flat(), ...(sections ? { sections } : {}) };
+  // where each slide's slides start in the file
+  const starts: number[] = [];
+  let n = 0;
+  for (const x of split) { starts.push(n); n += x.length; }
+  const settings = deck.settings;
+  let out = settings;
+  if (settings?.show && (settings.show.from !== undefined || settings.show.to !== undefined)) {
+    const sh = settings.show;
+    const last = split.length;
+    const from = sh.from !== undefined ? starts[Math.min(last, Math.max(1, sh.from)) - 1] + 1 : undefined;
+    const to = sh.to !== undefined ? (() => { const k = Math.min(last, Math.max(1, sh.to)) - 1; return starts[k] + split[k].length; })() : undefined;
+    out = { ...out, show: { ...sh, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) } };
+  }
+  if (settings?.customShows?.length) {
+    // (each slide a canvas slide became needs an id for a custom show to name it: past every id there is)
+    let next = Math.max(0, ...split.flat().map((x) => x.id ?? 0)) + 1;
+    for (const x of split) if (x.length > 1) for (const y of x) if (y.id === undefined) y.id = next++;
+    const byId = new Map<number, number>();
+    deck.slides.forEach((s, i) => { if (s.id !== undefined) byId.set(s.id, i); });
+    out = {
+      ...out,
+      customShows: settings.customShows.map((c) => ({ ...c, slides: c.slides.flatMap((id) => { const i = byId.get(id); return i === undefined ? [id] : split[i].map((y) => y.id!).filter((v) => v !== undefined); }) })),
+    };
+  }
+  return { ...deck, slides: split.flat(), ...(sections ? { sections } : {}), ...(out ? { settings: out } : {}) };
 }
 
 /**
