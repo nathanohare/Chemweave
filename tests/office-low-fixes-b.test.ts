@@ -170,7 +170,7 @@ describe('#298 ODT reading and writing', () => {
     expect(doc.paras.map((p) => p.list)).toEqual(['number', 'number']);
   });
 
-  it('leaves out a picture whose data is damaged, saying so, rather than stopping the save', async () => {
+  it('leaves out a damaged picture and says so rather than stopping the save', async () => {
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal);
     const t: DocText = { ...d, runs: [{ ...n, text: 'A ' }, objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'picture', src: 'data:image/png;base64,@@not base64@@', w: 20, h: 20 } } };

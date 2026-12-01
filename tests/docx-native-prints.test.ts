@@ -154,7 +154,7 @@ describe('tables in Word', () => {
     expect(shaded?.rows[1][1].fill).toBe('#ffff00');
   });
 
-  it('take off shading taken off in Word, the words unchanged (coordinators #298)', async () => {
+  it('take off shading taken off in Word with the words unchanged', async () => {
     // ECMA-376 Part 1 §17.4.33 w:shd: a cell with no shd has no shading
     const filled: TableData = { ...TABLE, rows: TABLE.rows.map((r, i) => (i === 1 ? [r[0], { ...r[1], fill: '#ffff00' }] : r)) };
     const p = unzipSync(await writeDocx(docOf({ kind: 'drawing', contents: { ...TABLE_DRAWING, shapes: [{ ...TABLE_DRAWING.shapes[0], table: filled }] } }), deps));

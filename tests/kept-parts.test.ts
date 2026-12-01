@@ -197,7 +197,7 @@ describe('other programs\u2019 data in Word files', () => {
     expect(back.map((o) => o.kind === 'drawing' && o.contents.bonds.map((b) => b.order))).toEqual([[1, 2, 2], [1, 2, 1]]);
   });
 
-  it('takes a copy changed here out of the Chem4Word control it shares, so Chem4Word never shows the old chemistry for it (coordinators #447, #223)', async () => {
+  it('takes a copy changed here out of the Chem4Word control it shares so Chem4Word never shows the old chemistry for it', async () => {
     // Word copies a Chem4Word control with its tag (ECMA-376 Part 1 §17.5.2.42 w:tag), so the two
     // copies name one CML part; the copy left unchanged keeps it, the changed one is written as a
     // picture of its own, its structure kept in this program's own part
