@@ -20,6 +20,7 @@
 // layout the folder already uses (pyjson.ts). Nothing here is user interface, so it is tested
 // directly (tests/si-project.test.ts).
 
+import { textBlockName } from './front-layout';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
 import { UNDO_HOLDING, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
@@ -2220,7 +2221,7 @@ export class SiProject {
       for (const r of refs) found.add(r);
       for (const r of found) at(r).compounds.push(c.id);
     }
-    const texts: [string, string][] = [['General Information', (await this.folder.readText('front/general_information.txt')) ?? '']];
+    const texts: [string, string][] = [[textBlockName(this.settings), (await this.folder.readText('front/general_information.txt')) ?? '']];
     for (const s of this.sections) {
       if (s.type === 'text') texts.push([s.name, await this.readSectionText(s)]);
       for (const gp of s.type === 'data' ? this.generalProcedures(s) : []) texts.push([str(gp.name) || 'a general procedure', await this.readGpText(s, str(gp.id))]);
