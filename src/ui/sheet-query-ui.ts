@@ -232,15 +232,17 @@ export class SheetQueries {
   }
 
   async fromText(): Promise<void> {
+    const wb = this.wb;
     const got = await openBytesDialog('Text and CSV files', TEXT_TYPES);
     if (!got) return;
     const file = got.ref.kind === 'path' ? got.ref.path : got.name;
     picked.set(got.name, got.bytes);
     const ext = got.name.replace(/^.*\./, '').toLowerCase();
-    this.start({ kind: 'text', file, delimiter: ext === 'tsv' ? '\t' : 'auto' }, { bytes: got.bytes }, got.name);
+    this.start({ kind: 'text', file, delimiter: ext === 'tsv' ? '\t' : 'auto' }, { bytes: got.bytes }, got.name, wb);
   }
 
   async fromJson(): Promise<void> {
+    const wb = this.wb;
     const got = await openBytesDialog('JSON files', JSON_TYPES);
     if (!got) return;
     picked.set(got.name, got.bytes);
@@ -251,10 +253,11 @@ export class SheetQueries {
       this.host.flash(`${got.name} isn't JSON that can be read.`, 6000);
       return;
     }
-    this.start({ kind: 'json', file: got.ref.kind === 'path' ? got.ref.path : got.name, path }, { bytes: got.bytes }, got.name);
+    this.start({ kind: 'json', file: got.ref.kind === 'path' ? got.ref.path : got.name, path }, { bytes: got.bytes }, got.name, wb);
   }
 
   async fromWeb(): Promise<void> {
+    const wb = this.wb;
     const ans = await ask('From Web', [{ name: 'url', label: 'URL', value: 'https://', placeholder: 'https://example.org/data' }], {
       ok: 'OK', note: 'A web page\'s tables, or a CSV or JSON file on the web. Only the address is sent; the page is read as it is now each time the query refreshes.',
     });
@@ -275,13 +278,13 @@ export class SheetQueries {
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';
-        this.start({ kind: 'json', url, path }, { bytes }, name);
+        this.start({ kind: 'json', url, path }, { bytes }, name, wb);
         return;
       } catch { /* not JSON after all */ }
     }
     if (!text.startsWith('<')) {
       // a CSV or text file
-      this.start({ kind: 'text', file: url, delimiter: 'auto' }, { bytes }, name);
+      this.start({ kind: 'text', file: url, delimiter: 'auto' }, { bytes }, name, wb);
       return;
     }
     const tables = htmlTables(text);
@@ -289,10 +292,11 @@ export class SheetQueries {
     const pick = tables.length === 1 ? 0 : await this.navigator('Navigator', tables.map((t, i) => ({ id: String(i), label: `${t.name} (${t.table.rows.length} rows)`, table: t.table })));
     if (pick === null) return;
     const i = Number(pick);
-    this.start({ kind: 'web', url, table: i }, { bytes }, tables[i].name.startsWith('Table ') ? name : tables[i].name);
+    this.start({ kind: 'web', url, table: i }, { bytes }, tables[i].name.startsWith('Table ') ? name : tables[i].name, wb);
   }
 
   async fromWorkbook(): Promise<void> {
+    const wb = this.wb;
     const got = await openBytesDialog('Workbooks', BOOK_TYPES);
     if (!got) return;
     picked.set(got.name, got.bytes);
@@ -308,7 +312,7 @@ export class SheetQueries {
     const pick = await this.navigator(`Navigator: ${got.name}`, items.map((x) => ({ id: x.item, label: x.label, table: bookTable(book, x.item).table })));
     if (pick === null) return;
     const label = pick.replace(/^[a-z]+:/, '');
-    this.start({ kind: 'workbook', file: got.ref.kind === 'path' ? got.ref.path : got.name, item: pick }, { bytes: got.bytes, book }, label);
+    this.start({ kind: 'workbook', file: got.ref.kind === 'path' ? got.ref.path : got.name, item: pick }, { bytes: got.bytes, book }, label, wb);
   }
 
   /** Excel's Navigator: pick one of several tables, each previewed. Null when cancelled. */
@@ -342,8 +346,10 @@ export class SheetQueries {
     });
   }
 
-  /** A new query on a source just read: its first steps (headers, types), then the editor. */
-  private start(source: QuerySource, got: Fetched, name: string): void {
+  /** A new query on a source just read: its first steps (headers, types), then the editor. It is for `wb`, the workbook showing when Get Data was chosen. */
+  private start(source: QuerySource, got: Fetched, name: string, wb: Workbook): void {
+    // (the file or page took time to read: with another workbook showing now, the query is not made in that one)
+    if (this.wb !== wb) { this.host.flash('The query was not made: another workbook is showing now.', 6000); return; }
     let raw: { table: QTable; headed: boolean };
     try {
       raw = sourceTable(source, got);
@@ -649,7 +655,9 @@ export class SheetQueries {
    * one goes on a new sheet (or, with 'ask', where Close & Load To… says, or nowhere).
    */
   private async load(q: Query, t: QTable, fresh: boolean, where: 'default' | 'ask'): Promise<string | false | null> {
+    // (the questions below may be open while the person goes to another workbook: nothing is written into that one)
     const wb = this.wb;
+    const moved = `${q.name} was not loaded: another workbook is showing now.`;
     const v = this.host.view;
     const old = fresh ? null : wb.queries.find((x) => x.id === q.id) ?? null;
     let place = old ? queryTable(wb, old) : null;
@@ -662,6 +670,7 @@ export class SheetQueries {
         { name: 'cell', label: 'Existing worksheet: top left cell', value: place ? `${place.sheet.name}!${cellName(place.table.range.r1, place.table.range.c1)}` : `${s.name}!${cellName(v.sel.active.r, v.sel.active.c)}` },
       ], { ok: 'OK', note: 'The data goes in as a table, which Refresh fills in again.' });
       if (!a) return false;
+      if (this.wb !== wb) return moved;
       if (a.where === 'none') target = { kind: 'none' };
       else if (a.where === 'new') target = { kind: 'new' };
       else {
@@ -685,6 +694,7 @@ export class SheetQueries {
       if (wouldCover(target.sheet, R, own)) {
         const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The results would cover cells that have something in them (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}). Replace what is there?` });
         if (!ok) return false;
+        if (this.wb !== wb) return moved;
       }
     }
     v.commitEdit();
@@ -741,10 +751,10 @@ export class SheetQueries {
   /**
    * What refreshing a query with its results `t` would do: a problem to report, or the writing
    * (to run inside an edit) and whether it would cover cells that have something in them. Null
-   * when the query has gone.
+   * when the query has gone. It is worked out for `wb`, the workbook the results were read for,
+   * which may not be the one showing now.
    */
-  private refreshPlan(q: Query, t: QTable): { problem: string } | { label: string; cover: boolean; write: () => string | null } | null {
-    const wb = this.wb;
+  private refreshPlan(wb: Workbook, q: Query, t: QTable): { problem: string } | { label: string; cover: boolean; write: () => string | null } | null {
     const cur = wb.queries.find((x) => x.id === q.id);
     if (!cur) return null;
     const place = queryTable(wb, cur);
@@ -770,24 +780,31 @@ export class SheetQueries {
    * what went wrong (or that the person said no to covering cells), or null when it is done.
    */
   async refresh(q: Query, quiet = false): Promise<string | null> {
+    // (the source takes time to read, and another workbook may be showing when it is back: query
+    // numbers repeat from file to file, so its results must not go into that one)
+    const wb = this.wb;
+    const moved = `${q.name} was not refreshed: another workbook is showing now.`;
     let t: QTable;
     try {
       t = await runQuery(q);
     } catch (e) {
       return `${q.name}: ${(e as Error).message}`;
     }
-    const plan = this.refreshPlan(q, t);
+    if (this.wb !== wb) return moved;
+    const plan = this.refreshPlan(wb, q, t);
     if (!plan) return null;
     if ('problem' in plan) return plan.problem;
     if (plan.cover) {
       if (quiet) return `${q.name}: the new results would cover cells beside the table. Refresh it on its own to replace them.`;
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `${q.name} has grown: its results would cover cells that have something in them. Replace what is there?` });
       if (!ok) return `${q.name} was not refreshed.`;
+      // (the question may have been open while the person went to another workbook)
+      if (this.wb !== wb) return moved;
     }
     const v = this.host.view;
     v.commitEdit();
     let said: string | null = null;
-    this.wb.edit(plan.label, () => { said = plan.write(); }, v.place());
+    wb.edit(plan.label, () => { said = plan.write(); }, v.place());
     v.refresh();
     return said;
   }
@@ -807,7 +824,9 @@ export class SheetQueries {
   async readQueries(): Promise<{ problems: string[]; write: () => string[] }> {
     const problems: string[] = [];
     const read: { q: Query; t: QTable }[] = [];
-    for (const q of this.wb.queries.slice()) {
+    // (the workbook the sources were read for: the writing goes into it, whichever one is showing later)
+    const wb = this.wb;
+    for (const q of wb.queries.slice()) {
       try {
         read.push({ q, t: await runQuery(q) });
       } catch (e) {
@@ -817,7 +836,7 @@ export class SheetQueries {
     const write = (): string[] => {
       const out: string[] = [];
       for (const { q, t } of read) {
-        const plan = this.refreshPlan(q, t);
+        const plan = this.refreshPlan(wb, q, t);
         if (!plan) continue;
         if ('problem' in plan) { out.push(plan.problem); continue; }
         if (plan.cover) { out.push(`${q.name}: the new results would cover cells beside the table. Refresh it on its own to replace them.`); continue; }
@@ -857,9 +876,12 @@ export class SheetQueries {
       btn('Refresh', () => void this.refresh(q).then((p) => { this.host.flash(p ?? `Refreshed ${q.name}.`, p ? 8000 : 2500); if (ToolWindow.open === w) this.queriesPane(); }), 'Read the source again and run the steps');
       if (place) btn('Go to', () => { const i = this.wb.sheets.indexOf(place.sheet); this.host.view.goSheet(i); this.host.view.select(place.table.range); }, 'Select its table');
       btn('Delete', async () => {
+        // (query numbers repeat from file to file: the one in the workbook showing after the question may not be this one)
+        const wb = this.wb;
         const ok = await ask('Delete query?', [], { ok: 'Delete', note: `The query ${q.name} goes; its table stays as it is, as values.` });
         if (!ok) return;
-        this.wb.edit('Delete query', () => this.wb.setQueries(this.wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
+        if (this.wb !== wb) { this.host.flash(`${q.name} was not deleted: another workbook is showing now.`, 6000); return; }
+        wb.edit('Delete query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
         this.queriesPane();
       });
       item.append(row);
