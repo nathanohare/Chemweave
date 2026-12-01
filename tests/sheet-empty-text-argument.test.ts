@@ -68,7 +68,8 @@ describe('a written "" as an argument', () => {
 
   it('tells an empty slot from a written "" for each value of an array argument', () => check([
     ['=INDEX(LEFT({"abc";"def"},),2)', 'd'],
-    ['=INDEX(LEFT({"abc";"def"},""),2)', ''],
+    // a "" is not a number of characters: #VALUE!, as Excel gives for text where a number is wanted
+    ['=INDEX(LEFT({"abc";"def"},""),2)', '#VALUE!'],
     ['=INDEX(SUBSTITUTE({"a-b-c";"d-e-f"},"-","+",),2)', 'd+e+f'],
   ]));
 
@@ -76,9 +77,9 @@ describe('a written "" as an argument', () => {
     ['=SUM(OFFSET(B1,0,0,,))', 1],
     ['=SUM(OFFSET(B1,0,0,3,))', 6],
     ['=SUM(OFFSET(B1,,,3))', 6],
-    // a "" is not left out, so the width is not kept: it is read as 0 here, a block of no cells (Excel gives #VALUE!)
-    ['=SUM(OFFSET(B1,0,0,3,""))', '#REF!'],
-    ['=SUM(OFFSET(B1,0,0,3,D1))', '#REF!'],
+    // a "" is not left out, so the width is not kept; it is not a number either, so #VALUE! as in Excel
+    ['=SUM(OFFSET(B1,0,0,3,""))', '#VALUE!'],
+    ['=SUM(OFFSET(B1,0,0,3,D1))', '#VALUE!'],
   ]));
 
   it('reads INDIRECT\'s style as R1C1 for an empty slot or a blank cell, not for a written ""', () => check([
@@ -94,5 +95,52 @@ describe('a written "" as an argument', () => {
     ['=XLOOKUP("fig",A1:A3,B1:B3,D1)', ''],
     ['=FILTER(A1:A3,B1:B3>10,D1)', ''],
     ['=REDUCE(D1,B1:B3,LAMBDA(t,v,t&v))', '123'],
+  ]));
+
+  // Microsoft's Excel function reference: VLOOKUP's range_lookup and TEXTJOIN's ignore_empty are
+  // TRUE or FALSE, and text that is neither gives #VALUE!; an argument left empty is FALSE (as in
+  // VLOOKUP(x,A:B,2,), the exact-match form the VLOOKUP page shows).
+  it('is not TRUE or FALSE where one is wanted, though an empty slot or a blank cell is FALSE', () => check([
+    ['=VLOOKUP("pear",A1:B3,2,"")', '#VALUE!'],
+    ['=VLOOKUP("pear",A1:B3,2,D1)', '#VALUE!'],
+    ['=VLOOKUP("pear",A1:B3,2,)', 2],
+    ['=VLOOKUP("pea",A1:B3,2,E1)', '#N/A'],
+    ['=TEXTJOIN(",","",A1:A3)', '#VALUE!'],
+    ['=TEXTJOIN(",",,A1:A3)', 'apple,pear,plum'],
+  ]));
+
+  it('is FALSE in AND and OR as an empty slot, and not TRUE or FALSE as a written ""', () => check([
+    ['=AND(TRUE,)', false],
+    ['=OR(FALSE,)', false],
+    ['=OR(TRUE,)', true],
+    ['=AND(TRUE,"")', '#VALUE!'],
+  ]));
+
+  it('is not a left-out sum range in SUMIF, but read as the same "" from a cell is', () => check([
+    ['=SUMIF(B1:B3,">1",)', 5],
+    ['=SUMIF(B1:B3,">1",D1)', 0],
+    // Excel does not take text as a sum range at all; here it is read as the "" in D1 is
+    ['=SUMIF(B1:B3,">1","")', 0],
+    // AVERAGEIF shares SUMIF's sum range: no number to average in a "", so #DIV/0!, as for D1
+    ['=AVERAGEIF(B1:B3,">1",)', 2.5],
+    ['=AVERAGEIF(B1:B3,">1",D1)', '#DIV/0!'],
+    ['=AVERAGEIF(B1:B3,">1","")', '#DIV/0!'],
+  ]));
+
+  // Microsoft's Excel function reference: MATCH's match_type, XMATCH's match_mode and
+  // search_mode, INDEX's column_num and TAKE's and DROP's rows and columns are numbers; text that
+  // is not a number gives #VALUE!. An empty slot is the default (MATCH: 1, sorted ascending).
+  it('is not a number where an optional number is wanted, so it is neither the default nor 0', () => check([
+    ['=MATCH(1.5,B1:B3,"")', '#VALUE!'],
+    ['=MATCH(1.5,B1:B3,D1)', '#VALUE!'],
+    ['=MATCH(1.5,B1:B3,)', 1],
+    ['=MATCH(1.5,B1:B3)', 1],
+    ['=XMATCH(1.5,B1:B3,"")', '#VALUE!'],
+    ['=INDEX(B1:B3,1,"")', '#VALUE!'],
+    ['=INDEX(B1:B3,2,)', 2],
+    ['=SUM(TAKE(B1:B3,""))', '#VALUE!'],
+    ['=SUM(DROP(B1:B3,""))', '#VALUE!'],
+    ['=SUM(TAKE(B1:B3,2))', 3],
+    ['=SUM(OFFSET(B1:B3,"",0))', '#VALUE!'],
   ]));
 });

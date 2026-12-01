@@ -2933,6 +2933,9 @@ class DocxReader {
     const tol = mine ? this.model?.pictureTol?.[Number(mine[1])] : undefined;
     if (fx?.bg && typeof tol === 'number' && tol > 0 && tol <= 1) fx.bg.tol = tol;
     const sr = kid(kid(pic, 'blipFill'), 'srcRect');
+    // a negative side (an inset, which srcRect allows) is read as 0 here: Document pictures and
+    // their writers (Word, OpenDocument, Rich Text, PDF) only cut, so an inset would need all of
+    // them changed; spreadsheet pictures draw insets (sheet-objects.ts, pictureCrop)
     const f = (k: string) => Math.max(0, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0);
     const crop = sr ? { l: f('l'), t: f('t'), r: f('r'), b: f('b') } : null;
     // turned and flipped (a:xfrm's rot in 60000ths of a degree)
