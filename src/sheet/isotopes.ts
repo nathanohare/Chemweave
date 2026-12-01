@@ -32,7 +32,36 @@ export function readsAsFormula(text: string): boolean {
     if (seen.has(g[1]) || !isotopesOf(g[1])) return false;
     seen.add(g[1]);
   }
-  return /\d/.test(m[1]) || seen.has('H');
+  return (/\d/.test(m[1]) || seen.has('H')) && !ringSmiles(t);
+}
+
+/**
+ * Is this text a ring written as SMILES that only looks like a formula, as C1NO1 (oxaziridine) or
+ * C1OS1 do: atoms of the organic subset, each followed by at most one digit, the digits pairing
+ * up with at least one atom between, the first one 1, and no halogen in the ring? A written
+ * formula never gives a count of 1, so C2H6O, CO2, C2N2 and N2O4 are still formulas (#373).
+ */
+function ringSmiles(t: string): boolean {
+  const parts = [...t.matchAll(/(Cl|Br|[BCNOPSFI])(\d?)/g)];
+  if (parts.map((p) => p[0]).join('') !== t) return false;
+  const open = new Map<string, number>();
+  let closed = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const d = parts[i][2];
+    if (!d) continue;
+    const from = open.get(d);
+    if (from === undefined) {
+      if (!open.size && !closed && d !== '1') return false;
+      open.set(d, i);
+      continue;
+    }
+    // (a closure onto the next atom would be a second bond to it, so not a ring)
+    if (i - from < 2) return false;
+    if (parts.slice(from, i + 1).some((p) => /^(?:F|Cl|Br|I)$/.test(p[1]))) return false;
+    open.delete(d);
+    closed++;
+  }
+  return closed > 0 && !open.size;
 }
 
 /**

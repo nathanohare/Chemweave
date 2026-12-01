@@ -7553,7 +7553,7 @@ export class Editor {
       case 'select': this.selectOnly({ kind: 'atom', id }); return true;
       case 'clear':
         doc.edit('Delete', () => {
-          if (a.label || a.z !== 6 || a.charge || a.attach) doc.updateAtom(id, { label: null, z: 6, charge: 0, fileLabel: false, attach: undefined, attachNum: undefined });
+          if (a.label || a.z !== 6 || a.charge || a.attach || a.radical) doc.updateAtom(id, { label: null, z: 6, charge: 0, fileLabel: false, attach: undefined, attachNum: undefined, group: undefined, radical: undefined, hByRule: undefined });
           else doc.removeAtom(id);
         });
         break;
@@ -7709,7 +7709,7 @@ export class Editor {
     }
     const head = toks[0];
     const hz = head && head.kind === 'el' ? elementNumber(head.text) ?? 6 : 6;
-    doc.updateAtom(id, { label: t, z: hz, fileLabel: false });
+    doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined });
   }
 
   /**

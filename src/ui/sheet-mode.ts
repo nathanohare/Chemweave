@@ -1925,7 +1925,8 @@ export class SheetMode {
       const rr = Number(cellRef[2]) - 1, cc = colIndex(cellRef[1].toUpperCase());
       const val = s.value(rr, cc);
       source = ref;
-      if (typeof val === 'string' && readsAsFormula(val)) { compound = `=${ref}`; iso = { formula: val }; }
+      // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: #373)
+      if (typeof val === 'string' && !s.cell(rr, cc)?.structure && readsAsFormula(val)) { compound = `=${ref}`; iso = { formula: val }; }
       else {
         compound = `=FORMULA(${ref})`;
         // the structure's formula, to know how many peaks to list

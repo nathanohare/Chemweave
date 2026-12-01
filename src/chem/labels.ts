@@ -95,9 +95,9 @@ export const GENERIC = new Set(['R', "R'", "R''", 'R1', 'R2', 'R3', 'R4', 'R5', 
 /** Numbered R and Ar groups of any number (R6, R12, Ar1, R1') stand for any group too. */
 const NUMBERED_GENERIC = /^(?:R|Ar)\d+'*/;
 
-/** Does this whole label stand for "any group"? */
+/** Does this whole label stand for "any group"? (Ar and Het too: abbreviations for any aryl or heteroaryl group, #366) */
 export function isGenericLabel(label: string): boolean {
-  if (GENERIC.has(label)) return true;
+  if (GENERIC.has(label) || NICKNAMES[label] === '*') return true;
   const m = NUMBERED_GENERIC.exec(label);
   return !!m && m[0] === label;
 }
