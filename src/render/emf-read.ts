@@ -535,14 +535,14 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const codes: number[] = [];
     for (let i = 0; i < n; i++) {
       const p = o + offString + (wide ? i * 2 : i);
-      if (p + (wide ? 2 : 1) > bytes.length) break;
+      if (p + (wide ? 2 : 1) > recEnd) break;
       codes.push(wide ? dv.getUint16(p, true) : bytes[p]);
     }
     const pdy = (options & 0x2000) !== 0;
     const dx: number[] = [];
     if (offDx) for (let i = 0; i < codes.length; i++) {
       const p = o + offDx + i * (pdy ? 8 : 4);
-      if (p + 4 > bytes.length) break;
+      if (p + 4 > recEnd) break;
       dx.push(i32(p));
     }
     const f = s.font;
@@ -600,7 +600,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     if (len < 32) return '';
     const count = u32(o + 8);
     let d = '';
-    for (let i = 0; i < count && o + 32 + i * 16 + 16 <= bytes.length; i++) {
+    for (let i = 0; i < count && o + 32 + i * 16 + 16 <= recEnd; i++) {
       const p = o + 32 + i * 16;
       d += deviceRect(i32(p), i32(p + 4), i32(p + 8), i32(p + 12));
     }

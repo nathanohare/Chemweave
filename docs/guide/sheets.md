@@ -289,7 +289,7 @@ To compare a measured HRMS isotope pattern with the calculated one:
 4. Click **Insert**. A table appears beside your data, with one row per peak (M, M+1, M+2…) and its calculated m/z and height.
 5. Type the m/z and heights from your spectrum into **Found m/z** and **Found (%)**. **Error (ppm)** fills itself in, and the chart's found peaks appear as you type.
 
-The **Ion** cell in the table can be changed (to `[M+Na]+`, say), and the calculated columns and chart follow. Change the structure and the table follows too.
+The **Ion** cell in the table can be changed (to `[M+Na]+`, say), and the calculated columns and chart follow. Change the structure and the masses and heights follow too; the list of peaks stays as it was made, so make the table again if the new compound needs other peaks.
 
 ## Dashboards
 

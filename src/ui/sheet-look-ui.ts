@@ -8,7 +8,7 @@ import { textAnglePic } from './select-gallery';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask } from './ask';
-import { growToMerges, type Sheet, type CellStyle, type Workbook } from '../sheet/workbook';
+import { growToMerges, type Sheet, type CellStyle, type Workbook, type Border } from '../sheet/workbook';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
 import { WORKBOOK_THEMES, DEFAULT_THEME, themeOf, themePalette, mixTheme, sameTheme, type WorkbookTheme } from '../sheet/themes';
 import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
@@ -78,9 +78,20 @@ export function themeColourGrid(theme: WorkbookTheme, pick: (c: string) => void)
   return box;
 }
 
-/** Do two sets of borders have the same line (kind and colour) on every side? */
-function sameBorders(a: CellStyle['borders'], b: CellStyle['borders']): boolean {
-  return (['top', 'right', 'bottom', 'left'] as const).every((side) => a?.[side]?.style === b?.[side]?.style && a?.[side]?.color === b?.[side]?.color);
+const SIDES = ['top', 'right', 'bottom', 'left'] as const;
+const sameLine = (a: Border | undefined, b: Border | undefined): boolean => a?.style === b?.style && a?.color === b?.color;
+
+/**
+ * A cell's borders with the sides that are still the old theme's style's lines (`was`) given the
+ * new theme's (`now`); a side put on or changed by hand is kept. Undefined when none is left.
+ */
+function themedBorders(have: CellStyle['borders'], was: CellStyle['borders'], now: CellStyle['borders']): CellStyle['borders'] {
+  const out: NonNullable<CellStyle['borders']> = {};
+  for (const side of SIDES) {
+    const line = sameLine(have?.[side], was?.[side]) ? now?.[side] : have?.[side];
+    if (line) out[side] = line;
+  }
+  return SIDES.some((side) => out[side]) ? out : undefined;
 }
 
 export class SheetLook {
@@ -287,11 +298,10 @@ export class SheetLook {
           const r = rowOf(k), c = colOf(k), R = { r1: r, c1: c, r2: r, c2: c };
           const patch: Partial<CellStyle> = { fill: now.fill, color: now.color };
           if ((st.font ?? undefined) === (was.font ?? undefined)) patch.font = now.font;
+          const borders = themedBorders(st.borders, was.borders, now.borders);
           s.patchStyle(R, patch);
-          if (sameBorders(st.borders, was.borders)) {
-            s.patchStyle(R, { borders: undefined });
-            if (now.borders) s.patchStyle(R, { borders: now.borders });
-          }
+          s.patchStyle(R, { borders: undefined });
+          if (borders) s.patchStyle(R, { borders });
         }
       }
     });

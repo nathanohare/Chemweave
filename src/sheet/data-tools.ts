@@ -419,7 +419,7 @@ export function addDate(serial: number, n: number, unit: SeriesOptions['unit'] =
   if (unit === 'weekday') {
     // counted in whole weeks, not day by day (a long series asks for every item from the start):
     // a weekend start moves as if from the Friday before when going on, the Monday after going back
-    const steps = Math.round(Math.abs(n)), dir = Math.sign(n);
+    const steps = Math.abs(Math.round(n)), dir = Math.sign(n);
     if (!steps) return whole + time;
     const sinceMonday = (serialParts(whole).weekday + 6) % 7;
     const weekend = sinceMonday >= 5;

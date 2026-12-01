@@ -1971,7 +1971,7 @@ export class SheetMode {
       if (chart) sh.setCharts([...sh.charts, chart]);
     }, () => ({ r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 }));
     if (chart) v.pickChart(chart.id);
-    this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow.' : 'The ion can be changed in its cell; the masses and heights follow. The peaks listed stay as they are.', 8000);
+    this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow. The peaks listed stay as made if the structure changes.' : 'The ion can be changed in its cell; the masses and heights follow. The peaks listed stay as made if the structure changes.', 8000);
   }
 
   /** Chemistry > Insert Property Column…: pick properties to work out from a column of structures. */

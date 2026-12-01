@@ -266,8 +266,9 @@ export class VectorContext {
     // colour with opacity, and none at all draws nothing. A picture is not made see-through yet.)
     const see = (c: string): string => {
       if (a >= 1) return c;
-      const k = parseColor(c);
-      return `rgba(${k.r}, ${k.g}, ${k.b}, ${k.a * a})`;
+      // (a colour written in a way that isn't read here is left as it was)
+      const k = readColor(c);
+      return k ? `rgba(${k.r}, ${k.g}, ${k.b}, ${k.a * a})` : c;
     };
     if (a < 1) {
       if (it.kind === 'path') it = { ...it, ...(it.fill !== undefined ? { fill: see(it.fill) } : {}), ...(it.stroke ? { stroke: { ...it.stroke, color: see(it.stroke.color) } } : {}) };
@@ -400,8 +401,8 @@ export function parseFont(font: string): { size: number; family: string; bold: b
   return { size, family, bold: /\bbold\b|\b[6-9]00\b/.test(font), italic: /\bitalic\b|\boblique\b/.test(font) };
 }
 
-/** Colour as red, green, blue (0–255) and opacity (0–1). Unknown colours are black. */
-export function parseColor(c: string): { r: number; g: number; b: number; a: number } {
+/** Colour as red, green, blue (0–255) and opacity (0–1); null for a colour written in a way not read here (gray, hsl()…). */
+export function readColor(c: string): { r: number; g: number; b: number; a: number } | null {
   const s = c.trim().toLowerCase();
   const named: Record<string, string> = { black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', transparent: '#00000000' };
   const h = named[s] ?? s;
@@ -415,10 +416,18 @@ export function parseColor(c: string): { r: number; g: number; b: number; a: num
   }
   const m = /^rgba?\(([^)]+)\)$/.exec(h);
   if (m) {
-    const v = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
-    return { r: v[0] ?? 0, g: v[1] ?? 0, b: v[2] ?? 0, a: v[3] ?? 1 };
+    const v = m[1].split(/[\s,/]+/).filter(Boolean);
+    // (an opacity may be a percentage; red, green and blue as percentages are not read)
+    const num = (t: string | undefined, d: number): number => (t === undefined ? d : t.endsWith('%') ? Number(t.slice(0, -1)) / 100 : Number(t));
+    const out = { r: v[0]?.endsWith('%') ? NaN : num(v[0], 0), g: v[1]?.endsWith('%') ? NaN : num(v[1], 0), b: v[2]?.endsWith('%') ? NaN : num(v[2], 0), a: num(v[3], 1) };
+    return Object.values(out).every(Number.isFinite) ? out : null;
   }
-  return { r: 0, g: 0, b: 0, a: 1 };
+  return null;
+}
+
+/** Colour as red, green, blue (0–255) and opacity (0–1). Unknown colours are black. */
+export function parseColor(c: string): { r: number; g: number; b: number; a: number } {
+  return readColor(c) ?? { r: 0, g: 0, b: 0, a: 1 };
 }
 
 /** Flatten a path to polylines (one per subpath), for dashing and for size. */

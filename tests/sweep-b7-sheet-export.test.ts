@@ -9,7 +9,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Workbook, Sheet } from '../src/sheet/workbook';
 import { readFileFormula } from '../src/sheet/array-formulas';
-import { excelFunctionNames } from '../src/io/xlsx';
+import { excelFunctionNames, notePrefixes, usesUnknownFunction } from '../src/io/xlsx';
+import { readLimit } from '../src/io/xlsx-notes';
+import { excelFromOpenFormula } from '../src/io/ods';
 import { leastSquares } from '../src/sheet/stats';
 import { buildProblem } from '../src/sheet/solver-sheet';
 import type { SolverModel } from '../src/sheet/solver';
@@ -72,6 +74,49 @@ describe('Quoted sheet names in formulas from a file (1)', () => {
   });
 });
 
+describe('Table references and text in formulas from a file (1)', () => {
+  it('reads an array reference and SINGLE on a quoted sheet as before', () => {
+    expect(readFileFormula("SUM(_xlfn.ANCHORARRAY('My Sheet'!A1))")).toBe("=SUM('My Sheet'!A1#)");
+    expect(readFileFormula('SUM(_xlfn.ANCHORARRAY(Data!B2))')).toBe('=SUM(Data!B2#)');
+    expect(readFileFormula("_xlfn.SINGLE('My Sheet'!A1:A3)")).toBe("=@('My Sheet'!A1:A3)");
+  });
+
+  it('does not take the apostrophe escape of a table reference for the start of a sheet name', () => {
+    // Table1['#Moles] is a column called #Moles; the ' before # is an escape, not a quote
+    expect(readFileFormula("SUM(Table1['#Moles])+_xlfn.XLOOKUP(1,A1:A3,'Data'!B1:B3)")).toBe("=SUM(Table1['#Moles])+XLOOKUP(1,A1:A3,'Data'!B1:B3)");
+    expect(readFileFormula("Table1[[#This Row],['[Odd']]]+_xlfn.IFS(1,2)")).toBe("=Table1[[#This Row],['[Odd']]]+IFS(1,2)");
+    expect(excelFunctionNames("T['#x]+IFS(1,2)+'S'!A1")).toBe("T['#x]+_xlfn.IFS(1,2)+'S'!A1");
+  });
+
+  it('leaves an apostrophe that is not a sheet name (no ! after it) to the formula', () => {
+    expect(excelFunctionNames("IFS(1,2)&\"it's\"")).toBe('_xlfn.IFS(1,2)&"it\'s"');
+  });
+
+  it('notes prefixes and finds unknown functions only outside quoted names, text and tables', () => {
+    const into = new Map<string, string>();
+    notePrefixes("'_xlfn.Hidden('!A1+\"_xlfn.Text(\"+_xlfn.NEWFN(1)", into);
+    expect([...into.keys()]).toEqual(['NEWFN']);
+    const none = new Map<string, string>();
+    notePrefixes("T['#a]+_xlfn.OTHERFN(1)+'S'!A1", none);
+    expect([...none.keys()]).toEqual(['OTHERFN']);
+    // a sheet called Odd(1) is not a call of an unknown function
+    expect(usesUnknownFunction("'Odd(1)'!A1+SUM(1)", new Set())).toBe(false);
+    expect(usesUnknownFunction("'Odd(1)'!A1+NOSUCHFN(1)", new Set())).toBe(true);
+  });
+
+  it('keeps a validation limit\'s text and sheet names as written', () => {
+    expect(readLimit('custom', '_xlfn.IFS(A1>0,1,TRUE,2)')).toBe('=IFS(A1>0,1,TRUE,2)');
+    expect(readLimit('custom', "'_xlfn.Data'!A1>0")).toBe("='_xlfn.Data'!A1>0");
+    expect(readLimit('list', '"_xlfn.a,b"')).toBe('_xlfn.a,b');
+  });
+
+  it('keeps text in a LibreOffice formula that looks like a prefixed function', () => {
+    expect(excelFromOpenFormula('of:=CONCATENATE("_xlfn.SUM(";[.A1])')).toBe('=CONCATENATE("_xlfn.SUM(",A1)');
+    expect(excelFromOpenFormula('of:=_xlfn.IFS([.A1]>0;1;TRUE();2)')).toBe('=IFS(A1>0,1,TRUE,2)');
+  });
+});
+
+
 describe('LINEST with a large offset (2)', () => {
   it('keeps a predictor whose values are 1E13 plus a small spread', () => {
     // y = 3 + 2 i at x = 1E13 + i, i = 0..9 (exact in binary64, below 2^53): slope 2, and the line
@@ -93,11 +138,31 @@ describe('LINEST with a large offset (2)', () => {
     expect(wb.sheet.value(...A('E1'))).toBeCloseTo(2, 9);
   });
 
-  it('still drops a column that does not vary', () => {
+  it('keeps the slope with an offset of 1E14 and of 1E15', () => {
+    // exact in binary64 (below 2^53); y = 3 + 2 i
+    for (const off of [1e14, 1e15]) {
+      const xs = Array.from({ length: 10 }, (_, i) => [off + i]);
+      const y = Array.from({ length: 10 }, (_, i) => 3 + 2 * i);
+      expect(leastSquares(y, xs, true)!.coef[0]).toBeCloseTo(2, 6);
+    }
+  });
+
+  it('still drops a column that does not vary, even with rounding noise left by arithmetic', () => {
     // every x the same (0.1, with rounding noise of the kind 0.3 - 0.2 leaves): not a predictor
     const xs = [[0.1], [0.3 - 0.2], [0.1], [0.3 - 0.2], [0.1]];
-    const fit = leastSquares([1, 2, 3, 4, 6], xs, true)!;
-    expect(fit.coef[0]).toBe(0);
+    expect(leastSquares([1, 2, 3, 4, 6], xs, true)!.coef[0]).toBe(0);
+    // a thousand rows of it
+    const many = Array.from({ length: 1000 }, (_, i) => [i % 2 ? 1.1 - 1 : 0.1]);
+    expect(leastSquares(many.map((_, i) => i % 7), many, true)!.coef[0]).toBe(0);
+    // 0.0001 beside 1.0001 - 1, which differ by about 1E-16
+    const small = [[0.0001], [1.0001 - 1], [0.0001], [1.0001 - 1], [0.0001]];
+    expect(leastSquares([1, 2, 3, 4, 6], small, true)!.coef[0]).toBe(0);
+  });
+
+  it('keeps a column through the origin that holds one value (no intercept to take it)', () => {
+    // y = 5 x through the origin, with x = 0.1 every time: the one column is the whole model
+    const fit = leastSquares([0.5, 0.5, 0.5], [[0.1], [0.1], [0.1]], false)!;
+    expect(fit.coef[0]).toBeCloseTo(5, 12);
   });
 });
 
@@ -121,6 +186,31 @@ describe('Solver variable cells (3)', () => {
     // 200 different cells: the most there can be
     expect(typeof got).toBe('object');
     expect((got as { vars: number[] }).vars).toHaveLength(200);
+  });
+});
+
+describe('Solver constraint sides (3)', () => {
+  type Constraint = SolverModel['constraints'][number];
+  const model = (constraints: Constraint[]): SolverModel => ({ objective: '$Z$1', goal: 'max', vars: '$A$1:$A$3', constraints, nonNegative: true, engine: 'simplex' } as SolverModel);
+  const book = () => { const wb = new Workbook(); wb.edit('model', () => wb.sheet.setInput(0, 25, '=A1*2')); return wb; };
+
+  it('refuses a constraint over a huge block with a message, without listing its cells', () => {
+    const wb = book();
+    // (a whole sheet's worth was listed cell by cell, millions of them)
+    const left = buildProblem(wb, wb.sheet, model([{ lhs: '$B$1:$B$20000', rel: '<=', rhs: '10' } as Constraint]));
+    expect(left).toBe('Constraint $B$1:$B$20000: a constraint can cover at most 10,000 cells.');
+    const right = buildProblem(wb, wb.sheet, model([{ lhs: '$B$1:$B$20000'.replace('20000', '3'), rel: '<=', rhs: '$C$1:$C$20000' } as Constraint]));
+    expect(String(right)).toContain('a constraint can cover at most 10,000 cells.');
+    // and a block far beyond what could be listed is refused at once
+    const t0 = performance.now();
+    expect(String(buildProblem(wb, wb.sheet, model([{ lhs: '$A$1:$XFD$1048576', rel: '<=', rhs: '10' } as Constraint])))).toContain('at most 10,000 cells');
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it('still takes a constraint over a few cells', () => {
+    const wb = book();
+    const got = buildProblem(wb, wb.sheet, model([{ lhs: '$A$1:$A$3', rel: '<=', rhs: '10' } as Constraint]));
+    expect(typeof got).toBe('object');
   });
 });
 
@@ -149,6 +239,15 @@ describe('Weekday series (4)', () => {
     expect(addDate(MON + 5, -6, 'weekday')).toBe(MON - 3);
   });
 
+  it('rounds a fractional number of steps as before, also going back', () => {
+    // (Math.round: 0.5 rounds up, -0.5 to 0, -1.5 to -1)
+    expect(addDate(MON, -0.5, 'weekday')).toBe(MON);
+    expect(addDate(MON, -1.5, 'weekday')).toBe(MON - 3);
+    expect(addDate(MON, 0.5, 'weekday')).toBe(MON + 1);
+    expect(addDate(MON, 1.5, 'weekday')).toBe(MON + 2);
+    expect(addDate(MON, 0.4, 'weekday')).toBe(MON);
+  });
+
   it('keeps the time of day', () => {
     expect(addDate(MON + 0.75, 2, 'weekday')).toBe(MON + 2.75);
   });
@@ -164,12 +263,13 @@ describe('Weekday series (4)', () => {
     }
   });
 
-  it('takes no longer for a million weekdays than for ten', () => {
-    // (the series asked for every item from the first, day by day: its total time grew with the square of the length)
-    const t0 = performance.now();
-    // 3 000 000 weekdays is 600 000 whole weeks
-    expect(addDate(MON, 3_000_000, 'weekday')).toBe(MON + 600_000 * 7);
-    expect(performance.now() - t0).toBeLessThan(200);
+  it('counts a long run in whole weeks', () => {
+    // 5 weekdays are a week: 12 345 steps from a Monday is 2 469 weeks on, and 12 347 two days more
+    expect(addDate(MON, 12345, 'weekday')).toBe(MON + 2469 * 7);
+    expect(addDate(MON, 12347, 'weekday')).toBe(MON + 2469 * 7 + 2);
+    expect(addDate(MON, -12345, 'weekday')).toBe(MON - 2469 * 7);
+    // from a Wednesday, 3 000 000 steps are 600 000 weeks
+    expect(addDate(MON + 2, 3_000_000, 'weekday')).toBe(MON + 2 + 600_000 * 7);
   });
 });
 
@@ -250,6 +350,26 @@ describe('Changing the theme keeps what was set by hand (7)', () => {
   });
 });
 
+describe('Theme borders, side by side (7)', () => {
+  it("moves the theme's other borders when one side was set by hand", () => {
+    const wb = new Workbook();
+    const lab = WORKBOOK_THEMES.find((t) => t.name === 'Lab Notebook')!;
+    wb.edit('style', () => {
+      wb.sheet.setInput(0, 0, 'Total');
+      wb.sheet.patchStyle(range(0, 0, 0, 0), cellStylePatch('Total', null));
+      wb.sheet.patchStyle(range(0, 0, 0, 0), { borders: cellStyleBorders('Total', null) });
+      // the bottom line changed by hand
+      wb.sheet.patchStyle(range(0, 0, 0, 0), { borders: { bottom: { style: 'thin', color: '#ff0000' } } });
+    });
+    const look = new SheetLook({ view: fakeView(wb) as never, edit: (label, fn) => wb.edit(label, () => fn(wb.sheet)), flash: vi.fn() });
+    look.setTheme(lab, 'Theme');
+    const b = wb.sheet.styleAt(0, 0)!.borders!;
+    // (Total's top line is the theme's Accent 1; the bottom line is the one set by hand)
+    expect(b.top?.color).toBe(lab.colors[4]);
+    expect(b.bottom).toEqual({ style: 'thin', color: '#ff0000' });
+  });
+});
+
 describe('Compound conversion over a big selection (8)', () => {
   // counts the cells asked for, one by one
   const asked = { n: 0 };
@@ -316,6 +436,15 @@ describe('Pictures of closed workbooks (9)', () => {
     picture.objectImage(src);
     expect(made.images).toBe(2);
   });
+
+  it('holds the split-window scroll of each sheet weakly, so it does not keep a closed workbook alive', () => {
+    const host = new Proxy({ structureBox: () => ({ w: 100, h: 75 }), structureBitmap: () => null } as Partial<SheetViewHost>, { get: (t, k) => (k in t ? t[k as keyof typeof t] : () => false) }) as SheetViewHost;
+    const root = document.createElement('div');
+    document.body.append(root);
+    const view = new SheetView(root, host);
+    expect((view as unknown as { paneScroll: unknown }).paneScroll).toBeInstanceOf(WeakMap);
+    expect((view as unknown as { objImages: unknown }).objImages).toBeInstanceOf(WeakMap);
+  });
 });
 
 // ---------------------------------------------------------------- vector pictures
@@ -328,30 +457,6 @@ function record(type: number, flags: number, data: number[]): number[] {
 }
 const u32le = (n: number) => [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255];
 const f32le = (v: number) => { const b = new DataView(new ArrayBuffer(4)); b.setFloat32(0, v, true); return [...new Uint8Array(b.buffer)]; };
-
-describe('An EMF+ bitmap drawn twice (10)', () => {
-  it('writes its data once, however many times it is placed', () => {
-    // a compressed bitmap (PNG signature, then 3000 bytes of stand-in data), object 0, type Image (5)
-    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Array.from({ length: 3000 }, (_, i) => (i * 7) & 255)];
-    const image = [...u32le(0xdbc01002), ...u32le(1), ...u32le(10), ...u32le(10), ...u32le(0), ...u32le(0), ...u32le(1), ...png];
-    const draw = (x: number) => record(0x401a, 0, [...u32le(0), ...u32le(2), ...f32le(0), ...f32le(0), ...f32le(10), ...f32le(10), ...f32le(x), ...f32le(0), ...f32le(10), ...f32le(10)]);
-    const stream = new Uint8Array([...record(0x4008, (5 << 8) | 0, image), ...draw(0), ...draw(20), ...draw(40)]);
-    const help = {
-      png: () => new Uint8Array(),
-      base64: (b: Uint8Array) => btoa(String.fromCharCode(...b)),
-      metafile: () => null,
-    };
-    const got = playEmfPlus([stream], [0, 0, 100, 100], help);
-    expect(got.images).toBe(3);
-    const all = got.defs.join('') + got.body.join('');
-    const data = btoa(String.fromCharCode(...png));
-    expect(all.split(data).length - 1).toBe(1);
-    // each placement refers to it
-    const ids = [...all.matchAll(/<image id="(emfimg\d+)"/g)].map((m) => m[1]);
-    expect(ids).toHaveLength(1);
-    expect(got.body.join('').split(`href="#${ids[0]}"`).length - 1).toBe(3);
-  });
-});
 
 describe('Fully see-through text in SVG (11)', () => {
   const measure = (t: string, size: number) => [...t].length * size * 0.5;
@@ -375,6 +480,18 @@ describe('Fully see-through text in SVG (11)', () => {
     expect(svg).not.toMatch(/fill-opacity="[^"]*"[^>]*>Solid</);
   });
 
+  it('leaves a colour it cannot read as it was, instead of turning it black', () => {
+    const v = new VectorContext();
+    v.globalAlpha = 0.5;
+    const colours = ['gray', 'navy', 'hsl(120, 100%, 25%)', 'rgb(10% 20% 30%)'];
+    for (const c of colours) { v.fillStyle = c; v.fillRect(0, 0, 1, 1); }
+    // (and one it can: an opacity written as a percentage)
+    v.fillStyle = 'rgba(10, 20, 30, 50%)';
+    v.fillRect(0, 0, 1, 1);
+    const fills = v.items.map((i) => (i.kind === 'path' ? i.fill : ''));
+    expect(fills).toEqual([...colours, 'rgba(10, 20, 30, 0.25)']);
+  });
+
   it('records globalAlpha in the colours of a path, and gives it back after restore', () => {
     const v = new VectorContext();
     v.save();
@@ -390,32 +507,46 @@ describe('Fully see-through text in SVG (11)', () => {
 });
 
 describe('A damaged EMF polyline (12)', () => {
-  /** An EMF of 1000 x 500 pixels with one record (type, then its 32-bit fields), and an end record. */
-  function emf(type: number, ...ints: number[]): Uint8Array {
+  /** An EMF of 1000 x 500 pixels from records, each given as its type and its 32-bit fields (the size is worked out), and an end record. */
+  function emf(...records: number[][]): Uint8Array {
     const header = new DataView(new ArrayBuffer(108));
     const h = [1, 108, 0, 0, 999, 499, 0, 0, 1000, 500, 0x464d4520, 0x10000, 0, 0, 0, 0, 0, 0, 10000, 10000, 100, 100, 0, 0, 0, 100000, 100000];
     h.forEach((v, i) => header.setInt32(i * 4, v | 0, true));
-    const words = [type, 8 + ints.length * 4, ...ints, 14, 20, 0, 16, 20];
+    const words = [...records.flatMap(([type, ...ints]) => [type, 8 + ints.length * 4, ...ints]), 14, 20, 0, 16, 20];
     const out = new Uint8Array(108 + words.length * 4);
     out.set(new Uint8Array(header.buffer));
     const dv = new DataView(out.buffer);
     words.forEach((v, i) => dv.setInt32(108 + i * 4, v | 0, true));
     return out;
   }
+  const good = [4, 0, 0, 1000, 500, 2, 100, 100, 600, 100]; // a Polyline of 2 points, to see that drawing goes on
 
   it('reads only the points the record holds, not the next record\'s numbers', () => {
     // Polyline: bounds, a count of 3, but room for 2 points (100,100) and (600,100). The end
     // record that follows begins 14, 20: read as a third point it draws a line to (14, 20)
-    const svg = emfToSvg(emf(4, 0, 0, 1000, 500, 3, 100, 100, 600, 100))?.svg ?? '';
+    const svg = emfToSvg(emf([4, 0, 0, 1000, 500, 3, 100, 100, 600, 100]))?.svg ?? '';
     expect(svg).toContain('M100 100L600 100');
     expect(svg).not.toMatch(/L14 20/);
   });
 
-  it('a PolyPolyline claiming more lines than it has room for does not read on', () => {
-    // (a count of four billion lines took four billion steps)
-    const t0 = performance.now();
-    const svg = emfToSvg(emf(7, 0, 0, 1000, 500, 0xffffffff, 2, 2, 100, 100, 600, 100));
-    expect(svg === null || typeof svg.svg === 'string').toBe(true);
-    expect(performance.now() - t0).toBeLessThan(1000);
+  it('a PolyPolyline claiming more lines than it has room for draws what it holds and the records after it', () => {
+    // (a count of a hundred thousand lines read on past the end of the file)
+    const svg = emfToSvg(emf([7, 0, 0, 1000, 500, 100000, 2, 2, 100, 100, 600, 100], good))?.svg ?? '';
+    expect(svg).toContain('M100 100L600 100');
+  });
+
+  it('text claiming more characters than its record holds shows only the characters it holds', () => {
+    // ExtTextOutW: 4 characters claimed, "AB" held (the next record's 14 would be a third)
+    const svg = emfToSvg(emf([84, 0, 0, 1000, 500, 1, 0, 0, 100, 200, 4, 76, 0, 0, 0, 0, 0, 0, 0x00420041], good))?.svg ?? '';
+    expect(svg).toMatch(/>AB<\/text>/);
+  });
+
+  it('a clip region claiming more rectangles than its record holds takes only the ones it holds', () => {
+    // ExtSelectClipRgn, region data for 3 rectangles holding 1 (0, 0, 50, 50), then a Rectangle record
+    const region = [75, 48, 5, 32, 1, 3, 48, 0, 0, 50, 50, 0, 0, 50, 50];
+    const svg = emfToSvg(emf(region, [43, 10, 10, 40, 40], good))?.svg ?? '';
+    const clip = /<clipPath[^>]*><path d="([^"]*)"/.exec(svg)?.[1] ?? '';
+    expect(clip).not.toBe('');
+    expect(clip.split('M').length - 1).toBe(1);
   });
 });

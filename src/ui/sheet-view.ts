@@ -285,7 +285,7 @@ export class SheetView {
   /** An alert about typing that broke a rule is showing. */
   private alerting = false;
   /** How far the upper and left panes of a split window are scrolled (pixels on the sheet), by sheet. */
-  private paneScroll = new Map<Sheet, { top: number; left: number }>();
+  private paneScroll = new WeakMap<Sheet, { top: number; left: number }>();
   /** Each sheet's frozen panes when last laid out, and where on the sheet they started (see layout). */
   private frozenSeen = new WeakMap<Sheet, { frozen: Sheet['frozen']; FY: number; FX: number }>();
   /** The width of the row numbers and the height of the column letters, with the outline's buttons beside them (0 when hidden). */
