@@ -1,0 +1,1 @@
+Fixed: Files: a molfile or SD file whose stereochemistry is given only by 3-D coordinates (a conformer from a modeling program, with no wedges) opens and pastes with its stereocenters and double-bond geometry kept, laid out flat with wedges, as the command line already did.

@@ -3,6 +3,7 @@
 // mode), and the panels on the right.
 
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
+import { flatten3D, is3D } from './io/molfile-3d';
 import './ui/modal-guard';
 // the developer tools' first look at every pointer and key event: before any other module, so before
 // any pointer or key handler the app registers (modal-guard, above, registers none; src/ui/dev-capture.ts)
@@ -1584,6 +1585,9 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   const c = pastePoint();
   if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c);
   let mb: string | null = text.includes('M  END') ? text : null;
+  // a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept
+  let engineLaid = false;
+  if (mb && is3D(mb)) ({ molblock: mb, flattened: engineLaid } = await flatten3D(mb, chem));
   const here = sameDrawing('The pasted structure');
   // (a CXSMILES keeps its enhanced stereo, coordinates and labels; what a drawing can't hold is said)
   const cx = mb ? null : cxSmiles(text);
@@ -1605,7 +1609,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   try {
     let ids: number[] = [];
     doc.edit('Paste', () => {
-      ids = addMolfile(doc, mb!, c.x, c.y, { fromFile: text.includes('M  END') });
+      ids = addMolfile(doc, mb!, c.x, c.y, { fromFile: text.includes('M  END') && !engineLaid });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
@@ -5395,6 +5399,7 @@ const ws: Workspace = new Workspace(doc, {
     write: async (d, name, notes) => (await import('./io/doc-files')).writeDocumentFile(d, name, docFiles, notes),
   },
   newStyle: (mode) => { const n = mode === 'si' ? null : modeStyleFor(mode); return n ? styleNamed(n, ownStyles) ?? null : null; },
+  flattenMolfile: (molblock) => flatten3D(molblock, chem),
   newPage: () => (defaultPage ? { ...defaultPage } : null),
   newMaster: (m) => { const t = themeById(slideTemplate); return t && t.id !== 'plain' ? applyTemplate(m, t) : null; },
   // (AutoSave leaves a drawing alone while a structure is being drawn in its place for a cell, a figure, an SI compound,
