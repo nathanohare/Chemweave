@@ -196,18 +196,48 @@ describe('which tests show which fix', () => {
     expect(r.rows[0].tests).toEqual(['tests/a.test.ts > group subtracts']);
   });
 
-  it('an exact name, a describe prefix, and a file are matched; "adds" does not match "adds zero"', () => {
-    const r = perFix(fixes, [e(1, 'tests/a.test.ts > group adds'), e(2, 'tests/a.test.ts > group'), e(3, 'tests/b.test.ts')], caughtNames, ran, ['tests/a.test.ts', 'tests/b.test.ts']);
+  it('an exact name and a describe prefix are matched; "adds" does not match "adds zero"', () => {
+    const r = perFix(fixes, [e(1, 'tests/a.test.ts > group adds'), e(2, 'tests/a.test.ts > group'), e(3, 'tests/b.test.ts > other works')], caughtNames, ran, ['tests/a.test.ts', 'tests/b.test.ts']);
     expect(r.errors).toEqual([]);
     expect(r.rows.map((x) => x.tests)).toEqual([['tests/a.test.ts > group adds'], ['tests/a.test.ts > group adds', 'tests/a.test.ts > group subtracts'], ['tests/b.test.ts > other works']]);
-    expect(r.warnings).toEqual([expect.stringContaining('Fix 3: "tests/b.test.ts" names a whole test file')]);
     expect(perFix(fixes.slice(0, 1), [e(1, 'tests/a.test.ts > group add')], caughtNames, ran).errors).toHaveLength(1);
   });
 
-  it('one matching test is enough for a fix with several references', () => {
-    const r = perFix(fixes.slice(0, 1), [e(1, 'tests/a.test.ts > nothing', 'tests/b.test.ts > other works')], caughtNames, ran);
+  it('a whole test file is not a reference, even when it reaches perFix', () => {
+    const r = perFix(fixes.slice(0, 1), [e(1, 'tests/b.test.ts')], caughtNames, ran, ['tests/b.test.ts']);
+    expect(r.errors).toEqual([expect.stringContaining('"tests/b.test.ts" names a whole test file')]);
+    expect(r.rows[0].status).toBe('failed');
+  });
+
+  it('a reference that matches a test that did not fail before the fix does not spoil a fix another reference shows', () => {
+    const r = perFix(fixes.slice(0, 1), [e(1, 'tests/a.test.ts > passes always', 'tests/b.test.ts > other works')], caughtNames, ran);
     expect(r.errors).toEqual([]);
-    expect(r.rows[0].status).toBe('shown');
+    expect(r.rows[0].tests).toEqual(['tests/b.test.ts > other works']);
+  });
+
+  it('a reference that matches no test that ran is an error, even when another reference of the fix matched', () => {
+    const r = perFix(fixes.slice(0, 1), [e(1, 'tests/a.test.ts > group adds', 'tests/a.test.ts > renamed away')], caughtNames, ran);
+    expect(r.errors).toEqual([expect.stringContaining('"tests/a.test.ts > renamed away" matches no test that ran')]);
+    expect(r.rows[0].status).toBe('failed');
+  });
+
+  it('two fixes shown by exactly the same tests fail; overlapping but different sets do not', () => {
+    const same = perFix(fixes.slice(0, 2), [e(1, 'tests/a.test.ts > group adds'), e(2, 'tests/a.test.ts > group adds')], caughtNames, ran);
+    expect(same.errors).toEqual([expect.stringMatching(/^Fixes 1, 2 are shown by exactly the same test\(s\): each fix needs its own failing test\. If one test really shows several fixes, combine them into one "Fixed:" line, or give all but one a "no failing test/)]);
+    expect(same.rows.map((x) => x.status)).toEqual(['failed', 'failed']);
+    // a reason is the way out
+    expect(perFix(fixes.slice(0, 2), [e(1, 'tests/a.test.ts > group adds'), { n: 2, refs: [], reason: 'same test' }], caughtNames, ran).errors).toEqual([]);
+    // {adds} and {adds, subtracts}
+    expect(perFix(fixes.slice(0, 2), [e(1, 'tests/a.test.ts > group adds'), e(2, 'tests/a.test.ts > group')], caughtNames, ran).errors).toEqual([]);
+  });
+
+  it('a real name with " > " in it is matched as written before " > " is read as a space', () => {
+    const menu = ['tests/m.test.ts > Menu > Edit > Undo works', 'tests/m.test.ts > Menu Edit Redo works'];
+    const r = perFix(fixes.slice(0, 2), [e(1, 'tests/m.test.ts > Menu > Edit > Undo works'), e(2, 'tests/m.test.ts > Menu > Edit > Redo works')], menu, menu);
+    expect(r.errors).toEqual([]);
+    expect(r.rows.map((x) => x.tests)).toEqual([[menu[0]], [menu[1]]]);
+    // the start of a real name covers what follows it
+    expect(perFix(fixes.slice(0, 1), [e(1, 'tests/m.test.ts > Menu > Edit')], menu, menu).rows[0].tests).toEqual([menu[0]]);
   });
 
   it('says whether a reference matched no test, or only tests that did not fail before the fix', () => {
@@ -232,6 +262,81 @@ describe('which tests show which fix', () => {
 
   it('a fix with no entry is an error', () => {
     expect(perFix(fixes.slice(0, 2), [e(1, 'tests/a.test.ts > group adds')], caughtNames, ran).errors).toEqual([expect.stringContaining('Fix 2 (Canvas: b.) has no line')]);
+  });
+});
+
+describe('Fixed lines are read the way the changelog reads them', () => {
+  const one = (text: string) => newFixes([A('changes/x.md')], ...files({ 'changes/x.md': text }));
+
+  it('a lowercase or indented line counts; one inside an HTML comment does not', () => {
+    expect(one('fixed: lower case.\n   Fixed: indented.\n<!-- Fixed: commented out. -->\n<!--\nFixed: in a long comment.\n-->\nFIXED: shouting.\n')).toEqual(['fixed: lower case.', 'Fixed: indented.', 'FIXED: shouting.']);
+  });
+
+  it('is counted by the plan, the size warning and the short text', () => {
+    const lines = Array.from({ length: 26 }, (_, i) => `  fixed: Canvas: thing ${i}.`).join('\n') + '\n<!-- Fixed: not this. -->\n';
+    const p = plan([A('changes/x.md'), A('tests/a.test.ts')], ...files({ 'changes/x.md': lines }), []);
+    expect(p.fixes).toHaveLength(26);
+    expect(p.warnings[0]).toContain('has 26 fixes');
+    const two = plan([A('changes/x.md')], ...files({ 'changes/x.md': 'fixed: Canvas: a.\nfixed: Canvas: b.\n' }), []);
+    expect(two.details).toContain('1. Canvas: a.');
+  });
+});
+
+describe('the Fix tests section, written in other ways', () => {
+  const refs = (body: string) => parseFixTests(body);
+
+  it('the heading may be any level, bold, or end in a colon; the section ends at a heading of level 1 or 2', () => {
+    for (const h of ['## Fix tests:', '## **Fix tests**', '### Fix tests', '## Fix Tests ##', '# Fix tests', '## **Fix tests:**']) {
+      expect(refs(`${h}\n1. tests/a.test.ts > x\n`).entries, h).toHaveLength(1);
+    }
+    expect(refs('### Fix tests\n1. tests/a.test.ts > x\n# Other\n2. tests/a.test.ts > y\n').entries).toHaveLength(1);
+    expect(refs('### Fix tests\n1. tests/a.test.ts > x\n### Notes\n2. tests/a.test.ts > y\n').entries).toHaveLength(2);
+    expect(refs('## Fix testsing\n1. tests/a.test.ts > x\n').found).toBe(false);
+  });
+
+  it('a list marker, a checkbox, or bold may come before the number', () => {
+    const r = refs('## Fix tests\n- 1. tests/a.test.ts > a\n* [x] 2. tests/a.test.ts > b\n- [ ] 3) tests/a.test.ts > c\n**4.** tests/a.test.ts > d\n**5**. no failing test: why\n* **6.** tests/a.test.ts > f\n');
+    expect(r.errors).toEqual([]);
+    expect(r.entries.map((x: { n: number }) => x.n)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(r.entries[4]).toEqual({ n: 5, refs: [], reason: 'why' });
+    // a number that is just text is not an entry
+    expect(refs('## Fix tests\n10 files changed\n1. tests/a.test.ts > a\n').entries).toHaveLength(1);
+  });
+
+  it('strips backticks around the whole reference or each part, never one that ends the name', () => {
+    const r = refs('## Fix tests\n1. `tests/a.test.ts > one`\n2. `tests/a.test.ts` > `two`\n3. `tests/a.test.ts` > `Menu` > `Edit`; `tests/b.test.ts > three`\n4. tests/a.test.ts > uses `x`\n5. `tests/a.test.ts` > uses `x`\n');
+    expect(r.entries.map((x: { refs: string[] }) => x.refs)).toEqual([
+      ['tests/a.test.ts > one'],
+      ['tests/a.test.ts > two'],
+      ['tests/a.test.ts > Menu > Edit', 'tests/b.test.ts > three'],
+      ['tests/a.test.ts > uses `x`'],
+      ['tests/a.test.ts > uses `x`'],
+    ]);
+  });
+
+  it('a bare file path is an error in the plan', () => {
+    const p = plan([A('changes/x.md'), A('tests/a.test.ts')], ...files({ 'changes/x.md': 'Fixed: Canvas: a.\nFixed: Canvas: b.\n' }), [], '## Fix tests\n1. tests/a.test.ts > x\n2. tests/a.test.ts\n');
+    expect(p.run).toBe(false);
+    expect(p.errors).toEqual([expect.stringContaining('Fix 2: "tests/a.test.ts" names a whole test file')]);
+  });
+
+  it('a fix with no line hints that each line starts with its number, once', () => {
+    const p = plan([A('changes/x.md'), A('tests/a.test.ts')], ...files({ 'changes/x.md': 'Fixed: Canvas: a.\nFixed: Canvas: b.\nFixed: Canvas: c.\n' }), [], '## Fix tests\nfix one: tests/a.test.ts > x\n');
+    expect(p.errors).toHaveLength(3);
+    expect(p.errors[0]).toContain('each line must start with its fix number');
+    expect(p.errors[1]).not.toContain('each line must start');
+  });
+});
+
+describe('a base run that hangs', () => {
+  it('counts a hung file\'s tests that pass in the pull request, and only those', () => {
+    const base = { testResults: [{ name: '/b/tests/ok.test.ts', status: 'failed', assertionResults: [{ fullName: 'adds', status: 'failed' }] }] };
+    const head = { testResults: [
+      { name: '/h/tests/ok.test.ts', status: 'passed', assertionResults: [{ fullName: 'adds', status: 'passed' }] },
+      { name: '/h/tests/hang.test.ts', status: 'failed', assertionResults: [{ fullName: 'waits', status: 'passed' }, { fullName: 'broken', status: 'failed' }] },
+    ] };
+    expect(caught(outcome(base, '/b'), outcome(head, '/h'), ['tests/hang.test.ts'])).toEqual(['tests/ok.test.ts > adds', 'tests/hang.test.ts > waits']);
+    expect(caught(outcome(base, '/b'), outcome(head, '/h'))).toEqual(['tests/ok.test.ts > adds']);
   });
 });
 
@@ -296,4 +401,46 @@ describe.skipIf(process.platform === 'win32')('running a fix\'s tests on the cod
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+describe.skipIf(process.platform === 'win32')('a base run that goes over the time limit', () => {
+  it('re-runs each file alone with a section: the file that hangs counts, the other is judged as usual', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fix-tests-hang-'));
+    const g = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+    const test = (name: string, mod: string, fn: string, body: string) => writeFileSync(join(dir, 'tests', name), `import { it, expect } from 'vitest';\nimport { ${fn} } from '../src/${mod}.mjs';\n${body}\n`);
+    try {
+      g('init', '-q');
+      g('config', 'user.email', 'jdoe@example.com'); g('config', 'user.name', 'Researcher');
+      writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+      writeFileSync(join(dir, '.gitignore'), 'node_modules\n');
+      mkdirSync(join(dir, 'src')); mkdirSync(join(dir, 'tests'));
+      // on the base, wait() never answers (the test is allowed far longer than the limit) and double() is wrong
+      writeFileSync(join(dir, 'src', 'wait.mjs'), 'export const wait = () => new Promise(() => {});\n');
+      writeFileSync(join(dir, 'src', 'double.mjs'), 'export const double = (x) => x + x + (x > 0 ? 1 : 0);\n');
+      g('add', '-A'); g('commit', '-qm', 'base');
+      const base = g('rev-parse', 'HEAD').trim();
+      writeFileSync(join(dir, 'src', 'wait.mjs'), 'export const wait = () => Promise.resolve(1);\n');
+      writeFileSync(join(dir, 'src', 'double.mjs'), 'export const double = (x) => x + x;\n');
+      test('wait.test.mjs', 'wait', 'wait', "it('answers', async () => expect(await wait()).toBe(1), 120000);");
+      test('double.test.mjs', 'double', 'double', "it('doubles', () => expect(double(2)).toBe(4));\nit('doubles zero', () => expect(double(0)).toBe(0));");
+      g('add', '-A'); g('commit', '-qm', 'fix');
+      symlinkSync(resolve('node_modules'), join(dir, 'node_modules'), 'dir');
+      const files = ['tests/wait.test.mjs', 'tests/double.test.mjs'];
+      const r = runBoth(base, files, files, dir, { limitMs: 6000, split: true });
+      expect(r.onBase.timedOut).toBe(true);
+      expect(r.onBase.hung).toEqual(['tests/wait.test.mjs']);
+      expect(r.onBase.skipped).toEqual([]);
+      const shown = caught(r.onBase.result, r.onHead.result, r.onBase.hung);
+      expect(shown.sort()).toEqual(['tests/double.test.mjs > doubles', 'tests/wait.test.mjs > answers']);
+      // the fix whose test does not fail before it is still reported, hang or no hang
+      const fixes = ['Fixed: Canvas: waiting ends.', 'Fixed: Canvas: doubling works.', 'Fixed: Canvas: doubling zero works.'];
+      const entries = [{ n: 1, refs: ['tests/wait.test.mjs > answers'], reason: null }, { n: 2, refs: ['tests/double.test.mjs > doubles'], reason: null }, { n: 3, refs: ['tests/double.test.mjs > doubles zero'], reason: null }];
+      const out = perFix(fixes, entries, shown, [...r.onHead.result.tests.keys()], files);
+      expect(out.rows.map((x: { status: string }) => x.status)).toEqual(['shown', 'shown', 'failed']);
+      expect(out.errors).toEqual([expect.stringContaining('Fix 3 (Canvas: doubling zero works.): "tests/double.test.mjs > doubles zero" matches 1 test(s), but none fails')]);
+      expect(g('worktree', 'list').trim().split('\n')).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
 });

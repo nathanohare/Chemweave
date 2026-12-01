@@ -26,11 +26,20 @@
 // for each fix, the tests that showed it. Before, one test failing before the fix was enough for a
 // whole pull request, however many fixes it carried (the reviews of 2026-11-30 found about 190 bugs
 // in ten large fix pull requests, most of the fixes untested).
+// A fix needs a test of its own: a reference to a whole test file is refused (it could stand in
+// for any number of fixes), two fixes shown by exactly the same tests fail (one test that really
+// shows two fixes means one "Fixed:" line, or a reason for one of them), and so does a reference
+// that matches no test that ran, even when another reference of the same fix matched. A "Fixed:"
+// line is read the way scripts/changelog.mjs reads it (outside HTML comments, any case, indented).
+// When the base's run goes over the time limit, with a section each test file is run on the base
+// by itself (each within the limit, all together within twice it): a file that still hangs
+// there shows the bug with its passing tests, and the other files are judged as usual.
 //   - one fix and no "Fix tests" section: as before, any one test that shows a bug will do
 //   - two or more fixes and no section, or a section that doesn't match the fixes (a number missing,
 //     repeated or too big, a reason or a test left out): the plan fails, before anything is installed
 //   - every fix says "no failing test": nothing to run, and the report lists the reasons
 //   - the label "no failing test" on the pull request: the whole check is skipped
+// (One fix and no section: a base run over the limit shows the bug, as before.)
 // A fix that adds or changes no test file (one fix, no section) gets a warning, not a failure:
 // whether it needs one is for the review.
 //
@@ -46,6 +55,8 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+// the change files' own reader, so a "Fixed:" line is counted the way the changelog counts it
+import { withoutComments } from './changelog.mjs';
 
 export const LABEL = 'no failing test';
 /** A pull request with more new "Fixed:" lines than this is told to split (a warning, never a failure). */
@@ -54,8 +65,9 @@ const TEST_FILE = /^tests\/.+\.test\.(ts|tsx|mts|js|mjs)$/;
 const CHANGE_FILE = /^changes\/(?!README\.md$)[^/]+\.md$/;
 /** How long one run of the tests may take; a run that takes longer on the base counts as failing there. */
 const RUN_LIMIT_MS = 6 * 60_000;
-const fixedLines = (t) => t.split(/\r?\n/).filter((l) => l.startsWith('Fixed:'));
-const shortFix = (t, n = 80) => { const s = t.replace(/^Fixed:\s*/, '').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+/** The change file's "Fixed:" lines as scripts/changelog.mjs reads them: outside HTML comments, trimmed, any case. */
+const fixedLines = (t) => withoutComments(t).split(/\r?\n/).map((l) => l.trim()).filter((l) => /^fixed:/i.test(l));
+const shortFix = (t, n = 80) => { const s = t.replace(/^fixed:\s*/i, '').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
 /**
  * The fixes a pull request adds, as the text of their "Fixed:" lines, in order: change files by
@@ -80,24 +92,35 @@ export function newFixes(changed, atHead, atBase) {
   return out;
 }
 
+/** A reference as the author wrote it, without the backticks around it (a backtick that ends a test's name stays). */
+function unwrap(ref) {
+  // `tests/a.test.ts` > `name`  (each part wrapped, a name of several parts too)
+  const parts = /^`([^`]+)` > ([^]*)$/.exec(ref);
+  if (parts) return `${parts[1]} > ${/^`[^]*`$/.test(parts[2]) ? parts[2].replace(/` > `/g, ' > ').slice(1, -1) : parts[2]}`;
+  // `tests/a.test.ts > name`  (the whole reference wrapped)
+  return ref.length > 2 && /^`[^]*`$/.test(ref) ? ref.slice(1, -1) : ref;
+}
+
 /**
  * The "## Fix tests" section of a pull request's description: one entry per line, "N. ref[; ref]"
- * or "N. no failing test: reason" (HTML comments are ignored; a blank section counts as none).
+ * or "N. no failing test: reason" (a list marker, "- [x] ", or bold, "**3.**", may come before the
+ * number; HTML comments are ignored; a blank section counts as none). The heading may be of any
+ * level, bold, or end in a colon; the section ends at the next heading of level 1 or 2.
  * @param {string} body
  * @returns {{ found: boolean, entries: { n: number, refs: string[], reason: string | null }[], errors: string[] }}
  */
 export function parseFixTests(body) {
   const lines = body.replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '').split('\n');
-  const from = lines.findIndex((l) => /^##\s+fix tests\s*#*\s*$/i.test(l));
+  const from = lines.findIndex((l) => /^#{1,6}\s+(\*\*|__)?fix tests:?(\*\*|__)?:?\s*#*\s*$/i.test(l));
   if (from < 0) return { found: false, entries: [], errors: [] };
   const rest = lines.slice(from + 1);
-  const to = rest.findIndex((l) => /^## /.test(l));
+  const to = rest.findIndex((l) => /^#{1,2}\s/.test(l));
   const section = (to < 0 ? rest : rest.slice(0, to)).filter((l) => l.trim());
   if (!section.length) return { found: false, entries: [], errors: [] };
   const entries = [];
   const errors = [];
   for (const line of section) {
-    const m = /^\s*(\d+)[.)]\s*(.*)$/.exec(line);
+    const m = /^\s*(?:[-*+]\s+(?:\[[ xX]\]\s*)?)?(?:\*\*|__)?(\d+)(?:[.)](?:\*\*|__)?|(?:\*\*|__)[.)]?)\s*(.*)$/.exec(line);
     if (!m) continue; // any other line is the author's own words
     const n = Number(m[1]);
     const text = m[2].trim();
@@ -110,9 +133,12 @@ export function parseFixTests(body) {
       continue;
     }
     // a test's name may hold a ";", so a new reference starts only where "tests/" does
-    const refs = text.split(/;\s*(?=`?tests\/)/).map((r) => r.trim().replace(/^`+|`+$/g, '').trim()).filter(Boolean);
+    const refs = text.split(/;\s*(?=`?tests\/)/).map((r) => unwrap(r.trim()).trim()).filter(Boolean);
     if (!refs.length) errors.push(`Fix ${n} names no test and gives no reason: write "tests/<file> > <test name>" or "no failing test: <reason>".`);
-    for (const r of refs) if (!r.startsWith('tests/')) errors.push(`Fix ${n}: "${r}" doesn't start with a test file path ("tests/<file> > <test name>").`);
+    for (const r of refs) {
+      if (!r.startsWith('tests/')) errors.push(`Fix ${n}: "${r}" doesn't start with a test file path ("tests/<file> > <test name>").`);
+      else if (!r.includes(' > ')) errors.push(`Fix ${n}: "${r}" names a whole test file, which could stand in for many fixes: name the test ("tests/<file> > <test name>").`);
+    }
     entries.push({ n, refs, reason: null });
   }
   return { found: true, entries, errors };
@@ -123,7 +149,8 @@ function sectionErrors(fixes, parsed) {
   if (!parsed.found) return [`This pull request adds ${fixes.length} fixes but its description has no "## Fix tests" section saying which test shows each one.`];
   const errors = [...parsed.errors];
   for (const e of parsed.entries) if (e.n < 1 || e.n > fixes.length) errors.push(`"Fix tests" lists fix ${e.n}, but the pull request adds only ${fixes.length} "Fixed:" line(s).`);
-  for (let n = 1; n <= fixes.length; n++) if (!parsed.entries.some((e) => e.n === n)) errors.push(`"Fix tests" has no line for fix ${n}: ${shortFix(fixes[n - 1])}`);
+  let hinted = 0;
+  for (let n = 1; n <= fixes.length; n++) if (!parsed.entries.some((e) => e.n === n)) errors.push(`"Fix tests" has no line for fix ${n}: ${shortFix(fixes[n - 1])}${hinted++ ? '' : ' (each line must start with its fix number, such as "1. tests/..." or "1. no failing test: ...")'}`);
   return errors;
 }
 
@@ -174,8 +201,11 @@ export function plan(changed, atHead, atBase, labels, body = '') {
 
 /**
  * Which tests show which fix. A test reference is a test's name as `outcome` writes it ("file >
- * full name") or the start of one: a describe block covers every test in it, a bare file path
- * every test in the file (allowed, with a warning).
+ * full name"; Vitest joins a describe block's name and the test's with spaces, and " > " in their
+ * place is read the same, unless a real name has " > " in it, which is tried first) or the start of
+ * one: a describe block covers every test in it. A fix needs a test of its own: two fixes shown by
+ * exactly the same tests fail, and so does a reference that matches no test that ran, even when
+ * another reference of the same fix matched.
  * @param {string[]} fixes  the "Fixed:" lines
  * @param {{ n: number, refs: string[], reason: string | null }[]} entries
  * @param {string[]} caughtNames  the tests that failed on the base and pass in the pull request
@@ -184,9 +214,10 @@ export function plan(changed, atHead, atBase, labels, body = '') {
  * @returns {{ rows: { n: number, text: string, status: 'shown' | 'untested' | 'failed', tests: string[], reason: string }[], errors: string[], warnings: string[] }}
  */
 export function perFix(fixes, entries, caughtNames, ranNames = caughtNames, testFiles = null) {
-  // Vitest joins describe and test names with spaces; " > " between them (as people tend to write) means the same
   const flat = (ref) => { const i = ref.indexOf(' > '); return i < 0 ? ref : ref.slice(0, i + 3) + ref.slice(i + 3).split(' > ').join(' '); };
-  const covers = (ref, name) => { const r = flat(ref); return name === r || (name.startsWith(r) && name[r.length] === ' '); };
+  const starts = (r, name) => name === r || (name.startsWith(r) && name[r.length] === ' ');
+  /** the tests a reference covers, read as written, or else with " > " as a space */
+  const covered = (ref, names) => { const raw = names.filter((t) => starts(ref, t)); return raw.length ? raw : names.filter((t) => starts(flat(ref), t)); };
   const rows = [];
   const errors = [];
   const warnings = [];
@@ -198,19 +229,30 @@ export function perFix(fixes, entries, caughtNames, ranNames = caughtNames, test
     if (e.reason !== null) { rows.push({ n, text, status: 'untested', tests: [], reason: e.reason }); return; }
     const shown = [];
     const problems = [];
+    let lost = false;
     for (const ref of e.refs) {
       const file = ref.split(' > ')[0];
-      if (!ref.includes(' > ')) warnings.push(`Fix ${n}: "${ref}" names a whole test file, so any test in it would do; name the test that shows the bug.`);
       if (testFiles && !testFiles.includes(file)) warnings.push(`Fix ${n}: ${file} is not a test file this pull request adds or changes, so it is not run here.`);
-      const hit = caughtNames.filter((t) => covers(ref, t));
-      if (hit.length) { for (const t of hit) if (!shown.includes(t)) shown.push(t); continue; }
-      const ran = ranNames.filter((t) => covers(ref, t));
-      problems.push(ran.length ? `"${ref}" matches ${ran.length} test(s), but none fails on the code before the fix and passes with it` : `"${ref}" matches no test that ran (a typo, a renamed test, or a file that isn't run here)`);
+      if (!ref.includes(' > ')) { lost = true; problems.push(`"${ref}" names a whole test file, which could stand in for many fixes: name the test`); continue; }
+      const ran = covered(ref, ranNames);
+      if (!ran.length) { lost = true; problems.push(`"${ref}" matches no test that ran (a typo, a renamed test, or a file that isn't run here)`); continue; }
+      const hit = covered(ref, caughtNames);
+      for (const t of hit) if (!shown.includes(t)) shown.push(t);
+      if (!hit.length) problems.push(`"${ref}" matches ${ran.length} test(s), but none fails on the code before the fix and passes with it`);
     }
-    if (shown.length) { rows.push({ n, text, status: 'shown', tests: shown, reason: '' }); return; }
+    if (shown.length && !lost) { rows.push({ n, text, status: 'shown', tests: shown, reason: '' }); return; }
     rows.push({ n, text, status: 'failed', tests: [], reason: problems.join('; ') });
     errors.push(`Fix ${n} (${text}): ${problems.join('; ')}.`);
   });
+  // a test of its own for each fix: the same tests for two fixes show neither separately
+  const groups = new Map();
+  for (const r of rows) if (r.status === 'shown') groups.set([...r.tests].sort().join('\n'), [...(groups.get([...r.tests].sort().join('\n')) ?? []), r]);
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const nums = group.map((r) => r.n);
+    errors.push(`Fixes ${nums.join(', ')} are shown by exactly the same test(s): each fix needs its own failing test. If one test really shows several fixes, combine them into one "Fixed:" line, or give all but one a "no failing test: <why>" reason.`);
+    for (const r of group) { r.status = 'failed'; r.reason = 'the same tests as fix ' + nums.filter((x) => x !== r.n).join(', ') + ' (each fix needs its own)'; }
+  }
   return { rows, errors, warnings };
 }
 
@@ -235,12 +277,17 @@ export function outcome(report, root) {
 }
 
 /**
- * The tests that show the bug: failed on the base, passed in the pull request.
+ * The tests that show the bug: failed on the base, passed in the pull request. A test file that
+ * hung on the base (`hung`, the files' paths) shows it with every test that passes in the pull
+ * request: the old code hangs, as the bug would.
  * @param {ReturnType<typeof outcome>} base
  * @param {ReturnType<typeof outcome>} head
+ * @param {string[]} hung
  */
-export function caught(base, head) {
-  return [...base.tests].filter(([name, s]) => s === 'failed' && head.tests.get(name) === 'passed').map(([name]) => name);
+export function caught(base, head, hung = []) {
+  const failed = [...base.tests].filter(([name, s]) => s === 'failed' && head.tests.get(name) === 'passed').map(([name]) => name);
+  const stuck = [...head.tests].filter(([name, s]) => s === 'passed' && hung.some((f) => name.startsWith(`${f} > `))).map(([name]) => name);
+  return [...new Set([...failed, ...stuck])];
 }
 
 const git = (args, cwd = '.') => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -259,9 +306,9 @@ function changedFiles(base) {
 }
 
 /** Runs the test files in `dir` with Vitest; a run over the time limit gives `timedOut`. */
-function vitest(dir, tests, out, modules) {
+function vitest(dir, tests, out, modules, limitMs = RUN_LIMIT_MS) {
   const r = spawnSync(process.execPath, [join(modules, 'vitest', 'vitest.mjs'), 'run', '--reporter=json', `--outputFile=${out}`, ...tests], {
-    cwd: dir, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, CI: 'true' }, timeout: RUN_LIMIT_MS, killSignal: 'SIGKILL',
+    cwd: dir, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, CI: 'true' }, timeout: limitMs, killSignal: 'SIGKILL',
   });
   const timedOut = r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGKILL';
   if (!timedOut && !existsSync(out)) throw new Error(`Vitest wrote no report in ${dir} (exit code ${r.status})`);
@@ -269,12 +316,18 @@ function vitest(dir, tests, out, modules) {
 }
 
 /**
- * Runs the pull request's test files on the base commit and in the pull request.
+ * Runs the pull request's test files on the base commit and in the pull request. When the base's
+ * run goes over the time limit and `split` is set, each file is run on the base by itself (each
+ * within the limit, all together within twice it), to tell which file hangs: `onBase.hung`
+ * lists the files that did, `onBase.skipped` those the time ran out before, and `onBase.result`
+ * holds what the other files did.
  * @param {string} base
  * @param {string[]} tests
  * @param {string[]} copy
+ * @param {string} repo
+ * @param {{ limitMs?: number, split?: boolean }} opts
  */
-export function runBoth(base, tests, copy, repo = '.') {
+export function runBoth(base, tests, copy, repo = '.', { limitMs = RUN_LIMIT_MS, split = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'fix-tests-'));
   const tree = join(dir, 'base');
   const modules = resolve(repo, 'node_modules');
@@ -292,8 +345,25 @@ export function runBoth(base, tests, copy, repo = '.') {
       if (r.status !== 0) throw new Error('the base commit\'s postinstall failed');
     }
     // failing is what is wanted on the base, so neither exit code is used
-    const onBase = vitest(tree, tests, join(dir, 'base.json'), modules);
-    const onHead = vitest(resolve(repo), tests, join(dir, 'head.json'), modules);
+    const onBase = { ...vitest(tree, tests, join(dir, 'base.json'), modules, limitMs), hung: /** @type {string[]} */ ([]), skipped: /** @type {string[]} */ ([]) };
+    const onHead = vitest(resolve(repo), tests, join(dir, 'head.json'), modules, limitMs);
+    if (onBase.timedOut && split) {
+      if (tests.length === 1) onBase.hung = [...tests];
+      else {
+        // one file at a time: the hang is in the file that times out, the others are judged as usual
+        const end = Date.now() + 2 * limitMs;
+        const merged = { tests: new Map(), unloadable: [] };
+        tests.forEach((f, i) => {
+          const left = end - Date.now();
+          if (left < 1000) { onBase.skipped.push(f); return; }
+          const one = vitest(tree, [f], join(dir, `base-${i}.json`), modules, Math.min(limitMs, left));
+          if (one.timedOut) { onBase.hung.push(f); return; }
+          for (const [k, v] of one.result.tests) merged.tests.set(k, v);
+          merged.unloadable.push(...one.result.unloadable);
+        });
+        onBase.result = merged;
+      }
+    }
     return { onBase, onHead };
   } finally {
     try { git(['worktree', 'remove', '--force', tree], repo); } catch { /* not added */ }
@@ -327,17 +397,23 @@ export function main(argv = process.argv.slice(2), body = process.env.PR_BODY ??
   }
   if (failed) { report([...p.errors.map((e) => `::error::${e}`), ...p.details]); return 1; }
   if (!p.run) { report([p.why, ...p.details]); return 0; }
-  const { onBase, onHead } = runBoth(base, p.tests, p.copy);
+  const perFixCheck = p.entries.length > 0;
+  const { onBase, onHead } = runBoth(base, p.tests, p.copy, '.', { split: perFixCheck });
   if (onHead.timedOut) {
     report([`::error::The fix's tests took over ${RUN_LIMIT_MS / 60_000} minutes in the pull request itself: ${p.tests.join(', ')}.`]);
     return 1;
   }
-  const shown = caught(onBase.result, onHead.result);
-  const notes = onBase.result.unloadable.length ? ['Could not load on the code before the fix (not counted: an import of something new says nothing about the bug):', ...onBase.result.unloadable.map((f) => `- ${f}`)] : [];
-  if (onBase.timedOut) {
+  // with one fix and no section, a base run that hangs shows the bug, as before; with a section, only the files that hang do
+  if (onBase.timedOut && !perFixCheck) {
     report([`The fix's tests ran over ${RUN_LIMIT_MS / 60_000} minutes on the code before it and pass in the pull request: the old code hangs, as the bug would.`]);
     return 0;
   }
+  const shown = caught(onBase.result, onHead.result, onBase.hung);
+  const notes = [
+    ...(onBase.result.unloadable.length ? ['Could not load on the code before the fix (not counted: an import of something new says nothing about the bug):', ...onBase.result.unloadable.map((f) => `- ${f}`)] : []),
+    ...(onBase.hung.length ? [`Ran over the time limit on the code before the fix, run one file at a time (counted as showing the bug: the old code hangs, as the bug would): ${onBase.hung.join(', ')}`] : []),
+    ...(onBase.skipped.length ? [`Not run on the code before the fix (the time for it ran out), so not counted: ${onBase.skipped.join(', ')}`] : []),
+  ];
   if (p.entries.length) {
     const r = perFix(p.fixes, p.entries, shown, [...onHead.result.tests.keys()], p.tests);
     const lines = [...r.warnings.map((w) => `::warning::${w}`), table(r.rows), ...notes];

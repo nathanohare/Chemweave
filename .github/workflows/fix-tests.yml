@@ -10,7 +10,9 @@ name: Fix tests
 # which needs only the runner's own Node (no setup, cache or install). A fix that no test can show
 # says so in its line of the section; one that can't be checked at all carries the "no failing
 # test" label. Adding or removing that label runs this again (other labels don't), and so does
-# editing the description (but not editing the title).
+# editing the description or changing the base branch (but not editing the title). The
+# concurrency group is on the job, so a run that is skipped never cancels one that is running.
+# The 30 minutes allow for a base run that hangs and is then run again one file at a time.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled, edited]
@@ -18,22 +20,23 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: fix-tests-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   fix-tests:
     name: fix tests fail before the fix
     # staging into main carries fixes already checked on their own pull requests; a label other
     # than "no failing test" changes nothing here, and an edit matters only when the description
-    # changed (not the title or the base branch)
+    # changed or the base branch did (not the title)
     if: >-
       !(github.head_ref == 'staging' && github.event.pull_request.head.repo.full_name == github.repository)
       && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == 'no failing test')
-      && (github.event.action != 'edited' || github.event.changes.body != null)
+      && (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)
+    # on the job, not the workflow: a run whose job is skipped above never joins the group, so a
+    # title edit or an unrelated label can't cancel a real run that is still going
+    concurrency:
+      group: fix-tests-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       # the pull request merged into its base, and the base (HEAD^1)
       - uses: actions/checkout@v7

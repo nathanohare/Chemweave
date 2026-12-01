@@ -165,6 +165,11 @@ describe('main-only workflows are tried on their pull request without publishing
     expect(src).toContain('types: [opened, synchronize, reopened, labeled, unlabeled, edited]');
     // an edit runs it again only when the description changed
     expect(src).toContain("github.event.action != 'edited' || github.event.changes.body != null");
+    // a changed base branch runs it again too
+    expect(src).toContain('github.event.changes.base != null');
+    // the concurrency group is on the job, so a skipped run never cancels a running one
+    expect(src).not.toMatch(/^concurrency:/m);
+    expect(src).toMatch(/\n    if: >-[\s\S]*\n    concurrency:\n      group: fix-tests-\$\{\{ github\.event\.pull_request\.number \}\}\n      cancel-in-progress: true\n    runs-on:/);
     // the description reaches the script as an environment variable, never inside a command
     expect(src.match(/PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/g)).toHaveLength(2);
     expect(src).not.toMatch(/run:.*pull_request\.body/);
