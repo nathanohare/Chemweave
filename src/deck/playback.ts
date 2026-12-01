@@ -1711,7 +1711,12 @@ export class Player {
     // hidden slides (Hide Slide) are skipped, and slides not in the show's order
     const j = this.after(this.i);
     if (j >= 0) this.show(j, { transition: true, ...(this.order ? { pos: this.neighbour(this.i, 1) } : {}) });
-    else this.onPastEnd();
+    else {
+      // (the slide's time is spent: past the last slide, letting go of a hold must not go on again
+      // by itself, or the end of the show and the hold would call each other for ever)
+      this.timeUp = false;
+      this.onPastEnd();
+    }
   }
 
   /** Back: undo the last animations, else the previous slide with everything played. */
