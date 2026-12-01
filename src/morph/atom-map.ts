@@ -129,11 +129,13 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   const order = (sc: MScene, u: string, v: string) => { const k = sc.bondBetween(u, v); return k === undefined ? 0 : sc.bonds.get(k)!.order; };
   const deg = (sc: MScene, u: string) => (sc.nbr.get(u) ?? []).length;
   const ringA = ringAtoms(A), ringB = ringAtoms(B);
+  /** How alike two atoms are: in a ring or not, and the same number of neighbours. */
+  const alike = (x: string, y: string) => (ringA.has(x) === ringB.has(y) ? 3 : 0) + (deg(A, x) === deg(B, y) ? 2 : 0);
   // (a group label as the atom its bonds meet would be drawn out: Ph as a ring carbon with three neighbours)
   const inRing = (ring: Set<string>, u: string) => ring.has(u) || !!info(u)?.ring;
   const degOf = (sc: MScene, u: string) => deg(sc, u) + (info(u)?.inner ?? 0);
-  /** How alike two atoms are: in a ring or not, and the same number of neighbours. */
-  const alike = (x: string, y: string) => (inRing(ringA, x) === inRing(ringB, y) ? 3 : 0) + (degOf(A, x) === degOf(B, y) ? 2 : 0);
+  /** The same, with a group label taken as drawn out: 5 when both match. */
+  const shape = (x: string, y: string) => (inRing(ringA, x) === inRing(ringB, y) ? 3 : 0) + (degOf(A, x) === degOf(B, y) ? 2 : 0);
   /**
    * A group label and an atom of the element its bonds meet, drawn out on the other side (Ph with
    * the ring carbon it is bonded through, Boc with the carbamate carbon), or two groups written
@@ -155,7 +157,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         if (used.has(y)) continue;
         let best: string | null = null, bestScore = -1;
         for (const x of A.nbr.get(a) ?? []) {
-          if (m.has(x) || !(same(x, y) || through(info(x), info(y)))) continue;
+          if (m.has(x) || !same(x, y)) continue;
           const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0);
           if (score > bestScore) { best = x; bestScore = score; }
         }
@@ -194,7 +196,11 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   // paired with all of them. A later round only takes a pairing that keeps another bond.
   for (let round = 0, more = true; more && round < 8; round++) {
     more = false;
-    for (const frag of components(A).sort((p, q) => q.length - p.length)) {
+    // (in the first round, a structure that would keep none of its bonds waits until the others
+    // are laid on, so a benzene that is acylated doesn't take the acyl chloride's carbonyl carbon)
+    const queue = components(A).sort((p, q) => q.length - p.length).map((frag) => ({ frag, late: false }));
+    for (let qi = 0; qi < queue.length; qi++) {
+      const { frag, late } = queue[qi];
       if (frag.every((x) => m.has(x))) continue;
       const free = frag.filter((x) => !m.has(x));
       // every atom as a seed for a small structure; for a big one, the rarest element's atoms (a lone
@@ -234,13 +240,19 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         // (cut short, a structure laid on with every bond kept: nothing better to find)
         if (pruned && kept === most) break;
       }
+      if (best && round === 0 && !late && best.kept === 0 && frag.length > 1) { queue.push({ frag, late: true }); continue; }
       if (best && (round === 0 || best.kept > before)) { m = best.m; used = best.used; more = true; }
     }
   }
-  // Then the same beside pairs made since (a group label whose neighbour paired late)
+  // Then a group label beside a pair already made, with the atom it is bonded through drawn out
+  // on the other side. It may take that atom from a plain atom on the same anchor when it is
+  // clearly more like it (anisole's Ph label, not its methyl, is the ring carbon of the drawn
+  // phenol); the plain atom is then left unpaired.
+  const inv = () => new Map([...m].map(([a, b]) => [b, a]));
   const besides = () => {
     for (let added = true; added;) {
       added = false;
+      let owner = inv();
       for (const x of A.nodes.keys()) {
         if (m.has(x)) continue;
         let best: string | null = null, bestScore = -1;
@@ -248,14 +260,28 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
           const b = m.get(a);
           if (b === undefined) continue;
           for (const y of B.nbr.get(b) ?? []) {
-            if (used.has(y) || !through(info(x), info(y))) continue;
-            const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0);
+            if (!through(info(x), info(y))) continue;
+            // (a group label and a drawn atom only when the atom is shaped as the group's would be:
+            // Ph with a ring carbon of three neighbours, never with a CH2 or a methyl)
+            const plainPair = !info(x)?.attach || !info(y)?.attach;
+            if (plainPair && shape(x, y) < 5) continue;
+            const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + shape(x, y) + (hint.get(x) === y ? 1 : 0);
+            if (used.has(y)) {
+              // (held by a plain atom on the same anchor, that fits it worse by a ring and a neighbour count)
+              const h = owner.get(y);
+              if (!info(x)?.attach || h === undefined || info(h)?.attach || !(A.nbr.get(a) ?? []).includes(h)) continue;
+              const held = (order(A, a, h) === order(B, b, y) ? 4 : 0) + shape(h, y);
+              if (score < held + 5) continue;
+            }
             if (score > bestScore) { best = y; bestScore = score; }
           }
         }
         if (best === null) continue;
+        const h = owner.get(best);
+        if (h !== undefined) m.delete(h);
         m.set(x, best);
         used.add(best);
+        owner = inv();
         added = true;
       }
     }

@@ -27,8 +27,8 @@ function mol(doc: Doc, atoms: Spec[], bonds: [number, number, number?][]): numbe
 const arrowTo = (doc: Doc, x1: number, x2: number, y: number) => doc.addArrow({ tail: { x: x1, y }, head: { x: x2, y }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
 /** A reaction: the starting material, an arrow, and the products, each a list of atoms and bonds. */
 type Mol = [Spec[], [number, number, number?][]];
-/** A reaction: starting materials (left of x = 60), an arrow, and the products (right of x = 100). */
-function reaction(left: Mol | Mol[], right: Mol[]) {
+/** A reaction: starting materials (left of `arrowAt`), an arrow, and the products (40 further right). */
+function reaction(left: Mol | Mol[], right: Mol[], arrowAt = 60) {
   const doc = new Doc();
   const sms: number[][] = [];
   const products: number[][] = [];
@@ -37,7 +37,7 @@ function reaction(left: Mol | Mol[], right: Mol[]) {
   doc.edit('Build', () => {
     for (const p of lefts) sms.push(mol(doc, ...p));
     for (const p of right) products.push(mol(doc, ...p));
-    arrowTo(doc, 60, 100, 100);
+    arrowTo(doc, arrowAt, arrowAt + 40, 100);
   });
   return { doc, sm: sms[0], sms, products, map: mapAtoms(doc, new Renderer(noCanvas, noCanvas)) };
 }
@@ -246,5 +246,37 @@ describe('group labels across a reaction in Map Atoms', () => {
     expect(map.numbers.get(phenol[6])).toBe(map.numbers.get(sm[1]));
     expect(map.numbers.get(phenol[0])).toBe(map.numbers.get(sm[0]));
     expect(phenol.slice(0, 6).map((k) => map.numbers.get(k))).not.toContain(map.numbers.get(sm[2]));
+  }));
+
+  it('keeps a Boc label from the skeleton when a drawn amine is Boc-protected with drawn Boc2O', arial(() => {
+    // benzylamine, Ph–CH2–NH2, + di-tert-butyl dicarbonate → Ph–CH2–NH–Boc
+    const zig = (x0: number, zs: number[]): Spec[] => zs.map((z, i) => [x0 + i * W, 100 - (i % 2) * L / 2, z]);
+    // (CH3)3C–O–C(=O)–O–C(=O)–O–C(CH3)3: the chain, then the two C=O oxygens and six methyls
+    const chain = zig(40, [6, 8, 6, 8, 6, 8, 6]);
+    const extra: Spec[] = [[40 + 2 * W, 100 + L, 8], [40 + 4 * W, 100 + L, 8],
+      [40 - W, 100 - L / 2, 6], [40, 100 + L, 6], [40 + W / 2, 100 + L, 6], [40 + 7 * W, 100 - L / 2, 6], [40 + 6 * W, 100 + L, 6], [40 + 6.5 * W, 100 + L, 6]];
+    const { sms: [amine], products: [p], map } = reaction(
+      [[[[0, 100, 6, { label: 'Ph' }], [W, 100 - L / 2, 6], [2 * W, 100, 7]], [[0, 1], [1, 2]]],
+        [[...chain, ...extra], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [2, 7, 2], [4, 8, 2], [0, 9], [0, 10], [0, 11], [6, 12], [6, 13], [6, 14]]]],
+      [[[[200, 100, 6, { label: 'Ph' }], [200 + W, 100 - L / 2, 6], [200 + 2 * W, 100, 7], [200 + 3 * W, 100 - L / 2, 6, { label: 'Boc' }]], [[0, 1], [1, 2], [2, 3]]]],
+      140);
+    expect(map.numbers.get(p[0])).toBe(map.numbers.get(amine[0]));
+    expect(map.numbers.get(p[2])).toBe(map.numbers.get(amine[2]));
+    expect(map.numbers.get(p[3])).not.toBe(map.numbers.get(amine[1]));
+  }));
+
+  it('keeps the acyl carbon and both phenyl labels in a Friedel–Crafts acylation drawn with labels', arial(() => {
+    // benzoyl chloride + benzene (drawn) → benzophenone, Ph–CO–Ph, + Cl
+    const ring: Spec[] = [0, 1, 2, 3, 4, 5].map((i) => [40 + L * Math.cos((Math.PI / 3) * i), 100 + L * Math.sin((Math.PI / 3) * i), 6]);
+    const { sms: [acyl, bz], products: [ketone], map } = reaction(
+      [[[[0, 100, 6, { label: 'Ph' }], [W, 100 - L / 2, 6], [W, 100 - 1.5 * L, 8], [2 * W, 100, 17]], [[0, 1], [1, 2, 2], [1, 3]]],
+        [ring, [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0]]]],
+      [[[[120, 100, 6, { label: 'Ph' }], [120 + W, 100 - L / 2, 6], [120 + W, 100 - 1.5 * L, 8], [120 + 2 * W, 100, 6, { label: 'Ph' }]], [[0, 1], [1, 2, 2], [1, 3]]],
+        [[[170, 100, 17]], []]], 70);
+    expect(map.numbers.get(ketone[1])).toBe(map.numbers.get(acyl[1]));
+    expect(map.numbers.get(ketone[2])).toBe(map.numbers.get(acyl[2]));
+    expect([ketone[0], ketone[3]].map((k) => map.numbers.get(k))).toContain(map.numbers.get(acyl[0]));
+    // and no carbon of the benzene is given to the acyl carbon
+    for (const k of bz) expect(map.numbers.get(k)).not.toBe(map.numbers.get(ketone[1]));
   }));
 });

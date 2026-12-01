@@ -32,7 +32,7 @@ export interface AtomKind {
    * a group in another spelling and pairs with drawn atoms only as Ph does.
    */
   main?: string;
-  /** For a group label: what the atom its bonds meet looks like drawn out, for comparing it with a drawn atom: in a ring (Ph, Cy), and how many atoms of the group it is bonded to (2 for Ph and Boc). */
+  /** For a group label: what the atom its bonds meet looks like drawn out, for comparing it with a drawn atom: in a ring (Ph, Cy; not Ts or Boc), and how many atoms of the group it is bonded to (2 for Ph and Boc, 3 for Ts). */
   ring?: boolean;
   inner?: number;
 }
@@ -74,7 +74,20 @@ export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'>): AtomKind {
     const heavy = (i: number) => g.atoms[i].dummy || g.atoms[i].z !== 1;
     const bonds = g.bonds.filter((b) => heavy(b.a) && heavy(b.b));
     const inner = bonds.filter((b) => b.a === 0 || b.b === 0).length;
-    const ring = bonds.length >= g.atoms.filter((_, i) => heavy(i)).length;
+    // (the atom the bonds meet is in a ring when a neighbour reaches it again another way round)
+    const nb = (u: number) => bonds.flatMap((b) => (b.a === u ? [b.b] : b.b === u ? [b.a] : []));
+    const ring = nb(0).some((start) => {
+      const seen = new Set([0, start]);
+      const stack = [start];
+      while (stack.length) {
+        const u = stack.pop()!;
+        for (const v of nb(u)) {
+          if (v === 0 && u !== start) return true;
+          if (!seen.has(v)) { seen.add(v); stack.push(v); }
+        }
+      }
+      return false;
+    });
     return { key: `group:${canonical(g, atIso)}`, attach, written, ring, inner, ...(written && hetero ? { main: attach } : {}) };
   }
   if (!g) {
