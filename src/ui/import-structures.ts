@@ -11,6 +11,7 @@ import { cleanPhoto, shownPart, shrinkTo, type PictureCrop, type Pixels } from '
 import { findDrawings, isProse, type Box } from '../recognise/find';
 import { aiName, aiReady, type AiPrefs } from '../ai/link';
 import { fromDataUrl, imageSize } from '../render/images';
+import { drawnPixels, isDrawnPicture } from './drawn-pixels';
 import type { DocStyle } from '../style';
 
 export interface ImportHost {
@@ -23,6 +24,8 @@ export interface ImportHost {
 
 /** A picture's pixels, at most `most` pixels on its longer side. */
 export async function decodePicture(bytes: Uint8Array, mime: string, most = 2000): Promise<Pixels | null> {
+  // (a drawing, SVG or EMF, is drawn rather than decoded: createImageBitmap can't take either)
+  if (isDrawnPicture(mime)) return drawnPixels(bytes, mime, most).then((p) => p && shrinkTo(p, most));
   try {
     // a big scan or photo is decoded already shrunk, away from the page (it froze the window for seconds),
     // the longer side to `most`; shrinkTo below still has the last word (a photo turned by its EXIF)
@@ -211,6 +214,7 @@ export async function importPictureFiles(host: ImportHost, pics: PictureFile[]):
     const px = await picturePixels(p);
     if (px === 'too large') host.flash(`${p.name} is too large to read as it is cropped; crop it closer to the drawing.`);
     else if (px) found.push({ where: p.name, pixels: px });
+    else if (p.mime === 'image/x-emf') host.flash(`${p.name} is a Windows metafile (EMF) whose drawing can't be shown here. Save or copy it as a PNG picture and try again.`, 8000);
     else host.flash(`${p.name} can't be read as a picture.`);
   }
   // none could be read: the message naming the file stays

@@ -39,10 +39,18 @@ export function vpMmHg(text: string): number | null {
   return Number.isFinite(v) ? v * f : null;
 }
 
-/** A number with sensible significant figures: 0.0012, 0.68, 7.3, 162, 90,000. */
+/** A number with sensible significant figures: 0.0012, 0.68, 7.3, 162, 90,000; below 0.001 as 9.8 × 10⁻¹¹ (it was rounded to 0). */
 export function sig(n: number): string {
-  if (n === 0) return '0';
+  if (n === 0 || !Number.isFinite(n)) return String(n);
   const a = Math.abs(n);
+  if (a < 1e-3) {
+    let e = Math.floor(Math.log10(a));
+    let m = Number((a / 10 ** e).toFixed(1));
+    // (9.96 × 10⁻⁵ rounds to 10: 1 × 10⁻⁴)
+    if (m >= 10) { m = Number((m / 10).toFixed(1)); e += 1; }
+    const raised = String(e).replace(/[-\d]/g, (c) => (c === '-' ? '⁻' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)]));
+    return `${n < 0 ? '−' : ''}${m} × 10${raised}`;
+  }
   const d = a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : Math.min(6, 1 - Math.floor(Math.log10(a)));
   const r = a >= 1000 ? Math.round(n / 10 ** (Math.floor(Math.log10(a)) - 1)) * 10 ** (Math.floor(Math.log10(a)) - 1) : Number(n.toFixed(d));
   return r.toLocaleString('en-US', { maximumFractionDigits: d });
@@ -51,7 +59,8 @@ export function sig(n: number): string {
 /** "−95 °C" style text cut to its first value, with any note dropped. */
 export function short(text: string | undefined): string | null {
   if (!text) return null;
-  const t = text.replace(/\s+/g, ' ').trim();
+  // (a note before the value, as in "(oc) 95 °F", is dropped too: cutting at its bracket left nothing)
+  const t = text.replace(/\s+/g, ' ').trim().replace(/^(?:\([^()]*\)\s*)+/, '');
   const cut = t.split(guardedAt(/[;(,]/, (at, s) => /(?:°C|°F|g\/cu cm|g\/mL|g\/cm3)$/.test(s.slice(Math.max(0, at - 8), at))))[0].trim();
   return cut.length > 48 ? cut.slice(0, 46).trimEnd() + '…' : cut;
 }
