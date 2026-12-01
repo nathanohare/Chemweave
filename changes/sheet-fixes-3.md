@@ -4,7 +4,7 @@ Fixed: Spreadsheet: Solver refuses a huge block of variable cells, or a constrai
 Fixed: Spreadsheet: a long weekday series (Series with Weekday) fills quickly, however many rows it has.
 Fixed: Spreadsheet: Fitted Line in Cells says, when the data has hidden rows or columns, that its formulas count them as Excel does, while the chart leaves them out.
 Changed: Spreadsheet: the Isotope Pattern window and its message say that the masses and heights follow the structure, while the list of peaks stays as it was made.
-Fixed: Spreadsheet: changing the workbook theme keeps Bold, Italic, Size, fonts and borders you set by hand on a cell with a cell style, and changes only its theme colours.
+Fixed: Spreadsheet: changing the workbook theme keeps Bold, Italic, Size, fonts and borders you set by hand on a cell with a cell style, and changes only its theme colors.
 Fixed: Spreadsheet: Compound on a very large selection no longer scans every empty cell of it.
 Fixed: Spreadsheet: pictures of a workbook that has been closed are no longer kept in memory.
 Fixed: Pictures: text and shapes set to be partly or fully transparent are see-through in SVG and PDF exports of a drawing, not drawn solid (EPS and EMF blend them with white; pictures are not made see-through yet).
