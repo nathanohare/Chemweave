@@ -3,7 +3,8 @@
 // Review findings on the claimed-issue fixes (batch 3). Each expected structure is a textbook
 // compound with its source named beside it, never the program's own answer.
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
 import { Doc, type BondDisplay } from '../src/model';
 import { circleRing, kekulize, ringBonds } from '../src/chem/aromatic';
 import { countElectrons } from '../src/chem/electrons';
@@ -17,6 +18,8 @@ import { inPlaceSmiles } from '../src/chem/expand';
 import { bracketsAround } from '../src/objects';
 import { expandNumbered, repeatGroups } from '../src/chem/polymer';
 import { descriptorSig, structureSig } from '../src/editor/attached';
+import { toMolfile } from '../src/chem/molfile';
+import { labelGraph } from '../src/chem/labels';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -284,5 +287,60 @@ describe('descriptors are worked out again when what they weigh changes', () => 
     plain.edit('p', () => { const a = plain.addAtom(0, 0), b = plain.addAtom(14.4, 0); plain.addBond(a.id, b.id); });
     const pf = new Set(plain.atoms.keys());
     expect(descriptorSig(plain, pf)).toBe(structureSig(plain, pf));
+  });
+});
+
+describe('condensed labels read as the groups they stand for', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let RDKit: any;
+  beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+  const canon = (input: string) => { const m = RDKit.get_mol(input); try { return m && m.is_valid() ? m.get_smiles() : 'INVALID'; } finally { m?.delete(); } };
+  /** A methyl bonded to a label (on the left of it when `left`), as the chemistry engine reads it. */
+  const methylWith = (label: string, left: boolean) => {
+    const doc = new Doc();
+    doc.edit('e', () => { const c = doc.addAtom(0, 0, 6); const x = doc.addAtom(left ? -14 : 14, 0, 6, { label }); doc.addBond(c.id, x.id); });
+    return canon(toMolfile(doc, doc.atoms.keys()).molblock);
+  };
+  // [label, written on the left, the whole molecule CH3–label, its source]
+  const cases: [string, boolean, string, string][] = [
+    // acyl groups written on the left (#190 regression): the C=O, not an ether
+    ['H3CCO', true, 'CC(C)=O', 'acetone, PubChem CID 180'],
+    ['MeCO', true, 'CC(C)=O', 'acetone, PubChem CID 180'],
+    ['H3CCONH', true, 'CNC(C)=O', 'N-methylacetamide, PubChem CID 31374'],
+    ['H3CCOCH2', true, 'CCC(C)=O', 'butan-2-one, PubChem CID 6569'],
+    ['H2NCO', true, 'CC(N)=O', 'acetamide, PubChem CID 178'],
+    // an ether stays one (ethers R–O–R′: IUPAC Gold Book, "ethers")
+    ['F3CO', true, 'COC(F)(F)F', 'methyl trifluoromethyl ether, an ether R–O–CF3'],
+    ['H3CO', true, 'COC', 'dimethyl ether, PubChem CID 8254'],
+    // formula groups after a counted atom, and nitriles and azides written from their far end
+    // (azides R–N=N⁺=N⁻, isocyanates R–N=C=O and nitriles R–C≡N: IUPAC Gold Book)
+    ['SO2N3', false, 'CS(=O)(=O)N=[N+]=[N-]', 'methanesulfonyl azide'],
+    ['SO2NCO', false, 'CS(=O)(=O)N=C=O', 'methanesulfonyl isocyanate'],
+    ['CF2CN', false, 'CC(F)(F)C#N', '2,2-difluoropropanenitrile'],
+    ['CCl2CN', false, 'CC(Cl)(Cl)C#N', '2,2-dichloropropanenitrile'],
+    ['NCCH2', true, 'CCC#N', 'propionitrile, PubChem CID 7854'],
+    ['N3CH2', true, 'CCN=[N+]=[N-]', 'ethyl azide'],
+    ['(NC)2CH', true, 'CC(C#N)C#N', 'methylmalononitrile, a 1,1-dinitrile'],
+    // an ester's O written forwards on the right (O2CMe is –O–C(=O)CH3, acetoxy)
+    ['O2CMe', false, 'COC(C)=O', 'methyl acetate, PubChem CID 6584'],
+    ['O2CCH3', false, 'COC(C)=O', 'methyl acetate, PubChem CID 6584'],
+    ['O2CPh', false, 'COC(=O)c1ccccc1', 'methyl benzoate, PubChem CID 7150'],
+    ['O2CEt', false, 'CCC(=O)OC', 'methyl propanoate, PubChem CID 11124'],
+    ['O2SMe', false, 'COS(C)=O', 'methyl methanesulfinate, a sulfinic ester R–S(=O)–OR′ (IUPAC Gold Book, "sulfinic acids")'],
+    // a carboxyl written backwards still joins at its C
+    ['O2C', true, 'CC(=O)O', 'acetic acid, PubChem CID 176'],
+    // deuterium on the vinyl carbons, not a double bond to D (propene, PubChem CID 8252, as its 1,1,2-d3 isotopologue)
+    ['CD=CD2', false, '[2H]C([2H])=C([2H])C', 'propene-1,1,2-d3'],
+  ];
+  for (const [label, left, smiles, source] of cases) {
+    it(`${label} (${source})`, () => expect(methylWith(label, left)).toBe(canon(smiles)));
+  }
+
+  it('O2CR joins at its O, with the R on the C', () => {
+    // an acyloxy group R–C(=O)–O– (IUPAC Gold Book, "acyloxy groups")
+    const g = labelGraph('O2CR')!;
+    expect(g.atoms[0].z).toBe(8);
+    expect(g.atoms.some((a) => a.dummy)).toBe(true);
+    expect(g.atoms[g.atoms.length - 1].dummy).toBe(true);
   });
 });

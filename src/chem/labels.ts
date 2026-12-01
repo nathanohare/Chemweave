@@ -1176,6 +1176,10 @@ class LabelBuilder {
           if (b >= 0) this.bond(b, last);
           else if (r === 0) this.backbone = last;
         }
+      } else if (z === 1 && n === 1 && b >= 0 && order === 1) {
+        // a D or T on the atom before, as H is (CD=CD2: the chain goes on from the C, not the D)
+        last = this.add(z, { ...extra });
+        this.bond(b, last);
       } else {
         for (let r = 0; r < n; r++) {
           last = this.add(z, { ...extra });
@@ -1272,7 +1276,10 @@ const itemText = (it: Item): string => isBond(it) ? (it.bond === 2 ? '=' : '#') 
  * any after a group that takes none go with the next atom). It reads backwards when its first
  * piece can't be where it joins (a group or a halogen, as in MeO and F3C), when backwards it is an
  * abbreviation (O2N), when forwards its first atom would have too many bonds for the hydrogens
- * written on it (H3CO), or when it starts with O2 or S2 (O2C, a carboxyl, not a peroxide).
+ * written on it (H3CO), or when it starts with O2 or S2 (O2C, a carboxyl, not a peroxide). A
+ * bare C before an O with one group on it is an acyl's C=O (H3CCO, H2NCO); NC and N3 first are a
+ * nitrile and an azide (NCCH2, N3CH2). O2C or O2S with more after it (O2CMe) is not reversed but
+ * read as an ester's O, –O–C(=O)Me.
  */
 function reversedItems(items: Item[], ext: number): Item[] | null {
   if (items.some(isBond)) return null;
@@ -1304,10 +1311,42 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
   const units = mirror() ?? byHand();
   if (!units || units.length < 2) return null;
   const first = units[0][0];
-  const rev = [...units].reverse().flat();
+  const el = (u: Item[] | undefined, sym: string, count = 1) => !!u && u.length === 1 && 'tok' in u[0] && u[0].tok.kind === 'el' && u[0].tok.text === sym && u[0].tok.count <= count && !u[0].tok.charge;
+  // O2C and S2 written first: a carboxyl or the like read from its C (O2C, O2CH). With more after
+  // the C or S (O2CMe, O2CPh, O2SMe) it is an ester's O written forwards, –O–C(=O)Me: one O
+  // joins, the other is the C's oxo.
+  if ('tok' in first && first.tok.kind === 'el' && (first.tok.text === 'O' || first.tok.text === 'S') && first.tok.count > 1 && !first.tok.charge && units[0].length === 1) {
+    const mid = units[1];
+    const centre = mid[0];
+    if (units.length > 2 && first.tok.count === 2 && 'tok' in centre && centre.tok.kind === 'el' && (centre.tok.text === 'C' || centre.tok.text === 'S') && centre.tok.count <= 1 && mid.length === 1) {
+      const one: Item = { tok: { ...first.tok, count: 1, explicit: false } };
+      return [one, centre, { tok: { ...first.tok, count: 1, explicit: false } }, ...units.slice(2).flat()];
+    }
+    return [...units].reverse().flat();
+  }
+  // NC and N3 written first, then the atom that joins (NCCH2, N3CH2): a nitrile or an azide read
+  // from the other end, as long as that end has room for the bond (not NCCH3, acetonitrile)
+  const lead = el(units[0], 'N') && el(units[1], 'C') ? 2 : el(units[0], 'N', 3) && 'tok' in first && first.tok.count === 3 ? 1 : 0;
+  if (lead && units.length > lead && !terminal(units[units.length - 1][0])) {
+    const nick: Item = { tok: { kind: 'nick', text: lead === 2 ? 'CN' : 'N3', count: 1, charge: '' } };
+    const back = [...units.slice(lead)].reverse().flat().concat(nick);
+    const b = new LabelBuilder(ext);
+    b.seq(back);
+    if (b.finish() && !b.overValent().length) return back;
+  }
+  // A bare C written before an O, with one other group on it (H3CCO, MeCO, H2NCO, H3CCONH):
+  // the C=O of an acyl group, so read backwards it is C then O (COCH3), not an ether's O–C. A C
+  // with more on it (F3CO, trifluoromethoxy) is an ether's.
+  const order = units.slice();
+  for (let i = 1; i < order.length - 1; i++) {
+    if (!el(order[i], 'C') || !el(order[i + 1], 'O')) continue;
+    const before = order[i - 1][0];
+    const on = terminal(before) ? ('tok' in before ? Math.max(1, before.tok.count) : (before as GroupItem).count) : 1;
+    if (on === 1 && (i === 1 || !terminal(before))) { [order[i], order[i + 1]] = [order[i + 1], order[i]]; i++; }
+  }
+  const rev = order.reverse().flat();
   const text = rev.map(itemText).join('');
   if (NICKNAMES[text] || terminal(first)) return rev;
-  if ('tok' in first && first.tok.kind === 'el' && (first.tok.text === 'O' || first.tok.text === 'S') && first.tok.count > 1 && !first.tok.charge) return rev;
   if (isH(items[0])) {
     const fwd = new LabelBuilder(ext);
     fwd.seq(items);
@@ -1371,11 +1410,21 @@ function formulaGroups(toks: Token[]): Token[] {
       if (!name.startsWith('C6') && next && !(next.kind === 'other' && next.text === ')')) continue;
       // not an amine (CNH2), nor after a count (the N3 of C3N3Cl3, a ring of three C and three N)
       if (next && next.kind === 'el' && next.text === 'H') continue;
-      if (prev && prev.kind === 'el' && prev.text !== 'H' && prev.count > 1) continue;
+      // (hydrogens written first are the first atom's, as on the left of a bond: H2NCO is H2N–C=O)
+      if (out.length && out.every((t) => t.kind === 'el' && t.text === 'H')) continue;
+      // (after O2 or S2 of a sulfonyl or a halogen count, CF2CN or SO2N3, it is still the group)
+      if (prev && prev.kind === 'el' && prev.text !== 'H' && prev.count > 1 && !['O', 'S'].includes(prev.text) && !oneBond(elementNumber(prev.text) ?? 0)) continue;
       out.push({ kind: 'nick', text: name, count: 1, charge: toks[j - 1].charge, ...(toks[i].at !== undefined ? { at: toks[i].at } : {}) });
       i = j - 1;
       done = true;
       break;
+    }
+    // (NC) in brackets: a cyano group written from the other end, (NC)2CH
+    const [o1, n1, c1, o2] = [toks[i], toks[i + 1], toks[i + 2], toks[i + 3]];
+    if (!done && o1.kind === 'other' && o1.text === '(' && n1?.kind === 'el' && n1.text === 'N' && n1.count <= 1 && !n1.charge && c1?.kind === 'el' && c1.text === 'C' && c1.count <= 1 && o2?.kind === 'other' && o2.text === ')') {
+      out.push(o1, { kind: 'nick', text: 'CN', count: 1, charge: c1.charge, ...(n1.at !== undefined ? { at: n1.at } : {}) });
+      i += 2;
+      done = true;
     }
     if (!done) out.push(toks[i]);
   }
