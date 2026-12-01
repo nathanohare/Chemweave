@@ -6,6 +6,7 @@ import { captionRuns, fieldTexts, newDocument, objectRun, paraFromStyle, runStyl
 import { parseTextTag, runsFromChemDraw, textSum } from '../src/text/chemdraw-text';
 import { grouped, groupOf, restackedGroup, stackOrder } from '../src/document/arrange';
 import { findIssues, typingFormats } from '../src/text/chemtext';
+import { formulaMatches as siFormulaMatches } from '../src/si/chemtext';
 import { mathText } from '../src/document/math';
 import { DocLayouter } from '../src/document/doc-layout';
 import { documentMeasure } from '../src/text/font-measure';
@@ -109,6 +110,18 @@ describe('formulas with lanthanides and actinides', () => {
     }
     const prose = 'No. 3 was run at 25 C. See Fig 2, Part U2, Er 7 and Th 4 at 3 h.';
     expect(findIssues(prose, base)).toEqual([]);
+  });
+  // Symbols: IUPAC Periodic Table of the Elements (U is uranium, V vanadium, Ho holmium). Pr and
+  // Ac are also propyl and acetyl, so Ac2O stays the anhydride either way.
+  it('leave lab words alone: the U2OS cell line, UV lamps and wavelengths, HO2C written Ho2C', () => {
+    const prose = 'U2OS cells under a UV254 lamp, then UV365, UV and Ho2C were used.';
+    expect(findIssues(prose, base).map((i) => prose.slice(i.start, i.end))).toEqual([]);
+    expect(siFormulaMatches(prose)).toEqual([]);
+  });
+  it('are found by the SI engine too (it has the same element list)', () => {
+    for (const f of ['Gd2O3', 'Yb(OTf)3', 'UO2', 'Th(NO3)4', 'Lu2O3', 'Am2O3']) {
+      expect(siFormulaMatches(`Added ${f} to it.`).map((m) => m.groups[0]), f).toEqual([f]);
+    }
   });
 });
 

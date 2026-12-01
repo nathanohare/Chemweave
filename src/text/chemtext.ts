@@ -6,6 +6,9 @@ import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-mark
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { chargeDigitEdits, chargeNote } from './charge-digits';
 
+// Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
+// plus D and T for the hydrogen isotopes. Pr is also propyl and Ac also acetyl: both are in GROUPS,
+// so a word like Ac2O reads the same either way (Ac2O is acetic anhydride, not actinium oxide).
 const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
   + 'Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra '
@@ -35,7 +38,10 @@ const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MA
 // values, photosystems, optical density, supplementary labels, protein and cell-line names.
 const FORMULA_EXCEPTIONS = 'S[NE][12]|TS\\d+|IC\\d+|CC\\d+|[IL]D\\d+|PS[12]|OD\\d+|SI\\d+|NIH3T3|'
   + 'COVID\\d*|HCT\\d+|HT\\d+|PC\\d+|PI3K\\w*|CDK\\d+|CDC\\d+|CYP\\w+|CB\\d+|'
-  + 'P2[XY]\\d+|INT\\d+|HSP\\d+|NS\\d+|HIV\\d*|NK\\d+|SH[23]|PDK\\d+|CK\\d+|TBK\\d+';
+  + 'P2[XY]\\d+|INT\\d+|HSP\\d+|NS\\d+|HIV\\d*|NK\\d+|SH[23]|PDK\\d+|CK\\d+|TBK\\d+|'
+  // read as elements once U, V and Ho became elements: the U2OS cell line, UV lamps and UV
+  // wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o
+  + 'U2OS|UV\\d*|Ho2C';
 // Molecules of one element. Their names are also atom labels ("1H, H2", "N2-alkylation"), so
 // they count as formulas only in context: halogens and ozone unless next to a dash, the
 // others only when the words around them show the gas ("under N2", "H2 (1 atm)").
