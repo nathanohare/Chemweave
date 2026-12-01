@@ -164,6 +164,23 @@ describe('isotope labels the SMILES alone does not settle', () => {
     expect(ionInfo(frag('[13CH3]CO', { smiles: '' }), '[M+H-H2O]+')).toBeNull();
     expect(hrms('C[15OH]', '[M+H-H2O]+')).toBe('#N/A');
   });
+  it('keeps the m/z when the ion loses no atom of the element a label can\'t be weighed for', () => {
+    // [14CH3]C(=O)O: 14C has no stable mass in the table (no pattern), but losing H or H2O takes no
+    // carbon, so the m/z stands. From AME2020 (Chinese Physics C 2021, 45, 030003): 12C 12, 14C
+    // 14.0032419884, 1H 1.00782503223, 16O 15.99491461957 u; electron 0.000548579909 u (CODATA 2018).
+    // [M-H]-, C(14C)H3O2-: 12 + 14.0032419884 + 3 x 1.00782503223 + 2 x 15.99491461957
+    // + 0.000548579909 = 61.0170949 u. [M+H-H2O]+, C(14C)H3O+: 12 + 14.0032419884
+    // + 3 x 1.00782503223 + 15.99491461957 - 0.000548579909 = 45.0210831 u
+    for (const [a, mz] of [['[M-H]-', 61.0170949], ['[M+H-H2O]+', 45.0210831]] as const) {
+      const ion = ionInfo(frag('[14CH3]C(=O)O'), a)!;
+      expect(ion, a).not.toBeNull();
+      expect(ion.mz, a).toBeCloseTo(mz, 4);
+      expect(ion.pattern, a).toBeNull();
+      expect(hrms('[14CH3]C(=O)O', a), a).toBeCloseTo(mz, 4);
+    }
+    // losing a carbon ([M-CH3]+) can't be weighed: which carbon left can't be told
+    expect(ionInfo(frag('[14CH3]C(=O)O'), '[M-CH3]+')).toBeNull();
+  });
   it('takes D in a loss once the unlabeled H are gone', () => {
     // D2O [M-H]- is OD-: 15.99491461957 + 2.01410177812 + 0.000548579909 = 18.0095650 u (AME2020)
     const ion = ionInfo(frag('[2H]O[2H]'), '[M-H]-')!;

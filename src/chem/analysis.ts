@@ -122,7 +122,11 @@ export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: st
   if (!ionCounts(base, adduct)) return null;
   const placed = smiles ? labeledCounts(base, smiles) : labeled ? null : base;
   if (!placed) {
-    const loses = [...(adductChange(adduct) ?? [])].some(([, n]) => n < 0);
+    // which atoms leave can't be told only when the ion loses an element that carries a label: any
+    // element with no SMILES to say, else those the SMILES labels ([14CH3]C(=O)O losing H or H2O
+    // loses no carbon, so its m/z stands)
+    const marked = smiles ? labeledElements(smiles) : null;
+    const loses = [...(adductChange(adduct) ?? [])].some(([el, n]) => n < 0 && (!marked || marked.has(el)));
     return { counts: null, loss: loses ? null : 0 };
   }
   const ion = ionCounts(placed, adduct);
@@ -302,9 +306,23 @@ const patterns = new Map<string, IsotopePeak[] | null>();
  * an isotope is labeled that the table doesn't have, such as 14C, so no pattern is given rather than a
  * wrong one; tritium ([3H]) is weighed at its own mass. (An H labeled 2 is D in the formula already.)
  */
+/** An atom with a mass number in a SMILES: [13CH3], [18O-], aromatic [130te]. */
+const LABEL_IN_SMILES = /\[(\d+)(as|se|te|[A-Z][a-z]?|[bcnops])/g;
+
+/** The elements a SMILES gives a mass number to ([14CH3] → C, [18OH] → O; not D, which the formula places), read as labeledCounts reads them. */
+export function labeledElements(smiles: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of smiles.matchAll(LABEL_IN_SMILES)) {
+    const el = m[2][0].toUpperCase() + m[2].slice(1);
+    // (an H labeled 2 is D in the formula already, so placed)
+    if (!(el === 'H' && m[1] === '2')) out.add(el);
+  }
+  return out;
+}
+
 export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
   const out = new Map(counts);
-  for (const m of smiles.matchAll(/\[(\d+)(as|se|te|[A-Z][a-z]?|[bcnops])/g)) {
+  for (const m of smiles.matchAll(LABEL_IN_SMILES)) {
     const el = m[2][0].toUpperCase() + m[2].slice(1);
     if (el === 'H' && m[1] === '2') continue;
     const label = `[${m[1]}${el}]`;
