@@ -109,6 +109,46 @@ describe('laying a 3-D structure out flat', () => {
   });
 });
 
+describe('enhanced stereo in a 3-D molfile', () => {
+  // (S)-alanine as in alanine() above, written as V3000 (BIOVIA CTfile Formats, V3000 CTAB) with the H
+  // first, so the stereocentre is atom 2 in the file and atom 1 once the hydrogens are left out, and its
+  // centre in an enhanced stereo collection: MDLV30/STERAC1 (and1, racemic) or MDLV30/STEREL1 (or1,
+  // one enantiomer, not known which). The collection block comes after the bonds, inside the CTAB.
+  const v3 = (tag: string) => {
+    const atoms: [string, number, number, number][] = [
+      ['H', 0, 0, -1.09], ['C', 0, 0, 0], ['N', 0, 1.45, 0.5], ['C', -1.3, -0.75, 0.5], ['O', -2.5, -0.3, 0.6], ['O', -1.2, -2.0, 0.4], ['C', 1.3, -0.75, 0.5],
+    ];
+    const bonds: [number, number, number][] = [[1, 2, 1], [1, 2, 3], [1, 2, 4], [2, 4, 5], [1, 4, 6], [1, 2, 7]];
+    return ['alanine', '  test              3D', '', '  0  0  0     0  0            999 V3000',
+      'M  V30 BEGIN CTAB', `M  V30 COUNTS ${atoms.length} ${bonds.length} 0 0 0`,
+      'M  V30 BEGIN ATOM', ...atoms.map(([el, x, y, z], i) => `M  V30 ${i + 1} ${el} ${x} ${y} ${z} 0`), 'M  V30 END ATOM',
+      'M  V30 BEGIN BOND', ...bonds.map(([ord, a, b], i) => `M  V30 ${i + 1} ${ord} ${a} ${b}`), 'M  V30 END BOND',
+      'M  V30 BEGIN COLLECTION', `M  V30 MDLV30/${tag} ATOMS=(1 2)`, 'M  V30 END COLLECTION',
+      'M  V30 END CTAB', 'M  END', ''].join('\n');
+  };
+  for (const [tag, type, cx] of [['STERAC1', 'and', '&1'], ['STEREL1', 'or', 'o1']] as const) {
+    it(`keeps an ${type}1 group (${tag}) on the stereocentre through the flat layout`, async () => {
+      const mol = v3(tag);
+      expect(is3D(mol)).toBe(true);
+      const r = await flatten3D(mol, engine);
+      expect(r).toMatchObject({ flattened: true, failed: false });
+      // the flattened file still has the group, on the centre (atom 1 without the H, the C bonded to N)
+      expect(r.molblock.split('\n')).toContain(`M  V30 MDLV30/${tag} ATOMS=(1 1)`);
+      expect(r.molblock).toMatch(/^M {2}V30 1 C /m);
+      expect(r.molblock).toMatch(/^M {2}V30 \d+ 1 1 2(?: |$)/m);
+      // the engine reads the group back from it, on the same atom, with L-alanine's configuration
+      // (PubChem CID 5950, C[C@@H](C(=O)O)N)
+      const back = RDKit.get_mol(r.molblock);
+      try { expect(back.get_cxsmiles()).toContain(`${cx}:1`); } finally { back.delete(); }
+      expect(drawnSmiles(r.molblock)).toBe(canon('C[C@@H](C(=O)O)N'));
+      // and the drawing made from it marks the centre with the group
+      const doc = sceneToDoc(readScene('mol', r.molblock)!, new Doc().style, null, { fromFile: true }).doc;
+      const marked = [...doc.atoms.values()].filter((a) => a.enhStereo);
+      expect(marked.map((a) => [a.z, a.enhStereo])).toEqual([[6, { type, group: 1 }]]);
+    });
+  }
+});
+
 describe('SD files', () => {
   const sd = alanine(1) + '>  <ID>\nA-1\n\n$$$$\n' + flat + '>  <ID>\nA-2\n\n$$$$\n' + molfile('M  END in a title', [[0, 0, 0, 'C'], [1.3, 0, 0, 'O']], [[1, 2, 1]]) + '$$$$\n';
   it('splits records, flattens the 3-D ones and keeps every data field', async () => {
