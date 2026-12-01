@@ -222,13 +222,13 @@ function electronsOf(l: number, x: number): { neutral: number; ionic: number } {
   return { neutral: 2 * l + x, ionic: 2 * l + 2 * x };
 }
 
+/** The ions a bare atom bonded only to metals is read as (IUPAC ionic approximation). */
+const BARE_ION: Record<number, string> = { 7: 'a nitride (N³⁻)', 8: 'an oxide (O²⁻)', 15: 'a phosphide (P³⁻)', 16: 'a sulfide (S²⁻)', 34: 'a selenide (Se²⁻)', 52: 'a telluride (Te²⁻)' };
+
 /**
  * Count the electrons of every metal in the structure containing `atomId`. Metals of the f-block,
  * and "M" or other labels that don't name one metal, are left out.
  */
-/** The names of the ions a bare atom bonded only to metals is read as (IUPAC ionic approximation). */
-const BARE_ION: Record<number, string> = { 7: 'a nitride', 8: 'an oxide', 15: 'a phosphide', 16: 'a sulfide', 34: 'a selenide', 52: 'a telluride' };
-
 export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const frag = doc.fragmentOf(atomId);
   const metals = [...frag].filter((id) => isMetalAtom(doc.atoms.get(id))).sort((a, b) => a - b);
@@ -402,7 +402,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // (the metals drawn with a + charge that hold a bare atom drawn with a − charge: the drawing may
   // have meant an ionic ligand such as a hydroxide drawn without its H, so a note says how it was
   // read; the maintainer's choice, 2026-12-01)
-  const bareOnPlus = new Map<number, string>();
+  const bareOnPlus = new Map<number, { z: number; rows: LigandCount[] }[]>();
   const pairsOf = new Map<number, typeof pairs>();
   for (const p of pairs) pairsOf.set(p.atom, [...(pairsOf.get(p.atom) ?? []), p]);
   for (const id of frag) {
@@ -420,9 +420,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     bare.add(id);
     ownCounted.delete(id);
     // (only where the drawn charge is less than the ion's, as O⁻ for O²⁻: a bridging Cl⁻ is read as drawn)
-    const ion = BARE_ION[a.z];
-    if (ion && chargeAt(id) < 0 && -chargeAt(id) < v) for (const n of nb) if (chargeAt(n) > 0 && !bareOnPlus.has(n)) bareOnPlus.set(n, `${SYMBOLS[a.z]} bonded only to metals is read as ${ion}`);
     let missing = v - xs.reduce((s, r) => s + r.x, 0);
+    if (BARE_ION[a.z] && chargeAt(id) < 0 && -chargeAt(id) < v) for (const n of nb) if (chargeAt(n) > 0) bareOnPlus.set(n, [...(bareOnPlus.get(n) ?? []), { z: a.z, rows: xs }]);
     const setX = (row: LigandCount, x: number) => {
       const e = electronsOf(0, x), t = typeCode(0, x, 0);
       Object.assign(row, { l: 0, x, neutral: e.neutral, ionic: e.ionic, type: t, auto: t });
@@ -582,8 +581,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const charge = settings.charge ?? autoCharge;
     const away = autoCharge - counted.get(m)!;
     const q = charge - away;
-    const plusBare = bareOnPlus.get(m);
-    if (plusBare) notes.get(m)!.push(`A ${plusBare}, though it is drawn with a − charge on a metal drawn with a + charge. If it is an ionic ligand (a hydroxide or alkoxide, say), draw its H or group, or set its ligand type by hand.`);
+    // (not once the oxidation state or that atom's ligand type has been set by hand)
+    const plusBare = settings.ox === undefined ? (bareOnPlus.get(m) ?? []).filter((b) => !b.rows.some((r) => rows.get(m)!.includes(r) && settings.types?.[typeKey(r.name, r.auto)])) : [];
+    for (const z of new Set(plusBare.map((b) => b.z))) {
+      const el = SYMBOLS[z]!;
+      notes.get(m)!.push(`${/^[AEFHILMNORSX]/.test(el) ? 'An' : 'A'} ${el} bonded only to metals is read as ${BARE_ION[z]}, though it is drawn with a smaller charge on a metal drawn with a + charge. If it is meant as a ligand with a charge of its own (a hydroxide drawn without its H, say), draw the rest of the ligand, or set its type by hand.`);
+    }
     if (away) notes.get(m)!.push(`A charge of ${signed(away)} on the ligands, away from the metal, isn't counted against it.`);
     // (never above the group number, which would leave fewer than no d electrons: a drawing that
     // gives more, such as Zn²⁺ with bare O⁻, is shown at the group number with a note)
