@@ -4,10 +4,15 @@
 
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
+import { chargeDigitEdits, chargeNote } from './charge-digits';
 
+// Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
+// plus D and T for the hydrogen isotopes. Pr is also propyl and Ac also acetyl: both are in GROUPS,
+// so a word like Ac2O reads the same either way (Ac2O is acetic anhydride, not actinium oxide).
 const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
-  + 'Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi D T').split(' ');
+  + 'Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra '
+  + 'Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr D T').split(' ');
 const GROUPS = ['Me', 'Et', 'Pr', 'Bu', 'Ph', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', 'Cp', 'Boc',
   'Cbz', 'Fmoc', 'Piv', 'Tol', 'Mes', 'TMS', 'TES'];
 // (TBS and TIPS need no entry: they read as the elements T, B, S and T, I, P, S. No entry may
@@ -33,7 +38,10 @@ const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MA
 // values, photosystems, optical density, supplementary labels, protein and cell-line names.
 const FORMULA_EXCEPTIONS = 'S[NE][12]|TS\\d+|IC\\d+|CC\\d+|[IL]D\\d+|PS[12]|OD\\d+|SI\\d+|NIH3T3|'
   + 'COVID\\d*|HCT\\d+|HT\\d+|PC\\d+|PI3K\\w*|CDK\\d+|CDC\\d+|CYP\\w+|CB\\d+|'
-  + 'P2[XY]\\d+|INT\\d+|HSP\\d+|NS\\d+|HIV\\d*|NK\\d+|SH[23]|PDK\\d+|CK\\d+|TBK\\d+';
+  + 'P2[XY]\\d+|INT\\d+|HSP\\d+|NS\\d+|HIV\\d*|NK\\d+|SH[23]|PDK\\d+|CK\\d+|TBK\\d+|'
+  // read as elements once U, V and Ho became elements: the U2OS cell line, UV lamps and UV
+  // wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o
+  + 'U2OS|UV\\d*|Ho2C';
 // Molecules of one element. Their names are also atom labels ("1H, H2", "N2-alkylation"), so
 // they count as formulas only in context: halogens and ozone unless next to a dash, the
 // others only when the words around them show the gas ("under N2", "H2 (1 atm)").
@@ -135,6 +143,20 @@ export function isFormula(word: string): boolean {
   return formulaMatches(word).some((m) => m.start === 0 && m.end === word.length);
 }
 
+/**
+ * Where an ion's charge is when a formula match is followed by a sign: the places of its digit
+ * and of the sign (text/charge-digits.ts reads it, by the IUPAC rule: a sign no letter or digit
+ * follows). Empty when there is none (C6H12-based, C6H12-1,2-diol, Fe2(SO4)3 with no sign).
+ */
+function chargeAfter(text: string, m: Found): Set<number> {
+  const sign = text[m.end];
+  if (!sign || !/[+\-−]/.test(sign)) return new Set();
+  const saved = chargeNote.text;
+  const edits = chargeDigitEdits(text.slice(m.start, m.end + 2), () => false, 0, m.end - m.start + 1);
+  chargeNote.text = saved;
+  return new Set(edits.map((e) => e.start + m.start));
+}
+
 /** Positions of the digits of the formulas in a text (only the one ending at `end`, when given). */
 export function formulaDigits(text: string, end?: number, leave?: ReadonlySet<string>): number[] {
   const out: number[] = [];
@@ -226,10 +248,19 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
     add('solvent', m.index!, m.index! + m[0].length, `${m[1]}-d${subDigits(m[2])}`, edits);
   }
   for (const m of formulaMatches(text, leave)) {
+    // an ion's charge written after its formula (SO42−, Cr2O72-, B12H122-): the charge's digit and sign are raised, the digits before it are the count (the IUPAC rule of charge-digits.ts); a hyphen a name goes on after (C6H12-based) is no charge
+    const charge = chargeAfter(text, m);
     const todo: FixEdit[] = [];
-    for (let i = m.start; i < m.end; i++) if (/\d/.test(text[i]) && look(i).pos !== 'sub') todo.push({ start: i, end: i + 1, pos: 'sub' });
+    let fixed = '';
+    for (let i = m.start; i < m.end; i++) {
+      const c = text[i];
+      if (/\d/.test(c) && !charge.has(i)) { fixed += SUB_DIGITS[Number(c)]; if (look(i).pos !== 'sub') todo.push({ start: i, end: i + 1, pos: 'sub' }); }
+      else if (charge.has(i)) { fixed += SUP_DIGITS[Number(c)]; if (look(i).pos !== 'sup') todo.push({ start: i, end: i + 1, pos: 'sup' }); }
+      else fixed += c;
+    }
+    if (charge.has(m.end)) { fixed += text[m.end] === '+' ? '⁺' : '⁻'; if (look(m.end).pos !== 'sup') todo.push({ start: m.end, end: m.end + 1, pos: 'sup' }); }
     if (!todo.length) continue;
-    add(SOLVENT_FORMULAS.includes(m.text) ? 'solvent' : 'formula', m.start, m.end, subDigits(m.text), todo);
+    add(SOLVENT_FORMULAS.includes(m.text) ? 'solvent' : 'formula', m.start, charge.has(m.end) ? m.end + 1 : m.end, fixed, todo);
   }
   for (const m of text.matchAll(NUCLEUS)) {
     const todo: FixEdit[] = [];

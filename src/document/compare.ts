@@ -50,16 +50,45 @@ function cellsOf(t: Pick<DocText, 'runs'>, doc: 0 | 1): Cell[] {
   return out;
 }
 
+/** A long text's hash (two 53-bit cyrb53 hashes and its length), short and quick to work out: only to tell texts apart. */
+function hashOf(s: string): string {
+  const one = (seed: number): number => {
+    let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 2654435761);
+      h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  };
+  return `${s.length}.${one(0).toString(36)}.${one(0x9e3779b9).toString(36)}`;
+}
+
 const WORD_CHAR = /[\p{L}\p{N}\p{M}_'’\-]/u;
 
 /** How an object compares: what it is, with citations naming their references by DOI or title, not by id. */
 function objectKeys(t: DocText): Map<number, string> {
   const refs = new Map((t.references ?? []).map((r) => [r.id, refKey(r)]));
   const out = new Map<number, string>();
-  for (const [k, o] of Object.entries(t.objects)) {
-    const plain = o.kind === 'cite' ? { kind: 'cite', refs: o.refs.map((id) => refs.get(id) ?? id) } : o;
-    out.set(Number(k), JSON.stringify(plain, (key, v) => (key === 'rev' || key === 'cmt' ? undefined : v)));
-  }
+  const open = new Set<number>();
+  // (the objects inside a table's cells, a note or a text box are part of it: by what they are, not by their numbers, which differ from one document to the other)
+  const keyOf = (id: number): string => {
+    const had = out.get(id);
+    if (had !== undefined) return had;
+    const o = t.objects[id];
+    if (!o || open.has(id)) return '';
+    open.add(id);
+    const plain = o.kind === 'cite' ? { kind: 'cite', refs: o.refs.map((r) => refs.get(r) ?? r) } : o;
+    const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'cmt' ? undefined : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}` : v));
+    open.delete(id);
+    // (a long key, a table holding pictures with their data, is stood for by its hash: the keys are compared again and again)
+    const short = key.length > 120 ? `#${hashOf(key)}` : key;
+    out.set(id, short);
+    return short;
+  };
+  for (const k of Object.keys(t.objects)) keyOf(Number(k));
   return out;
 }
 
@@ -306,7 +335,8 @@ function slotsOf(cells: Cell[]): Slots {
   return { base, gaps };
 }
 
-const gapText = (g: Cell[]) => g.map((c) => c.ch).join('');
+/** What a stretch of insertions is, an object by what it is (two reviewers' different figures put in the same place are two insertions). */
+const gapText = (g: Cell[], keys: [Map<number, string>, Map<number, string>]) => g.map((c) => (c.run.obj !== undefined ? '\u0000' + (keys[c.doc].get(c.run.obj) ?? '') : c.ch)).join('');
 
 /**
  * Review > Combine: the original with its tracked changes, and the revised copy's put in with
@@ -317,7 +347,8 @@ export function combineDocuments(original: DocText, revised: DocText, opts: Comp
   const level = opts.level ?? 'word';
   const ca = cellsOf(original, 0), cb = cellsOf(revised, 1);
   const so = slotsOf(ca), sr = slotsOf(cb);
-  const ta = tokensOf(so.base, objectKeys(original), level), tb = tokensOf(sr.base, objectKeys(revised), level);
+  const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original), objectKeys(revised)];
+  const ta = tokensOf(so.base, keys[0], level), tb = tokensOf(sr.base, keys[1], level);
   const ops = tidy(tokenDiff(ta, tb));
   const { refs, map } = joinReferences(original.references ?? [], revised.references ?? []);
   const out = new Builder(original, revised, map, 0);
@@ -327,7 +358,7 @@ export function combineDocuments(original: DocText, revised: DocText, opts: Comp
   // what each copy inserted before a base character: both, unless they inserted the same
   const gaps = (go: Cell[] | null, gr: Cell[] | null) => {
     for (const c of go ?? []) out.push(c, null);
-    if (gr && (!go || gapText(gr) !== gapText(go))) for (const c of gr) out.push(c, null);
+    if (gr && (!go || gapText(gr, keys) !== gapText(go, keys))) for (const c of gr) out.push(c, null);
   };
   let i = 0, j = 0;
   for (const op of ops) {
