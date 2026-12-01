@@ -140,6 +140,26 @@ function enhancedGroupsFor(doc: Doc, atoms: Atom[]): (type: 'and' | 'or', group:
   };
 }
 
+/**
+ * The AND and OR group labels (`&1`, `or2`) that drawing `src` uses and `doc` already uses too, in
+ * order: pasted in as they are, the two would be one group.
+ */
+export function sharedStereoGroups(doc: Doc, src: Doc): string[] {
+  const label = (t: 'and' | 'or', g: number) => `${t === 'and' ? '&' : 'or'}${g}`;
+  const used = new Set<string>();
+  for (const a of doc.atoms.values()) if (a.enhStereo && a.enhStereo.type !== 'abs') used.add(label(a.enhStereo.type, a.enhStereo.group ?? 1));
+  const out = new Set<string>();
+  for (const a of src.atoms.values()) if (a.enhStereo && a.enhStereo.type !== 'abs' && used.has(label(a.enhStereo.type, a.enhStereo.group ?? 1))) out.add(label(a.enhStereo.type, a.enhStereo.group ?? 1));
+  return [...out].sort();
+}
+
+/** Give drawing `src`'s AND and OR groups that `doc` already uses the next free numbers there (src is changed). */
+export function renumberStereoGroups(doc: Doc, src: Doc): void {
+  const atoms = [...src.atoms.values()];
+  const groups = enhancedGroupsFor(doc, atoms);
+  for (const a of atoms) if (a.enhStereo && a.enhStereo.type !== 'abs') a.enhStereo = { ...a.enhStereo, group: groups(a.enhStereo.type, a.enhStereo.group ?? 1) };
+}
+
 /** What each thing of a drawing merged into another became there, by kind (old id → new id). */
 export type MergedIds = Record<RefKind, Map<number, number>>;
 

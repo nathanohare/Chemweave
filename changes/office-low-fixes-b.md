@@ -19,3 +19,4 @@ Fixed: Slides: numbered lists saved to PowerPoint renumber there when an item is
 Fixed: Files: an embedded object's file type is checked before it is written into a saved Word or PowerPoint file.
 Fixed: Document: a Chem4Word structure copied in Word and changed here no longer shows the old structure in Chem4Word.
 Fixed: Files: File ▸ Export ▸ Export Picture…, File ▸ Export ▸ Batch Convert… and Copy as SVG put only the shown part of a cropped picture in an SVG, not the whole picture.
+Changed: Copy and paste: pasting or inserting a structure whose AND (&) or OR stereo group number is already used in the drawing asks whether to renumber its group or keep the same number.
