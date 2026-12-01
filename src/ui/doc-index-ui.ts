@@ -287,10 +287,24 @@ export class DocIndexUI {
     const secs = sectionsOf(t);
     const here = sectionAt(secs, para);
     const own = here.first === para && t.paras[para]?.section?.kind === 'continuous';
+    // the index's paragraph already starts a section of another kind (Next Page, Odd Page...): that
+    // section stays as it is, with its header and footer and page numbering, and only its columns change
+    const lone = here.first === para && !own && !!t.paras[para]?.section;
     const before = own ? sectionAt(secs, para - 1) : here;
     const paras = t.paras.slice();
     const n = paras.length;
-    if (cols <= 1 && own) {
+    if (lone) {
+      const { cols: was, ...plain } = here.page;
+      if (cols <= 1) {
+        paras[para] = { ...paras[para], section: { ...paras[para].section!, page: plain } };
+        const next = paras[para + 1]?.section;
+        if (next?.kind === 'continuous' && Object.keys(next).length === 2 && next.page && JSON.stringify(next.page) === JSON.stringify(plain)) paras[para + 1] = { ...paras[para + 1], section: undefined };
+      } else {
+        paras[para] = { ...paras[para], section: { ...paras[para].section!, page: { ...here.page, cols } } };
+        // (the paragraph after it goes back to the page as it was)
+        if (para + 1 < n && !paras[para + 1]?.section) paras[para + 1] = { ...paras[para + 1], section: { kind: 'continuous', page: was === undefined ? plain : here.page } };
+      }
+    } else if (cols <= 1 && own) {
       // back to one column: the breaks go when the sections round it are alike
       // (a break that also holds the section's own header and footer or page numbering stays, back to the page as it was)
       const { kind: _k, page: _p, ...held } = paras[para].section ?? { kind: 'continuous' };

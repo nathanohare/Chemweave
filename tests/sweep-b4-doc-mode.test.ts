@@ -128,6 +128,26 @@ describe('Changing the columns of an index', () => {
     ui.setColumns(f, 1, 1);
     expect(f.t.paras[1].section).toMatchObject({ restart: 5 });
   }, 60000);
+
+  it('keeps the header, footer and numbering restart of a Next Page section it starts', async () => {
+    const { newDocument } = await import('../src/document/document');
+    const doc = newDocument();
+    const hf = { ...doc.hf, first: false };
+    const { dm, f } = await docMode({
+      runs: [{ text: 'Before\nIndex\nAfter' }],
+      paras: [{}, { section: { kind: 'nextPage', page: doc.page, hf, restart: 7 } }, {}] as never,
+    });
+    const ui = (dm as never as { indexes: { setColumns(f: unknown, para: number, cols: number): void } }).indexes;
+    ui.setColumns(f, 1, 2);
+    expect(f.t.paras[1].section).toMatchObject({ kind: 'nextPage', restart: 7, hf, page: { cols: 2 } });
+    // the paragraph after the index goes back to the page's one column
+    expect(f.t.paras[2].section).toMatchObject({ kind: 'continuous' });
+    expect(f.t.paras[2].section?.page?.cols).toBeUndefined();
+    ui.setColumns(f, 1, 1);
+    expect(f.t.paras[1].section).toMatchObject({ kind: 'nextPage', restart: 7, hf });
+    expect(f.t.paras[1].section?.page?.cols).toBeUndefined();
+    expect(f.t.paras[2].section).toBeUndefined();
+  }, 60000);
 });
 
 describe('Applying a paragraph border to several paragraphs', () => {
