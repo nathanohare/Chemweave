@@ -12,6 +12,7 @@ import { writeDocx, type DocxDeps } from '../src/io/docx';
 import { writeOdt, ODT_PICTURE_NOTE } from '../src/io/odt';
 import { writeRtf, RTF_PICTURE_NOTE } from '../src/io/rtf';
 import { playableUrl } from '../src/deck/media';
+import { dataUrlBytes } from '../src/sheet/sheet-objects';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
@@ -127,5 +128,27 @@ describe('data URLs with parameters', () => {
       URL.createObjectURL = had;
       URL.revokeObjectURL = gone;
     }
+  });
+
+  it('gives the type in lower case, so an upper-case IMAGE/PNG picture stays in a saved Word file', async () => {
+    // media types are case-insensitive (RFC 2045, section 5.1)
+    expect(fromDataUrl('data:IMAGE/PNG;base64,AQI=').mime).toBe('image/png');
+    const files = unzipSync(await writeDocx(withPicture(`data:IMAGE/PNG;base64,${btoa(String.fromCharCode(...PNG))}`), deps));
+    expect(strFromU8(files['word/document.xml'])).toContain('<w:drawing>');
+    expect(Object.keys(files).some((k) => k.startsWith('word/media/') && k.endsWith('.png'))).toBe(true);
+  });
+
+  it('reads a sheet picture with a parameter, or an SVG not in base64, for a saved Excel file, but not raw bytes outside base64', () => {
+    const png = dataUrlBytes(`data:image/png;charset=utf-8;base64,${btoa(String.fromCharCode(...PNG))}`);
+    expect(png?.ext).toBe('png');
+    expect(Array.from(png!.bytes)).toEqual(Array.from(PNG));
+    const page = failedPage(3, { w: 120, h: 160 }, 5);
+    const svg = dataUrlBytes(page.src);
+    expect(svg?.ext).toBe('svg');
+    expect(new TextDecoder().decode(svg!.bytes)).toContain('Page 3 could not be drawn');
+    expect(dataUrlBytes('data:text/plain;charset=utf-8,abc')).toBeNull();
+    // a GIF written without base64 holds raw bytes past 127, which reading as text would change
+    expect(dataUrlBytes('data:image/gif,GIF89a\u0080\u00ff')).toBeNull();
+    expect(dataUrlBytes(`data:image/gif;base64,${btoa('GIF89a')}`)?.ext).toBe('gif');
   });
 });

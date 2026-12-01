@@ -191,14 +191,20 @@ export const omitted = (args: Arg[], i: number): boolean => i >= args.length || 
 
 /** Optional number argument i, `dflt` when left out. */
 export function optNumber(args: Arg[], i: number, dflt: number): number | CellError {
-  return omitted(args, i) ? dflt : toNumber(scalar(args[i]));
+  if (omitted(args, i)) return dflt;
+  // a written "" (or a "" from a cell) is text, not a number: #VALUE! as in Excel, so MATCH(x, r, "")
+  // is neither the default (sorted) match nor read as 0 (exact)
+  const v = scalar(args[i]);
+  return v === '' ? ERR.value('"" is not a number') : toNumber(v);
 }
 
 /** Optional TRUE/FALSE argument i: `dflt` when missing; an empty slot is FALSE, as Excel reads VLOOKUP(x,A:B,2,). */
 export function optBool(args: Arg[], i: number, dflt: boolean): boolean | CellError {
   if (i >= args.length) return dflt;
+  if (omitted(args, i)) return false;
+  // a blank cell is FALSE; a written "" is text, not TRUE or FALSE (#VALUE!), as in Excel
   const v = scalar(args[i]);
-  return v === '' || v === null ? false : toBool(v);
+  return v === null ? false : toBool(v);
 }
 
 /** Argument i as a number. */

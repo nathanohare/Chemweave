@@ -171,12 +171,15 @@ export function dataUrl(bytes: Uint8Array, mime: string): string {
 /**
  * The bytes and type of a data URL. Parameters between the type and the data (such as
  * `;charset=utf-8`, RFC 2397) are skipped; `;base64` is the last of them when the data is base64
- * (spaces around it allowed). The `data:` scheme is matched in any case, as URL schemes are.
+ * (spaces around it allowed). The `data:` scheme is matched in any case, as URL schemes are, and
+ * the type is given in lower case, as types are case-insensitive (RFC 2045, section 5.1), so
+ * `data:IMAGE/PNG;base64,...` is the PNG picture every writer knows.
  */
 export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array } {
   const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/is.exec(src);
   if (!m) throw new Error('Not a data URL');
-  const mime = m[1];
+  const mime = m[1].trim().toLowerCase();
+  if (!mime) throw new Error('Not a data URL');
   if (/;\s*base64\s*$/i.test(m[2])) {
     const bin = atob(m[3]);
     const bytes = new Uint8Array(bin.length);

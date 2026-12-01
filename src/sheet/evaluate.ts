@@ -306,8 +306,12 @@ const lineStat = (f: (p: { xs: number[]; ys: number[]; slope: number; intercept:
 /** AND (any = false) or OR (any = true) over the arguments: an error if any value is one, else whether none (AND) or some (OR) of them is as asked. */
 function allOrAny(args: Arg[], any: boolean): Value {
   let seen = 0, hit = false;
-  for (const a of args) {
-    for (const v of isBlock(a) ? a.block.flat().filter((x) => typeof x === 'boolean' || typeof x === 'number' || isError(x)) : [a]) {
+  for (const [i, a] of args.entries()) {
+    // an empty slot, AND(TRUE,), is FALSE: no Microsoft page covers an empty argument to AND or OR,
+    // so this follows the engine's existing rule for empty slots, an omitted argument read as 0 or
+    // FALSE (as optBool reads one). A written "" is not TRUE or FALSE (#VALUE!), as toBool says.
+    const vals = omitted(args, i) ? [false] : isBlock(a) ? a.block.flat().filter((x) => typeof x === 'boolean' || typeof x === 'number' || isError(x)) : [a];
+    for (const v of vals) {
       const b = toBool(v);
       if (isError(b)) return b;
       seen++;
@@ -790,7 +794,9 @@ function offsetRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   const r = refRange(base);
   const num = (i: number, dflt: number): number | CellError => {
     if (i >= argNodes.length || isEmptySlot(argNodes[i])) return dflt;
-    return toNumber(scalar(evalNode(argNodes[i], host)));
+    // a written "" is text, not a number (#VALUE!, as in Excel), as for optNumber
+    const v = scalar(evalNode(argNodes[i], host));
+    return v === '' ? ERR.value('"" is not a number') : toNumber(v);
   };
   const dr = num(1, 0), dc = num(2, 0), h = num(3, r.r2 - r.r1 + 1), w = num(4, r.c2 - r.c1 + 1);
   for (const x of [dr, dc, h, w]) if (isError(x)) return x;
