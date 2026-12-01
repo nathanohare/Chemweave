@@ -1,0 +1,2 @@
+Fixed: Canvas: Map Atoms no longer pairs atoms with labels for different groups (such as Ph and Boc) with each other, or a group label with a carbon of the drawn skeleton; a label that is one atom (Me) or starts with its own element (OMe, CO2Et) still pairs with that atom. Fixes #343.
+Fixed: Canvas: Map Atoms and Animate Reaction no longer pair an isotope-labeled atom (¹⁸O, or deuterium written as D) with an unlabeled atom of the same element. Fixes #347.

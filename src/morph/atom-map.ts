@@ -5,8 +5,8 @@
 // about 50 atoms a side), and pairs chosen by hand in its pairing editor are kept, so fixing a pair
 // there fixes the map too.
 
-import { ELEMENT_WITH_H, type Doc } from '../model';
-import { SYMBOLS } from '../chem/elements';
+import type { Doc } from '../model';
+import { atomKind } from './kind';
 import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
@@ -95,18 +95,20 @@ function handPairs(A: MScene, B: MScene, pairs: [string, string][] | undefined):
 const HINT_LIMIT = 50 * 50;
 
 /**
- * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor 13C a
- * carbon 12), or for a label that stands for any group (R, Ar, X) the label itself, so it is not
- * taken for the carbon it is stored as.
+ * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor ¹⁸O an
+ * oxygen), or for a label that stands for a group (R, Ar, Ph, Boc) the label itself, so it is not
+ * taken for the carbon it is stored as, nor for another group (see atomKind).
  */
-type Kind = number | string | undefined;
-/** Labels that stand for any group (R, R1, R', Ar, X, Het, Alk, Nu…), not for an atom. */
-const GENERIC = /^(?:R|Ar|X|Het|Alk|Hal|Nu|E|G|Q|L|M|Y|Z)\d*'*$/;
-const zOf = (doc: Doc) => (k: string): Kind => {
-  const a = doc.atoms.get(Number(k));
-  if (!a) return undefined;
-  if (a.label && GENERIC.test(a.label) && ELEMENT_WITH_H.exec(a.label)?.[1] !== SYMBOLS[a.z]) return `label:${a.label}`;
-  return a.isotope ? a.z + a.isotope / 1000 : a.z;
+type Kind = string | undefined;
+const zOf = (doc: Doc) => {
+  const seen = new Map<string, Kind>();
+  return (k: string): Kind => {
+    if (seen.has(k)) return seen.get(k);
+    const a = doc.atoms.get(Number(k));
+    const kind = a ? atomKind(a) : undefined;
+    seen.set(k, kind);
+    return kind;
+  };
 };
 
 /** Only pairs of atoms of the same element: those chosen by hand (a hydrogen with a deuterium, R with Ar) are the person's to make, so only the element is held to. */
