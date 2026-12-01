@@ -186,6 +186,61 @@ describe('anionic donors: a charge is counted once', () => {
   });
 });
 
+describe('charge near and far from a donor', () => {
+  it('keeps the phosphine donor of drawn TPPTS as L', () => {
+    // Connectivity: PubChem, 3,3′,3″-phosphanetriyltribenzenesulfonic acid (parent of TPPTS).
+    // Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., §13.3.1, Table 13.1 (p. 482): PR₃ is
+    // a 2-electron donor by both methods (an L ligand). The drawing has Pd(0), a group 10 metal
+    // (10 electrons beyond its noble-gas core), plus one phosphine: 10 + 2 = 12 electrons. The
+    // sulfonates' charge is on the arms, away from the P, so it changes neither.
+    const doc = new Doc();
+    const pd = doc.edit('Draw', () => {
+      const metal = doc.addAtom(0, 0, 46);
+      const p = doc.addAtom(20, 0, 15);
+      doc.addBond(p.id, metal.id, 1, 'dative');
+      for (let arm = 0; arm < 3; arm++) {
+        const y = 80 * (arm - 1);
+        const ring = Array.from({ length: 6 }, (_, i) => {
+          const angle = i * Math.PI / 3;
+          return doc.addAtom(60 - 16 * Math.cos(angle), y + 16 * Math.sin(angle)).id;
+        });
+        doc.addBond(p.id, ring[0]);
+        for (let i = 0; i < ring.length; i++) doc.addBond(ring[i], ring[(i + 1) % ring.length], i % 2 ? 1 : 2);
+        const s = doc.addAtom(90, y, 16);
+        doc.addBond(ring[2], s.id);
+        doc.addBond(s.id, doc.addAtom(104, y - 12, 8).id, 2);
+        doc.addBond(s.id, doc.addAtom(104, y + 12, 8).id, 2);
+        doc.addBond(s.id, doc.addAtom(110, y, 8, { charge: -1 }).id);
+      }
+      return metal.id;
+    });
+    expect(countElectrons(doc, pd)[0]).toMatchObject({
+      l: 1, x: 0, charge: -3, metalCharge: 0, oxidation: 0, electrons: 12, ionicTotal: 12,
+    });
+  });
+
+  it('counts an anionic carboxylate when the other oxygen carries the drawn charge', () => {
+    // OpenStax, Organic Chemistry (McMurry), §20.2: in a carboxylate "the negative charge is
+    // delocalized over two equivalent oxygen atoms", so it is an anion whichever O is drawn with it.
+    // Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., §13.3.1, Table 13.1 (p. 482): an
+    // OR ligand counts as OR⁻ by the donor pair method (2 electrons) and 1 by the neutral-ligand
+    // method (an X ligand); the carboxylate O is such a ligand. With the complex neutral overall,
+    // Pd⁺ and the anion give Pd(I) by the donor pair method.
+    const doc = new Doc();
+    const pd = doc.edit('Draw', () => {
+      const metal = doc.addAtom(0, 0, 46, { charge: 1 });
+      const donor = doc.addAtom(20, 0, 8);
+      const c = doc.addAtom(35, 0);
+      doc.addBond(donor.id, metal.id, 1, 'dative');
+      doc.addBond(donor.id, c.id, 2);
+      doc.addBond(c.id, doc.addAtom(46, -10, 8, { charge: -1 }).id);
+      doc.addBond(c.id, doc.addAtom(46, 10).id);
+      return metal.id;
+    });
+    expect(countElectrons(doc, pd)[0]).toMatchObject({ l: 0, x: 1, charge: 0, oxidation: 1 });
+  });
+});
+
 describe('anionic donors bridging two metals', () => {
   /** Two Pd (charges q1, q2) bridged by `n` Cl⁻ by arrows, those to the second metal drawn first when `second`. */
   function bridged(q1: number, q2: number, n: number, second: boolean) {

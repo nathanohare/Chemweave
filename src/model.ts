@@ -16,7 +16,7 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, isMetal, isMetalLabel, leadingMetal, metalBondRoom, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
 import { labelGraph, NICKNAMES } from './chem/labels';
 import { systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
@@ -2826,6 +2826,12 @@ export class Doc {
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
       const room = metalBondRoom(a.z, own, a.charge, rad);
       if (room !== undefined) toMetal = Math.min(toMetal, room);
+      // an anion next to a saturated onium (the C⁻ of a phosphonium ylide, Pd–CH₂⁻–P⁺Me₃, or the N⁻ of
+      // an iminophosphorane) gives the metal its lone pair: an L donor like PR₃ (Miessler, Fischer and
+      // Tarr, Inorganic Chemistry, 5th ed., section 13.3.1, Table 13.1), so the bond takes none of its
+      // valence and it keeps its hydrogens (CH₂, not CH). An onium with a multiple bond (the N⁺ of an
+      // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
+      if (a.charge < 0 && givesPairToMetal(a.z, a.charge, this.metalOrders(atomId), this.nextToOnium(atomId))) toMetal = 0;
     }
     return own + toMetal + rad;
   }
@@ -2846,6 +2852,28 @@ export class Doc {
   }
 
   private nhMemo: { version: number; nh: Map<number, boolean> } | null = null;
+
+  /** An atom's bonds that count (not dative, ionic or partial): to whom, their order, and whether to a metal. */
+  private countedBonds(atomId: number): { other: number; order: number; metal: boolean }[] {
+    return (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => {
+      const other = b.a1 === atomId ? b.a2 : b.a1;
+      return { other, order: b.order, metal: isMetalAtom(this.atoms.get(other)) };
+    });
+  }
+
+  private metalOrders(atomId: number): number[] {
+    return this.countedBonds(atomId).filter((b) => b.metal).map((b) => b.order);
+  }
+
+  /** Whether an atom is bonded to a saturated onium drawn as an element (chem/elements.ts, saturatedOnium). */
+  private nextToOnium(atomId: number): boolean {
+    return this.countedBonds(atomId).some(({ other, metal }) => {
+      const n = this.atoms.get(other);
+      if (metal || !n || n.label) return false;
+      const bs = this.countedBonds(other);
+      return saturatedOnium(n.z, n.charge, bs.map((b) => b.order), bs.some((b) => b.metal));
+    });
+  }
 
   bondOrderSum(atomId: number): number {
     let s = 0;

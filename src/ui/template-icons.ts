@@ -5,7 +5,7 @@
 
 import type { Template } from '../chem/templates';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
-import { AROMATIC_CHALCOGENS, elementNumber, isMetal, metalBondRoom } from '../chem/elements';
+import { AROMATIC_CHALCOGENS, elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
 import { exitParam, type Rect } from '../geom';
 import { ACS_1996 } from '../style';
@@ -59,9 +59,14 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   t.atoms.forEach(([, , el, charge, text], i) => {
     if (aromatic[i] === 2 && !text && !charge && AROMATIC_CHALCOGENS.has(elementNumber(el) ?? 0)) order[i] -= 1;
   });
+  const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o]): [number, number][] => (a === i ? [[b, o]] : b === i ? [[a, o]] : []));
+  const onium = (j: number) => { const [, , el, charge, text] = t.atoms[j]; const bs = bondsOf(j); return !text && !metal[j] && saturatedOnium(elementNumber(el) ?? 6, charge ?? 0, bs.map(([, o]) => o), bs.some(([k]) => metal[k])); };
   t.atoms.forEach(([, , el, charge, text], i) => {
     if (!toMetal[i]) return;
-    const room = text || metal[i] ? undefined : metalBondRoom(elementNumber(el) ?? 6, order[i], charge ?? 0);
+    const z = elementNumber(el) ?? 6;
+    let room = text || metal[i] ? undefined : metalBondRoom(z, order[i], charge ?? 0);
+    // (an ylide's carbanion next to its onium gives its lone pair, so keeps its hydrogens, as Doc.valenceSum)
+    if (room !== undefined && givesPairToMetal(z, charge ?? 0, bondsOf(i).filter(([j]) => metal[j]).map(([, o]) => o), nbrs[i].some((j) => onium(j)))) room = 0;
     order[i] += room === undefined ? toMetal[i] : Math.min(toMetal[i], room);
   });
 
