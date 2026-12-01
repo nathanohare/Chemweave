@@ -25,6 +25,19 @@ const u8copy = (b: Uint8Array) => { const o = new Uint8Array(b.length); o.set(b)
 const sizes = (colW = 64, rowH = 20) => ({ colW: () => colW, rowH: () => rowH });
 
 describe('pagination', () => {
+  it('prints a whole-column or whole-row print area only as far as the sheet is in use (coordinators #375)', () => {
+    // $A:$F as Excel writes a whole-column print area; Excel prints only the rows in use
+    const used = { r1: 0, c1: 0, r2: 99, c2: 19 };
+    const cols = paginate({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, sizes(), used);
+    const block = paginate({ printArea: [{ r1: 0, c1: 0, r2: 99, c2: 5 }] }, sizes(), used);
+    expect(cols.pages.length).toBe(block.pages.length);
+    expect(Math.max(...cols.pages.map((p) => p.rows[1]))).toBe(99);
+    const rows = paginate({ printArea: [{ r1: 2, c1: 0, r2: 4, c2: 16383 }] }, sizes(), used);
+    expect(Math.max(...rows.pages.map((p) => p.cols[1]))).toBe(19);
+    // nothing in use: the area's first row or column only
+    expect(paginate({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, sizes(), null).pages.length).toBe(1);
+  });
+
   it('cuts pages down then across, with titles on every page and manual breaks', () => {
     // letter, 0.7 in side margins: 7.1 in = 511.2 pt = 681.6 px across; 9.5 in = 684 pt = 912 px down
     const used = { r1: 0, c1: 0, r2: 99, c2: 19 };

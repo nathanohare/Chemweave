@@ -4,7 +4,7 @@
 // Excel's rules: pages go down then across (or across then down), a manual break starts a new
 // page, and fitting to pages ignores manual breaks.
 
-import type { Range } from './refs';
+import { type Range, MAX_ROWS, MAX_COLS } from './refs';
 
 /** One header or footer: text at the left, centre and right, in Excel's codes (&P for the page number). */
 export interface HeaderFooter { left?: string; center?: string; right?: string }
@@ -194,7 +194,14 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
   const paper = paperSize(ps, defaultPaper);
   const m = ps?.margins ?? DEFAULT_MARGINS;
   const inner = { x: m.left * 72, y: m.top * 72, w: Math.max(36, paper.w - (m.left + m.right) * 72), h: Math.max(36, paper.h - (m.top + m.bottom) * 72) };
-  const areas = ps?.printArea?.length ? ps.printArea : used ? [used] : [];
+  // whole rows or columns ($A:$F, common in Excel's files) print only as far as the sheet is in use,
+  // as Set Print Area keeps them, not to the sheet's last row (coordinators #375)
+  const toUsed = (R: Range): Range => ({
+    ...R,
+    r2: R.r2 >= MAX_ROWS - 1 ? Math.max(R.r1, used ? used.r2 : R.r1) : R.r2,
+    c2: R.c2 >= MAX_COLS - 1 ? Math.max(R.c1, used ? used.c2 : R.c1) : R.c2,
+  });
+  const areas = ps?.printArea?.length ? ps.printArea.map(toUsed) : used ? [used] : [];
   const tr = ps?.titleRows, tc = ps?.titleCols;
   const headW = ps?.headings ? 32 : 0, headH = ps?.headings ? 20 : 0;
   const titleW = (tc ? sum(tc[0], tc[1], sizes.colW) : 0) + headW;
