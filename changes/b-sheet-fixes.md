@@ -5,5 +5,5 @@ Fixed: Spreadsheet: opening or pasting comma- or semicolon-separated text with a
 Fixed: Spreadsheet: COUNTBLANK, SUMIF, SUMIFS, AVERAGEIF and similar functions, TEXTJOIN with empty cells kept, SUMPRODUCT, SLOPE, CORREL and other paired functions, and paired T.TEST now count the empty cells past the last row or column in use, so they give Excel's answers instead of 0 or #N/A.
 Fixed: Spreadsheet: polynomial trendlines on x values such as years or dates are fitted accurately; before, their equation and R² could be wrong.
 Fixed: Spreadsheet: Data ▸ Subtotal with Replace current subtotals groups and labels the rows correctly (no more "North Total Total").
-Fixed: Spreadsheet: cutting cells and pasting them where they would run past the edge of the sheet is refused with a message, instead of placing only the cells that fit and losing the rest.
+Fixed: Spreadsheet: pasting cells (cut or copied, Paste or Paste Special) where they would run past the edge of the sheet is refused with a message, as in Excel, instead of placing only the cells that fit; a cut no longer loses the rest.
 Fixed: Document: the note after saving as RTF or OpenDocument says that any structures are kept only as pictures.

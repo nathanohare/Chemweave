@@ -2349,6 +2349,12 @@ export class SheetMode {
     if (!block) { this.host.flash('Copy some cells first: Paste Special pastes cells.'); return; }
     if (fromClip && this.clip!.cut) { this.host.flash('Paste Special works on copied cells: copy them (Ctrl+C) rather than cut them.', 6000); return; }
     const at = { row: v.sel.range.r1, col: v.sel.range.c1 };
+    // (as in Excel, cells that would run off the sheet aren't pasted at all, rather than only the part that fits)
+    const rowsIn = o.transpose ? block.cols : block.rows, colsIn = o.transpose ? block.rows : block.cols;
+    if (o.what !== 'widths' && (at.row + rowsIn > MAX_ROWS || at.col + colsIn > MAX_COLS)) {
+      this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
+      return;
+    }
     const src = fromClip ? { sheet: this.clip!.sheet, range: this.clip!.range } : null;
     let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col };
     this.edit(o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => { target = pasteSpecial(sh, at, block, o, src); }, () => target);
@@ -2391,6 +2397,11 @@ export class SheetMode {
     // from another workbook too, where they would be emptied there after the paste
     if (cutClip && !moveFits(cutClip.range, { row: top, col: left })) {
       this.host.flash('The cut cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
+      return;
+    }
+    // copied cells that would run off the sheet aren't pasted at all either (as in Excel), rather than only the part that fits
+    if (target.r2 >= MAX_ROWS || target.c2 >= MAX_COLS) {
+      this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
       return;
     }
     this.edit(cut ? 'Move' : 'Paste', (sh) => {
