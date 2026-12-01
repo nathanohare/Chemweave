@@ -184,7 +184,7 @@ export function shapePolygons(s: Shape, ringPts?: Vec[]): Vec[][] {
     case 'geo':
       return flatten(moveSteps(shapeOutline(s, w, h).body, x, y)).filter((p) => p.length > 2);
     case 'rect': {
-      const r = s.rounded ? Math.min(s.radius ?? 3, w / 2, h / 2) : 0;
+      const r = s.rounded ? Math.max(0, Math.min(s.radius ?? 3, w / 2, h / 2)) : 0;
       if (!r) return [[{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]];
       const pts: Vec[] = [];
       const corner = (cx: number, cy: number, a0: number) => { for (let i = 0; i <= 6; i++) { const a = a0 + (i / 6) * (Math.PI / 2); pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) }); } };
