@@ -11,5 +11,10 @@ vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () 
 
 import { samplerSuite } from './office-sampler/harness';
 import { DOCX_SAMPLERS, DOCX_FINDINGS } from './office-sampler/docx-samplers';
+import { fieldEnv } from '../src/document/fields';
+
+// DATE and TIME fields show the time now: one fixed time, so a save and the second save can't
+// fall either side of a minute and differ (a run did, at 10:11 and 10:12)
+fieldEnv.now = () => new Date(2026, 0, 2, 3, 4);
 
 samplerSuite('docx', DOCX_SAMPLERS, DOCX_FINDINGS);
