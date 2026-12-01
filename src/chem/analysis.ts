@@ -407,9 +407,13 @@ export function joback(json: string): JobackResult {
       if (dO) {
         const sO = nb[a].filter(([b, bo]) => bo === 1 && z[b] === 8 && !chg[b] && !done.has(b)).map(([b]) => b);
         const acid = sO.find((b) => terminal(b) && hs[b] === 1);
-        const ester = sO.find((b) => nb[b].length === 2 && hs[b] === 0 && nb[b].every(([c]) => z[c] === 6));
-        if (acid !== undefined && hs[a] === 0) add('-COOH', a, dO[0], acid);
-        else if (ester !== undefined && hs[a] === 0 && !inRing.has(a)) add('-COO- (ester)', a, dO[0], ester);
+        // a formyl C (H-C=O) takes an ester O only when its other carbon is no carbonyl, so a mixed
+        // formic anhydride gives the ester to the other acyl group whichever atom comes first
+        const acyl = (c: number) => c !== a && nb[c].some(([d, bo]) => bo === 2 && z[d] === 8 && terminal(d));
+        const ester = sO.find((b) => nb[b].length === 2 && hs[b] === 0 && nb[b].every(([c]) => z[c] === 6) && !(hs[a] && nb[b].some(([c]) => acyl(c))));
+        // formic acid and formates (H-C(=O)-O) are -COOH and -COO- too, not an aldehyde plus an O
+        if (acid !== undefined) add('-COOH', a, dO[0], acid);
+        else if (ester !== undefined && !inRing.has(a)) add('-COO- (ester)', a, dO[0], ester);
         else if (hs[a] >= 1 && !inRing.has(a)) add('O=CH- (aldehyde)', a, dO[0]);
         else add(inRing.has(a) ? '>C=O (ring)' : '>C=O', a, dO[0]);
         continue;
@@ -523,15 +527,22 @@ export function esolLogS(clogp: number, mw: number, rotb: number, ap: number): n
  * Estimated vapour pressure (Pa) at temperature T from the normal boiling point: Lyman's
  * Antoine-type method (Handbook of Chemical Property Estimation Methods, 1990, ch. 14) with
  * Fishtine's factor `kf` for polar liquids. A solid (melting point above T) is corrected from the
- * subcooled liquid with Walden's rule (entropy of melting 56.5 J/mol·K).
+ * subcooled liquid with Walden's rule (entropy of melting 56.5 J/mol·K). Null outside the
+ * equation's range (a boiling point so high that T is below its constant c2, or a pressure too
+ * small to represent).
  */
-export function vapourPressure(tb: number, kf = 1, tm: number | null = null, T = 298.15): number {
+export function vapourPressure(tb: number, kf = 1, tm: number | null = null, T = 298.15): number | null {
   const R = 1.987;
   const c2 = -18 + 0.19 * tb;
+  // the equation holds only while T - c2 > 0 (Tb below about 1664 K at 25 °C); past that it gives
+  // an infinite or absurdly large pressure, so there is no estimate
+  if (!(T - c2 > 0) || !(tb - c2 > 0)) return null;
   const dsb = kf * (8.75 + R * Math.log(tb));
   let lnP = ((dsb * (tb - c2) ** 2) / (0.97 * R * tb)) * (1 / (tb - c2) - 1 / (T - c2));
   if (tm !== null && tm > T) lnP -= (56.5 * (tm - T)) / (8.314 * T);
-  return Math.exp(lnP) * 101325;
+  const p = Math.exp(lnP) * 101325;
+  // near the limit the pressure underflows to 0, which is no estimate either
+  return Number.isFinite(p) && p > 0 ? p : null;
 }
 
 /** Fishtine's factor for the most polar group present (1 for hydrocarbons and halides). */
