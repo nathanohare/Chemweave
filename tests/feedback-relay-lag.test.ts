@@ -3,7 +3,7 @@
 // The feedback relay when its KV list lags behind a write (a first report must not be refused
 // because its own claim is not listed yet), and the app telling the sender what the relay said:
 // the email could not be saved for a reply, or the text was shortened.
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 // @ts-expect-error plain JavaScript (it runs on Cloudflare, not in the app)
 import { takeTurn } from '../feedback-relay/worker.js';
 import { relayReport, sendReport, type Feedback } from '../src/feedback';
@@ -23,21 +23,26 @@ class LaggyKv {
 }
 
 describe('the hourly limit when the list has not caught up', () => {
+  // (each request a few milliseconds after the last, so the claims sort in the order they were made)
+  let t = Date.UTC(2026, 0, 1, 10, 0, 0);
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+  const tick = () => vi.setSystemTime((t += 5));
   it('lets a first report through though its own claim is not listed yet', async () => {
     const kv = new LaggyKv(1);
-    expect(await takeTurn(kv, '203.0.113.1', 2)).toBe(true);
+    tick(); expect(await takeTurn(kv, '203.0.113.1', 2)).toBe(true);
     // the count kept includes it
     expect([...kv.m.entries()].find(([k]) => k.startsWith('rate:'))?.[1]).toBe('1');
   });
 
   it('still turns away a sender who is over the limit', async () => {
     const kv = new LaggyKv(1);
-    expect(await takeTurn(kv, '203.0.113.2', 2)).toBe(true);
-    expect(await takeTurn(kv, '203.0.113.2', 2)).toBe(true);
+    tick(); expect(await takeTurn(kv, '203.0.113.2', 2)).toBe(true);
+    tick(); expect(await takeTurn(kv, '203.0.113.2', 2)).toBe(true);
     // two earlier claims fill the limit: the third is refused, and its claim is taken back
     kv.hidden = 1;
     const before = [...kv.m.keys()].filter((k) => k.startsWith('claim:')).length;
-    expect(await takeTurn(kv, '203.0.113.2', 2)).toBe(false);
+    tick(); expect(await takeTurn(kv, '203.0.113.2', 2)).toBe(false);
     expect([...kv.m.keys()].filter((k) => k.startsWith('claim:')).length).toBe(before);
   });
 });

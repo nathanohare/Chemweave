@@ -153,7 +153,8 @@ export async function takeTurn(kv, ip, perHour) {
     await kv.delete(mine);
     return false;
   }
-  await kv.put(count, String(Math.max(used, keys.length + (listed ? 0 : 1))), { expirationTtl: 3700 });
+  // (never fewer than the count read plus this one: the list may have left out a claim)
+  await kv.put(count, String(Math.max(used + 1, keys.length + (listed ? 0 : 1))), { expirationTtl: 3700 });
   return true;
 }
 
