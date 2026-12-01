@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
 // CDX colours and oval types through a round trip (CDXML to CDX and back, and our own save read
-// again). The rules are from the CDX format documentation and Revvity's ChemDraw library source
-// (github.com/Glysade/chemdraw v1.0.14, BSD 3-Clause; file named at each test):
+// again). The rules are from the CDX format documentation and from Revvity's ChemDraw library
+// source (github.com/Glysade/chemdraw v1.0.14, BSD 3-Clause), whose file is named beside each rule
+// taken from it:
 // - a CDX colour table (kCDXProp_ColorTable, 0x0300) is a count, then red, green and blue for each
 //   colour as unsigned 16-bit numbers from 0 to 65535, so an 8-bit channel v is v x 65535 / 255 =
 //   v x 257 (127 is 0x7F7F);
@@ -46,17 +47,19 @@ const asChemDrawReads = (root: Element) =>
 describe('CDX colours keep their shade', () => {
   it('writes every 8-bit channel so ChemDraw reads the same value back, in CDXML and in CDX', () => {
     const d = new Doc();
-    d.edit('atoms', () => { for (let v = 1; v < 255; v++) d.addAtom(v * 20, 100, 6, { color: '#' + [v, 64, 204].map((x) => x.toString(16).padStart(2, '0')).join('') }); });
+    // every value 0 to 255 in each of red, green and blue: rgb(v, 255 - v, v)
+    const want = Array.from({ length: 256 }, (_, v) => [v, 255 - v, v]);
+    d.edit('atoms', () => { for (const [i, c] of want.entries()) d.addAtom(i * 20, 100, 6, { color: '#' + c.map((x) => x.toString(16).padStart(2, '0')).join('') }); });
     const xml = writeCdxml(d, { cdx: true });
     const read = asChemDrawReads(parse(xml)).slice(2); // after white and black
-    expect(read).toEqual(Array.from({ length: 254 }, (_, i) => [i + 1, 64, 204]));
-    // and in CDX, v x 257: 127 is 0x7F7F, 64 is 0x4040, 204 is 0xCCCC
+    expect(read).toEqual(want);
+    // and in CDX, v x 257: 127 is 0x7F7F, 128 is 0x8080
     const table = colorTable(cdxmlToCdx(xml)).slice(6);
-    expect(table).toEqual(Array.from({ length: 254 }, (_, i) => [(i + 1) * 257, 64 * 257, 204 * 257]).flat());
+    expect(table).toEqual(want.flat().map((v) => v * 257));
   });
 
-  it('copies back a pasted ChemDraw colour (0x7F7F 0x4040 0xCCCC) in the same shade', () => {
-    // a ChemDraw CDX colour table entry for rgb(127, 64, 204)
+  it('copies back a pasted colour (0x7F7F 0x4040 0xCCCC) in the same shade', () => {
+    // rgb(127, 64, 204) written as ChemDraw writes a colour (built here, six decimals)
     const pasted = cdxmlToCdx(doc('<color r="0.498039" g="0.25098" b="0.8"/>', '<fragment id="2"><n id="3" p="100 100" color="4"/></fragment>'));
     expect(colorTable(pasted).slice(6)).toEqual([0x7f7f, 0x4040, 0xcccc]);
     const { doc: d } = readCdxml(cdxToCdxml(pasted));
@@ -69,6 +72,31 @@ describe('CDX colours keep their shade', () => {
     const back = cdxmlToCdx(xml);
     expect(colorTable(back)).toEqual(expect.arrayContaining([0x7f7f, 0x4040, 0xcccc]));
     expect([...readCdxml(cdxToCdxml(back)).doc.atoms.values()][0].color).toBe('#7f40cc');
+  });
+});
+
+describe('CDX colours saved by earlier versions', () => {
+  it('sends a four-decimal colour-table entry to CDX on the 8-bit grid (0.4980 is 127, 0x7F7F)', () => {
+    // as Chemweave wrote rgb(127, 64, 204) before six decimals: 127 / 255, 64 / 255 and 204 / 255 to four
+    const cdx = cdxmlToCdx(doc('<color r="0.4980" g="0.2510" b="0.8000"/>', '<fragment id="2"><n id="3" p="100 100" color="4"/></fragment>'));
+    expect(colorTable(cdx).slice(6)).toEqual([0x7f7f, 0x4040, 0xcccc]);
+  });
+
+  it('leaves an opened file\'s own colour-table entries as saved, and adds a new colour with six decimals', () => {
+    const file = doc('<color r="0.4980" g="0.2510" b="0.8000"/>', '<fragment id="2"><n id="3" p="100 100" color="4"/></fragment>');
+    const { doc: d } = readCdxml(file);
+    const atom = [...d.atoms.values()][0];
+    d.edit('colour', () => d.addAtom(130, 100, 6, { color: '#7f40cd' }));
+    const xml = writeCdxml(d);
+    expect(xml).toContain('<color r="0.4980" g="0.2510" b="0.8000"/>');
+    expect(asChemDrawReads(parse(xml))).toContainEqual([127, 64, 205]);
+    expect(atom.color).toBe('#7f40cc');
+  });
+
+  it('keeps a colour off the 8-bit grid to its 16 bits (0x8000 is not 0x8080)', () => {
+    // 0x8000 / 65535, to six decimals rounded up as cdx.ts reads it
+    const cdx = cdxmlToCdx(doc('<color r="0.500008" g="0" b="1"/>', ''));
+    expect(colorTable(cdx).slice(6)).toEqual([0x8000, 0, 0xffff]);
   });
 });
 

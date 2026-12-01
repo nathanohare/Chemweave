@@ -652,6 +652,18 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
   return b.done();
 }
 
+/**
+ * A CDXML colour-table channel (0 to 1) as CDX's 16-bit number. One on the 8-bit grid, as far as
+ * four decimals hold it (older Chemweave builds wrote 0.4980 for 127: 0.00005 x 255 is under 0.015),
+ * goes as that 8-bit value x 257 (127 is 0x7F7F), so ChemDraw reads the same shade; any other keeps
+ * its 16 bits.
+ */
+function channel16(x: number): number {
+  const v = Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
+  const k = Math.round(v * 255);
+  return Math.abs(v * 255 - k) <= 0.015 ? k * 257 : Math.round(v * 65535);
+}
+
 function writeProp(out: Bytes, tag: number, data: ArrayLike<number>): void {
   out.u16(tag);
   if (data.length > 0xfffe) { out.u16(0xffff); out.u32(data.length); }
@@ -791,7 +803,7 @@ export function cdxmlToCdx(xml: string): Uint8Array {
       const colors = kids(c).filter((k) => k.nodeName === 'color');
       const b = new Bytes();
       b.u16(colors.length);
-      for (const k of colors) for (const ch of ['r', 'g', 'b']) b.u16(Math.round(Math.max(0, Math.min(1, Number(k.getAttribute(ch) ?? 0))) * 65535));
+      for (const k of colors) for (const ch of ['r', 'g', 'b']) b.u16(channel16(Number(k.getAttribute(ch) ?? 0)));
       writeProp(out, TAG_COLORTABLE, b.done());
     } else if (c.nodeName === 'fonttable') {
       const fonts = kids(c).filter((k) => k.nodeName === 'font');
