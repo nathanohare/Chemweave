@@ -223,7 +223,7 @@ import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs, ELECTRON_METHODS, type ElectronMethod } from './chem/electrons';
-import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, tokenize as tokenizeLabel, isGenericLabel, isElementList } from './chem/labels';
+import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList, anyGroupNames } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -16252,7 +16252,8 @@ function rGroupNames(ids: Set<number>): string[] {
   const out = new Set<string>();
   for (const id of ids) {
     const a = doc.atoms.get(id);
-    if (a?.label) for (const t of tokenizeLabel(a.label)) if (t.kind === 'generic') out.add(t.text);
+    // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
+    if (a) for (const t of anyGroupNames(a)) out.add(t);
   }
   return [...out].sort((p, q) => p.localeCompare(q, undefined, { numeric: true }));
 }
@@ -16351,8 +16352,10 @@ async function runAnalysis(force: boolean): Promise<void> {
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
   if (nameShown && results.some((r) => !r.error && r.smiles)) startNamerSoon();
   // measured bench values: looked up by themselves only when Settings ▸ Analysis says so (it sends the SMILES)
-  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !rGroupNames(frags[i]).length && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
-  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !rGroupNames(frags[i]).length && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
+  // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
+  const anyGroup = (i: number) => !!rGroupNames(frags[i]).length || !!exports[i].generic.length;
+  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
+  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
   saySelection(results);
   // the ribbon's Analysis box: the first structure's formula (and how many more), weight, exact mass and m/z
   const firstAt = results.findIndex((r) => !r.error && r.formula);
@@ -16484,7 +16487,9 @@ async function rGroupTable(): Promise<void> {
   let masses: RowMass[] = rows.map(() => null);
   if (cols.formula) {
     const mols = rows.map((r) => substituted(doc, ids, Object.fromEntries(labels.map((l, k) => [l, r.values[k]]))));
-    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length);
+    // (a compound with a label left that could be anything, R, Ar, OAr, has no one formula or mass, #366;
+    // a plain attachment point, with no label, is no such group)
+    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length && !mols[i].generic.some(([, l]) => l));
     const res = await chem.analyze(mols.map((m) => ({ molblock: m.molblock, map: m.map }))).catch(() => null);
     if (here.left()) return;
     masses = rows.map((_, i) => {
