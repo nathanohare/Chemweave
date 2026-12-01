@@ -19,7 +19,7 @@ export interface SlideCompareHost {
 
 /** A deck's slides as compared. */
 export function viewsOf(d: Deck): SlideView[] {
-  return d.slides.map((s, i) => ({ layout: s.layout, contents: d.docOf(i).contents(), notes: s.notes }));
+  return d.slides.map((s, i) => ({ layout: s.layout, contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden } }));
 }
 
 type State = 'open' | 'accepted' | 'rejected';
@@ -49,8 +49,6 @@ export class SlideComparePane {
   private original: Slide[] = [];
   /** Slides put in by Accept in place of others (old → new). */
   private replaced = new Map<Slide, Slide>();
-  /** The last slide put in after each place (so slides inserted after the same one keep their order). */
-  private placed = new Map<Slide | null, Slide>();
 
   constructor(private host: SlideCompareHost) {
     // pinned, it stands down the right side of the window, as PowerPoint's Revisions pane
@@ -99,7 +97,6 @@ export class SlideComparePane {
     this.rows.clear();
     this.original = [];
     this.replaced.clear();
-    this.placed.clear();
     this.seen = '';
     this.unwatch?.();
     this.unwatch = null;
@@ -147,7 +144,6 @@ export class SlideComparePane {
     this.theirs = theirs;
     this.original = mine.slides.slice();
     this.replaced.clear();
-    this.placed.clear();
     this.rows.clear();
     const changes = compareDecks(viewsOf(mine), viewsOf(theirs));
     this.items = changes.map((c) => ({
@@ -181,13 +177,23 @@ export class SlideComparePane {
     return found;
   }
 
-  /** The place an inserted slide goes in after: its slide, or the nearest earlier one still in the deck. */
-  private after(anchor: Slide | null): number {
-    const last = this.placed.get(anchor);
-    if (last) {
-      const k = this.mine!.slides.indexOf(last);
+  /**
+   * The place an inserted slide goes in after: the slide put in before it at the same place when
+   * it was (the other version's order is kept, whichever is accepted first), else its slide, or
+   * the nearest earlier one still in the deck.
+   */
+  private after(it: Item): number {
+    const theirs = (x: Item) => (x.change.kind === 'inserted' ? x.change.theirs : -1);
+    let before: Item | undefined;
+    for (const o of this.items) {
+      if (o === it || o.change.kind !== 'inserted' || o.slide !== it.slide || !o.made || this.stateOf(o) !== 'accepted') continue;
+      if (theirs(o) < theirs(it) && (!before || theirs(o) > theirs(before))) before = o;
+    }
+    if (before) {
+      const k = this.mine!.slides.indexOf(before.made!);
       if (k >= 0) return k;
     }
+    const anchor = it.slide;
     if (!anchor) return -1;
     for (let o = this.original.indexOf(anchor); o >= 0; o--) {
       const k = this.where(this.original[o]);
@@ -209,10 +215,9 @@ export class SlideComparePane {
     const mine = this.mine!, theirs = this.theirs!;
     const c = it.change;
     if (c.kind === 'inserted') {
-      const after = this.after(it.slide);
-      mine.pasteSlides(theirs.copySlides([c.theirs]), false, after);
+      const after = this.after(it);
+      mine.pasteSlides({ ...theirs.copySlides([c.theirs]), version: true }, false, after);
       it.made = mine.slides[after + 1];
-      this.placed.set(it.slide, it.made);
     } else if (c.kind === 'deleted') {
       const i = this.where(it.slide!);
       if (i < 0) return false;
@@ -223,7 +228,7 @@ export class SlideComparePane {
       const i = this.where(it.slide!);
       if (i < 0) return false;
       const old = mine.slides[i];
-      if (!mine.replaceSlide(i, theirs.copySlides([c.theirs]))) return false;
+      if (!mine.replaceSlide(i, { ...theirs.copySlides([c.theirs]), version: true })) return false;
       it.made = mine.slides[i];
       this.replaced.set(old, it.made);
     }
@@ -261,7 +266,7 @@ export class SlideComparePane {
     if (!this.mine || this.host.deck() !== this.mine) return;
     const c = it.change;
     // a slide to go in at the start has none before it: its place is the first slide (F835)
-    if (c.kind === 'inserted') { this.mine.go(Math.max(0, this.after(it.slide))); return; }
+    if (c.kind === 'inserted') { this.mine.go(Math.max(0, this.after(it))); return; }
     if (!it.slide) return;
     const i = this.where(it.slide);
     if (i >= 0) this.mine.go(i);

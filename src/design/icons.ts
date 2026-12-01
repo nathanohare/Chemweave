@@ -224,6 +224,8 @@ export function svgPathSteps(d: string): GeoStep[] {
         out.push(['Z']);
         x = sx; y = sy;
         last = 'Z';
+        // (Z takes no numbers: some after it would be read as Z again, without end)
+        if (more()) throw new Error(`Bad path data at ${i}`);
         break;
       }
       if (C === 'M') {

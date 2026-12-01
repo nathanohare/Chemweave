@@ -361,10 +361,10 @@ export const PATTERN_LIST: { id: PatternId; name: string }[] = [
   { id: 'shingle', name: 'Shingle' }, { id: 'wave', name: 'Wave' }, { id: 'trellis', name: 'Trellis' }, { id: 'zigZag', name: 'Zigzag' },
 ];
 
-export const isPatternId = (s: string): s is PatternId => s in PATTERN_BITS;
+export const isPatternId = (s: string): s is PatternId => Object.hasOwn(PATTERN_BITS, s);
 
 /** Does the pattern's 8 × 8 cell have its foreground colour at (x, y)? */
-export const patternBit = (p: PatternId, x: number, y: number): boolean => (PATTERN_BITS[p] ?? PATTERN_BITS.pct50)(mod(x, 8), mod(y, 8));
+export const patternBit = (p: PatternId, x: number, y: number): boolean => (isPatternId(p) ? PATTERN_BITS[p] : PATTERN_BITS.pct50)(mod(x, 8), mod(y, 8));
 
 /** A pattern cell is 8 pixels at 96 to the inch: 6 points on the slide. */
 export const PATTERN_CELL = 6;
