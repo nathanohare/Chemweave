@@ -9244,7 +9244,8 @@ export class Editor {
     const mk = this.dark ? MARKS.dark : MARKS.light;
     // videos (an animation on a slide) show their first frame here: a play mark says they move
     for (const sh of doc.shapes.values()) {
-      if (sh.kind !== 'picture' || !sh.video) continue;
+      // (not on one hidden in the Selection Pane, which isn't drawn)
+      if (sh.kind !== 'picture' || !sh.video || sh.hidden) continue;
       const r = 9 * px, cx = Math.min(sh.x1, sh.x2) + r + 4 * px, cy = Math.min(sh.y1, sh.y2) + r + 4 * px;
       ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();

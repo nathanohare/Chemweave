@@ -235,10 +235,21 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     if (!on(f.getAttribute('compact'), true)) compact = false;
     if (!on(f.getAttribute('outline'), true)) tabular = true;
   });
-  // a filter on one item: every other item is left out
+  // a filter on one item: every other item is left out. The page field's item counts the
+  // pivot field's own <items> (whose x points into the shared items, in Excel's sort order),
+  // not the shared items themselves (ECMA-376 Part 1, 18.10.1.65; LibreOffice reads it the same way).
   for (const p of pages) {
     const fi = Number(p.getAttribute('fld')), item = p.getAttribute('item');
-    if (item !== null && shared[fi]) hidden[names[fi]] = shared[fi].filter((_, k) => k !== Number(item));
+    if (item === null || !shared[fi] || !/^\d+$/.test(item)) continue;
+    const own = kids(kid(fields[fi], 'items'), 'item');
+    let x = Number(item);
+    if (own.length) {
+      const it = own[x];
+      const kind = it?.getAttribute('t');
+      if (!it || (kind !== null && kind !== 'data') || !/^\d+$/.test(it.getAttribute('x') ?? '')) continue;
+      x = Number(it.getAttribute('x'));
+    }
+    if (Number.isInteger(x) && x >= 0 && x < shared[fi].length) hidden[names[fi]] = shared[fi].filter((_, k) => k !== x);
   }
   const values: PivotValueField[] = kids(kid(t, 'dataFields'), 'dataField').map((d) => {
     const field = names[Number(d.getAttribute('fld'))] ?? '';

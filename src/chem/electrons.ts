@@ -480,6 +480,11 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // a ligand's arm (a sulfonate on a phosphine), is not counted against the metal. A ligand bonded
   // to more than one metal gives its X first to the metal nearest its charge, so the result doesn't
   // depend on the order of drawing.
+  /** Two atoms held only by an ionic or hydrogen bond: a counter-ion (Cl⁻ on a P⁺) is no part of the ligand. */
+  const contactOnly = (a: number, b: number) => {
+    const between = (doc.adj.get(a) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => x.a1 === b || x.a2 === b);
+    return between.length > 0 && between.every((x) => x.display === 'ionic' || x.display === 'hydrogen');
+  };
   /** The atoms whose charges the lone pairs' ligands counted (below), so none is counted twice. */
   const pairNear = new Set<number>();
   if (pairs.length) {
@@ -494,7 +499,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         const id = stack.pop()!;
         members.push(id);
         for (const n of neighbours(doc, id)) {
-          if (ligandOf.has(n) || isMetalId.has(n) || !frag.has(n) || isMetalAtom(doc.atoms.get(n))) continue;
+          if (ligandOf.has(n) || isMetalId.has(n) || !frag.has(n) || isMetalAtom(doc.atoms.get(n)) || contactOnly(id, n)) continue;
           ligandOf.set(n, atom);
           stack.push(n);
         }
@@ -516,7 +521,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       while (todo.length) {
         const id = todo.pop()!;
         for (const n of neighbours(doc, id)) {
-          if (!inLigand.has(n) || nearHere.has(n) || chargeAt(n) * chargeAt(id) >= 0) continue;
+          if (!inLigand.has(n) || nearHere.has(n) || chargeAt(n) * chargeAt(id) >= 0 || contactOnly(id, n)) continue;
           nearHere.add(n);
           todo.push(n);
         }
