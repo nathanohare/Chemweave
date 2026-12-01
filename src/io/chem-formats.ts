@@ -31,7 +31,7 @@ import { statedHLabel } from '../chem/hydrogen-count';
 import { molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { placeSpecies, readSpecies } from '../chem/species';
-import { labelGraph, type MiniGraph } from '../chem/labels';
+import { kekulize, labelGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
@@ -468,6 +468,9 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     // in a file written here every group is a label drawn here; in another program's, only a
     // label that stands for these very atoms here (review F1-R04, F1b-R02)
     if (!ours && !sameAtoms(g.label, g.atoms.map((k) => mol.atoms[k]?.sym ?? ''), crossing.reduce((t, b) => t + Math.round(b.order), 0))) continue;
+    // nor one whose atoms carry a mass number or a radical the label doesn't say (a 13C or a radical
+    // in an "OMe" group): the label's atom would drop them, so the group stays drawn out
+    if (!ours && !sameMarks(g.label, g.atoms.map((k) => mol.atoms[k]), crossing.reduce((t, b) => t + Math.round(b.order), 0))) continue;
     const head = crossing.length ? [...heads][0] : g.atoms[0];
     const was = mol.atoms[head];
     // the group's charge less what the label's text says (PPh3 with +, CO2 with −; review F1d-R02)
@@ -507,6 +510,30 @@ function sameAtoms(label: string, syms: string[], ext: number): boolean {
   const zs = syms.map((t) => (/^(\*|R#?|R\d*|A|Q|X|Du)$/.test(t) ? 0 : elementNumber(t)));
   if (zs.some((z) => z === undefined)) return false;
   return key(zs as number[]) === key(g.atoms.map((a) => (a.dummy ? 0 : a.z)));
+}
+
+/**
+ * Whether a group's atoms carry no isotope or radical beyond what its label says: mass numbers and
+ * radicals by element as the label writes them. A label's atom shown with fewer hydrogens than its
+ * valence gives is a radical (NO2 or Ph3C on its own, as the molfile writer writes it: one missing
+ * hydrogen a doublet, two a carbene).
+ */
+function sameMarks(label: string, atoms: (FAtom | undefined)[], ext: number): boolean {
+  if (!atoms.some((a) => a?.iso || a?.rad)) return true;
+  const g = labelAsWritten(label, ext);
+  if (!g) return false;
+  const used = g.atoms.map((_, k) => (k === 0 ? ext : 0));
+  for (const b of kekulize(g)) { used[b.a] += b.order; used[b.b] += b.order; }
+  const radOf = (k: number) => {
+    const ga = g.atoms[k];
+    const missing = ga.hCount !== undefined && hasImplicitH(ga.z) ? implicitHydrogens(ga.z, used[k], ga.charge) - ga.hCount : 0;
+    return missing === 1 ? 2 : missing === 2 ? 1 : 0;
+  };
+  const key = (xs: string[]) => xs.sort().join(',');
+  const isoKey = (xs: { z: number; iso?: number }[]) => key(xs.filter((x) => x.iso).map((x) => `${x.z}:${x.iso}`));
+  const radKey = (xs: { z: number; rad: number }[]) => key(xs.filter((x) => x.rad).map((x) => `${x.z}:${x.rad}`));
+  const mine = atoms.filter((a): a is FAtom => !!a).map((a) => ({ z: elementNumber(a.sym) ?? 0, iso: a.iso, rad: a.rad ?? 0 }));
+  return isoKey(mine) === isoKey(g.atoms) && radKey(mine) === radKey(g.atoms.map((a, k) => ({ z: a.z, rad: radOf(k) })));
 }
 
 /** The molecules of an SD file. */
@@ -1221,8 +1248,9 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
       }
       drawMulticentres(doc, centres, ids);
       // a chiral flag of 1 (the wedges show the absolute configuration) comes in as an Abs flag on
-      // each structure it applies to (review F1-R02, F1c-R03)
-      addAbsFlags(doc, m, ids);
+      // each structure it applies to (review F1-R02, F1c-R03); a flag of 0 becomes a Rac flag only
+      // for a real file's text, never for the engine's molfile of a SMILES (review #488)
+      addAbsFlags(doc, m, ids, !!opts.fromFile);
       stats.atoms += ids.length;
       firstAtom.push(ids.length ? minOf(ids) : -1);
     }

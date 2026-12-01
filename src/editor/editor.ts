@@ -63,7 +63,7 @@ import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes,
 import { freeSpace } from './free-space';
 import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
 import { setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
-import { selectedGroup } from '../chem/group-smiles';
+import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { circleRing, circleRings, kekulize } from '../chem/aromatic';
@@ -6678,6 +6678,9 @@ export class Editor {
     const doc = this.doc;
     const g = selectedGroup(doc, this.sel.atoms);
     if ('error' in g) return g.error;
+    // (its SMILES has no stereo marks and its drawn atoms go: refused rather than lost)
+    const lost = groupStereoLoss(doc, this.sel.atoms);
+    if (lost) return lost;
     const label = name.trim();
     if (!label) return 'Type a name for the label.';
     // a built-in nickname is fine when the selection is that group (Ph, TBS, Boc), not otherwise
