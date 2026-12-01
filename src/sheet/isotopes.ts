@@ -42,7 +42,40 @@ export function readsAsFormula(text: string): boolean {
     seen.add(g[1]);
   }
   // (the mass number of a labeled atom is no count: [3H]OC is SMILES, [13C]H4 a formula)
-  return /\d/.test(m[1].replace(/\[[^\]]*\]/g, '')) || seen.has('H');
+  const bare = m[1].replace(/\[[^\]]*\]/g, ' ');
+  // text SMILES can't be is the formula: an element outside SMILES's organic subset with no
+  // brackets (Na[37Cl]) or a charge outside the brackets ([37Cl]-)
+  const notSmiles = !!m[2] || !!m[3] || [...bare.matchAll(/[A-Z][a-z]?/g)].some((g) => !/^(?:B|C|N|O|P|S|F|Cl|Br|I)$/.test(g[0]));
+  return (/\d/.test(bare) || seen.has('H') || notSmiles) && !ringSmiles(t);
+}
+
+/**
+ * Is this text a ring written as SMILES that only looks like a formula, as C1NO1 (oxaziridine),
+ * [13C]1NO1 or C12NO1S2 do: atoms of the organic subset or labeled ones ([13C]), each followed by
+ * ring-closure digits that pair up with at least one atom between, and no atom in a ring that
+ * takes only one bond (a halogen or a hydrogen)? Written formulas give their counts to elements
+ * next to each other or leave them unpaired, so C2H6O, CO2, C2N2 and N2O4 are still formulas (#373).
+ */
+function ringSmiles(t: string): boolean {
+  const parts = [...t.matchAll(/(\[\d+[A-Z][a-z]?\]|Cl|Br|[BCNOPSFI])(\d*)/g)];
+  if (parts.map((p) => p[0]).join('') !== t) return false;
+  const single = (p: RegExpMatchArray) => /^(?:F|Cl|Br|I|\[\d+H\])$/.test(p[1]);
+  const open = new Map<string, number>();
+  const pairs = new Set<string>();
+  let closed = 0;
+  for (let i = 0; i < parts.length; i++) {
+    for (const d of parts[i][2]) {
+      const from = open.get(d);
+      if (from === undefined) { open.set(d, i); continue; }
+      // (a closure onto the same or the next atom would be a second bond to it, so not a ring;
+      // nor two closures between the same two atoms, as the counts of C12NO12 or C10NO10 would be)
+      if (i - from < 2 || parts.slice(from, i + 1).some(single) || pairs.has(`${from} ${i}`)) return false;
+      pairs.add(`${from} ${i}`);
+      open.delete(d);
+      closed++;
+    }
+  }
+  return closed > 0 && !open.size;
 }
 
 /**

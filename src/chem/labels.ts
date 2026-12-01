@@ -92,14 +92,26 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
 
 /** Labels that stand for "any group" and are left out of formula and mass. */
 export const GENERIC = new Set(['R', "R'", "R''", 'R1', 'R2', 'R3', 'R4', 'R5', 'X', 'Z', 'A', 'Q', 'M', 'G', 'E', 'Nu', 'LG', 'PG', 'EWG', 'EDG', 'L', 'Ln']);
-/** Numbered R and Ar groups of any number (R6, R12, Ar1, R1') stand for any group too. */
-const NUMBERED_GENERIC = /^(?:R|Ar)\d+'*/;
+/** Numbered or primed R, Ar and Het groups (R6, R12, Ar1, R1', Ar', Het2) stand for any group too. */
+const NUMBERED_GENERIC = /^(?:R\d+'*|(?:Ar|Het)\d*'*)/;
 
-/** Does this whole label stand for "any group"? */
+/** Does this whole label stand for "any group"? (Ar and Het too: abbreviations for any aryl or heteroaryl group, #366) */
 export function isGenericLabel(label: string): boolean {
-  if (GENERIC.has(label)) return true;
+  if (GENERIC.has(label) || NICKNAMES[label] === '*') return true;
   const m = NUMBERED_GENERIC.exec(label);
   return !!m && m[0] === label;
+}
+
+/**
+ * The groups that could be anything in an atom's label, for the Analysis panel: R, R1 or Ar in
+ * OR1 or OAr (#366). A contracted label stands for its own group whatever its name reads as, so it
+ * counts, by its whole label, only when that group has a wildcard atom in it (O* contracted as OR1).
+ */
+export function anyGroupNames(a: { label: string | null; group?: string }): string[] {
+  if (!a.label) return [];
+  if (a.group) return a.group.includes('*') ? [a.label] : [];
+  if (isGenericLabel(a.label)) return [a.label];
+  return tokenize(a.label).filter((t) => t.kind === 'generic' || (t.kind === 'nick' && isGenericLabel(t.text))).map((t) => t.text);
 }
 
 /**

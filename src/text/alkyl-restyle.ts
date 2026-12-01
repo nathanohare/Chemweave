@@ -44,7 +44,8 @@ export function restyleAlkyl(doc: Doc, look: AlkylLook, apply: boolean): { label
   }
   if (apply && (labels.length || texts.length)) {
     doc.edit('Alkyl Group Style', () => {
-      for (const [id, r] of labels) doc.updateAtom(id, { label: r.label, labelMarks: r.marks });
+      // (only the look changes, iPr to i-Pr: a contracted label keeps the group it stands for, #351)
+      for (const [id, r] of labels) doc.updateAtom(id, { label: r.label, labelMarks: r.marks, group: doc.atoms.get(id)!.group });
       for (const [id, runs] of texts) doc.updateCaption(id, { runs });
     });
   }
