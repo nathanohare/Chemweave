@@ -25,7 +25,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
-import { pastedTable, tableHtml, tableTsv } from '../io/table-clip';
+import { isStructureText, pastedTable, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
@@ -4086,7 +4086,17 @@ export class DocumentMode {
         break;
       }
       case 'clear-formatting': case 'clear-char-formatting': {
-        if (f.box) { ed.setStyle({ bold: undefined, italic: undefined, underline: undefined, strike: undefined, smallCaps: undefined, allCaps: undefined, highlight: undefined, color: undefined, sub: undefined, sup: undefined, cstyle: undefined }); break; }
+        if (f.box) {
+          // as in the body (clearFormatting): a formula stays a formula, and a link keeps its link look
+          const plain: Partial<rt.RunStyle> = Object.fromEntries(rt.CLEARED.filter((k) => k !== 'formula').map((k) => [k, undefined]));
+          // (the runs in the selection, in the order setStyleEach visits them)
+          const hit: TextRun[] = [];
+          let at = 0;
+          for (const r of ed.t.runs) { if (Math.min(ed.end, at + r.text.length) > Math.max(ed.start, at)) hit.push(r); at += r.text.length; }
+          let k = 0;
+          ed.setStyleEach(() => { const r = ed.collapsed ? undefined : hit[k++]; return r?.link ? { ...plain, color: r.color, underline: r.underline } : plain; });
+          break;
+        }
         const [a, b] = ed.selectedParas();
         ed.update(clearFormatting(f.t, ed.start, ed.end, a, b, cmd === 'clear-char-formatting'), cmd === 'clear-formatting' ? 'Clear Formatting' : 'Clear text formatting');
         break;
@@ -6582,6 +6592,8 @@ export function onlyTable(html: string): boolean {
 
 /** Tab-separated text with the same number of cells on every line (cells copied, with no HTML), as rows; else null. */
 export function tsvTable(text: string): ReturnType<typeof pastedTable> {
+  // (a molfile or CXSMILES with a tab in it is a structure's text, pasted as text, not cells)
+  if (isStructureText(text)) return null;
   const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
   const tabs = (l: string) => l.split('\t').length - 1;
   if (!tabs(lines[0]) || lines.some((l) => tabs(l) !== tabs(lines[0]))) return null;

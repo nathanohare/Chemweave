@@ -1,16 +1,15 @@
-// Builds src/kb/safety-data.json: hazard numbers and physical constants for the compounds listed in
-// safety-compounds.txt, from PubChem's records of US government and EU sources whose terms allow
-// reuse (HSDB, NIOSH, NOAA CAMEO, OSHA, DOE PAC, EU Regulation 1272/2008). Sources without a reuse
-// licence (Haz-Map, ILO cards, supplier notifications to ECHA, NITE) are skipped. Every value keeps
-// the name of the source it came from.
+// Builds src/kb/compounds-data.json: physical constants and pKa values for the compounds listed in
+// compounds.txt, from PubChem's records of US government sources whose terms allow reuse (HSDB,
+// NIOSH, NOAA CAMEO, OSHA, DOE PAC). Sources without a reuse licence (Haz-Map, ILO cards, NITE) are
+// skipped. Every value keeps the name of the source it came from.
 //
-//   node scripts/kb/build-safety.mjs            fetch what isn't cached, then build
-//   node scripts/kb/build-safety.mjs --extra    build src/kb/safety-extra.json, the big table
-//   KB_CACHE=/some/dir node scripts/kb/build-safety.mjs
+//   node scripts/kb/build-compounds.mjs            fetch what isn't cached, then build
+//   node scripts/kb/build-compounds.mjs --extra    build src/kb/compounds-extra.json, the big table
+//   KB_CACHE=/some/dir node scripts/kb/build-compounds.mjs
 //
-// The big table (--extra) covers the PubChem compounds in safety-cids.txt (made by
-// collect-safety-cids.mjs) that an open source gives hazard data for. Its rows are keyed by PubChem
-// CID and carry no CAS numbers: CAS's terms require a licence to publish them in bulk.
+// The big table (--extra) covers the PubChem compounds in extra-cids.txt (made by
+// collect-extra-cids.mjs) that an open source gives a physical constant for. Its rows are keyed by
+// PubChem CID and carry no CAS numbers: CAS's terms require a licence to publish them in bulk.
 //
 // PubChem asks for no more than 5 requests a second; this makes about 2 a second.
 
@@ -18,7 +17,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { compactRecord, hasHazardData, safetyRecordFrom } from '../../src/kb/pubchem-safety.ts';
+import { compoundRecordFrom, hasConstants } from '../../src/kb/pubchem-record.ts';
 
 const here = new URL('.', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');
 const root = join(here, '..', '..');
@@ -58,7 +57,7 @@ export function withoutCas(value) {
 }
 
 function readList() {
-  return readFileSync(join(here, 'safety-compounds.txt'), 'utf8').split('\n')
+  return readFileSync(join(here, 'compounds.txt'), 'utf8').split('\n')
     .map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     .map((l) => { const [name, ask] = l.split('|').map((s) => s.trim()); return { name, ask: ask || name }; });
 }
@@ -76,33 +75,30 @@ async function main() {
     if (!cid) { console.warn(`! ${c.name}: not found on PubChem`); continue; }
     const props = await get(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/property/MolecularFormula,MolecularWeight,SMILES/JSON`, `prop-${cid}.json`);
     const p = props?.PropertyTable?.Properties?.[0] ?? {};
-    // PubChem's computed XLogP3 (public domain): the fallback for log Kow in the skin estimate
-    const xl = await get(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/property/XLogP/JSON`, `xlogp-${cid}.json`);
-    const xlogp = xl?.PropertyTable?.Properties?.[0]?.XLogP;
     const view = await get(`https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/${cid}/JSON`, `view-${cid}.json`);
     const rec = view?.Record ?? {};
-    out.push(safetyRecordFrom({ name: c.name, cid, cas: null, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: p.SMILES, xlogp, view: rec }));
+    out.push(compoundRecordFrom({ name: c.name, cid, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: p.SMILES, view: rec }));
     process.stdout.write(`\r${n + 1}/${list.length} ${c.name.padEnd(50)}`);
   }
   process.stdout.write('\n');
-  const file = join(root, 'src', 'kb', 'safety-data.json');
+  const file = join(root, 'src', 'kb', 'compounds-data.json');
   writeFileSync(file, JSON.stringify({
     built: new Date().toISOString().slice(0, 10),
-    note: 'Built by scripts/kb/build-safety.mjs from PubChem records of HSDB, NIOSH, NOAA CAMEO, OSHA, DOE PAC and EU Regulation 1272/2008 Annex VI. US government data is public domain; EU legislation may be reused with acknowledgement. Keyed by PubChem CID; no CAS numbers.',
+    note: 'Built by scripts/kb/build-compounds.mjs from PubChem records of HSDB, NIOSH, NOAA CAMEO, OSHA and DOE PAC (US government data, public domain). Keyed by PubChem CID; no CAS numbers.',
     compounds: withoutCas(out),
   }, null, 0).replace(/\},\{"name"/g, '},\n{"name"') + '\n');
   console.log(`Wrote ${out.length} compounds to ${file}`);
 }
 
-/** The big table: every CID in safety-cids.txt with open hazard data, except the compounds above. */
+/** The big table: every CID in extra-cids.txt with an open physical constant, except the compounds above. */
 async function extra() {
-  const core = new Set(JSON.parse(readFileSync(join(root, 'src', 'kb', 'safety-data.json'), 'utf8')).compounds.map((c) => c.cid));
-  const cids = [...new Set(readFileSync(join(here, 'safety-cids.txt'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => /^\d+$/.test(l)).map(Number))].filter((c) => !core.has(c));
-  // formula, molar mass, SMILES, XLogP3 and title, a hundred compounds a request
+  const core = new Set(JSON.parse(readFileSync(join(root, 'src', 'kb', 'compounds-data.json'), 'utf8')).compounds.map((c) => c.cid));
+  const cids = [...new Set(readFileSync(join(here, 'extra-cids.txt'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => /^\d+$/.test(l)).map(Number))].filter((c) => !core.has(c));
+  // formula, molar mass, SMILES and title, a hundred compounds a request
   const props = new Map();
   for (let i = 0; i < cids.length; i += 100) {
     const part = cids.slice(i, i + 100);
-    const url = (ids) => `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${ids.join(',')}/property/Title,MolecularFormula,MolecularWeight,SMILES,XLogP,Charge/JSON`;
+    const url = (ids) => `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${ids.join(',')}/property/Title,MolecularFormula,MolecularWeight,SMILES,Charge/JSON`;
     // PubChem refuses a whole batch for one bad CID: then ask for each on its own, skipping any it refuses
     let got = await get(url(part), `props-${part[0]}-${part.length}.json`).catch(() => undefined);
     if (got === undefined) {
@@ -130,18 +126,20 @@ async function extra() {
     // one record PubChem won't serve is skipped (and tried again next run), not the whole build
     const view = await get(`https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/${cid}/JSON`, `view-${cid}.json`).catch((e) => { console.warn(`\n! ${e.message}`); return null; });
     if (!view?.Record) continue;
-    const r = safetyRecordFrom({ name: p.Title, cid, cas: null, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: canon(p.SMILES), xlogp: p.XLogP, view: view.Record });
-    if (hasHazardData(r)) out.push(compactRecord(r));
+    const r = compoundRecordFrom({ name: p.Title, cid, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: canon(p.SMILES), view: view.Record });
+    // the big table never shows pKa
+    delete r.pka;
+    if (hasConstants(r)) out.push(r);
     if (n % 25 === 0) process.stdout.write(`\r${n}/${cids.length} kept ${out.length}   `);
   }
   process.stdout.write('\n');
   out.sort((a, b) => a.name.localeCompare(b.name));
   // empty fields left out to keep the file small
   const lean = out.map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null && v !== false && !(Array.isArray(v) && !v.length))));
-  const file = join(root, 'src', 'kb', 'safety-extra.json');
+  const file = join(root, 'src', 'kb', 'compounds-extra.json');
   writeFileSync(file, JSON.stringify({
     built: new Date().toISOString().slice(0, 10),
-    note: 'Built by scripts/kb/build-safety.mjs --extra from PubChem records of HSDB, NIOSH, NOAA CAMEO, OSHA, DOE PAC and EU Regulation 1272/2008 Annex VI. Keyed by PubChem CID; no CAS numbers.',
+    note: 'Built by scripts/kb/build-compounds.mjs --extra from PubChem records of HSDB, NIOSH, NOAA CAMEO, OSHA and DOE PAC (US government data, public domain). Keyed by PubChem CID; no CAS numbers.',
     compounds: withoutCas(lean),
   }).replace(/\},\{"name"/g, '},\n{"name"') + '\n');
   console.log(`Wrote ${out.length} compounds to ${file}`);

@@ -11,8 +11,6 @@ import { addCloseX } from './window-x';
 // this computer only, for data you have a copy of but the program can't carry.
 
 import { BUILT_IN_TABLES, LATER_ROWS, LATER_TABLES } from '../kb/data';
-import type { SafetyRecord } from '../kb/safety';
-import { safetyRow, sortSafety } from '../kb/safety-tables';
 import { explainPieces, glossaryEntry } from '../kb/glossary';
 import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
 import { showContextMenu } from './context-menu';
@@ -129,8 +127,6 @@ export interface KnowledgeBaseHost {
   openUrl(url: string): void;
   /** PubChem's compound number for a CAS number (the big tables carry no CAS numbers). */
   cidForCas?(cas: string): Promise<number | null>;
-  /** A compound's hazard record read live from PubChem (a name, CAS number or SMILES), or null. */
-  lookUpSafety?(query: string): Promise<SafetyRecord | null>;
   /** Which of these SMILES contain the structure (a substructure search): their indexes, or null when the engine isn't ready. */
   contains?(query: string, smiles: string[]): Promise<number[] | null>;
   /** The SMILES of the structure selected in the drawing, or a sentence saying why there is none. */
@@ -337,7 +333,7 @@ export class KnowledgeBaseWindow {
         this.tables.splice(at < 0 ? this.tables.length : at, 0, t);
       } catch { /* not there (offline web build): the window works without it */ }
     }
-    // more rows for built-in tables (the big Reagent Safety table), merged in where they belong
+    // more rows for built-in tables (the big Physical Constants table), merged in where they belong
     for (const later of LATER_ROWS) {
       try {
         const extra = await later.rows();
@@ -346,7 +342,7 @@ export class KnowledgeBaseWindow {
         const t = this.tables[i];
         const have = new Set(t.rows.map((r) => r.cid));
         const rows = [...t.rows, ...extra.filter((r) => !have.has(r.cid))];
-        const merged = { ...t, rows: t.id === 'reagent-safety' ? sortSafety(rows) : rows.sort((a, b) => String(a.name).localeCompare(String(b.name))) };
+        const merged = { ...t, rows: rows.sort((a, b) => String(a.name).localeCompare(String(b.name))) };
         this.tables[i] = merged;
         if (this.current === t) this.current = merged;
       } catch { /* not there (offline web build): the window works without it */ }
@@ -453,34 +449,6 @@ export class KnowledgeBaseWindow {
     this.jumpToMatches();
     this.showList();
     this.showTable();
-  }
-
-  /** Rate a compound that isn't in Reagent Safety, live from PubChem, and add it for this session. */
-  private async rateLive(q: string): Promise<void> {
-    const h = this.host;
-    if (!h.lookUpSafety) return;
-    h.flash(`Looking up ${q} on PubChem…`, 30000);
-    let r: SafetyRecord | null;
-    try {
-      r = await h.lookUpSafety(q);
-    } catch (e) {
-      h.flash(`Couldn't rate ${q}: ${e instanceof Error ? e.message : e}`, 6000);
-      return;
-    }
-    if (!r) { h.flash(`PubChem has no compound called “${q}”. Try another name, the CAS number or a SMILES.`, 6000); return; }
-    const i = this.tables.findIndex((t) => t.id === 'reagent-safety');
-    if (i < 0) return;
-    const t = this.tables[i];
-    if (!t.rows.some((x) => x.cid === r.cid)) {
-      const row = safetyRow(r);
-      row.sources = `Read live from PubChem, ${new Date().toISOString().slice(0, 10)}${row.sources ? '; ' + row.sources : ''}`;
-      this.tables[i] = { ...t, rows: sortSafety([...t.rows, row]) };
-    }
-    this.current = this.tables[i];
-    this.picked = {};
-    this.search.value = r.name;
-    this.searchChanged();
-    h.flash(`${r.name}: rated from PubChem's open records. It stays in the table until Chemweave closes.`, 6000);
   }
 
   /**
@@ -874,7 +842,7 @@ export class KnowledgeBaseWindow {
       : t.groupInline ? inlineGroups(t, rows, (g) => isFolded(g) && !searching)
       : groupRows(t, rows).flatMap((g) => [{ group: g.name, rows: g.rows }, ...(isFolded(g.name) && !searching ? [] : g.rows)]);
     // the first rows straight away and the rest as the table is scrolled down: building every
-    // row of a big table (Reagent Safety, Solubility) on each key typed took most of a second
+    // row of a big table (Physical Constants, pKa values) on each key typed took most of a second
     const body = el('tbody');
     let next = 0;
     let looking = false;
@@ -896,11 +864,7 @@ export class KnowledgeBaseWindow {
     if (!rows.length) {
       const q = this.search.value.trim();
       const empty = el('p', { className: 'muted kb-empty', textContent: this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
-      // a compound the table doesn't have can be rated live from PubChem
-      const live = q && t.id === 'reagent-safety' && this.host.lookUpSafety && !Object.values(this.picked).some(Boolean)
-        ? [button(`Rate “${q.length > 40 ? q.slice(0, 39) + '…' : q}” from PubChem`, 'Look the compound up on PubChem and rate it with the same rules, from the same open sources (needs the internet)', () => void this.rateLive(q))]
-        : [];
-      this.wrap.replaceChildren(empty, ...live);
+      this.wrap.replaceChildren(empty);
     } else if (t.matrix) this.wrap.replaceChildren(this.matrixEl(t, rows));
     else if (t.parts) this.wrap.replaceChildren(...this.partsEl(t, rows));
     else this.wrap.replaceChildren(table);

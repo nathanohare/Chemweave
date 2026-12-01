@@ -127,6 +127,37 @@ describe('sawhorse middle atoms that are not carbon', () => {
     }
   });
 
+  it('gives the O of a 13C-marked atom labeled OMe no isotope', () => {
+    // (the 13 is on the drawn carbon the label stands on, which the label replaces: no oxygen-13)
+    const doc = new Doc();
+    const [c, label] = doc.edit('Draw', () => {
+      const c = doc.addAtom(0, 0);
+      const label = doc.addAtom(14.4, 0, 6, { label: 'OMe', group: 'OC', isotope: 13 });
+      doc.addBond(c.id, label.id);
+      return [c.id, label.id];
+    });
+    const ex = toMolfile(doc, [c, label], '');
+    const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, ex.map.indexOf(c), ex.map.indexOf(label))!;
+    expect(centres[1].z).toBe(8);
+    expect(centres[1].isotope).toBeUndefined();
+  });
+
+  it('draws the oxygen isotope from an expanded abbreviation in a sawhorse', () => {
+    // Oxygen-18 mass number and atomic number: NIST Atomic Weights and Isotopic Compositions for Oxygen.
+    const doc = new Doc();
+    const [c, label] = doc.edit('Draw', () => {
+      const c = doc.addAtom(0, 0);
+      const label = doc.addAtom(14.4, 0, 6, { label: 'OMe', group: '[18O]C' });
+      doc.addBond(c.id, label.id);
+      return [c.id, label.id];
+    });
+    const ex = toMolfile(doc, [c, label], '');
+    const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, ex.map.indexOf(c), ex.map.indexOf(label))!;
+    const projection = new Doc();
+    const id = projection.edit('Sawhorse', () => putNewman(projection, plainMeasure(projection), sawhorse({ centres }), { x: 300, y: 300 }));
+    expect(middle(projection, id).b).toMatchObject({ z: 8, isotope: 18 });
+  });
+
   it('keep the isotope and radical of the drawn atoms', () => {
     // 13C-labeled methanol, and the methoxyl radical H3C-O•
     const doc = new Doc();

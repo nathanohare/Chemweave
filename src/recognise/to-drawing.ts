@@ -4,6 +4,7 @@
 
 import type { Doc } from '../model';
 import { elementNumber, GROUP_LIKE } from '../chem/elements';
+import { ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import type { ReadGraph } from './molscribe';
 
 export interface ReadAtom {
@@ -16,6 +17,10 @@ export interface ReadAtom {
   aromatic: boolean;
   /** Hydrogens written in brackets ([nH], [NH2+]). */
   h: number;
+  /** Written in brackets, so `h` is all its hydrogens ([CH2] has two, and so is a radical with one bond). */
+  bracket?: boolean;
+  /** Written as a stereocentre ([C@H], [C@@H]). */
+  centre?: boolean;
 }
 
 const AROMATIC = new Set(['b', 'c', 'n', 'o', 'p', 's', 'se', 'as', 'te']);
@@ -29,7 +34,8 @@ const GROUP_FIRST = new Set([...GROUP_LIKE, 'Ar', 'Y']);
 
 /** An atom as the reader wrote it: C, c, Cl, [NH+], [13CH3], [O-], or a group such as [OMe] or [R1]. */
 export function parseSymbol(sym: string): ReadAtom {
-  const plain = sym.startsWith('[') && sym.endsWith(']') ? sym.slice(1, -1) : sym;
+  const bracket = sym.startsWith('[') && sym.endsWith(']');
+  const plain = bracket ? sym.slice(1, -1) : sym;
   if (GROUP_FIRST.has(plain)) return { label: plain, charge: 0, aromatic: false, h: 0 };
   if (AROMATIC.has(plain)) return { z: elementNumber(plain[0].toUpperCase() + plain.slice(1)), charge: 0, aromatic: true, h: 0 };
   const m = /^(\d+)?([A-Z][a-z]?|b|c|n|o|p|s|se|as|te)(@{0,2})(H(\d*))?([+-]+\d*|\+\d*|-\d*)?$/.exec(plain);
@@ -44,7 +50,9 @@ export function parseSymbol(sym: string): ReadAtom {
         const digits = c.replace(/[+-]/g, '');
         charge = sign * (digits ? parseInt(digits, 10) : c.length);
       }
-      return { z, charge, aromatic: low, h: m[4] ? (m[5] ? parseInt(m[5], 10) : 1) : 0, ...(m[1] ? { isotope: parseInt(m[1], 10) } : {}) };
+      // deuterium and tritium are hydrogen of mass 2 and 3 ([2H] and [3H]), as the rest of the app keeps them
+      const isotope = m[1] ? parseInt(m[1], 10) : el === 'D' ? 2 : el === 'T' ? 3 : 0;
+      return { z, charge, aromatic: low, h: m[4] ? (m[5] ? parseInt(m[5], 10) : 1) : 0, ...(isotope ? { isotope } : {}), ...(bracket ? { bracket: true } : {}), ...(m[3] ? { centre: true } : {}) };
     }
   }
   return { label: plain === '*' ? 'R' : plain, charge: 0, aromatic: false, h: 0 };
@@ -52,15 +60,53 @@ export function parseSymbol(sym: string): ReadAtom {
 
 export interface ReadBond { a: number; b: number; order: number; display: 'solid' | 'wedge' | 'hashWedge'; aromatic: boolean }
 
+/**
+ * The bonds read, each pair once. A wedge or hash has its narrow end at its stereocentre: the
+ * reader's bond types run both ways (a wedge from a to b is a hash from b to a, molscribe.ts
+ * bondsFrom), so the bond is drawn from the end more likely to be its stereocentre, whichever of
+ * the two was read first. The decoder mostly writes its atoms without stereo (C, not [C@@H]: the
+ * stereo comes from the bond reader, parity.ts), so the ends are weighed in turn by: written as a
+ * stereocentre ([C@H], [C@@H]); three bonds or more (an atom with one or two can't be one); no
+ * double, triple or aromatic bond; no other wedge or hash of its own (each stereocentre is
+ * usually drawn with one); and, only where all of that is the same, the end read first.
+ */
 export function readBonds(g: ReadGraph): ReadBond[] {
   const out: ReadBond[] = [];
   const n = g.symbols.length;
+  const type = (a: number, b: number) => g.edges[a]?.[b] || g.edges[b]?.[a] || 0;
+  const degree: number[] = [], multiple: boolean[] = [], stereo: number[] = [];
+  for (let i = 0; i < n; i++) {
+    let d = 0, m = false, s = 0;
+    for (let j = 0; j < n; j++) {
+      if (j === i) continue;
+      const t = type(i, j);
+      if (!t) continue;
+      d++;
+      if (t === 2 || t === 3 || t === 4) m = true;
+      if (t === 5 || t === 6) s++;
+    }
+    degree.push(d); multiple.push(m); stereo.push(s);
+  }
+  const centre = (i: number) => (g.symbols[i] ?? '').includes('@');
+  // how likely an end is to be the stereocentre, most telling first
+  const weight = (i: number) => [centre(i) ? 1 : 0, degree[i] >= 3 ? 1 : 0, multiple[i] ? 0 : 1, stereo[i] > 1 ? 0 : 1];
+  const fromB = (a: number, b: number) => {
+    const wa = weight(a), wb = weight(b);
+    for (let k = 0; k < wa.length; k++) if (wa[k] !== wb[k]) return wb[k] > wa[k];
+    return false;
+  };
   for (let a = 0; a < n; a++) {
     for (let b = a + 1; b < n; b++) {
       const t = g.edges[a]?.[b] ?? 0;
       if (!t) continue;
-      if (t === 5) out.push({ a, b, order: 1, display: 'wedge', aromatic: false });
-      else if (t === 6) out.push({ a, b, order: 1, display: 'hashWedge', aromatic: false });
+      if (t === 5 || t === 6) {
+        if (fromB(a, b)) {
+          // drawn from b: its own reading, or the same bond seen from the other end
+          const back = g.edges[b]?.[a] ?? 0;
+          const tb = back === 5 || back === 6 ? back : t === 5 ? 6 : 5;
+          out.push({ a: b, b: a, order: 1, display: tb === 5 ? 'wedge' : 'hashWedge', aromatic: false });
+        } else out.push({ a, b, order: 1, display: t === 5 ? 'wedge' : 'hashWedge', aromatic: false });
+      }
       else out.push({ a, b, order: t === 4 ? 1 : t, display: 'solid', aromatic: t === 4 });
     }
   }
@@ -142,16 +188,58 @@ export function addRead(doc: Doc, g: ReadGraph, w: number, h: number, cx: number
   return addReadAt(doc, g, pts.map(([x, y]) => [cx + x - mx, cy + y - my]));
 }
 
-/** Add what was read to the drawing with each atom at the point given (drawing points). */
-export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Placed {
+/**
+ * An atom in brackets has its hydrogens written ([CH2], [CH], [NH], [O]); as in any SMILES, a
+ * hydrogen read as an atom of its own is one of its bonds, not one of these (OpenSMILES
+ * specification, Hydrogens), so the rule counts it with the bonds. Where the count is fewer than
+ * the valence rule gives, the atom is a radical with the rest (one short a doublet, two short a
+ * carbene, kept as a triplet as a molfile's RAD 3 is), so [CH2]C is the ethyl radical, not ethane.
+ * A stereocentre ([C@H]) is never made a radical: one short there is a bond the reader missed, so
+ * it keeps the hydrogens written in its label (CH), which stays right once that bond is drawn, and
+ * is reported as a problem. Any other count below the rule is kept in its label, as a file's stated
+ * count is; a count above the rule can only be a misreading, and the rule's count is kept. An atom
+ * read without brackets has the hydrogens the rule gives.
+ */
+function statedHydrogens(a: ReadAtom, bondOrderSum: number): { radical?: 'doublet' | 'triplet'; label?: string; missedBond?: boolean } {
+  if (!a.bracket || a.z === undefined || a.z === 1) return {};
+  const rule = ruleHydrogens(a.z, bondOrderSum, a.charge);
+  if (a.h >= rule) return {};
+  const short = rule - a.h;
+  const label = statedHLabel(a.z, a.h, bondOrderSum, a.charge);
+  if (a.centre) return { ...(label ? { label } : {}), missedBond: true };
+  if (short === 1 && ruleHydrogens(a.z, bondOrderSum, a.charge, 'doublet') === a.h) return { radical: 'doublet' };
+  if (short === 2 && ruleHydrogens(a.z, bondOrderSum, a.charge, 'triplet') === a.h) return { radical: 'triplet' };
+  return label ? { label } : {};
+}
+
+/** What was read as it is placed: its atoms, bonds (aromatic rings given double bonds), each atom's stated hydrogens, and the problems found. */
+export function readPlaced(g: ReadGraph): { atoms: ReadAtom[]; bonds: ReadBond[]; stated: { radical?: 'doublet' | 'triplet'; label?: string }[]; problems: string[] } {
   const atoms = g.symbols.map(parseSymbol);
   const bonds = readBonds(g);
   const problems: string[] = [];
-  if (!kekulize(atoms, bonds)) problems.push('An aromatic ring could not be given alternating double bonds; check its bonds.');
+  const kekule = kekulize(atoms, bonds);
+  if (!kekule) problems.push('An aromatic ring could not be given alternating double bonds; check its bonds.');
+  const bondSum = atoms.map(() => 0);
+  for (const b of bonds) { bondSum[b.a] += b.order; bondSum[b.b] += b.order; }
+  let missed = false;
+  const stated = atoms.map((a, i) => {
+    // (an aromatic atom in a ring left without its double bonds keeps the rule's hydrogens)
+    if (a.z === undefined || (a.aromatic && !kekule)) return {};
+    const { missedBond, ...s } = statedHydrogens(a, bondSum[i]);
+    if (missedBond) missed = true;
+    return s;
+  });
+  if (missed) problems.push('A stereocenter was read with too few bonds; check its bonds.');
+  return { atoms, bonds, stated, problems };
+}
+
+/** Add what was read to the drawing with each atom at the point given (drawing points). */
+export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Placed {
+  const { atoms, bonds, stated, problems } = readPlaced(g);
   const ids: number[] = [];
   atoms.forEach((a, i) => {
     const atom = doc.addAtom(pts[i][0], pts[i][1], a.z ?? 6, {
-      charge: a.charge, label: a.z === undefined ? a.label ?? 'R' : null, ...(a.isotope ? { isotope: a.isotope } : {}),
+      charge: a.charge, label: a.z === undefined ? a.label ?? 'R' : null, ...(a.isotope ? { isotope: a.isotope } : {}), ...stated[i],
     });
     ids.push(atom.id);
   });

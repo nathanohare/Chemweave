@@ -43,11 +43,6 @@ import type { Query } from './query';
 import type { HammettResult } from '../chem/hammett-match';
 import { notAfter } from '../regex-behind';
 
-/** Does text match a pattern with Excel's wildcards? False for a pattern with too many * to match. */
-function wildcardMatches(pattern: string, text: string): boolean {
-  try { return wildcardRegex(pattern).test(text); } catch (e) { if (e instanceof WildcardTooLong) return false; throw e; }
-}
-
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'double' | 'dashed' | 'dotted';
 export interface Border { style: BorderStyle; color?: string }
 export type Side = 'top' | 'right' | 'bottom' | 'left';
@@ -213,6 +208,32 @@ export type Condition =
   | { kind: 'contains'; text: string }
   /** Rows whose structure contains this drawn part. */
   | { kind: 'substructure'; query: Contents; smiles?: string };
+
+type FilterWildcard = RegExp | WildcardTooLong | null;
+type FilterComparison = Extract<Condition, { kind: 'compare' }>;
+const filterPatterns = new WeakMap<FilterComparison, [FilterWildcard, FilterWildcard]>();
+
+/** Compile wildcard comparisons once per condition, including invalid patterns from files. */
+function filterWildcards(cond: FilterComparison): [FilterWildcard, FilterWildcard] {
+  const cached = filterPatterns.get(cond);
+  if (cached) return cached;
+  const compile = (op: CompareOp | undefined, value: number | string | undefined): FilterWildcard => {
+    if ((op !== '=' && op !== '<>') || typeof value !== 'string' || !hasWildcards(value)) return null;
+    try { return wildcardRegex(value); }
+    catch (e) { if (e instanceof WildcardTooLong) return e; throw e; }
+  };
+  const patterns: [FilterWildcard, FilterWildcard] = [
+    compile(cond.op, cond.value), cond.join ? compile(cond.op2, cond.value2) : null,
+  ];
+  filterPatterns.set(cond, patterns);
+  return patterns;
+}
+
+/** The error to show before applying a filter entered by the user. */
+export function filterConditionError(cond: Condition): string | undefined {
+  if (cond.kind !== 'compare') return undefined;
+  return filterWildcards(cond).find((p): p is WildcardTooLong => p instanceof WildcardTooLong)?.message;
+}
 
 export interface Filter {
   /** The table filtered: its first row holds the headers. */
@@ -1923,14 +1944,15 @@ export class Sheet {
       case 'values': return allowedSet(cond).has(this.shownText(row, col));
       case 'contains': return this.shownText(row, col).toLowerCase().includes(cond.text.toLowerCase());
       case 'compare': {
-        const one = (op: CompareOp, want: number | string): boolean => {
+        const [first, second] = filterWildcards(cond);
+        const one = (op: CompareOp, want: number | string, wildcard: FilterWildcard): boolean => {
           // equal to or not equal to text with Excel's wildcards (begins with "ab*", ends with "*ab",
           // doesn't contain "*ab*"): matched against the text the cell shows, as Excel does. Only
           // text matches (Microsoft Support, "Filter by using advanced criteria": wildcards are
           // criteria for text): a number or a blank cell never equals one, and so passes "does not equal"
-          if (typeof want === 'string' && (op === '=' || op === '<>') && hasWildcards(want) && !isError(v)) {
-            // a pattern with too many * to match (one from a file) matches no cell
-            const match = typeof v === 'string' && wildcardMatches(want, this.shownText(row, col));
+          if (wildcard && !isError(v)) {
+            // A pattern from a file with too many * to match matches no cell.
+            const match = typeof v === 'string' && wildcard instanceof RegExp && wildcard.test(this.shownText(row, col));
             return op === '=' ? match : !match;
           }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
@@ -1945,9 +1967,9 @@ export class Sheet {
             default: return c !== 0;
           }
         };
-        const a = one(cond.op, cond.value);
+        const a = one(cond.op, cond.value, first);
         if (!cond.join || cond.op2 === undefined || cond.value2 === undefined) return a;
-        const b = one(cond.op2, cond.value2);
+        const b = one(cond.op2, cond.value2, second);
         return cond.join === 'and' ? a && b : a || b;
       }
       case 'substructure': {

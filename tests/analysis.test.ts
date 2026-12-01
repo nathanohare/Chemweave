@@ -213,7 +213,7 @@ describe('solubility and volatility', () => {
     const { esolLogS } = await import('../src/chem/analysis');
     // benzene: Crippen logP 1.69, MW 78.11, no rotatable bonds, all aromatic (measured −1.64)
     expect(esolLogS(1.6866, 78.114, 0, 1)).toBeCloseTo(0.16 - 0.63 * 1.6866 - 0.0062 * 78.114 - 0.74, 6);
-    expect(Math.abs(esolLogS(1.6866, 78.114, 0, 1) - -1.64)).toBeLessThan(0.5);
+    expect(Math.abs(esolLogS(1.6866, 78.114, 0, 1)! - -1.64)).toBeLessThan(0.5);
   });
 
   it("gives ethanol's vapour pressure from its boiling point", async () => {

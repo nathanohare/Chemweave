@@ -1010,7 +1010,11 @@ class CdxmlWriter {
   private shownSpec(a: Atom): ReturnType<typeof labelSpec> {
     const doc = this.doc;
     if (a.bare && !a.label && doc.degree(a.id) === 0) return null;
-    return labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    const spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    // (laid out without a mass number: ChemDraw draws it itself, from the node's Isotope, beside
+    // the text placed as before)
+    if (spec) delete spec.isotope;
+    return spec;
   }
 
   /** Text of an atom's label as ChemDraw stores it ("OH", "NH3+", "OMe"), and its hydrogen count. */

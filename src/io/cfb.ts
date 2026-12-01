@@ -12,9 +12,18 @@ export function isCfb(b: Uint8Array): boolean {
   return b.length >= 512 && SIGNATURE.every((v, i) => b[i] === v);
 }
 
-/** Every stream in a compound file, by name (the folders they sit in are not kept). Throws when the file can't be read. */
+/**
+ * The streams in a compound file's top folder, by name. Streams inside its folders (storages) are
+ * left out: an object embedded in a Word file keeps its own "WordDocument" in a folder of its own,
+ * and that must not stand in for the file's. Throws when the file can't be read.
+ */
 export function cfbStreams(b: Uint8Array): Map<string, Uint8Array> {
   return read(b, 'streams') as Map<string, Uint8Array>;
+}
+
+/** Every stream in a compound file, by its path ("ObjectPool/_1234/CONTENTS"). Throws when the file can't be read. */
+export function cfbAllStreams(b: Uint8Array): Map<string, Uint8Array> {
+  return read(b, 'all') as Map<string, Uint8Array>;
 }
 
 /** The class id of the program a compound file belongs to ("{00020830-0000-0000-C000-000000000046}"), or null. Throws when the file can't be read. */
@@ -22,7 +31,7 @@ export function cfbClass(b: Uint8Array): string | null {
   return read(b, 'class') as string | null;
 }
 
-function read(b: Uint8Array, want: 'streams' | 'class'): Map<string, Uint8Array> | string | null {
+function read(b: Uint8Array, want: 'streams' | 'all' | 'class'): Map<string, Uint8Array> | string | null {
   if (!isCfb(b)) throw new Error('Not a compound file');
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const u32 = (at: number) => (at + 4 <= b.length ? dv.getUint32(at, true) : END);
@@ -73,13 +82,16 @@ function read(b: Uint8Array, want: 'streams' | 'class'): Map<string, Uint8Array>
 
   const dir = chain(u32(0x30), fat, sector);
   const ddv = new DataView(dir.buffer, dir.byteOffset, dir.byteLength);
-  type Entry = { name: string; type: number; start: number; size: number };
+  type Entry = { name: string; type: number; start: number; size: number; left: number; right: number; child: number };
   const entries: Entry[] = [];
   for (let at = 0; at + 128 <= dir.length; at += 128) {
     const len = Math.min(64, ddv.getUint16(at + 64, true));
     let name = '';
     for (let i = 0; i + 2 < len; i += 2) name += String.fromCharCode(ddv.getUint16(at + i, true));
-    entries.push({ name, type: dir[at + 66], start: ddv.getUint32(at + 116, true), size: ddv.getUint32(at + 120, true) });
+    entries.push({
+      name, type: dir[at + 66], start: ddv.getUint32(at + 116, true), size: ddv.getUint32(at + 120, true),
+      left: ddv.getUint32(at + 68, true), right: ddv.getUint32(at + 72, true), child: ddv.getUint32(at + 76, true),
+    });
   }
   const root = entries.find((e) => e.type === 5);
   if (want === 'class') return root ? guidText(dir.subarray(80, 96)) : null;
@@ -91,13 +103,24 @@ function read(b: Uint8Array, want: 'streams' | 'class'): Map<string, Uint8Array>
   const mini = root ? chain(root.start, fat, sector) : new Uint8Array(0);
 
   const out = new Map<string, Uint8Array>();
-  for (const e of entries) {
-    if (e.type !== 2) continue;
-    const data = e.size < cutoff
-      ? chain(e.start, miniFat, (n) => mini.subarray(n * miniSize, (n + 1) * miniSize))
-      : chain(e.start, fat, sector);
-    out.set(e.name, data.subarray(0, e.size));
+  const stream = (e: Entry) => (e.size < cutoff
+    ? chain(e.start, miniFat, (n) => mini.subarray(n * miniSize, (n + 1) * miniSize))
+    : chain(e.start, fat, sector)).subarray(0, e.size);
+  // the folder tree: each storage's entries hang off its child as a tree of siblings (left and
+  // right); a damaged file can point back at an entry already seen, which is read only once
+  const seen = new Set<number>(root ? [entries.indexOf(root)] : []);
+  const todo: [number, string][] = root ? [[root.child, '']] : [];
+  while (todo.length) {
+    const [i, path] = todo.pop()!;
+    if (i >= entries.length || seen.has(i)) continue;
+    seen.add(i);
+    const e = entries[i];
+    todo.push([e.left, path], [e.right, path]);
+    if (e.type === 2 && !out.has(path + e.name)) out.set(path + e.name, stream(e));
+    else if (e.type === 1 && want === 'all') todo.push([e.child, `${path}${e.name}/`]);
   }
+  // a tree too damaged to find any stream in (or no root at all): every stream, by name, as listed
+  if (!out.size) for (const e of entries) if (e.type === 2 && !out.has(e.name)) out.set(e.name, stream(e));
   return out;
 }
 

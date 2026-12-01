@@ -10,7 +10,9 @@ import { readCdxml, hoistOwnTags, GROUP_TAG, remark } from '../src/io/cdxml';
 import { NICKNAMES, removeNickname } from '../src/chem/labels';
 import { macPrintInfo, paperOf } from '../src/io/cdxml-print';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { svgWithDrawing, drawingInSvg, drawingInPdf } from '../src/io/picture-drawing';
+import { svgWithDrawing, drawingInSvg, drawingInPdf, isPictureFile } from '../src/io/picture-drawing';
+import { drawingStructures } from '../src/si/si-import-structures';
+import { readFile } from '../src/si/ms-read';
 import { readWebClipboard, forgetCopy, looksLikeCdxml } from '../src/io/clipboard';
 import { Doc } from '../src/model';
 import { fillRings } from '../src/chem/ring-fill';
@@ -195,5 +197,109 @@ describe('outside reviews: pasted tables and structure text', () => {
   it('pastes a CXSMILES with a tab before its extras as a structure', async () => {
     // ethanol with an atom label (CXSMILES $…$)
     expect((await readPasteEvent(paste('CCO\t|$;;tag$|'))).kind).not.toBe('table');
+  });
+});
+
+describe('outside reviews of the fixes: a PDF built to be slow', () => {
+  it('is read quickly when it has a long run of digits (each object number read once)', () => {
+    const pdf = new TextEncoder().encode(`%PDF-1.7\n1 0 obj\n<< /EF << /F 5 0 R >> >>\nendobj\n${'7'.repeat(150_000)}\ntrailer\n<< >>\n%%EOF\n`);
+    const t0 = performance.now();
+    expect(drawingInPdf(pdf)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+});
+
+describe('outside reviews of the fixes: which PDF attachments are tried', () => {
+  const obj = (n: number, body: string) => `${n} 0 obj\n<< /Length ${body.length} >>\nstream\n${body}\nendstream\nendobj\n`;
+  const spec = (n: number, f: number) => `${n} 0 obj\n<< /Type /Filespec /F (a) /EF << /F ${f} 0 R >> >>\nendobj\n`;
+  it('finds a drawing that is the eleventh of 41 attachments', () => {
+    const drawing = cdxml('<t id="2"><s>tenth</s></t>');
+    let body = '';
+    for (let k = 0; k < 41; k++) body += spec(10 + 2 * k, 11 + 2 * k) + obj(11 + 2 * k, k === 10 ? drawing : `note ${k}`);
+    expect(drawingInPdf(new TextEncoder().encode(`%PDF-1.7\n${body}trailer\n<< >>\n%%EOF\n`))).toBe(drawing);
+  });
+  it('finds the drawing when a later unpacked attachment has "5 0 obj" in its own text many times', () => {
+    const drawing = cdxml('<t id="2"><s>real</s></t>');
+    const copies = Array.from({ length: 6 }, () => '\n5 0 obj\n<< /Length 3 >>\nstream\nnot\nendstream').join('');
+    const pdf = `%PDF-1.7\n${spec(4, 5)}${obj(5, drawing)}${obj(6, 'a note' + copies)}trailer\n<< >>\n%%EOF\n`;
+    expect(drawingInPdf(new TextEncoder().encode(pdf))).toBe(drawing);
+  });
+  it('finds the drawing when a later unpacked attachment has "5 0 obj" in its own text', () => {
+    const drawing = cdxml('<t id="2"><s>real</s></t>');
+    const pdf = `%PDF-1.7\n${spec(4, 5)}${obj(5, drawing)}${obj(6, 'a note\n5 0 obj\n<< /Length 3 >>\nstream\nnot\nendstream')}trailer\n<< >>\n%%EOF\n`;
+    expect(drawingInPdf(new TextEncoder().encode(pdf))).toBe(drawing);
+  });
+});
+
+describe('outside reviews of the fixes: a DOCTYPE before the drawing', () => {
+  it('is skipped quickly however many there are', () => {
+    const t0 = performance.now();
+    expect(looksLikeCdxml('<!DOCTYPE>'.repeat(200_000) + '<x/>')).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+  it('is skipped whole with a ] in an entity value or a comment, or a [ in its system name', () => {
+    expect(looksLikeCdxml('<!DOCTYPE CDXML [ <!ENTITY x "a]b"> ]><CDXML/>')).toBe(true);
+    expect(looksLikeCdxml('<!DOCTYPE CDXML [ <!-- ] > --> <!ELEMENT CDXML ANY> ]><CDXML/>')).toBe(true);
+    expect(looksLikeCdxml('<!DOCTYPE CDXML SYSTEM "cdxml[1].dtd"><CDXML/>')).toBe(true);
+  });
+  const subset = '<?xml version="1.0" encoding="UTF-8" ?><!DOCTYPE CDXML [ <!ELEMENT CDXML ANY> ]>';
+  it('is skipped whole when an SI project reads a drawing\'s structures, and when a manuscript check reads a drawing', async () => {
+    const d = `${subset}<CDXML><page id="1"><fragment id="2"><n id="3" p="10 10"/><n id="4" p="24 10"/><b id="5" B="3" E="4"/></fragment></page></CDXML>`;
+    expect(drawingStructures(d, { molfileOf: () => 'mol' }).length).toBe(1);
+    const src = await readFile('scheme.cdxml', new TextEncoder().encode(d), {});
+    expect(src.error).toBeFalsy();
+  });
+  it('is skipped whole when telling an SVG file', () => {
+    expect(isPictureFile(new TextEncoder().encode('<!DOCTYPE svg [ <!ENTITY a "b"> ]><svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(true);
+  });
+});
+
+describe('outside reviews of the fixes: structure text and tables on the clipboard', () => {
+  const nav = navigator as unknown as { clipboard?: unknown };
+  const realClip = nav.clipboard;
+  afterEach(() => { forgetCopy(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: realClip }); });
+  // methanol, no tab in it
+  const mol = 'methanol\n  test\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\nM  END\n';
+  const listing = `<table><tr><td><pre>1\n2\n3</pre></td><td><pre>${mol}</pre></td></tr></table>`;
+  const paste = (text: string, html = '') => ({ clipboardData: { getData: (t: string) => (t === 'text/plain' ? text : t === 'text/html' ? html : ''), files: [], types: html ? ['text/plain', 'text/html'] : ['text/plain'] } } as unknown as ClipboardEvent);
+  it('pastes a molfile with a blank line or other text before it, and a tab in it, as a structure', async () => {
+    const tabbed = mol.replace('\n  test\n', '\n  test\twith a tab\n');
+    expect((await readPasteEvent(paste('\n' + tabbed))).kind).not.toBe('table');
+    expect((await readPasteEvent(paste('copied from a notebook\n' + tabbed))).kind).not.toBe('table');
+  });
+  it('pastes a column of Excel cells that each hold a molfile as cells', async () => {
+    // methanol and the same with its title changed; Excel quotes a cell with line breaks in its text
+    const other = mol.replace('methanol', 'second');
+    const cell = (m: string) => `<td style="white-space:normal">${m.replace(/\n$/, '').split('\n').join('<br>')}</td>`;
+    const html = `<table><tr>${cell(mol)}</tr><tr>${cell(other)}</tr></table>`;
+    expect((await readPasteEvent(paste(`"${mol}"\n"${other}"\n`, html))).kind).toBe('table');
+  });
+  it('pastes a molfile with no tab as a structure even when a code listing\'s table is around it in the HTML', async () => {
+    expect((await readPasteEvent(paste(mol, listing))).kind).not.toBe('table');
+    const item = { types: ['text/html'], getType: async () => ({ text: async () => listing }) };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => mol, read: async () => [item] } });
+    expect((await readWebClipboard()).kind).not.toBe('table');
+  });
+  it('pastes a molfile without a V2000 stamp as a structure, and cells starting with M  END and V2000 as cells', async () => {
+    // an old molfile: its counts line ends without the version (CTfile formats)
+    const old = 'methane\n  test\n\x09\n  1  0  0  0  0  0  0  0  0  0  1\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END\n';
+    expect((await readPasteEvent(paste(old))).kind).not.toBe('table');
+    expect((await readPasteEvent(paste('M  END\tV2000\nx\ty\n'))).kind).toBe('table');
+  });
+  it('pastes a reaction SMILES whose CXSMILES extras follow a tab as a structure', async () => {
+    expect((await readPasteEvent(paste('CC>>CCO\t|$;;;;tag$|'))).kind).not.toBe('table');
+  });
+});
+
+describe('outside reviews of the fixes: an older group tag', () => {
+  it('adds its nickname under the label turned back, not as written running left (ClS for SCl)', () => {
+    // a tag from before labels were kept in it: only the SMILES (ethoxy, *OCC, a stand-in group)
+    const x = cdxml('<fragment id="10"><n id="11" p="40 10"/><n id="12" p="24 10" NodeType="Fragment" LabelDisplay="Right"><objecttag TagType="String" Name="Chem Illustrator group" Value="*OCC"/><t p="20 14"><s font="3" size="10" face="96">ClS</s></t></n><b id="13" B="11" E="12"/></fragment>');
+    try {
+      const atom = [...readCdxml(x).doc.atoms.values()].find((a) => a.group)!;
+      expect(atom.label).toBe('SCl');
+      expect(NICKNAMES['ClS']).toBeUndefined();
+      expect(NICKNAMES['SCl']).toBe('*OCC');
+    } finally { removeNickname('ClS'); removeNickname('SCl'); }
   });
 });

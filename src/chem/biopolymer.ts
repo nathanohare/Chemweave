@@ -57,7 +57,7 @@ const NOT_DRAWN: Record<string, string> = {
 /**
  * Read a sequence. One-letter codes may have spaces, numbers and line breaks between them (as
  * copied from a FASTA file, whose > header line is skipped). With `lowercaseD`, a small letter
- * is the D-amino acid (aDa is L-Ala, D-Ala, L-Ala). Three-letter codes are joined by hyphens
+ * is the D-amino acid (AaA is L-Ala, D-Ala, L-Ala). Three-letter codes are joined by hyphens
  * or spaces, each one may start with D- or L-, and the ends may name a protecting group or end
  * group (H-, Ac-, Boc-, Fmoc-, Cbz- or Z-, Bz-; -OH, -NH2, -OMe, -OEt, -OtBu, -OBn).
  */

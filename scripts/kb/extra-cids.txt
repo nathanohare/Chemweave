@@ -1,6 +1,6 @@
-# PubChem CIDs for the big Reagent Safety table (scripts/kb/collect-safety-cids.mjs), plus the
-# compounds that have entries in Bretherick's Handbook of Reactive Chemical Hazards (7th ed.),
-# matched by CAS number. Compounds without open hazard data are dropped when the table is built.
+# PubChem CIDs for the big Physical Constants table (scripts/kb/collect-extra-cids.mjs). Collected
+# first for a hazard table since removed, so many are reactive or toxic reagents. Compounds without
+# an open physical constant are dropped when the table is built.
 4
 6
 11

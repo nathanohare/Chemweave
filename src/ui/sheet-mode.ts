@@ -9,7 +9,7 @@ import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
-import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
@@ -1668,10 +1668,17 @@ export class SheetMode {
     const apply = () => {
       const text = val.value.trim();
       if (!text) return;
-      m.remove();
-      if (op.value === 'contains') { void this.setCondition(col, { kind: 'contains', text }); return; }
       const n = Number(text);
-      void this.setCondition(col, { kind: 'compare', op: op.value as CompareOp, value: text !== '' && Number.isFinite(n) ? n : text });
+      const condition: Condition = op.value === 'contains' ? { kind: 'contains', text }
+        : { kind: 'compare', op: op.value as CompareOp, value: Number.isFinite(n) ? n : text };
+      const error = filterConditionError(condition);
+      if (error) {
+        this.host.flash(`${error}. Use fewer * in the filter value.`, 6000);
+        val.focus();
+        return;
+      }
+      m.remove();
+      void this.setCondition(col, condition);
     };
     go.addEventListener('click', apply);
     val.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); apply(); } });

@@ -8,6 +8,7 @@
 import { deflateSync } from 'fflate';
 import { inflateCapped } from '../io/inflate-capped';
 import { Item, Seg, ImageItem, outlineOfPrevious, parseColor } from './vector';
+import { cropFraction } from './crop';
 
 const UNIT = 100; // logical units per point
 const DEVICE_MM = 300; // reference device: 300 mm square at 0.1 mm per pixel
@@ -343,7 +344,7 @@ const MOST_PIXELS = 16e6;
 export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedPicture | null {
   if (!(px.w > 0 && px.h > 0) || px.rgba.length < px.w * px.h * 4 || !(it.w > 0 && it.h > 0)) return null;
   const c = it.crop ?? { l: 0, t: 0, r: 0, b: 0 };
-  const fw = Math.max(0.01, 1 - c.l - c.r), fh = Math.max(0.01, 1 - c.t - c.b);
+  const fw = cropFraction(c.l, c.r), fh = cropFraction(c.t, c.b);
   // the picture's own pixels a point, and the most kept
   const own = Math.max((px.w * fw) / it.w, (px.h * fh) / it.h);
   const a = ((it.rot ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
