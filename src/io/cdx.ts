@@ -635,12 +635,16 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
       break;
     }
     case 'bits16': case 'bits8': {
-      let bits = 0;
+      let bits = 0, plain = false;
       for (const word of v.split(/\s+/)) {
         const x = p.values![word];
+        // "Plain" beside other words (an OvalType of "Plain Dashed") adds no bit, where the property
+        // has no name for 0: the other words are kept, and "Plain" alone is still written as nothing
+        if (x === undefined && word === 'Plain') { plain = true; continue; }
         if (x === undefined) return null;
         bits |= x;
       }
+      if (plain && !bits) return null;
       if (p.kind === 'bits8') b.u8(bits); else b.u16(bits);
       break;
     }
