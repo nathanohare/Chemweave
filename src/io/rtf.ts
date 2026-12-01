@@ -17,6 +17,7 @@ import { defaultTabTwips } from './docx-settings';
 import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { listMarkers } from '../text/paragraphs';
 import { dataUrl, fromDataUrl } from '../render/images';
+import { cropFraction } from '../render/crop';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -563,8 +564,10 @@ export async function croppedPart(bytes: Uint8Array, mime: string, crop: { l: nu
   try {
     if (/^image\/svg\+xml$/i.test(mime)) {
       if (!deps.svgToPng) return null;
-      const k = 300 / 72;
-      const fw = w / Math.max(0.01, 1 - crop.l - crop.r), fh = h / Math.max(0.01, 1 - crop.t - crop.b);
+      const fw = w / cropFraction(crop.l, crop.r), fh = h / cropFraction(crop.t, crop.b);
+      // (300 dpi, or less for a picture cropped to a sliver, so the whole one drawn stays a size a
+      // canvas can hold: at most 16,384 pixels a side and 16 million in all)
+      const k = Math.min(300 / 72, 16384 / Math.max(fw, fh, 1), Math.sqrt(16e6 / Math.max(1, fw * fh)));
       const png = await deps.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(fw * k)), Math.max(1, Math.round(fh * k)));
       return await deps.cropPicture(png, 'image/png', crop);
     }

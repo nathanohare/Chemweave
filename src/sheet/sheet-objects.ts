@@ -4,6 +4,7 @@
 
 import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
+import { cropFraction, cropKeeps } from '../render/crop';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
 
@@ -77,7 +78,7 @@ export function pictureCrop(o: SheetObject): { l: number; t: number; r: number; 
   if (!c) return null;
   const f = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0);
   const k = { l: f(c.l), t: f(c.t), r: f(c.r), b: f(c.b) };
-  if (!(k.l || k.t || k.r || k.b) || k.l + k.r >= 0.99 || k.t + k.b >= 0.99) return null;
+  if (!(k.l || k.t || k.r || k.b) || !cropKeeps(k.l, k.r) || !cropKeeps(k.t, k.b)) return null;
   return k;
 }
 
@@ -153,7 +154,7 @@ export function objectSvg(o: SheetObject): string {
     if (!c) parts.push(`<image href="${esc(o.src)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`);
     else {
       // the whole picture drawn larger and moved, so only the part kept shows in the box
-      const W = o.w / (1 - c.l - c.r), H = o.h / (1 - c.t - c.b);
+      const W = o.w / cropFraction(c.l, c.r), H = o.h / cropFraction(c.t, c.b);
       parts.push(`<svg x="0" y="0" width="${o.w}" height="${o.h}" overflow="hidden"><image href="${esc(o.src)}" x="${n(-c.l * W)}" y="${n(-c.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none"/></svg>`);
     }
   }

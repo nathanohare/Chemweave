@@ -72,6 +72,37 @@ describe('F252: Fill Down and Fill Right with cells selected below or beside the
   });
 });
 
+it('reports an over-limit AutoFilter pattern before checking rows and lets it be corrected', async () => {
+  const { mode, wb, flashes } = rig();
+  const s = wb.sheet;
+  wb.edit('Data', () => {
+    s.setInput(0, 0, 'Name');
+    s.setInput(1, 0, 'apple');
+    s.setInput(2, 0, 'pear');
+    s.setFilter({ range: { r1: 0, c1: 0, r2: 2, c2: 0 }, conditions: {} });
+  });
+  priv(mode).filterMenu(0, { x: 0, y: 0 });
+  const passes = vi.spyOn(s, 'passes');
+  const test = document.querySelector('.filter-menu .fm-test')!;
+  const val = test.querySelector('input')!;
+  const show = test.querySelector('button')!;
+  test.querySelector('select')!.value = '=';
+  val.value = '*a'.repeat(256);
+  show.click();
+  expect(flashes.at(-1)).toMatch(/too many \* wildcards/i);
+  expect(passes).not.toHaveBeenCalled();
+  expect(s.filter?.conditions).toEqual({});
+  expect(s.hiddenRows.size).toBe(0);
+  expect(val.isConnected).toBe(true);
+
+  val.value = 'a*';
+  show.click();
+  await tick(); await tick();
+  expect([...s.hiddenRows.keys()]).toEqual([2]);
+  wb.undo();
+  expect(s.hiddenRows.size).toBe(0);
+});
+
 describe('F253: a filter list with more than 1000 values', () => {
   it('hides only the value unticked, not every row whose value is not listed', async () => {
     const { mode, wb } = rig();

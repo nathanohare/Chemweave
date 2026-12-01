@@ -222,6 +222,59 @@ describe('the Energy Diagram window', () => {
   });
 });
 
+describe('Energy Diagram import: files left out and excited states', () => {
+  afterEach(() => { for (const d of document.querySelectorAll('dialog')) d.remove(); });
+
+  it('a file not read leaves its row empty, so the next species stays on its own step', async () => {
+    window.requestAnimationFrame = () => 0;
+    const editing: EnergyData = {
+      quantity: 'ΔE', unit: 'kcal/mol', style: 'levels', values: true, digits: 2, axis: true, barrier: false, w: 300, h: 180,
+      paths: [
+        { name: 'A', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 10 }, { label: 'P', g: -5 }] },
+        { name: 'B', color: '#cc0000', points: [{ label: 'x', g: 0 }, { label: 'y', g: 1 }, { label: 'z', g: 2 }] },
+      ],
+    };
+    const got = askEnergy(editing, { w: 300, h: 180 });
+    await new Promise((r) => setTimeout(r, 0));
+    const d = [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].pop()!;
+    d.querySelector<HTMLElement>('[data-l="1"]')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    const input = d.querySelector<HTMLInputElement>('input[name=qm]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [file('1_sm.log', gLog(-76.50)), file('2_ts.log', 'not a log'), file('3_p.log', gLog(-76.49))] });
+    fire(input, 'change');
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(d.querySelector('.energy-import-note')!.textContent).toContain('Not read: 2_ts.log');
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    const out = (await got)!;
+    // (pathway B: the product's file on the third step, as pathway A's P; 0.01 hartree = 6.28 kcal/mol)
+    expect(out.paths[1].points.map((p) => p.eh)).toEqual([-76.50, undefined, -76.49]);
+    expect(out.paths[1].points[2].g).toBeCloseTo(6.28, 2);
+  });
+
+  it('says an excited state lacks its own frequency job, not that the file has none', async () => {
+    window.requestAnimationFrame = () => 0;
+    const got = askEnergy(null, { w: 300, h: 180 });
+    await new Promise((r) => setTimeout(r, 0));
+    const d = [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].pop()!;
+    // a ground-state opt and freq job, then a TD job on it (Link1): the TD energy has no free energy of its own
+    const td = [gLog(-76.50, -76.48), ' ----------------------------------------------------------------------',
+      ' #p td=(nstates=3,root=1) b3lyp/6-31g(d) geom=check guess=read',
+      ' ----------------------------------------------------------------------',
+      ' SCF Done:  E(RB3LYP) =  -76.5000000     A.U. after    1 cycles',
+      ' Excited State   1:      Singlet-B1     7.0000 eV  177.12 nm  f=0.0100  <S**2>=0.000',
+      ' Total Energy, E(TD-HF/TD-DFT) =  -76.250000000',
+      ' Normal termination of Gaussian 16 at Mon Nov  2 06:10:00 2026.'].join('\n');
+    const input = d.querySelector<HTMLInputElement>('input[name=qm]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [file('1_s0.log', gLog(-76.50, -76.48)), file('2_s1.log', td)] });
+    fire(input, 'change');
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    const note = d.querySelector('.energy-import-note')!.textContent!;
+    expect(note).toContain('electronic energies (no frequency job on the excited state in every file)');
+    expect(note).toContain('are the ground state\'s, so they are not used');
+    d.querySelector('form')!.dispatchEvent(new Event('cancel'));
+    void got;
+  });
+});
+
 // ---------------------------------------------------------------- Lab Calculator
 
 describe('the Lab Calculator', () => {
