@@ -291,12 +291,20 @@ export function functionHelp(): Map<string, FnHelp> {
 
 /** A function's syntax as Excel writes it: ROUND(number, [num_digits]). */
 export function syntaxOf(h: FnHelp): string {
-  return `${h.name}(${h.args.map((a) => {
-    // (LET's name1… is name1, [name2], …)
-    const base = a.name.replace(/1$/, '');
-    const n = a.repeats ? `${base}1, [${base}2], …` : a.name;
-    return a.optional ? `[${n}]` : n;
-  }).join(', ')})`;
+  const parts: string[] = [];
+  for (let i = 0; i < h.args.length; i++) {
+    const a = h.args[i];
+    if (!a.repeats) { parts.push(a.optional ? `[${a.name}]` : a.name); continue; }
+    // repeating arguments taken in turns, as Excel writes them: SUMIFS(sum_range, criteria_range1,
+    // criteria1, [criteria_range2, criteria2], …); LET's name1… is name1, [name2], …
+    let j = i;
+    while (j < h.args.length && h.args[j].repeats) j++;
+    const group = h.args.slice(i, j).map((g) => g.name.replace(/1$/, ''));
+    const first = group.map((g) => `${g}1`).join(', ');
+    parts.push(a.optional ? `[${first}]` : first, `[${group.map((g) => `${g}2`).join(', ')}]`, '…');
+    i = j - 1;
+  }
+  return `${h.name}(${parts.join(', ')})`;
 }
 
 /** Functions matching what was typed in the search box: names first, then descriptions. */

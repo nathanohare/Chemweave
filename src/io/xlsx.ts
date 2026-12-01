@@ -610,6 +610,24 @@ class Axis {
     // there: it ends in the last one, no further than that one's edge)
     return { i, off: Math.max(0, Math.min(px - this.start(i), this.size(i))) };
   }
+  /**
+   * Where an object `len` long, `d` into row or column `i`, starts and ends. One reaching past the
+   * sheet's end is moved back to end at its edge, as Excel moves it (never past the last row or
+   * column, and never shrunk).
+   */
+  place(i: number, d: number, len: number): { from: { i: number; off: number }; to: { i: number; off: number }; pos: number } {
+    const home = Math.min(Math.max(0, i), this.last);
+    let pos = this.start(home) + Math.max(0, Number.isFinite(d) ? d : 0);
+    const span = Math.max(0, Number.isFinite(len) ? len : 0);
+    // (an offset past its own row or column's edge, or in a hidden one: counted on into the next)
+    let from = this.at(pos, home);
+    const end = this.start(this.last) + this.size(this.last);
+    if (pos + span > end) {
+      pos = Math.max(0, end - span);
+      from = this.at(pos, 0);
+    }
+    return { from, to: this.at(pos + span, from.i), pos };
+  }
 }
 
 /** Save a workbook as an Excel file. */
@@ -875,9 +893,18 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         if (vm !== undefined && !f && typeof v === 'string' && FILE_ERRORS.includes(v)) body = `<c r="${ref}"${sAttr} t="e"><v>${v}</v></c>`;
         if (body) cells.push(body);
 
+        // an object kept from the file at this cell (`over`: only one kept as this structure,
+        // changed in ChemDraw), or kept as this structure anywhere over its merged block (an object
+        // over a merge is centred in it, so it starts in a covered cell)
+        const keptHere = (o: NonNullable<typeof s.ole>[number], over: boolean): boolean => {
+          if (!o.at || (over && !o.over)) return false;
+          if (o.at[0] === c && o.at[1] === r) return true;
+          const m = s.mergeAt(r, c);
+          return !!o.over && !!m && inRange(m, o.at[1], o.at[0]);
+        };
         // the structure as a ChemDraw object over the cell (Settings ▸ General ▸ Save structures in
         // Excel files as), unless one Excel had there is kept (changed in ChemDraw from Excel)
-        const asObject = cell?.structure && deps.chemdrawObjects && deps.chemdraw && cell.structure.contents.atoms.length && !s.ole?.some((o) => o.at?.[0] === c && o.at?.[1] === r)
+        const asObject = cell?.structure && deps.chemdrawObjects && deps.chemdraw && cell.structure.contents.atoms.length && !s.ole?.some((o) => keptHere(o, false))
           ? (() => { try { return deps.chemdraw!(cell.structure!, book.drawingStyle); } catch { return null; } })() : null;
         if (asObject && cell?.structure) {
           const m = s.mergeAt(r, c);
@@ -896,7 +923,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
               { col: f.i, colOff: f.off, row: fr.i, rowOff: fr.off }, { col: t.i, colOff: t.off, row: tr.i, rowOff: tr.off }, { w: ow * 0.75, h: oh * 0.75 }));
             if (entry) entry.cdx = bytesHash(asObject.cdx);
           }
-        } else if (cell?.structure && !s.ole?.some((o) => o.over && !!o.at && (o.at[0] === c && o.at[1] === r || ((m) => !!m && inRange(m, o.at![1], o.at![0]))(s.mergeAt(r, c))))) {
+        } else if (cell?.structure && !s.ole?.some((o) => keptHere(o, true))) {
           // the structure's picture, over the cell (or merged block); not under its own object kept
           // there, changed in ChemDraw from Excel (review F2-R05, F2b-R06)
           const m = s.mergeAt(r, c);
@@ -1055,9 +1082,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         if (ex) addChartExStyle(pkg, `xl/charts/${cname}`, chartNo);
       }
       const rid = pkg.relate(drawingPath, ex ? REL_CHARTEX : REL_CHART, `../charts/${cname}`);
-      const x = cols.start(ch.at.col) + ch.at.dx, y = rows.start(ch.at.row) + ch.at.dy;
-      const end = cols.at(x + ch.w, ch.at.col), endR = rows.at(y + ch.h, ch.at.row);
-      anchors.push(chartAnchorXml(ch, { col: end.i, colOff: end.off, row: endR.i, rowOff: endR.off }, anchors.length + 2, rid));
+      const pc = cols.place(ch.at.col, ch.at.dx, ch.w), pr = rows.place(ch.at.row, ch.at.dy, ch.h);
+      const at = { ...ch.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
+      anchors.push(chartAnchorXml({ ...ch, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, rid));
     }
     // pictures, shapes and text boxes, above the charts
     for (const o of standIn ? [] : s.objects) {
@@ -1071,9 +1098,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         pictures.push({ png: img.bytes, key: `object ${o.id}`, name: media });
         pic = pkg.relate(drawingPath, REL.image, `../media/image${imageNo}.${img.ext}`);
       }
-      const x = cols.start(o.at.col) + o.at.dx, y = rows.start(o.at.row) + o.at.dy;
-      const end = cols.at(x + o.w, o.at.col), endR = rows.at(y + o.h, o.at.row);
-      anchors.push(objectAnchorXml(o, { col: end.i, colOff: end.off, row: endR.i, rowOff: endR.off }, anchors.length + 2, { x, y }, pic));
+      const pc = cols.place(o.at.col, o.at.dx, o.w), pr = rows.place(o.at.row, o.at.dy, o.h);
+      const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
+      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos }, pic));
     }
     // notes and comments (a dashboard's stand-in has none), and objects embedded in the sheet kept
     // from the file read, which share the notes' VML drawing (their shapes numbered after the notes')
@@ -2166,13 +2193,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const mc = ref ? ms.cells.find((x) => x.cdx && cellName(x.r, x.c) === ref) : undefined;
         const chemdraw = /^ChemDraw/i.test(o.progId);
         const same = print !== null && (mc ? print === mc.cdx : ms.cells.some((x) => x.cdx === print));
-        // the cell the object stands for: the one its tag names, else the one it is over, or that
-        // cell's merge's first cell (an object over a merge is centred in it, so over a covered cell)
+        // the cell the object stands for: the one it is over now (Excel moves it with inserted rows
+        // and columns; its tag keeps the cell it was saved from), or that cell's merge's first cell
+        // (an object over a merge is centred in it, so over a covered cell); the tag's cell only when
+        // it has no place
         const home = ((): [number, number] | null => {
-          if (mc) return [mc.c, mc.r];
-          if (!o.at) return null;
-          const m = s.mergeAt(o.at[1], o.at[0]);
-          return m ? [m.c1, m.r1] : [o.at[0], o.at[1]];
+          const at: [number, number] | null = o.at ? [o.at[0], o.at[1]] : mc ? [mc.c, mc.r] : null;
+          if (!at) return null;
+          const m = s.mergeAt(at[1], at[0]);
+          return m ? [m.c1, m.r1] : at;
         })();
         const over = chemdraw && home && s.cell(home[1], home[0])?.structure;
         if (!mc && !same && !over) return true;

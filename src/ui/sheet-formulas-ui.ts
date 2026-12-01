@@ -72,7 +72,11 @@ export function argSlots(args: readonly FnArg[], given: readonly string[]): ArgS
   const k = group.length;
   // the given values for the group: all but those of the arguments after it, and the first turn
   // before those (LET(x) is a name still being typed, not the calculation)
-  const mid = Math.max(Math.min(k, given.length - pre.length), given.length - pre.length - post.length, 0);
+  const rest = given.length - pre.length;
+  let mid = Math.max(Math.min(k, rest), rest - post.length, 0);
+  // the arguments after the group take the last ones only when the rest make whole turns (LET(x, 1,
+  // y, 2) is two names and values still waiting for the calculation, not a calculation of 2)
+  if (post.length && k > 1 && mid % k !== 0 && rest % k === 0) mid = rest;
   const out: ArgSlot[] = pre.map((arg, i) => ({ arg, n: 1, value: given[i] ?? '' }));
   const turns = Math.max(1, Math.ceil(mid / k));
   for (let t = 0; t < turns; t++) group.forEach((arg, j) => { const g = t * k + j; out.push({ arg, n: t + 1, value: g < mid ? given[pre.length + g] ?? '' : '' }); });
@@ -86,10 +90,15 @@ export function slotLabel(s: Pick<ArgSlot, 'arg' | 'n'>): string {
   return s.arg.repeats ? `${s.arg.name.replace(/1$/, '')}${s.n}` : s.arg.name;
 }
 
-/** The call the boxes make: a later turn of the repeating arguments left wholly empty is left out. */
+/**
+ * The call the boxes make. The repeating arguments' last turns, left wholly empty, are left out
+ * (the box added for one more); an empty turn before a filled one stays, as an empty argument
+ * (CHOOSE(3, "a", , "c")).
+ */
 export function slotsText(name: string, slots: readonly ArgSlot[]): string {
-  const empty = (s: ArgSlot) => s.arg.repeats && s.n > 1 && slots.every((o) => !(o.arg.repeats && o.n === s.n) || !o.value.trim());
-  return callText(name, slots.filter((s) => !empty(s)).map((s) => s.value));
+  const filled = (n: number) => slots.some((o) => o.arg.repeats && o.n === n && o.value.trim());
+  const lastFilled = Math.max(1, ...slots.filter((o) => o.arg.repeats && filled(o.n)).map((o) => o.n));
+  return callText(name, slots.filter((s) => !(s.arg.repeats && s.n > lastFilled)).map((s) => s.value));
 }
 
 /** A function and its arguments as the formula is written (empty arguments at the end left out). */

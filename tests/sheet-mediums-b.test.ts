@@ -15,11 +15,11 @@ import { excelFromOpenFormula } from '../src/io/ods';
 import { chemdrawObject } from '../src/io/ole-object';
 import { Workbook, makeStructure } from '../src/sheet/workbook';
 import type { SheetObject } from '../src/sheet/sheet-objects';
-import { quoteSheets, parseRange, MAX_COLS } from '../src/sheet/refs';
+import { quoteSheets, parseRange, MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
 import { newTable } from '../src/sheet/table-styles';
 import { newDashboard, resolveSource, chartOfColumns, groupSeries, type ChartTile } from '../src/sheet/dashboard';
 import { dashboardStandIn } from '../src/io/xlsx-dashboard';
-import { functionHelp } from '../src/sheet/fn-help';
+import { functionHelp, syntaxOf } from '../src/sheet/fn-help';
 import { argSlots, slotsText, slotLabel } from '../src/ui/sheet-formulas-ui';
 import { textToColumns, textToColumnsOverwrites } from '../src/sheet/data-tools';
 import { newValidation } from '../src/sheet/validation';
@@ -39,6 +39,39 @@ describe('objects reaching past the last column (coordinators #545)', () => {
     expect(Number(to[1])).toBe(MAX_COLS - 1);
     // (no further than the column's own edge: 64 px is 609600 EMU)
     expect(Number(to[2])).toBeLessThanOrEqual(609600);
+  });
+
+  const anchorOf = async (wb: Workbook) => {
+    const out = unzipSync(await writeXlsx(wb, pictures));
+    const xml = strFromU8(Object.entries(out).find(([n]) => /drawings\/drawing\d+\.xml$/.test(n))![1]);
+    const corner = (tag: string) => {
+      const m = new RegExp(`<xdr:${tag}><xdr:col>(\\d+)</xdr:col><xdr:colOff>(\\d+)</xdr:colOff><xdr:row>(\\d+)</xdr:row><xdr:rowOff>(\\d+)</xdr:rowOff>`).exec(xml)!;
+      return { col: Number(m[1]), colOff: Number(m[2]) / 9525, row: Number(m[3]), rowOff: Number(m[4]) / 9525 };
+    };
+    return { from: corner('from'), to: corner('to') };
+  };
+
+  it('are moved back to end at the sheet\'s edge, keeping their size, as Excel does', async () => {
+    const wb = new Workbook();
+    wb.build(() => wb.sheet.setObjects([{ id: 1, kind: 'shape', shape: 'rect', at: { row: 0, col: MAX_COLS - 1, dx: 10, dy: 0 }, w: 200, h: 40 }]));
+    const { from, to } = await anchorOf(wb);
+    // 200 px over 64 px columns: from 8 px into the fourth column from the end, to the end of the last
+    expect(from).toMatchObject({ col: MAX_COLS - 4, colOff: 56 });
+    expect(to).toMatchObject({ col: MAX_COLS - 1, colOff: 64 });
+  });
+
+  it('never start past the last row, or past the edge of a hidden last column', async () => {
+    const wb = new Workbook();
+    wb.build(() => {
+      wb.sheet.setColHidden(MAX_COLS - 1, true);
+      wb.sheet.setObjects([{ id: 1, kind: 'shape', shape: 'rect', at: { row: MAX_ROWS - 1, col: MAX_COLS - 1, dx: 10, dy: 30 }, w: 32, h: 10 }]);
+    });
+    const { from, to } = await anchorOf(wb);
+    expect(from.col).toBeLessThan(MAX_COLS - 1);
+    expect(to.col).toBeLessThanOrEqual(MAX_COLS - 1);
+    expect(from.row).toBe(MAX_ROWS - 1);
+    expect(to.row).toBe(MAX_ROWS - 1);
+    expect(from.rowOff).toBeLessThan(to.rowOff);
   });
 });
 
@@ -68,6 +101,23 @@ describe('a ChemDraw object over merged cells, changed in Excel (coordinators #5
     const s = back.sheets[0];
     expect(s.cell(1, 1)?.structure?.contents.atoms[0]).toMatchObject({ label: 'CCC' });
     expect(s.ole ?? []).toHaveLength(0);
+  });
+
+  it('kept when it can\'t be read, is saved once: no second object for the merge\'s structure', async () => {
+    const wb = new Workbook();
+    wb.build(() => {
+      wb.sheet.setCell(1, 1, { structure: makeStructure(mol('CCO')) });
+      wb.sheet.setMerges([{ r1: 1, c1: 1, r2: 4, c2: 4 }]);
+    });
+    const out = unzipSync(await writeXlsx(wb, asObjects));
+    const bin = Object.keys(out).find((n) => /^xl\/embeddings\/oleObject\d+\.bin$/.test(n))!;
+    out[bin] = chemdrawObject(cdxOf(3));
+    const vml = Object.keys(out).find((n) => /vmlDrawing\d+\.vml$/.test(n))!;
+    out[vml] = new TextEncoder().encode(strFromU8(out[vml]).replace(/Structure_x0020_B2/g, 'Object_x0020_1'));
+    const { book: back } = await readXlsx(zipSync(out));
+    expect(back.sheets[0].ole).toHaveLength(1);
+    const again = unzipSync(await writeXlsx(back, asObjects));
+    expect(Object.keys(again).filter((n) => /^xl\/embeddings\/oleObject\d+\.bin$/.test(n))).toHaveLength(1);
   });
 });
 
@@ -167,6 +217,19 @@ describe('Function Arguments with repeating arguments (coordinators #539)', () =
     expect(slotsText('SUMIFS', argSlots(help('SUMIFS').args, ['C2:C9', 'A2:A9', '"x"']))).toBe('SUMIFS(C2:C9, A2:A9, "x")');
     expect(slotsText('LET', argSlots(help('LET').args, ['x', '1', 'x+1']))).toBe('LET(x, 1, x+1)');
   });
+  it('keeps an empty argument between filled ones', () => {
+    expect(slotsText('CHOOSE', argSlots(help('CHOOSE').args, ['3', '"a"', '', '"c"']))).toBe('CHOOSE(3, "a", , "c")');
+    expect(slotsText('MIN', argSlots(help('MIN').args, ['5', '', '7']))).toBe('MIN(5, , 7)');
+    expect(slotsText('SUMIFS', argSlots(help('SUMIFS').args, ['C:C', 'A:A', '"x"', '', '', 'B:B', '"y"']))).toBe('SUMIFS(C:C, A:A, "x", , , B:B, "y")');
+  });
+  it('reads LET with names and values but no calculation yet as names and values', () => {
+    expect(shown('LET', ['x', '1', 'y', '2'])).toEqual(['name1=x', 'value1=1', 'name2=y', 'value2=2', 'name3=', 'value3=', 'calculation=']);
+    expect(slotsText('LET', argSlots(help('LET').args, ['x', '1', 'y', '2']))).toBe('LET(x, 1, y, 2)');
+  });
+  it('shows the syntax with repeating arguments in turns, as Excel does', () => {
+    expect(syntaxOf(help('SUMIFS'))).toBe('SUMIFS(sum_range, criteria_range1, criteria1, [criteria_range2, criteria2], …)');
+    expect(syntaxOf(help('LET'))).toBe('LET(name1, value1, [name2, value2], …, calculation)');
+  });
 });
 
 describe('Merge & Center with one value (coordinators #539)', () => {
@@ -183,6 +246,26 @@ describe('Merge & Center with one value (coordinators #539)', () => {
     wb.undo();
     expect(s.cell(1, 2)?.input).toBe('Yield');
     expect(s.merges).toHaveLength(0);
+  });
+  it('keeps the moved value\'s number format, and the format of the cell it left', () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheet;
+    wb.edit('type', () => {
+      s.setInput(1, 1, '2024-03-01');
+      s.patchStyle({ r1: 1, c1: 1, r2: 1, c2: 1 }, { numFmt: 'yyyy-mm-dd', fill: '#ffff00' });
+    });
+    wb.edit('merge', () => s.merge({ r1: 0, c1: 0, r2: 1, c2: 1 }));
+    wb.recalc();
+    expect(s.shownText(0, 0)).toBe('2024-03-01');
+    expect(s.cell(1, 1)?.input).toBeUndefined();
+    expect(s.cell(1, 1)?.style?.fill).toBe('#ffff00');
+  });
+  it('takes a lone apostrophe for an empty cell', () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheet;
+    wb.edit('type', () => { s.setInput(0, 1, "'"); s.setInput(1, 0, 'real'); });
+    wb.edit('merge', () => s.merge({ r1: 0, c1: 0, r2: 1, c2: 1 }));
+    expect(s.cell(0, 0)?.input).toBe('real');
   });
   it('keeps the top-left value and clears the others, as before', () => {
     const wb = new Workbook(['Data']);
@@ -252,9 +335,10 @@ describe('Data Validation windows (coordinators #539)', () => {
     allow.dispatchEvent(new Event('change'));
     // (a prompt keeps the rule, so the window has something to save)
     const title = [...d.querySelectorAll('input')].find((i) => i.closest('label')?.querySelector('span')?.textContent === 'Title');
-    if (title) title.value = 'Note';
+    expect(title).toBeDefined();
+    title!.value = 'Note';
     save();
     expect((d.querySelector('.dv-problem') as HTMLElement).hidden ? '' : d.querySelector('.dv-problem')!.textContent).not.toMatch(/can't be read/);
-    expect(s.validationAt(0, 0)?.kind ?? 'any').toBe('any');
+    expect(s.validationAt(0, 0)).toMatchObject({ kind: 'any', promptTitle: 'Note' });
   });
 });
