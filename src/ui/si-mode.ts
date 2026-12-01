@@ -7584,7 +7584,8 @@ function shortRef(r: Json): string {
  */
 function twoD(name: string): boolean {
   if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
-  const kinds = /(?:^|[^a-z0-9])(?:g|ed|me|dqf)?(?:cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor)(?:[^a-z0-9]|$)/gi;
+  // (also run on from a nucleus: "15NHMBC")
+  const kinds = /(?:^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))(?:g|ed|me|dqf)?(?:cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor)(?:[^a-z0-9]|$)/gi;
   for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
     // (the text before it: "1D NOESY", "1D-TOCSY")
     if (!/1D[\s_-]*$/i.test(name.slice(0, m.index + 1))) return true;

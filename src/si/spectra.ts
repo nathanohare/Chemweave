@@ -253,7 +253,11 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
       let weak = false;
       if (!opts.lenient && !named) {
         const hydrogen = n === '1H' || n === '2H';
-        if (hydrogen && (/^-[A-Za-z0-9]/.test(rest) || rest.startsWith(',') || (before === '(' && rest.startsWith(')')))) break;
+        // (but not 1H before another nucleus: "1H-13C", "1H,31P"; "1H,1H,2H,2H-" is indicated hydrogen all along)
+        const pair = /^[-,](\d{1,3}[A-Za-z]{1,2})(?![a-z0-9])/i.exec(rest);
+        const other = pair ? (LISTED.get(pair[1].toLowerCase()) ?? LISTED.get(pair[1].slice(0, -1).toLowerCase())) : undefined;
+        const second = !!other && other !== '1H' && other !== '2H';
+        if (hydrogen && !second && (/^-[A-Za-z0-9]/.test(rest) || rest.startsWith(',') || (before === '(' && rest.startsWith(')')))) break;
         if (len === 1 && isLower(el) && n === '2H') break;
         if (i === 0 && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
       }
@@ -275,8 +279,9 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   if (isNucleus(kind)) return kind;
   if (kind !== 'Other NMR') return null;
   const own = new Set<string>(SPECTRUM_TYPES);
-  // (the file is already said to be an NMR spectrum: "2H.pdf" names its nucleus, not a compound)
-  const named = nucleiInFileName(String(item.file ?? ''), { lenient: true }).find((n) => !own.has(n));
+  // (read as any name first; only when that finds nothing, as an NMR spectrum's: "2H.pdf" names its nucleus, but "2h_29Si.pdf" is compound 2h's 29Si spectrum)
+  const file = String(item.file ?? '');
+  const named = nucleiInFileName(file).find((n) => !own.has(n)) ?? nucleiInFileName(file, { lenient: true }).find((n) => !own.has(n));
   if (named) return named;
   if (c) {
     const found = [...new Set(listValue(c, 'nmr').map((r) => (r && typeof r === 'object' ? String((r as Json).nucleus ?? '') : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();

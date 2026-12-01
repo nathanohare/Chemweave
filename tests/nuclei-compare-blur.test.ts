@@ -63,6 +63,16 @@ describe('the type guessed for a spectrum file', () => {
     expect(nmrNucleus({ file: '3a_29si.pdf', type: 'Other NMR' })).toBe('29Si');
     expect(nmrNucleus({ file: '3a_7Li NMR.pdf', type: 'Other NMR' })).toBe('7Li');
   });
+  it('still reads the nucleus of a file typed as Other NMR after a compound number or indicated hydrogen', () => {
+    // (read right before the change too: this keeps it from going back; 2h a compound's number, 2H-azirine and 2H-chromene textbook heterocycles with indicated hydrogen)
+    for (const [f, want] of [['2h_29Si.pdf', '29Si'], ['2H_29Si.pdf', '29Si'], ['2h_15N.pdf', '15N'], ['S2_2h_29Si.pdf', '29Si'], ['2-methyl-2H-indazole_15N.pdf', '15N'], ['2H-azirine_15N.pdf', '15N'], ['2H-chromene_29Si.pdf', '29Si'], ['3a_2H-chromene_77Se.pdf', '77Se']] as const) {
+      expect(nmrNucleus({ file: f, type: 'Other NMR' }), f).toBe(want);
+    }
+  });
+  it('a 2-D experiment run on from its nucleus is 2D NMR', () => {
+    expect(guessSpectrum('3a_15NHMBC.pdf')).toBe('2D NMR');
+    expect(guessSpectrum('3a_13CHSQC.pdf')).toBe('2D NMR');
+  });
   it('a 2-D experiment is 2D NMR, a 1-D NOESY is not', () => {
     for (const n of ['3a_1H-15N HMBC.pdf', '3a HSQC.pdf', '3a COSY.pdf', '3a NOESY.pdf', '3a ROESY.pdf', '3a TOCSY.pdf', '3a HMQC.pdf', '3a gCOSY.pdf', '3a_gHSQC.pdf', '3a gHMBC.pdf', '3a HSQCAD.pdf', '3a edHSQC.pdf', '3a dqfCOSY.pdf', '3a HOESY.pdf', '3a DOSY.pdf', '3a INADEQUATE.pdf', '3a HETCOR.pdf', '3a 2D NMR.pdf']) {
       expect(guessSpectrum(n), n).toBe('2D NMR');
@@ -82,6 +92,7 @@ describe('the type guessed for a spectrum file', () => {
       ['2h_NMR.pdf', '1H'], ['2h-NMR.pdf', '1H'], ['3a_2h_nmr.pdf', '1H'], ['2h_nmr_13C.pdf', '13C'],
       // (a nucleus at the start is used when no other is named)
       ['13c.pdf', '13C'], ['31p.pdf', '31P'], ['15n_3a.pdf', 'Other NMR'], ['11b_3a.pdf', '11B'],
+      ['1H-13C.pdf', '1H'], ['1H,13C.pdf', '1H'], ['3a_1H-31P.pdf', '1H'],
       ['3a_{29Si}.pdf', 'Other NMR'], ['İ3a_13C.pdf', '13C'], ['3a.13C', '13C'], ['3a.29Si', 'Other NMR'],
     ] as const) expect(guessSpectrum(n), n).toBe(want);
     for (const [f, want] of [['3a_15N.pdf', '15N'], ['3a_29Si{1H}.pdf', '29Si'], ['3a_2H.pdf', '2H'], ['2H.pdf', '2H'], ['2H_3a.pdf', '2H'], ['3a_2H-cdcl3.pdf', '2H']] as const) {
