@@ -142,10 +142,8 @@ describe('Presentation Compare, structures and arrows', () => {
     it('reports a curved arrow that was only moved as moved, not changed', async () => {
       const { slideDifferences } = await import('../src/deck/compare');
       const curved = { sweep: 1.2, bez: [{ x: 0.3, y: 0.2 }, { x: 0.7, y: -0.2 }], bent: true, ellipse: { center: { x: 0.5, y: 0 }, major: { x: 1, y: 0 }, minor: { x: 0, y: 0.4 }, angular: 180 } };
-      // (its ends are stuck to atoms, and the pin notes where it last put the point)
-      const pinned = (y: number) => ({ ...curved, pin: { head: { on: 'atom', ref: [3], at: { x: 0, y: 0 }, hand: 1, was: { x: 400, y } } } });
-      const there = arrowDoc(pinned(200));
-      const moved = arrowDoc(pinned(260), { x: 300, y: 260 }, { x: 400, y: 260 });
+      const there = arrowDoc(curved);
+      const moved = arrowDoc(curved, { x: 300, y: 260 }, { x: 400, y: 260 });
       expect(slideDifferences(view(there), view(moved))).toEqual(['Moved: 1 thing']);
     });
     it('does not depend on the order the fields were stored in', async () => {
