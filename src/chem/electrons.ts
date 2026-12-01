@@ -245,10 +245,21 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   }
 
   const rows = new Map<number, LigandCount[]>(metals.map((m) => [m, []]));
-  const add = (metal: number, row: Omit<LigandCount, 'neutral' | 'ionic' | 'count' | 'mm' | 'type' | 'auto'> & { mm?: number }) => {
+  const add = (metal: number, row: Omit<LigandCount, 'neutral' | 'ionic' | 'count' | 'mm' | 'type' | 'auto'> & { mm?: number }): LigandCount => {
     const e = electronsOf(row.l, row.x);
     const type = typeCode(row.l, row.x, row.z, row.mm);
-    rows.get(metal)!.push({ mm: 0, ...row, neutral: e.neutral + (row.mm ?? 0), ionic: e.ionic + (row.mm ?? 0), count: 1, type, auto: type });
+    const r: LigandCount = { mm: 0, ...row, neutral: e.neutral + (row.mm ?? 0), ionic: e.ionic + (row.mm ?? 0), count: 1, type, auto: type };
+    rows.get(metal)!.push(r);
+    return r;
+  };
+  /** Lone pairs given to a metal (one L each), by the atom giving them: an anionic ligand's are made X below. */
+  const pairs: { atom: number; metal: number; row: LigandCount }[] = [];
+  const pair = (atom: number, metal: number, name: string) => pairs.push({ atom, metal, row: add(metal, { name, l: 1, x: 0, z: 0 }) });
+  /** X a ligand's charged atoms already give by their own bonds (or a charged η ring by its odd atom), by atom: that much of the charge is balanced already. */
+  const xCredit = new Map<number, number>();
+  const credit = (atom: number, x: number) => {
+    const c = -(doc.atoms.get(atom)?.charge ?? 0);
+    if (c > 0 && x > 0) xCredit.set(atom, Math.min(c, (xCredit.get(atom) ?? 0) + x));
   };
   const xSoFar = new Map<number, number>(metals.map((m) => [m, 0]));
   const notes = new Map<number, string[]>(metals.map((m) => [m, []]));
@@ -296,6 +307,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const n = a.multi.length;
       const name = `η${sup(n)}-${n === 2 ? 'alkene' : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
       for (const b of toMetal) add(metalOf(b), { name, l: Math.floor(n / 2), x: n % 2, z: 0, hapto: n });
+      // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
+      const charged = a.multi.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);
+      if (charged !== undefined && n % 2) credit(charged, toMetal.length);
       continue;
     }
     // dative bonds: drawn from the atom giving the pair to the one taking it
@@ -304,7 +318,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       if (b.display !== 'dative') continue;
       const m = metalOf(b);
       const name = a.label ?? SYMBOLS[a.z] ?? '?';
-      if (b.a2 === m) add(m, { name, l: 1, x: 0, z: 0 });
+      if (b.a2 === m) pair(id, m, name);
       else add(m, { name: `${name} (acceptor)`, l: 0, x: 0, z: 1 });
     }
     if (!plain.length) continue;
@@ -320,7 +334,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           left -= b.order;
           add(m, { name: b.order === 3 ? `≡${name}` : b.order === 2 ? `=${name}` : name, l: 0, x: b.order, z: 0 });
           xSoFar.set(m, xSoFar.get(m)! + b.order);
-        } else add(m, { name, l: 1, x: 0, z: 0 });
+          credit(id, b.order);
+        } else pair(id, m, name);
       }
     };
 
@@ -329,12 +344,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const lib = LABEL_CLASS[a.label] ? undefined : ligandByAbbr(a.label);
       const known = LABEL_CLASS[a.label] ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
       if (known) {
-        for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0 }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); }
+        for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0 }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); }
         continue;
       }
       // (a contracted label is read by the group it keeps, not its text)
       const g = atomLabelGraph(a, 0);
-      if (labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) add(metalOf(b), { name: a.label, l: 1, x: 0, z: 0 }); continue; }
+      if (labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
       const head = g?.atoms[0];
       const low = head && !head.dummy ? lowestValence(head.z, (head.charge ?? 0) + a.charge) : undefined;
       const inner = g ? valenceOfBonds(g.bonds.filter((x) => x.a === 0 || x.b === 0).map((x) => x.order), head?.z) + (head?.hCount ?? 0) : 0;
@@ -353,6 +368,50 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order;
     const room = Math.max(0, doc.valenceSum(id) - own - radicalElectrons(a));
     share1(SYMBOLS[a.z] ?? '?', room, plain);
+  }
+
+  // An anionic ligand drawn with its charge (cyanide as [C-]≡N, an amide as [N-]R₂, acetylacetonate
+  // with an O⁻) gives its pair as an anion: X in Green's classification, not L. Its charge is
+  // counted in the complex's charge, so as L it would leave the metal that many oxidation states
+  // too low (six [C-]≡N on Fe²⁺: Fe(−IV) and 24 electrons in place of Fe(II) and 18). Each negative
+  // charge of a ligand (the atoms joined to the donor without going through a metal; CO drawn
+  // [C-]≡[O+] has none) turns one of its lone pairs into X, the charged donor atoms first. Charge
+  // that a charged atom's own bond already took as X ([N⁻]R on a plain bond, a μ-O⁻, a C₅ ring with
+  // a C⁻) is not counted again. A ligand bonded to more than one metal gives its X first to the
+  // metal its charge was counted against, so the result doesn't depend on the order of drawing.
+  if (pairs.length) {
+    const ligandOf = new Map<number, number>(), charge = new Map<number, number>(), chargedTo = new Map<number, Set<number>>();
+    for (const { atom } of pairs) {
+      if (ligandOf.has(atom)) continue;
+      let net = 0;
+      const to = new Set<number>();
+      const stack = [atom];
+      ligandOf.set(atom, atom);
+      while (stack.length) {
+        const id = stack.pop()!;
+        const q = doc.atoms.get(id)?.charge ?? 0;
+        net += q + (xCredit.get(id) ?? 0);
+        if (q < 0 && near.has(id)) to.add(near.get(id)!);
+        for (const n of neighbours(doc, id)) {
+          if (ligandOf.has(n) || isMetalId.has(n) || !frag.has(n) || isMetalAtom(doc.atoms.get(n))) continue;
+          ligandOf.set(n, atom);
+          stack.push(n);
+        }
+      }
+      charge.set(atom, net);
+      chargedTo.set(atom, to);
+    }
+    const own = (p: { atom: number }) => Math.min(0, doc.atoms.get(p.atom)?.charge ?? 0);
+    const away = (p: { atom: number; metal: number }) => (chargedTo.get(ligandOf.get(p.atom)!)!.has(p.metal) ? 0 : 1);
+    for (const { row } of [...pairs].sort((p, q) => own(p) - own(q) || away(p) - away(q) || p.atom - q.atom || p.metal - q.metal).filter((p) => {
+      const lig = ligandOf.get(p.atom)!, left = charge.get(lig)!;
+      if (left >= 0) return false;
+      charge.set(lig, left + 1);
+      return true;
+    })) {
+      const e = electronsOf(0, 1);
+      Object.assign(row, { l: 0, x: 1, neutral: e.neutral, ionic: e.ionic, type: 'X', auto: 'X' });
+    }
   }
 
   // metal–metal bonds: each metal gets one electron per bond. A dative one (drawn from the metal

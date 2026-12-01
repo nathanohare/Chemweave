@@ -1,0 +1,1 @@
+Fixed: Energy diagrams: a Gaussian TD-DFT, TDA, TD-HF or CIS excited-state job now gives the excited state's energy instead of the ground state's, even when its route is wrapped over lines; its level of theory reads TD-B3LYP (and so on), and when the file has no excited-state energy, or the job is CIS(D), the diagram says so.
