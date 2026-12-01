@@ -1299,13 +1299,15 @@ export function compoundSeqs(t: Pick<DocText, 'runs' | 'objects'>): number[] {
  * A reference to a compound shows just its number. A citation shows the numbers of the
  * references it cites (in the order references are first cited).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props'>>, pages?: (para: number) => string, pageCount?: number): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs;
   // numbers inside tables count in their place too
   t = { ...t, runs: flatRuns(t) };
   const order = objectsInText(t.runs);
+  // (a note in text the markup view leaves out, as deleted text in No Markup, takes no number)
+  const left = gone ? new Set(t.runs.filter((r) => r.obj !== undefined && gone(r)).map((r) => r.obj)) : null;
   let foot = 0, end = 0;
   // a compound number deleted while later mentions remain: the first of them is the number now
   const standIns = order.some((id) => t.objects[id]?.kind === 'ref') ? compoundStandIns(t, order) : null;
@@ -1320,6 +1322,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     }
     // footnotes and endnotes are numbered apart, each in its own format
     if (o?.kind === 'note') {
+      if (left?.has(id)) continue;
       shown.set(id, o.end ? noteLabel(++end, t.notes?.end ?? END_FORMAT) : noteLabel(++foot, t.notes?.foot ?? FOOT_FORMAT));
       continue;
     }

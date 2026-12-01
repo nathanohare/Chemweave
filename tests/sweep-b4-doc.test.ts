@@ -262,6 +262,52 @@ describe('No Markup', () => {
     expect(ids('none')).toEqual([]);
     expect(ids('original')).toEqual([1, 2]);
   });
+
+  it('leaves a figure in deleted text off the page in a table cell, and a deleted floating one does not push its paragraph', () => {
+    const measure = documentMeasure((t: string, size: number) => t.length * size * 0.5);
+    const d = newDocument();
+    const st = runStyleOf(d.styles.Normal);
+    const del = 'del|Researcher|2026-01-01T00:00:00Z';
+    const draw = { atoms: [{ id: 1, x: 0, y: 0, el: 'C' }], bonds: [], captions: [], arrows: [], shapes: [] };
+    const table = { cols: [200], rows: [[{ runs: [{ ...st, text: 'In a cell ' }, { ...objectRun(2, st), rev: del }] }]], head: 0, lines: 'grid' };
+    const filler = Array.from({ length: 28 }, (_v, i) => `Line ${i}`).join('\n');
+    const t: DocText = {
+      ...d,
+      runs: [{ ...st, text: `${filler}\n` }, { ...objectRun(1, st), rev: del }, { ...st, text: ' Next paragraph.\n' }, objectRun(3, st), { ...st, text: '\n' }],
+      paras: Array.from({ length: 30 }, () => paraFromStyle(d.styles.Normal, {})),
+      objects: { 1: { kind: 'drawing', contents: draw, float: { wrap: 'topBottom', x: 0, y: 0 } }, 2: { kind: 'drawing', contents: draw }, 3: { kind: 'table', table } } as never,
+    } as DocText;
+    const lay = (mode: 'all' | 'none') => {
+      const l = new DocLayouter({ measure, drawingSize: () => ({ w: 50, h: 300 }) });
+      l.review = { mode };
+      return l.layout(t);
+    };
+    expect(lay('all').objects.map((o) => o.id).sort()).toContain(2);
+    expect(lay('none').objects.map((o) => o.id).filter((id) => id !== 3)).toEqual([]);
+    // the deleted float is 300 points tall: with it shown, its paragraph goes to the next page; with No Markup it stays
+    const pageOf = (l: ReturnType<typeof lay>) => l.paraTops[28].page;
+    expect(pageOf(lay('all'))).toBe(1);
+    expect(pageOf(lay('none'))).toBe(0);
+  });
+
+  it('numbers footnotes without the ones deleted text leaves out', () => {
+    const measure = documentMeasure((t: string, size: number) => t.length * size * 0.5);
+    const d = newDocument();
+    const st = runStyleOf(d.styles.Normal);
+    const del = 'del|Researcher|2026-01-01T00:00:00Z';
+    const t: DocText = {
+      ...d, runs: [{ ...st, text: 'One' }, objectRun(1, st), { ...st, text: ' two' }, { ...objectRun(2, st), rev: del }, { ...st, text: ' three' }, objectRun(3, st), { ...st, text: '.' }],
+      paras: [paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'note', runs: [{ text: 'A' }] }, 2: { kind: 'note', runs: [{ text: 'B' }] }, 3: { kind: 'note', runs: [{ text: 'C' }] } } as never,
+    } as DocText;
+    const shown = (mode: 'all' | 'none') => {
+      const l = new DocLayouter({ measure, drawingSize: () => ({ w: 50, h: 30 }) });
+      l.review = { mode };
+      return l.layout(t).fields;
+    };
+    expect([1, 2, 3].map((id) => shown('all').get(id))).toEqual(['1', '2', '3']);
+    expect([1, 3].map((id) => shown('none').get(id))).toEqual(['1', '2']);
+  });
 });
 
 describe('Combine', () => {

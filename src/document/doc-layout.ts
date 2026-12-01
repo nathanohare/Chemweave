@@ -487,7 +487,7 @@ export class DocLayouter {
     const n = paraCount(text);
     const paras = laidParas(fitParas(t.paras, n));
     const markers = listMarkers(paras);
-    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount);
+    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, hasChanges(t.runs) ? (r) => goneInView(r, this.review) : undefined);
     const hyph = hyphenation(t.hyphen);
     const paraRuns = splitParagraphs(t.runs);
     const marks = paragraphMarks(t.runs);
@@ -858,7 +858,7 @@ export class DocLayouter {
       for (const r of paraRuns[p] ?? []) {
         const fl = r.obj !== undefined ? floatOf(t.objects[r.obj]) : undefined;
         const s = r.obj !== undefined ? sizes.get(r.obj) : undefined;
-        if (!fl || !s || fl.hidden || fl.yFrom || (fl.wrap !== 'topBottom' && fl.wrap !== 'square')) continue;
+        if (!fl || !s || fl.hidden || goneInView(r, this.review) || fl.yFrom || (fl.wrap !== 'topBottom' && fl.wrap !== 'square')) continue;
         const [, et, , eb] = extentOf(r.obj!);
         most = Math.max(most, fl.y + s.h + et + eb);
       }
@@ -1066,7 +1066,8 @@ export class DocLayouter {
         const ox = x + tb.xs[c] + m.left, oy = top + m.top + tb.drop[r][c] - cl.box.y1;
         for (const cline of cl.lines) for (const g of cline.pieces) {
           const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-          if (s && !fields.has(g.obj!)) objects.push({ id: g.obj!, page, x: ox + g.x + extentOf(g.obj!)[0], y: oy + cline.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line });
+          // (not a figure in text the markup view leaves out, as in the body)
+          if (s && !g.hidden && !fields.has(g.obj!)) objects.push({ id: g.obj!, page, x: ox + g.x + extentOf(g.obj!)[0], y: oy + cline.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line });
         }
       });
     };
@@ -1191,7 +1192,7 @@ export class DocLayouter {
         const picsIn = (lay: TextLayout, dx: number, dy: number) => {
           for (const l of lay.lines) for (const g of l.pieces) {
             const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-            if (!s || t.objects[g.obj!]?.kind === 'field') continue;
+            if (!s || g.hidden || t.objects[g.obj!]?.kind === 'field') continue;
             placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h, w: s.w, h: s.h, line: -1 });
           }
         };
