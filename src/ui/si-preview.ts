@@ -181,7 +181,7 @@ export class SiPreview {
    * the columns' edges and where the border may go (document points), how far from the border it
    * was grabbed, where the press was, whether it has moved enough to be a drag, and its line on screen.
    */
-  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
+  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
 
   /**
    * Called a little after the person stops scrolling the preview (the wheel, the scrollbar, keys,
@@ -1033,8 +1033,14 @@ export class SiPreview {
     // (Escape, in the preview's keys, puts it back)
     this.ta.focus({ preventScroll: true });
     const at = b.left + b.xs[b.k];
-    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, lo, hi, x: at, grab: this.view.toDoc(e.clientX, e.clientY).x - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
+    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
     this.view.scroller.setPointerCapture(e.pointerId);
+  }
+
+  /** How far across page `page` the pointer is (points). */
+  private pointerX(clientX: number, page: number): number {
+    const box = this.file!.layout().pages[page];
+    return box ? this.view.xOnPage(clientX, box) : this.view.toDoc(clientX, 0).x;
   }
 
   private moveColDrag(e: PointerEvent): void {
@@ -1048,8 +1054,8 @@ export class SiPreview {
       d.tip.className = 'si-col-tip';
       this.host.append(d.guide, d.tip);
     }
-    const p = this.view.toDoc(e.clientX, e.clientY);
-    d.x = Math.max(d.lo, Math.min(d.hi, p.x - d.grab));
+    // (across the table's own page: the pointer may be nearer the page beside it)
+    d.x = Math.max(d.lo, Math.min(d.hi, this.pointerX(e.clientX, d.page) - d.grab));
     const sc = this.view.scroller.getBoundingClientRect(), host = this.host.getBoundingClientRect();
     // (on the page the table is on: the pointer may be over the page beside it)
     const x = sc.left - host.left + this.view.toScreen(d.x, d.top).x;
