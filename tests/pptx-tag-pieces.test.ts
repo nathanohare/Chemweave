@@ -50,6 +50,16 @@ describe('tag values in pieces', () => {
     expect(heard).toEqual(['NAME']);
   });
 
+  it('joins many tags in pieces in time that grows with the tags, not their square', () => {
+    const raw: Record<string, string> = {};
+    for (let i = 0; i < 8000; i++) { raw[`T${i}`] = 'a'; raw[`T${i}__2`] = 'b'; raw[`T${i}__PARTS`] = '2'; }
+    const t0 = performance.now();
+    const out = joinTagPieces(raw);
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(Object.keys(out)).toHaveLength(8000);
+    expect(out.T7999).toBe('ab');
+  });
+
   it('tells a value PowerPoint cut short', () => {
     expect(tagLooksCut('{"a":"' + 'x'.repeat(TAG_CUT - 6))).toBe(true);
     expect(tagLooksCut('<CDXML>' + 'x'.repeat(TAG_CUT - 7))).toBe(true);

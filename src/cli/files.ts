@@ -28,9 +28,10 @@ async function fileId(path: string): Promise<string | null> {
 /** The files a run reads, looked up once: each as the file on disk (so a hard link counts) and by its real path. */
 export interface Inputs { ids: Set<string>; paths: Set<string> }
 
-/** The files a run reads (see Inputs), with `more` added. */
+/** The files a run reads (see Inputs): `more`'s sets with these added (the same sets, returned), or new ones. */
 export async function inputsOf(files: readonly string[], more?: Inputs): Promise<Inputs> {
-  const ids = new Set(more?.ids), paths = new Set(more?.paths);
+  // (added to `more`, the run's, rather than copied for every file: copying made a run of many files take time in their number squared)
+  const ids = more?.ids ?? new Set<string>(), paths = more?.paths ?? new Set<string>();
   await Promise.all(files.map(async (f) => {
     const id = await fileId(f);
     if (id) ids.add(id);

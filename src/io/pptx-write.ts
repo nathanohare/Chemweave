@@ -202,6 +202,14 @@ export function tagPieces(name: string, value: string): [string, string][] {
  */
 export function joinTagPieces(raw: Record<string, string>, missing: (name: string) => void = () => {}): Record<string, string> {
   const out = { ...raw };
+  // each tag's numbered pieces (NAME__2, NAME__3…), found in one pass over the tags
+  const pieces = new Map<string, string[]>();
+  for (const k of Object.keys(raw)) {
+    const m = /^(.+)__(\d+)$/.exec(k);
+    if (!m) continue;
+    const list = pieces.get(m[1]);
+    if (list) list.push(k); else pieces.set(m[1], [k]);
+  }
   for (const key of Object.keys(raw)) {
     const name = key.endsWith('__PARTS') ? key.slice(0, -7) : null;
     if (!name || raw[name] === undefined) continue;
@@ -218,7 +226,7 @@ export function joinTagPieces(raw: Record<string, string>, missing: (name: strin
       delete out[`${name}__${i}`];
     }
     // (and no piece after a gap left behind as a tag of its own)
-    for (const k of Object.keys(out)) if (k.startsWith(`${name}__`) && /^\d+$/.test(k.slice(name.length + 2))) delete out[k];
+    for (const k of pieces.get(name) ?? []) delete out[k];
     out[name] = value;
   }
   return out;
