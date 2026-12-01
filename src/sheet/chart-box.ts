@@ -7,7 +7,7 @@
 import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels } from './chart';
 import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet } from './refs';
-import { renameSheetInFormula } from './formula';
+import { mapRefs } from './formula';
 import { cellHoldsContent } from './cell-holds';
 
 export interface ChartBox {
@@ -149,39 +149,67 @@ export function freshBox(b: ChartBox): ChartBox {
 /**
  * A box from a chart and the numbers and labels Word, PowerPoint or Excel cached beside its
  * references: each cached value is put back in its cell, so the chart reads the same data. A
- * chart naming several sheets has them all put on one.
+ * chart naming several sheets has them all put on one, each other sheet's cells to the right of
+ * the ones before (a column apart), with the chart's references moved to match.
  */
 export function boxFromCaches(chart: Chart, caches: { ref: string; values: string[] }[]): ChartBox {
+  const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  // each cache's sheet and block (a block written bottom to top, or right to left, the right way round)
+  const blocks: { sheet: string; r1: number; c1: number; r2: number; c2: number; values: string[] }[] = [];
+  for (const { ref, values } of caches) {
+    const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
+    if (!m) continue;
+    const ca = col(m[3]), ra = Number(m[4]) - 1;
+    const cb = m[5] ? col(m[5]) : ca, rb = m[6] ? Number(m[6]) - 1 : ra;
+    const r1 = Math.min(ra, rb), r2 = Math.max(ra, rb), c1 = Math.min(ca, cb), c2 = Math.max(ca, cb);
+    // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
+    if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) continue;
+    blocks.push({ sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2, values });
+  }
+  // where each sheet's cells go: the first sheet's where they are, each other's to the right of those before
+  const sheetName = blocks[0]?.sheet;
+  const shift = new Map<string, number>();
+  let free = 0;
+  for (const b of blocks) {
+    const key = b.sheet.toLowerCase();
+    if (shift.has(key)) continue;
+    const mine = blocks.filter((x) => x.sheet.toLowerCase() === key);
+    const left = Math.min(...mine.map((x) => x.c1)), right = Math.max(...mine.map((x) => x.c2));
+    const by = shift.size ? Math.max(0, free - left) : 0;
+    if (right + by >= MAX_COLS) { shift.set(key, NaN); continue; }
+    shift.set(key, by);
+    free = right + by + 2;
+  }
   const cells: string[][] = [];
-  let sheetName: string | undefined;
   const put = (r: number, c: number, t: string) => {
     while (cells.length <= r) cells.push([]);
     const row = cells[r];
     while (row.length <= c) row.push('');
     if (!row[c]) row[c] = t;
   };
-  const others = new Set<string>();
-  for (const { ref, values } of caches) {
-    const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
-    if (!m) continue;
-    const name = (m[1] ?? m[2]).replace(/''/g, "'");
-    if (sheetName === undefined) sheetName = name;
-    else if (name !== sheetName) others.add(name);
-    const col = (s: string) => [...s.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-    const c1 = col(m[3]), r1 = Number(m[4]) - 1;
-    const c2 = m[5] ? col(m[5]) : c1, r2 = m[6] ? Number(m[6]) - 1 : r1;
-    // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
-    if (r1 < 0 || c1 < 0 || r2 < r1 || c2 < c1 || r2 >= MAX_ROWS || c2 >= MAX_COLS) continue;
-    const down = c1 === c2;
-    values.forEach((v, k) => {
-      const r = down ? r1 + k : r1, c = down ? c1 : c1 + k;
-      if (r <= r2 && c <= c2) put(r, c, v);
+  for (const b of blocks) {
+    const by = shift.get(b.sheet.toLowerCase())!;
+    if (Number.isNaN(by)) continue;
+    const rows = b.r2 - b.r1 + 1, cols = b.c2 - b.c1 + 1;
+    b.values.forEach((v, k) => {
+      // down a column, across a row, or a block: row by row when it holds a value for each cell, else
+      // (a category of several levels) down its last column, or across its last row
+      let r: number, c: number;
+      if (cols === 1) { r = b.r1 + k; c = b.c1; } else if (rows === 1) { r = b.r1; c = b.c1 + k; } else if (b.values.length >= rows * cols) { r = b.r1 + Math.floor(k / cols); c = b.c1 + (k % cols); } else if (b.values.length === rows) { r = b.r1 + k; c = b.c2; } else { r = b.r2; c = b.c1 + k; }
+      if (r <= b.r2 && c <= b.c2) put(r, c + by, v);
     });
   }
   for (const row of cells) for (let i = 0; i < row.length; i++) row[i] ??= '';
   const name = sheetName ?? 'Sheet1';
   let c = chart;
-  for (const o of others) c = mapChartRefs(c, (f) => renameSheetInFormula(f, o, name));
+  if (shift.size > 1) {
+    c = mapChartRefs(c, (f) => mapRefs(f, (r) => {
+      const by = r.sheet !== undefined ? shift.get(r.sheet.toLowerCase()) : undefined;
+      if (by === undefined || r.sheet!.toLowerCase() === name.toLowerCase()) return r;
+      if (Number.isNaN(by)) return { ...r, broken: true };
+      return { ...r, sheet: name, a: { ...r.a, col: r.a.col + by }, ...(r.b ? { b: { ...r.b, col: r.b.col + by } } : {}) };
+    }));
+  }
   return { chart: { ...c, at: { row: 0, col: 0, dx: 0, dy: 0 } }, cells, ...(name !== 'Sheet1' ? { sheet: name } : {}) };
 }
 

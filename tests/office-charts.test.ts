@@ -85,6 +85,28 @@ describe('a chart with its own data', () => {
     expect(back.cells[2]).toEqual(['Pd₂(dba)₃', '85', '71']);
     expect(sameBoxData(back, b)).toBe(true);
   });
+
+  it('keeps the numbers of a chart that names several sheets apart (coordinators #379)', () => {
+    const b = newChartBox('line');
+    const chart = { ...b.chart, series: [
+      { ...b.chart.series[0], name: undefined, x: '=Sheet1!$A$2:$A$4', y: '=Sheet1!$B$2:$B$4' },
+      { ...b.chart.series[0], name: undefined, x: '=Sheet1!$A$2:$A$4', y: "='Run 2'!$B$2:$B$4" },
+    ] };
+    const back = boxFromCaches(chart, [
+      { ref: 'Sheet1!$A$2:$A$4', values: ['a', 'b', 'c'] },
+      { ref: 'Sheet1!$B$2:$B$4', values: ['1', '2', '3'] },
+      { ref: "'Run 2'!$B$2:$B$4", values: ['7', '8', '9'] },
+    ]);
+    expect(boxData(back).map((d) => d.ys)).toEqual([[1, 2, 3], [7, 8, 9]]);
+  });
+
+  it('puts back a block written bottom to top, and every cell of a block', () => {
+    const b = newChartBox('line');
+    const chart = { ...b.chart, series: [{ ...b.chart.series[0], name: undefined, x: undefined, y: '=Sheet1!$B$2:$B$4' }] };
+    const back = boxFromCaches(chart, [{ ref: 'Sheet1!$B$4:$B$2', values: ['1', '2', '3'] }, { ref: 'Sheet1!$D$1:$E$2', values: ['p', 'q', 'r', 's'] }]);
+    expect(boxData(back)[0].ys).toEqual([1, 2, 3]);
+    expect(back.cells.slice(0, 2).map((r) => r.slice(3))).toEqual([['p', 'q'], ['r', 's']]);
+  });
 });
 
 describe('charts in Word files', () => {
