@@ -30,7 +30,6 @@ import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { labelSpec, layoutLabel } from '../src/chem/labels';
-import { radicalDotSpots } from '../src/render/radical-dots';
 import { recordPicture } from '../src/render/picture';
 import { descriptorSig, stereoSig } from '../src/editor/attached';
 import { stepRing, viewRingOf } from '../src/chem/ring-views';
@@ -48,6 +47,14 @@ import { plainMeasure } from '../src/chem/reaction';
 import type { Attachment } from '../src/model';
 import { writeMark } from '../src/chem/label-marks';
 import { writeCdxml } from '../src/io/cdxml-write';
+
+// Loaded in beforeAll, so that on the code before this file's fixes (where the module does not
+// exist yet) only the radical-dot tests fail and the rest of the file still runs.
+let radicalDotSpots: typeof import('../src/render/radical-dots').radicalDotSpots;
+beforeAll(async () => {
+  const load = Object.values(import.meta.glob<typeof import('../src/render/radical-dots')>('../src/render/radical-dots.ts'))[0];
+  if (load) ({ radicalDotSpots } = await load());
+});
 
 window.requestAnimationFrame = () => 0;
 
