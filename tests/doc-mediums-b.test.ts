@@ -9,7 +9,8 @@ import { newDocument, objectRun, type DocText } from '../src/document/document';
 import { DocLayouter, mathsIn } from '../src/document/doc-layout';
 import { countChanges, decide, decideEverywhere, revText, setTrackFormatting } from '../src/document/revisions';
 import { compareDocuments } from '../src/document/compare';
-import { tocEntries } from '../src/document/toc';
+import { tocEntries, tofEntries } from '../src/document/toc';
+import { allowedEdit } from '../src/document/protect';
 import { editParas } from '../src/text/paragraphs';
 import { TextEditing } from '../src/text/editing';
 import { placeAt, type TextLayout } from '../src/text/layout';
@@ -70,6 +71,21 @@ describe('Track Changes on Change Case, Clear Formatting and Format Painter', ()
     expect(plain(decide(ed.t as DocText, true).runs)).toBe('KEEP ');
     expect(plain(decide(ed.t as DocText, false).runs)).toBe('keep gone');
   });
+  it('Change Case on a long selection is quick (one walk over the text)', () => {
+    const words = Array.from({ length: 5000 }, (_, i) => `word${i}`).join(' ');
+    const ed = tracked([{ text: words }]);
+    ed.select(0, words.length);
+    const t0 = performance.now();
+    ed.changeCase('upper');
+    expect(performance.now() - t0).toBeLessThan(2000);
+    expect(plain(decide(ed.t as DocText, true).runs)).toBe(words.toUpperCase());
+  });
+  it('Change Case on a tracked insertion just changes its case', () => {
+    const ed = tracked([{ text: 'old ' }, { text: 'new', rev: ins }]);
+    ed.select(4, 7);
+    ed.changeCase('upper');
+    expect(ed.t.runs.map((r) => [r.text, !!r.rev])).toEqual([['old ', false], ['NEW', true]]);
+  });
   it('Clear Formatting and Format Painter are formatting changes', () => {
     setTrackFormatting(true);
     try {
@@ -103,7 +119,24 @@ describe('equations in footnotes and headers', () => {
   });
 });
 
+describe('protection for tracked changes', () => {
+  it('refuses deleting another reviewer\'s insertion, and allows typing', () => {
+    const other = revText({ kind: 'ins', author: 'Another', date: who.date });
+    const before: DocText = { ...newDocument(), runs: [{ text: 'abc ' }, { text: 'XYZ', rev: other }], paras: [{}], track: true, protect: { edit: 'trackedChanges' } };
+    expect(allowedEdit(before, { ...before, runs: [{ text: 'abc ' }] })).toBe(false);
+    expect(allowedEdit(before, { ...before, runs: [{ text: 'abc ' }, { text: 'XYZ', rev: other }, { text: '!', rev: revText({ kind: 'ins', author: 'Author', date: who.date }) }] })).toBe(true);
+  });
+});
+
 describe('Compare and cross-references', () => {
+  it('points a copied cross-reference at a caption inside a matched table', () => {
+    const d = newDocument();
+    const table = (seq: number) => ({ kind: 'table' as const, table: { cols: [80], rows: [[{ runs: [{ text: 'Table ' }, objectRun(seq, {})] }]], head: 0, lines: 'grid' as const } });
+    const original: DocText = { ...d, runs: [{ text: 'Old words see ' }, objectRun(5, {}), { text: '.\n' }, objectRun(7, {})], paras: [{}, {}], objects: { 5: { kind: 'ref', target: 6 }, 6: { kind: 'seq', name: 'Table' }, 7: table(6) } };
+    const revised: DocText = { ...d, runs: [{ text: 'New text.\n' }, objectRun(2, {})], paras: [{}, {}], objects: { 1: { kind: 'seq', name: 'Table' }, 2: table(1) } };
+    const { doc } = compareDocuments(original, revised, { ...who });
+    expect(Object.values(doc.objects).filter((o) => o.kind === 'ref')).toEqual([{ kind: 'ref', target: 1 }]);
+  });
   it('points a copied cross-reference at the caption it matched', () => {
     const d = newDocument();
     const original: DocText = { ...d, runs: [{ text: 'Old words see ' }, objectRun(5, {}), { text: '.\nFigure ' }, objectRun(6, {}), { text: '. Caption' }], paras: [{}, {}], objects: { 5: { kind: 'ref', target: 6 }, 6: { kind: 'seq', name: 'Figure' } } };
@@ -122,17 +155,27 @@ describe('pasting paragraphs at a section\'s first paragraph', () => {
     expect(out[1].section).toEqual(sec);
     expect(out[1].align).toBe('center');
   });
+  it('keeps a page break before the paragraph', () => {
+    const out = editParas([{}, { pageBreak: true }], 'One\nTwo', 4, 4, 'A\nB\n', [{ align: 'center' }, {}, {}]);
+    expect(out[1].pageBreak).toBe(true);
+  });
 });
 
 describe('Raise Charge Digits', () => {
-  // IUPAC Red Book 2005, IR-3.4 and IR-4.4.2.2; C78+ is the fullerene cation (C78, charge 1)
+  // IUPAC Red Book 2005, IR-3.4 and IR-4.4.2.2 (charge after the formula, count of 1 not written).
+  // C78+ is the fullerene cation C₇₈⁺ (Reed and Bolskar, Chem. Rev. 2000, 100, 1075); acetylide
+  // is C₂²⁻, mercury(I) Hg₂²⁺ and peroxide O₂²⁻ (Greenwood and Earnshaw, Chemistry of the
+  // Elements, 2nd ed., 1997); Bi₉⁵⁺ is a known bismuth cluster cation (ibid., ch. 13).
   it('leaves C78+ as typed rather than raising 8+', () => {
     expect(chargeDigitEdits('C78+', () => false)).toEqual([]);
     expect(chargeNote.text).toContain('C78+');
+    expect(chargeDigitEdits('C84+', () => false)).toEqual([]);
   });
-  it('still raises Hg2 2+ and O2 2-', () => {
+  it('still raises C2 2-, Hg2 2+, O2 2- and Bi9 5+', () => {
+    expect(chargeDigitEdits('C22-', () => false).map((e) => e.start)).toEqual([2, 3]);
     expect(chargeDigitEdits('Hg22+', () => false).map((e) => e.start)).toEqual([3, 4]);
     expect(chargeDigitEdits('O22-', () => false).map((e) => e.start)).toEqual([2, 3]);
+    expect(chargeDigitEdits('Bi95+', () => false).map((e) => e.start)).toEqual([3, 4]);
   });
 });
 
@@ -140,6 +183,10 @@ describe('table of contents', () => {
   it('leaves out heading text marked deleted', () => {
     const t: DocText = { ...newDocument(), runs: [{ text: 'Old', rev: del }, { text: 'New', rev: ins }, { text: ' Results' }], paras: [{ style: 'Heading1' }] };
     expect(tocEntries(t).map((e) => e.text)).toEqual(['New Results']);
+  });
+  it('and so does the table of figures', () => {
+    const t: DocText = { ...newDocument(), runs: [{ text: 'Figure ' }, objectRun(1, {}), { text: '. ' }, { text: 'Crude', rev: del }, { text: 'Pure product' }], paras: [{}], objects: { 1: { kind: 'seq', name: 'Figure' } } };
+    expect(tofEntries(t, 'Figure').map((e) => e.text)).toEqual(['Figure 1. Pure product']);
   });
 });
 
@@ -206,8 +253,21 @@ describe('Document mode', () => {
     const { e } = clipEvent('paste', { 'text/html': two });
     await dm.paste(e as ClipboardEvent);
     expect(Object.values(f.t.objects).filter((o) => o.kind === 'table')).toHaveLength(2);
+    // (one after the other, where the paste went)
+    expect(f.t.runs.filter((r) => r.obj !== undefined).length).toBe(2);
     f.ed.undo();
     expect(f.t.runs.some((r) => r.obj !== undefined)).toBe(false);
+  }, 60000);
+
+  it('puts the second table right after the first, not after the next paragraph', async () => {
+    const { docMode } = await import('./doc-mode-harness');
+    const { dm, f } = await docMode({ runs: [{ text: 'AAA\nBBB' }], paras: [{}, {}] });
+    withClipboard(dm, async () => ({}));
+    f.ed.setCaret(1);
+    const two = '<table><tr><td>a</td><td>b</td></tr></table><table><tr><td>c</td><td>d</td></tr></table>';
+    await dm.paste(clipEvent('paste', { 'text/html': two }).e as ClipboardEvent);
+    const text = f.ed.text;
+    expect(text.indexOf('BBB')).toBeGreaterThan(text.lastIndexOf('\uFFFC'));
   }, 60000);
 
   it('drops a paste whose clipboard read finished after another document was shown', async () => {

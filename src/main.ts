@@ -98,7 +98,7 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
-import { copyDrawing, notCopied, copyImage, lastCopyStamp, ownCopyStamp, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedPicture, packFormats } from './io/clipboard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
@@ -9813,7 +9813,7 @@ async function writeCells(own: string, text: string, html: string): Promise<void
 
 /** CDXML text on the clipboard as a drawing, or null when it can't be read (then it is pasted as text: review F329). */
 function cdxmlOnClipboard(text: string): Doc | null {
-  try { return readCdxml(text).doc; } catch { return null; }
+  try { return markIfLastCopy(text, readCdxml(text).doc); } catch { return null; }
 }
 
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */

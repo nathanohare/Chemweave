@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
 import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
-import { parseRev, trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
+import { parseRev, revText, trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
 import { linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
 import { paintParas, paintRange, paintRuns, paraLook, picksParagraph, runLook, type TextLook } from '../format-painter';
 
@@ -485,36 +485,45 @@ export class TextEditing {
     if (after === before) return;
     const who = this.track?.();
     if (!who) { this.commit('case', { ...this.t, runs }, this.anchor, this.focus); return; }
-    // tracked, as Word tracks it: each run of letters that changed is marked deleted and its new
-    // case inserted after it; text already marked deleted is left as it is
-    const deleted = new Uint8Array(before.length);
-    let at = 0;
+    // tracked: each stretch of letters that changed is marked deleted, with its new case inserted
+    // after it, in one walk over the text (a long selection stays quick); text already marked
+    // deleted, and objects, are left as they are, and text that is itself a tracked insertion
+    // just takes the new case
+    const same = after.length === before.length;
+    const delRev = revText({ kind: 'del', ...who }), insRev = revText({ kind: 'ins', ...who });
+    const out: TextRun[] = [];
+    let at = 0, grow = 0, changed = false;
     for (const r of this.t.runs) {
-      if (r.rev && parseRev(r.rev)?.kind === 'del') deleted.fill(1, at, at + r.text.length);
-      at += r.text.length;
-    }
-    const spans: [number, number, number][] = [];
-    if (after.length === before.length) {
-      for (let i = a; i < b;) {
-        if (before[i] === after[i] || deleted[i]) { i++; continue; }
-        let j = i;
-        while (j < b && before[j] !== after[j] && !deleted[j]) j++;
-        spans.push([i, j, j]);
-        i = j;
+      const len = r.text.length;
+      const x = Math.max(a, at), y = Math.min(b, at + len);
+      const rev = r.rev ? parseRev(r.rev) : null;
+      if (y <= x || r.obj !== undefined || rev?.kind === 'del') { out.push(r); at += len; continue; }
+      if (x > at) out.push({ ...r, text: r.text.slice(0, x - at) });
+      const old = r.text.slice(x - at, y - at);
+      // (a change of case that changes the length, ß to SS: the run's part on its own)
+      const now = same ? after.slice(x, y) : rt.plainText(rt.changeCase([{ ...r, text: old }], 0, old.length, mode));
+      if (now !== old) changed = true;
+      if (rev?.kind === 'ins') { out.push({ ...r, text: now }); grow += now.length - old.length; }
+      else if (!same) {
+        if (now === old) out.push({ ...r, text: old });
+        else { out.push({ ...r, text: old, rev: delRev }, { ...r, text: now, rev: insRev }); grow += now.length; }
+      } else {
+        for (let i = 0; i < old.length;) {
+          let j = i;
+          const differs = old[i] !== now[i];
+          while (j < old.length && (old[j] !== now[j]) === differs) j++;
+          if (differs) { out.push({ ...r, text: old.slice(i, j), rev: delRev }, { ...r, text: now.slice(i, j), rev: insRev }); grow += j - i; }
+          else out.push({ ...r, text: old.slice(i, j) });
+          i = j;
+        }
       }
-    } else spans.push([a, b, b + after.length - before.length]);
-    if (!spans.length) return;
-    let t: RichText = this.t;
-    let grow = 0;
-    for (let k = spans.length - 1; k >= 0; k--) {
-      const [s, e, e2] = spans[k];
-      const n = rt.plainText(t.runs).length;
-      t = trackedReplace(t, s, e, rt.sliceRuns(runs, s, e2), undefined, who).t;
-      grow += rt.plainText(t.runs).length - n;
+      if (at + len > y) out.push({ ...r, text: r.text.slice(y - at) });
+      at += len;
     }
+    if (!changed) return;
     // the selection still covers the words, now with their old case before the new
     const moved = (x: number) => (x >= b ? x + grow : x);
-    this.commit('case', t, moved(this.anchor), moved(this.focus));
+    this.commit('case', { ...this.t, runs: rt.normalizeRuns(out) }, moved(this.anchor), moved(this.focus));
   }
 
   /** Clear Formatting: the selection back to plain text (or what is typed next, with nothing selected). */

@@ -19,6 +19,8 @@ export interface DocPanelHost {
   file(): DocFile | null;
   run(cmd: string): boolean;
   focus(): void;
+  /** Make a change while a header or footer may be typed in: it is finished first (so it doesn't put back what was there when typing began), then typing goes on there. */
+  hfChange?(change: () => void): void;
   editFigure(id: number): void;
   /** The figure or picture picked on its own. */
   picked(): number | null;
@@ -168,7 +170,9 @@ export class DocPanel {
   private change(kind: string, f: (t: DocText) => DocText): void {
     const file = this.host.file();
     if (!file) return;
-    file.ed.update(f(file.t), kind);
+    const run = () => file.ed.update(f(file.t), kind);
+    if (file.box?.hf && this.host.hfChange) this.host.hfChange(run);
+    else run();
   }
 
   private buildFigure(): void {
@@ -362,15 +366,21 @@ export class DocPanel {
   /** The section the caret is in (sections have their own page setup, header and footer). */
   private section(t: DocText, secs = sectionsOf(t)): Section {
     const f = this.host.file();
-    // typing into a header or footer: its section (the body's caret may be in another)
+    // typing into a header or footer: the section of the page it is on (the body's caret may be in
+    // another; a header kept from the section before, Link to Previous, belongs to that one, but
+    // the page's own paper and margins are this section's)
     const hf = f?.box?.hf;
-    if (hf) return secs[hf.section] ?? secs[0];
+    if (hf) return secs[f!.layout().pages[hf.page]?.section ?? hf.section] ?? secs[0];
     return sectionAt(secs, f ? paraAt(f.ed.text, f.ed.focus) : 0);
   }
 
   /** Change the section the caret is in (or, for the page setup, every section when Apply to says so). */
   private changeSec(kind: string, patch: (s: Section) => SectionPatch, all = false): void {
-    this.change(kind, (t) => (all ? changeAllSections(t, patch) : changeSection(t, this.section(t).index, patch(this.section(t)))));
+    // (the section worked out now: a header being typed in is finished before the change)
+    const file = this.host.file();
+    if (!file) return;
+    const index = this.section(file.t).index;
+    this.change(kind, (t) => (all ? changeAllSections(t, patch) : changeSection(t, index, patch(sectionsOf(t)[index] ?? this.section(t)))));
   }
 
   /** Notes saying which section the page setup and the header and footer are for (when there are several). */

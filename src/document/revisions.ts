@@ -451,3 +451,24 @@ export function showChanges(runs: TextRun[], view: ReviewView = ALL_MARKUP, colo
 
 /** Every reviewer with changes in the runs, in the order they first appear. */
 export const reviewers = (runs: TextRun[]): string[] => [...authorColours(runs).keys()];
+
+/**
+ * The text as a markup view shows it (for copying it to other programs): what the view hides
+ * taken out, and the paragraphs a hidden paragraph mark joins taking the first one's style, as
+ * cutting that text would.
+ */
+export function shownOnly<T extends Revisable>(t: T, view: ReviewView): T {
+  if (!t.runs.some((r) => r.rev)) return t;
+  const text = rt.plainText(t.runs);
+  const out: TextRun[] = [];
+  const gone: [number, number][] = [];
+  let at = 0;
+  for (const r of t.runs) {
+    const len = r.text.length;
+    if (r.rev && goneInView(r, view)) gone.push([at, at + len]);
+    else out.push(r);
+    at += len;
+  }
+  if (!gone.length) return t;
+  return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(fitParas(t.paras, paraCount(text)), text, gone) };
+}

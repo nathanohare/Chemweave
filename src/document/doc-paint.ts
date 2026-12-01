@@ -370,9 +370,9 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       if (obj?.kind === 'note') {
         const n = lay.notes.get(o.id);
         if (n) {
-        drawLayout(c, n.lay, 0, 0);
-        for (const q of mathsIn(n.lay, lay.maths)) drawMath(c, q.m, q.x, q.y, q.m.family, q.m.color);
-      }
+          drawLayout(c, n.lay, 0, 0);
+          for (const q of mathsIn(n.lay, lay.maths)) drawMath(c, q.m, q.x, q.y, q.m.family, q.m.color);
+        }
         return;
       }
       const look = lookOf(obj);

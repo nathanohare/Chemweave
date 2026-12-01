@@ -155,6 +155,8 @@ export function tofEntries(t: DocText, name: string, shown: Map<number, string> 
   const runs = splitParagraphs(t.runs);
   const out: TocEntry[] = [];
   runs.forEach((pr, p) => {
+    // (text marked deleted left out, as for the contents: the caption as it will read)
+    pr = pr.filter((r) => parseRev(r.rev)?.kind !== 'del');
     const seq = pr.find((r) => {
       const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
       return o?.kind === 'seq' && o.name !== COMPOUND && (!name || o.name === name);

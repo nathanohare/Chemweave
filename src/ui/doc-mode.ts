@@ -48,7 +48,7 @@ import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, proofedPlace, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -418,6 +418,7 @@ export class DocumentMode {
       file: () => this.file,
       run: (cmd) => this.run(cmd),
       focus: () => this.focus(),
+      hfChange: (change) => this.hfChange(change),
       editFigure: (id) => this.editFigure(id),
       picked: () => this.pickedObject() ?? (this.file?.box && !this.file.box.cell ? this.file.box.id : null),
       setScale: (id, k) => this.setScale(id, k),
@@ -2203,7 +2204,8 @@ export class DocumentMode {
       // text from a text box: as text only
       const ed = f.box.ed;
       if (ed.collapsed) return;
-      const sel = ed.selected();
+      // (as the markup view shows it, like the document's own text below)
+      const sel = shownOnly(ed.selected(), f.review);
       e.clipboardData.setData('text/plain', richToPlain(sel));
       e.clipboardData.setData('text/html', richToHtml(sel, { defaultSize: 11 }));
       if (cut) ed.replaceSelection([], undefined, 'cut');
@@ -2230,7 +2232,7 @@ export class DocumentMode {
           const stamp = this.host.lastCopyStamp?.() ?? 0;
           if (stamp) this.clipFigure = { stamp, clip };
           this.host.flash(m);
-        });
+        }, (err) => this.host.flash('Could not copy: ' + String(err) + (cut ? ' Undo puts the figure back.' : '')));
         if (cut) ed.replaceSelection([], undefined, 'cut');
         return;
       }
@@ -2243,11 +2245,10 @@ export class DocumentMode {
     const shown = fieldTexts(f.t);
     // what other programs get is the text as it reads here: text marked deleted that the markup view hides is left out
     const view = f.review;
-    const seen = (runs: TextRun[]) => (runs.some((r) => r.rev) ? runs.filter((r) => !goneInView(r, view)) : runs);
-    // fields (compound numbers, citations, cross-references) as the text they show
+    const seen = (runs: TextRun[]) => shownOnly({ runs, paras: [] }, view).runs;
     // a table on its own goes as cells (tab-separated and an HTML table), for a sheet, a slide, Excel and Word
-    // (a table's cells without the structures in them, which other programs get no text for)
-    // (a table's cells without the structures in them, which other programs get no text for; fields in them show their text)
+    // (a table's cells without the structures in them, which other programs get no text for; fields
+    // in them, compound numbers, citations, cross-references, as the text they show)
     const asText = (r: TextRun): TextRun | null => (r.obj === undefined ? r : shown.has(r.obj) ? { ...r, obj: undefined, text: shown.get(r.obj)! } : null);
     const tableOf = (id: number | undefined) => {
       const o = id === undefined ? undefined : f.t.objects[id];
@@ -2257,8 +2258,8 @@ export class DocumentMode {
     const table = lone ? tableOf(sel.runs[0].obj) : null;
     // fields show their text in other programs; figures are left out of plain text
     // (the paragraphs' styles fitted to what is left)
-    const visible = seen(sel.runs);
-    const visParas = visible === sel.runs ? sel.paras : fitParas(sel.paras, paraCount(rt.plainText(visible)));
+    const vis = shownOnly(sel, view);
+    const visible = vis.runs, visParas = vis.paras;
     const plainRuns = visible.map((r) => (r.obj !== undefined ? { ...r, obj: undefined, text: shown.get(r.obj) ?? '' } : r));
     const plain = table ? tableTsv(table) : richToPlain({ runs: plainRuns, paras: visParas });
     e.clipboardData.setData('text/plain', plain);
@@ -2349,11 +2350,19 @@ export class DocumentMode {
     const grids = plain || f.box ? null : h ? (onlyTable(h) ? tablesIn(h).map((x) => pastedTable(x, null)) : null) : [tsvTable(text0 || got.text || '')];
     if (grids?.length && grids.every((g) => g)) {
       const N = styleOf(f.t, {});
+      const room = f.layout().textW;
+      let last = -1;
       grids.forEach((cells, i) => {
         const t0 = tableFromCells(cells!, this.host.measure, N.size, { head: 0 });
         // as wide as its text needs, up to the width of the text
-        const room = f.layout().textW, wide = t0.cols.reduce((a, b) => a + b, 0);
+        const wide = t0.cols.reduce((a, b) => a + b, 0);
         const k = wide > room ? room / wide : 1;
+        // each table after the one before it, in an empty paragraph of its own
+        if (last >= 0) {
+          const at = objectOffsets(f.t.runs).get(last);
+          if (at !== undefined) { f.ed.replace(at + 1, at + 1, [{ ...f.ed.typingStyle(), text: '\n' }], undefined, null); f.ed.setCaret(at + 2, false); }
+        }
+        last = nextObjectId(f.t);
         this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false);
       });
       return;
@@ -3521,8 +3530,10 @@ export class DocumentMode {
   insertDrawing(contents: Contents): void {
     if (!this.file) return;
     this.insertObject({ kind: 'drawing', contents }, 'Insert structure');
-    // (in a table cell or header being typed in, its caret: the figure is selected there, and typing would replace it)
-    const ed = this.file.textEd;
+    // (in a table cell or header being typed in, its caret, as insertObject put the figure there;
+    // a text box's or note's figure goes in the body: the body's caret)
+    const f = this.file;
+    const ed = f.box && (f.box.cell || f.box.hf) ? f.box.ed : f.ed;
     ed.setCaret(ed.end, false);
     this.focus();
   }
@@ -5920,7 +5931,6 @@ export class DocumentMode {
   /** Accept or reject the changes in the selection, or the one at the caret, then go to the next. */
   private decideChange(accept: boolean): void {
     const f = this.file!;
-    if (this.decisionsLocked()) return;
     // in a text box or table cell being typed in, its own changes
     const ed = f.textEd;
     const all = changesIn(ed.t.runs);
@@ -5931,6 +5941,7 @@ export class DocumentMode {
       start = c.start; end = c.end;
     }
     if (!all.some((x) => x.start < end && x.end > start)) { this.goToChange(true); return; }
+    if (this.decisionsLocked()) return;
     // the caret stays where the change was; what follows moved up by what was taken away
     ed.update(decide(ed.t, accept, start, end), accept ? 'Accept Change' : 'Reject Change', start, start);
     this.goToChange(true, start);
@@ -5964,7 +5975,7 @@ export class DocumentMode {
     const f = this.file!;
     const ed = f.textEd;
     const all = changesIn(ed.t.runs);
-    if (!all.length) { this.host.flash(f.box ? 'There are no tracked changes here. Click outside to see the rest of the document.' : countChanges(f.t) ? 'The other tracked changes are in text boxes or table cells: click into one to go through them.' : 'There are no tracked changes in this document.'); return; }
+    if (!all.length) { this.host.flash(f.box ? 'There are no tracked changes here. Click outside to see the rest of the document.' : countChanges(f.t) ? 'The other tracked changes are in text boxes, table cells, notes, headers or footers: click into one to go through them.' : 'There are no tracked changes in this document.'); return; }
     const at = from ?? (forward ? ed.end : ed.start);
     const c = forward ? all.find((x) => x.start >= at) ?? all[0] : [...all].reverse().find((x) => x.end <= at) ?? all[all.length - 1];
     ed.select(c.start, c.end);

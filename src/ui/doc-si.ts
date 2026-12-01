@@ -89,11 +89,28 @@ export class DocSiUI {
         if (!this.told.has(f)) { this.told.add(f); this.host.flash(`This document links to the SI project at ${short(link.path, 60)}. It is read when you ask: References ▸ Update from SI.`, 8000); }
         return null;
       }
-      allowSiRead(link.path);
+      if (!await this.mayRead(link)) return null;
     }
     if (fresh) await si.reread?.(link).catch(() => {});
     const view = await si.view(link);
     return view ? { link, view } : null;
+  }
+
+  /**
+   * The first read of an SI project a document brought with it: asked, with where it is (the
+   * document names the place, which could be anywhere: another computer's share too). True when
+   * it may be read.
+   */
+  async mayRead(link: SiLink): Promise<boolean> {
+    const si = this.host.si();
+    if (!si) return false;
+    if (siReadAllowed(link, si)) return true;
+    const pick = await askChoice('Read Linked SI', `This document links to the SI project at\n\n${link.path}\n\nRead it? Read SI projects only from places you trust.`,
+      [{ value: 'yes', label: 'Read SI', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
+    this.host.focus();
+    if (pick !== 'yes') return false;
+    allowSiRead(link.path);
+    return true;
   }
 
   /** References ▸ Linked SI: link to an open SI project or another one, open it, bring fields up to date, or unlink. */
@@ -353,6 +370,8 @@ export class DocSiUI {
     const link = f?.t.siLink;
     if (!f || !o) return;
     if (!si || !link) { this.host.flash('This document isn’t linked to its SI project (References ▸ Linked SI).'); return; }
+    // (a link the document brought: asked first, with where it is)
+    if (!siReadAllowed(link, si)) { void this.mayRead(link).then((ok) => { if (ok && this.f === f) this.follow(id); }); return; }
     const num = o.kind !== 'si' ? numberKey(f.t, id) : null;
     if (num) si.openCompound(link, num.key);
     else if (o.kind === 'si' && o.what === 'id') si.openCompound(link, o.key);

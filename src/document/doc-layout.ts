@@ -633,7 +633,9 @@ export class DocLayouter {
     const N = t.styles.Normal ?? styleOf(t, {});
     const objKey = (x: number) => {
       const f = fields.get(x), s = sizes.get(x);
-      return f !== undefined ? `=${f}` : s ? `${s.w.toFixed(3)}x${s.h.toFixed(3)}/${extentOf(x).join(',')}` : '?';
+      // (an equation sits on the baseline by its own split above and below it)
+      const m = maths.get(x);
+      return f !== undefined ? `=${f}` : s ? `${s.w.toFixed(3)}x${s.h.toFixed(3)}/${extentOf(x).join(',')}${m ? `/${m.descent.toFixed(3)}` : ''}` : '?';
     };
     this.cellCtx = { N, inline, objKey, t };
     const tableOf = (id: number): TableBox | null => {
@@ -1527,7 +1529,6 @@ export function boxTextTop(o: { geo?: string }, at: { y: number; h: number }, bl
   return top - bl.box.y1;
 }
 
-/** A text layout moved across and down (a text box's text, onto its page). */
 /** The equations in a laid-out text (a footnote's): each with where its baseline starts, for drawing it there. */
 export function mathsIn(lay: TextLayout, maths: Map<number, PlacedMath>): { m: PlacedMath; x: number; y: number }[] {
   const out: { m: PlacedMath; x: number; y: number }[] = [];
@@ -1538,6 +1539,7 @@ export function mathsIn(lay: TextLayout, maths: Map<number, PlacedMath>): { m: P
   return out;
 }
 
+/** A text layout moved across and down (a text box's text, onto its page). */
 export function movedLayout(lay: TextLayout, dx: number, dy: number): TextLayout {
   const b = lay.box;
   return { ...lay, lines: lay.lines.map((l) => shiftLine(l, dx, dy, 0, l.para)), box: { x1: b.x1 + dx, y1: b.y1 + dy, x2: b.x2 + dx, y2: b.y2 + dy } };

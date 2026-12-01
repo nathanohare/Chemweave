@@ -263,7 +263,17 @@ class Builder {
   /** Cells of the two documents that matched: an object of the other's that matched stands for the base's one. */
   pair(a: Cell, b: Cell): void {
     const [o, base] = a.doc === this.baseDoc ? [b, a] : [a, b];
-    if (o.run.obj !== undefined && base.run.obj !== undefined) this.matched.set(o.run.obj, base.run.obj);
+    if (o.run.obj !== undefined && base.run.obj !== undefined) this.pairIds(o.run.obj, base.run.obj);
+  }
+
+  /** The other's object `oid` matched the base's `bid`, and so did what each holds, in order (a caption in a matched table or text box). */
+  private pairIds(oid: number, bid: number): void {
+    if (this.matched.has(oid)) return;
+    this.matched.set(oid, bid);
+    const a = this.other.objects[oid], b = this.objects[bid];
+    if (!a || !b) return;
+    const ia = innerObjects(a), ib = innerObjects(b);
+    if (ia.length === ib.length) ia.forEach((x, i) => this.pairIds(x, ib[i]));
   }
 
   /** The other document's object `id` as one of the result's (with what it holds). */
@@ -374,6 +384,8 @@ export function combineDocuments(original: DocText, revised: DocText, opts: Comp
   const gaps = (go: Cell[] | null, gr: Cell[] | null) => {
     for (const c of go ?? []) out.push(c, null);
     if (gr && (!go || gapText(gr, keys) !== gapText(go, keys))) for (const c of gr) out.push(c, null);
+    // (the same inserted by both: the revised copy's objects are the original's)
+    else if (gr && go) go.forEach((c, i) => { if (gr[i]) out.pair(c, gr[i]); });
   };
   let i = 0, j = 0;
   for (const op of ops) {
