@@ -7,7 +7,6 @@ Fixed: NMR: pointing at or clicking a multiplet in the plotted 1H spectrum highl
 Fixed: NMR: fluorine drawn as 18F no longer splits the 1H signals as if it were 19F.
 Fixed: Analysis panel: Joback estimates for formic anhydride count it as an ester and an aldehyde, not as two aldehydes and an ether.
 Fixed: NMR: on Balanced and Accurate quality, a branched molecule is simulated the same whatever order its atoms were drawn in, also when its neighboring groups have the same coupling but different numbers of protons.
-Fixed: NMR: when a molecule has more fluorine couplings than Balanced simulates at once, the plot still puts each CH₂ proton with a predicted shift difference at its own shift, not both at their average.
 Fixed: NMR: pointing at or clicking a wide multiplet labeled m, such as the CH next to three CF₃ groups, highlights all of its lines.
 Fixed: NMR: the plotted 1H spectrum of a very long fluorinated chain is computed many times faster.
 Fixed: Analysis panel: an N-nitroso hydrazine or N-nitroso hydroxylamine no longer gets a hydrazine or hydroxylamine base site in the pKa estimate.
