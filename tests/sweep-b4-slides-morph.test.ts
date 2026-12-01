@@ -5,7 +5,7 @@ import { Doc } from '../src/model';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { sceneOf } from '../src/morph/scene';
-import { resolve } from '../src/morph/mapping';
+import { resolve, bestPairing } from '../src/morph/mapping';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
@@ -30,6 +30,29 @@ describe('pairing atoms between two drawings', () => {
     const m = resolve({} as never, A, B);
     expect(m.nmap.get(String(ids.A[3]))).toBe(String(ids.B[3]));
     expect(m.nmap.size).toBe(4);
+  }));
+  it('does not take a pairing that pairs one atom more only by putting it far from its place', arial(() => {
+    const doc = new Doc();
+    const ids: Record<string, number[]> = { A: [], B: [] };
+    doc.edit('x', () => {
+      const chain = (x0: number, y0: number, k: 'A' | 'B') => {
+        const a = doc.addAtom(x0, y0), b = doc.addAtom(x0 + 30, y0 + 15), c = doc.addAtom(x0 + 60, y0);
+        doc.addBond(a.id, b.id, 1); doc.addBond(b.id, c.id, 1);
+        ids[k].push(a.id, b.id, c.id);
+      };
+      chain(100, 100, 'A'); chain(100, 300, 'B');
+      ids.A.push(doc.addAtom(160, 100, 0, { z: 35, label: 'Br' } as never).id);
+      // a bromide a long way from where the first drawing has it (made-up coordinates, not a structure)
+      ids.B.push(doc.addAtom(560, 700, 0, { z: 35, label: 'Br' } as never).id);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    const A = sceneOf(doc, ids.A, r), B = sceneOf(doc, ids.B, r);
+    const k = (id: number) => String(id);
+    const chainOnly = new Map([0, 1, 2].map((i) => [k(ids.A[i]), k(ids.B[i])] as [string, string]));
+    const withIon = new Map([...chainOnly, [k(ids.A[3]), k(ids.B[3])] as [string, string]]);
+    // both carry the same two bonds; the one with the far ion is no better a pairing
+    expect(bestPairing(A, B, [withIon, chainOnly]).size).toBe(3);
+    expect(bestPairing(A, B, [chainOnly, withIon]).size).toBe(3);
   }));
 });
 
