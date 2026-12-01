@@ -238,7 +238,7 @@ describe('Document mode', () => {
     expect(set['text/plain']).toBe('Yield high');
   }, 60000);
 
-  it('copies a table with a compound number in it, the number as its text', async () => {
+  it('copies a table with a compound number in it as text', async () => {
     const { docMode } = await import('./doc-mode-harness');
     const table = { cols: [80, 80], rows: [[{ runs: [{ text: 'Entry ' }, objectRun(2, {})] }, { runs: [{ text: '95' }] }]], head: 0, lines: 'grid' };
     const { f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'table', table }, 2: { kind: 'seq', name: 'Table' } } as never });
