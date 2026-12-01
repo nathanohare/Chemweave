@@ -28,7 +28,7 @@ import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlace
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
-import { cleanUpOptions, type CleanUpOption } from '../chem/cleanup';
+import { cleanUpOptions, ringBondTest, turnedOver, type CleanUpOption } from '../chem/cleanup';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
 import { tidyStyle } from '../render/highlight';
@@ -5971,13 +5971,16 @@ export class Editor {
     const snap = snapshot(doc, this.sel, this.measure());
     const c = this.turnCentre(b);
     const f = axis === 'h' ? mirrorX(c.x) : mirrorY(c.y);
-    const swap: Partial<Record<BondDisplay, BondDisplay>> = { wedge: 'hashWedge', hollowWedge: 'hashWedge', hashWedge: 'wedge', bold: 'hash', hash: 'bold' };
-    // the bonds flipped: those selected, and those between selected atoms
-    const wedged = [...doc.bonds.values()].filter((x) => swap[x.display] && (this.sel.bonds.has(x.id) || (this.sel.atoms.has(x.a1) && this.sel.atoms.has(x.a2))));
+    // the bonds flipped: those selected, those between selected atoms, and those the flip moves
+    // with a selected auto-fit frame (its contents go with it); their stereo bonds turned over
+    // as Clean Up's flipped layouts turn them (a dashed one too; not a ring's bold edge)
+    const moved = new Set(snap.bonds.map((x) => x.id));
+    const inRing = ringBondTest(doc);
+    const wedged = [...doc.bonds.values()].filter((x) => (this.sel.bonds.has(x.id) || moved.has(x.id)) && turnedOver(doc, x, inRing) !== x.display).map((x) => [x.id, turnedOver(doc, x, inRing)] as const);
     const name = `Flip ${axis === 'h' ? 'Horizontal' : 'Vertical'}${keep ? ', Keeping Configuration' : ''}`;
     doc.edit(name, () => {
       transform(doc, snap, f, true);
-      if (keep) for (const x of wedged) doc.updateBond(x.id, { display: swap[x.display]! });
+      if (keep) for (const [id, display] of wedged) doc.updateBond(id, { display });
     });
     this.changed();
     return !keep && wedged.length ? 'stereo' : true;
@@ -5989,14 +5992,15 @@ export class Editor {
    */
   reorient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[], name = 'Orient Like'): void {
     const doc = this.doc;
-    const swap: Partial<Record<BondDisplay, BondDisplay>> = { wedge: 'hashWedge', hollowWedge: 'hashWedge', hashWedge: 'wedge', bold: 'hash', hash: 'bold' };
     doc.edit(name, () => {
+      // (ring bonds found once: moving atoms and turning bonds over doesn't change which are in rings)
+      const inRing = ringBondTest(doc);
       for (const m of moves) {
         const atoms = new Set(m.atoms);
         const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
         const snap = snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure());
         transform(doc, snap, m.f, m.mirror);
-        if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = swap[b.display]; if (to) doc.updateBond(id, { display: to }); }
+        if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = turnedOver(doc, b, inRing); if (to !== b.display) doc.updateBond(id, { display: to }); }
       }
     });
     this.changed();
@@ -6044,9 +6048,10 @@ export class Editor {
    * drawn; pressing it again straight away steps through other layouts and turns of the same
    * structures. `seeds` are other starting places for atoms (the chemistry engine's layouts),
    * tried for ring systems that need untangling. Returns which way was used (and how many there
-   * are), or false when there was nothing to change (an already tidy structure is left as it is).
+   * are), false when there was nothing to change (an already tidy structure is left as it is), or
+   * 'kept' when a structure was left as drawn because no tidy layout keeps a large ring's double bond.
    */
-  cleanUp(seeds: Map<number, Vec>[] = []): false | { k: number; of: number; label: string } {
+  cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | { k: number; of: number; label: string } {
     const doc = this.doc;
     const frags = this.cleanUpTargets();
     const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
@@ -6065,9 +6070,9 @@ export class Editor {
       did = this.tidyLayout() || did;
     });
     if (!did) {
-      // already tidy: leave it as it is (Clean Up Options... still shows the other ways)
+      // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;
-      return false;
+      return options.some((o) => o[0].held) ? 'kept' : false;
     }
     // the tidying round them (a scheme, a grid) may have moved whole structures: the other ways
     // go where each structure is now, so stepping through them doesn't undo that
@@ -6407,7 +6412,8 @@ export class Editor {
     const key = this.stepsKey(this.selectedSteps());
     const c = this.reactionCycle;
     if (c && c.version === this.doc.version && c.key === key) return this.cleanUpReaction();
-    if (!this.cleanUp(seeds)) return this.cleanUpReaction();
+    const tidied = this.cleanUp(seeds);
+    if (!tidied || tidied === 'kept') return this.cleanUpReaction();
     // (pressed again: the arrows fit their text, rather than stepping through other layouts)
     this.cleanCycle = null;
     this.reactionCycle = { version: this.doc.version, key, fitted: false };

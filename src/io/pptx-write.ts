@@ -28,7 +28,7 @@ import { savedBorders } from './cdxml-table';
 import { writeCdxml } from './cdxml-write';
 import { REF_FIELDS, type RefKind } from './remap-refs';
 import { cdxmlToCdx } from './cdx';
-import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, OLE_REL, OLE_TYPE } from './ole-object';
+import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { extractDrawing } from './clipboard';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
@@ -202,6 +202,14 @@ export function tagPieces(name: string, value: string): [string, string][] {
  */
 export function joinTagPieces(raw: Record<string, string>, missing: (name: string) => void = () => {}): Record<string, string> {
   const out = { ...raw };
+  // each tag's numbered pieces (NAME__2, NAME__3…), found in one pass over the tags
+  const pieces = new Map<string, string[]>();
+  for (const k of Object.keys(raw)) {
+    const m = /^(.+)__(\d+)$/.exec(k);
+    if (!m) continue;
+    const list = pieces.get(m[1]);
+    if (list) list.push(k); else pieces.set(m[1], [k]);
+  }
   for (const key of Object.keys(raw)) {
     const name = key.endsWith('__PARTS') ? key.slice(0, -7) : null;
     if (!name || raw[name] === undefined) continue;
@@ -209,12 +217,16 @@ export function joinTagPieces(raw: Record<string, string>, missing: (name: strin
     delete out[key];
     if (!Number.isInteger(n) || n < 2) continue;
     let value = raw[name];
+    // (the count is the file's word, so never the loop's only bound: a count of a billion would
+    // hang the open. Stop at the first piece missing; the pieces after it cannot join on anyway.)
     for (let i = 2; i <= n; i++) {
       const piece = raw[`${name}__${i}`];
-      if (piece === undefined) { missing(name); continue; }
+      if (piece === undefined) { missing(name); break; }
       value += piece;
       delete out[`${name}__${i}`];
     }
+    // (and no piece after a gap left behind as a tag of its own)
+    for (const k of pieces.get(name) ?? []) delete out[k];
     out[name] = value;
   }
   return out;
@@ -1100,6 +1112,17 @@ class Writer {
     this.curPics = layer ? [] : layoutPh(layoutDef(this.deck.master, s.layout)).pics;
     this.picsUsed = new Set();
     const parts = splitSlide(doc, this.measure);
+    // (an SVG picture fill goes with a PNG of it for PowerPoint, made here before the shapes are written)
+    for (const sh of doc.shapes.values()) {
+      const src = sh.picFill?.src;
+      if (!src || this.svgFills.has(src) || !/^data:image\/svg\+xml[;,]/.test(src)) continue;
+      try {
+        const px = sh.picFill!.px ?? { w: Math.abs(sh.x2 - sh.x1), h: Math.abs(sh.y2 - sh.y1) };
+        this.svgFills.set(src, await this.opts.svgToPng(new TextDecoder().decode(fromDataUrl(src).bytes), Math.max(1, Math.round(px.w)), Math.max(1, Math.round(px.h))));
+      } catch {
+        // (left with its look's own fill)
+      }
+    }
     const out: string[] = [];
     let id = layer?.firstId ?? 2;
     // which PowerPoint shapes each object went into, for the animations
@@ -1170,6 +1193,7 @@ class Writer {
       if (p.zoom && p.link) { const z = this.zoomXml(path, p, box, id); if (z) { out.push(z); id++; return; } }
       const v = p.video ? this.video(path, p.video, p.src!, box, id, p) : '';
       if (v) { videos.push({ spid: id, media: p.video! }); out.push(v); id++; return; }
+      if (p.embed) { const o = this.embeddedObject(path, p, box, id); if (o) { out.push(o); id++; return; } }
       out.push(await this.picture(path, p.src!, box, p.name?.trim() || `Picture ${id - 1}`, id++, p.crop ?? null, p.look, p));
     }, p.grp));
     // (a connector goes after the shapes it is stuck to, which give it their ids)
@@ -1389,6 +1413,45 @@ class Writer {
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${w}" cy="${h}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
       `<p:oleObj name="${xmlAttr(chemdrawObjectName(prog))}" r:id="${rid}" imgW="${w}" imgH="${h}" progId="${xmlAttr(prog)}"><p:embed/>${picXml(0, '', png, svg, box, null, null)}</p:oleObj>` +
+      `</a:graphicData></a:graphic></p:graphicFrame>`;
+  }
+
+  /** The parts of other programs' objects written so far. */
+  private embedParts = 0;
+
+  /**
+   * Another program's object from the file read (Shape.embed: an Excel worksheet, a Word document,
+   * a PDF…), as PowerPoint writes one: its part, and the picture PowerPoint shows until it is
+   * opened (ECMA-376 Part 1, 19.3.2, oleObj). Empty when its picture can't be written.
+   */
+  private embeddedObject(path: string, p: Shape, box: Rect, id: number): string {
+    let pic: { mime: string; bytes: Uint8Array };
+    try {
+      pic = fromDataUrl(p.src ?? '');
+    } catch {
+      return '';
+    }
+    const ext = MIME_EXT[pic.mime];
+    if (!ext || !p.embed) return '';
+    const e = embeddedPart(p.embed);
+    let part: string;
+    do part = `ppt/embeddings/${e.base}${++this.embedParts}.${e.ext}`; while (this.pkg.has(part) || this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
+    // (noted with the ChemDraw objects' parts, so a ChemDraw object written after it takes another name)
+    this.oleParts.set(part.toLowerCase(), e.bytes);
+    this.pkg.add(part, e.bytes, e.type);
+    const rid = this.pkg.relate(path, e.rel, fromPpt(path, part));
+    const blip = this.addMedia(path, pic.bytes, ext);
+    const w = emu(box.x2 - box.x1), h = emu(box.y2 - box.y1);
+    const descr = p.alt?.trim();
+    const name = p.name?.trim() || `Object ${id - 1}`;
+    // (turned, flipped and linked as a picture is: picture)
+    const click = p.link ? this.hlink(p.link) : '';
+    const cNv = `<p:cNvPr id="${id}"${nameAttrs(name, p.hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}`;
+    const turns = rotAttr(p.rot) + (flipsFreely(p) ? flipAttrs(p) : '');
+    return `<p:graphicFrame><p:nvGraphicFramePr>${click ? `${cNv}>${click}</p:cNvPr>` : `${cNv}/>`}<p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
+      `<p:xfrm${turns}><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${w}" cy="${h}"/></p:xfrm>` +
+      `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
+      `<p:oleObj${p.embed.icon ? ' showAsIcon="1"' : ''} r:id="${rid}" imgW="${w}" imgH="${h}" progId="${xmlAttr(p.embed.prog)}"><p:embed/>${picXml(0, '', blip, null, box, p.crop ?? null, null)}</p:oleObj>` +
       `</a:graphicData></a:graphic></p:graphicFrame>`;
   }
 
@@ -1663,15 +1726,31 @@ class Writer {
     return xmlText.replace('<p:nvPr/>', `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr>`);
   }
 
+  /** PNGs of the SVG picture fills on the slide being written, by the fill's data URL (made in slide). */
+  private svgFills = new Map<string, Uint8Array>();
+
   /** A shape's picture fill as PowerPoint's blipFill, the picture added to the file (null when it can't be read). */
   private picFillXml(path: string, f: NonNullable<Shape['picFill']>): string | null {
-    const m = /^data:image\/(png|jpeg|jpg|gif);base64,(.*)$/i.exec(f.src);
-    if (!m) return null;
-    const bytes = Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0));
-    const id = this.addMedia(path, bytes, m[1].toLowerCase() === 'jpg' ? 'jpeg' : m[1].toLowerCase());
+    let pic: { mime: string; bytes: Uint8Array };
+    try {
+      pic = fromDataUrl(f.src);
+    } catch {
+      return null;
+    }
+    // (any picture PowerPoint shows as a fill: a BMP, TIFF, EMF or WMF too; an SVG as PowerPoint
+    // writes one: a PNG of it, with the SVG in the blip's extension list)
+    const ext = pic.mime === 'image/jpg' ? 'jpeg' : MIME_EXT[pic.mime];
+    if (!ext || !pic.mime.startsWith('image/')) return null;
+    let id: string, svg = '';
+    if (ext === 'svg') {
+      const png = this.svgFills.get(f.src);
+      if (!png) return null;
+      id = this.addMedia(path, png, 'png');
+      svg = `<a:extLst><a:ext uri="${SVG_EXT}"><asvg:svgBlip xmlns:asvg="${NS_SVG}" r:embed="${this.addMedia(path, pic.bytes, 'svg')}"/></a:ext></a:extLst>`;
+    } else id = this.addMedia(path, pic.bytes, ext);
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const alpha = clear ? `<a:alphaModFix amt="${Math.round((1 - clear) * 100000)}"/>` : '';
-    return `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${id}">${alpha}</a:blip><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>`;
+    return `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${id}">${alpha}${svg}</a:blip><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>`;
   }
 
   /**
@@ -2285,10 +2364,14 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml): s
   }
   // a fill of its own colour, faded (a light tint) or shaded (light to full colour)
   const fc = (s.fillColor ?? s.color ?? '#000000').replace('#', '').toUpperCase();
-  const fill = patternOrGradient(s, fc, '', clr) ?? (!s.filled ? '<a:noFill/>'
-    : s.fill === 'faded' ? `<a:solidFill><a:srgbClr val="${tint('#' + fc, FADE).slice(1).toUpperCase()}"/></a:solidFill>`
-    : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${tint('#' + fc, 0.85).slice(1).toUpperCase()}"/></a:gs><a:gs pos="100000"><a:srgbClr val="${fc}"/></a:gs></a:gsLst>${s.kind === 'oval' ? '<a:path path="circle"><a:fillToRect l="35000" t="30000" r="65000" b="70000"/></a:path>' : '<a:lin ang="2700000" scaled="0"/>'}</a:gradFill>`
-    : `<a:solidFill>${clr(fc)}</a:solidFill>`);
+  // (see-through: its colours' alpha, as Format Shape's Transparency writes it, ECMA-376 Part 1, 20.1.2.3.1)
+  const clear = Math.max(0, Math.min(1, s.transparency ?? 0));
+  const alpha = clear ? `<a:alpha val="${Math.round((1 - clear) * 100000)}"/>` : '';
+  const srgb = (v: string) => (alpha ? `<a:srgbClr val="${v}">${alpha}</a:srgbClr>` : `<a:srgbClr val="${v}"/>`);
+  const fill = patternOrGradient(s, fc, alpha, clr) ?? (!s.filled ? '<a:noFill/>'
+    : s.fill === 'faded' ? `<a:solidFill>${srgb(tint('#' + fc, FADE).slice(1).toUpperCase())}</a:solidFill>`
+    : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${srgb(tint('#' + fc, 0.85).slice(1).toUpperCase())}</a:gs><a:gs pos="100000">${srgb(fc)}</a:gs></a:gsLst>${s.kind === 'oval' ? '<a:path path="circle"><a:fillToRect l="35000" t="30000" r="65000" b="70000"/></a:path>' : '<a:lin ang="2700000" scaled="0"/>'}</a:gradFill>`
+    : `<a:solidFill>${clr(fc, alpha)}</a:solidFill>`);
   const outlined = !s.filled || (!!s.fillColor && s.fillColor.toLowerCase() !== (s.color ?? '#000000').toLowerCase());
   const ln = !outlined ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${emu(width)}"><a:solidFill>${clr(color)}</a:solidFill>${dash}</a:ln>`;
   const shadow = s.shadow ? `<a:effectLst><a:outerShdw dist="${emu(s.shadowSize ?? 4 * lw)}" dir="2700000" algn="tl" rotWithShape="0"><a:srgbClr val="C0C0C0"/></a:outerShdw></a:effectLst>` : '';

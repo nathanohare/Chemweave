@@ -3,6 +3,7 @@
 // .xlsx as Excel's own drawing objects.
 
 import type { Chart } from './chart';
+import { safeColor } from '../render/css-string';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
 
@@ -126,15 +127,17 @@ export function objectSvg(o: SheetObject): string {
   const look = objectLook(o);
   const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const parts: string[] = [];
-  const lw = (look.lineW * 4) / 3;
+  // (a file's colors only when they are colors, so none ends the attribute)
+  const fill = safeColor(look.fill) ?? 'none', line = safeColor(look.line) ?? 'none';
+  const lw = (Number(look.lineW) * 4) / 3;
   if (o.kind === 'picture' && o.src) parts.push(`<image href="${esc(o.src)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`);
   const shape = o.kind === 'picture' ? 'rect' : o.shape ?? 'rect';
   if (o.kind !== 'picture' || look.line !== 'none') {
     const d = shapePath(shape, o.w, o.h, o.flipV);
     const lineish = isLine(o);
-    parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : look.fill}" stroke="${look.line}" stroke-width="${n(lw)}"/>`);
+    parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : fill}" stroke="${line}" stroke-width="${n(lw)}"/>`);
     const head = arrowHead(o, o.w, o.h, lw);
-    if (head) parts.push(`<path d="${head}" fill="${look.line}"/>`);
+    if (head) parts.push(`<path d="${head}" fill="${line}"/>`);
   }
   const rot = o.rot ? ` transform="rotate(${o.rot} ${o.w / 2} ${o.h / 2})"` : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible"><g${rot}>${parts.join('')}</g></svg>`;

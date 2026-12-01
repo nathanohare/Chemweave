@@ -147,7 +147,9 @@ fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
     let target = PathBuf::from(path);
     let tmp = temp_beside(&target, NEXT.fetch_add(1, Ordering::Relaxed));
     // (a rename a sync program or antivirus holds up for a moment is tried again)
-    std::fs::write(&tmp, bytes)
+    // (made with the target's permissions, so a private file stays private)
+    folders::create_replacing(&tmp, &target)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
         .and_then(|_| folders::rename_retrying(&tmp, &target))
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
@@ -504,6 +506,35 @@ mod tests {
         assert_eq!(text.len(), 100_000);
         assert!(text.chars().all(|c| c == text.chars().next().unwrap()));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_keeps_a_private_file_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ci-save-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("private.cdxml");
+        std::fs::write(&path, "before").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        super::write_bytes(&path.to_string_lossy(), b"after").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "after");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // (and a file shared with the group stays so)
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+        super::write_bytes(&path.to_string_lossy(), b"again").unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o664);
+        // an SI project file too
+        let project = dir.join("NaBH4 SI");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("project.json"), "{}").unwrap();
+        let file = dir.join("NaBH4 SI.chemsi");
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        super::si_file::pack(&project, &file, &[]).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

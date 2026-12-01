@@ -45,7 +45,7 @@ import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossi
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, ellipseAxes, isCircleRing, ringBonds, ringCircle, ringsThroughBond } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
-import { bondWidths, docMapLook, labelBold } from '../style';
+import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf } from './min-max';
 
@@ -216,6 +216,7 @@ class CdxmlWriter {
     if (this.writeStack()) this.changed = true;
     // (after the drawing order, so a bond's place among crossing bonds is checked against the Z it is saved with)
     this.writeMore();
+    if (src && this.writeDocStyle()) this.changed = true;
     if (src) this.cleanUp();
 
     // the file name stored inside; an untouched file is not rewritten just for a rename
@@ -259,6 +260,32 @@ class CdxmlWriter {
       const name = (f.getAttribute('name') ?? '').toLowerCase();
       if (!this.fontIds.has(name)) this.fontIds.set(name, f.getAttribute('id') ?? '');
     }
+  }
+
+  /**
+   * A file's own document style (bond length, line widths, label and caption fonts and sizes) and
+   * background, where they were changed here since it was read: only the settings that changed are
+   * written, so ChemDraw's others stay as they were. True when the file changed.
+   */
+  private writeDocStyle(): boolean {
+    const src = this.doc.source!, st = this.doc.style, bg = this.doc.background;
+    if (src.style === undefined || src.style === JSON.stringify([st, bg])) return false;
+    let was: [Partial<DocStyle>, string];
+    try { was = JSON.parse(src.style) as [Partial<DocStyle>, string]; } catch { return false; }
+    const r = this.root;
+    let changed = false;
+    const put = (k: string, v: string) => { if (r.getAttribute(k) !== v) { r.setAttribute(k, v); changed = true; } };
+    const num: [keyof DocStyle, string, (v: number) => string][] = [
+      ['bondLength', 'BondLength', f2], ['lineWidth', 'LineWidth', f2], ['boldWidth', 'BoldWidth', f2], ['hashSpacing', 'HashSpacing', f2],
+      ['marginWidth', 'MarginWidth', f2], ['bondSpacing', 'BondSpacing', String], ['chainAngle', 'ChainAngle', String],
+      ['labelSize', 'LabelSize', String], ['captionSize', 'CaptionSize', String], ['captionFace', 'CaptionFace', String],
+    ];
+    for (const [k, attr, fmt] of num) if (st[k] !== was[0][k] && typeof st[k] === 'number') put(attr, fmt(st[k] as number));
+    if (st.labelFace !== was[0].labelFace) put('LabelFace', String((st.labelFace ?? 0) | 96));
+    if (st.labelFont !== was[0].labelFont) put('LabelFont', this.fontId(st.labelFont || 'Arial'));
+    if (st.captionFont !== was[0].captionFont) put('CaptionFont', this.fontId(st.captionFont || 'Arial'));
+    if (bg !== was[1]) put('bgcolor', String(this.colorIndex(bg, true)));
+    return changed;
   }
 
   private newDocument(): void {
@@ -527,7 +554,12 @@ class CdxmlWriter {
       const e = this.all[o];
       if (!e?.parentNode) continue;
       if (kind === 'r') this.removeLegacyArrow(e);
-      e.parentNode.removeChild(e);
+      // a text read from a lone label (cdxml.ts readFragment's asText) goes with its node, and its
+      // fragment once it holds no other node: a bare node left behind would read back as methane
+      const host = kind === 'c' && e.parentNode.nodeName === 'n' ? e.parentNode as Element : null;
+      const frag = host?.parentNode;
+      (host ?? e).parentNode!.removeChild(host ?? e);
+      if (frag && frag.nodeName === 'fragment' && !kids(frag as Element).some((k) => k.nodeName === 'n')) frag.parentNode?.removeChild(frag);
       this.changed = true;
     }
   }
@@ -1504,7 +1536,10 @@ class CdxmlWriter {
       return i && i > 0 && label && i < [...label].length ? String(i) : null;
     };
     let changed = false;
-    for (const [k, v] of [['BeginAttach', attach(b.a1, b.beginAttach)], ['EndAttach', attach(b.a2, b.endAttach)]] as const) {
+    // (an element left as the file had it from a wedge's wide end has B at our a2)
+    const flipped = e.getAttribute('B') === this.nodeId(b.a2) && e.getAttribute('B') !== this.nodeId(b.a1);
+    const begin = attach(b.a1, b.beginAttach), end = attach(b.a2, b.endAttach);
+    for (const [k, v] of [['BeginAttach', flipped ? end : begin], ['EndAttach', flipped ? begin : end]] as const) {
       if (e.getAttribute(k) === v) continue;
       this.set(e, k, v);
       changed = true;
@@ -1539,6 +1574,11 @@ class CdxmlWriter {
       for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG) e.removeChild(c);
       if (look.display || look.line2) e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify(look), Visible: 'no' }));
     }
+    // a wedge the file had from its wide end (WedgeEnd and the like) was read with its ends
+    // swapped, and B and E are written above in our order (narrow end first): its file words
+    // say so too, or the stereocentre would be at the other end
+    const fileDisplay = e.getAttribute('Display');
+    if (fileDisplay && /^(Wedge|WedgedHash|HollowWedge|WavyWedge)End$/.test(fileDisplay)) e.setAttribute('Display', fileDisplay.replace(/End$/, 'Begin'));
     // (ChemDraw's Right is on the left of B to E as drawn, y running down)
     const dp = b.order === 2 || b.order === 1.5 ? { left: 'Right', right: 'Left', center: 'Center', auto: null }[b.dpos] : null;
     this.set(e, 'DoublePosition', dp);
@@ -2193,7 +2233,8 @@ class CdxmlWriter {
     const o = this.orig<Shape>('s', s.id);
     const measure = this.opts.textMeasure ?? ((text: string, size: number, _f: string, style: string) => arialWidth(text, size, /bold/.test(style)));
     // (a table holding structures is written again, so its cells hold them as they are now)
-    if (e && o && sameExcept(s, o, []) && !tableContents(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length) return;
+    // (and one whose cells held structures, now deleted, so they don't come back from the file)
+    if (e && o && sameExcept(s, o, []) && !tableContents(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length && !cellStructures(e)) return;
     const el = this.tableElement(s, t, e?.getAttribute('id') ?? String(s.id));
     if (e) this.keepTableParts(e, el, !!o && sameExcept(s, o, []));
     this.tableEls.set(s.id, el);
@@ -2617,14 +2658,15 @@ class CdxmlWriter {
     const stepOf = new Map<Element, Element>();
     if (src && this.all.some((e) => e.nodeName === 'step')) {
       const byId = new Map<string, Element>();
-      for (const e of this.all) { const id = e.getAttribute('id'); if (id && !byId.has(id)) byId.set(id, e); }
+      // (fonts are numbered on their own: a font's id can be the same as an arrow's, as in readSteps)
+      for (const e of this.all) { const id = e.getAttribute('id'); if (id && e.nodeName !== 'font' && !byId.has(id)) byId.set(id, e); }
       for (const st of this.all) {
         if (st.nodeName !== 'step') continue;
         for (const id of (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean)) {
           let e = byId.get(id);
           const newer = e?.nodeName === 'graphic' ? e.getAttribute('SupersededBy') : null;
           if (newer) e = byId.get(newer);
-          if (e?.nodeName === 'arrow' && !stepOf.has(e)) stepOf.set(e, st);
+          if ((e?.nodeName === 'arrow' || e?.nodeName === 'curve') && !stepOf.has(e)) stepOf.set(e, st);
         }
       }
     }
@@ -2643,7 +2685,7 @@ class CdxmlWriter {
     };
     const steps: { arrow: Element; roles: StepRoles }[] = [];
     for (const r of doc.arrows.values()) {
-      const e = this.source('r', r.id, ['arrow']) ?? this.findArrow(r.id);
+      const e = this.source('r', r.id, ['arrow', 'curve']) ?? this.findArrow(r.id);
       if (!e || !isReactionArrow(r)) continue;
       const old = stepOf.get(e);
       const o = this.orig<Arrow>('r', r.id);
@@ -2683,9 +2725,9 @@ class CdxmlWriter {
     this.changed = true;
   }
 
-  /** A new arrow's element (written with the arrow's own id). */
+  /** A new arrow's element (written with the arrow's own id; a curved one is a curve). */
   private findArrow(id: number): Element | null {
-    for (const e of kids(this.page)) if (e.nodeName === 'arrow' && e.getAttribute('id') === String(id)) return e;
+    for (const e of kids(this.page)) if ((e.nodeName === 'arrow' || e.nodeName === 'curve') && e.getAttribute('id') === String(id)) return e;
     return null;
   }
 
@@ -3160,6 +3202,13 @@ class CdxmlWriter {
         if (!at.name.startsWith('ReactionStep')) continue;
         const list = at.value.trim().split(/\s+/).filter(Boolean);
         if (at.name === 'ReactionStepAtomMap') { if (list.some((x) => !ids.has(x))) st.removeAttribute(at.name); continue; }
+        // (a map is pairs of atoms: a pair with a deleted atom goes as a whole, so the rest stay paired)
+        if (at.name === 'ReactionStepAtomMapManual' || at.name === 'ReactionStepAtomMapAuto') {
+          const pairs: string[] = [];
+          for (let i = 0; i + 1 < list.length; i += 2) if (ids.has(list[i]) && ids.has(list[i + 1])) pairs.push(list[i], list[i + 1]);
+          if (pairs.length !== list.length) this.set(st, at.name, pairs.join(' '));
+          continue;
+        }
         const kept = list.filter((x) => ids.has(x));
         if (kept.length !== list.length) this.set(st, at.name, kept.join(' '));
       }
@@ -3360,4 +3409,15 @@ function elbowBez(r: Arrow): Vec[] | null {
   const out: Vec[] = [route[0]];
   for (let i = 1; i < route.length; i++) out.push(route[i - 1], route[i], route[i]);
   return out;
+}
+
+/** Whether a table element (or the group round it) holds a structure in a cell, as cdxml.ts readTable reads one (not a lone label it reads as the cell's text). */
+function cellStructures(e: Element): boolean {
+  const table = e.nodeName === 'table' ? e : descendants(e).find((k) => k.nodeName === 'table');
+  if (!table) return false;
+  return kids(table).some((pg) => pg.nodeName === 'page' && kids(pg).some((f) => {
+    if (f.nodeName !== 'fragment') return false;
+    const nodes = kids(f).filter((k) => k.nodeName === 'n');
+    return nodes.length !== 1 || kids(f).some((k) => k.nodeName === 'b') || !kids(nodes[0]).some((k) => k.nodeName === 't');
+  }));
 }

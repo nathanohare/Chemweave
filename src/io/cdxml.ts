@@ -2,7 +2,7 @@
 // their formatting, arrows, and the common graphics (lines, boxes, circles, brackets,
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
-import { labelHydrogens } from '../chem/hydrogen-count';
+import { labelHydrogens, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
@@ -35,7 +35,7 @@ import { unzlibSync } from 'fflate';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, TABLE_PART_TAG, applyTableTag, gridOf, linesFromBorders, parseTableTag, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, TABLE_PART_TAG, applyTableTag, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -138,19 +138,22 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
   const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
   let xml = parse(text);
+  /** The text that was read: the source a save starts from (not the bytes after the drawing, nor a damaged file's unreadable end). */
+  let readText = text;
   // (a file that isn't well-formed XML, one cut off by a failed copy: Chromium keeps the part read
   // before the error with a <parsererror> in it, which would open as part of the drawing; review
   // F106. Bytes after the drawing's end (an embedded object's stream padded with NULs) are left off.)
   if (failed(xml)) {
     const end = text.lastIndexOf('</CDXML>');
     const whole = end >= 0 && end + 8 < text.length ? parse(text.slice(0, end + 8)) : null;
-    if (whole && !failed(whole)) xml = whole;
+    if (whole && !failed(whole)) { xml = whole; readText = text.slice(0, end + 8); }
     else if (!text.includes('<CDXML')) throw new Error('This does not look like a CDXML file.');
     else {
       // (opened anyway: what could be read, as far as the file goes)
       const start = opts.damaged === 'open' ? readableStart(text, (c) => !failed(parse(c))) : null;
       if (start === null) throw new DamagedCdxml();
       xml = parse(start);
+      readText = start;
       damaged = true;
     }
   }
@@ -366,6 +369,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
 
   interface PendingLabel { atom: Atom; text: string; hShown: number | null }
   const pendingLabels: PendingLabel[] = [];
+  // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
+  const pendingStatedH: { atom: Atom; nh: number }[] = [];
   /** Circles drawn inside structures: ring circles when they sit in the middle of an aromatic ring. */
   const pendingCircles: { x: number; y: number; oval: () => void }[] = [];
 
@@ -565,6 +570,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
         pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1 });
+      } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
+        // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
+        // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
+        const nh = Number(n.getAttribute('NumHydrogens'));
+        if (Number.isInteger(nh) && nh >= 0) pendingStatedH.push({ atom, nh });
       }
     }
     for (const m of pendingMulti.splice(0)) {
@@ -886,6 +896,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const notes = partRuns(parts.notes, (table.size ?? st.captionSize) * NOTE_SCALE);
     if (title?.length) table.title = title;
     if (notes?.length) table.notes = notes;
+    // each cell's borders as read (a rule set wider in ChemDraw), kept while the table's rows,
+    // columns, joins and lines stay as they are, so editing a cell's text doesn't reset them; only
+    // where they aren't the table's lines at its width (a line two cells share counted once, at the
+    // heavier), so a plain table's lines still follow the drawing's line width when it changes
+    const plainB = sharedBorders(tableBorders(table, table.lineW ?? st.lineWidth));
+    const ownB = sharedBorders(cellBorders);
+    if (ownB.some((row, r) => row.some((b, c) => (['left', 'top', 'bottom', 'right'] as const).some((k) => Math.abs(b[k] - (plainB[r]?.[c]?.[k] ?? 0)) > 0.01)))) {
+      table.edges = cellBorders.map((row) => row.map((b) => ({ ...b })));
+      table.edgesKey = tableShapeKey(table);
+    }
     // the table's corner: its first cell, less the room its title takes
     const lay = layoutTable(table, st.captionSize, (t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
     const x1 = grid.rows[0][0].x1, y1 = grid.rows[0][0].y1 - lay.ys[0];
@@ -1012,7 +1032,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const knots: { x: number; y: number }[] = [];
     for (let i = 0; i + 1 < n.length; i += 2) knots.push({ x: n[i], y: n[i + 1] });
     if (knots.length < 6 || knots.length % 3) { skip('curve'); return; }
-    if (type & 1) {
+    // (a filled or shaded curve with no heads is closed whether or not it says so: CDX SDK,
+    // Curve_Type, filled 0x0080 and shaded 0x0100; ChemDraw fills the area its curve closes)
+    const fills = !!(type & (128 | 256)) || c.getAttribute('FillType') === 'Solid' || c.getAttribute('FillType') === 'Shaded';
+    if (type & 1 || (fills && !(type & (8 | 16 | 32 | 64)))) {
       // a closed curve (a perspective ring's ellipse): a shape of its own, outlined as ChemDraw draws it
       const m = knots.length / 3, P = (i: number) => knots[3 * (i % m) + 1];
       const path = [P(0)];
@@ -1641,6 +1664,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         }
       }
     }
+    for (const { atom, nh } of pendingStatedH) {
+      // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
+      const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id) - radicalElectrons(atom.radical), atom.charge, atom.radical);
+      if (label) atom.label = label;
+    }
     // this program's settings that ChemDraw has no place for, with what they name found again by id
     const refIn: RefIn = (fileId) => byFileId.get(fileId);
     // (the file's bonds by id, gathered the first time a kept place needs the ones it crosses)
@@ -1706,7 +1734,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const loaded = new WeakSet<Entity>();
   const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, { ...e }); loaded.add(e); } } };
   keep('a', doc.atoms); keep('b', doc.bonds); keep('c', doc.captions); keep('r', doc.arrows); keep('s', doc.shapes);
-  doc.source = { text, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null) };
+  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]) };
   doc.allDirty = true;
   stats.buildMs = performance.now() - t1;
   return { doc, stats, fileIds: byFileId };
@@ -1891,23 +1919,40 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
     try { if (own && JSON.parse(own).manual === true) roles.manual = true; } catch { /* not ours to read */ }
     r.step = roles;
   }
-  // ChemDraw's atom-atom map (pairs of a reactant atom and its product atom), when the file has
-  // no map numbers of ours: the atoms of each pair get one number, kept along a chain of steps
-  if ([...doc.atoms.values()].some((a) => a.mapNo)) return;
-  const num = new Map<number, number>();
-  let next = 1;
+  // ChemDraw's atom-atom map (pairs of a reactant atom and its product atom): the atoms of each
+  // pair get one number, kept along a chain of steps in whatever order the steps come. A chain with
+  // a map number of ours takes it, the reactant side's where its atoms have different ones (the
+  // file pairs them, so they are one atom); atoms in no pair keep theirs.
+  const parent = new Map<number, number>();
+  const asProduct = new Set<number>();
+  const top = (a: number): number => { let p = parent.get(a) ?? a; while (p !== (parent.get(p) ?? p)) p = parent.get(p)!; parent.set(a, p); return p; };
+  const atomOf = (id: string) => { const e = byId.get(id), ref = e && refOf.get(e); return ref?.[0] === 'a' ? Number(ref.slice(1)) : null; };
   for (const st of all) {
     if (st.nodeName !== 'step') continue;
-    const map = st.getAttribute('ReactionStepAtomMap') ?? [st.getAttribute('ReactionStepAtomMapManual'), st.getAttribute('ReactionStepAtomMapAuto')].filter(Boolean).join(' ');
-    const x = map.trim().split(/\s+/).filter(Boolean);
-    for (let i = 0; i + 1 < x.length; i += 2) {
-      const [ra, pa] = [x[i], x[i + 1]].map((id) => { const e = byId.get(id), ref = e && refOf.get(e); return ref?.[0] === 'a' ? Number(ref.slice(1)) : null; });
-      if (ra === null || pa === null) continue;
-      const n = num.get(ra) ?? num.get(pa) ?? next++;
-      num.set(ra, n); num.set(pa, n);
+    // (the whole map, else the manual and automatic maps each in pairs of their own)
+    const whole = st.getAttribute('ReactionStepAtomMap');
+    const lists = whole !== null ? [whole] : [st.getAttribute('ReactionStepAtomMapManual') ?? '', st.getAttribute('ReactionStepAtomMapAuto') ?? ''];
+    for (const list of lists) {
+      const x = list.trim().split(/\s+/).filter(Boolean);
+      for (let i = 0; i + 1 < x.length; i += 2) {
+        const ra = atomOf(x[i]), pa = atomOf(x[i + 1]);
+        if (ra === null || pa === null || !doc.atoms.has(ra) || !doc.atoms.has(pa)) continue;
+        parent.set(top(ra), top(pa));
+        asProduct.add(pa);
+      }
     }
   }
-  for (const [id, n] of num) { const a = doc.atoms.get(id); if (a) a.mapNo = n; }
+  if (!parent.size) return;
+  const groups = new Map<number, number[]>();
+  for (const a of parent.keys()) { const t = top(a); const g = groups.get(t); if (g) g.push(a); else groups.set(t, [a]); }
+  const taken = new Set([...doc.atoms.values()].map((a) => a.mapNo).filter((n): n is number => !!n));
+  let next = 1;
+  for (const g of groups.values()) {
+    const atoms = g.map((id) => doc.atoms.get(id)!);
+    const n = (atoms.find((a) => a.mapNo && !asProduct.has(a.id)) ?? atoms.find((a) => a.mapNo))?.mapNo
+      ?? (() => { while (taken.has(next)) next++; taken.add(next); return next; })();
+    for (const a of atoms) a.mapNo = n;
+  }
 }
 
 /**

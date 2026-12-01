@@ -2,7 +2,7 @@
 // spatial index for fast hit-testing. Every change goes through a transaction so it can
 // be undone as one step.
 
-import type { SectionBreak } from './document/document';
+import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
@@ -1230,6 +1230,12 @@ export interface Shape {
   /** Picture size in pixels (for the crop and for saving). */
   px?: { w: number; h: number };
   /**
+   * A picture that is another program's object from PowerPoint (an Excel worksheet, a Word
+   * document, a PDF…): the object's file, saved back as that object, which PowerPoint shows as
+   * this picture and opens in its program.
+   */
+  embed?: Embedded;
+  /**
    * A video or sound shown in the picture's place (an animation put on a slide, or Insert >
    * Video or Audio): the file as a data URL. `src` is the video's first frame (a speaker for a
    * sound), shown where it can't play. See Media for how it plays.
@@ -1701,7 +1707,7 @@ export function shiftDrawing(doc: Doc, dx: number, dy: number): void {
 
 export type Entity = Atom | Bond | Caption | Arrow | Shape;
 /** One letter per entity type: atom, bond, caption, arrow (r), shape. */
-/** What an undo step can hold: atoms, bonds, captions, arrows, shapes, and 'y' the drawing's settings (its style, its page as entry PAGE_ENTRY and its guides as entry GUIDES_ENTRY). */
+/** What an undo step can hold: atoms, bonds, captions, arrows, shapes, and 'y' the drawing's settings (its style, its page as entry PAGE_ENTRY, its guides as entry GUIDES_ENTRY and its kept ChemDraw objects as entry KEPT_ENTRY). */
 export type Kind = 'a' | 'b' | 'c' | 'r' | 's' | 'y';
 /** The undo entry ('y' kind) that holds the drawing's page. */
 const PAGE_ENTRY = 1;
@@ -1709,6 +1715,10 @@ const copyPage = (p: PageSetup | null): PageSetup | null => p && { ...p, ...(p.w
 /** The undo entry ('y' kind) that holds the drawing's guides (View ▸ Toolboxes ▸ Guides). */
 const GUIDES_ENTRY = 2;
 type DocGuides = import('./editor/guides').CanvasGuides | null;
+/** The undo entry ('y' kind) that holds the ChemDraw objects kept with the drawing (Doc.kept). */
+const KEPT_ENTRY = 3;
+type KeptObject = { xml: string; refs: Record<string, string> };
+const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
 const copyGuides = (g: DocGuides): DocGuides => g && { ...g, list: g.list.map((x) => ({ ...x })) };
 
 /**
@@ -1732,6 +1742,8 @@ export interface CdxmlSource {
   loaded?: WeakSet<Entity>;
   /** The page as read (JSON), to tell whether it has been set since. */
   page?: string;
+  /** The document style and background as read (JSON), to tell whether they have been changed since. */
+  style?: string;
 }
 
 /**
@@ -2099,7 +2111,7 @@ export class Doc {
   private snapshot(key: string): Entity | null {
     const kind = key[0] as Kind;
     const id = Number(key.slice(1));
-    if (kind === 'y') return (id === PAGE_ENTRY ? { page: copyPage(this.page) } : id === GUIDES_ENTRY ? { guides: copyGuides(this.guides) } : clone(this.style)) as unknown as Entity;
+    if (kind === 'y') return (id === PAGE_ENTRY ? { page: copyPage(this.page) } : id === GUIDES_ENTRY ? { guides: copyGuides(this.guides) } : id === KEPT_ENTRY ? { kept: copyKept(this.kept) } : clone(this.style)) as unknown as Entity;
     const e = this.mapOf(kind).get(id);
     return e ? clone(e) : null;
   }
@@ -2111,6 +2123,13 @@ export class Doc {
     const key = kind + id;
     if (!this.tx.before.has(key)) this.tx.before.set(key, this.snapshot(key));
     this.version++;
+  }
+
+  /** Add ChemDraw objects to keep with the drawing (a paste's), as part of the edit going on, so Undo takes them back with it. */
+  addKept(items: KeptObject[]): void {
+    if (!items.length) return;
+    this.touch('y', KEPT_ENTRY);
+    this.kept = [...this.kept, ...copyKept(items)];
   }
 
   /** Change the drawing style (bond length, line widths, fonts), as part of the edit going on. */
@@ -2198,6 +2217,8 @@ export class Doc {
     if (kind === 'y') {
       // (guides are drawn over the drawing: nothing under them needs drawing again)
       if (e && id === GUIDES_ENTRY) { this.guides = copyGuides((e as unknown as { guides: DocGuides }).guides); return; }
+      // (kept objects aren't drawn)
+      if (e && id === KEPT_ENTRY) { this.kept = copyKept((e as unknown as { kept: KeptObject[] }).kept); return; }
       if (e && id === PAGE_ENTRY) this.page = copyPage((e as unknown as { page: PageSetup | null }).page);
       else if (e) this.style = { ...(e as unknown as DocStyle) };
       this.allDirty = true;

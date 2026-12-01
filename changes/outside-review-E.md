@@ -1,0 +1,3 @@
+Fixed: Files: an atom label typed with its hydrogens first (HN, H2C) is saved and copied as that atom with the hydrogens it shows, as NH and CH2 are, not with the hydrogens the valence rule gives and not as an abbreviation.
+Fixed: Canvas: Insert as Picture, offered after placing the drawing kept inside a picture, no longer undoes steps in a document, spreadsheet, SI project or presentation, or in another drawing; once something else has changed it says so and changes nothing.
+Fixed: Files: a reaction step saved in a ChemDraw file is kept as the one step when the file is saved again, instead of a new copy being added beside it each time (and changes to it being lost when the file was opened again).

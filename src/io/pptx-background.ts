@@ -4,6 +4,7 @@
 // PowerPoint's come in as they were (the theme's background fills included).
 
 import { emu, fromEmu, hex6, kid, kids } from './ooxml';
+import { dmlFraction } from './dml-color';
 import {
   type Background, type GradientStop, type Sides, type TileAlign, type TileMirror,
   clamp01, isPatternId, pictureFrame, sortedStops,
@@ -68,11 +69,12 @@ function transparencyIn(el: Element | null, ph?: Element | null): number | undef
   const val = c?.localName === 'schemeClr' && c.getAttribute('val') === 'phClr' ? kids(ph).find((k) => /Clr$/.test(k.localName)) : c;
   const a = kid(c, 'alpha') ?? kid(val, 'alpha');
   if (!a) return undefined;
-  const t = 1 - Number(a.getAttribute('val') ?? 100000) / 100000;
+  const t = 1 - dmlFraction(a.getAttribute('val'), 1);
   return t > 0.001 ? clamp01(t) : undefined;
 }
 
-const fraction = (el: Element | null, k: string) => Number(el?.getAttribute(k) ?? 0) / 100000;
+// (50000 or "50%": ECMA-376 Part 1, 20.1.10.40 ST_Percentage)
+const fraction = (el: Element | null, k: string) => dmlFraction(el?.getAttribute(k), 0);
 const sidesOf = (el: Element | null): Sides => ({ l: fraction(el, 'l'), t: fraction(el, 't'), r: fraction(el, 'r'), b: fraction(el, 'b') });
 const ALIGN = new Set(['tl', 't', 'tr', 'l', 'ctr', 'r', 'bl', 'b', 'br']);
 const near = (a: Sides, b: Sides) => Math.abs(a.l - b.l) + Math.abs(a.t - b.t) + Math.abs(a.r - b.r) + Math.abs(a.b - b.b) < 0.002;
@@ -106,7 +108,7 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
           const color = x.color(gs, ph);
           if (!color) continue;
           const t = transparencyIn(gs, ph);
-          stops.push({ pos: clamp01(Number(gs.getAttribute('pos') ?? 0) / 100000), color, ...(t ? { transparency: t } : {}) });
+          stops.push({ pos: clamp01(dmlFraction(gs.getAttribute('pos'), 0)), color, ...(t ? { transparency: t } : {}) });
         }
         if (!stops.length) return null;
         const lin = kid(f, 'lin'), path = kid(f, 'path');
@@ -125,7 +127,7 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
         const pic = x.picture(f);
         if (!pic) return null;
         const amt = kid(f, 'blip', 'alphaModFix');
-        const t = amt ? 1 - Number(amt.getAttribute('amt') ?? 100000) / 100000 : 0;
+        const t = amt ? 1 - dmlFraction(amt.getAttribute('amt'), 1) : 0;
         const transparency = t > 0.001 ? { transparency: clamp01(t) } : {};
         const tile = kid(f, 'tile');
         if (tile) {

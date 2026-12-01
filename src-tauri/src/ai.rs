@@ -27,12 +27,21 @@ fn keys_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("ai-keys.json"))
 }
 
+/// Whether a path's name is the keys file's (or a damaged one moved aside), in any case, on any
+/// system: such a file is never read, written, moved or packed into a project file for the page.
+pub fn is_key_file_name(path: &str) -> bool {
+    let name = std::path::Path::new(path.trim_end_matches(['/', '\\', '.', ' '])).file_name();
+    let name = name.and_then(|n| n.to_str()).unwrap_or("");
+    // (the last part of a Windows path, which Path on another system doesn't split)
+    let name = name.rsplit(['\\', '/']).next().unwrap_or(name);
+    name.to_ascii_lowercase().starts_with("ai-keys.json")
+}
+
 /// The page's own file commands (Open, Save) never read or write the keys file, so a page that
 /// was tricked into running someone else's script still can't take the keys from it.
 pub fn guard_key_file(app: &tauri::AppHandle, path: &str) -> Result<(), String> {
     let refuse = || Err("That file holds the AI keys and is kept by the app itself.".to_string());
-    let name = std::path::Path::new(path.trim_end_matches(['/', '\\', '.', ' '])).file_name();
-    if name.and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_lowercase().starts_with("ai-keys.json")) {
+    if is_key_file_name(path) {
         return refuse();
     }
     // the same file by another name (a link, a short Windows name)
@@ -294,6 +303,16 @@ mod local_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn knows_the_keys_file_by_its_name() {
+        assert!(is_key_file_name("/data/Chemweave Data/ai-keys.json"));
+        assert!(is_key_file_name("C:\\data\\AI-KEYS.JSON. "));
+        assert!(is_key_file_name("/data/ai-keys.json.damaged-5"));
+        assert!(is_key_file_name("/data/ai-keys.json/"));
+        assert!(!is_key_file_name("/data/settings.json"));
+        assert!(!is_key_file_name("/data/my-ai-keys.json"));
     }
 
     #[test]

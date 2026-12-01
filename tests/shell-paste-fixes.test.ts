@@ -60,7 +60,13 @@ describe('a drawing copied in the browser and pasted into a Document or Sheet', 
       readText: async () => 'CC',
       read: async () => [{ types: [WEB_NATIVE_FORMAT, 'text/plain'], getType: async () => ({ text: async () => json }) }],
     } });
-    const got = await readWebClipboard();
+    // (only a browser that keeps a page's own formats can hold the drawing beside the text; the
+    // paste asks for the clipboard's other formats only there, since Safari and Firefox would ask
+    // the person each time)
+    const g = globalThis as { ClipboardItem?: unknown };
+    const realItem = g.ClipboardItem;
+    g.ClipboardItem = { supports: (t: string) => t.startsWith('web ') };
+    const got = await readWebClipboard().finally(() => { g.ClipboardItem = realItem; });
     expect(got.kind).toBe('drawing');
     expect((got as { doc: Doc }).doc.atoms.size).toBe(2);
   });

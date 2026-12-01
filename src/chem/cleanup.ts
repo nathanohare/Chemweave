@@ -9,7 +9,8 @@
 // rings such as norbornane) keep their drawn shape, resized.
 
 import { Vec, add, sub, mul, dist, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
-import { isWedge, turnedOverWedge as turnedOver, type Bond, type BondDisplay, type Doc } from '../model';
+import { turnedOverWedge, isWedge, type Bond, type BondDisplay, type Doc } from '../model';
+import { stereoAnchor, stereoSense } from './stereo';
 import { bondLength } from './chemgeom';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
@@ -67,6 +68,8 @@ export function cleanUpMoves(doc: Doc, structures: Iterable<Set<number>>): [numb
 export interface CleanUpWay {
   moves: [number, Vec][];
   displays: [number, BondDisplay][];
+  /** Left as drawn because every tidy layout turned a double bond in a large ring the other way round. */
+  held?: boolean;
 }
 
 /**
@@ -84,18 +87,100 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
     const b = doc.bonds.get(bid)!;
     if (b.a1 !== id || !index.has(b.a2)) continue;
     bonds.push([index.get(b.a1)!, index.get(b.a2)!, b.order]);
-    if (isWedge(b.display)) stereo.add(b.a1); // the stereocentre is at the narrow end (wedged, hashed, hollow or wavy)
+    // the stereocentre a stereo bond describes: a wedge's narrow end (wedged, hashed, hollow or
+    // wavy), or the end a plain bold, hashed or dashed bond is read for (as the chemistry engine reads it)
+    const at = stereoAnchor(doc, b);
+    if (at !== null) stereo.add(at);
   }
   const atoms = ids.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y, keepOrder: stereo.has(id), labelled: a.z !== 6 || !!a.label }; });
   // the bond length the structure is drawn at (structures drawn smaller or larger keep their size)
   const L = bondLength(doc, doc.atoms.get(ids[0]));
   const starts = seeds.filter((m) => ids.every((id) => m.has(id))).map((m) => ids.map((id) => m.get(id)!));
-  return cleanUpVariants(atoms, bonds, L, starts).map((out) => {
-    const displays = keepStereo(doc, ids, atoms, out);
+  const ways: CleanUpWay[] = [];
+  let held = false;
+  for (const out of cleanUpVariants(atoms, bonds, L, starts)) {
+    const kept = keepStereo(doc, ids, atoms, out);
+    // a layout that turns a double bond in a large ring (8 atoms or more, as in (E)-cyclooctene)
+    // the other way round can't be put right by moving atoms: it is not offered
+    if (!kept) { held = true; continue; }
     const moves: [number, Vec][] = [];
     out.forEach((p, i) => { if (dist(p, atoms[i]) > 1e-3) moves.push([ids[i], p]); });
-    return { moves, displays };
-  });
+    ways.push({ moves, displays: kept });
+  }
+  // none keeps the molecule: the structure stays as drawn
+  return ways.length ? ways : [{ moves: [], displays: [], ...(held ? { held } : {}) }];
+}
+
+/**
+ * A test for whether a bond is in a ring (its two atoms joined some other way too), the ring bonds
+ * found once for the whole drawing on first use (every bond but the bridges, Tarjan's bridge
+ * finding) rather than by a search through the drawing for each bond asked about.
+ */
+export function ringBondTest(doc: Doc): (b: Bond) => boolean {
+  let rings: Set<number> | null = null;
+  return (b) => (rings ??= ringBonds(doc)).has(b.id);
+}
+
+/** The bonds of a drawing that are in a ring: all but its bridges. */
+function ringBonds(doc: Doc): Set<number> {
+  const order = new Map<number, number>(), low = new Map<number, number>();
+  const bridges = new Set<number>();
+  let t = 0;
+  for (const root of doc.atoms.keys()) {
+    if (order.has(root)) continue;
+    order.set(root, t); low.set(root, t); t++;
+    // (depth first, without recursion: each atom with the bond it came by and its bonds still to look at)
+    const stack: { atom: number; via: number; bonds: number[]; k: number }[] = [{ atom: root, via: -1, bonds: [...(doc.adj.get(root) ?? [])], k: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.k < top.bonds.length) {
+        const bid = top.bonds[top.k++];
+        if (bid === top.via) continue;
+        const o = doc.bonds.get(bid);
+        if (!o) continue;
+        const w = o.a1 === top.atom ? o.a2 : o.a1;
+        if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
+        order.set(w, t); low.set(w, t); t++;
+        stack.push({ atom: w, via: bid, bonds: [...(doc.adj.get(w) ?? [])], k: 0 });
+        continue;
+      }
+      stack.pop();
+      const up = stack[stack.length - 1];
+      if (!up) continue;
+      low.set(up.atom, Math.min(low.get(up.atom)!, low.get(top.atom)!));
+      if (low.get(top.atom)! > order.get(up.atom)!) bridges.add(top.via);
+    }
+  }
+  const out = new Set<number>();
+  for (const id of doc.bonds.keys()) if (!bridges.has(id)) out.add(id);
+  return out;
+}
+
+/**
+ * Does this bond say which way a stereocentre points, so that a mirror image meaning the same
+ * molecule turns it over? A wedge does (hashed and hollow too). A plain bold, hashed or dashed
+ * single bond does when it is read for a stereocentre and is not a ring bond: a ring's bold or
+ * hashed edge (the front of a Haworth drawing) is perspective, and a mirror image keeps it.
+ */
+function turnsOver(doc: Doc, b: Bond, inRing: (b: Bond) => boolean): boolean {
+  if (stereoAnchor(doc, b) === null) return false;
+  return isWedge(b.display) || !inRing(b);
+}
+
+/** A display turned over: a wedge becomes a hashed wedge and back, a plain bold bond a plain hashed one and back, and a dashed one (read as away from the viewer) bold. */
+function turnedDisplay(d: BondDisplay): BondDisplay {
+  if (d === 'bold') return 'hash';
+  if (d === 'hash' || d === 'dash') return 'bold';
+  return turnedOverWedge(d);
+}
+
+/**
+ * A bond as a mirror image that means the same molecule draws it: a stereo bond turned over
+ * (turnsOver, turnedDisplay); any other bond as it is. Flip with Preserve Stereochemistry, Orient
+ * Like and Clean Up's flipped layouts all use it.
+ */
+export function turnedOver(doc: Doc, b: Bond, inRing: (b: Bond) => boolean = ringBondTest(doc)): BondDisplay {
+  return turnsOver(doc, b, inRing) ? turnedDisplay(b.display) : b.display;
 }
 
 /**
@@ -129,6 +214,10 @@ export interface CleanUpOption {
   displays: Map<number, BondDisplay>;
   /** What it is, for the Clean Up Options window ("Best fit", "Layout 2", "Turned 30° left"…). */
   label: string;
+  /** The stereo bonds among them, turned over in a mirror image (not a ring's bold edge: see turnsOver). */
+  stereo?: Set<number>;
+  /** Left as drawn: no tidy layout keeps a large ring's double bond the way it is drawn. */
+  held?: boolean;
 }
 
 /**
@@ -141,12 +230,14 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   if (!ways.length) return [];
   const base = new Map([...f].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
   const bonds = bondsWithin(doc, f);
+  const inRing = ringBondTest(doc);
+  const stereo = new Set(bonds.filter((b) => turnsOver(doc, b, inRing)).map((b) => b.id));
   const opts: CleanUpOption[] = ways.map((w, i) => {
     const pos = new Map(base);
     for (const [id, p] of w.moves) pos.set(id, p);
     const displays = new Map(bonds.map((b) => [b.id, b.display]));
     for (const [id, d] of w.displays) displays.set(id, d);
-    return { pos, displays, label: i === 0 ? 'Best fit' : `Layout ${i + 1}` };
+    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}) };
   });
   const best = opts[0];
   opts.push(turnOption(best, 30, false, 'Turned 30° left'), turnOption(best, -30, false, 'Turned 30° right'), turnOption(best, 0, true, 'Flipped left to right'), turnOption(best, 180, true, 'Flipped top to bottom'));
@@ -176,8 +267,8 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
     pos.set(id, add(c, { x: m.x * cs - m.y * sn, y: m.x * sn + m.y * cs }));
   }
   const displays = new Map(o.displays);
-  if (mirror) for (const [id, d] of displays) displays.set(id, turnedOver(d));
-  return { pos, displays, label };
+  if (mirror) for (const [id, d] of displays) displays.set(id, o.stereo ? (o.stereo.has(id) ? turnedDisplay(d) : d) : turnedOverWedge(d));
+  return { pos, displays, label, stereo: o.stereo };
 }
 
 /** What an option looks like: its atoms and bond middles about its centre, each with what it is. */
@@ -209,9 +300,11 @@ function sameLook(a: { kind: string; p: Vec }[], b: { kind: string; p: Vec }[], 
  * A new layout must mean the same molecule. Where it doesn't (a double bond's ends now on the
  * other sides, a wedge now pointing into a different gap), put it right: mirror the smaller
  * side of the double bond back (changing `after`), or turn the stereocentre's wedges over.
- * Returns the bonds whose wedges turn over.
+ * A double bond drawn straight on (its configuration not given) is kept straight on. Returns the
+ * bonds whose wedges turn over, or null when a double bond in a ring of eight or more atoms (which
+ * can be cis or trans) would turn the other way round.
  */
-function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [number, BondDisplay][] {
+function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [number, BondDisplay][] | null {
   const index = new Map(ids.map((id, i) => [id, i]));
   const nbr = ids.map((id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined));
   const sideOf = (from: number, to: number) => {
@@ -235,10 +328,31 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [numb
       return Math.abs(a) < 0.05 * l * l || Math.abs(c) < 0.05 * l * l ? 0 : Math.sign(a) * Math.sign(c);
     };
     const was = sense(before), now = sense(after);
-    if (!was || !now || was === now) continue;
-    // a double bond in a ring can't be put right by mirroring one end
+    if (!now || was === now) continue;
     const side = sideOf(i, j);
-    if (ni.some((x) => side.includes(x))) continue;
+    const inRing = ni.some((x) => side.includes(x));
+    if (!was) {
+      // drawn straight on: neither cis nor trans, so the end with one neighbour (not in a ring) is
+      // turned back into line with the double bond
+      if (inRing) continue;
+      const [end, far, r] = ni.length === 1 ? [i, j, ri] : nj.length === 1 ? [j, i, rj] : [-1, -1, -1];
+      if (end < 0) continue;
+      const hang = sideOf(end, r);
+      const want = angleOf(sub(after[end], after[far])), got = angleOf(sub(after[r], after[end]));
+      const t = want - got, cs = Math.cos(t), sn = Math.sin(t);
+      for (const a of hang) {
+        const d = sub(after[a], after[end]);
+        after[a] = add(after[end], { x: d.x * cs - d.y * sn, y: d.x * sn + d.y * cs });
+      }
+      continue;
+    }
+    // a double bond in a ring can't be put right by mirroring one end; in a ring of eight or more
+    // atoms it can be trans ((E)-cyclooctene; IUPAC 2013 recommendations, P-9), so a layout that
+    // turns it round is not used
+    if (inRing) {
+      if (ringSize(nbr, i, j) >= 8) return null;
+      continue;
+    }
     const other = sideOf(j, i);
     const [pivot, move] = side.length <= other.length ? [i, side] : [j, other];
     const p0 = after[pivot], axis = sub(after[pivot === i ? j : i], p0);
@@ -254,22 +368,43 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [numb
   const out: [number, BondDisplay][] = [];
   for (const id of ids) {
     const c = index.get(id)!;
-    const wedges = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.a1 === id && index.has(b.a2) && wedgeZ(b.display) !== 0);
+    const wedges = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => index.has(b.a1 === id ? b.a2 : b.a1) && wedgeZ(doc, b, id) !== 0);
     if (!wedges.length) continue;
     const was = handedness(doc, id, c, nbr[c], ids, before), now = handedness(doc, id, c, nbr[c], ids, after);
     if (!was || !now || was === now) continue;
-    for (const b of wedges) out.push([b.id, turnedOver(b.display)]);
+    // (every bond counted for its handedness is turned, a ring's plain bold or hashed one too: the
+    // ring's perspective edge is kept only in a mirror image of the whole structure)
+    for (const b of wedges) out.push([b.id, turnedDisplay(b.display)]);
   }
   return out;
 }
 
+/** The fewest atoms in a ring through the bond between atoms i and j (Infinity when it is in none). */
+function ringSize(nbr: number[][], i: number, j: number): number {
+  const depth = new Map([[i, 0]]);
+  const queue = [i];
+  for (let k = 0; k < queue.length; k++) {
+    const a = queue[k];
+    for (const w of nbr[a]) {
+      if (depth.has(w) || (a === i && w === j)) continue;
+      depth.set(w, depth.get(a)! + 1);
+      if (w === j) return depth.get(w)! + 1;
+      queue.push(w);
+    }
+  }
+  return Infinity;
+}
+
 /**
- * Which way a wedge from a stereocentre points: +1 toward the viewer (a wedge, or a hollow wedge,
- * which is read as a wedge), −1 away (a hashed wedge), 0 when it says nothing about which way (a
- * wavy wedge, or any other bond).
+ * Which way a stereo bond points from the stereocentre `id`: +1 toward the viewer (a wedge, a
+ * hollow wedge, which is read as a wedge, or a plain bold bond), −1 away (a hashed wedge, or a
+ * plain hashed or dashed bond), 0 when it says nothing about which way (a wavy bond, any other
+ * bond, or a stereo bond read for its other end), as the chemistry engine is shown it.
  */
-function wedgeZ(d: BondDisplay): number {
-  return d === 'wedge' || d === 'hollowWedge' ? 1 : d === 'hashWedge' ? -1 : 0;
+function wedgeZ(doc: Doc, b: Bond, id: number): number {
+  if (stereoAnchor(doc, b) !== id) return 0;
+  const s = stereoSense(b);
+  return s === 'up' ? 1 : s === 'down' ? -1 : 0;
 }
 
 
@@ -279,7 +414,7 @@ function handedness(doc: Doc, id: number, c: number, around: number[], ids: numb
   const zOf = (j: number) => {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
-      if (b.a1 === id && b.a2 === ids[j]) return wedgeZ(b.display);
+      if ((b.a1 === id && b.a2 === ids[j]) || (b.a2 === id && b.a1 === ids[j])) return wedgeZ(doc, b, id);
     }
     return 0;
   };

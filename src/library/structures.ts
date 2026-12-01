@@ -133,7 +133,7 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     const text = new TextDecoder().decode(bytes);
     const fmt = chemFormatOf(name, text);
     const scene = fmt && readScene(fmt, text);
-    return scene ? foundIn(sceneToDoc(scene, ACS_1996).doc, { kind: 'drawing' }) : [];
+    return scene ? foundIn(sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc, { kind: 'drawing' }) : [];
   }
   if (!zip(bytes)) return [];
   if (ext === 'docx') return foundInDocument(await read.document(bytes, name));

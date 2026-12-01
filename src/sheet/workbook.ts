@@ -20,7 +20,8 @@ import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormu
 import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { DefinedName, resolveName } from './names';
-import { CellError, ERR, Value, readTyped, compareValues, isError } from './values';
+import { hasWildcards, wildcardRegex } from './fn-criteria';
+import { CellError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
 import { formatValue } from './numfmt';
@@ -585,21 +586,6 @@ export class Sheet {
   }
 
   /**
-   * The cells of a row that only a formatted block formats (none of their own), each with that
-   * block's formatting, in column order (for saving: Excel keeps them as formatted empty cells).
-   */
-  rangeStylesInRow(row: number): [number, CellStyle][] {
-    const over = this.rangeStyles.filter((x) => row >= x.range.r1 && row <= x.range.r2);
-    if (!over.length) return [];
-    const got = new Map<number, CellStyle>();
-    for (let i = over.length - 1; i >= 0; i--) {
-      const R = over[i].range;
-      for (let c = R.c1; c <= Math.min(R.c2, MAX_COLS - 1); c++) if (!got.has(c) && !this.cells.has(keyOf(row, c))) got.set(c, over[i].style);
-    }
-    return [...got].sort((a, b) => a[0] - b[0]);
-  }
-
-  /**
    * What conditional formatting does to a cell (worked out once per change of values or rules).
    * The empty cells past the cells in use are worked out as they are asked for (the cells drawn),
    * so a rule on whole columns that marks empty cells shades them down to the end of the sheet.
@@ -832,6 +818,11 @@ export class Sheet {
     const cell = this.cell(row, col);
     const fit = runsOf({ input: cell?.input, runs });
     if (cell && fit) this.setCell(row, col, { ...cell, runs: fit });
+  }
+
+  /** What a person types into a cell: as setRichInput, with Excel's automatic percent entry in a cell formatted as a percentage (95 is 95%). */
+  typeInput(row: number, col: number, input: string, runs?: TextRun[]): void {
+    this.setRichInput(row, col, percentEntry(input, this.styleAt(row, col)?.numFmt), runs);
   }
 
   /** Link a cell somewhere (undefined takes its link off); its text and formatting stay. */
@@ -1892,6 +1883,14 @@ export class Sheet {
       case 'contains': return this.shownText(row, col).toLowerCase().includes(cond.text.toLowerCase());
       case 'compare': {
         const one = (op: CompareOp, want: number | string): boolean => {
+          // equal to or not equal to text with Excel's wildcards (begins with "ab*", ends with "*ab",
+          // doesn't contain "*ab*"): matched against the text the cell shows, as Excel does. Only
+          // text matches (Microsoft Support, "Filter by using advanced criteria": wildcards are
+          // criteria for text): a number or a blank cell never equals one, and so passes "does not equal"
+          if (typeof want === 'string' && (op === '=' || op === '<>') && hasWildcards(want) && !isError(v)) {
+            const match = typeof v === 'string' && wildcardRegex(want).test(this.shownText(row, col));
+            return op === '=' ? match : !match;
+          }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
           if (typeof want === 'number' && typeof v !== 'number') return op === '<>';
           const c = compareValues(v, want);
