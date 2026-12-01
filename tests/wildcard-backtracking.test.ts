@@ -217,6 +217,7 @@ describe('wildcards still match as before', () => {
     return out;
   };
   const patterns = words('ab*?~', 5).filter((p) => p !== '');
+  // (every pair is tried: a few seconds here, more on a busy CI runner, past the 5-second default)
   const texts = words('aAb*?~', 3).concat(['abab', 'AbbA', 'a*b?', '~~a', 'baab']);
 
   it('matches the same whole texts as the plain reading, on every short pattern and text', () => {
@@ -228,7 +229,7 @@ describe('wildcards still match as before', () => {
         if (re.test(t) !== want || fp.test(t) !== want) throw new Error(`pattern ${JSON.stringify(p)} on ${JSON.stringify(t)}: want ${want}`);
       }
     }
-  });
+  }, 30_000);
 
   it('finds the same place anywhere in the text, on every short pattern and text', () => {
     for (const p of patterns) {
@@ -248,7 +249,7 @@ describe('wildcards still match as before', () => {
         }
       }
     }
-  });
+  }, 30_000);
 
   it('replaces the same characters as before, on random patterns and texts', () => {
     for (let n = 0; n < 3000; n++) {
