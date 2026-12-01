@@ -16,7 +16,7 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, isMetal, isMetalLabel, metalBondRoom } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, isMetal, isMetalLabel, leadingMetal, metalBondRoom, startsAsGroup } from './chem/elements';
 import { labelGraph, NICKNAMES } from './chem/labels';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
@@ -266,13 +266,20 @@ export function isMetalAtom(a: Atom | undefined): boolean {
 
 /**
  * Does a label stand for a metal? A label read as a group is one when the atom it is bonded by is
- * a metal (PdCl2, SnBu3, Ti(OiPr)3), not when its text only starts like one: PtBu2 is a P with two
- * tert-butyls, MOMO a MOM ether's O. A label that can't be read so, or stands for any atom (M,
- * MLn, [M], LnPd's L), goes by its first element written (isMetalLabel).
+ * a metal (PdCl2, SnBu3, Ti(OiPr)3), or when the metal written first is in it (L2PdCl2, Cs2CO3,
+ * LiNMe2); not when its text only starts like one: PtBu2 is a P with two tert-butyls, NiPr2 an N
+ * with two isopropyls, MOMO a MOM ether's O. A label that can't be read so, or stands for any atom
+ * (M, MLn, [M], LnPd's L), goes by its first element written (isMetalLabel).
  */
 function metalLabel(label: string): boolean {
-  const head = labelGraph(label, 1)?.atoms[0];
-  return head && !head.dummy && head.z > 0 ? isMetal(head.z) : isMetalLabel(label);
+  // a symbol that also names a group (Am, Pm, Bk, No) is the group; NiPr2 and PtBu2 are N and P
+  if (GROUP_LIKE.has(label.trim()) || startsAsGroup(label)) return false;
+  const g = labelGraph(label, 1), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.z <= 0) return isMetalLabel(label);
+  if (isMetal(head.z)) return true;
+  // the metal written first, read into the group though bonded by another atom: L2PdCl2, Cs2CO3, LiNMe2
+  const lead = leadingMetal(label);
+  return lead !== null && g.atoms.some((a) => a.z === lead);
 }
 
 /** A multicentre point standing for several atoms at once (see Atom.multi), rather than an atom. */
@@ -2753,8 +2760,9 @@ export class Doc {
     }
     // an uncharged O, S, Se or Te between two aromatic bonds gives the ring a lone pair, so its
     // aromatic bonds count as single bonds (thiophene's S, not SH); a charged one (a thiopyrylium
-    // S⁺) is one of the ring's double bonds, as for carbon
-    if (a && aromatic && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) own -= aromatic / 2;
+    // S⁺) is one of the ring's double bonds, as for carbon. One with a single 1.5 bond is a
+    // delocalized carboxylate or nitro O, not in a ring: that bond counts in full (no OH).
+    if (a && aromatic === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
       const room = metalBondRoom(a.z, own, a.charge, rad);
       if (room !== undefined) toMetal = Math.min(toMetal, room);

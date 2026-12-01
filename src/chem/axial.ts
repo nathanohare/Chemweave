@@ -141,8 +141,9 @@ const keyOf = (n: Node | undefined, rule: 1 | 2) => (n ? (rule === 1 ? n.z : n.m
  * What one ranking keeps while it works: each atom's branches put in order, comparisons already
  * made, and how many atoms it has looked at (past `MAX_WORK` the groups count as the same).
  */
-interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number }
-const MAX_WORK = 200000;
+interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number; depth: number }
+/** Atoms one ranking looks at, at most, and how many comparisons may wait on each other. */
+const MAX_WORK = 20000, MAX_DEPTH = 12;
 /** A node's place in the digraph (the path to it); a duplicate atom or hydrogen has no branches of its own, so needs none. */
 const placeOf = (n: Node) => (n.dup || n.atom < 0 ? '' : n.path.join(','));
 
@@ -158,7 +159,11 @@ function orderedChildren(m: Mol, n: Node, rule: 1 | 2, r: Ranking): Node[] {
   if (kept) return kept;
   const ch = children(m, n);
   r.work += ch.length;
-  ch.sort((p, q) => q.z - p.z || q.mass - p.mass || compareBranch(m, q, p, 1, r) || (rule === 2 ? compareBranch(m, q, p, 2, r) : 0));
+  // past the budget (a large polycycle) the branches keep their atomic-number order only
+  const deeper = (p: Node, q: Node) => (r.work > MAX_WORK || r.depth >= MAX_DEPTH ? 0
+    : compareBranch(m, q, p, 1, r) || (rule === 2 ? compareBranch(m, q, p, 2, r) : 0));
+  // rule 1 first, all the way down (P-92.1.4); mass number only once rule 1 is exhausted (P-92.3)
+  ch.sort((p, q) => q.z - p.z || deeper(p, q));
   if (at) r.ordered.set(key, ch);
   return ch;
 }
@@ -175,6 +180,8 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
   const memo = `${rule}|${pa}|${pb}`;
   const kept = r.compared.get(memo);
   if (kept !== undefined) return kept;
+  if (r.work > MAX_WORK || r.depth >= MAX_DEPTH) return 0;
+  r.depth++;
   let la = [a], lb = [b], out = 0;
   for (let sphere = 0; sphere < 60 && !out; sphere++) {
     const ca = la.map((n) => orderedChildren(m, n, rule, r)), cb = lb.map((n) => orderedChildren(m, n, rule, r));
@@ -187,6 +194,7 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
     if (!la.length && !lb.length) break;
     if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE || r.work > MAX_WORK) break;
   }
+  r.depth--;
   r.compared.set(memo, out);
   r.compared.set(`${rule}|${pb}|${pa}`, -out);
   return out;
@@ -201,7 +209,7 @@ export function rankPair(m: Mol, root: number, s1: number, s2: number): number {
     ? { z: 1, mass: 0, atom: -1, from: root, path: [root], dup: true }
     : { z: m.atoms[s].z, mass: m.atoms[s].iso, atom: s, from: root, path: [root, s], dup: false });
   // a double bond from the root to the group: its duplicate sits on the root, not in the group
-  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0 };
+  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0, depth: 0 };
   return compareBranch(m, node(s1), node(s2), 1, r) || compareBranch(m, node(s1), node(s2), 2, r);
 }
 
@@ -274,13 +282,14 @@ function place(m: Mol, e: End, axis: V3, stand: boolean, t: [number, number]): [
  * the wedges disagree, or the groups on an end rank the same.
  */
 export function axialDescriptor(m: Mol, a: End, b: End, viaGroup = false): AxialLabel | null {
-  const ra = rankPair(m, a.atom, a.groups[0], a.groups[1]);
-  const rb = rankPair(m, b.atom, b.groups[0], b.groups[1]);
-  if (!ra || !rb) return null;
+  // the wedges first: ranking is the costly part, and an axis drawn flat gets no label anyway
   const ta = tilts(m, a, viaGroup), tb = tilts(m, b, viaGroup);
   if (!ta || !tb) return null;
   const shownA = !!ta[0], shownB = !!tb[0];
   if (!shownA && !shownB) return null;
+  const ra = rankPair(m, a.atom, a.groups[0], a.groups[1]);
+  const rb = rankPair(m, b.atom, b.groups[0], b.groups[1]);
+  if (!ra || !rb) return null;
   const pa: V3 = [m.atoms[a.atom].x, m.atoms[a.atom].y, 0], pb: V3 = [m.atoms[b.atom].x, m.atoms[b.atom].y, 0];
   const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
   if (len < 1e-6) return null;

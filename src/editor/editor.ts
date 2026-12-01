@@ -10091,14 +10091,37 @@ export function applyCharge(doc: Doc, id: number, charge: number, circled: boole
   const a = doc.atoms.get(id);
   if (!a) return;
   const near = circledChargesOf(doc, a);
+  // a radical cation's or anion's •+ or •− shows the charge too: with a charge of one it takes the
+  // new sign where it is; with any other it gives way to a plain radical dot in the same place
+  // (the atom stays a radical) and the charge shows in the label
+  const ions = a.hideCharge ? radicalIonsOf(doc, a) : [];
+  if (ions.length && Math.abs(charge) === 1) {
+    for (const s of ions) doc.updateShape(s.id, { symbol: charge > 0 ? 'RadicalCation' : 'RadicalAnion' });
+    for (const s of near) doc.removeShape(s.id);
+    doc.updateAtom(id, { charge, hideCharge: true });
+    return;
+  }
+  for (const s of ions) {
+    doc.removeShape(s.id);
+    const dot = { x: s.x1, y: s.y1 };
+    const pin = s.pin ? makePin(doc, 'atom', [id], dot) ?? undefined : undefined;
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: dot.x, y1: dot.y, x2: dot.x, y2: dot.y, ...(s.color ? { color: s.color } : {}), ...(pin ? { pin } : {}) });
+  }
   const ring = circled || (!!a.hideCharge && near.length > 0);
+  if (ring && Math.abs(charge) === 1 && near.length) {
+    // the sign already drawn takes the new charge where it is (moved or stuck to the atom)
+    const [keep, ...rest] = near;
+    const plain = keep.symbol === 'Plus' || keep.symbol === 'Minus';
+    doc.updateShape(keep.id, { symbol: plain ? (charge > 0 ? 'Plus' : 'Minus') : charge > 0 ? 'CirclePlus' : 'CircleMinus' });
+    for (const s of rest) doc.removeShape(s.id);
+    doc.updateAtom(id, { charge, hideCharge: true });
+    return;
+  }
   for (const s of near) doc.removeShape(s.id);
   if (ring && Math.abs(charge) === 1) {
     const size = 4.5;
     const at = spot(doc.atoms.get(id)!, size);
-    // a sign already moved off the label stays a plain sign
-    const plain = near.some((s) => s.symbol === 'Plus' || s.symbol === 'Minus');
-    doc.addShape({ kind: 'symbol', symbol: plain ? (charge > 0 ? 'Plus' : 'Minus') : charge > 0 ? 'CirclePlus' : 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
+    doc.addShape({ kind: 'symbol', symbol: charge > 0 ? 'CirclePlus' : 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
     doc.updateAtom(id, { charge, hideCharge: true });
   } else doc.updateAtom(id, { charge, hideCharge: undefined });
 }

@@ -20,7 +20,9 @@ import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import { selectedGroup } from '../src/chem/group-smiles';
+import { groupStereoLoss, selectedGroup } from '../src/chem/group-smiles';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { labelSmiles, expandWithMolblock } from '../src/chem/expand';
 import { readMolfile, readScene, sceneToDoc } from '../src/io/chem-formats';
 import { readBatchFile } from '../src/io/batch-convert';
@@ -88,6 +90,61 @@ describe('Contract Label keeps stereochemistry or refuses (review #489)', () => 
   });
 });
 
+describe('Contract Label and Define Abbreviation judge E/Z by the chemistry (review #489)', () => {
+  // E/Z needs two different groups on each end of one double bond (IUPAC 2013 P-93.5.1.4.1); an
+  // even run of cumulated double bonds (isocyanate N=C=O, allene C=C=C) has an axis instead, and
+  // a ring has its double bond cis up to seven atoms, while (E)- and (Z)-cyclooctene both exist
+  // (PubChem CID 638079 and 638078).
+  /** A methyl R, then `make` builds the group on it and returns its atoms. */
+  function group(make: (doc: Doc, r: number) => number[]) {
+    const doc = new Doc();
+    const ids = doc.edit('Build', () => make(doc, doc.addAtom(0, 0).id));
+    return { doc, ids };
+  }
+  const chain = (doc: Doc, from: number, zs: number[], orders: number[]) => {
+    const out: number[] = [];
+    let prev = from;
+    zs.forEach((z, k) => { const a = doc.addAtom(30 * (k + 1), (k % 2) * 18, z).id; doc.addBond(prev, a, orders[k]); out.push(a); prev = a; });
+    return out;
+  };
+  it('contracts an isocyanate, N=C=O, into a label', () => {
+    const { doc, ids } = group((d, r) => chain(d, r, [7, 6, 8], [1, 2, 2]));
+    const ed = editorFor(doc);
+    ed.sel.atoms = new Set(ids);
+    expect(ed.contractLabel('Grp489n')).toBeNull();
+    expect(doc.atoms.size).toBe(2);
+  });
+  it('finds no E/Z in an allenyl CH=C=CH2 or a 2-ethylbut-1-enyl CH=C(CH2CH3)2', () => {
+    const allenyl = group((d, r) => chain(d, r, [6, 6, 6], [1, 2, 2]));
+    expect(groupStereoLoss(allenyl.doc, allenyl.ids)).toBeNull();
+    const ethyls = group((d, r) => {
+      const [c1, c2] = chain(d, r, [6, 6], [1, 2]);
+      const e1 = chain(d, c2, [6, 6], [1, 1]), e2 = chain(d, c2, [6, 6], [1, 1]);
+      return [c1, c2, ...e1, ...e2];
+    });
+    expect(groupStereoLoss(ethyls.doc, ethyls.ids)).toBeNull();
+  });
+  it('refuses a cyclooctenyl ring (its double bond E or Z) and contracts a cyclohexenyl', () => {
+    const ring = (n: number) => group((d, r) => {
+      const at = Array.from({ length: n }, (_, k) => d.addAtom(60 + 30 * Math.cos((2 * Math.PI * k) / n), 30 * Math.sin((2 * Math.PI * k) / n)).id);
+      at.forEach((a, k) => d.addBond(a, at[(k + 1) % n], k === 2 ? 2 : 1));
+      d.addBond(r, at[0]);
+      return at;
+    });
+    const eight = ring(8);
+    expect(groupStereoLoss(eight.doc, eight.ids)).toMatch(/E\/Z/);
+    const six = ring(6);
+    expect(groupStereoLoss(six.doc, six.ids)).toBeNull();
+  });
+  it('Define Abbreviation refuses a group with stereo, and its menu item says why', () => {
+    // (main.ts runs the whole app when imported, so its source is read: both use groupStereoLoss)
+    const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
+    const define = main.slice(main.indexOf('async function defineNickname'), main.indexOf('async function deleteNickname'));
+    expect(define).toMatch(/groupStereoLoss\(doc, editor\.sel\.atoms\)/);
+    expect(main).toMatch(/case 'contract-label': case 'define-nickname': \{[^\n]*return 'error' in g \? g\.error : groupStereoLoss\(doc, editor\.sel\.atoms\); \}/);
+  });
+});
+
 describe('Contract Label never deletes atoms joined only by a dative or hydrogen bond (review #490)', () => {
   it('refuses the selection, and a contract leaves every atom drawn', () => {
     // a ring carbon, an ethyl group, and a water molecule's O hydrogen-bonded to the ethyl's CH2
@@ -123,6 +180,47 @@ describe('Contract Label on a pyrrole drawn with aromatic bonds (review #491)', 
     if (!('smiles' in g)) return;
     // pyrrol-2-yl on a methyl: 2-methylpyrrole, Cc1ccc[nH]1 (PubChem CID 12023)
     expect(canon('C' + g.smiles)).toBe(canon('Cc1ccc[nH]1'));
+  });
+});
+
+describe('Contract Label on an N-linked azole drawn with aromatic bonds (review #491)', () => {
+  // the ring's N is the atom joined to the rest: its third bond is the join, so it has no H
+  function nLinked(ringZ: number[]) {
+    const doc = new Doc();
+    const ids: number[] = [];
+    doc.edit('Build', () => {
+      const r = doc.addAtom(-30, 0);
+      const pos = [[0, 0], [18, 24], [46, 16], [46, -16], [18, -24]];
+      const ring = ringZ.map((z, i) => doc.addAtom(pos[i][0], pos[i][1], z));
+      doc.addBond(r.id, ring[0].id);
+      ring.forEach((a, i) => doc.addBond(a.id, ring[(i + 1) % 5].id, 1.5));
+      ids.push(...ring.map((a) => a.id));
+    });
+    const g = selectedGroup(doc, ids);
+    expect('smiles' in g).toBe(true);
+    return 'smiles' in g ? g.smiles : '';
+  }
+  it('writes pyrrol-1-yl with no H on its N', () => {
+    // pyrrol-1-yl on a methyl: 1-methylpyrrole, Cn1cccc1 (PubChem CID 7304)
+    expect(canon('C' + nLinked([7, 6, 6, 6, 6]))).toBe(canon('Cn1cccc1'));
+  });
+  it('writes imidazol-1-yl with no H on either N', () => {
+    // imidazol-1-yl on a methyl: 1-methylimidazole, Cn1ccnc1 (PubChem CID 1390); ring N1 C2 N3 C4 C5
+    expect(canon('C' + nLinked([7, 6, 7, 6, 6]))).toBe(canon('Cn1ccnc1'));
+  });
+  it('asks only for double bonds, not an NH, for a ring with no N', () => {
+    // a cyclopentadienyl ring drawn with five 1.5 bonds has no alternating pattern (five carbons)
+    const doc = new Doc();
+    const ids: number[] = [];
+    doc.edit('Build', () => {
+      const r = doc.addAtom(-30, 0);
+      const ring = [doc.addAtom(0, 0), doc.addAtom(18, 24), doc.addAtom(46, 16), doc.addAtom(46, -16), doc.addAtom(18, -24)];
+      doc.addBond(r.id, ring[0].id);
+      ring.forEach((a, i) => doc.addBond(a.id, ring[(i + 1) % 5].id, 1.5));
+      ids.push(...ring.map((a) => a.id));
+    });
+    const g = selectedGroup(doc, ids);
+    expect('error' in g && g.error).toMatch(/Draw its double bonds first/);
   });
 });
 

@@ -1675,6 +1675,9 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
       hc !== undefined ? ` hydrogenCount="${hc}"` : '',
       a.iso ? ` isotope${mrv ? '' : 'Number'}="${a.iso}"` : '',
       a.rad ? ` ${mrv ? 'radical' : 'spinMultiplicity'}="${mrv ? (a.rad === 2 ? 'monovalent' : a.rad === 1 ? 'divalent1' : 'divalent3') : a.rad === 2 ? 2 : a.rad === 1 ? 1 : 3}"` : '',
+      // (CML's spinMultiplicity 1 is also every ordinary atom's, so it isn't read back as a singlet:
+      // Marvin's radical="divalent1" beside it says so, for this program's reader and Marvin's)
+      a.rad === 1 && !mrv ? ' radical="divalent1"' : '',
       r ? ` rgroupRef="${r[1]}"` : '',
       a.map && mrv ? ` mrvMap="${a.map}"` : '',
       // (hydrogens the drawing states, as Marvin's mrvValence: the atom's whole valence)

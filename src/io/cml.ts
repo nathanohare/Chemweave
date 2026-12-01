@@ -193,8 +193,8 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   for (const [id, s] of acc) {
     const a = at.get(id);
     let toMetal = s.toMetal;
-    // (an uncharged aromatic O, S, Se or Te gives a lone pair: its aromatic bonds count as single, as Doc.valenceSum counts them)
-    if (a && s.arom && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) s.own -= s.arom / 2;
+    // (an uncharged O, S, Se or Te between two aromatic bonds gives a lone pair: they count as single, as Doc.valenceSum counts them)
+    if (a && s.arom === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) s.own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
       const room = metalBondRoom(a.z, s.own, a.charge, radicalElectrons(a.radical));
       if (room !== undefined) toMetal = Math.min(toMetal, room);
