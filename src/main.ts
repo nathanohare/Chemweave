@@ -228,7 +228,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
-import { idText, labelClashes, parseIdStart, type IdStyle } from './chem/compound-numbers';
+import { idText, labelClashes, parseIdStart, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isReactionArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -292,7 +292,7 @@ import { groupLabel, neighbours, newmanConformers, newmanView, norm360, sameAtom
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice } from './ui/newman-chart-tab';
-import { parseNewmanPrefs, structureKey, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import { newmanCentres, parseNewmanPrefs, structureKey, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues } from './editor/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
 import type { QmOptions } from './chem/qm-input';
@@ -326,7 +326,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, keptMolfileDoc, molfileToSave } from './io/chem-formats';
+import { addMolfile, keptMolfileDoc, molfileToSave, readMolfile } from './io/chem-formats';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { StructurePictures } from './ui/structure-pictures';
@@ -2735,7 +2735,8 @@ function newmanWork(frontId: number, backId: number) {
           }
           const profile = fitProfile(points);
           const view = newmanView(m, xyz0, f, b, { drawn });
-          return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method };
+          const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, f, b);
+          return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method, ...(centres ? { centres } : {}) };
         })();
         scans.set(key, p);
         p.catch(() => scans.delete(key));
@@ -2797,7 +2798,9 @@ interface ChartScan {
   back: NewmanGroup[];
   phi0: number;
   method: string;
+  centres?: [NewmanCentre, NewmanCentre];
 }
+
 
 /** The chart a choice on the Energy Chart tab makes. */
 function torsionData(s: ChartScan, c: ChartChoice, look = newmanPrefs.look): TorsionData {
@@ -2806,6 +2809,7 @@ function torsionData(s: ChartScan, c: ChartChoice, look = newmanPrefs.look): Tor
     profile: s.profile, extrema: s.extrema, front: s.front, back: s.back, phi0: s.phi0, a: c.a, d: c.d,
     unit: c.unit, insets: c.insets, names: c.names, barriers: c.barriers, barrierColor: newmanPrefs.chart.barrierColor,
     digits: 1, w: 26 * L, h: 8 * L, method: s.method, look: structuredClone(look), sawhorse: c.sawhorse, points: s.points, layout: c.layout,
+    ...(s.centres ? { centres: s.centres } : {}),
   };
 }
 
@@ -2830,6 +2834,8 @@ function paintTorsionPreview(d: TorsionData, canvas: HTMLCanvasElement): void {
 function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf: NewmanConformer, frontId: number, backId: number, look = newmanPrefs.look, kind = choice.kind): NewmanData {
   const [f, b] = choice.reversed ? [backId, frontId] : [frontId, backId];
   look = { ...look, ideal: choice.ideal, wedges: choice.wedges, rs: choice.rs, text: { ...choice.text } };
+  const mol = readMolfile(w.ex.molblock);
+  const centres = choice.reversed ? newmanCentres(doc, mol, w.ex.map, w.bi, w.fi) : newmanCentres(doc, mol, w.ex.map, w.fi, w.bi);
   return {
     kind, front: conf.view.front, back: conf.view.back, turn: choice.turn,
     conformer: choice.source === 'drawn' ? 0 : choice.index,
@@ -2838,6 +2844,7 @@ function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf
     source: choice.source,
     look: structuredClone(look),
     link: { atoms: w.ids, front: f, back: b, key: structureKey(doc, w.ids) },
+    ...(centres ? { centres } : {}),
   };
 }
 
@@ -3983,13 +3990,9 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
 /** How Number Compounds counted last time (offered again). */
 const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: true, align: true };
 
-/**
- * Each structure's key for "the same structure, the same ID": its canonical SMILES (with
- * stereo), by atom. Structures the chemistry engine can't read have none.
- */
+/** Each structure's key for "the same structure, the same ID" (compound-numbers.ts, structureKeys), by atom. */
 async function structureKeys(only?: Iterable<number>): Promise<Map<number, string>> {
-  const out = new Map<number, string>();
-  if (!chem.ready) return out;
+  if (!chem.ready) return new Map();
   // (only the structures asked about: the others are not written out and sent to the engine)
   let frags = doc.fragments().filter((f) => f.size);
   if (only) {
@@ -3999,14 +4002,7 @@ async function structureKeys(only?: Iterable<number>): Promise<Map<number, strin
     for (const a of only) { const f = owner.get(a); if (f) hit.add(f); }
     frags = frags.filter((f) => hit.has(f));
   }
-  const mols = frags.map((f) => { const ex = toMolfile(doc, f); return { molblock: ex.molblock, map: ex.map }; });
-  if (!mols.length) return out;
-  const res = await chem.analyze(mols).catch(() => null);
-  frags.forEach((f, i) => {
-    const r = res?.results[i];
-    if (r && !r.error && r.smiles) for (const a of f) out.set(a, r.smiles);
-  });
-  return out;
+  return structureKeysOf(doc, frags, (mols) => chem.analyze(mols));
 }
 
 /** Space left between things set out in a row, column or grid: as last chosen, or one and a half bonds. */
@@ -5053,7 +5049,7 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
     const deck = tab.deck;
     const back = (await import('./io/pptx-read')).readPptx(data);
     // the deck's own slides, as the file was written from them (not Slide Master view's pages)
-    return deck.outOfView(() => {
+    return deck.asSaved(() => {
       const diffs: RtDifference[] = [];
       if (back.slides.length !== deck.slides.length) diffs.push({ what: 'Slides', kind: 'changed', field: 'count', before: String(deck.slides.length), after: String(back.slides.length) });
       // everything a slide holds but its drawing (compared above) and its numbers in this deck

@@ -9,6 +9,7 @@ import { itemFinder, reactionSteps, schemeItems, type Item } from './reaction';
 import { labelsOf } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
+import { toMolfile } from './molfile';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
 export type IdStyle = 'numbers' | 'letters' | 'lower' | 'upper' | 'roman' | 'ROMAN';
@@ -178,6 +179,31 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
     if (keys.size < 2) continue;
     for (const l of known) out.set(l.caption, `The label “${t}” is used for ${keys.size} different structures.`);
   }
+  return out;
+}
+
+/** The chemistry engine's analysis of molfiles (ChemClient.analyze), as far as structure keys need it. */
+export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles?: string; error?: string }[] }>;
+
+/**
+ * Each structure's key for "the same structure, the same ID" (Number Compounds, Add ID Label, the
+ * ID label check): its canonical SMILES (with stereo), by atom. Structures the engine can't read
+ * have none. An undefined group (R1, Ar, a label that can't be read) is a "*" in SMILES whatever
+ * it is, so each group is given a number, shared by all the structures keyed together and written
+ * as its "*" atom's isotope ([1*], [2*]): a structure with R1 is then not the same as one with R2,
+ * while copies, and the same group written in another label (OR1 and O–R1), still are.
+ */
+export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  const list = [...frags].filter((f) => f.size);
+  const genericKeys = new Map<string, number>();
+  const mols = list.map((f) => { const ex = toMolfile(doc, f, '', { genericKeys }); return { molblock: ex.molblock, map: ex.map }; });
+  if (!mols.length) return out;
+  const res = await analyze(mols).catch(() => null);
+  list.forEach((f, i) => {
+    const r = res?.results[i];
+    if (r && !r.error && r.smiles) for (const a of f) out.set(a, r.smiles);
+  });
   return out;
 }
 
