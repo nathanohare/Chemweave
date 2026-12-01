@@ -316,7 +316,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     grpName: { v: 'Scheme 1', with: { grp: 7 }, label: true },
     stack: { v: 5, label: true },
     kind: { v: 'oval' },
-    ring: { v: (i) => [i.a1, i.a2, i.a3], with: { kind: 'ring', filled: true, fillColor: '#ffd966', poly: [{ x: 100, y: 100 }, { x: 115, y: 90 }, { x: 130, y: 100 }] } },
+    // (the third bond closes the ring: a fill read from a file is kept only round bonded atoms)
+    ring: { v: (i) => [i.a1, i.a2, i.a3], setup: (doc, i) => { doc.addBond(i.a3, i.a1); }, with: { kind: 'ring', filled: true, fillColor: '#ffd966', poly: [{ x: 100, y: 100 }, { x: 115, y: 90 }, { x: 130, y: 100 }] } },
     poly: { v: [{ x: 100, y: 100 }, { x: 150, y: 120 }, { x: 120, y: 160 }], with: { kind: 'geo', geo: 'freeform' } },
     // (a lone pair on a1, its dots along the bond to a2: a pin is dropped on opening when the thing is no longer where
     // it holds it, and worked out again when it points a way it does not say, chem/pins.ts pinSymbols)
