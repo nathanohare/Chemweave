@@ -45,7 +45,9 @@ function editModel(files: Record<string, Uint8Array>, edit: (m: Record<string, a
   files['customXml/item1.xml'] = strToU8(new XMLSerializer().serializeToString(x));
 }
 
-describe('a crafted file marked as saved here still has a ceiling on table size', () => {
+// Each test builds a table of about a million cells; the tests check their own 10 s bound, so
+// vitest's 5 s default must not cut them off on a slow CI runner.
+describe('a crafted file marked as saved here still has a ceiling on table size', { timeout: 30_000 }, () => {
   it('Word: a table of ours whose saved columns are not a list, or say millions', async () => {
     for (const cols of [{ length: 200000 }, Array.from({ length: 5000 }, () => 72)]) {
       const files = await ownDocx(true);
