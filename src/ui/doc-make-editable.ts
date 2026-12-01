@@ -6,7 +6,9 @@
 // read stays as a picture behind them).
 
 import type { DocObject, FromPicture, FromPictureRead } from '../document/document';
-import type { Contents } from '../model';
+import { Doc, type Contents } from '../model';
+import { snapshot, transform } from '../editor/arrange';
+import { plainMeasure } from '../chem/reaction';
 import type { DocStyle } from '../style';
 import { STYLE_PRESETS } from '../drawing-styles';
 import type { ReadResult } from '../recognise/reader';
@@ -104,6 +106,31 @@ function partReads(parts: FromPictureRead[]): PartRead[] {
 /** The structures for the readings, in the style chosen (with what wasn't read behind them). */
 export function editableOf(parts: FromPictureRead[], p: Pixels, ptPerPx: number, choice: StyleChoice, ds: DocStyle, texts?: ReadLine[]): Editable {
   return editableFromParts(partReads(parts), p, ptPerPx, choice, ds, STYLE_PRESETS, texts);
+}
+
+/**
+ * The structures turned and flipped as the picture is shown (Arrange > Rotate and Flip on it), about
+ * the picture's middle: what is read is the picture as stored, so a picture shown turned becomes
+ * a structure turned the same way, and one shown mirrored the mirror image that is on the page
+ * (its wedges kept as they are seen there). Text stays upright.
+ */
+export function turnedLike(e: Editable, pic: Picture): Editable {
+  const rot = pic.rot ?? 0, fh = !!pic.flipH, fv = !!pic.flipV;
+  if (!rot && !fh && !fv) return e;
+  const cx = e.at.x + e.at.w / 2, cy = e.at.y + e.at.h / 2;
+  const t = (rot * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t);
+  // as the page draws it: flipped first, then turned clockwise (y down), about the middle
+  const f = (q: { x: number; y: number }) => {
+    const x = (q.x - cx) * (fh ? -1 : 1), y = (q.y - cy) * (fv ? -1 : 1);
+    return { x: cx + x * cs - y * sn, y: cy + x * sn + y * cs };
+  };
+  const d = new Doc();
+  d.restoreContents(e.contents);
+  const all = { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(d.captions.keys()), arrows: new Set(d.arrows.keys()), shapes: new Set(d.shapes.keys()) };
+  const snap = snapshot(d, all, plainMeasure(d));
+  // (both flips together are a half turn, not a mirror image)
+  d.bulk(() => transform(d, snap, f, fh !== fv));
+  return { ...e, contents: d.contents() };
 }
 
 /** The structure in the picture's place: where it floats, its frame and shadow, its alt text, and the picture kept. */
@@ -217,7 +244,7 @@ export async function readPicture(host: MakeEditableHost, pic: Picture, ds: DocS
 
 /** The structure for what was read, in the style chosen (nothing is read again). */
 export function madeFrom(pic: Picture, r: Reading, choice: StyleChoice, ds: DocStyle): Made {
-  const e = editableOf(r.parts, r.p, r.ptPerPx, choice, ds, r.texts);
+  const e = turnedLike(editableOf(r.parts, r.p, r.ptPerPx, choice, ds, r.texts), pic);
   return { drawing: drawingFor(pic, e, choice, r.parts, { w: r.p.width, h: r.p.height }, r.texts), problems: [...e.problems, ...r.problems] };
 }
 
@@ -292,16 +319,16 @@ export async function restyle(d: Drawing, choice: StyleChoice, ds: DocStyle): Pr
   const shown = await pictureForReading(fp.picture);
   if (!shown) return null;
   // as it was read, in the style it has now: when that is what is there, nothing was changed by hand
-  const was = editableOf(fp.parts, shown.p, shown.ptPerPx, fp.style, ds, fp.texts);
+  const was = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, fp.style, ds, fp.texts), fp.picture);
   if (!sameReading(was.contents, d.contents)) {
     if (choice === 'match' && !fp.look) return null;
     // what was put right by hand stays, drawn at the other style's bond length (about the middle of the picture) and in its look
-    const to = editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts);
+    const to = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts), fp.picture);
     const k = was.at.w > 0 ? to.at.w / was.at.w : 1;
     const sized = scaledAbout(d.contents, k, was.at.x + was.at.w / 2, was.at.y + was.at.h / 2);
     return { ...d, contents: withLook(sized, choice === 'match' ? fp.look! : null, ds, true), fromPicture: { ...fp, style: choice } };
   }
-  const e = editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts);
+  const e = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts), fp.picture);
   const made = drawingFor(fp.picture, e, choice, fp.parts, { w: shown.p.width, h: shown.p.height }, fp.texts);
   // what the structure has as an object (where it floats, its look, size, turn, names) stays as it is now; so does tracing and the alt text, cleared or not
   const { alt: _alt, wordPr: _wordPr, float: _float, look: _look, ...rest } = made;

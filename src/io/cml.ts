@@ -25,10 +25,11 @@
 // again, as Chem4Word writes only the attributes it knows.
 
 import type { Atom, Bond, Contents } from '../model';
-import { outsideValence, PARTIAL } from '../model';
-import { elementNumber, hasImplicitH, SYMBOLS } from '../chem/elements';
-import { labelHydrogens, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
+import { isMetalAtom, outsideValence, PARTIAL } from '../model';
+import { elementNumber, hasImplicitH, lowestValence, SYMBOLS } from '../chem/elements';
+import { labelHydrogens, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
+import { descendants, withoutDoctype } from './xml';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
 export const C4W_NS = 'http://www.chem4word.com/cml';
@@ -37,12 +38,17 @@ const C4W_BOND = 20;
 
 /** Elements in any namespace by local name, below `el`. */
 function all(el: Element | Document, name: string): Element[] {
-  return Array.from(el.getElementsByTagNameNS('*', name));
+  // (a plain walk: a live DOM collection is slow on a large structure in some XML engines)
+  const root = 'documentElement' in el ? el.documentElement : el;
+  if (!root) return [];
+  const out = descendants(root).filter((e) => e.localName === name);
+  return el !== root && root.localName === name ? [root, ...out] : out;
 }
 
 function parse(text: string): Element | null {
   try {
-    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    // (its DOCTYPE taken out first, and entities it declares refused, as for other XML files read)
+    const doc = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml');
     if (doc.getElementsByTagName('parsererror').length) return null;
     return doc.documentElement;
   } catch {
@@ -81,24 +87,43 @@ export function readCml(text: string): Contents | null {
   if (!root || !isCml(root)) return null;
   const atoms: Atom[] = [];
   const bonds: Bond[] = [];
-  // atom ids are looked up in the bond's own molecule first: two molecules can both have an a1
-  const ids = new Map<string, number>();
+  // atom ids are looked up in the bond's own molecule: two molecules can both have an a1. Each
+  // molecule knows the atoms in it and in the molecules inside it, its own first whichever comes
+  // first in the file (an inner molecule's a1 never hides or takes the place of its own a1); an id
+  // two of those inner molecules share (-1) is no atom, so a bond never reaches another molecule's atom.
+  const top = new Map<string, number>();
   const idsIn = new Map<Element, Map<string, number>>();
+  const ownIds = new Map<Map<string, number>, Set<string>>();
+  const register = (map: Map<string, number>, key: string, id: number, own: boolean) => {
+    let mine = ownIds.get(map);
+    if (!mine) ownIds.set(map, mine = new Set());
+    if (mine.has(key)) return;
+    const was = map.get(key);
+    if (own) { map.set(key, id); mine.add(key); }
+    else if (was === undefined) map.set(key, id);
+    else if (was !== id) map.set(key, -1);
+  };
   let next = 1;
   const hTotal = new Map<number, number>();
   for (const a of all(root, 'atom')) {
-    // (an atom without 2D coordinates is left out, not put at 0,0: Number(null) is 0; review F554)
+    // An atom without 2D coordinates can't be put anywhere (not at 0,0: Number(null) is 0; review
+    // F554), and leaving it out would lose it from Word when the structure is saved again here, as
+    // its CML is then written afresh from what was read. So the structure isn't read: Word keeps
+    // Chem4Word's picture of it and its CML as they are.
     const xa = a.getAttribute('x2'), ya = a.getAttribute('y2');
-    if (xa === null || ya === null || !xa.trim() || !ya.trim()) continue;
+    if (xa === null || ya === null || !xa.trim() || !ya.trim()) return null;
     const x = Number(xa), y = Number(ya);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     const type = a.getAttribute('elementType') ?? 'C';
     const z = elementNumber(type);
     const id = next++;
     const key = a.getAttribute('id') ?? `#${id}`;
-    if (!ids.has(key)) ids.set(key, id);
     const mol = moleculeOf(a);
-    if (mol) { if (!idsIn.has(mol)) idsIn.set(mol, new Map()); idsIn.get(mol)!.set(key, id); }
+    if (!mol) register(top, key, id, true);
+    for (let m = mol, own = true; m; m = moleculeOf(m), own = false) {
+      if (!idsIn.has(m)) idsIn.set(m, new Map());
+      register(idsIn.get(m)!, key, id, own);
+    }
     atoms.push({
       id, x, y, z: z ?? 6, label: z === undefined ? type : null,
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
@@ -113,10 +138,14 @@ export function readCml(text: string): Contents | null {
   if (!atoms.length) return null;
   for (const b of all(root, 'bond')) {
     const [r1, r2] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
-    const look = (ref: string) => { for (let m = moleculeOf(b); m; m = moleculeOf(m)) { const got = idsIn.get(m)?.get(ref); if (got !== undefined) return got; } return ids.get(ref); };
+    const look = (ref: string) => {
+      const mol = moleculeOf(b);
+      const got = mol ? idsIn.get(mol)?.get(ref) : top.get(ref);
+      return got === undefined || got < 0 ? undefined : got;
+    };
     const a1 = look(r1), a2 = look(r2);
     if (a1 === undefined || a2 === undefined || a1 === a2) continue;
-    const o = b.getAttribute('order') ?? 'S';
+    const o = cmlOrder(b);
     const order = ORDERS[o] ?? (Number.isFinite(Number(o)) && Number(o) > 0 ? Math.min(4, Number(o)) : 1);
     const stereo = all(b, 'bondStereo')[0]?.textContent?.trim() ?? '';
     let display: Bond['display'] = stereo === 'W' ? 'wedge' : stereo === 'H' ? 'hashWedge' : stereo === 'S' ? 'wavy' : stereo === 'Thick' ? 'bold' : order === PARTIAL ? 'dash' : 'solid';
@@ -126,26 +155,51 @@ export function readCml(text: string): Contents | null {
     bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto' });
   }
   // an element with the hydrogens the file states, where the valence rule gives another number, is labelled with them (OH, CH)
+  const stats = bondStats(atoms, bonds);
+  const byId = new Map(atoms.map((a) => [a.id, a]));
   for (const [id, n] of hTotal) {
-    const a = atoms.find((t) => t.id === id)!;
-    const { sum, drawn } = bondsAt(atoms, bonds, id);
+    const a = byId.get(id)!;
+    const { sum, drawn } = stats.get(id) ?? NO_BONDS;
     const label = statedHLabel(a.z, n - drawn, sum, a.charge, a.radical);
     if (label) a.label = label;
   }
   return { atoms, bonds, captions: [], arrows: [], shapes: [] };
 }
 
-/** An atom's bond orders that count toward its valence (as the drawing counts them: not dative, hydrogen, ionic or partial bonds), its hydrogen atoms drawn, and whether it has an aromatic bond. */
-function bondsAt(atoms: Atom[], bonds: Bond[], id: number): { sum: number; drawn: number; aromatic: boolean } {
-  let sum = 0, drawn = 0, aromatic = false;
+interface BondStat { sum: number; drawn: number; aromatic: boolean }
+const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false };
+
+/**
+ * Each atom's bond orders that count toward its valence, its hydrogen atoms drawn, and whether it
+ * has an aromatic bond, in one pass over the bonds. Counted as the drawing counts them
+ * (Doc.valenceSum): not dative, hydrogen, ionic or partial bonds, and bonds to metals only as far
+ * as the atom's lowest valence has room (PMe3 on a metal has no P–H, a bridging Cl no H).
+ */
+function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
+  const at = new Map(atoms.map((a) => [a.id, a]));
+  const acc = new Map<number, { own: number; toMetal: number; drawn: number; aromatic: boolean }>();
+  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, drawn: 0, aromatic: false }); return s; };
   for (const b of bonds) {
-    if (b.a1 !== id && b.a2 !== id) continue;
-    const other = atoms.find((t) => t.id === (b.a1 === id ? b.a2 : b.a1));
-    if (other?.z === 1 && !other.label) drawn++;
-    if (b.order === 1.5) aromatic = true;
-    if (!outsideValence(b)) sum += b.order;
+    for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
+      const s = get(id), other = at.get(otherId);
+      if (other?.z === 1 && !other.label) s.drawn++;
+      if (b.order === 1.5) s.aromatic = true;
+      if (outsideValence(b)) continue;
+      if (isMetalAtom(other)) s.toMetal += b.order;
+      else s.own += b.order;
+    }
   }
-  return { sum, drawn, aromatic };
+  const out = new Map<number, BondStat>();
+  for (const [id, s] of acc) {
+    const a = at.get(id);
+    let toMetal = s.toMetal;
+    if (toMetal && a && !a.label && !isMetalAtom(a)) {
+      const low = lowestValence(a.z, a.charge);
+      if (low !== undefined) toMetal = Math.min(toMetal, Math.max(0, low - Math.ceil(s.own - 1e-6) - radicalElectrons(a.radical)));
+    }
+    out.set(id, { sum: s.own + toMetal, drawn: s.drawn, aromatic: s.aromatic });
+  }
+  return out;
 }
 
 /** Enhanced stereo from ChemAxon's mrvStereoGroup (abs, and1, or2). */
@@ -156,10 +210,10 @@ function enhIn(v: string | null): Atom['enhStereo'] | undefined {
 }
 
 /** The hydrogens on an atom for CML's hydrogenCount (drawn ones included), or null when not known: a group label, or a count that depends on an aromatic ring. */
-function hydrogenCount(a: Atom, atoms: Atom[], bonds: Bond[]): number | null {
-  if (a.z === 1 || !hasImplicitH(a.z) || cmlElementType(a) !== (SYMBOLS[a.z] || 'C')) return null;
-  const { sum, drawn, aromatic } = bondsAt(atoms, bonds, a.id);
-  const label = a.label?.trim();
+function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
+  if (a.z === 1 || !hasImplicitH(a.z) || cmlElementType(a) !== SYMBOLS[a.z]) return null;
+  const { sum, drawn, aromatic } = stats.get(a.id) ?? NO_BONDS;
+  const label = a.label && withoutCharge(a.label, a.z);
   const rule = aromatic ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
   // a label's count, as it shows: a bonded label that shows another number than the rule (a methyl N
   // labelled "N") means that atom with those hydrogens, as the .cml file and this program's molfile
@@ -175,7 +229,23 @@ function medianBond(c: Contents): number {
   return lens.length ? lens[Math.floor(lens.length / 2)] : 0;
 }
 
-const ORDER_OUT: [number, string][] = [[PARTIAL, 'partial01'], [1, 'S'], [1.5, 'A'], [2, 'D'], [3, 'T']];
+// (Chem4Word's orders stop at T: it reads an order of 4 as no order it knows and draws it as a
+// single line (Chem4Word Version3 source, Chem4Word.Model Bond.OrderToOrderValue and the OoXml
+// renderer's BondLinePositioner). So a quadruple bond goes out as T, which Chem4Word draws as a
+// triple bond, with its true order in c4w:order="4", which this reader takes back.)
+const ORDER_OUT: [number, string][] = [[PARTIAL, 'partial01'], [1, 'S'], [1.5, 'A'], [2, 'D'], [3, 'T'], [4, '4']];
+/** A bond's CML order: S, D, T, A, 4 or partial01; another order (2.5) as the nearest whole one. */
+function orderOut(order: number): string {
+  return ORDER_OUT.find(([v]) => Math.abs(v - order) < 1e-6)?.[1] ?? ORDER_OUT.find(([v]) => v === Math.max(1, Math.min(4, Math.round(order))))![1];
+}
+/** A bond element's order: its order attribute (S if none), or 4 where c4w:order says so beside a T. */
+function cmlOrder(b: Element): string {
+  const o = b.getAttribute('order') ?? 'S';
+  const own = b.getAttributeNS(C4W_NS, 'order') ?? b.getAttribute('c4w:order');
+  return own === '4' && (o === 'T' || o === '3') ? '4' : o;
+}
+/** The note for a Word file whose Chem4Word structures have quadruple bonds. */
+export const C4W_QUADRUPLE_NOTE = 'Chem4Word has no quadruple bond: it shows the quadruple bonds of Chem4Word structures as triple bonds (they stay quadruple when the file is opened here again).';
 const STEREO_OUT: Partial<Record<Bond['display'], string>> = { wedge: 'W', hashWedge: 'H', wavy: 'S', bold: 'Thick', hollowWedge: 'W', wavyWedge: 'S' };
 /** Bond looks this program draws (the ones a c4w:display attribute can name). */
 const DISPLAYS = ['solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'] as const satisfies readonly Bond['display'][];
@@ -183,14 +253,26 @@ const DISPLAYS = ['solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy',
 const SPIN_OUT: Record<NonNullable<Atom['radical']>, string> = { singlet: '1', doublet: '2', triplet: '3' };
 const SPIN_IN: Record<string, Atom['radical']> = { '2': 'doublet', '3': 'triplet' };
 
-/** An atom's CML elementType: its element, unless its label names a group (a label that is just the element with hydrogens, NH2 or OH, is the element). */
+/** A label without a charge written at its end (NH3+, O−). */
+const withoutCharge = (label: string, z: number) => {
+  // a digit before the sign is the element's hydrogens where the label is the element with them
+  // (NH3+ is N with three), else the charge number (Fe3+)
+  const t = label.trim(), sign = t.replace(/[+\-−]+\d*$/, '');
+  return labelHydrogens(sign, z) !== null ? sign : t.replace(/\d*[+\-−]+\d*$/, '');
+};
+
+/**
+ * An atom's CML elementType: its element, unless its label names a group (Ph, OMe, C6H5, N3; a
+ * label that is just the element with hydrogens, NH2 or OH, with or without its charge, is the
+ * element). An atom of no element (an attachment point, a generic atom) is its label, or R, the
+ * CML schema's type for a group the structure is joined to: never a carbon.
+ */
 function cmlElementType(a: Atom): string {
   const label = a.label?.trim();
-  const own = SYMBOLS[a.z] || 'C';
+  const own = SYMBOLS[a.z];
+  if (!own) return label || 'R';
   if (!label) return own;
-  if (elementNumber(label) !== undefined) return label;
-  const bare = label.replace(/H\d*/g, '').replace(/[+\-−\d]+$/, '');
-  return bare === own || bare === '' ? own : label;
+  return labelHydrogens(withoutCharge(label, a.z), a.z) !== null ? own : label;
 }
 
 /**
@@ -198,40 +280,95 @@ function cmlElementType(a: Atom): string {
  * type, charge and isotope with its bonds (order and stereo mark) and neighbors. Moving or
  * turning a structure keeps it; changing an atom, a bond or a wedge does not.
  */
-function chemSig(atoms: { key: string; type: string; charge: number; iso: number }[], bonds: { a: string; b: string; order: string; stereo: string }[]): string {
+function chemSig(atoms: SigAtom[], bonds: { a: string; b: string; order: string; stereo: string }[]): string {
   const at = new Map(atoms.map((a) => [a.key, a]));
-  const own = (a: { type: string; charge: number; iso: number }) => `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}`;
+  const own = (a: SigAtom) => `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}`;
   const near = new Map<string, string[]>(atoms.map((a) => [a.key, []]));
+  const ring = new Map<string, { to: SigAtom; mark: string }[]>(atoms.map((a) => [a.key, []]));
   for (const b of bonds) {
     const p = at.get(b.a), q = at.get(b.b);
     if (!p || !q) continue;
     near.get(b.a)!.push(`${b.order}${b.stereo}>${own(q)}`);
     near.get(b.b)!.push(`${b.order}${b.stereo}<${own(p)}`);
+    ring.get(b.a)!.push({ to: q, mark: b.stereo ? `${b.stereo}>` : '' });
+    ring.get(b.b)!.push({ to: p, mark: b.stereo ? `${b.stereo}<` : '' });
   }
-  return atoms.map((a) => `${own(a)}[${near.get(a.key)!.sort().join(',')}]`).sort().join(';');
+  // Stereo as drawn, which moving or turning the structure keeps and a mirror image or a cis/trans
+  // change does not: on each double bond, whether each pair of groups across it is on the same side
+  // (Z) or not (E); round each atom with a wedge or hash, its neighbors' order going round it.
+  // (neighbors in a straight line, as an allene's, a ketene's or an azide's, are on neither side: a
+  // turn or a move rounds them a hair off the line, either way)
+  const cross = (o: SigAtom, p: SigAtom, q: SigAtom) => {
+    const ax = p.x - o.x, ay = p.y - o.y, bx = q.x - o.x, by = q.y - o.y;
+    const c = ax * by - ay * bx;
+    return Math.abs(c) <= 1e-3 * Math.hypot(ax, ay) * Math.hypot(bx, by) ? 0 : Math.sign(c);
+  };
+  const geo: string[] = [];
+  for (const b of bonds) {
+    const p = at.get(b.a), q = at.get(b.b);
+    if (!p || !q || b.order !== 'D') continue;
+    for (const r of ring.get(b.a)!) for (const s of ring.get(b.b)!) {
+      if (r.to === q || s.to === p) continue;
+      const side = cross(p, q, r.to) * cross(p, q, s.to);
+      geo.push([own(r.to), own(s.to)].sort().join(side > 0 ? 'Z' : side < 0 ? 'E' : '~'));
+    }
+  }
+  for (const a of atoms) {
+    const round = ring.get(a.key)!;
+    if (!round.some((n) => n.mark.endsWith('>'))) continue;
+    const seq = [...round].sort((m, n) => Math.atan2(m.to.y - a.y, m.to.x - a.x) - Math.atan2(n.to.y - a.y, n.to.x - a.x)).map((n) => `${n.mark}${own(n.to)}`);
+    // the same order whichever neighbor it starts at
+    geo.push(own(a) + '@' + seq.map((_, i) => [...seq.slice(i), ...seq.slice(0, i)].join(',')).sort()[0]);
+  }
+  return atoms.map((a) => `${own(a)}[${near.get(a.key)!.sort().join(',')}]`).sort().join(';') + '|' + geo.sort().join(';');
+}
+interface SigAtom { key: string; type: string; charge: number; iso: number; x: number; y: number }
+
+/** A copy of a CML element in document `d`: CML elements with the cml prefix, others in their own namespace. */
+function copyEl(el: Element, d: Document): Element {
+  const ns = el.namespaceURI;
+  const out = ns === CML_NS ? d.createElementNS(CML_NS, `cml:${el.localName}`) : d.createElementNS(ns, el.prefix ? `${el.prefix}:${el.localName}` : el.localName);
+  for (const at of Array.from(el.attributes)) {
+    if (at.name === 'xmlns' || at.prefix === 'xmlns') continue;
+    out.setAttributeNS(at.namespaceURI, at.name, at.value);
+  }
+  for (let k = el.firstChild; k; k = k.nextSibling) {
+    if (k.nodeType === 1) out.appendChild(copyEl(k as Element, d));
+    else if (k.nodeType === 3 || k.nodeType === 4) out.appendChild(d.createTextNode(k.nodeValue ?? ''));
+  }
+  return out;
 }
 
+/** The namespaces the written CML document's root declares (prefix, URI). */
+const ROOT_NS: [string, string][] = [['conventions', 'http://www.xml-cml.org/convention/'], ['cml', CML_NS], ['cmlDict', 'http://www.xml-cml.org/dictionary/cml/'], ['nameDict', 'http://www.xml-cml.org/dictionary/cml/name/'], ['c4w', C4W_NS]];
+
 /** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels), by the molecule's chemistry. */
-function keptNames(text: string | undefined): Map<string, string[]> {
-  const out = new Map<string, string[]>();
+function keptNames(text: string | undefined): Map<string, string[][]> {
+  const out = new Map<string, string[][]>();
   const root = text ? parse(text) : null;
   if (!root || !isCml(root)) return out;
   const ser = new XMLSerializer();
+  const d = root.ownerDocument.implementation.createDocument(CML_NS, 'cml:cml', null);
+  // the root's own declarations are left off each copy, in tags only; any other stays where it is needed
+  const decls = ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`);
+  const written = (el: Element) => ser.serializeToString(copyEl(el, d)).replace(/<[^>]*>/g, (tag) => decls.reduce((t, x) => t.split(x).join(''), tag));
   for (const m of all(root, 'molecule')) {
     const arr = Array.from(m.children).find((k) => k.localName === 'atomArray');
     if (!arr) continue;
     const atoms = Array.from(arr.children).filter((k) => k.localName === 'atom').map((a) => ({
       key: a.getAttribute('id') ?? '', type: a.getAttribute('elementType') ?? 'C',
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0, iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || 0,
+      x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
     }));
     const bondArr = Array.from(m.children).find((k) => k.localName === 'bondArray');
     const bonds = bondArr ? Array.from(bondArr.children).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
-      const o = b.getAttribute('order') ?? 'S';
+      const o = cmlOrder(b);
       return { a, b: z, order: ({ '1': 'S', '2': 'D', '3': 'T' } as Record<string, string>)[o] ?? o, stereo: all(b, 'bondStereo')[0]?.textContent?.trim() ?? '' };
     }) : [];
-    const names = Array.from(m.children).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map((k) => ser.serializeToString(k).replace(/ xmlns(:\w+)?="[^"]*"/g, '').replace(/<(\/?)(?!\w+:)(\w+)/g, '<$1cml:$2'));
-    if (names.length) out.set(chemSig(atoms, bonds), names);
+    const names = Array.from(m.children).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
+    // (each molecule's own: two of the same chemistry keep theirs, in order)
+    if (names.length) { const sig = chemSig(atoms, bonds); out.set(sig, [...(out.get(sig) ?? []), names]); }
   }
   return out;
 }
@@ -240,25 +377,30 @@ function keptNames(text: string | undefined): Map<string, string[]> {
  * A drawing's atoms and bonds as a Chem4Word CML document carrying the structure's id, at
  * Chem4Word's scale: each connected structure a molecule of its own. Labels that are not an
  * element's symbol go out as Chem4Word's functional groups, by name. With the CML it replaces
- * (`old`), a molecule that is still the same chemistry keeps Chem4Word's names and formulae.
+ * (`old`), a molecule that is still the same chemistry (its stereo as drawn included) keeps Chem4Word's names and formulae.
  */
-export function writeCml(c: Contents, guid: string, old?: string): string {
+export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   const names = keptNames(old);
   const L = medianBond(c);
   const k = L > 0 ? C4W_BOND / L : 1;
   const num = (v: number) => String(Math.round(v * k * 1e4) / 1e4);
   // connected structures, each a molecule
-  const parent = new Map<number, number>(c.atoms.map((a) => [a.id, a.id]));
-  const find = (x: number): number => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; parent.set(x, r); return r; };
-  for (const b of c.bonds) if (parent.has(b.a1) && parent.has(b.a2)) parent.set(find(b.a1), find(b.a2));
-  const groups = new Map<number, Atom[]>();
-  for (const a of c.atoms) { const r = find(a.id); groups.set(r, [...(groups.get(r) ?? []), a]); }
+  // (a multicentre point, the middle of a ring a metal is bonded to, is no atom: CML and Chem4Word
+  // have no hapto bond, so it is left out with its bonds rather than written as a carbon)
+  const kept = c.atoms.filter((a) => !a.multi);
+  const parent = new Map<number, number>(kept.map((a) => [a.id, a.id]));
+  const find = (x: number): number => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; let y = x; while (y !== r) { const up = parent.get(y)!; parent.set(y, r); y = up; } return r; };
+  const keptBonds = c.bonds.filter((b) => parent.has(b.a1) && parent.has(b.a2));
+  for (const b of keptBonds) parent.set(find(b.a1), find(b.a2));
+  const groups = new Map<number, { atoms: Atom[]; bonds: Bond[] }>();
+  for (const a of kept) { const r = find(a.id); let g = groups.get(r); if (!g) groups.set(r, g = { atoms: [], bonds: [] }); g.atoms.push(a); }
+  for (const b of keptBonds) groups.get(find(b.a1))!.bonds.push(b);
+  const stats = bondStats(c.atoms, c.bonds);
   const out: string[] = [];
   let m = 0;
   const atomId = new Map<number, string>();
-  for (const atoms of groups.values()) {
+  for (const { atoms, bonds } of groups.values()) {
     m++;
-    const inMol = new Set(atoms.map((a) => a.id));
     const atomXml = atoms.map((a) => {
       const id = `a${atomId.size + 1}`;
       atomId.set(a.id, id);
@@ -266,28 +408,27 @@ export function writeCml(c: Contents, guid: string, old?: string): string {
       const charge = a.charge ? ` formalCharge="${a.charge}"` : '';
       const iso = a.isotope ? ` isotopeNumber="${a.isotope}"` : '';
       const spin = a.radical ? ` spinMultiplicity="${SPIN_OUT[a.radical]}"` : '';
-      const n = hydrogenCount(a, c.atoms, c.bonds);
+      const n = hydrogenCount(a, stats);
       const hc = n !== null ? ` hydrogenCount="${n}"` : '';
       const e = a.enhStereo;
       const enh = e ? ` mrvStereoGroup="${e.type === 'abs' ? 'abs' : `${e.type}${e.group ?? 1}`}"` : '';
       return `<cml:atom id="${id}" elementType="${xml(sym)}" x2="${num(a.x)}" y2="${num(a.y)}"${charge}${iso}${spin}${hc}${enh}/>`;
     });
-    const bonds = c.bonds.filter((b) => inMol.has(b.a1) && inMol.has(b.a2));
     const bondXml = bonds.map((b, i) => {
-      const order = ORDER_OUT.find(([v]) => Math.abs(v - b.order) < 1e-6)?.[1] ?? (b.order >= 3 ? 'T' : 'S');
+      const order = orderOut(b.order);
       const stereo = STEREO_OUT[b.display];
       // a look the stereo mark (or, for a partial bond, its order) doesn't say
       const plain = stereo ? ({ W: 'wedge', H: 'hashWedge', S: 'wavy', Thick: 'bold' } as Record<string, string>)[stereo] : b.order === PARTIAL ? 'dash' : 'solid';
       const own = b.display !== plain ? ` c4w:display="${b.display}"` : '';
-      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(b.a1)} ${atomId.get(b.a2)}" order="${order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
+      if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
+      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(b.a1)} ${atomId.get(b.a2)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
-    const sig = chemSig(atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0 })),
-      bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: ORDER_OUT.find(([v]) => Math.abs(v - b.order) < 1e-6)?.[1] ?? (b.order >= 3 ? 'T' : 'S'), stereo: STEREO_OUT[b.display] ?? '' })));
-    const own = names.get(sig) ?? [];
-    names.delete(sig);
+    const sig = chemSig(atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0, x: a.x, y: a.y })),
+      bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '' })));
+    const own = names.get(sig)?.shift() ?? [];
     out.push(`<cml:molecule id="m${m}">${own.join('')}<cml:atomArray>${atomXml.join('')}</cml:atomArray>${bondXml.length ? `<cml:bondArray>${bondXml.join('')}</cml:bondArray>` : ''}</cml:molecule>`);
   }
-  return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml xmlns:conventions="http://www.xml-cml.org/convention/" xmlns:cml="${CML_NS}" xmlns:cmlDict="http://www.xml-cml.org/dictionary/cml/" xmlns:nameDict="http://www.xml-cml.org/dictionary/cml/name/" xmlns:c4w="${C4W_NS}" conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
+  return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
 }
 
 /** A fingerprint of a drawing's contents, to tell later whether it was changed. */

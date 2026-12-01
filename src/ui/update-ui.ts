@@ -30,6 +30,8 @@ export interface UpdateHost {
    * (it reopens the kept tabs, saying why). False when it couldn't restart.
    */
   notInstalled?(why: string): Promise<boolean>;
+  /** Close the app (after `closing`, without asking about unsaved changes: the tabs are kept). */
+  quit?(): void;
 }
 
 export class UpdateUI {
@@ -226,12 +228,18 @@ export class UpdateUI {
         const w = wait;
         restartText(w, `The update didn’t install: ${why}. Chemweave restarts, and your tabs come back as they were.`);
         if (!(await this.host.notInstalled?.(why).catch(() => false))) {
-          restartText(w, `The update didn’t install: ${why}. Restart Chemweave to carry on: your tabs, unsaved changes included, come back as they were. Until then, AutoSave and recovery copies are off.`);
-          const go = document.createElement('button');
-          go.type = 'button';
-          go.textContent = 'Keep Working';
-          go.addEventListener('click', () => endWindow(w));
-          w.append(go);
+          // (no going on working here: AutoSave, recovery copies and the SI projects' locks are put away,
+          // and closing would ask about nothing, so what was typed now would be lost; what was kept
+          // comes back at the next start)
+          restartText(w, `The update didn’t install: ${why}. Close Chemweave and start it again to carry on: your tabs, unsaved changes included, come back as they were.`);
+          const quit = this.host.quit;
+          if (quit) {
+            const go = document.createElement('button');
+            go.type = 'button';
+            go.textContent = 'Close Chemweave';
+            go.addEventListener('click', () => quit());
+            w.append(go);
+          }
         }
         return;
       }

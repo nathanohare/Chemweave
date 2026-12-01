@@ -139,16 +139,34 @@ function makeContext(nbr: number[][], sys: Set<number>, rings: number[][], ring:
   }
   const ext = new Map<number, number>();
   for (const a of sys) { if (ring.has(a)) continue; const k = nbr[a].filter((b) => !sys.has(b)).length; if (k) ext.set(a, k); }
-  // bonds apart, within the system
+  return { nbr, sys, ring, rings, edges, angles, near, spread, ext, far: farPairs(nbr, sys) };
+}
+
+/** A system up to this many atoms keeps every pair of atoms three or more bonds apart apart. */
+const FAR_ALL = 150;
+/** In a bigger one, only pairs up to this many bonds apart (so the pairs grow with the atoms, not their square). */
+const FAR_BONDS = 12;
+
+/**
+ * Atoms three or more bonds apart within the system, and how far apart they should at least be on
+ * the page: [a, b, distance, weight]. Every such pair in a small system; in a big one (a
+ * macrocycle) only those up to FAR_BONDS bonds apart, which still opens out each part of it,
+ * as every pair would take memory and time in proportion to the square of its atoms.
+ */
+export function farPairs(nbr: number[][], sys: Set<number>): [number, number, number, number][] {
   const far: [number, number, number, number][] = [];
-  const list = [...sys];
-  for (const a of list) {
+  const most = sys.size > FAR_ALL ? FAR_BONDS : Infinity;
+  for (const a of sys) {
     const d = new Map<number, number>([[a, 0]]);
     const queue = [a];
-    for (let k = 0; k < queue.length; k++) for (const w of nbr[queue[k]]) if (sys.has(w) && !d.has(w)) { d.set(w, d.get(queue[k])! + 1); queue.push(w); }
+    for (let k = 0; k < queue.length; k++) {
+      const at = d.get(queue[k])!;
+      if (at >= most) break;
+      for (const w of nbr[queue[k]]) if (sys.has(w) && !d.has(w)) { d.set(w, at + 1); queue.push(w); }
+    }
     for (const [b, k] of d) if (a < b && k >= 3) far.push([a, b, 0.62 * k, 0.3 / (k * k)]);
   }
-  return { nbr, sys, ring, rings, edges, angles, near, spread, ext, far };
+  return far;
 }
 
 // ------------------------------------------------------------------ the core: rings as polygons

@@ -7,6 +7,7 @@
 
 import { withInfo } from './info-tip';
 import { addCloseX } from './window-x';
+import { splitPath } from '../io/path-name';
 import {
   compoundBySmiles, compoundText, compoundTitle, newId, parseTags, tagsOf,
   type LibCompound, type LibraryData, type LibSpectrum,
@@ -123,7 +124,7 @@ export function compoundSdf(c: LibCompound): string {
 }
 
 /** A path's file name. */
-const fileOf = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
+const fileOf = (p: string) => splitPath(p).name;
 
 export class CompoundLibraryWindow {
   private d: HTMLDialogElement | null = null;

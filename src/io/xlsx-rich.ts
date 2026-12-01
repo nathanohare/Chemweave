@@ -117,9 +117,10 @@ export function writeRichParts(pkg: Package, trees: KeptTree[], main: string): v
     pkg.add(path, p.xml ?? fromDataUrl(p.data ?? 'data:application/octet-stream,').bytes, p.type);
   }
   for (const tree of trees) {
+    // (with the ids the parts' XML refers to them by: richValueRel.xml's rel r:id, ECMA-376 part 2, 9.3)
     for (const r of tree.rels) {
-      if (r.external) pkg.relate(at(r.from), r.type, r.target, true);
-      else if (tree.parts.some((p) => p.path === r.target)) pkg.relate(at(r.from), r.type, relativeTarget(at(r.from), at(r.target)));
+      if (r.external) pkg.relate(at(r.from), r.type, r.target, true, r.id);
+      else if (tree.parts.some((p) => p.path === r.target)) pkg.relate(at(r.from), r.type, relativeTarget(at(r.from), at(r.target)), false, r.id);
     }
     pkg.relate(main, tree.type, relativeTarget(main, at(tree.path)));
   }

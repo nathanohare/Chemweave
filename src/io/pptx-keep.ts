@@ -45,6 +45,9 @@ export interface RunKept {
 const RUN_ATTRS = new Set(['lang', 'sz', 'b', 'i', 'u', 'strike', 'cap', 'spc', 'kern', 'baseline', 'dirty', 'err', 'smtClean']);
 const FILLS = new Set(['gradFill', 'pattFill', 'blipFill', 'grpFill']);
 const xmlOf = (el: Element) => elementXml(el).replace(/ xmlns:a="[^"]*"/g, '');
+const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+/** Whether an element or one inside it names another part by relationship id (r:embed, r:link, r:id). */
+const usesRels = (el: Element): boolean => [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => Array.from(e.attributes).some((a) => a.namespaceURI === NS_R));
 const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');
 
 /** What a run's own a:rPr has that isn't read here (null when nothing). */
@@ -60,6 +63,9 @@ export function readRunKept(rPr: Element | null): RunKept | null {
   let hasFill = false;
   for (const ch of kids(rPr)) {
     const n = ch.localName;
+    // (XML naming another part, a picture fill's picture, is not kept: its relationship id is the
+    // slide's it was read from, and would name nothing, or something else, where it is written)
+    if (usesRels(ch)) { if (FILLS.has(n)) hasFill = true; continue; }
     if (FILLS.has(n)) { k.fill = xmlOf(ch); hasFill = true; } else if (n === 'solidFill' || n === 'noFill') hasFill = true;
     else if (n === 'effectLst' || n === 'effectDag') k.fx = xmlOf(ch);
     else if (n === 'uLnTx' || n === 'uLn' || n === 'uFillTx' || n === 'uFill') k.ul = (k.ul ?? '') + xmlOf(ch);

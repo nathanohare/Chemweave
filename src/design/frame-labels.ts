@@ -33,8 +33,11 @@ const labelOfShape = (s: Shape | undefined): TextRun[] | null => (s?.text?.runs.
 /** An atom's label as runs: each character's marks, and the atom's colour, font and bold. */
 function atomRuns(a: Atom | undefined): TextRun[] | null {
   if (!a?.label) return null;
-  const out: TextRun[] = [...a.label].map((c, i) => {
-    const m = readMark(a.labelMarks?.[i]);
+  // (a character at a time, whole: its mark is the one at its place in the text, a letter outside the basic plane taking two places and never split in two)
+  let at = 0;
+  const out: TextRun[] = Array.from(a.label, (c) => {
+    const m = readMark(a.labelMarks?.[at]);
+    at += c.length;
     return {
       text: c, ...(m.bold || (a.face ?? 0) & 1 ? { bold: true } : {}), ...(m.italic ? { italic: true } : {}), ...(m.underline ? { underline: true } : {}),
       ...(m.pos === 'down' ? { sub: true } : m.pos === 'up' ? { sup: true } : {}), ...(a.color ? { color: a.color } : {}), ...(a.font ? { font: a.font } : {}),
@@ -46,10 +49,12 @@ function atomRuns(a: Atom | undefined): TextRun[] | null {
 /** An atom's look from runs of its label (as atomRuns gives them): its marks, and a colour or font all its characters have. */
 function atomPatch(a: Atom, runs: TextRun[]): Partial<Atom> {
   const ch = perChar(runs);
-  const bold = !!((a.face ?? 0) & 1);
+  // a bold face covers every character: when some are not bold the face goes and the bold ones are marked instead
+  const faceBold = !!((a.face ?? 0) & 1);
+  const bold = faceBold && ch.length > 0 && ch.every((st) => st.bold);
   const marks = ch.map((st) => writeMark({ pos: st.sub ? 'down' : st.sup ? 'up' : 'auto', italic: !!st.italic, bold: !!st.bold && !bold, underline: !!st.underline })).join('');
   const one = <K extends 'color' | 'font'>(k: K) => { const v = ch[0]?.[k]; return ch.every((st) => st[k] === v) ? v : a[k]; };
-  return { labelMarks: anyMarks(marks) ? marks : undefined, color: one('color') as string | undefined, font: one('font') as string | undefined };
+  return { labelMarks: anyMarks(marks) ? marks : undefined, color: one('color') as string | undefined, font: one('font') as string | undefined, ...(faceBold && !bold ? { face: (a.face ?? 0) & ~1 } : {}) };
 }
 
 type Label = { kind: 'c' | 's' | 'a'; id: number; runs: TextRun[] };

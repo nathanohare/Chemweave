@@ -55,7 +55,9 @@ const dir = (deg: number): Vec => ({ x: Math.sin(deg * RAD), y: -Math.cos(deg * 
 export function reversedLabel(label: string): string {
   const toks = tokenize(label);
   if (toks.length < 2 || toks.some((t) => t.kind === 'other')) return label;
-  return toks.map((t) => t.text + (t.count > 1 || t.explicit ? String(t.count) : '') + t.charge).reverse().join('');
+  // the charge stays at the end, after the whole group (CO2− → O2C−, not O2−C), as ChemDraw writes it
+  const charge = toks[toks.length - 1].charge;
+  return toks.map((t, i) => t.text + (t.count > 1 || t.explicit ? String(t.count) : '') + (i === toks.length - 1 ? '' : t.charge)).reverse().join('') + charge;
 }
 
 /** Angles the back groups are drawn at: turned by `offset` when they would sit on a front group. */

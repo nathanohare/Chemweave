@@ -12,9 +12,8 @@
 // The file is only read, never changed. Readers never throw for a bad file: the result's `error`
 // says what went wrong in plain words.
 
-import { unzipSync } from 'fflate';
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { errName, parseXml, pdfjsLib, pdfSpans } from './ms-read';
+import { docxProblem, errName, parseXml, pdfjsLib, pdfSpans, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
@@ -397,11 +396,11 @@ function openDocx(name: string, bytes: Uint8Array): { res: ReadResult; parts: El
   let z: Record<string, Uint8Array>;
   let doc: Document;
   try {
-    try { z = unzipSync(bytes); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }
+    z = unzipDocx(bytes);
     if (!z['word/document.xml']) { const e = new Error('word/document.xml'); e.name = 'KeyError'; throw e; }
     doc = parseXml(new TextDecoder().decode(z['word/document.xml']));
   } catch (e) {
-    res.error = `“${name}” could not be opened as a Word document (${errName(e)}). It may be damaged, or still open and locked: save it again from Word.`;
+    res.error = docxProblem(name, e, 'It may be damaged, or still open and locked: save it again from Word.');
     return none;
   }
   const styles = styleInfo(z);

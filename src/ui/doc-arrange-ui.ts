@@ -5,7 +5,7 @@
 import type { DocFile } from '../document/doc-file';
 import { floatOf, lookExtent, lookOf, withFloat, type DocObject, type DocText, type Float } from '../document/document';
 import {
-  floatingIds, groupOf, grouped, objectName, placeName, positioned, restacked, stackOrder, turned, ungrouped, withFloats,
+  floatingIds, groupOf, grouped, objectName, placeName, positioned, restackedGroup, stackOrder, turned, ungrouped, withFloats,
   POSITION_PLACES, type PositionPlace, type Restack, type Turn,
 } from '../document/arrange';
 import { ask } from './ask';
@@ -126,9 +126,7 @@ export class DocArrangeUI {
     const f = this.host.file();
     if (!f) return;
     // a group moves up and down the stack together
-    let t = f.t;
-    const members = groupOf(t, id);
-    for (const m of how === 'forward' || how === 'front' ? members : [...members].reverse()) t = restacked(t, m, how);
+    const t = restackedGroup(f.t, groupOf(f.t, id), how);
     this.update(t, how === 'forward' || how === 'front' ? 'Bring forward' : 'Send backward');
   }
 

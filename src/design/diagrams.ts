@@ -628,9 +628,11 @@ function layoutParts(d: DiagramData): DiagramLaid {
         trackEnds[t] = b.s.to;
         return t;
       });
-      const barH = Math.min((lineY - g) / Math.max(1, trackEnds.length) - g / 2, 0.16 * h);
+      // (the gap between tracks gives way when there are so many that the bars would have no height)
+      const slot = (lineY - g) / Math.max(1, trackEnds.length), gap = Math.min(g / 2, slot / 4);
+      const barH = Math.max(1, Math.min(slot - gap, 0.16 * h));
       bars.forEach((b, j) => {
-        const y = lineY - g / 2 - (track[j] + 1) * (barH + g / 2);
+        const y = lineY - g / 2 - (track[j] + 1) * (barH + gap);
         const x = xAt(b.s.from);
         shapes.push({ geo: box, box: R(x, y, Math.max(2, Math.min(xAt(b.s.to), w) - x), barH), role: 'item', head: { ...b.it, text: parsed[b.k]!.name }, lines: kidsOf(b.it), tone: b.k, group: 'bars', sizeCap: Math.max(6, 0.42 * barH) });
       });

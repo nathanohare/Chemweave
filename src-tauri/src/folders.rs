@@ -35,7 +35,7 @@ struct Walk<'a> {
     max_depth: usize,
     seen: usize,
     out: Vec<serde_json::Value>,
-    /// False once something was left out (too many files or entries, or folders below the depth limit).
+    /// False once something was left out (too many files or entries, folders below the depth limit, or a folder or entry that could not be read).
     complete: bool,
 }
 
@@ -46,10 +46,18 @@ impl<'a> Walk<'a> {
 
     /// List one folder, then (with `sub`) those inside it. False means stop everything (a limit was reached).
     fn run(&mut self, dir: &Path, depth: usize) -> bool {
-        let Ok(entries) = std::fs::read_dir(dir) else { return true };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            // a folder that can't be read is left out, so the list is not the whole story
+            self.complete = false;
+            return true;
+        };
         let mut dirs: Vec<PathBuf> = Vec::new();
         let mut files: Vec<(PathBuf, std::fs::Metadata)> = Vec::new();
-        for e in entries.flatten() {
+        for e in entries {
+            let Ok(e) = e else {
+                self.complete = false;
+                continue;
+            };
             self.seen += 1;
             if self.seen > self.max_seen {
                 self.complete = false;
@@ -60,12 +68,16 @@ impl<'a> Walk<'a> {
                 continue;
             }
             // (a link to a folder is not followed, so a folder that holds itself can't loop)
-            let Ok(kind) = e.file_type() else { continue };
+            let Ok(kind) = e.file_type() else {
+                self.complete = false;
+                continue;
+            };
             if kind.is_dir() {
                 dirs.push(e.path());
             } else if kind.is_file() && wanted(&e.path(), self.extensions) {
-                if let Ok(meta) = e.metadata() {
-                    files.push((e.path(), meta));
+                match e.metadata() {
+                    Ok(meta) => files.push((e.path(), meta)),
+                    Err(_) => self.complete = false,
                 }
             }
         }
@@ -134,6 +146,28 @@ pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Make (or empty) the temporary file `tmp` that will replace `target`, with the target's
+/// permissions where the system has them (Unix): a file only its owner could read stays so after
+/// a save, and is never readable by others even while it is written. A new target gets the usual ones.
+pub(crate) fn create_replacing(tmp: &Path, target: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mode = std::fs::metadata(target).ok().map(|m| m.permissions().mode() & 0o7777);
+        let f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode.map(|m| m & 0o777).unwrap_or(0o666)).open(tmp)?;
+        // (exactly the target's, whatever the umask, and a leftover file of that name too)
+        if let Some(m) = mode {
+            f.set_permissions(std::fs::Permissions::from_mode(m))?;
+        }
+        Ok(f)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        std::fs::File::create(tmp)
+    }
+}
+
 fn held_for_a_moment(e: &std::io::Error) -> bool {
     // Windows: 5 access denied, 32 sharing violation, 33 lock violation
     e.kind() == std::io::ErrorKind::PermissionDenied || (cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)))
@@ -161,7 +195,18 @@ fn in_one_project(from: &Path, to: &Path, root: Option<&Path>) -> bool {
 /// into the project's trash folder. Never writes over anything: `to` must not be there yet. Both
 /// must be inside the same project folder: nothing is ever moved into or out of a project here.
 #[tauri::command]
-pub fn si_move(from: String, to: String, root: Option<String>) -> Result<(), String> {
+pub fn si_move(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
+    // (the AI keys are never moved, as they are never read or written, for the page: by any name)
+    crate::ai::guard_key_file(&app, &from)?;
+    crate::ai::guard_key_file(&app, &to)?;
+    move_in_project(from, to, root)
+}
+
+/// `si_move` once the keys file is ruled out: the move itself.
+fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(), String> {
+    if crate::ai::is_key_file_name(&from) || crate::ai::is_key_file_name(&to) {
+        return Err("That file holds the AI keys and is kept by the app itself.".to_string());
+    }
     let (f, t) = (PathBuf::from(&from), PathBuf::from(&to));
     if !in_one_project(&f, &t, root.as_deref().map(Path::new)) {
         return Err(format!("{from} was not moved: it and {to} are not both inside one SI project's folder."));
@@ -320,6 +365,26 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_cannot_be_read_makes_the_list_incomplete() {
+        let root = std::env::temp_dir().join(format!("ci-list-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("top.cdxml"), "x").unwrap();
+        let exts = vec!["cdxml".to_string()];
+        let mut w = Walk::new(&exts, true);
+        w.run(&root, 0);
+        assert!(w.complete);
+        // (a folder that is missing, or is really a file, can't be listed either way)
+        let mut w = Walk::new(&exts, true);
+        assert!(w.run(&root.join("gone"), 1));
+        assert!(!w.complete);
+        let mut w = Walk::new(&exts, true);
+        assert!(w.run(&root.join("top.cdxml"), 1));
+        assert!(!w.complete);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn moves_stay_inside_one_project() {
         let root = std::env::temp_dir().join(format!("ci-si-move-{}", std::process::id()));
         let outside = std::env::temp_dir().join(format!("ci-si-move-out-{}", std::process::id()));
@@ -330,20 +395,27 @@ mod tests {
         let s = |p: PathBuf| p.to_string_lossy().into_owned();
         let from = root.join("sections").join("a").join("x.txt");
         let to = root.join("trash").join("e").join("x.txt");
-        assert!(si_move(s(from.clone()), s(to.clone()), Some(s(root.clone()))).is_err()); // no project.json yet
+        assert!(move_in_project(s(from.clone()), s(to.clone()), Some(s(root.clone()))).is_err()); // no project.json yet
         std::fs::write(root.join("project.json"), "{}").unwrap();
         // a file outside the project never moves in, by ".." or by its own path
         let sneaky = root.join("sections").join("a").join("..").join("..").join("..").join(outside.file_name().unwrap()).join("thesis.docx");
-        assert!(si_move(s(sneaky), s(root.join("trash").join("e").join("thesis.docx")), Some(s(root.clone()))).is_err());
-        assert!(si_move(s(outside.join("thesis.docx")), s(root.join("trash").join("thesis.docx")), None).is_err());
-        assert!(si_move(s(from.clone()), s(outside.join("x.txt")), Some(s(root.clone()))).is_err());
+        assert!(move_in_project(s(sneaky), s(root.join("trash").join("e").join("thesis.docx")), Some(s(root.clone()))).is_err());
+        assert!(move_in_project(s(outside.join("thesis.docx")), s(root.join("trash").join("thesis.docx")), None).is_err());
+        assert!(move_in_project(s(from.clone()), s(outside.join("x.txt")), Some(s(root.clone()))).is_err());
         assert!(outside.join("thesis.docx").exists() && from.exists());
-        si_move(s(from.clone()), s(to.clone()), Some(s(root.clone()))).unwrap();
+        move_in_project(s(from.clone()), s(to.clone()), Some(s(root.clone()))).unwrap();
         assert!(to.exists() && !from.exists());
-        si_move(s(to.clone()), s(from.clone()), None).unwrap(); // (an older page that names no root)
+        move_in_project(s(to.clone()), s(from.clone()), None).unwrap(); // (an older page that names no root)
         assert!(from.exists());
         std::fs::write(&to, "y").unwrap();
-        assert!(si_move(s(from.clone()), s(to), None).is_err()); // never writes over anything
+        assert!(move_in_project(s(from.clone()), s(to), None).is_err()); // never writes over anything
+        // the AI keys (a portable copy's data folder inside the project) are never moved, nor anything onto them
+        let keys = root.join("Chemweave Data").join("ai-keys.json");
+        std::fs::create_dir_all(keys.parent().unwrap()).unwrap();
+        std::fs::write(&keys, "{}").unwrap();
+        assert!(move_in_project(s(keys.clone()), s(root.join("sections").join("a").join("keys.txt")), Some(s(root.clone()))).is_err());
+        assert!(keys.exists());
+        assert!(move_in_project(s(from.clone()), s(root.join("trash").join("AI-Keys.json")), Some(s(root.clone()))).is_err());
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
     }

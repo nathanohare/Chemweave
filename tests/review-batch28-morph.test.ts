@@ -259,7 +259,8 @@ describe('F650: a mapping file that doesn\'t fit says so', () => {
     expect(() => readMapping(doc, JSON.stringify({ stages: [null, {}] }), 2)).toThrow(MappingFileError);
     expect(() => readMapping(doc, JSON.stringify({ stages: [{ shifts: ['1-2'] }, {}] }), 2)).toThrow(MappingFileError);
     expect(() => readMapping(doc, JSON.stringify({ stages: [{ slides: [['1-2']] }, {}] }), 2)).toThrow(MappingFileError);
-    expect(readMapping(doc, JSON.stringify({}), 2)).toEqual([{}, {}]);
+    // (an empty file is the writer's one step with nothing set: it does not stand for each of two steps, whose pairings it would clear)
+    expect(() => readMapping(doc, JSON.stringify({}), 2)).toThrow(MappingFileError);
     // entries that are neither atom numbers nor text
     expect(() => readMapping(doc, JSON.stringify({ pairs: { 1: { a: 2 } } }), 1)).toThrow(MappingFileError);
     expect(() => readMapping(doc, JSON.stringify({ shifts: [[['1-2'], 3]] }), 1)).toThrow(MappingFileError);

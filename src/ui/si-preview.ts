@@ -25,8 +25,7 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
-import { isCovered, spanOf } from '../table';
-import { PT_PER_CM } from '../si/table-format';
+import { PT_PER_CM, borderDragRange, borderInsideSpan } from '../si/table-format';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
 import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupSrc, printedOf, shiftSpans } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
@@ -90,7 +89,7 @@ export interface SiPreviewHost {
    * double-clicked (`fit`: that column back to fitting its text), `table` being the table's file:
    * one step of Undo.
    */
-  resizeColumns?(table: SiTableRef, change: { widths: number[] } | { fit: number }, owner: unknown): void;
+  resizeColumns?(table: SiTableRef, change: { widths: number[]; shift?: { col: number; by: number } } | { fit: number }, owner: unknown): void;
 }
 
 /** What is being shown: the whole SI (which can be typed into), or the Spectra section's pages. */
@@ -182,7 +181,7 @@ export class SiPreview {
    * the columns' edges and where the border may go (document points), how far from the border it
    * was grabbed, where the press was, whether it has moved enough to be a drag, and its line on screen.
    */
-  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
+  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
 
   /**
    * Called a little after the person stops scrolling the preview (the wheel, the scrollbar, keys,
@@ -838,7 +837,8 @@ export class SiPreview {
         this.written.set(src, { printed: now, raw: next });
       } catch (e) {
         failed = true;
-        this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
+        // (a write that was refused has said why already)
+        if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
       }
     }
     if (customs.length) {
@@ -862,7 +862,7 @@ export class SiPreview {
           }
         }
         return out;
-      }, owner, label).catch((e) => { failed = true; this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
+      }, owner, label).catch((e) => { failed = true; if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
     }
     // (after a failure: the stored text again, from the compile waiting or a new one)
     if (failed) {
@@ -1010,7 +1010,7 @@ export class SiPreview {
         let best = -1, dist = tol;
         for (let k = 1; k <= n; k++) { const d = Math.abs(p.x - (row.x + tb.xs[k])); if (d <= dist) { best = k; dist = d; } }
         // (inside a cell across columns no line is drawn: the click is the cell's)
-        const inside = td && best > 0 && best < n && td.rows[i]?.some((_c, c) => c < best && !isCovered(td, i, c) && c + spanOf(td, i, c) > best);
+        const inside = td && best > 0 && best < n && borderInsideSpan(td, i, best);
         if (best > 0 && !inside) return { obj, k: best, xs: tb.xs, left: row.x, page: row.page };
       }
     }
@@ -1029,13 +1029,18 @@ export class SiPreview {
     const page = this.file!.layout().pages[b.page];
     const textW = page ? page.w - page.setup.left - page.setup.right : b.xs[n];
     // (an inside border between its two columns; the right edge no wider than the text, unless the table already is)
-    const lo = b.left + b.xs[b.k - 1] + MIN;
-    const hi = b.k < n ? b.left + b.xs[b.k + 1] - MIN : Math.max(lo, b.left + Math.max(textW, b.xs[n]));
+    const { lo, hi } = borderDragRange(b.xs, b.k, b.left, textW, MIN);
     // (Escape, in the preview's keys, puts it back)
     this.ta.focus({ preventScroll: true });
     const at = b.left + b.xs[b.k];
-    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, lo, hi, x: at, grab: this.view.toDoc(e.clientX, e.clientY).x - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
+    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
     this.view.scroller.setPointerCapture(e.pointerId);
+  }
+
+  /** How far across page `page` the pointer is (points). */
+  private pointerX(clientX: number, page: number): number {
+    const box = this.file!.layout().pages[page];
+    return box ? this.view.xOnPage(clientX, box) : this.view.toDoc(clientX, 0).x;
   }
 
   private moveColDrag(e: PointerEvent): void {
@@ -1049,10 +1054,11 @@ export class SiPreview {
       d.tip.className = 'si-col-tip';
       this.host.append(d.guide, d.tip);
     }
-    const p = this.view.toDoc(e.clientX, e.clientY);
-    d.x = Math.max(d.lo, Math.min(d.hi, p.x - d.grab));
+    // (across the table's own page: the pointer may be nearer the page beside it)
+    d.x = Math.max(d.lo, Math.min(d.hi, this.pointerX(e.clientX, d.page) - d.grab));
     const sc = this.view.scroller.getBoundingClientRect(), host = this.host.getBoundingClientRect();
-    const x = sc.left - host.left + this.view.toScreen(d.x, p.y).x;
+    // (on the page the table is on: the pointer may be over the page beside it)
+    const x = sc.left - host.left + this.view.toScreen(d.x, d.top).x;
     d.guide!.style.left = `${Math.round(x)}px`;
     d.guide!.style.top = `${sc.top - host.top}px`;
     d.guide!.style.height = `${sc.height}px`;
@@ -1075,7 +1081,7 @@ export class SiPreview {
     widths[d.k - 1] += moved;
     // (an inside border: the column to its right gives or takes the same, so the table keeps its width)
     if (d.k < widths.length) widths[d.k] -= moved;
-    this.api.resizeColumns?.(d.ref, { widths }, this.owner);
+    this.api.resizeColumns?.(d.ref, { widths, shift: { col: d.k - 1, by: moved } }, this.owner);
   }
 
   // ---------------------------------------------------------------- structures

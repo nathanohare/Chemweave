@@ -781,12 +781,19 @@ export class Renderer {
       const x1 = r.x1 - pad, y1 = r.y1 - pad, x2 = r.x2 + pad, y2 = r.y2 + pad;
       const tx0 = Math.floor((x1 * s) / T), tx1 = Math.floor((x2 * s) / T);
       const ty0 = Math.floor((y1 * s) / T), ty1 = Math.floor((y2 * s) / T);
+      const mark = (t: Tile) => {
+        const u = hit.get(t) ?? t.patch;
+        hit.set(t, u ? { x1: Math.min(u.x1, x1), y1: Math.min(u.y1, y1), x2: Math.max(u.x2, x2), y2: Math.max(u.y2, y2) } : { x1, y1, x2, y2 });
+      };
+      // (a huge rectangle, an object reaching far over a drawing zoomed in, would be millions of look-ups for the few tiles kept)
+      if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > this.tiles.size) {
+        for (const t of this.tiles.values()) if (t.tx >= tx0 && t.tx <= tx1 && t.ty >= ty0 && t.ty <= ty1) mark(t);
+        continue;
+      }
       for (let ty = ty0; ty <= ty1; ty++) {
         for (let tx = tx0; tx <= tx1; tx++) {
           const t = this.tiles.get(tx + ',' + ty);
-          if (!t) continue;
-          const u = hit.get(t) ?? t.patch;
-          hit.set(t, u ? { x1: Math.min(u.x1, x1), y1: Math.min(u.y1, y1), x2: Math.max(u.x2, x2), y2: Math.max(u.y2, y2) } : { x1, y1, x2, y2 });
+          if (t) mark(t);
         }
       }
     }
@@ -872,9 +879,12 @@ export class Renderer {
     if (isMapNumber(a)) {
       // an atom-map number: in a small box (Chemistry ▸ Map Atoms), in the drawing's look
       const mapLook = docMapLook(doc.style);
-      const look = paintMapBox(ctx, mapBox(p, measureText(a.atomNumber!, p.size)), a.mapNo!, doc.style.lineWidth, mapLook.look, mapLook.custom);
+      // (the box is measured at the weight the number is drawn in: the number's own bold face, or the bold of your own box format)
+      const bold = !!(own?.face && own.face & 1) || (mapLook.look === 'custom' && mapLook.custom.bold);
+      const look = paintMapBox(ctx, mapBox(p, measureText(a.atomNumber!, p.size, FONT_STACK, bold ? 'bold' : '')), a.mapNo!, doc.style.lineWidth, mapLook.look, mapLook.custom);
       ink = look.ink;
-      if (look.bold) f = `bold ${f}`;
+      // (not twice: a font with the weight written twice is no font, and the canvas keeps the one before)
+      if (look.bold && !(own?.face && own.face & 1)) f = `bold ${f}`;
     }
     if (f !== curFont) { ctx.font = f; curFont = f; }
     ctx.fillStyle = ink;
@@ -1646,7 +1656,8 @@ export class Renderer {
     }
 
     if (b.order === 3) {
-      line(thin, s, e);
+      // (Triple ▸ Bold: the middle line is the bold one, as the main line of a bold double bond is)
+      line(b.display === 'bold' ? bold : thin, s, e);
       offLine(piLines && piLines.n >= 2 ? piLines.bb.thin : thin, add(s, mul(nrm, gap)), add(e, mul(nrm, gap)));
       offLine(piLines && piLines.n >= 1 ? piLines.bb.thin : thin, sub(s, mul(nrm, gap)), sub(e, mul(nrm, gap)));
       return;
@@ -2727,12 +2738,15 @@ export class Renderer {
           ctx.fill();
         } else {
           // pictures and copies: bands of colour, which every format can hold
-          const bands = radial ? radialBands(outline(), from, to) : gradientBands(outline(), angle, from, to);
+          // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
+          const bands: { poly: Vec[]; color: string; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0) : gradientBands(outline(), angle, from, to);
           for (const b of bands) {
             const p = this.makePath();
-            p.moveTo(b.poly[0].x, b.poly[0].y);
-            for (const v of b.poly.slice(1)) p.lineTo(v.x, v.y);
-            p.closePath();
+            for (const part of b.hole ? [b.poly, b.hole] : [b.poly]) {
+              p.moveTo(part[0].x, part[0].y);
+              for (const v of part.slice(1)) p.lineTo(v.x, v.y);
+              p.closePath();
+            }
             ctx.fillStyle = alpha(b.color);
             ctx.fill(p);
           }

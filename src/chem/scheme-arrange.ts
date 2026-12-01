@@ -59,7 +59,11 @@ export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<
 /** `focus`: the own focal point of its one structure, which goes on the arrows' line in a row. */
 interface Node { items: Item[]; box: Rect; focus?: Vec }
 /** One step: an arrow (made new when there isn't one) from one node to the next, with its conditions. */
-interface Link { from: number; to: number; arrow?: Arrow; above: Item[]; below: Item[]; plusses: Item[]; inside: Item[] }
+/**
+ * `reactants` and `products`: the step's own, where it has them. A node can hold more than one
+ * step's (A → B, then B + C → D: B and C are one node), so the node's items are not the step's.
+ */
+interface Link { from: number; to: number; arrow?: Arrow; above: Item[]; below: Item[]; plusses: Item[]; inside: Item[]; reactants?: Item[]; products?: Item[] }
 
 export interface SchemeShape {
   nodes: Node[];
@@ -146,7 +150,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const links: Link[] = side.map((s, i) => ({
     from: s.r.length ? nodeOf.get(top(s.r[0]))! : -1,
     to: s.p.length ? nodeOf.get(top(s.p[0]))! : -1,
-    arrow: steps[i].arrow, above: s.above, below: s.below, plusses: [...s.rp, ...s.pp], inside: s.inside,
+    arrow: steps[i].arrow, above: s.above, below: s.below, plusses: [...s.rp, ...s.pp], inside: s.inside, reactants: s.r, products: s.p,
   })).filter((l) => l.from >= 0 && l.to >= 0 && l.from !== l.to);
 
   // structures in the selection that are in no step yet join the end, in reading order
@@ -366,8 +370,11 @@ class Layout {
 
   private stepOf(l: Link): StepRoles {
     const n = (i: number) => this.sh.nodes[i].items.filter((it) => !it.plus).map((it) => it.ref);
+    // (a step's own starting materials and products where it has them: a later step's co-reactant
+    // in the same node is not this step's product)
+    const own = (its: Item[] | undefined, i: number) => (its?.length ? its.map((it) => it.ref) : n(i));
     return {
-      reactants: n(l.from), products: n(l.to),
+      reactants: own(l.reactants, l.from), products: own(l.products, l.to),
       above: l.above.map((it) => it.ref), below: l.below.map((it) => it.ref),
       ...(l.plusses.length ? { plusses: l.plusses.map((it) => it.ref) } : {}),
       ...(l.inside.length ? { inside: l.inside.map((it) => it.ref) } : {}),
@@ -437,7 +444,8 @@ class Layout {
       const kDown = ks[0];
       const from = this.at.get(path[kDown])!, to = path[kDown + 1];
       const e = extent(ks.slice(1), true);
-      let low = -Infinity;
+      // (below the row above: its structures and the conditions under its arrows)
+      let low = axis + dn;
       for (const bx of this.at.values()) low = Math.max(low, bx.y2);
       const dl = link(kDown);
       const len = Math.max(this.arrowLength(dl, down) * 0.8, 2.2 * bond);
@@ -828,7 +836,8 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       : { headLength: lw * 10, headWidth: lw * 2.5 };
     for (const [id, a] of plan.arrows) {
       const r = doc.arrows.get(id)!;
-      const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, step: a.step && { ...a.step, ...(r.step?.manual ? { manual: true } : {}) } };
+      // (a line or an arc as laid out: a Bézier curve the arrow had is left behind, or it would stay curved)
+      const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, bez: undefined, ellipse: undefined, step: a.step && { ...a.step, ...(r.step?.manual ? { manual: true } : {}) } };
       // an arrow that becomes curved can't stay an equilibrium or retrosynthetic arrow's two shafts
       if (a.sweep && (r.equilibrium || r.shaftSpacing)) Object.assign(patch, { equilibrium: false, shaftSpacing: undefined, headStyle: 'full', tailStyle: 'none' });
       // an arrow drawn backwards (its head at the tail end) keeps pointing the same way

@@ -81,8 +81,8 @@ export function detectSeparator(text: string): ',' | '\t' | ';' {
   return semis > commas ? ';' : ',';
 }
 
-/** Rows of fields as text, quoting where needed; lines end with CR LF, as Excel's do. */
-export function toDelimited(rows: string[][], sep: ',' | '\t' | ';' = ','): string {
-  const quote = (f: string) => (f.includes(sep) || f.includes('"') || f.includes('\n') || f.includes('\r') || (sep !== '\t' && /^\s|\s$/.test(f)) ? `"${f.replace(/"/g, '""')}"` : f);
+/** Rows of fields as text, quoting where needed (and where `alwaysQuote` says); lines end with CR LF, as Excel's do. */
+export function toDelimited(rows: string[][], sep: ',' | '\t' | ';' = ',', alwaysQuote?: (field: string) => boolean): string {
+  const quote = (f: string) => (alwaysQuote?.(f) || f.includes(sep) || f.includes('"') || f.includes('\n') || f.includes('\r') || (sep !== '\t' && /^\s|\s$/.test(f)) ? `"${f.replace(/"/g, '""')}"` : f);
   return rows.map((r) => r.map(quote).join(sep)).join('\r\n') + (rows.length ? '\r\n' : '');
 }

@@ -154,14 +154,15 @@ impl Model {
                 .run(ort::inputs!["token" => token, "pos" => at, "pk" => &pk, "pv" => &pv, "ck" => &ck, "cv" => &cv])
                 .map_err(err)?;
             let (best, score) = {
-                let (_, logp) = out["logp"].try_extract_tensor::<f32>().map_err(err)?;
+                // (not out["logp"]: a pack that lacks the output must give an error, not a panic)
+                let (_, logp) = out.get("logp").ok_or("The decoder gave no scores.")?.try_extract_tensor::<f32>().map_err(err)?;
                 pick(logp, tok, pos, &v)
             };
             if best == usize::MAX {
                 return Err("The reader found no token to write.".into());
             }
             {
-                let (_, h) = out["hidden"].try_extract_tensor::<f32>().map_err(err)?;
+                let (_, h) = out.get("hidden").ok_or("The decoder gave no hidden states.")?.try_extract_tensor::<f32>().map_err(err)?;
                 d.dim = h.len();
                 d.hidden.extend_from_slice(h);
             }

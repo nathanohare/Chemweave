@@ -23,7 +23,7 @@ import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocEntries, tocLevelStyle, tocLines, tofEntries, type TocEntry } from './toc';
 import { EMPTY_INDEX, emptyToa, indexItems, listLines, toaItems, type ListItem } from './index-toa';
-import { ALL_MARKUP, authorColours, changesIn, hasChanges, showChanges, type ReviewView } from './revisions';
+import { ALL_MARKUP, authorColours, changesIn, goneInView, hasChanges, showChanges, type ReviewView } from './revisions';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
 import { borderRoom, paraFrames, type ParaFrame, type ParaSpan } from './para-borders';
@@ -351,6 +351,8 @@ export class DocLayouter {
       part = [];
     };
     for (const r of frame.runs) {
+      // a table or block a markup view leaves out (deleted in No Markup, inserted in Original) is hidden text: no rows, no room
+      if (r.hide) { part.push(r); at += r.text.length; continue; }
       const tb = r.obj !== undefined ? table?.(r.obj) ?? null : null;
       if (tb) {
         // a table: a line for each row, the caret passing over the whole table as its one character
@@ -487,7 +489,7 @@ export class DocLayouter {
     const n = paraCount(text);
     const paras = laidParas(fitParas(t.paras, n));
     const markers = listMarkers(paras);
-    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount);
+    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, hasChanges(t.runs) ? (r) => goneInView(r, this.review) : undefined);
     const hyph = hyphenation(t.hyphen);
     const paraRuns = splitParagraphs(t.runs);
     const marks = paragraphMarks(t.runs);
@@ -669,7 +671,7 @@ export class DocLayouter {
         if (floating(r.obj!)) return `${r.obj}~`;
         return f !== undefined ? `${r.obj}=${f}` : s ? `${r.obj}:${s.w.toFixed(3)}x${s.h.toFixed(3)}/${extentOf(r.obj!).join(',')}` : `${r.obj}?`;
       });
-      const tabs = runs.filter(isTable).map((r) => tableOf(r.obj!)!);
+      const tabs = runs.filter((r) => isTable(r) && !goneInView(r, this.review)).map((r) => tableOf(r.obj!)!);
       const bib = runs.some(isBib) || tabs.length > 0;
       const W = widthOf(p);
       const key = JSON.stringify([resolved, ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, entries.map((e) => [e.label, e.pieces]), st.font, tocKey] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
@@ -741,7 +743,7 @@ export class DocLayouter {
     const lineFeet = (l: LaidLine): number[] => {
       if (only?.notesAtEnd) return [];
       const out: number[] = [];
-      for (const g of l.pieces) { const o = g.obj !== undefined ? t.objects[g.obj] : undefined; if (o?.kind === 'note' && !o.end && !out.includes(g.obj!)) out.push(g.obj!); }
+      for (const g of l.pieces) { const o = g.obj !== undefined && !g.hidden ? t.objects[g.obj] : undefined; if (o?.kind === 'note' && !o.end && !out.includes(g.obj!)) out.push(g.obj!); }
       return out;
     };
     const putNote = (id: number, x: number, y: number, w: number, line: number) => {
@@ -858,7 +860,7 @@ export class DocLayouter {
       for (const r of paraRuns[p] ?? []) {
         const fl = r.obj !== undefined ? floatOf(t.objects[r.obj]) : undefined;
         const s = r.obj !== undefined ? sizes.get(r.obj) : undefined;
-        if (!fl || !s || fl.hidden || fl.yFrom || (fl.wrap !== 'topBottom' && fl.wrap !== 'square')) continue;
+        if (!fl || !s || fl.hidden || goneInView(r, this.review) || fl.yFrom || (fl.wrap !== 'topBottom' && fl.wrap !== 'square')) continue;
         const [, et, , eb] = extentOf(r.obj!);
         most = Math.max(most, fl.y + s.h + et + eb);
       }
@@ -955,7 +957,8 @@ export class DocLayouter {
           const fl = r.obj !== undefined ? floatOf(t.objects[r.obj]) : undefined;
           const s = r.obj !== undefined ? sizes.get(r.obj) : undefined;
           // (hidden in the Selection Pane: not on the page, and the text doesn't go round it)
-          if (!fl || !s || fl.hidden) continue;
+          // (and a figure in text the markup view leaves out, as deleted text in No Markup, is not on the page either)
+          if (!fl || !s || fl.hidden || goneInView(r, this.review)) continue;
           const [el, et, er, eb] = extentOf(r.obj!);
           const bw = s.w + el + er, bh = s.h + et + eb;
           // (lined up in the margins or on the page whatever its width, as Word's Alignment, else at x)
@@ -990,11 +993,13 @@ export class DocLayouter {
       let i = 0;
       let onPage = 0;
       while (i < pl.length) {
-        const ft = lineFeet(pl[i]);
+        let ft = lineFeet(pl[i]);
         if (hasContent && cursor + hs[i] > textH - footArea(ft) + 0.01) {
           // its last line isn't left alone at the top of the next page either
           if (pl.length - i === 1 && onPage >= 3) {
             i--;
+            // (the line taken back to the next page brings its own footnotes)
+            ft = lineFeet(pl[i]);
             lines.pop();
             while (objects.length && objects[objects.length - 1].line === lines.length && !objects[objects.length - 1].wrap) objects.pop();
             feet = feet.filter((f) => f.line !== lines.length);
@@ -1011,7 +1016,7 @@ export class DocLayouter {
         for (const id of ft) feet.push({ id, line: lines.length - 1 });
         for (const g of placed.pieces) {
           const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-          if (s && !fields.has(g.obj!) && !floating(g.obj!)) objects.push({ id: g.obj!, page: pageIdx, x: g.x + extentOf(g.obj!)[0], y: placed.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: lines.length - 1 });
+          if (s && !g.hidden && !fields.has(g.obj!) && !floating(g.obj!)) objects.push({ id: g.obj!, page: pageIdx, x: g.x + extentOf(g.obj!)[0], y: placed.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: lines.length - 1 });
         }
         cursor += hs[i];
         hasContent = true;
@@ -1063,7 +1068,8 @@ export class DocLayouter {
         const ox = x + tb.xs[c] + m.left, oy = top + m.top + tb.drop[r][c] - cl.box.y1;
         for (const cline of cl.lines) for (const g of cline.pieces) {
           const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-          if (s && !fields.has(g.obj!)) objects.push({ id: g.obj!, page, x: ox + g.x + extentOf(g.obj!)[0], y: oy + cline.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line });
+          // (not a figure in text the markup view leaves out, as in the body)
+          if (s && !g.hidden && !fields.has(g.obj!)) objects.push({ id: g.obj!, page, x: ox + g.x + extentOf(g.obj!)[0], y: oy + cline.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line });
         }
       });
     };
@@ -1148,13 +1154,15 @@ export class DocLayouter {
         };
         const ownKey = (id: number) => { const o = t.objects[id]; return o?.kind === 'field' ? `=${fieldShown(id, o)}` : objKey(id); };
         const parts: ({ lay: TextLayout } | { id: number; tb: TableBox; align: Justify })[] = [];
-        const runsOf = splitParagraphs(body.runs);
-        const hfMarks = paragraphMarks(body.runs);
+        // (as in the text: what the view leaves out is hidden, and a hidden table has no rows)
+        const shownBody = hasChanges(body.runs) ? showChanges(body.runs, this.review) : body.runs;
+        const runsOf = splitParagraphs(shownBody);
+        const hfMarks = paragraphMarks(shownBody);
         const ps = fitParas(body.paras, runsOf.length);
         let h = 0;
         runsOf.forEach((runs, p) => {
           const solo = runs.filter((r) => r.obj !== undefined || r.text);
-          const tbo = solo.length === 1 && solo[0].obj !== undefined ? t.objects[solo[0].obj] : undefined;
+          const tbo = solo.length === 1 && solo[0].obj !== undefined && !solo[0].hide ? t.objects[solo[0].obj] : undefined;
           if (tbo?.kind === 'table') {
             const tb = this.tableBox(solo[0].obj!, tbo.table, N, own, ownKey, 0, t.tableStyles);
             parts.push({ id: solo[0].obj!, tb, align: ps[p].align ?? 'left' });
@@ -1188,7 +1196,7 @@ export class DocLayouter {
         const picsIn = (lay: TextLayout, dx: number, dy: number) => {
           for (const l of lay.lines) for (const g of l.pieces) {
             const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-            if (!s || t.objects[g.obj!]?.kind === 'field') continue;
+            if (!s || g.hidden || t.objects[g.obj!]?.kind === 'field') continue;
             placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h, w: s.w, h: s.h, line: -1 });
           }
         };

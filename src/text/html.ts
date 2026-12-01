@@ -5,6 +5,7 @@
 
 import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
+import { cssFamily } from '../render/css-string';
 import { fitParas, formatNumber, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
 
 /** The attribute that carries our own copy of the text. */
@@ -49,8 +50,8 @@ function underlineStyle(kind: string | undefined): 'solid' | 'double' | 'wavy' |
 
 function runSpan(r: TextRun, t: string, pos: rt.Part['pos'], opts: RunHtmlOpts): string {
   const css: string[] = [];
-  // (a name with a quote or backslash in it stays inside its quotes: CSS's own backslash escapes)
-  const font = r.font ? `'${r.font.replace(/[\\']/g, '\\$&')}'` : opts.font === null ? null : opts.font ?? 'Arial';
+  // (a name with a quote, a backslash or a line break in it stays inside its quotes: CSS's own escapes)
+  const font = r.font ? cssFamily(r.font) : opts.font === null ? null : opts.font ?? 'Arial';
   if (font) css.push(`font-family:${font}`);
   const size = r.size ?? (opts.defaultSize === null ? null : opts.defaultSize ?? 10);
   if (size) css.push(`font-size:${fmt(size)}pt`);

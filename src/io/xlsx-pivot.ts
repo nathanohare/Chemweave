@@ -18,7 +18,7 @@ import {
   fieldItems, itemText, newPivotId, valueCaption,
 } from '../sheet/pivot';
 import { reportOf, sourceRange, blockValues } from '../sheet/pivot-sheet';
-import { sourceOf } from '../sheet/pivot';
+import { sourceOf, hiddenItems } from '../sheet/pivot';
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -145,10 +145,10 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
       'showAll="0"',
       ...(axis && desc.has(f) ? ['sortType="descending"'] : []),
       ...(axis && !pt.subtotals ? ['defaultSubtotal="0"'] : []),
-      ...(axis === 'axisPage' && (pt.hidden[f]?.length ?? 0) > 0 ? ['multipleItemSelectionAllowed="1"'] : []),
+      ...(axis === 'axisPage' && hiddenItems(pt, f).length > 0 ? ['multipleItemSelectionAllowed="1"'] : []),
     ];
     if (!axis) return `<pivotField ${attrs.join(' ')}/>`;
-    const hid = new Set(pt.hidden[f] ?? []);
+    const hid = new Set(hiddenItems(pt, f));
     const list = items[i].map((it, k) => `<item${hid.has(it.text) ? ' h="1"' : ''} x="${k}"/>`);
     if (pt.subtotals) list.push('<item t="default"/>');
     return `<pivotField ${attrs.join(' ')}><items count="${list.length}">${list.join('')}</items></pivotField>`;
@@ -160,8 +160,8 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
   const fieldsXml = (tag: string, list: number[]) => (list.length ? `<${tag} count="${list.length}">${list.map((x) => `<field x="${x}"/>`).join('')}</${tag}>` : '');
   const pageXml = nf ? `<pageFields count="${nf}">${pt.filters.map((f) => {
     // one item shown: the filter names it
-    const shown = items[fx(f)].map((it, k) => ({ it, k })).filter(({ it }) => !(pt.hidden[f] ?? []).includes(it.text));
-    return `<pageField fld="${fx(f)}"${shown.length === 1 && (pt.hidden[f]?.length ?? 0) > 0 ? ` item="${shown[0].k}"` : ''} hier="-1"/>`;
+    const shown = items[fx(f)].map((it, k) => ({ it, k })).filter(({ it }) => !hiddenItems(pt, f).includes(it.text));
+    return `<pageField fld="${fx(f)}"${shown.length === 1 && hiddenItems(pt, f).length > 0 ? ` item="${shown[0].k}"` : ''} hier="-1"/>`;
   }).join('')}</pageFields>` : '';
   const dataXml = pt.values.length ? `<dataFields count="${pt.values.length}">${pt.values.map((v) => {
     const show = v.showAs && v.showAs !== 'normal' ? ` showDataAs="${v.showAs}"` : '';
@@ -221,7 +221,8 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   const list = (tag: string) => kids(kid(t, tag), 'field').map((f) => Number(f.getAttribute('x')));
   const rowsX = list('rowFields'), colsX = list('colFields');
   const pages = kids(kid(t, 'pageFields'), 'pageField');
-  const hidden: Record<string, string[]> = {};
+  // (no prototype: a field named __proto__ or toString is an ordinary key)
+  const hidden: Record<string, string[]> = Object.create(null);
   const descending: string[] = [];
   let subtotals = true, compact = true, tabular = false;
   fields.forEach((f, i) => {

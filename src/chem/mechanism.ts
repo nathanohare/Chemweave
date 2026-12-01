@@ -695,7 +695,8 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec): PushEnd {
     const p1 = doc.atoms.get(b.a1)!, p2 = doc.atoms.get(b.a2)!;
     const midB = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
     const d = dist(midB, p);
-    if (d < 0.3 * L && (best.kind !== 'atom' || d < bestD)) { bestD = d; best = { kind: 'bond', id: b.id }; }
+    // (the nearest bond: one found later replaces an earlier one only when it is nearer)
+    if (d < 0.3 * L && (best.kind === 'point' || d < bestD)) { bestD = d; best = { kind: 'bond', id: b.id }; }
   }
   return best.kind === 'point' ? gapAt(doc, p) ?? best : best;
 }

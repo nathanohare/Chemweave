@@ -10,6 +10,7 @@ import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } f
 import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
+import { elementNumber } from '../chem/elements';
 
 // ---------------------------------------------------------------- areas
 
@@ -750,17 +751,117 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
 // ---------------------------------------------------------------- Remove Duplicates
 
 /**
+ * Common words spelled with element symbols ("No" is nobelium, "OK" oxygen and potassium): read
+ * as words, so "No" and "no" are still a repeat. NO (nitric oxide) beside No is the cost.
+ */
+const WORDS = new Set(['no', 'in', 'as', 'be', 'he', 'at', 'am', 'i', 'on', 'of', 'if', 'is', 'so', 'us', 'ok', 'hi', 'ho', 'now', 'sun']);
+
+/** Does this read as a formula: element symbols, each with an optional count, and brackets (CO, Co, CoCl2, Ca(OH)2, D2O)? */
+function readsAsFormula(t: string): boolean {
+  if (!/^[A-Z]/.test(t) || WORDS.has(t.toLowerCase())) return false;
+  let depth = 0;
+  for (const m of t.matchAll(/([A-Z][a-z]?)\d*|\(|\)\d*|(.)/g)) {
+    if (m[2] !== undefined) return false;
+    if (m[1] !== undefined) { if (elementNumber(m[1]) === undefined) return false; }
+    else if (m[0] === '(') depth++;
+    else if (--depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+/**
+ * SMILES atoms and the other pieces of a SMILES string: a bracket atom, the organic subset
+ * (aliphatic and aromatic), bonds, branches, ring closures, the dot.
+ */
+const SMILES_PIECE = /\[[^\][]+\]|Cl|Br|[BCNOPSFI]|[bcnops]|[-=#$:/\\.()]|%\d\d|\d/g;
+
+/** Is the whole text made of SMILES pieces, with branches and ring closures that pair up? */
+function smilesPieces(t: string): string[] | null {
+  const pieces = t.match(SMILES_PIECE);
+  if (!pieces || pieces.join('') !== t) return null;
+  let depth = 0;
+  const open = new Set<string>();
+  for (const p of pieces) {
+    if (p === '(') depth++;
+    else if (p === ')' && --depth < 0) return null;
+    else if (/^(?:\d|%\d\d)$/.test(p)) { if (open.has(p)) open.delete(p); else open.add(p); }
+  }
+  return depth === 0 && !open.size ? pieces : null;
+}
+
+/**
+ * Does this text carry a sign only SMILES has: a bracket atom, a double, triple or stereo mark,
+ * or a ring-closure digit right after an atom (c1ccccc1, C1CCCCC1, C=O, [Na+])?
+ */
+function smilesSignal(t: string): boolean {
+  const pieces = smilesPieces(t);
+  if (!pieces) return false;
+  return pieces.some((p, i) => p.startsWith('[') || p === '=' || p === '#' || p.includes('@')
+    || (/^(?:\d|%\d\d)$/.test(p) && i > 0 && /^(?:\[|[A-Za-z])/.test(pieces[i - 1]) && /[A-Za-z\]]$/.test(pieces[i - 1])));
+}
+
+/** Not-available marks that say nothing about what a column holds. */
+const PLACEHOLDERS = new Set(['n/a', 'na', 'none', '-', '--', '\u2014', '\u2013', '?', 'nd', 'n.d.', 'tbd']);
+
+/**
+ * Could this entry be a molecule if its column holds molecules: SMILES (CCO, c1ccccc1) or a
+ * formula (CO, Co, CoCl2, Ca(OH)2)? Never a single letter, a word in capitals (BOOK), a common
+ * word spelled with element symbols (No, OK), or an ID or address (Sample1, jd1-045, Lot3,
+ * an email): those compare as Excel compares text.
+ */
+function moleculeLike(t: string): boolean {
+  if (t.length < 2 || /\s/.test(t) || WORDS.has(t.toLowerCase())) return false;
+  if (smilesPieces(t)) return true;
+  return readsAsFormula(t) && !/^[A-Z]{4,}$/.test(t);
+}
+
+/** Does a heading name a column of molecules? */
+const CHEMICAL_HEADING = /smiles|structure|formula/i;
+
+/**
+ * How rows are told apart in these columns: by what the cells show, ignoring capitals as Excel
+ * does, except where there is strong evidence that capitals mean something (c is aromatic
+ * carbon, C aliphatic; Co is cobalt, CO carbon monoxide). A drawn structure always matches only
+ * itself exactly. Typed text does so only in a column of molecules (its heading names SMILES,
+ * structures or formulas, or most of its entries read as SMILES or formulas and at least one
+ * carries a sign only SMILES has) and only when the entry itself reads as a molecule; single
+ * letters, words and IDs never do.
+ */
+function rowKey(s: Sheet, cols: number[], head: number | null, first: number, last: number): (r: number) => string {
+  const chemical = new Map<number, boolean>();
+  for (const c of cols) {
+    if (head !== null && CHEMICAL_HEADING.test(s.shownText(head, c))) { chemical.set(c, true); continue; }
+    let n = 0, like = 0, signal = false;
+    for (let r = first; r <= last; r++) {
+      if (s.cell(r, c)?.structure) { n++; like++; signal = true; continue; }
+      const t = s.shownText(r, c).trim();
+      if (!t || PLACEHOLDERS.has(t.toLowerCase())) continue;
+      n++;
+      if (moleculeLike(t)) { like++; if (!signal && smilesSignal(t)) signal = true; }
+    }
+    chemical.set(c, signal && like * 2 > n);
+  }
+  const exact = (r: number, c: number): boolean => {
+    if (s.cell(r, c)?.structure) return true;
+    return !!chemical.get(c) && moleculeLike(s.shownText(r, c).trim());
+  };
+  return (r) => cols.map((c) => (exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase())).join('\u0001');
+}
+
+/**
  * Remove Duplicates: rows of a block that repeat an earlier row in the chosen columns (by what
- * the cells show, ignoring capitals, as in Excel; structures by their SMILES) are taken out, and
- * the rows below move up within the block. Returns how many went and how many stay.
+ * the cells show, ignoring capitals, as in Excel; but a molecule matches only itself exactly, so
+ * drawn benzene is not cyclohexane and c1ccccc1 is not C1CCCCC1) are taken out, and the rows
+ * below move up within the block. Returns how many went and how many stay.
  */
 export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boolean): { removed: number; kept: number } {
   const first = header ? R.r1 + 1 : R.r1;
   const last = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
   const seen = new Set<string>();
   const keep: number[] = [];
+  const key = rowKey(s, cols, header ? R.r1 : null, first, last);
   for (let r = first; r <= last; r++) {
-    const id = cols.map((c) => s.shownText(r, c).toLowerCase()).join('\u0001');
+    const id = key(r);
     if (seen.has(id)) continue;
     seen.add(id);
     keep.push(r);
@@ -881,10 +982,12 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
   const out: number[] = [];
   const seen = new Set<string>();
   const last = Math.min(L.r2, Math.max(s.lastRow, s.lastDataRow));
+  // (repeats as Remove Duplicates finds them: capitals count in a column of molecules)
+  const key = f.unique ? rowKey(s, Array.from({ length: L.c2 - L.c1 + 1 }, (_, j) => L.c1 + j), L.r1, L.r1 + 1, last) : null;
   for (let r = L.r1 + 1; r <= last; r++) {
     if (ways.length && !ways.some((w) => w.every((t) => t(r)))) continue;
-    if (f.unique) {
-      const id = Array.from({ length: L.c2 - L.c1 + 1 }, (_, j) => s.shownText(r, L.c1 + j).toLowerCase()).join('\u0001');
+    if (key) {
+      const id = key(r);
       if (seen.has(id)) continue;
       seen.add(id);
     }

@@ -377,8 +377,13 @@ export interface Peak {
 const PRUNE = 1e-7;
 const patterns = new Map<string, Peak[]>();
 
+/** The most atoms of one element whose isotope pattern is worked out (no molecule has more). */
+const PATTERN_MOST_ATOMS = 20_000;
+
 /** The ion's main isotope peaks, most intense first: one per isotopic composition (⁸¹Br, one ¹³C…). */
 export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 5, maxPeaks = 6): Peak[] {
+  // (a typo such as C2000000 has no real pattern to list, and working one out takes minutes: the caller has the main peak by itself)
+  for (const [, n] of info.counts) if (n > PATTERN_MOST_ATOMS) return [];
   const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel}|${minPercent}|${maxPeaks}`;
   let got = patterns.get(key);
   if (!got) {

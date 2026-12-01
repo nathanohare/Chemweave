@@ -36,6 +36,7 @@
 // and a snapshot is saved again once they rename or move that file.
 
 import { strFromU8, unzipSync } from 'fflate';
+import { DOCX_MAX_UNPACKED } from './ms-read';
 import { compileSi, type CompileHost, type PagePicture } from './compile-doc';
 import { journalOf } from './journal';
 import { safeFilename } from './ids';
@@ -92,7 +93,10 @@ const placeOf = (p: SiProject): string => (besideFile.has(p) ? 'beside the proje
 /** Whether a Word file was saved by Chemweave (Word, LibreOffice and others name themselves in docProps/app.xml instead). */
 export function savedHere(bytes: Uint8Array): boolean {
   try {
-    const got = unzipSync(bytes, { filter: (f) => f.name === 'docProps/app.xml' })['docProps/app.xml'];
+    // (the Word unzip budget as reading a Word file has: a file that says it holds more is not one Chemweave saved, and nothing of it is unpacked but this small part)
+    let total = 0;
+    const got = unzipSync(bytes, { filter: (f) => { total += f.originalSize; return f.name === 'docProps/app.xml' && f.originalSize <= 1024 * 1024; } })['docProps/app.xml'];
+    if (total > DOCX_MAX_UNPACKED) return false;
     return !!got && /<Application>Chemweave<\/Application>/.test(strFromU8(got));
   } catch {
     return false;

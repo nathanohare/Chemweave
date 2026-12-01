@@ -50,6 +50,8 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     const p = (player = new Player(canvas, deckFromData(m.deck)));
     // the show's order and settings, as the presenter's (Set Up Show)
     if (m.deck.play) Object.assign(p, m.deck.play);
+    // the presenter's window leads: it sends every automatic advance as a click, so this one keeps no time of its own
+    p.useTimings = false;
     ink?.remove();
     ink = new ShowInk(document.body, canvas, { slide: () => p.i, place: () => p.slidePlace }, false);
     p.onChange = () => ink?.paint();
@@ -59,7 +61,12 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     for (let k = 0; k < m.done; k++) player.next();
   } else if (m.kind === 'next') player?.next();
   else if (m.kind === 'prev') player?.prev();
-  else if (m.kind === 'go') player?.show(m.i, { atEnd: m.atEnd });
+  else if (m.kind === 'go' && player) {
+    const p = player;
+    // the presenter's show went on by itself: to where it now is, whatever this window was in the middle of
+    if (m.done !== undefined) p.follow(m.i, m.done, m.transition);
+    else p.show(m.i, { atEnd: m.atEnd });
+  }
   else if (m.kind === 'blank') { blank = m.how; paint(); }
   else if (m.kind === 'zoom' && player) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -72,7 +79,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
   else if (m.kind === 'ink') ink?.setSlideInk(m.i, m.strokes);
   else if (m.kind === 'laser') ink?.showLaser(m.p);
   else if (m.kind === 'bye') void end();
-});
+}, new URLSearchParams(window.location.search).get('show') ?? '');
 
 window.addEventListener('resize', size);
 window.addEventListener('keydown', (e) => {

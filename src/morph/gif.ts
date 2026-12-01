@@ -14,7 +14,9 @@ const pack = (d: ArrayLike<number>, i: number) => (d[i] << 16) | (d[i + 1] << 8)
 /** Colour (packed RGB) → palette index, and the palette, from how often each colour is used. */
 function palette(counts: Map<number, number>): { pal: number[]; index: (c: number) => number } {
   if (counts.size <= 256) {
-    const pal = [WHITE, ...[...counts.keys()].filter((c) => c !== WHITE).sort((a, b) => a - b)].slice(0, 256);
+    const rest = [...counts.keys()].filter((c) => c !== WHITE).sort((a, b) => a - b);
+    // (white leads unless the colours already fill the palette without it: then none of them is dropped for it)
+    const pal = rest.length >= 256 ? rest : [WHITE, ...rest];
     const at = new Map(pal.map((c, i) => [c, i]));
     return { pal, index: (c) => at.get(c) ?? 0 };
   }

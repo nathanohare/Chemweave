@@ -1,0 +1,44 @@
+// An embedded object opened in its own program (a document's Excel sheet, say): which files open
+// without asking, and the watch that brings each save there back into the document.
+
+/**
+ * Embedded files that open in a viewer or an Office program, not as a program of their own.
+ * Not SVG: a picture of that kind can hold scripts, so it is asked about like a program.
+ */
+export const SAFE_OBJECT_FILE = /\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf|pdf|txt|csv|cdx|cdxml|mol|sdf|jdx|png|jpe?g|gif|bmp|tiff?|emf|wmf)$/i;
+
+/** How often the file is looked at, and for how long (a working day). */
+export const WATCH_EVERY_MS = 1500;
+export const WATCH_FOR_MS = 10 * 3600e3;
+
+/**
+ * Look at a file every couple of seconds and hand each save to `changed` once the file has stopped
+ * changing (the program may still be writing). The watch ends by itself after a working day, and
+ * as soon as `alive` says the document it belongs to is gone (its tab was closed). Returns what
+ * ends it.
+ */
+export function watchObjectFile(o: {
+  stamp: () => Promise<string>;
+  read: () => Promise<Uint8Array | null>;
+  changed: (bytes: Uint8Array) => void;
+  alive: () => boolean;
+}, seen: string): () => void {
+  let pending = '';
+  const until = Date.now() + WATCH_FOR_MS;
+  const stop = () => clearInterval(timer);
+  const timer = setInterval(() => {
+    if (Date.now() > until || !o.alive()) { stop(); return; }
+    void o.stamp().then(async (now) => {
+      if (!now || now === seen) { pending = ''; return; }
+      // wait for one more look at the same stamp: the program may still be writing
+      if (now !== pending) { pending = now; return; }
+      const bytes = await o.read();
+      if (!bytes?.length) return;
+      if (!o.alive()) { stop(); return; }
+      seen = now;
+      pending = '';
+      o.changed(bytes);
+    });
+  }, WATCH_EVERY_MS);
+  return stop;
+}
