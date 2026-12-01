@@ -212,7 +212,7 @@ export class SiFrontPage {
     const extraHead = el('div', 'si-front-head', 'Extra text');
     addInfo(extraHead, 'Printed under the emails on the cover page (a note, a list of contents…).');
     cover.append(extraHead);
-    const extra = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.track(() => p.writeFrontText('cover', v).catch((e: unknown) => this.host.flash(`Not saved: ${String(e)}`))) }, true, 'Anything else for the cover page (optional)');
+    const extra = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.track(() => p.writeFrontText('cover', v).catch((e: unknown) => { extra.unsaved(); this.host.flash(`Not saved: ${String(e)}`); })) }, true, 'Anything else for the cover page (optional)');
     this.boxes.push(extra);
     extra.el.dataset.src = frontSrc('cover');
     extra.load(p.readFrontText('cover'));
@@ -270,7 +270,7 @@ export class SiFrontPage {
       void this.save();
     }));
     gi.append(gg);
-    const text = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.track(() => p.writeFrontText('general', v).catch((e: unknown) => this.host.flash(`Not saved: ${String(e)}`))) }, true, 'Materials, instruments and general methods…');
+    const text = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.track(() => p.writeFrontText('general', v).catch((e: unknown) => { text.unsaved(); this.host.flash(`Not saved: ${String(e)}`); })) }, true, 'Materials, instruments and general methods…');
     this.boxes.push(text);
     text.el.dataset.src = frontSrc('general');
     text.load(p.readFrontText('general'));
