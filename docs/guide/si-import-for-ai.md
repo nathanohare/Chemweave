@@ -210,7 +210,7 @@ Every block marked **File** below is part of one small working project. **All ex
 ^{1}H NMR spectra were recorded at 400 MHz and referenced to residual solvent.@cite{r-3a4b5c6d} [MISSING: name of the HRMS instrument]
 ```
 
-General Information prints its own main heading, so don't repeat it in the text. `front/cover_text.txt` is optional extra text on the cover.
+This is the project's text block. It prints its own main heading, General Information unless `general_information.heading` in project.json sets another (an empty one prints none), so don't repeat it in the text. `front/cover_text.txt` is optional extra text on the cover.
 
 **File:** `references.json`
 

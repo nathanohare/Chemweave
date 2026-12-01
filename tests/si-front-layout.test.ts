@@ -96,6 +96,16 @@ describe('what the contents list', () => {
     expect(nearestDepth({ ...all(false), generalHeadings: true })).toBe('subsections');
   });
 
+  it('give SI Assistant the depth of what is really listed', () => {
+    // (Sections off: its compounds, greyed, are not listed, so the depth SI Assistant gets lists none of them either)
+    const s: Json = {};
+    storeTocLists(s, { ...all(true), sections: false });
+    expect((s.toc as Json).depth).toBe('subsections');
+    const t: Json = {};
+    storeTocLists(t, { ...all(false), sections: true, general: false, generalHeadings: true });
+    expect((t.toc as Json).depth).toBe('sections');
+  });
+
   it('give way to a depth changed in SI Assistant since', () => {
     const s: Json = {};
     storeTocLists(s, { ...all(true), references: false });
@@ -162,6 +172,24 @@ describe('compiled', () => {
     expect(some.some((h) => /^General Procedure/.test(h))).toBe(false);
     expect(some.some((h) => h.startsWith('1-Phenylethan-1-ol'))).toBe(true);
     expect(every.some((h) => /^General Procedure/.test(h))).toBe(true);
+  });
+
+  it('lists a heading typed in a sub-section only when sub-sections are listed', async () => {
+    const f = folder();
+    const pj = json(f, 'project.json');
+    // (a sub-section of Reaction Optimization, with a heading in its text)
+    f.files.set('sections/s-5ab00001_sub-part/section.json', new TextEncoder().encode(JSON.stringify({ id: 's-5ab00001', type: 'text', name: 'Sub Part' })));
+    f.files.set('sections/s-5ab00001_sub-part/content.txt', new TextEncoder().encode('# Inner Heading\nSome text.'));
+    const tree = [{ id: 's-c1aa3466', children: [{ id: 's-5ab00001' }] }, { id: 's-972b3c47' }, { id: 's-d79a6040' }];
+    const lists = { sections: true, subsections: false, headings: true, general: true, generalHeadings: true, procedures: true, compounds: true, spectra: true, hrms: true, references: true };
+    put(f, 'project.json', { ...pj, section_tree: tree, toc: { depth: 'compounds', lists: { ...lists, for: 'compounds' } } });
+    const without = listed(await compile(f));
+    expect(without).not.toContain('Sub Part');
+    expect(without).not.toContain('Inner Heading');
+    put(f, 'project.json', { ...pj, section_tree: tree, toc: { depth: 'compounds', lists: { ...lists, subsections: true, for: 'compounds' } } });
+    const withSub = listed(await compile(f));
+    expect(withSub).toContain('Sub Part');
+    expect(withSub).toContain('Inner Heading');
   });
 
   it('lists no compound or general procedure when sections are not listed', async () => {

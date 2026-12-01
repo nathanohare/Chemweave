@@ -67,6 +67,15 @@ export function storeCoverGaps(settings: Json, gaps: CoverGaps): void {
   if (Object.keys(c).length) settings.cover = c; else delete settings.cover;
 }
 
+// ---------------------------------------------------------------- the text block's name
+
+/** The text block's name where it is spoken of (warnings, Go To, notes): its heading, General Information unless changed, or "Text block" when it has none. */
+export function textBlockName(settings: Json): string {
+  const h = dict(settings.general_information).heading;
+  if (h === undefined) return 'General Information';
+  return (typeof h === 'string' ? h.trim() : '') || 'Text block';
+}
+
 // ---------------------------------------------------------------- what the contents list
 
 /** The kinds of heading the table of contents can list, each on or off. */
@@ -131,7 +140,8 @@ export function nearestDepth(l: TocLists): (typeof TOC_DEPTHS)[number] {
  */
 export function storeTocLists(settings: Json, l: TocLists): void {
   const t = { ...dict(settings.toc) };
-  const depth = nearestDepth(l);
+  // (from what is really listed: a kind greyed under one switched off is not listed, so SI Assistant should not list it either)
+  const depth = nearestDepth(tocListed(l));
   t.depth = depth;
   const plain = tocLists({ toc: { depth } });
   if (TOC_LIST_KEYS.every((k) => plain[k] === l[k])) delete t.lists;

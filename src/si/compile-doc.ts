@@ -42,7 +42,7 @@ import { inlineIds, inlineMol } from './scheme-edit';
 import { headerFooter, pageLookOn, pageOf } from './page-setup';
 import { siDrawingStyle } from './drawing-style';
 import { countText, headingFormat, headingNumber, type CountStyle } from './heading-format';
-import { coverGaps, tocListed, tocLists, type TocLists } from './front-layout';
+import { coverGaps, textBlockName, tocListed, tocLists, type TocLists } from './front-layout';
 import { TITLE_SRC, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
@@ -446,7 +446,7 @@ class Compiler {
   }
 
   private async owner(key: string): Promise<Owner> {
-    if (key === 'general') return { key, name: 'General Information', folder: 'front', figures: dict(dict(await this.readJson('front/front.json')).figures) };
+    if (key === 'general') return { key, name: textBlockName(this.p.settings), folder: 'front', figures: dict(dict(await this.readJson('front/front.json')).figures) };
     const s = this.p.section(key);
     return { key, name: s.name, folder: s.folder, figures: dict(s.data.figures) };
   }
@@ -879,8 +879,8 @@ class Compiler {
     if (!text.trim()) return false;
     const info = dict(this.p.settings.general_information);
     const title = info.heading === undefined ? 'General Information' : str(info.heading).trim();
-    if (title) this.para([R(this.numbered(1, true) + title)], { style: this.headingStyle(1, this.lists.general) }, 'General Information');
-    await this.richText(text, title || 'General Information', await this.owner('general'), 1, this.lists.generalHeadings ? 2 : 0, true, true, frontSrc('general'));
+    if (title) this.para([R(this.numbered(1, true) + title)], { style: this.headingStyle(1, this.lists.general) }, textBlockName(this.p.settings));
+    await this.richText(text, textBlockName(this.p.settings), await this.owner('general'), 1, this.lists.generalHeadings ? 2 : 0, true, true, frontSrc('general'));
     return true;
   }
 
@@ -941,7 +941,9 @@ class Compiler {
   private async sectionBody(s: SiSection, level: number, landscape: boolean): Promise<void> {
     if (s.type === 'text') {
       this.sectionHeading(level, s.name);
-      await this.richText(this.texts.get(s.id) ?? '', s.name, await this.owner(s.id), level, this.lists.headings ? level + 1 : 0, true, true, sectionSrc(s.id));
+      // (headings in the text are listed under their section's own line: not in a sub-section whose line is not listed)
+      const textHeadings = this.lists.headings && (level === 1 || this.lists.subsections);
+      await this.richText(this.texts.get(s.id) ?? '', s.name, await this.owner(s.id), level, textHeadings ? level + 1 : 0, true, true, sectionSrc(s.id));
     } else if (s.type === 'file') await this.fileSection(s, level);
     else if (s.type === 'xray') await this.xray(s, level, true); else if (s.type === 'data') await this.dataSection(s, level);
     for (const child of s.children) {

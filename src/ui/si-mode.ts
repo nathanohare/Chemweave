@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { textBlockName } from '../si/front-layout';
 import { markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
@@ -275,7 +276,7 @@ const RIBBON = `
   </div>
   <div class="rb-panel" data-si-panel="insert" hidden>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si="cover-page" data-ic="cover-page" title="Cover Page: the SI's title, authors, affiliations and date, on the project's page"><span class="rb-icon">▤</span>Cover Page</button>
+      <button class="rb-big" data-si="cover-page" data-ic="cover-page" title="Cover Page: the SI's title, authors, author notes and date, on the project's page"><span class="rb-icon">▤</span>Cover Page</button>
       <button class="rb-big" data-si-para="page-break" data-ic="page-break" title="Page Break: the paragraph the cursor is in, in the Live Preview, starts a new page (click again to take it off); kept every time the SI is compiled"><span class="rb-icon">⤓</span>Page Break</button>
     </div><div class="rb-label">Pages</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -1208,7 +1209,7 @@ export class SiMode {
       const field = on.field;
       try { if (!fieldsOf(p.compound(on.compound)).some((e) => fieldDef(e)?.key === field)) on = { compound: on.compound, field: 'name' }; } catch { /* (gone: refused below) */ }
     }
-    if (!on) { this.host.flash('Click in a section’s or a compound’s text first: the cover page and General Information take no comments.'); return; }
+    if (!on) { this.host.flash('Click in a section’s or a compound’s text first: the cover page and the text block take no comments.'); return; }
     const where = 'compound' in on ? `${(() => { try { return compoundName(p.compound(on.compound)) || displayId(p.idReport(), on.compound); } catch { return 'the compound'; } })()} ▸ ${fieldDef({ key: on.field })?.label ?? on.field}` : (() => { try { return p.section(on.section).name; } catch { return 'the section'; } })();
     const asking = ask('New Comment', [
       { name: 'text', label: 'Comment', value: '', placeholder: 'e.g. @Alex Example, is this yield isolated?', type: 'textarea' },
@@ -1639,13 +1640,11 @@ export class SiMode {
     if (!x && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
   }
 
-  /** The Cover Page tab: shown while the cover page is being edited (and brought forward the first time a click or Tab goes into it). */
-  private coverShown(on: boolean, bringForward: boolean): void {
+  /** The Cover Page tab: shown while the cover page is being edited (its accent draws the eye; it is not brought forward). */
+  private coverShown(on: boolean): void {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="cover"]')!;
-    const was = !tab.hidden;
     tab.hidden = !on;
     if (!on && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
-    if (on && bringForward && !was) this.showRibbonTab('cover');
   }
 
   private xrayShown(x: SiXrayPage | null): void {
@@ -2920,7 +2919,7 @@ export class SiMode {
     this.schemeShown(null);
     this.spectraShown(null);
     this.front = null;
-    this.coverShown(keep === 'cover' && this.pick.kind === 'project', false);
+    this.coverShown(keep === 'cover' && this.pick.kind === 'project');
     // (the reference list's Edit and Delete act on the reference picked on the References page)
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si="ref-edit"], [data-si="ref-delete"]')) b.disabled = this.pick.kind !== 'references';
     this.msShown(null);
@@ -3025,8 +3024,8 @@ export class SiMode {
     const cover = front.el.querySelector<HTMLElement>('.si-front-cover');
     const into = (e: Event): void => {
       if (this.front !== front) return;
-      const inCover = !!cover && cover.contains(e.target as Node);
-      this.coverShown(inCover, inCover);
+      // (shown, not brought forward: Home's formatting stays at hand for the extra text, and Insert after Insert ▸ Author)
+      this.coverShown(!!cover && cover.contains(e.target as Node));
     };
     out.addEventListener('focusin', into);
     out.addEventListener('pointerdown', into);
@@ -3034,7 +3033,7 @@ export class SiMode {
     if (p.readOnly) for (const x of front.el.querySelectorAll<HTMLButtonElement>('button')) x.disabled = true;
   }
 
-  /** The front matter page shown (Insert ▸ Author and Affiliation add to it). */
+  /** The front matter page shown (Insert ▸ Author and Author Note add to it). */
   private front: SiFrontPage | null = null;
 
   /** The reference picked on the References page (the References tab's Edit and Delete act on it). */
@@ -4875,7 +4874,7 @@ export class SiMode {
     if (s.owner === 's') return 'the section’s text';
     if (s.owner === 'g') return 'the general procedure’s text';
     if (s.field === 'settings') return 'the title (Project Settings)';
-    return s.field === 'cover' ? 'the cover page’s extra text' : 'General Information';
+    return s.field === 'cover' ? 'the cover page’s extra text' : textBlockName(this.project?.settings ?? {});
   }
 
   /** Go to the field that makes some text: its page chosen, the field brought into view and lit up. */
@@ -5599,7 +5598,7 @@ export class SiMode {
   private placeOf(w: ProjectWarning): { id: string; name: string; open: (() => void) | null } {
     const p = this.project!;
     const [kind, id] = w.place;
-    if (kind === 'front') return { id: '', name: id === 'cover' ? 'Cover page' : 'General Information', open: () => this.go({ kind: 'project' }) };
+    if (kind === 'front') return { id: '', name: id === 'cover' ? 'Cover page' : textBlockName(this.project?.settings ?? {}), open: () => this.go({ kind: 'project' }) };
     if (kind === 'references') return { id: '', name: 'References', open: () => this.go({ kind: 'references' }) };
     if (kind === 'section') {
       const s = p.sections.find((x) => x.id === id);
@@ -6116,6 +6115,8 @@ export class SiMode {
     this.lockAll(this.page);
     // (a page drawn before the project became read-only: its cover page's buttons, and the lock on what is drawn a moment later, as renderPage makes them)
     if (this.front?.el.isConnected) for (const x of this.front.el.querySelectorAll<HTMLButtonElement>('button')) x.disabled = true;
+    // (the cover page's spacing boxes, on the ribbon's Cover Page tab, outside the page)
+    for (const x of this.ribbon.querySelectorAll<HTMLInputElement>('[data-si-cover-spacing] input')) x.disabled = true;
     this.watchReadOnly();
   }
 
@@ -6764,8 +6765,10 @@ export class SiMode {
     // (one at a time: Ctrl+Z held down never starts an Undo while another is putting files back)
     // (nothing is typed on the page until it is drawn again: its fields are of the project as it was before)
     this.undos++;
+    const spacing = this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]');
     this.page.inert = true;
-    const run = this.undoing.then(() => this.undoNow(redo)).finally(() => { if (--this.undos === 0) this.page.inert = false; });
+    if (spacing) spacing.inert = true;
+    const run = this.undoing.then(() => this.undoNow(redo)).finally(() => { if (--this.undos === 0) { this.page.inert = false; if (spacing) spacing.inert = false; } });
     this.undoing = run.then(() => {}, () => {});
     return run;
   }

@@ -32,7 +32,9 @@ describe('the Cover Page tab', () => {
     const heading = document.querySelector<HTMLInputElement>('.si-front-cover input')!;
     heading.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     expect(coverTab().hidden).toBe(false);
-    expect(coverTab().getAttribute('aria-selected')).toBe('true');
+    // (shown, not brought forward: the tab the person was on stays, Home's formatting at hand)
+    expect(coverTab().getAttribute('aria-selected')).toBe('false');
+    coverTab().click();
     expect(coverPanel().hidden).toBe(false);
     expect(coverPanel().querySelectorAll('input.si-front-num')).toHaveLength(6);
     // (a click in the table of contents' card: the tab goes, and Home comes back)
@@ -50,6 +52,16 @@ describe('the Cover Page tab', () => {
     above.dispatchEvent(new Event('change', { bubbles: true }));
     await tick(30);
     expect(((p.settings.cover as Json).gaps as Json).above).toBe(36);
+  });
+
+  it('locks its spacing boxes when the project becomes read-only while open', async () => {
+    const { p, mode } = await projectPage();
+    document.querySelector<HTMLInputElement>('.si-front-cover input')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    const boxes = [...coverPanel().querySelectorAll<HTMLInputElement>('input.si-front-num')];
+    expect(boxes.every((b) => !b.disabled)).toBe(true);
+    (p as unknown as { readOnly: boolean }).readOnly = true;
+    mode.readOnlyNow(p);
+    expect([...coverPanel().querySelectorAll<HTMLInputElement>('input.si-front-num')].every((b) => b.disabled)).toBe(true);
   });
 
   it('leaves with the project page', async () => {
@@ -84,7 +96,7 @@ describe('the project page', () => {
     sections.checked = false;
     sections.dispatchEvent(new Event('change', { bubbles: true }));
     expect(compounds.disabled).toBe(true);
-    expect(compounds.parentElement!.title).toBe('Listed only when Sections is');
+    expect(compounds.parentElement!.title).toBe('Listed only when Sections is listed');
     sections.checked = true;
     sections.dispatchEvent(new Event('change', { bubbles: true }));
     expect(compounds.disabled).toBe(false);

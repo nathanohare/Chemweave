@@ -1,12 +1,13 @@
 // An SI project's front matter (SPEC §13k.4), on the project's own page: the cover page (its
-// heading, the title, authors with their affiliations and who is corresponding, the
-// affiliations, the space between them and an extra text), the table of contents (its title and
-// how much it lists) and the General Information text with its heading. Kept in project.json
+// heading, the title, authors with the marks of their notes and who is corresponding, the
+// author notes (affiliations or notes such as "contributed equally") and an extra text; its
+// spacing is on the ribbon's Cover Page tab), the table of contents (its title and what it
+// lists) and the text block (General Information unless its heading is changed). Kept in project.json
 // and front/*.txt as SI Assistant keeps them.
 
 import type { Json, SiProject } from '../si/project';
 import { COVER_HEADINGS } from '../si/compile-doc';
-import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
+import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, textBlockName, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
 import { SiRichBox } from './si-rich';
 import { frontSrc } from '../si/source-map';
 import { addInfo } from './info-tip';
@@ -18,7 +19,7 @@ export interface SiFrontHost {
   mentionable(): { id: string; label: string; text: string }[];
   /** Saved: the tab's name follows the title. */
   titleChanged(): void;
-  /** Draw the page again (an author or affiliation added, moved or taken off). */
+  /** Draw the page again (an author or author note added, moved or taken off). */
   redraw(): void;
 }
 
@@ -233,7 +234,7 @@ export class SiFrontPage {
     const on = tocLists(this.s);
     const ticks = new Map<keyof TocLists, HTMLInputElement>();
     const info = dict(this.s.general_information);
-    const blockName = info.heading === undefined ? 'General Information' : str(info.heading).trim() || 'Text block';
+    const blockName = textBlockName(this.s);
     const tick = (k: keyof TocLists, cls: string): HTMLLabelElement => {
       const c = el('input');
       c.type = 'checkbox';
@@ -243,6 +244,9 @@ export class SiFrontPage {
       const lab = el('label', `si-part ${cls}`);
       lab.append(c, k === 'general' ? blockName : TOC_LIST_LABELS[k]);
       if (k === 'general') lab.dataset.siTocBlock = '';
+      // (two kinds read "Headings in text": the screen reader hears whose)
+      if (k === 'headings') c.setAttribute('aria-label', 'Headings in section text');
+      if (k === 'generalHeadings') c.setAttribute('aria-label', 'Headings in the text block’s text');
       return lab;
     };
     const paint = (): void => {
@@ -253,7 +257,7 @@ export class SiFrontPage {
           c.disabled = off || this.p.readOnly;
           const lab = c.parentElement!;
           lab.classList.toggle('si-toc-off', off);
-          lab.title = off ? `Listed only when ${ticks.get(parent)!.parentElement!.textContent} is` : '';
+          lab.title = off ? `Listed only when ${ticks.get(parent)!.parentElement!.textContent} is listed` : '';
         }
       }
     };
@@ -292,6 +296,7 @@ export class SiFrontPage {
       // (the contents' switch for it is named by its heading)
       const lab = lists.querySelector<HTMLElement>('[data-si-toc-block]');
       if (lab?.lastChild) lab.lastChild.textContent = v || 'Text block';
+      paint();
       void this.save();
     }));
     gi.append(gg);

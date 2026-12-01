@@ -8,6 +8,7 @@
 // placed as a figure, a table's picture or an Attachment section's file with pages that could not
 // be drawn when it was last compiled. Warnings never block anything.
 
+import { textBlockName } from './front-layout';
 import { safeFilename } from './ids';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
@@ -91,7 +92,7 @@ function schemeTexts(k: SiScheme, where: string): TextPlace[] {
 /** Every stored text that is not a compound's own, in document order. */
 async function otherTexts(p: SiProject): Promise<TextPlace[]> {
   const out: TextPlace[] = [];
-  for (const [key, where] of [['cover', 'Front matter ▸ Cover page'], ['general', 'Front matter ▸ General Information']] as const) {
+  for (const [key, where] of [['cover', 'Front matter ▸ Cover page'], ['general', 'Front matter ▸ Text block']] as const) {
     const t = await p.readFrontText(key);
     if (!t) continue;
     out.push({ kind: 'front', owner: key, where, text: t });
@@ -126,7 +127,7 @@ function textPlace(p: SiProject, t: TextPlace): [string, string] {
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
   const owners: { key: string; name: string; folder: string; section: SiSection | null }[] = [
-    { key: 'general', name: 'General Information', folder: 'front', section: null },
+    { key: 'general', name: textBlockName(p.settings), folder: 'front', section: null },
     ...p.sections.filter((s) => s.type === 'text').map((s) => ({ key: s.id, name: s.name, folder: s.folder, section: s })),
   ];
   for (const o of owners) {
@@ -160,7 +161,7 @@ async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
   for (const [id, found] of p.undrawnPages) {
     const section = id === 'general' ? null : p.sections.find((x) => x.id === id);
     if (section === undefined) continue;
-    const name = section ? section.name : 'General Information';
+    const name = section ? section.name : textBlockName(p.settings);
     const place: [string, string] = section ? ['section', id] : ['front', 'general'];
     // the files placed there now: the figures and pictures in its text, its tables' pictures, its attached file
     const placed = new Map<string, Set<string>>([['figure', new Set()], ['table', new Set()], ['file', new Set()]]);
