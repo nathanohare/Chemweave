@@ -46,7 +46,7 @@ const bromoethane = (x: number): Mol => [[[x, 100, 6], [x + W, 100 - L / 2, 6], 
 
 describe('isotopes in Map Atoms and Animate Reaction', () => {
   // Ester hydrolysis goes by acyl–oxygen cleavage: with the alkoxy oxygen of the ester labeled with
-  // ¹⁸O, the label ends up in the alcohol, not in the acid (M. L. Bender, J. Am. Chem. Soc. 1951,
+  // ¹⁸O, the label ends up in the alcohol, not in the acid (J. Am. Chem. Soc. 1951,
   // 73, 1626; Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 10).
   // Methyl acetate, its methoxy carbon written as Me, → acetic acid + methanol, the acid drawn
   // where the ester was, so its OH sits on the ¹⁸O's place.
@@ -227,7 +227,7 @@ describe('group labels across a reaction in Map Atoms', () => {
 
   it('pairs an Et label with the ethyl drawn out, beside an ¹⁸O paired only as the one left over', arial(() => {
     // ethyl acetate with ¹⁸O in the ethoxy oxygen, hydrolyzed: acetic acid + ethanol carrying the
-    // ¹⁸O (acyl–oxygen cleavage, M. L. Bender, J. Am. Chem. Soc. 1951, 73, 1626)
+    // ¹⁸O (acyl–oxygen cleavage, J. Am. Chem. Soc. 1951, 73, 1626)
     const { sm, products: [, etoh], map } = reaction(
       [[[0, 100, 6], [W, 100 - L / 2, 6], [W, 100 - 1.5 * L, 8], [2 * W, 100, 8, { isotope: 18 }], [3 * W, 100 - L / 2, 6, { label: 'Et' }]],
         [[0, 1], [1, 2, 2], [1, 3], [3, 4]]],

@@ -1,4 +1,4 @@
-Fixed: Canvas: Map Atoms no longer pairs different group labels (such as Ph and Boc) with each other, or a group label (Ph or C6H5) with a skeleton carbon while the atom it stands for is drawn there.
-Fixed: Canvas: Map Atoms pairs a group label with another way of writing it (TMS and SiMe3), with its drawn-out form, and a label written with its own atom (OMe, N3, CN) with that atom drawn plainly.
+Fixed: Canvas: Map Atoms no longer pairs different group labels (such as Ph and Boc) with each other, or a group label (Ph or C₆H₅) with a skeleton carbon while the atom it stands for is drawn there.
+Fixed: Canvas: Map Atoms pairs a group label with another way of writing it (TMS and SiMe₃), with its drawn-out form, and a label written with its own atom (OMe, N3, CN) with that atom drawn plainly.
 Fixed: Canvas: Map Atoms no longer pairs a deuterium written as D with a hydrogen, or an isotope written in the label (18OH) with an unlabeled atom, and no longer reads a label such as Py as the element its first letters spell.
 Fixed: Canvas: Animate Reaction no longer turns an isotope-labeled atom (¹⁸O, or deuterium written as D) into an unlabeled one, and no longer turns a molecule end for end to avoid doing so.
