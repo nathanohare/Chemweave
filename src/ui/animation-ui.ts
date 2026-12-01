@@ -237,10 +237,7 @@ export class AnimationUI {
       pathSel.add(o);
     }
     pathSel.addEventListener('change', () => { const k = pathSel.value as PathKind; if (k) this.applyPath(k); });
-    ribbon.querySelector('[data-an="reverse-path"]')!.addEventListener('click', () => {
-      const a = this.anims()[this.current()[0]];
-      if (a?.effect === 'path') this.changePicked({ path: reversePath(a.path ?? 'M 0 0 E') }, 'Reverse path direction');
-    });
+    ribbon.querySelector('[data-an="reverse-path"]')!.addEventListener('click', () => this.reversePaths());
     // by paragraph, and triggers
     const seq = this.$<HTMLSelectElement>('#an-seq');
     seq.addEventListener('change', () => this.changePicked({ byPara: seq.value === 'para' ? true : undefined }, seq.value === 'para' ? 'Animate by paragraph' : 'Animate as one object'));
@@ -714,6 +711,14 @@ export class AnimationUI {
     const anims = [...rest.slice(0, where), ...fresh, ...rest.slice(where)];
     this.picked = fresh.length ? where : null;
     this.setAnims(anims, fresh.length ? '3-D Rotation' : 'Remove 3-D Rotation');
+  }
+
+  /** Reverse Path Direction: each selected motion path turned round on its own (not the first one's copied to all). One undo step. */
+  private reversePaths(): void {
+    const cur = this.current();
+    if (!cur.some((i) => this.anims()[i]?.effect === 'path')) return;
+    const anims = this.anims().map((a, i) => (cur.includes(i) && a.effect === 'path' ? { ...a, path: reversePath(a.path ?? 'M 0 0 E') } : a));
+    this.setAnims(anims, 'Reverse path direction');
   }
 
   private changePicked(change: Partial<Anim>, label: string): void {

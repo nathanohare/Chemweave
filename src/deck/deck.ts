@@ -18,6 +18,7 @@ import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Sha
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
+import { remapFrames } from '../io/remap-refs';
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
@@ -1067,12 +1068,22 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
       added.bonds.add(d.addBond(a1, a2, b.order, b.display, { ...(({ id: _i, ...rest }) => rest)(structuredClone(b)), a1, a2 }).id);
     }
     // (text tied to a structure, and arrows stuck to shapes, are kept where they are, untied)
-    for (const x of c.captions) { const { id: _i, attach: _a, ...rest } = structuredClone(x); added.captions.add(d.addCaption(rest).id); }
-    for (const x of c.arrows) { const { id: _i, from: _f, to: _t, ...rest } = structuredClone(x); added.arrows.add(d.addArrow(rest).id); }
-    for (const x of c.shapes) { const { id: _i, ...rest } = structuredClone(x); added.shapes.add(d.addShape(rest).id); }
+    const captions = new Map<number, number>(), arrows = new Map<number, number>(), shapes = new Map<number, number>();
+    for (const x of c.captions) { const { id: _i, attach: _a, ...rest } = structuredClone(x); const id = d.addCaption(rest).id; captions.set(x.id, id); added.captions.add(id); }
+    for (const x of c.arrows) { const { id: _i, from: _f, to: _t, ...rest } = structuredClone(x); const id = d.addArrow(rest).id; arrows.set(x.id, id); added.arrows.add(id); }
+    for (const x of c.shapes) { const { id: _i, ...rest } = structuredClone(x); const id = d.addShape(rest).id; shapes.set(x.id, id); added.shapes.add(id); }
+    // a diagram's frame (Smart Scheme, energy diagram) names the copies of its members, not the master's
+    remapFrames(d, { atoms, captions, arrows, shapes });
   }
   freshGroups(d, added);
 }
+
+/** A shape's look and content, without its id and the ids it names (which a copy has its own of). */
+const itemLook = (s: Shape): string => {
+  const { id: _i, grp: _g, grpPath: _p, stack: _s, frame: _f, pin: _n, ring: _r, newman: _m, ...rest } = s;
+  return JSON.stringify(rest, (_k, v: unknown) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v));
+};
+const sameItem = (a: Shape, b: Shape): boolean => itemLook(a) === itemLook(b);
 
 /**
  * The copies of the master's and layout's items on a slide's drawing taken off (Lock Layout
@@ -1082,7 +1093,9 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
   const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
   for (const c of [masterToo ? m.items : undefined, layoutDef(m, layout).items]) {
     if (!c) continue;
-    for (const x of c.shapes) { const y = [...d.shapes.values()].find((s) => s.kind === x.kind && near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2)); if (y) d.removeShape(y.id); }
+    // a copy is the same shape in the same place: a slide's own picture or box that happens to
+    // have the same bounds (a full-slide picture over a full-slide background) is not one
+    for (const x of c.shapes) { const y = [...d.shapes.values()].find((s) => s.kind === x.kind && near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2) && sameItem(s, x)); if (y) d.removeShape(y.id); }
     for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) d.removeCaption(y.id); }
     for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y)); if (y) d.removeArrow(y.id); }
     for (const x of c.atoms) { const y = [...d.atoms.values()].find((s) => s.z === x.z && near(s.x, x.x) && near(s.y, x.y)); if (y) d.removeAtom(y.id); }

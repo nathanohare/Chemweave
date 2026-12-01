@@ -9,6 +9,7 @@
 // Restore, containers, rectangle clipping and Clear. Lines, shapes and text drawn in EMF+ are not
 // played yet (no file met so far has them without ordinary records).
 
+import { rasterSize } from './image-header';
 /** An affine map: x' = a·x + c·y + e, y' = b·x + d·y + f (SVG's order). */
 type M = [number, number, number, number, number, number];
 const IDENTITY: M = [1, 0, 0, 1, 0, 0];
@@ -136,8 +137,10 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
       const fmt = dv.getUint32(20, true), kind = dv.getUint32(24, true);
       const rest = d.subarray(28);
       if (kind === 1) {
+        // (the width and height are undefined for a compressed bitmap (MS-EMFPLUS 2.2.2.2): the file's own header says)
         const mime = fileMime(rest);
-        return mime && w > 0 && h > 0 ? { href: `data:${mime};base64,${help.base64(rest)}`, w, h } : null;
+        const size = mime && w > 0 && h > 0 ? { w, h } : mime ? rasterSize(rest, mime) : null;
+        return mime && size && size.w > 0 && size.h > 0 ? { href: `data:${mime};base64,${help.base64(rest)}`, w: size.w, h: size.h } : null;
       }
       if ((pixels += Math.max(0, w) * Math.max(0, h)) > 50e6) return null;
       let at = 0;

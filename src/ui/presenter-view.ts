@@ -252,6 +252,8 @@ export class PresenterView {
     } else if (m.kind === 'bye') {
       this.audience = 'none';
       this.audienceWin = null;
+      // the audience's window is gone: the sound comes from here again
+      this.player.quiet = false;
       this.update();
     }
   }
