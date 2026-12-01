@@ -9,6 +9,9 @@ import type { Template } from '../chem/templates';
 const N_NAMES: Record<NTerminus, string> = { H: 'H (free amine)', Ac: 'Ac (acetyl)', Boc: 'Boc', Fmoc: 'Fmoc', Cbz: 'Cbz (Z)', Bz: 'Bz (benzoyl)' };
 const C_NAMES: Record<CTerminus, string> = { OH: 'OH (acid)', NH2: 'NH₂ (amide)', OMe: 'OMe', OEt: 'OEt', OtBu: 'OtBu', OBn: 'OBn' };
 
+/** The example beside Small letters are D-amino acids: a sequence and the residues it is read as (a small f is D-Phe). */
+export const LOWERCASE_D_EXAMPLE = { seq: 'AfA', reads: 'L-Ala, D-Phe, L-Ala' };
+
 export class SequenceDialog {
   private last = '';
   private nTerm: NTerminus = 'H';
@@ -57,7 +60,7 @@ export class SequenceDialog {
     const dBox = document.createElement('input');
     dBox.type = 'checkbox';
     dBox.checked = this.lowercaseD;
-    dLabel.append(dBox, ' Small letters are D-amino acids (aFa is L-Ala, D-Phe, L-Ala)');
+    dLabel.append(dBox, ` Small letters are D-amino acids (${LOWERCASE_D_EXAMPLE.seq} is ${LOWERCASE_D_EXAMPLE.reads})`);
     const opts = document.createElement('p');
     opts.className = 'sequence-opts';
     opts.append(dLabel);

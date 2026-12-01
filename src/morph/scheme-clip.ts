@@ -118,7 +118,14 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
       if (s.hidden) continue;
       const fill = s.kind === 'ring' && !!s.ring?.length && s.ring.every((a) => atoms.has(a));
       const line = s.kind === 'line' && inside(s.x1, s.y1) && inside(s.x2, s.y2);
-      if (fill || line) out.addShape(structuredClone(s));
+      // every symbol on the structures, as drawn: circled charges, radical-ion signs, lone pairs,
+      // radical dots, partial charges. Those stuck to a copied atom (only the atom counts: the
+      // others in its pin just set its direction), on a bond or gap between copied atoms, or not
+      // stuck to any and among the structures. (An atom with a circled charge leaves the charge off
+      // its label, so without the sign it would show none.)
+      const pinned = (p: NonNullable<typeof s.pin>) => (p.on === 'atom' ? atoms.has(p.ref[0]) : p.ref.length >= 2 && atoms.has(p.ref[0]) && atoms.has(p.ref[1]));
+      const sign = s.kind === 'symbol' && (s.pin ? pinned(s.pin) : inside((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2));
+      if (fill || line || sign) out.addShape(structuredClone(s));
     }
   });
   return out;

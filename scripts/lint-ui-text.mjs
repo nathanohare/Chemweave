@@ -448,7 +448,6 @@ export const ALLOWED = [
   { file: 'src/main.ts', text: 'CH3', exact: true, why: "a Newman preview's group label, drawn with real subscripts, and the Terminal methyls option's stored value (its label is CH₃)" },
   { file: 'src/chem/analysis.ts', text: '-CH2- (ring)', exact: true, why: "a Joback group's key in the JOBACK table; the Properties tooltip shows it with real subscripts (jobackGroupList in analysis-panel.ts)" },
   // Proper names keep their own spelling (S29)
-  { file: 'src/kb/glossary.ts', text: 'Classification, Labelling and Packaging', why: 'the title of EU Regulation (EC) No 1272/2008 (CLP), a proper name' },
   // Text sent to an AI model, never shown
   { file: 'src/recognise/reader.ts', text: 'Expand abbreviations (Ph, OMe, Boc, Ts, TBS, CO2Et) into atoms.', why: 'part of the instructions sent to the AI model that reads a drawing (AI_SYSTEM); the person never sees it' },
 ];

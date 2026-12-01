@@ -13,10 +13,11 @@ import { descriptorChoices } from './analysis-panel';
 import { captionReading, speciesSummary } from '../chem/species';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { DOT_DENSITY, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
-import { arrowKind, drawnKind, type Role } from '../chem/reaction';
+import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
+import { symbolSpot } from '../chem/mechanism';
 import { setStereoShown, setStereoText } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
-import { Selection } from '../editor/editor';
+import { applyCharge, type Selection } from '../editor/editor';
 import { freeformPoints } from '../design/geo';
 import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, setElectrons, setMolecule, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
@@ -135,6 +136,14 @@ export class StylePanel {
 
   /** Turns typed label text into a label (the editor's rules: "OH" is an O with its H, and so on). */
   applyLabel: (atomId: number, text: string) => void = () => {};
+  /**
+   * Gives an atom a charge, inside an edit, as the editor does: a charge of one already shown in a
+   * circle (⊕ or ⊖) keeps its circle with the new sign, and any other charge takes the circle away
+   * and shows in the label. The app sets it to the editor's own (which places the circle clear of
+   * other symbols); this one places it by the atom's labels and bonds only.
+   */
+  setCharge: (atomId: number, charge: number) => void = (id, charge) =>
+    applyCharge(this.doc, id, charge, false, (a, size) => symbolSpot(this.doc, plainMeasure(this.doc), a.id, [], size).at);
   /** Crop a picture with the mouse (its handles cut the edges off), or stop. */
   cropWithMouse: (shapeId: number) => void = () => {};
   /** Frames (set up by the app): add one round the selection, or fit a box round what is inside it. */
@@ -1481,7 +1490,7 @@ export class StylePanel {
     this.heading('Atom');
     this.text('Label', a.label ?? '', a.z === 6 ? 'carbon (no label)' : 'automatic', (v) => this.edit('Label', () => this.applyLabel(a.id, v)),
       'Type a label (O, NH₂, OTBS, CO₂Et…); leave empty for a plain carbon.');
-    this.whole('Charge', a.charge, -8, 8, (v) => set('Charge', { charge: v }));
+    this.whole('Charge', a.charge, -8, 8, (v) => this.edit('Charge', () => this.setCharge(a.id, v)));
     this.color('Color', a.color, (v) => set('Atom color', { color: v }));
     this.color('Highlight', a.highlight, (v) => { set(v ? 'Highlight' : 'Remove highlight', { highlight: v }); if (v) this.highlightUsed(v); }, 'None');
     this.highlightControls([a], []);

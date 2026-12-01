@@ -109,7 +109,10 @@ export function labelSmiles(a: Atom, ext: number): string | null {
   return g && g.atoms.length && !g.atoms.some((x) => x.dummy) ? miniSmiles(g) : null;
 }
 
-/** SMILES for a label's atoms, from its first atom. */
+/**
+ * SMILES for a label's atoms, from its first atom. A label in more than one piece (a salt written
+ * as one label, KOtBu or LiAlH4: the metal cation and the anion) has each piece, joined by dots.
+ */
 export function miniSmiles(g: MiniGraph): string {
   const nbrs = g.atoms.map(() => [] as { to: number; order: number }[]);
   for (const b of g.bonds) { nbrs[b.a].push({ to: b.b, order: b.order }); nbrs[b.b].push({ to: b.a, order: b.order }); }
@@ -134,7 +137,8 @@ export function miniSmiles(g: MiniGraph): string {
     order.push(i);
     for (const { to } of nbrs[i]) if (!seen[to]) { parent[to] = i; visit(to); }
   };
-  visit(0);
+  const roots: number[] = [];
+  for (let i = 0; i < g.atoms.length; i++) if (!seen[i]) { roots.push(i); visit(i); }
   const done = new Set<string>();
   for (const b of g.bonds) {
     if (parent[b.b] === b.a || parent[b.a] === b.b) continue;
@@ -156,7 +160,7 @@ export function miniSmiles(g: MiniGraph): string {
     });
     return s;
   };
-  return write(0);
+  return roots.map(write).join('.');
 }
 
 /**

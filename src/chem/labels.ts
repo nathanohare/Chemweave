@@ -474,6 +474,8 @@ export interface LabelSpec {
   stacked?: 'up' | 'down';
   /** Its lines 1.15 of the size apart (ChemDraw's LineHeight auto). */
   stackedLoose?: boolean;
+  /** A mass number drawn raised before the element's symbol (¹³C, ¹⁸OH), on an automatic label. */
+  isotope?: number;
 }
 
 /** Tokens to show for an atom: its custom label, or element + hydrogens. Null = no label (plain carbon). */
@@ -483,8 +485,10 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
   if (z === 6 && degree > 0 && isotope === 0 && !showCarbon) return null;
   const h = hasImplicitH(z) ? implicitHydrogens(z, bondOrderSum, charge) : 0;
   // (deuterium and tritium by their own symbols, D and T)
-  const sym = z === 1 && isotope === 2 ? 'D' : z === 1 && isotope === 3 ? 'T' : SYMBOLS[z] ?? '?';
-  return { tokens: [{ kind: 'el', text: sym, count: 1, charge: '' }], hCount: h, charge: shown };
+  const dt = z === 1 && (isotope === 2 || isotope === 3);
+  const sym = dt ? (isotope === 2 ? 'D' : 'T') : SYMBOLS[z] ?? '?';
+  // any other mass number is written raised before the symbol (IUPAC Red Book, 2005: ¹³C, ¹⁸O)
+  return { tokens: [{ kind: 'el', text: sym, count: 1, charge: '' }], hCount: h, charge: shown, ...(isotope > 0 && !dt ? { isotope } : {}) };
 }
 
 /**
@@ -664,7 +668,10 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
   const firstCharW = measure(head.text[0] ?? '', size); // (an atom with no symbol: an empty label)
   const headX = -firstCharW / 2;
 
+  // where the head's first piece starts (its mass number goes just before it)
+  let headAt: number | undefined;
   if (dir === 'right' || dir === 'up' || dir === 'down') {
+    headAt = headX;
     let x = pushPieces(headPieces, headX);
     if (dir === 'right' && hTok) x = pushPieces(tokenPieces(hTok), x);
     if (spec.stacked && dir !== 'right') {
@@ -737,9 +744,18 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
       const last = small ? headPieces[k].text.slice(-1) : head.text[head.text.length - 1];
       headStart = measure(last, size) / 2 - (hw - small);
     }
-    pushPieces(leftPieces, headStart - w);
+    // (a mass number goes between the hydrogens and the symbol: H₃¹³C)
+    const iso = spec.isotope ? measure(String(spec.isotope), subSize) : 0;
+    pushPieces(leftPieces, headStart - w - iso);
+    headAt = headStart;
     const x = pushPieces(endCharge, pushPieces(headPieces, headStart));
     if (chargeText) pushCharge(x);
+  }
+  if (spec.isotope && headAt !== undefined) {
+    // the mass number raised before the symbol, as a superscript is
+    const text = String(spec.isotope), w = measure(text, subSize), dy = baseline - size * 0.42;
+    runs.push({ text, dx: headAt - w, dy, size: subSize });
+    boxes.push({ x1: headAt - w, y1: dy - CAP * subSize, x2: headAt, y2: dy });
   }
   let charge: number | undefined;
   if (chargeText) {
