@@ -38,7 +38,7 @@
   --tab-sheet: var(--mode-sheet, #1e8a50);
   --tab-document: var(--mode-document, #2647a8);
   --tab-design: var(--mode-design, #7b3fbf);
-  --tab-si: var(--mode-si, #b4234f);
+  --tab-si: var(--mode-si, #8a2c6f);
   --surround: #d5d8de;
   /* the paper behind clip-art previews: always light, so black outlines show in dark mode too */
   --tile: transparent;
@@ -2110,6 +2110,7 @@ body.mode-window .cr-warnings .cr-ok { color: #7ddc9a; }
 body:not(.mode-window) .rb-tabs > .si-mode-info { color: var(--muted); }
 body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .rb-tabs > .si-mode-info:focus-visible, body:not(.mode-window) .rb-tabs > .si-mode-info[aria-expanded='true'] { color: var(--accent); }
 .rb-tabs > .si-mode-info + .rb-collapse { margin-left: 6px; }
+.rb-tabs > .si-mode-info + .rb-gear { margin-left: 4px; }
 .rb-tabs button.cr-warnings.none, .rb-tabs button.cr-warnings:disabled { opacity: 0.45; cursor: default; }
 .rb-tabs button.cr-warnings:disabled .cr-ok { color: inherit; }
 .cr-warnings .cr-chev { font-size: var(--fs-sm); line-height: 1; }
@@ -3451,9 +3452,9 @@ dialog.settings-window { max-width: none; }
 .ribbon select.rb-mini.rb-drop option { font-size: var(--fs-sm); }
 .ribbon select.rb-mini.rb-drop:hover { border-color: var(--line); }
 .rb-eraser { font-size: 9px; margin-left: 1px; color: var(--danger); }
-/* on Dark Gray's gray ribbon the red is deepened to 5.5:1 (4.7:1 on the hover fill; #c62828 is 3.9:1),
+/* on Dark Gray's gray ribbon the red is deepened to 5.4:1 (4.6:1 on the hover fill; #c62828 is 2.9:1),
    and a greyed Clear All Formatting greys its eraser with it (review of F5, R12) */
-:root[data-gray] .ribbon .rb-eraser, :root[data-gray] .doc-ribbon .rb-eraser { color: #9e1b1b; }
+:root[data-gray] .ribbon .rb-eraser, :root[data-gray] .doc-ribbon .rb-eraser { color: #7c1111; }
 button:disabled .rb-eraser, button[data-cant-run] .rb-eraser, fieldset:disabled .rb-eraser, .rb-group.rb-idle .rb-eraser { color: inherit; }
 .ribbon button.rb-style.rb-styles-more { width: auto; min-width: 62px; align-items: center; }
 .ribbon button.rb-style.rb-styles-more > .rb-lead { color: var(--muted); }
@@ -4499,14 +4500,18 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 
 /* ---- item 38: Dark Gray (View > Window and Colours > Theme), like Office's: a dark title bar and
    tab band, the ribbon and the panels a lighter gray so the icons read easily; the page stays white.
-   It is the light theme underneath (data-theme="light"), with these colours over it. */
-:root[data-gray] { --chrome: #2e3137; --rb-surface: #d3d6db; --pane: #dfe1e5; --bg: #b4b8bf; --surround: #7d838d; --line: #bfc3ca; --rb-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
+   It is the light theme underneath (data-theme="light"), with these colours over it. The ribbon is
+   the darker gray and the pasteboard round the pages the lighter one (the maintainer's pick,
+   2026-12-01: the other way round until then, ribbon #d3d6db, pasteboard #7d838d). */
+:root[data-gray] { --chrome: #2e3137; --rb-surface: #b4b8bf; --pane: #dfe1e5; --bg: #b4b8bf; --surround: #d3d6db; --line: #bfc3ca; --rb-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
 /* the dark band takes each mode's dark-theme accent (as full Dark does: Canvas teal #4ea9bc), so the
    chosen ribbon tab's word, the file tabs' underline and the BETA badge read on it (4.5:1 and more) */
 :root[data-gray] header, :root[data-gray] footer, :root[data-gray] .rb-tabs { --bg: #23262b; --text: #eceef2; --sb-thumb: rgba(230, 233, 239, 0.42); --sb-thumb-on: rgba(230, 233, 239, 0.65); --sb-track: rgba(230, 233, 239, 0.08); --muted: #b9bec8; --line: #474b53; --accent-soft: #41464f; --panel: #3a3e45; --accent: var(--mode-accent-dark, #4ea9bc); --on-accent: var(--mode-on-accent-dark, #14171c); color: var(--text); }
-/* --muted is a deeper gray on these gray panels: the light theme's #5f687b is only 3.8:1 on #d3d6db;
-   #4f5768 keeps the same hue at 5.0:1 (4.6:1 on the hover fill) for group names, captions and ▾ */
-:root[data-gray] .ribbon > .rb-panel, :root[data-gray] .doc-ribbon > .rb-panel { --panel: #d3d6db; --accent-soft: #c1c7d1; --line: #b3b8c0; --muted: #4f5768; }
+/* --muted is a deeper gray on the ribbon's gray: the light theme's #5f687b is only 2.8:1 on #b4b8bf;
+   #363d4b keeps the same hue at 5.5:1 (4.7:1 on the hover fill) for group names, captions and ▾ */
+:root[data-gray] .ribbon > .rb-panel, :root[data-gray] .doc-ribbon > .rb-panel { --panel: #b4b8bf; --accent-soft: #a5aab3; --line: #969ba4; --muted: #363d4b; }
+/* (the Canvas toolbox in the dock keeps the lighter gray it had beside the ribbon) */
+:root[data-gray]:not([data-shadows='off']) .dock > .toolbox:not(.floating) { background: #d3d6db; }
 :root[data-gray] .dock, :root[data-gray] aside { --panel: #dfe1e5; --line: #c4c8cf; --muted: #4f5768; }
 /* a pressed ribbon button keeps its accent fill and border; its words take the text color, since the
    light-theme accent on the gray fill is under 3:1 (Presentation View ▸ Normal 2.7:1) */
@@ -5166,9 +5171,22 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 /* SI Project mode's gray words a shade darker than the rest of the program's (lighter in dark themes):
    7.6:1 on white (5.6:1 before), 6.0:1 on the gray theme's ribbon, 7.5:1 on the dark panel */
 #si-pane, #si-ribbon { --muted: #4b5466; }
-:root[data-gray] #si-pane, :root[data-gray] #si-ribbon > .rb-panel { --muted: #434b5b; }
+:root[data-gray] #si-pane { --muted: #434b5b; }
+:root[data-gray] #si-ribbon > .rb-panel { --muted: #363d4b; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) :is(#si-pane, #si-ribbon) { --muted: #b4bccb; } }
 :root[data-theme='dark'] :is(#si-pane, #si-ribbon) { --muted: #b4bccb; }
+/* SI Project mode keeps its color for the chosen tab, the contextual tabs and the main buttons only
+   (the maintainer's pick, 2026-12-01: a page full of colored marks reads as proofing marks). Ticks,
+   compound numbers, links, mentions, the chosen row and the ribbon's icons are in the ink color. */
+#si-pane, #si-ribbon { --si-ink: color-mix(in srgb, var(--text) 78%, var(--panel)); }
+:is(#si-pane, #si-ribbon) input[type='checkbox']:is(:checked, :indeterminate) { --on-accent: var(--panel); background: var(--si-ink); border-color: var(--si-ink); }
+:is(#si-pane, #si-ribbon) :where(input[type='checkbox']):hover:not(:disabled) { border-color: var(--text); }
+:is(#si-pane, #si-ribbon) :where(input[type='checkbox']):focus-visible { outline-color: var(--text); }
+#si-pane :is(.si-link, .si-cid, .si-mention, .si-cite) { color: var(--text); }
+#si-pane :is(.si-mention, .si-cite) { background: color-mix(in srgb, var(--text) 9%, transparent); }
+#si-pane .si-root > .si-ic { color: var(--muted); }
+#si-pane .si-row.on { background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: inset 2px 0 0 var(--si-ink); }
+:root:not([data-icons='colour']) #si-ribbon .ci-ic { --ic-acc: var(--ic-ink); }
 #si-pane.si-live-off { grid-template-columns: var(--si-tree-w, 260px) minmax(0, 1fr) 22px; }
 /* View ▸ Navigation Pane off: the list of sections and compounds hidden, the page and the preview wider */
 #si-pane.si-tree-off { grid-template-columns: 0 minmax(0, 1fr) var(--si-live-w, 400px); }
@@ -5210,16 +5228,16 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-live-gap { flex: 1; }
 .si-live-btn { width: 22px; height: 20px; font-size: 12px; }
 .si-live-sync { display: inline-flex; align-items: center; justify-content: center; }
-.si-live-sync[aria-pressed="true"] { color: var(--tab-si, #b4234f); background: color-mix(in srgb, var(--tab-si, #b4234f) 12%, transparent); border-color: color-mix(in srgb, var(--tab-si, #b4234f) 35%, transparent); }
+.si-live-sync[aria-pressed="true"] { color: var(--tab-si, #8a2c6f); background: color-mix(in srgb, var(--tab-si, #8a2c6f) 12%, transparent); border-color: color-mix(in srgb, var(--tab-si, #8a2c6f) 35%, transparent); }
 .si-live-host { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .si-live-host .doc-scroll { cursor: default; }
 /* a field of the SI page and its text in the live preview, lit up together (hovered or typed in on either side) */
-.si-field.si-linked, [data-src].si-linked { background: color-mix(in srgb, var(--tab-si, #b4234f) 7%, transparent); box-shadow: inset 2px 0 0 var(--tab-si, #b4234f); }
-.si-part.si-linked input, .si-part.si-linked select { outline: 1px solid var(--tab-si, #b4234f); outline-offset: -1px; }
-.si-field.si-linked-go { transition: none; background: color-mix(in srgb, var(--tab-si, #b4234f) 16%, transparent); }
+.si-field.si-linked, [data-src].si-linked { background: color-mix(in srgb, var(--tab-si, #8a2c6f) 7%, transparent); box-shadow: inset 2px 0 0 var(--tab-si, #8a2c6f); }
+.si-part.si-linked input, .si-part.si-linked select { outline: 1px solid var(--tab-si, #8a2c6f); outline-offset: -1px; }
+.si-field.si-linked-go { transition: none; background: color-mix(in srgb, var(--tab-si, #8a2c6f) 16%, transparent); }
 .si-live-host[hidden] { display: none; }
 /* a table's column border dragged in the Live Preview: where it goes, and the column's width */
-.si-col-guide { position: absolute; z-index: 3; width: 0; border-left: 1px dashed #b4234f; pointer-events: none; }
+.si-col-guide { position: absolute; z-index: 3; width: 0; border-left: 1px dashed #8a2c6f; pointer-events: none; }
 .si-col-tip { position: absolute; z-index: 3; padding: 1px 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; font-size: var(--fs-xs); color: var(--text); pointer-events: none; white-space: nowrap; }
 .si-live-empty { padding: 16px 12px; font-size: var(--fs-sm); }
 .si-live-empty[hidden] { display: none; }
@@ -5229,7 +5247,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-barrier.up { border-top: 0; border-bottom: 1px solid var(--line); }
 .si-barrier[hidden] { display: none; }
 .si-barrier-text { position: relative; z-index: 1; overflow: hidden; text-overflow: ellipsis; }
-.si-barrier-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: color-mix(in srgb, var(--tab-si, #b4234f) 16%, transparent); border-right: 2px solid var(--tab-si, #b4234f); }
+.si-barrier-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: color-mix(in srgb, var(--tab-si, #8a2c6f) 16%, transparent); border-right: 2px solid var(--tab-si, #8a2c6f); }
 .si-live.off > * { display: none; }
 .si-live.off > .si-live-strip { display: block; flex: 1; border: 0; padding: 8px 0; background: var(--panel); color: var(--muted); font-size: var(--fs-sm); writing-mode: vertical-rl; cursor: pointer; }
 .si-live.off > .si-live-strip:hover { color: var(--text); background: var(--accent-soft); }
@@ -5381,14 +5399,14 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-warn-cpd:hover { color: var(--accent); }
 .si-row.si-has-warn > .si-ic { color: var(--warn); }
 /* the Canvas's SI Compound card, in the side panel */
-#si-section > h2 { color: var(--tab-si, #b4234f); }
+#si-section > h2 { color: var(--tab-si, #8a2c6f); }
 .si-an + .si-an { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .si-an-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .si-an-table th { width: 70px; padding: 2px 8px 2px 0; text-align: left; font-weight: 400; color: var(--muted); vertical-align: top; }
 #side-content .si-an-table td { padding: 2px 0; font-family: inherit; }
 #side-content .si-an-table td.si-an-one { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .si-an .an-buttons { margin-top: 4px; }
-.si-an-id { color: var(--tab-si, #b4234f); }
+.si-an-id { color: var(--tab-si, #8a2c6f); }
 .si-an-status { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .si-an-chip { padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; font-size: var(--fs-xs); line-height: 16px; white-space: nowrap; }
 .si-an-chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
@@ -5635,7 +5653,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 
 /* The Linked SI panel (a manuscript linked to its SI project; ui/doc-si.ts) */
 #msi-section:not([hidden]) { display: block; }
-#msi-section > h2 { color: var(--tab-si, #b4234f); }
+#msi-section > h2 { color: var(--tab-si, #8a2c6f); }
 #msi-section .info-i { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border: 1px solid currentColor; border-radius: 50%; font: 600 9px/1 var(--ui-font, system-ui); color: var(--muted); cursor: help; vertical-align: 1px; margin-left: 3px; }
 .msi-proj { display: flex; align-items: center; gap: 8px; padding: 2px 0 6px; }
 .msi-proj-name { flex: 1; min-width: 0; font-size: var(--fs-sm); }
@@ -5648,12 +5666,12 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .msi-chip.bad { color: var(--danger, #c62828); border-color: color-mix(in srgb, var(--danger, #c62828) 50%, var(--line)); }
 .msi-list { border-top: 1px solid var(--line); max-height: 42vh; overflow-y: auto; }
 .msi-row { display: grid; grid-template-columns: 48px 34px minmax(0, 1fr) 14px; align-items: center; gap: 6px; height: 30px; padding: 0 4px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); font-size: var(--fs-sm); cursor: default; }
-.msi-row:hover { background: color-mix(in srgb, var(--tab-si, #b4234f) 6%, transparent); }
-.msi-row.sel { background: color-mix(in srgb, var(--tab-si, #b4234f) 12%, transparent); box-shadow: inset 2px 0 0 var(--tab-si, #b4234f); }
+.msi-row:hover { background: color-mix(in srgb, var(--tab-si, #8a2c6f) 6%, transparent); }
+.msi-row.sel { background: color-mix(in srgb, var(--tab-si, #8a2c6f) 12%, transparent); box-shadow: inset 2px 0 0 var(--tab-si, #8a2c6f); }
 .msi-pic { display: flex; align-items: center; justify-content: center; width: 48px; height: 26px; background: #fff; border-radius: 2px; color: var(--muted); overflow: hidden; }
 .msi-pic svg { width: 100%; height: 100%; }
 .msi-row.missing .msi-pic { border: 1px dashed var(--line); background: none; }
-.msi-id { color: var(--tab-si, #b4234f); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msi-id { color: var(--tab-si, #8a2c6f); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msi-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .msi-row.warn .msi-text { color: var(--warn); }
 .msi-row.missing .msi-text { color: var(--danger, #c62828); }
@@ -5666,8 +5684,8 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .msi-finding + .msi-finding { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
 .msi-btns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .msi-btn { height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
-.msi-btn:hover { border-color: var(--tab-si, #b4234f); }
-.msi-btn.primary { background: var(--tab-si, #b4234f); border-color: var(--tab-si, #b4234f); color: #fff; }
+.msi-btn:hover { border-color: var(--tab-si, #8a2c6f); }
+.msi-btn.primary { background: var(--tab-si, #8a2c6f); border-color: var(--tab-si, #8a2c6f); color: #fff; }
 .msi-foot { padding: 6px 0 2px; font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 4px; }
 .msi-empty { padding: 6px 2px; font-size: var(--fs-sm); }
 
@@ -5710,7 +5728,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 /* the project's front matter: cover page, contents, General Information */
 .si-front { display: flex; flex-direction: column; gap: 8px; }
 /* two levels of heading: the card's (Cover page, Table of contents, Text block) in the text's color and a
-   step larger; the parts inside it (Authors, Author Notes, Extra text) small, gray and in small caps */
+   step larger; the parts inside it (Authors, Author Notes, Extra text) small, gray and in italics */
 .si-front > .si-card > .si-sub { font-size: var(--fs-md); color: var(--text); }
 .si-front-grid { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 3px 8px; align-items: center; font-size: var(--fs-sm); margin-bottom: 4px; }
 .si-front-grid input, .si-front-grid select { padding: 1px 4px; font-size: var(--fs-sm); }
@@ -5729,7 +5747,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-toc-parent { overflow-wrap: anywhere; max-width: 22em; }
 .si-front-add { align-self: flex-start; margin: 2px 0 0; padding: 0 2px; font-size: var(--fs-sm); }
 .si-front-title { font-weight: 600; }
-.si-front-head { display: flex; align-items: center; gap: 4px; margin: 6px 0 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); font-variant: small-caps; letter-spacing: 0.04em; }
+.si-front-head { display: flex; align-items: center; gap: 4px; margin: 6px 0 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); font-style: italic; }
 .si-front-list { display: flex; flex-direction: column; gap: 2px; }
 .si-front-author, .si-front-aff { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
 .si-front-author input, .si-front-aff input { padding: 1px 4px; font-size: var(--fs-sm); }

@@ -7,7 +7,7 @@
 
 import { inserted, moved, type Pickable } from './toolboxes';
 import { addInfo, setInfo } from './info-tip';
-import { groupLayout, tabOrder, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
+import { buttonTip, findItem, groupLayout, itemKey, ITEM_BUTTONS, tabOrder, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import { dragTile, inside } from './tile-drag';
 import { initials } from './toolbox-editor';
 
@@ -27,7 +27,7 @@ function buttonLabel(b: HTMLElement): string {
   const t = b.cloneNode(true) as HTMLElement;
   t.querySelectorAll('.rb-icon, .sw, svg, kbd').forEach((x) => x.remove());
   const own = t.textContent!.replace(/[▾…]/g, '').replace(/\s+/g, ' ').trim();
-  const tip = (b.title || b.getAttribute('aria-label') || '').replace(/\s*\(.*?\)/g, '').split(/[.:;,] /)[0].trim();
+  const tip = buttonTip(b).replace(/\s*\(.*?\)/g, '').split(/[.:;,] /)[0].trim();
   return own.length > 2 ? own : tip || own;
 }
 
@@ -40,7 +40,8 @@ function buttonIcon(b: Element | null | undefined): string | undefined {
   return ic?.textContent?.trim() ? `<span class="tbe-glyph">${ic.textContent.trim().replace(/[&<>]/g, '')}</span>` : undefined;
 }
 
-const keyOf = (b: HTMLElement) => (b.dataset.cmd ? `cmd:${b.dataset.cmd}` : b.dataset.sh ? `sh:${b.dataset.sh}` : b.dataset.doc ? `doc:${b.dataset.doc}` : '');
+/** A ribbon button's command key (not a copy in a group of your own: those are "own" commands). */
+const keyOf = (b: HTMLElement) => (b.dataset.ownCmd ? '' : itemKey(b));
 
 /**
  * A tab's groups with `keys` (the ones showing, in their new order) and the hidden groups among
@@ -324,7 +325,7 @@ export class RibbonEditor {
       // a group of the ribbon's: its buttons, to see what is in it
       grid.classList.add('preview');
       const el = this.info().groups.get(this.group)?.el;
-      for (const b of el?.querySelectorAll<HTMLElement>('button[data-cmd], button[data-sh], button[data-doc]') ?? []) {
+      for (const b of el?.querySelectorAll<HTMLElement>(ITEM_BUTTONS) ?? []) {
         if (b.classList.contains('rb-fold-btn')) continue;
         grid.append(this.tile(keyOf(b), -1, { key: keyOf(b), label: buttonLabel(b), icon: buttonIcon(b) }, true));
       }
@@ -355,10 +356,8 @@ export class RibbonEditor {
       const first = el?.querySelector('button svg, .rb-icon')?.closest('button');
       return { key, label: this.groupName(key), icon: buttonIcon(first) };
     }
-    const [kind, ...rest] = key.split(':');
-    const name = rest.join(':');
-    const attr = kind === 'cmd' ? 'data-cmd' : kind === 'sh' ? 'data-sh' : 'data-doc';
-    const b = [...this.info().el.querySelectorAll<HTMLElement>(`button[${attr}="${CSS.escape(name)}"]`)].find((x) => !x.closest('.rb-own'));
+    const name = key.slice(key.indexOf(':') + 1);
+    const b = findItem(this.info().el, key);
     if (b) return { key, label: buttonLabel(b), icon: buttonIcon(b) };
     for (const g of this.hooks.menus()) { const it = g.items.find((x) => x.key === key); if (it) return it; }
     return { key, label: name };
@@ -480,7 +479,7 @@ export class RibbonEditor {
         const el = info.groups.get(g)!.el;
         const items: Pickable[] = [];
         const seen = new Set<string>();
-        for (const b of el.querySelectorAll<HTMLElement>('button[data-cmd], button[data-sh], button[data-doc]')) {
+        for (const b of el.querySelectorAll<HTMLElement>(ITEM_BUTTONS)) {
           const k = keyOf(b);
           if (!k || seen.has(k)) continue;
           seen.add(k);

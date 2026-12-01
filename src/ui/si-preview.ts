@@ -1,7 +1,7 @@
 // The SI Project tab's Live Preview: the whole SI as it compiles, beside the SI page, where it
 // can be read and typed into as in Word.
 //
-//   - The page chosen in the list is in view, everything else washed out lightly, a crimson bar
+//   - The page chosen in the list is in view, everything else washed out lightly, a bar in the SI color
 //     beside it; clicking text in the preview chooses its page in the list.
 //   - Hovering a field on the SI page lights up the text it makes here, and hovering text here
 //     lights up its field (source-map.ts says where each stretch came from).
@@ -35,9 +35,16 @@ import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
 import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 
-/** The SI accent (the bar beside the page chosen, a field's text). */
-const CRIMSON = '#b4234f';
-const CRIMSON_TINT = 'rgba(180, 35, 79, 0.16)';
+/** The SI accent (the bar beside the page chosen, a field's text): the SI color the person chose (View > Mode Colors). */
+function siAccent(): string {
+  const v = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement).getPropertyValue('--tab-si').trim() : '';
+  return /^#[0-9a-f]{6}$/i.test(v) ? v : '#8a2c6f';
+}
+/** The SI accent, lightly, as a wash over a field's text. */
+function siTint(): string {
+  const c = siAccent();
+  return `rgba(${[1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)).join(', ')}, 0.16)`;
+}
 const LOCKED = '#5f6570';
 const CUSTOM = '#c27a00';
 
@@ -613,13 +620,14 @@ export class SiPreview {
     const f = this.file;
     const ed = f?.ed;
     const marks: TextMarks = { tints: [], brackets: [], flagged: [] };
+    const ACCENT = siAccent(), TINT = siTint();
     if (this.focusNode && siPreviewPrefs.dim) {
       const b = this.block(this.focusNode);
-      if (b) marks.focus = { start: b.start, end: b.end, bar: CRIMSON };
+      if (b) marks.focus = { start: b.start, end: b.end, bar: ACCENT };
     } else if (this.focusNode) {
       // (not washed out: the bar alone marks the page)
       const b = this.block(this.focusNode);
-      if (b) marks.focus = { start: b.start, end: b.end, bar: CRIMSON, wash: false };
+      if (b) marks.focus = { start: b.start, end: b.end, bar: ACCENT, wash: false };
     }
     // the person's own text, flagged as text no field holds
     for (const s of this.spans) if (isCustomSrc(s.src)) marks.flagged!.push({ start: s.start, end: s.end, color: CUSTOM, look: siPreviewPrefs.custom });
@@ -631,10 +639,10 @@ export class SiPreview {
       const mine = this.spans.filter((s) => (this.litFromPage ? this.isOf(s.src, lit) : s.src === lit));
       mine.forEach((s, i) => {
         if (locked) marks.brackets!.push({ start: s.start, end: s.end, color: LOCKED, boxed: true, dashed: true, ...(i ? {} : { label: `Locked: made from ${label}. Click to go to the field` }) });
-        else if (siPreviewPrefs.link === 'bracket') marks.brackets!.push({ start: s.start, end: s.end, color: CRIMSON, ...(i ? {} : { label }) });
+        else if (siPreviewPrefs.link === 'bracket') marks.brackets!.push({ start: s.start, end: s.end, color: ACCENT, ...(i ? {} : { label }) });
         else {
-          marks.tints!.push({ start: s.start, end: s.end, color: CRIMSON_TINT });
-          if (!i) marks.brackets!.push({ start: s.start, end: s.end, color: CRIMSON, label, tagOnly: true });
+          marks.tints!.push({ start: s.start, end: s.end, color: TINT });
+          if (!i) marks.brackets!.push({ start: s.start, end: s.end, color: ACCENT, label, tagOnly: true });
         }
       });
     }
