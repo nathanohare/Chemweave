@@ -230,6 +230,7 @@ describe('wildcards still match as before', () => {
     }
   });
 
+  // (every short pattern on every short text: about 3.5 s on a fast computer, so its own time limit)
   it('finds the same place anywhere in the text, on every short pattern and text', () => {
     for (const p of patterns) {
       const re = wildcardRegex(p, false);
@@ -248,7 +249,7 @@ describe('wildcards still match as before', () => {
         }
       }
     }
-  });
+  }, 30_000);
 
   it('replaces the same characters as before, on random patterns and texts', () => {
     for (let n = 0; n < 3000; n++) {

@@ -72,7 +72,9 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           const ref = (c: number, r1: number, r2: number) => refText(s.name, { r1, c1: c, r2, c2: c });
           const series: Series[] = [];
           // under the chart while they fit in its tile (its rows, and its columns), else right of all the tiles
-          const need = 1 + shown.length + shown.filter((d) => d.plus).length + (bubble ? shown.length : 0);
+          // (bars both ways of different sizes: a column for each way)
+          const uneven = (d: SeriesData) => !d.dir && !!d.plus && !!d.minus && d.minus.some((m, j) => !Object.is(m, d.plus![j]));
+          const need = 1 + shown.length + shown.filter((d) => d.plus).length + shown.filter(uneven).length + (bubble ? shown.length : 0);
           const fits = n + 1 <= rows && need <= Math.max(1, Math.floor(b.w / DEFAULT_COL_W));
           const dc = fits ? c0 : spare;
           if (!fits) spare += need + 1;
@@ -87,13 +89,15 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           shown.forEach((d, i) => {
             const yc = col++;
             const ec = d.plus ? col++ : null;
+            const mc = uneven(d) ? col++ : null;
             const sc = bubble ? col++ : null;
             later.push(() => {
               if (sc !== null) { put(r0, sc, `${d.name} size`); (d.sizes ?? []).forEach((v, j) => { if (Number.isFinite(v)) put(r0 + 1 + j, sc, v); }); }
               put(r0, yc, d.name);
               d.ys.forEach((y, j) => { if (Number.isFinite(y)) put(r0 + 1 + j, yc, y); });
               // the amounts of the side the bars run to (both: the plus side, the same both ways)
-              if (ec !== null) { put(r0, ec, `${d.name} ${d.dir === 'minus' ? '−' : d.dir === 'plus' ? '+' : '±'}`); (d.dir === 'minus' ? d.minus! : d.plus!).forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, ec, e); }); }
+              if (ec !== null) { put(r0, ec, `${d.name} ${d.dir === 'minus' || mc !== null ? (d.dir === 'minus' ? '−' : '+') : d.dir === 'plus' ? '+' : '±'}`); (d.dir === 'minus' ? d.minus! : d.plus!).forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, ec, e); }); }
+              if (mc !== null) { put(r0, mc, `${d.name} −`); d.minus!.forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, mc, e); }); }
             });
             // (the series' own size reference reads the whole source, slicers or not: the stand-in's column replaces it)
             const { size: _size, ...own } = t.chart.series[i] ?? { y: '' };
@@ -102,7 +106,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
               ...(sc !== null && n ? { size: ref(sc, r0 + 1, r0 + n) } : {}),
               name: ref(yc, r0, r0),
               ...(n ? { x: ref(dc, r0 + 1, r0 + n), y: ref(yc, r0 + 1, r0 + n) } : { y: ref(yc, r0 + 1, r0 + 1) }),
-              ...(own?.errors && ec !== null && n ? { errors: { kind: 'cells' as const, plus: ref(ec, r0 + 1, r0 + n), ...(d.dir ? { dir: d.dir } : {}) } } : {}),
+              ...(own?.errors && ec !== null && n ? { errors: { kind: 'cells' as const, plus: ref(ec, r0 + 1, r0 + n), ...(mc !== null ? { minus: ref(mc, r0 + 1, r0 + n) } : {}), ...(d.dir ? { dir: d.dir } : {}) } } : {}),
             });
           });
           const chart: Chart = {

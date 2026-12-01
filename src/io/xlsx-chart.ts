@@ -105,7 +105,7 @@ function strRef(f: string, values: string[]): string {
 // Excel's trendline for each fit: a first-order decay is its exponential and a Hammett line its
 // straight line; the other chemistry fits have none (our own copy of the chart keeps them).
 const FIT_TYPE: Record<FitKind, [string, number?] | null> = {
-  linear: ['linear'], poly2: ['poly', 2], poly3: ['poly', 3], exp: ['exp'], log: ['log'], power: ['power'],
+  linear: ['linear'], poly2: ['poly', 2], poly3: ['poly', 3], poly4: ['poly', 4], poly5: ['poly', 5], poly6: ['poly', 6], exp: ['exp'], log: ['log'], power: ['power'],
   order1: ['exp'], hammett: ['linear'], order2: null, arrhenius: null, eyring: null,
 };
 
@@ -575,7 +575,9 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   const tl = kid(ser, 'trendline');
   if (tl && kind !== 'pie') {
     const t = val(tl, 'trendlineType') ?? 'linear';
-    const fk: FitKind | undefined = t === 'poly' ? (numVal(tl, 'order') === 3 ? 'poly3' : 'poly2') : FIT_FROM[t];
+    // (Excel's order is 2 to 6, ECMA-376 part 1, 21.2.2.119 order; anything else read as 2)
+    const order = numVal(tl, 'order');
+    const fk: FitKind | undefined = t === 'poly' ? (typeof order === 'number' && Number.isInteger(order) && order >= 2 && order <= 6 ? `poly${order}` as FitKind : 'poly2') : FIT_FROM[t];
     if (fk) {
       const f: SeriesFit = { kind: fk, showEq: bool(tl, 'dispEq'), showR2: bool(tl, 'dispRSqr') };
       const icpt = numVal(tl, 'intercept'), fw = numVal(tl, 'forward'), bw = numVal(tl, 'backward');
