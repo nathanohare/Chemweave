@@ -104,6 +104,8 @@ describe('importing a pairing file', () => {
     // an empty one step is still a file (a step with nothing set is written so)
     expect(readMapping(doc, '{}', 1)).toEqual([{}]);
     expect(readMapping(doc, JSON.stringify({ stages: [{}, {}] }), 2)).toEqual([{}, {}]);
+    // but an empty one-step file does not stand for each of several steps: it would clear every pairing
+    expect(() => readMapping(doc, '{}', 3)).toThrow(MappingFileError);
   });
 });
 

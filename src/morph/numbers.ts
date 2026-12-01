@@ -75,8 +75,9 @@ export function readMapping(doc: Doc, text: string, steps: number): MorphStep[] 
     blocks = cfg.stages;
   } else {
     // (anything a step's settings can hold: a file with only a slide is one step's too; review F650)
-    if (steps > 1 && (cfg.pairs || cfg.shifts || cfg.slides || cfg.exact)) throw new MappingFileError(`The file pairs one step but this scheme has ${steps}.`);
-    blocks = steps === 1 ? [cfg] : Array.from({ length: steps }, () => ({}));
+    // (and an empty one is the writer's file for one step with nothing set: for several steps it would clear every one's pairing)
+    if (steps > 1) throw new MappingFileError(`The file is for one step but this scheme has ${steps}.`);
+    blocks = [cfg];
   }
   const byNum = new Map<string, number>();
   for (const [id, v] of atomNumbers(doc)) byNum.set(v, id);
