@@ -154,6 +154,11 @@ describe('LaTeX equations', () => {
     expect(mathText('\\frac{a} {b}')).toBe(tight);
     expect(mathText('x^ 2')).toBe(mathText('x^2'));
   });
+  it('read an optional argument after a space (\\sqrt [3]{x}), and keep a space that is not before one', () => {
+    expect(mathText('\\sqrt [3]{x}')).toBe(mathText('\\sqrt[3]{x}'));
+    expect(mathText('\\xrightarrow [a]{b}')).toBe(mathText('\\xrightarrow[a]{b}'));
+    expect(mathText('\\sqrt x')).toBe(mathText('\\sqrt{x}'));
+  });
 });
 
 describe('footnotes and widow control', () => {
