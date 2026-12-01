@@ -657,8 +657,29 @@ export class Workspace {
     if (f) await this.openBytes(f.bytes, f.name, f.ref);
   }
 
-  /** Open a file's contents (picked, dropped, or given) in a tab of its own. */
+  /** Files on disk being opened now (their tabs come once the file is read), by path. */
+  private opening = new Map<string, Promise<boolean>>();
+
+  /**
+   * Open a file's contents (picked, dropped, or given) in a tab of its own. The same file opened
+   * again while it is still being read (a sheet, a document, a 3-D molfile the engine lays out)
+   * waits for that and goes to its tab, so one file never gets two tabs.
+   */
   async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name): Promise<boolean> {
+    // (a workspace or an SI project opens others, and makes no tab of its own: not held)
+    const ext = extensionOf(file);
+    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file);
+    for (const [path, run] of this.opening) {
+      if (!samePath(path, ref.path)) continue;
+      await run.catch(() => false);
+      return this.openBytes(bytes, name, ref, file);
+    }
+    const run = this.openBytesNow(bytes, name, ref, file);
+    this.opening.set(ref.path, run);
+    try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
+  }
+
+  private async openBytesNow(bytes: Uint8Array, name: string, ref: FileRef, file: string): Promise<boolean> {
     // the same file again: go to its tab
     // (as the computer compares paths: on Windows, another spelling of the path in capitals is the same file)
     const alreadyOpen = (): boolean => {
@@ -710,8 +731,6 @@ export class Workspace {
           // (an SD file opens as a sheet, which does the same for each record: src/io/sheet-files.ts)
           const hook = this.hooks.flattenMolfile;
           const flat = hook ? await flattenFile(text, 'mol', hook) : { text, failed: 0 };
-          // (the same file, opened again while the engine worked on it, is already in a tab by now)
-          if (alreadyOpen()) return true;
           ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text });
           if (flat.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
         } else if (fmt) ok = this.openForeign(fmt, text, name, ref);

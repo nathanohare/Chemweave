@@ -139,17 +139,19 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     const g = graphOf(m.molblock);
     const ways = g && hasMacrocycle(g) ? [false] : [false, true];
     const mol = RDKit.get_mol(m.molblock, JSON.stringify({ sanitize: false, removeHs: false }));
-    if (mol && mol.is_valid()) {
-      for (const coordGen of ways) {
+    try {
+      if (mol && mol.is_valid()) for (const coordGen of ways) {
         try {
-          mol.set_new_coords(coordGen);
+          // (a layout the engine says failed left the file's own coordinates: not a layout)
+          if (mol.set_new_coords(coordGen) === false) continue;
           const lines = mol.get_molblock().split(/\r?\n/);
           const n = parseInt(lines[3].slice(0, 3), 10);
           coords.push(Array.from({ length: n }, (_, i) => [parseFloat(lines[4 + i].slice(0, 10)), -parseFloat(lines[4 + i].slice(10, 20))] as [number, number]));
         } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; /* that layout failed: use the other */ }
       }
+    } finally {
+      mol?.delete();
     }
-    mol?.delete();
     return { type: 'layouts', id: m.id, coords };
   } else if (m.type === 'molToSmiles') {
     if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };

@@ -17,6 +17,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { Doc } from '../src/model';
 import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import { Workbook } from '../src/sheet/workbook';
 
 // a molfile with its atoms off the page's plane (the header says 3D), so it goes to the engine first
 const MOL = ['methanol', '  test              3D', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',
@@ -45,5 +46,25 @@ describe('opening the same 3-D molfile twice', () => {
     expect(await a).toBe(true);
     expect(await b).toBe(true);
     expect(ws.tabs.filter((t) => t.ref.kind === 'path' && t.ref.path === ref.path)).toHaveLength(1);
+  });
+
+  it('makes one tab for any file read in a moment: an SD file opened as a sheet, a document', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const hooks: WorkspaceHooks = {
+      leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {},
+      pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+      measure: (t: string, s: number) => t.length * s * 0.5,
+      // (reading waits until released)
+      sheets: { read: async () => { await held; return { book: new Workbook(['Sheet1']), warnings: [] }; }, write: async () => '' },
+      documents: { read: async () => { await held; return { doc: newDocument(), warnings: [] }; }, write: async () => new Uint8Array() },
+    };
+    const ws = new Workspace(new Doc(), hooks);
+    const sdf = { kind: 'path' as const, path: '/work/set.sdf' }, rtf = { kind: 'path' as const, path: '/work/notes.rtf' };
+    const sdBytes = new TextEncoder().encode(MOL + '$$$$\n'), rtfBytes = new TextEncoder().encode('{\\rtf1 Example}');
+    const runs = [ws.openBytes(sdBytes, 'set.sdf', sdf), ws.openBytes(sdBytes, 'set.sdf', sdf), ws.openBytes(rtfBytes, 'notes.rtf', rtf), ws.openBytes(rtfBytes, 'notes.rtf', rtf)];
+    release();
+    expect(await Promise.all(runs)).toEqual([true, true, true, true]);
+    for (const ref of [sdf, rtf]) expect(ws.tabs.filter((t) => t.ref.kind === 'path' && t.ref.path === ref.path), ref.path).toHaveLength(1);
   });
 });

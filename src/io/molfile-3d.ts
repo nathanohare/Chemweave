@@ -5,26 +5,19 @@
 // (src/cli/ops.ts) and the app (opening a molfile or SD file, pasting one, Batch Convert, a
 // molfile typed into a structure cell) do the same.
 
+import { joinV3000 } from '../chem/engine-guard';
+
 /** The atoms' z values and whether the bonds carry wedges, as a molfile gives them. */
 function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean } {
-  const lines = mol.replace(/\r\n?/g, '\n').split('\n');
+  const lines = mol.split(/\r\n?|\n/);
   // (the header's second line: columns 21-22 are the dimensional code, "2D" or "3D"; CTfile Formats, header block)
   const header3D = (lines[1] ?? '').slice(20, 22) === '3D';
   const zs: number[] = [];
   let wedged = false;
   if (/V3000/.test(lines[3] ?? '')) {
     let part = '';
-    // (a V3000 line ending in "-" goes on in the next "M  V30" line: CTfile Formats, V3000 general syntax)
-    const joined: string[] = [];
-    let carry = '';
-    for (const l of lines) {
-      const body = carry ? carry + l.replace(/^M {2}V30 ?/, '') : l;
-      if (/^M {2}V30 .*-[ \t]*$/.test(l)) { carry = body.replace(/-[ \t]*$/, ''); continue; }
-      joined.push(body);
-      carry = '';
-    }
-    if (carry) joined.push(carry);
-    for (const l of joined) {
+    // (a V3000 line ending in "-" goes on in the next "M  V30" line)
+    for (const l of joinV3000(lines)) {
       const f = l.trim().split(/\s+/);
       if (f[0] !== 'M' || f[1] !== 'V30') continue;
       if (f[2] === 'BEGIN' || f[2] === 'END') { part = f[2] === 'BEGIN' ? f[3] : ''; continue; }
@@ -35,7 +28,7 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
     }
   } else {
     // (the counts are whole numbers in three columns, and there can't be more rows than lines)
-    const count = (t: string | undefined) => (/^ *\d+$/.test(t ?? '') ? Number(t) : 0);
+    const count = (t: string | undefined) => (/^\s*\d+\s*$/.test(t ?? '') ? Number(t) : 0);
     const na = Math.min(count(lines[3]?.slice(0, 3)), lines.length), nb = Math.min(count(lines[3]?.slice(3, 6)), lines.length);
     for (let i = 0; i < na; i++) zs.push(Number(lines[4 + i]?.slice(20, 30)));
     for (let i = 0; i < nb; i++) if (/^[146]$/.test((lines[4 + na + i] ?? '').slice(9, 12).trim())) wedged = true;
@@ -74,6 +67,8 @@ export interface Flattened { molblock: string; flattened: boolean; failed: boole
  * lists), and one the engine can't read (`failed`).
  */
 export async function flatten3D(molblock: string, engine: FlattenEngine): Promise<Flattened> {
+  // (old Mac line ends, CR alone, as every other line end: the engine reads only LF and CR LF)
+  if (/\r(?!\n)/.test(molblock)) molblock = molblock.replace(/\r\n?/g, '\n');
   if (!is3D(molblock)) return { molblock, flattened: false, failed: false };
   // (superatoms, data and polymer brackets; R groups, attachment points, atom lists)
   if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(molblock)) return { molblock, flattened: false, failed: true };
@@ -117,8 +112,8 @@ export function sdRecords(text: string): string[] {
  */
 export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (molblock: string) => Promise<Flattened>): Promise<{ text: string; flattened: number; failed: number }> {
   let flattened = 0, failed = 0;
-  // (a file with old Mac line ends, CR alone, is read like any other)
-  if (!text.includes('\n')) text = text.replace(/\r/g, '\n');
+  // (old Mac line ends, CR alone, and Windows ones read as any other)
+  text = text.replace(/\r\n?/g, '\n');
   const one = async (record: string) => {
     const end = recordEnd(record);
     if (end < 0) return record;
