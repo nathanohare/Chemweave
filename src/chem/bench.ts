@@ -5,15 +5,25 @@
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
-// sign), though one after an abbreviation's point is ("b.p.78 °C"). Where a range is written
-// ("-42 to -41 °C", "40-42 °C", "0.86-0.88 g/cm3", "10-12 mm Hg") or an uncertainty
-// ("1.2±0.1 g/cm3") its first number is read. (Literal patterns, written out in each: no lookbehind, for old WebKit.)
-const toNum = (s: string) => Number(s.replace('−', '-'));
+// sign), though one after an abbreviation's point is ("b.p.78 °C"), or after a word's comma
+// ("Decomp,250 °C"). Where a range is written ("-42 to -41 °C", "40-42 °C", "1,000-1,100 °C",
+// "10-12 mm Hg") or an uncertainty ("1.2±0.1 g/cm3", "326 +/- 4 °C", "326 +- 4 °C", "-192.7 + or
+// - 2 °C", "101.3 plus or minus 1 kPa") its first number is read. Thousands are read whole
+// ("2,550 °C", "1,013 hPa", "1,050 kg/m3"); a decimal comma ("78,5 °C") is not read at all, rather
+// than as a wrong number. (Literal patterns, the same number written out in each: no lookbehind,
+// for old WebKit.)
+const toNum = (s: string) => Number(s.replace('−', '-').replace(/,/g, ''));
 
-const TEMPERATURE = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±)\s*[−-]?\d+(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
-const DENSITY = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±)\s*\d+(?:\.\d+)?)?\s*(g\s*\/\s*(?:cu\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m3|m³|cu\s*m))/i;
-const RELATIVE_DENSITY = /(?:relative density|specific gravity)(?:\s*\([^)]*\))?[^:\d]*:?\s*([−-]?\d+(?:\.\d+)?)/i;
-const PRESSURE = /(?:^|[^\d.]|[^\d]\.)([−-]?\d+(?:\.\d+)?)(?:\s*(?:to|–|−|-|±)\s*\d+(?:\.\d+)?)?\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i;
+const TEMPERATURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*[−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
+const DENSITY = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(g(?:m|rams?)?\s*\/\s*(?:cu\s*-?\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m3|m³|cu\s*m|L\b|l\b)|g\s*\/\s*(?:L|l|liter|litre)\b)/gi;
+const RELATIVE_DENSITY = /(?:relative density|specific gravity)(\s*\([^)]*\))?[^:\d]*:?\s*([−-]?\d+(?:\.\d+)?)/i;
+const PRESSURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i;
+// what marks a value as a gas's or vapor's density: in its own clause, before it ("vapor density",
+// "Gas: 1.2") or right after it ("(GAS)", "(cold gas)", "(VAPOR)", "(gaseous)", "(relative gas
+// density)", "(air = 1)", "vs air"), though not another value of its own after it ("1.05 g/mL
+// (vapor density 3.2, air = 1)") or a word that only starts with gas ("(Gas Chromatography grade)")
+const GAS_BEFORE = /vapou?r|gas\s*(?:density|specific gravity|:)|relative gas|\bgaseous\b/i;
+const GAS_AFTER = /^[^(]{0,12}\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]|\b(?:gas|vapou?r)\b\s*(?:density|phase)(?!\s*:?\s*[\d.])|air\s*=|vs\.?\s*air|relative to air|^\s*(?:gas(?:eous)?|vapou?r)\b/i;
 
 /** A temperature in °C from text such as "115.2 °C", "239 °F (NTP, 1992)" or "388 K"; null if none is written. */
 export function readTemperature(texts: string[]): number | null {
@@ -28,16 +38,51 @@ export function readTemperature(texts: string[]): number | null {
   return null;
 }
 
-/** A density in g/mL from text such as "0.9819 g/cu cm at 20 °C", "1.05 g/mL", "Relative density (water = 1): 0.98" or "0.98". */
+/** Whether the value at `at` to `end` of a clause is a gas's or vapor's density. */
+function isGas(clause: string, at: number, end: number): boolean {
+  const before = clause.slice(0, at);
+  const label = before.slice(Math.max(before.lastIndexOf(','), 0));
+  if (GAS_BEFORE.test(label) && !/liquid|liquefied|solid/i.test(label)) return true;
+  const after = clause.slice(end);
+  return GAS_AFTER.test(after.slice(0, (after.search(/[,;]/) + 1 || after.length + 1) - 1));
+}
+
+/**
+ * A density in g/mL from text such as "0.9819 g/cu cm at 20 °C", "1.05 g/mL", "Relative density
+ * (water = 1): 0.98" or "0.98". A gas's or vapor's density ("1.45 (relative gas density)", "(air = 1)",
+ * "0.637 (GAS)", "2.898 g/L", "Vapor density: 2.8") is not one: the Lab Calculator works out a
+ * liquid's volume from it. Each clause of a text is read on its own, so a liquid's density written
+ * beside a gas's is still found ("0.637 (GAS); 1.434 @ 20 °C (LIQ)", "Liquid density: 1.274 g/cu cm.
+ * Vapor density: 2.849 g/L").
+ */
 export function readDensity(texts: string[]): number | null {
-  for (const t of texts) {
-    const unit = DENSITY.exec(t);
-    if (unit) { const v = toNum(unit[1]); return /^kg/i.test(unit[2]) ? v / 1000 : v; }
-    const rel = RELATIVE_DENSITY.exec(t);
-    if (rel) return toNum(rel[1]);
-    // a bare number that can only be a density
-    const bare = /^\s*(\d+(?:\.\d+)?)\b/.exec(t);
-    if (bare && !/[°]|mm|Pa|atm|bar/i.test(t)) { const v = Number(bare[1]); if (v > 0.3 && v < 25) return v; }
+  for (const text of texts) {
+    const clauses = text.split(/;|\.\s+(?=[A-Z])/);
+    for (const t of clauses) {
+      for (const m of t.matchAll(DENSITY)) {
+        const end = m.index! + m[0].length;
+        const at = end - m[0].length + m[0].indexOf(m[1]);
+        if (isGas(t, at, end)) continue;
+        const v = toNum(m[1]);
+        const u = m[2].toLowerCase();
+        // g/L is how a gas's density is written; kg/m³ under 10 (0.01 g/mL) is a gas's too
+        if (/^g\s*\/\s*l/.test(u)) continue;
+        const g = /^kg\s*\/\s*(?:m|cu)/.test(u) ? v / 1000 : v;
+        if (g >= 0.05 && g <= 25) return g;
+      }
+      const rel = RELATIVE_DENSITY.exec(t);
+      if (rel && !/gas|vapou?r|air/i.test(rel[1] ?? '')) {
+        const at = rel.index + rel[0].length - rel[2].length;
+        if (!isGas(t, at, rel.index + rel[0].length)) return toNum(rel[2]);
+      }
+      // a bare number that can only be a density: one that starts its clause, on its own ("0.98",
+      // "0.98 at 20 °C/4 °C", "1.434 @ 20 °C (LIQ)", "0.98 to 0.99"; a range's first number), not a
+      // percentage or a number with another unit
+      const bare = /^\s*(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,|\/|deg\b))/.exec(t);
+      if (!bare || /mm|Pa\b|atm|bar\b/i.test(t) || isGas(t, 0, bare[0].length)) continue;
+      const v = Number(bare[1]);
+      if (v > 0.3 && v < 25) return v;
+    }
   }
   return null;
 }
@@ -50,7 +95,8 @@ export function readPressure(texts: string[]): number | null {
     const e = /(\d+(?:\.\d+)?e[−-]?\d+)\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i.exec(text);
     if (e) return toKpa(Number(e[1].replace('−', '-')), e[2]);
     const m = PRESSURE.exec(text);
-    if (m) return toKpa(toNum(m[1]), m[2]);
+    // (millipascals, "48,000 mPa", read apart from megapascals, "MPa", only by their case)
+    if (m) return m[2] === 'mPa' ? toNum(m[1]) / 1e6 : toKpa(toNum(m[1]), m[2]);
   }
   return null;
 }
