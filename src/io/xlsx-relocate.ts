@@ -278,7 +278,9 @@ export function restoreSheet(
     // Excel's formatting, with what it couldn't hold put back
     const style = x.fix ? tidy({ ...cur?.style, ...x.fix } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
-      s.setCell(p.r, p.c, { structure: makeStructure(x.structure), style });
+      // (with the molfile it was read from, while it is a well-formed one: an SD file saves it back as read)
+      const src = x.source && typeof x.source.molblock === 'string' && typeof x.source.print === 'string' ? { molblock: x.source.molblock, print: x.source.print } : undefined;
+      s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });
       out.structures++;
       // a row grown to fit it here (Excel was given a set height): it keeps fitting
       const h = s.rowHeights.get(p.r);

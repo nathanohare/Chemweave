@@ -13,7 +13,7 @@ import { writeXlsx, readXlsx, usesChemistry, applyTint, XlsxPictures } from '../
 import { Workbook, Structure } from '../src/sheet/workbook';
 import { SheetChem } from '../src/sheet/sheet-chem';
 import { structureMolfile } from '../src/sheet/structure-doc';
-import { molblockContents } from '../src/io/sheet-files';
+import { molblockContents, readSdf, sdfText } from '../src/io/sheet-files';
 import { molProps, substructureMatches } from '../src/chem/props';
 import { CellError } from '../src/sheet/values';
 import { ACS_1996 } from '../src/style';
@@ -468,5 +468,26 @@ describe('links in Excel files', () => {
     const bytes = excelFile('<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="B1" t="inlineStr"><is><t>b</t></is></c></row></sheetData><hyperlinks><hyperlink ref="A1:B1" location="Data!C9"/></hyperlinks>');
     const { book } = await readXlsx(bytes);
     expect([book.sheets[0].cell(0, 0)?.link, book.sheets[0].cell(0, 1)?.link]).toEqual(['#Data!C9', '#Data!C9']);
+  });
+});
+
+describe('structures read from SD files', () => {
+  it('keeps a structure\'s own 3-D molfile through a save to Excel and back (coordinators #394)', async () => {
+    // methanol with 3-D coordinates (made-up geometry: only the z column matters here)
+    const rec = [
+      'methanol', '  test3d', '',
+      '  2  1  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    1.4300    0.0000    0.3100 O   0  0  0  0  0  0  0  0  0  0  0  0',
+      '  1  2  1  0',
+      'M  END',
+    ].join('\n');
+    const { book } = readSdf(rec + '\n$$$$\n', 'Data');
+    expect(sdfText(book.sheets[0], book.drawingStyle)).toContain('    1.4300    0.0000    0.3100 O');
+    const back = (await readXlsx(await writeXlsx(book, pictures))).book;
+    const st = back.sheets[0].cell(1, 0)?.structure;
+    expect(st?.source?.molblock).toContain('0.3100 O');
+    // the record goes back to an SD file as it was read, z coordinates and all
+    expect(sdfText(back.sheets[0], back.drawingStyle)).toContain('    1.4300    0.0000    0.3100 O');
   });
 });

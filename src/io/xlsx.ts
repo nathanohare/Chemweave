@@ -270,6 +270,8 @@ export interface ModelCell {
    */
   fix?: { chem?: boolean; numFmt?: string | null };
   structure?: Contents;
+  /** The molfile a structure was read from (an SD file's record), kept so it saves back as read while unchanged. */
+  source?: { molblock: string; print: string };
   /** A formula using chemistry, saved as its value. */
   formula?: string;
   /** The last row and column of the array it spilled (its other cells were saved as values). */
@@ -810,7 +812,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         // (unset is written as false or null: the file can't hold "undefined")
         const fix = cell?.structure ? { chem: !!own?.chem, numFmt: own?.numFmt ?? null } : own?.chem ? { chem: true } : undefined;
         const input = s.effectiveInput(r, c);
-        if (cell?.structure) entry = { r, c, wrote: null, fix, structure: cell.structure.contents };
+        if (cell?.structure) entry = { r, c, wrote: null, fix, structure: cell.structure.contents, ...(cell.structure.source ? { source: cell.structure.source } : {}) };
         else if (s.defAt(r, c)) entry = { r, c, wrote: null, fix, computed: true };
         else if (input?.startsWith('=') && usesChemistry(input)) {
           const sp = s.spills.get(k);
