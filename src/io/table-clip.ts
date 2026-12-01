@@ -149,7 +149,7 @@ export function isStructureText(text: string): boolean {
  */
 export function hasMolfile(text: string, cell = false): boolean {
   const end = cell ? /^M +END\b/ : /^M {2}END\b/;
-  if (!new RegExp(end.source, 'm').test(text)) return false;
+  if (!(cell ? /^M +END\b/m : /^M {2}END\b/m).test(text)) return false;
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   for (let i = cell ? 0 : 3; i < lines.length - 1; i++) {
     if (!/^ *\d+ *\d+[\d ]*(?:V[23]000)? *$/.test(lines[i])) continue;
