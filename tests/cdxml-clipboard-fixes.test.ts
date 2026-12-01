@@ -9,8 +9,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { readCdxml, hoistOwnTags, GROUP_TAG } from '../src/io/cdxml';
 import { macPrintInfo, paperOf } from '../src/io/cdxml-print';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { svgWithDrawing } from '../src/io/picture-drawing';
-import { readWebClipboard, forgetCopy } from '../src/io/clipboard';
+import { svgWithDrawing, drawingInSvg, drawingInPdf } from '../src/io/picture-drawing';
+import { readWebClipboard, forgetCopy, looksLikeCdxml } from '../src/io/clipboard';
 import { Doc } from '../src/model';
 import { fillRings } from '../src/chem/ring-fill';
 import { readPasteEvent } from '../src/io/clipboard';
@@ -89,5 +89,23 @@ describe('a molfile with a tab in it, pasted', () => {
     const mol = 'methanol\n  test\nmade\twith a tab\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\nM  END\n';
     const e = { clipboardData: { getData: (t: string) => (t === 'text/plain' ? mol : ''), files: [], types: ['text/plain'] } } as unknown as ClipboardEvent;
     expect((await readPasteEvent(e)).kind).not.toBe('table');
+  });
+});
+
+describe('a ChemDraw file with a comment before its content', () => {
+  const text = '<?xml version="1.0" encoding="UTF-8" ?><!-- made elsewhere --><!DOCTYPE CDXML SYSTEM "x.dtd"><CDXML><page id="1"/></CDXML>';
+  it('is still told as CDXML, and comes back from a picture that keeps it', () => {
+    expect(looksLikeCdxml(text)).toBe(true);
+    expect(drawingInSvg(svgWithDrawing('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', text))).toBe(text);
+  });
+});
+
+describe('a PDF saved again with its attached drawing replaced', () => {
+  it('gives the newer drawing, the one appended after the old one', () => {
+    const older = cdxml('<t id="2"><s>old</s></t>'), newer = cdxml('<t id="2"><s>new</s></t>');
+    const obj = (n: number, body: string) => `${n} 0 obj\n<< /Type /EmbeddedFile /Length ${body.length} >>\nstream\n${body}\nendstream\nendobj\n`;
+    // an incremental save appends the changed objects, and a new trailer, after the original file
+    const pdf = new TextEncoder().encode(`%PDF-1.7\n${obj(1, older)}trailer\n<< >>\n%%EOF\n${obj(2, newer)}trailer\n<< >>\n%%EOF\n`);
+    expect(drawingInPdf(pdf)).toBe(newer);
   });
 });
