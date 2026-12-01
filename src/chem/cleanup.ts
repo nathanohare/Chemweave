@@ -69,6 +69,8 @@ export function cleanUpMoves(doc: Doc, structures: Iterable<Set<number>>): [numb
 export interface CleanUpWay {
   moves: [number, Vec][];
   displays: [number, BondDisplay][];
+  /** Ring-fusion H-Dots and H-Dashes turned over to keep their atoms' configuration (the layout mirrors them). */
+  hDots?: [number, 'dot' | 'dash'][];
   /** Left as drawn because every tidy layout turned a double bond in a large ring the other way round. */
   held?: boolean;
 }
@@ -93,6 +95,8 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
     const at = stereoAnchor(doc, b);
     if (at !== null) stereo.add(at);
   }
+  // (an H-Dot or H-Dash shows its atom's configuration too)
+  for (const id of ids) if (doc.atoms.get(id)!.hDot) stereo.add(id);
   const atoms = ids.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y, keepOrder: stereo.has(id), labelled: a.z !== 6 || !!a.label }; });
   // the bond length the structure is drawn at (structures drawn smaller or larger keep their size)
   const L = bondLength(doc, doc.atoms.get(ids[0]));
@@ -102,13 +106,14 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   const hold = haptoHold(doc, ids, index, bonds);
   for (const out of cleanUpVariants(atoms, bonds, L, starts)) {
     hold(out);
-    const kept = keepStereo(doc, ids, atoms, out);
+    const hDots: [number, 'dot' | 'dash'][] = [];
+    const kept = keepStereo(doc, ids, atoms, out, hDots);
     // a layout that turns a double bond in a large ring (8 atoms or more, as in (E)-cyclooctene)
     // the other way round can't be put right by moving atoms: it is not offered
     if (!kept) { held = true; continue; }
     const moves: [number, Vec][] = [];
     out.forEach((p, i) => { if (dist(p, atoms[i]) > 1e-3) moves.push([ids[i], p]); });
-    ways.push({ moves, displays: kept });
+    ways.push({ moves, displays: kept, ...(hDots.length ? { hDots } : {}) });
   }
   // none keeps the molecule: the structure stays as drawn
   return ways.length ? ways : [{ moves: [], displays: [], ...(held ? { held } : {}) }];
@@ -264,9 +269,10 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   const shaped = shapes && shapedRingIn(doc, f);
   const depth = new Map<number, number | undefined>();
   for (const id of f) { const z = doc.atoms.get(id)!.depth; if (z !== undefined) depth.set(id, shaped ? undefined : z); }
-  const hDot = new Map<number, 'dot' | 'dash'>();
-  for (const id of f) { const h = doc.atoms.get(id)!.hDot; if (h) hDot.set(id, h); }
+  const hDot0 = new Map<number, 'dot' | 'dash'>();
+  for (const id of f) { const h = doc.atoms.get(id)!.hDot; if (h) hDot0.set(id, h); }
   const opts: CleanUpOption[] = ways.map((w, i) => {
+    const hDot = new Map([...hDot0, ...(w.hDots ?? [])]);
     const pos = new Map(base);
     for (const [id, p] of w.moves) pos.set(id, p);
     const displays = new Map(bonds.map((b) => [b.id, shaped && wavyFromShape(b) ? 'solid' as BondDisplay : b.display]));
@@ -343,7 +349,7 @@ function sameLook(a: { kind: string; p: Vec }[], b: { kind: string; p: Vec }[], 
  * bonds whose wedges turn over, or null when a double bond in a ring of eight or more atoms (which
  * can be cis or trans) would turn the other way round.
  */
-function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [number, BondDisplay][] | null {
+function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = []): [number, BondDisplay][] | null {
   const index = new Map(ids.map((id, i) => [id, i]));
   const nbr = ids.map((id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined));
   const sideOf = (from: number, to: number) => {
@@ -413,6 +419,21 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [numb
     if (!was || !now || was === now) continue;
     // (every bond counted for its handedness is turned, a ring's plain bold or hashed one too)
     for (const b of wedges) out.push([b.id, turnedDisplay(b.display)]);
+  }
+  // a ring-fusion H-Dot or H-Dash: its hydrogen stands straight out of the page, so the atom's
+  // handedness is the way round its three neighbours go; a layout that turns that round (a mirror
+  // image) turns the mark over (dot for dash) to keep the configuration
+  for (const id of ids) {
+    const h = doc.atoms.get(id)!.hDot;
+    const c = index.get(id)!;
+    if (!h || nbr[c].length !== 3) continue;
+    const round = (pos: Vec[]) => {
+      const [p, q, r] = [...nbr[c]].sort((x, y) => ids[x] - ids[y]).map((j) => sub(pos[j], pos[c]));
+      const a = cross(p, q) + cross(q, r) + cross(r, p);
+      return Math.abs(a) < 1e-6 ? 0 : Math.sign(a);
+    };
+    const was = round(before), now = round(after);
+    if (was && now && was !== now) hDots.push([id, turnedHDot(h)]);
   }
   return out;
 }

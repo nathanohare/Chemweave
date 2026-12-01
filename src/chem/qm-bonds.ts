@@ -117,16 +117,18 @@ function guessOrders(atoms: QmAtom[], bonds: QmBond[], nb: number[][]): void {
 }
 
 /**
- * Hydrogens bonded to atom k (by the bonds given) that its label counts: not one that also takes
- * part in a partial bond (a proton on the move), which the drawing shows as an atom of its own
- * (skeletonMolfile) with its bond to k, so it isn't drawn twice.
+ * Hydrogens bonded to atom k (by the bonds given) that its label counts: not one drawn as an atom
+ * of its own with its bond to k (`drawn`; by default one that takes part in a partial bond, a
+ * proton on the move, as skeletonMolfile draws them), so it isn't drawn twice. A hydrogen left out
+ * of the drawing is counted in the label, so it isn't lost either.
  */
-export function hydrogensOn(atoms: QmAtom[], bonds: QmBond[], k: number): number {
+export function hydrogensOn(atoms: QmAtom[], bonds: QmBond[], k: number, drawn?: (i: number) => boolean): number {
   const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
+  const isDrawn = drawn ?? ((i: number) => moving.has(i));
   return bonds.filter((b) => {
     if (b.partial || (b.i !== k && b.j !== k)) return false;
     const h = b.i === k ? b.j : b.i;
-    return atoms[h].el === 'H' && !moving.has(h);
+    return atoms[h].el === 'H' && !isDrawn(h);
   }).length;
 }
 

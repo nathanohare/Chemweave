@@ -484,7 +484,7 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
   // (deuterium and tritium by their own symbols, D and T)
   const dt = z === 1 && (isotope === 2 || isotope === 3);
   const sym = dt ? (isotope === 2 ? 'D' : 'T') : SYMBOLS[z] ?? '?';
-  // any other mass number is written raised before the symbol (IUPAC Red Book IR-3.3: ¹³C, ¹⁸O)
+  // any other mass number is written raised before the symbol (IUPAC Red Book, 2005: ¹³C, ¹⁸O)
   return { tokens: [{ kind: 'el', text: sym, count: 1, charge: '' }], hCount: h, charge: shown, ...(isotope > 0 && !dt ? { isotope } : {}) };
 }
 

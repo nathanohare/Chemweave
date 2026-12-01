@@ -1,24 +1,37 @@
 // The dots of a radical that no symbol on the drawing shows. A radical read from a molfile, SMILES,
 // CML or a ChemDraw file without its dot has nothing drawn for it, so the renderer draws its dots
-// itself: one for a doublet, a pair for a carbene (singlet or triplet), on the open side of the
-// atom, past its label. A dot, radical-ion sign or lone pair drawn by hand (or read from the file)
-// beside the atom shows it instead, so the dots aren't drawn twice: drawing a dot by hand moves the
-// radical's dot where the person wants it.
+// itself, on the open side of the atom, past its label: one for a doublet radical; for a carbene,
+// a singlet's two paired electrons as a lone pair (two dots side by side, as a LonePair symbol is
+// drawn) and a triplet's two unpaired electrons as two separate dots, each on an open side (the
+// singlet carbene has its two nonbonding electrons paired in one orbital, the triplet one in each
+// of two: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., on carbenes). A radical dot or
+// radical-ion sign drawn by hand (or read from the file) beside the atom shows it instead, so the
+// dots aren't drawn twice: drawing a dot by hand puts the radical's dot where the person wants it.
+// A lone pair drawn by hand stands in only for a singlet carbene's pair: a doublet radical with
+// its lone pairs drawn (TEMPO's O) still gets its dot.
 
 import type { Atom, Doc, Shape } from '../model';
 import type { Rect, Vec } from '../geom';
 import { openDirection } from '../chem/orbitals';
 
-/** Symbols that show an atom's unpaired or nonbonding electrons. */
-const SHOWS_RADICAL = new Set(['Electron', 'RadicalCation', 'RadicalAnion', 'LonePair']);
+/** Symbols that show an atom's unpaired electrons. */
+const SHOWS_RADICAL = new Set(['Electron', 'RadicalCation', 'RadicalAnion']);
 
-/** The symbols beside an atom that show its radical: stuck to it, or (stuck to none) within most of a bond length. */
+/**
+ * The symbols that show an atom's radical: stuck to it, or (stuck to none) within most of a bond
+ * length and nearer it than any other atom, so a neighbour's dot doesn't hide this atom's. A lone
+ * pair counts only for a singlet carbene.
+ */
 export function radicalSigns(doc: Doc, a: Atom): Shape[] {
   const L = doc.style.bondLength;
   const out: Shape[] = [];
   for (const s of doc.shapes.values()) {
-    if (s.kind !== 'symbol' || !SHOWS_RADICAL.has(s.symbol ?? '')) continue;
-    if (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : Math.hypot((s.x1 + s.x2) / 2 - a.x, (s.y1 + s.y2) / 2 - a.y) < 0.8 * L) out.push(s);
+    if (s.kind !== 'symbol' || !(SHOWS_RADICAL.has(s.symbol ?? '') || (a.radical === 'singlet' && s.symbol === 'LonePair'))) continue;
+    if (s.pin) { if (s.pin.on === 'atom' && s.pin.ref[0] === a.id) out.push(s); continue; }
+    const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+    const mine = Math.hypot(c.x - a.x, c.y - a.y);
+    if (mine >= 0.8 * L) continue;
+    if (!doc.atomsNear(c, mine).some((o) => o.id !== a.id && Math.hypot(c.x - o.x, c.y - o.y) < mine)) out.push(s);
   }
   return out;
 }
@@ -40,14 +53,23 @@ export function radicalDotSpots(doc: Doc, a: Atom, boxes: readonly Rect[], size:
   const half = 0.4 * size;
   if (x2 > half * 1.5) dirs.push({ x: 1, y: 0 });
   if (x1 < -half * 1.5) dirs.push({ x: -1, y: 0 });
-  const d = openDirection(dirs);
-  // out past the label's edge along d (or past a bare atom's point), with a gap
+  // out past the label's edge along a way out (or past a bare atom's point), with a gap
   const exit = (lo: number, hi: number, v: number) => (v > 1e-9 ? hi / v : v < -1e-9 ? lo / v : Infinity);
-  const t = boxes.length ? Math.max(0, Math.min(exit(x1, x2, d.x), exit(y1, y2, d.y))) : 0;
-  const r = t + 0.25 * size + RADICAL_DOT;
-  const c = { x: a.x + d.x * r, y: a.y + d.y * r };
+  const spot = (d: Vec): Vec => {
+    const t = boxes.length ? Math.max(0, Math.min(exit(x1, x2, d.x), exit(y1, y2, d.y))) : 0;
+    const r = t + 0.25 * size + RADICAL_DOT;
+    return { x: a.x + d.x * r, y: a.y + d.y * r };
+  };
+  const d = openDirection(dirs);
+  const c = spot(d);
   if (a.radical === 'doublet') return [c];
-  // a carbene's two electrons side by side, across the way out
-  const g = 1.6 * RADICAL_DOT * (a.s ?? 1);
+  if (a.radical === 'triplet') {
+    // two unpaired electrons: a dot on each of the two most open sides
+    const e = openDirection([...dirs, d]);
+    return [c, spot(e)];
+  }
+  // a singlet's lone pair: two dots side by side across the way out, as close as a LonePair's
+  // (its dots, 2/9 of their distance across, are as big as a radical's dot here)
+  const g = (RADICAL_DOT * 9) / 4;
   return [{ x: c.x - d.y * g, y: c.y + d.x * g }, { x: c.x + d.y * g, y: c.y - d.x * g }];
 }

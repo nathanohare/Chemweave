@@ -6694,20 +6694,28 @@ export class Editor {
     if (!same) addNicknames({ [label]: g.smiles });
     const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));
     doc.edit('Contract Label', () => {
+      // the signs the group's other atoms had (the ⊖ of a nitro group's O⁻, a radical's dot) go
+      // with them: stuck to one, or nearest one of them (not a neighbour outside the group)
+      const SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus', 'RadicalCation', 'RadicalAnion', 'Electron', 'LonePair'];
+      const gone = new Set<number>();
+      for (const id of ids) { const a = doc.atoms.get(id); if (a) for (const s of ownSymbols(doc, a, SIGNS)) gone.add(s.id); }
+      for (const id of gone) doc.removeShape(id);
       for (const id of ids) doc.removeAtom(id);
       // the group's SMILES holds the first atom's charge and isotope already, so the atom keeps
-      // neither (nor a sign showing the charge, an H-Dot or a stereo mark, which a label has no
-      // use for); expanding it again would count the charge twice (a charge-separated NO2 as NO2+).
+      // neither (nor a sign showing the charge, an H-Dot, a stereo mark or label marks, which the
+      // new label has no use for); expanding it again would count the charge twice (a charge-separated NO2 as NO2+).
       // A radical isn't in the SMILES, so it stays on the atom, with its dots.
       const start = doc.atoms.get(g.start);
       if (start) {
-        for (const s of circledChargesOf(doc, start)) doc.removeShape(s.id);
+        // (its own signs only: one nearer the neighbour outside the group is the neighbour's)
+        for (const s of ownSymbols(doc, start, ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'])) doc.removeShape(s.id);
         // (a radical cation's •+ gives way to a plain radical dot where it was)
-        for (const s of radicalIonsOf(doc, start)) {
+        for (const s of ownSymbols(doc, start, ['RadicalCation', 'RadicalAnion'])) {
           doc.removeShape(s.id);
           doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: s.x1, y1: s.y1, x2: s.x1, y2: s.y1, ...(s.color ? { color: s.color } : {}), ...(s.pin ? { pin: makePin(doc, 'atom', [g.start], { x: s.x1, y: s.y1 }) ?? undefined } : {}) });
         }
-        doc.updateAtom(g.start, { charge: 0, hideCharge: undefined, isotope: 0, hDot: undefined, enhStereo: undefined });
+        // (and the old label's marks, its characters' look, which belong to other text)
+        doc.updateAtom(g.start, { charge: 0, hideCharge: undefined, isotope: 0, hDot: undefined, enhStereo: undefined, labelMarks: undefined });
       }
       this.applyLabel(g.start, label);
       doc.updateAtom(g.start, { group: g.smiles });
@@ -7746,8 +7754,9 @@ export class Editor {
 
   /**
    * Set an atom's label from typed text: plain elements become automatic labels (OH ↔ HO). A
-   * symbol that also names a group (Ac acetyl, Pr propyl, Ts tosyl) is that group when typed;
-   * `asElement` (the periodic table's pick) makes it the element (actinium) instead.
+   * symbol that is also one of the program's group nicknames (Ac acetyl, Pr propyl, Np naphthyl,
+   * Ts tosyl) is that group when typed on an atom with one bond at most; `asElement` (the periodic
+   * table's pick) makes it the element (actinium) instead.
    */
   applyLabel(id: number, text: string, asElement = false): void {
     const doc = this.doc;
@@ -7759,7 +7768,15 @@ export class Editor {
     if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length && !radicalIonsOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
     if (!t) { doc.updateAtom(id, { label: null, z: 6, fileLabel: false }); return; }
     const z = elementNumber(t);
-    if (z !== undefined && t !== 'D' && t !== 'T' && (asElement || !GROUP_LIKE.has(t))) { doc.updateAtom(id, { label: null, z, fileLabel: false }); return; }
+    // (a group only where it is one of the program's own nicknames, and on an atom with one bond
+    // at most: Pr or Np at a metal's place, with several bonds or a dative one, stays the element;
+    // Am, Bk, Cm, Es, No and Pm have no group of their own and are always the element)
+    // (an atom that is that element already stays it: its label box closed with only the look of
+    // its letters changed, say)
+    const own = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)).filter((b) => !!b);
+    const already = !!was && !was.label && SYMBOLS[was.z] === t;
+    const asGroup = !asElement && !already && typedGroup(t) && own.length <= 1 && !own.some((b) => b!.display === 'dative');
+    if (z !== undefined && t !== 'D' && t !== 'T' && !asGroup) { doc.updateAtom(id, { label: null, z, fileLabel: false }); return; }
     // "OH", "NH2", "HO", "H2N", "CH3": element with its normal hydrogens → automatic label
     const toks = tokenize(t);
     const els = toks.filter((k) => k.kind === 'el');
@@ -7767,7 +7784,7 @@ export class Editor {
       const hTok = toks.find((k) => k.text === 'H');
       const heavy = toks.find((k) => k.text !== 'H');
       // (one heavy atom only: C2H3 and O2H are labels of their own, not a C or an O)
-      if (hTok && heavy && heavy.count === 1 && !heavy.explicit) {
+      if (hTok && heavy && heavy.count === 1) {
         const hz = elementNumber(heavy.text)!;
         const bos = doc.valenceSum(id);
         const a = doc.atoms.get(id)!;
@@ -7779,7 +7796,7 @@ export class Editor {
     }
     const head = toks[0];
     // (a group-like symbol alone is a group on a carbon, as a Newman projection writes it)
-    const hz = head && head.kind === 'el' && !GROUP_LIKE.has(t) ? elementNumber(head.text) ?? 6 : 6;
+    const hz = head && head.kind === 'el' && !asGroup ? elementNumber(head.text) ?? 6 : 6;
     doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined });
   }
 
@@ -8458,7 +8475,8 @@ export class Editor {
     // one element with or without hydrogens (N, NH2, H2O) is shown and read just as written
     // until it is bonded (Doc.addBond), not with the hydrogens worked out (NH3, OH2)
     const el = ELEMENT_WITH_H.exec(text)?.[1];
-    const z = el && el !== 'D' && el !== 'T' ? elementNumber(el) : undefined;
+    // (Ac, Pr, Np and Ts written alone are the groups, as typed on an atom: applyLabel)
+    const z = el && el !== 'D' && el !== 'T' && !typedGroup(text) ? elementNumber(el) : undefined;
     let id = 0;
     doc.edit('Text to Atom', () => {
       doc.removeCaption(caption);
@@ -10177,8 +10195,9 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   doc.removeShape(id);
   if (s?.kind === 'symbol' && s.symbol === 'Electron') {
     // A radical's dot: the radical goes with it once no other dot or radical-ion symbol shows one,
-    // as the radical isn't drawn any other way. (Whether the dot or something else made the atom
-    // a radical isn't kept; a radical with nothing showing it would change its hydrogens unseen.)
+    // as deleting the dot says the atom isn't a radical (left a radical, it would get a dot drawn
+    // for it again: render/radical-dots.ts). (Whether the dot or something else made the atom a
+    // radical isn't kept.)
     const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
@@ -10206,6 +10225,20 @@ function symbolsBeside(doc: Doc, a: Atom, kinds: string[]): Shape[] {
     && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L));
 }
 
+/**
+ * Symbols of a kind that are an atom's own: stuck to it, or (stuck to none) within most of a bond
+ * length of it and nearer it than any other atom, so a sign beside a neighbour isn't taken for it.
+ */
+export function ownSymbols(doc: Doc, a: Atom, kinds: string[]): Shape[] {
+  const L = doc.style.bondLength;
+  return symbolsBeside(doc, a, kinds).filter((s) => {
+    if (s.pin) return true;
+    const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+    const mine = dist(c, a);
+    return ![...doc.atomsNear(c, 0.8 * L)].some((o) => o.id !== a.id && dist(c, o) < mine);
+  });
+}
+
 /** The radical cation and anion symbols beside an atom. */
 function radicalIonsOf(doc: Doc, a: Atom): Shape[] {
   return symbolsBeside(doc, a, ['RadicalCation', 'RadicalAnion']);
@@ -10214,6 +10247,16 @@ function radicalIonsOf(doc: Doc, a: Atom): Shape[] {
 /** The radical dots beside an atom. */
 function radicalDotsOf(doc: Doc, a: Atom): Shape[] {
   return symbolsBeside(doc, a, ['Electron']);
+}
+
+/**
+ * Is typed label text a group rather than the element of the same symbol: a symbol that is also
+ * one of the program's own group nicknames (Ac acetyl, Pr propyl, Np naphthyl, Ts tosyl). Am, Bk,
+ * Cm, Es, No and Pm have no such group, so are the elements.
+ */
+export function typedGroup(text: string): boolean {
+  const t = text.trim();
+  return GROUP_LIKE.has(t) && isBuiltInNickname(t);
 }
 
 /** The charge signs (⊕, ⊖, or + and − moved off a label) beside an atom: within most of a bond length of it. */
