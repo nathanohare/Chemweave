@@ -78,6 +78,64 @@ describe('Joback enthalpies', () => {
   });
 });
 
+describe('ESOL solubility past its range', () => {
+  it('leaves out a solubility beyond any real one, and the Henry constant with it', async () => {
+    const { esolLogS } = await import('../src/chem/analysis');
+    const { panelProps } = await import('../src/chem/props');
+    // a C33 polyol: the linear equation gives logS about +9 (10^9 mol/L), while pure water is
+    // 55 mol/L (logS 1.74)
+    const m = RDKit.get_mol('OC' + 'C(O)'.repeat(31) + 'CO');
+    const p = panelProps(RDKit, m);
+    m.delete();
+    expect(p.logS).toBeNull();
+    // the Henry constant goes with it, even where a vapor pressure is estimated (a C7 polyamine)
+    const pa = RDKit.get_mol('NC' + 'C(N)'.repeat(5) + 'CN');
+    const q7 = panelProps(RDKit, pa);
+    pa.delete();
+    expect(q7.vp).not.toBeNull();
+    expect(q7.logS).toBeNull();
+    expect(q7.henry).toBeNull();
+    // and the sheet's LOGS gives #N/A
+    const { molProps } = await import('../src/chem/props');
+    const { propertyValue } = await import('../src/sheet/properties');
+    const { CellError } = await import('../src/sheet/values');
+    const mp = molProps(RDKit, 'OC' + 'C(O)'.repeat(31) + 'CO');
+    expect('error' in mp).toBe(false);
+    expect(propertyValue('LOGS', mp as never)).toBeInstanceOf(CellError);
+    // ordinary very soluble compounds keep an estimate: glycerol (miscible) and glucose (909 g/L)
+    // (CRC Handbook of Chemistry and Physics, Physical Constants of Organic Compounds)
+    for (const smi of ['OCC(O)CO', 'OC[C@H]1O[C@H](O)[C@H](O)[C@@H](O)[C@@H]1O']) {
+      const q = RDKit.get_mol(smi);
+      expect(panelProps(RDKit, q).logS).not.toBeNull();
+      q.delete();
+    }
+    // the equation itself is unchanged below the limit (benzene: Delaney 2004's own form), and the
+    // limit is the molarity of water, 1000 / 18.015 = 55.5 mol/L
+    expect(esolLogS(1.6866, 78.114, 0, 1)).toBeCloseTo(0.16 - 0.63 * 1.6866 - 0.0062 * 78.114 - 0.74, 6);
+    const at = (s: number) => esolLogS((0.16 - s) / 0.63, 0, 0, 0);
+    expect(at(1.74)).toBeCloseTo(1.74, 6);
+    expect(at(1.75)).toBeNull();
+  });
+  it('writes a mass solubility past 1000 mg/mL as "> 1000 mg/mL"', async () => {
+    const { solubility } = await import('../src/ui/analysis-panel');
+    // 10 mol/L of a 342 g/mol sugar would be 3420 mg/mL: more solute than water in the solution
+    expect(solubility(1, 342)).toBe('> 1000 mg/mL');
+    expect(solubility(Math.log10(5), 100)).toBe('500 mg/mL');
+  });
+  it('shows a dash in the Analysis panel instead of the absurd value', async () => {
+    const { analysisHtml } = await import('../src/ui/analysis-panel');
+    const { panelProps } = await import('../src/chem/props');
+    const smi = 'OC' + 'C(O)'.repeat(31) + 'CO';
+    const m = RDKit.get_mol(smi);
+    const p = panelProps(RDKit, m);
+    m.delete();
+    const html = analysisHtml({ formula: 'C33H68O33', exact: 1016.38, mw: 1017.0, charge: 0, smiles: smi, props: p }, 0, '[M+H]+', {});
+    const row = html.slice(html.indexOf('logS (est.)'), html.indexOf('</tr>', html.indexOf('logS (est.)')));
+    expect(row).toContain('—');
+    expect(row).not.toMatch(/mg\/mL/);
+  });
+});
+
 describe('Joback messages', () => {
   it('names ammonia, not a ring N, when an N has no group', () => {
     expect(joback(jsonOf('N')).missing).toMatch(/ammonia/);
