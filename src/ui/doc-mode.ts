@@ -220,7 +220,7 @@ const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Commands that, in a text box, work on its text (others leave the box first). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|box-|find$|replace$|wrap-|para-tabs$)/;
+const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on

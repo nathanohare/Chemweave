@@ -9,6 +9,7 @@ import { strFromU8, strToU8, zipSync } from 'fflate';
 import * as rt from '../richtext';
 import { decideEverywhere } from '../document/revisions';
 import { CROP_PICTURE_NOTE, croppedPart, cuts } from './rtf';
+import { fromDataUrl } from '../render/images';
 import type { Contents, Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/document';
@@ -471,6 +472,9 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 
 // ---------------------------------------------------------------- writing
 
+/** Said when a picture whose data can't be read is left out of a saved OpenDocument file. */
+export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left out.';
+
 export interface OdtDeps {
   /** A drawing's picture: PNG bytes and its size in points. */
   picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
@@ -572,13 +576,12 @@ class OdtWriter {
       return `<text:note text:id="ftn${r.obj}" text:note-class="${o.end ? 'endnote' : 'footnote'}"><text:note-citation/><text:note-body>${body}</text:note-body></text:note>`;
     }
     if (o.kind === 'picture') {
-      const m = /^data:image\/(png|jpeg|jpg|gif|svg\+xml);base64,(.*)$/i.exec(o.src);
-      if (!m) { this.deps.warn?.('Some pictures could not be read and were left out.'); return ''; }
-      // (damaged picture data is left out, said so, rather than stopping the save)
-      let bin: string;
-      try { bin = atob(m[2]); } catch { this.deps.warn?.('Some pictures could not be read and were left out.'); return ''; }
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      // base64 or not, with or without parameters such as ;charset=utf-8 (a failed PDF page's stand-in has both)
+      let got: { mime: string; bytes: Uint8Array };
+      try { got = fromDataUrl(o.src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
+      const m = /^image\/(png|jpeg|jpg|gif|svg\+xml)$/i.exec(got.mime);
+      if (!m) { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
+      const bytes = got.bytes;
       // cropped: only the part shown goes in the file (fo:clip would keep the rest in it, to be uncropped by anyone)
       if (cuts(o.crop)) {
         const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps);

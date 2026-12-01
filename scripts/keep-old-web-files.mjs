@@ -19,7 +19,8 @@
 
 import { readdirSync, statSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
 
 export const LIST = 'kept-files.json';
 export const KEEP_DAYS = 7;
@@ -137,4 +138,4 @@ async function main() {
   console.log(`Kept ${done} files of earlier versions (${(bytes / 1048576).toFixed(1)} MB); ${missing.size} could not be fetched. Listed ${final.length} files.`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (isMain(import.meta.url)) await main();

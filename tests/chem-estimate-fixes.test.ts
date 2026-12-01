@@ -41,18 +41,122 @@ describe('Joback groups for formic acid and formates', () => {
   });
 });
 
+describe('Joback critical point for very large molecules', () => {
+  it('gives no critical temperature past the equation\'s pole', () => {
+    // Tc = Tb / (0.584 + 0.965 S - S^2) (Joback and Reid, Chem. Eng. Commun. 1987, 57, 233): the
+    // denominator is 0 at S = 1.386; a C120 alkane (S = 2.26) is past it
+    const big = joback(jsonOf('C'.repeat(120)));
+    expect(big.tb).not.toBeNull();
+    expect(big.tc).toBeNull();
+    // and past the bracket's peak (S = 0.4825), where Tc/Tb would grow without bound: C40 (S =
+    // 0.75) gets none, C20 (S = 0.37) keeps one
+    expect(joback(jsonOf('C'.repeat(40))).tc).toBeNull();
+    expect(joback(jsonOf('C'.repeat(20))).tc).not.toBeNull();
+  });
+  it('gives no critical pressure where its bracket nears zero', () => {
+    // Pc = (0.113 + 0.0032 nA - S)^-2: decahydroxybiphenyl's bracket is close to 0 (Pc about
+    // 2100 bar, far above any real organic compound; water is 221 bar, CRC Handbook)
+    expect(joback(jsonOf('Oc1c(O)c(O)c(-c2c(O)c(O)c(O)c(O)c2O)c(O)c1O')).pc).toBeNull();
+    // benzene keeps it: measured 48.9 bar (CRC Handbook)
+    expect(Math.abs(joback(jsonOf('c1ccccc1')).pc! - 48.9)).toBeLessThan(4);
+    // an ordinary molecule keeps it: benzene, measured Tc 562 K (CRC Handbook)
+    expect(Math.abs(joback(jsonOf('c1ccccc1')).tc! - 562)).toBeLessThan(20);
+  });
+});
+
+describe('Joback enthalpies', () => {
+  it('leaves out a heat of vaporization or fusion that would come out zero or negative', () => {
+    // perfluoro-C30: each CF2 adds a little less than nothing to the sum, so it goes negative
+    const pf = joback(jsonOf('F' + 'C(F)(F)'.repeat(30) + 'F'));
+    expect(pf.hvap).toBeNull();
+    // ethylene: the sum of ΔHfus is negative
+    expect(joback(jsonOf('C=C')).hfus).toBeNull();
+    // ethanol keeps both
+    const e = joback(jsonOf('CCO'));
+    expect(e.hvap).toBeGreaterThan(0);
+    expect(e.hfus).toBeGreaterThan(0);
+  });
+});
+
+describe('ESOL solubility past its range', () => {
+  it('leaves out a solubility beyond any real one, and the Henry constant with it', async () => {
+    const { esolLogS } = await import('../src/chem/analysis');
+    const { panelProps } = await import('../src/chem/props');
+    // a C33 polyol: the linear equation gives logS about +9 (10^9 mol/L), while pure water is
+    // 55 mol/L (logS 1.74)
+    const m = RDKit.get_mol('OC' + 'C(O)'.repeat(31) + 'CO');
+    const p = panelProps(RDKit, m);
+    m.delete();
+    expect(p.logS).toBeNull();
+    // the Henry constant goes with it, even where a vapor pressure is estimated (a C7 polyamine)
+    const pa = RDKit.get_mol('NC' + 'C(N)'.repeat(5) + 'CN');
+    const q7 = panelProps(RDKit, pa);
+    pa.delete();
+    expect(q7.vp).not.toBeNull();
+    expect(q7.logS).toBeNull();
+    expect(q7.henry).toBeNull();
+    // and the sheet's LOGS gives #N/A
+    const { molProps } = await import('../src/chem/props');
+    const { propertyValue } = await import('../src/sheet/properties');
+    const { CellError } = await import('../src/sheet/values');
+    const mp = molProps(RDKit, 'OC' + 'C(O)'.repeat(31) + 'CO');
+    expect('error' in mp).toBe(false);
+    expect(propertyValue('LOGS', mp as never)).toBeInstanceOf(CellError);
+    // ordinary very soluble compounds keep an estimate: glycerol (miscible) and glucose (909 g/L)
+    // (CRC Handbook of Chemistry and Physics, Physical Constants of Organic Compounds)
+    for (const smi of ['OCC(O)CO', 'OC[C@H]1O[C@H](O)[C@H](O)[C@@H](O)[C@@H]1O']) {
+      const q = RDKit.get_mol(smi);
+      expect(panelProps(RDKit, q).logS).not.toBeNull();
+      q.delete();
+    }
+    // the equation itself is unchanged below the limit (benzene: Delaney 2004's own form), and the
+    // limit is the molarity of water, 1000 / 18.015 = 55.5 mol/L
+    expect(esolLogS(1.6866, 78.114, 0, 1)).toBeCloseTo(0.16 - 0.63 * 1.6866 - 0.0062 * 78.114 - 0.74, 6);
+    const at = (s: number) => esolLogS((0.16 - s) / 0.63, 0, 0, 0);
+    expect(at(1.74)).toBeCloseTo(1.74, 6);
+    expect(at(1.75)).toBeNull();
+  });
+  it('writes a mass solubility past 1000 mg/mL as "> 1000 mg/mL"', async () => {
+    const { solubility } = await import('../src/ui/analysis-panel');
+    // 10 mol/L of a 342 g/mol sugar would be 3420 mg/mL: more solute than water in the solution
+    expect(solubility(1, 342)).toBe('> 1000 mg/mL');
+    expect(solubility(Math.log10(5), 100)).toBe('500 mg/mL');
+  });
+  it('shows a dash in the Analysis panel instead of the absurd value', async () => {
+    const { analysisHtml } = await import('../src/ui/analysis-panel');
+    const { panelProps } = await import('../src/chem/props');
+    const smi = 'OC' + 'C(O)'.repeat(31) + 'CO';
+    const m = RDKit.get_mol(smi);
+    const p = panelProps(RDKit, m);
+    m.delete();
+    const html = analysisHtml({ formula: 'C33H68O33', exact: 1016.38, mw: 1017.0, charge: 0, smiles: smi, props: p }, 0, '[M+H]+', {});
+    const row = html.slice(html.indexOf('logS (est.)'), html.indexOf('</tr>', html.indexOf('logS (est.)')));
+    expect(row).toContain('—');
+    expect(row).not.toMatch(/mg\/mL/);
+  });
+});
+
+describe('Joback messages', () => {
+  it('names ammonia, not a ring N, when an N has no group', () => {
+    expect(joback(jsonOf('N')).missing).toMatch(/ammonia/);
+    expect(joback(jsonOf('CN1CCCCC1')).missing).toMatch(/ring N with three bonds/);
+  });
+});
+
 describe('vapor pressure outside the method\'s range', () => {
   it('gives no estimate once T is below the constant c2 (Tb above about 1664 K at 25 °C)', () => {
     // c2 = -18 + 0.19 Tb (Lyman, Handbook of Chemical Property Estimation Methods, ch. 14): at
     // 298.15 K, T - c2 reaches zero at Tb = 316.15 / 0.19 = 1664 K and changes sign beyond
     expect(vapourPressure(1700)).toBeNull();
     expect(vapourPressure(2500, 1.3, 600)).toBeNull();
-    // just below the limit the pressure underflows to 0: no estimate rather than "0 Pa"
+    // just below the limit the pressure falls under 1e-30 Pa or underflows to 0: no estimate
+    // rather than "0 Pa" or "1e-300 Pa"
     expect(vapourPressure(1600)).toBeNull();
-    const high = vapourPressure(1400);
+    expect(vapourPressure(1400)).toBeNull();
+    const high = vapourPressure(800);
     expect(high).not.toBeNull();
-    expect(high!).toBeGreaterThan(0);
-    expect(high!).toBeLessThan(1e-6);
+    expect(high!).toBeGreaterThan(1e-30);
+    expect(high!).toBeLessThan(1e-3);
     // ordinary boiling points are unchanged: benzene 80.1 °C, about 12.7 kPa at 25 °C (CRC Handbook)
     expect(Math.abs(vapourPressure(353.2, 1)! / 1000 - 12.7)).toBeLessThan(1);
   });
@@ -91,17 +195,21 @@ describe('vicinal H-F coupling through CF2 and CF3', () => {
   it('CF3-CH3 and CF2-CH3', () => {
     // CH3CF3
     const tfa: JGraph = { atoms: [A('C', 3), A('C', 0), A('F', 0), A('F', 0), A('F', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 1, v: 3, o: 1 }, { u: 1, v: 4, o: 1 }] };
+    expect(hf(tfa, 0).length).toBe(3);
     for (const j of hf(tfa, 0)) expect(j).toBeCloseTo(12.8, 0);
     // CH3CF2CH3
     const dfp: JGraph = { atoms: [A('C', 3), A('C', 0), A('C', 3), A('F', 0), A('F', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 1, v: 3, o: 1 }, { u: 1, v: 4, o: 1 }] };
+    expect(hf(dfp, 0).length).toBe(2);
     for (const j of hf(dfp, 0)) { expect(j).toBeGreaterThanOrEqual(15); expect(j).toBeLessThanOrEqual(17.8); }
   });
   it('keeps the old small value through atoms other than carbon and to N-H or O-H', () => {
     // CH3-SiF2-CH3 and CF3-NH-CH3: the cited values are for H-C-C-F only
     const si: JGraph = { atoms: [A('C', 3), A('Si', 0), A('C', 3), A('F', 0), A('F', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 1, v: 3, o: 1 }, { u: 1, v: 4, o: 1 }] };
+    expect(hf(si, 0).length).toBe(2);
     for (const j of hf(si, 0)) expect(j).toBeLessThan(1.7);
     const nh: JGraph = { atoms: [A('C', 0), A('F', 0), A('F', 0), A('F', 0), A('N', 1), A('C', 3)],
       bonds: [{ u: 0, v: 1, o: 1 }, { u: 0, v: 2, o: 1 }, { u: 0, v: 3, o: 1 }, { u: 0, v: 4, o: 1 }, { u: 4, v: 5, o: 1 }] };
+    expect(hf(nh, 4).length).toBe(3);
     for (const j of hf(nh, 4)) expect(j).toBeLessThan(1.7);
   });
 });

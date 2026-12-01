@@ -8,7 +8,7 @@ import { xml, xmlAttr, hex6, kids, kid, rAttr } from './ooxml';
 import { applyColorMods } from './dml-color';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
-import { SheetObject, ShapeKind, objectLook, isLine, newObjectId } from '../sheet/sheet-objects';
+import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop } from '../sheet/sheet-objects';
 
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
 const num = (v: string | null | undefined, d: number) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
@@ -205,8 +205,9 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
   const ln = look.line === 'none' ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${Math.round(look.lineW * 12700)}">${solid(look.line)}${o.shape === 'arrow' ? '<a:tailEnd type="triangle"/>' : ''}</a:ln>`;
   let body: string;
   if (o.kind === 'picture') {
+    const crop = pictureCrop(o);
     body = `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
-      `<xdr:blipFill><a:blip r:embed="${pic}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
+      `<xdr:blipFill><a:blip r:embed="${pic}"/>${crop ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
       `<xdr:spPr>${xfrm}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
   } else if (isLine(o)) {
     body = `<xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr>` +
@@ -325,6 +326,14 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       if (!src) { skipped++; continue; }
       o.kind = 'picture';
       o.src = src;
+      // cropped in Excel (Picture Format > Crop): the part of the picture shown, in 1000ths of a percent
+      const sr = kid(kid(el, 'blipFill'), 'srcRect');
+      if (sr) {
+        const f = (k: string) => Math.max(0, Number(sr.getAttribute(k) ?? 0) / 100000 || 0);
+        // kept only as pictureCrop checks it, so no side is ever left non-finite in the model
+        const crop = pictureCrop({ ...o, crop: { l: f('l'), t: f('t'), r: f('r'), b: f('b') } });
+        if (crop) o.crop = crop;
+      }
       if (ln && lineCol && lineCol !== 'none') { o.line = lineCol; if (lineW) o.lineW = lineW; }
       objects.push(o);
       continue;
