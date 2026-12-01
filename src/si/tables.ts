@@ -296,7 +296,9 @@ export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void
       const v = row[k];
       if (v === undefined) continue;
       if (v === null) { rows[r + i][c + k] = null; continue; }
-      const old = cellAt(t, r + i, c + k);
+      // (the row held, not found again for each cell, which would go over every row: cells times rows)
+      const was = rows[r + i][c + k];
+      const old = was === null || was === undefined ? null : typeof was === 'string' ? { text: was } : dict(was);
       // (a cell's picture stays: only its text is pasted over)
       rows[r + i][c + k] = { ...(old ?? {}), ...v };
     }

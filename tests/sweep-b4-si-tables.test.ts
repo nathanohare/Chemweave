@@ -69,7 +69,7 @@ import { join, relative } from 'node:path';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject, type Json } from '../src/si/project';
 import { compileSi } from '../src/si/compile-doc';
-import { newTable, merge } from '../src/si/tables';
+import { newTable, merge, pasteCells, rowsOf } from '../src/si/tables';
 import { FORMAT_KEY, PT_PER_CM, borderDragRange, borderInsideSpan, columnWidthsCm, moveColumnBorder, setColumnWidthsCm, siTableData } from '../src/si/table-format';
 
 describe('column borders in the Live Preview', () => {
@@ -144,6 +144,19 @@ describe('column borders in the Live Preview', () => {
     const cols = fitColumnWidths([[r, r, r]], 3, 468, [450, null, null]);
     expect(cols[1]).toBeGreaterThanOrEqual(18);
     expect(cols[2]).toBeGreaterThanOrEqual(18);
+  });
+
+  it('a paste over cells keeps what they held besides text and reads string cells, over a large table without going over every row for each cell', () => {
+    const t: Json = newTable('t-1', 2, 2);
+    const rows = rowsOf(t);
+    rows[0][0] = 'old';
+    rows[0][1] = { text: 'x', picture: 'p.png' };
+    const n = 300;
+    pasteCells(t, 0, 0, Array.from({ length: n }, () => [{ text: 'a' }, { text: 'b' }]));
+    const now = rowsOf(t);
+    expect(now.length).toBe(n);
+    expect(now[0][0]).toEqual({ text: 'a' });
+    expect(now[0][1]).toEqual({ text: 'b', picture: 'p.png' });
   });
 });
 
