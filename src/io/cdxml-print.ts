@@ -20,9 +20,14 @@ const at = (hex: string, byte: number) => { const v = parseInt(hex.slice(byte * 
 /** The print record for paper `w` × `h` points (landscape when wider than tall); `a4` marks A4 paper. */
 export function macPrintInfo(w: number, h: number, a4: boolean): string {
   const land = w > h;
-  const dots = (pt: number) => Math.round((pt / 72) * DPI);
+  // (a page over about 54 inches doesn't fit 16 bits at 600 dpi: the most dots per inch that do,
+  // written as the record's resolution so the paper size reads back the same)
+  const dpi = Math.min(DPI, Math.floor((0x7fff * 72) / Math.max(w, h, 1)));
+  const dots = (pt: number) => Math.round((pt / 72) * dpi);
   const rect = word(0) + word(0) + word(dots(h)) + word(dots(w));
-  let hex = put(TEMPLATE, 8, rect);
+  let hex = TEMPLATE;
+  if (dpi !== DPI) for (const byte of [4, 6, 34, 36]) hex = put(hex, byte, word(dpi));
+  hex = put(hex, 8, rect);
   hex = put(hex, 16, rect);
   // the style: landscape or portrait, then the paper's long and short sides in 1/120 inch
   hex = put(hex, 24, land ? '0365' : '0367');
