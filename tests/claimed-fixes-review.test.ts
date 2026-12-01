@@ -23,6 +23,9 @@ import { labelGraph } from '../src/chem/labels';
 import { bondHapto } from '../src/chem/hapto';
 import { cleanUpWays } from '../src/chem/cleanup';
 import { flatStandIn } from '../src/chem/ring-views';
+import { buildVariant, drawCopies, genericSites } from '../src/chem/markush';
+import { POINTS } from '../src/editor/arrange';
+import { readSpecies } from '../src/chem/species';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -406,5 +409,49 @@ describe('live R/S on a large structure drawn flat', () => {
     for (let k = 0; k < 5; k++) flatStandIn(doc, f);
     // (a ring search of every bond took several times this; a look at each atom's bonds is far under it)
     expect((performance.now() - t) / 5).toBeLessThan(10);
+  });
+});
+
+describe('Expand Generic Structure: things stuck to an atom', () => {
+  it('a lone pair stays stuck to its atom in a copy where an atom that gave it its direction is not there', () => {
+    // anisole (methoxybenzene, PubChem CID 7519) drawn with its OMe on a variable attachment point
+    // round the ring; a lone pair on the O takes its direction from that point, which the copies
+    // (one for each ring position) don't have
+    const doc = new Doc();
+    let o = 0, p = 0;
+    doc.edit('d', () => {
+      const r = Array.from({ length: 6 }, (_, i) => doc.addAtom(14 * Math.cos((i * Math.PI) / 3), 14 * Math.sin((i * Math.PI) / 3)).id);
+      r.forEach((a, i) => doc.addBond(a, r[(i + 1) % 6], i % 2 ? 1 : 2));
+      p = doc.addAtom(0, 0, 0, { multi: [r[1], r[2]], variable: true, ringOf: r }).id;
+      o = doc.addAtom(7, 30, 8).id;
+      doc.addBond(p, o);
+      doc.addBond(o, doc.addAtom(21, 30).id);
+      const c = { x: 7, y: 36 };
+      doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: c.x - 1.12, y1: c.y, x2: c.x + 1.12, y2: c.y, pin: { on: 'atom', ref: [o, p], at: { x: 0.2, y: 0.2 }, hand: 1, was: c } });
+    });
+    const ids = [...doc.atoms.keys()];
+    const sites = genericSites(doc, ids);
+    const ringAtoms = (sites[0] as { ring: number[] }).ring;
+    const variants = ringAtoms.slice(0, 2).map((at) => buildVariant(doc, ids, sites, [String(at)]));
+    let made: number[][] = [];
+    doc.edit('c', () => { made = drawCopies(doc, ids, variants, { right: 40, top: 0 }, () => POINTS); });
+    const pairs = [...doc.shapes.values()].filter((s) => s.symbol === 'LonePair');
+    expect(made).toHaveLength(2);
+    for (const atoms of made) {
+      const set = new Set(atoms);
+      const mine = pairs.filter((s) => s.pin && set.has(s.pin.ref[0]));
+      expect(mine).toHaveLength(1);
+      expect(doc.atoms.get(mine[0].pin!.ref[0])!.z).toBe(8);
+      expect(mine[0].pin!.ref.every((id) => set.has(id))).toBe(true);
+    }
+  });
+});
+
+describe('salts written with counts', () => {
+  it('a count of 0 is no salt; MgCl2 still is', () => {
+    // magnesium chloride, MgCl2 (PubChem CID 5360315): one Mg2+ and two Cl−
+    for (const t of ['Na0Cl0', 'Na0Cl', 'Mg0Cl2', 'MgCl0', 'Na2(SO4)0']) expect(readSpecies(t), t).toBeNull();
+    const mg = readSpecies('MgCl2')!;
+    expect(mg.graph.atoms.map((a) => a.z).sort((p, q) => p - q)).toEqual([12, 17, 17]);
   });
 });

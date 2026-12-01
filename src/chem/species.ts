@@ -143,7 +143,8 @@ function readSalt(body: string): Species | null {
     if (hm) { rest = hm[1]; m = Number(hm[2]); }
     if (!rest) continue;
     // (a salt has a few of each ion: Na4294967296(Cl)4294967296 is not one, and would not fit in memory)
-    if (n > MAX_SALT_COUNT || m > MAX_SALT_COUNT) continue;
+    // (and at least one of each: Na0Cl0 is nothing)
+    if (n > MAX_SALT_COUNT || m > MAX_SALT_COUNT || n < 1 || m < 1) continue;
     const halide = HALIDES.has(rest) ? { names: [rest], smiles: `[${rest}-]`, name: `${rest === 'F' ? 'fluor' : rest === 'Cl' ? 'chlor' : rest === 'Br' ? 'brom' : 'iod'}ide`, kind: 'anion' as const } : null;
     const anion = halide ?? lookUp(rest, 0) ?? lookUp(rest, -1);
     const cat = FIXED_CATIONS[c] ? null : lookUp(c, 1);
@@ -211,6 +212,8 @@ function writtenH(body: string): number | null {
  */
 function readFormula(body: string, written: number): Species | null {
   if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(body)) return null;
+  // (a count of 0, or one written starting with 0, is no count: Na0Cl0 is not sodium chloride)
+  if (/[A-Za-z)\]]0/.test(body)) return null;
   const toks = tokenize(body);
   const parts = toks.filter((t) => t.kind !== 'other');
   if (!parts.length || toks.some((t) => t.kind === 'generic' || (t.kind === 'other' && !/^[()]$/.test(t.text)))) return null;
