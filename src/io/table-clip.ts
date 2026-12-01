@@ -18,8 +18,8 @@ export interface PastedCell { runs: TextRun[]; span?: number; rowSpan?: number; 
 /** The most columns and rows a pasted table keeps: an Excel sheet's (XFD, row 1,048,576). */
 const MAX_PASTE_COLS = 16384, MAX_PASTE_ROWS = 1048576;
 
-/** The most cells a pasted table keeps (rows past it are left out): more than any table on a page or slide. */
-const MAX_PASTE_CELLS = 1_000_000;
+/** The most cells a pasted table keeps, covered ones included (rows past it are left out): far more than any table on a page or slide. */
+const MAX_PASTE_CELLS = 100_000;
 
 /** Rows of pasted cells. */
 export type PastedRows = PastedCell[][];
@@ -35,34 +35,49 @@ export function parseHtmlTable(html: string): PastedRows | null {
   // (counted among this table's own rows only, not a table's inside a cell; review F603)
   // cells a cell above reaches down into (rowspan), by row and column
   const below = new Map<string, true>();
+  // (the last column a merge from above covers, by row)
+  const coveredTo = new Map<number, number>();
   // a span is held to the HTML standard's limits (colspan at most 1000, rowspan at most 65534: HTML
-  // Living Standard, attributes common to td and th elements), to the table's own rows (rowspan="0"
-  // reaches to its last), to the width of a sheet, and to a budget of cells: a cell's attributes
-  // can't make a huge table out of nothing
+  // Living Standard, attributes common to td and th elements), to the rows of its own group
+  // (thead, tbody or tfoot; rowspan="0" reaches to the group's last), to the width of a sheet,
+  // and to a budget of cells: a cell's attributes can't make a huge table out of nothing
   let cells = 0, coverLeft = MAX_PASTE_CELLS;
   // (read as HTML reads a non-negative integer: a missing or unreadable value is 1)
   const num = (v: string | null) => { const n = v === null ? NaN : parseInt(v.trim(), 10); return Number.isFinite(n) && n >= 0 ? n : 1; };
-  for (const tr of trs) {
+  // (the last row of each row's group, thead, tbody or tfoot: a span ends there, as HTML's does)
+  const groupEnd = new Array<number>(trs.length);
+  for (let i = trs.length - 1; i >= 0; i--) groupEnd[i] = i + 1 < trs.length && trs[i + 1].parentElement === trs[i].parentElement ? groupEnd[i + 1] : i;
+  for (let gi = 0; gi < trs.length; gi++) {
+    const tr = trs[gi];
     const r = rows.length;
     const row: PastedCell[] = [];
     let c = 0;
+    const cover = () => { while (below.has(`${r},${c}`) && c < MAX_PASTE_COLS) { row.push({ runs: [], covered: true }); c++; } };
     for (const td of [...tr.children].filter((el) => el.tagName === 'TD' || el.tagName === 'TH')) {
-      while (below.has(`${r},${c}`) && c < MAX_PASTE_COLS) { row.push({ runs: [], covered: true }); c++; }
+      cover();
       if (c >= MAX_PASTE_COLS) break;
-      const span = Math.min(Math.max(1, num(td.getAttribute('colspan'))), 1000, MAX_PASTE_COLS - c);
+      // (a span across stops at a cell a merge from above covers: merges never overlap)
+      let span = Math.min(Math.max(1, num(td.getAttribute('colspan'))), 1000, MAX_PASTE_COLS - c);
+      for (let k = 1; k < span; k++) if (below.has(`${r},${c + k}`)) { span = k; break; }
       const rs = num(td.getAttribute('rowspan'));
-      const down = Math.min(rs === 0 ? trs.length - r : Math.max(1, rs), 65534, trs.length - r, 1 + Math.floor(coverLeft / span));
+      const left = groupEnd[gi] - gi + 1;
+      const down = Math.min(rs === 0 ? left : Math.max(1, rs), 65534, left, 1 + Math.floor(coverLeft / span));
       coverLeft -= span * (down - 1);
       // line breaks inside a cell stay; the text is read with its styles
       const rich = htmlToRich(td.innerHTML) ?? { runs: [] };
       const runs = plainRuns(rich.runs);
       row.push({ runs, ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
       for (let k = 1; k < span; k++) row.push({ runs: [], covered: true });
-      for (let d = 1; d < down; d++) for (let k = 0; k < span; k++) below.set(`${r + d},${c + k}`, true);
+      for (let d = 1; d < down; d++) {
+        for (let k = 0; k < span; k++) below.set(`${r + d},${c + k}`, true);
+        coveredTo.set(r + d, Math.max(coveredTo.get(r + d) ?? -1, c + span - 1));
+      }
       c += span;
     }
-    // (a merge from above reaching past this row's last cell)
-    while (below.has(`${r},${c}`) && c < MAX_PASTE_COLS) { row.push({ runs: [], covered: true }); c++; }
+    // (merges from above reaching past this row's last cell, with empty cells between: a row that
+    // ends early still has its covered cells where they are)
+    const reach = coveredTo.get(r) ?? -1;
+    while (c <= reach && c < MAX_PASTE_COLS) { row.push(below.has(`${r},${c}`) ? { runs: [], covered: true } : { runs: [] }); c++; }
     rows.push(row);
     if ((cells += row.length) >= MAX_PASTE_CELLS) break;
   }

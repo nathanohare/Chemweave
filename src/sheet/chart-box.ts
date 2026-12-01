@@ -266,12 +266,12 @@ const holdsContent = cellHoldsContent;
  * holds text, a structure, a link, a compound card or an array formula, or shows a value that a
  * formula's array filled it with (the rest of a spill, or of an old-style array formula's block:
  * those cells hold nothing of their own, but typing over one turns the formula into #SPILL!), or
- * lies in a block an array formula needs (an old-style array's block, or a spill that is blocked
- * and shows #SPILL!), or in a merged range (data typed there would be hidden under the merge).
+ * lies in an old-style array formula's block (even one blocked by a cell in it), in a merged range or in a hidden row or column (data typed there would not
+ * be seen).
  * Null when it fits nowhere on the sheet: the table and the whole chart (`chartW` × `chartH`
  * pixels at 100%) stay before the end of the sheet, row 1,048,576 and column XFD.
  */
-export function presetSpot(s: Pick<Sheet, 'cell' | 'cells' | 'values' | 'merges' | 'spillWanted' | 'colWidths' | 'rowHeights' | 'hiddenCols' | 'hiddenRows'>, row: number, col: number, rows: number, cols: number, chartW = 0, chartH = 0): { row: number; col: number } | null {
+export function presetSpot(s: Pick<Sheet, 'cell' | 'cells' | 'values' | 'merges' | 'colWidths' | 'rowHeights' | 'hiddenCols' | 'hiddenRows'>, row: number, col: number, rows: number, cols: number, chartW = 0, chartH = 0): { row: number; col: number } | null {
   // (the chart sits one column past the table, and must end on the sheet as well)
   // (whether `px` pixels from line `from` on end before line `max`)
   const reaches = (from: number, px: number, size: (i: number) => number, max: number) => {
@@ -283,15 +283,18 @@ export function presetSpot(s: Pick<Sheet, 'cell' | 'cells' | 'values' | 'merges'
   const rowH = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? DEFAULT_ROW_H);
   const fits = (r: number, c: number) => r >= 0 && c >= 0 && r + rows <= MAX_ROWS && c + cols + 1 < MAX_COLS
     && reaches(c + cols + 1, chartW, colW, MAX_COLS) && reaches(r, chartH, rowH, MAX_ROWS);
-  // blocks that are taken though their cells may show nothing: merged ranges, old-style array
-  // formulas' blocks, and blocked spills' blocks (found once, not for each cell)
-  const blocks: Range[] = [...s.merges, ...s.spillWanted.values()];
+  // blocks that are taken though their cells may show nothing: merged ranges and old-style array
+  // formulas' blocks, which fill their whole block even when blocked (found once, not for each
+  // cell). A new-style spill that is blocked already shows #SPILL!, and the cells it wants are
+  // free: they may run to the end of the sheet.
+  const blocks: Range[] = [...s.merges];
   for (const [k, c] of s.cells) {
     if (!c.array) continue;
     const r1 = Math.floor(k / MAX_COLS), c1 = k % MAX_COLS;
     blocks.push({ r1, c1, r2: r1 + Math.max(1, c.array.rows) - 1, c2: c1 + Math.max(1, c.array.cols) - 1 });
   }
-  const taken = (y: number, x: number) => holdsContent(s.cell(y, x)) || s.values.has(keyOf(y, x));
+  // (a hidden row or column is taken too: data typed there would not be seen)
+  const taken = (y: number, x: number) => holdsContent(s.cell(y, x)) || s.values.has(keyOf(y, x)) || s.hiddenRows.has(y) || s.hiddenCols.has(x);
   const free = (r: number, c: number) => {
     const R = { r1: r, c1: c, r2: r + rows - 1, c2: c + cols - 1 };
     if (blocks.some((b) => rangesOverlap(b, R))) return false;
@@ -303,9 +306,11 @@ export function presetSpot(s: Pick<Sheet, 'cell' | 'cells' | 'values' | 'merges'
   let last = -1;
   for (const [k, c] of s.cells) if (holdsContent(c)) last = Math.max(last, Math.floor(k / MAX_COLS));
   for (const k of s.values.keys()) last = Math.max(last, Math.floor(k / MAX_COLS));
-  for (const b of blocks) last = Math.max(last, b.r2);
-  const below = last + 2;
-  if (fits(below, 0) && free(below, 0)) return { row: below, col: 0 };
+  // (an old-style array's block holds its answers; a merged range, however far it reaches, holds
+  // nothing below its content, and is only kept clear of)
+  for (const [k, c] of s.cells) if (c.array) last = Math.max(last, Math.floor(k / MAX_COLS) + Math.max(1, c.array.rows) - 1);
+  // (one row clear of it; past hidden rows or a merged range there, a little further down)
+  for (let r = last + 2; r < last + 2 + 1000 && fits(r, 0); r++) if (free(r, 0)) return { row: r, col: 0 };
   return null;
 }
 

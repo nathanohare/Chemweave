@@ -14,3 +14,13 @@ export function sdHeader(h: string): string {
 export function sdValue(v: string): string {
   return v.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim() !== '').map((l) => (l.startsWith('$$$$') ? ` ${l}` : l)).join('\n');
 }
+
+/**
+ * Text as a molfile's first line, its title: one line (CTfile formats: at most 80 characters), and
+ * never one an SD reader would take for the end of a record ($$$$) or of the molfile (M  END):
+ * such a title gets a space before it.
+ */
+export function sdTitle(t: string): string {
+  const one = t.replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 80);
+  return /^(?:\$\$\$\$|M +END)/.test(one) ? ` ${one}`.slice(0, 80) : one;
+}

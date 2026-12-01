@@ -177,3 +177,65 @@ describe('Chart templates in the sheet (coordinators #436)', () => {
     expect(presetSpot(s, 0, 0, 3, 2)).toEqual({ row: 2, col: 0 });
   });
 });
+
+describe('review round on the fixes above (coordinators #524, #436)', () => {
+  it('an SD title starting $$$$ or M  END, or holding a return, is written so the record still opens', () => {
+    for (const title of ['$$$$ two', 'M  END', 'a\r\nb']) {
+      const wb = readSdf(`${ETHANOL}\n$$$$\n`, 'compounds').book;
+      wb.build(() => { wb.sheet.setInput(0, 1, 'Name'); wb.sheet.setInput(1, 1, title); });
+      const back = readSdf(sdfText(wb.sheet, wb.drawingStyle), 'again');
+      expect(back.warnings).toEqual([]);
+      expect(back.book.sheet.cell(1, 0)?.structure).toBeTruthy();
+    }
+    const c = { label: '$$$$ x', name: '', synonyms: [], cas: '', smiles: 'CCO', formula: 'C2H6O', mw: 46.07, tags: [], notes: '', molfile: ETHANOL } as unknown as Parameters<typeof compoundSdf>[0];
+    expect(parseSdf(compoundSdf(c))[0].molblock.split('\n')[3]).toMatch(/V2000/);
+  });
+
+  it('an SD file with more data items than a sheet has columns leaves the rest out, and says so', () => {
+    const items = Array.from({ length: MAX_COLS + 3 }, (_, i) => `> <v${i}>\n${i}\n`).join('\n');
+    const { book, warnings } = readSdf(`${ETHANOL}\n${items}\n$$$$\n${ACETONE}\n$$$$\n`, 'wide');
+    expect(book.sheet.lastRow).toBe(2);
+    expect(book.sheet.cell(2, 0)?.structure).toBeTruthy();
+    expect(warnings.join(' ')).toMatch(/past column XFD/);
+  });
+
+  it('a Ctrl+Z at the end of an SD file is not a record cut short', () => {
+    expect(readSdRecords(`${ETHANOL}\n$$$$\n\x1a`).truncated).toBe(0);
+  });
+
+  it('a sparse sheet saves as CSV without building a row for each empty row', () => {
+    const wb = new Workbook(['Sheet1']);
+    wb.build(() => { wb.sheet.setInput(0, 0, 'a'); wb.sheet.setInput(20000, 1000, 'z'); });
+    const rows = sheetRows(wb.sheet);
+    expect(rows[5]).toBe(rows[6]);
+    const t0 = Date.now();
+    const csv = csvText(wb.sheet);
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(csv.endsWith(',z\r\n')).toBe(true);
+  });
+
+  it('a template is not typed into hidden rows, and a blocked spill down the whole sheet leaves room below the data', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setInput(0, 0, 'x'); s.setRowHidden(3, true); });
+    expect(presetSpot(s, 2, 0, 3, 2)).toEqual({ row: 4, col: 0 });
+    // (B2 =SEQUENCE(1048576) blocked by a cell under it: it wants B2 down to the end of the sheet)
+    const t = new Workbook(['Sheet1']).sheet;
+    t.values.set(keyOf(0, 0), 1);
+    t.spillWanted.set(keyOf(1, 1), { r1: 1, c1: 1, r2: 1048575, c2: 1 });
+    expect(presetSpot(t, 4, 6, 3, 2)).toEqual({ row: 4, col: 6 });
+    expect(presetSpot(t, 0, 0, 3, 2)).toEqual({ row: 2, col: 0 });
+  });
+
+  it('pasted HTML spans stay in their row group, never overlap, and a short row keeps its covered cells', () => {
+    const grouped = parseHtmlTable('<table><thead><tr><th rowspan="0">H</th><th>I</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table>')!;
+    expect(grouped[0][0].rowSpan).toBeUndefined();
+    expect(grouped[1].map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['a', 'b']);
+    const overlap = parseHtmlTable('<table><tr><td>A</td><td rowspan="2">B</td></tr><tr><td colspan="2">C</td></tr></table>')!;
+    expect(overlap[1][0].span).toBeUndefined();
+    expect(overlap[1][1].covered).toBe(true);
+    const ragged = parseHtmlTable('<table><tr><td>a</td><td>b</td><td rowspan="2">c</td></tr><tr><td>d</td></tr></table>')!;
+    expect(ragged[1].map((x) => !!x.covered)).toEqual([false, false, true]);
+    expect(pastedCells(ragged)[1][2]).toBeNull();
+  });
+});

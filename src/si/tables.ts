@@ -284,6 +284,7 @@ export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic
   });
 }
 
+/** Put pasted cells into the table from (r, c), adding the rows and columns they need. */
 export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void {
   squareUp(t);
   const rows = rowsOf(t);

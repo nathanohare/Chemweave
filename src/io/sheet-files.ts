@@ -18,7 +18,7 @@ import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
 import { readXls, isXls } from './xls';
 import { readOds, isOds } from './ods';
 import { baseName } from './path-name';
-import { sdHeader, sdValue } from './sd-text';
+import { sdHeader, sdTitle, sdValue } from './sd-text';
 
 export interface SheetFileDeps extends XlsxPictures {
   /** Waits until every structure's properties (and SMILES) are worked out. */
@@ -120,8 +120,18 @@ export function bookFromText(text: string, sheetName: string, sep: ',' | '\t' | 
 
 /** A sheet as CSV: each cell as it shows (structures as SMILES). */
 export function csvText(s: Sheet): string {
-  const rows = sheetRows(s).map((line, r) => line.map((f, c) => (formulaLike(s, r, c, f) ? `'${f}` : f)));
-  return toDelimited(rows, ',', (f) => f.startsWith("'") && FORMULA_START.test(f.slice(1)));
+  const rows = sheetRows(s);
+  if (!rows.length) return '';
+  // an empty row is written once and repeated (the file is as big as the used rectangle, as
+  // Excel's is, but no field of it is looked at)
+  const done = new Map<string[], string>();
+  return rows.map((line, r) => {
+    const was = done.get(line);
+    if (was !== undefined) return was;
+    const out = toDelimited([line.map((f, c) => (f && formulaLike(s, r, c, f) ? `'${f}` : f))], ',', (f) => f.startsWith("'") && FORMULA_START.test(f.slice(1)));
+    done.set(line, out);
+    return out;
+  }).join('');
 }
 
 /** A field another program reading the CSV would take for a formula (OWASP, CSV Injection). */
@@ -169,9 +179,13 @@ export function sheetRows(s: Sheet): string[][] {
   for (const k of s.cells.keys()) add(k);
   for (const k of s.values.keys()) add(k);
   const rows: string[][] = [];
+  // (rows with nothing in them share one empty row: no array is made for each)
+  const empty: string[] = new Array(c2 + 1).fill('');
   for (let r = 0; r <= r2; r++) {
+    const cols = byRow.get(r);
+    if (!cols) { rows.push(empty); continue; }
     const line: string[] = new Array(c2 + 1).fill('');
-    for (const c of byRow.get(r) ?? []) line[c] = cellText(s, r, c);
+    for (const c of cols) line[c] = cellText(s, r, c);
     rows.push(line);
   }
   return rows;
@@ -214,7 +228,8 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
   let truncated = 0;
   // (the line break after each $$$$ goes with it, so a first record with an empty title line keeps that line)
   for (const rec of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[^\n]*(?:\n|$)/m)) {
-    if (!rec.trim()) continue;
+    // (a DOS end-of-file mark, Ctrl+Z, after the last record is not a record)
+    if (!rec.replace(/\x1a/g, '').trim()) continue;
     const lines = rec.split('\n');
     const end = lines.findIndex((l) => l.startsWith('M  END'));
     if (end < 0) { truncated++; continue; }
@@ -251,23 +266,26 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle, drawn
   // a column for each data item, and as many of one item as a record repeats it (a header twice,
   // as SD export writes two columns of the same header back: two items of that name)
   const fields: string[] = [];
+  const most = new Map<string, number>();
   for (const r of recs) {
     const seen = new Map<string, number>();
     for (const [k] of r.data) {
       const n = (seen.get(k) ?? 0) + 1;
       seen.set(k, n);
-      if (fields.filter((f) => f === k).length < n) {
-        // (after the item's last column, so one item's columns stay together)
-        const at = fields.lastIndexOf(k);
-        if (at < 0) fields.push(k); else fields.splice(at + 1, 0, k);
-      }
+      if ((most.get(k) ?? 0) < n) { most.set(k, n); fields.push(k); }
     }
   }
+  // (one item's columns together, in the order the items first come)
+  const order = new Map<string, number>();
+  fields.forEach((f) => { if (!order.has(f)) order.set(f, order.size); });
+  fields.sort((a, b) => order.get(a)! - order.get(b)!);
   // the titles' column, Name: there when a record has a title, and also when a data item would be
   // taken for the titles on saving (a Name item), so that the item stays an item
   const named = recs.some((r) => r.title) || fields.some((f) => TITLE_HEAD.test(f));
-  let failed = 0;
+  let failed = 0, wide = 0;
   wb.build(() => {
+    // (a sheet ends at column XFD: items past it are left out, and said so)
+    if (fields.length + (named ? 2 : 1) > MAX_COLS) { wide = fields.length + (named ? 2 : 1) - MAX_COLS; fields.length = MAX_COLS - (named ? 2 : 1); }
     const head = ['Structure', ...(named ? ['Name'] : []), ...fields];
     head.forEach((h, c) => { s.setInput(0, c, h); });
     s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: head.length - 1 }, { bold: true, borders: { bottom: { style: 'thin' } } });
@@ -284,9 +302,12 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle, drawn
       if (named) { if (rec.title) s.setInput(r, c, rec.title); c++; }
       // (each item in the next of its header's columns, in the order the record gives them)
       const left = new Map<string, string[]>();
-      for (const [k, v] of rec.data) left.set(k, [...(left.get(k) ?? []), v]);
+      for (const [k, v] of rec.data) { const l = left.get(k); if (l) l.push(v); else left.set(k, [v]); }
+      const next = new Map<string, number>();
       for (const f of fields) {
-        const v = left.get(f)?.shift();
+        const n = next.get(f) ?? 0;
+        next.set(f, n + 1);
+        const v = left.get(f)?.[n];
         if (v !== undefined && v !== '') s.setInput(r, c, sdfInput(v.includes('\n') ? v : v.trim()));
         c++;
       }
@@ -295,6 +316,7 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle, drawn
   });
   const warnings = failed ? [`${failed} structure${failed > 1 ? 's' : ''} could not be read.`] : [];
   if (truncated) warnings.push(truncatedNote(truncated));
+  if (wide) warnings.push(`${wide} data item column${wide > 1 ? 's' : ''} past column XFD, the end of the sheet, ${wide > 1 ? 'were' : 'was'} not opened.`);
   return { book: wb, warnings };
 }
 
@@ -395,7 +417,7 @@ export function sdfText(s: Sheet, style: DocStyle): string {
       : st?.contents.atoms.length ? writeMolFile(structureDoc(st.contents, style)).text.replace(/\n$/, '') : null;
     if (!mb) mb = `\n${molProgramLine()}\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END`;
     const lines = mb.replace(/\r\n?/g, '\n').split('\n');
-    lines[0] = titleCol !== undefined ? cellText(s, r, titleCol).replace(/\n/g, ' ').slice(0, 80) : '';
+    lines[0] = titleCol !== undefined ? sdTitle(cellText(s, r, titleCol)) : '';
     out.push(lines.join('\n'));
     for (const [h, v] of data) {
       if (h === TITLE) continue;

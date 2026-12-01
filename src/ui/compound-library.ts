@@ -8,7 +8,7 @@
 import { withInfo } from './info-tip';
 import { addCloseX } from './window-x';
 import { splitPath } from '../io/path-name';
-import { sdValue } from '../io/sd-text';
+import { sdTitle, sdValue } from '../io/sd-text';
 import {
   compoundBySmiles, compoundText, compoundTitle, newId, parseTags, tagsOf,
   type LibCompound, type LibraryData, type LibSpectrum,
@@ -119,7 +119,7 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
 /** One SD file record for a compound: its structure, with its number, names and notes as data items. */
 export function compoundSdf(c: LibCompound): string {
   const lines = c.molfile.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
-  lines[0] = (c.label || c.name || '').replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 80);
+  lines[0] = sdTitle(c.label || c.name || '');
   // (each item's lines as SD export writes them: no blank line, none starting $$$$; sheet-files.ts sdValue)
   const item = (k: string, v: string) => (sdValue(v) ? `> <${k}>\n${sdValue(v)}\n\n` : '');
   return `${lines.join('\n')}\n${item('ID', c.label)}${item('Name', c.name)}${item('Synonyms', c.synonyms.join('\n'))}${item('CAS', c.cas)}${item('SMILES', c.smiles)}${item('Formula', c.formula)}${item('MW', c.mw ? c.mw.toFixed(2) : '')}${item('Tags', c.tags.join(', '))}${item('Notes', c.notes)}$$$$\n`;
