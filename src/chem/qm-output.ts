@@ -486,9 +486,10 @@ export function gaussianTheory(route: string): string {
   let method = w ? methodName(methodOptions(w.slice(0, slash))) : '';
   const basis = w ? basisName(routeBasis(w.slice(slash + 1).split('=')[0])) : '';
   // a composite method has no basis set of its own: cbs-qb3 (or rocbs-qb3), g4, g3mp2, w1u,
-  // named as readQmOutput names them
+  // named as readQmOutput names them; only as a word of its own (not g4 in external=g4.sh or
+  // g2 in geom=(g2,…)), with options in brackets after it or none
   if (!w) {
-    const c = COMPOSITE.exec(r)?.[1];
+    const c = /(?:^|\s)((?:ro)?cbs-qb3|cbs-4m|cbs-4o|cbs-lq|cbs-apno|g4mp2|g4|g3mp2b3|g3mp2|g3b3|g3|g2mp2|g2|g1|w1u|w1bd|w1ro)(?=[\s(]|$)/i.exec(r)?.[1];
     if (c) method = c.toLowerCase() === 'cbs-4m' ? 'CBS-4' : c.toUpperCase();
   }
   // (Gaussian takes the keyword shortened, em=gd3bj, and its option with or without '='. A route

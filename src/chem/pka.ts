@@ -160,6 +160,8 @@ export function estimatePka(json: string): PkaSite[] {
         // an N with a double or triple bond (azide, azo, isocyanate, imine N, nitroso, isocyanide,
         // diazonium) is no amino group: its own Table I constants (UNSAT_N_ROWS), or none
         if (nb[x].some(([, bo]) => bo >= 2)) return unsatN(x, from);
+        // an azide drawn [N-][N+]#N: the N+ beyond has a triple bond to a terminal N
+        if (others.length === 1 && z[others[0]] === 7 && chg[others[0]] > 0 && nb[others[0]].some(([b, bo]) => bo === 3 && z[b] === 7 && deg(b) === 1)) return 'N3';
         if (others.some(isCarbonyl)) return 'NHCOR';
         if (others.some(isSulfonyl)) return 'NHSO2R';
         if (chg[x] > 0) return 'NH3';
@@ -201,22 +203,25 @@ export function estimatePka(json: string): PkaSite[] {
       for (const b of heavy(a)) {
         if (b === from || path.includes(b)) continue;
         if (depth < 3 && sp3C(b)) parts.push(0.4 * sigmaStar(b, a, depth + 1, here) - 0.1);
-        else parts.push(0.4 * g(b, a));
+        else parts.push(0.4 * g(b, a, depth === 0));
       }
+      if (parts.some(Number.isNaN)) return NaN;
       // several pulling groups on one carbon add up less than fully (CHCl2, CCl3)
       const pos = parts.filter((p) => p > 0).sort((p, q) => q - p);
       return pos.reduce((s, p, k) => s + p * 0.85 ** k, 0) + parts.filter((p) => p <= 0).reduce((s, p) => s + p, 0);
     }
-    return g(a, from);
+    return g(a, from, depth === 0);
   };
-  /** g of a group, an amine nitrogen counted as protonated (as it is near an acid in water). */
-  const g = (a: number, from: number): number => {
+  /** g of a group, an amine nitrogen counted as protonated (as it is near an acid in water).
+   *  `near`: the group is on the first carbon from the site. */
+  const g = (a: number, from: number, near = false): number => {
     if (z[a] === 6 && arom.has(a)) return G.aryl + 0.3 * Math.max(0, ...ringsOf(a).map(aromNs));
     let k = key(a, from);
     if ((k === 'NH2' || k === 'NHR' || k === 'NR2') && amineN(a)) k = 'NH3';
-    // (no Taft value for an N with a multiple bond: counted as a neutral group, nothing beyond
-    // the carbons on the way)
-    return UNSAT_N.has(k) ? 0 : G[k] ?? 0;
+    // no Taft value here for an N with a multiple bond (azide, isocyanide, diazonium …): on the
+    // first carbon from the site its pull is too large to leave out, so no estimate; further
+    // out, where each carbon passes on only 0.4 of it, it is left out (counted as 0)
+    return UNSAT_N.has(k) ? (near ? NaN : 0) : G[k] ?? 0;
   };
 
   /** An sp3 amine nitrogen: not aromatic, not on a ring carbon, carbonyl, sulfonyl, C=N, N or O. */
@@ -268,8 +273,9 @@ export function estimatePka(json: string): PkaSite[] {
     if (!Number.isFinite(pka)) return;
     if (kind === 'acid' ? pka <= 16 : pka >= -2) sites.push({ atom, kind, pka: r1(pka), group });
   };
-  /** An amine's increment for group k one (0) or two (1) carbons away (none for an N with a multiple bond, as in g). */
-  const inc = (k: string, at: 0 | 1) => AMINE_INC[k]?.[at] ?? 0;
+  /** An amine's increment for group k one (0) or two (1) carbons away; an N with a multiple bond
+   *  has none: on the carbon next to the amine no estimate, further out 0 (as in g). */
+  const inc = (k: string, at: 0 | 1) => (UNSAT_N.has(k) && at === 0 ? NaN : AMINE_INC[k]?.[at] ?? 0);
   const attachedAryl = (a: number) => heavy(a).find((b) => arom.has(b) && z[b] === 6);
 
   for (let a = 0; a < n; a++) {

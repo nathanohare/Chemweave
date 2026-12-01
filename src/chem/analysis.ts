@@ -458,6 +458,7 @@ export function joback(json: string): JobackResult {
       // are no nitro groups)
       const os = nb[a].filter(([b]) => z[b] === 8 && terminal(b) && !hs[b]);
       const third = nb[a].find(([b]) => !os.some(([o]) => o === b));
+      if (os.length === 2 && nb[a].length === 3 && !hs[a] && third && (z[third[0]] === 7 || z[third[0]] === 8) && os.some(([, bo]) => bo === 2)) return fail('Joback\'s method has no group for a nitro group on nitrogen or oxygen (nitramines, nitrates).');
       if (os.length === 2 && nb[a].length === 3 && !hs[a] && third && z[third[0]] === 6 && os.some(([, bo]) => bo === 2) && chg[a] + os.reduce((s, [b]) => s + chg[b], 0) === 0) add('-NO2', a, ...os.map(([b]) => b));
     }
   }

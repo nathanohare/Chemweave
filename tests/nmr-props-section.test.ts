@@ -46,6 +46,17 @@ describe('pKa: a ring N substituent with a double bond is not an amino group', (
     // 4-(methylazo)benzoic acid: Table I lists phenylazo but no alkylazo group
     expect(acid('OC(=O)c1ccc(N=NC)cc1')).toBeUndefined();
   });
+  it('takes an azide drawn [N-][N+]#N as azido, as N=[N+]=[N-]', () => {
+    expect(acid('OC(=O)c1ccc([N-][N+]#N)cc1')).toBe(acid('OC(=O)c1ccc(N=[N+]=[N-])cc1'));
+  });
+  it('does not give azidoacetic or isocyanoacetic acid the value of acetic acid', () => {
+    // both are far stronger acids than acetic acid (pKa 4.76, CRC Handbook of Chemistry and
+    // Physics, Dissociation constants of organic acids and bases): with no Taft value for the
+    // group on the α-carbon, no estimate is given rather than acetic acid's
+    const acetic = acid('CC(=O)O');
+    expect(acid('OC(=O)CN=[N+]=[N-]')).not.toBe(acetic);
+    expect(acid('OC(=O)C[N+]#[C-]')).not.toBe(acetic);
+  });
   it('still estimates an acid or amine with such a group several carbons away', () => {
     // 5-azidopentanoic acid, 2-azidoethylamine: the azide is counted as a neutral group on the
     // carbon chain (no Taft σ* for it here), not as a reason for no estimate
@@ -121,6 +132,14 @@ describe('Gaussian route lines', () => {
     expect(gaussianTheory('#p CBS-QB3')).toBe('CBS-QB3');
     expect(gaussianTheory('#p opt freq G4')).toBe('G4');
     expect(gaussianTheory('#p ROCBS-QB3')).toBe('ROCBS-QB3');
+    expect(gaussianTheory('#p G3MP2B3')).toBe('G3MP2B3');
+    expect(gaussianTheory('#p CBS-4O')).toBe('CBS-4O');
+    expect(gaussianTheory('#p cbs-lq')).toBe('CBS-LQ');
+  });
+  it('does not take a composite name inside an option', () => {
+    expect(gaussianTheory('#p pm6 external=g4.sh')).not.toMatch(/G4/);
+    expect(gaussianTheory('#p geom=(g2,x)')).not.toMatch(/G2/);
+    expect(gaussianTheory('#p scrf=(solvent=g1)')).not.toMatch(/G1/);
   });
   it('skips an IOp with a space inside', () => {
     expect(gaussianTheory('#p iop(3/76=0500 3/77=0400) b3lyp/6-31g(d)')).toBe('B3LYP/6-31G(d)');
@@ -141,6 +160,13 @@ describe('Joback groups', () => {
     expect(joback(json('CN(O)O')).tb).toBeNull();
     expect(joback(json('O[N+](=O)[O-]')).tb).toBeNull();
     expect(joback(json('ON(=O)=O')).tb).toBeNull();
+  });
+  it('says why a nitramine or a nitrate ester gets no estimate', () => {
+    for (const smi of ['CN(C)[N+](=O)[O-]', 'CO[N+](=O)[O-]']) {
+      const r = joback(json(smi));
+      expect(r.tb).toBeNull();
+      expect(r.missing).toMatch(/nitro group on nitrogen or oxygen/);
+    }
   });
   it('gives no estimate for a hypervalent iodine', () => {
     // (diacetoxyiodo)benzene: I with three bonds, no organic iodide
