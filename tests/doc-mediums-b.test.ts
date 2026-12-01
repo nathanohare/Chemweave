@@ -225,7 +225,7 @@ describe('Document mode', () => {
     expect(f.ed.text).toBe('First');
   }, 60000);
 
-  it('copies the text as the markup view shows it, and a table\'s fields as their text', async () => {
+  it('copies the text as the markup view shows it', async () => {
     const { docMode } = await import('./doc-mode-harness');
     const { dm, f, ta } = await docMode({
       runs: [{ text: 'Yield ' }, { text: 'was ', rev: del }, { text: 'high' }],
@@ -273,6 +273,16 @@ describe('Document mode', () => {
     const o = id === undefined ? undefined : f.t.objects[id] as { kind: string; look?: { frame?: number } };
     expect(o?.kind).toBe('drawing');
     expect(o?.look?.frame).toBe(1);
+  }, 60000);
+
+  it('changes the section of the header typed in from the Page panel', async () => {
+    const { docMode } = await import('./doc-mode-harness');
+    const { dm, f } = await docMode({ runs: [{ text: 'First\nSecond' }], paras: [{}, { section: { kind: 'nextPage' } }] });
+    f.ed.setCaret(f.ed.text.length);
+    expect((dm as unknown as { startHf(page: number, kind: string): boolean }).startHf(0, 'header')).toBe(true);
+    expect(f.box?.hf?.section).toBe(0);
+    const panel = (dm as unknown as { panel: { section(t: DocText): { index: number } } }).panel;
+    expect(panel.section(f.t).index).toBe(0);
   }, 60000);
 
   it('leaves the caret after a structure put into a table cell from split view', async () => {
