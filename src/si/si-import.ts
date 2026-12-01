@@ -261,7 +261,7 @@ function paren(text: string, start: number): [string, number] {
   return [text.slice(start + 1), text.length];
 }
 
-export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]\\s*)+|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[⁺⁻])?|\\bM\\s*[+•·]');
+export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]\\s*)+|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b)*(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM\\s*[+•·]');
 
 const SUPER_PLAIN: Record<string, string> = { '⁺': '+', '⁻': '−', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
 const superToPlain = (s: string): string => s.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPER_PLAIN[c]!);
@@ -707,12 +707,22 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
         const g = mFormula(formula, value.adduct, calcd);
         if (g) value.formula = g + (sign === '+' ? '+' : '-');
       } else {
-        const tries = sign === '+' ? ['[M+H]+', '[M+Na]+', '[M+K]+', '[M]+'] : ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M]−'];
         const bare = rstrip(formula, '+-−');
+        // ([M+H]+ always fits the calculated m/z, since M is worked out from the ion: an ion with
+        // sodium, potassium or lithium in it is tried as that metal's adduct first, as C8H8NaO2+ is
+        // the [M+Na]+ of C8H8O2 rather than the [M+H]+ of C8H7NaO2; both fit, so a warning says so
+        // and the adduct can be changed by hand, for a compound that is itself a sodium salt)
+        let ionCounts: chem.Counts = new Map();
+        try { ionCounts = chem.labeledFormula(bare); } catch { /* (read below as before) */ }
+        const metals = ['[M+Na]+', '[M+K]+', '[M+Li]+'].filter((a) => ionCounts.has(a.slice(3, -2)));
+        const tries = sign === '+' ? [...metals, ...['[M+H]+', '[M+Na]+', '[M+K]+', '[M]+'].filter((a) => !metals.includes(a))] : ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M]−'];
         for (const adduct of tries) {
           const g = mFormula(bare, adduct, calcd);
           if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = g; break; }
         }
+        const protonated = tries.find((a) => a.includes('+H]'))!;
+        const other = metals.includes(value.adduct) ? mFormula(bare, protonated, calcd) : '';
+        if (other) into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
       }
       f = value.formula ?? '';
     } else f = mFormula(formula, value.adduct ?? '', calcd);

@@ -6,6 +6,7 @@ import type { TableData, TextRun } from '../model';
 import { htmlToRich, runsHtml } from '../text/html';
 import { splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
+import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
 
 /** A pasted cell: its text (with bold, italic, subscripts and so on) and how many columns it spans. */
 export interface PastedCell { runs: TextRun[]; span?: number }
@@ -126,4 +127,36 @@ export function pastedTable(html: string | null | undefined, text: string | null
   if (!rows) return null;
   const cells = rows.reduce((n, r) => n + r.length, 0);
   return cells >= 2 ? rows : null;
+}
+
+/**
+ * Structure text that may have a tab in it, read as a structure rather than as cells: a molfile or
+ * SD record, an RXN file ($RXN first), or a CXSMILES or reaction SMILES whose |…| extras follow a
+ * tab (CTfile formats; ChemAxon's CXSMILES).
+ */
+export function isStructureText(text: string): boolean {
+  const t = text.replace(/\r\n?/g, '\n');
+  if (/^\$RXN\b/.test(t.trimStart()) && /^M {2}END\b/m.test(t)) return true;
+  return hasMolfile(t) || !!cxSmiles(t) || isReactionSmiles(t);
+}
+
+/**
+ * Whether text holds a whole molfile: a counts line (numbers, with V2000 or V3000 at its end in all
+ * but old files) with the three header lines before it, followed by an atom line (or the V3000
+ * block, or M  END for no atoms), and an M  END line after it (CTfile formats). Wherever it starts:
+ * a blank line or other text before it is allowed. `cell`: a table cell's text, whose blank lines
+ * and runs of spaces HTML may have collapsed (M END, no header lines needed).
+ */
+export function hasMolfile(text: string, cell = false): boolean {
+  const end = cell ? /^M +END\b/ : /^M {2}END\b/;
+  if (!(cell ? /^M +END\b/m : /^M {2}END\b/m).test(text)) return false;
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  for (let i = cell ? 0 : 3; i < lines.length - 1; i++) {
+    if (!/^ *\d+ *\d+[\d ]*(?:V[23]000)? *$/.test(lines[i])) continue;
+    const next = lines[i + 1];
+    if (!/^ *-?\d+\.\d+ +-?\d+\.\d+ +-?\d+\.\d+ +\S/.test(next) && !(cell ? /^M +(?:V30|END)\b/ : /^M {2}(?:V30|END)\b/).test(next)) continue;
+    for (let k = i + 1; k < lines.length; k++) if (end.test(lines[k])) return true;
+    return false;
+  }
+  return false;
 }
