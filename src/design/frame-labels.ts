@@ -33,9 +33,11 @@ const labelOfShape = (s: Shape | undefined): TextRun[] | null => (s?.text?.runs.
 /** An atom's label as runs: each character's marks, and the atom's colour, font and bold. */
 function atomRuns(a: Atom | undefined): TextRun[] | null {
   if (!a?.label) return null;
-  // (a character at a time as the label's marks are kept: by place in the text, a letter outside the basic plane taking two)
-  const out: TextRun[] = a.label.split('').map((c, i) => {
-    const m = readMark(a.labelMarks?.[i]);
+  // (a character at a time, whole: its mark is the one at its place in the text, a letter outside the basic plane taking two places and never split in two)
+  let at = 0;
+  const out: TextRun[] = Array.from(a.label, (c) => {
+    const m = readMark(a.labelMarks?.[at]);
+    at += c.length;
     return {
       text: c, ...(m.bold || (a.face ?? 0) & 1 ? { bold: true } : {}), ...(m.italic ? { italic: true } : {}), ...(m.underline ? { underline: true } : {}),
       ...(m.pos === 'down' ? { sub: true } : m.pos === 'up' ? { sup: true } : {}), ...(a.color ? { color: a.color } : {}), ...(a.font ? { font: a.font } : {}),

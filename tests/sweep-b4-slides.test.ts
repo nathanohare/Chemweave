@@ -405,6 +405,22 @@ describe('Labels of atoms in a drawn frame, drawn again', () => {
     expect(readMark(marks[0]).bold).toBe(true);
     expect(readMark(marks[3]).pos).toBe('down');
   });
+  it('does not split a letter outside the basic plane into two halves when its places carry different marks', async () => {
+    const { readLabels } = await import('../src/design/frame-labels');
+    const { writeMark } = await import('../src/chem/label-marks');
+    const doc = new Doc();
+    const label = 'X\u{1D465}Y';
+    let atom = 0, frame = 0;
+    doc.edit('Atom', () => {
+      // (the two places of the middle letter were marked differently, as an older file may have them)
+      atom = doc.addAtom(10, 10, 0, { label, labelMarks: `${writeMark({})}${writeMark({ italic: true })}${writeMark({ bold: true })}${writeMark({})}` } as never).id;
+      frame = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 100, y2: 100, frame: { atoms: [atom], captions: [], arrows: [], shapes: [], padX: 0, padY: 0, fit: false } } as never).id;
+    });
+    const runs = readLabels(doc, doc.shapes.get(frame)).labels[0].runs;
+    const lone = runs.filter((r) => [...r.text].some((c) => /[\uD800-\uDFFF]/.test(c) && c.length === 1));
+    expect(lone).toEqual([]);
+    expect(runs.map((r) => r.text).join('')).toBe(label);
+  });
 });
 
 describe('MO diagram, renaming one atom\'s orbital', () => {
