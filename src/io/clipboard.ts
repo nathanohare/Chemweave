@@ -14,6 +14,7 @@
 // page's clipboard gets a PNG (and the drawing in a web format where the browser takes one),
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
+import { startsAsCdxml } from './cdxml-sniff';
 import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
@@ -999,7 +1000,7 @@ export function dibToBmp(dib: Uint8Array): Uint8Array {
 }
 
 export function looksLikeCdxml(text: string): boolean {
-  return /^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML[\s>]/i.test(text);
+  return startsAsCdxml(text);
 }
 
 /** Text from the clipboard (with its HTML, for its bold, italics and so on, when it came with some). */
@@ -1040,6 +1041,9 @@ export async function readNativeClipboard(): Promise<Pasted> {
   // a table copied here, then cells from Excel, Word or a sheet here, before a word that could be
   // SMILES: a one-cell table's word is the table's (review F553); Excel also puts a picture of them on the clipboard
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  // an SVG copied from here as text, with its drawing inside (as the paste event and Edit ▸ Paste read it)
+  const svgDrawing = svgTextDrawing(text);
+  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   const html = await nativeFirst(['HTML Format']);
   const table = pastedTable(html ? fromCfHtml(html[1]) : null, text);
   if (table) return { kind: 'table', rows: table };
@@ -1138,13 +1142,17 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   // read, the text below is pasted)
   const ours = await webDrawing(items);
   if (ours) return ours;
-  if (looksLikeCdxml(text) || looksLikeChemistry(text)) return fromText(text);
+  // the same order as a paste event: CDXML, an SVG with its drawing inside, a table (a one-cell
+  // table's word such as NO or CO is the table's, review F553; seen where the browser showed the
+  // clipboard's other formats), then structure text
+  if (looksLikeCdxml(text)) return fromText(text);
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
   const table = pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
+  if (looksLikeChemistry(text)) return fromText(text);
   for (const it of items) {
     const type = it.types.find((t) => t.startsWith('image/'));
     if (type) return picturePasted(new Uint8Array(await (await it.getType(type)).arrayBuffer()), type);

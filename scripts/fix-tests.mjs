@@ -25,7 +25,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './is-main.mjs';
 
 export const LABEL = 'no failing test';
 const TEST_FILE = /^tests\/.+\.test\.(ts|tsx|mts|js|mjs)$/;
@@ -183,4 +183,4 @@ export function main(argv = process.argv.slice(2)) {
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main();
+if (isMain(import.meta.url)) process.exitCode = main();

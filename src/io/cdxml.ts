@@ -488,11 +488,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       // (a group saved with its label text counts only while ChemDraw shows that text: a label
       // retyped there, OMe to OEt, means a different group)
       if (groupTag) {
-        let g: { label?: unknown; smiles?: unknown } | null = null;
+        let g: { label?: unknown; shown?: unknown; smiles?: unknown } | null = null;
         try { g = groupTag.trim().startsWith('{') ? JSON.parse(groupTag) : null; } catch { g = null; }
         const shown = kids(n).find((k) => k.nodeName === 't')?.textContent ?? '';
         if (!g) extra.group = groupTag;
-        else if (typeof g.smiles === 'string' && (typeof g.label !== 'string' || g.label === shown)) extra.group = g.smiles;
+        else if (typeof g.smiles === 'string' && (typeof g.label !== 'string' || g.label === shown || g.shown === shown)) extra.group = g.smiles;
       }
       const altTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ALT_TAG)?.getAttribute('Value');
       if (altTag) extra.alt = altTag;
@@ -812,7 +812,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const pg of kids(tbl)) {
       if (pg.nodeName !== 'page') continue;
       const bb = pts(pg.getAttribute('BoundingBox') ?? pg.getAttribute('BoundsInParent'));
-      if (bb.length < 4) continue;
+      // (a damaged cell box, with a number that isn't one, is skipped rather than failing the file)
+      if (bb.length < 4 || !bb.slice(0, 4).every(Number.isFinite)) continue;
       const [x1, y1, x2, y2] = [Math.min(bb[0], bb[2]), Math.min(bb[1], bb[3]), Math.max(bb[0], bb[2]), Math.max(bb[1], bb[3])];
       // ChemDraw leaves out a border as wide as the drawing's lines (and keeps the ones it hides, at 0)
       const borders = { left: st.lineWidth, top: st.lineWidth, bottom: st.lineWidth, right: st.lineWidth };
@@ -2042,7 +2043,7 @@ const shown = (t: string) => t.replace(/[_^]\{([^}]*)\}/g, '$1');
  * changed letters are replaced, inside the marks they were in (σ_{2p}), so the sub- and
  * superscripts stay.
  */
-function remark(v: string, from: string, to: string): string {
+export function remark(v: string, from: string, to: string): string {
   // where each shown letter is in the marked-up text
   const at: number[] = [];
   for (let i = 0; i < v.length; i++) {
@@ -2060,8 +2061,21 @@ function remark(v: string, from: string, to: string): string {
   let start = p < from.length - q ? at[p] : p > 0 ? at[p - 1] + 1 : 0;
   // (letters added after a sub- or superscript go after it: Li₂ → Li₂+ is Li_{2}+)
   if (p >= from.length - q) while (v[start] === '}') start++;
-  const end = p < from.length - q ? at[from.length - q - 1] + 1 : start;
+  let end = p < from.length - q ? at[from.length - q - 1] + 1 : start;
+  // a change that runs into or out of a mark takes the whole mark, so no brace is left behind
+  // (σ_{2s} edited to π2p is π2p, not π2p}; H_{2}O edited to CO is CO, not C}O)
+  for (let open = depthIn(v, start, end); open !== 0; open = depthIn(v, start, end)) {
+    if (open > 0) { const close = v.indexOf('}', end); if (close < 0) break; end = close + 1; }
+    else { const opener = Math.max(v.lastIndexOf('_{', start), v.lastIndexOf('^{', start)); if (opener < 0) break; start = opener; }
+  }
   return v.slice(0, start) + mid + v.slice(end);
+}
+
+/** Marks opened ({) less marks closed (}) in v from `a` to `b`. */
+function depthIn(v: string, a: number, b: number): number {
+  let d = 0;
+  for (let i = a; i < b; i++) { if (v[i] === '{' && /[_^]/.test(v[i - 1] ?? '')) d++; else if (v[i] === '}') d--; }
+  return d;
 }
 /** A number as a caption shows it (minus signs as hyphens), for matching an energy typed over in ChemDraw. */
 // (digits with a sign and decimal point only: not 0x10 or 1e3, which Number() would read; review F1c-R09)
@@ -2413,14 +2427,12 @@ export function hoistOwnTags(root: Element): void {
   const page = kids(root).find((k) => k.nodeName === 'page');
   if (!page) return;
   const names = PAGE_LEVEL_TAGS();
-  for (const ch of kids(page)) {
-    if (ch.nodeName === 'objecttag') continue;
-    for (const k of kids(ch)) {
-      const name = k.getAttribute('Name') ?? '';
-      if (k.nodeName !== 'objecttag' || !names.includes(name)) continue;
-      ch.removeChild(k);
-      if (!ownTagOf(page, name)) page.appendChild(k);
-    }
+  // (at any depth: ChemDraw may have grouped the object they were put on, page > group > t > tag)
+  for (const k of [...descendants(page)]) {
+    const name = k.getAttribute('Name') ?? '';
+    if (k.nodeName !== 'objecttag' || !names.includes(name) || k.parentNode === page) continue;
+    k.parentNode?.removeChild(k);
+    if (!ownTagOf(page, name)) page.appendChild(k);
   }
   let byId: Map<string, Element> | null = null;
   for (const st of descendants(page)) {

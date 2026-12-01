@@ -26,6 +26,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { cpus } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMain } from '../is-main.mjs';
 
 const REPO = 'https://github.com/Glysade/chemdraw.git';
 const TAG = 'v1.0.14';
@@ -156,7 +157,7 @@ async function build() {
   console.log(`Built ${ORACLE}`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   try {
     if (process.argv.includes('--fetch')) fetchLibrary();
     else await build();

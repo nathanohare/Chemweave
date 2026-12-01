@@ -888,7 +888,11 @@ class CdxmlWriter {
   private atomGroup(n: Element, a: Atom): void {
     for (const c of kids(n)) if (c.nodeName === 'objecttag' && [GROUP_TAG, ALT_TAG, MAP_TAG, FOCAL_TAG, ECOUNT_TAG, TURN_MORPH_TAG].includes(c.getAttribute('Name') ?? '')) n.removeChild(c);
     // (with the label it belongs to: a label retyped in ChemDraw no longer takes this group)
-    if (a.group && a.label) n.appendChild(this.el('objecttag', { TagType: 'String', Name: GROUP_TAG, Value: JSON.stringify({ label: a.label, smiles: a.group }), Visible: 'no' }));
+    // (and the text the label is written as, which can differ: OMe running left is MeO, CO2 with a charge CO2−)
+    if (a.group && a.label) {
+      const shown = this.autoText(a).text;
+      n.appendChild(this.el('objecttag', { TagType: 'String', Name: GROUP_TAG, Value: JSON.stringify(shown === a.label ? { label: a.label, smiles: a.group } : { label: a.label, shown, smiles: a.group }), Visible: 'no' }));
+    }
     if (a.alt) n.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: a.alt, Visible: 'no' }));
     if (a.mapNo) n.appendChild(this.el('objecttag', { TagType: 'String', Name: MAP_TAG, Value: String(a.mapNo), Visible: 'no' }));
     if (a.focal) n.appendChild(this.el('objecttag', { TagType: 'String', Name: FOCAL_TAG, Value: 'yes', Visible: 'no' }));
@@ -2833,7 +2837,7 @@ class CdxmlWriter {
     if (kind === 'a') return this.fragOfAtom.get(id) ?? null;
     // (a table written again is the new element, not the one read)
     if (kind === 's' && this.tableEls.has(id)) return this.tableEls.get(id)!;
-    const names = kind === 'c' ? ['t'] : kind === 'r' ? ['arrow', 'graphic', 'curve'] : SHAPE_ELEMENTS;
+    const names = kind === 'c' ? ['t'] : kind === 'r' ? ['arrow', 'graphic', 'curve'] : TAGGED_SHAPE_ELEMENTS;
     return this.source(kind, id, names) ?? (kind === 'r' ? this.findArrow(id) : null) ?? ided(id, names);
   }
 
@@ -3081,7 +3085,7 @@ class CdxmlWriter {
     for (const c of doc.captions.values()) put('c', c.id, ['t'], c.piece);
     // (curved and elbow arrows are written as curves; review F105)
     for (const r of doc.arrows.values()) put('r', r.id, ['arrow', 'graphic', 'curve'], r.piece);
-    for (const s of doc.shapes.values()) put('s', s.id, SHAPE_ELEMENTS, s.piece);
+    for (const s of doc.shapes.values()) put('s', s.id, TAGGED_SHAPE_ELEMENTS, s.piece);
     // the two halves of a bracket pair drawn with the bracket tool (a click on one selects both)
     for (const s of doc.shapes.values()) if (s.kind === 'bracket') put('s', s.id, ['graphic'], s.bracketPair, BRACKET_PAIR_TAG, 'bracketPair');
   }
@@ -3330,6 +3334,8 @@ function shift(e: Element, dx: number, dy: number): void {
 
 /** The elements a shape may have been read from (for its group, place in the stacking order, tags and steps). */
 const SHAPE_ELEMENTS = ['graphic', 'embeddedobject', 'table', 'group', 'curve', ...CD_OBJECTS];
+/** The elements a shape's own tags (name, hidden, animation piece) can be put on: a ring fill is written as a ColoredMolecularArea in its structure. */
+const TAGGED_SHAPE_ELEMENTS = [...SHAPE_ELEMENTS, 'ColoredMolecularArea'];
 
 /** The points of a ChemDraw TLC plate or spectrum, and of what it holds (an Rf label's place). */
 const CD_POSITION_ATTRS = [...POSITION_ATTRS, 'TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'];

@@ -8,6 +8,7 @@
 // The drawing is our own CDXML, the same text File ▸ Save writes, so a picture opened again keeps
 // what a saved .cdxml keeps.
 
+import { startsAsCdxml } from './cdxml-sniff';
 import { zlibSync } from 'fflate';
 import { MOST_UNPACKED, inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
@@ -29,7 +30,7 @@ const latin1 = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
 /** zlib data unpacked, or null when it is damaged or would unpack to more than `most` bytes (inflate-capped.ts). */
 export const unzlibCapped = (data: Uint8Array, most?: number) => inflateCapped(data, most === undefined ? {} : { most });
 
-const looksLikeCdxml = (t: string) => /^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML\b/i.test(t);
+const looksLikeCdxml = startsAsCdxml;
 
 // ---------------------------------------------------------------- PNG
 
@@ -215,6 +216,8 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
     const at = objectAt(text, m[1], m[2]);
     if (at >= 0) starts.push(at);
   }
+  // (the latest first: a PDF saved again incrementally appends a changed attachment after the old one)
+  starts.sort((a, b) => b - a);
   for (const objAt of starts) {
     const t = streamText(pdf, text, objAt);
     if (t && looksLikeCdxml(t)) return t;

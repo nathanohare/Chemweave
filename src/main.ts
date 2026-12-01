@@ -1425,8 +1425,9 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     return;
   }
   if (here.left()) return;
-  // a Smart Scheme's dashed species box selected: what is pasted becomes that species
-  const holder = editor.selectedHolder();
+  // a Smart Scheme's dashed species box selected: what is pasted becomes that species (not what is
+  // dropped somewhere: a drop goes where it was dropped)
+  const holder = at ? null : editor.selectedHolder();
   if (holder !== null) { await pasteIntoSpeciesBox(holder, got); return; }
   if (got.kind === 'drawing') {
     if (isEmpty(got.doc)) { flash('There is nothing to paste.'); return; }
@@ -9596,7 +9597,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       const k = bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS);
       const c = png(k);
       const got = Math.round((c.width / w) * 72);
-      if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)`;
+      // (before any note already made: the drawing left out is still said)
+      if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
       if (type === TIFF) {
         const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
         await writeFile(target.ref, target.name, writeTiff(px, c.width, c.height, (c.width / w) * 72, clear), TIFF);
