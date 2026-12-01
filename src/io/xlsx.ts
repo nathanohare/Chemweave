@@ -596,16 +596,19 @@ class Strings {
 /** Rows and columns as pixel positions, for placing pictures. */
 class Axis {
   private starts: number[] = [0];
-  constructor(private size: (i: number) => number) {}
+  /** `last`: the sheet's last row or column (an anchor never goes past it: Excel refuses one that does). */
+  constructor(private size: (i: number) => number, private last: number) {}
   start(i: number): number {
     while (this.starts.length <= i) this.starts.push(this.starts[this.starts.length - 1] + this.size(this.starts.length - 1));
     return this.starts[i];
   }
   /** The row or column a position falls in (hidden ones skipped), and how far into it. */
   at(px: number, from: number): { i: number; off: number } {
-    let i = from;
-    while (this.start(i + 1) <= px) i++;
-    return { i, off: px - this.start(i) };
+    let i = Math.min(from, this.last);
+    while (i < this.last && this.start(i + 1) <= px) i++;
+    // (an object reaching past the sheet's end, over hidden or default-sized rows and columns
+    // there: it ends in the last one, no further than that one's edge)
+    return { i, off: Math.max(0, Math.min(px - this.start(i), this.size(i))) };
   }
 }
 
@@ -729,7 +732,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const rowH = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? auto.get(r) ?? DEFAULT_ROW_H);
     ms.autoRows = [...auto].filter(([r]) => !s.rowHeights.has(r) && !keptFit.has(r));
     if (keptFit.size) ms.fitRows = [...keptFit].map((r): [number, number] => [r, s.fittedRows.get(r)!]);
-    const cols = new Axis(colW), rows = new Axis(rowH);
+    const cols = new Axis(colW, MAX_COLS - 1), rows = new Axis(rowH, MAX_ROWS - 1);
     // formatted blocks of empty cells as Excel keeps them: on columns, on rows, or on cells (see planBlocks)
     const plan = planBlocks(s.rangeStyles, s.rowStyles, s.colStyles, (st) => styles.xf(st), MAX_ROWS, MAX_COLS);
     // a column's style number
@@ -893,7 +896,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
               { col: f.i, colOff: f.off, row: fr.i, rowOff: fr.off }, { col: t.i, colOff: t.off, row: tr.i, rowOff: tr.off }, { w: ow * 0.75, h: oh * 0.75 }));
             if (entry) entry.cdx = bytesHash(asObject.cdx);
           }
-        } else if (cell?.structure && !s.ole?.some((o) => o.over && o.at?.[0] === c && o.at?.[1] === r)) {
+        } else if (cell?.structure && !s.ole?.some((o) => o.over && !!o.at && (o.at[0] === c && o.at[1] === r || ((m) => !!m && inRange(m, o.at![1], o.at![0]))(s.mergeAt(r, c))))) {
           // the structure's picture, over the cell (or merged block); not under its own object kept
           // there, changed in ChemDraw from Excel (review F2-R05, F2b-R06)
           const m = s.mergeAt(r, c);
@@ -2163,7 +2166,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const mc = ref ? ms.cells.find((x) => x.cdx && cellName(x.r, x.c) === ref) : undefined;
         const chemdraw = /^ChemDraw/i.test(o.progId);
         const same = print !== null && (mc ? print === mc.cdx : ms.cells.some((x) => x.cdx === print));
-        const over = chemdraw && o.at && s.cell(o.at[1], o.at[0])?.structure;
+        // the cell the object stands for: the one its tag names, else the one it is over, or that
+        // cell's merge's first cell (an object over a merge is centred in it, so over a covered cell)
+        const home = ((): [number, number] | null => {
+          if (mc) return [mc.c, mc.r];
+          if (!o.at) return null;
+          const m = s.mergeAt(o.at[1], o.at[0]);
+          return m ? [m.c1, m.r1] : [o.at[0], o.at[1]];
+        })();
+        const over = chemdraw && home && s.cell(home[1], home[0])?.structure;
         if (!mc && !same && !over) return true;
         if (same) {
           // (a copy of it made in Excel carries the same cell and data: left out, and said)
@@ -2173,9 +2184,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           return false;
         }
         // changed in ChemDraw from Excel: the cell's structure as ChemDraw saved it, where it can be read
-        const contents = cdx && o.at ? (() => { try { return _deps?.readChemdraw?.(cdx, book.drawingStyle) ?? null; } catch { return null; } })() : null;
-        if (!contents || !o.at || !contents.atoms.length) { keptOver.add(o); o.over = true; return true; }
-        const [c, r] = o.at;
+        const contents = cdx && home ? (() => { try { return _deps?.readChemdraw?.(cdx, book.drawingStyle) ?? null; } catch { return null; } })() : null;
+        if (!contents || !home || !contents.atoms.length) { keptOver.add(o); o.over = true; return true; }
+        const [c, r] = home;
         s.setCell(r, c, { structure: makeStructure(contents), style: s.cell(r, c)?.style });
         restored.changed++;
         return false;

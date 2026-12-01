@@ -292,7 +292,9 @@ export function functionHelp(): Map<string, FnHelp> {
 /** A function's syntax as Excel writes it: ROUND(number, [num_digits]). */
 export function syntaxOf(h: FnHelp): string {
   return `${h.name}(${h.args.map((a) => {
-    const n = a.repeats ? `${a.name}1, [${a.name}2], …` : a.name;
+    // (LET's name1… is name1, [name2], …)
+    const base = a.name.replace(/1$/, '');
+    const n = a.repeats ? `${base}1, [${base}2], …` : a.name;
     return a.optional ? `[${n}]` : n;
   }).join(', ')})`;
 }

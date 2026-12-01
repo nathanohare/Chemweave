@@ -1230,8 +1230,23 @@ export class Sheet {
   }
 
   /** Merge a block into one cell (keeping the top-left cell's content, as Excel does). Blocks it overlaps are unmerged first. */
+  /**
+   * Merge a block. The top-left cell keeps its value; when it is empty, the first value in the
+   * block (by rows, then columns) moves there, as in Excel, so a lone value is never lost.
+   */
   merge(r: Range): void {
     if (r.r1 === r.r2 && r.c1 === r.c2) return;
+    const held = (k: number) => { const c = this.cells.get(k); return !!(c?.input || c?.structure); };
+    if (!held(keyOf(r.r1, r.c1))) {
+      const first = this.keysIn(r).filter(held).sort((a, b) => rowOf(a) - rowOf(b) || colOf(a) - colOf(b))[0];
+      if (first !== undefined) {
+        // moved as Cut and Paste does (formulas that read it follow), in the top-left cell's own format
+        const style = this.cells.get(keyOf(r.r1, r.c1))?.style;
+        this.move({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, { row: r.r1, col: r.c1 });
+        const c = this.cells.get(keyOf(r.r1, r.c1));
+        if (c) this.setCell(r.r1, r.c1, { ...c, style });
+      }
+    }
     for (const k of this.keysIn(r)) {
       if (rowOf(k) === r.r1 && colOf(k) === r.c1) continue;
       const c = this.cells.get(k)!;

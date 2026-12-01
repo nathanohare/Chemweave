@@ -6,11 +6,12 @@
 import { withInfo, addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
+import { askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { Range, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   FindOptions, findCells, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, removeDuplicates, applyAdvancedFilter, showAllRows,
+  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsOverwrites, removeDuplicates, applyAdvancedFilter, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -609,9 +610,15 @@ export class SheetData {
       if (o.mode === 'fixed' && !o.breaks!.length) return 'Give where to break each line (characters from the start, such as 10, 18).';
       const at = readCell(dest.value);
       if (!at) return `"${dest.value}" isn't a cell (for example $B$2).`;
-      let n = 0;
-      this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) }));
-      this.host.flash(n > 1 ? `Split into ${n} columns.` : 'Nothing was split: no delimiter was found in the cells.');
+      const go = () => {
+        let n = 0;
+        this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) }));
+        this.host.flash(n > 1 ? `Split into ${n} columns.` : 'Nothing was split: no delimiter was found in the cells.');
+      };
+      // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
+      if (!textToColumnsOverwrites(s, R, o, at)) { go(); return undefined; }
+      void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'OK', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
+        .then((c) => { if (c === 'ok') go(); });
       return undefined;
     });
     open(w, null);
