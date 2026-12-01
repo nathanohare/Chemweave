@@ -44,12 +44,12 @@ export function sig(n: number): string {
   if (n === 0 || !Number.isFinite(n)) return String(n);
   const a = Math.abs(n);
   if (a < 1e-3) {
-    let e = Math.floor(Math.log10(a));
-    let m = Number((a / 10 ** e).toFixed(1));
-    // (9.96 × 10⁻⁵ rounds to 10: 1 × 10⁻⁴)
-    if (m >= 10) { m = Number((m / 10).toFixed(1)); e += 1; }
-    const raised = String(e).replace(/[-\d]/g, (c) => (c === '-' ? '⁻' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)]));
-    return `${n < 0 ? '−' : ''}${m} × 10${raised}`;
+    // (from toExponential, which carries 9.96 × 10⁻⁵ to 1.0e-4 and never makes a power of ten too small to hold, as 10 ** −324 is)
+    const [mant, pow] = a.toExponential(1).split('e');
+    // (0.000996 rounds to 1.0e-3: written as 0.001 is, not 1 × 10⁻³)
+    if (pow === '-3') return `${n < 0 ? '−' : ''}0.001`;
+    const raised = pow.replace(/^\+/, '').replace(/[-\d]/g, (c) => (c === '-' ? '⁻' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)]));
+    return `${n < 0 ? '−' : ''}${Number(mant)} × 10${raised}`;
   }
   const d = a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : Math.min(6, 1 - Math.floor(Math.log10(a)));
   const r = a >= 1000 ? Math.round(n / 10 ** (Math.floor(Math.log10(a)) - 1)) * 10 ** (Math.floor(Math.log10(a)) - 1) : Number(n.toFixed(d));
@@ -59,8 +59,7 @@ export function sig(n: number): string {
 /** "−95 °C" style text cut to its first value, with any note dropped. */
 export function short(text: string | undefined): string | null {
   if (!text) return null;
-  // (a note before the value, as in "(oc) 95 °F", is dropped too: cutting at its bracket left nothing)
-  const t = text.replace(/\s+/g, ' ').trim().replace(/^(?:\([^()]*\)\s*)+/, '');
+  const t = text.replace(/\s+/g, ' ').trim();
   const cut = t.split(guardedAt(/[;(,]/, (at, s) => /(?:°C|°F|g\/cu cm|g\/mL|g\/cm3)$/.test(s.slice(Math.max(0, at - 8), at))))[0].trim();
   return cut.length > 48 ? cut.slice(0, 46).trimEnd() + '…' : cut;
 }

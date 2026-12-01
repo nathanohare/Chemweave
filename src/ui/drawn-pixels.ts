@@ -5,7 +5,8 @@
 // so this works in the browser as well as in the desktop app.
 
 import type { Pixels } from '../recognise/picture';
-import { dataUrl, showableSrc } from '../render/images';
+import { dataUrl } from '../render/images';
+import { emfToSvg } from '../render/emf-read';
 
 /** Whether a picture is a drawing (SVG or EMF) rather than one made of pixels. */
 export function isDrawnPicture(mime: string): boolean {
@@ -19,8 +20,14 @@ export function isDrawnPicture(mime: string): boolean {
  * can't turn into SVG, or a damaged SVG).
  */
 export async function drawnPixels(bytes: Uint8Array, mime: string, most: number, wholePt?: (own: { w: number; h: number }) => { w: number; h: number }): Promise<Pixels | null> {
-  const src = showableSrc(dataUrl(bytes, mime));
-  if (!src) return null;
+  // (an EMF is turned into SVG here for this one reading, not kept in the cache of pictures shown on the page)
+  let src: string;
+  if (mime === 'image/x-emf') {
+    let svg: string | null;
+    try { svg = emfToSvg(bytes)?.svg ?? null; } catch { svg = null; }
+    if (!svg) return null;
+    src = dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
+  } else src = dataUrl(bytes, mime);
   try {
     const img = new Image();
     img.src = src;

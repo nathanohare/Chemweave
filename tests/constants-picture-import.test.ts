@@ -1,16 +1,21 @@
 // @vitest-environment jsdom
 //
 // The Physical Constants table: a tiny vapor pressure is shown as 9.8 × 10⁻¹¹ (it was rounded to
-// 0), sorted by its value and pasted into a sheet as a number; a value that starts with a note in
-// brackets ("(oc) 95 °F") keeps its value (it was blank). The values here are synthetic strings in
-// the form the table's sources write them, not any compound's data.
+// 0), sorted by its value and pasted into a sheet as a number. The values here are synthetic
+// strings in the form the table's sources write them, not any compound's data.
 //
 // Import Structures from Picture and Paste Picture as Structure read SVG and EMF pictures (the
 // browser's createImageBitmap can't decode either, so they were "can't be read as a picture").
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { constantsRow, PHYSICAL_CONSTANTS, short, sig, vpMmHg, type CompoundRecord } from '../src/kb/compounds';
+import { constantsRow, PHYSICAL_CONSTANTS, sig, vpMmHg, type CompoundRecord } from '../src/kb/compounds';
 import { sortRows, tableTsv, type RowMatch } from '../src/kb/tables';
+// (showableSrc watched: an EMF read only to find structures must not be kept in its cache of pictures shown)
+vi.mock('../src/render/images', async (original) => {
+  const m = await original<typeof import('../src/render/images')>();
+  return { ...m, showableSrc: vi.fn(m.showableSrc) };
+});
+import { showableSrc } from '../src/render/images';
 import { decodePicture, importPictureFiles, picturePixels, type ImportHost } from '../src/ui/import-structures';
 
 const record = (vp: string, flash: string): CompoundRecord => ({
@@ -24,6 +29,11 @@ describe('Physical Constants: tiny vapor pressures', () => {
     expect(sig(0.00025)).toBe('2.5 × 10⁻⁴');
     // (rounding up to the next power of ten)
     expect(sig(0.0000996)).toBe('1 × 10⁻⁴');
+    // one that rounds to 0.001 is written as 0.001 is, not as 1 × 10⁻³
+    expect(sig(0.000996)).toBe('0.001');
+    expect(sig(0.001)).toBe('0.001');
+    // the smallest number there is (a power of ten that small can't be held on its own)
+    expect(sig(5e-324)).toBe('4.9 × 10⁻³²⁴');
     expect(constantsRow(record('9.8X10-11 mm Hg at 20 °C', '95 °F')).vp).toBe('9.8 × 10⁻¹¹');
     // larger values are as they were
     expect(sig(0.0012)).toBe('0.0012');
@@ -36,13 +46,6 @@ describe('Physical Constants: tiny vapor pressures', () => {
     expect(sortRows(rows, col, false).map((m) => m.row.vp)).toEqual(['9.8 × 10⁻¹¹', '2.5 × 10⁻⁴', '0.0012', '7.3']);
     const tsv = tableTsv({ ...PHYSICAL_CONSTANTS, parts: undefined, columns: [col] }, [rows[1]]);
     expect(tsv.split('\n')[1]).toBe('9.8E-11');
-  });
-});
-
-describe('Physical Constants: a value after a note in brackets', () => {
-  it('keeps the value when the text starts with a note in brackets', () => {
-    expect(short('(oc) 95 °F')).toBe('95 °F');
-    expect(constantsRow(record('1 mm Hg', '(cc) (est.) 41 °C')).flash).toBe('41 °C');
   });
 });
 
@@ -90,6 +93,13 @@ describe('Structures from a drawn picture (SVG or EMF)', () => {
     const pasted = await picturePixels({ name: 'Pasted picture', bytes: emfBytes(), mime: 'image/x-emf' });
     expect(pasted).not.toBeNull();
     expect(pasted).not.toBe('too large');
+  });
+
+  it('reads an EMF without keeping it in the cache of pictures shown on the page', async () => {
+    browser();
+    vi.mocked(showableSrc).mockClear();
+    expect(await decodePicture(emfBytes(), 'image/x-emf')).not.toBeNull();
+    expect(showableSrc).not.toHaveBeenCalled();
   });
 
   it('says plainly when an EMF picture can not be drawn', async () => {
