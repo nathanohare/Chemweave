@@ -934,7 +934,7 @@ const copyMotion = (m: Motion): Motion => ({
 export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number }
 
 /** Slides copied out of a deck, with the size and master they were made for (and the references their lines show). */
-export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number }
+export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number; /** They come from another version of this presentation (Compare): its slide numbers are this deck's. */ version?: boolean }
 
 /** Give a slide's drawing a master's drawing style and text styles (a title slide's in its own colours), and its background's colour. */
 function styleWith(d: Doc, m: Master, layout: LayoutId, own?: Background): void {
@@ -995,9 +995,27 @@ function relinkSlides(d: Doc, f: (link: string) => string | null): void {
     if (runs !== c.runs) d.updateCaption(c.id, { runs });
   }
   for (const sh of [...d.shapes.values()]) {
-    if (!sh.link) continue;
-    const to = f(sh.link);
-    if (to !== sh.link) d.updateShape(sh.id, { link: to ?? undefined });
+    const patch: Partial<Shape> = {};
+    if (sh.link) {
+      const to = f(sh.link);
+      if (to !== sh.link) patch.link = to ?? undefined;
+    }
+    // (text in a shape, and in a table's cells)
+    if (sh.text) {
+      const runs = mapLinks(sh.text.runs, f);
+      if (runs !== sh.text.runs) patch.text = { ...sh.text, runs };
+    }
+    if (sh.table) {
+      let changed = false;
+      const rows = sh.table.rows.map((row) => row.map((cell) => {
+        const runs = mapLinks(cell.runs, f);
+        if (runs === cell.runs) return cell;
+        changed = true;
+        return { ...cell, runs };
+      }));
+      if (changed) patch.table = { ...sh.table, rows };
+    }
+    if (Object.keys(patch).length) d.updateShape(sh.id, patch);
   }
 }
 
@@ -2245,7 +2263,10 @@ export class Deck {
     if (!old || from.slides.length !== 1) return false;
     const { slides: [made], master } = this.adopt(from, false);
     // it keeps the old slide's number: custom shows and links to the slide name it by that (F855)
+    // (and a link in it to itself follows)
+    const was = made.id;
     made.id = old.id;
+    made.doc.bulk(() => relinkSlides(made.doc, (link) => (slideOfLink(link) === was ? `#slide=${old.id}` : link)));
     if (old.section !== undefined) made.section = old.section;
     const beforeMaster = this.master;
     const beforeIndex = this.index;
@@ -2323,9 +2344,12 @@ export class Deck {
       made.doc.bulk(() => relinkSlides(made.doc, (link) => {
         const n = slideOfLink(link);
         if (n === null) return link;
-        if (sameDeck && this.slides.some((x) => x.id === n)) return link;
+        const here = this.slides.some((x) => x.id === n);
+        if (sameDeck && here) return link;
         const copy = copyOf.get(n);
-        return copy !== undefined ? `#slide=${copy}` : sameDeck ? link : null;
+        if (copy !== undefined) return `#slide=${copy}`;
+        // (another version of this presentation numbers its slides as this one does: links to slides here stay)
+        return sameDeck || (from.version && here) ? link : null;
       }));
     }
     return { slides, master };

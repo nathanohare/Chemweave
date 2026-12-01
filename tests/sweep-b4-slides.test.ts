@@ -418,6 +418,52 @@ describe('Pasting slides with links to slides', () => {
     b.pasteSlides(a.copySlides([1]), false, 2);
     expect(linksOf(b, 3)).toEqual([]);
   });
+  it('also send links in a shape\'s text and in a table\'s cells along', () => {
+    const a = linked(3), b = linked(3);
+    a.go(1);
+    const target = a.slides[2].id;
+    a.host.edit('Shapes', () => {
+      a.host.addShape({ kind: 'rect', x1: 10, y1: 10, x2: 100, y2: 60, text: { runs: [{ text: 'Go', link: `#slide=${target}` }] } } as never);
+      a.host.addShape({
+        kind: 'table', x1: 100, y1: 300, x2: 300, y2: 340,
+        table: { cols: [100, 100], rows: [[{ runs: [{ text: 'a', link: `#slide=${target}` }] }, { runs: [{ text: 'b' }] }]], head: 0, lines: 'grid', lineW: 1, rowH: [{ h: 40 }] },
+      } as never);
+    });
+    b.pasteSlides(a.copySlides([1, 2]), false, 2);
+    const shapes = [...b.docOf(3).shapes.values()];
+    const own = b.slides[4].id;
+    expect(shapes.find((x) => x.text)!.text!.runs[0].link).toBe(`#slide=${own}`);
+    expect(shapes.find((x) => x.table)!.table!.rows[0][0].runs[0].link).toBe(`#slide=${own}`);
+    // and when the slide it names was not pasted, the link goes (the text stays)
+    const c = linked(3);
+    c.pasteSlides(a.copySlides([1]), false, 2);
+    const cs = [...c.docOf(3).shapes.values()];
+    expect(cs.find((x) => x.text)!.text!.runs[0].link).toBeUndefined();
+    expect(cs.find((x) => x.table)!.table!.rows[0][0].runs[0].link).toBeUndefined();
+  });
+  describe('Accept in Compare (another version of the same presentation)', () => {
+    it('keeps links to slides that are here, and points a slide\'s link to itself at the slide', () => {
+      const mine = linked(3);
+      const theirs = linked(3);
+      // (two versions of one presentation number their slides alike)
+      theirs.slides.forEach((s, k) => { s.id = mine.slides[k].id; });
+      addLink(theirs, 1, theirs.slides[2].id);
+      theirs.go(1);
+      theirs.host.edit('Self', () => theirs.host.addCaption({ x: 50, y: 300, justify: 'left', runs: [{ text: 'Top', link: `#slide=${theirs.slides[1].id}` }] }));
+      const own = mine.slides[1].id;
+      expect(mine.replaceSlide(1, { ...theirs.copySlides([1]), version: true })).toBe(true);
+      expect(mine.slides[1].id).toBe(own);
+      expect(linksOf(mine, 1).sort()).toEqual([`#slide=${own}`, `#slide=${mine.slides[2].id}`].sort());
+    });
+    it('points the link of a copy to itself at the copy, when the slide has no number here to keep', () => {
+      const mine = linked(3);
+      const theirs = linked(3);
+      theirs.go(1);
+      theirs.host.edit('Self', () => theirs.host.addCaption({ x: 50, y: 300, justify: 'left', runs: [{ text: 'Top', link: `#slide=${theirs.slides[1].id}` }] }));
+      mine.replaceSlide(1, { ...theirs.copySlides([1]), version: true });
+      expect(linksOf(mine, 1)).toEqual([`#slide=${mine.slides[1].id}`]);
+    });
+  });
   it('keep a link in the same deck', () => {
     const a = linked(3);
     addLink(a, 1, a.slides[2].id);

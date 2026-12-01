@@ -216,7 +216,7 @@ export class SlideComparePane {
     const c = it.change;
     if (c.kind === 'inserted') {
       const after = this.after(it);
-      mine.pasteSlides(theirs.copySlides([c.theirs]), false, after);
+      mine.pasteSlides({ ...theirs.copySlides([c.theirs]), version: true }, false, after);
       it.made = mine.slides[after + 1];
     } else if (c.kind === 'deleted') {
       const i = this.where(it.slide!);
@@ -228,7 +228,7 @@ export class SlideComparePane {
       const i = this.where(it.slide!);
       if (i < 0) return false;
       const old = mine.slides[i];
-      if (!mine.replaceSlide(i, theirs.copySlides([c.theirs]))) return false;
+      if (!mine.replaceSlide(i, { ...theirs.copySlides([c.theirs]), version: true })) return false;
       it.made = mine.slides[i];
       this.replaced.set(old, it.made);
     }
