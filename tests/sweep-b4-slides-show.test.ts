@@ -48,22 +48,74 @@ describe('Triggers in the slide show', () => {
 });
 
 describe('Drawing order in the slide show', () => {
-  it('paints what is in front of an animated part over it, as its own picture', () => {
+  const drawn = (f: SlideFrames, done = 1) => {
+    let images = 0;
+    const draw = new Proxy({}, { get: (_t, k) => (k === 'drawImage' ? () => { images++; } : noop), set: () => true }) as unknown as CanvasRenderingContext2D;
+    f.draw(draw, done);
+    return images;
+  };
+  const layersOf = (f: SlideFrames) => (f as unknown as { layers: { part: { kind: string; sel: { shapes: Set<number>; captions: Set<number> } }; box: { x1: number; x2: number; y1: number; y2: number }; canvas: HTMLCanvasElement }[] }).layers;
+  const blank = () => {
     const host = new Doc();
     const d = Deck.blank(host);
     d.attach();
     d.setLayout('blank');
+    return { host, d };
+  };
+  it('paints what is in front of an animated part, where it overlaps it, over it as its own picture', () => {
+    const { host, d } = blank();
     const add = (x1: number) => (host.edit('s', () => host.addShape({ kind: 'rect', x1, y1: 60, x2: x1 + 70, y2: 140, fill: '#000000', filled: true } as never)) as { id: number }).id;
     const behind = add(40);
     add(60); add(500);
     const anims = [newAnim({ kind: 'shape', id: behind }, 'fade')];
-    const doc = d.docOf(0);
-    const f = new SlideFrames(d.page(0), doc, anims, 960, 540, 1, '#fff');
-    let images = 0;
-    const draw = new Proxy({}, { get: (_t, k) => (k === 'drawImage' ? () => { images++; } : noop), set: () => true }) as unknown as CanvasRenderingContext2D;
-    f.draw(draw, 1);
-    // the still page, the animated rectangle, and the two rectangles in front of it, in their order
-    expect(images).toBe(1 + 3);
+    const f = new SlideFrames(d.page(0), d.docOf(0), anims, 960, 540, 1, '#fff');
+    // the still page, the animated rectangle, and the rectangle in front of it that overlaps it (the third is nowhere near: it stays on the page)
+    expect(drawn(f)).toBe(1 + 2);
+  });
+  it('lifts everything in front of a part that flies in or travels, as it can come over any of it', () => {
+    const { host, d } = blank();
+    const add = (x1: number) => (host.edit('s', () => host.addShape({ kind: 'rect', x1, y1: 60, x2: x1 + 70, y2: 140 } as never)) as { id: number }).id;
+    const behind = add(40);
+    add(60); add(500);
+    const f = new SlideFrames(d.page(0), d.docOf(0), [newAnim({ kind: 'shape', id: behind }, 'fly')], 960, 540, 1, '#fff');
+    expect(drawn(f)).toBe(1 + 3);
+  });
+  it('keeps the renderer\'s drawing order across kinds (Format > Order) among the parts painted over it', () => {
+    const { host, d } = blank();
+    let back = 0, text = 0, front = 0;
+    host.edit('s', () => {
+      back = host.addShape({ kind: 'rect', x1: 40, y1: 60, x2: 200, y2: 140, stack: 1, z: 1 } as never).id;
+      text = host.addCaption({ x: 60, y: 100, justify: 'left', runs: [{ text: 'Over' }], stack: 3 } as never).id;
+      front = host.addShape({ kind: 'rect', x1: 50, y1: 70, x2: 150, y2: 130, stack: 4, z: 4 } as never).id;
+    });
+    const f = new SlideFrames(d.page(0), d.docOf(0), [newAnim({ kind: 'shape', id: back }, 'fade')], 960, 540, 1, '#fff');
+    const layers = layersOf(f);
+    // the animated one, the text, then the rectangle drawn in front of the text by Format > Order (not the usual shapes-first order)
+    expect(layers.map((l) => (l.part.sel.shapes.has(back) ? 'back' : l.part.sel.shapes.has(front) ? 'front' : l.part.sel.captions.has(text) ? 'text' : '?'))).toEqual(['back', 'text', 'front']);
+  });
+  it('does not paint a highlight that does not move a second time, over its structure', () => {
+    const { host, d } = blank();
+    let shape = 0;
+    host.edit('s', () => {
+      // (the rectangle is well away from the structure, so it is a part of its own, and it flies across the slide)
+      shape = host.addShape({ kind: 'rect', x1: 600, y1: 60, x2: 700, y2: 120 } as never).id;
+      const a = host.addAtom(100, 120, 0, { highlight: '#ffe066' } as never), b = host.addAtom(130, 120);
+      host.addBond(a.id, b.id, 1);
+    });
+    const f = new SlideFrames(d.page(0), d.docOf(0), [newAnim({ kind: 'shape', id: shape }, 'fly')], 960, 540, 1, '#fff');
+    expect(layersOf(f).map((l) => l.part.kind)).toEqual(['shape', 'drawing']);
+  });
+  it('leaves room round a part painted over another for its glow', () => {
+    const { host, d } = blank();
+    let behind = 0, glowing = 0;
+    host.edit('s', () => {
+      behind = host.addShape({ kind: 'rect', x1: 40, y1: 100, x2: 200, y2: 200 } as never).id;
+      glowing = host.addShape({ kind: 'rect', x1: 100, y1: 120, x2: 180, y2: 180, glow: { size: 40, color: '#ffcc00' } } as never).id;
+    });
+    const f = new SlideFrames(d.page(0), d.docOf(0), [newAnim({ kind: 'shape', id: behind }, 'fade')], 960, 540, 1, '#fff');
+    const L = layersOf(f).find((l) => l.part.sel.shapes.has(glowing))!;
+    expect(L.box.x1).toBeLessThanOrEqual(100 - 40);
+    expect(L.box.x2).toBeGreaterThanOrEqual(180 + 40);
   });
   it('leaves what is behind the animated part on the still page', () => {
     const host = new Doc();

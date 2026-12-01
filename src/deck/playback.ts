@@ -17,6 +17,8 @@ import { paintSlide, drawDrawing, drawCanvasUnder, drawScreen, drawKeyTitle, pag
 import { drawVeil } from './canvas-look';
 import { cameraAt, compoundId, distanceDur, isCamera, keyRect, keysBounds, shownRect, slidePlace, slideShaped, timedCamera, unionRect, viewBetween, type CameraAt, type CanvasData, type Keyframe } from './canvas';
 import { selectionBox, POINTS } from '../editor/arrange';
+import { stackItems } from '../editor/stacking';
+import { paintedBox } from '../objects';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
 import type { Selection } from '../editor/editor';
@@ -98,6 +100,31 @@ function paraBands(doc: Doc, id: number): Rect[] {
 /** A video or sound on the slide in the show: its picture's place on the canvas, in CSS pixels. */
 export interface MediaSpot { id: number; media: Media; x: number; y: number; w: number; h: number }
 
+/**
+ * Where each part stands in the slide's drawing order, as the renderer draws it (the usual layers,
+ * or Format > Order, across structures, text, arrows and shapes alike): the front-most place any
+ * of its things has.
+ */
+function frontRanks(doc: Doc, parts: Part[]): Map<Part, number> {
+  const at = new Map<string, number>();
+  stackItems(doc).forEach((it, i) => { for (const id of it.ids) at.set(`${it.kind === 'structure' ? 'atom' : it.kind}${id}`, i); });
+  const out = new Map<Part, number>();
+  for (const p of parts) {
+    let r = -1;
+    for (const [kind, ids] of [['atom', p.sel.atoms], ['caption', p.sel.captions], ['arrow', p.sel.arrows], ['shape', p.sel.shapes]] as const) {
+      for (const id of ids) r = Math.max(r, at.get(`${kind}${id}`) ?? -1);
+    }
+    out.set(p, r);
+  }
+  return out;
+}
+
+const overlap = (a: Rect, b: Rect) => a.x1 <= b.x2 && b.x1 <= a.x2 && a.y1 <= b.y2 && b.y1 <= a.y2;
+/** Everywhere: for an effect that takes a part away from its box (it flies, travels a path, grows or spins). */
+const ANYWHERE: Rect = { x1: -1e6, y1: -1e6, x2: 1e6, y2: 1e6 };
+/** Effects that keep a part within its own box. */
+const STAYS_PUT = new Set<string>(['appear', 'fade', 'wipe', 'transparency', 'colour']);
+
 /** One slide, painted ready to play at one size. */
 export class SlideFrames {
   readonly steps: Step[];
@@ -146,32 +173,57 @@ export class SlideFrames {
     }
     // a text box played a paragraph at a time: all its paragraphs come off the page
     for (const p of this.parts) if (p.para !== undefined) lifted.add(p);
-    // what lies in front of an animated part stays in front of it: the parts after the first moving one are painted as layers, in order
-    const firstMoving = this.parts.findIndex((p) => lifted.has(p));
+    // where a part is on the page (its pictures' and shapes' glow, shadow and reflection too; a paragraph, its own band)
+    const boxMemo = new Map<Part, Rect>();
+    const boxOfPart = (part: Part): Rect => {
+      let r = boxMemo.get(part);
+      if (r) return r;
+      if (part.para !== undefined) {
+        const id = Math.min(...part.sel.captions);
+        const band = paraBands(doc, id)[part.para] ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
+        // (room for the paragraph's side bearings)
+        r = { x1: band.x1 - 8, y1: band.y1 - 2, x2: band.x2 + 8, y2: band.y2 + 2 };
+      } else {
+        // (text measured as it is laid out, so a caption's picture holds all of its text)
+        let b = selectionBox(doc, part.sel, plainMeasure(doc)) ?? { x1: 0, y1: 0, x2: page.size.w, y2: page.size.h };
+        for (const id of part.sel.shapes) { const s = doc.shapes.get(id); if (s) b = unionRect(b, paintedBox(s)); }
+        // room for frames, shadows, glows and arrowheads
+        const pad = part.kind === 'highlight' ? doc.style.bondLength : 8;
+        r = { x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad };
+      }
+      boxMemo.set(part, r);
+      return r;
+    };
+    // what lies in front of an animated part stays in front of it, where it goes: such parts are painted over it as layers, in the
+    // renderer's drawing order (a part that does not overlap it, or lies behind it, stays on the page; a highlight is part of its
+    // structure's picture, and is not painted a second time)
+    const rank = frontRanks(doc, this.parts);
+    const inOrder = this.parts.map((_, i) => i).sort((a, b) => (rank.get(this.parts[a])! - rank.get(this.parts[b])!) || a - b).map((i) => this.parts[i]);
     // (empty text boxes, as placeholders not typed into, draw nothing and stay where they are)
     const blank = (p: Part) => p.kind === 'text' && [...p.sel.captions].every((id) => !doc.captions.get(id)?.runs.some((r) => r.text.trim()));
-    if (firstMoving >= 0) for (const p of this.parts.slice(firstMoving)) if (!blank(p)) lifted.add(p);
+    const reach: Rect[] = [];
+    for (const p of inOrder) {
+      if (lifted.has(p)) {
+        reach.push(moving.has(p) && live.some((a) => !STAYS_PUT.has(a.effect) && partOf(this.parts, a.target) === p) ? ANYWHERE : boxOfPart(p));
+      } else if (reach.length && p.kind !== 'highlight' && !blank(p)) {
+        const b = boxOfPart(p);
+        if (reach.some((r) => overlap(r, b))) { lifted.add(p); reach.push(b); }
+      }
+    }
     const out = [...lifted];
     const still = lifted.size ? subDoc(doc, (kind, id) => !out.some((p) => inPart(p, kind, id)), strip) : doc;
     // (a canvas slide's frames are its drawing alone, on a clear canvas: the show draws its
     // background and screen layer under it for wherever the view is)
     this.at = paintSlide(this.base, w, h, dpr, page, still, page.view ? null : fill, !page.view);
-    for (const part of this.parts.filter((p) => lifted.has(p))) {
-      let box: Rect, one: Doc, turner: Turner | undefined;
+    // (in drawing order, back to front)
+    for (const part of inOrder.filter((p) => lifted.has(p))) {
+      let box: Rect = boxOfPart(part), one: Doc, turner: Turner | undefined;
       if (part.para !== undefined) {
         // the text box painted in the band of its paragraph, so the paragraph can move on its own
         const id = Math.min(...part.sel.captions);
-        const band = paraBands(doc, id)[part.para] ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
-        const pad = 2;
-        box = { x1: band.x1 - 8, y1: band.y1 - pad, x2: band.x2 + 8, y2: band.y2 + pad };
         one = subDoc(doc, (kind, x) => kind === 'caption' && x === id);
       } else {
         one = part.kind === 'highlight' ? highlightDoc(doc, part.sel) : subDoc(doc, (kind, id) => inPart(part, kind, id), strip);
-        // (text measured as it is laid out, so a caption's picture holds all of its text)
-        const b = selectionBox(doc, part.sel, plainMeasure(doc)) ?? { x1: 0, y1: 0, x2: page.size.w, y2: page.size.h };
-        // room for frames, shadows, glows and arrowheads
-        const pad = part.kind === 'highlight' ? doc.style.bondLength : 8;
-        box = { x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad };
         // turned in 3-D: room for it at any angle
         if (part.kind === 'drawing' && live.some((a) => a.effect === 'turn3d' && partOf(this.parts, a.target) === part)) {
           turner = new Turner(one);
@@ -244,12 +296,19 @@ export class SlideFrames {
     return mine.some((l) => states.get(l.part)?.visible ?? true);
   }
 
+  private sharing = new Map<Part, Layer[]>();
+  private triggerBoxes = new Map<Part, Rect | null>();
+
   /** Is a part of the slide showing with `done` steps played (any of its pieces that are animated)? */
   private partShowing(done: number, part: Part, fired?: Map<string, { done: number; t: number }>): boolean {
     const states = this.statesAt(done, fired);
     if (!states) return true;
-    const kinds = ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const;
-    const mine = this.layers.filter((l) => kinds.some((k) => [...part.sel[k]].some((id) => l.part.sel[k].has(id))));
+    // (the layers a part shares things with are found once: this is asked at every pointer move over a trigger)
+    let mine = this.sharing.get(part);
+    if (!mine) {
+      const kinds = ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const;
+      this.sharing.set(part, (mine = this.layers.filter((l) => kinds.some((k) => [...part.sel[k]].some((id) => l.part.sel[k].has(id))))));
+    }
     return !mine.length || mine.some((l) => states.get(l.part)?.visible ?? true);
   }
 
@@ -281,7 +340,8 @@ export class SlideFrames {
       if ((fired.get(key)?.done ?? 0) >= t.steps.length) continue;
       // (a trigger that has not come in yet, or has gone out, can't be clicked)
       if (!this.partShowing(done, t.part, idle)) continue;
-      const b = selectionBox(this.doc, t.part.sel, POINTS);
+      let b = this.triggerBoxes.get(t.part);
+      if (b === undefined) this.triggerBoxes.set(t.part, (b = selectionBox(this.doc, t.part.sel, POINTS)));
       if (b && p.x >= b.x1 - 2 && p.x <= b.x2 + 2 && p.y >= b.y1 - 2 && p.y <= b.y2 + 2) return key;
     }
     return null;
