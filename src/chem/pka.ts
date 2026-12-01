@@ -372,7 +372,9 @@ export function estimatePka(json: string): PkaSite[] {
       const dbl = nb[a].find(([b, bo]) => bo === 2 && z[b] === 6 && !arom.has(b));
       if (dbl && !heavy(a).some((b) => z[b] === 8 || z[b] === 7 || isCarbonyl(b) || isSulfonyl(b))) {
         const c = dbl[0];
-        const ns = heavy(c).filter((b) => b !== a && z[b] === 7);
+        // a cumulated C (carbodiimide R-N=C=N-R, ketenimine) is not an amidine or an imine
+        if (nb[c].some(([b, bo]) => b !== a && bo >= 2)) continue;
+        const ns = nb[c].filter(([b, bo]) => b !== a && z[b] === 7 && bo === 1).map(([b]) => b);
         const allN = [a, ...ns];
         const acylated = allN.some((m) => heavy(m).some((b) => b !== c && (isCarbonyl(b) || isSulfonyl(b))));
         const aryl = allN.some((m) => heavy(m).some((b) => b !== c && arom.has(b)));
