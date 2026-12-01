@@ -1214,9 +1214,9 @@ export class SheetMode {
     if (R.r1 === R.r2 && R.c1 === R.c2) { this.host.flash('Select two or more cells to merge.'); return; }
     if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
     const filled = s.keysIn(R).filter((k) => s.cells.get(k)?.input || s.cells.get(k)?.structure);
-    if (filled.length > 1) this.host.flash('Merging keeps only the top-left value, as in Excel (Undo brings the others back).', 6000);
+    if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
     this.edit('Merge and center', (sh) => {
-      for (const k of filled) if (k !== keyOf(R.r1, R.c1)) sh.setCell(rowOf(k), colOf(k), { style: sh.cell(rowOf(k), colOf(k))?.style });
+      // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
     });
@@ -2414,12 +2414,15 @@ export class SheetMode {
     const target: Range = { r1: top, c1: left, r2: top + block.rows * timesR - 1, c2: left + block.cols * timesC - 1 };
     // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were)
     const cutClip = fromClip && this.clip!.cut ? this.clip! : null;
+    // cut cells only move whole, as in Excel: pasting just their values or formatting would empty
+    // the old place of what isn't pasted (review: Cut then Paste Formatting deleted the values)
+    if (cutClip && what !== 'all') { this.host.flash(`${what === 'values' ? 'Paste Values' : 'Paste Formatting'} works on copied cells: copy them (Ctrl+C) rather than cut them.`, 6000); return; }
     const cut = cutClip && cutClip.sheet.wb === wb && wb.sheets.includes(cutClip.sheet) ? cutClip : null;
     const b = block;
     this.edit(cut ? 'Move' : 'Paste', (sh) => {
       if (cut) {
         // moving: the old place is emptied first (where it doesn't overlap the new one)
-        cut.sheet.moveTo(cut.range, sh, { row: top, col: left }, what);
+        cut.sheet.moveTo(cut.range, sh, { row: top, col: left });
         return;
       }
       for (let i = 0; i < timesR; i++) for (let j = 0; j < timesC; j++) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, what);

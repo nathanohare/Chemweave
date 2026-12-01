@@ -5,6 +5,7 @@
 import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
+import { fromDataUrl } from '../render/images';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
 
@@ -34,7 +35,8 @@ export interface SheetObject {
   src?: string;
   /**
    * Pictures: how much is cut off each side, as fractions of the whole picture (Excel's Picture
-   * Format > Crop, a:srcRect); the rest is stretched over the object's box.
+   * Format > Crop, a:srcRect); the rest is stretched over the object's box. A side may be
+   * negative: the picture is then inset from that side of the box (see pictureCrop).
    */
   crop?: { l: number; t: number; r: number; b: number };
   name?: string;
@@ -70,16 +72,44 @@ export function objectLook(o: SheetObject): { fill: string; line: string; lineW:
 }
 
 /**
- * A picture's crop when it cuts anything off and leaves something to show (each side from 0, and
- * less than the whole picture across and down); null otherwise.
+ * A crop side may be from MOST_INSET (an inset of 100 times the picture) to 1 (the whole picture
+ * cut off). An axis with a side outside that is read as uncropped across that axis, so a hand-made
+ * pair such as l = 50, r = -49.5 (which keeps half the picture's width, but fifty widths to the
+ * left of the box) can't move the picture out of sight.
+ */
+const MOST_INSET = -100;
+
+/**
+ * A picture's crop when it cuts anything off and leaves something to show (less than the whole
+ * picture across and down); null otherwise. A side may be negative: the picture is then inset
+ * from that side of its box, with empty space between (srcRect, ECMA-376 Part 1 20.1.8.55, whose
+ * values are a:ST_Percentage, 20.1.10.40, which may be negative; Excel keeps them). Spreadsheet
+ * pictures draw an inset; Documents still read a negative side as 0 (docx-read) and Slides keep
+ * insets in a model of their own.
  */
 export function pictureCrop(o: SheetObject): { l: number; t: number; r: number; b: number } | null {
   const c = o.kind === 'picture' ? o.crop : undefined;
   if (!c) return null;
-  const f = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0);
-  const k = { l: f(c.l), t: f(c.t), r: f(c.r), b: f(c.b) };
+  const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= MOST_INSET && v <= 1;
+  const across = ok(c.l) && ok(c.r), down = ok(c.t) && ok(c.b);
+  const k = { l: across ? c.l : 0, t: down ? c.t : 0, r: across ? c.r : 0, b: down ? c.b : 0 };
   if (!(k.l || k.t || k.r || k.b) || !cropKeeps(k.l, k.r) || !cropKeeps(k.t, k.b)) return null;
   return k;
+}
+
+/**
+ * Where a cropped picture (`iw` × `ih` pixels) is drawn in a `w` × `h` box: the part of the
+ * picture taken (sx, sy, sw, sh) and where it goes (dx, dy, dw, dh). A cut side takes less of the
+ * picture; an inset (negative) side leaves part of the box empty instead.
+ */
+export function cropDrawRect(c: { l: number; t: number; r: number; b: number }, iw: number, ih: number, w: number, h: number):
+  { sx: number; sy: number; sw: number; sh: number; dx: number; dy: number; dw: number; dh: number } {
+  const across = cropFraction(c.l, c.r), down = cropFraction(c.t, c.b);
+  const sl = Math.max(0, c.l), st = Math.max(0, c.t), sw = cropFraction(sl, Math.max(0, c.r)), sh = cropFraction(st, Math.max(0, c.b));
+  return {
+    sx: sl * iw, sy: st * ih, sw: sw * iw, sh: sh * ih,
+    dx: ((sl - c.l) / across) * w, dy: ((st - c.t) / down) * h, dw: (sw / across) * w, dh: (sh / down) * h,
+  };
 }
 
 export function isLine(o: SheetObject): boolean {
@@ -177,13 +207,17 @@ function lineD(o: SheetObject): string {
 
 /** Bytes and type of a data: URL (pictures saved to .xlsx). */
 export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mime: string } | null {
-  const m = /^data:(image\/[a-z+.-]+);base64,(.*)$/i.exec(src);
-  if (!m) return null;
-  const mime = m[1].toLowerCase();
+  // read as every other writer reads them: parameters such as ;charset=utf-8, and data that is not base64
+  let got: { mime: string; bytes: Uint8Array };
+  try { got = fromDataUrl(src); } catch { return null; }
+  const { mime, bytes } = got;
+  if (!/^image\/[a-z+.-]+$/.test(mime)) return null;
+  // data that is not base64 is read as text (UTF-8): right for SVG, but a picture of raw bytes
+  // written that way (data:image/gif,GIF89a…) would come out as different, broken bytes, so it is
+  // left out, as it was before
+  const comma = src.indexOf(',');
+  if (mime !== 'image/svg+xml' && !/;\s*base64\s*$/i.test(src.slice(0, comma))) return null;
   const ext = mime === 'image/jpeg' ? 'jpeg' : mime === 'image/gif' ? 'gif' : mime === 'image/bmp' ? 'bmp' : mime === 'image/svg+xml' ? 'svg' : 'png';
-  const bin = atob(m[2]);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return { bytes, ext, mime };
 }
 

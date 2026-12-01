@@ -17,7 +17,6 @@ const SCALE = [11, 12, 13, 15, 18];
 const EXEMPT: Record<string, string> = {
   // symbols: their size is how big the mark looks, not a size of type
   '.tb-tab-fold': '9 px: fold arrow',
-  '.has-info > .info-icon': '10 px: the "i" of an info button',
   '.sb-zoom button': '14 px: the status bar zoom − and +',
   'details.style-group > summary::before': '10 px: fold arrow',
   '.ribbon button.rb-paste-more': '10 px: drop-down arrow',
@@ -50,8 +49,7 @@ const EXEMPT: Record<string, string> = {
   '.si-mini': '10 px: move and remove arrows ▲ ▼ ✕',
   '.si-x': '10 px: remove ×',
   '#side-content > section.ss-stacked > h2 > .ss-title::before': '10 px: fold arrow',
-  '.info-icon': '10 px: the "i" of an info button',
-  '#msi-section .info-i': '9 px: the "i" of an info button',
+  ':is(.info-icon, .info-i)': '7 px: the "i" of an info button, drawn by a mask (its letter is transparent), 70% of its first size (the maintainer, 2026-12-01)',
   // previews, and figures read from a distance: they show a size that is not the window's own
   '.shape-style-pop .sst-swatch': '10 px: shape style swatch, a preview of the style',
   '.pv-timer': '26 px: Presenter View\'s timer, sized to read from a distance',

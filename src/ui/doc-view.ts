@@ -4,7 +4,7 @@
 // fonts' published widths, so what is on screen is what prints.
 
 import type { Rect } from '../geom';
-import { PAGE_GAP, type DocLayout, type PageBox, type PlacedObject } from '../document/doc-layout';
+import { PAGE_GAP, mathsIn, type DocLayout, type PageBox, type PlacedObject } from '../document/doc-layout';
 import { SHEET_MARGIN, breaksIn, continuous, outlineMarks, type DocViewKind } from '../document/doc-views';
 import type { LaidLine } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
@@ -1049,7 +1049,10 @@ export class DocView {
     }
     if (obj.kind === 'note') {
       const n = lay.notes.get(o.id);
-      if (n) drawLayout(ctx, n.lay, 0, 0);
+      if (n) {
+        drawLayout(ctx, n.lay, 0, 0);
+        for (const q of mathsIn(n.lay, lay.maths)) drawMath(ctx, q.m, q.x, q.y, q.m.family, q.m.color);
+      }
       return;
     }
     if (obj.kind === 'textbox') {
