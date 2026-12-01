@@ -19,6 +19,7 @@ import { partPixels, schemeParts } from '../recognise/leftover';
 import { withoutFrames } from '../recognise/frames';
 import { findArrows, rubOut, type ReadLine } from '../recognise/scheme-extras';
 import { fromDataUrl, showableSrc } from '../render/images';
+import { cropFraction } from '../render/crop';
 import { decodePicture } from './import-structures';
 
 type Picture = Extract<DocObject, { kind: 'picture' }>;
@@ -66,8 +67,8 @@ async function vectorPixels(o: Picture, most: number): Promise<Pixels | null> {
     // o.w × o.h is the part left after cropping; the whole image (that is drawn here, then cropped) is larger by what was cut off
     const cr = o.crop;
     // (with no size, the image's own is already the whole image)
-    const w0 = o.w ? o.w / Math.max(0.01, 1 - (cr?.l ?? 0) - (cr?.r ?? 0)) : img.naturalWidth * 0.75;
-    const h0 = o.h ? o.h / Math.max(0.01, 1 - (cr?.t ?? 0) - (cr?.b ?? 0)) : img.naturalHeight * 0.75;
+    const w0 = o.w ? o.w / cropFraction(cr?.l ?? 0, cr?.r ?? 0) : img.naturalWidth * 0.75;
+    const h0 = o.h ? o.h / cropFraction(cr?.t ?? 0, cr?.b ?? 0) : img.naturalHeight * 0.75;
     const k = Math.min(300 / 72, most / Math.max(1, w0, h0));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(w0 * k));

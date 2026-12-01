@@ -10,7 +10,7 @@ import { askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { Range, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
-  FindOptions, findCells, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
+  FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
   PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsOverwrites, removeDuplicates, applyAdvancedFilter, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
@@ -347,7 +347,9 @@ export class SheetData {
     const wb = this.view.wb!;
     let n = 0;
     wb.edit('Replace All', () => {
-      for (const h of hits) if (replaceCell(h.s, h.r, h.c, o, o.replace)) n++;
+      // the words looked for are made ready once for every cell
+      const m = findMatcher(o);
+      for (const h of hits) if (replaceCell(h.s, h.r, h.c, o, o.replace, m)) n++;
     }, this.view.place());
     this.view.refresh();
     status.textContent = n ? `All done. ${n} replacement${n === 1 ? '' : 's'} made.` : hits.length ? 'The matching cells contain formulas or structures, so nothing was replaced.' : `Nothing found for "${o.text}".`;

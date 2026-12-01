@@ -11,7 +11,7 @@ import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from '
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
 import { elementNumber } from '../chem/elements';
-import { wildcardSource } from './fn-criteria';
+import { wildcardFinder, wildcardSource } from './fn-criteria';
 
 // ---------------------------------------------------------------- areas
 
@@ -84,6 +84,42 @@ export function findPattern(o: FindOptions, global = false): RegExp {
   return new RegExp(wildcardSource(o.text, !!o.whole, global), `${o.matchCase ? '' : 'i'}${global ? 'g' : ''}u`);
 }
 
+/** The words looked for, made ready once for many texts (Find All, Replace All). */
+export interface FindMatcher {
+  /** The words are in the text (anywhere in it, or the whole of it with Match Entire Cell Contents). */
+  test(text: string): boolean;
+  /** The text with the words replaced (all of them, or the whole text with Match Entire Cell Contents). */
+  replace(text: string, by: string): string;
+}
+
+/** The words looked for as a FindMatcher, its patterns built once. */
+export function findMatcher(o: FindOptions): FindMatcher {
+  if (o.whole) {
+    const re = findPattern(o);
+    return { test: (text) => re.test(text), replace: (text, by) => (re.test(text) ? by : text) };
+  }
+  // anywhere: without trying every starting place in a long text (see wildcardFinder). Each *
+  // takes as much as it can, as Replace wants; whether there is a match doesn't depend on that.
+  const f = wildcardFinder(o.text, { matchCase: o.matchCase, unicode: true, greedy: true });
+  let all: RegExp | null = null;
+  return {
+    test: (text) => f.find(text) !== null,
+    replace: (text, by) => {
+      // with a *, the first match runs to the last place the piece after the last * occurs (or to
+      // the end), so there is no second one: it is found once, without the regex engine trying
+      // every later starting place, which takes time about the square of a long text's length
+      if (f.stars) {
+        const hit = f.find(text);
+        // an empty match (a lone * on an empty text aside) is not a hit
+        return !hit || (hit.end === hit.index && text !== '') ? text : text.slice(0, hit.index) + by + text.slice(hit.end);
+      }
+      // the replacement is taken as it is ($ has no special meaning); an empty match is not a hit
+      all ??= findPattern(o, true);
+      return text.replace(all, (m) => (m === '' && text !== '' ? m : by));
+    },
+  };
+}
+
 /** The text a cell is searched in, by Look In. */
 export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions['lookIn'] = 'formulas'): string | null {
   if (lookIn === 'notes') {
@@ -102,7 +138,7 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
 /** The cells that hold the words looked for, in the order Find Next visits them. */
 export function findCells(s: Sheet, o: FindOptions, within: Range | null = null): { r: number; c: number }[] {
   if (!o.text) return [];
-  const re = findPattern(o);
+  const test = findMatcher(o).test;
   const keys = new Set<number>(o.lookIn === 'notes' ? s.notes.keys() : [...s.cells.keys(), ...s.values.keys()]);
   // property columns' cells that are worked out are in values; a filter or chart doesn't matter here
   const hits: { r: number; c: number }[] = [];
@@ -112,17 +148,14 @@ export function findCells(s: Sheet, o: FindOptions, within: Range | null = null)
     const m = s.mergeAt(r, c);
     if (m && (m.r1 !== r || m.c1 !== c)) continue;
     const text = searchedText(s, r, c, o.lookIn);
-    if (text !== null && re.test(text)) hits.push({ r, c });
+    if (text !== null && test(text)) hits.push({ r, c });
   }
   return hits.sort(o.byColumns ? (a, b) => a.c - b.c || a.r - b.r : (a, b) => a.r - b.r || a.c - b.c);
 }
 
 /** Text with the words looked for replaced (all of them, or the whole text with Match Entire Cell Contents). */
 export function replaceIn(text: string, o: FindOptions, by: string): string {
-  if (o.whole) return findPattern(o).test(text) ? by : text;
-  // the replacement is taken as it is ($ has no special meaning)
-  // an empty match (a lone * after a greedy match has taken the text) is not a hit
-  return text.replace(findPattern(o, true), (m) => (m === '' && text !== '' ? m : by));
+  return findMatcher(o).replace(text, by);
 }
 
 /**
@@ -130,11 +163,11 @@ export function replaceIn(text: string, o: FindOptions, by: string): string {
  * Replace does. Structures and cells worked out by a property column are left alone. True when
  * the cell changed.
  */
-export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: string): boolean {
+export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: string, m: FindMatcher = findMatcher(o)): boolean {
   const cell = s.cell(r, c);
   if (!cell?.input || cell.structure) return false;
-  if (!findPattern(o).test(cell.input)) return false;
-  const next = replaceIn(cell.input, o, by);
+  if (!m.test(cell.input)) return false;
+  const next = m.replace(cell.input, by);
   if (next === cell.input) return false;
   s.setInput(r, c, next);
   return true;

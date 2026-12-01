@@ -68,6 +68,7 @@ import { elementXml, readKeptParts, type ContentControl, type KeptParts } from '
 import { cmlGuid, contentsSig } from './cml';
 import { GEOS, GEO_BY_ID } from '../design/geo';
 import { maxOf } from './min-max';
+import { cropFraction, cropKeeps } from '../render/crop';
 
 export interface DocxReadDeps {
   /**
@@ -2854,7 +2855,7 @@ class DocxReader {
       if (wordLook) this.warn('drawingCrop');
       // (the size it is shown at, uncropped)
       const c = wordLook?.crop;
-      const fullW = c ? shown.w / Math.max(0.01, 1 - c.l - c.r) : shown.w;
+      const fullW = c ? shown.w / cropFraction(c.l, c.r) : shown.w;
       const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
       const scale = Math.abs(natural.w - fullW) < 0.75 || m.w <= 0 ? undefined : round(fullW / m.w, 1e4);
       // a diagram's shapes may have been typed into in Word: their words go back into its text
@@ -2932,13 +2933,16 @@ class DocxReader {
     const tol = mine ? this.model?.pictureTol?.[Number(mine[1])] : undefined;
     if (fx?.bg && typeof tol === 'number' && tol > 0 && tol <= 1) fx.bg.tol = tol;
     const sr = kid(kid(pic, 'blipFill'), 'srcRect');
+    // a negative side (an inset, which srcRect allows) is read as 0 here: Document pictures and
+    // their writers (Word, OpenDocument, Rich Text, PDF) only cut, so an inset would need all of
+    // them changed; spreadsheet pictures draw insets (sheet-objects.ts, pictureCrop)
     const f = (k: string) => Math.max(0, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0);
     const crop = sr ? { l: f('l'), t: f('t'), r: f('r'), b: f('b') } : null;
     // turned and flipped (a:xfrm's rot in 60000ths of a degree)
     const xf = kid(kid(pic, 'spPr'), 'xfrm');
     const rot = (((Number(xf?.getAttribute('rot') ?? 0) / 60000 || 0) % 360) + 360) % 360;
     const turn = { ...(rot ? { rot: round(rot) } : {}), ...(yes(xf?.getAttribute('flipH') ?? null) ? { flipH: true } : {}), ...(yes(xf?.getAttribute('flipV') ?? null) ? { flipV: true } : {}) };
-    const more = { ...(crop && (crop.l || crop.t || crop.r || crop.b) && crop.l + crop.r < 0.99 && crop.t + crop.b < 0.99 ? { crop } : {}), ...(tidyFx(fx) ? { fx: tidyFx(fx) } : {}), ...alt, ...turn };
+    const more = { ...(crop && (crop.l || crop.t || crop.r || crop.b) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) ? { crop } : {}), ...(tidyFx(fx) ? { fx: tidyFx(fx) } : {}), ...alt, ...turn };
     this.picture(target, shown, r, ctx, look, float, more);
   }
 
@@ -2953,9 +2957,9 @@ class DocxReader {
   private wordLookOf(pic: Element | null, m: DocxModel['drawings'][number]): Omit<WordLook, 'print'> | null {
     if (!pic) return null;
     const sr = kid(pic, 'blipFill', 'srcRect');
-    const f = (k: string) => Math.max(0, Math.min(0.99, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0));
+    const f = (k: string) => Math.max(0, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0);
     const crop = { l: f('l'), t: f('t'), r: f('r'), b: f('b') };
-    const cropped = crop.l + crop.r < 0.99 && crop.t + crop.b < 0.99 && (crop.l || crop.t || crop.r || crop.b);
+    const cropped = cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) && (crop.l || crop.t || crop.r || crop.b);
     const got = readPictureFx(kid(pic, 'blipFill', 'blip'), null).fx;
     const fx = got ? tidyFx({ ...(got.bright ? { bright: got.bright } : {}), ...(got.contrast ? { contrast: got.contrast } : {}), ...(got.recolor ? { recolor: got.recolor } : {}), ...(got.alpha ? { alpha: got.alpha } : {}), ...(got.clear ? { clear: got.clear } : {}) }) : undefined;
     if (!cropped && !fx) return null;
