@@ -24,7 +24,7 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, Value, maxOf } from '../sheet/values';
-import { listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
+import { isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { parseDelimited, toDelimited } from '../sheet/csv';
@@ -1918,7 +1918,7 @@ export class SheetMode {
     if (!got) return;
     const text = got.source.trim();
     if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
-    const cellRef = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(text);
+    const cellRef = isotopeCell(text, (rr, cc) => !!s.cell(rr, cc)?.structure || (s.value(rr, cc) ?? '') !== '');
     let source: string, compound: string, iso: IsotopeSource | null = null;
     if (cellRef) {
       const ref = `$${cellRef[1].toUpperCase()}$${cellRef[2]}`;

@@ -10,6 +10,7 @@ import { isotopePattern, ionCounts, formulaCounts, isotopesOf, type IsotopePeak 
 import { parseAdduct, type Adduct } from '../chem/hrms';
 import { withoutCharge } from '../chem/formula';
 import { CellError, ERR, type Value } from './values';
+import { colIndex } from './refs';
 import type { MolProps } from './properties';
 
 export const ISOTOPE_FUNCTIONS: Record<string, { label: string; help: string }> = {
@@ -33,6 +34,19 @@ export function readsAsFormula(text: string): boolean {
     seen.add(g[1]);
   }
   return /\d/.test(m[1]) || seen.has('H');
+}
+
+/**
+ * Insert ▸ Isotope Pattern's compound text read as a cell (B2, $C$10), or null to read it as a
+ * formula. CO2, C10 and B2 are both: such text is a cell only when written with $ or when that cell
+ * has something in it (`filled`, by 0-based row and column); otherwise it is the formula.
+ */
+export function isotopeCell(text: string, filled: (row: number, col: number) => boolean): RegExpExecArray | null {
+  const m = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(text.trim());
+  if (!m) return null;
+  if (text.includes('$') || !readsAsFormula(text)) return m;
+  const row = Number(m[2]) - 1, col = colIndex(m[1].toUpperCase());
+  return row >= 0 && col >= 0 && filled(row, col) ? m : null;
 }
 
 /**
