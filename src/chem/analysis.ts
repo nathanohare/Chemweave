@@ -388,9 +388,10 @@ export function joback(json: string): JobackResult {
       if (dO) {
         const sO = nb[a].filter(([b, bo]) => bo === 1 && z[b] === 8 && !chg[b] && !done.has(b)).map(([b]) => b);
         const acid = sO.find((b) => terminal(b) && hs[b] === 1);
-        // a formyl C (H-C=O) takes an ester O only when its other carbon is no carbonyl, so a mixed
-        // formic anhydride gives the ester to the other acyl group whichever atom comes first
-        const acyl = (c: number) => c !== a && nb[c].some(([d, bo]) => bo === 2 && z[d] === 8 && terminal(d));
+        // a formyl C (H-C=O) takes an ester O only when its other carbon is no carbonyl without H,
+        // so a mixed formic anhydride gives the ester to the other acyl group whichever atom comes
+        // first, and formic anhydride (two formyls) is one ester and one aldehyde
+        const acyl = (c: number) => c !== a && !hs[c] && nb[c].some(([d, bo]) => bo === 2 && z[d] === 8 && terminal(d));
         const ester = sO.find((b) => nb[b].length === 2 && hs[b] === 0 && nb[b].every(([c]) => z[c] === 6) && !(hs[a] && nb[b].some(([c]) => acyl(c))));
         // formic acid and formates (H-C(=O)-O) are -COOH and -COO- too, not an aldehyde plus an O
         if (acid !== undefined) add('-COOH', a, dO[0], acid);
@@ -473,18 +474,24 @@ export function joback(json: string): JobackResult {
   const plus = (v: number | null, base: number) => (v === null ? null : base + v);
   const positive = (v: number | null) => (v !== null && v > 0 ? v : null);
   const tb = 198 + sum('tb')!;
-  const tm = plus(sum('tm'), 122.5);
+  // (long perfluoro chains and polyenes drive the melting point sum below 0 K: no estimate)
+  const tmSum = sum('tm');
+  const tm = positive(plus(tmSum, 122.5));
   const sTc = sum('tc'), sPc = sum('pc');
   // all atoms, hydrogens included, for the critical pressure
   const atoms = z.filter((x) => x !== 1).length + hs.reduce((s, h, a) => s + (z[a] === 1 ? 0 : h), 0);
-  // Both equations break down for large molecules. Tc's bracket peaks at S = 0.4825 (about C25)
-  // and falls to 0 at S = 1.386, so past the peak Tc/Tb grows without bound (C72: Tc 30 000 K)
-  // and past the pole Tc turns negative; real Tc/Tb only falls with size. No estimate past the
-  // peak. Pc's bracket can approach 0 for many polar groups on few atoms: no estimate above
-  // 1000 bar, far beyond any real organic compound (water, 221 bar, is among the highest).
+  // Both equations break down for large molecules. Tc/Tb is 1 / (0.584 + 0.965 S - S^2), whose
+  // bracket peaks at S = 0.4825 (about C26, Tc/Tb 1.224) and falls to 0 at S = 1.386, so past the
+  // peak Tc/Tb grows again, without bound (C72: Tc 30 000 K), and past the pole Tc turns
+  // negative; real Tc/Tb keeps falling with size (n-eicosane 1.25: Tc 768 K, Tb 616.9 K, CRC
+  // Handbook of Chemistry and Physics). Just past the peak the bracket is still near its top and
+  // the estimate sound, so it is kept while Tc/Tb is at most 1.25 (bracket at least 0.8, S up to
+  // 0.61, about C32), and left out beyond. Pc's bracket can approach 0 for many polar groups on
+  // few atoms: no estimate above 1000 bar, far beyond any real organic compound (water, 221 bar,
+  // is among the highest).
   const dTc = sTc === null ? 0 : 0.584 + 0.965 * sTc - sTc * sTc;
   const dPc = sPc === null ? 0 : 0.113 + 0.0032 * atoms - sPc;
-  const tc = sTc === null || sTc > 0.965 / 2 || !(dTc > 0) ? null : tb / dTc;
+  const tc = sTc === null || !(dTc > 0) || (sTc > 0.965 / 2 && dTc < 0.8) ? null : tb / dTc;
   const pc = sPc === null || !(dPc > 1000 ** -0.5) ? null : dPc ** -2;
   const [a, b, c, d] = (['cpa', 'cpb', 'cpc', 'cpd'] as const).map(sum);
   const T = 298.15;
@@ -494,7 +501,7 @@ export function joback(json: string): JobackResult {
     tb, tm, tc, pc, vc: plus(sum('vc'), 17.5), hf: plus(sum('hf'), 68.29), gf: plus(sum('gf'), 53.88), cp,
     // long perfluoro chains drive the sums of these two below zero (C22F46: ΔHvap < 0): no estimate
     hvap: positive(plus(sum('hvap'), 15.3)), hfus: positive(plus(sum('hfus'), -0.88)), groups,
-    missing: tm === null ? 'No melting point: Joback\'s method has no value for an open-chain -N= group.' : undefined,
+    missing: tmSum === null ? 'No melting point: Joback\'s method has no value for an open-chain -N= group.' : undefined,
   };
 }
 
@@ -536,10 +543,11 @@ export function vapourPressure(tb: number, kf = 1, tm: number | null = null, T =
   const dsb = kf * (8.75 + R * Math.log(tb));
   let lnP = ((dsb * (tb - c2) ** 2) / (0.97 * R * tb)) * (1 / (tb - c2) - 1 / (T - c2));
   if (tm !== null && tm > T) lnP -= (56.5 * (tm - T)) / (8.314 * T);
-  const p = Math.exp(lnP) * 101325;
-  // near the limit the pressure falls to 1e-300 Pa and below (or underflows to 0): far beneath
-  // anything measurable, where the method is pure extrapolation, so no estimate
-  return Number.isFinite(p) && p > 1e-30 ? p : null;
+  // in Pa, in log space so nothing underflows before the floor is checked; near the limit the
+  // pressure falls to 1e-300 Pa and below: far beneath anything measurable, where the method is
+  // pure extrapolation, so no estimate under 1e-30 Pa
+  const lnPa = lnP + Math.log(101325);
+  return Number.isFinite(lnPa) && lnPa > Math.log(1e-30) ? Math.exp(lnPa) : null;
 }
 
 /** Fishtine's factor for the most polar group present (1 for hydrocarbons and halides). */

@@ -6,7 +6,7 @@
 
 import { ringInfo } from './env';
 
-export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null }
+export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
 export interface JBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
 export interface JGraph { atoms: JAtom[]; bonds: JBond[] }
 
@@ -146,9 +146,9 @@ export function predictCouplings(g: JGraph): Coupling[] {
     }
   });
 
-  // H-F
+  // H-F: 19F only (100% of natural F, spin 1/2); an F drawn as another isotope (18F) is left out
   at.forEach((f, fi) => {
-    if (f.el !== 'F') return;
+    if (f.el !== 'F' || (f.iso && f.iso !== 19)) return;
     for (const p of nbs[fi]) {
       // Geminal H–F: 46.4 Hz in CH3F (Pretsch, Bühlmann, Badertscher, Structure Determination of
       // Organic Compounds, 4th ed., Springer 2009, p. 196, 1H NMR of fluoro compounds). The 80 Hz (sp2 CH) and 47.5 Hz (sp3 CH2F/CHF) values predate this note and have no
@@ -164,10 +164,11 @@ export function predictCouplings(g: JGraph): Coupling[] {
           // (CF2ClCH3 15.0, CH3CF2CH3 17.6) and 14.3-16 to a CH2 (CH2ClCF2SiCl3 14.3,
           // CH3CH2CF2C(O)CH3 16). Emsley, Phillips and Wray, Prog. Nucl. Magn. Reson. Spectrosc.
           // 1976, 10, 83, Table A.1.a. The 21 Hz for CHF-CH or a lone CF predates this note.
-          // These are for H-C-C-F only; through Si, P, S, B, or to an exchanging N-H/O-H, unchanged.
+          // These are for H-C-C-F only, between sp3 carbons (the cited compounds); through Si, P, S,
+          // B, to an exchanging N-H/O-H, or to an sp2 C-H (CF3-CHO), unchanged.
           const nF = nbs[p.n].filter((x) => at[x.n].el === 'F').length;
           const me = at[q.n].h === 3;
-          const cc = isC(p.n) && isC(q.n);
+          const cc = isC(p.n) && isC(q.n) && hyb(p.n) === 3 && hyb(q.n) === 3;
           add(q.n, fi, at[p.n].h || nF === 1 ? 21 : !cc ? 1.0 : nF === 2 ? (me ? 17 : 15) : me ? 12.8 : 9.5, 'HF-vic');
         }
         if (at[p.n].arom) for (const r of nbs[q.n]) if (r.n !== p.n && at[r.n].arom && at[r.n].h) add(r.n, fi, 5.5, 'HF-meta');
