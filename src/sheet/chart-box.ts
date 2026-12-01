@@ -6,7 +6,8 @@
 
 import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels } from './chart';
-import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet } from './refs';
+import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range } from './refs';
+import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 import { renameSheetInFormula } from './formula';
 import { cellHoldsContent } from './cell-holds';
 
@@ -261,23 +262,49 @@ const holdsContent = cellHoldsContent;
 /**
  * Where a ready-made chart's table of `rows` × `cols` cells goes in the sheet (Spreadsheet mode's
  * Templates), with its chart one column to the right of it: at the selected cell when everything
- * there is empty, else below everything the sheet holds, in column A. A cell is taken when it
+ * there is empty, else below the last row with content, in column A. A cell is taken when it
  * holds text, a structure, a link, a compound card or an array formula, or shows a value that a
  * formula's array filled it with (the rest of a spill, or of an old-style array formula's block:
- * those cells hold nothing of their own, but typing over one turns the formula into #SPILL!).
- * Null when it fits nowhere on the sheet (the end of the sheet, row 1,048,576 or column XFD, is
- * never passed).
+ * those cells hold nothing of their own, but typing over one turns the formula into #SPILL!), or
+ * lies in a block an array formula needs (an old-style array's block, or a spill that is blocked
+ * and shows #SPILL!), or in a merged range (data typed there would be hidden under the merge).
+ * Null when it fits nowhere on the sheet: the table and the whole chart (`chartW` × `chartH`
+ * pixels at 100%) stay before the end of the sheet, row 1,048,576 and column XFD.
  */
-export function presetSpot(s: Pick<Sheet, 'cell' | 'values' | 'lastRow' | 'lastDataRow'>, row: number, col: number, rows: number, cols: number): { row: number; col: number } | null {
-  // (the chart sits one column past the table: it has to be on the sheet as well)
-  const fits = (r: number, c: number) => r >= 0 && c >= 0 && r + rows <= MAX_ROWS && c + cols + 1 < MAX_COLS;
+export function presetSpot(s: Pick<Sheet, 'cell' | 'cells' | 'values' | 'merges' | 'spillWanted' | 'colWidths' | 'rowHeights' | 'hiddenCols' | 'hiddenRows'>, row: number, col: number, rows: number, cols: number, chartW = 0, chartH = 0): { row: number; col: number } | null {
+  // (the chart sits one column past the table, and must end on the sheet as well)
+  // (whether `px` pixels from line `from` on end before line `max`)
+  const reaches = (from: number, px: number, size: (i: number) => number, max: number) => {
+    let i = from, left = px;
+    for (; left > 0 && i < max; i++) left -= size(i);
+    return left <= 0;
+  };
+  const colW = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
+  const rowH = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? DEFAULT_ROW_H);
+  const fits = (r: number, c: number) => r >= 0 && c >= 0 && r + rows <= MAX_ROWS && c + cols + 1 < MAX_COLS
+    && reaches(c + cols + 1, chartW, colW, MAX_COLS) && reaches(r, chartH, rowH, MAX_ROWS);
+  // blocks that are taken though their cells may show nothing: merged ranges, old-style array
+  // formulas' blocks, and blocked spills' blocks (found once, not for each cell)
+  const blocks: Range[] = [...s.merges, ...s.spillWanted.values()];
+  for (const [k, c] of s.cells) {
+    if (!c.array) continue;
+    const r1 = Math.floor(k / MAX_COLS), c1 = k % MAX_COLS;
+    blocks.push({ r1, c1, r2: r1 + Math.max(1, c.array.rows) - 1, c2: c1 + Math.max(1, c.array.cols) - 1 });
+  }
   const taken = (y: number, x: number) => holdsContent(s.cell(y, x)) || s.values.has(keyOf(y, x));
   const free = (r: number, c: number) => {
+    const R = { r1: r, c1: c, r2: r + rows - 1, c2: c + cols - 1 };
+    if (blocks.some((b) => rangesOverlap(b, R))) return false;
     for (let y = r; y < r + rows; y++) for (let x = c; x < c + cols; x++) if (taken(y, x)) return false;
     return true;
   };
   if (fits(row, col) && free(row, col)) return { row, col };
-  const below = Math.max(s.lastRow, s.lastDataRow) + 2;
+  // below the last row with content (a cell with only formatting, however far down, is not content)
+  let last = -1;
+  for (const [k, c] of s.cells) if (holdsContent(c)) last = Math.max(last, Math.floor(k / MAX_COLS));
+  for (const k of s.values.keys()) last = Math.max(last, Math.floor(k / MAX_COLS));
+  for (const b of blocks) last = Math.max(last, b.r2);
+  const below = last + 2;
   if (fits(below, 0) && free(below, 0)) return { row: below, col: 0 };
   return null;
 }

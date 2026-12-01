@@ -259,23 +259,31 @@ export function footnotesOf(t: Json): string[] {
   return Array.isArray(t.footnotes) ? (t.footnotes as unknown[]).map((x) => (typeof x === 'string' ? x : '')) : [];
 }
 
-/** Pasted cells (from Excel, Word or a sheet) as SI cells: their bold, italics, sub- and superscripts kept. */
-export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; sub?: boolean; sup?: boolean }[]; span?: number }[][]): Json[][] {
+/**
+ * Pasted cells (from Excel, Word or a sheet) as SI cells: their bold, italics, sub- and
+ * superscripts kept, and their merges across and down (a cell a merge covers is null).
+ */
+export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; sub?: boolean; sup?: boolean }[]; span?: number; rowSpan?: number; covered?: true }[][]): Json[][] {
   return rows.map((row) => {
     const out: Json[] = [];
-    for (const cell of row) {
+    for (let i = 0; i < row.length; i++) {
+      const cell = row[i];
+      if (cell.covered) { out.push(null as unknown as Json); continue; }
       const runs: Run[] = cell.runs.map((x) => ({ text: x.text.replace(/\s*\n\s*/g, ' '), ...(x.bold ? { bold: true } : {}), ...(x.italic ? { italic: true } : {}), ...(x.underline ? { underline: true } : {}), ...(x.sub ? { valign: 'sub' as const } : x.sup ? { valign: 'super' as const } : {}) }));
       const p: Paragraph = { runs };
       const text = writeMarkup([p]).trim();
-      const span = Math.max(1, Math.round(cell.span ?? 1));
-      out.push(span > 1 ? { text, colspan: span } : { text });
-      for (let k = 1; k < span; k++) out.push(null as unknown as Json);
+      const span = Math.max(1, Math.round(cell.span ?? 1)), down = Math.max(1, Math.round(cell.rowSpan ?? 1));
+      out.push({ text, ...(span > 1 ? { colspan: span } : {}), ...(down > 1 ? { rowspan: down } : {}) });
+      // (the cells a span covers: marked covered where the paste gave them, else made here)
+      for (let k = 1; k < span; k++) {
+        if (row[i + 1]?.covered) i++;
+        out.push(null as unknown as Json);
+      }
     }
     return out;
   });
 }
 
-/** Put pasted cells into the table from (r, c), adding the rows and columns they need. */
 export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void {
   squareUp(t);
   const rows = rowsOf(t);

@@ -8,6 +8,7 @@
 import { withInfo } from './info-tip';
 import { addCloseX } from './window-x';
 import { splitPath } from '../io/path-name';
+import { sdValue } from '../io/sd-text';
 import {
   compoundBySmiles, compoundText, compoundTitle, newId, parseTags, tagsOf,
   type LibCompound, type LibraryData, type LibSpectrum,
@@ -118,8 +119,9 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
 /** One SD file record for a compound: its structure, with its number, names and notes as data items. */
 export function compoundSdf(c: LibCompound): string {
   const lines = c.molfile.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
-  lines[0] = c.label || c.name || '';
-  const item = (k: string, v: string) => (v.trim() ? `> <${k}>\n${v.trim().replace(/\n\s*\n/g, '\n')}\n\n` : '');
+  lines[0] = (c.label || c.name || '').replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 80);
+  // (each item's lines as SD export writes them: no blank line, none starting $$$$; sheet-files.ts sdValue)
+  const item = (k: string, v: string) => (sdValue(v) ? `> <${k}>\n${sdValue(v)}\n\n` : '');
   return `${lines.join('\n')}\n${item('ID', c.label)}${item('Name', c.name)}${item('Synonyms', c.synonyms.join('\n'))}${item('CAS', c.cas)}${item('SMILES', c.smiles)}${item('Formula', c.formula)}${item('MW', c.mw ? c.mw.toFixed(2) : '')}${item('Tags', c.tags.join(', '))}${item('Notes', c.notes)}$$$$\n`;
 }
 
@@ -412,9 +414,9 @@ export class CompoundLibraryWindow {
   private async importSdf(): Promise<void> {
     const f = await this.host.pickSdf();
     if (!f) return;
-    const { parseSdf } = await import('../io/sheet-files');
-    const recs = parseSdf(f.text);
-    if (!recs.length) { this.host.flash(`No structures were found in ${f.name}.`); return; }
+    const { readSdRecords, truncatedNote } = await import('../io/sheet-files');
+    const { records: recs, truncated } = readSdRecords(f.text);
+    if (!recs.length) { this.host.flash(`No structures were found in ${f.name}.${truncated ? ` ${truncatedNote(truncated)}` : ''}`, truncated ? 9000 : undefined); return; }
     this.host.flash(`Reading ${recs.length} structure${recs.length === 1 ? '' : 's'}…`, 20000);
     const made = await this.host.fromMolfiles(recs.map((r) => r.molblock));
     const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k]) => keys.includes(k.toLowerCase()))?.[1].trim() ?? '';
@@ -437,7 +439,11 @@ export class CompoundLibraryWindow {
       return { ...c, cas: x.cas, notes: x.notes, synonyms: x.synonyms, modified: now };
     }) }));
     const bad = made.filter((m) => !m).length;
-    if (bad) this.host.flash(`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`, 7000);
+    const notes = [
+      ...(bad ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
+      ...(truncated ? [truncatedNote(truncated)] : []),
+    ];
+    if (notes.length) this.host.flash(notes.join(' '), 9000);
   }
 
   private async exportSdf(): Promise<void> {
