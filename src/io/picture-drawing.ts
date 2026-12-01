@@ -223,12 +223,12 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
   for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) wanted.push(`${Number(m[1])} ${Number(m[2])}`);
   if (wanted.length) {
     const objects = objectsIn(text, new Set(wanted));
-    for (const key of wanted) { const at = objects.get(key); if (at !== undefined) starts.push(at); }
+    for (const key of new Set(wanted)) starts.push(...objects.get(key) ?? []);
   }
   // (the latest first: a PDF saved again incrementally appends a changed attachment after the old
   // one; and the earliest few too, so one in the original file is still tried behind many others)
   const all = [...new Set(starts)].sort((a, b) => b - a);
-  const tried = all.length <= MOST_CANDIDATES ? all : [...all.slice(0, MOST_CANDIDATES - EARLIEST), ...all.slice(-EARLIEST)];
+  const tried = all.length <= MOST_CANDIDATES + EARLIEST ? all : [...all.slice(0, MOST_CANDIDATES), ...all.slice(-EARLIEST)];
   for (const objAt of tried) {
     const t = streamText(pdf, text, objAt);
     if (t && looksLikeCdxml(t)) return t;
@@ -249,15 +249,19 @@ function objectAt(text: string, n: string, g: string): number {
   return -1;
 }
 
-/** Of those, how many are the file's earliest attachments rather than its latest. */
+/** And this many more: the file's earliest attachments, behind its latest. */
 const EARLIEST = 8;
+/** The definitions of one object number kept, the latest first (an unpacked attachment can hold text that looks like one). */
+const MOST_DEFINITIONS = 4;
 
 /**
- * Where each object "n g" is defined in the file (at its " obj"). The last definition counts: a PDF
- * saved again incrementally appends a changed object under the same number (ISO 32000-1, 7.5.6).
+ * Where each wanted object "n g" is defined in the file (at its " obj"), its last few definitions:
+ * a PDF saved again incrementally appends a changed object under the same number (ISO 32000-1,
+ * 7.5.6), and an attachment stored unpacked can have "5 0 obj" in its own text, so when the last
+ * isn't a drawing the ones before it are tried.
  */
-function objectsIn(text: string, wanted: Set<string>): Map<string, number> {
-  const out = new Map<string, number>();
+function objectsIn(text: string, wanted: Set<string>): Map<string, number[]> {
+  const out = new Map<string, number[]>();
   const digit = (c: string | undefined) => c !== undefined && c >= '0' && c <= '9';
   // (each " obj" found by index, then its two numbers read backwards from it, each a few digits at
   // most: a regular expression over a long run of digits is tried again at every one of them)
@@ -272,7 +276,11 @@ function objectsIn(text: string, wanted: Set<string>): Map<string, number> {
     const n = text.slice(j, i - 1);
     if (!n || digit(text[j - 1]) || (j > 0 && !/\s/.test(text[j - 1]))) continue;
     const key = `${Number(n)} ${Number(g)}`;
-    if (wanted.has(key)) out.set(key, at);
+    if (!wanted.has(key)) continue;
+    const list = out.get(key) ?? [];
+    list.push(at);
+    if (list.length > MOST_DEFINITIONS) list.shift();
+    out.set(key, list);
   }
   return out;
 }

@@ -206,3 +206,19 @@ describe('outside reviews of the fixes: a PDF built to be slow', () => {
     expect(performance.now() - t0).toBeLessThan(2000);
   });
 });
+
+describe('outside reviews of the fixes: which PDF attachments are tried', () => {
+  const obj = (n: number, body: string) => `${n} 0 obj\n<< /Length ${body.length} >>\nstream\n${body}\nendstream\nendobj\n`;
+  const spec = (n: number, f: number) => `${n} 0 obj\n<< /Type /Filespec /F (a) /EF << /F ${f} 0 R >> >>\nendobj\n`;
+  it('finds a drawing that is the eleventh of 41 attachments', () => {
+    const drawing = cdxml('<t id="2"><s>tenth</s></t>');
+    let body = '';
+    for (let k = 0; k < 41; k++) body += spec(10 + 2 * k, 11 + 2 * k) + obj(11 + 2 * k, k === 10 ? drawing : `note ${k}`);
+    expect(drawingInPdf(new TextEncoder().encode(`%PDF-1.7\n${body}trailer\n<< >>\n%%EOF\n`))).toBe(drawing);
+  });
+  it('finds the drawing when a later unpacked attachment has "5 0 obj" in its own text', () => {
+    const drawing = cdxml('<t id="2"><s>real</s></t>');
+    const pdf = `%PDF-1.7\n${spec(4, 5)}${obj(5, drawing)}${obj(6, 'a note\n5 0 obj\n<< /Length 3 >>\nstream\nnot\nendstream')}trailer\n<< >>\n%%EOF\n`;
+    expect(drawingInPdf(new TextEncoder().encode(pdf))).toBe(drawing);
+  });
+});
