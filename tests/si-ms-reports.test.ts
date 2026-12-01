@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { aligned, chooseMatch, differsMessage, foundIsFromReport, headerColumns, listingFailed, parseReportText, peaksNear, readReport, reportListing, updateFound, xlsxRows, type ReportData } from '../src/si/ms-reports';
+import { zipSync, strToU8 } from 'fflate';
+import { aligned, chooseMatch, differsMessage, foundIsFromReport, headerColumns, listingFailed, parseReportText, peaksNear, readReport, ReportReadError, reportListing, updateFound, xlsxRows, type ReportData } from '../src/si/ms-reports';
 import type { Peak } from '../src/si/chem';
 import { printKind } from '../src/si/spectra';
 
@@ -76,6 +77,26 @@ describe('reading report files as SI Assistant does', () => {
   it('Excel cells are read as written', () => {
     const bytes = new Uint8Array(readFileSync(join(DIR, 'shared.xlsx')));
     expect(xlsxRows(bytes)[0][0]).toEqual(['Made-up peak list', '']);
+  });
+
+  it('an Excel file whose sheets together state more than 1 GB unpacked is refused before unpacking', () => {
+    // six tiny stored sheets, each then stated in the zip's central directory as 190 MB unpacked:
+    // each under the 200 MB a part may be, but 1140 MB together
+    const sheet = strToU8('<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>1</t></is></c></row></sheetData></worksheet>');
+    const parts: Record<string, Uint8Array> = {};
+    for (let i = 1; i <= 6; i++) parts[`xl/worksheets/sheet${i}.xml`] = sheet;
+    const zip = zipSync(parts, { level: 0 });
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    let patched = 0;
+    for (let o = 0; o + 46 <= zip.length; o++) {
+      if (view.getUint32(o, true) !== 0x02014b50) continue;
+      view.setUint32(o + 24, 190 * 1024 * 1024, true); // the central directory's uncompressed size
+      patched++;
+    }
+    expect(patched).toBe(6);
+    expect(() => xlsxRows(zip)).toThrow(ReportReadError);
+    // the same sheets stating their real sizes are read
+    expect(xlsxRows(zipSync(parts, { level: 0 })).length).toBe(6);
   });
 });
 
