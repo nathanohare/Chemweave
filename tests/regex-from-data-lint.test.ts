@@ -20,7 +20,6 @@ const SELF = 'tests/regex-from-data-lint.test.ts';
 const BASELINE: Record<string, number> = {
   'scripts/undo-audit-lists.mjs': 1,
   'src/chem/arrow-text.ts': 2,
-  'src/chem/bench.ts': 4,
   'src/chem/hydrogen-count.ts': 2,
   'src/chem/nmr/check.ts': 2,
   'src/chem/qm-output.ts': 13,

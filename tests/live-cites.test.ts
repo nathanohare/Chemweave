@@ -6,8 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
-import { citationTexts } from '../src/document/references';
-import { cslFromRef, endNoteRecord, fromBase64, readCiteField, refFromCsl, styleFromCsl, toBase64, writeCite } from '../src/document/live-cites';
+import { cslFromRef, endNoteRecord, fromBase64, placeRef, readCiteField, refFromCsl, styleFromCsl, toBase64, writeCite } from '../src/document/live-cites';
+import { blankRef, citationTexts, type Reference } from '../src/document/references';
 import type { DocText } from '../src/document/document';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -212,5 +212,61 @@ describe('writing citations back for the reference manager', () => {
       const got = readCiteField(out.instr, out.data);
       expect(got?.items[0].ref.title).toBe(FULMER.title);
     }
+  });
+});
+
+// EndNote numbers each library's records from 1, so a citation of record 12 from a second library
+// was merged into the reference for record 12 of the first, whatever the work.
+describe('EndNote citations from two libraries', () => {
+  // two textbook papers: the trace-impurities table (Fulmer et al., Organometallics 2010, 29, 2176,
+  // doi:10.1021/om100106e) and its predecessor (Gottlieb, Kotlyar and Nudelman, J. Org. Chem. 1997,
+  // 62, 7512, doi:10.1021/jo971176v)
+  const ref = (over: Partial<Reference>): Reference => ({ ...blankRef('article', 'r-x'), ...over });
+  const fulmer = (): Reference => ref({ id: 'r-1', title: 'NMR Chemical Shifts of Trace Impurities', year: '2010', doi: '10.1021/om100106e', live: { app: 'endnote', id: '12', db: 'x0d2fdsr3' } });
+
+  it('keeps a record of another library apart, though its record number is the same', () => {
+    const refs = [fulmer()];
+    const other = ref({ id: 'r-2', title: 'NMR Chemical Shifts of Common Laboratory Solvents as Trace Impurities', year: '1997', doi: '10.1021/jo971176v', live: { app: 'endnote', id: '12', db: 'p9w2ezt5a' } });
+    expect(placeRef(refs, other)).not.toBe('r-1');
+    expect(refs.map((r) => r.doi)).toEqual(['10.1021/om100106e', '10.1021/jo971176v']);
+  });
+
+  it('keeps apart records with the same number and different DOIs when a library id is missing', () => {
+    const refs = [fulmer()];
+    const other = ref({ id: 'r-2', title: 'NMR Chemical Shifts of Common Laboratory Solvents as Trace Impurities', year: '1997', doi: '10.1021/jo971176v', live: { app: 'endnote', id: '12' } });
+    expect(placeRef(refs, other)).not.toBe('r-1');
+    expect(refs.length).toBe(2);
+  });
+
+  it('still finds the same record of the same library', () => {
+    const refs = [fulmer()];
+    expect(placeRef(refs, fulmer())).toBe('r-1');
+    expect(refs.length).toBe(1);
+  });
+
+  it('finds the same record of the same library whatever its DOI says now (written another way, or edited)', () => {
+    for (const doi of ['https://doi.org/10.1021/OM100106E', 'doi:10.1021/om100106e', '10.1021/om100106e.x']) {
+      const refs = [fulmer()];
+      expect(placeRef(refs, { ...fulmer(), id: 'r-9', doi }), doi).toBe('r-1');
+      expect(refs.length).toBe(1);
+    }
+  });
+
+  it('with no library id, compares the DOI however it is written', () => {
+    const refs = [ref({ ...fulmer(), live: { app: 'endnote', id: '12' } })];
+    expect(placeRef(refs, ref({ ...fulmer(), id: 'r-9', doi: 'https://dx.doi.org/10.1021/OM100106E', live: { app: 'endnote', id: '12' } }))).toBe('r-1');
+    expect(refs.length).toBe(1);
+  });
+
+  it('with no library id and no DOI, keeps apart records whose titles or years differ', () => {
+    const plain = (over: Partial<Reference>): Reference => ref({ id: 'r-1', title: 'NMR Chemical Shifts of Trace Impurities', year: '2010', live: { app: 'endnote', id: '12' }, ...over });
+    for (const other of [{ title: 'NMR Chemical Shifts of Common Laboratory Solvents as Trace Impurities' }, { year: '1997' }]) {
+      const refs = [plain({})];
+      expect(placeRef(refs, plain({ id: 'r-2', ...other })), JSON.stringify(other)).toBe('r-2');
+      expect(refs.length).toBe(2);
+    }
+    // the same title written with other capitals and punctuation is the same record
+    const refs = [plain({})];
+    expect(placeRef(refs, plain({ id: 'r-2', title: 'NMR chemical shifts of trace impurities.' }))).toBe('r-1');
   });
 });

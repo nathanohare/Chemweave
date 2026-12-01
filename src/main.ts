@@ -54,7 +54,7 @@ import { readCml } from './io/cml';
 import { ChemClient } from './chem/client';
 import type { FragmentResult } from './worker/chem-worker';
 import { COMMON_ADDUCTS } from './chem/hrms';
-import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCas, pubchemSafetyRecord, isCas as isCasNumber } from './chem/pubchem';
+import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
@@ -225,7 +225,7 @@ import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs, ELECTRON_METHODS, type ElectronMethod } from './chem/electrons';
 import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList, anyGroupNames } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
-import { selectedGroup } from './chem/group-smiles';
+import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
 import { idText, labelClashes, parseIdStart, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
@@ -378,7 +378,7 @@ import { cappedText, proposalTarget, readsDrawing, TEXT_CAP } from './ai/assista
 import type { AssistantBar } from './ui/assistant-bar';
 import { aiSettingsDialog } from './ui/ai-settings';
 import { freeSpace } from './editor/free-space';
-import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, type ImportHost } from './ui/import-structures';
+import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
@@ -393,7 +393,7 @@ import { parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
 import type { KnowledgeBaseHost, KnowledgeBaseWindow } from './ui/knowledge-base';
-import { joinAttachment, looksLikeSmiles, type KbLayout } from './kb/tables';
+import { joinAttachment, type KbLayout } from './kb/tables';
 import { UiInspector, devToolFor, isTypingTarget, setAppKeys, type DrawingObject } from './ui/ui-inspector';
 import { drawingObject, type DrawingKind } from './ui/drawing-object';
 import { AnnotateWindow } from './ui/annotate-window';
@@ -3437,7 +3437,7 @@ const picked: Picked = {
  */
 function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefined {
   switch (cmd) {
-    case 'contract-label': case 'define-nickname': { const g = selectedGroup(doc, editor.sel.atoms); return 'error' in g ? g.error : null; }
+    case 'contract-label': case 'define-nickname': { const g = selectedGroup(doc, editor.sel.atoms); return 'error' in g ? g.error : groupStereoLoss(doc, editor.sel.atoms); }
     case 'arrange-row': case 'arrange-column': case 'arrange-grid': {
       const quick = whyNot(cmd, picked);
       if (quick || lazy) return quick;
@@ -4477,6 +4477,9 @@ async function deleteTemplate(): Promise<void> {
 async function defineNickname(): Promise<void> {
   const g = selectedGroup(doc, editor.sel.atoms);
   if ('error' in g) { flash(g.error, 6000); return; }
+  // (its SMILES has no stereo marks: a group with wedges or E/Z would be defined without them)
+  const lost = groupStereoLoss(doc, editor.sel.atoms);
+  if (lost) { flash(lost, 6000); return; }
   const got = await ask('Define Abbreviation', [{ name: 'name', label: 'Abbreviation', value: '' }],
     { ok: 'Define', note: `Select a group attached to a structure by one bond. Its abbreviation can then be typed as an atom label (like Boc or TBS), with formula and mass calculated. The group is ${g.smiles}.` });
   const name = got?.name.trim();
@@ -4627,6 +4630,8 @@ async function builtInNamesFor(smiles: string): Promise<string[]> {
 async function contractLabel(): Promise<void> {
   const g = selectedGroup(doc, editor.sel.atoms);
   if ('error' in g) { flash(g.error, 6000); return; }
+  const lost = groupStereoLoss(doc, editor.sel.atoms);
+  if (lost) { flash(lost, 6000); return; }
   const here = sameDrawing('Contracting the label', 'done');
   // when the selection is a group the program already has a name for (Ph, TBS, Boc), offer that name
   const same = await builtInNamesFor(g.smiles);
@@ -4707,7 +4712,8 @@ async function mapAtomsCommand(): Promise<void> {
     kept = applyAtomMap(doc, res, { numbers: got.numbers === 'true', colours: got.colours === 'true', bonds: got.bonds === 'true' });
   });
   editor.changed();
-  const top = Math.max(0, ...res.numbers.values());
+  // (atoms followed through the scheme: one map number each; numbers no longer run from 1 when one step is mapped again)
+  const top = new Set(res.numbers.values()).size;
   const notes = [
     `Mapped ${top} atom${top === 1 ? '' : 's'} across ${res.steps} step${res.steps === 1 ? '' : 's'}`,
     `${res.made.length} bond${res.made.length === 1 ? '' : 's'} made, ${res.broken.length} broken`,
@@ -5445,6 +5451,8 @@ const keeper = new Keeper({
   refresh: () => { renderTabs(); updateTitle(); tickAutoSave(); },
   // (copies an update's restart kept because the recovery copies couldn't be made then: not needed now)
   allKept: () => { void import('./keep/restart').then(({ settleRestart }) => settleRestart(keepStore())).catch(() => {}); },
+  // (as AutoSave, recovery copies leave a drawing alone while a structure is drawn in its place: beforeWrite above)
+  lent: (t) => drawingLent(t),
 });
 // The web version: a notice when a newer version is published, and a reload that keeps unsaved work
 /** The page is reloading for a new version with every unsaved tab copied: no "Leave site?" question. */
@@ -6933,6 +6941,9 @@ function flipped(r: boolean | 'stereo'): void {
 
 /** Undo and Redo: in Slides mode the deck's history covers every slide and the slide list; a sheet has its own. */
 function undo(): void {
+  // a change still waiting in the chart pane goes onto the page first (as the pane's own Ctrl+Z
+  // does), so Undo takes it back, and it can't come back later over what was undone
+  flushChartPaneNow();
   if (siActive()) { void siMode?.undo(false).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.undo(); return; }
   if (docActive()) { docMode.run('undo'); return; }
@@ -6946,6 +6957,7 @@ function undo(): void {
 }
 
 function redo(): void {
+  flushChartPaneNow();
   if (siActive()) { void siMode?.undo(true).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.redo(); return; }
   if (docActive()) { docMode.run('redo'); return; }
@@ -7539,9 +7551,9 @@ library.onChange(() => { referencesWindow.fill(); });
 window.addEventListener('beforeunload', () => { void library.flush(); });
 
 /** A web address's text: the desktop app reads it itself, a browser where the site allows it (PubMed and Zotero do). */
-async function webText(url: string): Promise<string> {
-  if (isTauri()) return new TextDecoder().decode(new Uint8Array(await invoke<ArrayBuffer>('web_get', { url })));
-  const res = await fetch(url);
+async function webText(url: string, headers?: Record<string, string>): Promise<string> {
+  if (isTauri()) return new TextDecoder().decode(new Uint8Array(await invoke<ArrayBuffer>('web_get', { url, headers })));
+  const res = await fetch(url, headers ? { headers } : undefined);
   if (!res.ok) throw new Error(`answered with an error (${res.status}).`);
   return res.text();
 }
@@ -7893,10 +7905,6 @@ const knowledgeBaseHost = {
     },
   },
   cidForCas: (cas: string) => pubchemCidForCas(cas),
-  lookUpSafety: (q: string) => {
-    const t = q.trim();
-    return pubchemSafetyRecord(isCasNumber(t) ? { cas: t } : looksLikeSmiles(t) ? { smiles: t } : { name: t });
-  },
   contains: async (q: string, smiles: string[]) => (chem.ready ? (await chem.substructureIn('knowledge-base', smiles, q)).results : null),
   selected: async () => {
     const got = await selectedForLibrary();
@@ -8392,9 +8400,8 @@ const importHost: ImportHost = {
 async function importPicture(): Promise<void> {
   finishTyping();
   const sel = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => s?.kind === 'picture' && !!s.src);
-  const pics: { name: string; bytes: Uint8Array; mime: string }[] = sel.length
-    ? sel.map((s, i) => ({ name: sel.length > 1 ? `Picture ${i + 1}` : 'Selected picture', ...fromDataUrl(s.src!) }))
-    : await pickPicture().then((p) => (p ? [p] : []));
+  // (a cropped picture is read as it is shown: the part its crop hides is never read or sent)
+  const pics: PictureFile[] = sel.length ? selectedPictures(sel) : await pickPicture().then((p) => (p ? [p] : []));
   await readPictures(pics);
 }
 
@@ -8464,7 +8471,7 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
   });
 }
 
-async function readPictures(pics: { name: string; bytes: Uint8Array; mime: string }[]): Promise<void> {
+async function readPictures(pics: PictureFile[]): Promise<void> {
   await importPictureFiles(importHost, pics);
 }
 
@@ -17030,6 +17037,7 @@ stylePanel.onEquationColour = (ids, color) => {
   editor.changed();
 };
 stylePanel.applyLabel = (id, text) => editor.applyLabel(id, text);
+stylePanel.setCharge = (id, charge) => editor.setCharge(id, charge, false);
 stylePanel.tie = (ids) => tieCaptions(ids);
 stylePanel.bracketPartner = { state: () => editor.bracketPartnerState(), toggle: () => editor.toggleBracketPartner() };
 
@@ -18012,7 +18020,7 @@ const structureRail: HTMLButtonElement[] = [];
 for (const [cmd, label, title] of [
   ['name-to-structure', 'From<br>Name', 'Structure from Name: type a name, get its structure'],
   ['compound-library', 'Compound<br>Library', 'Compound Library: your saved compounds, to insert'],
-  ['knowledge-base', 'Knowledge<br>Base', 'Knowledge Base: solvents, pKa values, reagent safety and more'],
+  ['knowledge-base', 'Knowledge<br>Base', 'Knowledge Base: solvents, pKa values, physical constants and more'],
 ] as const) {
   const b = document.createElement('button');
   b.type = 'button';

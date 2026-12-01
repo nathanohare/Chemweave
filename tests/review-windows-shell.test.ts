@@ -132,10 +132,11 @@ describe('the Knowledge Base window', () => {
       pickTable: async () => null, copyText: async () => {}, openUrl: () => {},
     });
     await kb.open();
+    [...document.querySelectorAll<HTMLButtonElement>('.kb-window .kb-tab')].find((b) => b.firstElementChild?.textContent === 'Physical Constants')!.click();
     const rows = () => document.querySelectorAll('.kb-window .kb-table tbody tr').length;
     const count = document.querySelector('.kb-window .refs-edit .muted')!.textContent!;
-    // Reagent Safety: thousands of compounds, of which only the first rows are built
-    expect(parseInt(count.replace(/\D/g, ''), 10)).toBeGreaterThan(5000);
+    // Physical Constants: thousands of compounds, of which only the first rows are built
+    expect(parseInt(count.replace(/\D/g, ''), 10)).toBeGreaterThan(3000);
     expect(rows()).toBeLessThanOrEqual(60);
     // scrolled near its end, the table grows (each row can be reached, not only the first 2,000)
     const wrap = document.querySelector<HTMLElement>('.kb-window .kb-table-wrap')!;

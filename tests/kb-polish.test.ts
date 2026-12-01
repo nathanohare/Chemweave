@@ -9,7 +9,6 @@ import { prettyChem } from '../src/kb/pretty';
 import { HAMMETT } from '../src/kb/hammett';
 import { HAMMETT_TABLE, groupPicture } from '../src/kb/hammett-table';
 import { SOLVENTS_TABLE } from '../src/kb/solvents';
-import { REAGENT_SAFETY } from '../src/kb/safety-tables';
 import { findRows, tableTsv } from '../src/kb/tables';
 import { matchSolvent } from '../src/ui/knowledge-base';
 import { templateIcon } from '../src/ui/template-icons';
@@ -55,8 +54,6 @@ describe('ⓘ notes on rated columns', () => {
     const ich = SOLVENTS_TABLE.columns.find((c) => c.key === 'ich')!;
     expect(ich.info).toMatch(/residual-solvent/);
     expect(ich.info).toMatch(/not a green/);
-    const tier = REAGENT_SAFETY.columns.find((c) => c.key === 'tier')!;
-    expect(tier.info).toMatch(/not how green/i);
     expect(HAMMETT_TABLE.columns.filter((c) => c.info).length).toBeGreaterThanOrEqual(2);
   });
 });

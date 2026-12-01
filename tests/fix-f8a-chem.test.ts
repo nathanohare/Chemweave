@@ -84,7 +84,8 @@ describe('Preferences: wedges without a flag mean (F1 Needs Owner 10)', () => {
     alanineAt(d, 0, 0);
     const zero = writeMolFile(d).text;
     chiralPrefs.unflagged = 'absolute';
-    const back = open('a.mol', zero);
+    // (opened as File > Open does, as a real file's text: review #488)
+    const back = sceneToDoc(readScene(chemFormatOf('a.mol', zero)!, zero)!, ACS_1996, null, { fromFile: true }).doc;
     expect(flags(back)).toEqual(['Racemic']);
     expect(flagOf(writeMolFile(back).text)).toBe('0');
     // pasted the same

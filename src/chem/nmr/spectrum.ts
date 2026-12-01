@@ -47,7 +47,7 @@ function firstOrder(shiftHz: number, partners: [number, number][], n: number, wi
 /** Per-proton couplings on one atom that differ by more than this (Hz) make its protons separate spins. */
 const SPLIT = 0.5;
 /** Geminal coupling of an sp3 CH2 whose protons are told apart by their 3-D couplings, when coupling.ts gives none. */
-const GEM_SP3 = -12.5;
+export const GEM_SP3 = -12.5;
 
 /**
  * A CH2 with a predicted gap: its two protons' couplings are shared, the mean over its two
