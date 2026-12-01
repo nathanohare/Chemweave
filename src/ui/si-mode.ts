@@ -7576,14 +7576,16 @@ function shortRef(r: Json): string {
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
 }
 
-/** "2b_13C.pdf" is a ¹³C NMR spectrum. */
+/** "2b_13C.pdf" is a ¹³C NMR spectrum; "2h_IR.pdf" an IR one (2h a compound's number). */
 export function guessSpectrum(name: string): string {
+  if (/hplc|sfc/i.test(name)) return 'HPLC/SFC';
+  if (/(?:^|[^a-z0-9])ir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
+  // (2H is deuterium only where the name says it is a nucleus: "2H NMR", "2H{1H}"; else it is a compound's number, 2h or 2H-chromene)
+  if (/(?:^|[^0-9a-z])2H(?:\s*nmr|\s*\{)/i.test(name)) return 'Other NMR';
   const m = /(?:^|[^0-9])(1H|13C|19F|31P|11B)(?:[^0-9]|$)/i.exec(name);
   if (m) return m[1].toUpperCase();
   // (another nucleus, 29Si or 77Se: an NMR spectrum of its own kind, not a proton one)
-  if (new RegExp(`(?:^|[^0-9])(?:${NUCLEI.filter((n) => !['1H', '13C', '19F', '31P', '11B'].includes(n)).join('|')})(?:[^0-9a-z]|$)`, 'i').test(name)) return 'Other NMR';
-  if (/hplc|sfc/i.test(name)) return 'HPLC/SFC';
-  if (/\bir\b/i.test(name)) return 'IR';
+  if (new RegExp(`(?:^|[^0-9])(?:${NUCLEI.filter((n) => !['1H', '13C', '19F', '31P', '11B', '2H'].includes(n)).join('|')})(?:[^0-9a-z]|$)`, 'i').test(name)) return 'Other NMR';
   return '1H';
 }
 

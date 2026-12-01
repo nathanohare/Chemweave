@@ -217,6 +217,17 @@ describe('the type guessed for a spectrum file added to a compound', () => {
     expect(guessSpectrum('3a_13C.pdf')).toBe('13C');
     expect(guessSpectrum('3a spectrum.pdf')).toBe('1H');
   });
+  it('2h and 2H are a compound’s number unless the name says deuterium', () => {
+    expect(guessSpectrum('2h_IR.pdf')).toBe('IR');
+    expect(guessSpectrum('2h_HPLC.pdf')).toBe('HPLC/SFC');
+    expect(guessSpectrum('2H-chromene IR.pdf')).toBe('IR');
+    expect(guessSpectrum('2h_13C.pdf')).toBe('13C');
+    expect(guessSpectrum('2h.pdf')).toBe('1H');
+    expect(guessSpectrum('2H-chromene.pdf')).toBe('1H');
+    expect(guessSpectrum('3a 2H NMR.pdf')).toBe('Other NMR');
+    expect(guessSpectrum('3a_2H{1H}.pdf')).toBe('Other NMR');
+    expect(guessSpectrum('2h_29Si.pdf')).toBe('Other NMR');
+  });
 });
 
 import { frontSrc } from '../src/si/source-map';
