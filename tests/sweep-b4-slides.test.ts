@@ -430,6 +430,7 @@ describe('MO diagram, renaming one atom\'s orbital', () => {
 });
 
 describe('TLC lane text', () => {
+  // (the Rf values here are made-up lane text for the reader, not measurements of any compound)
   it('reads a decimal comma as one spot, and still reads a list', async () => {
     const { parseMarks, setMarkAt } = await import('../src/design/plates');
     expect(parseMarks('0,45').map((m) => m.at)).toEqual([0.45]);
@@ -439,6 +440,13 @@ describe('TLC lane text', () => {
     expect(parseMarks('0,1').map((m) => m.at)).toEqual([0, 1]);
     expect(parseMarks('0.2, 0.7').map((m) => m.at)).toEqual([0.2, 0.7]);
     expect(setMarkAt('0,45 faint', 0, 0.5)).toBe('0.50 faint');
+    // two decimal commas in a list, and a decimal with a leading zero after the comma
+    expect(parseMarks('0,45,0,62').map((m) => m.at)).toEqual([0.45, 0.62]);
+    expect(parseMarks('0,45; 0,62').map((m) => m.at)).toEqual([0.45, 0.62]);
+    expect(parseMarks('0,01').map((m) => m.at)).toEqual([0.01]);
+    // moving one spot leaves the others as they were typed
+    expect(setMarkAt('0,45 faint, 0,3', 1, 0.5)).toBe('0,45 faint, 0.50');
+    expect(setMarkAt('0,45,0,62', 0, 0.5)).toBe('0.50,0,62');
   });
 });
 

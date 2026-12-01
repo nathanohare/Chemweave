@@ -166,10 +166,12 @@ export function spotSummary(r: SpotRow): string {
 /**
  * A lane's text with decimal commas as points: "0,45" is one spot at 0.45, not two spots (one at 0
  * and one at 45, which is no Rf). Only a 0 before the comma and a number after it that could
- * not be a spot of its own (over 1) are read so: "0,1" stays the baseline and the front.
+ * not be a spot of its own (over 1, or with two or more digits: "0,01") are read so: "0,1" stays
+ * the baseline and the front. It follows a start, a space, a semicolon or a comma ("0,45,0,62" is
+ * two spots). The text keeps its length, so places in it are places in the original.
  */
 function decimalPoints(text: string): string {
-  return text.replace(/(^|[\s;])0,(\d+)(?!\d)/g, (all, lead: string, digits: string) => (Number(digits) > 1 ? `${lead}0.${digits}` : all));
+  return text.replace(/(^|[\s;,])0,(\d+)(?!\d)/g, (all, lead: string, digits: string) => (Number(digits) > 1 || digits.length > 1 ? `${lead}0.${digits}` : all));
 }
 
 /** The spots or bands in a lane's text: numbers, each with words after it (faint, strong, big, small, streak, a colour). */
@@ -393,12 +395,14 @@ export function tlcSpotAt(d: PlateData, at: Vec, L: number, p: Vec): { lane: num
 /** A lane's text with its `index`th spot (as parseMarks counts them) at Rf `rf`; the words after the number stay. */
 export function setMarkAt(text: string, index: number, rf: number): string {
   let n = 0;
-  return decimalPoints(text).replace(/[^,;\n]+/g, (part) => {
+  // (the spots are found in the text with its decimal points, but only the one moved is written again: the others stay as typed)
+  return decimalPoints(text).replace(/[^,;\n]+/g, (part, at0: number) => {
+    const own = text.slice(at0, at0 + part.length);
     const lead = part.match(/^(\s*)(\S+)/);
-    if (!lead) return part;
+    if (!lead) return own;
     const at = parseFloat(lead[2].replace(',', '.'));
-    if (!Number.isFinite(at) || at < 0) return part;
-    return n++ === index ? lead[1] + rfText(rf) + part.slice(lead[0].length) : part;
+    if (!Number.isFinite(at) || at < 0) return own;
+    return n++ === index ? lead[1] + rfText(rf) + own.slice(lead[0].length) : own;
   });
 }
 
