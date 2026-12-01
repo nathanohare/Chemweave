@@ -9,7 +9,7 @@
 
 import * as rt from './richtext';
 import { isDataFrame, type Arrow, type Atom, type Bond, type Caption, type Doc, type ParaStyle, type Shape, type TextRun } from './model';
-import type { Sheet, CellBlock } from './sheet/workbook';
+import type { Sheet, CellBlock, CellStyle } from './sheet/workbook';
 import { MAX_COLS, MAX_ROWS, type Range } from './sheet/refs';
 import { wordAt } from './text/layout';
 import { paraAt, paraRange } from './text/paragraphs';
@@ -242,6 +242,23 @@ function columnsOf(block: CellBlock, n: number): CellBlock {
   return { rows: block.rows, cols: n, cells: block.cells.map((line) => line.slice(0, n)), origin: null, colStyles: block.colStyles?.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
 }
 
+/** Cells painted one by one at most (the sheet's SMALL_BLOCK, not imported: the sheet's code loads only with Spreadsheet mode). */
+const SMALL_BLOCK = 50_000;
+
+/** The one look every cell of a block has (`style` undefined: no formatting), or null when its cells differ. */
+function oneLook(block: CellBlock): { style: CellStyle | undefined } | null {
+  if (block.blocks?.length) return null;
+  let first: string | undefined, style: CellStyle | undefined;
+  for (let i = 0; i < block.rows; i++) {
+    for (let j = 0; j < block.cols; j++) {
+      const st = block.cells[i]?.[j]?.style;
+      const key = JSON.stringify(st ?? null);
+      if (first === undefined) { first = key; style = st; } else if (key !== first) return null;
+    }
+  }
+  return { style };
+}
+
 /** Give a range the formats of a copied block, repeating the block across it (call inside an undo step). */
 export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range {
   const to = cellPaintTarget(block, target);
@@ -273,6 +290,21 @@ export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range
       sheet.paste({ row: r, col: 0 }, part, 'formats');
     }
     return to;
+  }
+  // a target past the cells in use (whole columns, whole rows, the whole sheet): only the cells in
+  // use (and the block's own size) take the block cell by cell; the empty cells past them keep its
+  // formatting as one block (a RangeStyle) when the block has one look, rather than a cell each
+  // for a million rows
+  if ((rows * cols > SMALL_BLOCK || to.r2 >= MAX_ROWS - 1 || to.c2 >= MAX_COLS - 1) && !block.colStyles && !block.rowStyles) {
+    const r2 = Math.min(to.r2, Math.max(sheet.lastRow, to.r1 + block.rows - 1));
+    const c2 = Math.min(to.c2, Math.max(sheet.lastCol, to.c1 + block.cols - 1));
+    const one = oneLook(block);
+    if (one) {
+      sheet.setRangeStyle({ r1: r2 + 1, c1: to.c1, r2: to.r2, c2: to.c2 }, one.style);
+      sheet.setRangeStyle({ r1: to.r1, c1: c2 + 1, r2, c2: to.c2 }, one.style);
+    }
+    const inUse: Range = { r1: to.r1, c1: to.c1, r2, c2 };
+    if ((r2 - to.r1 + 1) * (c2 - to.c1 + 1) < rows * cols) { paintCells(sheet, block, inUse); return to; }
   }
   const cells = Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => block.cells[i % block.rows]?.[j % block.cols]));
   // (whole rows or columns repeated in a range that is still whole rows or columns keep their own formatting)

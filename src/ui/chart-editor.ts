@@ -373,7 +373,11 @@ class ChartPane {
     const print = boxPrint(box);
     const same = print === this.committed;
     if (same && !(final && this.rough)) return;
-    if (!b.current()) { this.flash('The chart is no longer there: the change was not made.', 5000); this.hide(); return; }
+    const now = b.current();
+    if (!now) { this.flash('The chart is no longer there: the change was not made.', 5000); this.hide(); return; }
+    // only the picture to make again, but the page's chart changed since (Undo on the ribbon): the
+    // pane's copy is out of date, and putting it back would bring back what was undone
+    if (same && boxPrint(now) !== this.committed) { this.rough = false; return; }
     this.committed = print;
     this.rough = !final;
     b.commit(box, final, same);
@@ -477,7 +481,9 @@ class ChartPane {
     if (!ctrl) return false;
     const k = e.key.toLowerCase();
     if (k === 'c' || k === 'x') {
-      const R = view.sel.range;
+      // (as far as the cells in use go: a whole column, row or sheet is a million rows or more)
+      const S = view.sel.range;
+      const R = { r1: S.r1, c1: S.c1, r2: Math.min(S.r2, sheet.lastRow), c2: Math.min(S.c2, sheet.lastCol) };
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];

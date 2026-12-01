@@ -655,12 +655,23 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         while (rows.length < cells.length) rows.push(paths.map(() => ({ label: '', g: '' })));
         rows.forEach((r, i) => { r[j] = cells[i] ?? { label: '', g: '' }; });
       }
+      // one kind of energy on the axis for every pathway: the axis's own when every file has it,
+      // else free energies when every file has one, else electronic energies (the pathways already
+      // there are changed over with the new ones, never left in another kind)
+      let kind: 'G' | 'H' | 'E' = pick.kind === 'free' ? 'G' : 'E', quantity = pick.quantity;
+      if (!fresh) {
+        const fromFiles = rows.flatMap((r) => r.filter((c) => c?.ehs && c.eh !== undefined));
+        const all = (k: 'G' | 'H' | 'E') => fromFiles.every((c) => c.ehs![k] !== undefined);
+        const now = $<HTMLSelectElement>('select[name=quantity]').value;
+        if (all(energyKind(now))) { kind = energyKind(now); quantity = now; } else { kind = all('G') ? 'G' : 'E'; quantity = kind === 'G' ? 'ΔG' : 'ΔE'; }
+        for (const c of fromFiles) if (c.ehs![kind] !== undefined) c.eh = c.ehs![kind];
+      }
+      $<HTMLSelectElement>('select[name=quantity]').value = quantity;
       relative();
       draw();
-      $<HTMLSelectElement>('select[name=quantity]').value = pick.quantity;
       const theory = got.find((r) => r.theory)?.theory ?? '';
       const t = $<HTMLInputElement>('input[name=theory]');
-      if (!t.value.trim() && theory) t.value = theory + (pick.kind === 'free' ? '' : ' (electronic energies)');
+      if (!t.value.trim() && theory) t.value = theory + (kind === 'E' ? ' (electronic energies)' : '');
       const st = $<HTMLSelectElement>('select[name=structures]');
       if (got.some((r) => r.atoms.length) && !st.value) st.value = '3d';
       if (got.some((r) => r.imaginary === 1 && r.atoms.length)) $<HTMLInputElement>('input[name=distances]').checked = true;
@@ -668,7 +679,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const odd = got.filter((r) => (r.imaginary ?? 0) > 1).map((r) => r.name);
       const theories = new Set(got.map((r) => r.theory).filter(Boolean));
       note.textContent = [
-        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${pick.kind === 'free' ? 'free energies' : 'electronic energies (no frequency job in every file)'}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
+        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${kind === 'G' ? 'free energies' : kind === 'H' ? 'enthalpies' : `electronic energies (no frequency job in every file${fresh ? '' : ' of every pathway'})`}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
         ts ? `${ts} transition state${ts > 1 ? 's' : ''} (one imaginary frequency) marked ‡.` : '',
         odd.length ? `More than one imaginary frequency: ${odd.join(', ')}.` : '',
         theories.size > 1 ? `The files use different levels of theory (${[...theories].join('; ')}).` : '',
