@@ -660,12 +660,14 @@ export class Workspace {
   async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name): Promise<boolean> {
     // the same file again: go to its tab
     // (as the computer compares paths: on Windows, another spelling of the path in capitals is the same file)
-    const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
-    if (same) {
+    const alreadyOpen = (): boolean => {
+      const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
+      if (!same) return false;
       this.activate(same);
       if (same.dirty) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
       return true;
-    }
+    };
+    if (alreadyOpen()) return true;
     this.notTheFile = false;
     const ext = extensionOf(file);
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
@@ -707,6 +709,8 @@ export class Workspace {
           // (an SD file opens as a sheet, which does the same for each record: src/io/sheet-files.ts)
           const hook = this.hooks.flattenMolfile;
           const flat = hook ? await flattenFile(text, 'mol', hook) : { text, failed: 0 };
+          // (the same file, opened again while the engine worked on it, is already in a tab by now)
+          if (alreadyOpen()) return true;
           ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text });
           if (flat.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
         } else if (fmt) ok = this.openForeign(fmt, text, name, ref);

@@ -14,15 +14,29 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
   let wedged = false;
   if (/V3000/.test(lines[3] ?? '')) {
     let part = '';
+    // (a V3000 line ending in "-" goes on in the next "M  V30" line: CTfile Formats, V3000 general syntax)
+    const joined: string[] = [];
+    let carry = '';
     for (const l of lines) {
+      const body = carry ? carry + l.replace(/^M {2}V30 ?/, '') : l;
+      if (/^M {2}V30 .*-[ \t]*$/.test(l)) { carry = body.replace(/-[ \t]*$/, ''); continue; }
+      joined.push(body);
+      carry = '';
+    }
+    if (carry) joined.push(carry);
+    for (const l of joined) {
       const f = l.trim().split(/\s+/);
       if (f[0] !== 'M' || f[1] !== 'V30') continue;
       if (f[2] === 'BEGIN' || f[2] === 'END') { part = f[2] === 'BEGIN' ? f[3] : ''; continue; }
       if (part === 'ATOM' && /^\d+$/.test(f[2]) && f.length > 6) zs.push(Number(f[6]));
-      if (part === 'BOND' && /\bCFG=[123]\b/.test(l)) wedged = true;
+      // (CFG=1 and 3 are wedges; CFG=2 is a wavy single bond, but on a double bond the crossed "either"
+      // bond, V2000's stereo 3, which says nothing about the atoms' depth)
+      if (part === 'BOND' && (/\bCFG=[13]\b/.test(l) || (/\bCFG=2\b/.test(l) && f[3] === '1'))) wedged = true;
     }
   } else {
-    const na = Number(lines[3]?.slice(0, 3)), nb = Number(lines[3]?.slice(3, 6));
+    // (the counts are whole numbers in three columns, and there can't be more rows than lines)
+    const count = (t: string | undefined) => (/^ *\d+$/.test(t ?? '') ? Number(t) : 0);
+    const na = Math.min(count(lines[3]?.slice(0, 3)), lines.length), nb = Math.min(count(lines[3]?.slice(3, 6)), lines.length);
     for (let i = 0; i < na; i++) zs.push(Number(lines[4 + i]?.slice(20, 30)));
     for (let i = 0; i < nb; i++) if (/^[146]$/.test((lines[4 + na + i] ?? '').slice(9, 12).trim())) wedged = true;
   }
@@ -103,6 +117,8 @@ export function sdRecords(text: string): string[] {
  */
 export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (molblock: string) => Promise<Flattened>): Promise<{ text: string; flattened: number; failed: number }> {
   let flattened = 0, failed = 0;
+  // (a file with old Mac line ends, CR alone, is read like any other)
+  if (!text.includes('\n')) text = text.replace(/\r/g, '\n');
   const one = async (record: string) => {
     const end = recordEnd(record);
     if (end < 0) return record;

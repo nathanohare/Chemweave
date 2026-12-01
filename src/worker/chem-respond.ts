@@ -217,16 +217,20 @@ export function flatMolblock(RDKit: any, molblock: string): string | null {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
   try {
-    try { mol.remove_hs_in_place(); } catch { /* keep them */ }
+    // (a hydrogen with an atom-map number, a reaction's mapped atom, stays like an isotope-labeled one)
+    try { mol.remove_hs_in_place(JSON.stringify({ removeMapped: false })); } catch { /* keep them */ }
     const want = mol.get_smiles() as string;
     const g = graphOf(molblock);
     const ways = g && hasMacrocycle(g) ? [false] : [true, false];
     for (const coordGen of ways) {
-      mol.set_new_coords(coordGen);
+      // (a layout that fails, or throws, leaves the 3-D coordinates: the other layout is tried)
+      let laid = false;
+      try { laid = mol.set_new_coords(coordGen) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
+      if (!laid) continue;
       const out = mol.get_molblock() as string;
       const back = RDKit.get_mol(out);
-      const same = !!back && back.is_valid() && back.get_smiles() === want;
-      back?.delete();
+      let same = false;
+      try { same = !!back && back.is_valid() && back.get_smiles() === want; } finally { back?.delete(); }
       if (same) return withHeader(out, molblock, /@/.test(want));
     }
     return null;
