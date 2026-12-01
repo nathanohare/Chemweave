@@ -41,9 +41,9 @@ describe('the Format Painter (coordinators #559)', () => {
     const block = s.copy({ r1: 5, c1: 0, r2: 6, c2: MAX_COLS - 1 });
     const set = s.setCell.bind(s);
     let n = 0;
-    vi.spyOn(s, 'setCell').mockImplementation((...a: Parameters<typeof set>) => { n++; return set(...a); });
+    // (stops at 100,000 cells, so the code before the fix fails here instead of running out of memory)
+    vi.spyOn(s, 'setCell').mockImplementation((...a: Parameters<typeof set>) => { if (++n > 100_000) throw new Error('a cell painted for each column of each row'); return set(...a); });
     paintCells(s, block, { r1: 100, c1: 0, r2: 1099, c2: MAX_COLS - 1 });
-    expect(n).toBeLessThan(100_000);
     expect(s.styleAt(100, 1)?.italic).toBe(true);
     expect(s.styleAt(101, 1)?.italic).toBeFalsy();
   });
