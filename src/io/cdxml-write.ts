@@ -466,8 +466,11 @@ class CdxmlWriter {
     }
     const i = this.colors.indexOf(h, 2);
     if (i >= 2) return i;
-    const [r, g, b] = [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
-    this.colortable.appendChild(this.el('color', { r: r.toFixed(4), g: g.toFixed(4), b: b.toFixed(4) }));
+    // six decimals, rounded up, as cdx.ts reads a CDX colour table: ChemDraw's code reads a channel
+    // as value x 255 rounded down (CDXMLParser.cpp in Revvity's ChemDraw library), so 0.4980 for 127
+    // would come back as 126
+    const [r, g, b] = [1, 3, 5].map((k) => String(Math.ceil((parseInt(h.slice(k, k + 2), 16) / 255) * 1e6) / 1e6));
+    this.colortable.appendChild(this.el('color', { r, g, b }));
     this.colors.push(h);
     return this.colors.length - 1;
   }
