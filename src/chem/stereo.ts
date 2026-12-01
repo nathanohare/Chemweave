@@ -6,7 +6,7 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, type StereoLabel } from '../model';
+import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
@@ -103,23 +103,121 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   const system = ids.map((_, i) => i);
   const find = (i: number): number => { while (system[i] !== i) { system[i] = system[system[i]]; i = system[i]; } return i; };
   nb.forEach((list, i) => { for (const [j] of list) if (inRing(i, j)) system[find(i)] = find(j); });
+  // A tetrahedral centre as the engine reads one: carbon (or silicon, germanium) with four single
+  // bonds or three and a hydrogen; a quaternary N⁺; phosphorus or arsenic with three single bonds
+  // (its lone pair the fourth group), four (P⁺), or four with one =O or =S; sulfur or selenium with
+  // three, one of them =O (a sulfoxide), or all single as S⁺ (a sulfonium).
+  const tetrahedral = (i: number): boolean => {
+    const a = doc.atoms.get(ids[i])!;
+    const n = nb[i].length, ch = a.charge ?? 0;
+    const doubles = nb[i].filter(([, o]) => o !== 1);
+    const doubleTo = (zs: number[]) => doubles.length === 1 && doubles[0][1] === 2 && zs.includes(doc.atoms.get(ids[doubles[0][0]])!.z);
+    if (a.label || hs[i] < 0) return false;
+    switch (a.z) {
+      case 6: case 14: case 32: return ch === 0 && hs[i] <= 1 && n + hs[i] === 4 && !doubles.length;
+      case 7: return ch === 1 && hs[i] === 0 && n === 4 && !doubles.length;
+      case 15: case 33: return hs[i] === 0 && ((ch === 0 && n === 3 && !doubles.length) || (ch === 1 && n === 4 && !doubles.length) || (ch === 0 && n === 4 && doubleTo([8, 16, 34])));
+      case 16: case 34: return hs[i] === 0 && n === 3 && ((ch === 0 && doubleTo([8])) || (ch === 1 && !doubles.length));
+      default: return false;
+    }
+  };
   const full = new Set<number>(), ring = new Set<number>();
-  ids.forEach((id, i) => {
-    const a = doc.atoms.get(id)!;
-    if (a.label || a.z === 7 || a.z === 1 || hs[i] < 0 || hs[i] > 1 || nb[i].length + hs[i] !== 4 || nb[i].some(([, o]) => o !== 1)) return;
+  ids.forEach((_, i) => {
+    if (!tetrahedral(i)) return;
     const byClass = new Map<number, number[]>();
     for (const [j] of nb[i]) byClass.set(cls[j], [...(byClass.get(cls[j]) ?? []), j]);
     if (byClass.size === nb[i].length) { full.add(i); return; }
-    // one pair alike, both ring branches, and the rest different (a hydrogen is one of the rest)
+    // one pair alike, both ring branches, and the rest different (a hydrogen or lone pair is one of the rest)
     const pairs = [...byClass.values()].filter((l) => l.length > 1);
     if (pairs.length === 1 && pairs[0].length === 2 && byClass.size === nb[i].length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
   });
   const out = new Set<number>([...full].map((i) => ids[i]));
   for (const i of ring) {
     const others = [...full, ...ring].filter((k) => k !== i && find(k) === find(i));
-    if (others.length) out.add(ids[i]);
+    if (!others.length) continue;
+    // A bridgehead of a bridged ring system (norbornane, 2-oxabicyclo[2.2.2]octane: three ring
+    // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
+    // ring neighbour, beside the alike pair, another such atom bonded straight to it.
+    const ringNbrs = nb[i].filter(([j]) => inRing(i, j)).map(([j]) => j);
+    if (ringNbrs.length >= 3 && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
+    out.add(ids[i]);
   }
   return out;
+}
+
+/** The bonds of a drawing that are in a ring: all but its bridges (Tarjan's bridge finding). */
+export function ringBondIds(doc: Doc): Set<number> {
+  const order = new Map<number, number>(), low = new Map<number, number>();
+  const bridges = new Set<number>();
+  let t = 0;
+  for (const root of doc.atoms.keys()) {
+    if (order.has(root)) continue;
+    order.set(root, t); low.set(root, t); t++;
+    // (depth first, without recursion: each atom with the bond it came by and its bonds still to look at)
+    const stack: { atom: number; via: number; bonds: number[]; k: number }[] = [{ atom: root, via: -1, bonds: [...(doc.adj.get(root) ?? [])], k: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.k < top.bonds.length) {
+        const bid = top.bonds[top.k++];
+        if (bid === top.via) continue;
+        const o = doc.bonds.get(bid);
+        if (!o) continue;
+        const w = o.a1 === top.atom ? o.a2 : o.a1;
+        if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
+        order.set(w, t); low.set(w, t); t++;
+        stack.push({ atom: w, via: bid, bonds: [...(doc.adj.get(w) ?? [])], k: 0 });
+        continue;
+      }
+      stack.pop();
+      const up = stack[stack.length - 1];
+      if (!up) continue;
+      low.set(up.atom, Math.min(low.get(up.atom)!, low.get(top.atom)!));
+      if (low.get(top.atom)! > order.get(up.atom)!) bridges.add(top.via);
+    }
+  }
+  const out = new Set<number>();
+  for (const id of doc.bonds.keys()) if (!bridges.has(id)) out.add(id);
+  return out;
+}
+
+/** A display turned over: a wedge becomes a hashed wedge and back, a plain bold bond a plain hashed one and back, and a dashed one (read as away from the viewer) bold. */
+export function turnedDisplay(d: BondDisplay): BondDisplay {
+  if (d === 'bold') return 'hash';
+  if (d === 'hash' || d === 'dash') return 'bold';
+  return turnedOverWedge(d);
+}
+
+/**
+ * How a mirror image that means the same molecule draws each bond of a drawing (the rule made
+ * once for it; the drawing's structure must not change while it is used). A wedge is turned over
+ * (hashed and hollow too), and a plain bold, hashed or dashed single bond read for a stereocentre
+ * (stereoAnchor) that is not a ring bond. A ring's plain bold or hashed edge is turned over when
+ * the chemistry engine reads it as the wedge of a stereocentre (one it can read a configuration
+ * for, possibleStereocentres): kept as it was, the mirror image would invert that centre. On a
+ * ring atom with no configuration to keep (the front edge of a ring in perspective, a
+ * methylcyclohexane's C1) it stays as drawn. Any other bond stays as drawn.
+ */
+export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
+  let rings: Set<number> | null = null;
+  // possibleStereocentres for each structure asked about
+  const centres = new Map<number, Set<number>>();
+  const isCentre = (id: number) => {
+    let got = centres.get(id);
+    if (!got) {
+      const f = doc.fragmentOf(id);
+      got = possibleStereocentres(doc, f);
+      for (const x of f) centres.set(x, got);
+    }
+    return got.has(id);
+  };
+  return (b) => {
+    const at = stereoAnchor(doc, b);
+    if (at === null) return b.display;
+    if (isWedge(b.display)) return turnedDisplay(b.display);
+    rings ??= ringBondIds(doc);
+    if (!rings.has(b.id)) return turnedDisplay(b.display);
+    return stereoSense(b) !== 'either' && isCentre(at) ? turnedDisplay(b.display) : b.display;
+  };
 }
 
 /** True when a structure could have a stereo label: a stereo bond, or a double bond with something on both ends. */

@@ -18,7 +18,9 @@
 // - 5α-androstane: PubChem CID 94144. β-D-glucopyranose: PubChem CID 64689.
 // - 3-[(E)-dec-1-en-1-yl]oxolane and (Z)-1-methyl-4-(prop-1-en-1-yl)cyclohexane: made-up test
 //   structures, written here as SMILES (E and Z: IUPAC 2013 recommendations, P-93).
-// - 1,4-dimethylcyclohexane and 1,2,4-trimethylcyclohexane: drawn here, cis or trans as drawn.
+// - 1,4-dimethylcyclohexane (no cis or trans given), (1R*,2S*)-1,2,4-trimethylcyclohexane with C4
+//   not given, cyclophosphamide, 4-methylthiane 1-oxide and 1-ethyl-1,4-dimethylpiperidinium:
+//   test structures written here as SMILES, each centre as written.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
@@ -28,6 +30,7 @@ import { addMolfile } from '../src/io/chem-formats';
 import { cleanUpOptions } from '../src/chem/cleanup';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { sheetTurn } from '../src/editor/perspective';
+import { layerByDepth } from '../src/chem/crossing';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
@@ -184,6 +187,9 @@ function hexWith(doc: Doc, subs: [number, BondDisplay][]): number[] {
   }
   return ring;
 }
+const TRIMETHYL = 'C[C@@H]1CCC(C)C[C@H]1C';
+/** The one six-membered ring of a structure. */
+const ringOf = (doc: Doc): number[] => { const v = viewRingOf(doc, doc.atoms.keys()); if (!('ring' in v)) throw new Error(v.why); return v.ring.ring; };
 const step = (doc: Doc, ring: number[], s: RingStep) => {
   const got = viewRingOf(doc, ring);
   if (!('ring' in got)) throw new Error(got.why);
@@ -277,7 +283,8 @@ describe('flat, chair and flat again: the drawing comes back as it was', () => {
     const doc = new Doc();
     let ring: number[] = [];
     doc.bulk(() => { ring = hexWith(doc, [[0, 'solid'], [3, 'solid']]); });
-    const want = smilesOf(doc);
+    const want = canonical('CC1CCC(C)CC1');
+    expect(smilesOf(doc)).toBe(want);
     step(doc, ring, 'chair');
     expect([...doc.bonds.values()].filter((b) => b.display === 'wavy')).toHaveLength(2);
     step(doc, ring, 'flat');
@@ -286,14 +293,206 @@ describe('flat, chair and flat again: the drawing comes back as it was', () => {
   });
 
   it('1,2,4-trimethylcyclohexane with two methyls wedged: the plain one stays plain', () => {
-    const doc = new Doc();
-    let ring: number[] = [];
-    doc.bulk(() => { ring = hexWith(doc, [[0, 'wedge'], [1, 'hashWedge'], [3, 'solid']]); });
-    const want = smilesOf(doc);
+    const want = canonical(TRIMETHYL);
+    const doc = drawn(TRIMETHYL);
+    expect(smilesOf(doc)).toBe(want);
+    const ring = ringOf(doc);
     step(doc, ring, 'chair');
     step(doc, ring, 'flat');
     expect([...doc.bonds.values()].some((b) => b.display === 'wavy')).toBe(false);
     expect(smilesOf(doc)).toBe(want);
+  });
+});
+
+/**
+ * A structure drawn from its SMILES, the wedge at `centre` (an atom of that element in a ring) taken
+ * off and its configuration shown instead by a plain bold or hashed ring bond drawn from it
+ * (whichever shows the molecule written).
+ */
+function boldRing(smi: string, z: number): Doc {
+  for (const look of ['bold', 'hash'] as const) for (let k = 0; k < 4; k++) {
+    const doc = drawn(smi);
+    const inRing = (b: { a1: number; a2: number; id: number }) => { const v = viewRingOf(doc, [b.a1, b.a2]); return 'ring' in v && v.ring.ring.includes(b.a1) && v.ring.ring.includes(b.a2); };
+    const w = [...doc.bonds.values()].find((b) => (b.display === 'wedge' || b.display === 'hashWedge') && doc.atoms.get(b.a1)!.z === z);
+    if (!w) throw new Error('no wedge');
+    const c = w.a1;
+    const ring = [...doc.adj.get(c)!].map((bid) => doc.bonds.get(bid)!).filter((b) => b.id !== w.id && b.order === 1 && inRing(b));
+    const edge = ring[k];
+    if (!edge) continue;
+    doc.bulk(() => {
+      doc.updateBond(w.id, { display: 'solid' });
+      doc.updateBond(edge.id, { a1: c, a2: edge.a1 === c ? edge.a2 : edge.a1, display: look });
+    });
+    if (smilesOf(doc) === canonical(smi)) return doc;
+  }
+  throw new Error(`no drawing of ${smi}`);
+}
+
+/** Every mirror image meant to keep the molecule, and a half turn in 3-D: the molecule after each. */
+function mirrorsKeep(make: () => Doc, want: string): void {
+  let doc = make();
+  expect(smilesOf(doc), 'as drawn').toBe(want);
+  for (const o of eachOption(doc)) expect(o.smiles, o.label).toBe(want);
+  for (const axis of ['h', 'v'] as const) {
+    doc = make();
+    const ed = editorOf(doc);
+    ed.sel.atoms = new Set(doc.atoms.keys());
+    ed.sel.bonds = new Set(doc.bonds.keys());
+    ed.flip(axis, true);
+    expect(smilesOf(doc), `Flip ${axis}, Keeping Configuration`).toBe(want);
+  }
+  doc = make();
+  editorOf(doc).reorient([{ atoms: doc.atoms.keys(), f: (p) => ({ x: 400 - p.x, y: p.y }), mirror: true }]);
+  expect(smilesOf(doc), 'Orient Like, turned over').toBe(want);
+  doc = make();
+  const turn = sheetTurn(doc, doc.atoms.keys());
+  doc.edit('Turn', () => turn.apply(doc, [-1, 0, 0, 0, 1, 0, 0, 0, -1], true));
+  expect(smilesOf(doc), 'turned half round in 3-D').toBe(want);
+}
+
+describe('a configuration shown by a ring bond survives the ring shapes, undo and copies', () => {
+  it('the chair keeps a ring atom shown by a ring bond (2-butyl-4-methylcyclohexane), through undo, redo and a copy', () => {
+    // (written here: the sec-butyl's own centre and the ring's two)
+    const smi = 'CC[C@H](C)[C@H]1CC[C@@H](C)CC1';
+    const want = canonical(smi);
+    const doc = drawn(smi);
+    const ring = ringOf(doc);
+    step(doc, ring, 'chair');
+    expect(smilesOf(doc), 'chair').toBe(want);
+    doc.undo();
+    doc.redo();
+    expect(smilesOf(doc), 'undo, redo').toBe(want);
+    const copy = new Doc();
+    copy.restoreContents(doc.contents());
+    expect(smilesOf(copy), 'a copy').toBe(want);
+    step(copy, ring, 'flat');
+    expect(smilesOf(copy), 'the copy flat again').toBe(want);
+  });
+
+  it('trans-cyclohexane-1,2-diol shown by a bold ring bond: every shape and walk, undo and redo', () => {
+    const want = canonical(TRANS_DIOL);
+    const doc = boldDiol(TRANS_DIOL);
+    const ring = ringOf(doc);
+    for (const s of ['chair', 'cw', 'flip', 'ccw', 'boat', 'cw', 'flat', 'cw', 'chair', 'flat'] as RingStep[]) {
+      step(doc, ring, s);
+      expect(smilesOf(doc), s).toBe(want);
+      doc.undo();
+      doc.redo();
+      expect(smilesOf(doc), `${s}, undo, redo`).toBe(want);
+    }
+    const copy = new Doc();
+    copy.restoreContents(doc.contents());
+    expect(smilesOf(copy)).toBe(want);
+  });
+
+  it('β-D-glucopyranose chair: chair, undo and redo', () => {
+    const doc = template('b-glc-chair');
+    step(doc, ringOf(doc), 'flat');
+    doc.undo();
+    doc.redo();
+    expect(smilesOf(doc)).toBe(canonical(BETA_GLUCOSE));
+    step(doc, ringOf(doc), 'chair');
+    doc.undo();
+    doc.redo();
+    expect(smilesOf(doc)).toBe(canonical(BETA_GLUCOSE));
+  });
+});
+
+describe('every mirror meant to keep the molecule keeps it', () => {
+  it('boats: β-D-glucopyranose and trans-cyclohexane-1,2-diol drawn as boats', () => {
+    for (const [make, smi] of [[() => template('b-glc-chair'), BETA_GLUCOSE], [() => boldDiol(TRANS_DIOL), TRANS_DIOL]] as const) {
+      mirrorsKeep(() => { const d = make(); step(d, ringOf(d), 'boat'); return d; }, canonical(smi));
+    }
+  });
+  it('centres on phosphorus, sulfur and nitrogen shown by a bold ring bond', () => {
+    // cyclophosphamide (P), 4-methylthiane 1-oxide (S), a 1-ethyl-1,4-dimethylpiperidinium (N⁺)
+    for (const [smi, z] of [['O=[P@]1(N(CCCl)CCCl)NCCCO1', 15], ['C[C@H]1CC[S@@](=O)CC1', 16], ['CC[N@+]1(C)CC[C@H](C)CC1', 7]] as const) {
+      mirrorsKeep(() => boldRing(smi, z), canonical(smi));
+    }
+  });
+  it('templates placed as their mirror images: Haworth sugars and nucleosides', () => {
+    // (the template's own molecule, placed as drawn and mirrored: the editor offers both while
+    // a template is placed, Tab going through them)
+    for (const id of ['b-glc', 'a-glc', 'b-fru', 'adenosine', 'atp']) expect(smilesOf(template(id, true)), id).toBe(smilesOf(template(id)));
+  });
+  it('turning in 3-D keeps a chair\'s configuration at every angle', () => {
+    for (const [id, smi] of [['b-glc-chair', BETA_GLUCOSE], ['trans-decalin', TRANS_DECALIN], ['steroid-5a', ANDROSTANE_5A]] as const) {
+      for (const deg of [20, 45, 80, 100, 135, 200, 250, 315]) {
+        const doc = template(id);
+        const turn = sheetTurn(doc, doc.atoms.keys());
+        const a = (deg * Math.PI) / 180;
+        doc.edit('Turn', () => turn.apply(doc, [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)], true));
+        expect(smilesOf(doc), `${id} ${deg}°`).toBe(canonical(smi));
+      }
+    }
+  });
+  it('turning in 3-D gives no configuration to a bridged ring held one way (2-oxabicyclo[2.2.2]octane, bicyclo[3.2.2]nonane)', () => {
+    for (const [id, smi] of [['oxabco', 'C1CC2CCC1CO2'], ['bicyclo322', 'C1CC2CCC(C1)CC2']] as const) {
+      const doc = template(id);
+      const turn = sheetTurn(doc, doc.atoms.keys());
+      doc.edit('Turn', () => turn.apply(doc, [Math.cos(0.8), 0, Math.sin(0.8), 0, 1, 0, -Math.sin(0.8), 0, Math.cos(0.8)], true));
+      expect(smilesOf(doc), id).toBe(canonical(smi));
+    }
+  });
+  it('a plain flip of a chair with no configuration (cyclohexane) is not called a mirror image', () => {
+    const doc = template('chair');
+    const ed = editorOf(doc);
+    ed.sel.atoms = new Set(doc.atoms.keys());
+    ed.sel.bonds = new Set(doc.bonds.keys());
+    expect(ed.flip('h')).toBe(true);
+  });
+  it('Flip, Keeping Configuration stacks crossing bonds again by the new depths', () => {
+    for (const id of ['chair-ae', 'boat-ae', 'cubane', 'camphor']) {
+      const doc = template(id);
+      const ed = editorOf(doc);
+      ed.sel.atoms = new Set(doc.atoms.keys());
+      ed.sel.bonds = new Set(doc.bonds.keys());
+      ed.flip('h', true);
+      const fresh = new Doc();
+      fresh.restoreContents(doc.contents());
+      fresh.bulk(() => layerByDepth(fresh, [...fresh.atoms.keys()]));
+      for (const b of doc.bonds.values()) expect(b.z, `${id} bond ${b.id}`).toBe(fresh.bonds.get(b.id)!.z);
+    }
+  });
+  it('Orient Like of a long chain stays quick', () => {
+    // (a 268-carbon chain with a wedged methyl on every fourth carbon)
+    const doc = new Doc();
+    doc.bulk(() => {
+      let last = doc.addAtom(0, 0).id;
+      for (let i = 1; i < 268; i++) {
+        const a = doc.addAtom(i * 13, i % 2 ? 7 : 0).id;
+        doc.addBond(last, a);
+        if (i % 4 === 0) doc.addBond(a, doc.addAtom(i * 13, -15).id, 1, 'wedge');
+        last = a;
+      }
+    });
+    const ed = editorOf(doc);
+    const t0 = performance.now();
+    ed.reorient([{ atoms: doc.atoms.keys(), f: (p) => ({ x: -p.x, y: p.y }), mirror: true }]);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+});
+
+describe('Clean Up of a chair draws only configurations there are', () => {
+  it('no wedge on methylcyclohexane\'s or 1,1-dimethylcyclohexane\'s C1', () => {
+    for (const smi of ['CC1CCCCC1', 'CC1(C)CCCCC1']) {
+      const doc = drawn(smi);
+      step(doc, ringOf(doc), 'chair');
+      const o = cleanUpOptions(doc, doc.fragments()[0])[0];
+      expect([...o.displays.values()].filter((d) => d !== 'solid'), smi).toEqual([]);
+    }
+  });
+  it('a chair showing no configuration (1,4-dimethylcyclohexane, its groups wavy) is cleaned up flat, with no depth or wavy bonds left', () => {
+    const doc = new Doc();
+    let ring: number[] = [];
+    doc.bulk(() => { ring = hexWith(doc, [[0, 'solid'], [3, 'solid']]); });
+    step(doc, ring, 'chair');
+    const ed = editorOf(doc);
+    ed.sel.atoms = new Set(doc.atoms.keys());
+    ed.cleanUp();
+    expect([...doc.atoms.values()].some((a) => a.depth !== undefined)).toBe(false);
+    expect([...doc.bonds.values()].some((b) => b.display === 'wavy')).toBe(false);
+    expect(smilesOf(doc)).toBe(canonical('CC1CCC(C)CC1'));
   });
 });
 
@@ -303,7 +502,9 @@ describe('the chair\'s wavy bonds', () => {
     let ring: number[] = [];
     doc.bulk(() => { ring = hexWith(doc, [[0, 'wavy'], [3, 'wedge']]); });
     const wavy = [...doc.bonds.values()].find((b) => b.display === 'wavy')!.id;
-    const want = smilesOf(doc);
+    // (C1 drawn either way, so C4's wedge makes no cis or trans either)
+    const want = canonical('CC1CCC(C)CC1');
+    expect(smilesOf(doc)).toBe(want);
     step(doc, ring, 'chair');
     step(doc, ring, 'flat');
     expect(doc.bonds.get(wavy)!.display).toBe('wavy');

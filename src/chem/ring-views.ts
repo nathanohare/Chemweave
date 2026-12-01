@@ -58,23 +58,27 @@ function normalOf(pts: V3[]): V3 {
 }
 
 /** A conformer template with its axial and equatorial bonds (atoms 0–5 the ring, then two per ring atom). */
-function shapeFrom(id: string, mirror: boolean): Shape | null {
+function shapeFrom(id: string, mirror: boolean, behind = false): Shape | null {
   const t = templateById(id);
   if (!t || !t.z || !t.xyz || t.atoms.length < 18) return null;
-  const m = mirror ? -1 : 1;
+  // (mirror: the drawing's mirror image, left to right. behind: the shape seen from behind, turned
+  // half round about the page's up and down: the drawing mirrored and its depths the other way,
+  // the shape itself the same)
+  const m = mirror || behind ? -1 : 1;
   const P = (i: number): Vec => ({ x: m * t.atoms[i][0], y: t.atoms[i][1] });
-  const X = (i: number): V3 => [m * t.xyz![i][0], t.xyz![i][1], t.xyz![i][2]];
+  const X = (i: number): V3 => [(behind ? 1 : m) * t.xyz![i][0], t.xyz![i][1], t.xyz![i][2]];
+  const Z = (i: number): number => (behind ? -1 : 1) * t.z![i];
   const at = [0, 1, 2, 3, 4, 5].map(P);
   const stubs = at.map((p, i) => {
     const ends = t.bonds.filter(([a, b]) => (a === i && b >= 6) || (b === i && a >= 6)).map(([a, b]) => (a === i ? b : a));
-    return ends.map((e) => ({ d: { x: P(e).x - p.x, y: P(e).y - p.y }, z: t.z![e] - t.z![i], xyz: sub3(X(e), X(i)) }));
+    return ends.map((e) => ({ d: { x: P(e).x - p.x, y: P(e).y - p.y }, z: Z(e) - Z(i), xyz: sub3(X(e), X(i)) }));
   });
   if (stubs.some((s) => s.length !== 2)) return null;
   // whether the page view (x, y down, depth towards the reader) is the 3-D shape turned or mirrored:
   // the sign of the fitted linear map's determinant, from Σ xyz·viewᵀ over the centred atoms
   const n = t.atoms.length;
   const mean = (f: (i: number) => V3): V3 => { const s: V3 = [0, 0, 0]; for (let i = 0; i < n; i++) { const v = f(i); s[0] += v[0] / n; s[1] += v[1] / n; s[2] += v[2] / n; } return s; };
-  const V = (i: number): V3 => [P(i).x, P(i).y, t.z![i]];
+  const V = (i: number): V3 => [P(i).x, P(i).y, Z(i)];
   const mx = mean(X), mv = mean(V);
   const C: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
   for (let i = 0; i < n; i++) {
@@ -82,14 +86,22 @@ function shapeFrom(id: string, mirror: boolean): Shape | null {
     for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) C[r][c] += x[r] * v[c];
   }
   const hand = Math.sign(det3(C[0] as V3, C[1] as V3, C[2] as V3)) || 1;
-  return { at, z: [0, 1, 2, 3, 4, 5].map((i) => t.z![i]), stubs, xyz: [0, 1, 2, 3, 4, 5].map(X), hand };
+  return { at, z: [0, 1, 2, 3, 4, 5].map(Z), stubs, xyz: [0, 1, 2, 3, 4, 5].map(X), hand };
 }
 
-let shapes: Partial<Record<RingView, Shape | null>> | null = null;
-function shapeOf(v: Exclude<RingView, 'flat'>): Shape | null {
-  shapes ??= { chair: shapeFrom('chair-ae', false), 'chair-flip': shapeFrom('chair-ae', true), boat: shapeFrom('boat-ae', false) };
+/**
+ * The shapes a ring is read as: each view's, and the boat seen from behind (a boat turned over,
+ * as Flip Keeping Configuration or a half turn in 3-D leaves one: a chair seen from behind is the
+ * other chair, but the boat has no other view).
+ */
+export type ShapeKey = Exclude<RingView, 'flat'> | 'boat-flip';
+let shapes: Partial<Record<ShapeKey, Shape | null>> | null = null;
+function shapeOf(v: ShapeKey): Shape | null {
+  shapes ??= { chair: shapeFrom('chair-ae', false), 'chair-flip': shapeFrom('chair-ae', true), boat: shapeFrom('boat-ae', false), 'boat-flip': shapeFrom('boat-ae', false, true) };
   return shapes[v] ?? null;
 }
+/** The view a shape is shown as. */
+const viewOfShape = (k: ShapeKey | 'flat'): RingView => (k === 'boat-flip' ? 'boat' : k);
 
 /** A regular hexagon with a corner at the top (bond length 1). */
 const HEXAGON: Vec[] = [0, 1, 2, 3, 4, 5].map((k) => ({ x: Math.cos((-90 + 60 * k) * Math.PI / 180), y: Math.sin((-90 + 60 * k) * Math.PI / 180) }));
@@ -189,6 +201,8 @@ export interface ViewFit {
   turn: number;
   scale: number;
   centre: Vec;
+  /** The shape it fits, when not the view's own (a boat's mirror image). */
+  shape?: ShapeKey;
 }
 
 /** The best fit of shape points to drawn points, turned and scaled but never mirrored. */
@@ -231,27 +245,31 @@ export function fitView(doc: Doc, vr: ViewRing): ViewFit {
   const depths = ats.some((a) => a.depth !== undefined) ? ats.map((a) => a.depth ?? 0) : null;
   const meanDepth = depths ? depths.reduce((t, d) => t + d, 0) / 6 : 0;
   const deep = depths && depths.some((d) => Math.abs(d - meanDepth) > 1e-6) ? depths : null;
-  const agrees = (view: RingView, pos: number[]) => {
-    const sh = view === 'flat' ? null : shapeOf(view);
+  const agrees = (key: ShapeKey | 'flat', pos: number[]) => {
+    const sh = key === 'flat' ? null : shapeOf(key);
     if (!deep || !sh) return true;
     return pos.reduce((t, p, i) => t + sh.z[p] * (deep[i] - meanDepth), 0) > 0;
   };
   let best: ViewFit | null = null;
   let bestAgreeing: ViewFit | null = null;
-  for (const view of RING_VIEWS) {
-    const model = view === 'flat' ? HEXAGON : shapeOf(view)?.at;
+  const keyOf = (f: ViewFit): ShapeKey | 'flat' => f.shape ?? f.view;
+  for (const key of [...RING_VIEWS, 'boat-flip'] as (ShapeKey | 'flat')[]) {
+    const model = key === 'flat' ? HEXAGON : shapeOf(key)?.at;
     if (!model) continue;
+    const view = viewOfShape(key);
     for (const pos of ORDERS) {
       const f = fitPoints(pos.map((p) => model[p]), drawn);
+      const fit: ViewFit = { view, pos, ...f, ...(key === 'boat-flip' ? { shape: key } : {}) };
       // A chair turned half round looks the same on the page as its mirror image (each atom
       // where the opposite one was, its depth the other way), so which it is can't be seen from
       // the page alone. Shapes are drawn upright, so the reading that needs the least turning
-      // wins, unless the atoms' depths say which it is.
-      if (!best || score(f) < score(best) - 1e-9) best = { view, pos, ...f };
-      if (agrees(view, pos) && (!bestAgreeing || score(f) < score(bestAgreeing) - 1e-9)) bestAgreeing = { view, pos, ...f };
+      // wins, unless the atoms' depths say which it is. (A boat's mirror image is read only when
+      // the depths ask for it: drawn without them, a boat is the boat.)
+      if (key !== 'boat-flip' && (!best || score(f) < score(best) - 1e-9)) best = fit;
+      if (agrees(key, pos) && (key !== 'boat-flip' || deep) && (!bestAgreeing || score(f) < score(bestAgreeing) - 1e-9)) bestAgreeing = fit;
     }
   }
-  if (best && best.view !== 'flat' && !agrees(best.view, best.pos) && bestAgreeing && bestAgreeing.misfit < FITS) return bestAgreeing;
+  if (best && best.view !== 'flat' && !agrees(keyOf(best), best.pos) && bestAgreeing && bestAgreeing.misfit < FITS) return bestAgreeing;
   return best!;
 }
 
@@ -264,7 +282,7 @@ export type Face = 1 | -1 | 0;
 /** Which face of the ring each substituent is on, by its first atom. */
 export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr)): Map<number, Face> {
   const out = new Map<number, Face>();
-  const shape = fit.view !== 'flat' && fit.misfit < FITS ? shapeOf(fit.view) : null;
+  const shape = fit.view !== 'flat' && fit.misfit < FITS ? shapeOf(fit.shape ?? fit.view) : null;
   if (shape) {
     // read each bond as the axial or equatorial bond it lies nearest, and take that bond's face
     const n = normalOf(fit.pos.map((p) => shape.xyz[p]));
@@ -293,6 +311,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     return out;
   }
   // flat (or drawn some other way): wedges from the ring atom say the face
+  let centres: Set<number> | null = null;
   const pts: V3[] = vr.ring.map((id) => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; });
   const nz = Math.sign(normalOf(pts)[2]) || 1;
   for (const at of vr.ring) {
@@ -302,6 +321,13 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       const sense = wedgeFrom(doc, b, at);
       return sense === 0 ? 0 : ((sense * nz) as Face);
     });
+    // none on its groups: a stereo bond read for the ring atom on one of its ring bonds (a plain
+    // bold or hashed ring bond, or a wedge drawn along the ring) shows its configuration, and so
+    // the face its group is on (where the engine reads a configuration for the atom)
+    if (here.length && !seen.some((f) => f !== 0)) {
+      const s = ringBondSense(doc, at, here[0].bond);
+      if (s) { centres ??= possibleStereocentres(doc, doc.fragmentOf(at)); if (centres.has(at)) seen[0] = (s * nz) as Face; }
+    }
     here.forEach((x, k) => {
       let f = seen[k];
       if (f === 0 && here.length === 2 && seen[1 - k] !== 0) f = (-seen[1 - k]) as Face;
@@ -309,6 +335,32 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     });
   }
   return out;
+}
+
+/**
+ * The atom's configuration as a stereo bond on one of its other bonds shows it (a ring's plain
+ * bold edge read for it, say), told as the way the bond `sub` would point to show the same: +1
+ * toward the reader, −1 away; 0 when no other bond shows it, or the drawing can't say.
+ */
+function ringBondSense(doc: Doc, at: number, sub: number): number {
+  const p = doc.atoms.get(at)!;
+  const bonds = (doc.adj.get(at) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+  if (bonds.length < 3 || bonds.length > 4) return 0;
+  const lifted = bonds.filter((b) => b.id !== sub && wedgeFrom(doc, b, at) !== 0);
+  if (!lifted.length) return 0;
+  const other = (b: Bond) => (b.a1 === at ? b.a2 : b.a1);
+  bonds.sort((u, w) => other(u) - other(w));
+  const det = (u: number[], w: number[], e: number[]) => u[0] * (w[1] * e[2] - w[2] * e[1]) - u[1] * (w[0] * e[2] - w[2] * e[0]) + u[2] * (w[0] * e[1] - w[1] * e[0]);
+  const minus = (u: number[], w: number[]) => u.map((t, k) => t - w[k]);
+  const hand = (z: (b: Bond) => number) => {
+    const v = bonds.map((b) => { const q = doc.atoms.get(other(b))!, dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l, z(b)]; });
+    const d = v.length === 3 ? det(v[0], v[1], v[2]) : det(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0]));
+    return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
+  };
+  const want = hand((b) => (b.id === sub ? 0 : wedgeFrom(doc, b, at)));
+  if (!want) return 0;
+  for (const s of [1, -1]) if (hand((b) => (b.id === sub ? s : 0)) === want) return s;
+  return 0;
 }
 
 /** True for a wavy bond read for this atom: its configuration is not known. */
@@ -355,7 +407,7 @@ const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin
  * Where everything goes to draw the ring as `view`, with ring atom i at shape place pos[i],
  * keeping each substituent on its face. The ring keeps its middle; substituents move as a piece.
  */
-export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[], faces: Map<number, Face>, L: number, centre: Vec): RingLayout | null {
+export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[], faces: Map<number, Face>, L: number, centre: Vec, shapeKey?: ShapeKey): RingLayout | null {
   const moves: RingLayout['moves'] = new Map();
   const bonds: RingLayout['bonds'] = new Map();
   const ringAt: Vec[] = [];
@@ -363,6 +415,17 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   const subTo = new Map<number, { dir: Vec; len: number; depth?: number }>();
   // flat view: substituents whose first atom is a stereocentre wedged on the bond to the ring
   const ownWedges: { x: ViewRing['subs'][number]; ring: number; display: BondDisplay }[] = [];
+  // the atoms the engine reads a configuration for: only these are given a face by a wedge (a
+  // methylcyclohexane's C1 is not)
+  const real = possibleStereocentres(doc, doc.fragmentOf(vr.ring[0]));
+  // a stereo bond along the ring that showed a ring atom's configuration (read into its group's
+  // face by facesOf): plain now, its group's bond or the shape shows it
+  for (const bid of ringBonds(doc, vr.ring)) {
+    const b = doc.bonds.get(bid)!;
+    const at = stereoAnchor(doc, b);
+    if (at === null || !vr.ring.includes(at) || !wedgeFrom(doc, b, at)) continue;
+    if (vr.subs.some((x) => x.at === at && (faces.get(x.first) ?? 0) !== 0)) bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 });
+  }
   if (view === 'flat') {
     vr.ring.forEach((_, i) => ringAt.push({ x: centre.x + L * HEXAGON[pos[i]].x, y: centre.y + L * HEXAGON[pos[i]].y }));
     const nz = Math.sign(normalOf(ringAt.map((p): V3 => [p.x, p.y, 0]))[2]) || 1;
@@ -381,7 +444,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         const b = doc.bonds.get(x.bond)!;
         // (only a plain single bond can show a face as a wedge: a C=O, a dative or an ionic bond
         // keeps its look)
-        const f = b.order === 1 && !outsideValence(b) ? faces.get(x.first) ?? 0 : 0;
+        const f = b.order === 1 && !outsideValence(b) && real.has(id) ? faces.get(x.first) ?? 0 : 0;
         // (a wavy bond the chair or boat put on a group of no given face is a plain bond again on
         // the flat ring, which says the same; one drawn wavy by hand stays wavy)
         const shapeWavy = b.display === 'wavy' && shapeWavies.has(b);
@@ -394,7 +457,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       });
     });
   } else {
-    const shape = shapeOf(view);
+    const shape = shapeOf(shapeKey ?? view);
     if (!shape) return null;
     // the ring carbons that can be stereocenters: a group drawn without a face is shown wavy
     // (either face) only on one of these, and only when there are two or more (cis or trans)
@@ -533,8 +596,8 @@ export function applyLayout(doc: Doc, lay: RingLayout): void {
 // ------------------------------------------------------------------ the steps
 
 /** The next shape place for each ring atom when the ring walks one place round on the page (clockwise when `step` is 1). */
-export function walked(view: RingView, pos: number[], step: 1 | -1): number[] {
-  const model = view === 'flat' ? HEXAGON : shapeOf(view)!.at;
+export function walked(view: RingView, pos: number[], step: 1 | -1, shapeKey?: ShapeKey): number[] {
+  const model = view === 'flat' ? HEXAGON : shapeOf(shapeKey ?? view)!.at;
   // the places in ring order, the way that goes clockwise on the page (y down: a positive area).
   // Round the ring, not by angle round its middle: a boat's places sorted by angle aren't in ring
   // order, and walking by them would put two bonded atoms across the ring from each other.
@@ -690,6 +753,30 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
 }
 
 /**
+ * Is a six-membered ring of these atoms drawn as a chair or boat (not a regular hexagon)? Clean
+ * Up, which draws every ring flat, then leaves no depths behind.
+ */
+export function shapedRingIn(doc: Doc, atoms: Set<number>): boolean {
+  if (onHexGrid(doc, atoms)) return false;
+  const done = new Set<string>();
+  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
+    if (doc.bonds.get(bid)!.order !== 1) continue;
+    for (const r of ringsThroughBond(doc, bid, 6)) {
+      const key = [...r].sort((x, y) => x - y).join(',');
+      if (r.length !== 6 || done.has(key)) continue;
+      done.add(key);
+      if (!ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1) || nearlyHexagon(doc, r)) continue;
+      const f = fitView(doc, { ring: r, subs: [] });
+      if (f.view !== 'flat' && f.misfit < FITS) return true;
+    }
+  }
+  return false;
+}
+
+/** Was this bond drawn wavy by a chair or boat (and is it still as it drew it)? */
+export const wavyFromShape = (b: Bond): boolean => b.display === 'wavy' && shapeWavies.has(b);
+
+/**
  * Wedges that show the engine the configuration of each atom of structures with shaped rings that stay as drawn
  * (fused or bridged: a trans- or cis-decalin drawn as two chairs, from a template or Fuse Ring):
  * read from the atoms' depths, which a ring drawn in perspective has (the template's 3-D shape),
@@ -830,10 +917,13 @@ export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
   const faces = facesOf(doc, vr, fit);
   let view: RingView = now;
   let pos: number[];
+  let key: ShapeKey | undefined;
   if ((step === 'cw' || step === 'ccw') && (now === 'chair' || now === 'chair-flip')) {
     ({ view, pos } = walkChair(now, fit.pos, step === 'cw' ? 1 : -1));
   } else if (step === 'cw' || step === 'ccw') {
-    pos = fit.misfit < FITS ? walked(now, fit.pos, step === 'cw' ? 1 : -1) : walked('flat', nearestPlaces(doc, vr, 'flat'), step === 'cw' ? 1 : -1);
+    // (a boat's mirror image walks round as itself)
+    if (fit.misfit < FITS) { pos = walked(now, fit.pos, step === 'cw' ? 1 : -1, fit.shape); key = fit.shape; }
+    else pos = walked('flat', nearestPlaces(doc, vr, 'flat'), step === 'cw' ? 1 : -1);
   } else {
     view = step === 'next' ? NEXT[now] : step === 'flip' ? (now === 'chair' ? 'chair-flip' : 'chair') : step;
     pos = nearestPlaces(doc, vr, view);
@@ -841,7 +931,7 @@ export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
   const atoms = vr.ring.map((id) => doc.atoms.get(id)!);
   const centre = { x: atoms.reduce((s, a) => s + a.x, 0) / 6, y: atoms.reduce((s, a) => s + a.y, 0) / 6 };
   const L = doc.style.bondLength * (atoms[0].s ?? 1);
-  const lay = layoutRing(doc, vr, view, pos, faces, L, centre);
+  const lay = layoutRing(doc, vr, view, pos, faces, L, centre, key);
   if (lay) applyLayout(doc, lay);
   return view;
 }

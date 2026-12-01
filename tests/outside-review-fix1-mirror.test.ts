@@ -11,6 +11,8 @@
 //
 // L-alanine, PubChem CID 5950 (isomeric SMILES as PubChem lists it). A plain dashed bond is read
 // as pointing away from the viewer, as a hashed one is (as ChemDraw reads it: src/chem/stereo.ts).
+// trans- and cis-cyclohexane-1,2-diol, PubChem CIDs 92886 and 92903. 3-[(Z)-dec-1-en-1-yl]oxolane:
+// a made-up test structure, written as SMILES in its test.
 // (E)-cyclodecene: IUPAC 2013 recommendations, P-93 (configuration of double bonds): a ring double bond has E or Z from
 // eight ring atoms up; cyclooctene is the smallest ring with a stable trans isomer.
 
@@ -69,13 +71,29 @@ function dashedAlanine(): { doc: Doc; ed: Editor; want: string } {
   return { doc, ed, want };
 }
 
-/** Cyclohexane-1,2-diol with the ring bond between the two OH carbons drawn bold, as a Haworth drawing's front edge. */
-function boldEdge(): { doc: Doc; ed: Editor; edge: number } {
-  const { doc, ed } = drawn('OC1CCCCC1O');
-  const oh = [...doc.atoms.values()].filter((a) => a.z === 8).map((o) => [...doc.adj.get(o.id)!].map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === o.id ? b.a2 : b.a1))[0]);
-  const edge = [...doc.bonds.values()].find((b) => oh.includes(b.a1) && oh.includes(b.a2))!.id;
-  doc.bulk(() => doc.updateBond(edge, { display: 'bold' }));
-  return { doc, ed, edge };
+// trans- and cis-cyclohexane-1,2-diol, PubChem CIDs 92886 and 92903
+const TRANS_DIOL = 'C1CC[C@H]([C@@H](C1)O)O', CIS_DIOL = 'C1CC[C@@H]([C@@H](C1)O)O';
+
+/**
+ * Cyclohexane-1,2-diol with the ring bond between the two OH carbons drawn bold, as a Haworth
+ * drawing's front edge: drawn from trans- or cis-cyclohexane-1,2-diol, one carbinol carbon's
+ * wedge taken off and its configuration shown by that bold ring bond instead (whichever of the
+ * two the bold bond shows, as drawn; `want` is that diol).
+ */
+function boldEdge(): { doc: Doc; ed: Editor; edge: number; want: string } {
+  for (const smi of [TRANS_DIOL, CIS_DIOL]) {
+    const { doc, ed } = drawn(smi);
+    const carb = [...doc.atoms.values()].filter((a) => a.z === 8).map((o) => [...doc.adj.get(o.id)!].map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === o.id ? b.a2 : b.a1))[0]);
+    const w = [...doc.bonds.values()].find((b) => (b.display === 'wedge' || b.display === 'hashWedge') && carb.includes(b.a1))!;
+    const c = w.a1, other = carb.find((x) => x !== c)!;
+    const edge = doc.bondBetween(c, other)!.id;
+    doc.bulk(() => {
+      doc.updateBond(w.id, { display: 'solid' });
+      doc.updateBond(edge, { a1: c, a2: other, display: 'bold' });
+    });
+    if (smilesOf(doc) === canonical(smi)) return { doc, ed, edge, want: canonical(smi) };
+  }
+  throw new Error('neither diol');
 }
 
 describe('turning a structure over swaps its dashed stereo bonds too', () => {
@@ -107,9 +125,8 @@ describe('turning a structure over swaps its dashed stereo bonds too', () => {
 
 describe('a ring\'s bold edge read for a stereocentre is swapped like any stereo bond', () => {
   it('Flip, Keeping Configuration turns it over and keeps the molecule; a plain flip calls it a mirror image', () => {
-    const { doc, ed, edge } = boldEdge();
-    const want = smilesOf(doc);
-    expect(want).toMatch(/@/);
+    const { doc, ed, edge, want } = boldEdge();
+    expect(smilesOf(doc)).toBe(want);
     selectAll(ed, doc);
     ed.flip('h', true);
     expect(doc.bonds.get(edge)!.display).toBe('hash');
@@ -118,9 +135,8 @@ describe('a ring\'s bold edge read for a stereocentre is swapped like any stereo
   });
 
   it('Clean Up Options\' flipped choices turn it over where it is read for a stereocentre, keeping the molecule', () => {
-    const { doc, edge } = boldEdge();
-    const want = smilesOf(doc);
-    expect(want).toMatch(/@/);
+    const { doc, edge, want } = boldEdge();
+    expect(smilesOf(doc)).toBe(want);
     const flipped = cleanUpOptions(doc, doc.fragments()[0]).filter((o) => /Flipped/.test(o.label));
     expect(flipped.length).toBeGreaterThan(0);
     for (const o of flipped) {
@@ -136,8 +152,8 @@ describe('a ring\'s bold edge read for a stereocentre is swapped like any stereo
   });
 
   it('Orient Like, turned over, turns it over and keeps the molecule', () => {
-    const { doc, ed, edge } = boldEdge();
-    const want = smilesOf(doc);
+    const { doc, ed, edge, want } = boldEdge();
+    expect(smilesOf(doc)).toBe(want);
     ed.reorient([{ atoms: doc.atoms.keys(), f: (p) => ({ x: 400 - p.x, y: p.y }), mirror: true }]);
     expect(doc.bonds.get(edge)!.display).toBe('hash');
     expect(smilesOf(doc)).toBe(want);
@@ -162,8 +178,8 @@ describe('Clean Up keeps a stereocentre shown only by a ring\'s bold bond', () =
       doc.updateBond(ring.id, { display: wedge.display === 'wedge' ? 'bold' : 'hash' });
       for (const a of doc.atoms.values()) doc.updateAtom(a.id, { x: a.x + rnd() * 50, y: a.y + rnd() * 50 });
     });
-    const want = smilesOf(doc);
-    expect(want).toMatch(/@/);
+    const want = canonical('CCCCCCCC/C=C\\[C@@H]1CCOC1');
+    expect(smilesOf(doc)).toBe(want);
     // every layout Clean Up offers, the mirror images too
     const opts = cleanUpOptions(doc, doc.fragments()[0]);
     expect(opts.some((o) => /Flipped/.test(o.label))).toBe(true);

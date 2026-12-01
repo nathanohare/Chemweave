@@ -8,7 +8,7 @@ import type { BondDisplay, Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
 import { layerByDepth } from '../chem/crossing';
 import { redrawWedges, wedgeCentres } from '../chem/place3d';
-import { ringBondTest, turnedOver } from '../chem/cleanup';
+import { mirrorRule, possibleStereocentres, stereoAnchor } from '../chem/stereo';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
   IDENT, apply, centroid, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, turnAbout,
@@ -186,14 +186,29 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
   // (every bond that says which way a stereocentre points: wedges, and plain bold, hashed or dashed
   // bonds read for one, a ring's edge too where it is read for one: turnedOver)
   const wedges = new Map<number, [BondDisplay, BondDisplay]>();
-  const inRing = ringBondTest(doc);
+  const rule = mirrorRule(doc);
   for (const id of set) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
     if (b.a1 !== id || !set.has(b.a2)) continue;
-    const to = turnedOver(doc, b, inRing);
+    const to = rule(b);
     if (to !== b.display) wedges.set(b.id, [b.display, to]);
   }
-  return { ids, start, solid: offPlane(start, normal) > 0.25 * L, centres: wedgeCentres(doc, ids), normal, wedges };
+  const centres = wedgeCentres(doc, ids);
+  // a drawing with depth (a chair, a 3-D template) shows its other centres by their depth: each
+  // is given its wedge as it turns, as a wedged one is (one whose own stereo bond is not a wedge
+  // keeps that bond), and the drawing is turned as a solid even when it lies nearly flat (a chair
+  // seen from above)
+  let byDepth = false;
+  if (ids.some((id) => doc.atoms.get(id)?.depth !== undefined)) {
+    for (const c of possibleStereocentres(doc, set)) {
+      if (doc.atoms.get(c)?.depth === undefined) continue;
+      const bonds = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!);
+      if (bonds.some((b) => stereoAnchor(doc, b) === c)) continue;
+      if (bonds.every((b) => doc.atoms.get(b.a1 === c ? b.a2 : b.a1)?.depth !== undefined)) { centres.add(c); byDepth = true; }
+    }
+  }
+  const solid = byDepth || offPlane(start, normal) > 0.25 * L;
+  return { ids, start, solid, centres, normal, wedges };
 }
 
 /**

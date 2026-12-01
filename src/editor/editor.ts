@@ -28,7 +28,8 @@ import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlace
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
-import { cleanUpOptions, ringBondTest, turnedOver, type CleanUpOption } from '../chem/cleanup';
+import { cleanUpOptions, type CleanUpOption } from '../chem/cleanup';
+import { mirrorRule, possibleStereocentres } from '../chem/stereo';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
 import { tidyStyle } from '../render/highlight';
@@ -5974,23 +5975,32 @@ export class Editor {
     const f = axis === 'h' ? mirrorX(c.x) : mirrorY(c.y);
     // the bonds flipped: those selected, those between selected atoms, and those the flip moves
     // with a selected auto-fit frame (its contents go with it); their stereo bonds turned over
-    // as Clean Up's flipped layouts turn them (a dashed one too; not a ring's bold edge)
+    // as a mirror image meaning the same molecule draws them (mirrorRule: a dashed one too, a
+    // ring's bold edge where it is read for a stereocentre)
     const moved = new Set(snap.bonds.map((x) => x.id));
-    const inRing = ringBondTest(doc);
-    const wedged = [...doc.bonds.values()].filter((x) => (this.sel.bonds.has(x.id) || moved.has(x.id)) && turnedOver(doc, x, inRing) !== x.display).map((x) => [x.id, turnedOver(doc, x, inRing)] as const);
+    const rule = mirrorRule(doc);
+    const wedged: (readonly [number, BondDisplay])[] = [];
+    for (const x of doc.bonds.values()) {
+      if (!this.sel.bonds.has(x.id) && !moved.has(x.id)) continue;
+      const to = rule(x);
+      if (to !== x.display) wedged.push([x.id, to]);
+    }
     const name = `Flip ${axis === 'h' ? 'Horizontal' : 'Vertical'}${keep ? ', Keeping Configuration' : ''}`;
     // atoms drawn in perspective (a chair) show their configuration by their depth too
-    const deep = snap.atoms.map((x) => x.id).filter((id) => doc.atoms.get(id)?.depth);
+    const ids = snap.atoms.map((x) => x.id);
+    const deep = ids.filter((id) => doc.atoms.get(id)?.depth);
     doc.edit(name, () => {
       transform(doc, snap, f, true);
       if (keep) {
         for (const [id, display] of wedged) doc.updateBond(id, { display });
-        // (the mirror image turned over through the page: the same molecule)
-        for (const id of deep) doc.updateAtom(id, { depth: -doc.atoms.get(id)!.depth! });
+        turnDepthsOver(doc, ids);
       }
     });
     this.changed();
-    return !keep && (wedged.length || deep.length) ? 'stereo' : true;
+    // (a plain flip makes the mirror image only where there is a configuration: depth on a plain
+    // cyclohexane chair shows none)
+    if (!keep && (wedged.length || (deep.length && depthShowsStereo(doc, deep)))) return 'stereo';
+    return true;
   }
 
   /**
@@ -5999,18 +6009,23 @@ export class Editor {
    */
   reorient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[], name = 'Orient Like'): void {
     const doc = this.doc;
+    // how each stereo bond is drawn turned over, worked out first (the drawing as it is, once)
+    const rule = mirrorRule(doc);
+    const plans = moves.map((m) => {
+      const atoms = new Set(m.atoms);
+      const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
+      const turned: [number, BondDisplay][] = [];
+      if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = rule(b); if (to !== b.display) turned.push([id, to]); }
+      return { m, atoms, bonds, turned };
+    });
     doc.edit(name, () => {
-      // (ring bonds found once: moving atoms and turning bonds over doesn't change which are in rings)
-      const inRing = ringBondTest(doc);
-      for (const m of moves) {
-        const atoms = new Set(m.atoms);
-        const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
+      for (const { m, atoms, bonds, turned } of plans) {
         const snap = snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure());
         transform(doc, snap, m.f, m.mirror);
         if (m.mirror) {
-          for (const id of bonds) { const b = doc.bonds.get(id)!; const to = turnedOver(doc, b, inRing); if (to !== b.display) doc.updateBond(id, { display: to }); }
+          for (const [id, display] of turned) doc.updateBond(id, { display });
           // (depths turned over too, as Flip, Keeping Configuration turns them)
-          for (const id of atoms) { const z = doc.atoms.get(id)?.depth; if (z) doc.updateAtom(id, { depth: -z }); }
+          turnDepthsOver(doc, atoms);
         }
       }
     });
@@ -6151,7 +6166,9 @@ export class Editor {
         const a = doc.atoms.get(id);
         if (!a) continue;
         const z = o.depth?.has(id) ? o.depth.get(id) : a.depth;
-        if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth) moves.push([id, { x: p.x, y: p.y, ...(z !== a.depth ? { depth: z } : {}) }]);
+        // (a depth changed keeps the 3-D place in step, as the Perspective tools keep it)
+        const deep = z !== a.depth ? { depth: z, ...(a.xyz ? { xyz: z === undefined ? undefined : [p.x, p.y, -z] as [number, number, number] } : {}) } : {};
+        if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth) moves.push([id, { x: p.x, y: p.y, ...deep }]);
       }
       for (const [id, d] of o.displays) {
         const b = doc.bonds.get(id);
@@ -6163,6 +6180,9 @@ export class Editor {
     doc.edit('Clean Up Structure', () => {
       for (const [id, p] of moves) doc.updateAtom(id, p);
       for (const [id, d] of looks) doc.updateBond(id, d);
+      // crossing bonds stacked again where depths changed (a mirror image turns them over)
+      const restack = moves.filter(([id, p]) => 'depth' in p && doc.atoms.get(id)?.depth !== undefined).map(([id]) => id);
+      if (restack.length) layerByDepth(doc, restack);
     });
     this.changed();
     return true;
@@ -10167,4 +10187,34 @@ export function ringsFilledMessage(n: number): string {
 /** Fill Rings' message says rings were filled (not that there was nothing to fill), so the Style panel should show. */
 export function ringsWereFilled(msg: string): boolean {
   return /^\d+ rings? filled:/.test(msg);
+}
+
+/**
+ * A mirror image turned over through the page, so it is the same molecule: each atom's depth (a
+ * chair's, a 3-D template's) the other way, its 3-D place kept in step as the Perspective tools
+ * keep it, and crossing bonds stacked again by the new depths. Call inside an edit.
+ */
+function turnDepthsOver(doc: Doc, ids: Iterable<number>): void {
+  const turned: number[] = [];
+  for (const id of ids) {
+    const a = doc.atoms.get(id);
+    if (!a || a.depth === undefined) continue;
+    const depth = -a.depth;
+    doc.updateAtom(id, { depth, ...(a.xyz ? { xyz: [a.x, a.y, -depth] as [number, number, number] } : {}) });
+    turned.push(id);
+  }
+  if (turned.length) layerByDepth(doc, turned);
+}
+
+/** Do these atoms' depths show a configuration: is any of them, or a neighbour, an atom the engine reads one for? */
+function depthShowsStereo(doc: Doc, ids: number[]): boolean {
+  const centres = new Set<number>();
+  const seen = new Set<number>();
+  for (const id of ids) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    const f = doc.fragmentOf(id);
+    for (const x of f) seen.add(x);
+    for (const c of possibleStereocentres(doc, f)) centres.add(c);
+  }
+  return ids.some((id) => centres.has(id) || doc.neighbors(id).some((n) => centres.has(n.id)));
 }
