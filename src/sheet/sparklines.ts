@@ -155,7 +155,10 @@ export function groupLimits(g: SparklineGroup, all: number[]): { min?: number; m
 export function sparkLimits(g: SparklineGroup, nums: number[], set: { min?: number; max?: number }): { min: number; max: number } | undefined {
   if (set.min === undefined && set.max === undefined) return undefined;
   const col = g.kind === 'column';
-  return { min: set.min ?? minOf(nums, col ? 0 : Infinity), max: set.max ?? maxOf(nums, col ? 0 : -Infinity) };
+  // (one limit left to the sparkline when it has no numbers is no limit at all, not an infinite one; and a Minimum above the Maximum is put the right way round)
+  const lo = set.min ?? minOf(nums, col ? 0 : Infinity), hi = set.max ?? maxOf(nums, col ? 0 : -Infinity);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return undefined;
+  return { min: Math.min(lo, hi), max: Math.max(lo, hi) };
 }
 
 export interface SparkShape {

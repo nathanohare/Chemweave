@@ -722,7 +722,7 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
     const d = Math.max(1, ms(a.dur));
     switch (a.effect) {
       case 'pulse': return `<p:animScale><p:cBhvr><p:cTn id="${id++}" dur="${Math.max(1, Math.round(d / 2))}" autoRev="1" fill="hold"/>${target(spid, para)}</p:cBhvr><p:by x="110000" y="110000"/></p:animScale>`;
-      case 'path': return `<p:animMotion origin="layout" path="${(a.path ?? 'M 0 0 E').replace(/"/g, '')}" pathEditMode="relative" ptsTypes="">` +
+      case 'path': return `<p:animMotion origin="layout" path="${(a.path ?? 'M 0 0 E').replace(/"/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}" pathEditMode="relative" ptsTypes="">` +
         `<p:cBhvr><p:cTn id="${id++}" dur="${d}" fill="hold"/>${target(spid, para)}<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion>`;
       case 'grow': {
         const k = Math.round((a.scale ?? EMPH_DEFAULTS.scale) * 100000);
@@ -736,7 +736,9 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
           `<p:animEffect filter="image" prLst="opacity: ${v}">${bhvr(spid, d, undefined, ' rctx="IE"')}</p:animEffect>`;
       }
       case 'colour': {
-        const c = (a.color ?? EMPH_DEFAULTS.color).replace('#', '').toUpperCase();
+        // (a colour from a file that isn't six hex digits would break the slide's XML: the default is written)
+        const given = (a.color ?? '').replace('#', '').toUpperCase();
+        const c = /^[0-9A-F]{6}$/.test(given) ? given : EMPH_DEFAULTS.color.replace('#', '').toUpperCase();
         if (a.target.kind === 'caption') return `<p:animClr clrSpc="rgb" dir="cw">${bhvr(spid, d, 'style.color')}<p:to><a:srgbClr val="${c}"/></p:to></p:animClr>`;
         return `<p:animClr clrSpc="rgb" dir="cw">${bhvr(spid, d, 'fillcolor')}<p:to><a:srgbClr val="${c}"/></p:to></p:animClr>` +
           `<p:set>${bhvr(spid, d, 'fill.type')}<p:to><p:strVal val="solid"/></p:to></p:set>` +

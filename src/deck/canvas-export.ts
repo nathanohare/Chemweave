@@ -110,6 +110,8 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[]): void {
   const k = size.w / Math.max(1e-6, view.x2 - view.x1);
   const at = (x: number, y: number) => ({ x: (x - view.x1) * k, y: (y - view.y1) * k });
   const scaled = Math.abs(k - 1) > 1e-9;
+  // text in shapes without a size of its own is set in the master's body size (else the caption size)
+  const shapeText = d.textStyles?.body?.size ?? d.style.captionSize;
   if (scaled) {
     const s = d.style;
     d.style = { ...s, bondLength: s.bondLength * k, lineWidth: s.lineWidth * k, boldWidth: s.boldWidth * k, marginWidth: s.marginWidth * k, hashSpacing: s.hashSpacing * k, labelSize: s.labelSize * k, captionSize: s.captionSize * k };
@@ -142,7 +144,11 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[]): void {
       x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
       ...(s.poly ? { poly: s.poly.map((q) => at(q.x, q.y)) } : {}),
       ...(scaled && s.lineWidth !== undefined ? { lineWidth: s.lineWidth * k } : {}),
-      ...(scaled && s.text ? { text: { ...s.text, runs: s.text.runs.map((r) => (r.size !== undefined ? { ...r, size: r.size * k } : r)) } } : {}),
+      ...(scaled && s.text ? { text: { ...s.text, runs: s.text.runs.map((r) => ({ ...r, size: (r.size ?? shapeText) * k })) } } : {}),
+      // (a rounded corner and a shadow as big as the window shows them)
+      ...(scaled && s.radius !== undefined ? { radius: s.radius * k } : {}),
+      ...(scaled && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
+      ...(scaled && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
       ...(scaled && s.table ? { table: scaleTable(s.table, k) } : {}),
     });
   }

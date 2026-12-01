@@ -169,6 +169,24 @@ export class Recovery {
     });
   }
 
+  /**
+   * A tab's copy made already, as it is now (a tab reopened after an update from the copy kept
+   * for it): it becomes the tab's recovery copy as it is, without being written out again from the
+   * tab. `file` names the copy's kind by its extension.
+   */
+  adopt(t: Omit<Copyable, 'copy' | 'dirty'>, file: string, data: Uint8Array): Promise<void> {
+    return this.serial(async () => {
+      const ext = /\.([A-Za-z0-9]+)$/.exec(file)?.[1] ?? 'bin';
+      const name = `tab-${t.id}.${ext.toLowerCase()}`;
+      const had = this.tabs.get(t.id);
+      await this.store.put(this.key(name), data);
+      if (had && had.file !== name) await this.store.remove(this.key(had.file)).catch(() => {});
+      this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file: name, copied: this.now() });
+      this.tokens.set(t.id, t.token);
+      await this.writeManifest();
+    });
+  }
+
   /** Say the app is still running (and keep the list of copies current). */
   beat(): Promise<void> {
     return this.serial(() => this.writeManifest());

@@ -1,0 +1,11 @@
+Fixed: Files: a crossed double bond (E or Z not known) is saved in molfiles, SD, RXN and Ketcher files as "cis or trans", and a file that marks a double bond so opens with it crossed, rather than as a plain double bond whose geometry the drawing seemed to give. Structures made from SMILES or names still get plain double bonds.
+Fixed: Files: crossed double bonds also stay crossed in SD files read into the Compound Library and in structures kept in an SI project (drawn crossed, or from another program's file).
+Fixed: Files: an atom with a typed label (such as CH2) keeps its isotope and its radical in molfiles and in the SMILES and formulas worked out from it.
+Fixed: Files: ferrocene and other hapto (η) complexes are saved in molfiles, SD and RXN files with their hapto bonds (V3000 multicenter bonds), so the metal stays bonded to its rings with no made-up charges, and they open again that way; variable attachment points too.
+Changed: Files: a cyclopentadienyl ring on a metal drawn with alternating single and double bonds is saved as one drawn with a circle, so it opens again with a circle.
+Changed: Files: Marvin, CML, Ketcher and ChemDoodle files, which have no hapto bond, get such complexes as ions, and the save says so.
+Fixed: Canvas: a variable attachment point over an odd number of ring atoms no longer gives the ring and its group made-up charges in formulas, SMILES and saved files.
+Fixed: Copy and paste: Copy as Molfile, Export Molfile and converting a folder to molfiles write what File ▸ Save As MOL writes, keeping labels, dative and hapto bonds, enhanced stereo and the chiral flag.
+Changed: Copy and paste: Copy as SMILES, reaction SMILES, SMILES lists and the SMILES from the command line and for AI assistants now include atom-atom map numbers, such as [CH3:1], when the drawing has them.
+Fixed: Copy and paste: a structure with an "and" or "or" stereo group (a racemic center, say) is copied and saved as SMILES with the group kept, written as extended SMILES (CXSMILES, such as C[C@H](N)C(=O)O |&1:1|), rather than as one enantiomer; SMILES list files with such lines open again with the group.
+Fixed: Copy and paste: a reaction SMILES with an "and" or "or" stereo group pastes back with the group on its structure; other extended SMILES fields of a reaction that belong to no one structure are named in a note.

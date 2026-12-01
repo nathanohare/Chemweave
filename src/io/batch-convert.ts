@@ -8,8 +8,8 @@ import { readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
-import { toMolfile } from '../chem/molfile';
-import { chemFormatOf, readScene, sceneToDoc } from './chem-formats';
+import { smilesMolfile } from '../chem/molfile';
+import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-formats';
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvg } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
@@ -38,6 +38,21 @@ export interface BatchDeps {
 }
 
 /**
+ * Where a record's "M  END" line ends, or -1 when it has none. The first three lines (the title, the
+ * program line and the comment) are passed over, so "M  END" written in a title doesn't end the record.
+ */
+export function molblockEnd(body: string): number {
+  let at = 0;
+  for (let i = 0; i < 3; i++) {
+    const nl = body.indexOf('\n', at);
+    if (nl < 0) return -1;
+    at = nl + 1;
+  }
+  const m = /^M {2}END/m.exec(body.slice(at));
+  return m ? at + m.index + 6 : -1;
+}
+
+/**
  * The records of an SD file, each with the name on its first line (or "" when it has none). A
  * record with no "M  END" (cut short, or only data fields) comes with an empty molblock, so it is
  * counted as one that can't be read (review F533); only blank text between records is passed over.
@@ -46,9 +61,9 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
   const out: { name: string; molblock: string }[] = [];
   // (a record's first line, its name, may be blank, so only the line ending after $$$$ goes)
   for (const body of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[ \t]*\n?/m)) {
-    const end = body.indexOf('M  END');
+    const end = molblockEnd(body);
     if (end < 0) { if (body.trim()) out.push({ name: body.split('\n')[0].trim(), molblock: '' }); continue; }
-    const molblock = body.slice(0, end + 6) + '\n';
+    const molblock = body.slice(0, end) + '\n';
     out.push({ name: molblock.split('\n')[0].trim(), molblock });
   }
   return out;
@@ -57,7 +72,8 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
 /** The lines of a SMILES file: the SMILES, then an optional name after a space or tab. */
 export function splitSmilesList(text: string): { name: string; smiles: string }[] {
   return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
-    .map((l) => { const m = /^(\S+)(?:\s+(.*))?$/.exec(l)!; return { smiles: m[1], name: (m[2] ?? '').trim() }; })
+    // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
+    .map((l) => { const m = /^(\S+)(?:\s+(\|[^|]*\|))?(?:\s+(.*))?$/.exec(l)!; return { smiles: m[2] ? `${m[1]} ${m[2]}` : m[1], name: (m[3] ?? '').trim() }; })
     .filter((x) => !/^smiles$/i.test(x.smiles));
 }
 
@@ -100,17 +116,17 @@ export async function freeBatchName(stem: string, ext: string, used: Set<string>
 const stemOf = (file: string) => file.replace(/\.[^.\\/]+$/, '');
 const extensionOf = (file: string) => /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
 
-function molDoc(molblock: string, style: DocStyle): Doc | null {
-  return sceneDoc('x.mol', molblock, style);
+function molDoc(molblock: string, style: DocStyle, fromFile = false): Doc | null {
+  return sceneDoc('x.mol', molblock, style, fromFile);
 }
 
 /** A molfile (V2000 or V3000), RXN, Marvin, Ketcher, CML or ChemDoodle file as a drawing, or null. */
-function sceneDoc(file: string, text: string, style: DocStyle): Doc | null {
+function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true): Doc | null {
   const fmt = chemFormatOf(file, text);
   const scene = fmt ? readScene(fmt, text) : null;
   if (!scene) return null;
   try {
-    const d = sceneToDoc(scene, style).doc;
+    const d = sceneToDoc(scene, style, null, { fromFile }).doc;
     return d.atoms.size ? d : null;
   } catch {
     return null;
@@ -131,7 +147,7 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) { const d = sceneDoc(file, text(), deps.style); if (d) items.push({ name: stem, doc: d }); else failed++; }
   else if (ext === 'sdf' || ext === 'sd') {
     splitSdf(text()).forEach((r, i) => {
-      const d = molDoc(r.molblock, deps.style);
+      const d = molDoc(r.molblock, deps.style, true);
       if (d) items.push({ name: r.name || `${stem}_${i + 1}`, doc: d }); else failed++;
     });
   } else if (ext === 'smi' || ext === 'smiles') {
@@ -156,7 +172,8 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
-    case 'mol': return d.atoms.size ? toMolfile(d, d.atoms.keys(), it.name, { species: allSpecies(d) }).molblock : null;
+    // (as Save As MOL writes it)
+    case 'mol': return d.atoms.size ? molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) }).molblock : null;
     case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
       const inside = keep ? own() : null;
       return inside ? svgWithDrawing(pictureSvg(p), inside) : pictureSvg(p); }
@@ -175,7 +192,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
   if (!d.atoms.size) return null;
-  const { molblock, unknownLabels } = toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d) });
+  const { molblock, unknownLabels } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
   if (unknownLabels.length) return null;
   const smi = await deps.molToSmiles(molblock).catch(() => null);
   return smi ? `${smi}\t${it.name}` : null;

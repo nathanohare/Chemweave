@@ -30,7 +30,8 @@ import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink } from '../links';
 import { readCdxml } from './cdxml';
 import { cdxToCdxml, isCdx } from './cdx';
-import { chemdrawInObject, isChemDraw, CHEMDRAW_PROG } from './ole-object';
+import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
+import type { Embedded } from '../document/document';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
@@ -118,7 +119,16 @@ function fancyFill(spPr: Element | null): boolean {
 function fillClear(spPr: Element | null): number {
   const c = kids(kid(spPr, 'solidFill')).find((k) => /Clr$/.test(k.localName)) ?? null;
   const a = kid(c, 'alpha')?.getAttribute('val');
-  const v = a == null ? 1 : Number(a) / 100000;
+  // (a percentage may be written either way: 50000 or "50%", ECMA-376 Part 1, 20.1.10.46 ST_PositiveFixedPercentage)
+  const v = dmlFraction(a, 1);
+  return Number.isFinite(v) && v < 1 ? +(1 - Math.max(0, v)).toFixed(3) : 0;
+}
+
+/** How see-through a shape's gradient fill is (its last stop's alpha): 0 when solid. */
+function gradClear(spPr: Element | null): number {
+  const stops = kids(kid(spPr, 'gradFill', 'gsLst'), 'gs');
+  const c = kids(stops[stops.length - 1] ?? null).find((k) => /Clr$/.test(k.localName)) ?? null;
+  const v = dmlFraction(kid(c, 'alpha')?.getAttribute('val'), 1);
   return Number.isFinite(v) && v < 1 ? +(1 - Math.max(0, v)).toFixed(3) : 0;
 }
 
@@ -1299,9 +1309,18 @@ class Reader {
     if (!c) return;
     const name = c.getAttribute('name')?.trim() ?? '';
     const hidden = c.getAttribute('hidden') === '1' || c.getAttribute('hidden') === 'true';
-    const shapes = [...doc.shapes.values()].filter((x) => x.id >= mark);
-    const caps = [...doc.captions.values()].filter((x) => x.id >= mark);
-    const arrows = [...doc.arrows.values()].filter((x) => x.id >= mark);
+    // (what the element made: the ids from `mark` on, looked up one by one rather than by going
+    // through all of the slide's things for each element, which made a big slide slow to open)
+    const end = doc.idMark;
+    const made = <T extends { id: number }>(m: Map<number, T>): T[] => {
+      if (end - mark > m.size) return [...m.values()].filter((x) => x.id >= mark);
+      const out: T[] = [];
+      for (let id = mark; id < end; id++) { const x = m.get(id); if (x) out.push(x); }
+      return out;
+    };
+    const shapes = made(doc.shapes);
+    const caps = made(doc.captions);
+    const arrows = made(doc.arrows);
     if (hidden) {
       for (const x of shapes) doc.updateShape(x.id, { hidden: true });
       for (const x of caps) doc.updateCaption(x.id, { hidden: true });
@@ -1310,7 +1329,7 @@ class Reader {
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });
     else if (!shapes.length && caps.length === 1) doc.updateCaption(caps[0].id, { name });
     // (a line or connector: an arrow here; not a drawing's arrow, whose picture or object the name is of)
-    else if ((el.localName === 'cxnSp' || el.localName === 'sp') && !shapes.length && !caps.length && arrows.length === 1 && ![...doc.atoms.keys()].some((id) => id >= mark)) doc.updateArrow(arrows[0].id, { name });
+    else if ((el.localName === 'cxnSp' || el.localName === 'sp') && !shapes.length && !caps.length && arrows.length === 1 && !made(doc.atoms).length) doc.updateArrow(arrows[0].id, { name });
   }
 
   /**
@@ -1401,14 +1420,29 @@ class Reader {
     };
     const ole = data ? Array.from(data.getElementsByTagNameNS(NS.p, 'oleObj'))[0] : undefined;
     // a ChemDraw object: its drawing comes in as structures, kept as a ChemDraw object when saved
-    if (ole && isChemDraw(ole.getAttribute('progId') ?? '') && this.chemdrawObject(s, el, ole, t, doc)) return;
+    // (also one whose program name here isn't ChemDraw's, when its part is CDX or names ChemDraw's
+    // class or program: chemdrawInObject reads the drawing only from ChemDraw's objects, so any
+    // other object, a Word document holding a ChemDraw drawing too, goes on to its picture)
+    if (ole && this.chemdrawObject(s, el, ole, t, doc)) return;
     const pic = find(data);
     if (!pic) { this.warnings.add('Some objects from other programs had no picture and were left out.'); return; }
     const box = boxOf(kid(el, 'xfrm'), t);
     const img = this.image(s.path, pic);
     if (!img || !box) return;
     if (/ChemDraw/i.test(ole?.getAttribute('progId') ?? '')) this.warnings.add('Some ChemDraw objects could not be read and came in as pictures.');
-    doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...turn(box) });
+    // the object itself goes with its picture, so saving writes it back (it opens in its program again)
+    const embed = ole ? this.embeddedOf(s.path, ole) : null;
+    // (its flips and its link on a click, as a picture's)
+    const click = this.hlinkOf(kid(el, 'nvGraphicFramePr', 'cNvPr', 'hlinkClick'));
+    doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...turn(box), ...flips(box), ...(click ? { link: click } : {}), ...(embed ? { embed } : {}) });
+  }
+
+  /** An object's part as the file has it (an OLE compound file, or an Office file as a part of its own), or null when there is none. */
+  private embeddedOf(from: string, ole: Element): Embedded | null {
+    const rel = this.r.rels(from).get(rAttr(ole, 'id') ?? '');
+    const bytes = rel?.target ? this.r.bytes(rel.target) : null;
+    if (!rel?.target || !bytes) return null;
+    return readEmbedded(ole.getAttribute('progId') ?? '', bytes, rel.target, rel.type ?? '', ole.getAttribute('showAsIcon') === '1');
   }
 
   /**
@@ -1449,9 +1483,10 @@ class Reader {
     const box = boxOf(kid(el, 'xfrm'), t);
     const target = this.r.rels(s.path).get(rAttr(ole, 'id') ?? '')?.target;
     const bin = target ? this.r.bytes(target) : null;
-    const cdx = bin ? chemdrawInObject(bin) : null;
+    const cdx = bin ? chemdrawInObject(bin, ole.getAttribute('progId') ?? '') : null;
     if (!box || !cdx) return false;
-    const prog = ole.getAttribute('progId') || CHEMDRAW_PROG;
+    // (an object whose program name isn't ChemDraw's goes back under ChemDraw's, so it opens in ChemDraw)
+    const prog = isChemDraw(ole.getAttribute('progId') ?? '') ? ole.getAttribute('progId')! : CHEMDRAW_PROG;
     const from = doc.idMark;
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
     if (tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx)) {
@@ -1468,7 +1503,7 @@ class Reader {
       }
       const placed = placeChemdraw(src, text, box, { w: fromEmu(ole.getAttribute('imgW')), h: fromEmu(ole.getAttribute('imgH')) }, doc.style);
       if (!placed) return false;
-      const made = mergeDrawing(doc, src, placed);
+      const made = mergeDrawing(doc, src, placed, true);
       // (kept as the file had it when saved here: its things get the ids they had)
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds]) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
@@ -1976,8 +2011,12 @@ class Reader {
     if (!ph && LINE_PRST.test(prst)) { this.line(sp, spPr, t, doc); return; }
     if (!ph) {
       // a design shape saved here, or a PowerPoint shape that is one (in designs, boxes and ovals too)
-      const geoTag = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.geo];
-      if (geoTag || (GEO_BY_PRST.has(prst) && (this.design || !PLAIN_PRST.has(prst) || fancyFill(spPr) || this.textInShape(sp, spPr)))) {
+      const ownTags = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'));
+      const geoTag = ownTags[TAG.geo];
+      // (a box or oval saved here with a shaded or see-through fill, as written here, is ours, read
+      // from its tag below, not a design shape; one given a picture fill or effects in PowerPoint is one)
+      const fancy = fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
+      if (geoTag || (GEO_BY_PRST.has(prst) && (this.design || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
       }
     }
@@ -2139,7 +2178,7 @@ class Reader {
     const picFill = (was?: Shape['picFill']): Shape['picFill'] | undefined => {
       if (!pic) return undefined;
       const amt = kid(blip, 'blip', 'alphaModFix')?.getAttribute('amt');
-      const transparency = was?.transparency ?? (amt ? +(1 - Number(amt) / 100000).toFixed(3) : 0);
+      const transparency = was?.transparency ?? (amt ? +(1 - dmlFraction(amt, 1)).toFixed(3) : 0);
       return { src: pic.src, px: pic.px, ...(transparency ? { transparency } : {}) };
     };
     // PowerPoint's own shape, from its markup (as `outline` when PowerPoint's isn't one of ours)
@@ -2159,17 +2198,9 @@ class Reader {
       if (look.fill) { sh.filled = true; sh.fillColor = look.fill; }
       const clear = look.fill ? fillClear(spPr) : 0;
       if (clear) sh.transparency = clear;
-      const grad = kid(spPr, 'gradFill');
-      const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => Number(a.getAttribute('pos') ?? 0) - Number(b.getAttribute('pos') ?? 0)) : [];
-      if (grad && stops.length >= 2) {
-        // a gradient: its first and last colours, across at its angle or out from the middle
-        sh.fill = 'gradient';
-        sh.fillColor = this.color(stops[0]) ?? sh.fillColor;
-        sh.fill2 = this.color(stops[stops.length - 1]) ?? '#ffffff';
-        const lin = kid(grad, 'lin');
-        if (kid(grad, 'path')) sh.gradRadial = true;
-        else sh.gradAngle = Math.round(Number(lin?.getAttribute('ang') ?? 5400000) / 60000) % 360;
-      } else if (look.shaded) sh.fill = 'shaded';
+      const grad = this.gradient(spPr);
+      if (grad) Object.assign(sh, grad, { fillColor: grad.fillColor ?? sh.fillColor });
+      else if (look.shaded) sh.fill = 'shaded';
       const pf = picFill();
       if (pf) sh.picFill = pf;
       Object.assign(sh, this.effects(spPr));
@@ -2268,6 +2299,19 @@ class Reader {
       for (const k of PLAIN_LOOK_KEYS) delete (sh as Record<string, unknown>)[k];
       sh.color = look.line ?? look.fill ?? '#000000';
       if (look.fill && sh.kind !== 'line') { sh.filled = true; if (look.line && look.line.toLowerCase() !== look.fill.toLowerCase()) sh.fillColor = look.fill; else sh.color = look.fill; }
+      // (its shading or gradient, and how see-through its fill is, as PowerPoint now has them)
+      if (look.fill && sh.kind !== 'line') {
+        const clear = fillClear(spPr) || gradClear(spPr);
+        if (clear) sh.transparency = clear;
+        const grad = this.gradient(spPr);
+        if (grad && !(s.fill === 'shaded' && look.shaded)) {
+          // (its first colour where the fill's colour goes: the colour itself when it has no outline of another)
+          const { fillColor: first, ...rest } = grad;
+          const outlined = sh.fillColor !== undefined;
+          Object.assign(sh, rest);
+          if (first) { if (outlined) sh.fillColor = first; else sh.color = first; }
+        } else if (look.shaded) sh.fill = 'shaded';
+      }
       if (look.dashed) sh.dashed = true;
       if (look.dotted) sh.dotted = true;
       if (look.width > 1.75 * doc.style.lineWidth) sh.bold = true;
@@ -2281,11 +2325,24 @@ class Reader {
     return true;
   }
 
+  /** A gradient fill of two or more stops: its first and last colours, across at its angle or out from the middle; null for any other fill. */
+  private gradient(spPr: Element | null): Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> | null {
+    const grad = kid(spPr, 'gradFill');
+    const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => Number(a.getAttribute('pos') ?? 0) - Number(b.getAttribute('pos') ?? 0)) : [];
+    if (!grad || stops.length < 2) return null;
+    const out: Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> = { fill: 'gradient', fill2: this.color(stops[stops.length - 1]) ?? '#ffffff' };
+    const first = this.color(stops[0]);
+    if (first) out.fillColor = first;
+    if (kid(grad, 'path')) out.gradRadial = true;
+    else out.gradAngle = Math.round(Number(kid(grad, 'lin')?.getAttribute('ang') ?? 5400000) / 60000) % 360;
+    return out;
+  }
+
   /** A shape's glow, soft edges, reflection, bevel and shadow, as PowerPoint has them. */
   private effects(spPr: Element | null): Partial<Shape> {
     const alphaOf = (el: Element | null) => {
       const a = el ? Array.from(el.getElementsByTagNameNS(NS.a, 'alpha'))[0] : undefined;
-      return a ? Number(a.getAttribute('val') ?? 100000) / 100000 : 1;
+      return a ? dmlFraction(a.getAttribute('val'), 1) : 1;
     };
     const out: Partial<Shape> = readEffects(spPr, (el) => this.color(el), alphaOf);
     const sh = kid(spPr, 'effectLst', 'outerShdw');
@@ -2410,6 +2467,8 @@ class Reader {
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
     let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown } | null = null;
     try { saved = tags[TAG.table] ? JSON.parse(tags[TAG.table]) : null; } catch { saved = null; }
+    // (JSON that isn't a table of ours is no table of ours)
+    if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
     // prints of the table as written (files from before them have none): its cells' text and how
     // it looks, and its cells' lines and fills (native-print.ts)
     const printNow = slideTablePrint(tbl);
@@ -2532,7 +2591,7 @@ class Reader {
     const clr = kids(el).find((k) => /Clr$/.test(k.localName));
     const a = clr ? kids(clr).find((k) => k.localName === 'alpha') : undefined;
     if (!a) return hex;
-    const f = Math.max(0, Math.min(1, Number(a.getAttribute('val') ?? 100000) / 100000));
+    const f = Math.max(0, Math.min(1, dmlFraction(a.getAttribute('val'), 1)));
     const [r, g, b] = hexToRgb(hex.slice(1));
     return rgbHex(r * f + 255 * (1 - f), g * f + 255 * (1 - f), b * f + 255 * (1 - f));
   }
@@ -2731,6 +2790,8 @@ class Reader {
     } catch {
       return null;
     }
+    // (a tag that is JSON but not one of ours, null or a number, is no text of ours: never a failed open)
+    if (!saved || typeof saved !== 'object' || typeof saved.plain !== 'string' || !saved.c || typeof saved.c !== 'object') return null;
     const now = this.plain(sp);
     if (now !== saved.plain) return null;
     if (typeof saved.pr === 'string' && saved.pr !== textPrint(kid(sp, 'txBody'))) {
@@ -2992,7 +3053,7 @@ class Reader {
         if (rPr) {
           if (kid(rPr, 'noFill')) r.noFill = true;
           const a = kid(rPr, 'solidFill')?.querySelector('alpha')?.getAttribute('val');
-          if (a && Number(a) < 100000) r.transparency = Math.round((1 - Number(a) / 100000) * 100) / 100;
+          if (a && dmlFraction(a, 1) < 1) r.transparency = Math.round((1 - dmlFraction(a, 1)) * 100) / 100;
           const ln = kid(rPr, 'ln');
           const lnCol = ln && !kid(ln, 'noFill') ? this.color(kid(ln, 'solidFill')) : undefined;
           if (lnCol) {
@@ -3540,7 +3601,7 @@ const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y
   picFill: 'object', bold: 'boolean', symbol: 'string', bracket: 'string', pair: 'boolean', bracketPair: 'number', repeat: 'string', repeatLook: 'object',
   picture: 'boolean', src: 'string', px: 'object', video: 'object', link: 'string', zoom: 'object', crop: 'object', phPic: 'number', look: 'object', fx: 'object',
   color: 'string', z: 'number', alt: 'string', locked: 'boolean', table: 'object', chart: 'object', math: 'object', editedOutside: 'boolean', energy: 'object',
-  newman: 'object', torsion: 'object', plate: 'object', diagram: 'object', smart: 'object', holder: 'object', madeLabels: 'object', ole: 'object', cdObject: 'object',
+  newman: 'object', torsion: 'object', plate: 'object', diagram: 'object', smart: 'object', holder: 'object', madeLabels: 'object', ole: 'object', cdObject: 'object', embed: 'object',
 };
 
 /** The tag's fields that a box, oval or line may have, each of the right type (others are left out). */

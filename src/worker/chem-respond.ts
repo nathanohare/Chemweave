@@ -18,6 +18,16 @@ const libraries = new Map<string, StructureLibrary>();
 
 const UNREADABLE = 'Could not read this structure (check valences).';
 
+/**
+ * A molecule's SMILES. A molfile with and/or stereo groups (V3000 MDLV30/STERACn, STERELn; the SMILES
+ * molfile writes the drawn ones) gives a CXSMILES with only its enhanced stereo, C[C@H](N)C(=O)O |&1:1|
+ * (ChemAxon's CXSMILES), so the group isn't lost to one enantiomer.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function smilesOf(mol: any, molblock: string): string {
+  return /MDLV30\/STE(?:RAC|REL)\d/.test(molblock) ? mol.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true })) : mol.get_smiles();
+}
+
 function analyzeOne(RDKit: any, molblock: string): FragmentResult {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) {
@@ -35,7 +45,7 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
       props = undefined;
     }
     // (a run of atoms too long for SMILES: formula, masses and properties without it)
-    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: tooDeep(molblock) ? '' : mol.get_smiles(), props };
+    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: tooDeep(molblock) ? '' : smilesOf(mol, molblock), props };
   } finally {
     mol.delete();
   }
@@ -50,7 +60,7 @@ function smilesOne(RDKit: any, molblock: string): SmilesResult {
   }
   try {
     // (a run of atoms too long for SMILES: none, as in analyzeOne)
-    return { smiles: tooDeep(molblock) ? '' : mol.get_smiles() };
+    return { smiles: tooDeep(molblock) ? '' : smilesOf(mol, molblock) };
   } finally {
     mol.delete();
   }
@@ -140,7 +150,7 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
   } else if (m.type === 'molToSmiles') {
     if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
     const mol = m.loose ? RDKit.get_mol(m.molblock, JSON.stringify({ sanitize: false })) : RDKit.get_mol(m.molblock);
-    const smiles = mol && mol.is_valid() ? mol.get_smiles() : null;
+    const smiles = mol && mol.is_valid() ? smilesOf(mol, m.molblock) : null;
     mol?.delete();
     return { type: 'molToSmiles', id: m.id, smiles };
   } else if (m.type === 'namerGraph') {

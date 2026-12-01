@@ -87,11 +87,25 @@ export function imageFor(src: string): HTMLImageElement | null {
     cache.set(src, e);
     const entry = e;
     img.onload = () => { entry.ready = true; for (const f of listeners) f(); };
-    img.onerror = () => { entry.failed = true; };
+    img.onerror = () => { entry.failed = true; for (const f of listeners) f(); };
     const s = showableSrc(src);
     if (s) img.src = s; else entry.failed = true;
   }
   return e.ready ? e.img : null;
+}
+
+/**
+ * Wait, up to `ms`, for pictures still loading to be ready (or to fail), so a save that hands
+ * ChemDraw a PNG of each (rasterPng) has them: a picture added just before saving isn't left out.
+ */
+export function picturesDecoded(srcs: string[], ms = 5000): Promise<void> {
+  const waiting = () => srcs.some((s) => imageLoading(s));
+  if (!waiting()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let stop = () => {};
+    const timer = setTimeout(() => { stop(); resolve(); }, ms);
+    stop = onImageReady(() => { if (!waiting()) { stop(); clearTimeout(timer); resolve(); } });
+  });
 }
 
 const rasters = new Map<string, string | null>();
@@ -188,6 +202,25 @@ export async function bitmapToPng(bytes: Uint8Array, mime: string): Promise<Uint
     // (a canvas element where there is no OffscreenCanvas)
     const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
     (c.getContext('2d') as CanvasRenderingContext2D).drawImage(bmp, 0, 0);
+    bmp.close();
+    const blob = 'convertToBlob' in c ? await c.convertToBlob({ type: 'image/png' }) : await new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
+    return new Uint8Array(await blob.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The part of a picture left by its cropping (fractions cut off each side), as PNG: for files
+ * that can't crop a picture themselves, so what was cropped away isn't in them. Null when it can't be read.
+ */
+export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null> {
+  try {
+    const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }));
+    const sx = Math.round(bmp.width * crop.l), sy = Math.round(bmp.height * crop.t);
+    const w = Math.max(1, Math.round(bmp.width * (1 - crop.l - crop.r))), h = Math.max(1, Math.round(bmp.height * (1 - crop.t - crop.b)));
+    const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    (c.getContext('2d') as CanvasRenderingContext2D).drawImage(bmp, sx, sy, w, h, 0, 0, w, h);
     bmp.close();
     const blob = 'convertToBlob' in c ? await c.convertToBlob({ type: 'image/png' }) : await new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
     return new Uint8Array(await blob.arrayBuffer());

@@ -56,7 +56,7 @@ export class SheetCompounds {
   }
 
   /** The cells picked that can be looked up: text, or a drawn structure (by its SMILES). */
-  private targets(onlyCards: boolean): { r: number; c: number; q: { name: string } | { smiles: string } | { cid: number }; shown: string; was: unknown }[] {
+  private targets(onlyCards: boolean): { r: number; c: number; q: { name: string } | { smiles: string } | { cid: number }; shown: string; was: unknown; sid?: number }[] {
     const v = this.view, s = v.sheet!;
     const R = s.clip(v.sel.range) ?? v.sel.range;
     const out: ReturnType<SheetCompounds['targets']> = [];
@@ -70,7 +70,7 @@ export class SheetCompounds {
         }
         if (cell?.structure) {
           const m = s.wb.chem?.structure(cell.structure);
-          if (m && !isError(m)) out.push({ r, c, q: { smiles: m.smiles }, shown: s.shownText(r, c) || m.formula, was: undefined });
+          if (m && !isError(m)) out.push({ r, c, q: { smiles: m.smiles }, shown: s.shownText(r, c) || m.formula, was: undefined, sid: cell.structure.id });
           continue;
         }
         const val = s.values.get(keyOf(r, c));
@@ -88,7 +88,7 @@ export class SheetCompounds {
     const list = this.targets(onlyCards);
     if (!list.length) { this.host.flash(onlyCards ? 'Select cells holding compounds first.' : 'Select cells with names (Aspirin, DMAP, THF), CAS numbers or drawn structures first.', 6000); return; }
     this.busy = true;
-    const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown }[] = [];
+    const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown; sid?: number }[] = [];
     const missed: string[] = [];
     try {
       for (let i = 0; i < list.length; i++) {
@@ -120,8 +120,11 @@ export class SheetCompounds {
       for (const f of found) {
         const cell = sh.cell(f.r, f.c);
         // skip a cell changed while the look-ups ran (a name as it was typed, spaces and all; a
-        // card that is no longer there, or no longer this compound, when it was a refresh)
-        if (onlyCards ? cell?.compound?.cid !== f.card.cid : !cell?.structure && sh.values.get(keyOf(f.r, f.c)) !== f.was) continue;
+        // drawing replaced by another; a card that is no longer there, or no longer this compound,
+        // when it was a refresh)
+        if (onlyCards ? cell?.compound?.cid !== f.card.cid
+          : f.sid !== undefined ? cell?.structure?.id !== f.sid
+            : cell?.structure || sh.values.get(keyOf(f.r, f.c)) !== f.was) continue;
         sh.setCompound(f.r, f.c, f.card);
         made++;
       }

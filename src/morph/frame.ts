@@ -392,7 +392,8 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
       col = lerpC(col, bb.color, t);
       z = lerp(z, zB.get(bb.z)!, t);
       triple = a.order >= 3 || bb.order >= 3;
-      if (bb.order >= 2 && a.order < 2) { second = t; side = sideFor(B, tgt, PB, a.b, nmap); } else if (a.order >= 2 && bb.order < 2) second = 1 - t;
+      // (the bond's first end stands for the destination's partner when it is the moving end: that is where the product bond runs from)
+      if (bb.order >= 2 && a.order < 2) { second = t; side = sideFor(B, tgt, PB, a.b === mover ? dest : a.b, nmap); } else if (a.order >= 2 && bb.order < 2) second = 1 - t;
       ends = [ka(a.b), ka(a.e), ka(dest)];
     } else {
       alpha = fadeOut;
@@ -407,7 +408,10 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
       const bb = B.bonds.get(tgtB)!;
       const s = stereoOf(B, tgtB, PB);
       // a wedge narrows at its bond's first atom; the product may store the bond the other way round
-      narrowB = nmap.get(a.b) === bb.b ? a.b : a.e;
+      // (a shifted bond's moving end stands for the destination: the product bond is anchor to destination)
+      const sh = shifts.get(aid);
+      const image = (k: string) => nmap.get(sh && k === sh.mover ? sh.dest : k);
+      narrowB = image(a.b) === bb.b ? a.b : a.e;
       if (s) stB = { ...s, begin: PA.get(narrowB)! };
     }
     let stereo = stA;

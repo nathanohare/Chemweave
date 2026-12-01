@@ -291,8 +291,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
   const ids = arrowIds ? new Set(arrowIds) : null;
   const all: Step[] = [];
   for (const r of doc.arrows.values()) {
-    // (curved arrows, as round a catalytic cycle, are laid out by Chemistry > Reactions and Schemes > Arrange Scheme)
-    if ((ids && !ids.has(r.id)) || r.sweep) continue;
+    // (curved arrows, arcs or Bézier curves, as round a catalytic cycle, are laid out by Chemistry > Reactions and Schemes > Arrange Scheme)
+    if ((ids && !ids.has(r.id)) || r.sweep || r.bez?.length) continue;
     if (isReactionArrow(r)) all.push({ arrow: r, roles: rolesFor(r, items, bond) });
     // a resonance or retrosynthetic arrow: lined up with the structures it joins, but not a step
     else if (isSequenceArrow(r)) all.push({ arrow: r, roles: interpretArrow(r, items, bond), plain: true });
@@ -369,7 +369,10 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
     const isResults = (it: Item) => it.caption !== undefined && !!doc.captions.get(it.caption)?.results;
     const B = below.filter((it) => !isResults(it)), RS = below.filter(isResults);
     const capsOf = (its: Item[]) => its.flatMap((it) => (it.caption !== undefined && doc.captions.get(it.caption) ? [doc.captions.get(it.caption)!] : []));
-    const plusPool = uniq((roles.plusses ?? []).map(find));
+    // the + signs of each side: a product-side one never goes between the starting materials
+    const plusAll = uniq((roles.plusses ?? []).map(find));
+    const plusMid = (it: Item) => { const q = inFrame(f, boxOf(it)); return (q.t1 + q.t2) / 2; };
+    const plusPools = { reactants: plusAll.filter((it) => plusMid(it) < f.length / 2), products: plusAll.filter((it) => plusMid(it) >= f.length / 2) };
     const span = (its: Item[]) => {
       let t1 = Infinity, t2 = -Infinity, s1 = Infinity, s2 = -Infinity;
       for (const it of its) { const q = inFrame(f, boxOf(it)); t1 = Math.min(t1, q.t1); t2 = Math.max(t2, q.t2); s1 = Math.min(s1, q.s1); s2 = Math.max(s2, q.s2); }
@@ -389,7 +392,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
       const ai = groupsR.indexOf(anchor);
       if (!wrapped && ai > 0 && anchor.some((it) => placed.has(it))) {
         for (let i = 0; i < ai; i++) {
-          const r = span(groupsR[i]), plus = plusPool[i];
+          const r = span(groupsR[i]), plus = plusPools.reactants[i];
           const pw = plus ? span([plus]).t2 - span([plus]).t1 : plusSize.w;
           ahead += r.t2 - r.t1 + 2 * pg + pw;
         }
@@ -409,7 +412,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
       let cursor = start;
       groups.forEach((gr, i) => {
         if (i > 0) {
-          const plus = plusPool.shift();
+          const plus = plusPools[role].shift();
           if (plus) {
             const q = span([plus]);
             const want = dir > 0 ? cursor + pg - q.t1 : cursor - pg - q.t2;

@@ -215,6 +215,8 @@ const letters = (n: number): string => {
 
 /** A number written in a format: 3, c, C, iii, III. */
 export function formatNumber(n: number, fmt: NumFormat): string {
+  // (a count read from a file can be any number: past what Roman numerals reach, or not a number at all, it is written in digits as Word writes it)
+  if (!Number.isFinite(n) || (n > 3999 && (fmt === 'lowerRoman' || fmt === 'upperRoman')) || n > 1e9) return String(n);
   switch (fmt) {
     case 'lowerLetter': return letters(n);
     case 'upperLetter': return letters(n).toUpperCase();

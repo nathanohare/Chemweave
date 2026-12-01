@@ -89,9 +89,11 @@ const polyAt = (c: number[], x: number) => c.reduce((s, ci, i) => s + ci * Math.
 /** R² of predictions against values. */
 function rSquared(ys: number[], pred: number[], throughOrigin = false): number {
   const mean = throughOrigin ? 0 : ys.reduce((s, y) => s + y, 0) / ys.length;
-  let ssRes = 0, ssTot = 0;
-  for (let i = 0; i < ys.length; i++) { ssRes += (ys[i] - pred[i]) ** 2; ssTot += (ys[i] - mean) ** 2; }
-  return ssTot === 0 ? 1 : 1 - ssRes / ssTot;
+  let ssRes = 0, ssTot = 0, ssY = 0;
+  for (let i = 0; i < ys.length; i++) { ssRes += (ys[i] - pred[i]) ** 2; ssTot += (ys[i] - mean) ** 2; ssY += ys[i] ** 2; }
+  // all y the same: a fit that hits them is a perfect one, but one that misses them (a fixed intercept) explains none of it
+  if (ssTot === 0) return ssRes <= 1e-20 * (1 + ssY) ? 1 : 0;
+  return 1 - ssRes / ssTot;
 }
 
 /**

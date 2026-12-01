@@ -5,6 +5,7 @@
 
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
+import { baseName, joinPath, sepOf, trimEndSep, windowsPath } from '../io/path-name';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -37,13 +38,25 @@ export function linkTip(link: string, ctrl: boolean): string {
   return `${where}\n${ctrl ? 'Ctrl+click to follow the link' : 'Click to follow the link'}`;
 }
 
-/** A path written relative to the file being shown, made whole. */
-function wholePath(p: string): string {
+/**
+ * A path written relative to the file being shown, made whole, with the folder's own separator.
+ * Beside a file in a Windows folder, either slash in the link is a folder break. Beside a file on
+ * Mac or Linux a backslash is a letter of a name, so it breaks a folder only when the link itself
+ * was written on Windows: it starts with .\ or ..\, or has backslashes and no / at all (a name
+ * with both kinds is a Mac name that has a backslash in it). A link `sub\a.cdxml` written on
+ * Windows therefore still works when the document is opened on a Mac.
+ */
+export function wholePath(p: string): string {
   if (/^([a-z]:[\\/]|\\\\|\/)/i.test(p)) return p;
   const dir = host.folder?.();
   if (!dir) return p;
-  const sep = dir.includes('\\') ? '\\' : '/';
-  return `${dir.replace(/[\\/]+$/, '')}${sep}${p.replace(/^\.[\\/]/, '').replace(/[\\/]/g, sep)}`;
+  const sep = sepOf(dir);
+  const writtenOnWindows = /^\.{1,2}\\/.test(p) || (p.includes('\\') && !p.includes('/'));
+  const rel = p.replace(/^\.[\\/]/, '');
+  const whole = windowsPath(dir) || writtenOnWindows ? rel.replace(/[\\/]/g, sep) : rel;
+  // (the folder without its closing separator, but a drive's root keeps its own: C:\ + sub, not C: + sub)
+  const base = trimEndSep(dir);
+  return (/^[A-Za-z]:$/.test(base) ? base + sep : joinPath(base, '')) + whole;
 }
 
 /** Follow a link: a web page or DOI in the browser, an e-mail in the mail program, a file, or a place here. */
@@ -257,7 +270,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     pick.type = 'button';
     pick.textContent = 'Browse…';
     pick.hidden = !isTauri();
-    pick.addEventListener('click', () => void browse().then((p) => { if (p) { pathIn.value = p; if (!textIn.value) textIn.value = p.split(/[\\/]/).pop() ?? p; } }));
+    pick.addEventListener('click', () => void browse().then((p) => { if (p) { pathIn.value = p; if (!textIn.value) textIn.value = baseName(p); } }));
     const fileRow = row('File', pathIn, pick);
     addInfo(fileRow.firstElementChild, 'Canvases, documents, presentations and spreadsheets open here; other files open in their default program. A relative path is relative to this file.');
     file.append(fileRow);

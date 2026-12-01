@@ -73,6 +73,7 @@ import { SheetSparklines } from './sheet-sparkline-ui';
 import { SheetViews, formulaBarPrefs } from './sheet-views-ui';
 import type { SparkKind } from '../sheet/sparklines';
 import { themeOf } from '../sheet/themes';
+import { cssFamily, safeColor } from '../render/css-string';
 import { SHEET_PAPERS, type PaperName } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
 import { paintCanRun } from './can-run';
@@ -934,6 +935,8 @@ export class SheetMode {
     this.host.flash(`Refreshing ${wb.queries.length} quer${wb.queries.length > 1 ? 'ies' : 'y'}…`, 60000);
     // the sources are read first; then the queries' tables and the PivotTables are written as one step
     const read = await this.queries.readQueries();
+    // (the sources take time to read: with another workbook showing now, nothing is written, and the cursor of this edit is not its)
+    if (this.book !== wb) { this.host.flash('Refresh All was not done: another workbook is showing now.', 6000); return; }
     const problems = [...read.problems];
     let piv: ReturnType<SheetPivots['refreshAll']> = { count: 0, problems: [] };
     this.view.commitEdit();
@@ -2237,27 +2240,29 @@ export class SheetMode {
     // a double or accounting underline: as CSS draws one, and as Excel's own HTML names it
     const uKind = st?.underline ? st.excel?.u : undefined;
     if (rich === null && uKind) css.push(`text-decoration-style:${/^double/.test(uKind) ? 'double' : 'solid'};text-underline-style:${uKind === 'singleAccounting' ? 'single-accounting' : uKind === 'doubleAccounting' ? 'double-accounting' : 'double'}`);
-    if (st?.color) css.push(`color:${st.color}`);
-    if (st?.fill) css.push(`background:${st.fill}`);
-    if (st?.align) css.push(`text-align:${st.align}`);
+    // (a file's colors, alignment and fonts are checked or quoted, so none can end the style or add a rule)
+    const color = safeColor(st?.color), fill = safeColor(st?.fill);
+    if (color) css.push(`color:${color}`);
+    if (fill) css.push(`background:${fill}`);
+    if (st?.align && /^(left|center|right|justify)$/.test(st.align)) css.push(`text-align:${st.align}`);
     for (const side of ['top', 'right', 'bottom', 'left'] as const) {
       const b = st?.borders?.[side];
-      if (b) css.push(`border-${side}:${b.style === 'thick' ? '2.25pt' : b.style === 'medium' ? '1.5pt' : '.5pt'} ${b.style === 'double' ? 'double' : b.style === 'dashed' ? 'dashed' : b.style === 'dotted' ? 'dotted' : 'solid'} ${b.color ?? '#000'}`);
+      if (b) css.push(`border-${side}:${b.style === 'thick' ? '2.25pt' : b.style === 'medium' ? '1.5pt' : '.5pt'} ${b.style === 'double' ? 'double' : b.style === 'dashed' ? 'dashed' : b.style === 'dotted' ? 'dotted' : 'solid'} ${safeColor(b.color) ?? '#000'}`);
     }
     // numbers sit on the right unless set otherwise, as on screen
     if (num && !st?.align) css.push('text-align:right');
     if (fit) {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
       if (st?.wrap) css.push('white-space:pre-wrap'); else css.push('white-space:pre;overflow:hidden');
-      if (st?.size) css.push(`font-size:${st.size}pt`);
-      if (st?.font) css.push(`font-family:'${st.font}', Calibri, Carlito, Arial, sans-serif`);
+      if (st?.size) css.push(`font-size:${Number(st.size)}pt`);
+      if (st?.font) css.push(`font-family:${cssFamily(st.font)}, Calibri, Carlito, Arial, sans-serif`);
     } else {
       // copied: the font and size the grid shows (cells with none of their own are in the theme's body font)
-      css.push(`font-size:${st?.size ?? CELL_SIZE}pt`);
+      css.push(`font-size:${Number(st?.size ?? CELL_SIZE)}pt`);
       const family = st?.font ?? (s.wb.theme ? themeOf(s.wb.theme).minor : undefined);
-      if (family) css.push(`font-family:'${family}'`);
+      if (family) css.push(`font-family:${cssFamily(family)}`);
     }
-    return { attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${css.join(';')}"` : ''}`, body: picture() ?? rich ?? esc(text).replace(/\n/g, '<br>') };
+    return { attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${esc(css.join(';')).replace(/"/g, '&quot;')}"` : ''}`, body: picture() ?? rich ?? esc(text).replace(/\n/g, '<br>') };
   }
 
   /** Page Layout > Print Preview: the pages as they will print. */

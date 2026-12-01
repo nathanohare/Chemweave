@@ -99,7 +99,9 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
     ...rt.sliceRuns(t.runs, end, text.length),
   ]);
   // a table's paragraph has no spacing or indent of its own (as in Word)
-  const tp = cleanPara({ ...paras[first], spaceBefore: 0, spaceAfter: 0, firstLine: 0, indent: undefined, list: undefined, level: undefined, style: undefined, align: undefined, pageBreak: undefined });
+  // (the bookmarks of the paragraphs it replaces go with it: links to them still find the table)
+  const marks = [...new Set(paras.slice(first, last + 1).flatMap((p) => p.marks ?? []))];
+  const tp = cleanPara({ ...paras[first], ...(marks.length ? { marks } : {}), spaceBefore: 0, spaceAfter: 0, firstLine: 0, indent: undefined, list: undefined, level: undefined, style: undefined, align: undefined, pageBreak: undefined });
   const N = paraFromStyle(styleOf(t, {}), {});
   const out = [...paras.slice(0, first), tp, ...(atEnd ? [N] : []), ...paras.slice(last + 1)];
   return { t: { ...t, runs, paras: out, objects: { ...t.objects, [id]: { kind: 'table', table } } }, id };

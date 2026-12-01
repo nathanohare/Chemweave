@@ -227,10 +227,17 @@ export class SheetData {
       e.stopPropagation();
       if (e.key === 'Escape') { e.preventDefault(); close(); }
     });
-    form.addEventListener('submit', (e) => { e.preventDefault(); this.lastFind = read(); this.findNext(status); });
-    findAll.addEventListener('click', () => { this.lastFind = read(); this.findAll(list, status); });
-    replOne.addEventListener('click', () => { this.lastFind = read(); this.replaceOne(status); });
-    replAll.addEventListener('click', () => { this.lastFind = read(); this.replaceAll(status); });
+    // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since
+    const book = v.wb, home = s;
+    const go = (act: () => void) => () => {
+      if (v.wb !== book || !book?.sheets.includes(home)) { status.textContent = 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.'; return; }
+      this.lastFind = read();
+      act();
+    };
+    form.addEventListener('submit', (e) => { e.preventDefault(); go(() => this.findNext(status))(); });
+    findAll.addEventListener('click', go(() => this.findAll(list, status)));
+    replOne.addEventListener('click', go(() => this.replaceOne(status)));
+    replAll.addEventListener('click', go(() => this.replaceAll(status)));
     setMode(replace);
     document.body.append(d);
     // not modal: the sheet can be clicked and typed in while it is open

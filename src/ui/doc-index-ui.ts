@@ -9,7 +9,7 @@ import { paraAt, paraRange } from '../text/paragraphs';
 import { wordEnd, wordStart } from '../text/editing';
 import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, type DocObject, type DocText, type FormType } from '../document/document';
 import { sectionAt, sectionsOf } from '../document/sections';
-import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpens, protection, type ProtectKind } from '../document/protect';
+import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpensAsync, protection, type ProtectKind } from '../document/protect';
 import { TOA_CATEGORIES, authorities, categoryName, indexItems, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
 import { ask } from './ask';
 
@@ -54,7 +54,10 @@ export class DocIndexUI {
       });
       this.host.focus();
       if (!got || this.host.file() !== f) return;
-      if (!passwordOpens(p, got.pw ?? '')) { this.host.flash('That isn\'t the password. The document is still protected.', 6000); return; }
+      if ((p.spin ?? 0) > 1_000_000) this.host.flash('Checking the password: this can take a while.', 60000);
+      const opens = await passwordOpensAsync(p, got.pw ?? '');
+      if (this.host.file() !== f || f.t.protect !== p) return;
+      if (!opens) { this.host.flash('That isn\'t the password. The document is still protected.', 6000); return; }
       f.unprotected(() => f.ed.update({ ...f.t, protect: undefined } as DocText, 'Stop protection'));
       this.host.flash('The document can be changed again.');
       return;
@@ -287,16 +290,33 @@ export class DocIndexUI {
     const secs = sectionsOf(t);
     const here = sectionAt(secs, para);
     const own = here.first === para && t.paras[para]?.section?.kind === 'continuous';
+    // the index's paragraph already starts a section of another kind (Next Page, Odd Page...): that
+    // section stays as it is, with its header and footer and page numbering, and only its columns change
+    const lone = here.first === para && !own && !!t.paras[para]?.section;
     const before = own ? sectionAt(secs, para - 1) : here;
     const paras = t.paras.slice();
     const n = paras.length;
-    if (cols <= 1 && own) {
+    if (lone) {
+      const { cols: was, ...plain } = here.page;
+      if (cols <= 1) {
+        paras[para] = { ...paras[para], section: { ...paras[para].section!, page: plain } };
+        const next = paras[para + 1]?.section;
+        if (next?.kind === 'continuous' && Object.keys(next).length === 2 && next.page && JSON.stringify(next.page) === JSON.stringify(plain)) paras[para + 1] = { ...paras[para + 1], section: undefined };
+      } else {
+        paras[para] = { ...paras[para], section: { ...paras[para].section!, page: { ...here.page, cols } } };
+        // (the paragraph after it goes back to the page as it was)
+        if (para + 1 < n && !paras[para + 1]?.section) paras[para + 1] = { ...paras[para + 1], section: { kind: 'continuous', page: was === undefined ? plain : here.page } };
+      }
+    } else if (cols <= 1 && own) {
       // back to one column: the breaks go when the sections round it are alike
-      paras[para] = { ...paras[para], section: undefined };
+      // (a break that also holds the section's own header and footer or page numbering stays, back to the page as it was)
+      const { kind: _k, page: _p, ...held } = paras[para].section ?? { kind: 'continuous' };
+      paras[para] = { ...paras[para], section: Object.keys(held).length ? { ...paras[para].section!, page: before.page } : undefined };
       const next = paras[para + 1]?.section;
-      if (next?.kind === 'continuous' && next.page && JSON.stringify(next.page) === JSON.stringify(before.page)) paras[para + 1] = { ...paras[para + 1], section: undefined };
+      if (next?.kind === 'continuous' && Object.keys(next).length === 2 && next.page && JSON.stringify(next.page) === JSON.stringify(before.page)) paras[para + 1] = { ...paras[para + 1], section: undefined };
     } else if (cols > 1) {
-      paras[para] = { ...paras[para], section: { kind: 'continuous', page: { ...before.page, cols } } };
+      // (the section's own header and footer, page numbering and line numbers stay when its columns change)
+      paras[para] = { ...paras[para], section: { ...(own ? paras[para].section : {}), kind: 'continuous', page: { ...before.page, cols } } };
       if (para + 1 < n && !paras[para + 1]?.section) paras[para + 1] = { ...paras[para + 1], section: { kind: 'continuous', page: before.page } };
     }
     f.ed.update({ ...t, paras }, null);

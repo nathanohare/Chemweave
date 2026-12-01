@@ -54,12 +54,15 @@ export class SiXrayPage {
   private get s(): SiSection { return this.host.section; }
   private get data(): Json { return this.s.data; }
 
-  private async save(change: Json, redraw = false): Promise<void> {
+  /** Save a change to the section; false when it could not be (said to the person). */
+  private async save(change: Json, redraw = false): Promise<boolean> {
     for (const [k, v] of Object.entries(change)) { if (v === undefined) delete this.data[k]; else this.data[k] = v; }
     const s = this.s;
     const write = (): Promise<void> => this.host.project.saveSection(s);
-    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) { this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+    let ok = true;
+    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) { ok = false; this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000); }
     if (redraw) this.host.redraw();
+    return ok;
   }
 
   private async build(): Promise<void> {
@@ -138,7 +141,7 @@ export class SiXrayPage {
       auto.checked = !typed;
       capBox.replaceChildren();
       if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ caption: v.trim() || undefined }) }, false, 'The figure caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
       this.boxes.push(box);
       capBox.append(box.el);
     };
@@ -195,7 +198,7 @@ export class SiXrayPage {
       tcapAuto.checked = !typed;
       tcapBox.replaceChildren();
       if (!typed) { tcapBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(tAutoText))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ table_caption: v.trim() || undefined }) }, false, 'The table caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ table_caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
       this.boxes.push(box);
       tcapBox.append(box.el);
     };

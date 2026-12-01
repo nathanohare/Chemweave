@@ -74,10 +74,15 @@ export const DEFAULT_ANALYSIS: AnalysisPrefs = {
 
 const copy = (p: AnalysisPrefs): AnalysisPrefs => structuredClone(p);
 
+/** The most lab calculations kept: the Settings page and the panel tell the person when they are all used. */
+export const MAX_CALCS = 20;
+
+// (a key is one of the tables' own: not 'constructor' or 'toString' from an object's prototype)
+const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 const isRow = (k: unknown, calcs: LabCalc[]): k is RowKey =>
-  typeof k === 'string' && (k in ROW_NAMES || (k.startsWith('calc:') && calcs.some((c) => `calc:${c.id}` === k)));
+  typeof k === 'string' && (own(ROW_NAMES, k) || (k.startsWith('calc:') && calcs.some((c) => `calc:${c.id}` === k)));
 const isDesc = (k: unknown, calcs: LabCalc[]): k is DescKey =>
-  typeof k === 'string' && (k in DESC_NAMES || (k.startsWith('calc:') && calcs.some((c) => `calc:${c.id}` === k)));
+  typeof k === 'string' && (own(DESC_NAMES, k) || (k.startsWith('calc:') && calcs.some((c) => `calc:${c.id}` === k)));
 const dp = (v: unknown, d: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 8 ? v : d);
 const UNITS: CalcUnit[] = ['mmol', 'mol', 'equiv', 'mg', 'g', 'uL', 'mL'];
 
@@ -106,7 +111,7 @@ export function parseAnalysisPrefs(v: unknown): AnalysisPrefs {
   const o = v as Record<string, unknown>;
   if (Array.isArray(o.calcs)) {
     const seen = new Set<string>();
-    out.calcs = o.calcs.map(parseCalc).filter((c): c is LabCalc => !!c && !seen.has(c.id) && !!seen.add(c.id)).slice(0, 20);
+    out.calcs = o.calcs.map(parseCalc).filter((c): c is LabCalc => !!c && !seen.has(c.id) && !!seen.add(c.id)).slice(0, MAX_CALCS);
   }
   if (Array.isArray(o.rows)) {
     const rows: AnalysisPrefs['rows'] = [];
@@ -121,10 +126,14 @@ export function parseAnalysisPrefs(v: unknown): AnalysisPrefs {
       const at = before ? rows.findIndex((y) => y.key === before.key) + 1 : 0;
       rows.splice(at, 0, { ...d });
     });
-    // each calculation has a row
-    for (const c of out.calcs) if (!rows.some((y) => y.key === `calc:${c.id}`)) rows.splice(rows.findIndex((y) => SECTION_ROWS.includes(y.key)), 0, { key: `calc:${c.id}`, on: true });
     out.rows = rows;
   } else out.rows = out.rows.filter((r) => !r.key.startsWith('calc:') || out.calcs.some((c) => `calc:${c.id}` === r.key));
+  // each calculation has a row (also when the rows were not given, as when the rows are reset: a calculation of the person's own keeps its row)
+  for (const c of out.calcs) {
+    if (out.rows.some((y) => y.key === `calc:${c.id}`)) continue;
+    const at = out.rows.findIndex((y) => SECTION_ROWS.includes(y.key));
+    out.rows.splice(at < 0 ? out.rows.length : at, 0, { key: `calc:${c.id}`, on: true });
+  }
   if (o.dp && typeof o.dp === 'object') {
     const d = o.dp as Record<string, unknown>;
     out.dp = { exact: dp(d.exact, 4), mw: dp(d.mw, 2), mz: dp(d.mz, 4), ea: dp(d.ea, 2) };

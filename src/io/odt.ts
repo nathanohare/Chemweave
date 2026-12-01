@@ -5,15 +5,17 @@
 // tables, pictures, footnotes and endnotes, links, and the page's size and margins from
 // styles.xml. What ODT can't hold of ours (live fields, citations) is saved as the text it shows.
 
-import { strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import { strFromU8, strToU8, zipSync } from 'fflate';
 import * as rt from '../richtext';
+import { decideEverywhere } from '../document/revisions';
+import { CROP_PICTURE_NOTE, croppedPart, cuts } from './rtf';
 import type { Contents, Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/document';
 import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
-import { isCovered } from '../table';
+import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { maxOf } from './min-max';
 
 const NS = {
@@ -118,7 +120,12 @@ class OdtReader {
   private warnings = new Set<string>();
   private page: Partial<DocText['page']> = {};
 
-  constructor(private files: Record<string, Uint8Array>) {}
+  /** Saved here (its meta.xml names this program as its generator): its tables as wide as they were made. */
+  private own: boolean;
+
+  constructor(private files: Record<string, Uint8Array>) {
+    this.own = !!files['meta.xml'] && /<meta:generator>Chemweave<\/meta:generator>/.test(strFromU8(files['meta.xml']));
+  }
 
   read(): { doc: DocText; warnings: string[] } {
     const parse = (name: string) => (this.files[name] ? new DOMParser().parseFromString(strFromU8(this.files[name]), 'application/xml') : null);
@@ -332,13 +339,19 @@ class OdtReader {
 
   private table(el: Element): void {
     const cols: number[] = [];
+    let MAX_ROWS = 5000;
     const colEls: Element[] = [];
     const collect = (e: Element) => { for (const k of kids(e)) { if (k.localName === 'table-column') colEls.push(k); else if (/^table-(header-)?columns$|^table-column-group$/.test(k.localName)) collect(k); } };
     collect(el);
+    // (no wider than Word's 63 columns, whatever a repeat count says; a table saved here, which
+    // sets out each of its columns, as wide as it was made)
+    const MAX_COLS = tableColumnLimit(this.own, colEls.length);
+    // (a wide table: no more than a million cells, every row filled out to the width)
+    if (MAX_COLS > WORD_MAX_COLS) MAX_ROWS = Math.min(MAX_ROWS, rowsWithin(MAX_COLS));
     for (const c of colEls) {
       const name = attr(c, 'table', 'style-name');
       const w = points(name ? this.columnWidths.get(name) : null);
-      const rep = Math.min(64, Number(attr(c, 'table', 'number-columns-repeated') ?? '1'));
+      const rep = Math.min(MAX_COLS - cols.length, Number(attr(c, 'table', 'number-columns-repeated') ?? '1') || 1);
       for (let i = 0; i < rep; i++) cols.push(w ?? 72);
     }
     const rows: TableCell[][] = [];
@@ -346,19 +359,36 @@ class OdtReader {
     const rowEls: { el: Element; head: boolean }[] = [];
     const collectRows = (e: Element, h: boolean) => { for (const k of kids(e)) { if (k.localName === 'table-row') rowEls.push({ el: k, head: h }); else if (k.localName === 'table-header-rows') collectRows(k, true); else if (k.localName === 'table-rows' || k.localName === 'table-row-group') collectRows(k, h); } };
     collectRows(el, false);
-    for (const r of rowEls) {
+    // (a cell or row written once for several the same, number-columns-repeated and number-rows-repeated,
+    // ODF 1.3 Part 3 §19.675 and §19.678: each one put in, up to as many as a table here holds)
+    const repeat = (e: Element, what: 'columns' | 'rows') => Math.max(1, Math.floor(Number(attr(e, 'table', `number-${what}-repeated`) ?? '1')) || 1);
+    // (empty rows repeated after the last with anything in it, as a spreadsheet writes the rest of
+    // its sheet, are left out: an empty row written once is kept)
+    const filled = (e: Element) => !!e.textContent?.trim() || e.getElementsByTagNameNS('*', 'frame').length > 0;
+    let last = rowEls.length - 1;
+    while (last >= 0 && repeat(rowEls[last].el, 'rows') > 1 && !filled(rowEls[last].el)) last--;
+    for (const r of rowEls.slice(0, last + 1)) {
+      if (rows.length >= MAX_ROWS) { if (MAX_COLS > WORD_MAX_COLS) this.warnings.add(LONG_TABLE_NOTE); break; }
       const row: TableCell[] = [];
       for (const c of kids(r.el)) {
-        if (c.localName === 'covered-table-cell') { row.push({ runs: [{ text: '' }] }); continue; }
+        // (cells past the last column left out: said so when they hold anything)
+        if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(wideTableNote(MAX_COLS)); continue; }
+        const times = Math.min(repeat(c, 'columns'), MAX_COLS - row.length);
+        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); continue; }
         if (c.localName !== 'table-cell') continue;
         const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
         this.blocks(kids(c), { list: null }, inner);
         const span = Number(attr(c, 'table', 'number-columns-spanned') ?? '1');
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
-        row.push({ runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
+        const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
+        for (let i = 0; i < times; i++) row.push(i ? structuredClone(cell) : cell);
       }
-      if (r.head) head++;
-      rows.push(row);
+      const times = Math.min(repeat(r.el, 'rows'), MAX_ROWS - rows.length);
+      if (times < repeat(r.el, 'rows') && MAX_COLS > WORD_MAX_COLS) this.warnings.add(LONG_TABLE_NOTE);
+      for (let i = 0; i < times; i++) {
+        if (r.head) head++;
+        rows.push(i ? structuredClone(row) : row);
+      }
     }
     const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
     while (cols.length < n) cols.push(72);
@@ -409,6 +439,12 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 export interface OdtDeps {
   /** A drawing's picture: PNG bytes and its size in points. */
   picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
+  /** The part of a cropped picture left, as PNG; without it (or when it fails) a cropped picture is left out, never saved whole. */
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
+  /** An SVG picture as PNG, of this many pixels: a cropped SVG picture is drawn as PNG before it is cut down. */
+  svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** Told what was left out of the file (each note once), to say so when it is saved. */
+  warn?(note: string): void;
 }
 
 // (characters XML 1.0 can't hold are dropped, as in the Office files)
@@ -506,6 +542,12 @@ class OdtWriter {
       const bin = atob(m[2]);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      // cropped: only the part shown goes in the file (fo:clip would keep the rest in it, to be uncropped by anyone)
+      if (cuts(o.crop)) {
+        const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps);
+        if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
+        return this.image(part, 'png', o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
+      }
       return this.image(bytes, m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg'), o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
     }
     if (o.kind === 'drawing' && this.deps.picture) {
@@ -647,6 +689,8 @@ function nsDecl(): string {
 
 /** The document as an OpenDocument text. */
 export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Array> {
+  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here)
+  t = decideEverywhere(t, true);
   const w = new OdtWriter(t, deps);
   const body = await w.body();
   const styles = w.stylesXml();
@@ -667,18 +711,12 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   ]);
 }
 
-/** A zip of files in this order, each compressed or stored as it is. */
+/** A zip of files in this order, each compressed or stored as it is. Every entry's sizes are in its
+ *  local header, with no data descriptor: LibreOffice refuses an OpenDocument file whose first entry,
+ *  the stored mimetype, uses one (ODF 1.3 Part 2, §3.3: the mimetype is "not compressed" and
+ *  readers find the media type at a fixed offset). */
 export function zipFiles(files: [string, Uint8Array, boolean][]): Uint8Array {
-  const chunks: Uint8Array[] = [];
-  const zip = new Zip((err, data) => { if (err) throw err; chunks.push(data); });
-  for (const [name, data, squeeze] of files) {
-    const f = squeeze ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
-    zip.add(f);
-    f.push(data, true);
-  }
-  zip.end();
-  const out = new Uint8Array(chunks.reduce((a, c) => a + c.length, 0));
-  let at = 0;
-  for (const c of chunks) { out.set(c, at); at += c.length; }
-  return out;
+  const entries: Record<string, [Uint8Array, { level: 0 | 6 }]> = {};
+  for (const [name, data, squeeze] of files) entries[name] = [data, { level: squeeze ? 6 : 0 }];
+  return zipSync(entries);
 }

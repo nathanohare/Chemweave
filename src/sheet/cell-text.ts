@@ -3,7 +3,7 @@
 // as typing in a caption (src/text/chemtext.ts), applied to the whole text at once; and the m
 // and p of Hammett's σm and σp as italic subscripts.
 
-import { typingFormats, WORD_ENDS, CharLook } from '../text/chemtext';
+import { typingFormats, isFormulaException, WORD_ENDS, CharLook } from '../text/chemtext';
 import { SYMBOLS } from '../chem/elements';
 
 export interface Piece {
@@ -35,7 +35,7 @@ export function chemPieces(text: string): Piece[] {
   if (RING_SMILES.test(text)) return text ? [{ text, pos: 'base' }] : [];
   const looks: CharLook[] = Array.from({ length: text.length }, () => ({ pos: 'base' as const, italic: false }));
   const hill = HILL.exec(text);
-  if (hill && allElements(hill[1])) {
+  if (hill && allElements(hill[1]) && !isFormulaException(text)) {
     // a formula as the FORMULA function writes it, charge and all
     for (let i = 0; i < hill[1].length; i++) if (/\d/.test(text[i])) looks[i].pos = 'sub';
     for (let i = hill[1].length; i < text.length; i++) looks[i].pos = 'sup';

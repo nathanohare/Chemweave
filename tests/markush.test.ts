@@ -3,9 +3,12 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
+import { addChiralFlag, structureFlag } from '../src/chem/chiral-flag';
 import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
-import { genericSites, combinations, buildVariant, copyVariant, splitChoices, gridPlaces, notElements, validPick } from '../src/chem/markush';
+import { genericSites, combinations, buildVariant, copyVariant, drawCopies, ownBondLength, splitChoices, gridPlaces, notElements, validPick } from '../src/chem/markush';
+import { POINTS, type Measure } from '../src/editor/arrange';
+import { structureBox } from '../src/editor/attached';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -115,7 +118,7 @@ describe('Expand Generic Structure', () => {
       expect([...v.bonds.values()].some((b) => (b.a1 === at && b.a2 === me) || (b.a2 === at && b.a1 === me))).toBe(true);
       // the group sits one bond length out from its ring atom, away from the ring's middle
       const a = v.atoms.get(at)!, m = v.atoms.get(me)!;
-      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(v.style.bondLength || 14.4, 3);
+      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(L, 3); // (the structure was drawn with bonds of L)
       expect(Math.hypot(m.x, m.y)).toBeGreaterThan(Math.hypot(a.x, a.y));
     });
   });
@@ -269,7 +272,7 @@ describe('Expand Generic Structure: review cases', () => {
       });
       // the group is on the chosen atom, one bond length out, and the tether is still a bond
       const a = v.atoms.get(at)!, m = v.atoms.get(me)!;
-      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(v.style.bondLength || 14.4, 3);
+      expect(Math.hypot(m.x - a.x, m.y - a.y)).toBeCloseTo(L, 3); // (the structure was drawn with bonds of L)
       expect(v.bondBetween(at, me)).toBeDefined();
       expect(v.bondBetween(me, r[4])).toBeDefined();
       expect([...v.atoms.values()].some((x) => x.multi)).toBe(false);
@@ -426,5 +429,202 @@ describe('Expand Generic Structure: review cases', () => {
     let made: number[] = [];
     doc.edit('c', () => { made = copyVariant(doc, buildVariant(doc, doc.atoms.keys(), sites, ['Me']), 50, 0); });
     expect(made.every((id) => doc.atoms.get(id)!.grp === undefined && doc.atoms.get(id)!.alt === undefined)).toBe(true);
+  });
+  it('takes the metal and its multicentre points along with a group that carries them', () => {
+    // a ferrocenylmethyl group: CH2 bonded to one cyclopentadienyl (Cp) ring of ferrocene, Fe(C5H5)2
+    // (PubChem CID 7611; the ligand is the cyclopentadienyl anion, CID 5460507). Fe is bonded to the
+    // middle of each Cp ring (a multicentre point each). Moving the CH2 to another benzene position
+    // must carry the whole ferrocenyl unit rigidly, and leave the benzene ring where it was drawn.
+    const doc = new Doc();
+    const cp = (cx: number, cy: number) => {
+      const c = Array.from({ length: 5 }, (_, i) => doc.addAtom(cx + Math.cos((i * 2 * Math.PI) / 5) * L * 0.85, cy + Math.sin((i * 2 * Math.PI) / 5) * L * 0.85).id);
+      c.forEach((a, i) => doc.addBond(a, c[(i + 1) % 5], i % 2 ? 1 : 2));
+      return c;
+    };
+    let r: number[] = [];
+    let unit: number[] = [];
+    doc.edit('d', () => {
+      r = ring(doc);
+      const v = doc.addAtom(0, 0, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      const ch2 = doc.addAtom(L * 0.5, L * 2.2, 6);
+      doc.addBond(v.id, ch2.id);
+      const c1 = cp(L * 0.5, L * 4);
+      doc.addBond(ch2.id, c1[0]);
+      const fe = doc.addAtom(L * 3, L * 4, 26);
+      const c2 = cp(L * 5.5, L * 4);
+      const p1 = doc.addAtom(L * 0.5, L * 4, 0, { multi: c1 });
+      const p2 = doc.addAtom(L * 5.5, L * 4, 0, { multi: c2 });
+      doc.addBond(fe.id, p1.id);
+      doc.addBond(fe.id, p2.id);
+      unit = [ch2.id, ...c1, fe.id, ...c2, p1.id, p2.id];
+    });
+    const before = new Map([...r, ...unit].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites).toHaveLength(1);
+    for (const at of (sites[0] as { ring: number[] }).ring) {
+      const v = buildVariant(doc, doc.atoms.keys(), sites, [at]);
+      // the benzene ring stays
+      for (const id of r) {
+        expect(v.atoms.get(id)!.x).toBeCloseTo(before.get(id)!.x, 9);
+        expect(v.atoms.get(id)!.y).toBeCloseTo(before.get(id)!.y, 9);
+      }
+      // the ferrocenyl unit moves rigidly: every distance inside it is as drawn
+      for (const p of unit) for (const q of unit) {
+        const was = Math.hypot(before.get(p)!.x - before.get(q)!.x, before.get(p)!.y - before.get(q)!.y);
+        const now = Math.hypot(v.atoms.get(p)!.x - v.atoms.get(q)!.x, v.atoms.get(p)!.y - v.atoms.get(q)!.y);
+        expect(now).toBeCloseTo(was, 6);
+      }
+      // the iron is still bonded to both ring middles, which still stand for their five atoms
+      const fe = unit[6];
+      expect([...(v.adj.get(fe) ?? [])]).toHaveLength(2);
+      expect(v.atoms.get(unit[12])!.multi).toHaveLength(5);
+      expect(v.atoms.get(unit[13])!.multi).toHaveLength(5);
+    }
+  });
+  it('leaves the metal of the ring being varied where it is', () => {
+    // a methyl on a variable attachment over one Cp ring of ferrocene (PubChem CID 7611): the iron, the
+    // other ring and both ring middles stay as drawn while the methyl moves to each ring position
+    const doc = new Doc();
+    let c1: number[] = [];
+    let rest: number[] = [];
+    let me = 0;
+    doc.edit('d', () => {
+      const cp = (cx: number) => {
+        const c = Array.from({ length: 5 }, (_, i) => doc.addAtom(cx + Math.cos((i * 2 * Math.PI) / 5) * L * 0.85, Math.sin((i * 2 * Math.PI) / 5) * L * 0.85).id);
+        c.forEach((a, i) => doc.addBond(a, c[(i + 1) % 5], i % 2 ? 1 : 2));
+        return c;
+      };
+      c1 = cp(0);
+      const c2 = cp(L * 5);
+      const fe = doc.addAtom(L * 2.5, 0, 26);
+      const p1 = doc.addAtom(0, 0, 0, { multi: c1 });
+      const p2 = doc.addAtom(L * 5, 0, 0, { multi: c2 });
+      doc.addBond(fe.id, p1.id);
+      doc.addBond(fe.id, p2.id);
+      const v = doc.addAtom(0, 0, 0, { multi: c1, variable: true, ringOf: c1 });
+      me = doc.addAtom(0, -L * 2, 6, { label: 'Me' }).id;
+      doc.addBond(v.id, me);
+      rest = [...c1, ...c2, fe.id, p1.id, p2.id];
+    });
+    const before = new Map(rest.map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
+    const sites = genericSites(doc, doc.atoms.keys());
+    expect(sites).toHaveLength(1);
+    for (const at of (sites[0] as { ring: number[] }).ring) {
+      const v = buildVariant(doc, doc.atoms.keys(), sites, [at]);
+      for (const id of rest) {
+        expect(v.atoms.get(id)!.x).toBeCloseTo(before.get(id)!.x, 9);
+        expect(v.atoms.get(id)!.y).toBeCloseTo(before.get(id)!.y, 9);
+      }
+      expect(v.bondBetween(at, me)).toBeDefined();
+    }
+  });
+  /** A measure that gives every labelled atom a box `half` points each side of it, as a long label takes. */
+  const wide = (half: number): Measure => ({
+    atomBoxes: (a) => (a.label ? [{ x1: a.x - half, y1: a.y - 5, x2: a.x + half, y2: a.y + 5 }] : []),
+    captionBox: (c) => ({ x1: c.x, y1: c.y, x2: c.x, y2: c.y }),
+  });
+
+  it('leaves room for long labels between neighbouring copies', () => {
+    // benzene C6H6 (PubChem CID 241) with R at one carbon, made as tert-butyl benzoate (R = CO2tBu, a long
+    // label) and toluene (R = Me): copies are side by side, so the long label must not run into its neighbour
+    const doc = sub('R');
+    const sites = genericSites(doc, doc.atoms.keys());
+    const variants = [['CO2tBu'], ['Me'], ['CO2tBu']].map((p) => buildVariant(doc, doc.atoms.keys(), sites, p));
+    const m = wide(60);
+    let made: number[][] = [];
+    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), variants, { right: 40, top: -20 }, () => m); });
+    const boxes = made.map((a) => structureBox(doc, new Set(a), m)!);
+    expect(boxes).toHaveLength(3);
+    // (a grid of two columns: the first two share a row)
+    expect(boxes[1].x1).toBeGreaterThan(boxes[0].x2);
+    for (const b of boxes) expect(b.x1).toBeGreaterThan(40);
+    // copies are still all there, once each
+    expect(made.every((a) => a.length === 7)).toBe(true);
+  });
+
+  it('places copies of plain structures as before (atom positions only)', () => {
+    const doc = sub('R');
+    const sites = genericSites(doc, doc.atoms.keys());
+    const variants = [['Me'], ['Et']].map((p) => buildVariant(doc, doc.atoms.keys(), sites, p));
+    let made: number[][] = [];
+    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), variants, { right: 40, top: 0 }, () => POINTS); });
+    const box = (a: number[]) => ({ x0: Math.min(...a.map((id) => doc.atoms.get(id)!.x)), x1: Math.max(...a.map((id) => doc.atoms.get(id)!.x)), y0: Math.min(...a.map((id) => doc.atoms.get(id)!.y)) });
+    const b = made.map(box);
+    const w = Math.max(...b.map((x) => x.x1 - x.x0));
+    // the grid: the first at right + 4 bond lengths, the next a width and 2.5 bond lengths on, both from the top
+    expect(b[0].x0).toBeCloseTo(40 + L * 4 + (w - (b[0].x1 - b[0].x0)) / 2, 6);
+    expect(b[1].x0 - b[0].x0).toBeCloseTo(w + L * 2.5 + (w - (b[1].x1 - b[1].x0)) / 2 - (w - (b[0].x1 - b[0].x0)) / 2, 6);
+  });
+  it('gives each copy its own chiral flag and circled charge', () => {
+    // an anilinium-like cation: benzene (C6H6, PubChem CID 241) with R and an N+ whose plus is a circle
+    // stuck to it (hideCharge), flagged Abs. Each copy carries both, stuck to its own atoms.
+    const doc = new Doc();
+    let n = 0;
+    doc.edit('d', () => {
+      const r = ring(doc);
+      const x = doc.addAtom(2 * L, 0, 0, { label: 'R' });
+      doc.addBond(r[0], x.id);
+      const nn = doc.addAtom(-2 * L, 0, 7, { charge: 1, hideCharge: true });
+      n = nn.id;
+      doc.addBond(r[3], n);
+      const c = { x: nn.x + 6, y: nn.y - 8 };
+      doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: c.x - 3, y1: c.y - 3, x2: c.x + 3, y2: c.y + 3, pin: { on: 'atom', ref: [n], at: { x: c.x - nn.x, y: c.y - nn.y }, hand: 1, was: c } });
+      addChiralFlag(doc, doc.atoms.keys(), 'Absolute');
+    });
+    const ids = [...doc.atoms.keys()];
+    const sites = genericSites(doc, ids);
+    const variants = [['Me'], ['Et']].map((p) => buildVariant(doc, ids, sites, p));
+    let made: number[][] = [];
+    doc.edit('c', () => { made = drawCopies(doc, ids, variants, { right: 40, top: 0 }, () => POINTS); });
+    const circles = [...doc.shapes.values()].filter((s) => s.symbol === 'CirclePlus');
+    expect(circles).toHaveLength(3);
+    for (const atoms of made) {
+      const set = new Set(atoms);
+      const mine = circles.filter((s) => s.pin && set.has(s.pin.ref[0]));
+      expect(mine).toHaveLength(1);
+      // the circle sits where it did against its atom, which has moved with its copy
+      const a = doc.atoms.get(mine[0].pin!.ref[0])!;
+      expect((mine[0].x1 + mine[0].x2) / 2 - a.x).toBeCloseTo(6, 6);
+      expect((mine[0].y1 + mine[0].y2) / 2 - a.y).toBeCloseTo(-8, 6);
+      expect(mine[0].pin!.was.x).toBeCloseTo((mine[0].x1 + mine[0].x2) / 2, 6);
+      expect(structureFlag(doc, atoms)?.symbol).toBe('Absolute');
+    }
+    // the source keeps its own, one flag to a structure
+    expect(structureFlag(doc, ids)?.symbol).toBe('Absolute');
+    expect([...doc.shapes.values()].filter((s) => s.symbol === 'Absolute')).toHaveLength(3);
+    expect(circles.filter((s) => s.pin!.ref[0] === n)).toHaveLength(1);
+  });
+  it('uses the structure\'s own bond length, not the style\'s, for a structure drawn at another scale', () => {
+    // benzene (C6H6, PubChem CID 241) drawn with 28-point bonds in a drawing whose style says 14.4 (as a
+    // structure scaled by hand or pasted from a bigger drawing is): the group goes one of its bonds out
+    // (28), and the copies are spaced by that scale
+    const doc = new Doc();
+    const big = 28;
+    let r: number[] = [];
+    doc.edit('d', () => {
+      r = Array.from({ length: 6 }, (_, i) => doc.addAtom(Math.cos((i * Math.PI) / 3) * big, Math.sin((i * Math.PI) / 3) * big).id);
+      r.forEach((a, i) => doc.addBond(a, r[(i + 1) % 6], i % 2 ? 1 : 2));
+      const p = doc.addAtom(0, 0, 0, { multi: [r[1], r[2]], variable: true, ringOf: r });
+      const me = doc.addAtom(big * 0.5, big * 2.2, 0, { label: 'Me' });
+      doc.addBond(p.id, me.id);
+    });
+    expect(doc.style.bondLength).not.toBeCloseTo(big, 0);
+    expect(ownBondLength(doc, doc.atoms.keys())).toBeCloseTo(big, 6);
+    const sites = genericSites(doc, doc.atoms.keys());
+    const at = (sites[0] as { ring: number[] }).ring[0];
+    const v = buildVariant(doc, doc.atoms.keys(), sites, [at]);
+    const a = v.atoms.get(at)!;
+    const me = [...v.atoms.values()].find((x) => x.label === 'Me')!;
+    expect(Math.hypot(me.x - a.x, me.y - a.y)).toBeCloseTo(big, 6);
+    // the copies start four of the structure's own bond lengths from the right edge
+    let made: number[][] = [];
+    doc.edit('c', () => { made = drawCopies(doc, doc.atoms.keys(), [v], { right: 0, top: 0 }, () => POINTS); });
+    expect(Math.min(...made[0].map((id) => doc.atoms.get(id)!.x))).toBeCloseTo(big * 4, 6);
+  });
+
+  it('falls back to the style\'s bond length when a structure has no bonds', () => {
+    const doc = new Doc();
+    doc.edit('d', () => { doc.addAtom(0, 0, 6, { label: 'R' }); });
+    expect(ownBondLength(doc, doc.atoms.keys())).toBe(doc.style.bondLength || 14.4);
   });
 });

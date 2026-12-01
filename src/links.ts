@@ -211,6 +211,17 @@ export function slideIdLinks<T>(contents: T, ids: number[]): T {
 export const SHOW_JUMPS: Record<string, string> = { '#first': 'First slide', '#last': 'Last slide', '#next': 'Next slide', '#prev': 'Previous slide', '#return': 'Last slide viewed', '#end': 'End show' };
 
 /**
+ * The slide a show jump leads to when the show isn't playing (index of `count` slides, `at` showing),
+ * or null for the jumps that only mean something in a show: #end has no show to end, and #return
+ * has no slides viewed before to go back to.
+ */
+export function jumpOutsideShow(place: string, at: number, count: number): number | null {
+  if (!(place in SHOW_JUMPS) || place === '#end' || place === '#return') return null;
+  const i = place === '#first' ? 0 : place === '#last' ? count - 1 : place === '#next' ? at + 1 : at - 1;
+  return Math.max(0, Math.min(count - 1, i));
+}
+
+/**
  * The show's own places that PowerPoint has no action for: every slide as pictures to pick
  * (#grid), and on a Canvas slide, looking round freely (#look) or a look at one of its keyframes
  * (#key=<keyframe id>), the show going on from where it was afterwards.

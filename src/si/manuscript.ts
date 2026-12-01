@@ -666,8 +666,13 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   if (!cell) return null;
   const found = yieldValues(f.si)[0];
   if (!found) return null;
+  // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)
+  const here = cell.runs.map((r) => r.text).join('').slice(at.start, at.end);
+  // (the text the check recorded may hold more than the value at this place: "quant. (99%)" has the place of 99%, so the value there is one of those it recorded, not only its first)
+  const was = yieldValues(f.manuscript);
+  if (!/^(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;
   // (the cell's % sign kept after a number; "quant." takes its place)
-  const pct = /\s*%$/.exec(cell.runs.map((r) => r.text).join('').slice(at.start, at.end))?.[0] ?? '';
+  const pct = /\s*%$/.exec(here)?.[0] ?? '';
   const value = found === 'quant.' ? found : found + pct;
   let pos = 0;
   const runs = cell.runs.map((r) => {

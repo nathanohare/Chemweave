@@ -1,41 +1,53 @@
 name: Fix tests
 
 # A fix's own tests must fail on the code before the fix (scripts/fix-tests.mjs; docs/developers.md,
-# Checks for the standing rules). On a pull request whose change file gains a "Fixed:" line, the
-# test files it adds or changes run on the branch it merges into and in the pull request, and at
-# least one test must fail there and pass here. Other pull requests stop after the plan step, which
-# needs only the runner's own Node (no setup, cache or install). A fix that no test can show carries
-# the "no failing test" label; adding or removing that label runs this again (other labels don't).
+# Checks for the standing rules). On a pull request whose change files gain "Fixed:" lines, the
+# pull request's description says, in a "## Fix tests" section, which test shows each fix (or why
+# none can); the test files the pull request adds or changes run on the branch it merges into and
+# in the pull request, and each fix needs one of its tests to fail there and pass here. A pull
+# request with two or more fixes and no such section fails in the plan step, which also warns when
+# a pull request has more than 25 fixes (split it). Other pull requests stop after the plan step,
+# which needs only the runner's own Node (no setup, cache or install). A fix that no test can show
+# says so in its line of the section; one that can't be checked at all carries the "no failing
+# test" label. Adding or removing that label runs this again (other labels don't), and so does
+# editing the description or changing the base branch (but not editing the title). The
+# concurrency group is on the job, so a run that is skipped never cancels one that is running.
+# The 30 minutes allow for a base run that hangs and is then run again one file at a time.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
 
 permissions:
   contents: read
-
-concurrency:
-  group: fix-tests-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 
 jobs:
   fix-tests:
     name: fix tests fail before the fix
     # staging into main carries fixes already checked on their own pull requests; a label other
-    # than "no failing test" changes nothing here
+    # than "no failing test" changes nothing here, and an edit matters only when the description
+    # changed or the base branch did (not the title)
     if: >-
       !(github.head_ref == 'staging' && github.event.pull_request.head.repo.full_name == github.repository)
       && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == 'no failing test')
+      && (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)
+    # on the job, not the workflow: a run whose job is skipped above never joins the group, so a
+    # title edit or an unrelated label can't cancel a real run that is still going
+    concurrency:
+      group: fix-tests-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       # the pull request merged into its base, and the base (HEAD^1)
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
       # the runner's own Node: the plan uses only Node's own modules
+      # the description goes in as an environment variable, never into the command itself
       - id: plan
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: node scripts/fix-tests.mjs plan HEAD^1 "$LABELS"
       - if: steps.plan.outputs.run == 'true'
         uses: actions/setup-node@v7
@@ -47,4 +59,5 @@ jobs:
       - if: steps.plan.outputs.run == 'true'
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: node scripts/fix-tests.mjs check HEAD^1 "$LABELS"

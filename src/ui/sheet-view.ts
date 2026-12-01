@@ -2902,7 +2902,7 @@ export class SheetView {
           for (const { sel, lastR, lastC } of filled) {
             for (let r = sel.r1; r <= lastR; r++) for (let c = sel.c1; c <= lastC; c++) {
               if (text.startsWith('=')) s.paste({ row: r, col: c }, block, 'values');
-              else s.setRichInput(r, c, text, runs);
+              else s.typeInput(r, c, text, runs);
             }
           }
         } else {
@@ -2951,7 +2951,7 @@ export class SheetView {
       s.setCell(r, c, { style: cell?.style });
       return;
     }
-    s.setRichInput(r, c, text, runs);
+    s.typeInput(r, c, text, runs);
   }
 
   /**

@@ -16,6 +16,7 @@ import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
 import { readXls, isXls } from './xls';
 import { readOds, isOds } from './ods';
+import { baseName } from './path-name';
 
 export interface SheetFileDeps extends XlsxPictures {
   /** Waits until every structure's properties (and SMILES) are worked out. */
@@ -25,7 +26,7 @@ export interface SheetFileDeps extends XlsxPictures {
 /** The start of a zip file (PK, then 3 and 4): two letters alone could be the head of a CSV column. */
 const isZip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;
 const extOf = (name: string) => (/\.([^.\\/]+)$/.exec(name)?.[1] ?? '').toLowerCase();
-const baseOf = (name: string) => name.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '');
+const baseOf = (name: string) => baseName(name).replace(/\.[^.]+$/, '');
 
 /** Open a sheet file. */
 export async function readSheetFile(bytes: Uint8Array, name: string, deps: SheetFileDeps): Promise<{ book: Workbook; warnings: string[] }> {
@@ -91,7 +92,34 @@ export function bookFromText(text: string, sheetName: string, sep: ',' | '\t' | 
 
 /** A sheet as CSV: each cell as it shows (structures as SMILES). */
 export function csvText(s: Sheet): string {
-  return toDelimited(sheetRows(s), ',');
+  const rows = sheetRows(s).map((line, r) => line.map((f, c) => (formulaLike(s, r, c, f) ? `'${f}` : f)));
+  return toDelimited(rows, ',', (f) => f.startsWith("'") && FORMULA_START.test(f.slice(1)));
+}
+
+/** A field another program reading the CSV would take for a formula (OWASP, CSV Injection). */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+/** A number as a number format writes it, with a sign and perhaps a unit (-5, +1.5E+03, -12.5%, -78 °C). */
+const SIGNED_NUMBER = /^[+-][\d.,]*\d[\d.,]*(?:E[+-]?\d+)?%?(?: [\p{L}°µ%/]+)*$/u;
+
+/**
+ * After a leading + or -, what makes the rest a formula: a bracket, ! (another sheet), | (DDE),
+ * =, a cell reference (A1, $B$2) not run into other letters or digits, or sums of numbers (1+2).
+ */
+const SIGNED_FORMULA = /[()!|=]|(?:^|[^\p{L}\d_.$])\$?[A-Za-z]{1,3}\$?\d+(?![\p{L}\d_.(])|\d\s*[-+*/^&]\s*[\d.$]/u;
+
+/**
+ * Does this field need an apostrophe before it, so that Excel and other spreadsheet programs
+ * opening the CSV show it rather than run it as a formula? Text (and a structure's SMILES)
+ * starting with = @ a tab or a return always does, as OWASP's CSV Injection guidance has it;
+ * starting with + or -, when the rest reads as a formula (so "-", "+/-" and -OH stay as they
+ * are). A number is written as it shows (-5 stays -5) unless its format makes it start like a formula.
+ */
+function formulaLike(s: Sheet, r: number, c: number, field: string): boolean {
+  if (!FORMULA_START.test(field)) return false;
+  const v = s.values.get(keyOf(r, c));
+  if (typeof v === 'number' && !s.cell(r, c)?.structure) return !SIGNED_NUMBER.test(field);
+  return !/^[+-]/.test(field) || SIGNED_FORMULA.test(field.slice(1));
 }
 
 /** The used part of a sheet as rows of text. */
@@ -166,7 +194,8 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle): { bo
     s.setColWidth(0, 160);
     recs.forEach((rec, i) => {
       const r = i + 1;
-      const contents = molblockContents(rec.molblock, st);
+      // (an SD file's record: a real file, so its crossed double bonds stay crossed)
+      const contents = molblockContents(rec.molblock, st, { fromFile: true });
       // (the record itself is kept with the drawing, to be written back while it is unchanged)
       if (contents) { if (contents.atoms.length) s.setStructure(r, 0, contents, { molblock: rec.molblock, print: structurePrint(contents) }); }
       else failed++;
@@ -186,11 +215,11 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle): { bo
 }
 
 /** A molfile (V2000 or V3000) drawn in a style, through the same reader as File > Open (null when it can't be read). */
-export function molblockContents(molblock: string, style: DocStyle): Contents | null {
+export function molblockContents(molblock: string, style: DocStyle, opts: { fromFile?: boolean } = {}): Contents | null {
   const d = new Doc();
   d.style = { ...style };
   try {
-    d.bulk(() => { addMolfile(d, molblock, 0, 0); });
+    d.bulk(() => { addMolfile(d, molblock, 0, 0, opts); });
   } catch {
     return null;
   }

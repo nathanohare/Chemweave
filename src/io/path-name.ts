@@ -1,0 +1,51 @@
+// File names from paths, with no window, Tauri or DOM imports, so any module (and any test) can use it.
+
+/** True when a path uses Windows separators: a drive letter or \\server, or any path on Windows. */
+export function windowsPath(path: string): boolean {
+  return /^[A-Za-z]:|^\\\\/.test(path) || (typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent));
+}
+
+/**
+ * File name without folders. A Windows path (a drive letter or \\server, or any path on Windows) breaks
+ * at either slash; on Mac and Linux only / separates, and a backslash is part of a file's name.
+ */
+export function baseName(path: string): string {
+  return path.split(windowsPath(path) ? /[\\/]/ : '/').pop() || path;
+}
+
+/** Where the last separator of a path is (-1 when it has none). */
+function lastSep(path: string): number {
+  if (!windowsPath(path)) return path.lastIndexOf('/');
+  return Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+}
+
+/** A path split into its folder (kept with its separator) and file name. */
+export function splitPath(path: string): { folder: string; name: string } {
+  const i = lastSep(path);
+  return { folder: path.slice(0, i + 1), name: path.slice(i + 1) };
+}
+
+/**
+ * The folder a file is in, without the closing separator ("C:\Work\a.cdxml" → "C:\Work"). A file in
+ * the root keeps the root ("/a.cdxml" → "/"), and a bare name has no folder ("").
+ */
+export function dirName(path: string): string {
+  const i = lastSep(path);
+  return i <= 0 ? path.slice(0, i + 1) : path.slice(0, i);
+}
+
+/** The separator a folder's own paths use: \ for a Windows folder written with it, otherwise /. */
+export function sepOf(folder: string): '\\' | '/' {
+  return windowsPath(folder) && folder.includes('\\') ? '\\' : '/';
+}
+
+/** A file in a folder, joined with the folder's own kind of slash. */
+export function joinPath(folder: string, name: string): string {
+  const sep = sepOf(folder);
+  return folder.endsWith(sep) ? folder + name : folder + sep + name;
+}
+
+/** A path without its closing separator(s); on Mac and Linux a trailing backslash is part of the name. */
+export function trimEndSep(path: string): string {
+  return path.replace(windowsPath(path) ? /[\\/]+$/ : /\/+$/, '');
+}

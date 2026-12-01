@@ -316,7 +316,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     grpName: { v: 'Scheme 1', with: { grp: 7 }, label: true },
     stack: { v: 5, label: true },
     kind: { v: 'oval' },
-    ring: { v: (i) => [i.a1, i.a2, i.a3], with: { kind: 'ring', filled: true, fillColor: '#ffd966', poly: [{ x: 100, y: 100 }, { x: 115, y: 90 }, { x: 130, y: 100 }] } },
+    // (the third bond closes the ring: a fill read from a file is kept only round bonded atoms)
+    ring: { v: (i) => [i.a1, i.a2, i.a3], setup: (doc, i) => { doc.addBond(i.a3, i.a1); }, with: { kind: 'ring', filled: true, fillColor: '#ffd966', poly: [{ x: 100, y: 100 }, { x: 115, y: 90 }, { x: 130, y: 100 }] } },
     poly: { v: [{ x: 100, y: 100 }, { x: 150, y: 120 }, { x: 120, y: 160 }], with: { kind: 'geo', geo: 'freeform' } },
     // (a lone pair on a1, its dots along the bond to a2: a pin is dropped on opening when the thing is no longer where
     // it holds it, and worked out again when it points a way it does not say, chem/pins.ts pinSymbols)
@@ -373,6 +374,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     // (measured again from the picture itself, a 1 × 1 PNG)
     px: { v: { w: 1, h: 1 }, with: { kind: 'picture', src: PNG1 } },
     video: { v: { src: 'data:video/mp4;base64,AAAA', once: true }, with: { kind: 'picture', src: PNG1 } },
+    // (another program's object: its part's bytes kept as they are, as an OLE part)
+    embed: { v: { prog: 'Equation.3', part: 'ole', ext: 'bin', data: 'data:application/octet-stream;base64,AQIDBA==' }, with: { kind: 'picture', src: PNG1 } },
     link: { v: 'https://example.org/', with: GEO },
     zoom: { v: { to: 'slide-2' } },
     crop: { v: { l: 0.1, t: 0.1, r: 0.1, b: 0.1 }, with: { kind: 'picture', src: PNG1 } },
@@ -625,6 +628,7 @@ const CANT_CARRY: Partial<Record<Column, Record<string, string>>> = {
     'Caption.ph': "a slide placeholder: slides are saved as PowerPoint, never as CDXML",
     'Caption.refsBox': "a slide layout's References placeholder: slides are saved as PowerPoint, never as CDXML",
     'Shape.ole': "ties it to a ChemDraw object kept in a PowerPoint file; only .pptx keeps that object",
+    'Shape.embed': "another program's object (a workbook, a document) kept from a PowerPoint file with its picture; only .pptx keeps that object, CDXML keeps the picture",
     'Shape.phPic': "a picture in a slide layout's picture placeholder: slides are saved as PowerPoint",
     'Shape.ppt': "marks a PowerPoint shape; only .pptx has them",
     'Shape.zoom': "a Slide Zoom: slides are saved as PowerPoint",

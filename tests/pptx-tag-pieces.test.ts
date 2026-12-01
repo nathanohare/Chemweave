@@ -32,6 +32,34 @@ describe('tag values in pieces', () => {
     expect(joinTagPieces(Object.fromEntries(p2)).N).toBe(astral);
   });
 
+  // ECMA-376 Part 1 §19.3.3 (Programmable Tags): a tag's value is any string, so the __PARTS count
+  // is the file's word and can be anything.
+  it('leaves no stray piece behind after a missing one', () => {
+    const heard: string[] = [];
+    const got = joinTagPieces({ NAME: 'ab', NAME__2: 'cd', NAME__4: 'gh', NAME__PARTS: '4', OTHER: 'x', OTHER__2: 'kept' }, (n) => heard.push(n));
+    expect(got).toEqual({ NAME: 'abcd', OTHER: 'x', OTHER__2: 'kept' });
+    expect(heard).toEqual(['NAME']);
+  });
+
+  it('stops at the first missing piece, whatever count the file gives (no hang on a huge count)', () => {
+    const heard: string[] = [];
+    const t0 = Date.now();
+    const got = joinTagPieces({ NAME: 'ab', NAME__2: 'cd', NAME__PARTS: '1000000000000' }, (n) => heard.push(n));
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(got).toEqual({ NAME: 'abcd' });
+    expect(heard).toEqual(['NAME']);
+  });
+
+  it('joins many tags in pieces in time that grows with the tags, not their square', () => {
+    const raw: Record<string, string> = {};
+    for (let i = 0; i < 8000; i++) { raw[`T${i}`] = 'a'; raw[`T${i}__2`] = 'b'; raw[`T${i}__PARTS`] = '2'; }
+    const t0 = performance.now();
+    const out = joinTagPieces(raw);
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(Object.keys(out)).toHaveLength(8000);
+    expect(out.T7999).toBe('ab');
+  });
+
   it('tells a value PowerPoint cut short', () => {
     expect(tagLooksCut('{"a":"' + 'x'.repeat(TAG_CUT - 6))).toBe(true);
     expect(tagLooksCut('<CDXML>' + 'x'.repeat(TAG_CUT - 7))).toBe(true);

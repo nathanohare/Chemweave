@@ -51,7 +51,9 @@ export function formatPrefs(doc: Doc, f: SmartFormat | undefined): SchemePrefs |
   return {
     ...prefsOf(doc),
     ...(f.structGap !== undefined ? { structGap: f.structGap } : {}),
-    ...(f.textGap !== undefined ? { textGap: f.textGap } : {}),
+    // (the format's one arrow-to-text gap is for the text above and below: a drawing style's own
+    // gap below would otherwise stay under the arrows)
+    ...(f.textGap !== undefined ? { textGap: f.textGap, textGapBelow: f.textGap } : {}),
     ...(f.arrowLength !== undefined ? { arrowLength: f.arrowLength } : {}),
   };
 }

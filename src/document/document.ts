@@ -1117,7 +1117,7 @@ export function innerObjects(o: DocObject | undefined): number[] {
  * The text with each table's cells' text after its character, cell by cell: the order the
  * objects come in, for numbering captions and compounds wherever they are.
  */
-export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>): TextRun[] {
+export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false): TextRun[] {
   if (!Object.values(t.objects).some((o) => o.kind === 'table')) return t.runs;
   const out: TextRun[] = [];
   const seen = new Set<number>();
@@ -1126,7 +1126,12 @@ export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>): TextRun[] {
       out.push(r);
       const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
       // a table's cells (and those of any table inside them)
-      if (o?.kind === 'table' && !seen.has(r.obj!)) { seen.add(r.obj!); for (const row of o.table.rows) for (const c of row) add(c.runs); }
+      if (o?.kind === 'table' && !seen.has(r.obj!)) {
+        seen.add(r.obj!);
+        // (a paragraph break around each cell, so a caption's label never reads into the cell before it)
+        for (const row of o.table.rows) for (const c of row) { if (cellBreaks) out.push({ text: '\n' }); add(c.runs); }
+        if (cellBreaks) out.push({ text: '\n' });
+      }
     }
   };
   add(t.runs);
@@ -1274,6 +1279,11 @@ export function pastedObjects(t: DocText, own: Record<number, DocObject>, sameDo
     ids.set(was, id);
     objects[id] = sameNumber(was, o) ? { kind: 'ref', target: was } : o;
   }
+  // a reference copied from another document, to a caption or number that was not copied with it, points at nothing here (its number there is some other object's here)
+  if (!sameDoc) for (const id of ids.values()) {
+    const o = objects[id];
+    if (o.kind === 'ref' && !ids.has(o.target)) objects[id] = { ...o, target: -1 };
+  }
   return { ids, objects };
 }
 
@@ -1289,13 +1299,15 @@ export function compoundSeqs(t: Pick<DocText, 'runs' | 'objects'>): number[] {
  * A reference to a compound shows just its number. A citation shows the numbers of the
  * references it cites (in the order references are first cited).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props'>>, pages?: (para: number) => string, pageCount?: number): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs;
   // numbers inside tables count in their place too
   t = { ...t, runs: flatRuns(t) };
   const order = objectsInText(t.runs);
+  // (a note in text the markup view leaves out, as deleted text in No Markup, takes no number)
+  const left = gone ? new Set(t.runs.filter((r) => r.obj !== undefined && gone(r)).map((r) => r.obj)) : null;
   let foot = 0, end = 0;
   // a compound number deleted while later mentions remain: the first of them is the number now
   const standIns = order.some((id) => t.objects[id]?.kind === 'ref') ? compoundStandIns(t, order) : null;
@@ -1310,6 +1322,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     }
     // footnotes and endnotes are numbered apart, each in its own format
     if (o?.kind === 'note') {
+      if (left?.has(id)) continue;
       shown.set(id, o.end ? noteLabel(++end, t.notes?.end ?? END_FORMAT) : noteLabel(++foot, t.notes?.foot ?? FOOT_FORMAT));
       continue;
     }
@@ -1321,8 +1334,9 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     shown.set(id, String(n));
   }
   if (order.some((id) => t.objects[id]?.kind === 'ref')) {
-    const text = rt.plainText(t.runs);
-    const at = objectOffsets(t.runs);
+    const lined = flatRuns({ runs: top, objects: t.objects }, true);
+    const text = rt.plainText(lined);
+    const at = objectOffsets(lined);
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
@@ -1331,7 +1345,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       if (target === undefined || !shown.has(o.target)) { shown.set(id, 'Error! Reference source not found.'); continue; }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!); continue; }
-      shown.set(id, labelText(text, target, (i) => objectAtChar(t.runs, i), shown).trim());
+      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).trim());
     }
   }
   // (citations in footnotes too, as note styles put them)
