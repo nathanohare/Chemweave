@@ -328,8 +328,13 @@ function sameItem(a: RefLink, b: RefLink): boolean {
   if (a.app !== b.app) return false;
   if (a.uris?.length && b.uris?.length) return a.uris.some((u) => b.uris!.includes(u));
   if (a.app === 'mendeley' && /^ITEM-\d+$/i.test(b.id)) return false;
+  // (EndNote numbers each library's records from 1: record 12 of one library is not record 12 of another)
+  if (a.db && b.db && a.db !== b.db) return false;
   return a.id === b.id;
 }
+
+/** Two references with DOIs that differ: never the same work, whatever ids their managers gave them. */
+const otherDoi = (a: Reference, b: Reference): boolean => !!a.doi.trim() && !!b.doi.trim() && a.doi.trim().toLowerCase() !== b.doi.trim().toLowerCase();
 
 /**
  * The document's reference for a cited item: the one already linked to the same item, or the
@@ -337,10 +342,11 @@ function sameItem(a: RefLink, b: RefLink): boolean {
  */
 export function placeRef(refs: Reference[], got: Reference): string {
   const link = got.live!;
-  const linked = refs.find((r) => !!r.live && sameItem(r.live, link));
+  // (matched by the manager's id alone, a reference with another DOI is another work: two EndNote libraries, say)
+  const linked = refs.find((r) => !!r.live && sameItem(r.live, link) && ((!!r.live.uris?.length && !!link.uris?.length) || !otherDoi(r, got)));
   if (linked) return linked.id;
   // one of ours, written for the manager under its own id
-  const ours = refs.find((r) => !r.live && r.id === link.id);
+  const ours = refs.find((r) => !r.live && r.id === link.id && !otherDoi(r, got));
   if (ours) return ours.id;
   const doi = got.doi.toLowerCase();
   const same = refs.find((r) => (doi ? r.doi.toLowerCase() === doi : !!got.title && r.title.trim().toLowerCase() === got.title.trim().toLowerCase() && r.year === got.year));

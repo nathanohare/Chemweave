@@ -26,6 +26,11 @@ export interface Copyable {
   token: number;
   /** The tab's contents as a file of its own kind (name decides how it reopens). */
   copy(): Promise<{ name: string; data: Uint8Array }>;
+  /**
+   * What it holds now isn't its own (a Canvas tab whose drawing area holds a structure being drawn
+   * for something else): no copy is made now, and its last copy, if any, stays.
+   */
+  held?: boolean;
 }
 
 export interface CopiedTab {
@@ -137,6 +142,7 @@ export class Recovery {
       for (const t of tabs) {
         if (!t.dirty) continue;
         live.add(t.id);
+        if (t.held) continue;
         const had = this.tabs.get(t.id);
         if (had && this.tokens.get(t.id) === t.token) {
           // unchanged, but its name or file may have been changed by Save As

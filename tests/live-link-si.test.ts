@@ -443,6 +443,32 @@ describe('while the person works in the project', () => {
   });
 });
 
+describe('a change whose first write fails', () => {
+  // The change counted as written as soon as a write began, so a first write that failed was
+  // "taken back" by undoing the step before, which has the same name when it set the same field
+  // on another compound: that compound's change was lost and its Redo dropped.
+  it('changes nothing, and leaves the step before with the same name alone', async () => {
+    const o = await open();
+    const a = byPrinted(o, '2a'), b = byPrinted(o, '2b');
+    const first = await call(o, { op: 'si-set-field', compound: '2a', field: 'yield', value: { percent: '81' } });
+    expect(first.done).toBe('Set Yield of 2a.');
+    await tick(700);
+    const after = projectFiles(o);
+    const write = o.f.writeText.bind(o.f);
+    o.f.writeText = async (rel, text) => { if (rel.startsWith(b.folder + '/')) throw new Error('The disk is full.'); return write(rel, text); };
+    const got = await call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: '57' } });
+    o.f.writeText = write;
+    expect(got.error).toMatch(/The disk is full/);
+    expect(got.error).not.toMatch(/taken back|part of it was saved/);
+    // 2a keeps its yield, and its step is still the one Undo takes back
+    expect(projectFiles(o)).toBe(after);
+    expect((fileOf(o, a).values as Json).yield).toMatchObject({ percent: '81' });
+    expect(o.j.history(false)).toBe('Set Yield (Claude Code)');
+    await o.mode.undo();
+    expect((fileOf(o, a).values as Json).yield).toMatchObject({ percent: '' });
+  });
+});
+
 describe('the changes asked for in review', () => {
   it('sends a change only to the SI Project in front, named in its answer', async () => {
     const tabs = [

@@ -233,6 +233,70 @@ describe('mapping steps that split up, and big steps', () => {
     });
     return { doc, ids };
   };
+  /** Structures and arrows ('>') in a row, '+' signs between structures on one side; the atoms of each structure. */
+  const scheme = (items: string[]) => {
+    const doc = new Doc();
+    const bl = doc.style.bondLength, lw = doc.style.lineWidth;
+    const out: number[][] = [];
+    doc.edit('Draw', () => {
+      let x = 0, prev = '>';
+      for (const s of items) {
+        if (s === '>') {
+          doc.addArrow({ tail: { x, y: 0 }, head: { x: x + bl * 4, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 });
+          x += bl * 5.5;
+        } else {
+          if (prev !== '>') doc.addCaption({ x: x - bl * 1.1, y: 4, runs: [{ text: '+' }], justify: 'left' });
+          const m = RDKit.get_mol(s);
+          m.set_new_coords();
+          const got = addMolfile(doc, m.get_molblock(), 0, 0);
+          m.delete();
+          const xs = got.map((id) => doc.atoms.get(id)!.x), ys = got.map((id) => doc.atoms.get(id)!.y);
+          doc.moveAtoms(got, x - Math.min(...xs), -(Math.min(...ys) + Math.max(...ys)) / 2);
+          x += Math.max(...xs) - Math.min(...xs) + bl * 2;
+          out.push(got);
+        }
+        prev = s;
+      }
+    });
+    return { doc, mols: out };
+  };
+
+  // A step mapped on its own was numbered from 1 again, so its starting material (the product of the
+  // step before) lost the numbers it shared with that step, and the new numbers clashed with them.
+  it('maps one step again without renumbering what the step before gave it', arial(() => {
+    // textbook ester chemistry: ethanol + acetyl chloride -> ethyl acetate, then ethyl acetate +
+    // water -> ethanol + acetic acid (Clayden, Organic Chemistry, 2nd ed., ch. 10)
+    const { doc, mols } = scheme(['CCO', 'CC(=O)Cl', '>', 'CCOC(C)=O', 'O', '>', 'CCO', 'CC(=O)O']);
+    const [etoh, acCl, ester, water, etoh2, acoh] = mols;
+    const r = new Renderer(noCanvas, noCanvas);
+    const all = mapAtoms(doc, r);
+    expect(all.steps).toBe(2);
+    doc.edit('Map', () => { applyAtomMap(doc, all, { numbers: false, colours: false, bonds: false }); });
+    const before = new Map([...doc.atoms.values()].map((a) => [a.id, a.mapNo]));
+    const top = Math.max(...[...etoh, ...acCl].map((id) => before.get(id)!));
+    const arrows = [...doc.arrows.keys()].sort((a, b) => doc.arrows.get(a)!.tail.x - doc.arrows.get(b)!.tail.x);
+    const one = mapAtoms(doc, r, { arrow: arrows[1] });
+    doc.edit('Map', () => { applyAtomMap(doc, one, { numbers: false, colours: false, bonds: false }); });
+    // the ester keeps the numbers the first step gave it, and so do the first step's starting materials
+    for (const id of [...etoh, ...acCl, ...ester]) expect(doc.atoms.get(id)!.mapNo, `atom ${id}`).toBe(before.get(id));
+    // water's oxygen is new: the next free number, not one the first step already uses
+    expect(doc.atoms.get(water[0])!.mapNo).toBe(top + 1);
+    // the products carry only the ester's and water's numbers
+    const given = new Set([...ester, ...water].map((id) => doc.atoms.get(id)!.mapNo));
+    for (const id of [...etoh2, ...acoh]) expect(given.has(doc.atoms.get(id)!.mapNo)).toBe(true);
+  }));
+
+  // A big structure whose rarest element leaves (a lone Cl replaced) was seeded only from that
+  // element, which the products don't have, so none of its atoms were mapped.
+  it('maps a big structure whose rarest element leaves', arial(() => {
+    // an SN2 substitution of a long-chain alkyl chloride by hydroxide (Clayden, ch. 15): 150
+    // carbons, so the step counts as big
+    const { doc, ids } = reaction(['C'.repeat(150) + 'Cl'], ['C'.repeat(150) + 'O']);
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    // only the new oxygen has no starting-material atom
+    expect(m.unmatched).toBe(1);
+    expect(ids.p[0].filter((id) => !m.numbers.has(id)).length).toBe(1);
+  }), 30000);
 
   it('maps every product of a Boc removal, an ester hydrolysis and a retro-Diels–Alder', arial(() => {
     for (const [starting, products, made, broken] of [

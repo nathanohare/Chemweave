@@ -37,6 +37,15 @@ export function isAttachmentName(name: unknown): name is string {
     && !name.startsWith('.') && !/[. ]$/.test(name) && !DEVICE.test(name);
 }
 
+/**
+ * Whether an attachment's name is a plain file name ending in .pdf: only such a file is opened in
+ * its own program. A shared library file changed by hand could name another file in the PDFs'
+ * folder (a program, a script), which opening would start.
+ */
+export function isPdfName(name: unknown): name is string {
+  return isAttachmentName(name) && name.toLowerCase().endsWith('.pdf');
+}
+
 /** The name a reference's PDF is kept under: its id, made a plain file name (with a short code of the id when it had to be changed, so two ids never share a file). */
 export function pdfFileName(id: string): string {
   const plain = id.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 80);
@@ -66,7 +75,7 @@ export function storePlace(store: KeepStore): LibraryPlace {
     writeFile: async (name, data) => store.put(`library/attachments/${attachment(name)}`, data),
     removeFile: async (name) => { if (isAttachmentName(name)) await store.remove(`library/attachments/${name}`); },
     where: async () => `${await store.where()} (library)`,
-    filePath: async (name) => (isTauri() && isAttachmentName(name) ? joinPath(joinPath(joinPath(await store.where(), 'library'), 'attachments'), name) : null),
+    filePath: async (name) => (isTauri() && isPdfName(name) ? joinPath(joinPath(joinPath(await store.where(), 'library'), 'attachments'), name) : null),
   };
 }
 
@@ -97,7 +106,7 @@ export function folderPlace(folder: string): LibraryPlace {
     // a PDF in a shared folder is left there (someone else's copy of the library may still use it)
     async removeFile() {},
     where: async () => file,
-    filePath: async (name) => (isAttachmentName(name) ? joinPath(pdfs, name) : null),
+    filePath: async (name) => (isPdfName(name) ? joinPath(pdfs, name) : null),
   };
 }
 

@@ -375,6 +375,13 @@ export class Renderer {
   atomInfo(doc: Doc, a: Atom): AtomCache {
     let c = this.atomCache.get(a.id);
     if (c) return c;
+    c = this.atomLayout(doc, a);
+    this.atomCache.set(a.id, c);
+    return c;
+  }
+
+  /** An atom's label laid out as atomInfo lays it out, not kept (for an atom changed on the way, such as a charge shown on its label). */
+  atomLayout(doc: Doc, a: Atom): AtomCache {
     const deg = doc.degree(a.id);
     const bos = doc.valenceSum(a.id);
     const spec = a.attach || a.multi || (a.bare && !a.label && doc.degree(a.id) === 0) ? null : labelSpec(a.z, a.label, a.charge, a.isotope, bos, deg, !a.hideCharge, !!a.showCarbon);
@@ -397,7 +404,7 @@ export class Renderer {
       const h = attachStarSize(size) + atomMargin(doc.style, a);
       boxes.push({ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h });
     }
-    c = { layout, boxes, stack };
+    const c: AtomCache = { layout, boxes, stack };
     if (layout?.charge !== undefined) {
       // a bond is cut short at the charge only where it would touch the sign itself
       const r = layout.runs[layout.charge];
@@ -406,7 +413,6 @@ export class Renderer {
       // (the signs are small, so three quarters of the label margin keeps the same look of space)
       c.charge = { index: layout.charge, hit: grow(doc.style.lineWidth * k / 2 + 0.3 * k), cut: grow(atomMargin(doc.style, a) * 0.75) };
     }
-    this.atomCache.set(a.id, c);
     return c;
   }
 

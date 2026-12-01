@@ -24,6 +24,12 @@ export interface KeeperHost {
   refresh(): void;
   /** Every tab with unsaved changes has a recovery copy of it as it is now (after a round of copies). */
   allKept?(): void;
+  /**
+   * The tab's drawing is set aside while its drawing area holds a structure drawn for something
+   * else (a cell, a figure, the Knowledge Base's Draw window, an Energy Diagram): a recovery copy
+   * now would hold that structure, not the tab's drawing.
+   */
+  lent?(t: Tab): boolean;
 }
 
 const desktop = isTauri();
@@ -267,7 +273,7 @@ export class Keeper {
   copyNow(): Promise<number> {
     const tabs: Copyable[] = this.ws.fileTabs.map((t) => ({
       id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp,
-      dirty: t.dirty, token: this.ws.token(t), copy: () => this.ws.copyOf(t),
+      dirty: t.dirty, token: this.ws.token(t), copy: () => this.ws.copyOf(t), held: !!this.host.lent?.(t),
     }));
     return this.recovery.copy(tabs);
   }

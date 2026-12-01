@@ -215,3 +215,40 @@ describe('an automatic reload', () => {
     expect(ws.tabs.length).toBe(n);
   });
 });
+
+// A Canvas tab whose drawing area holds a structure drawn for something else (a cell, a figure,
+// the Knowledge Base's Draw window, an Energy Diagram) had its recovery copy made from that
+// structure, in place of its own drawing.
+describe('recovery copies while a structure is drawn in the tab\'s place', () => {
+  it('keep the copy made before, and make none from the structure being drawn', async () => {
+    const tab = tabOf({ dirty: true });
+    let lent = false;
+    let holds = 'the tab\'s drawing';
+    let token = 1;
+    const ws = {
+      tabs: [tab], fileTabs: [tab], token: () => token, canAutoSave: () => true,
+      copyOf: async () => ({ name: 'a.cdxml', data: new TextEncoder().encode(holds) }),
+    } as unknown as Workspace;
+    const store = memoryStore();
+    const keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP }), setPrefs: () => {}, flash: () => {}, refresh: () => {}, lent: () => lent }, store);
+    expect(await keeper.copyNow()).toBe(1);
+    const copy = async () => {
+      const file = [...store.files.keys()].find((k) => k.endsWith('tab-1.cdxml'))!;
+      return new TextDecoder().decode((await store.get(file))!);
+    };
+    expect(await copy()).toBe('the tab\'s drawing');
+    // the structure being drawn changes the app's drawing, and the tab counts it as a change
+    lent = true;
+    holds = 'the structure being drawn';
+    token = 2;
+    expect(await keeper.copyNow()).toBe(0);
+    expect(await copy()).toBe('the tab\'s drawing');
+    expect(keeper.workKept()).toBe(false);
+    // drawn: the tab's own drawing is back, and copied again
+    lent = false;
+    holds = 'the tab\'s drawing, edited';
+    token = 3;
+    expect(await keeper.copyNow()).toBe(1);
+    expect(await copy()).toBe('the tab\'s drawing, edited');
+  });
+});

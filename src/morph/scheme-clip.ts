@@ -118,7 +118,11 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
       if (s.hidden) continue;
       const fill = s.kind === 'ring' && !!s.ring?.length && s.ring.every((a) => atoms.has(a));
       const line = s.kind === 'line' && inside(s.x1, s.y1) && inside(s.x2, s.y2);
-      if (fill || line) out.addShape(structuredClone(s));
+      // circled charges, radical-ion signs, lone pairs and radical dots: those stuck to a copied atom,
+      // or not stuck to any and among the structures (an atom with a circled charge leaves the
+      // charge off its label, so without the sign it would show none)
+      const sign = s.kind === 'symbol' && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => atoms.has(a)) : inside((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2));
+      if (fill || line || sign) out.addShape(structuredClone(s));
     }
   });
   return out;
