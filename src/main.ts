@@ -223,7 +223,7 @@ import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs, ELECTRON_METHODS, type ElectronMethod } from './chem/electrons';
-import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, tokenize as tokenizeLabel, isGenericLabel, isElementList } from './chem/labels';
+import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList, anyGroupNames } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -1426,8 +1426,9 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     return;
   }
   if (here.left()) return;
-  // a Smart Scheme's dashed species box selected: what is pasted becomes that species
-  const holder = editor.selectedHolder();
+  // a Smart Scheme's dashed species box selected: what is pasted becomes that species (not what is
+  // dropped somewhere: a drop goes where it was dropped)
+  const holder = at ? null : editor.selectedHolder();
   if (holder !== null) { await pasteIntoSpeciesBox(holder, got); return; }
   if (got.kind === 'drawing') {
     if (isEmpty(got.doc)) { flash('There is nothing to paste.'); return; }
@@ -9616,7 +9617,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       const k = bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS);
       const c = png(k);
       const got = Math.round((c.width / w) * 72);
-      if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)`;
+      // (before any note already made: the drawing left out is still said)
+      if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
       if (type === TIFF) {
         const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
         await writeFile(target.ref, target.name, writeTiff(px, c.width, c.height, (c.width / w) * 72, clear), TIFF);
@@ -16250,7 +16252,8 @@ function rGroupNames(ids: Set<number>): string[] {
   const out = new Set<string>();
   for (const id of ids) {
     const a = doc.atoms.get(id);
-    if (a?.label) for (const t of tokenizeLabel(a.label)) if (t.kind === 'generic') out.add(t.text);
+    // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
+    if (a) for (const t of anyGroupNames(a)) out.add(t);
   }
   return [...out].sort((p, q) => p.localeCompare(q, undefined, { numeric: true }));
 }
@@ -16349,8 +16352,10 @@ async function runAnalysis(force: boolean): Promise<void> {
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
   if (nameShown && results.some((r) => !r.error && r.smiles)) startNamerSoon();
   // measured bench values: looked up by themselves only when Settings ▸ Analysis says so (it sends the SMILES)
-  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !rGroupNames(frags[i]).length && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
-  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !rGroupNames(frags[i]).length && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
+  // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
+  const anyGroup = (i: number) => !!rGroupNames(frags[i]).length || !!exports[i].generic.length;
+  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
+  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
   saySelection(results);
   // the ribbon's Analysis box: the first structure's formula (and how many more), weight, exact mass and m/z
   const firstAt = results.findIndex((r) => !r.error && r.formula);
@@ -16482,7 +16487,9 @@ async function rGroupTable(): Promise<void> {
   let masses: RowMass[] = rows.map(() => null);
   if (cols.formula) {
     const mols = rows.map((r) => substituted(doc, ids, Object.fromEntries(labels.map((l, k) => [l, r.values[k]]))));
-    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length);
+    // (a compound with a label left that could be anything, R, Ar, OAr, has no one formula or mass, #366;
+    // a plain attachment point, with no label, is no such group)
+    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length && !mols[i].generic.some(([, l]) => l));
     const res = await chem.analyze(mols.map((m) => ({ molblock: m.molblock, map: m.map }))).catch(() => null);
     if (here.left()) return;
     masses = rows.map((_, i) => {

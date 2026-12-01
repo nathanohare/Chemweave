@@ -61,6 +61,8 @@ export interface EvalHost {
   field?(sheet: string | undefined, row: number, col: number, name: string): Value | null | undefined;
   /** The Hammett groups on the ring of the molecule in a cell (or SMILES), counted from the reference; #BUSY! while being worked out. */
   hammett?(src: { sheet: string | undefined; row: number; col: number } | { smiles: string }, ref: string): HammettResult | CellError;
+  /** Does a cell hold a drawn structure (its value is then the structure's SMILES, never a typed formula)? */
+  hasStructure?(sheet: string | undefined, row: number, col: number): boolean;
   /** SUM of one column, rows r1 to r2, from a running total down it; undefined when there is none to use. */
   sumColumn?(sheet: string | undefined, col: number, r1: number, r2: number): number | CellError | undefined;
 }
@@ -969,10 +971,13 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
   if (isError(v)) return v;
   if (v === null || v === '') return '';
   let src: IsotopeSource;
-  if (typeof v === 'string' && readsAsFormula(v)) src = { formula: v };
+  // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: the structure is what counts, #373)
+  const cellRef = first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken ? first.v : null;
+  const drawn = !!cellRef && !!host.hasStructure?.(cellRef.sheet, cellRef.a.row, cellRef.a.col);
+  if (!drawn && typeof v === 'string' && readsAsFormula(v)) src = { formula: v };
   else {
     let mol: MolProps | CellError | null;
-    if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken) mol = host.molecule({ sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col });
+    if (cellRef) mol = host.molecule({ sheet: cellRef.sheet, row: cellRef.a.row, col: cellRef.a.col });
     else if (typeof v === 'string') mol = host.molecule({ smiles: v });
     else return ERR.value(`${name} needs a structure, SMILES or formula, not a number`);
     if (mol === null) return '';

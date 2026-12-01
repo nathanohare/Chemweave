@@ -3243,6 +3243,7 @@ export class Workbook {
         const v = sheetOf(src.sheet)?.values.get(keyOf(src.row, src.col));
         return typeof v === 'string' ? this.chem.hammett(v.trim(), ref) : ERR.value('A structure or SMILES was wanted');
       },
+      hasStructure: (sheet, row, col) => !!sheetOf(sheet)?.cell(row, col)?.structure,
       molecule: (src) => {
         if (!this.chem) return ERR.busy();
         if ('smiles' in src) return src.smiles.trim() ? this.chem.smiles(src.smiles.trim()) : null;

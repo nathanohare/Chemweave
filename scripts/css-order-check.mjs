@@ -18,6 +18,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { isMain } from './is-main.mjs';
 
 /** The style sheets checked by default, relative to the repository: CSS files and HTML pages with <style>. */
 export const SHEETS = ['src/app.css', 'audience.html', 'public/privacy.html'];
@@ -229,7 +230,7 @@ export function checkFiles(files = SHEETS, root = join(dirname(fileURLToPath(imp
   return files.flatMap((f) => orderProblems(cssOf(readFileSync(join(root, f), 'utf8'), f), f));
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const problems = args.length ? args.flatMap((f) => orderProblems(cssOf(readFileSync(f, 'utf8'), f), f)) : checkFiles();
   for (const p of problems) console.log(p);

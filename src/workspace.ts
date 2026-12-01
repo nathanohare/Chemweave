@@ -4,6 +4,7 @@
 // tool works the same everywhere; the other tabs wait in documents of their own (Doc.swap).
 // New, Open, Save, Save As, Close and the unsaved-changes questions go through here.
 
+import { startsAsCdxml } from './io/cdxml-sniff';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, keepOnPage, type PageSetup } from './model';
@@ -700,7 +701,7 @@ export class Workspace {
       else if (isCdx(bytes)) ({ ok, recovered } = await this.openDrawing(cdxToCdxml(bytes), name, ref));
       else {
         const text = new TextDecoder().decode(bytes);
-        const fmt = FOREIGN_EXTENSIONS.includes(ext) || !/^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML/i.test(text) ? chemFormatOf(file, text) : null;
+        const fmt = FOREIGN_EXTENSIONS.includes(ext) || !startsAsCdxml(text) ? chemFormatOf(file, text) : null;
         if (!fmt && ext === 'json') throw new Error('it isn\'t a Ketcher (KET) or ChemDoodle JSON file');
         if (fmt === 'mol') {
           // stereo given only by 3-D coordinates is kept: such a structure is laid out flat by the engine

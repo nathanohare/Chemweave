@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './is-main.mjs';
 
 export const VERSION = '1.31.1';
 export const SHA256 = '6871ccbc97f3d5bdb4095a1dcec33aa78d56f6ed8de5980ef5fa1d9f2e7c679a';
@@ -76,7 +76,7 @@ async function download() {
   }
 }
 
-const run = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const run = isMain(import.meta.url);
 if (run) {
   const [platform, local] = process.argv.slice(2);
   const files = await extract(local ? readFileSync(local) : await download(), platform);

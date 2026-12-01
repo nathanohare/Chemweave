@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { KNOWN_UI_TEXT } from './lint-ui-text-known.mjs';
 import { BRITISH } from './ui-text-spelling.mjs';
+import { isMain } from './is-main.mjs';
 
 // (in a file of its own so the app's Style Check uses the same list)
 export { BRITISH };
@@ -512,7 +513,7 @@ export function describeProblem(p) {
   return `${p.file}:${p.line}  ${p.rule}: "${p.found}" (use ${p.use})  in: ${text}`;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const all = process.argv.includes('--all');
   if (process.argv.includes('--stale') || process.argv.includes('--prune')) {
     const stale = staleKnown();
