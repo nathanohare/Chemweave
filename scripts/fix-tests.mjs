@@ -54,7 +54,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './is-main.mjs';
 // the change files' own reader, so a "Fixed:" line is counted the way the changelog counts it
 import { withoutComments } from './changelog.mjs';
 
@@ -439,4 +439,4 @@ export function main(argv = process.argv.slice(2), body = process.env.PR_BODY ??
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main();
+if (isMain(import.meta.url)) process.exitCode = main();

@@ -177,8 +177,17 @@ export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
   return out;
 }
 
-/** Whether optional argument i was left out (missing, or an empty slot as in ROUND(A1,)). */
-export const omitted = (args: Arg[], i: number): boolean => i >= args.length || args[i] === '';
+/** The empty slots (as in ROUND(A1,)) of the arguments a function is given, by position. */
+const EMPTY_SLOTS = new WeakMap<Arg[], ReadonlySet<number>>();
+
+/** Mark which of a function's arguments are empty slots, so that omitted() tells them from a written "". */
+export function markEmptySlots(args: Arg[], slots: ReadonlySet<number>): Arg[] {
+  if (slots.size) EMPTY_SLOTS.set(args, slots);
+  return args;
+}
+
+/** Whether optional argument i was left out (missing, or an empty slot as in ROUND(A1,)); a written "" is not left out. */
+export const omitted = (args: Arg[], i: number): boolean => i >= args.length || (EMPTY_SLOTS.get(args)?.has(i) ?? false);
 
 /** Optional number argument i, `dflt` when left out. */
 export function optNumber(args: Arg[], i: number, dflt: number): number | CellError {

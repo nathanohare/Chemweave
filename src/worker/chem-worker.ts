@@ -21,6 +21,7 @@ export type ChemRequest =
   | { type: 'stereo'; id: number; mols: { molblock: string; skip: number[]; generic: [number, string][] }[] }
   | { type: 'smilesToMol'; id: number; smiles: string }
   | { type: 'layouts'; id: number; molblock: string }
+  | { type: 'flatten3D'; id: number; molblock: string }
   | { type: 'molToSmiles'; id: number; molblock: string; loose?: boolean }
   /** Sheet properties of molecules, each given as a molfile or a SMILES string. */
   | { type: 'props'; id: number; mols: string[] }
@@ -72,6 +73,7 @@ export type ChemResponse =
   | { type: 'stereo'; id: number; results: StereoTags[]; ms: number }
   | { type: 'smilesToMol'; id: number; molblock: string | null }
   | { type: 'layouts'; id: number; coords: [number, number][][] }
+  | { type: 'flatten3D'; id: number; molblock: string | null }
   | { type: 'molToSmiles'; id: number; smiles: string | null }
   | { type: 'props'; id: number; results: (MolProps | { error: string })[] }
   | { type: 'substructure'; id: number; results: (boolean | null)[]; error?: string }

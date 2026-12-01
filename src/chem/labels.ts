@@ -92,14 +92,26 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
 
 /** Labels that stand for "any group" and are left out of formula and mass. */
 export const GENERIC = new Set(['R', "R'", "R''", 'R1', 'R2', 'R3', 'R4', 'R5', 'X', 'Z', 'A', 'Q', 'M', 'G', 'E', 'Nu', 'LG', 'PG', 'EWG', 'EDG', 'L', 'Ln']);
-/** Numbered R and Ar groups of any number (R6, R12, Ar1, R1') stand for any group too. */
-const NUMBERED_GENERIC = /^(?:R|Ar)\d+'*/;
+/** Numbered or primed R, Ar and Het groups (R6, R12, Ar1, R1', Ar', Het2) stand for any group too. */
+const NUMBERED_GENERIC = /^(?:R\d+'*|(?:Ar|Het)\d*'*)/;
 
-/** Does this whole label stand for "any group"? */
+/** Does this whole label stand for "any group"? (Ar and Het too: abbreviations for any aryl or heteroaryl group, #366) */
 export function isGenericLabel(label: string): boolean {
-  if (GENERIC.has(label)) return true;
+  if (GENERIC.has(label) || NICKNAMES[label] === '*') return true;
   const m = NUMBERED_GENERIC.exec(label);
   return !!m && m[0] === label;
+}
+
+/**
+ * The groups that could be anything in an atom's label, for the Analysis panel: R, R1 or Ar in
+ * OR1 or OAr (#366). A contracted label stands for its own group whatever its name reads as, so it
+ * counts, by its whole label, only when that group has a wildcard atom in it (O* contracted as OR1).
+ */
+export function anyGroupNames(a: { label: string | null; group?: string }): string[] {
+  if (!a.label) return [];
+  if (a.group) return a.group.includes('*') ? [a.label] : [];
+  if (isGenericLabel(a.label)) return [a.label];
+  return tokenize(a.label).filter((t) => t.kind === 'generic' || (t.kind === 'nick' && isGenericLabel(t.text))).map((t) => t.text);
 }
 
 /**
@@ -822,6 +834,11 @@ export interface MiniAtom {
   hCount?: number;
   /** Mass number (2 for D, 3 for T); 0 or undefined = natural. */
   iso?: number;
+  /**
+   * For a dummy atom read from a label: the group it stands for (R1 of OR1, R of CO2R and of each
+   * R of NR2, Ar of OAr), so the same group is the same however the label is written.
+   */
+  generic?: string;
 }
 export interface MiniBond { a: number; b: number; order: number }
 export interface MiniGraph { atoms: MiniAtom[]; bonds: MiniBond[] }
@@ -949,7 +966,13 @@ export function kekulize(g: MiniGraph): MiniBond[] {
 const nickCache = new Map<string, MiniGraph>();
 function nickGraph(name: string): MiniGraph {
   let g = nickCache.get(name);
-  if (!g) { g = parseSmiles(NICKNAMES[name]); nickCache.set(name, g); }
+  if (!g) {
+    g = parseSmiles(NICKNAMES[name]);
+    // (its undefined group is the one it names: the R of CO2R, Ar, Het)
+    const generic = /R\d*'*$/.exec(name)?.[0] ?? name;
+    for (const a of g.atoms) if (a.dummy) a.generic = generic;
+    nickCache.set(name, g);
+  }
   return g;
 }
 
@@ -1129,6 +1152,8 @@ class LabelBuilder {
       }
       run = [];
       let n = Math.max(1, t.count);
+      // (the group a generic token stands for: R1 of OR1, R of NR2)
+      let name = t.text;
       const prev = items[k - 1], next = items[k + 1];
       const oxoNext = !!next && 'tok' in next && next.tok.kind === 'el' && next.tok.text === 'O';
       // (the same halogen twice in a row, as in OFF, is written F2 in a formula, so it is no label)
@@ -1136,6 +1161,7 @@ class LabelBuilder {
       if (t.kind === 'generic' && /^R\d$/.test(t.text) && !t.rNum && prev && 'tok' in prev && prev.tok.kind === 'el') {
         // NR2, SiR3: R groups counted, not the R2 of a numbered set (OR², CO₂R², SO₂R³; see rNumberDigits)
         n = Number(t.text[1]);
+        name = 'R';
       }
       if (t.kind === 'nick' || t.kind === 'generic') {
         // NMe3+, PPh3+, OTf−: the charge after groups on an atom belongs to that atom
@@ -1143,7 +1169,7 @@ class LabelBuilder {
         const toAtom = !!t.charge && on >= 0 && !this.heads.has(on) && !this.g.atoms[on].dummy && !this.body.has(on);
         let head = -1;
         for (let r = 0; r < n; r++) {
-          head = t.kind === 'nick' ? this.addSub(nickGraph(t.text)) : this.add(0, { dummy: true });
+          head = t.kind === 'nick' ? this.addSub(nickGraph(t.text)) : this.add(0, { dummy: true, generic: name });
           if (t.kind === 'generic') this.heads.add(head);
           // abbreviations end a branch, so what follows bonds to the same atom (NMeBn, PPh2Cl)
           if (this.backbone >= 0) this.bond(this.backbone, head);

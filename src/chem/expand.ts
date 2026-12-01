@@ -7,7 +7,7 @@ import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, labelGraph, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto } from './templates';
 import { ligandByAbbr } from './ligands';
 
@@ -100,6 +100,8 @@ export function placeFreeLigand(doc: Doc, t: Template, at: Vec, scale = 1, color
 export function labelSmiles(a: Atom, ext: number): string | null {
   if (!a.label) return null;
   if (a.group) return a.group;
+  // (Ar and Het are nicknames for a wildcard: any aryl or heteroaryl group, with nothing to draw out)
+  if (isGenericLabel(a.label)) return null;
   if (NICKNAMES[a.label]) return NICKNAMES[a.label];
   const g = labelGraph(a.label, ext);
   return g && g.atoms.length && !g.atoms.some((x) => x.dummy) ? miniSmiles(g) : null;

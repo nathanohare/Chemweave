@@ -6,17 +6,66 @@ import { Arg, Block, FnDef, asBlock, at, isBlock, scalar } from './args';
 import { CellError, ERR, EXCEL_ERRORS, Value, compareValues, isError, maxOf, readTyped, sigFigs15 } from './values';
 import { MAX_COLS, MAX_ROWS } from './refs';
 
-/** A pattern with Excel's wildcards: * any run of characters, ? any one, ~ before either (or ~) takes it as itself. */
-export function wildcardRegex(pattern: string, anchored = true): RegExp {
-  let src = '';
+/** The most runs of * a wildcard pattern may have (more than Excel's 255-character criteria can hold). */
+export const MAX_WILDCARD_STARS = 255;
+
+/** A wildcard pattern with too many runs of * to match. */
+export class WildcardTooLong extends RangeError {
+  constructor() {
+    super(`The pattern has too many * wildcards (at most ${MAX_WILDCARD_STARS})`);
+    this.name = 'WildcardTooLong';
+  }
+}
+
+/**
+ * The regular-expression source for a pattern with Excel's wildcards: * any run of characters, ?
+ * any one, ~ before either (or ~) takes it as itself. `anchored` matches the whole text; `greedy`
+ * lets each * take as much as it can (Replace), otherwise as little.
+ *
+ * One [\s\S]* per * would let the regex engine try every way of sharing the text between the
+ * stars, which for "***...x" or "*a*a*a...b" takes longer than the age of the universe on a
+ * cell of a few dozen characters. So runs of * count as one, and each piece between two stars
+ * is matched where it first occurs, without going back (a lookahead and a backreference make
+ * it atomic). The first occurrence always leaves the most room for the rest, so this matches
+ * exactly the texts the plain pattern does, and the match covers the same characters. Matching a
+ * whole text (`anchored`) takes time about the length of the text times the length of the
+ * pattern; looking for the pattern anywhere in a text tries each starting place in turn, so that
+ * can take time about the square of the text's length, as it always did.
+ *
+ * Each piece between stars is one group in the regular expression, and the regex engine runs out
+ * of stack at a few thousand, so a pattern with more than MAX_WILDCARD_STARS runs of * is refused
+ * with a WildcardTooLong error (Excel takes at most 255 characters in a criterion or in Find
+ * What, so it never has more than 128).
+ */
+export function wildcardSource(pattern: string, anchored: boolean, greedy: boolean): string {
+  // the pieces between stars, each a fixed-length run of characters and ?
+  const pieces: string[] = [''];
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
-    if (ch === '~' && i + 1 < pattern.length && '*?~'.includes(pattern[i + 1])) { src += '\\' + pattern[++i]; continue; }
-    if (ch === '*') src += '[\\s\\S]*';
-    else if (ch === '?') src += '[\\s\\S]';
-    else src += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (ch === '~' && i + 1 < pattern.length && '*?~'.includes(pattern[i + 1])) {
+      // ~~ is a tilde, which needs no escape (and with the u flag must not have one)
+      const lit = pattern[++i];
+      pieces[pieces.length - 1] += lit === '~' ? '~' : '\\' + lit;
+      continue;
+    }
+    if (ch === '*') { if (pieces[pieces.length - 1] !== '' || pieces.length === 1) pieces.push(''); }
+    else if (ch === '?') pieces[pieces.length - 1] += '[\\s\\S]';
+    else pieces[pieces.length - 1] += ch.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   }
-  return new RegExp(anchored ? `^${src}$` : src, 'i');
+  if (pieces.length - 1 > MAX_WILDCARD_STARS) throw new WildcardTooLong();
+  // "a**" leaves ['a', ''] and "**" leaves ['', ''], as one star would
+  let src = pieces[0];
+  if (pieces.length > 1) {
+    for (let k = 1; k < pieces.length - 1; k++) src += `(?=([\\s\\S]*?${pieces[k]}))\\${k}`;
+    const last = pieces[pieces.length - 1];
+    src += (anchored || greedy ? '[\\s\\S]*' : '[\\s\\S]*?') + last;
+  }
+  return anchored ? `^${src}$` : src;
+}
+
+/** A pattern with Excel's wildcards: * any run of characters, ? any one, ~ before either (or ~) takes it as itself. */
+export function wildcardRegex(pattern: string, anchored = true): RegExp {
+  return new RegExp(wildcardSource(pattern, anchored, false), 'i');
 }
 
 export const hasWildcards = (s: string): boolean => /[*?~]/.test(s);

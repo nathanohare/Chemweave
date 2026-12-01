@@ -1,0 +1,1 @@
+Fixed: SI Project: switching to another SI tab with a cover-page box still selected (Ctrl+Tab) no longer copies that box's text into the other project, and a title typed just before the switch now renames its own tab instead of the one switched to; the same goes for any page both projects show (a compound with the same ID, for example).

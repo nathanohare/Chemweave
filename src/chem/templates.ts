@@ -7,7 +7,8 @@ import data from './templates.json';
 import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
-import { turnedOverWedge, type Doc, type BondDisplay } from '../model';
+import type { Doc, BondDisplay } from '../model';
+import { mirrorRule } from './stereo';
 import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
 import { elementNumber, SYMBOLS } from './elements';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
@@ -274,7 +275,9 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   const used = new Set<number>(opts.existing?.values() ?? []);
   const shared = new Set<number>();
   // a template drawn in perspective: each atom's depth, so crossing bonds overlap the right way
-  const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale) : undefined);
+  // (a template placed as its mirror image has its depths turned over too, so it is the same
+  // molecule: its wedges are turned over below)
+  const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale * (pl.mirror ? -1 : 1)) : undefined);
   for (const [id, d] of opts.atomDepth ?? []) if (doc.atoms.get(id)?.depth === undefined) doc.updateAtom(id, { depth: d });
   t.atoms.forEach(([, , el, charge, label], i) => {
     let id = opts.existing?.get(i);
@@ -298,17 +301,22 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   const hasDouble = (id: number) => (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
   const satisfied = (i: number) => shared.has(ids[i]) && hasDouble(ids[i]);
   const doubles = t.atoms.some((_, i) => satisfied(i)) ? rematch(t, satisfied) : null;
+  const added: number[] = [];
   t.bonds.forEach(([i, j, order, display], k) => {
     const a = ids[i], b = ids[j];
     if (a === b || doc.bondBetween(a, b)) return;
     let o = order;
     if (doubles && (o === 1 || o === 2) && !display) o = doubles.has(k) ? 2 : 1;
     else if (o === 2 && ((shared.has(a) && hasDouble(a)) || (shared.has(b) && hasDouble(b)))) o = 1;
-    // a mirror image needs its wedges swapped to keep the same stereochemistry
-    let d: BondDisplay = display ?? 'solid';
-    if (pl.mirror) d = turnedOverWedge(d);
-    doc.addBond(a, b, o, d, extra);
+    // (a mirror image needs its stereo bonds turned over to keep the same molecule: below, once
+    // every bond is there, as which atom a plain bold bond is read for depends on them all)
+    added.push(doc.addBond(a, b, o, display ?? 'solid', extra).id);
   });
+  if (pl.mirror) {
+    const rule = mirrorRule(doc);
+    const turned = added.map((id) => [id, rule(doc.bonds.get(id)!)] as const);
+    for (const [id, d] of turned) if (d !== doc.bonds.get(id)!.display) doc.updateBond(id, { display: d });
+  }
   for (const [m, members, display] of t.hapto ?? []) bondHapto(doc, ids[m], members.map((i) => ids[i]), display ?? 'solid');
   if (opts.bondFrom !== undefined && !doc.bondBetween(opts.bondFrom, ids[t.attach])) doc.addBond(opts.bondFrom, ids[t.attach], 1, 'solid', extra);
   if (depth) layerByDepth(doc, ids);

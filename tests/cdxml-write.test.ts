@@ -222,7 +222,7 @@ describe('saving a file that was opened', () => {
     expect(doc.captions.get(20)!.runs[0].color).toBe('#ff0000');
     doc.edit('colour', () => doc.updateAtom(11, { color: '#0000ff' }));
     const out = writeCdxml(doc);
-    expect(out).toContain('<color r="0.0000" g="0.0000" b="1.0000"/>');
+    expect(out).toContain('<color r="0" g="0" b="1"/>');
     expect(attr(out, 'n', '11', 'color')).toBe('5');
     expect(open(out).atoms.get(11)!.color).toBe('#0000ff');
   });

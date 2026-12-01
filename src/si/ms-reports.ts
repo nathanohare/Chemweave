@@ -37,6 +37,8 @@ export const MAX_FILE_BYTES = 400 * 1024 * 1024;
 const MAX_ARRAY_BYTES = 256 * 1024 * 1024;
 /** A sheet's XML (or the shared strings) unpacked, at most (a damaged or "zip bomb" workbook is not unpacked). */
 const XLSX_MAX_PART_BYTES = 200 * 1024 * 1024;
+/** All the sheets and the shared strings unpacked together, at most (as for an Office file: src/io/ooxml.ts). */
+const XLSX_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 const MAX_POINTS = 20_000_000;
 
 const PICTURE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.gif', '.svg'];
@@ -988,13 +990,31 @@ function excelNumber(text: string): string {
   return v !== Math.trunc(v) || text.includes('.') ? v.toFixed(8).replace(/0+$/, '').replace(/\.$/, '') : String(Math.trunc(v));
 }
 
+/**
+ * The bytes an entry takes once unpacked: fflate copies a stored entry by its packed size and
+ * inflates a deflated one into a buffer of its unpacked size, so the larger of the two is counted
+ * (a stored entry stating 0 unpacked is still measured).
+ */
+function xlsxPartBytes(f: { size: number; originalSize: number }): number {
+  return Math.max(f.size, f.originalSize);
+}
+
+function xlsxPartWanted(name: string): boolean {
+  return name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name);
+}
+
 /** Every sheet of an .xlsx workbook as rows of cell texts (shared and inline strings resolved). */
 export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: number[]): string[][][] {
+  // (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are added up
+  // before anything is unpacked, and a file stating too much is refused)
+  let total = 0;
+  unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name)) total += xlsxPartBytes(f); return false; } });
+  const tooLarge = () => new ReportReadError('This Excel file is too large to read here. Save the peak list as CSV and add that.');
+  if (total > XLSX_MAX_TOTAL_BYTES) throw tooLarge();
   const files = unzipSync(content, {
     filter: (f) => {
-      const wanted = f.name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(f.name);
-      // (fflate unpacks an entry into a buffer of its stated size, so a larger one stops there)
-      if (wanted && f.originalSize > XLSX_MAX_PART_BYTES) throw new ReportReadError('This Excel file is too large to read here. Save the peak list as CSV and add that.');
+      const wanted = xlsxPartWanted(f.name);
+      if (wanted && xlsxPartBytes(f) > XLSX_MAX_PART_BYTES) throw tooLarge();
       return wanted;
     },
   });

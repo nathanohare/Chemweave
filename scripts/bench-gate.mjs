@@ -8,7 +8,7 @@
 // branch takes (standing rule R6): a slowdown that creeps in over many pull requests, each under the
 // 40% step, still fails. Exported so tests/bench-gate.test.ts can check it.
 import fs from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './is-main.mjs';
 
 const LIMIT = 1.4, FLOOR_MS = 10;
 
@@ -84,7 +84,7 @@ export function overBudget(head, budgets = BUDGETS) {
   return out;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();
+if (isMain(import.meta.url)) main();
 
 function main() {
 const [baseFile, headFile] = process.argv.slice(2);

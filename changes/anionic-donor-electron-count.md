@@ -1,0 +1,1 @@
+Fixed: Analysis: an anionic ligand drawn with its charge on the atom bonding to the metal (cyanide as C⁻≡N, by an arrow, a bond or a label) now counts as an X ligand, so the oxidation state and electron count are right; [Fe(CN)₆]⁴⁻ shows Fe(II) and 18 electrons, not Fe(−IV) and 24.

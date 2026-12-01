@@ -16,7 +16,8 @@ export interface QmResult {
    * Energies in hartree, where the output gives them. `scf` is the electronic energy at the job's
    * own level: the SCF energy for HF and DFT, the method's own final energy for post-HF methods
    * (MP2, CCSD(T)…), double hybrids and ONIOM, and the 0 K energy of a composite method (CBS-QB3,
-   * G4…), whose free energy and enthalpy are its own too, not the lower-level frequency job's.
+   * G4…), whose free energy and enthalpy are its own too, not the lower-level frequency job's, and
+   * the excited state's total energy for a TD-DFT, TD-HF or CIS job.
    */
   scf: number | null;
   enthalpy: number | null;
@@ -28,9 +29,9 @@ export interface QmResult {
   atoms: QmAtom[];
   /** The job did not finish normally. */
   unfinished: boolean;
-  /** Where `scf` came from when it isn't the SCF energy (MP2, CCSD(T), CBS-QB3 (0 K), ONIOM extrapolated). */
+  /** Where `scf` came from when it isn't the SCF energy (MP2, CCSD(T), CBS-QB3 (0 K), ONIOM extrapolated, TD-DFT excited-state). */
   energyFrom?: string;
-  /** The route asks for a post-HF, double-hybrid, composite or ONIOM energy that the output doesn't give, so `scf` is the SCF energy only. */
+  /** The route asks for a post-HF, double-hybrid, composite, ONIOM or excited-state energy that the output doesn't give, so `scf` is the SCF energy only. */
   missing?: string;
   /**
    * Something the reader wants the user to know about where the numbers came from: a log of several
@@ -118,6 +119,52 @@ const CORR_LINE = /E\(CORR\)=|EUMP2 =|EUMP3=|UMP4\(|CCSD\(T\)=|QCISD\(T\)=|ONIOM
 /** Composite methods: "CBS-QB3 (0 K)=", "G4(0 K)=", and their own "Enthalpy=" and "Free Energy=". */
 const COMPOSITE = /\b((?:ro)?cbs-qb3|cbs-4m|cbs-apno|g4mp2|g4|g3mp2|g3b3|g3|g2mp2|g2|g1|w1u|w1bd|w1ro)\b/i;
 const fortran = (m: RegExpExecArray | null): number | null => (m ? Number(m[1].replace(/D/i, 'E')) : null);
+
+/**
+ * An excited-state job (TD, TDA or CIS, as a route word): its energy is the total energy of the
+ * state of interest (Root=, the first excited state by default), which Gaussian prints as
+ * "Total Energy, E(TD-HF/TD-DFT) =" (or E(CIS…)) after the excited states, and which it optimizes
+ * and takes for its frequencies (Gaussian 16 User's Reference, the TD and CIS keywords). The SCF
+ * Done line of such a job is the ground state's. CIS(D) (CIS=(D), CIS(NStates=3,D)) adds a
+ * perturbative correction that isn't read here: it is named, so its energy is said to be missing.
+ * The name it goes by (TD-DFT, TD-HF, CIS, CIS(D)), or null for a ground-state job.
+ */
+function excitedState(route: string): string | null {
+  const words = excitedWords(route);
+  const cis = words.find((w) => /^[ru]?cis(?:$|[=(/])/i.test(w));
+  if (cis) return /^[ru]?cis\s*(?:=\s*d(?:$|\/)|=?\s*\((?:[^)]*,)?\s*d\s*(?:,[^)]*)?\))/i.test(cis) ? 'CIS(D)' : 'CIS';
+  if (!words.some((w) => /^tda?(?:$|[=(])/i.test(w))) return null;
+  return words.some((w) => /^(?:r|u|ro)?hf(?:$|\/)/i.test(w)) ? 'TD-HF' : 'TD-DFT';
+}
+
+/**
+ * A route's words as excitedState looks at them: split at spaces and commas outside brackets
+ * (b3lyp/6-31g(d),td), and at a TD keyword that a wrapped route glued to the word before it
+ * (6-31g(d)td(nstates=3), solvent=thf)td=(nstates=6)).
+ */
+function excitedWords(route: string): string[] {
+  const out: string[] = [];
+  let depth = 0, cur = '';
+  for (const ch of route) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if ((/\s/.test(ch) || ch === ',') && depth === 0) { if (cur) out.push(cur); cur = ''; } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out.flatMap((w) => {
+    const i = w.search(/\)tda?(?:$|[=(])/i);
+    return i < 0 ? [w] : [w.slice(0, i + 1), w.slice(i + 1)];
+  });
+}
+
+/** A level of theory as an excited state's: TD-B3LYP/…; a CIS job written cis hf/basis reads CIS/basis. */
+function excitedTheory(theory: string, excited: string): string {
+  if (!theory) return theory;
+  if (excited.startsWith('TD-')) return `TD-${theory}`;
+  return /^HF\//.test(theory) ? theory.replace(/^HF/, 'CIS') : theory;
+}
+const EXCITED_KEY = 'Total Energy, E(';
+const EXCITED_RE = /Total Energy, E\([^)]*\)\s*=\s*(-?\d+\.\d+(?:[DE][+-]?\d+)?)/;
 
 /**
  * A route's words, split at spaces outside brackets (cisd(maxcyc=50, conver=8)/6-31g(d) is one word).
@@ -211,7 +258,10 @@ function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
   const parts = kept.map((k) => k.p);
   const no = (k: number) => kept[k].i + 1;
   // the energy: the last job's at a correlated level (MP2, CCSD(T), a composite…) if there is one,
-  // else the last job's; never a higher level's dropped without a word (review F1d-R05)
+  // else the last job's; never a higher level's dropped without a word (review F1d-R05). An
+  // excited state's energy (TD-DFT, CIS) ranks with these: a ground-state opt and freq job followed
+  // by a TD job gives the TD job's energy with the first job's enthalpy and free energy, and the
+  // level (TD-B3LYP/…//B3LYP/…) and the note say so
   const rank = (p: QmResult) => (p.scf === null ? -1 : p.energyFrom ? 1 : 0);
   const top = Math.max(...parts.map(rank));
   const eAt = parts.map((p) => rank(p) === top && top >= 0).lastIndexOf(true);
@@ -265,7 +315,11 @@ function readGaussianJob(text: string, name: string): QmResult {
   let free = num(lastAt(text, 'Sum of electronic and thermal Free Energies=', /Sum of electronic and thermal Free Energies=\s*(-?\d+\.\d+)/));
   let enthalpy = num(lastAt(text, 'Sum of electronic and thermal Enthalpies=', /Sum of electronic and thermal Enthalpies=\s*(-?\d+\.\d+)/));
   const routeLine = gaussianRoute(text);
+  // (the route's wrapped lines joined with a space too: a line can end at a word's end, td, with
+  // the next keyword on the next line, and the plain join would glue them, tdscrf=…)
+  const spaced = gaussianRoute(text, ' ').replace(ROUTE_HASH, '');
   let energyFrom: string | undefined, missing: string | undefined, note: string | undefined;
+  let excited: string | null = null;
   // only the route's method is looked at, so a word elsewhere in the route (a G1, a W1, a BD) sets nothing off
   const route = routeLine.replace(ROUTE_HASH, '');
   const method = routeMethod(route);
@@ -284,10 +338,18 @@ function readGaussianJob(text: string, name: string): QmResult {
     } else missing = label;
   } else {
     const p = POST_SCF.find((x) => x.route.test(routeLine));
+    excited = p ? null : excitedState(route) ?? excitedState(spaced);
     if (p) {
       const e = fortran(lastAt(text, p.key, p.re));
       if (e !== null) { scf = e; energyFrom = p.name === 'double hybrid' ? (/E\(([^)]*)\)\s*=/.exec(text.slice(text.lastIndexOf('E2(')))?.[1] ?? p.name) : p.name; }
       else missing = p.name;
+    } else if (excited === 'CIS(D)') {
+      missing = excited;
+    } else if (excited) {
+      // the excited state's total energy, not the ground state's SCF energy
+      const e = fortran(lastAt(text, EXCITED_KEY, EXCITED_RE));
+      if (e !== null) { scf = e; energyFrom = `${excited} excited-state`; }
+      else missing = `${excited} excited-state`;
     } else {
       // a method not read here: say so (never the SCF energy as if it were the method's)
       const other = OTHER_CORR.exec(method);
@@ -308,15 +370,23 @@ function readGaussianJob(text: string, name: string): QmResult {
   const freqAt = text.lastIndexOf('Harmonic frequencies');
   if (freqAt >= 0) imaginary = [...text.slice(freqAt).matchAll(/Frequencies --\s+([^\n]+)/g)].flatMap((m) => m[1].trim().split(/\s+/).map(Number)).filter((f) => f < 0).length;
   const atoms = gaussianGeometry(text);
+  let theory = routeLine ? gaussianTheory(routeLine) : '';
+  // the level names the excited state only when its energy is the one taken (a TD double hybrid's
+  // or ONIOM's energy, or a log without the excited state's, is a ground state's)
+  if (excited && energyFrom?.endsWith('excited-state')) theory = excitedTheory(theory, excited);
   return {
     program: 'Gaussian', name, scf, enthalpy, free, imaginary,
-    theory: routeLine ? gaussianTheory(routeLine) : '', atoms, unfinished: !/Normal termination of Gaussian/.test(text.slice(-4000)),
+    theory, atoms, unfinished: !/Normal termination of Gaussian/.test(text.slice(-4000)),
     ...(energyFrom ? { energyFrom } : {}), ...(missing ? { missing } : {}), ...(note ? { note } : {}),
   };
 }
 
-/** The first route section (# line and its continuations), as one line. */
-export function gaussianRoute(text: string): string {
+/**
+ * The first route section (# line and its continuations), as one line. Gaussian wraps a long route
+ * at a column, mid-word as often as not, so its lines are joined with nothing between (sep), or
+ * with a space for a reader that needs a keyword at a line's start kept apart from the one before.
+ */
+export function gaussianRoute(text: string, sep = ''): string {
   // found without splitting the whole file into lines (a long optimization's log runs to tens of MB)
   const at = /^[ \t]*#/m.exec(text)?.index;
   if (at === undefined) return '';
@@ -324,7 +394,7 @@ export function gaussianRoute(text: string): string {
   for (let i = 0; i < lines.length; i++) {
     if (!/^\s*#/.test(lines[i])) continue;
     let r = lines[i].trim();
-    for (let j = i + 1; j < lines.length && !/^\s*-{5,}/.test(lines[j]); j++) r += lines[j].replace(/^\s/, '');
+    for (let j = i + 1; j < lines.length && !/^\s*-{5,}/.test(lines[j]); j++) r += sep + lines[j].replace(/^\s/, '');
     return r;
   }
   return '';
@@ -366,12 +436,26 @@ const solventName = (s: string): string => {
  */
 const ROUTE_HASH = /^#(?:[pnt](?=\s|$))?\s*/i;
 
+/**
+ * A basis set's word up to a comma outside brackets (6-31g(d,p),td) or a keyword a wrapped route
+ * glued to it (6-31g(d)td(nstates=3)).
+ */
+function routeBasis(b: string): string {
+  let depth = 0;
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] === '(') depth++;
+    else if (b[i] === ')') { depth = Math.max(0, depth - 1); if (!depth && /^tda?(?:$|[=(,])/i.test(b.slice(i + 1))) return b.slice(0, i + 1); }
+    else if (b[i] === ',' && !depth) return b.slice(0, i);
+  }
+  return b;
+}
+
 /** "#p opt freq b3lyp/6-31g(d) empiricaldispersion=gd3bj scrf=(smd,solvent=thf)" → "B3LYP-D3(BJ)/6-31G(d), SMD(THF)". */
 export function gaussianTheory(route: string): string {
   const r = route.replace(ROUTE_HASH, '');
   const mb = /(?:^|\s)([^\s=/]+)\/([^\s=]+)/.exec(r);
   let method = mb ? methodName(mb[1]) : '';
-  const basis = mb ? basisName(mb[2]) : '';
+  const basis = mb ? basisName(routeBasis(mb[2])) : '';
   // (Gaussian takes the keyword shortened, em=gd3bj, and its option with or without '='. A route
   // wrapped over lines is joined with nothing between, so a keyword may follow the one before it
   // with no space: no word boundary is asked for, only that em isn't the end of a longer word)
