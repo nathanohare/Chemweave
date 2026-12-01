@@ -109,6 +109,15 @@ const FIT_TYPE: Record<FitKind, [string, number?] | null> = {
   order1: ['exp'], hammett: ['linear'], order2: null, arrhenius: null, eyring: null,
 };
 
+/**
+ * The fit Excel is given for a series' fit, as it reads back from Excel's trendline ('' for none): a
+ * first-order decay comes back as an exponential, and a second-order, Arrhenius or Eyring fit not at all.
+ */
+export function excelFitKind(f: SeriesFit | undefined): string {
+  const t = f ? FIT_TYPE[f.kind] : null;
+  return t ? t.join('') : '';
+}
+
 function trendlineXml(f: SeriesFit, color: string): string {
   const t = FIT_TYPE[f.kind];
   if (!t) return '';

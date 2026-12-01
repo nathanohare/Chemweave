@@ -261,14 +261,18 @@ export function seenChartId(id: number): void {
 }
 export const newChartId = (): number => nextChartId++;
 
-/** Do two charts chart the same cells the same way (so our own copy of a chart can stand in for Excel's)? */
-export function sameChartData(a: Chart, b: Chart): boolean {
+/**
+ * Do two charts chart the same cells the same way (so our own copy of a chart can stand in for Excel's)?
+ * `fitOf` says which fits count as the same: by default only the same kind, but a chart read back from
+ * Excel has Excel's trendline in place of a chemistry fit (xlsx-chart.ts excelFitKind).
+ */
+export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => string = (f) => f?.kind ?? ''): boolean {
   // a chart of levels goes to Excel as bars of the same cells (xlsx-chart.ts): Excel draws no
   // Sankey chart or decomposition tree, and can't drill into a treemap
   const kindOf = (k: ChartKind) => (k === 'bar' || hasLevels(k) ? 'column' : k);
   if (kindOf(a.kind) !== kindOf(b.kind) || a.series.length !== b.series.length) return false;
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
-  return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && !!s.fit === !!b.series[i].fit && (s.fit?.kind ?? '') === (b.series[i].fit?.kind ?? ''));
+  return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && fitOf(s.fit) === fitOf(b.series[i].fit));
 }
 
 /** A reference to a block of cells on a sheet, as a chart keeps it ("=Sheet1!$B$2:$B$9"). */

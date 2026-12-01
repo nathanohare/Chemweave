@@ -281,6 +281,33 @@ describe('charts in Excel files', () => {
     expect(sameChartData(fromExcel, c)).toBe(true);
   });
 
+  it('brings back chemistry fits Excel has no trendline for, or another trendline for (coordinators #395)', async () => {
+    for (const kind of ['order1', 'order2', 'hammett', 'arrhenius', 'eyring'] as const) {
+      const wb = kinetics();
+      const s = wb.sheet;
+      const c = chartFromRange(s, r(0, 0, 8, 2), 'scatter');
+      c.series[0].fit = { kind };
+      wb.edit('chart', () => s.setCharts([c]));
+      const back = (await readXlsx(await writeXlsx(wb, pictures))).book.sheet;
+      expect(back.charts).toHaveLength(1);
+      expect(back.charts[0].series[0].fit?.kind).toBe(kind);
+    }
+  });
+
+  it('reads Excel\'s trendline when it was changed there from what a chemistry fit was given', async () => {
+    const wb = kinetics();
+    const s = wb.sheet;
+    const c = chartFromRange(s, r(0, 0, 8, 2), 'scatter');
+    c.series[0].fit = { kind: 'order1' };
+    wb.edit('chart', () => s.setCharts([c]));
+    const bytes = await writeXlsx(wb, pictures);
+    const f = unzipSync(bytes);
+    // (in Excel: the exponential trendline made a linear one)
+    f['xl/charts/chart1.xml'] = new TextEncoder().encode(strFromU8(f['xl/charts/chart1.xml']).replace('<c:trendlineType val="exp"/>', '<c:trendlineType val="linear"/>'));
+    const back = (await readXlsx(zipSync(f))).book.sheet;
+    expect(back.charts[0].series[0].fit?.kind).toBe('linear');
+  });
+
   it('reads a column chart as Excel writes one (theme colours, stacked, bar direction)', () => {
     const xmlText = `<?xml version="1.0"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
       <c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/>
