@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { rGroupsOf, substituted, rowNumbers, rGroupCells } from '../src/chem/rgroup';
+import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels } from '../src/chem/rgroup';
 import { formulaFromJson } from '../src/chem/formula';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -64,5 +64,20 @@ describe('R-group tables', () => {
     expect(cells[1].map((c) => c.runs.map((r) => r.text).join(''))).toEqual(['2a', 'Me', 'C7H8', '92.14', '']);
     expect(cells[1][0].runs[0].bold).toBe(true);
     expect(cells[2][2].runs[0].text).toBe('?');
+  });
+});
+
+describe('rowsForLabels: compounds are reused only for the same R groups by name', () => {
+  const rows = [{ number: '2a', values: ['Me', 'Cl'] }, { values: ['Et', 'Br'] }];
+  it('keeps the rows for the same labels and puts each row\'s groups in the new label order', () => {
+    expect(rowsForLabels(rows, ['R1', 'R2'], ['R1', 'R2'])).toEqual(rows);
+    expect(rowsForLabels(rows, ['R1', 'R2'], ['R2', 'R1'])).toEqual([{ number: '2a', values: ['Cl', 'Me'] }, { values: ['Br', 'Et'] }]);
+  });
+  it('gives nothing back for R groups with other names, even when there are as many', () => {
+    expect(rowsForLabels(rows, ['R1', 'R2'], ['R1', 'R3'])).toEqual([]);
+    expect(rowsForLabels(rows, ['R1', 'R2'], ['X', 'Ar'])).toEqual([]);
+    expect(rowsForLabels(rows, ['R1', 'R2'], ['R1', 'R2', 'R3'])).toEqual([]);
+    expect(rowsForLabels(rows, ['R1', 'R2'], ['R1'])).toEqual([]);
+    expect(rowsForLabels(rows, undefined, ['R1', 'R2'])).toEqual([]);
   });
 });

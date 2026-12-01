@@ -33,6 +33,8 @@ export interface Field {
   colors?: { when: string; items: { name: string; value: string; label: string }[] };
   /** When another field is changed by the person, this field may change with it: gets all the values and the changed field's name, returns this field's new value (or undefined to leave it). The person can still type over it. */
   follow?: (values: Record<string, string>, changed: string) => string | undefined;
+  /** Whether the field is switched off (dimmed and not typed into) given the values now, checked when the window opens and as any field is changed; its value still comes back. */
+  disabledWhen?: (values: Record<string, string>) => boolean;
   /** A text box's Insert drop-down: picking an item types its `text` at the caret (Insert Page Number and the like). */
   inserts?: { label: string; items: { text: string; label: string }[] };
 }
@@ -293,6 +295,24 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
       };
       form.addEventListener('change', follow);
     }
+    // fields switched off by another's value (their own values still come back)
+    const gated = fields.filter((f) => f.disabledWhen);
+    if (gated.length) {
+      const gate = () => {
+        const now = values();
+        for (const f of gated) {
+          const off = f.disabledWhen!(now);
+          for (const name of [f.name, f.beside?.name]) {
+            const el = name ? inputs.get(name) : undefined;
+            if (el) el.disabled = off;
+          }
+          inputs.get(f.name)?.closest('.ask-row')?.classList.toggle('ask-off', off);
+        }
+      };
+      gate();
+      form.addEventListener('input', gate);
+      form.addEventListener('change', gate);
+    }
     if (opts.onInput) {
       const live = () => opts.onInput!(values());
       form.addEventListener('input', live);
@@ -344,7 +364,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
       form.addEventListener('focusin', (e) => { focused = fieldOf(e.target); moved(); });
       form.addEventListener('focusout', (e) => { if (!fieldOf(e.relatedTarget)) { focused = undefined; moved(); } });
     }
-    const first = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=color]), textarea');
+    const first = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=color], :disabled), textarea:not(:disabled)');
     first?.focus();
     first?.select();
   });

@@ -8,6 +8,10 @@ import { rGroupsOf } from './rgroup';
 import { isElementList } from './labels';
 import { elementNumber } from './elements';
 import { ruleHydrogens } from './hydrogen-count';
+import { structureBox } from '../editor/attached';
+import type { Measure } from '../editor/arrange';
+import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
+import { makePin, shapeAxis } from './pins';
 
 /** A variable part of a generic structure, and what it can be. */
 export type GenericSite =
@@ -123,6 +127,31 @@ export function splitChoices(text: string): string[] {
   return text.split(',').map((s) => s.trim()).filter((s) => s);
 }
 
+/**
+ * The bond length a structure is drawn at: the median of its bonds' lengths, which is the style's
+ * unless the structure was scaled by hand or came from a drawing with longer or shorter bonds
+ * (a bond stretched by hand counts for little). The style's when it has no bonds to go by.
+ */
+export function ownBondLength(doc: Doc, atomIds: Iterable<number>): number {
+  const ids = new Set(atomIds);
+  const lens: number[] = [];
+  const seen = new Set<number>();
+  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
+    if (seen.has(bid)) continue;
+    seen.add(bid);
+    const b = doc.bonds.get(bid)!;
+    const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
+    // (a hapto bond to a multicentre point isn't a bond length, and a conformer's bonds are foreshortened)
+    if (!p || !q || p.multi || q.multi || !ids.has(b.a1) || !ids.has(b.a2) || p.xyz || q.xyz) continue;
+    const d = Math.hypot(p.x - q.x, p.y - q.y);
+    if (d > 1e-6) lens.push(d);
+  }
+  if (!lens.length) return doc.style.bondLength || 14.4;
+  lens.sort((x, y) => x - y);
+  const m = lens.length >> 1;
+  return lens.length % 2 ? lens[m] : (lens[m - 1] + lens[m]) / 2;
+}
+
 const rot = (x: number, y: number, t: number) => ({ x: x * Math.cos(t) - y * Math.sin(t), y: x * Math.sin(t) + y * Math.cos(t) });
 
 /** An element typed for a site (Cl, D, T) as the atom it makes: element number and isotope. */
@@ -161,7 +190,7 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       const { a1, a2, order: o, display, ...rest } = b;
       tmp.addBond(a1, a2, o, display, rest);
     }
-    const L = src.style.bondLength || 14.4;
+    const L = ownBondLength(src, ids);
     // typed as an atom label is read (Cl, Me, Ac, Ts…), as the R-Group Table reads it: Ac is acetyl, not actinium
     const relabel = (id: number, t: string) => tmp.updateAtom(id, { z: 6, isotope: 0, label: t, cdxInner: undefined });
     const points = new Set<number>();
@@ -197,14 +226,38 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
           walk.push(o);
         }
       }
+      // A metal bonded to the middle of a ring (a hapto bond, as in ferrocene) goes with that ring:
+      // the ring's multicentre points (not variable attachments), what they are bonded to, and
+      // what hangs on that, are all fixed when the ring is.
+      const hapto = (c: number) => { const a = tmp.atoms.get(c); return !!a?.multi && !a.variable; };
+      const fixAround = (): void => {
+        const todo = [...fixed];
+        while (todo.length) {
+          const at = todo.pop()!;
+          const near: number[] = [...(tmp.centresOf.get(at) ?? [])].filter((c) => hapto(c) && !fixed.has(c));
+          for (const bid of tmp.adj.get(at) ?? []) { const bb = tmp.bonds.get(bid)!; near.push(bb.a1 === at ? bb.a2 : bb.a1); }
+          if (hapto(at)) near.push(...tmp.atoms.get(at)!.multi!);
+          for (const o of near) {
+            if (o === s.point || o === s.sub || fixed.has(o) || !tmp.atoms.has(o)) continue;
+            fixed.add(o);
+            todo.push(o);
+          }
+        }
+      };
+      fixAround();
+      // The group's side also takes the multicentre points all of whose atoms it holds (a hapto-bonded
+      // ring on the group), the metal bonded to them and everything on that (the metal's other ring).
       const side = new Set<number>([s.sub]);
       const stack = [s.sub];
       while (stack.length) {
         const at = stack.pop()!;
-        for (const bid of tmp.adj.get(at) ?? []) {
-          const bb = tmp.bonds.get(bid)!;
-          const o = bb.a1 === at ? bb.a2 : bb.a1;
-          if (o === s.point || side.has(o) || fixed.has(o)) continue;
+        const near: number[] = [];
+        for (const bid of tmp.adj.get(at) ?? []) { const bb = tmp.bonds.get(bid)!; near.push(bb.a1 === at ? bb.a2 : bb.a1); }
+        for (const c of tmp.centresOf.get(at) ?? []) if (hapto(c) && tmp.atoms.get(c)!.multi!.every((m) => side.has(m) || !tmp.atoms.has(m))) near.push(c);
+        // a point reached from its metal brings its atoms
+        if (hapto(at)) near.push(...tmp.atoms.get(at)!.multi!);
+        for (const o of near) {
+          if (o === s.point || side.has(o) || fixed.has(o) || !tmp.atoms.has(o)) continue;
           side.add(o);
           stack.push(o);
         }
@@ -272,9 +325,10 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
  * Draw a variant into `doc` moved by (dx, dy), with new ids. Returns the new atoms' ids. Call
  * inside an edit, so all the copies are one undo step. A copy is a structure of its own: it
  * isn't in the source's group and doesn't share its alt text, map numbers or atom numbers.
+ * `ids`, when given, is filled with each variant atom's id and the id of its copy.
  */
-export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number): number[] {
-  const map = new Map<number, number>();
+export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<number, number> = new Map()): number[] {
+  const map = ids;
   const atoms = [...v.atoms.values()].sort((p, q) => Number(!!p.multi) - Number(!!q.multi));
   for (const a of atoms) {
     const { id, x, y, z, ...rest } = a;
@@ -291,6 +345,60 @@ export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number): number[] 
     if (map.has(a1) && map.has(a2)) doc.addBond(map.get(a1)!, map.get(a2)!, order, display, extra);
   }
   return [...map.values()];
+}
+
+/**
+ * Draw the variants side by side in a grid, `where.right` plus four bond lengths to the right and
+ * level with `where.top`, each copy's place worked out from its box with its atom labels (a long
+ * CO2tBu or TBDPS takes the room it needs, so neighbours don't run into it). Call inside an edit:
+ * all the copies are one undo step. Each copy is drawn where its variant was first, measured
+ * there (`measure` is called after the drawing, so it knows the new atoms), then moved into
+ * place. What belongs to the source structure `srcAtoms` comes with each copy, stuck to the
+ * copy's own atoms: its chiral flag (drawn again below the copy) and the circled charges, lone
+ * pairs, radical dots and orbitals stuck to its atoms, and ring fills. Text tied to the source
+ * is left behind: it names that structure (its formula, its number). Returns each copy's atom
+ * ids, in the order of `variants`.
+ */
+export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: readonly Doc[], where: { right: number; top: number }, measure: () => Measure, flagWidth?: (text: string, size: number) => number): number[][] {
+  const src = new Set([...srcAtoms].filter((id) => doc.atoms.has(id)));
+  const L = ownBondLength(doc, src);
+  const flag = structureFlag(doc, src);
+  // what is stuck to the source, taken before the copies add their own
+  const stuck = [...doc.shapes.values()].filter((s) => s !== flag && !isChiralFlag(s) && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => src.has(a)) || (s.pin.on === 'atom' && src.has(s.pin.ref[0])) : !!s.ring?.length && s.ring.every((a) => src.has(a))));
+  const maps = variants.map(() => new Map<number, number>());
+  const made = variants.map((v, k) => copyVariant(doc, v, 0, 0, maps[k]));
+  const m = measure();
+  const boxes = made.map((atoms) => structureBox(doc, new Set(atoms), m)!);
+  const w = Math.max(...boxes.map((b) => b.x2 - b.x1)), h = Math.max(...boxes.map((b) => b.y2 - b.y1));
+  const places = gridPlaces(made.length, w, h + L * 1.5, L * 2.5);
+  made.forEach((atoms, k) => {
+    const b = boxes[k];
+    const dx = where.right + L * 4 + places[k].x + (w - (b.x2 - b.x1)) / 2 - b.x1, dy = where.top + places[k].y + (h - (b.y2 - b.y1)) / 2 - b.y1;
+    doc.moveAtoms(atoms, dx, dy);
+    const ids = maps[k];
+    for (const s of stuck) {
+      const { id: _id, ...rest } = structuredClone(s);
+      if (rest.pin) {
+        const ref = rest.pin.ref.map((a) => ids.get(a));
+        // a lone pair or charge whose atom is in the copy keeps its place against it, even when the atoms that gave it a direction aren't there
+        if (ref[0] === undefined || (rest.pin.on !== 'atom' && ref.some((a) => a === undefined))) continue;
+        const was = { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy };
+        // (when only the atoms that turned it are missing, it is stuck again to its atom in the
+        // copy, at the same place, so it still follows that atom)
+        rest.pin = ref.every((a) => a !== undefined) ? { ...rest.pin, ref: ref as number[], was } : makePin(doc, 'atom', [ref[0]], was, shapeAxis(s)) ?? undefined;
+      } else if (rest.ring) {
+        const ring = rest.ring.map((a) => ids.get(a));
+        if (ring.some((a) => a === undefined)) continue;
+        rest.ring = ring as number[];
+        if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+      }
+      // (the copy's group is its own: not the source's)
+      for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'stack'] as const) delete (rest as Record<string, unknown>)[f];
+      doc.addShape({ ...rest, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+    }
+    if (flag && flag.symbol) addChiralFlag(doc, atoms, flag.symbol as ChiralFlag, flagWidth);
+  });
+  return made;
 }
 
 /** The choices typed for an element list that aren't elements (Me in [Cl, Me]). */

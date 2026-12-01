@@ -71,6 +71,11 @@ export interface MBond {
   order: number;
   /** An aromatic bond: its second line is dashed. */
   aromatic: boolean;
+  /**
+   * Drawn as an aromatic (1.5) bond, dashed or in a ring with a circle (a circle ring's bonds are
+   * order 1 here, drawn as single lines): no whole count of pairs, so no π bond made or broken.
+   */
+  delocal?: boolean;
   display: BondDisplay;
   dpos: DoublePos;
   z: number;
@@ -319,6 +324,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
     key: String(b.id), id: b.id, b: String(b.a1), e: String(b.a2),
     order: b.order === 1.5 && b.circle ? 1 : order,
     aromatic: b.order === 1.5 && !b.circle,
+    ...(b.order === 1.5 ? { delocal: true } : {}),
     display: b.display, dpos: b.dpos, z: bondLayer(b), color: hexRgb(b.color),
     // (a bold triple bond is drawn at the bold width too: its lines share one width here)
     w: b.display === 'bold' && (order === 1 || order === 3) ? bondWidths(st, b).boldWidth : st.lineWidth * k, s: k, rungs,
