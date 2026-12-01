@@ -162,6 +162,8 @@ export const TAG = {
   picPrint: 'CHEMILLUSTRATOR_PIC_PRINT',
   /** On a slide: its own Footer switch (Header & Footer > Apply) while the master has no footer text, so no footer placeholder can say it. */
   slideFooter: 'CHEMILLUSTRATOR_SLIDE_FOOTER',
+  /** A slide's own footer text when it isn't showing (its footer turned off on that slide), to come back when turned on. */
+  slideFooterText: 'CHEMILLUSTRATOR_SLIDE_FOOTER_TEXT',
 };
 
 /** The names PowerPoint (and this program) give shapes on their own: "Picture 3", "TextBox 12" (not read as names given by hand). */
@@ -1285,7 +1287,7 @@ class Writer {
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
     const linksTag = slideLinks(doc);
-    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...part });
+    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...part });
     const bg = s.background ? await this.background(path, s.background) : '';
     return `${HEAD}<p:sld ${XMLNS}${s.hideGraphics ? ' showMasterSp="0"' : ''}${s.hidden ? ' show="0"' : ''}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
       `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0])}` +
@@ -2634,13 +2636,19 @@ export function withCanvasesSplit(deck: DeckData): DeckData {
   if (settings?.show && (settings.show.from !== undefined || settings.show.to !== undefined)) {
     const sh = settings.show;
     const last = split.length;
-    const from = sh.from !== undefined ? starts[Math.min(last, Math.max(1, sh.from)) - 1] + 1 : undefined;
-    const to = sh.to !== undefined ? (() => { const k = Math.min(last, Math.max(1, sh.to)) - 1; return starts[k] + split[k].length; })() : undefined;
+    // (a number past the last slide stays as far past the file's last; one that isn't a slide's stays as it is)
+    const at = (v: number, end: boolean) => (!Number.isInteger(v) || v < 1 ? v : v > last ? n + (v - last) : end ? starts[v - 1] + split[v - 1].length : starts[v - 1] + 1);
+    const from = sh.from !== undefined ? at(sh.from, false) : undefined;
+    const to = sh.to !== undefined ? at(sh.to, true) : undefined;
     out = { ...out, show: { ...sh, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) } };
   }
   if (settings?.customShows?.length) {
     // (each slide a canvas slide became needs an id for a custom show to name it: past every id there is)
-    let next = Math.max(0, ...split.flat().map((x) => x.id ?? 0)) + 1;
+    // (and past every id a custom show names, though its slide is gone)
+    let next = 0;
+    for (const x of split) for (const y of x) next = Math.max(next, y.id ?? 0);
+    for (const c of settings.customShows) for (const id of c.slides) if (Number.isFinite(id)) next = Math.max(next, id);
+    next++;
     for (const x of split) if (x.length > 1) for (const y of x) if (y.id === undefined) y.id = next++;
     const byId = new Map<number, number>();
     deck.slides.forEach((s, i) => { if (s.id !== undefined) byId.set(s.id, i); });

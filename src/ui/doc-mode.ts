@@ -3691,10 +3691,12 @@ export class DocumentMode {
       if (!box.hf) box.recorded = false;
     };
     const there = (ed: DocFile['ed']): number | undefined => objectOffsets(ed.t.runs).get(id);
+    // (true only when it is gone: a document that refuses changes keeps it)
     // in the box being typed in (a table cell, a text box, a note or a header)
     if (f.box) {
-      const at = there(f.box.ed);
-      if (at !== undefined) { del(f.box, at); return true; }
+      const b = f.box;
+      const at = there(b.ed);
+      if (at !== undefined) { del(b, at); return there(b.ed) === undefined; }
     }
     // in the text
     const at = there(f.ed);
@@ -3702,7 +3704,7 @@ export class DocumentMode {
       this.stopBox();
       f.ed.select(at, at + 1);
       f.ed.replaceSelection([], undefined, label);
-      return true;
+      return there(f.ed) === undefined;
     }
     // in a table cell, a text box or a note: typed into, then taken out of its text
     const cell = cellHolding(f.t, id);
@@ -3712,9 +3714,10 @@ export class DocumentMode {
     else return false;
     const box = f.box;
     const inside = box ? there(box.ed) : undefined;
-    if (!box || inside === undefined) return false;
+    // (a box opened for it that doesn't hold it after all is closed again)
+    if (!box || inside === undefined) { if (box) this.stopBox(); return false; }
     del(box, inside);
-    return true;
+    return there(box.ed) === undefined;
   }
 
   /** A chart's data and settings (double-click it), in the chart pane beside the page; it keeps the size it is shown at. */

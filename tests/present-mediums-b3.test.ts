@@ -72,6 +72,16 @@ describe('a deck with two masters (coordinators #234)', () => {
     expect(fills(got.slides[1]).join(' ')).toContain('2e7d32');
     expect(fills(got.slides[1]).join(' ')).not.toContain('e87722');
   });
+
+  it('shows the second master\'s own background on its slides', () => {
+    const bytes = powerPointDeck([{ tree: '' }, { tree: '', master: 2 }]);
+    const z = unzipSync(bytes);
+    const m2 = 'ppt/slideMasters/slideMaster2.xml';
+    z[m2] = strToU8(strFromU8(z[m2]).replace('<a:srgbClr val="FFFFFF"/>', '<a:srgbClr val="C00000"/>'));
+    const got = readPptx(zipSync(z));
+    expect(JSON.stringify(got.slides[0].background ?? null).toLowerCase()).not.toContain('c00000');
+    expect(JSON.stringify(got.slides[1].background ?? null).toLowerCase()).toContain('#c00000');
+  });
 });
 
 describe('a slide\'s own color map (coordinators #234)', () => {
@@ -98,6 +108,28 @@ describe('each slide\'s own footer text (coordinators #234)', () => {
     expect(got.slides[1].hf?.footerText).toBe('Draft');
     expect(footerText(got.master, got.slides[1].hf)).toBe('Draft');
     expect(showsFooter(got.master, got.slides[1].layout, got.slides[1].hf)).toBe(true);
+  });
+
+  it('takes the text most slides show for the master, and shows nothing for a slide whose footer is left empty', () => {
+    const got = readPptx(powerPointDeck([{ tree: footer(3, 'Draft') }, { tree: footer(3, 'Example Lab') }, { tree: footer(3, 'Example Lab') }, { tree: footer(3, '') }]));
+    expect(got.master.footer).toBe('Example Lab');
+    expect(footerText(got.master, got.slides[0].hf)).toBe('Draft');
+    expect(got.slides[1].hf?.footerText).toBeUndefined();
+    expect(showsFooter(got.master, got.slides[3].layout, got.slides[3].hf)).toBe(false);
+  });
+
+  it('keeps a slide\'s own footer text through a save while its footer is turned off', async () => {
+    const host = new Doc();
+    const d = Deck.blank(host);
+    d.attach();
+    d.addSlide('blank');
+    d.setHeaderFooter({ ...d.master, footer: 'Example Lab' }, { number: false, footer: true, date: false });
+    d.setHeaderFooter({ ...d.master, footer: 'Draft' }, { number: false, footer: false, date: false }, [1]);
+    expect(showsFooter(d.master, d.slides[1].layout, d.slides[1].hf)).toBe(false);
+    const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, hf: s.hf })) }, opts);
+    const back = readPptx(bytes);
+    expect(showsFooter(back.master, back.slides[1].layout, back.slides[1].hf)).toBe(false);
+    expect(back.slides[1].hf?.footerText).toBe('Draft');
   });
 
   it('Header & Footer > Apply puts typed footer text on the picked slide alone, as one undo step', () => {
@@ -185,6 +217,9 @@ describe('canvas slides saved as a slide for each keyframe (coordinators #232)',
     expect(list.match(/<p:sld /g)).toHaveLength(3 + 1 + 3 + 1);
     const back = readPptx(bytes);
     expect(back.settings?.customShows?.[0].slides).toEqual([1, 2, 1, 0]);
+    // the canvas twice running: twice still
+    const twice = await writePptx(data(d, { customShows: [{ id: 0, name: 'Twice', slides: [canvas, canvas, a] }] }), opts);
+    expect(readPptx(twice).settings?.customShows?.[0].slides).toEqual([1, 1, 0]);
   });
 
   it('numbers the comments of every keyframe slide afresh when they are joined again', async () => {

@@ -479,13 +479,15 @@ class Reader {
     let show = readShowPr(props ? this.r.xml(props)?.documentElement ?? null : null);
     // (From/To count the file's slides: a canvas's keyframe slides are one slide here; coordinators #232)
     if (show && joined.joined && (show.from !== undefined || show.to !== undefined)) {
-      const last = slidePaths.length;
-      const at = (v: number) => place(Math.min(last, Math.max(1, v)) - 1) + 1;
+      const last = slidePaths.length, count = slides.length;
+      // (past the last slide: as far past the deck's last)
+      const at = (v: number) => (!Number.isFinite(v) || v < 1 ? v : v > last ? count + (v - last) : place(v - 1) + 1);
       show = { ...show, ...(show.from !== undefined ? { from: at(show.from) } : {}), ...(show.to !== undefined ? { to: at(show.to) } : {}) };
     }
-    // (a canvas's keyframe slides, one after another, are its one slide; a slide the show plays twice stays twice)
+    // (a canvas's keyframe slides, each straight after the one before, are its one slide; a slide
+    // or canvas the show plays twice, even twice running, stays twice)
     const customShows = readCustShows(root, (rid) => { const t = rels.get(rid)?.target; return t ? slidePaths.indexOf(t) : -1; }, (el) => rAttr(el, 'id'))
-      .map((c) => ({ ...c, slides: c.slides.filter((x, k, all) => !(k > 0 && x !== all[k - 1] && place(x) === place(all[k - 1]))).map(place) }));
+      .map((c) => ({ ...c, slides: c.slides.filter((x, k, all) => !(k > 0 && x === all[k - 1] + 1 && place(x) === place(all[k - 1]))).map(place) }));
     const vp = this.r.relOfType(main, REL.viewProps);
     let view = readViewProps(vp ? this.r.xml(vp)?.documentElement : null);
     // PowerPoint 2013 and later keep the guides in presentation.xml (moved there, they are only there)
@@ -632,16 +634,21 @@ class Reader {
     const bg = this.background(this.master);
     if (bg && !isPlain(bg)) m.fill = bg;
     // numbers, footer and date: as the slides show them
-    let numbers = false, footer = '', date: Element | null = null;
+    let numbers = false, date: Element | null = null;
+    // (the master's footer: the text most slides show, the first of those that tie; each slide
+    // with other text keeps its own, and an empty footer is no slide's text to share)
+    const texts = new Map<string, number>();
     for (const p of slidePaths) {
       const s = this.part(p);
       for (const sp of kids(s?.tree, 'sp')) {
         const ph = phOf(sp);
         if (ph?.type === 'sldNum') numbers = true;
-        if (ph?.type === 'ftr' && !footer) footer = this.plain(sp);
+        if (ph?.type === 'ftr') { const t = this.plain(sp); if (t.trim()) texts.set(t, (texts.get(t) ?? 0) + 1); }
         if (ph?.type === 'dt' && !date) date = sp;
       }
     }
+    let footer = '', most = 0;
+    for (const [t, n] of texts) if (n > most) { footer = t; most = n; }
     m.slideNumbers = numbers;
     m.footer = footer;
     if (date) {
@@ -1083,8 +1090,10 @@ class Reader {
     // the background PowerPoint shows (the slide's, else its layout's, else the master's): the slide's own when ours would differ
     // (its theme colors through the slide's color map, as the rest of the slide: clrMapOvr; coordinators #234)
     // (a master's background shown through a slide's or layout's own map is the slide's own: a dark variant)
+    // (and a second master's background is the slide's own: the deck's master is the first's)
     const ovr = !!(this.overrideOf(s) || (layout && this.overrideOf(layout)));
-    const masterPart = ovr && layout ? this.part(this.r.relOfType(layout.path, REL.slideMaster)) : null;
+    const mp = layout ? this.r.relOfType(layout.path, REL.slideMaster) : null;
+    const masterPart = (ovr || (mp && mp !== this.master.path)) ? this.part(mp) : null;
     const shown = this.withMap(this.slideMap(s, layout), () => this.background(s) ?? (layout ? this.background(layout) : null) ?? (masterPart ? this.background(masterPart) : null)) ?? slideBackground(this.masterOut, lay);
     const background = sameBackground(shown, slideBackground(this.masterOut, lay)) ? undefined : shown;
     const hideGraphics = /^(0|false)$/.test(root.getAttribute('showMasterSp') ?? '');
@@ -1104,8 +1113,10 @@ class Reader {
     // a footer with text of its own (PowerPoint keeps each slide's footer text; coordinators #234)
     const ftr = kids(s.tree, 'sp').find((sp) => phOf(sp)?.type === 'ftr');
     const ftrText = ftr ? this.plain(ftr) : null;
-    // (whether it shows is settled above: it is on the slide)
-    if (ftrText !== null && ftrText.trim() && ftrText !== m.footer) own.footerText = ftrText;
+    // (whether it shows is settled above: it is on the slide; one left empty shows nothing, as in
+    // PowerPoint. A slide saved here with its own text not showing keeps that text in a tag)
+    if (ftrText !== null && ftrText.trim() !== m.footer.trim()) own.footerText = ftrText.trim() ? ftrText : '';
+    else if (ftrText === null && typeof tags[TAG.slideFooterText] === 'string') own.footerText = tags[TAG.slideFooterText];
     const hf = Object.keys(own).length ? own : undefined;
     // a canvas slide saved here
     const canvas = readCanvasTag(tags[TAG.canvas]);
@@ -1463,6 +1474,17 @@ class Reader {
       made.forEach((e, i) => {
         const a = at[i];
         if (a) boxes[i] = { x1: a.x, y1: a.y - e.h / 2, x2: a.x + e.w, y2: a.y + e.h / 2 };
+      });
+    }
+    // (several in a turned box: their places turned with it about its middle, each turned as it is)
+    const rot = turn(frame).rot;
+    if (rot && made.length > 1 && !(words.length && made.every((e) => e.m.closest('p')?.parentElement?.localName === 'txBody'))) {
+      const a = rot * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+      boxes.forEach((b, i) => {
+        const bx = (b.x1 + b.x2) / 2 - cx, by = (b.y1 + b.y2) / 2 - cy;
+        const nx = cx + bx * cos - by * sin, ny = cy + bx * sin + by * cos;
+        const hw = (b.x2 - b.x1) / 2, hh = (b.y2 - b.y1) / 2;
+        boxes[i] = { x1: nx - hw, y1: ny - hh, x2: nx + hw, y2: ny + hh };
       });
     }
     made.forEach((e, i) => {
