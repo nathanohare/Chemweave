@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { captionRuns, fieldTexts, newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
 import { parseTextTag, runsFromChemDraw, textSum } from '../src/text/chemdraw-text';
 import { grouped, groupOf, restackedGroup, stackOrder } from '../src/document/arrange';
-import { findIssues } from '../src/text/chemtext';
+import { findIssues, typingFormats } from '../src/text/chemtext';
 import { mathText } from '../src/document/math';
 import { DocLayouter } from '../src/document/doc-layout';
 import { documentMeasure } from '../src/text/font-measure';
@@ -278,5 +278,32 @@ describe('pasting a reference from another document', () => {
     // from this same document, it still points at its number
     const same = pastedObjects(here, own, true);
     expect((same.objects[same.ids.get(7)!] as { target: number }).target).toBe(1);
+  });
+});
+
+describe('a hyphen after a formula', () => {
+  const base = () => ({ pos: 'base' as const, italic: false });
+  it('is a charge only at the end of the word, by the IUPAC rule of two digits', () => {
+    // (IUPAC Red Book 2005, IR-4.4.2.2: the charge's number before its sign, the count before that)
+    const b12 = findIssues('The B12H122- ion.', base)[0];
+    expect(b12.fixed).toBe('B₁₂H₁₂²⁻');
+    const cr = findIssues('Cr2O72- here', base)[0];
+    expect(cr.fixed).toBe('Cr₂O₇²⁻');
+  });
+  it('is no charge when the name goes on after it (C6H12-based, C6H12-1,2-diol, C6H14-hexane)', () => {
+    for (const [word, fixed] of [['C6H12-based', 'C₆H₁₂'], ['C6H12-1,2-diol', 'C₆H₁₂'], ['C6H14-hexane', 'C₆H₁₄']] as const) {
+      const text = `The ${word} here.`;
+      const [issue] = findIssues(text, base);
+      expect(issue.fixed, word).toBe(fixed);
+      expect(issue.edits.every((e) => e.pos === 'sub'), word).toBe(true);
+      expect(issue.end - issue.start, word).toBe(fixed.length);
+    }
+  });
+  it('is raised as it is typed, when the word ends after it', () => {
+    const typed = 'Cr2O72- ';
+    // (the digits went down as the hyphen was typed)
+    const look = (i: number) => ({ pos: /\d/.test(typed[i]) ? ('sub' as const) : ('base' as const), italic: false });
+    const edits = typingFormats(typed, 7, look);
+    expect(edits.filter((e) => e.pos === 'sup').map((e) => [e.start, e.end])).toEqual([[5, 6], [6, 7]]);
   });
 });

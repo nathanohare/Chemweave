@@ -4,6 +4,7 @@
 
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
+import { chargeDigitEdits, chargeNote } from './charge-digits';
 
 const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
@@ -136,6 +137,20 @@ export function isFormula(word: string): boolean {
   return formulaMatches(word).some((m) => m.start === 0 && m.end === word.length);
 }
 
+/**
+ * Where an ion's charge is when a formula match is followed by a sign: the places of its digit
+ * and of the sign (text/charge-digits.ts reads it, by the IUPAC rule: a sign no letter or digit
+ * follows). Empty when there is none (C6H12-based, C6H12-1,2-diol, Fe2(SO4)3 with no sign).
+ */
+function chargeAfter(text: string, m: Found): Set<number> {
+  const sign = text[m.end];
+  if (!sign || !/[+\-−]/.test(sign)) return new Set();
+  const saved = chargeNote.text;
+  const edits = chargeDigitEdits(text.slice(m.start, m.end + 2), () => false, 0, m.end - m.start + 1);
+  chargeNote.text = saved;
+  return new Set(edits.map((e) => e.start + m.start));
+}
+
 /** Positions of the digits of the formulas in a text (only the one ending at `end`, when given). */
 export function formulaDigits(text: string, end?: number, leave?: ReadonlySet<string>): number[] {
   const out: number[] = [];
@@ -227,15 +242,19 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
     add('solvent', m.index!, m.index! + m[0].length, `${m[1]}-d${subDigits(m[2])}`, edits);
   }
   for (const m of formulaMatches(text, leave)) {
+    // an ion's charge written after its formula (SO42−, Cr2O72-, B12H122-): the charge's digit and sign are raised, the digits before it are the count (the IUPAC rule of charge-digits.ts); a hyphen a name goes on after (C6H12-based) is no charge
+    const charge = chargeAfter(text, m);
     const todo: FixEdit[] = [];
-    // an anion's charge written after its formula (SO42−, PO43-, CO32-): the last digit and the minus are the charge, raised; the digit before it is the subscript
-    const charged = /[-−]/.test(text[m.end] ?? '') && /[A-Za-z)\]]\d[2-4]$/.test(m.text);
-    const body = charged ? m.end - 1 : m.end;
-    for (let i = m.start; i < body; i++) if (/\d/.test(text[i]) && look(i).pos !== 'sub') todo.push({ start: i, end: i + 1, pos: 'sub' });
-    if (charged) for (let i = body; i <= m.end; i++) if (look(i).pos !== 'sup') todo.push({ start: i, end: i + 1, pos: 'sup' });
+    let fixed = '';
+    for (let i = m.start; i < m.end; i++) {
+      const c = text[i];
+      if (/\d/.test(c) && !charge.has(i)) { fixed += SUB_DIGITS[Number(c)]; if (look(i).pos !== 'sub') todo.push({ start: i, end: i + 1, pos: 'sub' }); }
+      else if (charge.has(i)) { fixed += SUP_DIGITS[Number(c)]; if (look(i).pos !== 'sup') todo.push({ start: i, end: i + 1, pos: 'sup' }); }
+      else fixed += c;
+    }
+    if (charge.has(m.end)) { fixed += text[m.end] === '+' ? '⁺' : '⁻'; if (look(m.end).pos !== 'sup') todo.push({ start: m.end, end: m.end + 1, pos: 'sup' }); }
     if (!todo.length) continue;
-    const fixed = charged ? `${subDigits(m.text.slice(0, -1))}${supDigits(m.text.slice(-1))}⁻` : subDigits(m.text);
-    add(SOLVENT_FORMULAS.includes(m.text) ? 'solvent' : 'formula', m.start, charged ? m.end + 1 : m.end, fixed, todo);
+    add(SOLVENT_FORMULAS.includes(m.text) ? 'solvent' : 'formula', m.start, charge.has(m.end) ? m.end + 1 : m.end, fixed, todo);
   }
   for (const m of text.matchAll(NUCLEUS)) {
     const todo: FixEdit[] = [];
@@ -283,6 +302,12 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
   }
   for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
+  // an ion's charge after a formula of this word (Cr2O72- then a space): raised, as the check reads it
+  for (const m of formulaMatches(upto, leave)) {
+    if (m.start < wordStart || m.end + 1 !== end) continue;
+    const charge = chargeAfter(upto, m);
+    for (const i of charge) if (look(i).pos !== 'sup') out.push({ start: i, end: i + 1, pos: 'sup' });
+  }
   // a nucleus in this word ("13C{1H}"), or just before an "NMR" typed now ("1H NMR")
   for (const m of text.slice(0, end + 1).matchAll(NUCLEUS)) {
     const nucEnd = m.index! + m[0].length;
