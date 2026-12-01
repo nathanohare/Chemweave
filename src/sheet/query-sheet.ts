@@ -15,7 +15,9 @@ import { tableNameFor, type QTable, type Query } from './query';
 
 /** How a loaded date column shows (ISO dates read the same everywhere). */
 export const DATE_FORMAT = 'yyyy-mm-dd';
+export const DATETIME_FORMAT = 'yyyy-mm-dd hh:mm:ss';
 const PERCENT_FORMAT = '0.00%';
+const FORMAT_OF = { date: DATE_FORMAT, datetime: DATETIME_FORMAT, percent: PERCENT_FORMAT } as const;
 
 /** The table a query loads into, and its sheet. */
 export function queryTable(wb: Workbook, q: Query): { sheet: Sheet; table: TableDef } | null {
@@ -109,7 +111,7 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
  * a new table with its top left cell at `at`. Returns the table, the query's columns (for the
  * query's `loaded`), and how many values were errors (left blank, as Power Query loads them).
  */
-export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTable, own: TableDef | null, q: Query): { table: TableDef; cols: string[]; errors: number; formats: { col: string; kind: 'date' | 'percent' }[] } {
+export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTable, own: TableDef | null, q: Query): { table: TableDef; cols: string[]; errors: number; formats: { col: string; kind: 'date' | 'datetime' | 'percent' }[] } {
   const added = own ? addedColumns(s, own, t, q) : [];
   const R = resultRange(at, t, added.length, !!own?.totals);
   // a table with a Total Row keeps it, under the new records: what it held (its label and its
@@ -168,13 +170,13 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   // dates and percentages show as such; a column the last load showed so and that no longer is one shows 42 as 42
   // (the format that load gave it goes, a format chosen by hand stays)
   const prior = new Map((q.formats ?? []).map((x) => [headKey(x.col), x.kind]));
-  const formats: { col: string; kind: 'date' | 'percent' }[] = t.rows.length ? [] : (q.formats ?? []);
+  const formats: { col: string; kind: 'date' | 'datetime' | 'percent' }[] = t.rows.length ? [] : (q.formats ?? []);
   t.types.forEach((k, j) => {
     if (!t.rows.length) return;
-    if (k !== 'date' && k !== 'percent') {
+    if (k !== 'date' && k !== 'datetime' && k !== 'percent') {
       const was = prior.get(headKey(cols[j]));
       if (!was) return;
-      const fmt = was === 'date' ? DATE_FORMAT : PERCENT_FORMAT;
+      const fmt = FORMAT_OF[was];
       let from = -1;
       for (let r = R.r1 + 1; r <= dataEnd + 1; r++) {
         const hit = r <= dataEnd && s.cell(r, place[j])?.style?.numFmt === fmt;
@@ -184,7 +186,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
       return;
     }
     formats.push({ col: cols[j], kind: k });
-    s.patchStyle({ r1: R.r1 + 1, c1: place[j], r2: dataEnd, c2: place[j] }, { numFmt: k === 'date' ? DATE_FORMAT : PERCENT_FORMAT });
+    s.patchStyle({ r1: R.r1 + 1, c1: place[j], r2: dataEnd, c2: place[j] }, { numFmt: FORMAT_OF[k] });
   });
   if (totals && totalsRow !== null) {
     // the old totals row's cells go to the new last row, each in the column its query column
@@ -244,7 +246,7 @@ export function fitWidths(s: Sheet, at: { row: number; col: number }, t: QTable)
     let chars = name.length + 3;
     for (const row of t.rows.slice(0, 100)) {
       const v = row[j];
-      const len = typeof v === 'string' ? v.length : typeof v === 'number' ? (t.types[j] === 'date' ? 10 : String(v).length) : 5;
+      const len = typeof v === 'string' ? v.length : typeof v === 'number' ? (t.types[j] === 'date' ? 10 : t.types[j] === 'datetime' ? 19 : String(v).length) : 5;
       chars = Math.max(chars, len);
     }
     const px = Math.min(300, Math.max(64, Math.round(chars * 7.5 + 10)));

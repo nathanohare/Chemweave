@@ -434,6 +434,10 @@ function rangeMinus(a: Range, b: Range): Range[] {
 
 const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && a.c1 >= b.c1 && a.c2 <= b.c2;
 
+/** Does a block moved (Cut and Paste) to `at` fit on the sheet? */
+export const moveFits = (from: Range, at: { row: number; col: number }): boolean =>
+  at.row >= 0 && at.col >= 0 && at.row + (from.r2 - from.r1) < MAX_ROWS && at.col + (from.c2 - from.c1) < MAX_COLS;
+
 export class Sheet {
   readonly uid = nextSheetUid++;
   /** The name a macro-enabled workbook's code knows the sheet by (Excel's codeName), kept for its macros. */
@@ -1500,6 +1504,9 @@ export class Sheet {
    */
   move(from: Range, at: { row: number; col: number }): Range {
     const dr = at.row - from.r1, dc = at.col - from.c1;
+    // a block that would run off the sheet isn't moved at all, as Excel refuses it: emptying it
+    // here and placing only what fits would lose the rest (#372)
+    if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
     const block = this.copy(from);
     this.clear(from, 'all');
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc);
@@ -1516,6 +1523,7 @@ export class Sheet {
   moveTo(from: Range, dest: Sheet, at: { row: number; col: number }): Range {
     if (dest === this) return this.move(from, at);
     const dr = at.row - from.r1, dc = at.col - from.c1;
+    if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
     const block = this.copy(from);
     this.clear(from, 'all');
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc, dest.name);
