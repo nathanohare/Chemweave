@@ -3326,6 +3326,11 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
       ...(keep.hideGraphics ? { hideGraphics: true } : {}), ...(keep.hidden ? { hidden: true } : {}),
       // (the comments on every keyframe slide of the canvas)
       ...(slides.slice(i, j).some((x) => x.comments?.length) ? { comments: slides.slice(i, j).flatMap((x) => x.comments ?? []) } : {}), ...(s.hf ? { hf: s.hf } : {}),
+      // (what the first slide carries for the canvas slide as it was: its references, their look and
+      // list, its Zotero links, its own layout items, and its notes' formatting while they are its notes)
+      ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}), ...(s.zotero ? { zotero: s.zotero } : {}),
+      ...(s.ownItems ? { ownItems: true } : {}),
+      ...(s.notes === keep.notes && s.notesLook ? { notesLook: s.notesLook } : {}), ...(s.notes === keep.notes && s.notesKept ? { notesKept: s.notesKept } : {}),
     });
     i = j;
   }

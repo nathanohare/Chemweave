@@ -414,6 +414,19 @@ describe('a canvas slide as a slide for each keyframe', () => {
     expect(asSlides.slides[2].canvas).toBeUndefined();
     expect(JSON.stringify(asSlides.slides[2].contents)).toContain('Step 2');
   });
+
+  it('keeps a canvas slide\'s references and notes formatting when it opens again (coordinators #341)', async () => {
+    const { d, host } = deck();
+    d.addCanvasSlide();
+    host.edit('Text', () => { host.addCaption({ x: 1200, y: 100, runs: [{ text: 'Step two' }], justify: 'left' }); });
+    d.setCanvas({ keys: [{ id: 1, x: 0, y: 0, zoom: 1 }, { id: 2, x: 960, y: 0, zoom: 1 }] });
+    const own = { notes: 'Say this', notesLook: { text: 'Say this', runs: [{ text: 'Say ', bold: true }, { text: 'this' }] }, refs: ['r1'], refLook: { form: 'author' as const, size: 9 }, refList: { which: 'all' as const } };
+    const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, canvas: s.canvas, anims: s.anims, ...(s.canvas ? own : {}) })) }, opts);
+    const back = readPptx(bytes);
+    expect(back.slides).toHaveLength(2);
+    expect(back.slides[1].canvas).toEqual(d.slides[1].canvas);
+    expect(back.slides[1]).toMatchObject(own);
+  });
 });
 
 describe('show extras: detours, spotlights, compound numbers', () => {
