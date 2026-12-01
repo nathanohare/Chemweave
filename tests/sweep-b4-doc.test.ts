@@ -12,7 +12,7 @@ import { DocLayouter } from '../src/document/doc-layout';
 import { documentMeasure } from '../src/text/font-measure';
 import { textToTable } from '../src/document/table-convert';
 import { formatNumber } from '../src/text/paragraphs';
-import { passwordOpens, wordHash } from '../src/document/protect';
+import { MAX_SPIN, passwordOpens, passwordOpensAsync, spinAllowed, wordHash, wordHashAsync } from '../src/document/protect';
 import { combineDocuments, compareDocuments } from '../src/document/compare';
 import { COVER_END_MARK, COVER_MARK, removeCover } from '../src/document/quick-parts';
 import { pastedObjects } from '../src/document/document';
@@ -207,6 +207,28 @@ describe('opening a protected document', () => {
     expect(passwordOpens({ edit: 'readOnly', hash: 'AAAA', salt: 'AAAA', alg: 'SHA-512', spin: Infinity }, 'password')).toBe(false);
     expect(Date.now() - t0).toBeLessThan(1000);
   });
+  // (the limit: [MS-OFFCRYPTO] 2.3.4.13, spinCount MUST NOT exceed 10,000,000)
+  it('allows up to ten million rounds and no more', () => {
+    expect(MAX_SPIN).toBe(10_000_000);
+    expect(spinAllowed(10_000_000)).toBe(true);
+    expect(spinAllowed(10_000_001)).toBe(false);
+    expect(spinAllowed(0)).toBe(true);
+    for (const bad of [-1, NaN, Infinity, 1.5]) expect(spinAllowed(bad), String(bad)).toBe(false);
+  });
+  it('does the rounds in chunks, giving the page back between them', async () => {
+    const salt = 'AAAAAAAAAAAAAAAAAAAAAA==';
+    let ticks = 0;
+    const timer = setInterval(() => { ticks++; }, 0);
+    const got = await wordHashAsync('open sesame', salt, 'SHA-1', 250_000);
+    clearInterval(timer);
+    expect(got).toBe(wordHash('open sesame', salt, 'SHA-1', 250_000));
+    // (250,000 rounds are three chunks: the page ran twice in between)
+    expect(ticks).toBeGreaterThanOrEqual(1);
+    const p = { edit: 'readOnly' as const, salt, alg: 'SHA-1', spin: 120_000, hash: wordHash('pw', salt, 'SHA-1', 120_000) };
+    expect(await passwordOpensAsync(p, 'pw')).toBe(true);
+    expect(await passwordOpensAsync(p, 'no')).toBe(false);
+    expect(await passwordOpensAsync({ ...p, spin: 10_000_001 }, 'pw')).toBe(false);
+  }, 30000);
   it('still opens with the right password', () => {
     const p = { edit: 'readOnly' as const, salt: 'AAAAAAAAAAAAAAAAAAAAAA==', alg: 'SHA-512', spin: 50, hash: '' };
     p.hash = wordHash('open sesame', p.salt, p.alg, p.spin);

@@ -9,7 +9,7 @@ import { paraAt, paraRange } from '../text/paragraphs';
 import { wordEnd, wordStart } from '../text/editing';
 import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, type DocObject, type DocText, type FormType } from '../document/document';
 import { sectionAt, sectionsOf } from '../document/sections';
-import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpens, protection, type ProtectKind } from '../document/protect';
+import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpensAsync, protection, type ProtectKind } from '../document/protect';
 import { TOA_CATEGORIES, authorities, categoryName, indexItems, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
 import { ask } from './ask';
 
@@ -54,7 +54,10 @@ export class DocIndexUI {
       });
       this.host.focus();
       if (!got || this.host.file() !== f) return;
-      if (!passwordOpens(p, got.pw ?? '')) { this.host.flash('That isn\'t the password. The document is still protected.', 6000); return; }
+      if ((p.spin ?? 0) > 1_000_000) this.host.flash('Checking the password: this can take a while.', 60000);
+      const opens = await passwordOpensAsync(p, got.pw ?? '');
+      if (this.host.file() !== f || f.t.protect !== p) return;
+      if (!opens) { this.host.flash('That isn\'t the password. The document is still protected.', 6000); return; }
       f.unprotected(() => f.ed.update({ ...f.t, protect: undefined } as DocText, 'Stop protection'));
       this.host.flash('The document can be changed again.');
       return;
