@@ -383,11 +383,13 @@ export function tableFromText(rows: string[][], measure: Measure, size: number, 
 }
 
 /** A table of rich-text cells (as pasted), with the first row as its headings. */
-export function tableFromCells(rows: { runs: TextRun[]; span?: number }[][], measure: Measure, size: number, opts: { head?: number } = {}): TableData {
+export function tableFromCells(rows: { runs: TextRun[]; span?: number; rowSpan?: number }[][], measure: Measure, size: number, opts: { head?: number } = {}): TableData {
   const n = Math.max(1, ...rows.map((r) => r.length));
-  const cells = rows.map((r) => Array.from({ length: n }, (_, c): TableCell => {
+  // (merges across and down kept, held to the table's edges)
+  const cells = rows.map((r, i) => Array.from({ length: n }, (_, c): TableCell => {
     const x = r[c];
-    return x?.span && x.span > 1 ? { runs: cleanRuns(x.runs), span: x.span } : { runs: cleanRuns(x?.runs ?? []) };
+    const span = Math.min(x?.span ?? 1, n - c), down = Math.min(x?.rowSpan ?? 1, rows.length - i);
+    return { runs: cleanRuns(x?.runs ?? []), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
   }));
   return fitColumns({ cols: Array(n).fill(size * 4), rows: cells, head: opts.head ?? (rows.length > 1 ? 1 : 0), lines: 'acs' }, measure, size);
 }

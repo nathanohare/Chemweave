@@ -24,6 +24,7 @@
 //   bonds, s shapes with Line arrows; y downwards).
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
+import { sdTitle } from './sd-text';
 import { Doc, enhancedGroupsFor, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles } from '../model';
 import type { DocStyle } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
@@ -1551,7 +1552,8 @@ function ctabOf(mols: FMol[]): [MAtom[], MBond[], CtabExtra] {
  */
 function molblockOf(mols: FMol[], name = '', v3000 = false): { text: string; because: string | null } {
   const [atoms, bonds, extra] = ctabOf(mols);
-  const head = [name.slice(0, 80), molProgramLine(), ''];
+  // (its title on one line, never one an SD reader takes for a record's end: sd-text.ts)
+  const head = [sdTitle(name), molProgramLine(), ''];
   const because = v3000 ? null : needsV3000(atoms, bonds);
   if (v3000 || because || atoms.length > 999 || bonds.length > 999) return { text: v3000Molfile(head, atoms, bonds, extra), because };
   return { text: v2000Molfile(head, atoms, bonds, extra), because: null };
