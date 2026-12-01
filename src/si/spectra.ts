@@ -7,6 +7,7 @@
 // No interface code here, so it can be tested directly.
 
 import { NUCLEI, SPECTRUM_TYPES, partText } from './fields';
+import { SYMBOLS } from '../chem/elements';
 import { fieldKeys, valuesOf, type Json, type SiCompound, type SiSection } from './project';
 import { parseMarkup } from './markup';
 import { findSolvent } from './nmr';
@@ -197,39 +198,73 @@ export function attachmentDir(c: SiCompound, key: string): string {
   return def?.subdir ?? (key === 'spectra' ? 'spectra' : 'files');
 }
 
+/** A spectrum file's own extension (only these are taken off: "3a.13C" ends in a nucleus, not an extension). */
+const FILE_EXT = /\.(?:pdf|png|jpe?g|tiff?|gif|bmp|svg|emf|wmf|eps|jdx|dx|jcamp|mnova|csv|txt|zip|docx?|pptx?|xlsx?|cdxml|cdx)$/i;
+const ELEMENT_SYMBOLS = new Set<string>(SYMBOLS.filter(Boolean));
+const LISTED = new Map<string, string>(NUCLEI.map((n) => [n.toLowerCase(), n]));
+const isDigit = (c: string): boolean => c >= '0' && c <= '9';
+const isLetter = (c: string): boolean => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+const isLower = (c: string): boolean => c >= 'a' && c <= 'z';
+
 /**
- * The NMR nuclei a spectrum's file name names, in the order they come ("3a_29Si{1H}.pdf": 29Si;
- * a nucleus in braces is the one decoupled, not the one seen). A nucleus stands on its own: not
- * inside a longer number or word, nor in a formula ("C10H15N", "C11H13Cl"). A one-letter element
- * in small letters at the start is a compound's number ("2h_13C.pdf", "11b_IR.pdf"), and 1H or 2H
- * followed by a hyphen and a word is a name's indicated hydrogen ("1H-indole", "2H-chromene").
- * Deuterium needs a capital H, or "NMR" or a brace after it ("2H NMR", "2H{1H}"): "2h" alone is a
- * compound's number.
+ * The NMR nuclei a spectrum's file name names, the one it is most likely a spectrum of first:
+ * one followed by "NMR" or a brace, then the first. A nucleus is one of NUCLEI in any case
+ * ("29si"), or another isotope written as a mass and an element ("7Li NMR") when "NMR" or a brace
+ * follows it. It stands on its own or is run on into a word ("3a_13Cdept", "NMR13C", "3a13C"),
+ * but not into a number or a formula ("C11H13ClO", "C10H15N"). Left out (`lenient` keeps them,
+ * for a file already said to be an NMR spectrum):
+ * - one in braces after another nucleus: the one decoupled ("29Si{1H}");
+ * - 1H or 2H as a name's indicated hydrogen: "1H-indole", "1H-1,2,4-triazole", "2(1H)-pyridone",
+ *   "1H,1H,2H,2H-perfluorooctanol";
+ * - "2h" in small letters (a compound's number) unless "NMR" or a brace follows it directly or
+ *   after a space;
+ * - a compound's number at the start ("13c_…", "11b_…", "2H_…"): used only when nothing else is named.
  */
-export function nucleiInFileName(name: string): string[] {
-  const stem = name.replace(/^.*[\\/]/, '').replace(/\.[a-z0-9]{1,5}$/i, '');
-  const low = stem.toLowerCase();
-  const word = /[0-9a-z]/i;
-  const found: { at: number; n: string }[] = [];
-  for (const n of NUCLEI) {
-    const want = n.toLowerCase();
-    for (let i = low.indexOf(want); i >= 0; i = low.indexOf(want, i + 1)) {
-      const before = i > 0 ? stem[i - 1] : '';
-      const rest = stem.slice(i + want.length);
-      if (word.test(before) || before === '{') continue;
-      // ("13CNMR": run on into "NMR"; any other letter or digit after makes it part of something longer)
-      if (word.test(rest.charAt(0)) && !/^nmr/i.test(rest)) continue;
-      const nmr = /^[\s_-]*nmr/i.test(rest) || rest.startsWith('{');
-      const el = stem.slice(i + want.length - n.replace(/^\d+/, '').length, i + want.length);
-      if (!nmr) {
-        if (el.length === 1 && el === el.toLowerCase() && (i === 0 || n === '2H')) continue;
-        if (n === '2H' && i === 0) continue;
-        if ((n === '1H' || n === '2H') && /^-[a-z]/.test(rest)) continue;
+export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {}): string[] {
+  const stem = name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '');
+  const hits: { at: number; n: string; named: boolean; braced: boolean; weak: boolean }[] = [];
+  for (let i = 0; i < stem.length; i++) {
+    if (!isDigit(stem[i]) || (i > 0 && isDigit(stem[i - 1]))) continue;
+    let j = i;
+    while (j < stem.length && isDigit(stem[j])) j++;
+    if (j - i > 3) continue;
+    // (the letters before: a separator, a brace, a compound's letter after its number ("3a13C") or a word ("NMR13C"); not an element in a formula)
+    const before = i > 0 ? stem[i - 1] : '';
+    if (isLetter(before)) {
+      let k = i;
+      while (k > 0 && isLetter(stem[k - 1])) k--;
+      const run = stem.slice(k, i);
+      if (!(run.length >= 3 || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
+    }
+    for (const len of [2, 1]) {
+      const el = stem.slice(j, j + len);
+      if (el.length !== len || ![...el].every(isLetter)) continue;
+      const listed = LISTED.get(`${stem.slice(i, j)}${el}`.toLowerCase());
+      const rest = stem.slice(j + len);
+      const named = /^[\s_-]*nmr/i.test(rest) || rest.startsWith('{');
+      if (!listed && !(named && ELEMENT_SYMBOLS.has(el))) continue;
+      // (after it: not a number; a small letter only where it starts a word, not where it makes an element of a formula: "13Cdept" but not "13ClO")
+      const next = rest.charAt(0);
+      if (isDigit(next)) continue;
+      if (len === 1 && isLower(next) && ELEMENT_SYMBOLS.has(el.toUpperCase() + next) && !isLower(rest.charAt(1))) continue;
+      // (nor a capital that is an element on its own, as in a formula: "13CO", "29SiO2"; a word's capitals are no formula: "13CDEPT", "13CCDCl3")
+      if (isLetter(next) && !isLower(next) && ELEMENT_SYMBOLS.has(next) && !isLetter(rest.charAt(1))) continue;
+      const n = listed ?? `${stem.slice(i, j)}${el}`;
+      let weak = false;
+      if (!opts.lenient && !named) {
+        const hydrogen = n === '1H' || n === '2H';
+        if (hydrogen && (/^-[A-Za-z0-9]/.test(rest) || rest.startsWith(',') || (before === '(' && rest.startsWith(')')))) break;
+        if (len === 1 && isLower(el) && n === '2H') break;
+        if (i === 0 && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
       }
-      found.push({ at: i, n });
+      if (!opts.lenient && n === '2H' && isLower(el) && !/^\s*(?:nmr|\{)/i.test(rest)) break;
+      hits.push({ at: i, n, named, braced: before === '{', weak });
+      break;
     }
   }
-  return found.sort((p, q) => p.at - q.at).map((f) => f.n);
+  const strong = hits.filter((h) => !h.weak && !(h.braced && hits.some((o) => !o.weak && !o.braced && o.at < h.at)));
+  const order = (list: typeof hits) => list.sort((p, q) => Number(q.named) - Number(p.named) || p.at - q.at).map((h) => h.n);
+  return strong.length ? order(strong) : order(hits.filter((h) => h.weak));
 }
 
 const isNucleus = (t: string): boolean => (NUCLEI as readonly string[]).includes(t) || /^\d+[A-Z][a-z]?$/.test(t);
@@ -240,8 +275,8 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   if (isNucleus(kind)) return kind;
   if (kind !== 'Other NMR') return null;
   const own = new Set<string>(SPECTRUM_TYPES);
-  const others = (NUCLEI as readonly string[]).filter((n) => !own.has(n));
-  const named = nucleiInFileName(String(item.file ?? '')).find((n) => others.includes(n));
+  // (the file is already said to be an NMR spectrum: "2H.pdf" names its nucleus, not a compound)
+  const named = nucleiInFileName(String(item.file ?? ''), { lenient: true }).find((n) => !own.has(n));
   if (named) return named;
   if (c) {
     const found = [...new Set(listValue(c, 'nmr').map((r) => (r && typeof r === 'object' ? String((r as Json).nucleus ?? '') : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();

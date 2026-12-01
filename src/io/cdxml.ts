@@ -1236,8 +1236,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // corner radius and shadow size are stored in hundredths of the line width
         const lw = num(g, 'LineWidth', st.lineWidth);
         const cr = g.getAttribute('CornerRadius'), ss = g.getAttribute('ShadowSize');
-        if (rect.rounded && cr !== null && Number.isFinite(Number(cr))) rect.radius = (Number(cr) / 100) * lw;
-        if (rect.shadow && ss !== null && Number.isFinite(Number(ss))) rect.shadowSize = (Number(ss) / 100) * lw;
+        // (a negative size in a file is none: a canvas throws on a negative corner radius)
+        if (rect.rounded && cr !== null && Number.isFinite(Number(cr))) rect.radius = Math.max(0, (Number(cr) / 100) * lw);
+        if (rect.shadow && ss !== null && Number.isFinite(Number(ss))) rect.shadowSize = Math.max(0, (Number(ss) / 100) * lw);
         add(rect);
         return;
       }
