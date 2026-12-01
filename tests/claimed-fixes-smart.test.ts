@@ -55,6 +55,13 @@ describe('removing a Smart Scheme species', () => {
     doc.edit('remove', () => { expect(removeSlot(doc, m, id, 1)).toBe(true); });
     expect(doc.captions.has(mid)).toBe(true);
   });
+
+  it('does nothing, without stopping, for a scheme that is no longer there', () => {
+    const { doc, m, id } = scheme(3, 'line');
+    doc.edit('gone', () => doc.removeShape(id));
+    doc.edit('remove', () => { expect(removeSlot(doc, m, id, 1)).toBe(false); });
+    expect(removeSlot(new Doc(), m, 12345, 0)).toBe(false);
+  });
 });
 
 describe('moving a Smart Scheme species by hand', () => {
@@ -71,6 +78,22 @@ describe('moving a Smart Scheme species by hand', () => {
     expect(Math.hypot(head.x - arrowWas.x, head.y - arrowWas.y)).toBeGreaterThan(10);
     const now = doc.atoms.get(reagent[0])!;
     expect(Math.hypot(now.x - was.x, now.y - was.y)).toBeGreaterThan(5);
+  });
+
+  it('moves a drawn reagent dragged along with the species (not its arrow) only once', () => {
+    const { doc, m, id, reagent } = scheme(3, 'line');
+    const read = readSmart(doc, m, id)!;
+    const cap = read.slots[1].caption!;
+    const was = { ...doc.atoms.get(reagent[0])! };
+    doc.beforeCommit = (before) => refitSmart(doc, before, m);
+    doc.edit('drag', () => {
+      const c = doc.captions.get(cap)!;
+      doc.updateCaption(cap, { x: c.x + 60, y: c.y + 40 });
+      doc.moveAtoms(reagent, 60, 40);
+    });
+    const now = doc.atoms.get(reagent[0])!;
+    expect(now.x - was.x).toBeCloseTo(60, 6);
+    expect(now.y - was.y).toBeCloseTo(40, 6);
   });
 
   it('leaves a row\'s first arrow, which doesn\'t join the moved species, as it was', () => {
