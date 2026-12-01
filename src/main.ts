@@ -16076,7 +16076,7 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
   if (!r || r.error) return { r: null, refused: !!r, ex };
   // (a polymer's n stays the one unit here, as before)
   const w = await withUnits(ex, r);
-  return { r: w.polymer ? r : w.r, refused: false, ex };
+  return { r: !w || w.polymer ? r : w.r, refused: false, ex };
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
@@ -16107,7 +16107,7 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
  * could not be drawn out is counted by its mass and formula only, so the SMILES (and with it the
  * name, CAS number and NMR) of the single unit is not offered for the molecule.
  */
-async function withUnits(ex: AnalysisExport, r: FragmentResult): Promise<ReturnType<typeof withRepeats>> {
+async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boolean = () => false): Promise<ReturnType<typeof withRepeats> | null> {
   if (!ex.left.length || r.error) return { r };
   const index = new Map<number, number>();
   ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
@@ -16116,6 +16116,8 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult): Promise<ReturnT
     const cuts = g.crossing.map((c) => { const m = ex.moved?.get(c.bond); if (m) return m; const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
       .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
     const pieces = cuts.length ? await chem.fragments(ex.molblock, cuts).catch(() => null) : null;
+    // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
+    if (stale()) return null;
     const at = index.get(g.inner[0]);
     const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
     if (unit) units.push({ text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw });
@@ -16312,8 +16314,8 @@ async function runAnalysis(force: boolean): Promise<void> {
   const results: FragmentResult[] = [];
   const polymers: (ReturnType<typeof withRepeats>['polymer'])[] = [];
   for (let i = 0; i < res.results.length; i++) {
-    const w = await withUnits(exports[i], res.results[i]);
-    if (stale()) return;
+    const w = await withUnits(exports[i], res.results[i], stale);
+    if (!w || stale()) return;
     results.push(w.r);
     polymers.push(w.polymer);
   }

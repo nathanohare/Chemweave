@@ -205,7 +205,7 @@ describe('rings over eight atoms and contracted groups with two bonds', () => {
       doc.addBond(v.id, doc.addAtom(100, 60).id);
     });
     // as ChemDraw writes it: without this program's tag for the ring
-    const xml = writeCdxml(doc, { name: 't' }).replace(new RegExp(`<objecttag[^>]*Name="${RING_TAG}"[^>]*/>`, 'g'), '');
+    const xml = writeCdxml(doc, { name: 't' }).split('<objecttag').map((part, i) => (i && part.includes(`Name="${RING_TAG}"`) ? part.slice(part.indexOf('/>') + 2) : (i ? '<objecttag' + part : part))).join('');
     expect(xml.includes(RING_TAG)).toBe(false);
     const back = readCdxml(xml).doc;
     const v = [...back.atoms.values()].find((a) => a.variable)!;
