@@ -5863,7 +5863,7 @@ export class SiMode {
       sel.value = nuc;
       sel.setAttribute('aria-label', 'Nucleus');
       sel.addEventListener('change', () => void this.act(() => { r.nucleus = sel.value; return save(); }, false, c));
-      const box = new SiRichBox(partText(r.text), { label: this.label, changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
+      const box = new SiRichBox(partText(r.text), { label: this.label, changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c, () => box) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
       this.boxes.push(box);
       const rm = el('button', 'si-mini', '✕');
       rm.type = 'button';
@@ -5881,7 +5881,7 @@ export class SiMode {
     const value = (v && typeof v === 'object' && !Array.isArray(v) ? v : { text: '', refs: [] }) as Json;
     const refs = Array.isArray(value.refs) ? (value.refs as string[]) : [];
     const live = (): Json => { const now = valuesOf(c).references; return (now && typeof now === 'object' && !Array.isArray(now) ? now : value) as Json; };
-    const box = new SiRichBox(partText(value.text), { label: this.label, changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c) }, false);
+    const box = new SiRichBox(partText(value.text), { label: this.label, changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c, () => box) }, false);
     this.boxes.push(box);
     body.append(box.el);
     const chips = el('div', 'si-chips');

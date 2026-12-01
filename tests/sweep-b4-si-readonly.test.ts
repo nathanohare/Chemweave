@@ -248,3 +248,55 @@ describe('the Live Preview’s writes to the project', () => {
     expect(flashes.some((m) => /Disk full/.test(m))).toBe(true);
   });
 });
+
+describe('text boxes whose save failed are saved again when they are next left', () => {
+  async function shown(name: string, prepare: (p: SiProject) => Promise<void>): Promise<{ p: SiProject; mode: SiMode }> {
+    const p = await openProject(name);
+    await prepare(p);
+    const mode = makeMode();
+    const tab = tabOf(p);
+    tab.sheetState = { pick: { kind: 'compound', id: p.compounds[0].id } };
+    mode.show(tab as never);
+    await tick(80);
+    return { p, mode };
+  }
+  const typeInto = (box: HTMLElement, text: string): void => {
+    box.textContent = text;
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new FocusEvent('blur'));
+  };
+
+  it('the references text', async () => {
+    const { p } = await shown('refs', async (q) => { await q.setValue(q.compounds[0], 'references', { text: '', refs: [] }); });
+    const box = document.querySelector<HTMLElement>('.si-fbody > .si-rich:has(+ .si-chips)');
+    expect(box?.classList.contains('si-rich')).toBe(true);
+    const was = p.setValue.bind(p);
+    let calls = 0, fail = true;
+    p.setValue = async (...a: Parameters<SiProject['setValue']>) => { calls += 1; if (fail) throw new Error('Disk full'); return was(...a); };
+    typeInto(box!, 'Placeholder text');
+    await tick(50);
+    expect(calls).toBe(1);
+    expect(flashes.some((m) => /Disk full/.test(m))).toBe(true);
+    // the same text, the box left again: saved again, not taken for saved
+    fail = false;
+    box!.dispatchEvent(new FocusEvent('blur'));
+    await tick(50);
+    expect(calls).toBe(2);
+  });
+
+  it('an NMR report’s text', async () => {
+    const { p } = await shown('nmr', async (q) => { await q.setValue(q.compounds[0], 'nmr', [{ nucleus: '1H', text: '' }]); });
+    const box = document.querySelector<HTMLElement>('.si-nmr .si-rich');
+    expect(box).toBeTruthy();
+    const was = p.setValue.bind(p);
+    let calls = 0, fail = true;
+    p.setValue = async (...a: Parameters<SiProject['setValue']>) => { calls += 1; if (fail) throw new Error('Disk full'); return was(...a); };
+    typeInto(box!, 'Placeholder text');
+    await tick(50);
+    expect(calls).toBe(1);
+    fail = false;
+    box!.dispatchEvent(new FocusEvent('blur'));
+    await tick(50);
+    expect(calls).toBe(2);
+  });
+});
