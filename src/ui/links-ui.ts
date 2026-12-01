@@ -5,7 +5,7 @@
 
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
-import { baseName } from '../io/path-name';
+import { baseName, joinPath, sepOf, trimEndSep } from '../io/path-name';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -39,12 +39,12 @@ export function linkTip(link: string, ctrl: boolean): string {
 }
 
 /** A path written relative to the file being shown, made whole. */
-function wholePath(p: string): string {
+export function wholePath(p: string): string {
   if (/^([a-z]:[\\/]|\\\\|\/)/i.test(p)) return p;
   const dir = host.folder?.();
   if (!dir) return p;
-  const sep = dir.includes('\\') ? '\\' : '/';
-  return `${dir.replace(/[\\/]+$/, '')}${sep}${p.replace(/^\.[\\/]/, '').replace(/[\\/]/g, sep)}`;
+  // (a link written on Windows may use \ between folders: made into this computer's separator)
+  return joinPath(trimEndSep(dir), p.replace(/^\.[\\/]/, '').replace(/[\\/]/g, sepOf(dir)));
 }
 
 /** Follow a link: a web page or DOI in the browser, an e-mail in the mail program, a file, or a place here. */

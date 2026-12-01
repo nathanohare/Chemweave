@@ -16,6 +16,7 @@ import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
 import { readXls, isXls } from './xls';
 import { readOds, isOds } from './ods';
+import { baseName } from './path-name';
 
 export interface SheetFileDeps extends XlsxPictures {
   /** Waits until every structure's properties (and SMILES) are worked out. */
@@ -25,7 +26,7 @@ export interface SheetFileDeps extends XlsxPictures {
 /** The start of a zip file (PK, then 3 and 4): two letters alone could be the head of a CSV column. */
 const isZip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;
 const extOf = (name: string) => (/\.([^.\\/]+)$/.exec(name)?.[1] ?? '').toLowerCase();
-const baseOf = (name: string) => name.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '');
+const baseOf = (name: string) => baseName(name).replace(/\.[^.]+$/, '');
 
 /** Open a sheet file. */
 export async function readSheetFile(bytes: Uint8Array, name: string, deps: SheetFileDeps): Promise<{ book: Workbook; warnings: string[] }> {

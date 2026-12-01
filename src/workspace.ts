@@ -1159,7 +1159,8 @@ export class Workspace {
     // a drawing being edited from Word or PowerPoint keeps its way back there: not written into the workspace or listed in it
     const own = this.fileTabs.filter((t) => t.ref.kind !== 'embedded');
     for (const t of own) {
-      const inFolder = t.ref.kind === 'path' && !/[\\/]/.test(relativeTo(folder, t.ref.path));
+      // (relativeTo gives a name in the folder, "figs/a.cdxml" below it, or the full path outside; a backslash in a Mac or Linux name is no subfolder)
+      const inFolder = t.ref.kind === 'path' && relativeTo(folder, t.ref.path) !== t.ref.path && !relativeTo(folder, t.ref.path).includes('/');
       if (t.ref.kind === 'path' && inFolder) taken.add(baseName(t.ref.path));
     }
     for (const t of own) {

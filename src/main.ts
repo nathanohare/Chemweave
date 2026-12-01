@@ -103,6 +103,7 @@ import { copyDrawing, copyImage, copySvg, drawingSvg, forgetCopy, looksLikeChemi
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
 import { WORKSPACE, folderOf } from './io/workspace-file';
+import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
@@ -7462,7 +7463,7 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   let path: string;
   try {
     const dir = await invoke<string>('ole_object_folder');
-    path = `${dir}${/Windows/i.test(navigator.userAgent) ? '\\' : '/'}${file.name.replace(/[\\/:*?"<>|]/g, '_')}`;
+    path = joinPath(dir, file.name.replace(/[\\/:*?"<>|]/g, '_'));
     await writeFile({ kind: 'path', path }, file.name, file.bytes, { description: file.name, extension: ext, mime: 'application/octet-stream' });
     const { openPath } = await import('@tauri-apps/plugin-opener');
     await openPath(path);
@@ -9207,8 +9208,7 @@ async function batchConvert(): Promise<void> {
   if (!toFolder && !zipTarget) return;
   const used = new Set<string>();
   // into a folder: never over a file already there (the files converted among them), review F026
-  const sep = folder?.includes('\\') ? '\\' : '/';
-  const inFolder = (name: string) => folder!.replace(/[\\/]$/, '') + sep + name;
+  const inFolder = (name: string) => joinPath(folder!, name);
   // (a folder that can't be checked stops the save, with why, rather than risk writing over a file)
   const taken = (name: string) => pathExists(inFolder(name));
   const out: { stem: string; bytes: Uint8Array }[] = [];
@@ -10542,7 +10542,7 @@ async function siFiles(): Promise<SiFilesT> {
   return siFilesApi;
 }
 /** The folder a file is in. */
-const dirOfPath = (path: string): string => path.replace(/[\\/][^\\/]*$/, '') || path;
+const dirOfPath = (path: string): string => dirName(path) || path;
 /** The tab an SI project shows in. */
 const siTabOf = (p: SiProjectT): Tab | undefined => ws.tabs.find((t) => t.si === p);
 
@@ -10685,7 +10685,7 @@ async function openSiProject(create: boolean, at?: string): Promise<SiProjectT |
   const path = at ?? await pickFilePath([{ name: 'SI projects', extensions: [...packed.SI_OPEN_EXTS] }]).catch(async (e) => { await showError(String(e)); return null; });
   if (!path) return null;
   // a project folder (Chem SI Assistant's, or from before projects were files): converted
-  if (!packed.isSiFile(path) && await invoke<boolean>('path_exists', { path: path.replace(/[\\/]+$/, '') + '/project.json' }).catch(() => false)) return convertSiFolder(path);
+  if (!packed.isSiFile(path) && await invoke<boolean>('path_exists', { path: trimEndSep(path) + '/project.json' }).catch(() => false)) return convertSiFolder(path);
   const already = ws.tabs.find((t) => t.si?.file && samePath(t.si.file, path));
   if (already) { ws.activate(already); return already.si ?? null; }
   if (siOpening.has(folderKey(path))) return null;
@@ -10723,7 +10723,7 @@ async function openSiProject(create: boolean, at?: string): Promise<SiProjectT |
 async function convertSiFolder(dir: string): Promise<SiProjectT | null> {
   const [packed, { DiskFolder }, { SiProject }] = await Promise.all([import('./si/packed'), import('./si/folder'), import('./si/project')]);
   const files = await siFiles();
-  const folder = dir.replace(/[\\/]+$/, '');
+  const folder = trimEndSep(dir);
   const name = baseName(folder) || 'SI Project';
   const pick = await askChoice('Save SI Project Folder as a File', `${name} is an SI project folder. Chemweave keeps SI projects as one .chemsi file, which you can share or move like any other file. Save this one as a file to open it; the folder is left as it was.`, [
     { value: 'save', label: 'Save as File…', primary: true },
@@ -12349,7 +12349,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'save-workspace-as': () => saveWorkspace(true),
   'open-workspace': () => openWorkspace(),
   'open-si-project': () => openSiProject(false),
-  'open-si-folder': async () => { if (!isTauri()) { flash('SI projects open in the desktop app for now.', 6000); return; } finishTab(); const dir = await pickFolder(); if (!dir) return; if (!(await invoke<boolean>('path_exists', { path: dir.replace(/[\\/]+$/, '') + '/project.json' }).catch(() => false))) { await showError('This folder is not an SI project (it has no project.json). Choose the project’s own folder.'); return; } await convertSiFolder(dir); },
+  'open-si-folder': async () => { if (!isTauri()) { flash('SI projects open in the desktop app for now.', 6000); return; } finishTab(); const dir = await pickFolder(); if (!dir) return; if (!(await invoke<boolean>('path_exists', { path: trimEndSep(dir) + '/project.json' }).catch(() => false))) { await showError('This folder is not an SI project (it has no project.json). Choose the project’s own folder.'); return; } await convertSiFolder(dir); },
   'new-si-project': () => openSiProject(true),
   'close-tab': () => { finishTab(); return ws.close(); },
   'next-tab': () => ws.cycle(1),
@@ -14443,7 +14443,7 @@ async function openLogFolder(): Promise<void> {
     await diagnostics.write();
     const kept = await invoke<string>('keep_folder');
     const { openPath } = await import('@tauri-apps/plugin-opener');
-    await openPath(`${kept}${kept.includes('\\') ? '\\' : '/'}diagnostics`);
+    await openPath(joinPath(kept, 'diagnostics'));
   } catch (e) {
     flash(`Couldn't open the log folder: ${e}`);
   }
