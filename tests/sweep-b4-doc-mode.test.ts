@@ -225,4 +225,25 @@ describe('an embedded file saved in its program', () => {
     await saving;
     expect((f.t.objects[2] as { embed: { data: string } }).embed.data).toBe(other.data);
   }, 60000);
+
+  it('keeps the file of the save that started last when two saves finish out of order', async () => {
+    const embed = (data: string) => ({ prog: 'Excel.Sheet.12', part: 'package', ext: 'xlsx', data, name: 'book.xlsx' });
+    const made: Array<(p: { src: string; w: number; h: number }) => void> = [];
+    const objectPicture = () => new Promise((res) => { made.push(res as never); });
+    const { dm, f } = await docMode({
+      runs: [{ text: 'See ' }, objectRun(2, {})], paras: [{}],
+      objects: { 2: { kind: 'picture', src: PNG, w: 50, h: 30, px: { w: 1, h: 1 }, embed: embed('data:application/octet-stream;base64,AAAA') } } as never,
+    }, { objectPicture });
+    const save = (dm as never as { objectSaved(f: unknown, id: number, name: string, bytes: Uint8Array): Promise<void> }).objectSaved.bind(dm, f, 2, 'book.xlsx');
+    const first = save(new Uint8Array([1, 1, 1]));
+    const second = save(new Uint8Array([2, 2, 2]));
+    // the first save's picture comes back before the second's
+    made[0]({ src: PNG, w: 60, h: 40 });
+    await first;
+    made[1]({ src: PNG, w: 70, h: 50 });
+    await second;
+    const o = f.t.objects[2] as { embed: { data: string }; w: number };
+    expect(o.w).toBe(70);
+    expect(atob(o.embed.data.split(',')[1])).toBe(String.fromCharCode(2, 2, 2));
+  }, 60000);
 });

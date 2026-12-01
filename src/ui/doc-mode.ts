@@ -5227,15 +5227,23 @@ export class DocumentMode {
   }
 
   /** An embedded object's file was saved in its program: take it back, with a new picture. */
+  private saveCount = new WeakMap<DocFile, Map<number, number>>();
   private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array): Promise<void> {
     const cur = f.t.objects[id];
     if (cur?.kind !== 'picture' || !cur.embed) return;
+    // (saves of one object are numbered as they start, and the latest started wins, whichever finishes first)
+    const counts = this.saveCount.get(f) ?? new Map<number, number>();
+    this.saveCount.set(f, counts);
+    const mine = (counts.get(id) ?? 0) + 1;
+    counts.set(id, mine);
     const embed = withFile(cur.embed, { name, bytes });
     if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return; }
     const pic = this.host.objectPicture && !embed.icon ? await this.host.objectPicture(name, bytes, !!embed.icon) : null;
     const now = f.t.objects[id];
     if (now?.kind !== 'picture' || !now.embed) return;
-    // (the object holds another file now, or a later save got here first: this one is out of date, and must not put its file over that one)
+    // (a save started after this one: that one is the newer file, and this one must not put its file over it)
+    if (counts.get(id) !== mine) return;
+    // (the object holds another file now: this one is out of date, and must not put its file over that one)
     if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return; }
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     if (!pic || !pic.px) delete (next as { px?: unknown }).px;
