@@ -127,6 +127,57 @@ describe('Presentation Compare, structures and arrows', () => {
     expect(slideDifferences(view(make(false)), view(make(false)))).toEqual([]);
     expect(slideDifferences(view(make(false)), view(make(true)))).toEqual(['Arrow changed']);
   });
+  describe('arrows', () => {
+    const arrowDoc = (extra: Record<string, unknown>, tail = { x: 300, y: 200 }, head = { x: 400, y: 200 }) => {
+      const d = new Doc();
+      d.edit('Add', () => d.addArrow({ tail, head, ...extra } as never));
+      return d;
+    };
+    it('does not count the numbers a deck gives its own things (step roles, links to other arrows, pairings)', async () => {
+      const { slideDifferences } = await import('../src/deck/compare');
+      const one = arrowDoc({ step: { reactants: ['a1'], products: ['a2'], above: [], below: [] }, reagentFor: 4, morph: { pairs: [['1', '2']] }, ppt: true, pin: { head: { on: 'atom', ref: [3], at: { x: 0, y: 0 }, hand: 1, was: { x: 5, y: 5 } } } });
+      const two = arrowDoc({ step: { reactants: ['a9'], products: ['a8'], above: [], below: [] }, reagentFor: 7, morph: { pairs: [['3', '4']] }, pin: { head: { on: 'atom', ref: [9], at: { x: 0, y: 0 }, hand: 1, was: { x: 50, y: 50 } } } });
+      expect(slideDifferences(view(one), view(two))).toEqual([]);
+    });
+    it('reports a curved arrow that was only moved as moved, not changed', async () => {
+      const { slideDifferences } = await import('../src/deck/compare');
+      const curved = { sweep: 1.2, bez: [{ x: 0.3, y: 0.2 }, { x: 0.7, y: -0.2 }], bent: true, ellipse: { center: { x: 0.5, y: 0 }, major: { x: 1, y: 0 }, minor: { x: 0, y: 0.4 }, angular: 180 } };
+      // (its ends are stuck to atoms, and the pin notes where it last put the point)
+      const pinned = (y: number) => ({ ...curved, pin: { head: { on: 'atom', ref: [3], at: { x: 0, y: 0 }, hand: 1, was: { x: 400, y } } } });
+      const there = arrowDoc(pinned(200));
+      const moved = arrowDoc(pinned(260), { x: 300, y: 260 }, { x: 400, y: 260 });
+      expect(slideDifferences(view(there), view(moved))).toEqual(['Moved: 1 thing']);
+    });
+    it('does not depend on the order the fields were stored in', async () => {
+      const { slideDifferences } = await import('../src/deck/compare');
+      expect(slideDifferences(view(arrowDoc({ lineWidth: 2, dipole: true })), view(arrowDoc({ dipole: true, lineWidth: 2 })))).toEqual([]);
+    });
+    it('calls two arrows alike that point nearly the same way, whichever side of a 15 degree step they fall', async () => {
+      const { slideDifferences } = await import('../src/deck/compare');
+      const at = (deg: number) => arrowDoc({}, { x: 300, y: 200 }, { x: 300 + 100 * Math.cos((deg * Math.PI) / 180), y: 200 + 100 * Math.sin((deg * Math.PI) / 180) });
+      // 7.4 and 7.6 degrees fell in two different 15-degree steps before
+      expect(slideDifferences(view(at(7.4)), view(at(7.6)))).toEqual([]);
+      expect(slideDifferences(view(at(0)), view(at(20)))).toEqual(['Arrow changed']);
+    });
+  });
+  it('reports an animation that now acts on something else', async () => {
+    const { slideDifferences } = await import('../src/deck/compare');
+    const text = (words: string) => {
+      const d = new Doc();
+      d.edit('Add', () => d.addCaption({ x: 50, y: 50, justify: 'left', runs: [{ text: words }] }));
+      return d;
+    };
+    const anim = (id: number) => [{ target: { kind: 'caption', id }, effect: 'fade', start: 'click', dur: 1, delay: 0 } as never];
+    const one = text('Alpha');
+    const idA = [...one.captions.keys()][0];
+    const base = (d: Doc, id: number) => ({ ...view(d), show: { anims: anim(id) } });
+    expect(slideDifferences(base(one, idA), base(one, idA))).toEqual([]);
+    // the same effect on other words: changed (and the ids themselves are not what is compared)
+    const both = new Doc();
+    both.edit('Add', () => { both.addCaption({ x: 50, y: 50, justify: 'left', runs: [{ text: 'Alpha' }] }); both.addCaption({ x: 50, y: 150, justify: 'left', runs: [{ text: 'Beta' }] }); });
+    const [first, second] = [...both.captions.keys()];
+    expect(slideDifferences(base(both, first), base(both, second))).toContain('Animations changed');
+  });
   it('reports slides that differ only in transition, animations or hidden state', async () => {
     const { slideDifferences } = await import('../src/deck/compare');
     const base = view(new Doc());
