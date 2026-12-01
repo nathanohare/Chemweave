@@ -67,4 +67,33 @@ describe('opening the same 3-D molfile twice', () => {
     expect(await Promise.all(runs)).toEqual([true, true, true, true]);
     for (const ref of [sdf, rtf]) expect(ws.tabs.filter((t) => t.ref.kind === 'path' && t.ref.path === ref.path), ref.path).toHaveLength(1);
   });
+
+  it('opens the file anyway when the first open never finishes, after waiting 30 s', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const hooks: WorkspaceHooks = {
+        leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {},
+        pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+        measure: (t: string, s: number) => t.length * s * 0.5,
+        // (the first read never ends; the second is read at once)
+        sheets: { read: async () => (calls++ === 0 ? new Promise<never>(() => {}) : { book: new Workbook(['Sheet1']), warnings: [] }), write: async () => '' },
+        documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+      };
+      const ws = new Workspace(new Doc(), hooks);
+      const ref = { kind: 'path' as const, path: '/work/stuck.sdf' };
+      const bytes = new TextEncoder().encode(MOL + '$$$$\n');
+      void ws.openBytes(bytes, 'stuck.sdf', ref);
+      let done = false;
+      const second = ws.openBytes(bytes, 'stuck.sdf', ref).then((ok) => { done = true; return ok; });
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(await second).toBe(true);
+      expect(ws.tabs.filter((t) => t.ref.kind === 'path' && t.ref.path === ref.path)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+

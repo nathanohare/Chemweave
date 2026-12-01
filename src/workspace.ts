@@ -40,6 +40,9 @@ import { besideIn, bothLive, type SplitPair } from './ui/split-screen';
 /** Design is a deck of one page (a TOC graphic, poster or diagram) with design tools. */
 export type Mode = 'drawing' | 'slides' | 'sheet' | 'document' | 'design' | 'si';
 
+/** How long opening a file waits for the same file's earlier open to finish before opening it anyway. */
+const OPEN_WAIT_MS = 30_000;
+
 export interface Tab {
   id: number;
   mode: Mode;
@@ -671,8 +674,11 @@ export class Workspace {
     if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file);
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
-      await run.catch(() => false);
-      return this.openBytes(bytes, name, ref, file);
+      // (waited for at most OPEN_WAIT_MS: an open that never ends doesn't hold every later one)
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const settled = await Promise.race([run.then(() => true, () => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); })]);
+      clearTimeout(timer);
+      return settled ? this.openBytes(bytes, name, ref, file) : this.openBytesNow(bytes, name, ref, file);
     }
     const run = this.openBytesNow(bytes, name, ref, file);
     this.opening.set(ref.path, run);
