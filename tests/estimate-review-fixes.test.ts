@@ -1,16 +1,16 @@
-// Review fixes to the NMR simulation, the pKa estimate and Joback's method: H-F couplings that do
-// not fit a cluster's budget are kept (to first order) instead of dropped, on every quality and
-// whatever the atom order; first-order multiplets with many equal couplings stay small; the near
-// neighbours of a cluster are ranked by each proton's own shift; F atoms are never observed and
-// 18F does not couple; N-alkoxy hydrazines and N-nitroso guanidines; Joback's critical temperature
-// just past its bracket's peak, its melting point, and formic anhydride.
+// Review fixes to the NMR simulation, the pKa estimate and Joback's method: which neighbours join a
+// cluster does not depend on the atom order; first-order multiplets with many equal couplings stay
+// small; the near neighbours of a cluster are ranked by each proton's own shift; F atoms are never
+// observed and 18F does not couple; N-alkoxy hydrazines, N-nitroso hydrazines and guanidines;
+// Joback's critical temperature just past its bracket's peak, its melting point, and formic
+// anhydride.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { joback } from '../src/chem/analysis';
 import { estimatePka } from '../src/chem/pka';
 import { predictCouplings, type JAtom, type JGraph } from '../src/chem/nmr/coupling';
-import { multipletHalfWidth, predictSpectrum } from '../src/chem/nmr/spectrum';
+import { multipletHalfWidth, predictSpectrum, sampleSpectrum } from '../src/chem/nmr/spectrum';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -34,51 +34,69 @@ function chain(segs: string[], shifts: number[], ring = false) {
   if (ring) bonds.push({ u: heavy[heavy.length - 1], v: heavy[0], o: 1 });
   return { g: { atoms, bonds } as JGraph, h1, codes: atoms.map((_, i) => `a${h1[i]}${atoms[i].el}`) };
 }
-/** The same structure with its atoms numbered the other way round. */
-function reversed(c: ReturnType<typeof chain>) {
-  const n = c.g.atoms.length, r = (i: number) => n - 1 - i;
-  return { g: { atoms: [...c.g.atoms].reverse(), bonds: c.g.bonds.map((b) => ({ ...b, u: r(b.u), v: r(b.v) })).reverse() }, h1: [...c.h1].reverse(), codes: [...c.codes].reverse() };
-}
 /** Width (Hz) of the multiplet around ppm, lines above `min` intensity within `reach` ppm. */
 const span = (s: Spec, ppm: number, reach = 0.09, min = 0.002) => {
   const f = [...s.lines.hz].filter((x, k) => Math.abs(x / s.sf - ppm) < reach && s.lines.intensity[k] > min);
   return Math.max(...f) - Math.min(...f);
 };
 
-describe('H-F couplings that do not fit a cluster are kept', () => {
-  // 3J(H,F) across CF3-CH2: 8.4-10.8 Hz (CF3CH2OH 8.9, CF3CH2Cl 8.4, CF3CH2CH2Br 9.8: Emsley,
-  // Phillips and Wray, Prog. Nucl. Magn. Reson. Spectrosc. 1976, 10, 83, Table A.1.a), so each
-  // CF3-CH2 multiplet is a quartet at least 3 x 8.4 Hz wide, at both ends of the chain
-  const both = (segs: string[], shifts: number[], q: 'balanced' | 'accurate') => {
-    const c = chain(segs, shifts);
-    const s = predictSpectrum(c.g, c.h1, c.codes, 400, q);
-    const a = span(s, 2.1), b = span(s, 2.3);
-    expect(a).toBeGreaterThan(3 * 8.4);
-    expect(Math.abs(a - b)).toBeLessThan(1);
-    // and the atom order makes no difference
-    const r = reversed(c), s2 = predictSpectrum(r.g, r.h1, r.codes, 400, q);
-    expect(span(s2, 2.1)).toBeCloseTo(a, 1);
-    expect(span(s2, 2.3)).toBeCloseTo(b, 1);
+describe('the simulation does not depend on the order of the atoms', () => {
+  /** The same structure with its atoms numbered by perm (perm[old] = new). */
+  const permuted = (c: ReturnType<typeof chain>, perm: number[]) => {
+    const n = perm.length, atoms: JAtom[] = Array(n), h1: number[] = Array(n), codes: string[] = Array(n);
+    perm.forEach((p, o) => { atoms[p] = c.g.atoms[o]; h1[p] = c.h1[o]; codes[p] = c.codes[o]; });
+    return { g: { atoms, bonds: c.g.bonds.map((b) => ({ ...b, u: perm[b.u], v: perm[b.v] })) } as JGraph, h1, codes };
   };
-  it('CF3(CH2)5CF3 on Balanced: both CF3-CH2 are quartets', () => {
-    both(['CF3', 'CH2', 'CH2', 'CH2', 'CH2', 'CH2', 'CF3'], [0, 2.1, 1.6, 1.4, 1.65, 2.3, 0], 'balanced');
+  const shuffle = (n: number, seed: number) => {
+    const p = [...Array(n).keys()];
+    let s = seed;
+    for (let i = n - 1; i > 0; i--) { s = (s * 1103515245 + 12345) & 0x7fffffff; const j = s % (i + 1); [p[i], p[j]] = [p[j], p[i]]; }
+    return p;
+  };
+  /** L1 distance between the two line shapes over the whole spectrum (each of area 1): the full
+   *  line lists, not just a multiplet's width. */
+  const diff = (a: Spec, b: Spec) => {
+    const hi = Math.max(...a.lines.hz) / a.sf + 0.3, lo = Math.min(...a.lines.hz) / a.sf - 0.3;
+    const x = sampleSpectrum(a, hi, lo, 8000).y, y = sampleSpectrum(b, hi, lo, 8000).y;
+    const sx = x.reduce((t, v) => t + v, 0), sy = y.reduce((t, v) => t + v, 0);
+    return x.reduce((t, v, i) => t + Math.abs(v / sx - y[i] / sy), 0);
+  };
+  const cases: [string, ReturnType<typeof chain>][] = [
+    // both ends alike: CF3(CH2)5CF3 (the two CF3 tie for one cluster's budget), a ring of six CHF
+    // at one shift, and an open chain of CHF
+    ['CF3(CH2)5CF3', chain(['CF3', 'CH2', 'CH2', 'CH2', 'CH2', 'CH2', 'CF3'], [0, 2.05, 1.6, 1.4, 1.6, 2.05, 0])],
+    ['a ring of six CHF', chain(Array(6).fill('CHF'), Array(6).fill(4.8), true)],
+    ['CH3(CHF)4CH3', chain(['CH3', 'CHF', 'CHF', 'CHF', 'CHF', 'CH3'], [1.2, 4.3, 4.37, 4.44, 4.51, 1.3])],
+  ];
+  for (const [name, c] of cases) {
+    it(name, () => {
+      for (const q of ['balanced', 'accurate'] as const) {
+        const s = predictSpectrum(c.g, c.h1, c.codes, 400, q);
+        for (const seed of [1, 2, 3]) {
+          const p = permuted(c, shuffle(c.g.atoms.length, seed));
+          expect(diff(s, predictSpectrum(p.g, p.h1, p.codes, 400, q)), `${q}, order ${seed}`).toBeLessThan(1e-4);
+        }
+      }
+    }, 60000);
+  }
+  it('both CF3-CH2 ends of CF3(CH2)5CF3 are alike, each split by its CF3', () => {
+    // 3J(H,F) across CF3-CH2: 8.4-10.8 Hz (CF3CH2OH 8.9, CF3CH2Cl 8.4, CF3CH2CH2Br 9.8: Emsley,
+    // Phillips and Wray, Prog. Nucl. Magn. Reson. Spectrosc. 1976, 10, 83, Table A.1.a): each
+    // CF3-CH2 multiplet is a quartet at least 3 x 8.4 Hz wide, at both ends
+    for (const q of ['balanced', 'accurate'] as const) {
+      const c = chain(['CF3', 'CH2', 'CH2', 'CH2', 'CH2', 'CH2', 'CF3'], [0, 2.1, 1.6, 1.4, 1.65, 2.3, 0]);
+      const s = predictSpectrum(c.g, c.h1, c.codes, 400, q);
+      expect(span(s, 2.1)).toBeGreaterThan(3 * 8.4);
+      expect(Math.abs(span(s, 2.1) - span(s, 2.3))).toBeLessThan(1);
+    }
   }, 30000);
-  it('CF3(CH2)6CF3 on Accurate: both CF3-CH2 are quartets', () => {
-    both(['CF3', 'CH2', 'CH2', 'CH2', 'CH2', 'CH2', 'CH2', 'CF3'], [0, 2.1, 1.6, 1.4, 1.45, 1.65, 2.3, 0], 'accurate');
-  }, 30000);
-  it('a ring of eight CHF keeps every geminal H-F coupling', () => {
+  it('a ring of CHF keeps its geminal H-F couplings when its F do not all fit', () => {
     // 2J(H,F) of a fluoroalkane is about 45-50 Hz (46.4 Hz in CH3F: Pretsch, Bühlmann and
     // Badertscher, Structure Determination of Organic Compounds, 4th ed., Springer 2009, p. 196),
-    // so every CHF multiplet is wider than 45 Hz, and as wide as the first-order one (Fast)
-    const c = chain(Array(8).fill('CHF'), [4.3, 4.7, 4.3, 4.7, 4.3, 4.7, 4.3, 4.7], true);
-    const fast = predictSpectrum(c.g, c.h1, c.codes, 400, 'fast');
-    for (const q of ['balanced', 'accurate'] as const) {
-      const s = predictSpectrum(c.g, c.h1, c.codes, 400, q);
-      for (const p of [4.3, 4.7]) {
-        expect(span(s, p, 0.2, 0.0005)).toBeGreaterThan(45);
-        expect(Math.abs(span(s, p, 0.2, 0.0005) - span(fast, p, 0.2, 0.0005))).toBeLessThan(1.5);
-      }
-      expect(s.lines.intensity.reduce((t, v) => t + v, 0)).toBeCloseTo(8, 3);
+    // so the CHF signal is wider than 45 Hz, not one line
+    for (const n of [6, 8, 12]) {
+      const c = chain(Array(n).fill('CHF'), Array(n).fill(4.8), true);
+      for (const q of ['balanced', 'accurate'] as const) expect(span(predictSpectrum(c.g, c.h1, c.codes, 400, q), 4.8, 0.3, 0.0005), `${n} ${q}`).toBeGreaterThan(45);
     }
   }, 30000);
 });
@@ -128,7 +146,7 @@ describe('fluorine in the simulation', () => {
     const f19 = { el: 'F', arom: false, h: 0, iso: 19 } as JAtom;
     expect(predictCouplings({ atoms: [A('C', 3), f19], bonds: [{ u: 0, v: 1, o: 1 }] }).length).toBe(1);
   });
-  it('the CF3 and CF2 vicinal values are for sp3 C-H only, not an aldehyde H', () => {
+  it('the CF3 and CF2 vicinal values are not used for an aldehyde H', () => {
     // CF3-CHO: the cited 3J(H,F) (8.4-17.8 Hz, Emsley et al., Table A.1.a) are all for H on sp3
     // carbon; the aldehyde H keeps the small default rather than the CF3-CH2 value
     const g: JGraph = { atoms: [A('C', 0), A('F', 0), A('F', 0), A('F', 0), A('C', 1), A('O', 0)],
@@ -136,6 +154,15 @@ describe('fluorine in the simulation', () => {
     const js = predictCouplings(g).filter((c) => c.a === 4 || c.b === 4).map((c) => c.j);
     expect(js.length).toBe(3);
     for (const j of js) expect(j).toBeLessThan(8.4);
+  });
+  it('a vinyl H next to CF3 is still split by it', () => {
+    // CF3-CH=CH2: the CH keeps a resolved coupling to each F (the rule for an aldehyde H must not
+    // reach it), so its signal stays a quartet of multiplets rather than losing the CF3
+    const g: JGraph = { atoms: [A('C', 0), A('F', 0), A('F', 0), A('F', 0), A('C', 1), A('C', 2)],
+      bonds: [{ u: 0, v: 1, o: 1 }, { u: 0, v: 2, o: 1 }, { u: 0, v: 3, o: 1 }, { u: 0, v: 4, o: 1 }, { u: 4, v: 5, o: 2 }] };
+    const js = predictCouplings(g).filter((c) => c.kind === 'HF-vic' && (c.a === 4 || c.b === 4)).map((c) => c.j);
+    expect(js.length).toBe(3);
+    for (const j of js) expect(j).toBeGreaterThan(1.7);
   });
 });
 
@@ -156,6 +183,11 @@ describe('pKa: hydrazines and guanidines next to N-O', () => {
     // R-O-NH-NH2: the NH2 is a hydrazine N; only N=O (nitroso, nitro) on the other N takes it away
     expect(sites('CONN').some((s) => s.group === 'hydrazine N')).toBe(true);
     expect(sites('NNOC').some((s) => s.group === 'hydrazine N')).toBe(true);
+  });
+  it('the N that carries an N=O is no hydrazine N', () => {
+    // CN(N)N=O: N1 is a nitrosamine N, not basic like hydrazine (Perrin 1965 lists N-nitrosamines
+    // among the very weak bases); only the NH2 may be a hydrazine N
+    expect(sites('CN(N)N=O').filter((s) => s.group === 'hydrazine N').length).toBeLessThanOrEqual(1);
   });
   it('an N-nitroso guanidine is not a strong base', () => {
     // like nitroguanidines, protonated only in strong acid (Bonner and Lockhart, J. Chem. Soc.

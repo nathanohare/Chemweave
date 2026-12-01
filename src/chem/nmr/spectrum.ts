@@ -3,7 +3,7 @@
 // are single lines; larger coupled groups are split into clusters that fit the quality setting's
 // size limit, with the couplings between clusters kept to first order.
 
-import { partnerCount, predictCouplings, protonGroups, type JGraph, type ProtonGroup } from './coupling';
+import { MULT_OPTS, partnerCount, predictCouplings, protonGroups, type JGraph, type ProtonGroup } from './coupling';
 import { lorentzian, mergeLines, transitions, type LineList } from './spin';
 import type { ProtonJ } from './karplus';
 
@@ -247,38 +247,37 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
       ...hAtoms.filter((x) => !inC.has(x)).map((x) => ({ spins: protonsOf(x), f: statesOf(x) })),
       ...fUnits.map((u) => ({ spins: u.map((f) => ({ atom: f, k: 0 })), f: fCost(u) })),
     ].map((c) => ({ ...c, j: jTo(c.spins) })).filter((c) => c.j > 0.05).sort((p, q) => q.j - p.j);
-    // Those that fit within the budget join the simulation; the rest split its lines to first order
-    // afterwards (spin.ts, residual), so no coupling is lost. Neighbours with the same coupling and
+    // Those that fit within the budget join the simulation. Neighbours with the same coupling and
     // cost (the two CF3 of CF3(CH2)5CF3, the F of a ring of CHF) join or stay out together, so the
-    // result does not depend on the order of the atoms.
-    const xSpins: Spin[] = [], rest: Spin[] = [];
+    // result does not depend on the order of the atoms. A proton left out loses its (weakest)
+    // couplings to this cluster's lines; a fluorine left out with a coupling the table shows
+    // (MULT_OPTS.min) would lose a large, plain splitting, so then the cluster is drawn to first
+    // order instead, with every coupling, as on Fast.
+    const xSpins: Spin[] = [];
+    let lostF = false;
     for (let i = 0; i < near.length;) {
       let e = i + 1;
       while (e < near.length && Math.abs(near[e].j - near[i].j) < 1e-9 && near[e].f === near[i].f) e++;
       const cost = near[i].f ** (e - i);
-      const fits = states * cost <= X_BUDGET * limit;
-      if (fits) states *= cost;
-      for (let k = i; k < e; k++) (fits ? xSpins : rest).push(...near[k].spins);
+      if (states * cost <= X_BUDGET * limit) {
+        states *= cost;
+        for (let k = i; k < e; k++) xSpins.push(...near[k].spins);
+      } else if (near[i].j >= MULT_OPTS.min && near.slice(i, e).some((c) => isF(c.spins[0].atom))) lostF = true;
       i = e;
     }
-    const spinAtoms: (Spin & { obs: boolean })[] = [...obs.map((p) => ({ ...p, obs: true })), ...xSpins.map((p) => ({ ...p, obs: false }))];
-    // first-order residual couplings, one per spin left out, spins coupled alike taken together
-    const residual = new Map<string, { j: number[]; n: number }>();
-    for (const q of rest) {
-      const j = spinAtoms.map((p) => (p.obs ? weakJ(p, q) : 0));
-      if (j.every((v) => Math.abs(v) < 1e-9)) continue;
-      const key = j.join(',');
-      const r = residual.get(key);
-      if (r) r.n++; else residual.set(key, { j, n: 1 });
+    if (lostF) {
+      for (const a of atoms) { const gr = groups.find((x) => x.atoms.includes(a)); if (gr) firstOrderGroup(gr, g.atoms[a].h); }
+      continue;
     }
-    if (spinAtoms.length === 1 && !residual.size || !xSpins.length && !residual.size && atoms.length === 1 && g.atoms[atoms[0]].h === 1) {
+    const spinAtoms: (Spin & { obs: boolean })[] = [...obs.map((p) => ({ ...p, obs: true })), ...xSpins.map((p) => ({ ...p, obs: false }))];
+    if (spinAtoms.length === 1 || !xSpins.length && atoms.length === 1 && g.atoms[atoms[0]].h === 1) {
       push({ hz: [h1[atoms[0]] * sf], int: [1], w: [width] });
       continue;
     }
     const jm = spinAtoms.map((p) => spinAtoms.map((q) => (p.obs === q.obs ? pairJ(p, q) : weakJ(p, q))));
     try {
       // a fluorine's shift is not used (weak coupling); 0 lets equivalent F (CF3) be one composite spin
-      push(transitions({ shifts: spinAtoms.map((p) => (isF(p.atom) ? 0 : shiftOf(p))), j: jm, nuclei: spinAtoms.map((p) => (p.obs ? '1H' : 'X')), widths: width, residual: [...residual.values()] }, sf));
+      push(transitions({ shifts: spinAtoms.map((p) => (isF(p.atom) ? 0 : shiftOf(p))), j: jm, nuclei: spinAtoms.map((p) => (p.obs ? '1H' : 'X')), widths: width }, sf));
     } catch {
       // too many neighbouring spins to simulate exactly: this cluster's protons to first order
       for (const a of atoms) { const gr = groups.find((x) => x.atoms.includes(a)); if (gr) firstOrderGroup(gr, g.atoms[a].h); }

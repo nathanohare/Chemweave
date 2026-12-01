@@ -2,7 +2,7 @@ Fixed: NMR: on Balanced quality, cyclohexane and other rings with many protons a
 Fixed: Analysis panel: cyanoguanidine and other N-cyano, N-nitro or N-nitroso guanidines, amidines and imines, and N-nitroso amines, are no longer listed as strong bases in the pKa estimate.
 Fixed: Analysis panel: ammonia's missing boiling-point estimate now says why in plain words instead of mentioning a ring nitrogen.
 Fixed: Analysis panel: very large molecules no longer show a negative or absurdly high critical temperature, critical pressure or vapor pressure, or a negative melting point or heat of vaporization or fusion; each estimate is left out where the method does not apply.
-Fixed: NMR: on Balanced and Accurate quality, couplings to fluorines and to protons that do not fit in one simulation are still shown, so both ends of a chain with a CF3 group at each end are split alike.
+Fixed: NMR: on Balanced and Accurate quality, both ends of a symmetric molecule, such as a chain with a CF3 group at each end, are simulated alike.
 Fixed: NMR: pointing at or clicking a multiplet in the plotted 1H spectrum highlights all of it, including the outer lines of quartets and other wide multiplets.
 Fixed: NMR: fluorine drawn as 18F no longer splits the 1H signals as if it were 19F.
 Fixed: Analysis panel: Joback estimates for formic anhydride count it as an ester and an aldehyde, not as two aldehydes and an ether.
