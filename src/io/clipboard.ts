@@ -32,7 +32,7 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
-import { recordPicture, pictureEmf, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib } from '../render/picture';
+import { recordPicture, pictureEmf, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
@@ -792,6 +792,18 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
   }
   const pic = recordPicture(part);
   return pic ? pictureSvg(pic) : null;
+}
+
+/**
+ * drawingSvg for an SVG that leaves the app (Copy as SVG): cropped pictures cut down to the part
+ * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
+ * be read, left out).
+ */
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
+  const part = extractDrawing(doc, sel);
+  if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  const pic = recordPicture(part);
+  return pic ? { ...(await pictureSvgToShare(pic)), cropped: true } : null;
 }
 
 /**

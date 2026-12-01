@@ -525,10 +525,12 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
   // (PowerPoint numbers each item from the startAt of the run of items it is in, counting on itself:
   // the run's first number is written on each item, so numbering in PowerPoint after an item is put
   // in or taken out counts on rather than showing the numbers written here)
-  let run: { type: string; level: number; at: number; i: number } | null = null;
+  // (a new run, with its own start, wherever the count here doesn't go on from the item before:
+  // a list restarted at another number)
+  let run: { type: string; level: number; at: number; i: number; next: number } | null = null;
   const autoNum = (i: number, type: string, level: number, n: number): string => {
-    if (!run || run.type !== type || run.level !== level || run.i !== i - 1) run = { type, level, at: n, i };
-    else run.i = i;
+    if (!run || run.type !== type || run.level !== level || run.i !== i - 1 || run.next !== n) run = { type, level, at: n, i, next: n + 1 };
+    else { run.i = i; run.next = n + 1; }
     return `<a:buAutoNum type="${type}"${run.at > 1 ? ` startAt="${run.at}"` : ''}/>`;
   };
   return paras.map((runs, i) => {
@@ -1913,7 +1915,7 @@ class Writer {
     const fit = c.ph || c.fit === 'fixed' ? '<a:noAutofit/>'
       : c.fit === 'shrink' ? `<a:normAutofit${lay.fontScale && lay.fontScale < 1 ? ` fontScale="${Math.round(lay.fontScale * 100000)}"` : ''}/>`
       : '<a:spAutoFit/>';
-    const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
+    const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
     const vert = c.dir ? ` vert="${c.dir}"` : '';
     const bodyPr = (frame && c.ph ? noShrink(frame.bodyPr) : frame?.bodyPr) ?? `<a:bodyPr wrap="${wrap}"${vert} lIns="0" tIns="0" rIns="0" bIns="0"${cols} rtlCol="0" anchor="t">${fit}</a:bodyPr>`;
     // the caption's exact settings, used when it comes back unchanged from PowerPoint

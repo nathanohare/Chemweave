@@ -45,8 +45,9 @@ function* sprms(b: Uint8Array, from: number, to: number): Generator<[number, num
     const sprm = b[at] | (b[at + 1] << 8);
     at += 2;
     const n = sprmSize(sprm, b, at);
-    // (`to` is where the list ends, not its last byte: an operand that runs past it is the next record's)
-    if (at + n > to) return;
+    // (`to` is where the list ends, not its last byte: an operand that runs past it is the next record's;
+    // one past the stream's end gives no size at all)
+    if (!(at + n <= to)) return;
     yield [sprm, at];
     at += n;
   }

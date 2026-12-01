@@ -4,12 +4,19 @@
 // (coordinators #298, #446, #386, #447, #223, #218). Every test file is built here from strings;
 // the spec section each case follows is named with it.
 
-import { describe, it, expect } from 'vitest';
-import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { describe, it, expect, vi } from 'vitest';
+
+// (the test browser loads no pictures: a 4 × 1 one, red green blue white, stands in for each)
+vi.mock('../src/render/images', async (orig) => ({
+  ...(await orig<typeof import('../src/render/images')>()),
+  imagePixels: async () => ({ w: 4, h: 1, rgba: new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]) }),
+}));
+import { zipSync, unzipSync, unzlibSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
 import { unzipPackage, ZipTooBigError, zipEntryBytes } from '../src/io/ooxml';
 import { readDoc } from '../src/io/doc-binary';
+import { readRtf } from '../src/io/rtf';
 import { makeDoc, sprm } from './doc-binary-maker';
 import { readModernComments, readLegacyComments } from '../src/io/pptx-comments';
 import { readParaKept, keptFrame, frameNow } from '../src/io/pptx-keep';
@@ -18,6 +25,7 @@ import { embeddedPart, fileInside, packageObject } from '../src/io/ole-object';
 import { writeCfb } from '../src/io/cfb';
 import { cropPicturesForSvg, itemsToSvg } from '../src/render/svg';
 import { dataUrl } from '../src/render/images';
+import { drawingSvgToShare } from '../src/io/clipboard';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { Doc, type Caption, type TableData } from '../src/model';
 import type { ImageItem } from '../src/render/vector';
@@ -61,6 +69,16 @@ describe('#446 ODT tables are held to a million cells, not 5,000 rows', () => {
     const { doc, warnings } = readOdt(odt(`<table:table table:name="T1"><table:table-column/>${rows}</table:table>`));
     expect(tableOf(doc).rows.length).toBe(1_000_000);
     expect(warnings.join(' ')).toMatch(/million cells/);
+  }, 30000);
+
+  it('holds a long cell repeated a million times to so much text, not gigabytes', () => {
+    const long = 'x'.repeat(2000);
+    const rows = `<table:table-row table:number-rows-repeated="1000000">${cell(long)}</table:table-row><table:table-row>${cell('last')}</table:table-row>`;
+    const { doc, warnings } = readOdt(odt(`<table:table table:name="T1"><table:table-column/>${rows}</table:table>`));
+    const n = tableOf(doc).rows.length;
+    expect(n).toBeGreaterThan(1000);
+    expect(n).toBeLessThan(100_000);
+    expect(warnings.join(' ')).toMatch(/too much text/);
   });
 });
 
@@ -117,6 +135,16 @@ describe('#298 Word 97 (.doc) reading', () => {
   });
 });
 
+describe('#298 RTF reading', () => {
+  it('puts a page break after a table in an RTF file on the paragraph after it', () => {
+    // RTF 1.9.1 spec: \trowd starts a row, \cell ends a cell, \row ends the row, \page breaks the page
+    const rtf = '{\\rtf1\\ansi Before\\par\\trowd\\cellx1000\\cellx2000\\pard\\intbl Entry\\cell Yield\\cell\\row\\pard\\page After\\par}';
+    const { doc } = readRtf(strToU8(rtf));
+    expect(rt.plainText(doc.runs).split('\n')).toEqual(['Before', '￼', 'After']);
+    expect(doc.paras.map((p) => !!p.pageBreak)).toEqual([false, false, true]);
+  });
+});
+
 describe('#298 Word (.docx) reading', () => {
   it('leaves text deleted under Track Changes out of a cross-reference\'s result', async () => {
     // ECMA-376 Part 1 §17.13.5.14 w:del: deleted run content; §17.16.5.51 REF
@@ -129,6 +157,17 @@ describe('#298 Word (.docx) reading', () => {
     expect(note?.kind === 'note' && rt.plainText(note.runs)).toMatch(/See Table 1$/);
   });
 
+});
+
+describe('#298 a field deleted whole under Track Changes', () => {
+  it('keeps the result it showed, so rejecting the deletion brings it back', async () => {
+    const field = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF _Ref1 \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:delText>Table 1</w:delText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>';
+    const del = `<w:del w:id="9" w:author="Researcher" w:date="2026-01-01T00:00:00Z">${field}</w:del>`;
+    const endnotes = `<?xml version="1.0"?><w:endnotes ${W}><w:endnote w:id="1"><w:p><w:r><w:endnoteRef/></w:r>${text(' See ')}${del}</w:p></w:endnote></w:endnotes>`;
+    const { doc } = await readDocx(wordFile(`<w:p>${text('Yield')}<w:r><w:endnoteReference w:id="1"/></w:r></w:p>`, { 'word/endnotes.xml': endnotes }, `<Relationship Id="rId9" Type="${R}endnotes" Target="endnotes.xml"/>`));
+    const note = Object.values(doc.objects).find((o) => o.kind === 'note');
+    expect(note?.kind === 'note' && rt.plainText(note.runs)).toMatch(/See Table 1$/);
+  });
 });
 
 describe('#298 Word (.docx) watermark', () => {
@@ -217,6 +256,8 @@ describe('#298 embedded objects', () => {
     expect(got?.name).toBe('report.pdf');
     // (a label with a file type is still the name)
     expect(fileInside(ole([['\u0001Ole10Native', native('summary.pdf', 'report.pdf', strToU8('%PDF-1.4'))]]))?.name).toBe('summary.pdf');
+    // (a caption with a dot in it is not a file type)
+    expect(fileInside(ole([['\u0001Ole10Native', native('Fig. 1', 'report.pdf', strToU8('%PDF-1.4'))]]))?.name).toBe('report.pdf');
   });
 
   it('tries the object\'s other streams when its native stream is damaged', () => {
@@ -266,6 +307,8 @@ describe('#298 PowerPoint text boxes and paragraphs', () => {
     // ECMA-376 Part 1 §21.1.2.2.7 a:pPr indent and marL are each optional
     const k = readParaKept(parse('<a:pPr indent="457200"/>'), false);
     expect(k?.indent).toBe('457200');
+    // (whole numbers only: anything else would be written back into the attribute as it is)
+    expect(readParaKept(parse('<a:pPr indent="0&quot;x" marL="1&lt;"/>'), false)?.indent).toBeUndefined();
   });
 
   it('writes the column count changed here into a kept text box', () => {
@@ -279,6 +322,8 @@ describe('#298 PowerPoint text boxes and paragraphs', () => {
     const now = frameNow({ ...c, cols: 3, pbox: pbox! }, emu);
     expect(now?.bodyPr).toMatch(/numCol="3"/);
     expect(now?.bodyPr).toMatch(/anchor="ctr"/);
+    // (no gap between columns is written as one, not left to PowerPoint's 0.1 in)
+    expect(frameNow({ ...c, colGap: 0, pbox: pbox! }, emu)?.bodyPr).toMatch(/spcCol="0"/);
     expect(frameNow({ ...c, cols: undefined, colGap: undefined, pbox: pbox! }, emu)?.bodyPr).not.toMatch(/numCol/);
   });
 
@@ -290,6 +335,9 @@ describe('#298 PowerPoint text boxes and paragraphs', () => {
     // (a list that starts at 3: each item says so, as PowerPoint writes it)
     const from3 = paragraphsXml(caption({ paras: [{ list: 'number', startAt: 3 }, { list: 'number', startAt: 3 }, { list: 'number', startAt: 3 }] }), null, 18, measure);
     expect(from3.match(/startAt="(\d+)"/g)).toEqual(Array(3).fill('startAt="3"'));
+    // (a list restarted at 5 partway: a new run from there, 1, 2, 5, 6)
+    const restarted = paragraphsXml(caption({ runs: [{ text: 'a\nb\nc\nd' }], paras: [{ list: 'number' }, { list: 'number' }, { list: 'number', startAt: 5 }, { list: 'number' }] }), null, 18, measure);
+    expect(restarted.match(/<a:buAutoNum [^>]*>/g)).toEqual(['<a:buAutoNum type="arabicPeriod"/>', '<a:buAutoNum type="arabicPeriod"/>', '<a:buAutoNum type="arabicPeriod" startAt="5"/>', '<a:buAutoNum type="arabicPeriod" startAt="5"/>']);
   });
 });
 
@@ -307,8 +355,31 @@ describe('#218 SVG export cuts a cropped picture down to the part shown', () => 
     expect(svg).not.toContain('clipPath');
     // the PNG written holds green and blue only
     const png = Uint8Array.from(atob(out.src.split(',')[1]), (ch) => ch.charCodeAt(0));
-    const ihdr = new DataView(png.buffer, 16, 8);
-    expect([ihdr.getUint32(0), ihdr.getUint32(4)][1]).toBe(1);
+    const view = new DataView(png.buffer);
+    expect([view.getUint32(16), view.getUint32(20)]).toEqual([2, 1]);
+    // (PNG chunks: length, type, data, CRC; the pixels are in IDAT, one filter byte before each row)
+    let at = 8;
+    const idat: number[] = [];
+    while (at < png.length) {
+      const len = view.getUint32(at);
+      if (strFromU8(png.subarray(at + 4, at + 8)) === 'IDAT') idat.push(...png.subarray(at + 8, at + 8 + len));
+      at += 12 + len;
+    }
+    const px = unzlibSync(Uint8Array.from(idat));
+    expect(px[0]).toBe(0);
+    expect([...px.subarray(1, 9)]).toEqual([0, 255, 0, 255, 0, 0, 255, 255]);
+  });
+
+  it('copies a drawing with a cropped picture as SVG without the part cut away', async () => {
+    const d = new Doc();
+    d.edit('pic', () => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src: 'data:image/png;base64,AAAA', px: { w: 4, h: 1 }, crop: { l: 0.25, t: 0, r: 0.25, b: 0 } }));
+    const got = await drawingSvgToShare(d, null);
+    expect(got?.cropped).toBe(true);
+    expect(got?.missed).toBe(0);
+    // (the picture's data, whole, is not in the copy: cut down to the part shown)
+    expect(got?.svg).not.toContain('base64,AAAA');
+    expect(got?.svg).toContain('data:image/png;base64,');
+    expect(got?.svg).not.toContain('clipPath');
   });
 
   it('leaves out a cropped picture it can\'t read rather than writing it whole', async () => {

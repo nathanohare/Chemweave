@@ -1723,7 +1723,7 @@ class DocxWriter {
     const style = this.t.drawingStyle;
     const size = tab.size ?? style.captionSize;
     const font = style.captionFont || 'Arial';
-    const entry: DocxModel['tables'][number] = { table: tab, text: tableText(tab) };
+    const entry: DocxModel['tables'][number] = { table: tab, text: tableText(tab), shd: true };
     this.model.tables[id] = entry;
     const lw = Math.max(2, Math.min(96, Math.round(style.lineWidth * 8)));
     const line = `w:val="single" w:sz="${lw}" w:space="0" w:color="000000"`;
@@ -2869,15 +2869,20 @@ export function hyphenXml(h: DocText['hyphen']): string {
 export function c4wKeepers(t: DocText): Map<string, string> {
   const keep = new Map<string, string>();
   const objs = Object.values(t.objects).filter((o): o is Extract<DocObject, { kind: 'drawing' }> => o?.kind === 'drawing' && !!o.c4w);
-  for (const o of objs) if (contentsSig(o.contents) === o.c4w!.sig) keep.set(o.c4w!.guid, o.c4w!.sig);
-  for (const o of objs) if (!keep.has(o.c4w!.guid)) keep.set(o.c4w!.guid, contentsSig(o.contents));
+  // (copies that differ though each is as read, from a file saved before copies were split, can't
+  // be told apart from the CML: left linked as they were, and their CML as it is)
+  const asRead = new Map<string, Set<string>>();
+  for (const o of objs) if (contentsSig(o.contents) === o.c4w!.sig) asRead.set(o.c4w!.guid, (asRead.get(o.c4w!.guid) ?? new Set()).add(o.c4w!.sig));
+  const unclear = new Set([...asRead].filter(([, sigs]) => sigs.size > 1).map(([g]) => g));
+  for (const [g, sigs] of asRead) if (sigs.size === 1) keep.set(g, [...sigs][0]);
+  for (const o of objs) if (!keep.has(o.c4w!.guid) && !unclear.has(o.c4w!.guid)) keep.set(o.c4w!.guid, contentsSig(o.contents));
   return keep;
 }
 
 /** The drawings (by object id) taken out of their Chem4Word control (c4wKeepers). */
 export function c4wUnlinked(t: DocText, keep = c4wKeepers(t)): Set<number> {
   const out = new Set<number>();
-  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && contentsSig(o.contents) !== keep.get(o.c4w.guid)) out.add(Number(id));
+  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && keep.has(o.c4w.guid) && contentsSig(o.contents) !== keep.get(o.c4w.guid)) out.add(Number(id));
   return out;
 }
 

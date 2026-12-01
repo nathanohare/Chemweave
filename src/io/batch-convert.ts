@@ -12,7 +12,7 @@ import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-formats';
 import { allSpecies } from '../chem/species';
-import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare } from '../render/picture';
+import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
@@ -184,10 +184,12 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
 /**
  * One drawing in the chosen format. Null when there is nothing to write (an empty drawing).
  * `keep`: SVG and PNG pictures keep the drawing inside, so Chemweave opens them again as it.
+ * `missed`: told how many cropped pictures were left out of an SVG because they couldn't be read.
  */
-export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false): Promise<Uint8Array | string | null> {
+export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false, missed?: (n: number) => void): Promise<Uint8Array | string | null> {
   const d = it.doc;
-  const own = () => { const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
+  const own = () => { if (holdsCroppedPicture(d)) return null; const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
@@ -196,7 +198,8 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
       const inside = keep ? own() : null;
       // (cropped pictures cut down to the part shown)
-      const { svg } = await pictureSvgToShare(p);
+      const { svg, missed: n } = await pictureSvgToShare(p);
+      if (n) missed?.(n);
       return inside ? svgWithDrawing(svg, inside) : svg; }
     case 'png': {
       const p = recordPicture(d, 4);

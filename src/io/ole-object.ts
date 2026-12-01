@@ -120,7 +120,7 @@ export function fileInside(e: Embedded): { name: string; bytes: Uint8Array } | n
   let bytes: Uint8Array;
   try { bytes = fromDataUrl(e.data).bytes; } catch { return null; }
   const stem = (e.name ?? '').replace(/\.[^.\\/]+$/, '') || 'Embedded ' + (OFFICE[e.ext]?.kind ?? 'object');
-  if (e.part === 'package') return { name: `${stem}.${e.ext}`, bytes };
+  if (e.part === 'package') return { name: `${stem}.${safeExt(e.ext) || 'bin'}`, bytes };
   if (!isCfb(bytes)) return null;
   let streams: Map<string, Uint8Array>;
   try { streams = cfbStreams(bytes); } catch { return null; }
@@ -236,7 +236,7 @@ function readNative(s: Uint8Array): { name: string; bytes: Uint8Array } | null {
   // (the label is what the icon shows, which may be a caption with no file type: the path's file
   // name then, which has one)
   const base = (t: string) => t.split(/[\\/]/).pop() ?? '';
-  const typed = (t: string) => /\.[^.]+$/.test(base(t));
+  const typed = (t: string) => /\.[A-Za-z0-9]{1,10}$/.test(base(t));
   const name = base([label, path].find(typed) ?? (label || path)) || 'Embedded file';
   return { name, bytes: s.slice(at, at + size) };
 }

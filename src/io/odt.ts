@@ -225,9 +225,9 @@ class OdtReader {
         case 'p': case 'h': this.paragraph(el, ctx, into); break;
         case 'list': {
           const style = attr(el, 'text', 'style-name');
-          // (a list with no list style of its own takes the one its first paragraph's style names,
-          // style:list-style-name, ODF 1.3 Part 3 §19.509)
-          const kind: 'bullet' | 'number' = (style ? this.listKinds.get(style) : undefined) ?? this.paraListKind(el) ?? ctx.list?.kind ?? 'bullet';
+          // (a list with no list style of its own takes its surrounding list's, else the one its
+          // paragraphs' style names, style:list-style-name: ODF 1.3 Part 3 §19.880 text:style-name, §19.509)
+          const kind: 'bullet' | 'number' = (style ? this.listKinds.get(style) : undefined) ?? ctx.list?.kind ?? this.paraListKind(el) ?? 'bullet';
           const level = ctx.list ? ctx.list.level + 1 : 0;
           for (const item of kids(el)) {
             if (item.localName !== 'list-item' && item.localName !== 'list-header') continue;
@@ -249,14 +249,14 @@ class OdtReader {
     }
   }
 
-  /** The list kind the style of a list's first paragraph names, if any. */
+  /** The list kind the style of a list's first item paragraph that names one gives, if any. */
   private paraListKind(list: Element): 'bullet' | 'number' | undefined {
     for (const item of kids(list)) {
       if (item.localName !== 'list-item' && item.localName !== 'list-header') continue;
       const p = kids(item).find((k) => k.localName === 'p' || k.localName === 'h');
-      if (!p) return undefined;
-      const named = this.resolved(attr(p, 'text', 'style-name'), 'paragraph').list;
-      return named ? this.listKinds.get(named) : undefined;
+      const named = p ? this.resolved(attr(p, 'text', 'style-name'), 'paragraph').list : undefined;
+      const kind = named ? this.listKinds.get(named) : undefined;
+      if (kind) return kind;
     }
     return undefined;
   }
@@ -382,8 +382,12 @@ class OdtReader {
     // (no more than a million cells, every row filled out to the widest so far: rows past that are
     // left out, and said so)
     let widest = cols.length;
+    // (and no more than so much text in all, counting each repeated copy: a few bytes repeating a
+    // long cell a million times would otherwise fill memory)
+    let room = MAX_TABLE_TEXT;
     for (const r of rowEls.slice(0, last + 1)) {
       if (rows.length >= rowsWithin(widest)) { this.warnings.add(LONG_TABLE_NOTE); break; }
+      if (room <= 0) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
       for (const c of kids(r.el)) {
         // (cells past the last column left out: said so when they hold anything)
@@ -396,11 +400,18 @@ class OdtReader {
         const span = Number(attr(c, 'table', 'number-columns-spanned') ?? '1');
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
-        for (let i = 0; i < times; i++) row.push(i ? structuredClone(cell) : cell);
+        const size = JSON.stringify(cell).length;
+        const fit = Math.max(1, Math.min(times, Math.floor(room / size)));
+        if (fit < times) this.warnings.add(LONG_TEXT_TABLE_NOTE);
+        for (let i = 0; i < fit; i++) row.push(i ? structuredClone(cell) : cell);
+        room -= fit * size;
       }
       widest = Math.max(widest, row.length);
-      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length));
-      if (times < repeat(r.el, 'rows')) this.warnings.add(LONG_TABLE_NOTE);
+      const weight = Math.max(1, JSON.stringify(row).length);
+      const byText = 1 + Math.max(0, Math.floor(room / weight));
+      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText));
+      if (times < repeat(r.el, 'rows')) this.warnings.add(times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
+      room -= Math.max(0, times - 1) * weight;
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
         rows.push(i ? structuredClone(row) : row);
@@ -413,6 +424,11 @@ class OdtReader {
   }
 
 }
+
+/** The most text (as characters of its cells' data) a table read here holds, every repeated copy counted. */
+const MAX_TABLE_TEXT = 64_000_000;
+/** Said when a table's rows past MAX_TABLE_TEXT were left out. */
+const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
 
 /** A style's key: its family and name (styles of different families may share a name). */
 const styleKey = (family: string, name: string): string => `${family}\u0000${name}`;
@@ -557,7 +573,7 @@ class OdtWriter {
     }
     if (o.kind === 'picture') {
       const m = /^data:image\/(png|jpeg|jpg|gif|svg\+xml);base64,(.*)$/i.exec(o.src);
-      if (!m) return '';
+      if (!m) { this.deps.warn?.('Some pictures could not be read and were left out.'); return ''; }
       // (damaged picture data is left out, said so, rather than stopping the save)
       let bin: string;
       try { bin = atob(m[2]); } catch { this.deps.warn?.('Some pictures could not be read and were left out.'); return ''; }

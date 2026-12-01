@@ -166,8 +166,12 @@ export function readParaKept(pPr: Element | null, list: boolean): ParaKept | nul
   if (bu) k.bu = bu;
   const marL = pPr.getAttribute('marL'), indent = pPr.getAttribute('indent');
   // (each kept on its own: a first-line indent may be set with no left margin)
-  if (marL !== null) k.marL = marL;
-  if (indent !== null) k.indent = indent;
+  // (whole numbers only, ST_Coordinate32 / ST_TextMargin: anything else would go into the attribute as it is)
+  const whole = (v: string | null) => v !== null && /^-?\d{1,11}$/.test(v);
+  if (whole(marL)) k.marL = marL!;
+  // (a list item's hanging indent only with its own margin: the writer works out the margin, which
+  // must hold the marker)
+  if (whole(indent) && (marL !== null || !list)) k.indent = indent!;
   return Object.keys(k).length ? k : null;
 }
 
@@ -232,8 +236,9 @@ export function textSig(c: Pick<Caption, 'runs' | 'paras'>): string {
 }
 
 /** A bodyPr with the caption's columns (numCol, spcCol: 21.1.2.1.1) in place of those it had. */
-function withColumns(bp: string, c: Pick<Caption, 'cols' | 'colGap'>, emu: (pt: number) => number): string {
-  const cols = c.cols && c.cols > 1 ? ` numCol="${Math.round(c.cols)}"${c.colGap ? ` spcCol="${Math.round(emu(c.colGap))}"` : ''}` : '';
+function withColumns(bp: string, c: Pick<Caption, 'cols' | 'colGap' | 'wrap'>, emu: (pt: number) => number): string {
+  // (columns only in a box that wraps, as the writer writes them afresh)
+  const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${Math.round(emu(c.colGap))}"` : ''}` : '';
   return bp.replace(/^<a:bodyPr\b([^>]*?)(\/?)>/, (_, at: string, end: string) => `<a:bodyPr${at.replace(/\s(?:numCol|spcCol)="[^"]*"/g, '')}${cols}${end}>`);
 }
 
