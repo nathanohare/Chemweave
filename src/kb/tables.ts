@@ -34,6 +34,8 @@ export interface KbColumn {
    * but never copied, so the value pastes as a plain number.
    */
   note?: string;
+  /** The row field marking this column's value as an estimate (shown in italics; its note says how it was worked out). */
+  estimate?: string;
 }
 
 export interface KbSource {

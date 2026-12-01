@@ -6,7 +6,7 @@
 // 1 kg/m³ = 0.001 g/mL, 1 kg/L = 1 g/mL (NIST SP 811, Appendix B.8).
 
 import { describe, expect, it } from 'vitest';
-import { PHYSICAL_CONSTANTS, constantsRow, densityCell, tempCell, type CompoundRecord } from '../src/kb/compounds';
+import { PHYSICAL_CONSTANTS, boilingAtOneAtm, constantsRow, densityCell, tempCell, type CompoundRecord } from '../src/kb/compounds';
 import { findRows, sortRows, tableTsv } from '../src/kb/tables';
 
 describe('temperatures', () => {
@@ -24,7 +24,6 @@ describe('temperatures', () => {
   it('keeps a note: "decomposes", a pressure, a crystal form', () => {
     expect(tempCell('-80 °C (Freezing point)')).toEqual({ value: -80, note: '-80 °C (Freezing point)' });
     expect(tempCell('200 °C (decomposes)')?.note).toBe('200 °C (decomposes)');
-    expect(tempCell('120 °C at 10 mm Hg', 'bp')).toEqual({ value: 120, note: '120 °C at 10 mm Hg' });
   });
 
   it('drops a source year tag that the Sources column already gives', () => {
@@ -35,7 +34,56 @@ describe('temperatures', () => {
     expect(tempCell('80 °C at 760 mm Hg', 'bp')).toEqual({ value: 80, note: null });
     expect(tempCell('62 °C at 18 mm Hg; 161 °C at 730 mm Hg', 'bp')?.value).toBe(161);
     expect(tempCell('151-152 °C AT 755 MM HG; 60-64 °C AT 2-4 MM HG', 'bp')?.value).toBe('151–152');
-    expect(tempCell('112.5-113.5 @ 8 mm Hg', 'bp')?.value).toBe('112.5–113.5');
+  });
+
+  it('works out a boiling point measured only at a lower pressure at 1 atm, marked as an estimate, with the measurement in the note', () => {
+    // Clausius–Clapeyron with Trouton's rule (ΔS = 88 J/(mol·K), R = 8.314 J/(mol·K); Atkins,
+    // Physical Chemistry): Tb = T·(1 + ln(760/P)/(ΔS/R)). 120 °C at 10 mmHg: 393.15 K ×
+    // (1 + ln 76/10.584) = 554.0 K = 280.9 °C.
+    expect(boilingAtOneAtm(120, 10)).toBeCloseTo(280.9, 1);
+    expect(boilingAtOneAtm(100, 760)).toBeCloseTo(100, 6);
+    const c = tempCell('120 °C at 10 mm Hg', 'bp')!;
+    expect(c.value).toBe(281);
+    expect(c.estimate).toBe(true);
+    expect(c.note).toMatch(/^Measured: 120 °C at 10 mm Hg\. Shown: estimated at 1 atm/);
+    expect(tempCell('112.5-113.5 @ 8 mm Hg', 'bp')?.value).toBe('278–280');
+    // 760 mmHg, or no pressure: measured, not estimated
+    expect(tempCell('80 °C at 760 mm Hg', 'bp')?.estimate).toBeUndefined();
+    // the boiling point, not a temperature that is a condition of another property
+    expect(tempCell('Boiling point: 87 °C @ 0.67 kPa; Specific gravity: 1.028 @ 25 °C', 'bp')?.estimate).toBe(true);
+    expect(tempCell('Specific gravity: 0.857 at 15.5 °C/15.5 °C; BP: 175-176 °C', 'bp')?.value).toBe('175–176');
+  });
+
+  it('reads thousands commas, a tolerance and a minus sign written apart', () => {
+    expect(tempCell('1,538 °C')?.value).toBe(1538);
+    expect(tempCell('2,861 °C', 'bp')?.value).toBe(2861);
+    expect(tempCell('-192.7 + or - 2 °C')?.value).toBe(-192.7);
+    expect(tempCell('720 +/- 10 °C')).toEqual({ value: 720, note: '720 +/- 10 °C' });
+    expect(tempCell('326 ± 4 °C', 'bp')?.value).toBe(326);
+    expect(tempCell('- 5 °C')?.value).toBe(-5);
+  });
+
+  it('keeps a < or > bound when the source\'s own °C is taken, and reads >= and </=', () => {
+    expect(tempCell('<-40 °F (-40 °C) (Closed cup)', 'flash')?.value).toBe('<−40');
+    expect(tempCell('>212 °F (100 °C) (closed cup)', 'flash')?.value).toBe('>100');
+    expect(tempCell('>= 280 °C', 'bp')?.value).toBe('>280');
+    expect(tempCell('</= 100 °C')?.value).toBe('<100');
+  });
+
+  it('takes the source\'s own °C after a °F or K value however it is joined', () => {
+    expect(tempCell('98 °F, 37 °C (closed cup)', 'flash')?.value).toBe(37);
+    expect(tempCell('588 K (315 °C)')?.value).toBe(315);
+    expect(tempCell('ca.78 °C (172 °F)')?.value).toBe('~78');
+  });
+
+  it('notes a second temperature that is not the same value in another unit', () => {
+    expect(tempCell('24 °C; 60 °C', 'flash')?.note).toBe('24 °C; 60 °C');
+    expect(tempCell('92 °F (-12 °C) (CLOSED CUP)', 'flash')?.note).not.toBeNull();
+    expect(tempCell('100 °C (212 °F)')).toEqual({ value: 100, note: null });
+  });
+
+  it('takes a closed-cup flash point before an open-cup one', () => {
+    expect(tempCell('88 °C (OPEN CUP); 13 °C (CLOSED CUP)', 'flash')?.value).toBe(13);
   });
 
   it('shows a range or a bound as short text that still sorts by its first number', () => {
@@ -79,6 +127,22 @@ describe('densities', () => {
     expect(densityCell('4-Aminophenol crystals exist in two forms')?.value).toBeNull();
     expect(densityCell('VAPOR DENSITY: 6.9 (AIR= 1)')?.value).toBeNull();
     expect(densityCell('0.9 (WATER= 1)')?.value).toBe(0.9);
+    expect(densityCell('1.0493 at 0 °C/4 °C (air = 1)')?.value).toBeNull();
+    expect(densityCell('0.637 (GAS); 1.434 @ 20 °C (LIQ)')?.value).toBe(1.434);
+  });
+
+  it('does not take another quantity, a critical density or a power of ten as the density', () => {
+    expect(densityCell('Enthalpy of formation: -410.9 kJ/mol')?.value).toBeNull();
+    expect(densityCell('Critical density 0.29 g/cu cm; 0.958 at 20 °C')?.value).toBe(0.958);
+    expect(densityCell('1.54X10+3 g/cu cm')?.value).toBeNull();
+    expect(densityCell('12,816 at 20/4 °C')?.value).toBeNull();
+    expect(densityCell('3 .203')?.value).toBeNull();
+  });
+
+  it('reads g/cm³ and kg/m³ written with a superscript, and a room temperature without "at"', () => {
+    expect(densityCell('1200 kg/m³')?.value).toBe(1.2);
+    expect(densityCell('1.2 g/cm³ at 20 °C')).toEqual({ value: 1.2, note: null });
+    expect(densityCell('1.51 g/cu cm (20 °C)')).toEqual({ value: 1.51, note: null });
   });
 });
 
@@ -119,5 +183,7 @@ describe('the Physical Constants table', () => {
     expect(vals.filter((v) => typeof v === 'number').length / vals.length).toBeGreaterThan(0.8);
     // no value cell holds a note any more: only a number, a range, or a bound
     for (const v of vals) if (typeof v === 'string') expect(v).toMatch(/^[<>~]?−?\d+(?:\.\d+)?(?:(?:–| to )−?\d+(?:\.\d+)?)?$/);
+    // every density is in the range of real liquids and solids (osmium, the densest element, is 22.6 g/cm³; CRC Handbook)
+    for (const r of rows) if (typeof r.density === 'number') expect(r.density).toBeGreaterThan(0.05), expect(r.density).toBeLessThan(25);
   });
 });
