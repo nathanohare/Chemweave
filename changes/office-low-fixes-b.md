@@ -7,7 +7,7 @@ Fixed: Document: a table drawn here keeps its cell shading in Word, and shading 
 Fixed: Document: a watermark in a Word header whose first paragraph holds a text box goes in the header paragraph itself, not inside the text box.
 Fixed: Document: OpenDocument styles of different kinds with the same name (a paragraph style and a character style) no longer replace each other.
 Fixed: Document: an OpenDocument list numbered by its paragraphs' style opens as a numbered list, not a bulleted one.
-Fixed: Document: saving as OpenDocument text with a damaged picture leaves the picture out and says so, instead of failing the save.
+Fixed: Document: saving as OpenDocument text with a picture of a kind it can't hold (such as WebP) leaves the picture out and says so, instead of leaving it out silently.
 Fixed: Document: text and highlight colors are written safely into OpenDocument files.
 Fixed: Files: a file packaged in a Word or PowerPoint object whose icon caption has no file type is named by its file name, so it opens in the right program.
 Fixed: Files: an embedded object whose packaged file is damaged is still opened from its other parts when it can be.
