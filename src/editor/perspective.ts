@@ -8,7 +8,8 @@ import type { BondDisplay, Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
 import { layerByDepth } from '../chem/crossing';
 import { redrawWedges, wedgeCentres } from '../chem/place3d';
-import { mirrorRule, possibleStereocentres, stereoAnchor } from '../chem/stereo';
+import { mirrorRule, stereoAnchor } from '../chem/stereo';
+import { depthCentres } from '../chem/ring-views';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
   IDENT, apply, centroid, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, turnAbout,
@@ -200,7 +201,8 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
   // seen from above)
   let byDepth = false;
   if (ids.some((id) => doc.atoms.get(id)?.depth !== undefined)) {
-    for (const c of possibleStereocentres(doc, set)) {
+    // (the centres the drawing shows at rest, as the engine reads it: depthCentres)
+    for (const c of depthCentres(doc, set)) {
       if (doc.atoms.get(c)?.depth === undefined) continue;
       const bonds = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!);
       if (bonds.some((b) => stereoAnchor(doc, b) === c)) continue;

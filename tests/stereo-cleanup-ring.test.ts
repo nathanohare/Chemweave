@@ -385,6 +385,20 @@ describe('a configuration shown by a ring bond survives the ring shapes, undo an
     expect(smilesOf(copy)).toBe(want);
   });
 
+  it('a centre on a ring heteroatom whose group can\'t carry a wedge keeps its ring bond (thiane S-oxide, cyclophosphamide)', () => {
+    // cis- and trans-4-methylthiane 1-oxide and cyclophosphamide, written here; the S or P centre
+    // shown by a wedge or bold bond along the ring (its =O can't carry one)
+    for (const [smi, z] of [['C[C@H]1CC[S@](=O)CC1', 16], ['C[C@H]1CC[S@@](=O)CC1', 16], ['O=[P@]1(N(CCCl)CCCl)NCCCO1', 15]] as const) {
+      const want = canonical(smi);
+      for (const s of ['flat', 'cw', 'chair', 'cw', 'flip', 'boat', 'flat'] as RingStep[]) {
+        const doc = boldRing(smi, z);
+        const ring = (() => { const v = viewRingOf(doc, [...doc.atoms.values()].filter((a) => a.z === z).map((a) => a.id)); if (!('ring' in v)) throw new Error(v.why); return v.ring.ring; })();
+        step(doc, ring, s);
+        expect(smilesOf(doc), `${smi} ${s}`).toBe(want);
+      }
+    }
+  });
+
   it('β-D-glucopyranose chair: chair, undo and redo', () => {
     const doc = template('b-glc-chair');
     step(doc, ringOf(doc), 'flat');

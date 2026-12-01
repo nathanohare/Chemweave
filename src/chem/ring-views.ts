@@ -419,12 +419,19 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   // methylcyclohexane's C1 is not)
   const real = possibleStereocentres(doc, doc.fragmentOf(vr.ring[0]));
   // a stereo bond along the ring that showed a ring atom's configuration (read into its group's
-  // face by facesOf): plain now, its group's bond or the shape shows it
+  // face by facesOf): plain now, its group's bond or the shape shows it. Only where a group's
+  // plain single bond can show that face as a wedge (the flat drawing, and what the engine is
+  // shown for a chair): a thiane S-oxide's =O can't, so its ring bond keeps showing it.
   for (const bid of ringBonds(doc, vr.ring)) {
     const b = doc.bonds.get(bid)!;
     const at = stereoAnchor(doc, b);
-    if (at === null || !vr.ring.includes(at) || !wedgeFrom(doc, b, at)) continue;
-    if (vr.subs.some((x) => x.at === at && (faces.get(x.first) ?? 0) !== 0)) bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 });
+    if (at === null || !vr.ring.includes(at) || !wedgeFrom(doc, b, at) || !real.has(at)) continue;
+    const shown = vr.subs.some((x) => {
+      if (x.at !== at || (faces.get(x.first) ?? 0) === 0) return false;
+      const sb = doc.bonds.get(x.bond)!;
+      return sb.order === 1 && !outsideValence(sb);
+    });
+    if (shown) bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 });
   }
   if (view === 'flat') {
     vr.ring.forEach((_, i) => ringAt.push({ x: centre.x + L * HEXAGON[pos[i]].x, y: centre.y + L * HEXAGON[pos[i]].y }));
@@ -771,6 +778,19 @@ export function shapedRingIn(doc: Doc, atoms: Set<number>): boolean {
     }
   }
   return false;
+}
+
+/**
+ * The atoms whose configuration a drawing in perspective shows by its shape and depth, as the
+ * chemistry engine is shown them (flatStandIn's wedges): what Turn in 3-D keeps wedged as it
+ * turns and what a plain Flip calls a mirror image. A drawing with depth that shows none (a
+ * cyclohexane chair, camphor's or a bicyclic's cage drawn at rest) has none.
+ */
+export function depthCentres(doc: Doc, atoms: Set<number>): Set<number> {
+  const out = new Set<number>();
+  const st = flatStandIn(doc, atoms);
+  if (st) for (const b of st.bonds.values()) if (b.display === 'wedge' || b.display === 'hashWedge') out.add(b.a1);
+  return out;
 }
 
 /** Was this bond drawn wavy by a chair or boat (and is it still as it drew it)? */

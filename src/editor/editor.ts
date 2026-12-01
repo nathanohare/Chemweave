@@ -29,7 +29,7 @@ import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { cleanUpOptions, type CleanUpOption } from '../chem/cleanup';
-import { mirrorRule, possibleStereocentres } from '../chem/stereo';
+import { mirrorRule } from '../chem/stereo';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
 import { tidyStyle } from '../render/highlight';
@@ -68,7 +68,7 @@ import { restack as restackObjects, stackItems, usesStacking, type StackMove } f
 import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
-import { RING_VIEW_NAMES, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { followPins, hasPins, makePin, mirrorBend } from '../chem/pins';
@@ -10206,15 +10206,14 @@ function turnDepthsOver(doc: Doc, ids: Iterable<number>): void {
   if (turned.length) layerByDepth(doc, turned);
 }
 
-/** Do these atoms' depths show a configuration: is any of them, or a neighbour, an atom the engine reads one for? */
+/** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */
 function depthShowsStereo(doc: Doc, ids: number[]): boolean {
-  const centres = new Set<number>();
   const seen = new Set<number>();
   for (const id of ids) {
     if (seen.has(id) || !doc.atoms.has(id)) continue;
     const f = doc.fragmentOf(id);
     for (const x of f) seen.add(x);
-    for (const c of possibleStereocentres(doc, f)) centres.add(c);
+    if (depthCentres(doc, f).size) return true;
   }
-  return ids.some((id) => centres.has(id) || doc.neighbors(id).some((n) => centres.has(n.id)));
+  return false;
 }
