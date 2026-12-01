@@ -6,7 +6,7 @@ import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, outsideValence, radicalElectrons, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, valenceOfBonds } from './elements';
-import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelDonates, labelGraph, MiniGraph } from './labels';
+import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelDonates, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { flatStandIn } from './ring-views';
@@ -361,19 +361,6 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
   return toMolfile(doc, atomIds, '', { ...(species?.length ? { species } : {}), maps: true, enhanced: true });
 }
 
-/**
- * A label on its own with a bond written in it that it reads the same without (OCl=O and OClO,
- * chlorine dioxide, both O–Cl=O), read as the label without it is, so the formula reader can
- * settle it (O=Cl–O•, ClO2): null when the written bond changes the structure (CH2=CH2 is not CH2CH2).
- */
-function withoutWrittenBond(label: string): ReturnType<typeof readSpecies> {
-  if (!label.includes('=')) return null;
-  const plain = label.replace(/=/g, '');
-  const a = labelGraph(label, 0), b = labelGraph(plain, 0);
-  if (!a || !b || JSON.stringify(a) !== JSON.stringify(b)) return null;
-  return readSpecies(plain, { fragments: true });
-}
-
 /** Group 13 elements (B, Al, Ga, In, Tl), which the chemistry engine gives no fourth bond as a dative one. */
 const ATE = new Set([5, 13, 31, 49, 81]);
 
@@ -580,7 +567,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     let g: MiniGraph | null = null;
     // a label on its own, with no bonds (N, OMe, NH3 typed with the Text tool): what is written,
     // as a text box set to Chemical reads it, with no hydrogens the label doesn't show
-    const lone = a.label && !a.charge && !a.isotope && !a.radical && !doc.adj.get(id)?.length ? readSpecies(a.label, { fragments: true }) ?? withoutWrittenBond(a.label) : null;
+    const lone = a.label && !a.charge && !a.isotope && !a.radical && !doc.adj.get(id)?.length ? readSpecies(a.label, { fragments: true }) : null;
     if (lone && !lone.expected && !lone.graph.atoms.some((ga) => ga.dummy)) {
       attach.set(id, atoms.length);
       pushWritten(lone.graph, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);

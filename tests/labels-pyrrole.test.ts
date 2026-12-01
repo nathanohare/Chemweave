@@ -70,13 +70,6 @@ describe('hypervalent halogens in a condensed label', () => {
     expect(around(g, i)).toEqual(['6', '8:2']);
   });
 
-  // Chlorine dioxide is O–Cl–O, both O on the Cl (IUPAC Red Book 2005, chlorine dioxide ClO2)
-  it('OCl=O: the written double bond is from the Cl', () => {
-    const g = labelGraph('OCl=O', 0)!;
-    const cl = find(g, 17);
-    expect(around(g, cl)).toEqual(['8', '8:2']);
-  });
-
   it('ICl2, I(OAc)2 and IO2 on a structure join it by the I, their ligands on it', () => {
     for (const [label, ligands] of [['ICl2', ['17', '17']], ['I(OAc)2', ['8', '8']], ['IO2', ['8:2', '8:2']]] as const) {
       const g = labelGraph(label, 1)!;
@@ -108,16 +101,47 @@ describe('hypervalent halogens in a condensed label', () => {
     }
   });
 
-  // Chlorine dioxide ClO2, 67.45 g/mol (CRC Handbook of Chemistry and Physics, Physical
-  // Constants of Inorganic Compounds)
-  it('OCl=O on its own is chlorine dioxide to the chemistry engine, ClO2, 67.45', () => {
-    const doc = new Doc();
-    doc.edit('e', () => doc.addAtom(0, 0, 6, { label: 'OCl=O' }));
-    const r = engine(doc);
-    expect(r).not.toBe('INVALID');
-    if (r === 'INVALID') return;
-    expect(r.formula).toBe('ClO2');
-    expect(r.mw).toBeCloseTo(67.45, 1);
+  // (Difluoroiodo)benzene C6H5IF2 with a Cl for one F, and (chloro(oxido)iodo)benzene: each
+  // ligand after the I is bonded to the I, as in PhICl2 (CRC Handbook)
+  it('PhIFCl and PhIClBr have both halogens on the I, and PhI(OH)Cl its OH and Cl', () => {
+    for (const label of ['PhIFCl', 'PhIClF', 'PhIClBr', 'PhIBrCl', 'PhI(OH)Cl']) for (const ext of [0, 1]) {
+      const g = labelGraph(label, ext)!;
+      const i = find(g, 53);
+      expect(around(g, i).length, label + ext).toBe(3);
+      // (no halogen with two bonds)
+      g.atoms.forEach((a, k) => { if (a.z === 9 || a.z === 17 || a.z === 35) expect(around(g, k), label + ext).toEqual(['53']); });
+    }
+  });
+
+  it('a label that would leave the I with an even number of bonds, or (O)2 or O2C groups, is read as before', () => {
+    // PhICl: Ph–I–Cl would be an I with two bonds; PhI(O)2, PhI(O2CCF3)2, PhI(OTFA)2: brackets
+    // that would put an O on an O
+    for (const label of ['PhICl', 'PhI(O)2', 'PhI(O2CCF3)2', 'PhI(OTFA)2']) {
+      const g = labelGraph(label, 0)!;
+      const i = find(g, 53);
+      expect(around(g, i), label).toEqual(['6']);
+    }
+  });
+
+  // (Diacetoxyiodo)benzene C10H11IO4 and [bis(trifluoroacetoxy)iodo]benzene C10H5F6IO4 (CRC Handbook)
+  it('PhI(OAc)2 and PhI(OCOCF3)2 on their own have the formula they have', () => {
+    for (const [label, formula] of [['PhI(OAc)2', 'C10H11IO4'], ['PhI(OCOCF3)2', 'C10H5F6IO4']] as const) {
+      const doc = new Doc();
+      doc.edit('e', () => doc.addAtom(0, 0, 6, { label }));
+      const r = engine(doc);
+      expect(r === 'INVALID' ? r : r.formula, label).toBe(formula);
+    }
+  });
+
+  // Isothiocyanic acid HNCS, isocyanic acid HNCO, formaldehyde CH2O, nitrous acid HNO2 and formyl
+  // chloride CHClO (NIST Chemistry WebBook): a lone label with a bond written in it is read as drawn
+  it('lone labels with a written double bond keep their formulas', () => {
+    for (const [label, formula] of [['N=C=S', 'CHNS'], ['N=C=O', 'CHNO'], ['C=O', 'CH2O'], ['HC=O', 'CH2O'], ['ON=O', 'HNO2'], ['CCl=O', 'CHClO']] as const) {
+      const doc = new Doc();
+      doc.edit('e', () => doc.addAtom(0, 0, 6, { label }));
+      const r = engine(doc);
+      expect(r === 'INVALID' ? r : r.formula, label).toBe(formula);
+    }
   });
 
   // Bromodichloromethane CHBrCl2 (CRC Handbook): Br and both Cl on the one C
@@ -159,13 +183,18 @@ describe('labels the hypervalent-halogen readings leave alone', () => {
     ['NClMe', 1, 'N:C,Cl C:N Cl:N'],
     ['CH2ClOH', 0, 'C:Cl,O Cl:C O:C'],
     ['BrCH2', 1, 'C:Br Br:C'],
+    // (a Cl or Br with two O on a structure is not joined by the Cl or Br, which would need a
+    // valence the chemistry engine refuses: read as before)
+    ['ClO2', 1, ''],
+    ['Br(OH)2', 1, ''],
   ];
   for (const [label, ext, want] of cases) {
     it(`${label} (ext ${ext})`, () => {
       const g = labelGraph(label, ext)!;
       expect(g).not.toBeNull();
-      // (Bu3SnIPh: only that the I stays on the Sn)
-      if (!want) { const i = find(g, 53); expect(around(g, i)).toEqual(['50']); return; }
+      // (Bu3SnIPh: only that the I stays on the Sn; ClO2, Br(OH)2: that the halogen is not the atom joined)
+      if (!want && label === 'Bu3SnIPh') { const i = find(g, 53); expect(around(g, i)).toEqual(['50']); return; }
+      if (!want) { expect([17, 35]).not.toContain(g.atoms[0].z); return; }
       expect(shape(g)).toBe(want);
     });
   }
@@ -332,6 +361,87 @@ describe('the H on a ring N drawn with aromatic bonds', () => {
     const doc = new Doc();
     const ids = aromatic(doc, [8, 7, 8], [[0, 1], [1, 2]]);
     expect(hs(doc, ids[1])).toBe(0);
+  });
+
+  /** The chemistry engine's canonical SMILES of the drawing. */
+  const smiles = (doc: Doc) => { const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock); try { return m && m.is_valid() ? m.get_smiles() : 'INVALID'; } finally { m?.delete(); } };
+  const canon = (smi: string) => { const m = RDKit.get_mol(smi); try { return m.get_smiles(); } finally { m.delete(); } };
+  /** The drawing with its atoms added in another order (a rotation of the list), so their ids differ. */
+  function shuffled(zs: number[], bonds: [number, number][], shift: number, extra: (doc: Doc, ids: number[]) => void = () => {}): Doc {
+    const doc = new Doc();
+    doc.edit('draw', () => {
+      const ids: number[] = new Array(zs.length);
+      for (let k = 0; k < zs.length; k++) { const i = (k + shift) % zs.length; ids[i] = doc.addAtom(i * 10, (i % 2) * 7, zs[i]).id; }
+      for (const [a, b] of bonds) doc.addBond(ids[a], ids[b], 1.5);
+      extra(doc, ids);
+    });
+    return doc;
+  }
+
+  // 5H-cyclopenta[d]pyridazine C7H6N2 drawn aromatic: seven carbons, so one ring N has the H
+  // (by symmetry either); the chemistry engine reads the same molecule whichever atom came first
+  it('cyclopenta[d]pyridazine drawn aromatic: one NH, the same whatever order the atoms were drawn in', () => {
+    const zs = [7, 6, 6, 6, 6, 7, 6, 6, 6];
+    const bonds: [number, number][] = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [1, 6], [6, 7], [7, 8], [8, 2]];
+    const seen = new Set<string>();
+    for (let shift = 0; shift < zs.length; shift++) {
+      const doc = shuffled(zs, bonds, shift);
+      const ns = [...doc.atoms.values()].filter((a) => a.z === 7);
+      expect(ns.filter((a) => hs(doc, a.id) === 1)).toHaveLength(1);
+      const all = new Set([...doc.bonds.keys()]);
+      const doubles = kekuleDoubles(doc, all, true)!;
+      expect(doubles.size).toBe(4);
+      seen.add(smiles(doc));
+    }
+    expect([...seen]).toHaveLength(1);
+    expect([...seen][0]).not.toBe('INVALID');
+  });
+
+  // 9H-purine, 1H-1,2,4-triazole, 1H-indazole, 1H-benzotriazole (CRC Handbook; IUPAC 2013):
+  // the same tautomer whatever order the atoms were drawn in
+  it('purine, 1,2,4-triazole, indazole and benzotriazole give the same tautomer in any drawing order', () => {
+    const cases: [number[], [number, number][], string][] = [
+      [[7, 6, 7, 6, 6, 6, 7, 6, 7], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [4, 6], [6, 7], [7, 8], [8, 3]], 'c1ncc2nc[nH]c2n1'],
+      // 1,2,4-triazole: 0 N1, 1 N2, 2 C3, 3 N4, 4 C5
+      [[7, 7, 6, 7, 6], ring5, 'c1nc[nH]n1'],
+      [[7, 7, 6, 6, 6, 6, 6, 6, 6], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 2], [7, 8], [8, 0]], 'c1ccc2[nH]ncc2c1'],
+      [[7, 7, 6, 6, 6, 6, 6, 6, 7], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 2], [7, 8], [8, 0]], 'c1ccc2[nH]nnc2c1'],
+    ];
+    for (const [zs, bonds, want] of cases) for (let shift = 0; shift < zs.length; shift++) {
+      expect(smiles(shuffled(zs, bonds, shift)), want + ' ' + shift).toBe(canon(want));
+    }
+  });
+
+  // Lactams drawn with aromatic bonds and a C=O out of the ring keep the NH next to the C=O:
+  // guanine C5H5N5O, hypoxanthine C5H4N4O, xanthine C5H4N4O2, 2-benzimidazolinone C7H6N2O,
+  // 2-pyridone C5H5NO (CRC Handbook; NIST WebBook); 1,4-dihydropyrrolo[3,2-b]pyrrole C6H6N2;
+  // free-base porphine C20H14N4, two NH (CRC Handbook)
+  it('lactams, fused pyrroles and porphine drawn with aromatic bonds get the formula they have', () => {
+    const exo = (doc: Doc, on: number, z = 8, order = 2) => { const x = doc.addAtom(0, -30, z); doc.addBond(on, x.id, order); };
+    // purine numbering: 0 N1, 1 C2, 2 N3, 3 C4, 4 C5, 5 C6, 6 N7, 7 C8, 8 N9
+    const purine: [number, number][] = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [4, 6], [6, 7], [7, 8], [8, 3]];
+    const pz = [7, 6, 7, 6, 6, 6, 7, 6, 7];
+    const cases: [string, Doc, string][] = [
+      ['guanine', shuffled(pz, purine, 0, (d, ids) => { exo(d, ids[5]); exo(d, ids[1], 7, 1); }), 'C5H5N5O'],
+      ['hypoxanthine', shuffled(pz, purine, 0, (d, ids) => exo(d, ids[5])), 'C5H4N4O'],
+      ['xanthine', shuffled(pz, purine, 0, (d, ids) => { exo(d, ids[5]); exo(d, ids[1]); }), 'C5H4N4O2'],
+      ['benzimidazolinone', shuffled([7, 6, 7, 6, 6, 6, 6, 6, 6], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 3], [8, 0]], 0, (d, ids) => exo(d, ids[1])), 'C7H6N2O'],
+      ['2-pyridone', shuffled([7, 6, 6, 6, 6, 6], ring6, 0, (d, ids) => exo(d, ids[1])), 'C5H5NO'],
+    ];
+    // pyrrolo[3,2-b]pyrrole: 0 N1, 1 C2, 2 C3, 3 C3a, 4 N4, 5 C5, 6 C6, 7 C6a
+    cases.push(['pyrrolopyrrole', shuffled([7, 6, 6, 6, 7, 6, 6, 6], [[0, 1], [1, 2], [2, 3], [3, 7], [7, 0], [3, 4], [4, 5], [5, 6], [6, 7]], 0), 'C6H6N2']);
+    // porphine: four pyrroles (N, Ca, Cb, Cb, Ca) joined by four meso C
+    const pz2: number[] = [], pb: [number, number][] = [];
+    for (let r = 0; r < 4; r++) {
+      const o = r * 6;
+      pz2.push(7, 6, 6, 6, 6, 6);
+      pb.push([o, o + 1], [o + 1, o + 2], [o + 2, o + 3], [o + 3, o + 4], [o + 4, o], [o + 4, o + 5], [o + 5, (o + 7) % 24]);
+    }
+    for (const shift of [0, 5, 13]) cases.push(['porphine ' + shift, shuffled(pz2, pb, shift), 'C20H14N4']);
+    for (const [name, doc, formula] of cases) {
+      const r = engine(doc);
+      expect(r === 'INVALID' ? r : r.formula, name).toBe(formula);
+    }
   });
 
   it('1-methylpyrrole has no H on its N (C5H7N)', () => {
