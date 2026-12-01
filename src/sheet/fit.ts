@@ -42,25 +42,56 @@ export const isTemperatureFit = (k: FitKind): boolean => k === 'arrhenius' || k 
 export const R_GAS = 8.314462618;
 const KB = 1.380649e-23, H_PLANCK = 6.62607015e-34;
 
-/** Solve a small linear system by Gaussian elimination with pivoting (null when singular). */
-function solve(a: number[][], b: number[]): number[] | null {
-  const n = b.length;
-  const m = a.map((row, i) => [...row, b[i]]);
-  for (let col = 0; col < n; col++) {
-    let piv = col;
-    for (let r = col + 1; r < n; r++) if (Math.abs(m[r][col]) > Math.abs(m[piv][col])) piv = r;
-    if (Math.abs(m[piv][col]) < 1e-300) return null;
-    [m[col], m[piv]] = [m[piv], m[col]];
-    for (let r = 0; r < n; r++) {
-      if (r === col) continue;
-      const f = m[r][col] / m[col][col];
-      for (let k = col; k <= n; k++) m[r][k] -= f * m[col][k];
+/**
+ * Least squares of a tall system A·c ≈ b by Householder QR, which keeps the precision the normal
+ * equations (AᵀA, whose condition number is A's squared) lose. Null when a column depends on the
+ * others.
+ */
+function leastSquaresQR(a: number[][], b: number[]): number[] | null {
+  const m = a.length, n = a[0]?.length ?? 0;
+  if (m < n) return null;
+  const r = a.map((row) => [...row]);
+  const y = [...b];
+  const norms = Array.from({ length: n }, (_, j) => Math.sqrt(r.reduce((t, row) => t + row[j] * row[j], 0)));
+  for (let k = 0; k < n; k++) {
+    let alpha = 0;
+    for (let i = k; i < m; i++) alpha += r[i][k] * r[i][k];
+    alpha = Math.sqrt(alpha);
+    // a column with nothing left once the earlier ones are taken out has no coefficient of its own
+    if (alpha <= 1e-12 * (norms[k] || 1)) return null;
+    if (r[k][k] > 0) alpha = -alpha;
+    const v = new Array<number>(m).fill(0);
+    v[k] = r[k][k] - alpha;
+    for (let i = k + 1; i < m; i++) v[i] = r[i][k];
+    const vv = v.reduce((t, x) => t + x * x, 0);
+    if (vv === 0) continue;
+    for (let j = k; j < n; j++) {
+      let dot = 0;
+      for (let i = k; i < m; i++) dot += v[i] * r[i][j];
+      const f = (2 * dot) / vv;
+      for (let i = k; i < m; i++) r[i][j] -= f * v[i];
     }
+    let dot = 0;
+    for (let i = k; i < m; i++) dot += v[i] * y[i];
+    const f = (2 * dot) / vv;
+    for (let i = k; i < m; i++) y[i] -= f * v[i];
   }
-  return m.map((row, i) => row[n] / row[i]);
+  const c = new Array<number>(n).fill(0);
+  for (let k = n - 1; k >= 0; k--) {
+    let t = y[k];
+    for (let j = k + 1; j < n; j++) t -= r[k][j] * c[j];
+    c[k] = t / r[k][k];
+  }
+  return c.every(Number.isFinite) ? c : null;
 }
 
-/** Polynomial least squares of a degree; `intercept` fixes the value at x = 0. */
+/**
+ * Polynomial least squares of a degree; `intercept` fixes the value at x = 0. x is centered on its
+ * mean (unless the intercept is fixed, which ties the curve to x = 0) and scaled before the fit,
+ * and the fit solved by QR, so x values such as years or date serials (45000⁶ for a cubic's
+ * normal equations) keep their precision; the coefficients are then turned back into powers of x
+ * (#385).
+ */
 function polyFit(xs: number[], ys: number[], degree: number, intercept?: number): number[] | null {
   const start = intercept === undefined ? 0 : 1;
   const terms = degree + 1 - start;
@@ -69,19 +100,23 @@ function polyFit(xs: number[], ys: number[], degree: number, intercept?: number)
   const distinct = new Set(xs.map((x) => Number(x.toPrecision(12))));
   if (intercept !== undefined) distinct.delete(0);
   if (distinct.size < terms) return null;
-  const a = Array.from({ length: terms }, () => new Array<number>(terms).fill(0));
-  const b = new Array<number>(terms).fill(0);
-  for (let i = 0; i < xs.length; i++) {
-    const y = ys[i] - (intercept ?? 0);
-    for (let j = 0; j < terms; j++) {
-      const pj = Math.pow(xs[i], j + start);
-      b[j] += pj * y;
-      for (let k = 0; k < terms; k++) a[j][k] += pj * Math.pow(xs[i], k + start);
+  const mid = intercept === undefined ? xs.reduce((t, x) => t + x, 0) / xs.length : 0;
+  const scale = Math.max(...xs.map((x) => Math.abs(x - mid))) || 1;
+  const a = xs.map((x) => Array.from({ length: terms }, (_, j) => Math.pow((x - mid) / scale, j + start)));
+  const d = leastSquaresQR(a, ys.map((y) => y - (intercept ?? 0)));
+  if (!d) return null;
+  // Σ d_k·((x − mid)/scale)^k as Σ c_j·x^j
+  const c = new Array<number>(degree + 1).fill(0);
+  for (let k = start; k <= degree; k++) {
+    const dk = d[k - start] / Math.pow(scale, k);
+    let binom = 1;
+    for (let j = 0; j <= k; j++) {
+      c[j] += dk * binom * Math.pow(-mid, k - j);
+      binom = (binom * (k - j)) / (j + 1);
     }
   }
-  const c = solve(a, b);
-  if (!c) return null;
-  return intercept === undefined ? c : [intercept, ...c];
+  if (intercept !== undefined) c[0] = intercept;
+  return c;
 }
 
 const polyAt = (c: number[], x: number) => c.reduce((s, ci, i) => s + ci * Math.pow(x, i), 0);

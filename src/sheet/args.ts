@@ -128,6 +128,23 @@ export function vector(a: Arg): Vec | null {
   return null;
 }
 
+/**
+ * Two arguments' values side by side, cell for cell in reading order over each one's full size
+ * (empty past the cells a block holds, so a range cut to the rows in use still lines up with one
+ * that isn't), as SLOPE, CORREL and paired T.TEST read them. Null when the two hold a different
+ * number of cells. Only the stretch where either holds a cell is gone through.
+ */
+export function pairedValues(a: Arg, b: Arg): [Value, Value][] | null {
+  const size = (x: Arg) => (isBlock(x) ? x.h * x.w : 1);
+  if (size(a) !== size(b)) return null;
+  const held = (x: Arg) => (isBlock(x) ? Math.min(x.h, x.block.length) * x.w : 1);
+  const nth = (x: Arg, k: number): Value => (isBlock(x) ? at(x, Math.floor(k / x.w), k % x.w) : k === 0 ? x : null);
+  const n = Math.min(size(a), Math.max(held(a), held(b)));
+  const out: [Value, Value][] = [];
+  for (let k = 0; k < n; k++) out.push([nth(a, k), nth(b, k)]);
+  return out;
+}
+
 /** Every value of an argument, row by row (only the cells a block holds). */
 export function flat(a: Arg): Value[] {
   return isBlock(a) ? a.block.flat() : [a];

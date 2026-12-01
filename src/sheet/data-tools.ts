@@ -594,7 +594,10 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + si, col: block.origin.col + sj }, { row: r, col: c });
         else if (block.origin) input = shiftFormula(input, r - (block.origin.row + si), c - (block.origin.col + sj));
       }
-      if (op && !from?.structure) {
+      // (a drawn structure has no number to add or multiply: its cell is passed over, so the destination
+      // keeps what it held, #378)
+      if (op && from?.structure) continue;
+      if (op) {
         const combined = combineInputs(s, r, c, input, op);
         if (combined === null) continue;
         input = combined;

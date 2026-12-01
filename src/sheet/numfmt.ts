@@ -393,7 +393,7 @@ function formatNumber(v: number, sec: Section): string {
       if (p.s.includes('%')) out += '%'.repeat((p.s.match(/%/g) ?? []).length);
       out += p.s.replace(/[0#?.,%Ee+-]/g, '');
     });
-    const neg = v < 0 && roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length + (sci ? 10 : 0)) !== 0;
+    const neg = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
     return (neg ? '-' : '') + out;
   }
   // put the number where its code was, literals around it
@@ -408,7 +408,8 @@ function formatNumber(v: number, sec: Section): string {
       out += extra;
     }
   }
-  const negative = v < 0 && roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length + (sci ? 10 : 0)) !== 0;
+  // (in scientific form any number but zero shows a nonzero mantissa, so it keeps its sign however small, #376)
+  const negative = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
   return (negative ? '-' : '') + out;
 }
 
