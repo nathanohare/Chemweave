@@ -23,16 +23,50 @@ export interface LibraryPlace {
   filePath(name: string): Promise<string | null>;
 }
 
+/** Windows' device names, which can't be file names whatever follows the dot (NUL.pdf is the NUL device). */
+const DEVICE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i;
+
+/**
+ * Whether an attachment's name is a plain file name in the attachments folder: no folder in it
+ * (/ or \), no drive (C:), not . or .., nothing unprintable, and not a Windows device name. A
+ * library file is shared and can be changed by hand, so a name from it is checked before it is
+ * read or written.
+ */
+export function isAttachmentName(name: unknown): name is string {
+  return typeof name === 'string' && name.length > 0 && name.length <= 200 && !/[\\/:*?"<>|\u0000-\u001f\u007f]/.test(name)
+    && !name.startsWith('.') && !/[. ]$/.test(name) && !DEVICE.test(name);
+}
+
+/** The name a reference's PDF is kept under: its id, made a plain file name (with a short code of the id when it had to be changed, so two ids never share a file). */
+export function pdfFileName(id: string): string {
+  const plain = id.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 80);
+  let name = plain && plain === id ? plain : `${plain || 'reference'}-${idCode(id)}`;
+  if (DEVICE.test(name)) name = `ref-${name}`;
+  return `${name}.pdf`;
+}
+
+/** A short code for some text (FNV-1a, in base 36). */
+function idCode(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+function attachment(name: string): string {
+  if (!isAttachmentName(name)) throw new Error(`“${String(name).slice(0, 60)}” is not a plain file name, so it can’t be kept in your library’s folder.`);
+  return name;
+}
+
 /** The library's file and PDFs in the app's own store (keys under "library/"). */
 export function storePlace(store: KeepStore): LibraryPlace {
   return {
     read: () => getText(store, 'library/library.json'),
     write: (text) => putText(store, 'library/library.json', text),
-    readFile: (name) => store.get(`library/attachments/${name}`),
-    writeFile: (name, data) => store.put(`library/attachments/${name}`, data),
-    removeFile: (name) => store.remove(`library/attachments/${name}`),
+    readFile: async (name) => (isAttachmentName(name) ? store.get(`library/attachments/${name}`) : null),
+    writeFile: async (name, data) => store.put(`library/attachments/${attachment(name)}`, data),
+    removeFile: async (name) => { if (isAttachmentName(name)) await store.remove(`library/attachments/${name}`); },
     where: async () => `${await store.where()} (library)`,
-    filePath: async (name) => (isTauri() ? joinPath(joinPath(joinPath(await store.where(), 'library'), 'attachments'), name) : null),
+    filePath: async (name) => (isTauri() && isAttachmentName(name) ? joinPath(joinPath(joinPath(await store.where(), 'library'), 'attachments'), name) : null),
   };
 }
 
@@ -50,17 +84,20 @@ export function folderPlace(folder: string): LibraryPlace {
       return invoke<string>('read_text_file', { path: file });
     },
     write: (text) => invoke('write_text_file', { path: file, contents: text }),
+    // (a name that isn't a plain file name, from a library file changed by hand, never reaches outside the PDFs' folder)
     async readFile(name) {
+      if (!isAttachmentName(name)) return null;
       try { return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path: joinPath(pdfs, name) })); } catch { return null; }
     },
     async writeFile(name, data) {
+      const path = joinPath(pdfs, attachment(name));
       await invoke('make_folder', { path: pdfs });
-      await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(joinPath(pdfs, name)) } });
+      await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(path) } });
     },
     // a PDF in a shared folder is left there (someone else's copy of the library may still use it)
     async removeFile() {},
     where: async () => file,
-    filePath: async (name) => joinPath(pdfs, name),
+    filePath: async (name) => (isAttachmentName(name) ? joinPath(pdfs, name) : null),
   };
 }
 

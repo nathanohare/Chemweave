@@ -6933,6 +6933,9 @@ function flipped(r: boolean | 'stereo'): void {
 
 /** Undo and Redo: in Slides mode the deck's history covers every slide and the slide list; a sheet has its own. */
 function undo(): void {
+  // a change still waiting in the chart pane goes onto the page first (as the pane's own Ctrl+Z
+  // does), so Undo takes it back, and it can't come back later over what was undone
+  flushChartPaneNow();
   if (siActive()) { void siMode?.undo(false).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.undo(); return; }
   if (docActive()) { docMode.run('undo'); return; }
@@ -6946,6 +6949,7 @@ function undo(): void {
 }
 
 function redo(): void {
+  flushChartPaneNow();
   if (siActive()) { void siMode?.undo(true).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.redo(); return; }
   if (docActive()) { docMode.run('redo'); return; }
@@ -7539,9 +7543,9 @@ library.onChange(() => { referencesWindow.fill(); });
 window.addEventListener('beforeunload', () => { void library.flush(); });
 
 /** A web address's text: the desktop app reads it itself, a browser where the site allows it (PubMed and Zotero do). */
-async function webText(url: string): Promise<string> {
-  if (isTauri()) return new TextDecoder().decode(new Uint8Array(await invoke<ArrayBuffer>('web_get', { url })));
-  const res = await fetch(url);
+async function webText(url: string, headers?: Record<string, string>): Promise<string> {
+  if (isTauri()) return new TextDecoder().decode(new Uint8Array(await invoke<ArrayBuffer>('web_get', { url, headers })));
+  const res = await fetch(url, headers ? { headers } : undefined);
   if (!res.ok) throw new Error(`answered with an error (${res.status}).`);
   return res.text();
 }
