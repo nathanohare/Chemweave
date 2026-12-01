@@ -2,6 +2,7 @@
 // once (CDXML, CDX, molfile, SVG, PNG or a SMILES list), saved in a zip or a folder. Each record of
 // an SD file and each line of a SMILES file becomes a file of its own.
 
+import { flatten3D } from './molfile-3d';
 import { Doc } from '../model';
 import type { DocStyle } from '../style';
 import { readCdxml } from './cdxml';
@@ -35,6 +36,8 @@ export interface BatchDeps {
   style: DocStyle;
   smilesToMol(smiles: string): Promise<string | null>;
   molToSmiles(molblock: string): Promise<string | null>;
+  /** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts); left out where there is no engine. */
+  flatten3D?(molblock: string): Promise<string | null>;
 }
 
 /**
@@ -133,6 +136,9 @@ function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true):
   }
 }
 
+/** A 3-D molfile laid out flat by the engine, or the molfile as it is. */
+const flat = async (molblock: string, deps: BatchDeps): Promise<string> => (deps.flatten3D ? (await flatten3D(molblock, { flatten3D: deps.flatten3D })).molblock : molblock);
+
 /**
  * The drawings in one file: one for a drawing or molfile, one per record of an SD file or line of
  * a SMILES file. Records that can't be read are counted in `failed`.
@@ -144,12 +150,18 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
   let failed = 0;
   if (ext === 'cdx') items.push({ name: stem, doc: readCdxml(cdxToCdxml(bytes)).doc });
   else if (ext === 'cdxml') items.push({ name: stem, doc: readCdxml(text()).doc });
-  else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) { const d = sceneDoc(file, text(), deps.style); if (d) items.push({ name: stem, doc: d }); else failed++; }
-  else if (ext === 'sdf' || ext === 'sd') {
-    splitSdf(text()).forEach((r, i) => {
-      const d = molDoc(r.molblock, deps.style, true);
-      if (d) items.push({ name: r.name || `${stem}_${i + 1}`, doc: d }); else failed++;
-    });
+  else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
+    // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
+    const t = ext === 'mol' ? await flat(text(), deps) : text();
+    const d = sceneDoc(file, t, deps.style);
+    if (d) items.push({ name: stem, doc: d }); else failed++;
+  } else if (ext === 'sdf' || ext === 'sd') {
+    let i = 0;
+    for (const r of splitSdf(text())) {
+      i++;
+      const d = molDoc(await flat(r.molblock, deps), deps.style, true);
+      if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
+    }
   } else if (ext === 'smi' || ext === 'smiles') {
     let i = 0;
     for (const r of splitSmilesList(text())) {

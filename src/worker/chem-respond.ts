@@ -126,6 +126,10 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
   } else if (m.type === 'smilesToMol') {
     if (deep(m.smiles)) return { type: 'error', id: m.id, message: TOO_DEEP };
     return { type: 'smilesToMol', id: m.id, molblock: smilesMolblock(RDKit, m.smiles) };
+  } else if (m.type === 'flatten3D') {
+    // a 3-D molfile laid out flat by the engine, its stereochemistry read from the geometry
+    if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
+    return { type: 'flatten3D', id: m.id, molblock: flatMolblock(RDKit, m.molblock) };
   } else if (m.type === 'layouts') {
     // the engine's own 2-D layouts (its classic one and CoordGen's), for Clean Up to start from
     const coords: [number, number][][] = [];
@@ -194,5 +198,29 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
   } else {
     const ref = m.ref;
     return { type: 'common', id: m.id, results: mapBeating(m.mols, (x) => (deep(ref) || deep(x) ? null : commonPart(RDKit, ref, x))) };
+  }
+}
+
+/**
+ * A 3-D molfile laid out in 2-D with its stereochemistry kept, or null when the engine can't read
+ * it. The engine reads the configuration of each centre and double bond from the 3-D geometry,
+ * lays the same molecule out flat (its atoms in their order, labels, charges and isotopes kept) and
+ * writes wedges for it. The title line is the original's; the chiral flag is set when the
+ * molecule has a stereocentre, since a geometry gives one enantiomer, not a racemate.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function flatMolblock(RDKit: any, molblock: string): string | null {
+  const mol = RDKit.get_mol(molblock);
+  if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
+  try {
+    const g = graphOf(molblock);
+    mol.set_new_coords(!(g && hasMacrocycle(g)));
+    const lines = (mol.get_molblock() as string).split('\n');
+    lines[0] = molblock.replace(/\r/g, '').split('\n')[0] ?? '';
+    const chiral = /@/.test(mol.get_smiles() as string);
+    if (chiral && lines[3] && lines[3].length >= 15) lines[3] = lines[3].slice(0, 12) + '  1' + lines[3].slice(15);
+    return lines.join('\n');
+  } finally {
+    mol.delete();
   }
 }

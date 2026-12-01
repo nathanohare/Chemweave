@@ -19,7 +19,7 @@ import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { flatten3D as flatten3DWith } from '../io/molfile-3d';
-import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask, EngineBrokeError } from './engine';
+import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -93,7 +93,7 @@ function sceneDoc(format: ChemFormat, text: string): Doc | null {
 const leftOutOf = new WeakMap<Doc, number>();
 
 /** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts), through this engine. */
-const flatten3D = async (molblock: string): Promise<string> => (await flatten3DWith(molblock, { molToSmiles, smilesToMol })).molblock;
+const flatten3D = async (molblock: string): Promise<string> => (await flatten3DWith(molblock, { flatten3D: flattenMol })).molblock;
 
 /** The smallest and largest of numbers (a loop, so a very large drawing can't overflow the stack). */
 function range(values: Iterable<number>): [number, number] {
