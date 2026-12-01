@@ -8,6 +8,8 @@ import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { addNicknames, labelDonates, labelGraph, labelSpec, layoutLabel, parseSmiles, removeNickname, tokenize, NICKNAMES, kekulize } from '../src/chem/labels';
 import { formulaFromJson } from '../src/chem/formula';
+import { freeLigandFor, ligandTemplateFor } from '../src/chem/expand';
+import { selectedGroup } from '../src/chem/group-smiles';
 import { writeMolFile, writeSdfFile } from '../src/io/chem-formats';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -99,6 +101,14 @@ describe('label text that could take the program down (#191)', () => {
     }
   });
 
+  it('finds no ligand template for "constructor"', () => {
+    const doc = new Doc();
+    let a = 0;
+    doc.edit('e', () => { const pd = doc.addAtom(0, 0, 46); const x = doc.addAtom(14, 0, 6, { label: 'constructor' }); doc.addBond(pd.id, x.id); a = x.id; });
+    expect(ligandTemplateFor(doc, doc.atoms.get(a)!)).toBeNull();
+    expect(freeLigandFor('constructor')).toBeNull();
+  });
+
   it('does not build a label of a million atoms', () => {
     const t = performance.now();
     expect(labelGraph('(CH2)1000000')).toBeNull();
@@ -161,6 +171,20 @@ describe('nicknames and contracted labels (#189)', () => {
       expect(canon(toMolfile(doc, doc.atoms.keys()).molblock)).toBe(canon('CCC'));
     } finally {
       removeNickname('Qx');
+    }
+  });
+
+  it('writes a contracted label inside a selected group by its own group', () => {
+    // a methyl and a contracted ethyl Qy, selected as a group: propyl, CCC
+    const doc = new Doc();
+    const ids: number[] = [];
+    doc.edit('e', () => { const c = doc.addAtom(0, 0, 6); const x = doc.addAtom(14, 0, 6, { label: 'Qy', group: 'CC' }); doc.addBond(c.id, x.id); ids.push(c.id, x.id); });
+    addNicknames({ Qy: 'CCCC' });
+    try {
+      const got = selectedGroup(doc, ids);
+      expect('smiles' in got && canon(got.smiles)).toBe(canon('CCC'));
+    } finally {
+      removeNickname('Qy');
     }
   });
 });

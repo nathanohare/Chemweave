@@ -12,12 +12,13 @@ import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement,
 import { ligandByAbbr } from './ligands';
 
 /** Ligand abbreviations with a template, by the label written on the drawing. */
-const LIGAND_TEMPLATE: Record<string, string> = {
+// (no prototype: a label such as "constructor" names no template)
+const LIGAND_TEMPLATE: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   PPh3: 'pph3', PCy3: 'pcy3', PtBu3: 'ptbu3', 'P(t-Bu)3': 'ptbu3', XPhos: 'xphos', SPhos: 'sphos',
   dppe: 'dppe', dppp: 'dppp', dppf: 'dppf', BINAP: 'binap', Xantphos: 'xantphos', IMes: 'imes', IPr: 'ipr',
   CO: 'co', MeCN: 'mecn', NCMe: 'mecn', py: 'py', bpy: 'bipy', bipy: 'bipy', phen: 'phen', TMEDA: 'tmeda', tmeda: 'tmeda',
   en: 'en', acac: 'acac', Cp: 'cp', 'Cp*': 'cpstar', C6H6: 'benzene', COD: 'cod', cod: 'cod',
-};
+});
 
 /** The metal a label hangs from, when its only bond is to one. */
 function metalOf(doc: Doc, a: Atom): Atom | null {
