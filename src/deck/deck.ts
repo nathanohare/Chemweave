@@ -961,7 +961,15 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
   }
   for (const c of [...d.captions.values()]) if (!c.ph || placeholders) d.updateCaption(c.id, at(c.x, c.y));
   for (const r of [...d.arrows.values()]) {
-    d.updateArrow(r.id, { tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y), ...(k !== 1 ? { headLength: r.headLength * k, headWidth: r.headWidth * k } : {}) });
+    d.updateArrow(r.id, {
+      tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y),
+      ...(k !== 1 ? {
+        headLength: r.headLength * k, headWidth: r.headWidth * k,
+        // (its own line width, a bold shaft, the gap between shafts and a dashed one's dashes go with it)
+        ...(r.lineWidth !== undefined ? { lineWidth: r.lineWidth * k } : {}), ...(r.boldWidth !== undefined ? { boldWidth: r.boldWidth * k } : {}),
+        ...(r.shaftSpacing !== undefined ? { shaftSpacing: r.shaftSpacing * k } : {}), ...(r.hashSpacing !== undefined ? { hashSpacing: r.hashSpacing * k } : {}),
+      } : {}),
+    });
   }
   for (const s of [...d.shapes.values()]) {
     const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
@@ -970,6 +978,10 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       // a freeform's corners and a table's columns, rows and drawn structures go with the box (text keeps its size)
       ...(s.poly ? { poly: s.poly.map((q) => at(q.x, q.y)) } : {}),
       ...(k !== 1 && s.lineWidth !== undefined ? { lineWidth: s.lineWidth * k } : {}),
+      // (a rounded corner and a shadow as big as the shape now is)
+      ...(k !== 1 && s.radius !== undefined ? { radius: s.radius * k } : {}),
+      ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
+      ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
       ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
     });
   }

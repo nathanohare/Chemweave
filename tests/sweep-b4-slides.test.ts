@@ -36,6 +36,21 @@ describe('Change Slide Size scales freeform shapes and tables', () => {
     expect(table.rowH![0]!.h).toBeCloseTo(30, 6);
     expect(table.lineW).toBeCloseTo(1.5, 6);
   });
+  it('scales a rounded corner, a shadow and an arrow\'s own widths with the slide', () => {
+    const d = deck();
+    d.go(1);
+    d.host.edit('Shapes', () => {
+      d.host.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 300, y2: 200, radius: 12, shadowSize: 8, shadowBlur: 4 } as never);
+      d.host.addArrow({ tail: { x: 100, y: 300 }, head: { x: 300, y: 300 }, headLength: 10, headWidth: 4, lineWidth: 2, boldWidth: 6, shaftSpacing: 4, hashSpacing: 3 } as never);
+    });
+    d.setSize({ w: 720, h: 540 }, 'fit');
+    const sh = [...d.docOf(d.index).shapes.values()].find((x) => x.radius !== undefined)!;
+    expect(sh.radius).toBeCloseTo(9, 6);
+    expect(sh.shadowSize).toBeCloseTo(6, 6);
+    expect(sh.shadowBlur).toBeCloseTo(3, 6);
+    const ar = [...d.docOf(d.index).arrows.values()][0];
+    expect([ar.lineWidth, ar.boldWidth, ar.shaftSpacing, ar.hashSpacing]).toEqual([1.5, 4.5, 3, 2.25]);
+  });
   it('moves a freeform shape\'s corners with it when slides are centred (pasted from another size)', () => {
     const d = deck();
     d.go(1);
