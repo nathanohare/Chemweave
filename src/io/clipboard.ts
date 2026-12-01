@@ -831,9 +831,12 @@ export function chemdrawObjectDrawing(object: Uint8Array): Doc | null {
   }
 }
 
+/** Whether this text is SVG markup (which may have a drawing from here inside it). */
+const looksLikeSvgText = (text: string): boolean => /^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(text);
+
 /** SVG text with a drawing from here inside it: that drawing (null for any other text). */
 function svgTextDrawing(text: string): Doc | null {
-  return /^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(text) ? pictureDrawing(new TextEncoder().encode(text), 'image/svg+xml') : null;
+  return looksLikeSvgText(text) ? pictureDrawing(new TextEncoder().encode(text), 'image/svg+xml') : null;
 }
 
 /** A pasted picture: the drawing it came from, when it is a copy of one made here, else the picture. */
@@ -995,12 +998,13 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
 
 /**
  * Whether this text, read from the clipboard, could have a drawing of ours beside it: the SMILES of
- * the last drawing copied here, or structure text (another window's copy puts its SMILES there).
- * Plain text and a table's cells do not, so a paste of those need not ask the browser for the
- * clipboard's other formats (Firefox and Safari ask the person each time).
+ * the last drawing copied here, structure text (another window's copy puts its SMILES there), or
+ * SVG markup (a drawing copied here as SVG text has its drawing inside). Plain text and a
+ * table's cells do not, so a paste of those need not ask the browser for the clipboard's other
+ * formats (Firefox and Safari ask the person each time).
  */
 export function mayHoldOwnDrawing(text: string): boolean {
-  return ownSmiles(text) || looksLikeChemistry(text);
+  return ownSmiles(text) || looksLikeChemistry(text) || looksLikeSvgText(text);
 }
 
 /**

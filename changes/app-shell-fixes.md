@@ -1,12 +1,12 @@
 Fixed: Copy and paste: Paste SMILES takes a molfile whose title line is blank (such as one made by Copy as Molfile).
-Fixed: Copy and paste: in the web version, pasting a structure copied from Chemweave into a Document or Spreadsheet gives the editable drawing instead of its SMILES text (a table copied from Chemweave still pastes as cells), and the Paste menu asks the browser for the clipboard's pictures only when the text may have a drawing beside it.
+Fixed: Copy and paste: in the web version, pasting a structure copied from Chemweave into a Document or Spreadsheet gives the editable drawing instead of its SMILES text (a table copied from Chemweave still pastes as cells), and the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it or inside it (a structure's SMILES, or SVG text).
 Fixed: Canvas: a linked Newman projection that is recalculated after the structure changed again no longer keeps the old conformer.
 Fixed: Canvas: closing the Newman Projection window while an xTB energy chart or conformer search runs now stops xTB, instead of leaving it running.
 Fixed: 3-D Model: the window still opens when the structure can't be turned into a SMILES string, and an older request no longer replaces the model shown for a newer one.
 Fixed: Files: Find Structure in Files selects the structure on the slide it opens (leaving Slide Master view if it is open), and Check Figure for Journal checks the right keyframe of a canvas slide.
 Fixed: SI Project: Compile to PDF and Print wait for Document mode to load, and drawing commands run from a shortcut or Command Search no longer change the hidden drawing behind an SI Project tab.
 Fixed: Desktop app: an object opened in its own program from a document stops being watched once its tab closes, and SVG objects now ask before they open.
-Fixed: Desktop app: Open Workspace no longer loops when a workspace lists a workspace that lists the first again.
+Fixed: Desktop app: Open Workspace no longer loops when a workspace lists a workspace that lists the first again, and on Linux it no longer takes two workspaces whose names differ only in capital letters for the same one.
 Fixed: Slides: Reuse Slides keeps the references that the slides it brings in cite.
 Fixed: Copy and paste: when several files are dropped at once, a picture dropped after a document or spreadsheet goes into that tab, not onto the drawing behind it.
 Fixed: Spreadsheet: saving an Excel file with a structure in a very large merged cell no longer fails.
@@ -35,3 +35,8 @@ Under the hood: Developer: the Round-Trip Check no longer reports custom slide s
 Fixed: Files: Print finishes a structure still being drawn in a cell or figure first, as Save does.
 Fixed: Canvas: a command picked from the right-click menu on an atom or bond still acts on it when a key was pressed while the menu was open.
 Under the hood: Developer: commands run while an SI Project tab shows no longer search the menus again each time.
+Fixed: Slides: going to a slide from a link, or to a problem in the problems list, while Slide Master view is open leaves that view first, so the slide shown is the one asked for.
+Fixed: Files: Export Molfile finishes a structure still being drawn in a cell or figure first, as the other exports do.
+Fixed: Desktop app: Find Structure in Files and Open Compound compare the file's path as the computer does (capital letters, and on Windows \ and /), so a compound found in a file open under another spelling is still found.
+Fixed: Desktop app: when two tabs show the same file under two spellings of its path, closing both takes away the lock file beside it.
+Under the hood: Developer: a menu rebuilt for the layouts or the custom toolboxes is read again when a command is checked for the SI Project tab.

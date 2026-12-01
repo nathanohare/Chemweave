@@ -200,7 +200,9 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   }
   // unsaved copies an earlier restart couldn't open: still kept
   for (const e of earlier?.tabs ?? []) if (e.copy) tabs.push({ ...e, windowOf: undefined, place: undefined });
-  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1 };
+  // (the starts that already tried the copies kept from earlier go on counting, so an update that keeps failing
+  // can't reset the count each time; the note about why an earlier update didn't install is not carried: this one may install)
+  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1, ...(earlier?.tries && earlier.tabs.some((e) => e.copy) ? { tries: earlier.tries } : {}) };
   const l = ws.split ? at.get(ws.split.left) : undefined, r = ws.split ? at.get(ws.split.right) : undefined;
   if (l !== undefined && r !== undefined) list.split = [l, r];
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(list));

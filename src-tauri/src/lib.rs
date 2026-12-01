@@ -305,7 +305,11 @@ async fn portable_install_update(app: tauri::AppHandle) -> Result<(), String> {
         .take()
         .ok_or("The new version hasn't been downloaded.")?;
     let exe = std::env::current_exe().map_err(|e| format!("Could not find the running app: {e}"))?;
-    portable::swap_in(&exe, &bytes)?;
+    // (off the async threads: the renames wait and try again when another program holds a file)
+    let swap_exe = exe.clone();
+    tauri::async_runtime::spawn_blocking(move || portable::swap_in(&swap_exe, &bytes))
+        .await
+        .map_err(|e| e.to_string())??;
     // let go of the single-instance lock first: the new copy would otherwise find this one still
     // holding it, hand its start over to it and quit, and this one then exits too. (On the main
     // thread, which made it: the lock's window and mutex belong to that thread.)

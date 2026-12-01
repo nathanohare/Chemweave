@@ -133,11 +133,15 @@ export async function readBody(request, max) {
  * request instead writes a claim of its own (the keys sort by time), lists the claims and goes
  * ahead only if its own is among the first `perHour`; otherwise it takes its claim back. A count
  * kept beside them only turns away the senders who are plainly over, cheaply, so refused requests
- * don't use up KV writes. (KV lists can lag by up to a minute between Cloudflare's data centres,
- * so requests from one address landing in different ones at once can still exceed the limit by a
- * few; a hard limit needs a Durable Object.)
+ * don't use up KV writes. (KV lists can lag by up to a minute between Cloudflare's data centres:
+ * when a request's own claim is not listed and fewer claims than the limit are, the list is read
+ * once more after a short wait, so claims written at the same moment are seen before the
+ * decision. A list that still lags then lets the request through, so a lone first report is
+ * never refused; requests from one address landing in different data centres at once can
+ * still exceed the limit by a few, and a hard limit needs a Durable Object.) `wait` is the
+ * pause (milliseconds), replaced in tests.
  */
-export async function takeTurn(kv, ip, perHour) {
+export async function takeTurn(kv, ip, perHour, wait = (ms) => new Promise((done) => setTimeout(done, ms))) {
   const hour = Math.floor(Date.now() / 3_600_000);
   const count = `rate:${ip}:${hour}`;
   const used = Number((await kv.get(count)) ?? 0);
@@ -145,10 +149,16 @@ export async function takeTurn(kv, ip, perHour) {
   const prefix = `claim:${ip}:${hour}:`;
   const mine = `${prefix}${String(Date.now()).padStart(15, '0')}:${crypto.randomUUID()}`;
   await kv.put(mine, '1', { expirationTtl: 3700 });
-  const { keys } = await kv.list({ prefix, limit: perHour });
+  let { keys } = await kv.list({ prefix, limit: perHour });
   // (a list can lag behind a write, so this request's own claim may be missing from it: the claims
-  // before it then still decide, and it goes ahead when they are fewer than the limit)
-  const listed = keys.some((k) => k.name === mine);
+  // before it then still decide, and it goes ahead when they are fewer than the limit; with room
+  // left, the list is read once more first, for claims made at the same moment)
+  let listed = keys.some((k) => k.name === mine);
+  if (!listed && keys.length < perHour) {
+    await wait(300);
+    ({ keys } = await kv.list({ prefix, limit: perHour }));
+    listed = keys.some((k) => k.name === mine);
+  }
   if (!listed && keys.length >= perHour) {
     await kv.delete(mine);
     return false;

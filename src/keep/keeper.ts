@@ -599,16 +599,18 @@ export class Keeper {
   /** Take this app's lock off a file, unless another tab still has the file open. */
   private async unlock(t: Tab, ref: FileRef): Promise<void> {
     const lock = this.locks.get(t.id);
-    if (!lock || ref.kind !== 'path' || lock !== lockPath(ref.path)) return;
+    // (the same file under another spelling is the same lock)
+    if (!lock || ref.kind !== 'path' || !samePath(lock, lockPath(ref.path))) return;
     this.locks.delete(t.id);
     const other = this.ended ? undefined : this.ws.fileTabs.find((o) => o !== t && o.ref.kind === 'path' && samePath(o.ref.path, ref.path));
-    if (other) { this.locks.set(other.id, lock); return; }
+    // the other tab takes the lock under its own spelling, as it will ask for it when it closes
+    if (other && other.ref.kind === 'path') { this.locks.set(other.id, lockPath(other.ref.path)); return; }
     if (!this.hasLock(lock)) await invoke('remove_lock_file', { path: lock }).catch(() => {});
     this.noteLocks();
   }
 
   private hasLock(path: string): boolean {
-    return [...this.locks.values()].includes(path);
+    return [...this.locks.values()].some((l) => samePath(l, path));
   }
 
   /** Write down the lock files there are now, for the start after a crash. */

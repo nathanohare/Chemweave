@@ -71,28 +71,36 @@ fn program_stamp(exe: &str) -> String {
 }
 
 /// Whether the program may be run: "xtb" (found on PATH) always, a path only once confirmed.
-/// `stamp` is `program_stamp` of the file: an approval holds for that path and that stamp only.
-/// `ask` shows the confirmation (true: the person agreed); it is called at most once per program.
-fn approve(approved: &Mutex<Option<HashSet<String>>>, exe: &str, stamp: &str, ask: impl FnOnce() -> bool) -> Result<(), String> {
+/// `stamp` gives `program_stamp` of the file as it is now: an approval holds for that path and that
+/// stamp only. `ask` shows the confirmation (true: the person agreed); it is called at most once
+/// per program. The file is looked at again after the window is answered: a program replaced while
+/// the window was open was not the one agreed to, so the person is asked about the new one.
+fn approve(approved: &Mutex<Option<HashSet<String>>>, exe: &str, stamp: impl Fn() -> String, mut ask: impl FnMut() -> bool) -> Result<(), String> {
     // (a bare name is looked up on PATH, never in the folder the app happens to be in)
     if !exe.contains(['/', '\\']) {
         return Ok(());
     }
-    let key = format!("{exe}\0{stamp}");
-    if approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).contains(&key) {
-        return Ok(());
+    for _ in 0..3 {
+        let asked_about = stamp();
+        let key = format!("{exe}\0{asked_about}");
+        if approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).contains(&key) {
+            return Ok(());
+        }
+        if !ask() {
+            return Err("That xtb program was not confirmed, so it was not run. Choose it again and say Run to allow it.".into());
+        }
+        if stamp() == asked_about {
+            approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).insert(key);
+            return Ok(());
+        }
     }
-    if !ask() {
-        return Err("That xtb program was not confirmed, so it was not run. Choose it again and say Run to allow it.".into());
-    }
-    approved.lock().map_err(|e| e.to_string())?.get_or_insert_with(HashSet::new).insert(key);
-    Ok(())
+    Err("That xtb program kept changing while it was being confirmed, so it was not run.".into())
 }
 
 /// Ask in a window of the app's own (not the page) before running an xtb program chosen by path.
 fn confirm_path(app: &tauri::AppHandle, exe: &str) -> Result<(), String> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    approve(&APPROVED, exe, &program_stamp(exe), || {
+    approve(&APPROVED, exe, || program_stamp(exe), || {
         app.dialog()
             .message(format!("Chemweave is about to run this program on your computer:\n\n{exe}\n\nOnly continue if it is the xtb program you chose."))
             .title("Run This xtb Program?")
@@ -276,6 +284,8 @@ pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, St
             }
             // every core for each run: the app runs conformers one after another
             c.env("OMP_NUM_THREADS", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).to_string()).env("OMP_STACKSIZE", "1G");
+            // (looked at again just before it starts: the program may have been replaced since it was confirmed)
+            confirm_path(&app, &job.exe)?;
             let out = run_to_end(c, LIMIT)?;
             let energy = parse_energy(&out).ok_or_else(|| "xtb finished without an energy.".to_string())?;
             let xyz = if job.opt {
@@ -401,24 +411,47 @@ mod tests {
     fn a_path_is_run_only_once_confirmed() {
         let approved = Mutex::new(None);
         let mut asked = 0;
+        let st = |s: &'static str| move || s.to_string();
         // on PATH: no question
-        assert!(approve(&approved, "xtb", "1:1", || { asked += 1; false }).is_ok());
+        assert!(approve(&approved, "xtb", st("1:1"), || { asked += 1; false }).is_ok());
         assert_eq!(asked, 0);
         // a path the page named: asked, and a "no" is final for that try
-        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || { asked += 1; false }).is_err());
-        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", st("1:1"), || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", st("1:1"), || { asked += 1; false }).is_err());
         assert_eq!(asked, 2);
         // a "yes" is remembered for that path only
-        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || { asked += 1; true }).is_ok());
-        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || panic!("asked twice")).is_ok());
-        assert!(approve(&approved, "/tmp/y/xtb", "1:1", || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", st("1:1"), || { asked += 1; true }).is_ok());
+        assert!(approve(&approved, "/tmp/x/xtb", st("1:1"), || panic!("asked twice")).is_ok());
+        assert!(approve(&approved, "/tmp/y/xtb", st("1:1"), || { asked += 1; false }).is_err());
         // the same path with another size or time (the program was replaced): asked again
-        assert!(approve(&approved, "/tmp/x/xtb", "2:1", || { asked += 1; false }).is_err());
-        assert!(approve(&approved, "/tmp/x/xtb", "1:2", || { asked += 1; false }).is_err());
-        assert!(approve(&approved, "/tmp/x/xtb", "1:1", || panic!("asked again for the same program")).is_ok());
+        assert!(approve(&approved, "/tmp/x/xtb", st("2:1"), || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", st("1:2"), || { asked += 1; false }).is_err());
+        assert!(approve(&approved, "/tmp/x/xtb", st("1:1"), || panic!("asked again for the same program")).is_ok());
         // a folder that merely has xtb.exe in its name is still a path
-        assert!(approve(&approved, "./xtb.exe", "1:1", || false).is_err());
-        assert!(approve(&approved, ".\\xtb.exe", "1:1", || false).is_err());
+        assert!(approve(&approved, "./xtb.exe", st("1:1"), || false).is_err());
+        assert!(approve(&approved, ".\\xtb.exe", st("1:1"), || false).is_err());
+    }
+
+    #[test]
+    fn a_program_replaced_while_the_window_was_open_is_asked_about_again() {
+        let approved = Mutex::new(None);
+        let now = std::cell::RefCell::new("1:1".to_string());
+        let mut asked = 0;
+        // the program is replaced while the first window is open: "yes" was to the old one, so a second window asks
+        let r = approve(&approved, "/tmp/z/xtb", || now.borrow().clone(), || {
+            asked += 1;
+            if asked == 1 { *now.borrow_mut() = "9:9".into(); }
+            true
+        });
+        assert!(r.is_ok());
+        assert_eq!(asked, 2);
+        // what was agreed to is the program now there, and only that
+        assert!(approve(&approved, "/tmp/z/xtb", || "9:9".to_string(), || panic!("asked again")).is_ok());
+        assert!(approve(&approved, "/tmp/z/xtb", || "1:1".to_string(), || false).is_err());
+        // a program that never stops changing is not run
+        let n = std::cell::Cell::new(0);
+        let r = approve(&approved, "/tmp/w/xtb", || { n.set(n.get() + 1); format!("{}:0", n.get()) }, || true);
+        assert!(r.is_err());
     }
 
     #[test]

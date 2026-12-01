@@ -399,6 +399,23 @@ describe('when a restart goes wrong', () => {
     expect(left.note).toBe('the installer was stopped');
   });
 
+  it('a second attempt after a failed install goes on counting the earlier tries, through keeping and forgetting', async () => {
+    const { store, ws } = await unsaved();
+    await keepForRestart(ws, store, hooks(), 1000);
+    const earlier = (await listOf(store)).tabs[0].copy!;
+    // (that start tried to open the list twice, and the update didn't install)
+    await store.put('restart/tabs.json', bytes(JSON.stringify({ ...(await listOf(store)), tries: 2, note: 'the installer was stopped' })));
+    await keepForRestart(ws, store, hooks(), 2000);
+    const made = await listOf(store);
+    expect(made.tries).toBe(2);
+    // (a new attempt's list doesn't say the new update failed before it has)
+    expect(made.note).toBeUndefined();
+    await forgetRestart(store, 2000);
+    const left = await listOf(store);
+    expect(left.tabs.map((t) => t.copy)).toEqual([earlier]);
+    expect(left.tries).toBe(2);
+  });
+
   it('a failed install that didn’t get as far as its list takes away only its own copies', async () => {
     const { store, ws } = await unsaved();
     await keepForRestart(ws, store, hooks(), 1000);

@@ -85,7 +85,7 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
 import { toMolfile } from './chem/molfile';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
-import { menuCommandModes, onlyForOtherModes } from './ui/command-modes';
+import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
@@ -6005,6 +6005,8 @@ function showLayoutMenus(deck: Deck): void {
     edit.textContent = 'Edit Layouts';
     sub.replaceChildren(...items, hr, edit);
   }
+  // (the commands the menus name by kind of tab are worked out again)
+  forgetMenuCommandModes();
 }
 
 /** The layout and size boxes and the Format menu show the slide being edited. */
@@ -6681,7 +6683,10 @@ function hideSlides(): void {
 
 function goSlide(i: number): void {
   const d = deckNow();
-  if (!d || i < 0 || i >= d.slides.length) return;
+  if (!d) return;
+  // (Slide Master view shows layout pages in place of the slides: the slide asked for is in the deck itself)
+  closeMasterView();
+  if (i < 0 || i >= d.slides.length) return;
   finishTyping();
   d.go(i);
 }
@@ -7712,7 +7717,7 @@ function compoundPicture(c: LibCompound): string | null {
 async function openAt(path: string, spot: Spot | null, atoms: number[] = []): Promise<void> {
   await openRecent(path);
   const t = ws.mainOf(ws.active);
-  if (t.ref.kind !== 'path' || t.ref.path !== path || !spot) return;
+  if (t.ref.kind !== 'path' || !samePath(t.ref.path, path) || !spot) return;
   if (t.mode === 'document') await loadDocMode();
   if (t.mode === 'sheet') await loadSheetMode();
   // (Slide Master view shows layout pages in place of the slides: the slide asked for is in the deck itself)
@@ -7786,7 +7791,7 @@ const compoundHost = {
     await openRecent(path);
     // the compound picked, if it is in the file
     const t = ws.mainOf(ws.active);
-    if (t.ref.kind !== 'path' || t.ref.path !== path) return;
+    if (t.ref.kind !== 'path' || !samePath(t.ref.path, path)) return;
     const found = foundInTab(t);
     const w = await weighMolfiles(found.map((f) => f.molblock));
     const i = w.findIndex((r) => r?.smiles === c.smiles);
@@ -11808,7 +11813,7 @@ function goToIssue(p: IssuePlace): void {
   }
   if (p.kind !== 'drawing') return;
   const deck = deckNow();
-  if (deck && p.slide !== undefined) deck.go(p.slide);
+  if (deck && p.slide !== undefined) { closeMasterView(); deck.go(p.slide); }
   // brought into view (zoomed in to it), then picked whole
   if (p.atoms?.length) editor.reveal('atom', p.atoms[0]);
   else if (p.captions?.length) editor.reveal('caption', p.captions[0]);
@@ -12354,7 +12359,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'close-tab': () => { finishTab(); return ws.close(); },
   'next-tab': () => ws.cycle(1),
   'prev-tab': () => ws.cycle(-1),
-  'export-mol': () => exportMolfile(),
+  'export-mol': () => { finishTab(); return exportMolfile(); },
   'batch-convert': () => { finishTab(); return batchConvert(); },
   'export-pdf': () => { finishTab(); return exportPdf(); },
   print: () => void printNow(),
@@ -18507,10 +18512,12 @@ function fillToolboxMenu(): void {
   const menu = first.parentElement!;
   const have = new Map([...menu.querySelectorAll<HTMLElement>(':scope > [data-cmd^="toolbox-"]')].map((b) => [b.dataset.cmd!.slice('toolbox-'.length), b]));
   let at = toolboxMenuTop;
+  let menusChanged = false;
   for (const id of boxIds(toolboxState)) {
     if (NOT_IN_TOOLBOX_MENU.includes(id)) continue;
     let b = have.get(id);
     if (!b) {
+      menusChanged = true;
       b = document.createElement('button');
       b.setAttribute('role', 'menuitemcheckbox');
       b.dataset.cmd = `toolbox-${id}`;
@@ -18525,7 +18532,9 @@ function fillToolboxMenu(): void {
     at = b;
   }
   // deleted ones: your own go, the app's wait for Restore
-  for (const [id, b] of have) { if (isOwnBox(id)) b.remove(); else b.hidden = true; }
+  for (const [id, b] of have) { if (isOwnBox(id)) { b.remove(); menusChanged = true; } else b.hidden = true; }
+  // (the commands the menus name by kind of tab are worked out again)
+  if (menusChanged) forgetMenuCommandModes();
 }
 
 /** A tool's or command's name and icon in Customize Toolboxes. */

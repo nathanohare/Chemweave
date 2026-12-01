@@ -59,6 +59,21 @@ describe('Open Workspace on workspaces that list each other', () => {
     expect(flashes.some((m) => /already being opened/.test(m))).toBe(true);
   });
 
+  it('on Linux, where capital letters tell files apart, a workspace listing a differently capitalized one is not a cycle', async () => {
+    const d = new Doc();
+    d.bulk(() => { const a = d.addAtom(0, 0, 6), b = d.addAtom(14, 8, 8); d.addBond(a.id, b.id, 1); });
+    disk.clear();
+    disk.set('/home/jdoe/ws/a.cdxml', enc(writeCdxml(d, { name: 'a.cdxml', textMeasure: measure })));
+    const small = workspaceText({ tabs: [{ file: 'a.cdxml' }], active: 0 });
+    const big = workspaceText({ tabs: [{ file: 'a.ciworkspace' }], active: 0 });
+    disk.set('/home/jdoe/ws/a.ciworkspace', enc(small));
+    disk.set('/home/jdoe/ws/A.ciworkspace', enc(big));
+    const { ws, flashes } = workspace();
+    await ws.openBytes(enc(big), 'A.ciworkspace', { kind: 'path', path: '/home/jdoe/ws/A.ciworkspace' });
+    expect(flashes.some((m) => /already being opened/.test(m))).toBe(false);
+    expect(ws.tabs.map((t) => t.name)).toEqual(['a.cdxml']);
+  });
+
   it('can open the same workspace again afterwards, and keeps its quiet state straight', async () => {
     disk.clear();
     const { ws } = workspace();

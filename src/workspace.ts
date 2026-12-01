@@ -22,7 +22,7 @@ import { chemFormatOf, FOREIGN_EXTENSIONS, readScene, sceneToDoc, writeChemDoodl
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
 import { zipHas } from './io/ooxml';
-import { samePath } from './io/same-path';
+import { pathKey, samePath } from './io/same-path';
 import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { adoptSaved } from './io/document-file';
@@ -1201,7 +1201,7 @@ export class Workspace {
    */
   async openWorkspace(text: string, path: string): Promise<void> {
     // a workspace that lists a workspace is opened too, but not one that is being opened already (A lists B lists A)
-    const here = path.replace(/\\/g, '/').toLowerCase();
+    const here = pathKey(path);
     if (this.workspacesOpening.includes(here)) {
       this.hooks.flash(`${baseName(path)} lists a workspace that is already being opened, so it was not opened again.`, 8000);
       return;

@@ -169,12 +169,37 @@ describe('the same file', () => {
 });
 
 describe('a link written beside the file', () => {
+  const beside = (folder: string) => setLinkHost({ goTo: () => false, flash: () => {}, folder: () => folder });
   it('joins with the folder\'s own slash', () => {
-    setLinkHost({ goTo: () => false, flash: () => {}, folder: () => '/Users/jdoe/run\\1' });
+    beside('/Users/jdoe/run\\1');
     expect(wholePath('spectra/a.mnova')).toBe('/Users/jdoe/run\\1/spectra/a.mnova');
     expect(wholePath('.\\spectra\\a.mnova')).toBe('/Users/jdoe/run\\1/spectra/a.mnova');
-    setLinkHost({ goTo: () => false, flash: () => {}, folder: () => 'C:\\Work' });
+    beside('C:\\Work');
     expect(wholePath('spectra/a.mnova')).toBe('C:\\Work\\spectra\\a.mnova');
+  });
+  it('keeps the separator of a drive\'s root', () => {
+    beside('C:\\');
+    expect(wholePath('sub\\a.cdxml')).toBe('C:\\sub\\a.cdxml');
+    expect(wholePath('sub/a.cdxml')).toBe('C:\\sub\\a.cdxml');
+    beside('C:/');
+    expect(wholePath('sub\\a.cdxml')).toBe('C:/sub/a.cdxml');
+    beside('/');
+    expect(wholePath('sub/a.cdxml')).toBe('/sub/a.cdxml');
+    beside('\\\\server\\share\\');
+    expect(wholePath('sub/a.cdxml')).toBe('\\\\server\\share\\sub\\a.cdxml');
+  });
+  it('on Mac and Linux, breaks at a backslash only when the link was written on Windows', () => {
+    beside('/Users/jdoe/run');
+    // written on Windows: a path of backslashes, or one starting .\ or ..\
+    expect(wholePath('spectra\\a.mnova')).toBe('/Users/jdoe/run/spectra/a.mnova');
+    expect(wholePath('.\\spectra\\a.mnova')).toBe('/Users/jdoe/run/spectra/a.mnova');
+    expect(wholePath('..\\other\\a.mnova')).toBe('/Users/jdoe/run/../other/a.mnova');
+    // a Mac name with a backslash in it (the link has / as well) stays one name
+    expect(wholePath('spectra/a\\b.mnova')).toBe('/Users/jdoe/run/spectra/a\\b.mnova');
+    expect(wholePath('./a\\b.mnova')).toBe('/Users/jdoe/run/a\\b.mnova');
+    // and in a Windows folder every backslash and slash is a folder break
+    beside('C:\\Work');
+    expect(wholePath('spectra/a\\b.mnova')).toBe('C:\\Work\\spectra\\a\\b.mnova');
   });
 });
 

@@ -45,6 +45,47 @@ describe('the hourly limit when the list has not caught up', () => {
     tick(); expect(await takeTurn(kv, '203.0.113.2', 2)).toBe(false);
     expect([...kv.m.keys()].filter((k) => k.startsWith('claim:')).length).toBe(before);
   });
+
+  it('reads the list once more when its own claim is missing and there is room, so a claim made at the same moment counts', async () => {
+    // a list that leaves out the two newest claims the first time it is read, and none the second
+    class FirstReadLags extends LaggyKv {
+      reads = 0;
+      async list(o: { prefix?: string; limit?: number } = {}) {
+        this.hidden = this.reads++ === 0 ? 2 : 0;
+        return super.list(o);
+      }
+    }
+    const kv = new FirstReadLags(0);
+    tick();
+    const hour = Math.floor(Date.now() / 3_600_000);
+    // one claim from earlier in the hour, and another made the same moment (listed only the second time)
+    kv.m.set(`claim:203.0.113.3:${hour}:000000000000001:a`, '1');
+    const waits: number[] = [];
+    const wait = async (ms: number) => { waits.push(ms); };
+    // (the claim of the request made just before ours, written at the same moment)
+    kv.m.set(`claim:203.0.113.3:${hour}:${String(t - 1).padStart(15, '0')}:b`, '1');
+    // two reports an hour: the earlier claim and the one made at the same moment fill it, so this one is refused
+    expect(await takeTurn(kv, '203.0.113.3', 2, wait)).toBe(false);
+    expect(waits).toHaveLength(1);
+    expect([...kv.m.keys()].filter((k) => k.startsWith('claim:')).length).toBe(2);
+  });
+
+  it('lets a first report through when the list still lags after the second read', async () => {
+    const kv = new LaggyKv(1);
+    const waits: number[] = [];
+    tick(); expect(await takeTurn(kv, '203.0.113.4', 2, async (ms: number) => { waits.push(ms); })).toBe(true);
+    expect(waits).toHaveLength(1);
+  });
+
+  it('does not wait when it is plainly over, or when its claim is listed', async () => {
+    const kv = new LaggyKv(0);
+    const waits: number[] = [];
+    const wait = async (ms: number) => { waits.push(ms); };
+    tick(); expect(await takeTurn(kv, '203.0.113.5', 2, wait)).toBe(true);
+    tick(); expect(await takeTurn(kv, '203.0.113.5', 2, wait)).toBe(true);
+    tick(); expect(await takeTurn(kv, '203.0.113.5', 2, wait)).toBe(false);
+    expect(waits).toEqual([]);
+  });
 });
 
 (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal = function (this: HTMLDialogElement) { this.open = true; };

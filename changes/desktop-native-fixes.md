@@ -9,5 +9,7 @@ Fixed: Desktop app: A picture read while the structure reader is switching to it
 Fixed: Desktop app: Switching the title bar quickly back and forth on Linux no longer leaves the window and the program out of step.
 Under the hood: The self-test now compares the bonds, including wedges and hashes, of the native and WebAssembly structure readings, not only the atoms.
 Fixed: Desktop app: setting aside a damaged settings or keys file, and saving a downloaded recognition model, try again when Windows briefly holds the file.
-Fixed: Desktop app: a lock file left empty or unreadable beside a shared file (an interrupted write, or a sync tool's leftover) no longer stops the file from being locked: once it is a few seconds old it is replaced.
+Fixed: Desktop app: a lock file left empty or unreadable beside a shared file (an interrupted write, or a sync tool's leftover) no longer stops the file from being locked: once it is ten seconds old it is replaced, and two copies of the app that find it at the same moment cannot both take the file.
 Fixed: Desktop app: an xtb program is asked about again if it was replaced by another file after you allowed it.
+Fixed: Desktop app: setting a downloaded structure reader or an update in place waits and tries again when Windows holds a file, without stopping the rest of the app.
+Fixed: Desktop app: an xtb program replaced while its confirmation window was open, or just before it runs, is asked about again.

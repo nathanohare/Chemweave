@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Model3d } from '../src/chem/model3d-build';
 import { refineWithXtb, type XtbRunner } from '../src/chem/xtb';
-import { lockAlreadyHeld, lockText } from '../src/keep/shared';
+import { lockAlreadyHeld, lockText, parseLock } from '../src/keep/shared';
 
 const water: Model3d = {
   atoms: [{ z: 8, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }],
@@ -26,9 +26,9 @@ describe('xTB energies', () => {
 describe('a lock file that is already there', () => {
   const me = { user: 'jdoe', host: 'EXAMPLE-PC' };
   it('is the holder named in the answer, and ours when it is this session\'s', () => {
-    const other = lockAlreadyHeld('held:' + lockText({ user: 'asmith', host: 'OTHERPC' }, 'session-b'), 'session-a')!;
+    const other = lockAlreadyHeld('held:' + lockText({ user: 'jdoe', host: 'EXAMPLE-PC2' }, 'session-b'), 'session-a')!;
     expect(other.mine).toBe(false);
-    expect(other.holder).toMatchObject({ user: 'asmith', host: 'OTHERPC' });
+    expect(other.holder).toMatchObject({ user: 'jdoe', host: 'EXAMPLE-PC2' });
     const ours = lockAlreadyHeld('held:' + lockText(me, 'session-a'), 'session-a')!;
     expect(ours.mine).toBe(true);
     // a lock file nobody can read the holder from is still not ours
@@ -38,4 +38,27 @@ describe('a lock file that is already there', () => {
     expect(lockAlreadyHeld('Could not write x: Permission denied', 's')).toBeNull();
     expect(lockAlreadyHeld(new Error('held:' + lockText(me, 's')), 's')?.mine).toBe(true);
   });
+});
+
+describe('what names a holder', () => {
+  // The same cases are in src-tauri/src/keep.rs (names_a_holder), which decides whether a lock
+  // file is debris: both sides must agree with parseLock.
+  const cases: [string, boolean][] = [
+    ['Researcher,Researcher,Example Lab,30.11.2026 10:00,x;', true],
+    ['Researcher,,,30.11.2026 10:00;', true],
+    [',,Example Lab,30.11.2026 10:00;', true],
+    ['Researcher,,,30.11.2026 10:00;  \n', true],
+    ['', false],
+    [',,,;', false],
+    ['a,b,c', false],
+    // a second field of only spaces is the user name, even though the first field has one
+    ['Researcher, ,,30.11.2026 10:00;', false],
+    [' ,\t, ,30.11.2026 10:00;', false],
+    [' , ,Example Lab,30.11.2026 10:00;', true],
+  ];
+  for (const [text, holder] of cases) {
+    it(`${JSON.stringify(text)} is ${holder ? 'a holder' : 'debris'}`, () => {
+      expect(parseLock(text) !== null).toBe(holder);
+    });
+  }
 });
