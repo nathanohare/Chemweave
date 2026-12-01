@@ -156,7 +156,11 @@ export function viewRingOf(doc: Doc, atoms: Iterable<number>): { ring: ViewRing 
     return !!b && b.order === 1;
   });
   if (!ringBondsOk) return { why: 'Only a ring of single bonds can be drawn as a chair or a boat.' };
-  if (picked.some((id) => doc.atoms.get(id)!.multi)) return { why: 'This ring is bonded to a metal through its middle.' };
+  // (a hapto bond's middle or a variable attachment over the ring is a point of its own, listed
+  // by the ring atoms it sits over; the ring atoms themselves carry nothing to say so)
+  const over = picked.flatMap((id) => (doc.centresOf.get(id) ?? []).map((c) => doc.atoms.get(c)).filter((c) => !!c?.multi));
+  if (over.some((c) => !c!.variable)) return { why: 'This ring is bonded to a metal through its middle.' };
+  if (over.length) return { why: 'A ring with a variable attachment keeps its shape: only a ring on its own can be redrawn.' };
   // the ring's own order: lowest id first, then towards its lower-id neighbour
   const start = picked.indexOf(Math.min(...picked));
   let ring = [...picked.slice(start), ...picked.slice(0, start)];
@@ -616,6 +620,14 @@ export function walked(view: RingView, pos: number[], step: 1 | -1, shapeKey?: S
   return pos.map((p) => order[(order.indexOf(p) + step + 6) % 6]);
 }
 
+/** Which face of the ring (by the ring's own order) ring atom i's axial bond is on, its atoms at places ps of a shape: the conformer. */
+function axialFace(sh: Shape, ps: number[], i: number): number {
+  const n = normalOf(ps.map((p) => sh.xyz[p]));
+  const st = sh.stubs[ps[i]];
+  const ax = Math.abs(dot3(st[0].xyz, n)) > Math.abs(dot3(st[1].xyz, n)) ? st[0] : st[1];
+  return Math.sign(dot3(ax.xyz, n)) * sh.hand;
+}
+
 /**
  * A chair walked one place round: every ring atom moves on to about where its neighbour was, in
  * the same chair. Its axial bonds stay axial and its equatorial ones equatorial, so the picture
@@ -624,13 +636,6 @@ export function walked(view: RingView, pos: number[], step: 1 | -1, shapeKey?: S
  */
 function walkChair(now: 'chair' | 'chair-flip', pos: number[], step: 1 | -1): { view: RingView; pos: number[] } {
   const here = shapeOf(now)!;
-  // which face each ring atom's axial bond is on: the conformer
-  const axialFace = (sh: Shape, ps: number[], i: number) => {
-    const n = normalOf(ps.map((p) => sh.xyz[p]));
-    const st = sh.stubs[ps[i]];
-    const ax = Math.abs(dot3(st[0].xyz, n)) > Math.abs(dot3(st[1].xyz, n)) ? st[0] : st[1];
-    return Math.sign(dot3(ax.xyz, n)) * sh.hand;
-  };
   const want = axialFace(here, pos, 0);
   // where each atom should go: its angle round the middle, one sixth of a turn on (y down: clockwise is +)
   const ang = (p: Vec) => Math.atan2(p.y, p.x);
@@ -649,14 +654,18 @@ function walkChair(now: 'chair' | 'chair-flip', pos: number[], step: 1 | -1): { 
   return best;
 }
 
-/** For a new view, the places that keep every ring atom nearest where it is now. */
-export function nearestPlaces(doc: Doc, vr: ViewRing, view: RingView): number[] {
+/**
+ * For a new view, the places that keep every ring atom nearest where it is now (only places
+ * `allowed` passes, when given).
+ */
+export function nearestPlaces(doc: Doc, vr: ViewRing, view: RingView, allowed?: (pos: number[]) => boolean): number[] {
   const model = view === 'flat' ? HEXAGON : shapeOf(view)?.at;
   if (!model) return [0, 1, 2, 3, 4, 5];
   const drawn = vr.ring.map((id) => doc.atoms.get(id)!);
   const cx = drawn.reduce((s, a) => s + a.x, 0) / 6, cy = drawn.reduce((s, a) => s + a.y, 0) / 6;
   let best = ORDERS[0], bestErr = Infinity;
   for (const pos of ORDERS) {
+    if (allowed && !allowed(pos)) continue;
     // compare directions from the middle, so a flat ring and a chair of another size still match up
     let err = 0;
     pos.forEach((p, i) => {
@@ -946,6 +955,14 @@ export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
     // (a boat's mirror image walks round as itself)
     if (fit.misfit < FITS) { pos = walked(now, fit.pos, step === 'cw' ? 1 : -1, fit.shape); key = fit.shape; }
     else pos = walked('flat', nearestPlaces(doc, vr, 'flat'), step === 'cw' ? 1 : -1);
+  } else if (step === 'flip' && (now === 'chair' || now === 'chair-flip')) {
+    // the other chair, with every axial bond the other way up: the nearest places alone can be
+    // the same conformer again when the chair is drawn turned on the page (by 60° to 105°, say),
+    // so only places that flip it are looked at
+    view = now === 'chair' ? 'chair-flip' : 'chair';
+    const want = -axialFace(shapeOf(now)!, fit.pos, 0);
+    const there = shapeOf(view)!;
+    pos = nearestPlaces(doc, vr, view, (ps) => axialFace(there, ps, 0) === want);
   } else {
     view = step === 'next' ? NEXT[now] : step === 'flip' ? (now === 'chair' ? 'chair-flip' : 'chair') : step;
     pos = nearestPlaces(doc, vr, view);

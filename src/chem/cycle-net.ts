@@ -366,9 +366,13 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
     const span = turn(a0, a1, sign) || TAU;
     const ba = box(a, pa ?? add(c, fromAngle(a0, R))), bb = box(b, pb ?? add(c, fromAngle(a1, R)));
     const steps = 200;
-    let s = a0, e = a0 + sign * span;
+    // (a box that covers the whole arc leaves none of it: the start at the arc's far end, and the
+    // end at its near end, so the arc has no length and the loop is made larger)
+    let s = a0 + sign * span, e = a0;
     for (let j = 0; j <= steps; j++) { const t = a0 + sign * (span * j) / steps; if (!inside(ba, add(c, fromAngle(t, R)))) { s = t; break; } }
     for (let j = 0; j <= steps; j++) { const t = a0 + sign * span - sign * (span * j) / steps; if (!inside(bb, add(c, fromAngle(t, R)))) { e = t; break; } }
+    // (the two boxes between them cover it all: no length either, at the middle of what they share)
+    if (sign * (e - s) < 0) { const m = (s + e) / 2; return { s: m, e: m }; }
     return { s, e };
   };
   /** Whether every arc of a loop has room, its species at these angles on a circle of radius R. */
@@ -377,7 +381,10 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
     const o = { x: 0, y: 0 };
     for (let k = 0; k < N; k++) {
       const a0 = ang(k), a1 = ang((k + 1) % N);
-      if (a0 === null || a1 === null) continue;
+      // (a step of a stretch two loops share is drawn straight between them, as long as it is
+      // whatever the circle: the short way round the circle, which gets shorter as it grows, is
+      // not where it goes)
+      if (a0 === null || a1 === null || chord.has(lp.links[k])) continue;
       const { s, e } = ends(o, R, lp.nodes[k], a0, lp.nodes[(k + 1) % N], a1, sign);
       if (sign * (e - s) * R < sizes.need[lp.links[k]]) return false;
       const inward = sizes.inward?.[lp.links[k]] ?? 0;

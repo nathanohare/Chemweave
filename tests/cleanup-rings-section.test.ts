@@ -1,0 +1,225 @@
+// @vitest-environment jsdom
+//
+// Clean Up, chairs and catalytic cycles: a Ring Flip of a chair drawn turned on the page, a ring
+// fused onto a cycle's shared stretch, a large chain that curls round, a 3-D fusion next to an
+// exocyclic =CH2, a chair redraw with a variable attachment, Clean Up of a variable attachment,
+// a species box that covers a whole arc, compound numbers of a cycle's structures, and Clean Up
+// options that differ only by their labels or charges. No chemistry values are checked here:
+// only geometry (which bonds are axial, where things are drawn) and which options are offered.
+
+import { describe, expect, it } from 'vitest';
+import { Doc, type BondDisplay } from '../src/model';
+import { stepRing, viewNow, viewRingOf, type RingStep, type ViewRing } from '../src/chem/ring-views';
+import { readNet, layoutNet, type NetLink } from '../src/chem/cycle-net';
+import { cleanUp, cleanUpOptions, cleanUpWays, type CleanAtom, type CleanBond } from '../src/chem/cleanup';
+import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
+import { fusions3d } from '../src/chem/fuse3d';
+import { plainMeasure } from '../src/chem/reaction';
+import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
+import { chemRuns } from '../src/text/chemtext';
+import { plainText } from '../src/richtext';
+
+const vrOf = (doc: Doc, ring: number[]): ViewRing => {
+  const got = viewRingOf(doc, ring);
+  if (!('ring' in got)) throw new Error(got.why);
+  return got.ring;
+};
+const step = (doc: Doc, ring: number[], s: RingStep) => { let v = ''; doc.edit('ring', () => { v = stepRing(doc, vrOf(doc, ring), s); }); return v; };
+
+/** A flat cyclohexane round (200, 200), corner at the top, with a group straight out at each place given. */
+function flatRing(subs: [number, BondDisplay][]): { doc: Doc; ring: number[] } {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  const ring: number[] = [];
+  doc.bulk(() => {
+    for (let k = 0; k < 6; k++) {
+      const t = ((-90 + 60 * k) * Math.PI) / 180;
+      ring.push(doc.addAtom(200 + L * Math.cos(t), 200 + L * Math.sin(t)).id);
+    }
+    ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1));
+    for (const [k, display] of subs) {
+      const t = ((-90 + 60 * k) * Math.PI) / 180;
+      const a = doc.atoms.get(ring[k])!;
+      const s = doc.addAtom(a.x + L * Math.cos(t), a.y + L * Math.sin(t));
+      doc.addBond(ring[k], s.id, 1, display);
+    }
+  });
+  return { doc, ring };
+}
+
+describe('Ring Flip of a chair drawn turned on the page', () => {
+  // each group's bond along the chair's up-and-down (axial) direction, the chair turned `deg`
+  const axial = (doc: Doc, ring: number[], deg: number) => {
+    const t = (deg * Math.PI) / 180;
+    const up = { x: -Math.sin(t), y: Math.cos(t) };
+    return vrOf(doc, ring).subs.map((s) => {
+      const a = doc.atoms.get(s.at)!, b = doc.atoms.get(s.first)!;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      return Math.abs(dx * up.y - dy * up.x) < 0.2 * Math.abs(dx * up.x + dy * up.y);
+    });
+  };
+  it('puts the axial groups equatorial and the equatorial ones axial at any turn', () => {
+    for (const deg of [0, 60, 90, 180, 210, 300]) {
+      // cis-1,3: one chair has both groups equatorial, the other both axial
+      const { doc, ring } = flatRing([[0, 'wedge'], [2, 'wedge']]);
+      step(doc, ring, 'chair');
+      const t = (deg * Math.PI) / 180;
+      doc.edit('Rotate', () => {
+        for (const a of [...doc.atoms.values()]) {
+          const dx = a.x - 200, dy = a.y - 200;
+          doc.updateAtom(a.id, { x: 200 + dx * Math.cos(t) - dy * Math.sin(t), y: 200 + dx * Math.sin(t) + dy * Math.cos(t) });
+        }
+      });
+      expect(viewNow(doc, vrOf(doc, ring)).view, `${deg}°`).toBe('chair');
+      const before = axial(doc, ring, deg);
+      expect(before, `${deg}°`).toEqual([false, false]);
+      expect(step(doc, ring, 'flip')).toBe('chair-flip');
+      // (the flipped chair is drawn upright)
+      expect(axial(doc, ring, 0), `${deg}°`).toEqual([true, true]);
+    }
+  });
+});
+
+describe('a loop fused onto a cycle by a shared stretch of two species', () => {
+  it('is not made many times larger when its shared step needs more than the straight line gives', () => {
+    // loop 0: 0→1→2→3→0; loop 1 shares the step 1→2: 1→2→4→5→1
+    const links: NetLink[] = [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 2, to: 3 }, { from: 3, to: 0 }, { from: 2, to: 4 }, { from: 4, to: 5 }, { from: 5, to: 1 }];
+    const net = readNet(6, links)!;
+    expect(net.joins[0].kind).toBe('fused');
+    const boxes = [0, 1, 2, 3, 4, 5].map((i) => (i >= 4 ? { w: 70, h: 30 } : { w: 20, h: 20 }));
+    const p = layoutNet(net, links, { boxes, need: links.map(() => 40) }, { bond: 14, gap: 3 });
+    // (a loop of four species of these sizes needs a radius of a few bond lengths, not about 70)
+    expect(p.rings[1].R).toBeLessThan(3 * p.rings[0].R);
+  });
+});
+
+describe('Clean Up of a large chain that curls round', () => {
+  // a zigzag chain whose every 24th stretch is a run of double bonds drawn all turning one way
+  function curled(n: number): { atoms: CleanAtom[]; bonds: CleanBond[] } {
+    const atoms: CleanAtom[] = [], bonds: CleanBond[] = [];
+    let ang = 0, x = 0, y = 0, turn = 1;
+    for (let i = 0; i < n; i++) {
+      atoms.push({ x, y });
+      if (i % 24 >= 16) ang += Math.PI / 3;
+      else { turn = -turn; ang += (turn * Math.PI) / 3; }
+      x += Math.cos(ang); y += Math.sin(ang);
+    }
+    for (let i = 0; i + 1 < n; i++) bonds.push([i, i + 1, i % 24 >= 16 && i % 2 === 0 ? 2 : 1]);
+    return { atoms, bonds };
+  }
+  it('untangles 600 atoms in seconds, not minutes', () => {
+    const { atoms, bonds } = curled(600);
+    const t = performance.now();
+    const out = cleanUp(atoms, bonds, 1);
+    const took = performance.now() - t;
+    expect(out.length).toBe(600);
+    // (about 3 s here, against about 100 s before; the bound is generous for slow machines)
+    expect(took).toBeLessThan(30000);
+  }, 45000);
+});
+
+describe('fusing a chair onto a chair next to an exocyclic =CH2', () => {
+  it('does not take the =CH2 carbon into the new ring', () => {
+    const doc = new Doc();
+    let ids: number[] = [];
+    doc.bulk(() => { ids = placeTemplate(doc, templateById('chair-ae')!, freePlacement({ x: 100, y: 100 }, 14.4)); });
+    const ring = new Set(ids.slice(0, 6));
+    const b = [...doc.bonds.values()].find((x) => ring.has(x.a1) && ring.has(x.a2))!;
+    const p = b.a1;
+    // the ring atom's two plain bond ends become one =CH2
+    const stubs = (doc.adj.get(p) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !ring.has(x.a1) || !ring.has(x.a2));
+    expect(stubs.length).toBe(2);
+    const ch2 = stubs[0].a1 === p ? stubs[0].a2 : stubs[0].a1;
+    doc.edit('Methylene', () => {
+      doc.updateBond(stubs[0].id, { ...stubs[0], order: 2 });
+      doc.removeAtom(stubs[1].a1 === p ? stubs[1].a2 : stubs[1].a1);
+    });
+    for (const f of fusions3d(doc, templateById('chair')!, b.id) ?? []) expect([...f.existing.values()]).not.toContain(ch2);
+  });
+});
+
+/** A ring (`bonds` single or alternating) round (200, 200) with a variable attachment over atoms 0 and 1 and a Cl on it. */
+function variableAttachment(alternate: boolean, size = 1) {
+  const doc = new Doc();
+  const L = doc.style.bondLength * size;
+  const ring: number[] = [];
+  let v = 0, cl = 0;
+  doc.bulk(() => {
+    for (let k = 0; k < 6; k++) {
+      const t = ((k * 60 + 7) * Math.PI) / 180;
+      ring.push(doc.addAtom(200 + L * Math.cos(t), 200 + L * Math.sin(t)).id);
+    }
+    ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], alternate && k % 2 === 0 ? 2 : 1));
+    v = doc.addAtom(0, 0, 0, { multi: [ring[0], ring[1]], variable: true, ringOf: [...ring] } as never).id;
+    cl = doc.addAtom(300, 150, 17).id;
+    doc.addBond(v, cl, 1);
+  });
+  return { doc, ring, v, cl, L };
+}
+
+describe('Chair redraw of a ring with a variable attachment', () => {
+  it('is refused, as for a ring with a hapto bond', () => {
+    const { doc, ring } = variableAttachment(false);
+    const got = viewRingOf(doc, ring);
+    expect('why' in got).toBe(true);
+  });
+});
+
+describe('Clean Up of a variable attachment', () => {
+  it('keeps its group a bond away from the point in the middle of the ring', () => {
+    const { doc, ring, v, cl } = variableAttachment(true, 1.1);
+    const w = cleanUpWays(doc, new Set([...ring, v, cl]))[0];
+    doc.edit('Clean Up', () => { for (const [id, p] of w.moves) doc.updateAtom(id, { x: p.x, y: p.y }); });
+    const r0 = doc.atoms.get(ring[0])!, r1 = doc.atoms.get(ring[1])!;
+    const bond = Math.hypot(r0.x - r1.x, r0.y - r1.y);
+    const a = doc.atoms.get(v)!, b = doc.atoms.get(cl)!;
+    expect(Math.hypot(a.x - b.x, a.y - b.y) / bond).toBeCloseTo(1, 1);
+  });
+});
+
+describe('a catalytic cycle laid out round a species box larger than the loop', () => {
+  it('makes the loop larger rather than putting the other species inside the box', () => {
+    const links: NetLink[] = [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 2, to: 0 }];
+    const net = readNet(3, links)!;
+    const boxes = [{ w: 300, h: 300 }, { w: 20, h: 20 }, { w: 20, h: 20 }];
+    const p = layoutNet(net, links, { boxes, need: [30, 30, 30] }, { bond: 14, gap: 3 });
+    const inBig = (q: { x: number; y: number }) => Math.abs(q.x - p.at[0].x) < 150 && Math.abs(q.y - p.at[0].y) < 150;
+    expect(inBig(p.at[1])).toBe(false);
+    expect(inBig(p.at[2])).toBe(false);
+  });
+});
+
+describe('Insert Catalytic Cycle with selected structures', () => {
+  it('takes each structure\'s compound number with it', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    const frags = doc.edit('Draw', () => [0, 1, 2].map((i) => {
+      const a = doc.addAtom(i * 80, 0), b = doc.addAtom(i * 80 + L, 0);
+      doc.addBond(a.id, b.id);
+      doc.addCaption({ x: i * 80 + L / 2, y: 0.9 * L, runs: chemRuns(String(i + 1)), justify: 'center' });
+      return [a.id, b.id];
+    }));
+    buildCycle(doc, m, CYCLE_PRESETS.find((p) => p.id === 'buchwald')!.spec, { names: 'short', reagentArrows: true }, { x: 2000, y: 2000 }, frags.map((atoms) => ({ atoms })));
+    frags.forEach((f, i) => {
+      const a = doc.atoms.get(f[0])!, b = doc.atoms.get(f[1])!;
+      const c = [...doc.captions.values()].find((x) => plainText(x.runs) === String(i + 1))!;
+      expect(Math.hypot(c.x - (a.x + b.x) / 2, c.y - (a.y + b.y) / 2)).toBeLessThan(3 * L);
+    });
+  });
+});
+
+describe('Clean Up options', () => {
+  it('keeps a flip that swaps a charged end with an uncharged one', () => {
+    // HO–CH2CH2CH2–O⁻ drawn as a zigzag that looks the same flipped left to right
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ids: number[] = [];
+    doc.bulk(() => {
+      for (let i = 0; i < 5; i++) ids.push(doc.addAtom(100 + i * L * 0.866, 100 + (i % 2 ? -L / 2 : 0), i === 0 || i === 4 ? 8 : 6).id);
+      for (let i = 0; i < 4; i++) doc.addBond(ids[i], ids[i + 1], 1);
+      doc.updateAtom(ids[0], { charge: -1 });
+    });
+    expect(cleanUpOptions(doc, new Set(ids)).map((o) => o.label)).toContain('Flipped left to right');
+  });
+});

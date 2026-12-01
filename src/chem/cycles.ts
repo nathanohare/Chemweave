@@ -11,6 +11,8 @@ import type { Rect, Vec } from '../geom';
 import { chemRuns } from '../text/chemtext';
 import { selectionBox, type Measure } from '../editor/arrange';
 import { applyArrange, planArrange, type Scope } from './scheme-arrange';
+import { schemeItems } from './reaction';
+import { labelsOf } from './scheme-layout';
 
 /** One step, from a species to the next: its name, short and in full, and what comes in and goes out. */
 export interface CycleStep { short: string; name: string; inn: string; out: string }
@@ -332,6 +334,15 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
       const added = applyArrange(doc, m, plan, 'Catalytic Cycle');
       made.arrows.push(...added);
       for (const id of added) scope.arrows.add(id);
+    }
+    // a selected structure's compound number (a short caption just under it, or an ID label tied
+    // to it) goes with it: Arrange Scheme moved it along, and it is moved to the cycle's place too
+    if (scope.atoms.size) {
+      const items = schemeItems(doc, m);
+      for (const [s, ls] of labelsOf(items, new Set(), doc, L)) {
+        if (!s.atoms.some((a) => scope.atoms.has(a))) continue;
+        for (const l of ls) if (l.caption !== undefined) scope.captions.add(l.caption);
+      }
     }
     // the whole thing, with its middle where it was asked for
     const b = selectionBox(doc, scopeSel(scope), m);
