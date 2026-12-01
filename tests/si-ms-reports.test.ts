@@ -113,6 +113,23 @@ describe('reading report files as SI Assistant does', () => {
     // one sheet stated as 0 unpacked and 210 MB packed: over the 200 MB a part may be
     expect(() => xlsxRows(storedSheets(1, { packed: 210 * MB, unpacked: 0 }))).toThrow(ReportReadError);
   });
+
+  it('a sheet stating more than 200 MB is refused before any earlier sheet is unpacked (outside review of #921)', () => {
+    // sheet1 deflated, with its first block made invalid (block type 11: RFC 1951, 3.2.3), so
+    // unpacking it fails; sheet2 stored, stating 210 MB unpacked. The size is seen first.
+    const zip = zipSync({ 'xl/worksheets/sheet1.xml': [sheetXml, { level: 6 }], 'xl/worksheets/sheet2.xml': [sheetXml, { level: 0 }] });
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    expect(view.getUint32(0, true)).toBe(0x04034b50);
+    zip[30 + view.getUint16(26, true) + view.getUint16(28, true)] = 0x07;
+    let patched = 0;
+    for (let o = 0; o + 46 <= zip.length; o++) {
+      if (view.getUint32(o, true) !== 0x02014b50) continue;
+      const name = new TextDecoder().decode(zip.subarray(o + 46, o + 46 + view.getUint16(o + 28, true)));
+      if (name.endsWith('sheet2.xml')) { view.setUint32(o + 24, 210 * MB, true); patched++; }
+    }
+    expect(patched).toBe(1);
+    expect(() => xlsxRows(zip)).toThrow(ReportReadError);
+  });
 });
 
 describe('the found m/z from the reports', () => {

@@ -1005,12 +1005,12 @@ function xlsxPartWanted(name: string): boolean {
 
 /** Every sheet of an .xlsx workbook as rows of cell texts (shared and inline strings resolved). */
 export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: number[]): string[][][] {
-  // (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are added up
-  // before anything is unpacked, and a file stating too much is refused)
-  let total = 0;
-  unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name)) total += xlsxPartBytes(f); return false; } });
+  // (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are checked, each
+  // and added up, before anything is unpacked, and a file stating too much is refused)
+  let total = 0, largest = 0;
+  unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name)) { const n = xlsxPartBytes(f); total += n; largest = Math.max(largest, n); } return false; } });
   const tooLarge = () => new ReportReadError('This Excel file is too large to read here. Save the peak list as CSV and add that.');
-  if (total > XLSX_MAX_TOTAL_BYTES) throw tooLarge();
+  if (total > XLSX_MAX_TOTAL_BYTES || largest > XLSX_MAX_PART_BYTES) throw tooLarge();
   const files = unzipSync(content, {
     filter: (f) => {
       const wanted = xlsxPartWanted(f.name);

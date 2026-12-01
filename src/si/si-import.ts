@@ -314,7 +314,7 @@ export function parseHrms(text: string): [Values, string, string] {
   const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9])*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
   if (c) {
     const f = (c.group('f') ?? '').replace(/\s/g, '').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
-    if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && /\d/.test(f.replace(/\[\d+/g, '['))) formula = f;
+    if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && (/\d/.test(f.replace(/\[\d+/g, '[')) || /\[\d+[A-Z]/.test(f))) formula = f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
   }
@@ -337,7 +337,10 @@ export function mFormula(ionFormula: string, adduct: string, calcd: string): str
   const candidates: chem.Counts[] = [];
   const stripped = new Map(counts);
   let ok = true;
-  for (const [el, n] of add.delta) {
+  // (D is [2H] and T is [3H], whichever way the ion and the adduct write them: [M+D]+ of C2H6[2H]O)
+  const same: Record<string, string> = { D: '2H', '2H': 'D', T: '3H', '3H': 'T' };
+  for (const [adds, n] of add.delta) {
+    const el = !stripped.has(adds) && same[adds] && stripped.has(same[adds]) ? same[adds] : adds;
     stripped.set(el, (stripped.get(el) ?? 0) - n);
     if (stripped.get(el)! < 0) ok = false;
   }
@@ -358,9 +361,35 @@ export function mFormula(ionFormula: string, adduct: string, calcd: string): str
       // (the printed value may be for an isotope peak, e.g. the ⁸¹Br one)
       mzs = [chem.ionMz(info, adduct).mz, ...chem.isotopePattern(info, adduct, 20.0).map((pk) => pk.mz)];
     } catch { continue; }
-    if (target === null || mzs.some((mz) => Math.abs(mz - target) < 0.003)) return chem.hillFormula(cand);
+    if (target === null || mzs.some((mz) => Math.abs(mz - target) < 0.003)) return chem.hillFormula(naturalPeak(cand, adduct, target) ?? cand);
   }
   return '';
+}
+
+/**
+ * M without the isotope labels that only pick out a peak of the natural compound: a label on an
+ * isotope that is 5% or more of the element in nature (⁸¹Br, ³⁷Cl, ⁶⁵Cu) names the isotope peak
+ * the m/z was worked out for ("calcd for C2H5[81Br]"), not a labeled compound, and the unlabeled M
+ * gives that peak. Labels used to make labeled compounds (¹³C, ²H, ¹⁵N, ¹⁸O) are rarer than that
+ * and stay. null when there is no such label, or the unlabeled M doesn't give the m/z.
+ */
+function naturalPeak(cand: chem.Counts, adduct: string, target: number | null): chem.Counts | null {
+  const plain: chem.Counts = new Map();
+  let changed = false;
+  for (const [k, n] of cand) {
+    const [sym, mass] = chem.splitKey(k);
+    let common = false;
+    if (mass) { try { common = chem.naturalIsotopes(sym).some(([a, , fraction]) => a === mass && fraction >= 0.05); } catch { /* not in nature */ } }
+    const key = common ? sym : k;
+    if (common) changed = true;
+    plain.set(key, (plain.get(key) ?? 0) + n);
+  }
+  if (!changed) return null;
+  try {
+    const info = chem.infoFromCounts(plain);
+    const mzs = [chem.ionMz(info, adduct).mz, ...chem.isotopePattern(info, adduct, 20.0).map((pk) => pk.mz)];
+    return target === null || mzs.some((mz) => Math.abs(mz - target) < 0.003) ? plain : null;
+  } catch { return null; }
 }
 
 export function parseIr(text: string): Values {

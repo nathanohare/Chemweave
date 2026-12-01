@@ -25,13 +25,13 @@ export const ISOTOPE_FUNCTIONS: Record<string, { label: string; help: string }> 
  * (which repeat an element) are left as SMILES. A formula needs a number or an H in it, so CN
  * and CO stay SMILES too.
  */
-export function readsAsFormula(text: string): boolean {
+export function readsAsFormula(text: string, known: (el: string) => boolean = (el) => !!isotopesOf(el)): boolean {
   const t = text.trim();
   const m = /^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)(\s+\d+)?([+\-−])?$/.exec(t);
   if (!m) return false;
   const seen = new Set<string>();
   for (const g of m[1].matchAll(/(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g)) {
-    if (seen.has(g[1]) || !isotopesOf(g[1])) return false;
+    if (seen.has(g[1]) || !known(g[1])) return false;
     seen.add(g[1]);
   }
   // (the mass number of a labeled atom is no count: [3H]OC is SMILES, [13C]H4 a formula)

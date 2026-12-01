@@ -1,7 +1,8 @@
 // Add Series: a series name that reads both as a cell and as a formula (C10, CO2, B2).
 
 import { describe, expect, it } from 'vitest';
-import { seriesNameIsCell } from '../src/sheet/chart';
+import { seriesNameIsCell, seriesCellFilled } from '../src/sheet/chart';
+import { Workbook } from '../src/sheet/workbook';
 
 describe('Add Series: a name that could be a cell', () => {
   const empty = (): boolean => false;
@@ -33,5 +34,32 @@ describe('Add Series: a name that could be a cell', () => {
     expect(seriesNameIsCell('Yield', () => true)).toBe(false);
     expect(seriesNameIsCell('Run 2', () => true)).toBe(false);
     expect(seriesNameIsCell('', () => true)).toBe(false);
+  });
+});
+
+describe('Add Series: outside reviews of #921', () => {
+  const empty = (): boolean => false;
+
+  it('a formula with an element that has no stable isotope (T, Tc) is still a formula', () => {
+    // T2 (tritium gas) and TcO2 (technetium dioxide) are formulas, and also cells
+    expect(seriesNameIsCell('T2', empty)).toBe(false);
+    expect(seriesNameIsCell('TcO2', empty)).toBe(false);
+  });
+
+  it('a cell on another sheet is a cell', () => {
+    expect(seriesNameIsCell('Sheet2!$C$10', empty)).toBe(true);
+    expect(seriesNameIsCell('=Sheet2!C10', empty)).toBe(true);
+    expect(seriesNameIsCell("'My Data'!C10", empty)).toBe(true);
+  });
+
+  it('a cell holding a formula that gives "" for now has something in it', () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheets[0];
+    wb.edit('fill', () => { s.setInput(9, 2, '=IF(A1="","",A1)'); });
+    expect(s.value(9, 2) ?? '').toBe('');
+    expect(seriesCellFilled(s, 9, 2)).toBe(true);
+    expect(seriesNameIsCell('C10', (r, c) => seriesCellFilled(s, r, c))).toBe(true);
+    // (an empty cell has nothing)
+    expect(seriesCellFilled(s, 9, 3)).toBe(false);
   });
 });
