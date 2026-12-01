@@ -218,6 +218,12 @@ describe('outside reviews of the fixes: which PDF attachments are tried', () => 
     for (let k = 0; k < 41; k++) body += spec(10 + 2 * k, 11 + 2 * k) + obj(11 + 2 * k, k === 10 ? drawing : `note ${k}`);
     expect(drawingInPdf(new TextEncoder().encode(`%PDF-1.7\n${body}trailer\n<< >>\n%%EOF\n`))).toBe(drawing);
   });
+  it('finds the drawing when a later unpacked attachment has "5 0 obj" in its own text many times', () => {
+    const drawing = cdxml('<t id="2"><s>real</s></t>');
+    const copies = Array.from({ length: 6 }, () => '\n5 0 obj\n<< /Length 3 >>\nstream\nnot\nendstream').join('');
+    const pdf = `%PDF-1.7\n${spec(4, 5)}${obj(5, drawing)}${obj(6, 'a note' + copies)}trailer\n<< >>\n%%EOF\n`;
+    expect(drawingInPdf(new TextEncoder().encode(pdf))).toBe(drawing);
+  });
   it('finds the drawing when a later unpacked attachment has "5 0 obj" in its own text', () => {
     const drawing = cdxml('<t id="2"><s>real</s></t>');
     const pdf = `%PDF-1.7\n${spec(4, 5)}${obj(5, drawing)}${obj(6, 'a note\n5 0 obj\n<< /Length 3 >>\nstream\nnot\nendstream')}trailer\n<< >>\n%%EOF\n`;
@@ -256,6 +262,18 @@ describe('outside reviews of the fixes: structure text and tables on the clipboa
   const mol = 'methanol\n  test\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\nM  END\n';
   const listing = `<table><tr><td><pre>1\n2\n3</pre></td><td><pre>${mol}</pre></td></tr></table>`;
   const paste = (text: string, html = '') => ({ clipboardData: { getData: (t: string) => (t === 'text/plain' ? text : t === 'text/html' ? html : ''), files: [], types: html ? ['text/plain', 'text/html'] : ['text/plain'] } } as unknown as ClipboardEvent);
+  it('pastes a molfile with a blank line or other text before it, and a tab in it, as a structure', async () => {
+    const tabbed = mol.replace('\n  test\n', '\n  test\twith a tab\n');
+    expect((await readPasteEvent(paste('\n' + tabbed))).kind).not.toBe('table');
+    expect((await readPasteEvent(paste('copied from a notebook\n' + tabbed))).kind).not.toBe('table');
+  });
+  it('pastes a column of Excel cells that each hold a molfile as cells', async () => {
+    // methanol and the same with its title changed; Excel quotes a cell with line breaks in its text
+    const other = mol.replace('methanol', 'second');
+    const cell = (m: string) => `<td style="white-space:normal">${m.replace(/\n$/, '').split('\n').join('<br>')}</td>`;
+    const html = `<table><tr>${cell(mol)}</tr><tr>${cell(other)}</tr></table>`;
+    expect((await readPasteEvent(paste(`"${mol}"\n"${other}"\n`, html))).kind).toBe('table');
+  });
   it('pastes a molfile with no tab as a structure even when a code listing\'s table is around it in the HTML', async () => {
     expect((await readPasteEvent(paste(mol, listing))).kind).not.toBe('table');
     const item = { types: ['text/html'], getType: async () => ({ text: async () => listing }) };

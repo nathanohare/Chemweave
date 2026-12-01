@@ -20,7 +20,7 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { frameMembers } from '../editor/frames';
-import { isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
+import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Doc, applyBase, type MorphStep, type TableData } from '../model';
 import type { Vec } from '../geom';
@@ -975,12 +975,20 @@ function smilesShaped(t: string): boolean {
 }
 
 /**
- * Whether the clipboard's text is a structure rather than its cells. A table in its HTML wins only
- * when the text is cells too (it has a tab: Excel's cells, one of which holds a molfile); a page's
- * code listing or layout table around a molfile with no tab is still the molfile.
+ * Whether the clipboard's text is a structure rather than its cells. A table in its HTML wins when
+ * the text is cells too (it has a tab: Excel's cells, one of which holds a molfile), or when the
+ * table's cells each hold a whole molfile (a column of them from Excel, with no tab); a page's code
+ * listing or layout table around a molfile with no tab is still the molfile.
  */
-const structureNotCells = (text: string, html?: string | null) =>
-  isStructureText(text) && !(/<table\b/i.test(html ?? '') && text.includes('\t'));
+function structureNotCells(text: string, html?: string | null): boolean {
+  if (!isStructureText(text) || !/<table\b/i.test(html ?? '')) return isStructureText(text);
+  if (text.includes('\t')) return false;
+  // (with no tab, the table wins only when it is cells each holding a whole molfile, as Excel
+  // copies a column of them: in a code listing the molfile runs over many cells, or sits beside
+  // line numbers)
+  const cells = (pastedTable(html, null) ?? []).flat().map((c) => c.runs.map((x) => x.text).join('')).filter((t) => t.trim());
+  return !(cells.length >= 2 && cells.every((t) => hasMolfile(t, true)));
+}
 
 /** Text that could be a structure (a molfile, one word that could be SMILES, or a CXSMILES with its |…| extras). */
 export function looksLikeChemistry(text: string): boolean {

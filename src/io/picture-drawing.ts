@@ -251,7 +251,7 @@ function objectAt(text: string, n: string, g: string): number {
 
 /** And this many more: the file's earliest attachments, behind its latest. */
 const EARLIEST = 8;
-/** The definitions of one object number kept, the latest first (an unpacked attachment can hold text that looks like one). */
+/** The definitions of one object number kept: its first and its latest (an unpacked attachment can hold text that looks like one). */
 const MOST_DEFINITIONS = 4;
 
 /**
@@ -278,8 +278,10 @@ function objectsIn(text: string, wanted: Set<string>): Map<string, number[]> {
     const key = `${Number(n)} ${Number(g)}`;
     if (!wanted.has(key)) continue;
     const list = out.get(key) ?? [];
+    // (the first definition and the last few: an attachment's own text with many copies of
+    // "5 0 obj" can't push out the real object, which comes first unless it was replaced)
     list.push(at);
-    if (list.length > MOST_DEFINITIONS) list.shift();
+    if (list.length > MOST_DEFINITIONS) list.splice(1, 1);
     out.set(key, list);
   }
   return out;
