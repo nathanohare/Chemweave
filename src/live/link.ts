@@ -71,6 +71,76 @@ export function siTabProblem(which: unknown, tabs: LiveTab[]): string | null {
   return null;
 }
 
+/** What the window is doing now, as far as an assistant's change must wait for it (main.ts fills it in). */
+export interface LiveWindowState {
+  /** A slide show, or Presenter View, is running. */
+  show: boolean;
+  /** A window (dialog) is open. */
+  windowOpen: boolean;
+  /** A structure is being drawn for a cell, a figure or the Knowledge Base: the drawing area holds that structure, not the tab's own drawing. */
+  structureBeingDrawn: boolean;
+  /** Slide Master (or another master) is showing. */
+  masterView: boolean;
+  /** Which of the slides' views shows ('normal' for anything else). */
+  slideView: 'normal' | 'outline' | 'sorter' | 'notes';
+  /** The person is dragging or typing in the drawing (a caption, a shape's text or an atom label). */
+  editing: boolean;
+  /** The drawing doesn't take keys now (something else has them). */
+  paused: boolean;
+}
+
+// (Outline View is not here: the slide stays editable beside the outline, so a change can go onto it)
+const SLIDE_VIEW_NAMES = { sorter: 'Slide Sorter', notes: 'Notes Page' } as const;
+
+/**
+ * Why nothing can be added to a document or a drawing now, whatever it is (a slide show, a window
+ * open, a structure being drawn over the page), or null. A change then would join the person's
+ * own step of Undo, land under a window, or go into the structure being drawn, not the tab.
+ */
+export function windowBusy(s: Pick<LiveWindowState, 'show' | 'windowOpen' | 'structureBeingDrawn'>): string | null {
+  if (s.show) return 'A slide show is running in Chemweave. Try again when it has ended.';
+  if (s.windowOpen) return 'Chemweave has a window open (the person may be answering a question or changing settings). Try again in a moment.';
+  if (s.structureBeingDrawn) return 'The person is drawing a structure in Chemweave (for a cell, a figure or the Knowledge Base). Try again when they have finished it.';
+  return null;
+}
+
+/** Why nothing can be added to the drawing, slide or Design page in front now, or null (windowBusy(), and the drawing itself). */
+export function drawingBusy(s: LiveWindowState): string | null {
+  const why = windowBusy(s);
+  if (why) return why;
+  if (s.masterView) return 'Chemweave is showing the Slide Master, not a slide: a change would go onto the layouts. Ask the person to choose Close Master View, then try again.';
+  if (s.slideView === 'sorter' || s.slideView === 'notes') return `Chemweave is showing slides in ${SLIDE_VIEW_NAMES[s.slideView]}, not one slide to draw on. Ask the person to switch to Normal view, then try again.`;
+  if (s.editing) return 'The person is in the middle of an edit in Chemweave (dragging or typing). Try again in a moment.';
+  if (s.paused) return 'The drawing in front is not taking changes now (the keys are with another part of the window). Try again in a moment.';
+  return null;
+}
+
+/**
+ * Why nothing can be added to the tab in front now, or null. The kind of tab comes first: a
+ * Document, Spreadsheet or SI tab in front always has the drawing paused, and "not taking
+ * changes" would then hide the real reason (drawings go only on a Canvas, a slide or a Design page).
+ */
+export function frontProblem(tab: { name: string; kind: string; drawable: boolean }, s: LiveWindowState): string | null {
+  if (!tab.drawable) return `The tab in front, "${tab.name}", is a ${tab.kind}: drawings can be added only to a Canvas, a slide or a Design page. Ask the person to bring one to the front.`;
+  return drawingBusy(s);
+}
+
+/**
+ * The settings after the Live Link window is saved. `shown` is the assistants the window listed
+ * (a checkbox each, in this order), `checked` which of those were left checked, and `now` the
+ * settings as they are now: an assistant allowed while the window was open (Always Allow on its
+ * question) has no checkbox and is kept; only one the window showed and the person unchecked goes.
+ */
+export function prefsFromWindow(now: LivePrefs, shown: string[], checked: boolean[], on: boolean): LivePrefs {
+  const unchecked = new Set(shown.filter((_, i) => !checked[i]));
+  return { on, allowed: now.allowed.filter((who) => !unchecked.has(who)) };
+}
+
+/** The settings once the link has been asked to start: when it couldn't, it is left off, not kept as on in the settings. */
+export function prefsAfterStart(p: LivePrefs, problem: string | null): LivePrefs {
+  return problem && p.on ? { ...p, on: false } : p;
+}
+
 /** What main.ts does for the link. Each may throw an Error whose message is told to the assistant. */
 export interface LiveHost {
   prefs(): LivePrefs;

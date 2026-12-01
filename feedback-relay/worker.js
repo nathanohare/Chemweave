@@ -113,8 +113,9 @@ export function check(r) {
     const type = str(r.picture.type);
     const data = str(r.picture.data);
     if (!PICTURE_TYPES[type]) return 'Pictures can be PNG, JPEG, GIF or WebP.';
-    if (!/^[A-Za-z0-9+/]+=*$/.test(data)) return 'The picture couldn’t be read.';
+    // (size first: a long string is not tested; then whole base64, groups of four with the last padded, by a check that takes time in step with the length; else atob throws after the report counted against the hour's limit)
     if (data.length * 0.75 > LIMITS.picture) return 'The picture is too large (3 MB at most).';
+    if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return 'The picture couldn’t be read.';
     picture = { type, data, name: str(r.picture.name).slice(0, 80) || 'picture' };
   }
   return { kind, visibility, title: title || 'Feedback from the app', body, email, picture, trap: !!str(r.website) };

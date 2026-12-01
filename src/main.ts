@@ -105,7 +105,8 @@ import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, type SaveHow } from './workspace';
-import { LiveLink, siTabProblem, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost } from './live/link';
+import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
+import { withoutHidden } from './live/visible';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
@@ -3573,6 +3574,8 @@ const drawingShowing = (t: Tab) => t === ws.active ? t.mode === 'drawing' || t.m
 function liveDoc(t: Tab): Doc | null {
   // (the drawing beside a document, while a structure for it is drawn in its place: Workspace.docOf)
   if (t === ws.pane && t !== ws.active && ws.aside) return ws.aside;
+  // (a structure drawn for a cell, a figure or the Knowledge Base is in the drawing area meanwhile: the tab's own drawing is set aside)
+  if (cellEdit && t === ws.active && drawingShowing(t)) return cellEdit.saved;
   if (drawingShowing(t)) return doc;
   return t.mode === 'drawing' ? t.stash : null;
 }
@@ -3584,15 +3587,27 @@ function liveTab(which: string | number | null): Tab {
   return t;
 }
 
+/** What the window is doing now, for the link to wait on (src/live/link.ts windowBusy and drawingBusy). */
+function liveWindowState(): LiveWindowState {
+  return {
+    show: !!(shows?.presenter.running || shows?.presenterView.running),
+    windowOpen: !!document.querySelector('dialog[open]'),
+    structureBeingDrawn: !!cellEdit,
+    masterView: !!deckNow()?.inMasterView || document.body.classList.contains('master-view'),
+    slideView: ws.active.mode === 'slides' ? slideViewNow() : 'normal',
+    // (an atom's label is typed in a box of its own: editor.typing is for captions and shapes' text)
+    editing: !!(doc.editing || editor.dragging || editor.typing || document.querySelector('.label-input')),
+    paused: editor.paused,
+  };
+}
+
 /** The front tab, when what it shows can be added to; else why not. */
 function liveFront(): Tab {
   const t = ws.active;
-  // (never in the middle of something the person is doing: it would join their step of Undo, or land under a window)
-  if (shows?.presenter.running) throw new Error('A slide show is running in Chemweave. Try again when it has ended.');
-  if (document.querySelector('dialog[open]')) throw new Error('Chemweave has a window open (the person may be answering a question or changing settings). Try again in a moment.');
-  if (doc.editing || editor.dragging || editor.typing) throw new Error('The person is in the middle of an edit in Chemweave (dragging or typing). Try again in a moment.');
-  if (t.mode === 'drawing' || t.mode === 'slides' || t.mode === 'design') return t;
-  throw new Error(`The tab in front, "${t.name}", is a ${MODE_NAMES[t.mode]}: drawings can be added only to a Canvas, a slide or a Design page. Ask the person to bring one to the front.`);
+  // (the kind of tab first; then never in the middle of something the person is doing: it would join their step of Undo, or land under a window)
+  const problem = frontProblem({ name: t.name, kind: MODE_NAMES[t.mode], drawable: t.mode === 'drawing' || t.mode === 'slides' || t.mode === 'design' }, liveWindowState());
+  if (problem) throw new Error(problem);
+  return t;
 }
 
 const liveHost: LiveHost = {
@@ -3607,8 +3622,10 @@ const liveHost: LiveHost = {
     const d = liveDoc(t);
     if (!d) throw new Error(`"${t.name}" is a ${MODE_NAMES[t.mode]}${t === ws.active ? '' : ' in the background'}: only Canvas tabs, and the slide or page in front, can be read${t.si ? '. Read an SI Project with app_read_si' : ''}.`);
     // (written before anything is awaited, while `d` still holds this tab's drawing)
-    const cdxml = writeCdxml(d, { name: t.name, textMeasure: measureText });
-    const mols = d === doc && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
+    // (what the person hid in the Selection Pane or Layers panel is not sent)
+    const cdxml = writeCdxml(withoutHidden(d), { name: t.name, textMeasure: measureText });
+    // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
+    const mols = d === doc && t === ws.active && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
     const selected: string[] = [];
     if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === ws.active, cdxml, selected };
@@ -3648,13 +3665,21 @@ const liveHost: LiveHost = {
       throw new Error(`The drawing couldn't be added: ${e instanceof Error ? e.message : String(e)}`);
     }
     editor.changed();
+    // (kept inside fixed page edges as a paste is; added to the same Undo step)
+    await keepPasteInside(true);
     flash(`${who} changed the drawing. Ctrl+Z undoes it.`, 6000);
     return `${old.length ? (frags.length > 1 ? `Replaced the ${frags.length} selected structures` : 'Replaced the selected structure') : 'Added the drawing'} in "${t.name}" (selected there; one Undo step).`;
   },
   text: async (text, who) => {
     const t = ws.active;
     if (t.mode === 'document') {
+      // (the same as for a drawing: not behind a slide show, a window or a structure being drawn)
+      const busy = windowBusy(liveWindowState());
+      if (busy) throw new Error(busy);
+      const before = docMode?.undoMark();
       if (!docMode?.writeText(text, false)) throw new Error('The document can\'t be typed in now (it may be in Read Mode).');
+      // (a document protected against changes, Review ▸ Restrict Editing, turns the text away without saying so here)
+      if (docMode.undoMark() === before) throw new Error('The text was not added: the document did not accept it (it may be protected against changes: Review ▸ Restrict Editing). Nothing was changed.');
     } else {
       liveFront();
       const before = doc.topStep;
@@ -3677,8 +3702,8 @@ const liveHost: LiveHost = {
     if (problem) throw new Error(problem);
     const t = ws.active;
     // (never in the middle of something the person is doing: SiMode also waits while they type on the page)
-    if (shows?.presenter.running) throw new Error('A slide show is running in Chemweave. Try again when it has ended.');
-    if (document.querySelector('dialog[open]')) throw new Error('Chemweave has a window open (the person may be answering a question or changing settings). Try again in a moment.');
+    const busy = windowBusy(liveWindowState());
+    if (busy) throw new Error(busy);
     const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who);
     if (changed) flash(`${who} changed the SI project. Ctrl+Z undoes it.`, 6000);
     return done;
@@ -3705,17 +3730,24 @@ const liveLink = new LiveLink(liveHost);
 
 /** Edit > Settings > Live Link (desktop app only). */
 async function liveSettings(): Promise<void> {
+  // (the assistants the window lists: one allowed while it is open, on its own question, isn't among them)
+  const shown = [...livePrefs.allowed];
   const r = await ask('Live Link', [
     { name: 'on', label: 'Let AI assistants on this computer use the open window', type: 'checkbox', value: String(livePrefs.on),
       help: 'For Claude Desktop or Claude Code with Chemweave\'s MCP server (see Command line and AI assistants in the user guide). Chemweave listens on this computer only, with a secret key that changes each time it starts, and asks the first time each assistant connects.' },
     ...(livePrefs.allowed.length ? [{ name: 'h', label: 'Always allowed (uncheck one to be asked again)', value: '', type: 'heading' as const }] : []),
-    ...livePrefs.allowed.map((who, i) => ({ name: `allowed${i}`, label: who, type: 'checkbox' as const, value: 'true' })),
+    ...shown.map((who, i) => ({ name: `allowed${i}`, label: who, type: 'checkbox' as const, value: 'true' })),
   ], { ok: 'Save', note: 'An assistant can list your open tabs, read the drawing in any Canvas tab and any SI project, add structures, drawings and text to the tab in front, and fill in an SI project in front, where you can see them. Each change is one Undo step. Assistants are known by the name they give, which Chemweave can\'t check.' });
   if (!r) return;
-  livePrefs = { on: r.on === 'true', allowed: livePrefs.allowed.filter((_, i) => r[`allowed${i}`] === 'true') };
+  livePrefs = prefsFromWindow(livePrefs, shown, shown.map((_, i) => r[`allowed${i}`] === 'true'), r.on === 'true');
   storeSettings();
   const problem = await liveLink.apply(livePrefs.on && !iPadApp);
-  if (problem) flash(problem, 8000);
+  if (problem) {
+    // (not kept as on, nor shown checked next time, when it didn't start)
+    livePrefs = prefsAfterStart(livePrefs, problem);
+    storeSettings();
+    flash(`${problem.endsWith('.') ? problem : `${problem}.`} Live Link was left off.`, 8000);
+  }
 }
 
 /** Edit > Assistant is only there once an AI model is linked. */
@@ -15183,6 +15215,7 @@ function applySettings(s: Settings): void {
   aiPrefs = s.ai;
   showAssistantMenu();
   livePrefs = s.live;
+  // (a start-up that failed stays "on" in the settings, unlike the Live Link window: the cause may pass, such as the port being busy, so it is tried again at the next start)
   void liveLink.apply(livePrefs.on && !iPadApp).then((problem) => { if (problem) flash(problem, 8000); });
   docRead.convertChemDraw = s.convertChemDraw;
   officeStructures = { ...s.officeStructures };
@@ -18760,7 +18793,8 @@ function pageEdgesMenu(): MenuItem | null {
 /** How far in from a fixed page edge a paste is kept (points: a quarter of an inch). */
 const PASTE_MARGIN = 18;
 
-async function keepPasteInside(): Promise<void> {
+// (quiet: never asks; an assistant's Live Link insert adds pages, as "Adding pages" does)
+async function keepPasteInside(quiet = false): Promise<void> {
   const p = gridPage();
   if (!p || !editor.hasSelection()) return;
   const here = sameDrawing('The paste', 'moved inside the page');
@@ -18772,6 +18806,7 @@ async function keepPasteInside(): Promise<void> {
   let how: 'pages' | 'wrap' = pageLook.pasteAtWall === 'wrap' ? 'wrap' : 'pages';
   // only near the edge, not past it: moved in, without asking
   if (!crossesWalls(box, walls)) how = 'pages';
+  else if (pageLook.pasteAtWall === 'ask' && quiet) how = 'pages';
   else if (pageLook.pasteAtWall === 'ask') {
     const got = await ask('Pasted Past a Fixed Edge', [
       { name: 'how', label: 'Fit it in by', value: 'pages', options: [

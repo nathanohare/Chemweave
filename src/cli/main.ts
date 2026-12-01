@@ -41,9 +41,13 @@ Usage:
   chemweave draw <SMILES or name>... -o <file> [--to <format>] [--smiles | --name] [--force]
       [--dpi <number>] [--background <color>]
       Draw structures side by side in one drawing and save it. Each is read as SMILES, then as a
-      name (OPSIN) if it isn't SMILES; --smiles or --name reads them only that way.
+      name (OPSIN) if it isn't SMILES; --smiles or --name reads them only that way. Names must be
+      systematic (IUPAC) names: common, drug and natural-product names are often not known, so give
+      SMILES for those.
   chemweave info <file | SMILES | name>... [--json]
-      Formula, molecular weight, exact mass, SMILES, InChI and InChIKey of each structure.
+      Formula, molecular weight, exact mass, SMILES, InChI and InChIKey of each structure. A name
+      must be a systematic (IUPAC) name; give SMILES for a common, drug or natural-product name.
+      A SMILES or name is read as such, never as a file, with --smiles or --name.
   chemweave formats
       The formats read and written.
   chemweave mcp
@@ -144,12 +148,14 @@ async function info(inputs: string[], o: Opts): Promise<number> {
   for (const x of inputs) {
     const ext = /\.([^.\\/]+)$/.exec(x)?.[1].toLowerCase() ?? '';
     try {
-      if (await exists(x)) {
+      // (--smiles and --name say it is not a file, even when a file has that name)
+      const typed = o.smiles || o.name;
+      if (!typed && await exists(x)) {
         const { drawings, unread } = await readDrawings(x, new Uint8Array(await readFile(x)));
         const left = unreadNote(x, unread);
         if (left) { log(left); problems++; }
         for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
-      } else if (IN_EXTENSIONS.includes(ext)) {
+      } else if (!typed && IN_EXTENSIONS.includes(ext)) {
         // (text ending in a file extension Chemweave reads was meant as a file)
         throw new Error('file not found.');
       } else {
