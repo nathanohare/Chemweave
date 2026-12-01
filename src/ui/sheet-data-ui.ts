@@ -6,11 +6,12 @@
 import { withInfo, addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
+import { askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { Range, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, removeDuplicates, applyAdvancedFilter, showAllRows,
+  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsOverwrites, removeDuplicates, applyAdvancedFilter, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -611,9 +612,15 @@ export class SheetData {
       if (o.mode === 'fixed' && !o.breaks!.length) return 'Give where to break each line (characters from the start, such as 10, 18).';
       const at = readCell(dest.value);
       if (!at) return `"${dest.value}" isn't a cell (for example $B$2).`;
-      let n = 0;
-      this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) }));
-      this.host.flash(n > 1 ? `Split into ${n} columns.` : 'Nothing was split: no delimiter was found in the cells.');
+      const go = () => {
+        let n = 0;
+        this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) }));
+        this.host.flash(n > 1 ? `Split into ${n} columns.` : 'Nothing was split: no delimiter was found in the cells.');
+      };
+      // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
+      if (!textToColumnsOverwrites(s, R, o, at)) { go(); return undefined; }
+      void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'OK', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
+        .then((c) => { if (c === 'ok') go(); });
       return undefined;
     });
     open(w, null);
@@ -657,9 +664,11 @@ export class SheetData {
     w.onOk(() => {
       const cols = boxes.filter((b) => b.checked).map((b) => Number(b.value));
       if (!cols.length) return 'Select at least one column.';
-      let got = { removed: 0, kept: 0 };
+      let got: { removed: number; kept: number; busy?: number } = { removed: 0, kept: 0 };
       this.host.edit('Remove Duplicates', (sh) => { got = removeDuplicates(sh, all, cols, header.box.checked); });
-      this.host.flash(got.removed ? `${got.removed} duplicate row${got.removed === 1 ? '' : 's'} found and removed; ${got.kept} unique row${got.kept === 1 ? '' : 's'} remain.` : 'No duplicate rows found.', 6000);
+      // (rows still being worked out match nothing yet, so they are kept: say so)
+      const waiting = got.busy ? ` ${got.busy} row${got.busy === 1 ? ' was' : 's were'} still calculating and kept; run Remove Duplicates again when they finish.` : '';
+      this.host.flash((got.removed ? `${got.removed} duplicate row${got.removed === 1 ? '' : 's'} found and removed; ${got.kept} unique row${got.kept === 1 ? '' : 's'} remain.` : 'No duplicate rows found.') + waiting, 8000);
       return undefined;
     });
     open(w, null);
@@ -681,13 +690,22 @@ export class SheetData {
     for (let cc = region.c1; cc <= region.c2; cc++) if (cc !== c) sources.push(cc);
     if (!sources.length) { this.host.flash('Flash Fill works beside a table: type an example or two next to the data, then press Ctrl+E.', 7000); return; }
     const filled = (rr: number) => text(rr, c) !== '';
+    // a cell that holds something showing no text (a drawn structure, a formula giving "") is
+    // neither an example nor a cell to fill: Flash Fill only fills empty cells, as in Excel
+    // (review: it took drawn structures for empty cells and typed over them)
+    const covered = (rr: number) => { const m = s.mergeAt(rr, c); return !!m && (m.r1 !== rr || m.c1 !== c); };
+    const holds = (rr: number) => {
+      const x = s.cell(rr, c);
+      // (a property column's formula, or a cell covered by a merge, counts as holding something too)
+      return !!(x?.structure || x?.compound || s.effectiveInput(rr, c) || s.value(rr, c) !== null) || covered(rr);
+    };
     const examples: { row: string[]; out: string }[] = [];
     const empty: number[] = [];
     for (let rr = region.r1; rr <= region.r2; rr++) {
       const srcRow = sources.map((cc) => text(rr, cc));
       if (!srcRow.some(Boolean)) continue;
       if (filled(rr)) examples.push({ row: srcRow, out: text(rr, c) });
-      else empty.push(rr);
+      else if (!holds(rr) && !s.spillOwner.has(keyOf(rr, c))) empty.push(rr);
     }
     // the first row is a header when its example can't be made from its row and the others can
     if (examples.length > 1 && filled(region.r1)) {
@@ -695,7 +713,7 @@ export class SheetData {
       if (flashFill(rest, []) && !flashFill(examples, [])) examples.shift();
     }
     if (!examples.length) { this.host.flash('Type what you want in the first cell of the column (an example), then press Ctrl+E.', 7000); return; }
-    if (!empty.length) { this.host.flash('Every row of the column is filled already.'); return; }
+    if (!empty.length) { this.host.flash('There are no empty cells in the column to fill.'); return; }
     const got = flashFill(examples, empty.map((rr) => sources.map((cc) => text(rr, cc))));
     if (!got) { this.host.flash('Flash Fill couldn\'t see a pattern in the examples. Type another example or two and press Ctrl+E again.', 7000); return; }
     const fills = empty.map((rr, i) => ({ rr, t: got.values[i] })).filter((x) => x.t !== null);

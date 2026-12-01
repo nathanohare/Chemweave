@@ -6,7 +6,7 @@
 
 import type { BackgroundRemoval, PictureFx, Recolor } from '../model';
 import { geoDef, moveSteps, traceSteps } from '../design/geo';
-import { dataUrl, imageFor, loadImage, paintTurn } from './images';
+import { dataUrl, imageFor, loadImage, paintTurn, picturesDecoded } from './images';
 
 type Px = Uint8ClampedArray | Uint8Array;
 
@@ -310,7 +310,7 @@ export function traceShape(ctx: Parameters<typeof traceSteps>[0], prst: string, 
 // ---------------------------------------------------------------- shown pictures
 
 /** What a picture's showing depends on. */
-interface FxPicture { src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }
+export interface FxPicture { src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }
 
 interface Made { canvas: HTMLCanvasElement; url?: string; /** The paint it was last used in (see `paintTurn`). */ used: number }
 /**
@@ -481,6 +481,17 @@ export function fxCanvas(p: FxPicture, need?: number): HTMLCanvasElement | null 
   if (!fx) return null;
   const side = need && Number.isFinite(need) ? SIDES.find((s) => s >= need) ?? MAX_SIDE : MAX_SIDE;
   return find(p, fx, side)?.canvas ?? null;
+}
+
+/**
+ * Wait (up to `ms`) for the pictures with effects among `pics` to load, so a PDF, print or
+ * exported picture recorded right after shows their effects (crop to shape, background removed)
+ * rather than the plain image fxSrc gives while one is still loading.
+ */
+export function fxPicturesReady(pics: Iterable<FxPicture | undefined>, ms?: number): Promise<void> {
+  const srcs: string[] = [];
+  for (const p of pics) if (p?.src && tidyFx(p.fx)) { imageFor(p.src); srcs.push(p.src); }
+  return picturesDecoded(srcs, ms);
 }
 
 /** The picture as shown, as a PNG data URL (its own data when unchanged or not loaded yet). */
