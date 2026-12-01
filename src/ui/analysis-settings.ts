@@ -10,7 +10,7 @@ import { ask } from './ask';
 import { dragRow, moved } from './row-drag';
 import { CALC_UNITS, calcName, newCalc, type LabCalc, type CalcUnit } from '../chem/bench';
 import {
-  DESC_NAMES, ROW_NAMES, SECTION_ROWS, calcOf, nextCalcId, parseAnalysisPrefs,
+  DESC_NAMES, MAX_CALCS, ROW_NAMES, SECTION_ROWS, calcOf, nextCalcId, parseAnalysisPrefs,
   type AnalysisPrefs, type RowKey, type DescKey, type TempUnit, type PressureUnit,
 } from '../chem/analysis-prefs';
 import { calcParts, descriptorRuns, formulaHtml, type Bench } from './analysis-panel';
@@ -245,6 +245,11 @@ export function placeCalc(p: AnalysisPrefs, got: CalcChoice): void {
 export async function askLabCalc(c: LabCalc, sample: FragmentResult | null, bench: (r: FragmentResult) => Bench, p: AnalysisPrefs): Promise<CalcChoice | null> {
   const key = `calc:${c.id}`;
   const isNew = !p.calcs.some((x) => x.id === c.id);
+  // (more would not be kept when the settings are saved: say so, rather than discarding the new one)
+  if (isNew && p.calcs.length >= MAX_CALCS) {
+    await ask('Add Lab Calculation', [], { ok: 'OK', noCancel: true, note: `Settings keep up to ${MAX_CALCS} lab calculations. Delete one to add another.` });
+    return null;
+  }
   const inPanel = isNew || p.rows.some((r) => r.key === key && r.on);
   const inRibbon = p.ribbon.lines.includes(key as RowKey);
   const inDesc = p.descriptors.some((r) => r.key === key && r.on);

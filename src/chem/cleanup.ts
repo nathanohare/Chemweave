@@ -98,7 +98,9 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   const starts = seeds.filter((m) => ids.every((id) => m.has(id))).map((m) => ids.map((id) => m.get(id)!));
   const ways: CleanUpWay[] = [];
   let held = false;
+  const hold = haptoHold(doc, ids, index, bonds);
   for (const out of cleanUpVariants(atoms, bonds, L, starts)) {
+    hold(out);
     const kept = keepStereo(doc, ids, atoms, out);
     // a layout that turns a double bond in a large ring (8 atoms or more, as in (E)-cyclooctene)
     // the other way round can't be put right by moving atoms: it is not offered
@@ -109,6 +111,52 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   }
   // none keeps the molecule: the structure stays as drawn
   return ways.length ? ways : [{ moves: [], displays: [], ...(held ? { held } : {}) }];
+}
+
+/**
+ * A hapto complex is one structure, but a ring's middle (the end of its hapto bond) is joined to
+ * the ring by no bond, so the ring and the metal are laid out as separate pieces. Afterwards
+ * (this function, on each layout) each ring's middle is put back at the middle of its ring: the
+ * metal's piece is moved, as a whole, so its first ring's middle lands there, and any other ring
+ * on that metal (ferrocene's second Cp) is moved to its middle. Rings tied into one piece (an
+ * ansa-metallocene's, by their bridge) can't each be moved: the metal's piece goes where it fits
+ * them best, and each ring's middle is put at its ring.
+ */
+function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: CleanBond[]): (out: Vec[]) => void {
+  const centres: [number, number[]][] = [];
+  ids.forEach((id, i) => {
+    const m = doc.atoms.get(id)!.multi;
+    if (m?.length && m.every((r) => index.has(r))) centres.push([i, m.map((r) => index.get(r)!)]);
+  });
+  if (!centres.length) return () => {};
+  // the pieces the layout works on: atoms joined by bonds
+  const up = ids.map((_, i) => i);
+  const find = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+  for (const [a, b] of bonds) up[find(a)] = find(b);
+  return (out) => {
+    const placed = new Set<number>();
+    const shift = (piece: number, dx: number, dy: number) => {
+      for (let i = 0; i < out.length; i++) if (find(i) === piece) out[i] = { x: out[i].x + dx, y: out[i].y + dy };
+    };
+    const midOf = (ring: number[]) => ({ x: ring.reduce((s, i) => s + out[i].x, 0) / ring.length, y: ring.reduce((s, i) => s + out[i].y, 0) / ring.length });
+    for (const [c, ring] of centres) {
+      const mid = midOf(ring);
+      const metal = find(c), own = find(ring[0]);
+      if (metal === own) { out[c] = mid; continue; }
+      if (!placed.has(metal)) {
+        // (every ring of this metal in that same piece, as an ansa-metallocene's two Cp rings tied
+        // by their bridge: the metal's piece goes where it fits them all best, on average)
+        const same = centres.filter(([c2, r2]) => find(c2) === metal && find(r2[0]) === own);
+        let dx = 0, dy = 0;
+        for (const [c2, r2] of same) { const m = midOf(r2); dx += m.x - out[c2].x; dy += m.y - out[c2].y; }
+        shift(metal, dx / same.length, dy / same.length);
+        placed.add(metal);
+        placed.add(own);
+      } else if (!placed.has(own)) { shift(own, out[c].x - mid.x, out[c].y - mid.y); placed.add(own); continue; }
+      // both pieces placed: the ring's middle goes to the ring, so the ring stays on its metal
+      out[c] = midOf(ring);
+    }
+  };
 }
 
 /**

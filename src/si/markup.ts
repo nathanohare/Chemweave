@@ -122,6 +122,50 @@ function parseLine(line: string): Paragraph {
   return p;
 }
 
+/**
+ * The text of stored markup with its markers taken out, and where each of its characters is in
+ * the stored text (`at[i]`: the place of `plain[i]`; an escaped character is at its own place,
+ * after its backslash). A mention or citation stays as written, as the text of its own. It reads
+ * as parseLine does (keep the two in step), in one pass.
+ */
+export function plainWithPlaces(text: string): { plain: string; at: number[] } {
+  const at: number[] = [];
+  let plain = '';
+  const put = (ch: string, i: number): void => { plain += ch; at.push(i); };
+  let base = 0;
+  const lines = text.split('\n');
+  for (const [li, rawLine] of lines.entries()) {
+    // (a "\r" before a line's end is not part of the text, as parseMarkup reads it; one at the very end is)
+    const line = li < lines.length - 1 && rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (base) put('\n', base - 1);
+    let i = 0;
+    const m = ALIGN.exec(line);
+    if (m) i = m[0].length;
+    const rest = line.slice(i);
+    const o = OBJECT.exec(rest);
+    if (o) i += o[0].length;
+    else for (let level = MAX_HEADING; level > 0; level--) { const prefix = '#'.repeat(level) + ' '; if (rest.startsWith(prefix)) { i += prefix.length; break; } }
+    let valign = false;
+    const n = line.length;
+    while (i < n) {
+      const ch = line[i], nxt = line[i + 1] ?? '';
+      if (ch === '\\' && nxt) { put(nxt, base + i + 1); i += 2; continue; }
+      if (ch === '@') {
+        LINK.lastIndex = i;
+        const link = LINK.exec(line);
+        if (link) { for (; i < LINK.lastIndex; i++) put(line[i], base + i); continue; }
+      }
+      if ((ch === '_' && nxt === '_') || (ch === '*' && nxt === '*')) i += 2;
+      else if (ch === '*') i += 1;
+      else if ((ch === '^' || ch === '_') && nxt === '{' && !valign) { valign = true; i += 2; }
+      else if (ch === '}' && valign) { valign = false; i += 1; }
+      else { put(ch, base + i); i += 1; }
+    }
+    base += rawLine.length + 1;
+  }
+  return { plain, at };
+}
+
 /** Stored text as paragraphs, one per line. */
 export function parseMarkup(text: string): Paragraph[] {
   return text.replace(/\r\n/g, '\n').split('\n').map(parseLine);

@@ -101,6 +101,9 @@ describe('the view down a bond', () => {
     expect(reversedLabel('CO2Me')).toBe('MeO2C');
     expect(reversedLabel('OH')).toBe('HO');
     expect(reversedLabel('H')).toBe('H');
+    // a charge stays at the end of the reversed group (#278): carboxylate CO2− on the left, NMe3+
+    expect(reversedLabel('CO2−')).toBe('O2C−');
+    expect(reversedLabel('NMe3+')).toBe('Me3N+');
   });
 
   it('keeps each picture down the bond once: butane has anti and two gauche', () => {

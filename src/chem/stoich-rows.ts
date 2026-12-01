@@ -8,9 +8,8 @@
 // weights come from the chemistry engine (`analyze`), asked once for every row.
 
 import type { Doc } from '../model';
-import { plainText } from '../richtext';
 import { toMolfile } from './molfile';
-import { readSpecies, type StepMember } from './species';
+import { chemText, readSpecies, type StepMember } from './species';
 import { isCondition, reagentPieces, type StoichRow } from './stoichiometry';
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
@@ -23,7 +22,8 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   const conditions: string[] = [];
   const read = (row: StoichRow, ex: { molblock: string; map: number[] }) => { at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row); };
   for (const w of members) {
-    const name = w.cap ? plainText(w.cap.runs).trim() : '';
+    // (as chemistry reads text boxes: a 4 set as subscript and 2− raised make SO₄²⁻, not SO42−)
+    const name = w.cap ? chemText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') {
       for (const piece of reagentPieces(name)) {
         if (isCondition(piece.name)) { conditions.push(piece.name); continue; }

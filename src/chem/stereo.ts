@@ -84,15 +84,17 @@ export const GENERIC_RULE: GenericRule = 'undecided';
  * either. Undefined groups are written as the superheavy element Og (see toMolfile) and ranked by
  * `generic`. For 'undecided' the labels are worked out again with the undefined groups standing
  * for groups of every rank (lighter than carbon, and each element of the structure with only
- * hydrogens or with the heaviest possible neighbours), and a label that changes is listed as
- * undecided instead.
+ * hydrogens or with the heaviest possible neighbours, and elements between those), and a label
+ * that changes is listed as undecided instead, as is every label at a centre carrying an undefined
+ * group itself. Both V2000 and V3000 molfiles (more than 999 atoms) are probed.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function stereoTags(RDKit: any, molblock: string, skip: readonly number[] = [], generic: GenericRule = GENERIC_RULE, groups: readonly [number, string][] = []): StereoTags {
   const high = readTags(RDKit, molblock, skip);
   if (generic === 'highest' || !high.ok) return high;
-  const runs = [high, ...probeBlocks(molblock, groups).map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
-  if (runs.length === 1) return high;
+  const table = readCtab(molblock);
+  if (!table || !table.atoms.some((a) => a.sym === 'Og')) return high;
+  const runs = [high, ...probeBlocks(table, groups).map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
   const atomLabels = new Map<number, Set<string>>();
   const bondLabels = new Map<string, Set<string>>();
   const key = (i: number, j: number) => (i < j ? `${i},${j}` : `${j},${i}`);
@@ -100,69 +102,172 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
     for (const [i, l] of r.atoms) (atomLabels.get(i) ?? atomLabels.set(i, new Set()).get(i)!).add(l);
     for (const [i, j, l] of r.bonds) (bondLabels.get(key(i, j)) ?? bondLabels.set(key(i, j), new Set()).get(key(i, j))!).add(l);
   });
+  // An undefined group on the stereocentre itself (or beside another group on one end of a double
+  // bond) can rank anywhere among its neighbours, between any two of them too, and swapping it
+  // with the one next to it in rank swaps the descriptor: such a label is always undecided, however
+  // the probes came out (they can't stand for every group in between).
+  const near = new Map<number, number[]>();
+  for (const b of table.bonds) {
+    (near.get(b.a) ?? near.set(b.a, []).get(b.a)!).push(b.b);
+    (near.get(b.b) ?? near.set(b.b, []).get(b.b)!).push(b.a);
+  }
+  const heavy = (i: number) => (near.get(i) ?? []).filter((j) => table.atoms[j]?.sym !== 'H');
+  const besideGeneric = (i: number) => heavy(i).some((j) => table.atoms[j]?.sym === 'Og');
+  const endUndecided = (i: number, other: number) => {
+    const subs = heavy(i).filter((j) => j !== other);
+    return subs.length >= 2 && subs.some((j) => table.atoms[j]?.sym === 'Og');
+  };
   const sameIn = (n: number, labels: Set<string>) => labels.size === 1 && n === runs.length;
   const atoms: [number, string][] = [], undecided: number[] = [];
   for (const [i, ls] of atomLabels) {
     const n = runs.filter((r) => r.atoms.some(([j]) => j === i)).length;
-    if (sameIn(n, ls)) atoms.push([i, [...ls][0]]); else undecided.push(i);
+    if (sameIn(n, ls) && !besideGeneric(i)) atoms.push([i, [...ls][0]]); else undecided.push(i);
   }
   const bonds: [number, number, string][] = [], undecidedBonds: [number, number][] = [];
   for (const [k, ls] of bondLabels) {
     const [i, j] = k.split(',').map(Number);
     const n = runs.filter((r) => r.bonds.some(([p, q]) => key(p, q) === k)).length;
-    if (sameIn(n, ls)) bonds.push([i, j, [...ls][0]]); else undecidedBonds.push([i, j]);
+    if (sameIn(n, ls) && !endUndecided(i, j) && !endUndecided(j, i)) bonds.push([i, j, [...ls][0]]); else undecidedBonds.push([i, j]);
   }
   return { ok: true, atoms, bonds, undecided, undecidedBonds };
 }
 
 /** Bonds an element makes, for the stand-ins below. */
 const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P: 3, S: 2, Se: 2, F: 1, Cl: 1, Br: 1, I: 1 };
+/** The stand-in elements in the CIP order (by atomic number), for the in-between probes. */
+const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'];
+
+/** A molfile's connection table, V2000 or V3000, and a way to write it again with atoms changed and added. */
+interface Ctab {
+  atoms: { sym: string; x: number; y: number }[];
+  bonds: { a: number; b: number; order: number }[];
+  /** The molfile with these atoms' elements changed, and these atoms (each on a single bond to atom `to`) added. */
+  write(sym: Map<number, string>, added: { x: number; y: number; sym: string; to: number }[]): string;
+}
+
+/** A bond type's order for counting valence (BIOVIA CTfile Formats: 4 aromatic; 5 to 8 queries, 9 coordination and 10 hydrogen take none). */
+const ctabOrder = (t: number) => (t >= 1 && t <= 3 ? t : t === 4 ? 1.5 : 0);
+
+/** Read a molfile's connection table, V2000 or V3000 (BIOVIA CTfile Formats); null when it can't be read. */
+function readCtab(molblock: string): Ctab | null {
+  const lines = molblock.split('\n');
+  if (lines[3]?.includes('V3000')) return readV3000(lines);
+  const na = parseInt(lines[3]?.slice(0, 3) ?? '', 10), nb = parseInt(lines[3]?.slice(3, 6) ?? '', 10);
+  if (!(na > 0) || !(nb >= 0) || lines.length < 4 + na + nb) return null;
+  const atoms = lines.slice(4, 4 + na).map((l) => ({ sym: l.slice(31, 34).trim(), x: parseFloat(l.slice(0, 10)), y: parseFloat(l.slice(10, 20)) }));
+  const bonds = lines.slice(4 + na, 4 + na + nb).map((l) => ({ a: parseInt(l.slice(0, 3), 10) - 1, b: parseInt(l.slice(3, 6), 10) - 1, order: ctabOrder(parseInt(l.slice(6, 9), 10)) }));
+  return {
+    atoms, bonds,
+    write(sym, added) {
+      const atomLines = lines.slice(4, 4 + na), bondLines = lines.slice(4 + na, 4 + na + nb);
+      for (const [k, e] of sym) atomLines[k] = atomLines[k].slice(0, 31) + e.padEnd(3) + atomLines[k].slice(34);
+      for (const p of added) {
+        atomLines.push(`${p.x.toFixed(4).padStart(10)}${p.y.toFixed(4).padStart(10)}${'0.0000'.padStart(10)} ${p.sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
+        bondLines.push(`${String(p.to + 1).padStart(3)}${String(atomLines.length).padStart(3)}  1  0`);
+      }
+      const counts = String(atomLines.length).padStart(3) + String(bondLines.length).padStart(3) + lines[3].slice(6);
+      return [...lines.slice(0, 3), counts, ...atomLines, ...bondLines, ...lines.slice(4 + na + nb)].join('\n');
+    },
+  };
+}
+
+/** A V3000 connection table ("M  V30" lines, a line ending in "-" going on to the next). */
+function readV3000(lines: string[]): Ctab | null {
+  const head = lines.slice(0, 4);
+  const body: string[] = [];
+  const tail: string[] = [];
+  let pending = '';
+  for (const l of lines.slice(4)) {
+    if (!l.startsWith('M  V30 ')) { if (pending) return null; tail.push(l); continue; }
+    if (tail.length) return null;
+    const t = pending + l.slice(7);
+    if (t.endsWith('-')) { pending = t.slice(0, -1); continue; }
+    pending = '';
+    body.push(t);
+  }
+  const at = (tag: string) => body.indexOf(tag);
+  const a0 = at('BEGIN ATOM'), a1 = at('END ATOM'), b0 = at('BEGIN BOND'), b1 = at('END BOND');
+  const ci = body.findIndex((t) => t.startsWith('COUNTS '));
+  if (a0 < 0 || a1 < a0 || ci < 0 || ci > a0 || (b0 >= 0) !== (b1 > b0) || (b0 >= 0 && b0 < a1)) return null;
+  const words = (t: string) => t.trim().split(/\s+/);
+  const atoms = body.slice(a0 + 1, a1).map((t) => { const w = words(t); return { sym: w[1], x: parseFloat(w[2]), y: parseFloat(w[3]) }; });
+  const bondRows = b0 >= 0 ? body.slice(b0 + 1, b1) : [];
+  const bonds = bondRows.map((t) => { const w = words(t); return { a: parseInt(w[2], 10) - 1, b: parseInt(w[3], 10) - 1, order: ctabOrder(parseInt(w[1], 10)) }; });
+  if (atoms.some((a) => !a.sym || !Number.isFinite(a.x)) || bonds.some((b) => !(b.a >= 0) || !(b.b >= 0))) return null;
+  return {
+    atoms, bonds,
+    write(sym, added) {
+      const atomRows = body.slice(a0 + 1, a1).map((t, k) => {
+        const e = sym.get(k);
+        if (!e) return t;
+        const w = words(t);
+        w[1] = e;
+        return w.join(' ');
+      });
+      const bondOut = [...bondRows];
+      for (const p of added) {
+        atomRows.push(`${atomRows.length + 1} ${p.sym} ${p.x.toFixed(4)} ${p.y.toFixed(4)} 0 0`);
+        bondOut.push(`${bondOut.length + 1} 1 ${p.to + 1} ${atomRows.length}`);
+      }
+      const cw = words(body[ci]);
+      cw[1] = String(atomRows.length); cw[2] = String(bondOut.length);
+      const out = body.slice(0, a0 + 1).map((t, k) => (k === ci ? cw.join(' ') : t));
+      out.push(...atomRows, 'END ATOM');
+      if (b0 >= 0) out.push(...body.slice(a1 + 1, b0));
+      if (bondOut.length) out.push('BEGIN BOND', ...bondOut, 'END BOND');
+      out.push(...body.slice(b0 >= 0 ? b1 + 1 : a1 + 1));
+      const wrapped = out.flatMap((t) => {
+        const parts: string[] = [];
+        let rest = t;
+        while (rest.length > 72) { parts.push(`M  V30 ${rest.slice(0, 72)}-`); rest = rest.slice(72); }
+        parts.push(`M  V30 ${rest}`);
+        return parts;
+      });
+      return [...head, ...wrapped, ...tail].join('\n');
+    },
+  };
+}
 
 /**
  * Copies of a molfile with its undefined-group stand-ins (Og) replaced by other groups: boron
- * (lighter than every common atom but H), and each element of the structure carrying hydrogens
- * (the lowest such group) or Og atoms (the highest). Stand-ins with the same label in `groups`
- * (molfile index, label) are the same group; different groups (R1, R2) also get copies where
- * each is the highest while the others are the lowest, and the other way round.
+ * (lighter than every common atom but H), each element of the structure carrying hydrogens (the
+ * lowest such group) or Og atoms (the highest), and an element between each two of those, so a
+ * group ranking between two of the structure's elements is tried too. Stand-ins with the same
+ * label in `groups` (molfile index, label) are the same group; different groups (R1, R2) also get
+ * copies where each is the highest while the others are the lowest, and the other way round.
+ * A stand-in's free places are counted from its bond orders, not its number of bonds.
  */
-function probeBlocks(molblock: string, groups: readonly [number, string][]): string[] {
-  const lines = molblock.split('\n');
-  const na = parseInt(lines[3]?.slice(0, 3) ?? '', 10), nb = parseInt(lines[3]?.slice(3, 6) ?? '', 10);
-  if (!(na > 0) || !(nb >= 0)) return [];
-  const sym = (k: number) => lines[4 + k].slice(31, 34).trim();
+function probeBlocks(table: Ctab, groups: readonly [number, string][]): string[] {
   const generic: number[] = [], elements = new Set<string>();
-  const degree = new Array<number>(na).fill(0);
-  for (let k = 0; k < na; k++) {
-    const e = sym(k);
-    if (e === 'Og') generic.push(k);
-    else if (PROBE_VALENCE[e]) elements.add(e);
-  }
+  const used = new Array<number>(table.atoms.length).fill(0);
+  table.atoms.forEach((a, k) => {
+    if (a.sym === 'Og') generic.push(k);
+    else if (PROBE_VALENCE[a.sym]) elements.add(a.sym);
+  });
   if (!generic.length) return [];
-  for (let k = 0; k < nb; k++) {
-    const l = lines[4 + na + k];
-    degree[parseInt(l.slice(0, 3), 10) - 1]++;
-    degree[parseInt(l.slice(3, 6), 10) - 1]++;
-  }
-  /** The molfile with generic atom k made `pick(k)`: an element and how many Og atoms to hang on it. */
+  for (const b of table.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+  // (an element between each two in the CIP order that the structure has, B counted as one)
+  const present = PROBE_ORDER.map((e, i) => (e === 'B' || elements.has(e) ? i : -1)).filter((i) => i >= 0);
+  for (let k = 1; k < present.length; k++) if (present[k] - present[k - 1] > 1) elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+  /** The molfile with each generic atom k made `pick(k)`: an element, and whether Og atoms fill its free places. */
   const build = (pick: (k: number) => { e: string; heavy: boolean }): string => {
-    const atomLines = lines.slice(4, 4 + na), bondLines = lines.slice(4 + na, 4 + na + nb);
+    const sym = new Map<number, string>();
+    const added: { x: number; y: number; sym: string; to: number }[] = [];
     for (const k of generic) {
       const { e, heavy } = pick(k);
-      const room = (PROBE_VALENCE[e] ?? 0) - degree[k];
+      const room = (PROBE_VALENCE[e] ?? 0) - Math.ceil(used[k] - 1e-6);
       if (e === 'Og' || room < 0) continue;
-      const l = atomLines[k];
-      atomLines[k] = l.slice(0, 31) + e.padEnd(3) + l.slice(34);
+      sym.set(k, e);
       if (!heavy) continue;
-      const x = parseFloat(l.slice(0, 10)), y = parseFloat(l.slice(10, 20));
+      const { x, y } = table.atoms[k];
       for (let m = 0; m < room; m++) {
         const ang = (2 * Math.PI * m) / room + 0.3;
-        atomLines.push(`${(x + 0.4 * Math.cos(ang)).toFixed(4).padStart(10)}${(y + 0.4 * Math.sin(ang)).toFixed(4).padStart(10)}${'0.0000'.padStart(10)} Og  0  0  0  0  0  0  0  0  0  0  0  0`);
-        bondLines.push(`${String(k + 1).padStart(3)}${String(atomLines.length).padStart(3)}  1  0`);
+        added.push({ x: x + 0.4 * Math.cos(ang), y: y + 0.4 * Math.sin(ang), sym: 'Og', to: k });
       }
     }
-    const counts = String(atomLines.length).padStart(3) + String(bondLines.length).padStart(3) + lines[3].slice(6);
-    return [...lines.slice(0, 3), counts, ...atomLines, ...bondLines, ...lines.slice(4 + na + nb)].join('\n');
+    return table.write(sym, added);
   };
+  const same = build(() => ({ e: 'Og', heavy: false }));
   const out = [build(() => ({ e: 'B', heavy: false }))];
   for (const e of elements) {
     out.push(build(() => ({ e, heavy: false })));
@@ -177,7 +282,7 @@ function probeBlocks(molblock: string, groups: readonly [number, string][]): str
       out.push(build((k) => (mine(k) ? { e: 'B', heavy: false } : { e: 'Og', heavy: false })));
     }
   }
-  return [...new Set(out)].filter((b) => b !== molblock);
+  return [...new Set(out)].filter((b) => b !== same);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

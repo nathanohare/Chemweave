@@ -74,16 +74,16 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type RepeatUnit, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, nearestStructure, placeAttached, structureSig } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, nearestStructure, placeAttached, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, lipDirection } from './chem/polymer';
-import { rGroupsOf, substituted, rowNumbers, rGroupCells, type RowMass } from './chem/rgroup';
-import { genericSites, combinations, buildVariant, copyVariant, splitChoices, gridPlaces, notElements, validPick, type GenericPick } from './chem/markush';
+import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
+import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, type RowMass } from './chem/rgroup';
+import { genericSites, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
-import { smilesMolfile, toMolfile } from './chem/molfile';
+import { smilesMolfile, toMolfile, type MolExport } from './chem/molfile';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
@@ -16088,18 +16088,70 @@ async function weigh(atoms: Set<number>): Promise<FragmentResult | null> {
   return (await weighed(atoms)).r;
 }
 /** As weigh, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
-async function weighed(atoms: Set<number>): Promise<{ r: FragmentResult | null; refused: boolean }> {
+async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: FragmentResult | null; refused: boolean; ex?: AnalysisExport }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
-  const ex = toMolfile(doc, atoms);
+  // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
+  // (`groups`: the drawing's repeat groups, when the caller has them already)
+  const inp = weighInputs(doc, atoms, editor.measure(), groups);
+  const ex = analysisExport(inp.atoms, inp.ions, inp.groups);
   const res = await chem.analyze([{ molblock: ex.molblock, map: ex.map }]).catch(() => null);
   const r = res?.results[0];
-  return r && !r.error ? { r, refused: false } : { r: null, refused: !!r };
+  if (!r || r.error) return { r: null, refused: !!r, ex };
+  // (a polymer's n stays the one unit here, as before)
+  const w = await withUnits(ex, r);
+  return { r: !w || w.polymer ? r : w.r, refused: false, ex };
+}
+
+/** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
+type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]> };
+
+/**
+ * A structure as the Analysis panel and Attach Descriptors weigh it: its ion text boxes in, and
+ * every numbered repeat group (a Multiple Group, ×3) drawn out in full, so the molecule is the
+ * 3-mer and its formula, mass, SMILES, name, CAS number and NMR are all of that one molecule. A
+ * polymer's n, and a numbered group that can't be drawn out, are left for `withUnits`.
+ */
+function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]): AnalysisExport {
+  const species = { species: placeSpecies(doc, ions, editor.measure()) };
+  const x = expandNumbered(doc, f, groups);
+  if (!x) return { ...toMolfile(doc, f, '', species), left: groups.filter((g) => g.inner.some((id) => f.has(id))) };
+  const ex = toMolfile(x.doc, x.ids, '', species);
+  // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
+  // molfile's atom indices, so a bracket beside it is cut where the bond now is
+  const at = new Map(ex.map.map((id, k) => [id, k]));
+  const moved = new Map<number, [number, number]>();
+  for (const [bond, [p, q]] of x.moved) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved };
+}
+
+/**
+ * The engine's answer for a structure with the repeat groups `analysisExport` left: each unit
+ * weighed and counted as its label says (a polymer's n is written (unit)n). A numbered group that
+ * could not be drawn out is counted by its mass and formula only, so the SMILES (and with it the
+ * name, CAS number and NMR) of the single unit is not offered for the molecule.
+ */
+async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boolean = () => false): Promise<ReturnType<typeof withRepeats> | null> {
+  if (!ex.left.length || r.error) return { r };
+  const index = new Map<number, number>();
+  ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
+  const units: RepeatUnit[] = [];
+  for (const g of ex.left) {
+    const cuts = g.crossing.map((c) => { const m = ex.moved?.get(c.bond); if (m) return m; const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
+      .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
+    const pieces = cuts.length ? await chem.fragments(ex.molblock, cuts).catch(() => null) : null;
+    // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
+    if (stale()) return null;
+    const at = index.get(g.inner[0]);
+    const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
+    if (unit) units.push({ text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw });
+  }
+  const w = withRepeats(r, units);
+  return !w.polymer && ex.left.some((g) => g.count !== null && g.count > 1) ? { r: { ...w.r, smiles: '' } } : w;
 }
 
 /** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */
-async function descriptorName(atoms: Set<number>, r: FragmentResult | null): Promise<string | null> {
-  if (!r?.smiles) return null;
-  const ex = toMolfile(doc, atoms, '');
+async function descriptorName(ex: AnalysisExport | undefined, r: FragmentResult | null): Promise<string | null> {
+  if (!r?.smiles || !ex) return null;
   if (ex.generic.length) return null;
   if (!namer.ready) flash('Loading the naming engine (first time only)…', 15000);
   const s = await nameOf(r.smiles, ex.molblock).catch(() => null);
@@ -16116,19 +16168,20 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
   if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
   const made: number[] = [];
   const here = sameDrawing('The formula and masses');
-  const weighed = await Promise.all(frags.map((f) => weigh(f)));
+  const groups = repeatGroups(doc);
+  const weighedAll = await Promise.all(frags.map((f) => weighed(f, groups)));
   // (the names are asked for from this drawing's atoms: not once another drawing is showing)
   if (here.left()) return;
   const show = newDescriptors();
-  const names = show.includes('name') ? await Promise.all(frags.map((f, i) => descriptorName(f, weighed[i]))) : [];
+  const names = show.includes('name') ? await Promise.all(weighedAll.map((w) => descriptorName(w.ex, w.r))) : [];
   if (here.left()) return;
   doc.edit('Attach Descriptors', () => {
     frags.forEach((f, i) => {
-      const r = weighed[i];
+      const r = weighedAll[i].r;
       if (!r) return;
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
-      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: structureSig(doc, f) }, true));
+      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: descriptorSig(doc, f, editor.measure(), groups) }, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });
@@ -16150,17 +16203,21 @@ async function refreshDescriptors(): Promise<void> {
   try {
     do {
       descriptorAgain = false;
+      // (the drawing's repeat groups, looked up once for every descriptor: the loop starts again
+      // whenever the drawing changes while a structure is weighed)
+      const groups = repeatGroups(doc);
       for (const c of [...doc.captions.values()]) {
         const a = c.attach;
         if (a?.role !== 'descriptors' || a.keepText) continue;
         const atoms = attachedAtoms(doc, a);
-        const sig = structureSig(doc, atoms);
+        // (the structure and what else its numbers depend on: grouped ions, repeat counts)
+        const sig = descriptorSig(doc, atoms, editor.measure(), groups);
         if (!atoms.size || sig === a.sig) continue;
         const drawing = doc.contentsKey;
         if (descriptorFailed.get(drawing)?.get(c.id) === sig) continue;
         const version = doc.version;
-        const { r, refused } = await weighed(atoms);
-        const name = (a.show ?? newDescriptors()).includes('name') ? await descriptorName(atoms, r) : null;
+        const { r, refused, ex } = await weighed(atoms, groups);
+        const name = (a.show ?? newDescriptors()).includes('name') ? await descriptorName(ex, r) : null;
         // something else changed meanwhile: look again from the start
         if (doc.version !== version) { descriptorAgain = true; break; }
         const now = doc.captions.get(c.id);
@@ -16268,33 +16325,20 @@ async function runAnalysis(force: boolean): Promise<void> {
   const shownKey = doc.contentsKey;
   const stale = () => seq !== analysisSeq || doc.contentsKey !== shownKey;
   const t0 = performance.now();
-  const exports = frags.map((f, i) => toMolfile(doc, f, '', { species: placeSpecies(doc, extras[i], editor.measure()) }));
+  // (a numbered repeat group is drawn out in full here: the molecule is the one its label says)
+  const groups = repeatGroups(doc);
+  const exports = frags.map((f, i) => analysisExport(f, extras[i], groups));
   const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map }))).catch((e) => { panel.textContent = String(e); return null; });
   if (!res || stale()) return;
   const roundTrip = performance.now() - t0;
   chemTimes.push(roundTrip);
   if (chemTimes.length > 50) chemTimes.shift();
-  // repeat groups (polymer brackets): weigh each unit and count it as many times as its label says
-  const groups = repeatGroups(doc);
+  // repeat groups left (a polymer's n, a count too big to draw out): weigh each unit and count it as its label says
   const results: FragmentResult[] = [];
   const polymers: (ReturnType<typeof withRepeats>['polymer'])[] = [];
   for (let i = 0; i < res.results.length; i++) {
-    const mine = groups.filter((g) => g.inner.some((id) => frags[i].has(id)));
-    const units: RepeatUnit[] = [];
-    if (mine.length && !res.results[i].error) {
-      const index = new Map<number, number>();
-      exports[i].map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
-      for (const g of mine) {
-        const cuts = g.crossing.map((c) => { const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
-          .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
-        const pieces = cuts.length ? await chem.fragments(exports[i].molblock, cuts).catch(() => null) : null;
-        if (stale()) return;
-        const at = index.get(g.inner[0]);
-        const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
-        if (unit) units.push({ text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw });
-      }
-    }
-    const w = withRepeats(res.results[i], units);
+    const w = await withUnits(exports[i], res.results[i], stale);
+    if (!w || stale()) return;
     results.push(w.r);
     polymers.push(w.polymer);
   }
@@ -16415,7 +16459,7 @@ async function rGroupTable(): Promise<void> {
   // the compounds as a grid, one row each (G5-10); the rows kept from last time when the R groups match
   let prefix = rGroupLast.prefix;
   const here = sameDrawing('The R-group table', 'made');
-  const grid = rGroupGrid(labels, rGroupLast.rows.filter((r) => r.values.length === labels.length), (i) => rowNumbers(i + 1, prefix)[i]);
+  const grid = rGroupGrid(labels, rowsForLabels(rGroupLast.rows, rGroupLast.labels, labels), (i) => rowNumbers(i + 1, prefix)[i]);
   const got = await ask('R-Group Table', [
     { name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…' },
     { name: 'cols', label: 'Calculated', value: rGroupLast.cols, options: [
@@ -16477,17 +16521,17 @@ async function expandGeneric(): Promise<void> {
   const step = doc.topStep;
   const rLabels = sites.flatMap((s) => (s.kind === 'rgroup' ? [s.label] : []));
   // the R-Group Table's compounds, when it was last made for these same R groups
-  const sameLabels = rGroupLast.labels?.length === rLabels.length && rLabels.every((l) => rGroupLast.labels!.includes(l));
-  const tableRows = sameLabels ? rGroupLast.rows.filter((r) => r.values.length === rLabels.length && r.values.every((v) => v)) : [];
+  // (matched by the R groups' names, each row's groups in the order of rLabels)
+  const tableRows = rowsForLabels(rGroupLast.rows, rGroupLast.labels, rLabels).filter((r) => r.values.every((v) => v));
   const useTable = rLabels.length > 0 && tableRows.length > 0;
-  const tableCol = (label: string) => rGroupLast.labels!.indexOf(label);
+  const tableCol = (label: string) => rLabels.indexOf(label);
   const fields: Field[] = [];
   if (useTable) fields.push({ name: 'mode', label: 'R groups', value: 'table', options: [
     { value: 'table', label: `The R-Group Table's compounds (${tableRows.length})` },
     { value: 'every', label: 'Every combination of the choices below' },
   ] });
   sites.forEach((s, i) => {
-    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.map((r) => r.values[tableCol(s.label)]))].join(', ') : '', placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination; the table\'s compounds use their own rows.' : '') });
+    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.map((r) => r.values[tableCol(s.label)]))].join(', ') : '', disabledWhen: useTable ? (v) => v.mode === 'table' : undefined, placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination; the table\'s compounds use their own rows.' : '') });
     else if (s.kind === 'list') fields.push({ name: 's' + i, label: s.label, value: s.elements.join(', '), help: 'The elements this atom can be. Take any out to leave them out.' });
     else fields.push({ name: 's' + i, label: `Position of ${doc.atoms.get(s.sub)?.label ?? 'the group'}`, value: 'all', options: [
       { value: 'all', label: `Each ring position with a hydrogen (${s.ring.length})` },
@@ -16561,24 +16605,18 @@ async function expandGeneric(): Promise<void> {
   }
   if (!keep.length) { flash('Nothing to draw: every choice left the structure empty.'); return; }
   rGroupLast.prefix = got.prefix;
-  const L = doc.style.bondLength || 14.4;
-  const box = (pts: { x: number; y: number }[]) => ({ x0: Math.min(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)), x1: Math.max(...pts.map((p) => p.x)), y1: Math.max(...pts.map((p) => p.y)) });
-  const boxes = keep.map((i) => box([...variants[i].atoms.values()]));
-  const w = Math.max(...boxes.map((b) => b.x1 - b.x0)), h = Math.max(...boxes.map((b) => b.y1 - b.y0));
-  const core = box(ids.map((id) => doc.atoms.get(id)!));
+  // the source's box with its labels, so the copies start clear of it and level with its top
+  const coreAtoms = new Set(ids);
+  const coreBox = structureBox(doc, coreAtoms, editor.measure()) ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
   // to the right of everything on the page at the structure's height, so nothing is drawn over
-  const right = Math.max(core.x1, ...[...doc.atoms.values()].map((a) => a.x), ...[...doc.arrows.values()].flatMap((a) => [a.tail.x, a.head.x]), ...[...doc.captions.values()].map((c) => c.x));
-  const places = gridPlaces(keep.length, w, h + L * 1.5, L * 2.5);
+  const right = Math.max(coreBox.x2, ...[...doc.atoms.values()].map((a) => a.x), ...[...doc.arrows.values()].flatMap((a) => [a.tail.x, a.head.x]), ...[...doc.captions.values()].map((c) => c.x));
   const numbers = rowNumbers(keep.length, got.prefix);
-  const m = editor.measure();
-  const made: number[][] = [];
+  let made: number[][] = [];
   doc.edit('Expand Generic Structure', () => {
+    made = drawCopies(doc, ids, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, () => editor.measure(), (t, size) => measureText(t, size));
+    const m = editor.measure();
     keep.forEach((vi, k) => {
-      const b = boxes[k];
-      const dx = right + L * 4 + places[k].x + (w - (b.x1 - b.x0)) / 2 - b.x0;
-      const dy = core.y0 + places[k].y + (h - (b.y1 - b.y0)) / 2 - b.y0;
-      const atoms = copyVariant(doc, variants[vi], dx, dy);
-      made.push(atoms);
+      const atoms = made[k];
       const c = doc.addCaption(lookCaption(doc, 'label', atoms.filter((id) => !doc.atoms.get(id)?.multi), [{ text: numberOf(vi) || numbers[k], bold: true }]));
       placeAttached(doc, c, m);
     });

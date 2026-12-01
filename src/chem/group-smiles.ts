@@ -3,7 +3,7 @@
 
 import { outsideValence, type Doc } from '../model';
 import { SYMBOLS, implicitHydrogens } from './elements';
-import { kekulize, labelGraph, type MiniGraph } from './labels';
+import { atomLabelGraph, kekulize, type MiniGraph } from './labels';
 
 /** Atoms written without brackets when they have no charge, isotope or fixed hydrogens. */
 const PLAIN = new Set(['B', 'C', 'N', 'O', 'P', 'S', 'F', 'Cl', 'Br', 'I']);
@@ -20,7 +20,8 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
     if (a.label) {
       // a label inside the group: its own atoms, joined where the label's first atom is
       const inner = doc.neighbors(id).filter((n) => ids.has(n.id)).length + (id === start ? 1 : 0);
-      const lg = labelGraph(a.label, inner);
+      // (a contracted label by its own group, whatever nicknames this session has)
+      const lg = atomLabelGraph(a, inner);
       if (!lg) return null;
       const base = g.atoms.length;
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));

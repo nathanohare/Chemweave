@@ -7,6 +7,8 @@ import type { AttachSide, Attachment, Caption, Doc, Entity } from '../model';
 import type { Rect, Vec } from '../geom';
 import { POINTS, selectionBox, type Measure } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
+import { chemText, groupedIonFragments, groupedIons } from '../chem/species';
+import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 
 /** The name of the tag that saves a caption's tie in a CDXML file. */
 export const ATTACH_TAG = 'Chem Illustrator attached';
@@ -101,7 +103,7 @@ export function sideOf(box: Rect, cap: Rect): AttachSide {
  * need working out again. It leaves out atom numbers and positions, so it is the same for the
  * same structure read back from a file, and is saved with the descriptors.
  */
-export function structureSig(doc: Doc, atoms: Set<number>): string {
+export function structureSig(doc: Doc, atoms: Set<number>, more: readonly string[] = []): string {
   const tok = new Map<number, string>();
   for (const id of atoms) {
     const a = doc.atoms.get(id);
@@ -124,7 +126,35 @@ export function structureSig(doc: Doc, atoms: Set<number>): string {
     }
     parts.push(`${t}/${orders.sort().join(',')}`);
   }
+  for (const x of more) parts.push(`+${x}`);
   return hashText(parts.sort().join('|'));
+}
+
+/**
+ * What a structure is weighed with by the Analysis panel and Attach Descriptors: its atoms with
+ * the counterions drawn and grouped with it, the ion text boxes grouped with it, and the repeat
+ * groups (`groups`, every one in the drawing: pass them in to look them up once for many structures).
+ */
+export function weighInputs(doc: Doc, atoms: Set<number>, m?: Measure, groups: RepeatGroup[] = repeatGroups(doc)): { atoms: Set<number>; ions: Caption[]; groups: RepeatGroup[] } {
+  const f = new Set(atoms);
+  for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
+  return { atoms: f, ions: groupedIons(doc, f, m), groups };
+}
+
+/**
+ * A descriptor's signature: the structure (structureSig) and what else its formula and masses
+ * depend on, so they are worked out again when that changes too: the counterions drawn and
+ * grouped with it, the text of the ion text boxes grouped with it, and the label of each repeat
+ * bracket round its atoms (a count changed from 3 to 4). Ids are left out, as in structureSig.
+ */
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[]): string {
+  const w = weighInputs(doc, atoms, m, groups);
+  const more: string[] = [];
+  const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
+  if (ionAtoms.length) more.push(`ions:${structureSig(doc, new Set(ionAtoms))}`);
+  for (const c of w.ions) more.push(`ion:${chemText(c.runs)}`);
+  for (const g of w.groups) if (g.inner.some((id) => w.atoms.has(id))) more.push(`repeat:${g.text}:${g.inner.length}:${g.crossing.length}`);
+  return structureSig(doc, atoms, more);
 }
 
 /** A short hash of some text (two 32-bit FNV-1a runs), the same in every session. */
@@ -363,7 +393,7 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
     f ??= named;
     // descriptors saved with a signature keep it, so they are redone if the structure no longer
     // matches it (changed in ChemDraw); older files had none, so theirs are taken to match
-    if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? structureSig(doc, f) } : {}) } });
+    if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? descriptorSig(doc, f, m) } : {}) } });
     else doc.updateCaption(c.id, { attach: undefined });
   }
 }
