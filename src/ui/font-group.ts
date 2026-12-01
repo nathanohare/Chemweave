@@ -78,7 +78,7 @@ const MODES: Record<FontMode, ModeFont> = {
       size: { attr: 'id', value: 'doc-size' },
       grow: { attr: 'data-doc', value: 'font-bigger' },
       shrink: { attr: 'data-doc', value: 'font-smaller' },
-      clear: { attr: 'data-doc', value: 'clear-formatting', tip: 'Clear All Formatting: the selected text and its paragraphs go back to plain Normal text (links, comments and formulas stay)' },
+      clear: { attr: 'data-doc', value: 'clear-formatting', tip: 'Clear All Formatting: the selected text goes back to plain text, and in the body its paragraphs to Normal (links, comments and formulas stay)' },
       bold: { attr: 'data-doc', value: 'doc-bold' },
       italic: { attr: 'data-doc', value: 'doc-italic' },
       underline: { attr: 'data-doc', value: 'doc-underline' },

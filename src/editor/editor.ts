@@ -103,6 +103,7 @@ import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend,
 import { isEmptyText } from '../deck/deck';
 import { crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
+import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
 import { BEND, BRUSH, ROTATE, handleCursor, turnedHandleCursor, pointerFor } from './cursors';
 import { flatten, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, type Prepared } from './perspective';
@@ -9360,7 +9361,7 @@ export class Editor {
     if (crop?.src) {
       const c = crop.crop ?? { l: 0, t: 0, r: 0, b: 0 };
       const x1 = Math.min(crop.x1, crop.x2), y1 = Math.min(crop.y1, crop.y2), w = Math.abs(crop.x2 - crop.x1), hh = Math.abs(crop.y2 - crop.y1);
-      const W = w / Math.max(0.01, 1 - c.l - c.r), H = hh / Math.max(0.01, 1 - c.t - c.b);
+      const W = w / cropFraction(c.l, c.r), H = hh / cropFraction(c.t, c.b);
       const img = imageFor(crop.src);
       ctx.save();
       const turn = shapeTurn(crop);
