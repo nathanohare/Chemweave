@@ -6,8 +6,6 @@
 (`face="97"`), a right-aligned PCy3 label, gray bonds crossing behind black ones (`Z`,
 `CrossingBonds`), a rounded shadowed frame, a plain frame, bold, italic and formula captions.
 
-What ChemDraw and PowerPoint make of it (ChemDraw's saves, clipboard formats, pictures and OLE
-objects) is not kept in this repository, because ChemDraw's licence restricts reviewing what the
-program produces. The tests that compare against those files run only where a private copy sits in
+Some tests need files that are not part of this repository. They run only where a copy sits in
 `tests/fixtures/chemdraw-private/` (or the folder the `CHEMDRAW_FIXTURES` variable names), and are
 skipped everywhere else.

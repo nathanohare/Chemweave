@@ -29,12 +29,22 @@ export function formulaCounts(formula: string): Map<string, number> | null {
 }
 
 /**
+ * Labels with no natural abundance that a compound is still labeled with, by their mass (u):
+ * tritium, radioactive and so not among an element's isotopes, weighs its own mass as a label
+ * rather than counting as 1H. Mass from AME2020 (Chinese Physics C 2021, 45, 030003), as NIST's
+ * "Atomic Weights and Isotopic Compositions" lists it: 3H 3.0160492779 u.
+ */
+const LABEL_ONLY: Record<string, number> = { '[3H]': 3.0160492779 };
+
+/**
  * The isotopes of an element, or of a labeled one such as [13C] (the one isotope with that mass
- * number, all of it). Undefined for an element not in the table or a mass number it has no isotope of.
+ * number, all of it). Undefined for an element not in the table or a mass number it has no isotope of
+ * (tritium, in LABEL_ONLY, is the one radioactive label weighed).
  */
 export function isotopesOf(el: string): [number, number][] | undefined {
   const known = ISOTOPES[el];
   if (known) return known;
+  if (LABEL_ONLY[el] !== undefined) return [[LABEL_ONLY[el], 100]];
   const m = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(el);
   const hit = m && ISOTOPES[m[2]]?.find(([mass]) => Math.round(mass) === Number(m[1]));
   return hit ? [[hit[0], 100]] : undefined;
@@ -224,6 +234,27 @@ export interface IsotopePeak {
 const patterns = new Map<string, IsotopePeak[] | null>();
 
 /**
+ * Atoms labeled with a mass number in a SMILES ([13CH3], [18O-]) moved from their element's count to
+ * a count of their own ([13C]): a formula (C2H6O) can't say which atoms they are, SMILES can. Null when
+ * an isotope is labeled that the table doesn't have, such as 14C, so no pattern is given rather than a
+ * wrong one; tritium ([3H]) is weighed at its own mass. (An H labeled 2 is D in the formula already.)
+ */
+export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
+  const out = new Map(counts);
+  for (const m of smiles.matchAll(/\[(\d+)(as|se|[A-Z][a-z]?|[bcnops])/g)) {
+    const el = m[2][0].toUpperCase() + m[2].slice(1);
+    if (el === 'H' && m[1] === '2') continue;
+    const label = `[${m[1]}${el}]`;
+    if (!isotopesOf(label)) return null;
+    const have = out.get(el) ?? 0;
+    if (have < 1) continue;
+    if (have === 1) out.delete(el); else out.set(el, have - 1);
+    out.set(label, (out.get(label) ?? 0) + 1);
+  }
+  return out;
+}
+
+/**
  * The isotope pattern of an ion with these element counts and charge z, as a mass spectrometer
  * shows it: isotopologues one mass unit apart are summed into one peak (M, M+1, M+2…), at their
  * mean m/z. Peaks below `min` % of the tallest are left out. Null when an element is not in the table.
@@ -407,9 +438,13 @@ export function joback(json: string): JobackResult {
       if (dO) {
         const sO = nb[a].filter(([b, bo]) => bo === 1 && z[b] === 8 && !chg[b] && !done.has(b)).map(([b]) => b);
         const acid = sO.find((b) => terminal(b) && hs[b] === 1);
-        const ester = sO.find((b) => nb[b].length === 2 && hs[b] === 0 && nb[b].every(([c]) => z[c] === 6));
-        if (acid !== undefined && hs[a] === 0) add('-COOH', a, dO[0], acid);
-        else if (ester !== undefined && hs[a] === 0 && !inRing.has(a)) add('-COO- (ester)', a, dO[0], ester);
+        // a formyl C (H-C=O) takes an ester O only when its other carbon is no carbonyl, so a mixed
+        // formic anhydride gives the ester to the other acyl group whichever atom comes first
+        const acyl = (c: number) => c !== a && nb[c].some(([d, bo]) => bo === 2 && z[d] === 8 && terminal(d));
+        const ester = sO.find((b) => nb[b].length === 2 && hs[b] === 0 && nb[b].every(([c]) => z[c] === 6) && !(hs[a] && nb[b].some(([c]) => acyl(c))));
+        // formic acid and formates (H-C(=O)-O) are -COOH and -COO- too, not an aldehyde plus an O
+        if (acid !== undefined) add('-COOH', a, dO[0], acid);
+        else if (ester !== undefined && !inRing.has(a)) add('-COO- (ester)', a, dO[0], ester);
         else if (hs[a] >= 1 && !inRing.has(a)) add('O=CH- (aldehyde)', a, dO[0]);
         else add(inRing.has(a) ? '>C=O (ring)' : '>C=O', a, dO[0]);
         continue;
@@ -523,15 +558,22 @@ export function esolLogS(clogp: number, mw: number, rotb: number, ap: number): n
  * Estimated vapour pressure (Pa) at temperature T from the normal boiling point: Lyman's
  * Antoine-type method (Handbook of Chemical Property Estimation Methods, 1990, ch. 14) with
  * Fishtine's factor `kf` for polar liquids. A solid (melting point above T) is corrected from the
- * subcooled liquid with Walden's rule (entropy of melting 56.5 J/mol·K).
+ * subcooled liquid with Walden's rule (entropy of melting 56.5 J/mol·K). Null outside the
+ * equation's range (a boiling point so high that T is below its constant c2, or a pressure too
+ * small to represent).
  */
-export function vapourPressure(tb: number, kf = 1, tm: number | null = null, T = 298.15): number {
+export function vapourPressure(tb: number, kf = 1, tm: number | null = null, T = 298.15): number | null {
   const R = 1.987;
   const c2 = -18 + 0.19 * tb;
+  // the equation holds only while T - c2 > 0 (Tb below about 1664 K at 25 °C); past that it gives
+  // an infinite or absurdly large pressure, so there is no estimate
+  if (!(T - c2 > 0) || !(tb - c2 > 0)) return null;
   const dsb = kf * (8.75 + R * Math.log(tb));
   let lnP = ((dsb * (tb - c2) ** 2) / (0.97 * R * tb)) * (1 / (tb - c2) - 1 / (T - c2));
   if (tm !== null && tm > T) lnP -= (56.5 * (tm - T)) / (8.314 * T);
-  return Math.exp(lnP) * 101325;
+  const p = Math.exp(lnP) * 101325;
+  // near the limit the pressure underflows to 0, which is no estimate either
+  return Number.isFinite(p) && p > 0 ? p : null;
 }
 
 /** Fishtine's factor for the most polar group present (1 for hydrocarbons and halides). */

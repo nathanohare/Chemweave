@@ -108,13 +108,50 @@ export class CompareCard {
   }
 }
 
-/** The picture and the structure made from it side by side, at one scale (the picture's area in the structure's points, fitted to a side). */
+/**
+ * The width and height of the box a w × h picture fills on the page, turned `rot` degrees
+ * (Arrange > Rotate) about its middle.
+ */
+export function turnedSize(w: number, h: number, rot = 0): { w: number; h: number } {
+  const t = (rot * Math.PI) / 180;
+  const c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
+  return { w: w * c + h * s, h: w * s + h * c };
+}
+
+/**
+ * The box the picture fills on the page (in the structure's points): its own (fp.at) turned as the
+ * page turns it, about its middle. Make Editable turns the structure the same way (turnedLike), so
+ * the two sides show what is on the page.
+ */
+function shownBox(fp: FromPicture): { x: number; y: number; w: number; h: number } {
+  const { w, h } = turnedSize(fp.at.w, fp.at.h, fp.picture.rot);
+  return { x: fp.at.x + (fp.at.w - w) / 2, y: fp.at.y + (fp.at.h - h) / 2, w, h };
+}
+
+/**
+ * Paint a picture as the page shows it, in the middle of a canvas: its cropping taken off, `w` × `h`
+ * canvas pixels before it is turned, flipped and turned as the page draws it (flipped first,
+ * then turned clockwise about its middle).
+ */
+export function paintShown(g: CanvasRenderingContext2D, img: HTMLImageElement, pic: FromPicture['picture'], cw: number, ch: number, w: number, h: number): void {
+  const cr = pic.crop ?? { l: 0, t: 0, r: 0, b: 0 };
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  g.save();
+  g.translate(cw / 2, ch / 2);
+  g.rotate(((pic.rot ?? 0) * Math.PI) / 180);
+  g.scale(pic.flipH ? -1 : 1, pic.flipV ? -1 : 1);
+  g.drawImage(img, cr.l * iw, cr.t * ih, Math.max(1e-3, (1 - cr.l - cr.r) * iw), Math.max(1e-3, (1 - cr.t - cr.b) * ih), -w / 2, -h / 2, w, h);
+  g.restore();
+}
+
+/** The picture and the structure made from it side by side, at one scale (the picture's area on the page in the structure's points, fitted to a side). */
 export function comparePanes(contents: Contents, fp: FromPicture, style: DocStyle): HTMLElement {
-  const s = Math.min(PANE_W / fp.at.w, PANE_H / fp.at.h, 3);
-  const w = Math.max(1, Math.round(fp.at.w * s)), h = Math.max(1, Math.round(fp.at.h * s));
+  const box = shownBox(fp);
+  const s = Math.min(PANE_W / box.w, PANE_H / box.h, 3);
+  const w = Math.max(1, Math.round(box.w * s)), h = Math.max(1, Math.round(box.h * s));
   const panes = document.createElement('div');
   panes.className = 'cc-panes';
-  panes.append(pane('Original picture', w, h, (c) => drawPicture(c, fp)), pane('Editable structure', w, h, (c) => drawStructure(c, contents, style, fp, s)));
+  panes.append(pane('Original picture', w, h, (c) => drawPicture(c, fp, s)), pane('Editable structure', w, h, (c) => drawStructure(c, contents, style, box, s)));
   return panes;
 }
 
@@ -133,24 +170,23 @@ function pane(caption: string, w: number, h: number, draw: (c: HTMLCanvasElement
   return fig;
 }
 
-/** The picture as it was shown (its cropping taken off), filling the side. */
-function drawPicture(c: HTMLCanvasElement, fp: FromPicture): void {
+/** The picture as it is shown on the page (paintShown), at `s` CSS pixels to its point. */
+function drawPicture(c: HTMLCanvasElement, fp: FromPicture, s: number): void {
   const img = new Image();
   img.onload = () => {
     const g = c.getContext('2d');
     if (!g) return;
-    const cr = fp.picture.crop ?? { l: 0, t: 0, r: 0, b: 0 };
-    const iw = img.naturalWidth, ih = img.naturalHeight;
     g.fillStyle = '#fff';
     g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(img, cr.l * iw, cr.t * ih, Math.max(1e-3, (1 - cr.l - cr.r) * iw), Math.max(1e-3, (1 - cr.t - cr.b) * ih), 0, 0, c.width, c.height);
+    const k = (s * c.width) / Math.max(1, parseFloat(c.style.width));
+    paintShown(g, img, fp.picture, c.width, c.height, fp.at.w * k, fp.at.h * k);
   };
   const src = showableSrc(fp.picture.src);
   if (src) img.src = src;
 }
 
-/** The structure where the picture lay over it (fp.at), at `s` CSS pixels to its point. */
-function drawStructure(c: HTMLCanvasElement, contents: Contents, style: DocStyle, fp: FromPicture, s: number): void {
+/** The structure where the picture lies on the page (`shown`), at `s` CSS pixels to its point. */
+function drawStructure(c: HTMLCanvasElement, contents: Contents, style: DocStyle, shown: { x: number; y: number }, s: number): void {
   const g = c.getContext('2d');
   if (!g) return;
   g.fillStyle = '#fff';
@@ -159,5 +195,5 @@ function drawStructure(c: HTMLCanvasElement, contents: Contents, style: DocStyle
   const box = figures.record(contents, style).pic?.box;
   const bmp = box && figures.bitmap(contents, style, k, true);
   if (!box || !bmp) return;
-  g.drawImage(bmp, (box.x1 - fp.at.x) * k, (box.y1 - fp.at.y) * k, (box.x2 - box.x1) * k, (box.y2 - box.y1) * k);
+  g.drawImage(bmp, (box.x1 - shown.x) * k, (box.y1 - shown.y) * k, (box.x2 - box.x1) * k, (box.y2 - box.y1) * k);
 }

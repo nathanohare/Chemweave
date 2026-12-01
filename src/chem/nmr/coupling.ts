@@ -151,15 +151,25 @@ export function predictCouplings(g: JGraph): Coupling[] {
     if (f.el !== 'F') return;
     for (const p of nbs[fi]) {
       // Geminal H–F: 46.4 Hz in CH3F (Pretsch, Bühlmann, Badertscher, Structure Determination of
-      // Organic Compounds, 4th ed., Springer 2009, H–F coupling constants; to be checked against the
-      // book). The 80 Hz (sp2 CH) and 47.5 Hz (sp3 CH2F/CHF) values predate this note and have no
+      // Organic Compounds, 4th ed., Springer 2009, p. 196, 1H NMR of fluoro compounds). The 80 Hz (sp2 CH) and 47.5 Hz (sp3 CH2F/CHF) values predate this note and have no
       // checked source yet.
       if (at[p.n].h) add(p.n, fi, at[p.n].h === 1 && hyb(p.n) === 2 ? 80 : at[p.n].h === 3 ? 46.4 : 47.5, 'HF-gem');
       for (const q of nbs[p.n]) {
         if (q.n === fi || !at[q.n].h) continue;
         if (at[q.n].arom && at[p.n].arom) add(q.n, fi, 8.8, 'HF-ortho');
         else if (p.o === 2 || q.o === 2) add(q.n, fi, 20, 'HF-vic-sp2');
-        else add(q.n, fi, at[p.n].h || nbs[p.n].filter((x) => at[x.n].el === 'F').length === 1 ? 21 : 1.0, 'HF-vic');
+        else {
+          // H-C-C-F through a carbon with no H: CF3 12.8 Hz to a CH3 (CH3CF3) and 8.4-10.8 to a CH2
+          // or CH (CF3CH2OH 8.9, CF3CH2Cl 8.4, CF3CH2CH2Br 9.8); CF2 15.0-17.8 to a CH3
+          // (CF2ClCH3 15.0, CH3CF2CH3 17.6) and 14.3-16 to a CH2 (CH2ClCF2SiCl3 14.3,
+          // CH3CH2CF2C(O)CH3 16). Emsley, Phillips and Wray, Prog. Nucl. Magn. Reson. Spectrosc.
+          // 1976, 10, 83, Table A.1.a. The 21 Hz for CHF-CH or a lone CF predates this note.
+          // These are for H-C-C-F only; through Si, P, S, B, or to an exchanging N-H/O-H, unchanged.
+          const nF = nbs[p.n].filter((x) => at[x.n].el === 'F').length;
+          const me = at[q.n].h === 3;
+          const cc = isC(p.n) && isC(q.n);
+          add(q.n, fi, at[p.n].h || nF === 1 ? 21 : !cc ? 1.0 : nF === 2 ? (me ? 17 : 15) : me ? 12.8 : 9.5, 'HF-vic');
+        }
         if (at[p.n].arom) for (const r of nbs[q.n]) if (r.n !== p.n && at[r.n].arom && at[r.n].h) add(r.n, fi, 5.5, 'HF-meta');
       }
     }
