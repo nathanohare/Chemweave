@@ -108,6 +108,21 @@ describe('CDX colours saved by earlier versions', () => {
   });
 });
 
+describe('CDX colours through CDXML and back (outside reviews of #923)', () => {
+  it('brings back every 16-bit channel value, 0 to 65535, the same through CDX to CDXML to CDX', () => {
+    // in three tables (one CDX property holds up to 65534 bytes: 10921 colours, white and black among them); each value / 65535
+    // to nine decimals, which the CDXML-to-CDX conversion takes back exactly
+    for (let from = 0; from < 65536; from += 32757) {
+      const want = Array.from({ length: Math.min(32757, 65536 - from) }, (_, k) => from + k);
+      while (want.length % 3) want.push(0);
+      const colors = Array.from({ length: want.length / 3 }, (_, k) => `<color r="${(want[3 * k] / 65535).toFixed(9)}" g="${(want[3 * k + 1] / 65535).toFixed(9)}" b="${(want[3 * k + 2] / 65535).toFixed(9)}"/>`).join('');
+      const cdx = cdxmlToCdx(doc(colors, ''));
+      expect(colorTable(cdx).slice(6)).toEqual(want);
+      expect(colorTable(cdxmlToCdx(cdxToCdxml(cdx))).slice(6)).toEqual(want);
+    }
+  });
+});
+
 describe('CDX oval types with Plain', () => {
   const oval = (type: string) => `<graphic id="2" GraphicType="Oval" Center3D="50 50 0" MajorAxisEnd3D="60 50 0" MinorAxisEnd3D="50 55 0" OvalType="${type}"/>`;
 
@@ -126,6 +141,22 @@ describe('CDX oval types with Plain', () => {
     for (const type of [' Plain Dashed ', 'Plain Dashed ', '  Dashed']) {
       expect(first(round(doc('', oval(type))), 'graphic').getAttribute('OvalType')).toBe('Dashed');
     }
+  });
+
+  it('leaves out an empty or blank bit-field value instead of writing 0', () => {
+    for (const v of ['', ' ']) {
+      const bond = `<fragment id="2"><n id="3" p="100 100"/><n id="4" p="114 100"/><b id="5" B="3" E="4" Order="${v}"/></fragment>`;
+      expect(first(round(doc('', bond)), 'b').getAttribute('Order')).toBeNull();
+      const line = `<graphic id="2" GraphicType="Line" BoundingBox="10 10 50 10" LineType="${v}"/>`;
+      expect(first(round(doc('', line)), 'graphic').getAttribute('LineType')).toBeNull();
+    }
+  });
+
+  it('keeps the other words beside Plain in a LineType or ArrowType too (Plain Bold is Bold, Plain FullHead is FullHead)', () => {
+    const line = `<graphic id="2" GraphicType="Line" BoundingBox="10 10 50 10" LineType="Plain Bold"/>`;
+    expect(first(round(doc('', line)), 'graphic').getAttribute('LineType')).toBe('Bold');
+    const arrow = `<graphic id="2" GraphicType="Line" BoundingBox="10 10 50 10" ArrowType="Plain FullHead"/>`;
+    expect(first(round(doc('', arrow)), 'graphic').getAttribute('ArrowType')).toBe('FullHead');
   });
 
   it('reads Plain as no bit only in an OvalType: a bond Order of "Plain 2" is no order and is left out, not a double bond', () => {

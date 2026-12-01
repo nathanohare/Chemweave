@@ -636,12 +636,16 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
     }
     case 'bits16': case 'bits8': {
       let bits = 0, plain = false;
-      for (const word of v.trim().split(/\s+/).filter(Boolean)) {
+      const words = v.trim().split(/\s+/).filter(Boolean);
+      // (no words, an empty or blank value, is no value: not 0, which would be an order of 0 or a solid line)
+      if (!words.length) return null;
+      for (const word of words) {
         const x = p.values![word];
-        // "Plain" beside other words in an OvalType ("Plain Dashed") adds no bit, as OvalType has no
-        // name for 0: the other words are kept, and "Plain" alone is still written as nothing (only
-        // there: in a bond's Order, "Plain" is no value and the whole order is left out)
-        if (x === undefined && word === 'Plain' && p === P.OvalType) { plain = true; continue; }
+        // "Plain" beside other words ("Plain Dashed" in an OvalType, "Plain Bold" in a LineType) adds
+        // no bit where the property has no name for it: the other words are kept, and "Plain" alone
+        // is still written as nothing. Not in a bond's Order, where "Plain" is no value and the whole
+        // order is left out
+        if (x === undefined && word === 'Plain' && p !== P.Order) { plain = true; continue; }
         if (x === undefined) return null;
         bits |= x;
       }
@@ -1019,7 +1023,9 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
       for (let i = 0; i < n; i++) {
         // six decimals, rounded up: ChemDraw's code reads a channel as value x 255 rounded down
         // (CDXMLParser.cpp in Revvity's ChemDraw library), so 0.498 for 127 would come back as 126
-        const c = (k: number) => String(Math.ceil((v.getUint16(2 + i * 6 + k * 2, true) / 65535) * 1e6) / 1e6);
+        // (six decimals, trailing zeros kept: CDX → CDXML → CDX tells a 16-bit channel from an older
+        // four-decimal entry by its decimals, so 4109 is 0.062700, not 0.0627; 0 and 1 stay as they are)
+        const c = (k: number) => { const x = Math.ceil((v.getUint16(2 + i * 6 + k * 2, true) / 65535) * 1e6) / 1e6; return x === 0 || x === 1 ? String(x) : x.toFixed(6); };
         table.children.push({ name: 'color', attrs: [['r', c(0)], ['g', c(1)], ['b', c(2)]], children: [] });
       }
       node.children.unshift(table);
