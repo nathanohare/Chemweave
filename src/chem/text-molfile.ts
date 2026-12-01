@@ -13,3 +13,12 @@ export async function molfileOrSmiles(text: string, smilesToMol: (smiles: string
   if (!t || /\s/.test(t)) return null;
   return smilesToMol(t).catch(() => null);
 }
+
+/**
+ * Clipboard text ready to be read as a structure. A molfile keeps its leading lines (its title
+ * line may be blank, and the lines after it are found by position), so only its end is trimmed;
+ * anything else (a SMILES string) is trimmed all round.
+ */
+export function clipboardChemistryText(text: string): string {
+  return text.includes('M  END') ? text.replace(/\s+$/, '') : text.trim();
+}

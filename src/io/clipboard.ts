@@ -38,6 +38,7 @@ import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg } from './picture-drawing';
 import { imageSize, fromDataUrl } from '../render/images';
+import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { stepMembers } from '../chem/species';
@@ -830,9 +831,12 @@ export function chemdrawObjectDrawing(object: Uint8Array): Doc | null {
   }
 }
 
+/** Whether this text is SVG markup (which may have a drawing from here inside it). */
+const looksLikeSvgText = (text: string): boolean => /^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(text);
+
 /** SVG text with a drawing from here inside it: that drawing (null for any other text). */
 function svgTextDrawing(text: string): Doc | null {
-  return /^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(text) ? pictureDrawing(new TextEncoder().encode(text), 'image/svg+xml') : null;
+  return looksLikeSvgText(text) ? pictureDrawing(new TextEncoder().encode(text), 'image/svg+xml') : null;
 }
 
 /** A pasted picture: the drawing it came from, when it is a copy of one made here, else the picture. */
@@ -900,7 +904,9 @@ export function looksLikeCdxml(text: string): boolean {
 /** Text from the clipboard (with its HTML, for its bold, italics and so on, when it came with some). */
 function fromText(text: string, html?: string | null): Pasted {
   if (looksLikeCdxml(text)) return { kind: 'drawing', doc: ownDrawing(text) };
-  return html ? { kind: 'text', text: text.trim(), html } : { kind: 'text', text: text.trim() };
+  // (a molfile keeps its blank title line: only its end is trimmed)
+  const t = clipboardChemistryText(text);
+  return html ? { kind: 'text', text: t, html } : { kind: 'text', text: t };
 }
 
 /** The first of these formats on the Windows clipboard. */
@@ -971,11 +977,12 @@ export function pasteHoldsDrawing(e: ClipboardEvent): boolean {
  * What a browser paste event holds: a drawing or structure text, else a picture, else other
  * text, else the last drawing copied here.
  */
-export async function readPasteEvent(e: ClipboardEvent): Promise<Pasted> {
+export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<Pasted> {
   const text = e.clipboardData?.getData('text/plain') ?? '';
   if (ownSmiles(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
-  // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
-  if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  // (a table copied here first: one cell's word would otherwise pass for a structure; review F553.
+  // A sheet or document takes the table's own cells instead, so it passes `cells`)
+  if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   if (looksLikeCdxml(text)) return fromText(text);
   // an SVG copied from here as text (browsers that can't copy SVG as a picture), with its drawing inside
   const svgDrawing = svgTextDrawing(text);
@@ -989,13 +996,27 @@ export async function readPasteEvent(e: ClipboardEvent): Promise<Pasted> {
   return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
 }
 
-/** For the Paste menu item in a browser, which gets no paste event. */
-export async function readWebClipboard(): Promise<Pasted> {
+/**
+ * Whether this text, read from the clipboard, could have a drawing of ours beside it: the SMILES of
+ * the last drawing copied here, structure text (another window's copy puts its SMILES there), or
+ * SVG markup (a drawing copied here as SVG text has its drawing inside). Plain text and a
+ * table's cells do not, so a paste of those need not ask the browser for the clipboard's other
+ * formats (Firefox and Safari ask the person each time).
+ */
+export function mayHoldOwnDrawing(text: string): boolean {
+  return ownSmiles(text) || looksLikeChemistry(text) || looksLikeSvgText(text);
+}
+
+/**
+ * For the Paste menu item in a browser, which gets no paste event. `cells`: a sheet or document
+ * is pasting, which takes a table copied here as its cells rather than as a drawing.
+ */
+export async function readWebClipboard(cells = false): Promise<Pasted> {
   const text = await navigator.clipboard.readText().catch(() => '');
   if (ownSmiles(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
-  if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
-  if (looksLikeCdxml(text) || looksLikeChemistry(text)) return fromText(text);
+  if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  if (looksLikeCdxml(text)) return fromText(text);
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
   // a picture (when the browser lets the page see it)
@@ -1011,6 +1032,8 @@ export async function readWebClipboard(): Promise<Pasted> {
     return { kind: 'drawing', doc: fromWhole };
   }
   if (looksLikeCdxml(ownText)) return fromText(ownText);
+  // (structure text comes after our own drawing formats: a drawing copied here puts its SMILES beside itself)
+  if (looksLikeChemistry(text)) return fromText(text);
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
   const table = pastedTable(html, text);

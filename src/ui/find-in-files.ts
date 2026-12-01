@@ -9,6 +9,7 @@ import { emptyIndex, searchFiles, type FileIndex, type Hit, type SearchDeps, typ
 import { addCloseX } from './window-x';
 import { SEARCHED_EXTENSIONS, spotText } from '../library/structures';
 import { withInfo } from './info-tip';
+import { splitPath, trimEndSep } from '../io/path-name';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = Object.assign(document.createElement(tag), props);
@@ -42,7 +43,7 @@ export interface FindInFilesHost {
   lastFolder: { get(): string; set(path: string): void };
 }
 
-const fileOf = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
+const fileOf = (p: string) => splitPath(p).name;
 
 export class FindInFilesWindow {
   private d: HTMLDialogElement | null = null;
@@ -143,7 +144,7 @@ export class FindInFilesWindow {
 
   /** The row for a structure found. */
   private rowFor(h: Hit, i: number): HTMLTableRowElement {
-    const folder = h.path.slice(0, h.path.length - fileOf(h.path).length).replace(/[\\/]$/, '');
+    const folder = trimEndSep(splitPath(h.path).folder);
     const tr = el('tr', {},
       el('td', { textContent: fileOf(h.path) }),
       el('td', { textContent: spotText(h.structure.spot) }),

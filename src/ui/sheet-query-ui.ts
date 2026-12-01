@@ -25,6 +25,7 @@ import {
 } from '../sheet/query';
 import { queryTable, queryOfTable, resultRange, addedColumns, loadProblem, wouldCover, writeResult, fitWidths, DATE_FORMAT } from '../sheet/query-sheet';
 import { openBytesDialog, readPath, type FileType } from '../io/files';
+import { baseName, windowsPath } from '../io/path-name';
 import { decodeText } from '../io/sheet-files';
 import { readXlsx } from '../io/xlsx';
 import { readXls, isXls } from '../io/xls';
@@ -78,14 +79,14 @@ async function readUrl(url: string): Promise<Uint8Array> {
 /** A source file read again: by its path (desktop), from this session's copy, or asked for. */
 async function readFile(file: string, types: FileType[]): Promise<Uint8Array> {
   if (isUrl(file)) return readUrl(file);
-  if (desktop && /[\\/]/.test(file)) {
+  if (desktop && (windowsPath(file) ? /[\\/]/ : /\//).test(file)) {
     try {
       return await readPath(file);
     } catch {
       throw new Error(`Could not read ${file}: has it been moved or renamed? Change Source in the Query Editor points the query at it again.`);
     }
   }
-  const name = file.replace(/^.*[\\/]/, '');
+  const name = baseName(file);
   const have = picked.get(name);
   if (have) return have;
   const ok = await ask('Find the File', [], { ok: 'Choose…', note: `This query reads ${name}. A browser can't reopen files automatically: choose the file again.` });

@@ -158,15 +158,21 @@ export class LocalReader {
     this.engine = null;
   }
 
-  async read(pixels: Pixels): Promise<ReadResult> {
+  async read(pixels: Pixels, tries = 0): Promise<ReadResult> {
     await this.load();
+    // (taken now, as one step: a picture that failed natively meanwhile has taken the worker away to start the WebAssembly one)
+    const w = this.worker;
+    if (!w) {
+      if (tries >= 3) throw new Error('The structure reader could not be started. Try again.');
+      return this.read(pixels, tries + 1);
+    }
     const engine = this.engine ?? undefined;
     const id = this.nextId++;
     try {
       const r = await new Promise<Extract<RecogniseResponse, { type: 'read' }>>((ok, fail) => {
         this.pending.set(id, { ok, fail });
         const msg: RecogniseRequest = { type: 'read', id, pixels };
-        this.worker!.postMessage(msg);
+        w.postMessage(msg);
       });
       return { kind: 'graph', graph: r.graph, w: r.w, h: r.h, ms: r.ms, modelMs: r.modelMs, engine };
     } catch (e) {

@@ -35,7 +35,7 @@ struct Walk<'a> {
     max_depth: usize,
     seen: usize,
     out: Vec<serde_json::Value>,
-    /// False once something was left out (too many files or entries, or folders below the depth limit).
+    /// False once something was left out (too many files or entries, folders below the depth limit, or a folder or entry that could not be read).
     complete: bool,
 }
 
@@ -46,10 +46,18 @@ impl<'a> Walk<'a> {
 
     /// List one folder, then (with `sub`) those inside it. False means stop everything (a limit was reached).
     fn run(&mut self, dir: &Path, depth: usize) -> bool {
-        let Ok(entries) = std::fs::read_dir(dir) else { return true };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            // a folder that can't be read is left out, so the list is not the whole story
+            self.complete = false;
+            return true;
+        };
         let mut dirs: Vec<PathBuf> = Vec::new();
         let mut files: Vec<(PathBuf, std::fs::Metadata)> = Vec::new();
-        for e in entries.flatten() {
+        for e in entries {
+            let Ok(e) = e else {
+                self.complete = false;
+                continue;
+            };
             self.seen += 1;
             if self.seen > self.max_seen {
                 self.complete = false;
@@ -60,12 +68,16 @@ impl<'a> Walk<'a> {
                 continue;
             }
             // (a link to a folder is not followed, so a folder that holds itself can't loop)
-            let Ok(kind) = e.file_type() else { continue };
+            let Ok(kind) = e.file_type() else {
+                self.complete = false;
+                continue;
+            };
             if kind.is_dir() {
                 dirs.push(e.path());
             } else if kind.is_file() && wanted(&e.path(), self.extensions) {
-                if let Ok(meta) = e.metadata() {
-                    files.push((e.path(), meta));
+                match e.metadata() {
+                    Ok(meta) => files.push((e.path(), meta)),
+                    Err(_) => self.complete = false,
                 }
             }
         }
@@ -315,6 +327,26 @@ mod tests {
         w.max_files = 1;
         w.run(&root, 0);
         assert_eq!(w.out.len(), 1);
+        assert!(!w.complete);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_makes_the_list_incomplete() {
+        let root = std::env::temp_dir().join(format!("ci-list-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("top.cdxml"), "x").unwrap();
+        let exts = vec!["cdxml".to_string()];
+        let mut w = Walk::new(&exts, true);
+        w.run(&root, 0);
+        assert!(w.complete);
+        // (a folder that is missing, or is really a file, can't be listed either way)
+        let mut w = Walk::new(&exts, true);
+        assert!(w.run(&root.join("gone"), 1));
+        assert!(!w.complete);
+        let mut w = Walk::new(&exts, true);
+        assert!(w.run(&root.join("top.cdxml"), 1));
         assert!(!w.complete);
         std::fs::remove_dir_all(&root).unwrap();
     }

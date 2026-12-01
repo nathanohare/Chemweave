@@ -107,7 +107,8 @@ describe('F025, F026: Batch Convert', () => {
   });
   it('into a folder, never writes over a file already there', () => {
     expect(b).toContain('const taken = (name: string) => pathExists(inFolder(name));');
-    expect(b).toContain('const name = await freeBatchName(o.stem, format, used, taken);');
+    // (each file is named and written as it is made, so a big batch is never all in memory: review of 2026-11-30)
+    expect(b).toContain('const name = await freeBatchName(it.name, format, used, taken);');
     expect(b).toContain("await freeBatchName('converted', 'smi', used, taken)");
     expect(b).not.toContain('`${folder}/converted.smi`');
   });
@@ -158,8 +159,9 @@ describe('F306, F307: the 3-D Model\'s Place on Page', () => {
   it('takes back the rotation only while it is still the last change', () => {
     const place = b.slice(b.indexOf("doc.edit('3-D Rotation'"));
     expect(place).toContain('const placed = doc.topStep, history = deckNow()?.historyLength;');
-    const undo = place.indexOf('editor.undo()');
-    expect(place.slice(0, undo)).toContain('if (!here.left() && doc.topStep === placed && deckNow()?.historyLength === history) {');
+    // (through undo(), which takes a slide deck's own history along; and only when the rotation made a step of its own)
+    const undo = place.indexOf('undo();');
+    expect(place.slice(0, undo)).toContain('if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {');
   });
   it('compares what the structure is, not its wedges or places, so a placed view can be placed again', () => {
     // a key built the way compoundKey builds it, on a drawing made here

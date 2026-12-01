@@ -16,7 +16,7 @@ function workspace(objects: { Word: boolean; PowerPoint: boolean }): Workspace {
 }
 
 /** A presentation with a structure on its first slide (the note only looks at the atom count). */
-const deckTab = (): Tab => ({ mode: 'slides', deck: { slides: [0], docOf: () => ({ atoms: { size: 3 } }) } }) as unknown as Tab;
+const deckTab = (): Tab => ({ mode: 'slides', deck: { slides: [0], docOf: () => ({ atoms: { size: 3 } }), outOfView: (f: () => unknown) => f() } }) as unknown as Tab;
 const noteFor = (ws: Workspace, tab: Tab, name: string): string => (ws as unknown as { officeNoteFor(t: Tab, n: string): string }).officeNoteFor(tab, name);
 
 describe('the Word / PowerPoint save note', () => {

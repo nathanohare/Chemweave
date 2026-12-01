@@ -356,7 +356,8 @@ export class FeedbackDialog {
         a.addEventListener('click', () => this.host.openWebPage(r.url!));
         more.append(a, '. ');
       }
-      if (email.value.trim()) more.append(`Any reply goes to ${email.value.trim()}.`);
+      if (email.value.trim()) more.append(r.contact === false ? 'Your report was filed, but your email couldn’t be saved for a reply. ' : `Any reply goes to ${email.value.trim()}. `);
+      if (r.cut) more.append('The report was long and was shortened; the issue says where it was cut.');
       const row2 = document.createElement('p');
       row2.className = 'ask-buttons';
       const again = document.createElement('button');

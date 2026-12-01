@@ -69,7 +69,7 @@ fn keys_to_change(path: &std::path::Path) -> Result<HashMap<String, Saved>, Stri
             let mut aside = path.as_os_str().to_owned();
             aside.push(format!(".damaged-{secs}"));
             let aside = PathBuf::from(aside);
-            match std::fs::rename(path, &aside) {
+            match crate::folders::rename_retrying(path, &aside) {
                 Ok(()) => Err(format!("The saved keys file could not be read, so it was kept as {} and the keys are gone from the app. Enter them again.", aside.display())),
                 Err(e) => Err(format!("The saved keys file could not be read and could not be moved aside ({e}), so nothing was changed.")),
             }
@@ -160,6 +160,30 @@ fn local_address(base: &str) -> bool {
     parts.len() == 4 && parts[0] == "127" && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// The client for one request. A model on this computer is reached directly: a system proxy
+/// (HTTP_PROXY and the like) must never be handed what was meant to stay on this computer.
+/// (`proxy` is a stand-in for a system proxy in tests; the app passes none and takes the system's.)
+fn client_builder(base: &str, proxy: Option<reqwest::Proxy>) -> reqwest::ClientBuilder {
+    let mut builder = reqwest::Client::builder()
+        .user_agent(concat!("Chemweave/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(180))
+        // a redirect could carry the key's header to another address
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(p) = proxy {
+        builder = builder.proxy(p);
+    }
+    // (no_proxy drops every proxy set above it, the system's too)
+    if local_address(base) {
+        builder = builder.no_proxy();
+    }
+    builder
+}
+
+/// A key being saved needs a web address; one being cleared (empty) does not, so a key can be removed whatever the address box holds.
+fn address_fits_key(key: &str, base: &str) -> bool {
+    key.trim().is_empty() || web_address(base)
+}
+
 fn web_address(base: &str) -> bool {
     let b = base.to_ascii_lowercase();
     b.starts_with("https://") || b.starts_with("http://")
@@ -171,7 +195,7 @@ pub fn ai_key_set(app: tauri::AppHandle, provider: String, key: String, base: St
         return Err("Unknown AI service.".into());
     }
     let base = fixed_base(&provider).map(str::to_string).unwrap_or(base);
-    if !web_address(&base) {
+    if !address_fits_key(&key, &base) {
         return Err("The address must start with http:// or https://.".into());
     }
     let path = keys_file(&app)?;
@@ -234,11 +258,7 @@ pub async fn ai_request(
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Chemweave/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(180))
-        // a redirect could carry the key's header to another address
-        .redirect(reqwest::redirect::Policy::none())
+    let client = client_builder(&base, None)
         .build()
         .map_err(|e| format!("Could not get ready to reach the AI service: {e}"))?;
     let url = format!("{base}{path}");
@@ -349,6 +369,58 @@ mod local_tests {
         assert!(!local_address("http://localhost.evil.com/v1"));
         assert!(!local_address("http://user@evil.com/v1"));
         assert!(!local_address("http://127.0.0.1.evil.com/v1"));
+    }
+
+    #[test]
+    fn a_local_model_is_reached_without_the_system_proxy() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        // a listener that answers once and records that something reached it
+        fn serve() -> (u16, Arc<AtomicBool>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let hit = Arc::new(AtomicBool::new(false));
+            let seen = hit.clone();
+            std::thread::spawn(move || {
+                if let Ok((mut s, _)) = listener.accept() {
+                    seen.store(true, Ordering::SeqCst);
+                    let mut buf = [0u8; 1024];
+                    let _ = s.read(&mut buf);
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+                }
+            });
+            (port, hit)
+        }
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        }
+        let get = |base: &str, proxy_port: u16| {
+            let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{proxy_port}")).unwrap();
+            let builder = client_builder(base, Some(proxy)).timeout(Duration::from_secs(5));
+            let url = format!("{base}/v1/models");
+            let _ = tauri::async_runtime::block_on(async move { builder.build().unwrap().get(url).send().await });
+        };
+        // a model on this computer: straight to it, the proxy never sees the request
+        let (proxy_port, proxy_hit) = serve();
+        let (model_port, model_hit) = serve();
+        get(&format!("http://localhost:{model_port}"), proxy_port);
+        assert!(model_hit.load(Ordering::SeqCst), "the local model was reached directly");
+        assert!(!proxy_hit.load(Ordering::SeqCst), "a local request went through the proxy");
+        // the same proxy does carry a request to anywhere else (so the test would notice a proxy that was never in play)
+        let (proxy_port, proxy_hit) = serve();
+        get("http://models.example.invalid:1", proxy_port);
+        assert!(proxy_hit.load(Ordering::SeqCst), "the stand-in proxy takes requests to other addresses");
+    }
+
+    #[test]
+    fn a_key_can_be_cleared_with_an_empty_address() {
+        assert!(address_fits_key("", ""));
+        assert!(address_fits_key("  ", "not an address"));
+        assert!(address_fits_key("sk-1", "http://localhost:1234/v1"));
+        assert!(!address_fits_key("sk-1", ""));
+        assert!(!address_fits_key("sk-1", "ftp://example.invalid"));
     }
 
     #[test]
