@@ -17035,6 +17035,7 @@ stylePanel.onEquationColour = (ids, color) => {
   editor.changed();
 };
 stylePanel.applyLabel = (id, text) => editor.applyLabel(id, text);
+stylePanel.setCharge = (id, charge) => editor.setCharge(id, charge, false);
 stylePanel.tie = (ids) => tieCaptions(ids);
 stylePanel.bracketPartner = { state: () => editor.bracketPartnerState(), toggle: () => editor.toggleBracketPartner() };
 

@@ -660,7 +660,9 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
         if (chg) a.charge = chg;
         if (iso > 0) a.iso = iso;
         if (map > 0) a.map = map;
-        const rad = r.radical ?? r.spinMultiplicity;
+        // (CML's spinMultiplicity 1 is every ordinary atom's, not a singlet: only 2 and 3 are read from
+        // it, as the Chem4Word reader does; Marvin's radical="divalent1" is a singlet)
+        const rad = r.radical ?? (r.spinMultiplicity === '1' ? undefined : r.spinMultiplicity);
         if (rad) a.rad = rad === 'monovalent' || rad === '2' ? 2 : rad === 'divalent1' || rad === 'divalent' || rad === '1' ? 1 : rad === 'divalent3' || rad === '3' ? 3 : undefined;
         if (!a.rad) delete a.rad;
         // Marvin's enhanced stereo: mrvStereoGroup abs, and1, or2

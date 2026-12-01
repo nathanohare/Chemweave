@@ -5,7 +5,7 @@
 
 import type { Template } from '../chem/templates';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
-import { elementNumber, isMetal, lowestValence } from '../chem/elements';
+import { elementNumber, isMetal, metalBondRoom } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
 import { exitParam, type Rect } from '../geom';
 import { ACS_1996 } from '../style';
@@ -56,8 +56,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   }
   t.atoms.forEach(([, , el, charge, text], i) => {
     if (!toMetal[i]) return;
-    const low = text || metal[i] ? undefined : lowestValence(elementNumber(el) ?? 6, charge ?? 0);
-    order[i] += low === undefined ? toMetal[i] : Math.min(toMetal[i], Math.max(0, low - Math.ceil(order[i] - 1e-6)));
+    const room = text || metal[i] ? undefined : metalBondRoom(elementNumber(el) ?? 6, order[i], charge ?? 0);
+    order[i] += room === undefined ? toMetal[i] : Math.min(toMetal[i], room);
   });
 
   // Labels in bond-length units, relative to their atom.

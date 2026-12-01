@@ -16,8 +16,8 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { isMetal, isMetalLabel, lowestValence } from './chem/elements';
-import { NICKNAMES } from './chem/labels';
+import { AROMATIC_CHALCOGENS, isMetal, isMetalLabel, metalBondRoom } from './chem/elements';
+import { labelGraph, NICKNAMES } from './chem/labels';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
 
@@ -261,7 +261,18 @@ export interface ElectronCountSettings {
 export function isMetalAtom(a: Atom | undefined): boolean {
   if (!a || a.multi || a.attach) return false;
   // (abbreviations that start like a metal are groups: MOM, Allyl, Ind)
-  return a.label ? !NICKNAMES[a.label] && isMetalLabel(a.label) : isMetal(a.z);
+  return a.label ? !NICKNAMES[a.label] && metalLabel(a.label) : isMetal(a.z);
+}
+
+/**
+ * Does a label stand for a metal? A label read as a group is one when the atom it is bonded by is
+ * a metal (PdCl2, SnBu3, Ti(OiPr)3), not when its text only starts like one: PtBu2 is a P with two
+ * tert-butyls, MOMO a MOM ether's O. A label that can't be read so, or stands for any atom (M,
+ * MLn, [M], LnPd's L), goes by its first element written (isMetalLabel).
+ */
+function metalLabel(label: string): boolean {
+  const head = labelGraph(label, 1)?.atoms[0];
+  return head && !head.dummy && head.z > 0 ? isMetal(head.z) : isMetalLabel(label);
 }
 
 /** A multicentre point standing for several atoms at once (see Atom.multi), rather than an atom. */
@@ -2725,23 +2736,28 @@ export class Doc {
 
   /**
    * Bond orders plus any radical electrons: what an atom's hydrogens are worked out from. Bonds
-   * to metals count only as far as the atom's lowest valence has room for them, as the rest are
-   * its lone pairs given to the metal: PPh₃ on a metal stays P (not PH), a chloride bridging two
-   * metals stays Cl, and a methyl on one is still CH₃.
+   * to metals count only as far as the atom's next normal valence has room for them, as the rest
+   * are its lone pairs given to the metal: PPh₃ on a metal stays P (not PH), a chloride bridging
+   * two metals stays Cl, a methyl on one is still CH₃, and a phosphonate's P(=O)(OEt)₂ or a
+   * sulfonyl's SO₂R on one gains no H (its bond to the metal makes up P(V) or S(VI)).
    */
   valenceSum(atomId: number): number {
     const a = this.atoms.get(atomId);
     const rad = a ? radicalElectrons(a) : 0;
-    let own = 0, toMetal = 0;
+    let own = 0, toMetal = 0, aromatic = 0;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
       if (outsideValence(b)) continue;
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += b.order;
-      else own += b.order;
+      else { own += b.order; if (b.order === 1.5) aromatic++; }
     }
+    // an uncharged O, S, Se or Te between two aromatic bonds gives the ring a lone pair, so its
+    // aromatic bonds count as single bonds (thiophene's S, not SH); a charged one (a thiopyrylium
+    // S⁺) is one of the ring's double bonds, as for carbon
+    if (a && aromatic && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) own -= aromatic / 2;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
-      const low = lowestValence(a.z, a.charge);
-      if (low !== undefined) toMetal = Math.min(toMetal, Math.max(0, low - Math.ceil(own - 1e-6) - rad));
+      const room = metalBondRoom(a.z, own, a.charge, rad);
+      if (room !== undefined) toMetal = Math.min(toMetal, room);
     }
     return own + toMetal + rad;
   }

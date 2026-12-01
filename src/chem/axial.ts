@@ -14,8 +14,10 @@
 //
 // The ranking here uses CIP rules 1a (atomic number, with duplicate atoms for multiple bonds and
 // ring closures; aromatic rings with one averaged duplicate per atom, so a ring has no Kekulé
-// "side") and 2 (mass number). When those can't tell the two groups of an end apart, no label
-// is given.
+// "side") and 2 (mass number), exploring each group's hierarchical digraph sphere by sphere with
+// its branches in rank order (IUPAC 2013 P-92.1.4; the order the bonds are listed in never
+// matters). When those can't tell the two groups of an end apart, no label is given. Rules 3 to 5
+// (double-bond geometry and stereo descriptors inside the groups) are not applied.
 
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 
@@ -135,26 +137,59 @@ function children(m: Mol, n: Node): Node[] {
 
 const keyOf = (n: Node | undefined, rule: 1 | 2) => (n ? (rule === 1 ? n.z : n.mass) : 0);
 
-/** Which of two groups ranks higher: > 0 for a, < 0 for b, 0 when these rules can't tell. */
-function compareRule(m: Mol, a: Node, b: Node, rule: 1 | 2): number {
-  let la = [a], lb = [b];
+/**
+ * What one ranking keeps while it works: each atom's branches put in order, comparisons already
+ * made, and how many atoms it has looked at (past `MAX_WORK` the groups count as the same).
+ */
+interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number }
+const MAX_WORK = 200000;
+/** A node's place in the digraph (the path to it); a duplicate atom or hydrogen has no branches of its own, so needs none. */
+const placeOf = (n: Node) => (n.dup || n.atom < 0 ? '' : n.path.join(','));
+
+/**
+ * A node's branches, highest-ranked first, by the rules up to `rule`. Branches whose atoms tie are
+ * put in order by what lies beyond them (IUPAC 2013 P-92.1.4: a hierarchical digraph is explored
+ * from the higher-ranked branch first, and a branch's rank comes from its whole sub-graph), never
+ * by the order of the bonds in the file.
+ */
+function orderedChildren(m: Mol, n: Node, rule: 1 | 2, r: Ranking): Node[] {
+  const at = placeOf(n), key = `${rule}|${at}`;
+  const kept = at ? r.ordered.get(key) : undefined;
+  if (kept) return kept;
+  const ch = children(m, n);
+  r.work += ch.length;
+  ch.sort((p, q) => q.z - p.z || q.mass - p.mass || compareBranch(m, q, p, 1, r) || (rule === 2 ? compareBranch(m, q, p, 2, r) : 0));
+  if (at) r.ordered.set(key, ch);
+  return ch;
+}
+
+/**
+ * Which of two branches ranks higher by one rule (1: atomic number, 2: mass number): > 0 for a,
+ * < 0 for b, 0 when the rule can't tell. Sphere by sphere (P-92.1.4), comparing the sets of
+ * atoms in the order the branches rank, each set from the higher-ranked atom first.
+ */
+function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): number {
   if (keyOf(a, rule) !== keyOf(b, rule)) return keyOf(a, rule) - keyOf(b, rule);
-  for (let sphere = 0; sphere < 60; sphere++) {
-    const sort = (ns: Node[]) => ns.sort((p, q) => q.z - p.z || q.mass - p.mass);
-    const ca = la.map((n) => sort(children(m, n))), cb = lb.map((n) => sort(children(m, n)));
-    for (let i = 0; i < Math.max(ca.length, cb.length); i++) {
+  const pa = placeOf(a), pb = placeOf(b);
+  if (!pa && !pb) return 0;
+  const memo = `${rule}|${pa}|${pb}`;
+  const kept = r.compared.get(memo);
+  if (kept !== undefined) return kept;
+  let la = [a], lb = [b], out = 0;
+  for (let sphere = 0; sphere < 60 && !out; sphere++) {
+    const ca = la.map((n) => orderedChildren(m, n, rule, r)), cb = lb.map((n) => orderedChildren(m, n, rule, r));
+    for (let i = 0; i < Math.max(ca.length, cb.length) && !out; i++) {
       const sa = ca[i] ?? [], sb = cb[i] ?? [];
-      for (let j = 0; j < Math.max(sa.length, sb.length); j++) {
-        const d = keyOf(sa[j], rule) - keyOf(sb[j], rule);
-        if (d) return d;
-      }
+      for (let j = 0; j < Math.max(sa.length, sb.length) && !out; j++) out = keyOf(sa[j], rule) - keyOf(sb[j], rule);
     }
     la = ca.flat();
     lb = cb.flat();
-    if (!la.length && !lb.length) return 0;
-    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE) return 0;
+    if (!la.length && !lb.length) break;
+    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE || r.work > MAX_WORK) break;
   }
-  return 0;
+  r.compared.set(memo, out);
+  r.compared.set(`${rule}|${pb}|${pa}`, -out);
+  return out;
 }
 
 /**
@@ -166,7 +201,8 @@ export function rankPair(m: Mol, root: number, s1: number, s2: number): number {
     ? { z: 1, mass: 0, atom: -1, from: root, path: [root], dup: true }
     : { z: m.atoms[s].z, mass: m.atoms[s].iso, atom: s, from: root, path: [root, s], dup: false });
   // a double bond from the root to the group: its duplicate sits on the root, not in the group
-  return compareRule(m, node(s1), node(s2), 1) || compareRule(m, node(s1), node(s2), 2);
+  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0 };
+  return compareBranch(m, node(s1), node(s2), 1, r) || compareBranch(m, node(s1), node(s2), 2, r);
 }
 
 // ------------------------------------------------------------------ geometry

@@ -3981,10 +3981,11 @@ export class Editor {
   /**
    * Give an atom a charge (the + and − keys), inside an edit. A charge of one is shown in a
    * circle when circled charges are chosen (Edit > Settings) or the atom's charge is already
-   * circled; otherwise, and for larger charges, as a plain sign by the atom.
+   * circled; otherwise, and for larger charges, as a plain sign by the atom. `circled` false
+   * (the Style panel's Charge box) circles only a charge that is circled already.
    */
-  setCharge(id: number, charge: number): void {
-    applyCharge(this.doc, id, charge, this.options.circledCharges, (a, size) => this.openSpot(a, size).at);
+  setCharge(id: number, charge: number, circled = this.options.circledCharges): void {
+    applyCharge(this.doc, id, charge, circled, (a, size) => this.openSpot(a, size).at);
   }
 
   /**

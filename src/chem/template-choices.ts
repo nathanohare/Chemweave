@@ -59,7 +59,7 @@ function landing(doc: Doc, t: Template, c: ChoiceLike): (number | null)[] {
 export function drawnSignature(t: Template, pl: Placement): string {
   const pts = templatePoints(t, pl);
   const tol = Math.max(1e-6, pl.scale * 0.05);
-  return pts.map((p, i) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''}`).sort().join(' ');
+  return pts.map((p, i) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''}`).sort().join(' ');
 }
 
 /**

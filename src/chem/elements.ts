@@ -149,10 +149,11 @@ export const GROUP_LIKE: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np', 'Am', 
 
 /**
  * Does label text stand for a metal (with or without its ligands): Pd, PdCl2, Pd(PPh3)4, LnPd,
- * [M], M, MLn? The first element written decides, after any L or Ln before it.
+ * [M], M, MLn? The first element written decides, after any L or Ln before it; letters that run
+ * on past a symbol make a word, not that element (Ala, Alloc are not aluminum).
  */
 export function isMetalLabel(label: string): boolean {
-  const m = /^\[?(?:\(?L\)?[n\d]*)?\]?\s*\[?([A-Z][a-z]?)/.exec(label.trim());
+  const m = /^\[?(?:\(?L\)?[n\d]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/.exec(label.trim());
   const sym = m?.[1];
   if (!sym) return false;
   if (sym === 'M') return true;
@@ -165,6 +166,20 @@ export function isMetalLabel(label: string): boolean {
 export function lowestValence(z: number, charge = 0): number | undefined {
   return VALENCES[z] ? implicitHydrogens(z, 0, charge) : undefined;
 }
+
+/**
+ * How much of an atom's bonding to metals counts toward its valence: what is left up to its next
+ * normal valence after its other bonds (`own`) and radical electrons; the rest of the metal bonds
+ * are lone pairs it gives. PPh₃ (own 3) has none left, so stays P; a phosphonate's P(=O)(OEt)₂
+ * (own 4) has one up to P(V), as does a sulfonyl's S(=O)₂R (own 5) up to S(VI), so neither
+ * gains a hydrogen. Undefined for elements without normal valences.
+ */
+export function metalBondRoom(z: number, own: number, charge = 0, radical = 0): number | undefined {
+  return VALENCES[z] ? implicitHydrogens(z, own, charge, radical) : undefined;
+}
+
+/** O, S, Se and Te: in an aromatic ring with no charge they give the ring a lone pair (furan, thiophene), so take no hydrogen. */
+export const AROMATIC_CHALCOGENS: ReadonlySet<number> = new Set([8, 16, 34, 52]);
 
 /**
  * Which atom of a group takes a negative charge given to the whole group (a label's charge, kept
