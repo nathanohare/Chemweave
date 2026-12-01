@@ -31,6 +31,11 @@ export interface SheetObject {
   shape?: ShapeKind;
   /** Pictures: a data: URL (PNG, JPEG, GIF or BMP). */
   src?: string;
+  /**
+   * Pictures: how much is cut off each side, as fractions of the whole picture (Excel's Picture
+   * Format > Crop, a:srcRect); the rest is stretched over the object's box.
+   */
+  crop?: { l: number; t: number; r: number; b: number };
   name?: string;
   /** Alt text. */
   descr?: string;
@@ -61,6 +66,19 @@ export function objectLook(o: SheetObject): { fill: string; line: string; lineW:
   if (o.kind === 'text') return { fill: o.fill ?? '#ffffff', line: o.line ?? '#000000', lineW: o.lineW ?? 0.75, color: o.color ?? '#000000' };
   if (o.kind === 'picture') return { fill: o.fill ?? 'none', line: o.line ?? 'none', lineW: o.lineW ?? 0.75, color: o.color ?? '#000000' };
   return { fill: lineish ? 'none' : o.fill ?? '#4472c4', line: o.line ?? (lineish ? '#4472c4' : '#2f528f'), lineW: o.lineW ?? (lineish ? 1.5 : 1), color: o.color ?? '#ffffff' };
+}
+
+/**
+ * A picture's crop when it cuts anything off and leaves something to show (each side from 0, and
+ * less than the whole picture across and down); null otherwise.
+ */
+export function pictureCrop(o: SheetObject): { l: number; t: number; r: number; b: number } | null {
+  const c = o.kind === 'picture' ? o.crop : undefined;
+  if (!c) return null;
+  const f = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0);
+  const k = { l: f(c.l), t: f(c.t), r: f(c.r), b: f(c.b) };
+  if (!(k.l || k.t || k.r || k.b) || k.l + k.r >= 0.99 || k.t + k.b >= 0.99) return null;
+  return k;
 }
 
 export function isLine(o: SheetObject): boolean {
@@ -130,7 +148,15 @@ export function objectSvg(o: SheetObject): string {
   // (a file's colors only when they are colors, so none ends the attribute)
   const fill = safeColor(look.fill) ?? 'none', line = safeColor(look.line) ?? 'none';
   const lw = (Number(look.lineW) * 4) / 3;
-  if (o.kind === 'picture' && o.src) parts.push(`<image href="${esc(o.src)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`);
+  if (o.kind === 'picture' && o.src) {
+    const c = pictureCrop(o);
+    if (!c) parts.push(`<image href="${esc(o.src)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`);
+    else {
+      // the whole picture drawn larger and moved, so only the part kept shows in the box
+      const W = o.w / (1 - c.l - c.r), H = o.h / (1 - c.t - c.b);
+      parts.push(`<svg x="0" y="0" width="${o.w}" height="${o.h}" overflow="hidden"><image href="${esc(o.src)}" x="${n(-c.l * W)}" y="${n(-c.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none"/></svg>`);
+    }
+  }
   const shape = o.kind === 'picture' ? 'rect' : o.shape ?? 'rect';
   if (o.kind !== 'picture' || look.line !== 'none') {
     const d = shapePath(shape, o.w, o.h, o.flipV);

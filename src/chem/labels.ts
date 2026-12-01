@@ -822,6 +822,11 @@ export interface MiniAtom {
   hCount?: number;
   /** Mass number (2 for D, 3 for T); 0 or undefined = natural. */
   iso?: number;
+  /**
+   * For a dummy atom read from a label: the group it stands for (R1 of OR1, R of CO2R and of each
+   * R of NR2, Ar of OAr), so the same group is the same however the label is written.
+   */
+  generic?: string;
 }
 export interface MiniBond { a: number; b: number; order: number }
 export interface MiniGraph { atoms: MiniAtom[]; bonds: MiniBond[] }
@@ -949,7 +954,13 @@ export function kekulize(g: MiniGraph): MiniBond[] {
 const nickCache = new Map<string, MiniGraph>();
 function nickGraph(name: string): MiniGraph {
   let g = nickCache.get(name);
-  if (!g) { g = parseSmiles(NICKNAMES[name]); nickCache.set(name, g); }
+  if (!g) {
+    g = parseSmiles(NICKNAMES[name]);
+    // (its undefined group is the one it names: the R of CO2R, Ar, Het)
+    const generic = /R\d*'*$/.exec(name)?.[0] ?? name;
+    for (const a of g.atoms) if (a.dummy) a.generic = generic;
+    nickCache.set(name, g);
+  }
   return g;
 }
 
@@ -1129,6 +1140,8 @@ class LabelBuilder {
       }
       run = [];
       let n = Math.max(1, t.count);
+      // (the group a generic token stands for: R1 of OR1, R of NR2)
+      let name = t.text;
       const prev = items[k - 1], next = items[k + 1];
       const oxoNext = !!next && 'tok' in next && next.tok.kind === 'el' && next.tok.text === 'O';
       // (the same halogen twice in a row, as in OFF, is written F2 in a formula, so it is no label)
@@ -1136,6 +1149,7 @@ class LabelBuilder {
       if (t.kind === 'generic' && /^R\d$/.test(t.text) && !t.rNum && prev && 'tok' in prev && prev.tok.kind === 'el') {
         // NR2, SiR3: R groups counted, not the R2 of a numbered set (OR², CO₂R², SO₂R³; see rNumberDigits)
         n = Number(t.text[1]);
+        name = 'R';
       }
       if (t.kind === 'nick' || t.kind === 'generic') {
         // NMe3+, PPh3+, OTf−: the charge after groups on an atom belongs to that atom
@@ -1143,7 +1157,7 @@ class LabelBuilder {
         const toAtom = !!t.charge && on >= 0 && !this.heads.has(on) && !this.g.atoms[on].dummy && !this.body.has(on);
         let head = -1;
         for (let r = 0; r < n; r++) {
-          head = t.kind === 'nick' ? this.addSub(nickGraph(t.text)) : this.add(0, { dummy: true });
+          head = t.kind === 'nick' ? this.addSub(nickGraph(t.text)) : this.add(0, { dummy: true, generic: name });
           if (t.kind === 'generic') this.heads.add(head);
           // abbreviations end a branch, so what follows bonds to the same atom (NMeBn, PPh2Cl)
           if (this.backbone >= 0) this.bond(this.backbone, head);
