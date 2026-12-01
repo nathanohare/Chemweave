@@ -54,12 +54,12 @@ describe('F217: bracketed locants in names are not citations', () => {
 describe('superscripts that are orbitals, powers and hapticities are not citations', () => {
   const refs = new Map([['2', ['r-2']], ['3', ['r-3']], ['4', ['r-4']], ['5', ['r-5']]]);
   it('keeps sp^{3}, Csp^{3}, 10^{4}, eta^{5}, kappa^{2}, Delta^{4} and t_{2g}^{4} as they are', () => {
-    for (const t of ['C(sp^{3})–H activation', 'a Csp^{3}–H bond', 'sp^{2} carbon', 'k = 2.0 × 10^{4} M^{-1}', 'about 10^{5} times', '(η^{5}-C5H5)', 'κ^{2}-N,O', 'a Δ^{4} alkene', 'a t_{2g}^{4} ion']) expect(linkCitations(t, refs)).toBe(t);
+    for (const t of ['C(sp^{3})–H activation', 'a Csp^{3}–H bond', 'sp^{2} carbon', 'k = 2.0 × 10^{4} M^{-1}', 'about 10^{5} times', '~10^{4} fold', '>10^{3} cycles', '≈10^{3} cycles', '=10^{3}', '±10^{2}', 'per 10/10^{3}', 'ca.10^{3} times', '(η^{5}-C5H5)', 'κ^{2}-N,O', 'a Δ^{4} alkene', 'a t_{2g}^{4} ion']) expect(linkCitations(t, refs)).toBe(t);
   });
   it('still links a superscript citation after a word, a closing bracket or a number', () => {
     expect(linkCitations('as reported^{3}.', refs)).toBe('as reported@cite{r-3}.');
     expect(linkCitations('the method (ref)^{2}.', refs)).toBe('the method (ref)@cite{r-2}.');
-    for (const [t, want] of [['compound 12^{4}.', 'compound 12@cite{r-4}.'], ['in CDCl3^{3}.', 'in CDCl3@cite{r-3}.'], ['in DMSO-d6^{3}.', 'in DMSO-d6@cite{r-3}.'],
+    for (const [t, want] of [['compound 12^{4}.', 'compound 12@cite{r-4}.'], ['compound 12^{3}.', 'compound 12@cite{r-3}.'], ['in 2019^{4}.', 'in 2019@cite{r-4}.'], ['in 2010^{3}.', 'in 2010@cite{r-3}.'], ['in CDCl3^{3}.', 'in CDCl3@cite{r-3}.'], ['in DMSO-d6^{3}.', 'in DMSO-d6@cite{r-3}.'],
       ['in 2019^{3}.', 'in 2019@cite{r-3}.'], ['to grasp^{3}.', 'to grasp@cite{r-3}.']]) expect(linkCitations(t, refs), t).toBe(want);
   });
 });

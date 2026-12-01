@@ -304,12 +304,12 @@ const NOT_BEFORE = rx('(?:(?:[A-Za-z]|[a-zµμ]?m|[kM]?Hz|[kmµμ]?[gL]|[mµμ]?
 
 /**
  * Is the text before a superscript number one after which it is no citation, whatever comes before
- * that: a power of ten (10⁴, 2.0 × 10⁴), an orbital (sp³ in C(sp³)–H and Csp³, but not "grasp"), a
+ * that: a power of ten (10⁴, 2.0 × 10⁴, ~10⁴, ca.10³, not 2010), an orbital (sp³ in C(sp³)–H and Csp³, but not "grasp"), a
  * Greek letter (η⁵, κ², μ³, Δ⁹) or a subscript (t₂g⁶ written t_{2g}^{6}). A number otherwise
  * (compound 12, 2019, CDCl3, DMSO-d6) can be followed by a citation.
  */
 const notAfter = (before: string): boolean =>
-  /(?:^|[\s×x·*(])10$/.test(before) || (/sp$/.test(before) && !/[a-z]sp$/.test(before))
+  /(?:^|[^A-Za-z0-9])10$/.test(before) || (/sp$/.test(before) && !/[a-z]sp$/.test(before))
   || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || /_\{[^{}]*\}$/.test(before);
 
 /** Words after a bracketed pair that make it a reaction's order ("[3,3] sigmatropic", "[1,2] shift", "[2,3] Wittig"), not a citation. */

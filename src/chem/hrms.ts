@@ -72,14 +72,15 @@ export function parseAdduct(text: string): Adduct {
   // (a raised number at the start is the number of M, ²M+H; one before an element is its mass
   // number, as in [M+⁷Li]+, written [7Li]; the rest is raised only after the closing bracket, or at
   // the end without one, where it is the charge, never a count)
-  let t = text.replace(/\s+/g, '').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
+  // (a radical's mark at the end, M+•, M+H+•, is left off first)
+  let t = text.replace(/\s+/g, '').replace(/[·•.]+$/, '').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
   const close = t.lastIndexOf(']') + 1;
   let tail = close ? t.slice(close) : /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*$/.exec(t)![0];
   let head = t.slice(0, t.length - tail.length).replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([A-Z][a-z]?)/g, (all, d: string, sym: string) => {
     if (isotopeMassOf(sym, Number(plain(d))) === null) throw new Error(`In “${text}”, ${all} is not an isotope Chemweave knows. A raised number before an element is its mass number, as in ⁷Li.`);
     return `[${plain(d)}${sym}]`;
   });
-  if (!close && tail && !head.startsWith('[')) head = `[${head}]`;
+  if (!close && /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(tail) && !head.startsWith('[')) head = `[${head}]`;
   tail = plain(tail).replace(/[·•.]/g, '');
   t = head + tail;
   const s = t.replace(/[−–]/g, '-');

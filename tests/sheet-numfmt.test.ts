@@ -124,6 +124,10 @@ describe('HRMS m/z', () => {
     // (a raised number before M is the number of M; a radical mark before the charge is read)
     expect(parseAdduct('²M+H')).toMatchObject({ n: 2, z: 1, label: '[2M+H]+' });
     expect(parseAdduct('[M]•⁺')).toMatchObject({ n: 1, z: 1, parts: [] });
+    // (a radical cation written M+• with a plain sign, as before)
+    for (const t of ['M+•', 'M+.', 'M+·', '[M]+•']) expect(parseAdduct(t), t).toMatchObject({ n: 1, z: 1, parts: [] });
+    expect(parseAdduct('M-•')).toMatchObject({ z: -1, parts: [] });
+    expect(parseAdduct('M+H+•')).toMatchObject({ z: 1, label: '[M+H]+' });
     // (a raised number after an element without brackets is the charge, never its count)
     expect(parseAdduct('M+H²⁺')).toMatchObject({ z: 2, label: '[M+H]2+' });
   });

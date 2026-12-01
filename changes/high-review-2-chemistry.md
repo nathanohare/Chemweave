@@ -8,3 +8,4 @@ Fixed: SI Project: importing HRMS with only a sodium, potassium or lithium ion f
 Fixed: SI Project: importing an adduct written without brackets and with a plain charge, such as M−H+, keeps the charge as written ([M−H]+), not the opposite.
 Fixed: Analysis: an adduct with a raised mass number, such as [M+⁷Li]+, is weighed with that isotope instead of being read as seven lithium atoms.
 Fixed: SI Project: importing text with superscripts such as sp³, 10⁴, η⁵ or t₂g⁶ no longer turns them into citations of the reference with that number.
+Fixed: Analysis: electron counting never gives an automatic oxidation state above the metal's group number (fewer than no d electrons); a drawing that would is shown at the group number with a note.

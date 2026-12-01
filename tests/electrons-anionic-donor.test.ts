@@ -432,3 +432,69 @@ describe('oxo anions, and charges away from the metal', () => {
     });
   }
 });
+
+describe('positive donors on plain bonds, radicals, and the oxidation state cap', () => {
+  it('[Co(NH3)5(NO2)]2+ with the nitro N+ on a plain bond is Co(III), d6, 18 electrons', () => {
+    // pentaamminenitrocobalt(III): Co(III), d⁶, 18 electrons (Miessler, Fischer and Tarr, Inorganic
+    // Chemistry, 5th ed., sections 9.1 and 13.3: NH₃ an L ligand, nitrite an X ligand)
+    const doc = new Doc();
+    const co = doc.edit('co', () => {
+      const co = doc.addAtom(0, 0, 27, { charge: 2 });
+      for (let i = 0; i < 5; i++) {
+        const ang = (i / 6) * 2 * Math.PI;
+        doc.addBond(doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 7, { label: 'NH3' }).id, co.id, 1, 'dative');
+      }
+      const n = doc.addAtom(0, -20, 7, { charge: 1 });
+      doc.addBond(co.id, n.id, 1);
+      doc.addBond(n.id, doc.addAtom(-10, -35, 8).id, 2);
+      doc.addBond(n.id, doc.addAtom(10, -35, 8, { charge: -1 }).id, 1);
+      return co.id;
+    });
+    const c = countElectrons(doc, co)[0];
+    expect([c.l, c.x, c.charge, c.oxidation, c.dn, c.electrons]).toEqual([5, 1, 2, 3, 6, 18]);
+  });
+
+  it('[Pt(NH3)4]2+ drawn with formal charges, Pt2- with four H3N+ on plain bonds, is Pt(II), d8, 16 electrons', () => {
+    // [Pt(NH₃)₄]²⁺: Pt(II), d⁸, 16 electrons (Miessler, Fischer and Tarr, 5th ed., sections 10.6 and 13.3)
+    const doc = new Doc();
+    const pt = doc.edit('pt', () => {
+      const pt = doc.addAtom(0, 0, 78, { charge: -2 });
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * 2 * Math.PI;
+        doc.addBond(pt.id, doc.addAtom(20 * Math.cos(ang), 20 * Math.sin(ang), 7, { charge: 1 }).id, 1);
+      }
+      return pt.id;
+    });
+    const c = countElectrons(doc, pt)[0];
+    expect([c.charge, c.oxidation, c.dn, c.electrons]).toEqual([2, 2, 8, 16]);
+  });
+
+  it('a radical O on a metal (Cl3Ti-O•) is not read as an oxide', () => {
+    // TiCl₃(O•): the O keeps its odd electron, one X like the Cl, so Ti(IV), d⁰, not Ti(V), d⁻¹
+    // (titanium has four valence electrons, group 4: Ti(IV) is its highest state, Greenwood and
+    // Earnshaw, Chemistry of the Elements, 2nd ed., section 21.3)
+    const doc = new Doc();
+    const ti = doc.edit('ti', () => {
+      const ti = doc.addAtom(0, 0, 22);
+      for (let i = 0; i < 3; i++) doc.addBond(ti.id, doc.addAtom(20 * Math.cos(i * 2), 20 * Math.sin(i * 2), 17).id, 1);
+      doc.addBond(ti.id, doc.addAtom(0, -20, 8, { radical: 'doublet' }).id, 1);
+      return ti.id;
+    });
+    const c = countElectrons(doc, ti)[0];
+    expect([c.x, c.oxidation, c.dn]).toEqual([4, 4, 0]);
+  });
+
+  it('never gives an oxidation state above the group number, and says why', () => {
+    // a drawing that reads as more X than the metal has electrons (Sc, group 3, with four bare O-
+    // and a 3+ charge) is shown at the group number, +3 (no fewer than no d electrons)
+    const doc = new Doc();
+    const sc = doc.edit('sc', () => {
+      const sc = doc.addAtom(0, 0, 21, { charge: 3 });
+      for (let i = 0; i < 4; i++) doc.addBond(sc.id, doc.addAtom(20 * Math.cos(i * 1.5), 20 * Math.sin(i * 1.5), 8, { charge: -1 }).id, 1);
+      return sc.id;
+    });
+    const c = countElectrons(doc, sc)[0];
+    expect([c.oxidation, c.autoOxidation, c.dn]).toEqual([3, 3, 0]);
+    expect(c.notes.join(' ')).toMatch(/more than the metal's 3 electrons/);
+  });
+});
