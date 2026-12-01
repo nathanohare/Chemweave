@@ -1264,9 +1264,30 @@ export class Sheet {
     this.assign('merges', list);
   }
 
-  /** Merge a block into one cell (keeping the top-left cell's content, as Excel does). Blocks it overlaps are unmerged first. */
+  /**
+   * Merge a block into one cell; blocks it overlaps are unmerged first. The top-left cell keeps its
+   * value; when it is empty, the first value in the block (by rows, then columns) moves there, so a
+   * lone value is never lost. The other cells are emptied but keep their formats.
+   */
   merge(r: Range): void {
     if (r.r1 === r.r2 && r.c1 === r.c2) return;
+    // (a lone apostrophe is an empty cell typed as text: nothing to keep)
+    const held = (k: number) => { const c = this.cells.get(k); return !!((c?.input && c.input !== "'") || c?.structure); };
+    if (!held(keyOf(r.r1, r.c1))) {
+      const first = this.keysIn(r).filter(held).sort((a, b) => rowOf(a) - rowOf(b) || colOf(a) - colOf(b))[0];
+      if (first !== undefined) {
+        // moved as Cut and Paste does (formulas that read it follow), in the top-left cell's own
+        // format, with the value's number format when that one has none (a date stays a date); the
+        // cell it came from keeps its own format
+        const home = this.cells.get(keyOf(r.r1, r.c1))?.style;
+        const own = this.cells.get(first)!.style;
+        const style = own?.numFmt && !home?.numFmt ? { ...home, numFmt: own.numFmt } : home;
+        this.move({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, { row: r.r1, col: r.c1 });
+        const c = this.cells.get(keyOf(r.r1, r.c1));
+        if (c) this.setCell(r.r1, r.c1, { ...c, style });
+        if (own) this.setCell(rowOf(first), colOf(first), { ...this.cells.get(first), style: own });
+      }
+    }
     for (const k of this.keysIn(r)) {
       if (rowOf(k) === r.r1 && colOf(k) === r.c1) continue;
       const c = this.cells.get(k)!;

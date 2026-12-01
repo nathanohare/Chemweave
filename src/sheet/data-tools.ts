@@ -744,17 +744,7 @@ export function splitText(text: string, o: SplitOptions): string[] {
  */
 export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): number {
   let widest = 0;
-  const end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
-  const lines: { r: number; parts: string[] }[] = [];
-  for (let r = R.r1; r <= end; r++) {
-    const cell = s.cell(r, R.c1);
-    if (cell?.structure || cell?.input?.startsWith('=')) continue;
-    const v = s.values.get(keyOf(r, R.c1));
-    if (v === undefined || v === null || v === '') continue;
-    const text = typeof v === 'string' ? v : s.shownText(r, R.c1);
-    lines.push({ r, parts: splitText(text, o) });
-  }
-  for (const { r, parts } of lines) {
+  for (const { r, parts } of splitLines(s, R, o)) {
     let col = dest.col;
     parts.forEach((p, i) => {
       const f = o.formats?.[i] ?? 'general';
@@ -769,6 +759,40 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
     widest = Math.max(widest, col - dest.col);
   }
   return widest;
+}
+
+/** The cells of a Text to Columns that are split, and their pieces (formulas and structures stay as they are). */
+function splitLines(s: Sheet, R: Range, o: SplitOptions): { r: number; parts: string[] }[] {
+  const end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
+  const lines: { r: number; parts: string[] }[] = [];
+  for (let r = R.r1; r <= end; r++) {
+    const cell = s.cell(r, R.c1);
+    if (cell?.structure || cell?.input?.startsWith('=')) continue;
+    const v = s.values.get(keyOf(r, R.c1));
+    if (v === undefined || v === null || v === '') continue;
+    const text = typeof v === 'string' ? v : s.shownText(r, R.c1);
+    lines.push({ r, parts: splitText(text, o) });
+  }
+  return lines;
+}
+
+/**
+ * How many cells a Text to Columns would write over that hold something (a value, a formula or a
+ * structure), other than the cells being split: Excel asks before replacing them.
+ */
+export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): number {
+  let n = 0;
+  for (const { r, parts } of splitLines(s, R, o)) {
+    const row = dest.row + (r - R.r1);
+    let col = dest.col;
+    parts.forEach((_, i) => {
+      if ((o.formats?.[i] ?? 'general') === 'skip') return;
+      const c = s.cell(row, col);
+      if (!(row === r && col === R.c1) && (c?.input || c?.structure)) n++;
+      col++;
+    });
+  }
+  return n;
 }
 
 // ---------------------------------------------------------------- Remove Duplicates

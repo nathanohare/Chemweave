@@ -303,7 +303,8 @@ export class SheetValidation {
       if (k === 'list' && !v1.value.split(',').some((x) => x.trim())) return fail('Give the list: items separated by commas, or a reference like =$H$2:$H$20.');
       if (k === 'list' && !v1.value.trim().startsWith('=') && v1.value.length > 255) return fail('Excel takes a typed list of up to 255 characters: put longer lists in cells and give their reference.');
       if (k === 'custom' && !v1.value.trim()) return fail('Give a formula that is TRUE for the values to allow.');
-      if (k === 'custom' || v1.value.trim().startsWith('=') || v2.value.trim().startsWith('=')) {
+      // ("Any value" keeps no limits: a formula left in its hidden boxes is not checked)
+      if (k !== 'any' && (k === 'custom' || v1.value.trim().startsWith('=') || v2.value.trim().startsWith('='))) {
         for (const t of [v1.value, two ? v2.value : '']) {
           const f = t.trim();
           if (!f || (!f.startsWith('=') && k !== 'custom')) continue;
@@ -328,7 +329,7 @@ export class SheetValidation {
       };
       // "any value" with no message is no rule at all
       const keep = k !== 'any' || !!next.prompt || !!next.promptTitle;
-      this.apply(ranges, keep ? next : null, rule ? 'Change data validation' : 'Data validation');
+      this.apply(ranges, keep ? next : null, rule ? 'Change data validation' : 'Data validation', rule?.id);
       finish();
     });
     document.body.append(d);
@@ -336,10 +337,15 @@ export class SheetValidation {
     kind.focus();
   }
 
-  /** Put a rule on some cells (null: take the rules off them), taking those cells out of other rules. */
-  private apply(ranges: Range[], rule: Omit<Validation, 'id' | 'ranges'> | null, label: string): void {
+  /**
+   * Put a rule on some cells (null: take the rules off them), taking those cells out of other
+   * rules. `replaces`: the rule being changed, which goes from all its old cells (its "Applies to"
+   * may now name fewer).
+   */
+  private apply(ranges: Range[], rule: Omit<Validation, 'id' | 'ranges'> | null, label: string, replaces?: number): void {
     this.host.edit(label, (s) => {
       const list = s.validations
+        .filter((x) => replaces === undefined || x.id !== replaces)
         .map((x) => ({ ...x, ranges: ranges.reduce((acc, cut) => acc.flatMap((rr) => subtract(rr, cut)), x.ranges) }))
         .filter((x) => x.ranges.length);
       if (rule) list.push(newValidation(ranges, rule));
