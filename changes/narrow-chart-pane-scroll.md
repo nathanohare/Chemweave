@@ -1,0 +1,1 @@
+Fixed: In a narrow window with Split Screen open, the Chart Data pane keeps the larger share of the space under the page and scrolls, so its settings stay reachable; the Slide Master panel also shares the space with Split Screen.

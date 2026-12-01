@@ -9,13 +9,16 @@ import { readCdxml } from '../io/cdxml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
-import { splitSmilesList } from '../io/batch-convert';
+import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
-import { recordPicture, pictureSvg, pictureEmf } from '../render/picture';
+import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
 import { writePdf } from '../io/pdf';
-import { parseReply, cleanName } from '../chem/names';
+import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
+import { cxSmiles } from '../chem/reaction-io';
 import { picturePng, type PngOptions } from './png';
-import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask } from './engine';
+import { cliMeasure } from './png-fonts';
+import { basename } from 'node:path';
+import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -28,6 +31,10 @@ export interface Drawing {
   record?: boolean;
   /** An SD record's data fields ("> <CAS>" and their values), written back into SD files as read. */
   fields?: string;
+  /** Its place among the records of its file, counting from 0, whether or not the records before it could be read. */
+  index?: number;
+  /** Several structures drawn together (drawingOfMany): each one's own record, for the formats that keep one record each (SD, SMILES). */
+  each?: Drawing[];
 }
 
 export type OutFormat = 'cdxml' | 'cdx' | 'mol' | 'sdf' | 'rxn' | 'mrv' | 'cml' | 'ket' | 'smi' | 'svg' | 'png' | 'emf' | 'pdf';
@@ -53,7 +60,8 @@ export const OUT_FORMATS: { format: OutFormat; about: string }[] = [
 export const IN_EXTENSIONS = ['cdxml', 'cdx', 'mol', 'mdl', 'sdf', 'sd', 'smi', 'smiles', 'rxn', 'mrv', 'ket', 'cml', 'json'];
 
 const extensionOf = (file: string) => /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
-const stemOf = (file: string) => (file.split(/[\\/]/).pop() ?? file).replace(/\.[^.]+$/, '');
+// (node's basename: a backslash is part of a file's name on Linux and Mac, as src/io/files.ts baseName has it)
+const stemOf = (file: string) => basename(file).replace(/\.[^.]+$/, '');
 
 export function isOutFormat(f: string): f is OutFormat {
   return OUT_FORMATS.some((o) => o.format === f);
@@ -76,7 +84,39 @@ function sceneDoc(format: ChemFormat, text: string): Doc | null {
   if (!scene) return null;
   // (a file's text: opened, or an SD file's record)
   const d = sceneToDoc(scene, style(), null, { fromFile: true }).doc;
+  if (scene.leftOut) leftOutOf.set(d, scene.leftOut);
   return d.atoms.size || d.arrows.size ? d : null;
+}
+
+/** How many atoms of a file had no place in it (no coordinates) and were left out of the drawing read from it. */
+const leftOutOf = new WeakMap<Doc, number>();
+
+/** Whether a molfile has atoms off the page's plane: a 3-D structure, which holds its configuration in the geometry (z), not in wedges. */
+function is3D(mol: string): boolean {
+  const lines = mol.split(/\r?\n/);
+  if (/V3000/.test(lines[3] ?? '')) {
+    return lines.some((l) => { const f = l.trim().split(/\s+/); return /^M$/.test(f[0]) && f[1] === 'V30' && f.length > 6 && /^\d+$/.test(f[2]) && Math.abs(Number(f[6])) > 1e-4; });
+  }
+  const n = Number(lines[3]?.slice(0, 3));
+  for (let i = 0; i < n; i++) if (Math.abs(Number(lines[4 + i]?.slice(20, 30))) > 1e-4) return true;
+  return false;
+}
+
+/**
+ * A 3-D molfile's structure laid out flat with its stereochemistry kept: a drawing holds only x and
+ * y, so a configuration given by z alone (a conformer from a modeling program) would be lost. The
+ * engine reads the configuration from the geometry, and the structure is laid out again from its
+ * SMILES. A structure with no stereochemistry, or one the engine can't read, is kept as it is.
+ */
+async function flatten3D(molblock: string): Promise<string> {
+  if (!is3D(molblock)) return molblock;
+  try {
+    const smiles = await molToSmiles(molblock);
+    if (!smiles || !/[@/\\]/.test(smiles)) return molblock;
+    return (await smilesToMol(smiles)) ?? molblock;
+  } catch {
+    return molblock;
+  }
 }
 
 /** The smallest and largest of numbers (a loop, so a very large drawing can't overflow the stack). */
@@ -94,13 +134,17 @@ function range(values: Iterable<number>): [number, number] {
 export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'name' }[], name = 'structures'): Promise<Drawing & { warnings: string[] }> {
   const doc = new Doc();
   const warnings: string[] = [];
+  const each: Drawing[] = [];
   const L = doc.style.bondLength;
   let right: number | null = null;
-  for (const it of inputs) {
+  for (const [n, it] of inputs.entries()) {
     const read = await readStructureText(it.text, it.kind);
     warnings.push(...read.warnings);
+    const own = new Doc();
+    own.bulk(() => { addRead(own, read); });
+    each.push({ name: `${name} ${n + 1}`, doc: own, record: true });
     doc.bulk(() => {
-      const ids = addMolfile(doc, read.molblock, 0, 0);
+      const ids = addRead(doc, read);
       if (!ids.length) return;
       const [left, end] = range(ids.map((id) => doc.atoms.get(id)!.x));
       // (each structure two bond lengths to the right of the one before)
@@ -116,35 +160,59 @@ export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'n
     const [x] = range(ids.map((id) => doc.atoms.get(id)!.x)), [y] = range(ids.map((id) => doc.atoms.get(id)!.y));
     doc.moveAtoms(ids, 36 - x, 36 - y);
   });
-  return { name, doc, warnings, record: inputs.length === 1 };
+  // (one structure alone is a record; several are kept as one record each for the formats that hold many)
+  return { name, doc, warnings, record: inputs.length === 1, ...(inputs.length > 1 ? { each } : {}) };
+}
+
+/** A structure read from SMILES or a name, put in a drawing: its points of attachment (from a substituent's name) drawn as wavy lines. Use inside bulk. */
+function addRead(to: Doc, read: { molblock: string; attach: number[] }): number[] {
+  const ids = addMolfile(to, read.molblock, 0, 0);
+  for (const i of read.attach) {
+    if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
+  }
+  return ids;
 }
 
 /** Text that could be SMILES: one word of the characters SMILES uses. */
 const SMILES_LIKE = /^[A-Za-z0-9@+\-[\]()=#$:/\\.%*~]+$/;
 
+/** What to say about names OPSIN does not know, which is most common, drug and natural-product names. */
+export const NAME_NOTE = 'Names must be systematic (IUPAC) names. Common, drug and natural-product names (strychnine, for example) are often not known: give a SMILES for those.';
+
+/** Why OPSIN refused a name, tidied: its "was uninterpretable" text (which cuts a word off) is left out; any other reason is kept. */
+function nameReason(message: string): string {
+  const m = message.replace(/\s+/g, ' ').trim();
+  if (!m || /uninterpretable|not understandable/i.test(m)) return '';
+  return ` (${m.replace(/\.$/, '')})`;
+}
+
 /**
  * Text that is SMILES or a chemical name, as a laid-out molfile. With no `kind`, SMILES is tried
  * first and then the name (a word like "CO" reads as SMILES, so ask for a name to be sure).
+ * `attach`: the atoms (counted from 0) that are points of attachment, from a substituent's name.
  */
-export async function readStructureText(text: string, kind?: 'smiles' | 'name'): Promise<{ molblock: string; smiles: string; warnings: string[] }> {
+export async function readStructureText(text: string, kind?: 'smiles' | 'name'): Promise<{ molblock: string; smiles: string; warnings: string[]; attach: number[] }> {
   const t = text.trim();
   if (!t) throw new Error('An empty SMILES or name was given.');
-  if (kind === 'smiles' || (kind !== 'name' && !/\s/.test(t))) {
-    const mb = await smilesToMol(t).catch(() => null);
-    if (mb) return { molblock: mb, smiles: t, warnings: [] };
+  // (a CXSMILES is SMILES, a space and its |…| extras)
+  if (kind === 'smiles' || (kind !== 'name' && (!/\s/.test(t) || cxSmiles(t)))) {
+    // (only a SMILES the engine can't read falls through; an engine that broke is told, so a valid SMILES isn't taken for a name)
+    const mb = await smilesToMol(t).catch((e) => { if (e instanceof EngineBrokeError || e instanceof WebAssembly.RuntimeError) throw e; return null; });
+    if (mb) return { molblock: mb, smiles: t, warnings: [], attach: [] };
     if (kind === 'smiles') throw new Error(`The SMILES "${t}" could not be read (check valences, ring closures and brackets).`);
   }
   const r = parseReply(await parseName(cleanName(t)));
   if (!r.ok) {
-    if (kind === 'name') throw new Error(`The name "${t}" could not be read: ${r.message}`);
+    const why = nameReason(r.message);
+    if (kind === 'name') throw new Error(`The name reader could not read "${t}" as a systematic name${why}. ${NAME_NOTE}`);
     // (one word that looks like SMILES was most likely meant as SMILES: say what to check there first)
     throw new Error(SMILES_LIKE.test(t)
-      ? `"${t}" could not be read as SMILES (check valences, ring closures and brackets) or as a name (${r.message}).`
-      : `"${t}" could not be read as a name (${r.message}) or as SMILES.`);
+      ? `"${t}" is not SMILES (check valences, ring closures and brackets), and the name reader could not read it as a systematic name${why}. ${NAME_NOTE}`
+      : `"${t}" is not SMILES, and the name reader could not read it as a systematic name${why}. ${NAME_NOTE}`);
   }
   const mb = await smilesToMol(r.smiles);
   if (!mb) throw new Error(`The name "${t}" was read as ${r.smiles}, which could not be laid out.`);
-  return { molblock: mb, smiles: r.smiles, warnings: r.warnings };
+  return { molblock: mb, smiles: r.smiles, warnings: [...r.warnings, ...cxNotes(r.smiles)], attach: attachmentAtoms(r.smiles) };
 }
 
 /** The records of an SD file: each one's name (first line), molblock, and data fields after "M  END". */
@@ -152,65 +220,89 @@ export function sdRecords(text: string): { name: string; molblock: string; field
   const out: { name: string; molblock: string; fields: string }[] = [];
   for (const body of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[ \t]*\n?/m)) {
     if (!body.trim()) continue;
-    const end = body.indexOf('M  END');
+    // (the line that ends the molfile, not "M  END" in the title)
+    const end = molblockEnd(body);
     if (end < 0) { out.push({ name: body.split('\n')[0].trim(), molblock: '', fields: '' }); continue; }
-    const molblock = body.slice(0, end + 6) + '\n';
-    out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end + 6).replace(/^[^\n]*\n?/, '').replace(/\s+$/, '') });
+    const molblock = body.slice(0, end) + '\n';
+    out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').replace(/\s+$/, '') });
   }
   return out;
 }
 
-/** What could not be read from a file: how many, and which ("line 3", "record 2"), each with why when known. */
-export interface Unread { count: number; which: string[] }
+/**
+ * What could not be read from a file: how many structures, and which ("line 3", "record 2"), each with
+ * why when known; and `partial`, what was left out of structures that were read (atoms with no coordinates).
+ */
+export interface Unread { count: number; which: string[]; partial?: string[] }
 
 /**
  * The drawings in a file: one for a drawing or molfile, one per record of an SD file or line of a
  * SMILES file. Records that can't be read are listed in `unread`. Throws for a file of a kind not
- * read here.
+ * read here. With `page`, only the records from `offset` on, at most `limit`, are read (the others
+ * are only counted, in `total`), so a big file is read a page at a time; each drawing's `index` is
+ * its record's place in the whole file.
  */
-export async function readDrawings(file: string, bytes: Uint8Array): Promise<{ drawings: Drawing[]; failed: number; unread: Unread }> {
+export async function readDrawings(file: string, bytes: Uint8Array, page?: { offset: number; limit: number }): Promise<{ drawings: Drawing[]; failed: number; unread: Unread; total: number }> {
   installDom();
   const ext = extensionOf(file), stem = stemOf(file);
   const text = () => new TextDecoder().decode(bytes);
   const drawings: Drawing[] = [];
   const which: string[] = [];
-  if (ext === 'cdx') drawings.push({ name: stem, doc: readCdxml(cdxToCdxml(bytes)).doc });
-  else if (ext === 'cdxml') drawings.push({ name: stem, doc: readCdxml(text()).doc });
+  const partial: string[] = [];
+  const inPage = (k: number) => !page || (k >= page.offset && k < page.offset + page.limit);
+  let total = 1;
+  // (a file that is one drawing has only record 0)
+  if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
   else if (ext === 'sdf' || ext === 'sd') {
-    sdRecords(text()).forEach((r, i) => {
+    const records = sdRecords(text());
+    total = records.length;
+    for (const [i, r] of records.entries()) {
+      if (!inPage(i)) continue;
       let d: Doc | null = null;
-      try { d = r.molblock ? sceneDoc('mol', r.molblock) : null; } catch { d = null; }
-      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, ...(r.fields ? { fields: r.fields } : {}) });
+      try { d = r.molblock ? sceneDoc('mol', await flatten3D(r.molblock)) : null; } catch { d = null; }
+      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
-    });
+    }
   } else if (ext === 'smi' || ext === 'smiles') {
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
     const lines = text().split(/\r?\n/);
+    let k = -1;
     for (const [n, line] of lines.entries()) {
       const [r] = splitSmilesList(line);
       if (!r) continue;
+      k++;
+      if (!inPage(k)) continue;
       try {
         const d = await drawingOfMany([{ text: r.smiles, kind: 'smiles' }]);
-        drawings.push({ name: r.name || `${stem}_${n + 1}`, doc: d.doc, record: true });
+        drawings.push({ name: r.name || `${stem}_${n + 1}`, doc: d.doc, record: true, index: k });
       } catch (e) {
         which.push(`line ${n + 1}: ${(e as Error).message}`);
       }
     }
-  } else {
+    total = k + 1;
+  } else if (inPage(0)) {
     const t = text();
     const fmt = chemFormatOf(file, t);
     if (!fmt) throw new Error(`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`);
-    const d = sceneDoc(fmt, t);
-    if (d) drawings.push({ name: stem, doc: d, record: fmt === 'mol' }); else which.push('its structure');
+    const d = sceneDoc(fmt, fmt === 'mol' ? await flatten3D(t) : t);
+    if (d) {
+      drawings.push({ name: stem, doc: d, record: fmt === 'mol', index: 0 });
+      const lost = leftOutOf.get(d);
+      if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
+    } else which.push('its structure');
   }
-  return { drawings, failed: which.length, unread: { count: which.length, which } };
+  return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total };
 }
 
-/** "N structures could not be read: ...", for a message; "" when all were read. */
+/** "N structures could not be read: ...", for a message, and what was left out of the ones that were read; "" when all was read. */
 export function unreadNote(file: string, u: Unread): string {
-  if (!u.count) return '';
-  const shown = u.which.slice(0, 10).map((w) => w.replace(/\.$/, '')).join('; ') + (u.count > 10 ? `; and ${u.count - 10} more` : '');
-  return `${file}: ${u.count} structure${u.count === 1 ? '' : 's'} could not be read and ${u.count === 1 ? 'was' : 'were'} left out (${shown}).`;
+  const out: string[] = [];
+  if (u.count) {
+    const shown = u.which.slice(0, 10).map((w) => w.replace(/\.$/, '')).join('; ') + (u.count > 10 ? `; and ${u.count - 10} more` : '');
+    out.push(`${file}: ${u.count} structure${u.count === 1 ? '' : 's'} could not be read and ${u.count === 1 ? 'was' : 'were'} left out (${shown}).`);
+  }
+  for (const p of u.partial ?? []) out.push(`${file}: ${p}.`);
+  return out.join(' ');
 }
 
 /** A written file: its contents and anything the format holds differently from the drawing. */
@@ -219,10 +311,8 @@ export interface Written { data: Uint8Array | string; notes: string[] }
 /** Labels a chemistry format keeps as plain text, said as a note. */
 const unknownNote = (unknown: string[]) => (unknown.length ? [`kept as text, not read as chemistry: ${[...new Set(unknown)].join(', ')}`] : []);
 
-/** A drawing as a PDF of one page cut to it (standard PDF fonts; photos in it drawn as gray boxes). */
-async function pdfOf(doc: Doc, title: string): Promise<Uint8Array | null> {
-  const p = recordPicture(doc, 4);
-  if (!p) return null;
+/** A recorded drawing as a PDF of one page cut to it (standard PDF fonts; photos in it drawn as gray boxes). */
+async function pdfOf(p: Picture, title: string): Promise<Uint8Array> {
   const { x1, y1, x2, y2 } = p.box;
   return writePdf([{ w: x2 - x1, h: y2 - y1, items: p.items, origin: { x: x1, y: y1 } }], { title, image: async () => null });
 }
@@ -260,7 +350,9 @@ export function sdFile(drawings: Drawing[]): Written {
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {
       // (the record's first line is its name: BIOVIA CTfile Formats, molfile header block)
-      const named = r.replace(/^[^\n]*/, partName(d, i, recs.length).replace(/[\r\n]/g, ' ').slice(0, 80));
+      const name = partName(d, i, recs.length).replace(/[\r\n]/g, ' ').slice(0, 80);
+      // (a function, so a $ in the name is not a pattern for replace)
+      const named = r.replace(/^[^\n]*/, () => name);
       text += named + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
     });
   }
@@ -272,37 +364,53 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
   installDom();
   const doc = d.doc;
   const chem = (w: { text: string; unknown: string[]; notes?: string[] }): Written => ({ data: w.text, notes: [...unknownNote(w.unknown), ...(w.notes ?? [])] });
+  // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)
   const picture = () => {
-    const p = recordPicture(doc, 4);
+    const p = recordPicture(doc, 4, undefined, cliMeasure);
     if (!p) throw new Error(`${d.name}: the drawing is empty.`);
     return p;
+  };
+  /** A note for pictures in the drawing that a format here can't hold. */
+  const pictureNote = (p: Picture, what: string): string[] => {
+    const n = p.items.filter((it) => it.kind === 'image').length;
+    return n ? [`${n} picture${n === 1 ? '' : 's'} in the drawing ${n === 1 ? 'was' : 'were'} ${what}`] : [];
+  };
+  /** An SD or SMILES file that holds nothing is not written: it says why instead. */
+  const holds = (w: Written): Written => {
+    if (w.data === '') throw new Error(w.notes.join('; ') || `${d.name}: no structure to write.`);
+    return w;
   };
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
     case 'cdxml': return { data: writeCdxml(doc), notes: [] };
     case 'cdx': return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true })), notes: [] };
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name));
-    case 'sdf': needAtoms(); return sdFile([d]);
+    case 'sdf': needAtoms(); return holds(sdFile(d.each ?? [d]));
     case 'rxn': return chem(writeRxnFile(doc, d.name));
     case 'mrv': return chem(writeMrvFile(doc));
     case 'cml': return chem(writeCmlFile(doc));
     case 'ket': return chem(writeKetFile(doc));
-    case 'smi': return smilesLines([d]);
+    case 'smi': return holds(await smilesLines(d.each ?? [d]));
     case 'svg': return { data: pictureSvg(picture()), notes: [] };
     case 'png': {
       const want = png.dpi ?? 300;
       const r = await picturePng(picture(), png);
-      return { data: r.png, notes: [...(r.dpi < want ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
+      // (a dpi with decimals is made to the nearest whole one: that is not "too big")
+      return { data: r.png, notes: [...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
     }
-    case 'emf': return { data: pictureEmf(picture()), notes: [] };
-    case 'pdf': { picture(); return { data: (await pdfOf(doc, d.name))!, notes: [] }; }
+    case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: pictureNote(p, 'left out of the EMF file, which holds the lines and text only') }; }
+    case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: pictureNote(p, 'drawn as gray boxes in the PDF file') }; }
   }
 }
 
 /** Drawings in a format that holds many in one file (sdf, smi), or one drawing in any format. */
 export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}): Promise<Written> {
-  if (format === 'smi') return smilesLines(drawings);
-  if (format === 'sdf') return sdFile(drawings);
+  if (format === 'smi' || format === 'sdf') {
+    const w = format === 'smi' ? await smilesLines(drawings.flatMap((d) => d.each ?? [d])) : sdFile(drawings.flatMap((d) => d.each ?? [d]));
+    // (nothing to write is said, not written as an empty file)
+    if (w.data === '') throw new Error(w.notes.join('; ') || 'no structure to write.');
+    return w;
+  }
   if (drawings.length !== 1) throw new Error(`a ${format} file holds one drawing, not ${drawings.length}`);
   return writeDrawing(drawings[0], format, png);
 }
@@ -342,8 +450,11 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
     const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r || r.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r?.error ?? 'Could not read this structure.' }); continue; }
-    const smiles = ex.unknownLabels.length ? null : (r.smiles || (await molToSmiles(ex.molblock)));
-    out.push({ smiles, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, ...(await inchiOf(ex.molblock)), ...base });
+    // (a structure with a run of atoms too long for SMILES (the engine says so with no SMILES) has none, but still has its formula and mass)
+    const smiles = ex.unknownLabels.length ? null : (r.smiles || (await molToSmiles(ex.molblock).catch(() => null)));
+    // (no InChI where a label isn't read: it would be the InChI of the structure with a dummy atom there)
+    const inchi = ex.unknownLabels.length ? { inchi: null, inchiKey: null } : await inchiOf(ex.molblock);
+    out.push({ smiles, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, ...inchi, ...base });
   }
   return out;
 }

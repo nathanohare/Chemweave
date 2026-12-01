@@ -16,8 +16,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { woffToSfnt, fontInfo } from '../io/font-embed';
 import { TrueType } from '../io/pdf-fonts';
-import { FALLBACK_PACKAGES, fallbackFamily, fallbackPicks, type FallbackFamily } from '../io/pdf-fallback';
+import { FALLBACK_PACKAGES, fallbackFamily, fallbackPicks, hasKana, type FallbackFamily } from '../io/pdf-fallback';
+import { symbolFontText } from '../io/pdf';
 import { standInFont } from '../text/font-standins';
+import { arialWidth } from '../text-metrics';
+import { pictureMeasure, type TextMeasure } from '../render/renderer';
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -94,11 +97,17 @@ function fallbackFamilies(): FallbackFamily[] {
   return fallbacks;
 }
 
+/** The fallback files for one character (kept: a long text has few different characters, and each look-up goes through every file's ranges). */
+const picked = new Map<string, { pkg: string; subset: string }[]>();
+
 /** The faces to try for one character, in order: the font's own, Arimo's, then the fallback files whose range takes it in. */
-function* candidates(own: Face[], plain: Face[], ch: string, text: string): Generator<Face> {
+function* candidates(own: Face[], plain: Face[], ch: string, kana: boolean): Generator<Face> {
   yield* own;
   yield* plain;
-  for (const { pkg, subset } of fallbackPicks(fallbackFamilies(), [ch], text)) {
+  const k = (kana ? 'j' : 'c') + ch;
+  let picks = picked.get(k);
+  if (!picks) { picks = fallbackPicks(fallbackFamilies(), [ch], '', kana); picked.set(k, picks); }
+  for (const { pkg, subset } of picks) {
     const f = face(pkg, `${pkg}-${subset}-400-normal.woff`, `Chemweave ${pkg} ${subset}`);
     if (f) yield f;
   }
@@ -131,15 +140,25 @@ export function fitFonts(svg: string): FittedSvg {
   const used = new Map<string, Face>();
   const missing = new Set<string>();
   const plainRegular = familyFaces('arimo', false, false);
-  for (const f of plainRegular.slice(0, 1)) used.set(f.family + '|r', f);
-  const out = svg.replace(/<text\b([^>]*)>([^<]*)<\/text>/g, (_all, attrs: string, body: string) => {
+  // (keyed as the faces used below are, so a face is given to resvg once)
+  for (const f of plainRegular.slice(0, 1)) used.set(f.family + '|' + f.font.postScriptName, f);
+  const fit = (src: string, depth: number): string => {
+    const out = fitTexts(src);
+    // (a picture inside the picture, such as an EMF turned into SVG: its text gets its fonts too)
+    return depth > 2 ? out : out.replace(/\bhref="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]*)"/g, (all, b64: string) => {
+      try { return `href="data:image/svg+xml;base64,${Buffer.from(fit(Buffer.from(b64, 'base64').toString('utf8'), depth + 1)).toString('base64')}"`; } catch { return all; }
+    });
+  };
+  const fitTexts = (src: string): string => src.replace(/<text\b([^>]*)>([^<]*)<\/text>/g, (_all, attrs: string, body: string) => {
     const fam = /\bfont-family="([^"]*)"/.exec(attrs)?.[1] ?? '';
     const first = /^\s*'((?:[^'\\]|\\.)*)'/.exec(unescape(fam))?.[1]?.replace(/\\(.)/g, '$1') ?? unescape(fam).split(',')[0]?.trim() ?? 'Arial';
     const bold = /\bfont-weight="(bold|[6-9]00)"/.test(attrs), italic = /\bfont-style="(italic|oblique)"/.test(attrs);
     const pkg = packageOf(first);
     const own = familyFaces(pkg, bold, italic);
     const plain = pkg === 'arimo' ? [] : familyFaces('arimo', bold, italic);
-    const text = unescape(body);
+    // (Wingdings' letters are its signs: as the PDF does, they are put as the Unicode characters they show)
+    const text = symbolFontText(unescape(body), first);
+    const kana = hasKana(text);
     const runs: { face: Face; text: string }[] = [];
     for (const ch of text) {
       const c = ch.codePointAt(0)!;
@@ -147,7 +166,7 @@ export function fitFonts(svg: string): FittedSvg {
       let pick: Face | undefined;
       if (last && FOLLOWS.test(ch)) pick = last.face;
       else {
-        for (const f of candidates(own, plain, ch, text)) if (f.font.glyph(c)) { pick = f; break; }
+        for (const f of candidates(own, plain, ch, kana)) if (f.font.glyph(c)) { pick = f; break; }
         if (!pick) {
           if (!FOLLOWS.test(ch)) missing.add(ch);
           pick = last?.face ?? own[0] ?? plain[0];
@@ -163,7 +182,7 @@ export function fitFonts(svg: string): FittedSvg {
     return `<text${rest} font-family="${attr(runs[0].face.family)}">${runs.map((r) => `<tspan font-family="${attr(r.face.family)}">${escape(r.text)}</tspan>`).join('')}</text>`;
   });
   // (bold and italic faces of a file share its name, and resvg picks between them by the text's weight and style)
-  return { svg: out, fonts: [...used.values()].map((f) => f.data), defaultFamily: plainRegular[0]?.family ?? 'Chemweave arimo latin', missing: [...missing] };
+  return { svg: fit(svg, 0), fonts: [...used.values()].map((f) => f.data), defaultFamily: plainRegular[0]?.family ?? 'Chemweave arimo latin', missing: [...missing] };
 }
 
 /**
@@ -211,3 +230,29 @@ export function renamed(ttf: Uint8Array, family: string): Uint8Array {
   o.setUint32(entry + 12, size);
   return out;
 }
+
+/** The first family a CSS font list names, unquoted. */
+function firstFamilyOf(font: string): string {
+  const m = /^\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([^,]+))/.exec(font);
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').replace(/\\(.)/g, '$1').trim();
+}
+
+/**
+ * How wide text is for a PNG made here: in the font it will be drawn in. Arial's letters (and the
+ * default font's) have the published widths a picture always uses; any other font is drawn in its
+ * free stand-in (Tinos, Cousine...), so its widths are the stand-in's, as the browser would measure
+ * them with the real font (they match: png.ts). A letter its stand-in lacks is Arial's width.
+ */
+export const cliMeasure: TextMeasure = (text, size, font, style) => {
+  const pkg = packageOf(firstFamilyOf(font) || 'Arial');
+  if (pkg === 'arimo') return pictureMeasure(text, size, font, style);
+  const faces = familyFaces(pkg, /bold/.test(style), /italic|oblique/.test(style));
+  if (!faces.length) return pictureMeasure(text, size, font, style);
+  let w = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    const f = faces.find((x) => x.font.glyph(c));
+    w += f ? (f.font.width(f.font.glyph(c)) / 1000) * size : arialWidth(ch, size, /bold/.test(style));
+  }
+  return w;
+};

@@ -194,7 +194,9 @@ function weeknum(args: Arg[]): Value {
 function isoWeek(x: number): number {
   const wd = (dow(x) + 6) % 7; // Monday 0
   const thursday = x - wd + 3;
-  const jan1 = dateSerial(serialParts(thursday).y, 1, 1)!;
+  const y = serialParts(thursday).y;
+  // (the first days of 1900 belong to the last ISO week of 1899, which has no serial numbers: 1 January 1899 would be day −364)
+  const jan1 = dateSerial(y, 1, 1) ?? (y === 1899 ? -364 : 0);
   return Math.floor((thursday - jan1) / 7) + 1;
 }
 

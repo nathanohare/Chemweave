@@ -26,7 +26,7 @@ import type { CommentThread } from '../document/comments';
 import { freshBarrier, neighbourPage, pushBarrier, wheelPixels } from '../si/page-barrier';
 import { pageOf, pageSettings, storeHyphenation, storeWatermark } from '../si/page-setup';
 import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from './doc-tables-ui';
-import { PT_PER_CM, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
+import { PT_PER_CM, moveColumnBorder, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
 import { parseLength } from './doc-panel';
 import { siPreviewPrefs } from './mode-prefs';
 import { compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
@@ -2937,16 +2937,11 @@ export class SiMode {
     this.lockFields(out);
     // (a project open read-only: every box on its page can be read and copied, none typed in; the
     // class keeps text boxes still being read locked once their text comes: si-rich.ts)
-    this.readOnlyWatch?.disconnect();
+    if (!p.readOnly) this.readOnlyWatch?.disconnect();
     if (p.readOnly) {
       out.classList.add('si-read-only');
       this.lockAll(out);
-      // (parts of a page drawn a moment later, a scheme's boxes or a table's cells, are locked as they come)
-      this.readOnlyWatch ??= new MutationObserver((records) => {
-        if (!this.project?.readOnly) return;
-        for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) this.lockAll(n);
-      });
-      this.readOnlyWatch.observe(this.page, { childList: true, subtree: true });
+      this.watchReadOnly();
     }
     this.mentionTip.hide();
     // (a page drawn again after a change made in one of its boxes (Tab out of an ID, a tick): the box the keys had moved on to keeps them, and
@@ -4698,18 +4693,22 @@ export class SiMode {
    * double-clicked (that column fits its text again): the table's file changed, as one step of
    * Undo, the SI page drawn again with it. A change that changes nothing makes no step.
    */
-  private async resizeColumns(p: SiProject, ref: SiTableRef, change: { widths: number[] } | { fit: number }): Promise<void> {
+  private async resizeColumns(p: SiProject, ref: SiTableRef, change: { widths: number[]; shift?: { col: number; by: number } } | { fit: number }): Promise<void> {
     if (p !== this.project) return;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     const s = p.sections.find((x) => x.folder === ref.folder);
     if (!s) { this.host.flash('This table can’t be resized here: change its column widths on its section’s page (Table Layout ▸ Width).'); return; }
     // (what is being typed in the table on the SI page is saved first, then read back with the new widths)
     await this.commitAll();
+    // (another project's tab shown meanwhile: this change is not made under that one's Undo and queue)
+    if (p !== this.project) return;
     const apply = (t: Json): void => {
-      if ('widths' in change) setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM));
+      // (the border's move on the table as it is now: a drag made before the Preview was drawn from the one before leaves that one's widths)
+      if ('widths' in change) { if (change.shift) { const { col, by } = change.shift; const shown = change.widths.slice(); shown[col] -= by; if (col + 1 < shown.length) shown[col + 1] += by; moveColumnBorder(t, shown, col, by, this.tableTextWidth(s)); } else setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM)); }
       else setColumnWidthCm(t, change.fit, null, this.tableTextWidth(s));
     };
     const now = await p.readTable(s, ref.id);
+    if (p !== this.project) return;
     if (now) {
       const was = JSON.stringify(now);
       apply(now);
@@ -4746,14 +4745,20 @@ export class SiMode {
         if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
         // (one step of Undo; the SI page drawn again with the field's new value)
         const c = parseSrc(src)?.owner === 'c' ? p.compounds.find((x) => x.id === parseSrc(src)!.id) : undefined;
-        if (p !== this.project) { await this.change(p, 'Edit in Live Preview', () => a.write(text)); return; }
-        await this.act(() => a.write(text), true, c);
+        let done = false;
+        const save = async (): Promise<void> => { await a.write(text); done = true; };
+        if (p !== this.project) await this.change(p, 'Edit in Live Preview', save);
+        else await this.act(save, true, c);
+        // (act says what went wrong and goes on: the preview must not take the text for saved)
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
       },
       writeCustom: async (f, owner, label) => {
         const p = asProject(owner);
-        const save = async (): Promise<void> => { await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson(f(await readCustomTextToChange(p.folder)))); };
-        if (p !== this.project) { await this.change(p, label ?? 'Type in Live Preview', save); return; }
-        await this.act(save, false, undefined, undefined, label ?? 'Type in Live Preview');
+        let done = false;
+        const save = async (): Promise<void> => { await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson(f(await readCustomTextToChange(p.folder)))); done = true; };
+        if (p !== this.project) await this.change(p, label ?? 'Type in Live Preview', save);
+        else await this.act(save, false, undefined, undefined, label ?? 'Type in Live Preview');
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
       },
       writeFormat: async (fields, change, owner, what = 'Format') => {
         const p = asProject(owner);
@@ -5858,7 +5863,7 @@ export class SiMode {
       sel.value = nuc;
       sel.setAttribute('aria-label', 'Nucleus');
       sel.addEventListener('change', () => void this.act(() => { r.nucleus = sel.value; return save(); }, false, c));
-      const box = new SiRichBox(partText(r.text), { label: this.label, changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
+      const box = new SiRichBox(partText(r.text), { label: this.label, changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c, () => box) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
       this.boxes.push(box);
       const rm = el('button', 'si-mini', '✕');
       rm.type = 'button';
@@ -5876,7 +5881,7 @@ export class SiMode {
     const value = (v && typeof v === 'object' && !Array.isArray(v) ? v : { text: '', refs: [] }) as Json;
     const refs = Array.isArray(value.refs) ? (value.refs as string[]) : [];
     const live = (): Json => { const now = valuesOf(c).references; return (now && typeof now === 'object' && !Array.isArray(now) ? now : value) as Json; };
-    const box = new SiRichBox(partText(value.text), { label: this.label, changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c) }, false);
+    const box = new SiRichBox(partText(value.text), { label: this.label, changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c, () => box) }, false);
     this.boxes.push(box);
     body.append(box.el);
     const chips = el('div', 'si-chips');
@@ -6082,6 +6087,19 @@ export class SiMode {
     this.lockFields(this.page);
     this.page.querySelector('.si-sheet')?.classList.add('si-read-only');
     this.lockAll(this.page);
+    // (a page drawn before the project became read-only: its cover page's buttons, and the lock on what is drawn a moment later, as renderPage makes them)
+    if (this.front?.el.isConnected) for (const x of this.front.el.querySelectorAll<HTMLButtonElement>('button')) x.disabled = true;
+    this.watchReadOnly();
+  }
+
+  /** Parts of a page drawn a moment later, a scheme's boxes or a table's cells, are locked as they come (a read-only project). */
+  private watchReadOnly(): void {
+    this.readOnlyWatch ??= new MutationObserver((records) => {
+      if (!this.project?.readOnly) return;
+      for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) this.lockAll(n);
+    });
+    // (observing the page again only sets its options: a disconnect first would drop the records queued and not yet looked at)
+    this.readOnlyWatch.observe(this.page, { childList: true, subtree: true });
   }
 
   /** Locks what is added to the page of a project open read-only (renderPage). */
@@ -6096,7 +6114,12 @@ export class SiMode {
       if (x instanceof HTMLTextAreaElement || (x instanceof HTMLInputElement && typed.has(x.getAttribute('type') ?? ''))) x.readOnly = true;
       else x.disabled = true;
     }
-    for (const x of [root, ...root.querySelectorAll<HTMLElement>('.si-rich, [contenteditable="true"]')]) if (x.matches('.si-rich, [contenteditable="true"]')) x.contentEditable = 'false';
+    for (const x of [root, ...root.querySelectorAll<HTMLElement>('.si-rich, [contenteditable="true"]')]) {
+      if (!x.matches('.si-rich, [contenteditable="true"]')) continue;
+      x.contentEditable = 'false';
+      // (a box that can be focused is one the ribbon's Copy and Select All know of: its text is read and copied)
+      if (x.matches('.si-rich') && !x.hasAttribute('tabindex')) x.tabIndex = 0;
+    }
   }
 
   /**
@@ -6122,7 +6145,12 @@ export class SiMode {
   /** A read-only project's fields can be read and copied, not changed. */
   private lockFields(root: HTMLElement): void {
     if (!this.project?.readOnly) return;
-    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-gp input, .si-gp button:not(.si-gp-view), .si-spectra-row input, .si-spectra-row select, .si-iddlg input, .si-iddlg button, .si-fielddlg input, .si-fielddlg button')) x.disabled = true;
+    // (text boxes read-only, not disabled: their text can still be selected and copied)
+    const typed = new Set(['text', 'search', 'number', 'email', 'url', 'tel', '']);
+    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-gp input, .si-gp button:not(.si-gp-view), .si-spectra-row input, .si-spectra-row select, .si-iddlg input, .si-iddlg button, .si-fielddlg input, .si-fielddlg button')) {
+      if (x instanceof HTMLInputElement && typed.has(x.getAttribute('type') ?? '')) x.readOnly = true;
+      else x.disabled = true;
+    }
     for (const x of root.querySelectorAll<HTMLElement>('.si-fields .si-rich, .si-gp .si-rich')) x.contentEditable = 'false';
   }
 
@@ -6754,7 +6782,9 @@ export class SiMode {
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
   private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
-    'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse']);
+    'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
+    // (only take the person to a page or to the project's settings, which show read-only)
+    'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
 
   private async command(cmd: string): Promise<void> {
     const p = this.project;
@@ -6961,9 +6991,8 @@ export class SiMode {
       case 'add-spectra':
       case 'add-files': {
         if (!c) { this.host.flash('Select a compound first.'); return; }
-        const key = cmd === 'add-spectra' ? 'spectra' : 'files';
-        if (!fieldKeys(c).includes(key)) await p.addField(c, { key });
-        await this.addFiles(c, ALL_FIELDS.get(key)!);
+        // (the field is added with the files, as one step, once they are chosen: a cancelled window leaves nothing added)
+        await this.addFiles(c, ALL_FIELDS.get(cmd === 'add-spectra' ? 'spectra' : 'files')!);
         return;
       }
       case 'add-hrms-report': {
@@ -7015,11 +7044,14 @@ export class SiMode {
         return;
       case 'add-nmr-report': {
         if (!c) { this.host.flash('Select a compound first.'); return; }
-        const reports = (Array.isArray(valuesOf(c).nmr) ? valuesOf(c).nmr : []) as Json[];
-        const used = new Set(reports.map((r) => partText(r.nucleus)));
-        const nucleus = (['1H', '13C', '19F', '31P'] as const).find((n) => !used.has(n)) ?? '1H';
-        if (!fieldKeys(c).includes('nmr')) await p.addField(c, { key: 'nmr' });
-        await this.act(() => p.setValue(c, 'nmr', [...reports, { id: newId('r'), nucleus, label: '', text: '' }]));
+        // (the field is added and the report put with the reports it starts with, as one step: adding the field makes the usual ones)
+        await this.act(async () => {
+          if (!fieldKeys(c).includes('nmr')) await p.addField(c, { key: 'nmr' });
+          const reports = (Array.isArray(valuesOf(c).nmr) ? valuesOf(c).nmr : []) as Json[];
+          const used = new Set(reports.map((r) => partText(r.nucleus)));
+          const nucleus = (['1H', '13C', '19F', '31P'] as const).find((n) => !used.has(n)) ?? '1H';
+          await p.setValue(c, 'nmr', [...reports, { id: newId('r'), nucleus, label: '', text: '' }]);
+        });
         return;
       }
       case 'apply-fields': {
@@ -7134,7 +7166,12 @@ export class SiMode {
       return;
     }
     if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
-    if (cmd === 'select-all') { document.execCommand('selectAll'); return; }
+    if (cmd === 'select-all') {
+      // (a box that can't be typed in, a read-only project's: its own text, as the browser selects the whole page there)
+      const box = this.typing;
+      if (box?.contentEditable === 'false') { const r = document.createRange(); r.selectNodeContents(box); const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(r); } else document.execCommand('selectAll');
+      return;
+    }
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
     const got = await this.clipboardRich();
@@ -7427,6 +7464,7 @@ export class SiMode {
     const files = await this.host.pickFiles(def.key === 'spectra' ? 'Spectra (PDF or pictures)' : 'Files (PDF or pictures)', ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'svg']);
     if (!files.length) return;
     await this.act(async () => {
+      if (!fieldKeys(c).includes(def.key)) await p.addField(c, { key: def.key });
       const list = (Array.isArray(valuesOf(c)[def.key]) ? valuesOf(c)[def.key] : (valuesOf(c)[def.key] = [])) as Json[];
       for (const f of files) {
         const name = await p.addAttachment(c, def.subdir || 'files', f.name, f.bytes);
@@ -7510,12 +7548,15 @@ export class SiMode {
   }
 }
 
-/** A formula with its numbers set low: C9H12O2 → C₉H₁₂O₂. */
-function formulaNode(f: string): Node {
+/** A formula with its numbers set low, and an isotope's mass number high: C9H12O2 → C₉H₁₂O₂, C8[13C]H10 → C₈¹³CH₁₀. */
+export function formulaNode(f: string): Node {
   const span = el('span', 'si-formula');
-  for (const part of f.split(/(\d+)/)) {
+  for (const part of f.split(/(\[\d+[A-Z][a-z]?\]|\d+)/)) {
     if (!part) continue;
-    if (/^\d+$/.test(part)) span.append(el('sub', '', part)); else span.append(document.createTextNode(part));
+    const iso = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(part);
+    if (iso) span.append(el('sup', '', iso[1]), document.createTextNode(iso[2]));
+    else if (/^\d+$/.test(part)) span.append(el('sub', '', part));
+    else span.append(document.createTextNode(part));
   }
   return span;
 }
@@ -7535,12 +7576,31 @@ function shortRef(r: Json): string {
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
 }
 
-/** "2b_13C.pdf" is a ¹³C NMR spectrum. */
-function guessSpectrum(name: string): string {
+/** Whether a file name names a nucleus other than the common ones (29Si, 77Se), standing alone (not inside a longer number or word). */
+function otherNucleusIn(name: string): boolean {
+  const low = name.toLowerCase();
+  for (const n of NUCLEI) {
+    if (['1H', '13C', '19F', '31P', '11B', '2H'].includes(n)) continue;
+    const want = n.toLowerCase();
+    for (let i = low.indexOf(want); i >= 0; i = low.indexOf(want, i + 1)) {
+      const before = i > 0 ? low[i - 1] : '';
+      const after = low[i + want.length] ?? '';
+      if (!/[0-9]/.test(before) && !/[0-9a-z]/.test(after)) return true;
+    }
+  }
+  return false;
+}
+
+/** "2b_13C.pdf" is a ¹³C NMR spectrum; "2h_IR.pdf" an IR one (2h a compound's number). */
+export function guessSpectrum(name: string): string {
+  if (/hplc|sfc/i.test(name)) return 'HPLC/SFC';
+  if (/(?:^|[^a-z0-9])ir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
+  // (2H is deuterium only where the name says it is a nucleus: "2H NMR", "2H{1H}"; else it is a compound's number, 2h or 2H-chromene)
+  if (/(?:^|[^0-9a-z])2H(?:\s*nmr|\s*\{)/i.test(name)) return 'Other NMR';
   const m = /(?:^|[^0-9])(1H|13C|19F|31P|11B)(?:[^0-9]|$)/i.exec(name);
   if (m) return m[1].toUpperCase();
-  if (/hplc|sfc/i.test(name)) return 'HPLC/SFC';
-  if (/\bir\b/i.test(name)) return 'IR';
+  // (another nucleus, 29Si or 77Se: an NMR spectrum of its own kind, not a proton one)
+  if (otherNucleusIn(name)) return 'Other NMR';
   return '1H';
 }
 

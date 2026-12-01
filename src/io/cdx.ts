@@ -428,6 +428,9 @@ const OWN_KIND: Record<string, Record<string, Kind>> = {
   border: { color: 'u8', LineType: 'bits8' },
   // a bracket's usage is one byte on its graphic, two on its bracketed group
   graphic: { BracketUsage: 'enum8' },
+  // and so are its repeat pattern and flip type (ChemDraw's file library writes them as INT16 on a
+  // bracketed group, INT8 on a graphic: CDXBracketedGroup.cpp, CDXGraphic.cpp)
+  bracketedgroup: { PolymerRepeatPattern: 'enum16', PolymerFlipType: 'enum16' },
 };
 const kindFor = (el: string, name: string, p: Prop): Prop => { const k = OWN_KIND[el]?.[name]; return k ? { ...p, kind: k } : p; };
 const BY_TAG = new Map(Object.entries(P).map(([name, p]) => [p.tag, [name, p] as const]));
@@ -899,7 +902,8 @@ function decodeValue(p: Prop, d: Uint8Array): string | null {
     }
     case 'enum8': case 'enum16': {
       // a value with no name here is kept as its number, so it goes back to ChemDraw unchanged
-      const x = p.kind === 'enum8' ? (len >= 1 ? v.getUint8(0) : null) : (len >= 2 ? v.getUint16(0, true) : null);
+      // by the length given, so a one-byte value where two are written (older Chemweave files) still reads
+      const x = len >= 2 && p.kind === 'enum16' ? v.getUint16(0, true) : len >= 1 ? v.getUint8(0) : null;
       return x === null ? null : name(x) ?? (name(int(true)) ?? String(x));
     }
     case 'side': {

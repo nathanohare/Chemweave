@@ -6,6 +6,8 @@
 import type { DocFile } from '../document/doc-file';
 import type { DocText } from '../document/document';
 import { OBJECT_CHAR } from '../document/document';
+import { trackFormattingIn, trackingFormatting } from '../document/revisions';
+import type { TextRun } from '../model';
 import * as rt from '../richtext';
 import { findAll, lookPatch, replaceRanges, trackedReplaceRanges, withoutDeleted, type FindOptions, type ReplaceLook } from '../document/find';
 import { addInfo } from './info-tip';
@@ -203,6 +205,12 @@ export class DocFind {
     for (const b of this.el.querySelectorAll<HTMLButtonElement>('[data-look]')) b.setAttribute('aria-pressed', String(!!this.look[b.dataset.look as keyof ReplaceLook]));
   }
 
+  /** A change of look only (no replacement text), marked as a formatting change when changes are tracked and so are formatting changes (as formatting by hand is). */
+  private formatTracked(before: TextRun[], after: TextRun[], hits: [number, number][], keep: boolean): TextRun[] {
+    const who = keep && trackingFormatting() ? this.host.file()?.ed.track?.() : null;
+    return who ? trackFormattingIn(before, after, hits, who) : after;
+  }
+
   /** Replace the selected place, then go to the next. */
   private replaceOne(): void {
     if (this.findOnly) return;
@@ -222,7 +230,7 @@ export class DocFind {
       after = got.caret;
       f.ed.update(got.t, 'Replace', after, after);
     } else {
-      const runs = replaceRanges(f.t.runs, [[a, b]], with_, this.look, f.ed.defaults);
+      const runs = this.formatTracked(f.t.runs, replaceRanges(f.t.runs, [[a, b]], with_, this.look, f.ed.defaults), [[a, b]], keep);
       after = keep ? b : a + with_.length;
       f.ed.update({ ...f.t, runs } as DocText, 'Replace', after, after);
     }
@@ -283,7 +291,7 @@ export class DocFind {
     if (this.replacer) { void this.hostReplace(true); return; }
     const keep = !with_ && lookPatch(this.look) !== null;
     const who = keep ? null : f.ed.track?.();
-    const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who).t : ({ ...f.t, runs: replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults) } as DocText);
+    const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults), this.hits, keep) } as DocText);
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
     f.ed.update(next, 'Replace all', at, at);
     this.refresh();

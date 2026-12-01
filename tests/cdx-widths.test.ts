@@ -6,10 +6,14 @@
 // settings), one rounded byte for a FLOAT64 (RelationValue). The lengths below are as ChemDraw 25
 // wrote them when it saved the CDXML sampler (tests/cdxml-sampler.ts) as CDX on the laptop, by
 // object and property number; that file is not in the repository.
+//
+// Every object and property pair our CDX of the sampler holds must be listed, in CHEMDRAW or in
+// NOT_MEASURED below, so a property added to the writer can't go unchecked (2026-11-30: before,
+// a pair missing from the table passed without a look).
 
 import { describe, it, expect } from 'vitest';
 import { samplerCdxml } from './cdxml-sampler';
-import { cdxmlToCdx } from '../src/io/cdx';
+import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 
 const OBJECT_NAMES: Record<number, string> = {
   0x8001: 'page', 0x8002: 'group', 0x8003: 'fragment', 0x8004: 'n', 0x8005: 'b', 0x8006: 't', 0x8007: 'graphic',
@@ -48,6 +52,58 @@ const CHEMDRAW: Record<string, number> = {
   'tlcspot 0ab0': 8, 'tlcspot 0ab1': 4, 'tlcspot 0ab2': 0,
 };
 
+/**
+ * The pairs ChemDraw 25's own length was not recorded for: a number is the length ChemDraw's file
+ * library writes (github.com/Glysade/chemdraw v1.0.14, the writer of that object, named beside
+ * it; where the library writes nothing, the type CDXConstants.h gives), and the test holds ours to
+ * it. 'varies': a text, list or picture, whose length depends on what it holds. A new pair goes
+ * into CHEMDRAW once ChemDraw 25 has written it (a laptop check), or here with its source.
+ */
+const NOT_MEASURED: Record<string, number | 'varies'> = {
+  // CDXDocument.cpp: UINT8 / INT8; CDXFontStyle is 8 bytes (CDXDocument.cpp, CDXIO.cpp)
+  'doc 0828': 1, 'doc 0829': 1, 'doc 082a': 1, 'doc 0832': 1, 'doc 082b': 1, 'doc 082c': 1, 'doc 080a': 8, 'doc 080b': 8,
+  // texts, the color and font tables
+  'doc 0003': 'varies', 'doc 0008': 'varies', 'doc 0300': 'varies', 'doc 0100': 'varies',
+  // CDXPage.cpp: Header and Footer are texts, PageDefinition UINT8, BackgroundColor UINT16
+  'page 0815': 'varies', 'page 0817': 'varies', 'page 1ff1': 1, 'page 0302': 2,
+  // CDXText.cpp: the text, its UTF-8 text and its LineStarts list
+  't 0700': 'varies', 't 0709': 'varies', 't 0704': 'varies',
+  // BackgroundColor, UINT16 on every graphic object (CDXGraphicObject.cpp)
+  'b 0302': 2, 'graphic 0302': 2, 'curve 0302': 2,
+  // CDXGraphic.cpp: Orbital_Type INT16; CDXGraphicObject.cpp: RepresentsProperty, an object id and a property number
+  'graphic 0a05': 2, 'graphic 000e': 6,
+  // CDXNode.cpp: AltGroupID an object id, LinkCountLow and High UINT16; the rest texts or lists
+  'n 0434': 4, 'n 043d': 2, 'n 043e': 2, 'n 0439': 'varies', 'n 0010': 'varies', 'n 0403': 'varies', 'n 0433': 'varies', 'n 0432': 'varies',
+  // CDXCurve.cpp: Closed is written with no data; the points are a list
+  'curve 0a39': 0, 'curve 0a23': 'varies',
+  // CDXBracketedGroup.cpp: RepeatPattern and FlipType INT16, RepeatCount FLOAT64; the rest a text or a list
+  'bracketedgroup 0a25': 2, 'bracketedgroup 0a26': 2, 'bracketedgroup 0a28': 8, 'bracketedgroup 0a2a': 'varies', 'bracketedgroup 0a27': 'varies',
+  // CDXBracketedGroup.cpp (its crossing bond): BondID and InnerAtomID, object ids
+  'crossingbond 0a2c': 4, 'crossingbond 0a2d': 4,
+  // CDXReactionStep.cpp: lists of object ids
+  'step 0c00': 'varies', 'step 0c01': 'varies', 'step 0c02': 'varies', 'step 0c03': 'varies', 'step 0c04': 'varies', 'step 0c05': 'varies', 'step 0c06': 'varies', 'step 0c07': 'varies',
+  // CDXSpectrum.cpp: YLow and YScale FLOAT64; the axis labels texts, the data a list of numbers
+  'spectrum 0a88': 8, 'spectrum 0a89': 8, 'spectrum 0a84': 'varies', 'spectrum 0a85': 'varies', 'spectrum 0a86': 'varies',
+  // pictures
+  'embeddedobject 0a70': 'varies', 'embeddedobject 0a72': 'varies',
+  // CDXObjectTag.cpp: Persistent UINT8; CDXGraphicObject.cpp: Visible INT8; the name and value vary
+  'objecttag 0d04': 1, 'objecttag 0011': 1, 'objecttag 0008': 'varies', 'objecttag 0d05': 'varies',
+  // registry number (0x800c): texts
+  '800c 000b': 'varies', '800c 000c': 'varies',
+  // CDXGeometry.cpp, CDXConstraint.cpp: PointIsDirected and IgnoreUnconnectedAtoms with no data; names and lists vary
+  'geometry 0b88': 0, 'constraint 0b86': 0, 'geometry 0b82': 'varies', 'constraint 0008': 'varies', 'constraint 0b82': 'varies',
+  'chemicalproperty 0008': 'varies', 'chemicalproperty 0b82': 'varies', 'ColoredMolecularArea 0b82': 'varies',
+  // sequence (0x8013), cross-reference (0x8014) and annotation (0x802b): texts
+  '8013 0e00': 'varies', '8014 0f00': 'varies', '8014 0f01': 'varies', '8014 0f02': 'varies', '8014 0f03': 'varies', '802b 1500': 'varies', '802b 1501': 'varies',
+  // fragment: the library writes none of these; CDXConstants.h: Racemic, Absolute and Relative
+  // CDXBoolean (1 byte), Weight FLOAT64; the formula and connection order vary
+  'fragment 0500': 1, 'fragment 0501': 1, 'fragment 0502': 1, 'fragment 0504': 8, 'fragment 0503': 'varies', 'fragment 0505': 'varies',
+  // CDXSplitter.cpp (0x8015): Position a CDXPoint2D, PageDefinition UINT8
+  '8015 0200': 8, '8015 1ff1': 1,
+  // CDXTemplateGrid.cpp (0x800b): Extent a CDXPoint2D, PaneHeight a CDXCoordinate, NumRows and NumColumns INT16
+  '800b 0202': 8, '800b 1000': 4, '800b 1001': 2, '800b 1002': 2,
+};
+
 /** The lengths a CDX file gives each property, by object and property number. */
 function lengths(buf: Uint8Array): Map<string, Set<number>> {
   const d = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -67,13 +123,62 @@ function lengths(buf: Uint8Array): Map<string, Set<number>> {
   return out;
 }
 
+/** The CDX file with each property named in `keys` cut to its first byte. */
+function cutToOneByte(buf: Uint8Array, keys: string[]): Uint8Array {
+  const d = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const out: number[] = [...buf.subarray(0, 28)];
+  const stack = ['doc'];
+  let i = 28;
+  while (i + 2 <= buf.length) {
+    const start = i;
+    const tag = d.getUint16(i, true); i += 2;
+    if (tag === 0) { out.push(0, 0); stack.pop(); if (!stack.length) break; continue; }
+    if (tag & 0x8000) { i += 4; out.push(...buf.subarray(start, i)); stack.push(OBJECT_NAMES[tag] ?? tag.toString(16)); continue; }
+    let len = d.getUint16(i, true); i += 2;
+    if (len === 0xffff) { len = d.getUint32(i, true); i += 4; }
+    const k = `${stack[stack.length - 1]} ${tag.toString(16).padStart(4, '0')}`;
+    if (keys.includes(k)) out.push(tag & 0xff, tag >> 8, 1, 0, buf[i]);
+    else out.push(...buf.subarray(start, i + len));
+    i += len;
+  }
+  out.push(...buf.subarray(i));
+  return new Uint8Array(out);
+}
+
 describe('CDX property lengths', () => {
   it('match ChemDraw 25\'s for every fixed-width property in the sampler', () => {
     const ours = lengths(cdxmlToCdx(samplerCdxml()));
     const wrong = Object.entries(CHEMDRAW).filter(([k, n]) => ours.has(k) && [...ours.get(k)!].some((x) => x !== n))
       .map(([k, n]) => `${k}: ${[...ours.get(k)!].join(',')} (ChemDraw ${n})`);
     expect(wrong).toEqual([]);
+    const wrongToo = Object.entries(NOT_MEASURED).filter(([k, n]) => n !== 'varies' && ours.has(k) && [...ours.get(k)!].some((x) => x !== n))
+      .map(([k, n]) => `${k}: ${[...ours.get(k)!].join(',')} (ChemDraw's library ${n})`);
+    expect(wrongToo).toEqual([]);
     // (and the sampler still holds the ones that went wrong before)
-    for (const k of ['tlcplate 0aa2', 'tlcspot 0ab2', 'geometry 0b81', 'border 0a01', 'bracketedgroup 0a24', 'graphic 0a24', 'chemicalproperty 0bb2']) expect(ours.has(k)).toBe(true);
+    for (const k of ['bracketedgroup 0a25', 'bracketedgroup 0a26', 'tlcplate 0aa2', 'tlcspot 0ab2', 'geometry 0b81', 'border 0a01', 'bracketedgroup 0a24', 'graphic 0a24', 'chemicalproperty 0bb2']) expect(ours.has(k)).toBe(true);
+  });
+
+  it('lists every object and property pair our CDX of the sampler holds', () => {
+    const ours = lengths(cdxmlToCdx(samplerCdxml()));
+    const unlisted = [...ours.keys()].filter((k) => !(k in CHEMDRAW) && !(k in NOT_MEASURED)).sort();
+    expect(unlisted, 'add each to CHEMDRAW (ChemDraw 25\'s length) or NOT_MEASURED (with its source)').toEqual([]);
+    // and NOT_MEASURED names only pairs the sampler still holds and ChemDraw 25 hasn't measured, so it
+    // doesn't outlive what it checks. (Covered: what the sampler holds; a property the writer can give
+    // that the sampler never has is not, so a new property goes into the sampler as well.)
+    const gone = Object.keys(NOT_MEASURED).filter((k) => !ours.has(k) || k in CHEMDRAW);
+    expect(gone).toEqual([]);
+  });
+
+  it('still reads a bracketed group\'s repeat pattern and flip type of one byte, as Chemweave wrote them before', () => {
+    const cdx = cdxmlToCdx(samplerCdxml());
+    const cut = cutToOneByte(cdx, ['bracketedgroup 0a25', 'bracketedgroup 0a26']);
+    // (the cut file has them in one byte, whatever the writer gives them)
+    for (const k of ['bracketedgroup 0a25', 'bracketedgroup 0a26']) expect([...lengths(cut).get(k)!]).toEqual([1]);
+    const attrs = (xml: string) => [...xml.matchAll(/<bracketedgroup\b[^>]*>/g)].map((m) => [/PolymerRepeatPattern="[^"]*"/.exec(m[0])?.[0], /PolymerFlipType="[^"]*"/.exec(m[0])?.[0]]);
+    // the sampler's polymer brackets, as tests/cdxml-sampler.ts writes them (the multiple group has neither)
+    const want = [['HeadToTail', 'NoFlip'], [undefined, undefined], ['HeadToHead', 'Unspecified'], ['EitherUnknown', 'Flip']]
+      .map(([r, f]) => [r && `PolymerRepeatPattern="${r}"`, f && `PolymerFlipType="${f}"`]);
+    expect(attrs(cdxToCdxml(cdx))).toEqual(want);
+    expect(attrs(cdxToCdxml(cut))).toEqual(want);
   });
 });

@@ -241,6 +241,11 @@ function writeKeys(remember: boolean, k: Record<string, WebKey>): void {
   } catch { /* storage refused: the key isn't kept */ }
 }
 
+/** Whether a key kept in a browser is for this address (only "Other" has an address of its own; a bare string is from before it was recorded). */
+function forAddress(p: AiPrefs, v: WebKey, base: string): boolean {
+  return typeof v === 'string' || p.provider !== 'compatible' || v.base === base;
+}
+
 /**
  * In a browser: the key for this service, only for the address it was typed for (as the desktop
  * app does, ai.rs), so pointing Other at another address never sends it there. A key kept before
@@ -249,7 +254,8 @@ function writeKeys(remember: boolean, k: Record<string, WebKey>): void {
 function webKey(p: AiPrefs): string {
   if (p.provider === 'none') return '';
   const base = aiBase(p);
-  // (this tab's key first, then the one remembered in this browser)
+  // (this tab's key first, then the one remembered in this browser; a key for another address in
+  // one place doesn't hide the key for this address in the other)
   for (const where of [false, true]) {
     const k = readKeys(where);
     const v = k[p.provider];
@@ -259,25 +265,39 @@ function webKey(p: AiPrefs): string {
       writeKeys(where, k);
       return v;
     }
-    return p.provider !== 'compatible' || v.base === base ? v.key : '';
+    if (forAddress(p, v, base)) return v.key;
   }
   return '';
 }
 
-/** Keep the key for this service (empty forgets it). In a browser, `remember` keeps it after the tab closes. */
+/**
+ * Keep the key for this service at its address (empty forgets it: with no address given, for
+ * "Other", whatever address it was kept for). In a browser, `remember` keeps it after the tab
+ * closes. A key kept for another address is left alone.
+ */
 export async function setAiKey(p: AiPrefs, key: string, remember = false): Promise<void> {
   if (p.provider === 'none') return;
-  if (isTauri()) { await invoke('ai_key_set', { provider: p.provider, key, base: aiBase(p) }); return; }
+  const base = aiBase(p);
+  if (isTauri()) {
+    // (the app takes away a key whatever address it is told when none is given, but wants a web address with it)
+    await invoke('ai_key_set', { provider: p.provider, key, base: key || base ? base : 'http://localhost' });
+    return;
+  }
   for (const where of [true, false]) {
     const k = readKeys(where);
-    if (key && where === remember) k[p.provider] = { key, base: aiBase(p) }; else delete k[p.provider];
+    const v = k[p.provider];
+    if (key && where === remember) k[p.provider] = { key, base };
+    else if (v && (!base || forAddress(p, v, base))) delete k[p.provider];
+    else continue;
     writeKeys(where, k);
   }
 }
 
-/** In a browser: whether this service's key is remembered after the tab closes. */
+/** In a browser: whether this service's key, at its address, is remembered after the tab closes. */
 export function aiKeyRemembered(p: AiPrefs): boolean {
-  return !isTauri() && p.provider !== 'none' && !!readKeys(true)[p.provider];
+  if (isTauri() || p.provider === 'none') return false;
+  const v = readKeys(true)[p.provider];
+  return !!v && forAddress(p, v, aiBase(p));
 }
 
 /** In a browser: move the kept key to where `remember` says, without typing it again. */
@@ -326,6 +346,9 @@ async function send(p: AiPrefs, req: AiRequest): Promise<unknown> {
         headers: { ...keyHeaders(p, webKey(p)), ...(req.body !== undefined ? { 'content-type': 'application/json' } : {}) },
         ...(req.body !== undefined ? { body: JSON.stringify(req.body) } : {}),
         signal: stop.signal,
+        // Local only is a promise that nothing leaves this computer: a model that answers with a
+        // redirect (307 and the like) must not send the question, and the key, on to another address
+        ...(p.localOnly ? { redirect: 'error' as const } : {}),
       });
       status = res.status; text = await res.text();
     } catch (e) {
@@ -334,7 +357,8 @@ async function send(p: AiPrefs, req: AiRequest): Promise<unknown> {
       if (e instanceof TypeError) {
         const here = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(base);
         throw new Error(`Could not reach the AI service at ${base}. Check that it is running and the address is right` +
-          (here ? '; a model on this computer (Ollama, LM Studio) must also allow requests from this page (for Ollama, its OLLAMA_ORIGINS setting).' : ', and that this computer is online.'));
+          (here ? '; a model on this computer (Ollama, LM Studio) must also allow requests from this page (for Ollama, its OLLAMA_ORIGINS setting).' : ', and that this computer is online.') +
+          (p.localOnly ? ' Local only does not follow a redirect to another address.' : ''));
       }
       throw e;
     } finally {

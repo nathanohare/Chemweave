@@ -3,7 +3,7 @@
 // and the same rules for converting a file wherever the request came from.
 
 import { readFile, writeFile, mkdir, realpath, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { uniqueName } from '../io/batch-convert';
 import { readDrawings, unreadNote, writeAll, writeDrawing, formatOfName, safeStem, type OutFormat, type Drawing } from './ops';
 import type { PngOptions } from './png';
@@ -105,7 +105,7 @@ export async function convertFile(input: string, o: { format: OutFormat; output?
     const key = resolve(folder);
     if (!o.used.has(key)) o.used.set(key, new Set());
     const used = o.used.get(key)!;
-    const stem = safeStem((input.split(/[\\/]/).pop() ?? input).replace(/\.[^.]+$/, ''));
+    const stem = safeStem(basename(input).replace(/\.[^.]+$/, ''));
     if (many) await save(join(folder, uniqueName(stem, o.format, used)), drawings);
     else for (const d of drawings) await save(join(folder, uniqueName(safeStem(d.name), o.format, used)), [d], d);
   }

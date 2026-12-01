@@ -12,13 +12,17 @@ import type { Workspace, Tab } from '../workspace';
 import type { View } from '../render/renderer';
 import type { FileStamp } from './recovery';
 import type { KeepStore } from './store';
-import { getText, putText } from './store';
-import { readPath, pathExists, baseName, extensionOf, type FileRef } from '../io/files';
+import { getText, putText, keyPart } from './store';
+import { sameStamp } from './shared';
+import { readPath, pathExists, stampOf, baseName, extensionOf, type FileRef } from '../io/files';
+import { samePath } from '../io/same-path';
 
 /** The place in the keep folder (the desktop app's keep.rs must list it too: tests/keep-roots.test.ts). */
 export const RESTART_FOLDER = 'restart';
 const FOLDER = RESTART_FOLDER;
 const LIST = 'tabs.json';
+/** Where a list tried too often is set aside, with its copies (restart/given-up/<when it was made>/). */
+export const GIVEN_UP = 'given-up';
 /** Starts that may try a list before it is left alone (a file that stops the app as it opens would otherwise do so at every start). */
 export const MAX_TRIES = 3;
 
@@ -42,6 +46,16 @@ export interface RestartTab {
   copy?: string;
   /** Another window of the document or workbook in this entry. */
   windowOf?: number;
+  /** Where it was in the tab row (the entries list the other windows of a document last). */
+  place?: number;
+  /** A tab without a file and without unsaved changes (a dropped file, say): its copy is all there is of it. */
+  clean?: boolean;
+  /** Saved back as V3000 (a molfile, SD or RXN file opened as V3000). */
+  v3000?: boolean;
+  /** A Ketcher file named .json: saved back as Ketcher. */
+  ketJson?: boolean;
+  /** Documents and workbooks: the zoom. */
+  zoom?: number;
   si?: RestartSi;
   autoSave?: boolean;
   /** AutoSave was holding off this tab until it is saved by hand (a failed AutoSave, changes on disk to settle). */
@@ -86,10 +100,33 @@ export interface RestartHooks {
   secure?(): Promise<unknown>;
   /** Whether a reopened tab's recovery copy holds it as it is now (when secure() didn't manage every tab). */
   kept?(tab: Tab): boolean;
+  /** A document's or workbook's zoom on screen now, when it is the tab showing (null: the one it keeps). */
+  zoomOf?(tab: Tab): number | null;
+  /**
+   * A reopened unsaved tab's copy is its recovery copy as it is (it needn't be made again).
+   * `token`: the tab's edit count right after it was opened, so a change made while the other tabs
+   * were still opening is not taken for part of the copy.
+   */
+  adopt?(tab: Tab, file: string, data: Uint8Array, token?: number): void;
 }
 
 /** Tabs whose zoom and scroll are the canvas's (documents and sheets keep theirs elsewhere). */
 const canvasView = (t: Tab) => t.mode === 'drawing' || !!t.deck;
+
+/** The zoom a document or workbook keeps while another tab shows (null: none yet). */
+function keptZoom(t: Tab): number | null {
+  const z = (t.sheetState as { zoom?: unknown } | null)?.zoom;
+  return typeof z === 'number' && isFinite(z) && z > 0 ? z : null;
+}
+
+/** Show a document or workbook at this zoom when it shows next. */
+function setZoom(t: Tab, zoom: number): void {
+  if (t.mode === 'document') t.sheetState = { zoom, top: 0, left: 0 };
+  else if (t.mode === 'sheet') t.sheetState = { sheet: t.book?.active ?? 0, sels: new Map(), scroll: new Map(), zoom };
+}
+
+/** The start of the copies' names one restart makes (so they are told from an earlier restart's). */
+const stemOf = (made: number) => `t${made.toString(36)}`;
 
 async function readList(store: KeepStore): Promise<RestartList | null> {
   return parseRestart(await getText(store, `${FOLDER}/${LIST}`).catch(() => null));
@@ -109,47 +146,63 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   const live = ws.pane ?? ws.active;
   const liveView = canvasView(live) ? hooks.liveView() : null;
   // (each restart's copies have names of their own, so an earlier list's copies are never written over)
-  const stem = `t${now.toString(36)}`;
-  for (const t of ws.tabs) {
+  const stem = stemOf(now);
+  const zoomOf = (t: Tab, e: RestartTab) => {
+    if (t.mode !== 'document' && t.mode !== 'sheet') return;
+    const z = hooks.zoomOf?.(t) ?? keptZoom(t);
+    if (z) e.zoom = z;
+  };
+  for (const [place, t] of ws.tabs.entries()) {
     if (t.windowOf) continue;
-    // a new tab nothing was done in (a file opened from Word for editing comes back only if changed, without its link)
-    if (!t.dirty && t.ref.kind !== 'path' && t.mode !== 'si') continue;
-    const e: RestartTab = { name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.ref.kind === 'path' ? t.stamp : null };
+    // a new tab nothing was done in (a file opened from Word for editing comes back only if changed, without its link);
+    // one without a file that isn't new (a dropped file) comes back from a copy
+    if (!t.dirty && t.ref.kind !== 'path' && t.mode !== 'si' && (t.fresh || t.ref.kind === 'embedded')) continue;
+    const e: RestartTab = { name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.ref.kind === 'path' ? t.stamp : null, place };
     if (t.mode === 'si') {
       const si = hooks.siOf?.(t) ?? null;
       if (!si || (!si.file && !si.working)) { if (t.dirty) lost.push(t.name); continue; }
       e.si = si;
-    } else if (t.dirty) {
+    } else if (t.dirty || t.ref.kind !== 'path') {
       try {
         const c = await ws.copyOf(t);
         const file = `${stem}-${tabs.length}.${(extensionOf(c.name) || 'bin').toLowerCase()}`;
         await store.put(`${FOLDER}/${file}`, c.data);
         e.copy = file;
+        if (!t.dirty) e.clean = true;
       } catch {
-        lost.push(t.name);
+        if (t.dirty) lost.push(t.name);
         continue;
       }
     }
     if (typeof t.autoSave === 'boolean') e.autoSave = t.autoSave;
     if (hooks.paused?.(t)) e.paused = true;
+    if (t.v3000) e.v3000 = true;
+    if (t.ketJson) e.ketJson = true;
     if (canvasView(t)) {
       const v = t === live ? liveView : t.view ? { view: t.view, fitted: !!t.fitted } : null;
       if (v) { e.view = { ...v.view }; e.fitted = v.fitted; }
     }
-    if (t.deck && t.deck.index > 0) e.slide = t.deck.index;
+    zoomOf(t, e);
+    // (in Slide Master view, the slide the deck itself is on, not the layout's page)
+    const slide = t.deck ? t.deck.outOfView(() => t.deck!.index) : 0;
+    if (slide > 0) e.slide = slide;
     at.set(t, tabs.length);
     tabs.push(e);
   }
-  // other windows of a document or workbook (View ▸ New Window): opened again beside their file's tab
-  for (const t of ws.tabs) {
+  // other windows of a document or workbook (View ▸ New Window): opened again from their file's tab, then put back in their place
+  for (const [place, t] of ws.tabs.entries()) {
     const m = t.windowOf ? at.get(t.windowOf) : undefined;
     if (m === undefined) continue;
     at.set(t, tabs.length);
-    tabs.push({ name: t.name, mode: t.mode, path: null, stamp: null, windowOf: m });
+    const e: RestartTab = { name: t.name, mode: t.mode, path: null, stamp: null, windowOf: m, place };
+    zoomOf(t, e);
+    tabs.push(e);
   }
   // unsaved copies an earlier restart couldn't open: still kept
-  for (const e of earlier?.tabs ?? []) if (e.copy) tabs.push({ ...e, windowOf: undefined });
-  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1 };
+  for (const e of earlier?.tabs ?? []) if (e.copy) tabs.push({ ...e, windowOf: undefined, place: undefined });
+  // (the starts that already tried the copies kept from earlier go on counting, so an update that keeps failing
+  // can't reset the count each time; the note about why an earlier update didn't install is not carried: this one may install)
+  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1, ...(earlier?.tries && earlier.tabs.some((e) => e.copy) ? { tries: earlier.tries } : {}) };
   const l = ws.split ? at.get(ws.split.left) : undefined, r = ws.split ? at.get(ws.split.right) : undefined;
   if (l !== undefined && r !== undefined) list.split = [l, r];
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(list));
@@ -157,12 +210,36 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   return lost;
 }
 
-/** Delete the copies in the folder that the list doesn't name. */
+/** Delete the copies in the folder that the list doesn't name (lists set aside, in folders of their own, stay). */
 async function tidy(store: KeepStore, list: RestartList): Promise<void> {
   const named = new Set(list.tabs.flatMap((t) => (t.copy ? [t.copy] : [])));
   for (const f of await store.list(FOLDER).catch(() => [])) {
-    if (f.name !== LIST && !named.has(f.name)) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
+    if (!f.folder && f.name !== LIST && !named.has(f.name)) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
   }
+}
+
+/** Delete the list and its copies (lists set aside stay). */
+async function clear(store: KeepStore): Promise<void> {
+  for (const f of await store.list(FOLDER).catch(() => [])) {
+    if (!f.folder) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
+  }
+}
+
+/**
+ * A list tried too often: it and its copies go into a folder of their own (restart/given-up/…),
+ * where nothing reopens or deletes them, so it is said once and the copies are kept. Returns
+ * that folder's key.
+ */
+async function setAside(store: KeepStore, list: RestartList): Promise<string> {
+  const to = `${FOLDER}/${GIVEN_UP}/${keyPart(stemOf(list.made))}`;
+  for (const t of list.tabs) {
+    if (!t.copy) continue;
+    const b = await store.get(`${FOLDER}/${t.copy}`);
+    if (b) await store.put(`${to}/${t.copy}`, b);
+  }
+  await putText(store, `${to}/${LIST}`, JSON.stringify(list));
+  await clear(store);
+  return to;
 }
 
 /** The restart list kept before an update, or null (none, or not readable). */
@@ -182,6 +259,13 @@ export function parseRestart(text: string | null): RestartList | null {
     if (typeof t.copy === 'string' && /^[A-Za-z0-9._-]+$/.test(t.copy) && t.copy !== LIST) e.copy = t.copy;
     const w = idx(t.windowOf);
     if (w !== undefined) e.windowOf = w;
+    const place = num(t.place);
+    if (place !== undefined && place >= 0) e.place = Math.floor(place);
+    if (t.clean === true && e.copy) e.clean = true;
+    if (t.v3000 === true) e.v3000 = true;
+    if (t.ketJson === true) e.ketJson = true;
+    const z = num(t.zoom);
+    if (z !== undefined && z > 0) e.zoom = z;
     const si = t.si as Record<string, unknown> | undefined;
     if (si && typeof si === 'object') {
       const wk = si.working as Record<string, unknown> | undefined;
@@ -228,16 +312,33 @@ export async function settleRestart(store: KeepStore): Promise<void> {
   const list = await readList(store);
   if (!list || !list.tabs.some((t) => t.unsecured)) return;
   const rest = list.tabs.filter((t) => !t.unsecured);
-  if (!rest.length) { await store.remove(FOLDER); return; }
+  if (!rest.length) { await clear(store); return; }
   const keep: RestartList = { ...list, tabs: rest, active: -1 };
   delete keep.split;
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(keep));
   await tidy(store, keep);
 }
 
-/** Forget the tabs kept for a restart, and their copies. */
-export function forgetRestart(store: KeepStore): Promise<void> {
-  return store.remove(FOLDER);
+/**
+ * Forget the tabs kept for a restart, and their copies. With `made` (keeping the tabs then
+ * failed), only what that attempt wrote goes: copies an earlier restart couldn't open stay.
+ */
+export async function forgetRestart(store: KeepStore, made?: number): Promise<void> {
+  if (made === undefined) return clear(store);
+  const mine = `${stemOf(made)}-`;
+  const list = await readList(store);
+  // (the attempt didn't get as far as writing its own list: only its own copies go)
+  if (!list || list.made !== made) {
+    for (const f of await store.list(FOLDER).catch(() => [])) if (!f.folder && f.name.startsWith(mine)) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
+    return;
+  }
+  const keep = list.tabs.filter((t) => t.copy && !t.copy.startsWith(mine)).map((t) => ({ ...t, windowOf: undefined }));
+  if (!keep.length) { await clear(store); return; }
+  // (the tries made so far and the note about why it didn't install stay with the tabs that stay; the tab positions no longer match, so the split goes)
+  const back: RestartList = { ...list, tabs: keep, active: -1 };
+  delete back.split;
+  await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(back));
+  await tidy(store, back);
 }
 
 export interface RestartResult {
@@ -247,12 +348,17 @@ export interface RestartResult {
   missing: string[];
   /** Tabs with unsaved changes whose file is no longer where it was: reopened, with AutoSave holding off. */
   moved: string[];
+  /** Tabs with unsaved changes reopened apart from their file (it is open already, or open somewhere else): Save As keeps them. */
+  separate: string[];
   /** Unsaved copies that couldn't be opened (kept for the next start). */
   failed: string[];
+  /** When the list was made (as the app began closing for the update). */
+  made: number;
   /** Why the update didn't install, when it didn't. */
   note?: string;
-  /** The list was tried too often: it was left alone (it is in the keep folder's restart folder). */
+  /** The list was tried too often: it was set aside, with its copies, in the keep folder's `aside`. */
   gaveUp?: boolean;
+  aside?: string;
 }
 
 /**
@@ -264,44 +370,70 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   const list = await readList(store);
   if (!list) return null;
   const tries = (list.tries ?? 0) + 1;
-  if (tries > MAX_TRIES) return { opened: 0, missing: [], moved: [], failed: list.tabs.filter((t) => t.copy).map((t) => t.name), gaveUp: true };
+  if (tries > MAX_TRIES) {
+    // said once: the list and its copies go where nothing opens them again
+    const aside = await setAside(store, list).catch(() => undefined);
+    return { opened: 0, missing: [], moved: [], separate: [], failed: list.tabs.filter((t) => t.copy && !t.clean).map((t) => t.name), made: list.made, gaveUp: true, ...(aside ? { aside } : {}) };
+  }
   // (counted first: should opening one stop the app, the next start knows)
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify({ ...list, tries })).catch(() => {});
   const opened: (Tab | null)[] = list.tabs.map(() => null);
   const missing: string[] = [];
   const moved: string[] = [];
+  const separate: string[] = [];
   const failed: number[] = [];
   const releases: (() => void)[] = [];
+  /** Unsaved tabs reopened from their copies: the copy, to be their recovery copy as it is. */
+  const copies: { tab: Tab; file: string; data: Uint8Array; token: number }[] = [];
   // (each tab opened is held, so opening the next one never takes the place of one still new)
   const got = (i: number, t: Tab | null) => { if (t) { opened[i] = t; releases.push(ws.hold(t)); } };
+  const isOpen = (path: string) => ws.tabs.find((o) => o.ref.kind === 'path' && samePath(o.ref.path, path)) ?? null;
+  /**
+   * AutoSave writes a reopened tab's unsaved changes to its file only while the file is as it was
+   * when the list was made: one moved or changed since (or a list naming a path it never had a
+   * stamp for) waits for a Save by hand.
+   */
+  const guard = async (t: Tab, path: string, stamp: FileStamp | null, name: string) => {
+    const gone = !(await pathExists(path).catch(() => true));
+    if (gone) moved.push(name);
+    if (gone || !stamp || !sameStamp(await stampOf({ kind: 'path', path }), stamp)) hooks.pause?.(t);
+  };
   await ws.quietly(async () => {
     for (const [i, e] of list.tabs.entries()) {
       if (e.windowOf !== undefined) continue;
       try {
         if (e.si) {
-          got(i, (await hooks.openSi?.(e.si)) ?? null);
+          const t = (await hooks.openSi?.(e.si)) ?? null;
+          got(i, t);
           // (a working copy that won't open is offered again by the SI projects' own recovery)
-          if (!opened[i]) missing.push(e.si.file ?? e.name);
+          if (!t) missing.push(e.si.file ?? e.name);
+          else if (e.si.file && t.ref.kind !== 'path') separate.push(e.name);
+          else if (e.si.file && e.si.working) await guard(t, e.si.file, e.si.stamp, e.name);
         } else if (e.copy) {
           const bytes = await store.get(`${FOLDER}/${e.copy}`);
           // (a file the person opened meanwhile: this copy opens beside it, unsaved, without its file)
-          const taken = e.path && ws.tabs.some((o) => o.ref.kind === 'path' && o.ref.path === e.path);
+          const taken = !!e.path && !!isOpen(e.path);
           const ref: FileRef = e.path && !taken ? { kind: 'path', path: e.path } : { kind: 'none' };
-          const t = bytes ? await ws.openAs(bytes, e.copy, { name: e.name, ref, dirty: true, stamp: ref.kind === 'path' ? e.stamp : null }) : null;
+          const t = bytes ? await ws.openAs(bytes, e.copy, { name: e.name, ref, dirty: !e.clean, stamp: ref.kind === 'path' ? e.stamp : null }) : null;
           if (!t) { failed.push(i); continue; }
           got(i, t);
-          // its file moved or deleted since: AutoSave doesn't make it again by itself
-          const gone = ref.kind === 'path' && !(await pathExists(ref.path).catch(() => true));
-          if (gone) moved.push(e.name);
-          if (e.paused || gone) hooks.pause?.(t);
+          if (taken) separate.push(e.name);
+          if (e.v3000) t.v3000 = true;
+          if (e.ketJson) t.ketJson = true;
+          if (!e.clean && bytes) copies.push({ tab: t, file: e.copy, data: bytes, token: hooks.adopt ? ws.token(t) : 0 });
+          if (e.paused) hooks.pause?.(t);
+          // its file moved, deleted or changed since: AutoSave doesn't write it by itself
+          if (t.ref.kind === 'path') await guard(t, t.ref.path, e.stamp, e.name);
         } else if (e.path) {
           let bytes: Uint8Array | null = null;
           try { bytes = await readPath(e.path); } catch { missing.push(e.path); }
           if (bytes) {
+            const before = ws.active;
             const ok = await ws.openBytes(bytes, baseName(e.path), { kind: 'path', path: e.path });
-            const t = ok ? ws.tabs.find((o) => o.ref.kind === 'path' && o.ref.path === e.path) ?? null : null;
-            if (t) got(i, t);
-            else missing.push(e.path);
+            // (a damaged file opened anyway is a new drawing beside it, not the file)
+            const t = ok ? isOpen(e.path) ?? (ws.active !== before ? ws.active : null) : null;
+            // (a file that is there but couldn't be opened was said as it was tried, as any file is)
+            got(i, t);
           }
         }
       } catch {
@@ -323,7 +455,11 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   });
   for (const r of releases) r();
   for (const [i, t] of opened.entries()) if (t && !ws.tabs.includes(t)) opened[i] = null;
-  // the slide each deck was on, and each canvas's zoom and scroll
+  // each tab back in its place in the tab row (other windows were opened beside their file's tab)
+  const placed = list.tabs.flatMap((e, i) => (opened[i] && e.place !== undefined ? [{ t: opened[i]!, place: e.place }] : []));
+  const slots = placed.map((p) => ws.tabs.indexOf(p.t)).sort((a, b) => a - b);
+  [...placed].sort((a, b) => a.place - b.place).forEach((p, k) => { ws.tabs[slots[k]] = p.t; });
+  // the slide each deck was on
   list.tabs.forEach((e, i) => {
     const d = opened[i]?.deck;
     if (d && e.slide !== undefined && e.slide < d.slides.length && e.slide !== d.index) {
@@ -331,24 +467,31 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
       else d.index = e.slide;
     }
   });
-  const setViews = (skip: Tab | null) => list.tabs.forEach((e, i) => {
-    const t = opened[i];
-    if (!t || t === skip || !e.view) return;
-    t.view = { ...e.view };
-    t.fitted = e.fitted;
-  });
   if (list.split) {
     const [l, r] = list.split.map((i) => opened[i]);
     if (l && r && l !== r) ws.setSplit({ left: l, right: r });
   }
+  // each canvas's zoom and scroll, and each document's and workbook's zoom
+  const apply = (only?: (t: Tab) => boolean) => list.tabs.forEach((e, i) => {
+    const t = opened[i];
+    if (!t || (only && !only(t))) return;
+    if (e.view) { t.view = { ...e.view }; t.fitted = e.fitted; }
+    if (e.zoom) setZoom(t, e.zoom);
+  });
   const show = (list.active >= 0 ? opened[list.active] : null) ?? opened.find((t) => t) ?? null;
-  setViews(null);
-  if (show) {
-    if (show === ws.active || show === ws.pane) ws.reshow();
-    else ws.activate(show);
-    // (leaving the tab that showed while opening wrote its fitted view over the one kept)
-    setViews(ws.pane ?? ws.active);
+  if (!show) apply();
+  else if (show === ws.active || show === ws.pane) { apply(); ws.reshow(); }
+  else {
+    const was = [ws.active, ws.pane];
+    apply();
+    ws.activate(show);
+    // (leaving the tab that showed while opening wrote its view on screen over the one kept; the
+    // canvas beside the tab showing now may be that one, and showed with it)
+    apply((t) => was.includes(t));
+    if (ws.pane && was.includes(ws.pane)) ws.reshow();
   }
+  // an unsaved tab's copy is its recovery copy, unless it has changed since it opened
+  for (const c of copies) if (ws.tabs.includes(c.tab)) hooks.adopt?.(c.tab, c.file, c.data, c.token);
   // the unsaved tabs have recovery copies of their own before the restart's copies go
   // (if they couldn't be made, the restart's copies of the unsaved tabs are all there is: they stay for the next start)
   // (tried twice: a write that failed once, such as a file held for a moment, may go the second time)
@@ -356,14 +499,14 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   const secured = (await attempt()) || (await attempt());
   // only the tabs whose recovery copy is missing keep theirs here (one tab that can't be copied
   // doesn't keep everyone's)
-  const unsecured = secured ? [] : list.tabs.flatMap((e, i) => (e.copy && opened[i] && !failed.includes(i) && !(hooks.kept?.(opened[i]!) ?? false) ? [i] : []));
+  const unsecured = secured ? [] : list.tabs.flatMap((e, i) => (e.copy && !e.clean && opened[i] && !failed.includes(i) && !(hooks.kept?.(opened[i]!) ?? false) ? [i] : []));
   const keepIdx = [...failed, ...unsecured];
   if (keepIdx.length) {
-    const keep: RestartList = { kind: 'restart', made: list.made, tabs: keepIdx.map((i) => ({ ...list.tabs[i], windowOf: undefined, ...(unsecured.includes(i) ? { unsecured: true } : {}) })), active: -1, tries };
+    const keep: RestartList = { kind: 'restart', made: list.made, tabs: keepIdx.map((i) => ({ ...list.tabs[i], windowOf: undefined, place: undefined, ...(unsecured.includes(i) ? { unsecured: true } : {}) })), active: -1, tries };
     await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(keep));
     await tidy(store, keep);
   } else {
-    await store.remove(FOLDER).catch(() => {});
+    await clear(store);
   }
-  return { opened: opened.filter((t) => t).length, missing, moved, failed: failed.map((i) => list.tabs[i].name), ...(list.note ? { note: list.note } : {}) };
+  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}) };
 }

@@ -84,13 +84,22 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
     date: u.date,
     async install(progress, closing) {
       if (inPlace) {
-        // the shell downloads the new app, checks it, swaps it for this one and starts it
-        // (all in one step, so the tidying up comes first)
-        await closing?.();
+        // the shell downloads the new app and checks it (with the progress showing, and the app
+        // carrying on as it is if that fails), then, once the app has tidied up, swaps it for this
+        // one and starts it
         const { Channel } = await import('@tauri-apps/api/core');
         const onProgress = new Channel<number>();
         onProgress.onmessage = (done) => progress(done < 0 ? null : done);
-        await invoke('portable_install_update', { channel, onProgress });
+        await invoke('portable_download_update', { channel, onProgress });
+        progress(1);
+        try {
+          await closing?.();
+        } catch (e) {
+          // (given up: the downloaded app is not kept in memory for nothing)
+          await invoke('portable_forget_download').catch(() => {});
+          throw e;
+        }
+        await invoke('portable_install_update');
         return;
       }
       let total = 0, got = 0;

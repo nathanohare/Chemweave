@@ -68,7 +68,7 @@ const stack = (down: boolean): FnDef => ({
   min: 1, max: 254,
   fn: (args) => {
     const parts = args.map((a) => (down ? rowsOf(a) : transpose(rowsOf(a))));
-    for (const a of args) if (isError(a) && !isBlock(a)) return a;
+    // (an error given as an argument is stacked as a value, as Excel does, not the answer)
     const w = Math.max(...parts.map((p) => p[0]?.length ?? 0));
     const rows: Value[][] = [];
     for (const p of parts) for (const r of p) rows.push(r.length < w ? [...r, ...new Array<Value>(w - r.length).fill(ERR.na())] : r);

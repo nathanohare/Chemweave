@@ -1,0 +1,1 @@
+Fixed: In a narrow window (760 pixels wide or less) with Split Screen and the Chart Data pane both open, the two panes now share the space under the page, so the page itself stays visible instead of shrinking to nothing.

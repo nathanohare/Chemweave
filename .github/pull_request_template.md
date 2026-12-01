@@ -14,6 +14,7 @@
 
 - **Real-program check** (writers, or drawing meant to match ChemDraw): queued / done / not needed. Laptop items added:
   <!-- id, steps, expected result; run with CHEMWEAVE_CORPUS (docs/developers.md) -->
+- **Fix tests** (a fix, with a `Fixed:` change line): a test here fails on the code before the fix (the Fix tests check runs it) / no test can show it: the `no failing test` label, because …
 - **Edge cases tested:** empty · very large · malformed file · a failure on the way (network, unreadable file) · the target changing while async work runs · the web build · the other desktop platforms. Not covered, and why:
 - **License and IP** (only when adding data, fixtures, names, fonts or third-party code): follows [CONTRIBUTING](https://github.com/nathanohare/Chemweave/blob/main/CONTRIBUTING.md#what-not-to-contribute); sources and licenses:
 - **Screens:** no visible change / screenshots attached (`node scripts/screenshot-matrix.mjs <screen>`), the maintainer's mockup pick linked (or the ChemDraw-match exception, S41), and new controls named, placed and behaving as in Office (or ChemDraw for drawing), with icon, label and tooltip ([UI style guide](https://github.com/nathanohare/Chemweave/blob/main/docs/ui-style.md)).

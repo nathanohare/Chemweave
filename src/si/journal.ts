@@ -260,9 +260,11 @@ export class JournalFolder implements SiFolder {
           // (a Trash entry the move made, empty now, goes too)
           if (c.to.startsWith('trash/')) await this.prune(parentOf(c.to), back);
         } else if (c.before) {
-          const before = await this.inner.readBytes(c.path).catch(() => null);
+          // (a file that is there but can't be read: what it holds is not known, so the step that reverses this can't put it back, and must not take it away as a file that was not there)
+          let unreadable = false;
+          const before = await this.inner.readBytes(c.path).catch(async () => { unreadable = await this.inner.exists(c.path).catch(() => false); return null; });
           await this.inner.writeBytes(c.path, c.before);
-          back.changes.push({ kind: 'write', path: c.path, before, after: fingerprint(c.before) });
+          if (!unreadable) back.changes.push({ kind: 'write', path: c.path, before, after: fingerprint(c.before) });
         } else await this.takeAway(c.path, back);
       }
     } catch (e) {
@@ -347,12 +349,15 @@ export class JournalFolder implements SiFolder {
 
   private async wroteNow(path: string, bytes: Uint8Array, write: () => Promise<void>): Promise<void> {
     // (read every time: the step may end while the file is being written, and the next step then needs what the file held)
-    const before = await this.inner.readBytes(path).catch(() => null);
+    // (a file that is there but can't be read: what it held is not known, so the step can't put it back, and must not take it away)
+    let unreadable = false;
+    const before = await this.inner.readBytes(path).catch(async () => { unreadable = await this.inner.exists(path).catch(() => false); return null; });
     await write();
     const touches = (c: Change): boolean => (c.kind === 'write' ? c.path === path : under(path, c.from) || under(path, c.to));
     const last = this.open ? [...this.open.changes].reverse().find(touches) : undefined;
     // (the step's earlier write of this file keeps what the file held before the step)
     if (last?.kind === 'write') { last.after = fingerprint(bytes); this.record(); return; }
+    if (unreadable) return;
     // (a file saved as it was is no change: a text box saved on leaving it, say)
     if (before && sameBytes(before, bytes)) return;
     this.record().changes.push({ kind: 'write', path, before, after: fingerprint(bytes) });

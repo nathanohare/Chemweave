@@ -12,12 +12,12 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The largest request read (a drawing sent in as CDXML is well under this).
 const MAX_BODY: usize = 16 * 1024 * 1024;
@@ -26,6 +26,14 @@ const MAX_LINE: u64 = 8 * 1024;
 const MAX_HEAD: usize = 64 * 1024;
 /// The most connections served at once (the MCP server sends one request at a time).
 const MAX_OPEN: usize = 8;
+/// How long one read from a connection may wait, and how long all of the request (head and body)
+/// may take to arrive: a connection that sends a byte now and then can't hold its place for long.
+const READ_STEP: Duration = Duration::from_secs(10);
+const READ_ALL: Duration = Duration::from_secs(30);
+/// How long writing the answer may wait for the other end to take it.
+const WRITE_WAIT: Duration = Duration::from_secs(10);
+/// How long the wake-up connection that stops a listener may take.
+const WAKE_WAIT: Duration = Duration::from_secs(1);
 /// How long the page has to answer one request (a picture of a big drawing takes a few seconds).
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
 
@@ -37,6 +45,64 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 static ON: AtomicBool = AtomicBool::new(false);
 /// Connections being served now.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
+/// The port the listener running now waits on (0: none), so that it can be woken to stop.
+static PORT: AtomicU16 = AtomicU16::new(0);
+
+/// A place among the connections served at once, given back when it is dropped, even if the thread
+/// serving it panics.
+struct Slot;
+
+impl Slot {
+    /// A place, or None when MAX_OPEN are in use.
+    fn take() -> Option<Slot> {
+        if OPEN.fetch_add(1, Ordering::SeqCst) >= MAX_OPEN {
+            OPEN.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Slot)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A connection read with a deadline for all of it: each read waits at most READ_STEP and none
+/// after `end`, so a sender that is slow on purpose is let go, not waited for byte by byte.
+struct Timed {
+    stream: TcpStream,
+    end: Instant,
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the request took too long to arrive"));
+        }
+        self.stream.set_read_timeout(Some(left.min(READ_STEP)))?;
+        self.stream.read(buf)
+    }
+}
+
+/// Stop the listener running now (its generation is already changed): a connection to its port
+/// wakes it from waiting for one, and it sees that it is no longer wanted.
+fn wake_old_listener() {
+    let port = PORT.swap(0, Ordering::SeqCst);
+    if port != 0 {
+        let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), WAKE_WAIT);
+    }
+}
+
+/// Stop listening: the generation changes (an old listener stops at its next look) and the one
+/// waiting for a connection is woken. The link file is dealt with by the caller.
+fn turn_off() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    ON.store(false, Ordering::SeqCst);
+    wake_old_listener();
+}
 
 /// The file that tells the MCP server where the app listens.
 fn link_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -64,7 +130,8 @@ fn write_private(path: &PathBuf, text: &str) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    let written = o.open(&part).and_then(|mut f| f.write_all(text.as_bytes())).and_then(|_| std::fs::rename(&part, path));
+    // (renamed again for a moment when another program holds the file, as the other settings files are: folders::rename_retrying)
+    let written = o.open(&part).and_then(|mut f| f.write_all(text.as_bytes())).and_then(|_| crate::folders::rename_retrying(&part, path));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&part);
         return Err(e.to_string());
@@ -79,8 +146,7 @@ pub fn live_set(app: tauri::AppHandle, key: Option<String>) -> Result<Option<u16
     let file = link_file(&app)?;
     let Some(key) = key else {
         // (also run at start with the link off, so a file left by a crash is removed)
-        GENERATION.fetch_add(1, Ordering::SeqCst);
-        ON.store(false, Ordering::SeqCst);
+        turn_off();
         let _ = std::fs::remove_file(&file);
         return Ok(None);
     };
@@ -90,32 +156,39 @@ pub fn live_set(app: tauri::AppHandle, key: Option<String>) -> Result<Option<u16
     // (everything that can fail is done before the old listener is stopped and the file replaced)
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("Couldn't listen: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    // (accept with a short timeout, so turning the link off stops this thread soon)
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    // (the thread waits in accept; turning the link off or on again wakes it with a connection of
+    // its own, wake_old_listener, and it stops)
     let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    if let Err(e) = write_private(&file, &serde_json::json!({ "port": port, "key": key, "pid": std::process::id() }).to_string()) {
+    let written = write_private(&file, &serde_json::json!({ "port": port, "key": key, "pid": std::process::id() }).to_string());
+    // (the old listener is woken only after the new port is in the file, so a client that reads the
+    // file in between doesn't find a port that is about to close; and also when the file couldn't be written)
+    wake_old_listener();
+    if let Err(e) = written {
         ON.store(false, Ordering::SeqCst);
         let _ = std::fs::remove_file(&file);
         return Err(e);
     }
+    PORT.store(port, Ordering::SeqCst);
     ON.store(true, Ordering::SeqCst);
     std::thread::spawn(move || {
         while GENERATION.load(Ordering::SeqCst) == gen {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    // (more at once than an MCP server sends are closed at once, so they can't use up threads)
-                    if OPEN.fetch_add(1, Ordering::SeqCst) >= MAX_OPEN {
-                        OPEN.fetch_sub(1, Ordering::SeqCst);
-                        continue;
+                    // (the connection that wakes the listener to stop it, or one that came as the link was turned off)
+                    if GENERATION.load(Ordering::SeqCst) != gen {
+                        break;
                     }
+                    // (more at once than an MCP server sends are closed at once, so they can't use up threads)
+                    let Some(slot) = Slot::take() else { continue };
                     let app = app.clone();
                     let key = key.clone();
-                    std::thread::spawn(move || {
+                    // (if no thread can be made, the closure and its place are dropped at once)
+                    let _ = std::thread::Builder::new().spawn(move || {
+                        let _slot = slot;
                         serve(app, stream, &key, port);
-                        OPEN.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
+                // (a connection that failed before it was accepted: wait a moment, so this can't spin)
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
         }
@@ -133,7 +206,10 @@ pub fn live_reply(id: u64, answer: String) {
 
 /// The link file is removed when the app ends, so the MCP server doesn't try a closed port.
 pub fn stop(app: &tauri::AppHandle) {
-    if ON.swap(false, Ordering::SeqCst) {
+    // (the listener is stopped as live_set does it, not left waiting until the app ends)
+    let was_on = ON.load(Ordering::SeqCst);
+    turn_off();
+    if was_on {
         if let Ok(f) = link_file(app) {
             let _ = std::fs::remove_file(f);
         }
@@ -239,10 +315,9 @@ fn serve(app: tauri::AppHandle, mut stream: TcpStream, key: &str, port: u16) {
     use tauri::Emitter;
     // (when the request came, for the page: one that waited too long before its turn is not carried out)
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(WRITE_WAIT));
     let Ok(clone) = stream.try_clone() else { return };
-    let mut reader = BufReader::new(clone);
+    let mut reader = BufReader::new(Timed { stream: clone, end: Instant::now() + READ_ALL });
     // (the key is checked from the headers before any body is read)
     let mut q = match read_head(&mut reader) {
         Ok(q) => q,
@@ -325,5 +400,75 @@ mod tests {
     fn refuses_a_body_too_big() {
         let big = format!("POST /call HTTP/1.1\r\nContent-Length: {}\r\n\r\n", MAX_BODY + 1);
         assert!(read_request(&mut std::io::Cursor::new(big.into_bytes())).is_err());
+    }
+
+    #[test]
+    fn a_sender_that_is_slow_on_purpose_is_cut_off() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        // (a byte every 700 ms never trips a per-read timeout of seconds; the whole-request deadline does)
+        let sender = std::thread::spawn(move || {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            for _ in 0..10 {
+                let _ = c.write_all(b"a");
+                std::thread::sleep(Duration::from_millis(700));
+            }
+        });
+        let (s, _) = l.accept().unwrap();
+        let start = Instant::now();
+        let mut r = BufReader::new(Timed { stream: s, end: Instant::now() + Duration::from_secs(2) });
+        assert!(read_head(&mut r).is_err());
+        assert!(start.elapsed() < Duration::from_secs(4));
+        let _ = sender.join();
+    }
+
+    #[test]
+    fn a_place_among_the_connections_is_given_back_even_when_its_thread_panics() {
+        let held: Vec<Slot> = (0..MAX_OPEN).map(|_| Slot::take().unwrap()).collect();
+        assert!(Slot::take().is_none());
+        drop(held);
+        assert!(std::thread::spawn(|| {
+            let _slot = Slot::take().unwrap();
+            panic!("a thread that fails");
+        })
+        .join()
+        .is_err());
+        assert_eq!(OPEN.load(Ordering::SeqCst), 0);
+    }
+
+    /// The tests that use the port and generation of the listener running now take turns.
+    static TAKE_TURNS: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_listener_waiting_for_a_connection_is_woken_to_stop() {
+        let _turn = TAKE_TURNS.lock().unwrap_or_else(|e| e.into_inner());
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        PORT.store(l.local_addr().unwrap().port(), Ordering::SeqCst);
+        let waiting = std::thread::spawn(move || {
+            let _ = l.accept();
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        wake_old_listener();
+        waiting.join().unwrap();
+        assert_eq!(PORT.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn turning_the_link_off_wakes_the_listener_and_changes_the_generation() {
+        let _turn = TAKE_TURNS.lock().unwrap_or_else(|e| e.into_inner());
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        PORT.store(l.local_addr().unwrap().port(), Ordering::SeqCst);
+        ON.store(true, Ordering::SeqCst);
+        let before = GENERATION.load(Ordering::SeqCst);
+        let waiting = std::thread::spawn(move || {
+            let _ = l.accept();
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        turn_off();
+        // (the thread's accept returned, so it can see the new generation and stop)
+        waiting.join().unwrap();
+        assert!(GENERATION.load(Ordering::SeqCst) > before);
+        assert!(!ON.load(Ordering::SeqCst));
+        assert_eq!(PORT.load(Ordering::SeqCst), 0);
     }
 }

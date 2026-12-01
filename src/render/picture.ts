@@ -2,7 +2,7 @@
 // the recording becomes an EMF (Word, PowerPoint), an SVG, or a PNG.
 
 import { Doc } from '../model';
-import { Renderer, withMeasure, pictureMeasure, pictureCharWidth } from './renderer';
+import { Renderer, withMeasure, pictureMeasure, pictureCharWidth, type TextMeasure } from './renderer';
 import { VectorContext, VecPath, Item, itemBounds } from './vector';
 import { itemsToEmf, itemsToEmfWithPictures, EmfBox } from './emf';
 import { imagePixels } from './images';
@@ -17,15 +17,18 @@ export interface Picture {
 // The recording renderer never draws on screen, so it gets stand-in canvases.
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 
-/** Record a drawing as shapes and text. Null when there is nothing to show. */
-export function recordPicture(doc: Doc, margin = 2, /** Change the renderer first (a settings preview that shows warning marks). */ setup?: (r: Renderer) => void): Picture | null {
+/**
+ * Record a drawing as shapes and text. Null when there is nothing to show. `measure`: how wide text is
+ * (the command line's PNG pictures measure it in the fonts they are drawn in, as the browser would).
+ */
+export function recordPicture(doc: Doc, margin = 2, /** Change the renderer first (a settings preview that shows warning marks). */ setup?: (r: Renderer) => void, measure: TextMeasure = pictureMeasure): Picture | null {
   const r = new Renderer(noCanvas, noCanvas);
   r.showWarnings = false;
   setup?.(r);
   r.makePath = () => new VecPath() as unknown as Path2D;
-  const ctx = new VectorContext(pictureCharWidth);
+  const ctx = new VectorContext(measure === pictureMeasure ? pictureCharWidth : (ch, size, family, bold, italic) => measure(ch, size, family, `${italic ? 'italic ' : ''}${bold ? 'bold' : ''}`.trim()));
   // text in Arial is laid out with Arial's published widths, other fonts with their own (pictureMeasure)
-  withMeasure(pictureMeasure, () => r.drawDocument(ctx as unknown as CanvasRenderingContext2D, doc));
+  withMeasure(measure, () => r.drawDocument(ctx as unknown as CanvasRenderingContext2D, doc));
   const b = itemBounds(ctx.items);
   if (!b) return null;
   return { items: ctx.items, box: { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin } };

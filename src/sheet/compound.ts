@@ -68,5 +68,7 @@ export function cardFields(card: CompoundCard): [string, string | number][] {
 /** Is this a card as saved (from a file, which may have been changed by hand)? */
 export function isCard(x: unknown): x is CompoundCard {
   const c = x as CompoundCard;
-  return !!c && typeof c === 'object' && typeof c.cid === 'number' && typeof c.name === 'string' && !!c.fields && typeof c.fields === 'object';
+  return !!c && typeof c === 'object' && typeof c.cid === 'number' && typeof c.name === 'string' && !!c.fields && typeof c.fields === 'object'
+    // (every field a word or a number: a hand-edited card with a list or an object in one would break what reads the card)
+    && Object.values(c.fields).every((v) => typeof v === 'string' || typeof v === 'number');
 }

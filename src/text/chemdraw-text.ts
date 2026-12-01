@@ -132,8 +132,15 @@ export function runsFromChemDraw(runs: TextRun[], tag: TextTag | null): { runs: 
   const paras = fitParas(tag.paras, paraCount(text));
   const markers = listMarkers(paras);
   let out = runs;
-  for (const [a, b, link] of tag.links ?? []) if (typeof link === 'string' && a >= 0 && b > a && b <= text.length) out = applyStyle(out, a, b, { link });
-  for (const [a, b, look] of Array.isArray(tag.looks) ? tag.looks : []) {
+  // (a tag is read from a file: its lists, and the entries in them, are not trusted to be lists)
+  for (const e of Array.isArray(tag.links) ? tag.links : []) {
+    if (!Array.isArray(e)) continue;
+    const [a, b, link] = e;
+    if (typeof link === 'string' && a >= 0 && b > a && b <= text.length) out = applyStyle(out, a, b, { link });
+  }
+  for (const e of Array.isArray(tag.looks) ? tag.looks : []) {
+    if (!Array.isArray(e)) continue;
+    const [a, b, look] = e;
     const l = tidyLook(look);
     if (l && typeof a === 'number' && typeof b === 'number' && a >= 0 && b > a && b <= text.length) out = applyStyle(out, a, b, l);
   }
