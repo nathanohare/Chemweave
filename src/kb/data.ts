@@ -1,5 +1,5 @@
-// The Knowledge Base's built-in tables. Only facts the program may carry: hazard numbers and
-// physical constants from public-domain records (compounds.ts), solvent properties (Murov's
+// The Knowledge Base's built-in tables. Only facts the program may carry: physical
+// constants and pKa values from public-domain records (compounds.ts), solvent properties (Murov's
 // Table 1, solvents.ts), which solvents mix and acid strengths (lab-tables.ts), pKa values, Hammett
 // constants, inorganic tables (inorganic.ts) and the glossary. Larger published tables (trace impurities in each solvent) are
 // imported by the user from their own copy and kept on their computer; see tables.ts parseUserTable.
@@ -28,8 +28,9 @@ export const GLOSSARY_TABLE: KbTable = {
   sources: [{ label: 'Written for Chemweave' }],
 };
 
-/** The tables built in, in the order the window lists them. */
-export const BUILT_IN_TABLES: KbTable[] = [SOLVENTS_TABLE, MISCIBILITY_TABLE, ACIDS_TABLE, PHYSICAL_CONSTANTS, PKA_TABLE, HAMMETT_TABLE, HSAB_TABLE, ELECTRONEGATIVITY_TABLE, CO_STRETCH_TABLE, GLOSSARY_TABLE];
+/** The tables built in, in the order the window lists them. The first is shown when the window
+ * opens, so it must be one with a search box (Solvents and Miscibility have none). */
+export const BUILT_IN_TABLES: KbTable[] = [PHYSICAL_CONSTANTS, SOLVENTS_TABLE, MISCIBILITY_TABLE, ACIDS_TABLE, PKA_TABLE, HAMMETT_TABLE, HSAB_TABLE, ELECTRONEGATIVITY_TABLE, CO_STRETCH_TABLE, GLOSSARY_TABLE];
 
 /** Big tables loaded when the window first opens, kept out of the program's start-up. */
 export const LATER_TABLES: (() => Promise<KbTable>)[] = [

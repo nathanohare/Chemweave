@@ -2,6 +2,8 @@
 // that an open source (HSDB, NIOSH, NOAA CAMEO, OSHA, DOE PAC) files a melting or boiling point,
 // density, flash point or vapor pressure under. PubChem's annotation lists give these a thousand at
 // a time. Lines already in the file are kept (compounds added by hand), so the list only grows.
+// The list shipped was first collected from hazard headings; collecting from these headings adds
+// many more compounds, so check the size of compounds-extra.json after rebuilding.
 //
 //   node scripts/kb/collect-extra-cids.mjs     then   node scripts/kb/build-compounds.mjs --extra
 

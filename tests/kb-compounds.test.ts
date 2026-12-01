@@ -73,6 +73,9 @@ describe('the shipped data', () => {
   it('has no Reagent Safety table and no safety files left behind', () => {
     expect(BUILT_IN_TABLES.map((t) => t.id)).not.toContain('reagent-safety');
     expect(LATER_ROWS.map((l) => l.table)).toEqual(['physical-constants']);
+    // the window opens on the first table: it has to be one with a search box
+    expect(BUILT_IN_TABLES[0].id).toBe('physical-constants');
+    expect(BUILT_IN_TABLES[0].noSearch).toBeFalsy();
     const kb = readdirSync(join(__dirname, '..', 'src', 'kb'));
     expect(kb.filter((f) => /safety/i.test(f))).toEqual([]);
   });

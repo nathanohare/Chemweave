@@ -94,6 +94,7 @@ describe('the Knowledge Base window, searched by structure', { timeout: 30000 },
     expect(rows.slice(0, 2)).toEqual(['# This compound (1)', 'Acetone']);
     const inside = rows.slice(rows.findIndex((t) => t?.startsWith('# Containing')) + 1);
     expect(inside).toContain('2-Octanone');
+    // cyclohexanone holds acetone's C–C(=O)–C unit inside its ring (both ketones; PubChem CIDs 7967 and 180)
     expect(inside).toContain('Cyclohexanone');
     expect(inside).not.toContain('Acetone');
     expect(inside).not.toContain('Ethyl acetate');
