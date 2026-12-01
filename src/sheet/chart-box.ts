@@ -118,9 +118,8 @@ export function sampleCells(kind: ChartKind): string[][] {
   ];
 }
 
-/** A new chart of the sample data, `w` × `h` points. */
-export function newChartBox(kind: ChartKind, w = 360, h = 216): ChartBox {
-  const cells = sampleCells(kind);
+/** A new chart of the sample data (or of `cells`, a table with a header row, as the command line gives it), `w` × `h` points. */
+export function newChartBox(kind: ChartKind, w = 360, h = 216, cells: string[][] = sampleCells(kind)): ChartBox {
   const wb = new Workbook(['Sheet1']);
   const sheet = wb.sheet;
   wb.build(() => cells.forEach((row, r) => row.forEach((t, c) => sheet.setInput(r, c, t))));

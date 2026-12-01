@@ -35,9 +35,8 @@ import { addChiralFlag, structureFlag, type ChiralFlag } from '../chem/chiral-fl
 import { toMolfile } from '../chem/molfile';
 import { addMolfile } from '../io/chem-formats';
 import { shapeMathSize, shapeMathPicture } from '../deck/equation';
-import { Workbook } from '../sheet/workbook';
-import { chartFromRange, type ChartKind } from '../sheet/chart';
-import { PX_PER_PT, sampleCells, type ChartBox } from '../sheet/chart-box';
+import type { ChartKind } from '../sheet/chart';
+import { newChartBox, sampleCells, type ChartBox } from '../sheet/chart-box';
 import { paintChartBox } from '../render/chart-box-paint';
 import { readStructureText } from './ops';
 import { figureKind, inFileOrder } from './figure-kind';
@@ -550,18 +549,14 @@ async function chartShape(p: Args, at: { x: number; y: number }): Promise<{ shap
   const cols = Math.max(...cells.map((r) => r.length));
   if (cols < 1) throw new Error('"data" has no columns.');
   for (const r of cells) while (r.length < cols) r.push('');
-  const wb = new Workbook(['Sheet1']);
-  const sheet = wb.sheet;
-  wb.build(() => cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sheet.setInput(r, c, t); })));
-  const chart = chartFromRange(sheet, { r1: 0, c1: 0, r2: cells.length - 1, c2: cols - 1 }, kind);
   const w = size(p.width, 'width', 360), h = size(p.height, 'height', 216);
-  chart.at = { row: 0, col: 0, dx: 0, dy: 0 };
-  chart.w = Math.round(w * PX_PER_PT);
-  chart.h = Math.round(h * PX_PER_PT);
+  // (as Insert ▸ Chart makes it, with each kind's own axis titles, which the settings can change)
+  const box: ChartBox = newChartBox(kind, w, h, cells);
+  const { chart } = box;
   if (typeof p.title === 'string' && p.title.trim()) chart.title = p.title.trim();
   if (typeof p.x_title === 'string') chart.x = { ...chart.x, title: p.x_title };
   if (typeof p.y_title === 'string') chart.y = { ...chart.y, title: p.y_title };
-  const box: ChartBox = { chart, cells };
+  if (typeof p.y2_title === 'string' && chart.y2) chart.y2 = { ...chart.y2, title: p.y2_title };
   // its picture for other programs: drawn as the page draws it, recorded, and made a PNG (as the app's is)
   const notes: string[] = [];
   let src: string;

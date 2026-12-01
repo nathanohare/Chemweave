@@ -184,7 +184,7 @@ export async function writeSamplers(dir: string, o: { which: Sampler; split?: bo
   const names = files.flatMap((f) => [`${f.stem}.cdxml`, ...(o.cdx ? [`${f.stem}.cdx`] : [])]);
   if (!o.overwrite) {
     const there = names.filter((n) => existsSync(join(dir, n)));
-    if (there.length) throw new Error(`${there.length === 1 ? `${join(dir, there[0])} already exists` : `${there.length} of the files are in ${dir} already (${there.slice(0, 5).join(', ')}${there.length > 5 ? '…' : ''})`}. Pass "overwrite": true to replace ${there.length === 1 ? 'it' : 'them'}. Nothing was written.`);
+    if (there.length) throw Object.assign(new Error(`${there.length === 1 ? `${join(dir, there[0])} already exists` : `${there.length} of the files are in ${dir} already (${there.slice(0, 5).join(', ')}${there.length > 5 ? '…' : ''})`}. Pass "overwrite": true to replace ${there.length === 1 ? 'it' : 'them'}. Nothing was written.`), { code: 'EEXIST' });
   }
   const wrote: string[] = [];
   const put = async (name: string, data: string | Uint8Array) => {
@@ -245,7 +245,7 @@ const SETTINGS_HELP = 'Settings by type (all optional unless said): '
   + 'newman {"smiles" (required; at most 40 atoms other than hydrogen), "bond", "dihedral" (degrees between the largest groups; default: the most stable conformer), "kind": "newman"|"sawhorse", "conformer"}; '
   + 'crystal {"cif" (its text) or "cif_path", "block", "style": "ortep"|"ball"|"stick"|"fill"|"wire", "hydrogens", "labels", "width", "height"}; '
   + 'equation {"tex" (required), "size", "font", "color"} (in the app, equations go on slides, designs and documents; in a drawing it is a picture that keeps its LaTeX); '
-  + 'chart {"kind": "column"|"bar"|"line"|"area"|"scatter"|"pie"|"combo"|"histogram"|"box"|"bubble"|"radar", "data": [[header…], [row…]…], "title", "x_title", "y_title", "width", "height"}. '
+  + 'chart {"kind": "column"|"bar"|"line"|"area"|"scatter"|"pie"|"combo"|"histogram"|"box"|"bubble"|"radar", "data": [[header…], [row…]…], "title", "x_title", "y_title", "y2_title" (combo), "width", "height"; each kind starts with the axis titles Insert ▸ Chart gives it}. '
   + 'Any type: "at": {"x", "y"}, the figure\'s top left corner in points (default: below what is drawn).';
 
 const NOTE = (notes: string[]) => notes.map((x) => `Note: ${x}`);
@@ -596,7 +596,7 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
     const m = (e as Error).message;
     if (e instanceof Usage) return usage(m);
     // (a file there already is a command given wrongly, as for convert and draw)
-    if (/ already exists\. Pass "overwrite": true to replace (it|them)\.( Nothing was written\.)?$/.test(m)) return usage(m.replace(/\. Pass "overwrite": true to replace (it|them)\./, ' (use --force to replace $1).'));
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST' || / already exists\. Pass "overwrite": true to replace (it|them)\.( Nothing was written\.)?$/.test(m)) return usage(m.replace(/\. Pass "overwrite": true to replace (it|them)\./, ' (use --force to replace $1).'));
     log(m);
     return 1;
   }

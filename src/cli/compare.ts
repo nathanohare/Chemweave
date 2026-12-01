@@ -336,7 +336,7 @@ export function compareObjects(a: DrawnObject[], b: DrawnObject[], tolerance = 3
   }
   const summary: Record<CompareStatus, number> = { same: 0, changed: 0, 'changed kind': 0, lost: 0, added: 0 };
   for (const r of best!.rows) summary[r.status]++;
-  return { summary, shift: { dx: -best!.dx, dy: -best!.dy }, rows: best!.rows, notes };
+  return { summary, shift: { dx: 0 - best!.dx || 0, dy: 0 - best!.dy || 0 }, rows: best!.rows, notes };
 }
 
 /** Compare two drawings (as read from their files), object by object. */
