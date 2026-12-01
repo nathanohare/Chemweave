@@ -88,3 +88,19 @@ export async function picturePng(p: Picture, o: PngOptions = {}): Promise<{ png:
     r.free();
   }
 }
+
+/** An SVG picture as a PNG `w` pixels wide, as tall as its shape makes it (for the pictures Office files keep beside their own drawings), with the same fonts. */
+export async function svgPng(svg: string, w: number): Promise<Uint8Array> {
+  await start();
+  const fitted = fitFonts(svg);
+  const r = new Resvg(fitted.svg, {
+    fitTo: { mode: 'width', value: Math.max(1, Math.round(w)) },
+    font: { fontBuffers: fitted.fonts, defaultFontFamily: fitted.defaultFamily, sansSerifFamily: fitted.defaultFamily },
+  });
+  try {
+    const img = r.render();
+    try { return img.asPng(); } finally { img.free(); }
+  } finally {
+    r.free();
+  }
+}

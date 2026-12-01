@@ -19,6 +19,7 @@ import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask, EngineBrokeError } from './engine';
+import { OFFICE_FORMATS, OFFICE_OUT_FORMATS, isOffice, readOffice, writeOffice, type OfficeFormat } from './office';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -37,7 +38,7 @@ export interface Drawing {
   each?: Drawing[];
 }
 
-export type OutFormat = 'cdxml' | 'cdx' | 'mol' | 'sdf' | 'rxn' | 'mrv' | 'cml' | 'ket' | 'smi' | 'svg' | 'png' | 'emf' | 'pdf';
+export type OutFormat = 'cdxml' | 'cdx' | 'mol' | 'sdf' | 'rxn' | 'mrv' | 'cml' | 'ket' | 'smi' | 'svg' | 'png' | 'emf' | 'pdf' | OfficeFormat;
 
 /** The formats written, with what each is (for `chemweave formats` and the MCP tools' descriptions). */
 export const OUT_FORMATS: { format: OutFormat; about: string }[] = [
@@ -54,10 +55,11 @@ export const OUT_FORMATS: { format: OutFormat; about: string }[] = [
   { format: 'png', about: 'PNG picture (300 dpi unless told otherwise, transparent background)' },
   { format: 'emf', about: 'Windows enhanced metafile picture (for Word and PowerPoint)' },
   { format: 'pdf', about: 'PDF picture, the page cut to the drawing' },
+  ...OFFICE_OUT_FORMATS,
 ];
 
 /** The file types read, by extension. */
-export const IN_EXTENSIONS = ['cdxml', 'cdx', 'mol', 'mdl', 'sdf', 'sd', 'smi', 'smiles', 'rxn', 'mrv', 'ket', 'cml', 'json'];
+export const IN_EXTENSIONS = ['cdxml', 'cdx', 'mol', 'mdl', 'sdf', 'sd', 'smi', 'smiles', 'rxn', 'mrv', 'ket', 'cml', 'json', ...OFFICE_FORMATS];
 
 const extensionOf = (file: string) => /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
 // (node's basename: a backslash is part of a file's name on Linux and Mac, as src/io/files.ts baseName has it)
@@ -250,8 +252,14 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
   const partial: string[] = [];
   const inPage = (k: number) => !page || (k >= page.offset && k < page.offset + page.limit);
   let total = 1;
+  if (isOffice(ext)) {
+    // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure)
+    const all = await readOffice(file, bytes, stem);
+    total = all.length;
+    for (const [i, d] of all.entries()) if (inPage(i)) drawings.push({ ...d, index: i });
+  }
   // (a file that is one drawing has only record 0)
-  if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
+  else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
   else if (ext === 'sdf' || ext === 'sd') {
     const records = sdRecords(text());
     total = records.length;
@@ -399,6 +407,7 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
     }
     case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: pictureNote(p, 'left out of the EMF file, which holds the lines and text only') }; }
     case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: pictureNote(p, 'drawn as gray boxes in the PDF file') }; }
+    case 'pptx': case 'docx': return writeOffice(d, format);
   }
 }
 
