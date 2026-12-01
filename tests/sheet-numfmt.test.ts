@@ -210,8 +210,12 @@ describe('fractions and times with tenths', () => {
     expect(show(6 / 24 + 50 / 1440, 'h"h "mm"m"')).toBe('6h 50m');
     expect(show(2.5 / 24, 'h" hours "m" minutes"')).toBe('2 hours 30 minutes');
     expect(show(50 / 1440 + 15 / 86400, 'mm" min "ss" s"')).toBe('50 min 15 s');
-    // (a date's month stays the month)
+    // (a date's month stays the month; mmm, mmmm and mmmmm are the month's name even after h, as in
+    // Microsoft's "Review guidelines for customizing a number format": only m and mm become minutes)
     expect(show(45000, 'd" "mmm" "yyyy')).toBe('15 Mar 2023');
+    expect(show(45000 + 6 / 24 + 50 / 1440, 'hh"h "mmmm')).toBe('06h March');
+    expect(show(45000 + 6 / 24 + 50 / 1440, 'h" hrs on "mmm d')).toBe('6 hrs on Mar 15');
+    expect(show(45000 + 6 / 24 + 50 / 1440, 'h:mmm')).toBe('6:Mar');
   });
   it('leaves fractions and times as they are on More or Fewer Decimals, and names them', () => {
     expect(changeDecimals('# ?/?', 1)).toBe('# ?/?');

@@ -444,7 +444,8 @@ function formatDate(v: number, sec: Section): string {
       const next = n >= 0 && n + 1 < letters.length ? letters[n + 1] : '';
       if (/^y+$/.test(low)) out += low.length <= 2 ? String(Y % 100).padStart(2, '0') : String(Y);
       else if (/^m+$/.test(low)) {
-        const minutes = prev.startsWith('h') || next.startsWith('s');
+        // (mmm and longer are always the month's name)
+        const minutes = low.length <= 2 && (prev.startsWith('h') || next.startsWith('s'));
         if (minutes) out += low.length >= 2 ? String(mi).padStart(2, '0') : String(mi);
         else out += low.length === 1 ? String(M + 1) : low.length === 2 ? String(M + 1).padStart(2, '0') : low.length === 3 ? MONTHS[M].slice(0, 3) : low.length === 5 ? MONTHS[M][0] : MONTHS[M];
       } else if (/^d+$/.test(low)) out += low.length === 1 ? String(D) : low.length === 2 ? String(D).padStart(2, '0') : low.length === 3 ? DAYS[wd].slice(0, 3) : DAYS[wd];
