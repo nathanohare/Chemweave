@@ -24,7 +24,7 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, Value, maxOf } from '../sheet/values';
-import { listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
+import { isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { parseDelimited, toDelimited } from '../sheet/csv';
@@ -1916,11 +1916,12 @@ export class SheetMode {
       { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '% of the tallest' },
       { name: 'found', label: 'Columns for the peaks found, with the error in ppm', value: 'true', type: 'checkbox' },
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
-    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here. The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
+    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here (text that is both, such as C10, is the formula unless that cell has something in it; write $C$10 for the cell). The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
     if (!got) return;
     const text = got.source.trim();
     if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
-    const cellRef = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(text);
+    // (a cell counts as filled only with a structure or text: a number or an error is no compound)
+    const cellRef = isotopeCell(text, (rr, cc) => { const v = s.value(rr, cc); return !!s.cell(rr, cc)?.structure || (typeof v === 'string' && v !== ''); });
     let source: string, compound: string, iso: IsotopeSource | null = null;
     if (cellRef) {
       const ref = `$${cellRef[1].toUpperCase()}$${cellRef[2]}`;
