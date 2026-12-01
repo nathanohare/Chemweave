@@ -5979,12 +5979,18 @@ export class Editor {
     const inRing = ringBondTest(doc);
     const wedged = [...doc.bonds.values()].filter((x) => (this.sel.bonds.has(x.id) || moved.has(x.id)) && turnedOver(doc, x, inRing) !== x.display).map((x) => [x.id, turnedOver(doc, x, inRing)] as const);
     const name = `Flip ${axis === 'h' ? 'Horizontal' : 'Vertical'}${keep ? ', Keeping Configuration' : ''}`;
+    // atoms drawn in perspective (a chair) show their configuration by their depth too
+    const deep = snap.atoms.map((x) => x.id).filter((id) => doc.atoms.get(id)?.depth);
     doc.edit(name, () => {
       transform(doc, snap, f, true);
-      if (keep) for (const [id, display] of wedged) doc.updateBond(id, { display });
+      if (keep) {
+        for (const [id, display] of wedged) doc.updateBond(id, { display });
+        // (the mirror image turned over through the page: the same molecule)
+        for (const id of deep) doc.updateAtom(id, { depth: -doc.atoms.get(id)!.depth! });
+      }
     });
     this.changed();
-    return !keep && wedged.length ? 'stereo' : true;
+    return !keep && (wedged.length || deep.length) ? 'stereo' : true;
   }
 
   /**
@@ -6001,7 +6007,11 @@ export class Editor {
         const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
         const snap = snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure());
         transform(doc, snap, m.f, m.mirror);
-        if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = turnedOver(doc, b, inRing); if (to !== b.display) doc.updateBond(id, { display: to }); }
+        if (m.mirror) {
+          for (const id of bonds) { const b = doc.bonds.get(id)!; const to = turnedOver(doc, b, inRing); if (to !== b.display) doc.updateBond(id, { display: to }); }
+          // (depths turned over too, as Flip, Keeping Configuration turns them)
+          for (const id of atoms) { const z = doc.atoms.get(id)?.depth; if (z) doc.updateAtom(id, { depth: -z }); }
+        }
       }
     });
     this.changed();
@@ -6134,16 +6144,25 @@ export class Editor {
   /** Put structures as the options say, as one undoable step. False when nothing changes. */
   applyCleanUp(options: CleanUpOption[]): boolean {
     const doc = this.doc;
-    const moves: [number, Vec][] = [];
-    const looks: [number, BondDisplay][] = [];
+    const moves: [number, Partial<Atom>][] = [];
+    const looks: [number, Partial<Bond>][] = [];
     for (const o of options) {
-      for (const [id, p] of o.pos) { const a = doc.atoms.get(id); if (a && Math.hypot(a.x - p.x, a.y - p.y) > 1e-3) moves.push([id, p]); }
-      for (const [id, d] of o.displays) { const b = doc.bonds.get(id); if (b && b.display !== d) looks.push([id, d]); }
+      for (const [id, p] of o.pos) {
+        const a = doc.atoms.get(id);
+        if (!a) continue;
+        const z = o.depth?.has(id) ? o.depth.get(id) : a.depth;
+        if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth) moves.push([id, { x: p.x, y: p.y, ...(z !== a.depth ? { depth: z } : {}) }]);
+      }
+      for (const [id, d] of o.displays) {
+        const b = doc.bonds.get(id);
+        const e = o.ends?.get(id);
+        if (b && (b.display !== d || (e && e[0] !== b.a1))) looks.push([id, { display: d, ...(e && e[0] !== b.a1 ? { a1: e[0], a2: e[1] } : {}) }]);
+      }
     }
     if (!moves.length && !looks.length) return false;
     doc.edit('Clean Up Structure', () => {
-      for (const [id, p] of moves) doc.updateAtom(id, { x: p.x, y: p.y });
-      for (const [id, d] of looks) doc.updateBond(id, { display: d });
+      for (const [id, p] of moves) doc.updateAtom(id, p);
+      for (const [id, d] of looks) doc.updateBond(id, d);
     });
     this.changed();
     return true;

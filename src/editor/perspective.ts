@@ -8,6 +8,7 @@ import type { BondDisplay, Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
 import { layerByDepth } from '../chem/crossing';
 import { redrawWedges, wedgeCentres } from '../chem/place3d';
+import { ringBondTest, turnedOver } from '../chem/cleanup';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
   IDENT, apply, centroid, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, turnAbout,
@@ -168,7 +169,8 @@ interface Piece {
   centres: Set<number>;
   /** A flat sheet: the side facing the reader at the start, and its wedges as drawn. */
   normal?: V3;
-  wedges?: Map<number, BondDisplay>;
+  /** A flat sheet's stereo bonds: as drawn, and turned over for when the sheet is seen from behind. */
+  wedges?: Map<number, [BondDisplay, BondDisplay]>;
   /** The real shape's hydrogens (start positions), by the drawn atom each is on: for a crowded centre's wedge. */
   hs?: Map<number, V3>;
   /** For the shape kept for this structure. */
@@ -181,8 +183,16 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
   const L = doc.style.bondLength || 14.4;
   const normal = facingNormal(start) ?? [0, 0, 1];
   const set = new Set(ids);
-  const wedges = new Map<number, BondDisplay>();
-  for (const b of doc.bonds.values()) if (set.has(b.a1) && set.has(b.a2) && (b.display === 'wedge' || b.display === 'hashWedge')) wedges.set(b.id, b.display);
+  // (every bond that says which way a stereocentre points: wedges, and plain bold, hashed or dashed
+  // bonds read for one, a ring's edge too where it is read for one: turnedOver)
+  const wedges = new Map<number, [BondDisplay, BondDisplay]>();
+  const inRing = ringBondTest(doc);
+  for (const id of set) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a1 !== id || !set.has(b.a2)) continue;
+    const to = turnedOver(doc, b, inRing);
+    if (to !== b.display) wedges.set(b.id, [b.display, to]);
+  }
   return { ids, start, solid: offPlane(start, normal) > 0.25 * L, centres: wedgeCentres(doc, ids), normal, wedges };
 }
 
@@ -233,8 +243,6 @@ function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece |
   return { ids: pids, start, solid: true, centres: wedgeCentres(doc, pids), hs, key: structureKey(doc, ids) };
 }
 
-const swapWedge = (d: BondDisplay): BondDisplay => (d === 'wedge' ? 'hashWedge' : d === 'hashWedge' ? 'wedge' : d);
-
 /** Structures being turned together about their common middle. */
 export class PerspectiveTurn {
   readonly centre: V3;
@@ -271,7 +279,7 @@ export class PerspectiveTurn {
       } else if (piece.wedges?.size) {
         // a flat sheet seen from behind: what pointed towards the reader now points away
         const behind = apply(R, piece.normal!)[2] < 0;
-        for (const [bid, d] of piece.wedges) if (doc.bonds.has(bid)) doc.updateBond(bid, { display: behind ? swapWedge(d) : d });
+        for (const [bid, [d, turned]] of piece.wedges) if (doc.bonds.has(bid)) doc.updateBond(bid, { display: behind ? turned : d });
       }
     }
     layerByDepth(doc, this.atomIds);

@@ -2,10 +2,12 @@
 //
 // Outside review, follow-up: turning a structure over (Flip, Preserve Stereochemistry; Orient
 // Like; Clean Up Options' flipped choices) swaps only the bonds that say which way a stereocentre
-// points, dashed ones included. Flip and Orient Like leave a ring's bold edge (the front of a
-// Haworth drawing) alone; Clean Up, which makes the ring a regular polygon, turns it over where the
-// chemistry engine reads it for a stereocentre, so its flipped choices are the same molecule. And
-// Clean Up that finds no tidy layout keeping a ring double bond's geometry says so.
+// points, dashed ones included. A ring's plain bold edge is swapped too where the chemistry engine
+// reads it as a stereocentre's wedge (an earlier version of this file kept it bold as a Haworth
+// drawing's perspective edge, which made each of these the mirror image at that centre:
+// OC1CCCC[C@@H]1O came out as OC1CCCC[C@H]1O); where it is read for no stereocentre it stays as
+// drawn (tests/stereo-cleanup-ring.test.ts). And Clean Up that finds no tidy layout keeping a ring
+// double bond's geometry says so.
 //
 // L-alanine, PubChem CID 5950 (isomeric SMILES as PubChem lists it). A plain dashed bond is read
 // as pointing away from the viewer, as a hashed one is (as ChemDraw reads it: src/chem/stereo.ts).
@@ -103,13 +105,16 @@ describe('turning a structure over swaps its dashed stereo bonds too', () => {
   });
 });
 
-describe('a ring\'s bold edge is perspective, not a stereo bond to swap', () => {
-  it('Flip, Preserve Stereochemistry leaves it bold, and a plain flip doesn\'t call it a mirror image', () => {
+describe('a ring\'s bold edge read for a stereocentre is swapped like any stereo bond', () => {
+  it('Flip, Keeping Configuration turns it over and keeps the molecule; a plain flip calls it a mirror image', () => {
     const { doc, ed, edge } = boldEdge();
+    const want = smilesOf(doc);
+    expect(want).toMatch(/@/);
     selectAll(ed, doc);
     ed.flip('h', true);
-    expect(doc.bonds.get(edge)!.display).toBe('bold');
-    expect(ed.flip('h')).toBe(true);
+    expect(doc.bonds.get(edge)!.display).toBe('hash');
+    expect(smilesOf(doc)).toBe(want);
+    expect(ed.flip('h')).toBe('stereo');
   });
 
   it('Clean Up Options\' flipped choices turn it over where it is read for a stereocentre, keeping the molecule', () => {
@@ -130,10 +135,12 @@ describe('a ring\'s bold edge is perspective, not a stereo bond to swap', () => 
     }
   });
 
-  it('Orient Like, turned over, leaves it bold', () => {
+  it('Orient Like, turned over, turns it over and keeps the molecule', () => {
     const { doc, ed, edge } = boldEdge();
+    const want = smilesOf(doc);
     ed.reorient([{ atoms: doc.atoms.keys(), f: (p) => ({ x: 400 - p.x, y: p.y }), mirror: true }]);
-    expect(doc.bonds.get(edge)!.display).toBe('bold');
+    expect(doc.bonds.get(edge)!.display).toBe('hash');
+    expect(smilesOf(doc)).toBe(want);
   });
 });
 

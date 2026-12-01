@@ -1,21 +1,24 @@
 // @vitest-environment jsdom
 //
-// Clean Up Structure and the ring shapes (chairs, Fuse a Ring Here, the decalin templates) never
-// change the molecule the chemistry engine reads, compared as canonical isomeric SMILES before and
-// after; and Make Editable's Compare with Original card shows the picture as the page shows it.
+// Clean Up Structure, the ring shapes (chairs, Fuse a Ring Here, the 3-D templates) and the
+// mirror images meant to keep a molecule (Clean Up's flipped layouts, Flip and Orient Like
+// keeping configuration, a template placed mirrored) never change the molecule the chemistry
+// engine reads, compared as canonical isomeric SMILES; and Make Editable's Compare with Original
+// card shows the picture as the page shows it.
 //
-// - A stereocentre shown only by a ring's plain bold bond, beside an (E) double bond (IUPAC 2013
-//   recommendations, P-93, configuration of double bonds): Clean Up Options' flipped layouts keep
-//   it (a made-up test structure, as in the earlier Clean Up tests).
-// - Decalin and hydrindane drawn as chairs: trans- and cis-decalin are decahydronaphthalene with
-//   the hydrogens on C4a and C8a on opposite or the same faces (IUPAC 2013 recommendations,
-//   P-93.5.1.1, cis and trans in rings). In SMILES (OpenSMILES specification, section 3.9,
-//   tetrahedral centres: neighbours in the order written, an implicit H straight after the atom
-//   before, a ring-closure digit where it is written), C1CC[C@H]2CCCC[C@@H]2C1 has the two
-//   hydrogens on opposite faces (trans) and C1CC[C@H]2CCCC[C@H]2C1 on the same face (cis); worked
-//   by hand on a flat drawing, the same for the hydrindanes with a five-membered second ring.
-// - 5α-androstane: PubChem CID 94144, isomeric SMILES as PubChem lists it.
-// - 1,4-dimethylcyclohexane drawn without cis or trans keeps plain bonds through chair and back.
+// Sources of the molecules (isomeric SMILES as PubChem lists them, or as written here):
+// - trans- and cis-cyclohexane-1,2-diol: PubChem CIDs 92886 and 92903.
+// - trans-hydrindane ((3aS,7aS)-octahydro-1H-indene) and cis-hydrindane: PubChem CIDs 643588 and 643587.
+// - trans- and cis-decalin: PubChem keeps no record of either apart from decalin (CID 7044, every
+//   name and CAS number of the two goes to it). They are written as PubChem writes the
+//   hydrindanes, the second ring one carbon longer: the hydrogens on C4a and C8a on opposite faces
+//   (trans) or the same face (cis), IUPAC 2013 recommendations, P-93.5.1.1 (OpenSMILES
+//   specification, 3.9: neighbours in the order written, an implicit H straight after the atom
+//   before, a ring-closure digit where it is written).
+// - 5α-androstane: PubChem CID 94144. β-D-glucopyranose: PubChem CID 64689.
+// - 3-[(E)-dec-1-en-1-yl]oxolane and (Z)-1-methyl-4-(prop-1-en-1-yl)cyclohexane: made-up test
+//   structures, written here as SMILES (E and Z: IUPAC 2013 recommendations, P-93).
+// - 1,4-dimethylcyclohexane and 1,2,4-trimethylcyclohexane: drawn here, cis or trans as drawn.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
@@ -24,6 +27,7 @@ import { toMolfile } from '../src/chem/molfile';
 import { addMolfile } from '../src/io/chem-formats';
 import { cleanUpOptions } from '../src/chem/cleanup';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
+import { sheetTurn } from '../src/editor/perspective';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
@@ -60,15 +64,16 @@ function editorOf(doc: Doc): Editor {
   return ed;
 }
 /** Each Clean Up Options choice, drawn on its own: the molecule it gives, by its label. */
-const eachOption = (doc: Doc) => cleanUpOptions(doc, doc.fragments()[0]).map((o) => {
-  const d = new Doc();
-  d.bulk(() => {
-    const ids = new Map<number, number>();
-    for (const a of doc.atoms.values()) { const p = o.pos.get(a.id)!; ids.set(a.id, d.addAtom(p.x, p.y, a.z).id); }
-    for (const b of doc.bonds.values()) d.addBond(ids.get(b.a1)!, ids.get(b.a2)!, b.order, o.displays.get(b.id) ?? b.display);
+const eachOption = (doc: Doc) => {
+  const ed = editorOf(doc);
+  return cleanUpOptions(doc, doc.fragments()[0]).map((o) => {
+    // put in as Clean Up puts it (one undo step), read, and taken back
+    ed.applyCleanUp([o]);
+    const smiles = smilesOf(doc);
+    doc.undo();
+    return { label: o.label, smiles };
   });
-  return { label: o.label, smiles: smilesOf(d) };
-});
+};
 
 describe('Clean Up Options\' flipped layouts keep a stereocentre shown by a ring\'s bold bond', () => {
   it('3-[(E)-dec-1-en-1-yl]oxolane, its C3 shown only by a bold ring bond', () => {
@@ -81,36 +86,61 @@ describe('Clean Up Options\' flipped layouts keep a stereocentre shown by a ring
       if (ring.a1 !== centre) doc.updateBond(ring.id, { a1: centre, a2: ring.a1 } as never);
       doc.updateBond(ring.id, { display: wedge.display === 'wedge' ? 'bold' : 'hash' });
     });
-    const want = smilesOf(doc);
-    expect(want).toMatch(/@/);
-    expect(want).toMatch(/[/\\]/);
+    const want = canonical('CCCCCCCC/C=C/[C@@H]1CCOC1');
+    expect(smilesOf(doc)).toBe(want);
     const opts = eachOption(doc);
     expect(opts.some((o) => /Flipped/.test(o.label))).toBe(true);
     for (const o of opts) expect(o.smiles, o.label).toBe(want);
   });
 
-  it('cyclohexane-1,2-diol with a bold ring bond between its two OH carbons', () => {
-    const doc = drawn('OC1CCCCC1O');
-    const oh = [...doc.atoms.values()].filter((a) => a.z === 8).map((o) => [...doc.adj.get(o.id)!].map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === o.id ? b.a2 : b.a1))[0]);
-    const edge = [...doc.bonds.values()].find((b) => oh.includes(b.a1) && oh.includes(b.a2))!.id;
-    doc.bulk(() => doc.updateBond(edge, { display: 'bold' }));
-    const want = smilesOf(doc);
-    expect(want).toMatch(/@/);
-    for (const o of eachOption(doc)) expect(o.smiles, o.label).toBe(want);
+  it('trans- and cis-cyclohexane-1,2-diol, one centre shown by the bold ring bond between the two', () => {
+    for (const smi of [TRANS_DIOL, CIS_DIOL]) {
+      const doc = boldDiol(smi);
+      const opts = eachOption(doc);
+      expect(opts.some((o) => /Flipped/.test(o.label))).toBe(true);
+      for (const o of opts) expect(o.smiles, o.label).toBe(canonical(smi));
+    }
   });
 });
 
+const TRANS_DIOL = 'C1CC[C@H]([C@@H](C1)O)O', CIS_DIOL = 'C1CC[C@@H]([C@@H](C1)O)O';
+/**
+ * Cyclohexane-1,2-diol drawn from its SMILES, one carbinol carbon's wedge taken off and shown
+ * instead by the ring bond to the other drawn bold or hashed from it (whichever shows the
+ * molecule: the drawing is only made here, the test is what is done to it).
+ */
+function boldDiol(smi: string): Doc {
+  for (const look of ['bold', 'hash'] as const) {
+    const doc = drawn(smi);
+    const carb = [...doc.atoms.values()].filter((a) => a.z === 8).map((o) => [...doc.adj.get(o.id)!].map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === o.id ? b.a2 : b.a1))[0]);
+    const w = [...doc.bonds.values()].find((b) => (b.display === 'wedge' || b.display === 'hashWedge') && carb.includes(b.a1))!;
+    const c = w.a1, other = carb.find((x) => x !== c)!;
+    const edge = doc.bondBetween(c, other)!;
+    doc.bulk(() => {
+      doc.updateBond(w.id, { display: 'solid' });
+      doc.updateBond(edge.id, { a1: c, a2: other, display: look });
+    });
+    if (smilesOf(doc) === canonical(smi)) return doc;
+  }
+  throw new Error('no drawing');
+}
+
 const TRANS_DECALIN = 'C1CC[C@H]2CCCC[C@@H]2C1', CIS_DECALIN = 'C1CC[C@H]2CCCC[C@H]2C1';
+// (3aS,7aS)-octahydro-1H-indene, PubChem CID 643588 (trans-hydrindane is chiral: the template
+// draws this one of the pair; CID 638055 is the other), and cis, PubChem CID 643587
 const TRANS_HYDRINDANE = 'C1CC[C@H]2CCC[C@@H]2C1', CIS_HYDRINDANE = 'C1CC[C@H]2CCC[C@H]2C1';
+// PubChem CID 64689
+const BETA_GLUCOSE = 'C([C@@H]1[C@H]([C@@H]([C@H]([C@@H](O1)O)O)O)O)O';
 // 5α-androstane, PubChem CID 94144
 const ANDROSTANE_5A = 'C[C@@]12CCC[C@H]1[C@@H]3CC[C@H]4CCCC[C@@]4([C@H]3CC2)C';
 
+function template(id: string, mirror = false): Doc {
+  const doc = new Doc();
+  doc.bulk(() => placeTemplate(doc, templateById(id)!, { ...freePlacement({ x: 200, y: 200 }, doc.style.bondLength), mirror }));
+  return doc;
+}
+
 describe('fused rings drawn as chairs keep cis and trans', () => {
-  const template = (id: string) => {
-    const doc = new Doc();
-    doc.bulk(() => placeTemplate(doc, templateById(id)!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)));
-    return doc;
-  };
   it('the decalin and hydrindane templates', () => {
     expect(smilesOf(template('trans-decalin'))).toBe(canonical(TRANS_DECALIN));
     expect(smilesOf(template('cis-decalin'))).toBe(canonical(CIS_DECALIN));
@@ -120,13 +150,8 @@ describe('fused rings drawn as chairs keep cis and trans', () => {
     expect(canonical(TRANS_DECALIN)).not.toBe(canonical(CIS_DECALIN));
   });
 
-  it('a 5α-steroid template keeps its ring fusions', () => {
-    const got = smilesOf(template('steroid-5a'));
-    // (the drawing may show either mirror image: the same relative configuration)
-    const m = RDKit.get_mol(ANDROSTANE_5A);
-    const mirror = (m.get_smiles() as string).replace(/@@?/g, (x: string) => (x === '@' ? '@@' : '@'));
-    m.delete();
-    expect([canonical(ANDROSTANE_5A), canonical(mirror)]).toContain(got);
+  it('a 5α-steroid template keeps its ring fusions (5α-androstane)', () => {
+    expect(smilesOf(template('steroid-5a'))).toBe(canonical(ANDROSTANE_5A));
   });
 
   it('Fuse a Ring Here: a chair fused trans or cis onto a chair', () => {
@@ -165,6 +190,88 @@ const step = (doc: Doc, ring: number[], s: RingStep) => {
   doc.edit('ring', () => stepRing(doc, got.ring, s));
 };
 
+describe('Clean Up keeps a configuration shown by a ring\'s shape', () => {
+  const keeps = (doc: Doc, want: string) => {
+    expect(smilesOf(doc)).toBe(want);
+    const opts = eachOption(doc);
+    expect(opts.some((o) => /Flipped/.test(o.label))).toBe(true);
+    for (const o of opts) expect(o.smiles, o.label).toBe(want);
+    // and Clean Up itself leaves no depth behind to say otherwise
+    const ed = editorOf(doc);
+    ed.sel.atoms = new Set(doc.atoms.keys());
+    ed.cleanUp();
+    expect(smilesOf(doc)).toBe(want);
+    expect([...doc.atoms.values()].some((a) => a.depth !== undefined)).toBe(false);
+  };
+  it('trans-decalin', () => keeps(template('trans-decalin'), canonical(TRANS_DECALIN)));
+  it('5α-androstane', () => keeps(template('steroid-5a'), canonical(ANDROSTANE_5A)));
+  it('β-D-glucopyranose drawn as a chair', () => keeps(template('b-glc-chair'), canonical(BETA_GLUCOSE)));
+  it('trans-cyclohexane-1,2-diol drawn flat, then as a chair', () => {
+    const doc = drawn(TRANS_DIOL);
+    const ring = [...doc.atoms.values()].filter((a) => a.z === 6).map((a) => a.id);
+    step(doc, ring, 'chair');
+    expect([...doc.bonds.values()].some((b) => b.display === 'wedge' || b.display === 'hashWedge')).toBe(false);
+    keeps(doc, canonical(TRANS_DIOL));
+  });
+});
+
+describe('mirror images meant to keep the molecule turn depths over too', () => {
+  const flipKeeps = (doc: Doc, want: string) => {
+    expect(smilesOf(doc)).toBe(want);
+    for (const axis of ['h', 'v'] as const) {
+      const ed = editorOf(doc);
+      ed.sel.atoms = new Set(doc.atoms.keys());
+      ed.sel.bonds = new Set(doc.bonds.keys());
+      ed.flip(axis, true);
+      expect(smilesOf(doc), `Flip ${axis}, Keeping Configuration`).toBe(want);
+      ed.reorient([{ atoms: doc.atoms.keys(), f: (p) => ({ x: 400 - p.x, y: p.y }), mirror: true }]);
+      expect(smilesOf(doc), 'Orient Like, turned over').toBe(want);
+    }
+  };
+  it('trans-hydrindane', () => flipKeeps(template('trans-hydrindane'), canonical(TRANS_HYDRINDANE)));
+  it('5α-androstane', () => flipKeeps(template('steroid-5a'), canonical(ANDROSTANE_5A)));
+  it('β-D-glucopyranose drawn as a chair', () => flipKeeps(template('b-glc-chair'), canonical(BETA_GLUCOSE)));
+  it('trans-cyclohexane-1,2-diol with a bold ring bond', () => flipKeeps(boldDiol(TRANS_DIOL), canonical(TRANS_DIOL)));
+  it('a plain flip of a chair says it made the mirror image', () => {
+    const doc = template('b-glc-chair');
+    const ed = editorOf(doc);
+    ed.sel.atoms = new Set(doc.atoms.keys());
+    ed.sel.bonds = new Set(doc.bonds.keys());
+    expect(ed.flip('h')).toBe('stereo');
+  });
+  it('a template placed as its mirror image is the same molecule', () => {
+    expect(smilesOf(template('steroid-5a', true))).toBe(canonical(ANDROSTANE_5A));
+    expect(smilesOf(template('b-glc-chair', true))).toBe(canonical(BETA_GLUCOSE));
+  });
+  it('Turn in 3-D of a flat sheet: a ring\'s bold bond read for a centre, seen from behind', () => {
+    const doc = boldDiol(TRANS_DIOL);
+    const turn = sheetTurn(doc, doc.atoms.keys());
+    // half a turn about the page's up and down: the sheet seen from behind
+    doc.edit('Turn', () => turn.apply(doc, [-1, 0, 0, 0, 1, 0, 0, 0, -1]));
+    expect(smilesOf(doc)).toBe(canonical(TRANS_DIOL));
+  });
+});
+
+describe('a ring\'s shape shows only configurations there are', () => {
+  it('no wedge is written for an atom with no configuration (adamantane, quinuclidine, DABCO, bicyclo[2.2.2]octane)', () => {
+    for (const id of ['adamantane-3d', 'quinuclidine', 'dabco', 'bicyclo222']) {
+      const doc = template(id);
+      const mol = toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock;
+      // V2000 bond lines: the fourth number is the stereo (BIOVIA CTfile Formats)
+      const stereo = mol.split('\n').filter((l) => /^\s*\d+\s+\d+\s+\d+\s+\d+\s*$/.test(l) && l.length >= 12).map((l) => Number(l.slice(9, 12)));
+      expect(stereo.filter((x) => x !== 0), id).toEqual([]);
+    }
+  });
+  it('Clean Up\'s flipped layouts leave a bold ring bond alone where no configuration is shown (methylcyclohexane C1)', () => {
+    const doc = drawn('CC1CCCCC1');
+    const me = [...doc.atoms.values()].find((a) => doc.degree(a.id) === 1)!;
+    const c1 = [...doc.adj.get(me.id)!].map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === me.id ? b.a2 : b.a1))[0];
+    const edge = [...doc.adj.get(c1)!].map((bid) => doc.bonds.get(bid)!).find((b) => b.a1 !== me.id && b.a2 !== me.id)!;
+    doc.bulk(() => doc.updateBond(edge.id, { a1: c1, a2: edge.a1 === c1 ? edge.a2 : edge.a1, display: 'bold' }));
+    for (const o of cleanUpOptions(doc, doc.fragments()[0]).filter((x) => /Flipped/.test(x.label))) expect(o.displays.get(edge.id), o.label).toBe('bold');
+  });
+});
+
 describe('flat, chair and flat again: the drawing comes back as it was', () => {
   it('1,4-dimethylcyclohexane (cis or trans not given): wavy on the chair, plain again when flat', () => {
     const doc = new Doc();
@@ -187,6 +294,36 @@ describe('flat, chair and flat again: the drawing comes back as it was', () => {
     step(doc, ring, 'flat');
     expect([...doc.bonds.values()].some((b) => b.display === 'wavy')).toBe(false);
     expect(smilesOf(doc)).toBe(want);
+  });
+});
+
+describe('the chair\'s wavy bonds', () => {
+  it('a wavy bond drawn by hand stays wavy through chair and back', () => {
+    const doc = new Doc();
+    let ring: number[] = [];
+    doc.bulk(() => { ring = hexWith(doc, [[0, 'wavy'], [3, 'wedge']]); });
+    const wavy = [...doc.bonds.values()].find((b) => b.display === 'wavy')!.id;
+    const want = smilesOf(doc);
+    step(doc, ring, 'chair');
+    step(doc, ring, 'flat');
+    expect(doc.bonds.get(wavy)!.display).toBe('wavy');
+    expect(smilesOf(doc)).toBe(want);
+  });
+  it('a group of no given face next to a double bond is not drawn wavy (its E or Z kept)', () => {
+    const want = canonical('C/C=C\\C1CCC(C)CC1');
+    const doc = drawn('C/C=C\\C1CCC(C)CC1');
+    expect(smilesOf(doc)).toBe(want);
+    const ring = [...doc.atoms.values()].filter((a) => doc.degree(a.id) >= 2 && [...doc.adj.get(a.id)!].every((bid) => doc.bonds.get(bid)!.order === 1) && a.z === 6).map((a) => a.id);
+    const vr = viewRingOf(doc, ring);
+    if (!('ring' in vr)) throw new Error(vr.why);
+    // the methyl at C4 wedged (C4's face given, C1's not)
+    const c4 = vr.ring.subs.find((x) => doc.degree(x.first) === 1)!;
+    doc.bulk(() => doc.updateBond(c4.bond, { a1: c4.at, a2: c4.first, display: 'wedge' }));
+    for (const v of ['chair', 'chair-flip', 'boat'] as const) {
+      step(doc, vr.ring.ring, v);
+      expect(smilesOf(doc), v).toMatch(/[/\\]/);
+      step(doc, vr.ring.ring, 'flat');
+    }
   });
 });
 

@@ -1,4 +1,6 @@
-Fixed: Canvas: Clean Up Options' flipped layouts (and Clean Up pressed again) keep a stereocenter shown only by a ring's bold or hashed bond, instead of drawing its mirror image.
-Fixed: Canvas: rings fused as chairs (the decalin, hydrindane and steroid templates, and Fuse a Ring Here, trans or cis) keep their cis or trans ring fusion in stereo labels, SMILES and saved files.
-Fixed: Canvas: a ring drawn as a chair and back flat gets its plain bonds back where the chair showed a group of no given face as wavy.
-Fixed: Document: Compare with Original shows a rotated or flipped picture as the page shows it, beside the structure made from it.
+Fixed: Canvas: Clean Up, Clean Up Options' flipped layouts, Flip Keeping Configuration and Orient Like keep a stereocenter shown only by a ring's bold or hashed bond, instead of drawing its mirror image.
+Fixed: Canvas: rings drawn as chairs (the decalin, hydrindane, steroid and sugar chair templates, Fuse a Ring Here trans or cis, and a ring turned into a chair) keep their configuration in stereo labels, SMILES and molfiles, and keep it through Clean Up, which redraws them flat with wedges.
+Fixed: Canvas: Flip Keeping Configuration, Orient Like and a template placed mirrored keep the configuration a chair or other 3-D drawing shows by its depth, and a plain Flip of one warns that it made the mirror image.
+Fixed: Canvas: a ring drawn as a chair and back flat gets its plain bonds back where the chair drew them wavy, keeps a wavy bond drawn by hand, and a chair no longer draws a group beside a double bond wavy (which lost its E or Z).
+Fixed: Slides: Turn in 3-D of a flat drawing turns over a ring's bold or hashed stereo bond when the drawing is seen from behind.
+Fixed: Document: Compare with Original and the Original Pictures notes show a rotated or flipped picture as the page shows it.

@@ -4111,7 +4111,7 @@ async function cleanUpChoices(): Promise<void> {
     d.bulk(() => {
       for (const o of pickOf(k, turn, mirror)) {
         for (const [id, p] of o.pos) if (d.atoms.has(id)) d.updateAtom(id, { x: p.x, y: p.y });
-        for (const [id, look] of o.displays) if (d.bonds.has(id)) d.updateBond(id, { display: look });
+        for (const [id, look] of o.displays) if (d.bonds.has(id)) { const e = o.ends?.get(id); d.updateBond(id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }); }
       }
     });
     const pic = recordPicture(d, 6);

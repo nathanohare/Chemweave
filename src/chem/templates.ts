@@ -274,7 +274,9 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   const used = new Set<number>(opts.existing?.values() ?? []);
   const shared = new Set<number>();
   // a template drawn in perspective: each atom's depth, so crossing bonds overlap the right way
-  const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale) : undefined);
+  // (a template placed as its mirror image has its depths turned over too, so it is the same
+  // molecule: its wedges are turned over below)
+  const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale * (pl.mirror ? -1 : 1)) : undefined);
   for (const [id, d] of opts.atomDepth ?? []) if (doc.atoms.get(id)?.depth === undefined) doc.updateAtom(id, { depth: d });
   t.atoms.forEach(([, , el, charge, label], i) => {
     let id = opts.existing?.get(i);

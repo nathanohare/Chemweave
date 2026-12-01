@@ -109,15 +109,39 @@ export class CompareCard {
 }
 
 /**
+ * The width and height of the box a w × h picture fills on the page, turned `rot` degrees
+ * (Arrange > Rotate) about its middle.
+ */
+export function turnedSize(w: number, h: number, rot = 0): { w: number; h: number } {
+  const t = (rot * Math.PI) / 180;
+  const c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
+  return { w: w * c + h * s, h: w * s + h * c };
+}
+
+/**
  * The box the picture fills on the page (in the structure's points): its own (fp.at) turned as the
- * page turns it (Arrange > Rotate), about its middle. Make Editable turns the structure the same
- * way (turnedLike), so the two sides show what is on the page.
+ * page turns it, about its middle. Make Editable turns the structure the same way (turnedLike), so
+ * the two sides show what is on the page.
  */
 function shownBox(fp: FromPicture): { x: number; y: number; w: number; h: number } {
-  const t = ((fp.picture.rot ?? 0) * Math.PI) / 180;
-  const c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
-  const w = fp.at.w * c + fp.at.h * s, h = fp.at.w * s + fp.at.h * c;
+  const { w, h } = turnedSize(fp.at.w, fp.at.h, fp.picture.rot);
   return { x: fp.at.x + (fp.at.w - w) / 2, y: fp.at.y + (fp.at.h - h) / 2, w, h };
+}
+
+/**
+ * Paint a picture as the page shows it, in the middle of a canvas: its cropping taken off, `w` × `h`
+ * canvas pixels before it is turned, flipped and turned as the page draws it (flipped first,
+ * then turned clockwise about its middle).
+ */
+export function paintShown(g: CanvasRenderingContext2D, img: HTMLImageElement, pic: FromPicture['picture'], cw: number, ch: number, w: number, h: number): void {
+  const cr = pic.crop ?? { l: 0, t: 0, r: 0, b: 0 };
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  g.save();
+  g.translate(cw / 2, ch / 2);
+  g.rotate(((pic.rot ?? 0) * Math.PI) / 180);
+  g.scale(pic.flipH ? -1 : 1, pic.flipV ? -1 : 1);
+  g.drawImage(img, cr.l * iw, cr.t * ih, Math.max(1e-3, (1 - cr.l - cr.r) * iw), Math.max(1e-3, (1 - cr.t - cr.b) * ih), -w / 2, -h / 2, w, h);
+  g.restore();
 }
 
 /** The picture and the structure made from it side by side, at one scale (the picture's area on the page in the structure's points, fitted to a side). */
@@ -146,27 +170,16 @@ function pane(caption: string, w: number, h: number, draw: (c: HTMLCanvasElement
   return fig;
 }
 
-/**
- * The picture as it is shown on the page: its cropping taken off, flipped and turned as the page
- * draws it (flipped first, then turned clockwise about its middle), at `s` CSS pixels to its point.
- */
+/** The picture as it is shown on the page (paintShown), at `s` CSS pixels to its point. */
 function drawPicture(c: HTMLCanvasElement, fp: FromPicture, s: number): void {
   const img = new Image();
   img.onload = () => {
     const g = c.getContext('2d');
     if (!g) return;
-    const cr = fp.picture.crop ?? { l: 0, t: 0, r: 0, b: 0 };
-    const iw = img.naturalWidth, ih = img.naturalHeight;
     g.fillStyle = '#fff';
     g.fillRect(0, 0, c.width, c.height);
     const k = (s * c.width) / Math.max(1, parseFloat(c.style.width));
-    const w = fp.at.w * k, h = fp.at.h * k;
-    g.save();
-    g.translate(c.width / 2, c.height / 2);
-    g.rotate(((fp.picture.rot ?? 0) * Math.PI) / 180);
-    g.scale(fp.picture.flipH ? -1 : 1, fp.picture.flipV ? -1 : 1);
-    g.drawImage(img, cr.l * iw, cr.t * ih, Math.max(1e-3, (1 - cr.l - cr.r) * iw), Math.max(1e-3, (1 - cr.t - cr.b) * ih), -w / 2, -h / 2, w, h);
-    g.restore();
+    paintShown(g, img, fp.picture, c.width, c.height, fp.at.w * k, fp.at.h * k);
   };
   const src = showableSrc(fp.picture.src);
   if (src) img.src = src;
