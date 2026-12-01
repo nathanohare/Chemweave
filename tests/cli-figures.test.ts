@@ -252,7 +252,7 @@ describe('the MCP tools and commands', () => {
   it('runs the commands: figure, objects, compare (exit 1 on a difference) and sampler', async () => {
     const out = join(dir, 'gel.cdxml'), flat = join(dir, 'gel-flat.cdxml');
     expect(await run(['figure', 'gel', JSON.stringify(SAMPLE_FIGURES.gel), '-o', out])).toBe(0);
-    expect(await run(['figure', 'gel', '-o', out])).toBe(1);
+    expect(await run(['figure', 'gel', '-o', out])).toBe(2);
     expect(await run(['figure', 'nothing', '-o', out])).toBe(2);
     expect(await run(['compare', out, out])).toBe(0);
     const doc = readCdxml(readFileSync(out, 'utf8')).doc;

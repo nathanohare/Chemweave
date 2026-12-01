@@ -549,7 +549,10 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
     }
     return usage(`"${command}" is not a command. Run chemweave --help for the list.`);
   } catch (e) {
-    log((e as Error).message.replace(/Pass "overwrite": true to replace it\./, '(use --force to replace it).'));
+    const m = (e as Error).message;
+    // (a file there already is a command given wrongly, as for convert and draw)
+    if (/ already exists\. Pass "overwrite": true to replace it\.$/.test(m)) return usage(m.replace(/\. Pass "overwrite": true to replace it\.$/, ' (use --force to replace it).'));
+    log(m);
     return 1;
   }
 }
