@@ -49,9 +49,9 @@ While a project is open, a lock file beside it tells Chemweave on another comput
 
 Click the title at the top of the list. This page holds everything that prints before the first section:
 
-- **Cover page**: the heading, title, authors with their affiliation letters and corresponding-author emails, the affiliations and an optional extra text. **+ Add Author** and **+ Add Affiliation** under the lists (or **Insert ▸ Author** and **Affiliation**) add rows. **Spacing** sets each gap in points: above the heading (to start it further down the page), and after the heading, the title, the author line, the last affiliation and the email line.
-- **Table of contents**: its title and, under **Lists**, a check box for each kind of heading it lists: sections, sub-sections, headings in section text, General Information, general procedures, compounds, spectra, HRMS reports and references. **Links ▸ Link to sections** makes each line of the contents a link to its heading in the PDF and the Word file (on by default).
-- **General Information**: materials, instruments and methods.
+- **Cover page**: the heading, title, authors with the marks of their notes and corresponding-author emails, the author notes and an optional extra text. An author note is anything an author's superscript letter points to: an affiliation, or a note such as "These authors contributed equally". **+ Add Author** and **+ Add Author Note** under the lists (or **Insert ▸ Author** and **Author Note**) add rows. While you edit the cover page, the ribbon shows a **Cover Page** tab whose **Spacing** sets each gap in points: above the heading (to start it further down the page), and after the heading, the title, the author line, the last author note and the email line.
+- **Table of contents**: its title and, under **Lists**, a check box for each kind of heading it lists, laid out as a tree: the text block (with the headings in its text), sections (with sub-sections, general procedures, compounds and the headings in section text), spectra (with HRMS reports) and references. A kind on the right is listed only when the kind it sits under is; while that one is off it is greyed. **Links ▸ Link to sections** makes each line of the contents a link to its heading in the PDF and the Word file (on by default).
+- **Text block**: printed after the contents, before the first section, usually materials, instruments and methods. Its **Heading** (General Information unless you change it) names it, in the contents too; leave it empty to print the text without a heading.
 
 ## Sections
 
