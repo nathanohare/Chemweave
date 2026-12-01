@@ -2937,7 +2937,7 @@ export class SiMode {
     this.lockFields(out);
     // (a project open read-only: every box on its page can be read and copied, none typed in; the
     // class keeps text boxes still being read locked once their text comes: si-rich.ts)
-    this.readOnlyWatch?.disconnect();
+    if (!p.readOnly) this.readOnlyWatch?.disconnect();
     if (p.readOnly) {
       out.classList.add('si-read-only');
       this.lockAll(out);
@@ -6098,7 +6098,7 @@ export class SiMode {
       if (!this.project?.readOnly) return;
       for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) this.lockAll(n);
     });
-    this.readOnlyWatch.disconnect();
+    // (observing the page again only sets its options: a disconnect first would drop the records queued and not yet looked at)
     this.readOnlyWatch.observe(this.page, { childList: true, subtree: true });
   }
 
