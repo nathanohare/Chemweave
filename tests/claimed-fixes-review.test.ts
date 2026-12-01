@@ -22,6 +22,7 @@ import { toMolfile } from '../src/chem/molfile';
 import { labelGraph } from '../src/chem/labels';
 import { bondHapto } from '../src/chem/hapto';
 import { cleanUpWays } from '../src/chem/cleanup';
+import { flatStandIn } from '../src/chem/ring-views';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -381,5 +382,29 @@ describe('Clean Up on an ansa-metallocene', () => {
       // and each ring's middle stays within reach of its metal (not left a structure's width away)
       expect(Math.hypot(mx - pos.get(zr)!.x, my - pos.get(zr)!.y)).toBeLessThan(4 * 14.4);
     }
+  });
+});
+
+describe('live R/S on a large structure drawn flat', () => {
+  it('finds no chair or boat in a lattice of about 1,800 atoms of regular hexagons, quickly', () => {
+    // a honeycomb of cyclohexane rings drawn flat (regular hexagons, as rings are drawn by default)
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const at = new Map<string, number>();
+    const get = (x: number, y: number) => { const k = `${Math.round(x * 100)},${Math.round(y * 100)}`; let id = at.get(k); if (id === undefined) { id = doc.addAtom(x, y).id; at.set(k, id); } return id; };
+    doc.bulk(() => {
+      for (let r = 0; r < 29; r++) for (let c = 0; c < 29; c++) {
+        const cx = c * L * Math.sqrt(3) + (r % 2) * L * Math.sqrt(3) / 2, cy = r * 1.5 * L;
+        const ids = Array.from({ length: 6 }, (_, k) => get(cx + L * Math.cos(Math.PI / 6 + k * Math.PI / 3), cy + L * Math.sin(Math.PI / 6 + k * Math.PI / 3)));
+        ids.forEach((id, k) => { const o = ids[(k + 1) % 6]; if (!doc.bondBetween(id, o)) doc.addBond(id, o, 1); });
+      }
+    });
+    expect(doc.atoms.size).toBeGreaterThan(1750);
+    const f = new Set(doc.atoms.keys());
+    expect(flatStandIn(doc, f)).toBeNull();
+    const t = performance.now();
+    for (let k = 0; k < 5; k++) flatStandIn(doc, f);
+    // (a ring search of every bond took several times this; a look at each atom's bonds is far under it)
+    expect((performance.now() - t) / 5).toBeLessThan(10);
   });
 });

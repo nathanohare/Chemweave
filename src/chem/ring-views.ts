@@ -593,6 +593,9 @@ function nearlyHexagon(doc: Doc, ring: number[]): boolean {
  * keeps its drawing.
  */
 export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
+  // (most structures have no ring drawn other than as a regular hexagon: found at once, without
+  // looking for rings, which takes long in a large lattice)
+  if (onHexGrid(doc, atoms)) return null;
   let out: RingLayout | null = null;
   // a second shaped ring that the first one's redrawing moves (two chairs in one structure)
   let later = false;
@@ -653,6 +656,38 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
     }
   }
   return out;
+}
+
+/**
+ * Is every single bond of these atoms the same length (within 3%), and every two single bonds at
+ * an atom 120° apart (within 3°)? Then every ring of six single bonds among them is a regular
+ * hexagon, give or take: each of its corners is 120° (a corner of 240° would need another under
+ * 120° to make the 720° of a hexagon) and its sides are equal. Such a ring is drawn flat, so
+ * flatStandIn has no ring to look at.
+ */
+function onHexGrid(doc: Doc, atoms: Set<number>): boolean {
+  let len = 0;
+  const TOL = Math.cos((117 * Math.PI) / 180) - Math.cos((120 * Math.PI) / 180);
+  for (const id of atoms) {
+    const a = doc.atoms.get(id);
+    if (!a || a.multi) continue;
+    const dirs: Vec[] = [];
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (b.order !== 1) continue;
+      const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1);
+      if (!o || o.multi) continue;
+      const d = Math.hypot(o.x - a.x, o.y - a.y);
+      if (!len) len = d;
+      if (!d || Math.abs(d - len) > 0.03 * len) return false;
+      dirs.push({ x: (o.x - a.x) / d, y: (o.y - a.y) / d });
+    }
+    for (let i = 0; i < dirs.length; i++) for (let j = i + 1; j < dirs.length; j++) {
+      // cos 120° = −0.5, the same for 240°
+      if (Math.abs(dirs[i].x * dirs[j].x + dirs[i].y * dirs[j].y + 0.5) > TOL) return false;
+    }
+  }
+  return true;
 }
 
 // ------------------------------------------------------------------ one step, as the keys and menus take it
