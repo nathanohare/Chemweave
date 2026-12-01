@@ -98,6 +98,7 @@ describe('Presentation Compare', () => {
 
 describe('Presentation Compare, structures and arrows', () => {
   const view = (d: Doc) => ({ layout: 'x', contents: d.contents(), notes: '' });
+  // (a textbook stereocentre, CHFClBr, as made-up coordinates; only the mirror-image relation matters)
   /** CHFClBr drawn with a wedge to Br; `mirror` flips it left to right (the other enantiomer). */
   function centre(mirror: boolean): Doc {
     const d = new Doc();
@@ -319,6 +320,7 @@ describe('Keyframe slides made at a zoom', () => {
 });
 
 describe('Crystal drawings', () => {
+  // (the displacement tensors, bond lengths and coordinates here are made-up inputs chosen to hit an edge case, not data from any crystal structure)
   const identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as never;
   /** Two atoms with a bond 3 A long at an angle; the first one's displacement tensor is not positive definite. */
   const bondAt = async (deg: number, u: [number, number, number, number, number, number]) => {

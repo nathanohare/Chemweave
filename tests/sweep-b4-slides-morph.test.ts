@@ -11,6 +11,7 @@ const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
 
 describe('pairing atoms between two drawings', () => {
+  // (the chains and the bromide are made-up skeletons placed to test how drawn atoms pair, not a reaction or any measured structure)
   it('pairs a lone ion that sits a little off its place, as well as the chain beside it', arial(() => {
     const doc = new Doc();
     const ids: Record<string, number[]> = { A: [], B: [] };
