@@ -12,6 +12,8 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { svgWithDrawing } from '../src/io/picture-drawing';
 import { readWebClipboard, forgetCopy } from '../src/io/clipboard';
 import { Doc } from '../src/model';
+import { fillRings } from '../src/chem/ring-fill';
+import { readPasteEvent } from '../src/io/clipboard';
 
 const cdxml = (body: string) => `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${body}</page></CDXML>`;
 
@@ -61,5 +63,31 @@ describe('the browser Paste menu', () => {
     const svg = svgWithDrawing('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><text>M  END</text></svg>', writeCdxml(d, { name: 'Picture.cdxml', own: true }));
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => svg, read: async () => [] } });
     expect((await readWebClipboard()).kind).toBe('drawing');
+  });
+});
+
+describe('ring fills saved as CDXML', () => {
+  it('keep their name, hidden state and animation step', () => {
+    const d = new Doc();
+    let id = 0;
+    d.bulk(() => {
+      // benzene: six atoms in a ring, alternating double bonds
+      const at = [0, 1, 2, 3, 4, 5].map((k) => d.addAtom(100 + 20 * Math.cos((k * Math.PI) / 3), 100 + 20 * Math.sin((k * Math.PI) / 3)));
+      const bonds = at.map((a, k) => d.addBond(a.id, at[(k + 1) % 6].id, k % 2 ? 1 : 2).id);
+      id = fillRings(d, bonds)[0];
+      d.updateShape(id, { name: 'Ring A', hidden: true, piece: 3 });
+    });
+    const back = readCdxml(writeCdxml(d, { name: 'x.cdxml', own: true })).doc;
+    const fill = [...back.shapes.values()].find((s) => s.kind === 'ring')!;
+    expect(fill).toMatchObject({ name: 'Ring A', hidden: true, piece: 3 });
+  });
+});
+
+describe('a molfile with a tab in it, pasted', () => {
+  it('is a structure, not a table', async () => {
+    // methanol, with a tab in its comment line
+    const mol = 'methanol\n  test\nmade\twith a tab\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\nM  END\n';
+    const e = { clipboardData: { getData: (t: string) => (t === 'text/plain' ? mol : ''), files: [], types: ['text/plain'] } } as unknown as ClipboardEvent;
+    expect((await readPasteEvent(e)).kind).not.toBe('table');
   });
 });

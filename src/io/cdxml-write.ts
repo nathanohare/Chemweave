@@ -6,6 +6,7 @@
 // deleted ones are removed and new ones are added. A new drawing is written from scratch in
 // the same form ChemDraw uses, so ChemDraw opens both.
 
+import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, type HighlightStyle, type MorphStep } from '../model';
 import { interpretArrow, isReactionArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
@@ -245,7 +246,7 @@ class CdxmlWriter {
 
   private openSource(): void {
     const src = this.doc.source!, text = src.text;
-    const start = text.search(/<CDXML[\s>]/);
+    const start = cdxmlRootAt(text);
     this.prolog = start > 0 ? text.slice(0, start) : NEW_PROLOG;
     // (the reader's copy holds our tags' values as they are; one parsed here gets the same)
     if (!src.xml) { src.xml = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml'); decodeTags(src.xml.documentElement); hoistOwnTags(src.xml.documentElement); }
@@ -2741,7 +2742,7 @@ class CdxmlWriter {
     switch (ref[0]) {
       case 'a': return this.fragOfAtom.get(id)?.getAttribute('id') ?? null;
       case 'c': return this.doc.captions.has(id) ? this.source('c', id, ['t'])?.getAttribute('id') ?? String(id) : null;
-      case 's': return this.doc.shapes.has(id) ? this.source('s', id, SHAPE_ELEMENTS)?.getAttribute('id') ?? String(id) : null;
+      case 's': return this.doc.shapes.has(id) ? this.source('s', id, TAGGED_SHAPE_ELEMENTS)?.getAttribute('id') ?? String(id) : null;
     }
     return null;
   }
@@ -2837,7 +2838,9 @@ class CdxmlWriter {
     if (kind === 'a') return this.fragOfAtom.get(id) ?? null;
     // (a table written again is the new element, not the one read)
     if (kind === 's' && this.tableEls.has(id)) return this.tableEls.get(id)!;
-    const names = kind === 'c' ? ['t'] : kind === 'r' ? ['arrow', 'graphic', 'curve'] : TAGGED_SHAPE_ELEMENTS;
+    // (not a ring fill's ColoredMolecularArea: it sits in its structure's fragment, so grouping or
+    // stacking it would take the whole structure along)
+    const names = kind === 'c' ? ['t'] : kind === 'r' ? ['arrow', 'graphic', 'curve'] : SHAPE_ELEMENTS;
     return this.source(kind, id, names) ?? (kind === 'r' ? this.findArrow(id) : null) ?? ided(id, names);
   }
 
@@ -3102,7 +3105,7 @@ class CdxmlWriter {
     if (this.unchangedSinceRead()) return;
     const doc = this.doc;
     const ided = this.idedFinder();
-    const SHAPE_NAMES = SHAPE_ELEMENTS;
+    const SHAPE_NAMES = TAGGED_SHAPE_ELEMENTS;
     const ARROW_NAMES = ['arrow', 'graphic', 'curve'];
     const elOf = (kind: RefKind, id: number): Element | null => {
       const names = kind === 'a' ? ['n'] : kind === 'b' ? ['b'] : kind === 'c' ? ['t'] : kind === 'r' ? ARROW_NAMES : SHAPE_NAMES;

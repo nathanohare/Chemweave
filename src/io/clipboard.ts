@@ -975,6 +975,9 @@ function smilesShaped(t: string): boolean {
 }
 
 /** Text that could be a structure (a molfile, one word that could be SMILES, or a CXSMILES with its |…| extras). */
+/** A molfile, SD record or RXN file's text (it has an M  END line): a structure even with a tab in it. */
+const molfileText = (text: string) => /^M {2}END\b/m.test(text) && looksLikeChemistry(text);
+
 export function looksLikeChemistry(text: string): boolean {
   const t = text.trim();
   return t.includes('M  END') || isReactionSmiles(t) || !!cxSmiles(t) || (!!t && !/\s/.test(t) && smilesShaped(t));
@@ -1044,6 +1047,8 @@ export async function readNativeClipboard(): Promise<Pasted> {
   // an SVG copied from here as text, with its drawing inside (as the paste event and Edit ▸ Paste read it)
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
+  // (a molfile or SD record with a tab in it is a structure, never a table)
+  if (molfileText(text)) return fromText(text);
   const html = await nativeFirst(['HTML Format']);
   const table = pastedTable(html ? fromCfHtml(html[1]) : null, text);
   if (table) return { kind: 'table', rows: table };
@@ -1093,6 +1098,7 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
   // an SVG copied from here as text (browsers that can't copy SVG as a picture), with its drawing inside
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
+  if (molfileText(text)) return fromText(text);
   const table = pastedTable(e.clipboardData?.getData('text/html'), text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) {
@@ -1148,6 +1154,7 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   if (looksLikeCdxml(text)) return fromText(text);
   const svgDrawing = svgTextDrawing(text);
   if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
+  if (molfileText(text)) return fromText(text);
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
   const table = pastedTable(html, text);

@@ -2064,11 +2064,18 @@ export function remark(v: string, from: string, to: string): string {
   let end = p < from.length - q ? at[from.length - q - 1] + 1 : start;
   // a change that runs into or out of a mark takes the whole mark, so no brace is left behind
   // (σ_{2s} edited to π2p is π2p, not π2p}; H_{2}O edited to CO is CO, not C}O)
+  // (the letters taken in by widening are kept, unmarked, around the change: H_{23} edited to C3 is C3)
+  let before = '', after = '';
   for (let open = depthIn(v, start, end); open !== 0; open = depthIn(v, start, end)) {
-    if (open > 0) { const close = v.indexOf('}', end); if (close < 0) break; end = close + 1; }
-    else { const opener = Math.max(v.lastIndexOf('_{', start), v.lastIndexOf('^{', start)); if (opener < 0) break; start = opener; }
+    if (open > 0) { const close = v.indexOf('}', end); if (close < 0) break; after += shownOf(v.slice(end, close + 1)); end = close + 1; }
+    else { const opener = Math.max(v.lastIndexOf('_{', start), v.lastIndexOf('^{', start)); if (opener < 0) break; before = shownOf(v.slice(opener, start)) + before; start = opener; }
   }
-  return v.slice(0, start) + mid + v.slice(end);
+  return v.slice(0, start) + before + mid + after + v.slice(end);
+}
+
+/** The letters a stretch of marked-up text shows (without _{, ^{ and }). */
+function shownOf(t: string): string {
+  return t.replace(/[_^]\{/g, '').replace(/\}/g, '');
 }
 
 /** Marks opened ({) less marks closed (}) in v from `a` to `b`. */
@@ -2427,10 +2434,13 @@ export function hoistOwnTags(root: Element): void {
   const page = kids(root).find((k) => k.nodeName === 'page');
   if (!page) return;
   const names = PAGE_LEVEL_TAGS();
-  // (at any depth: ChemDraw may have grouped the object they were put on, page > group > t > tag)
-  for (const k of [...descendants(page)]) {
+  // (at any depth: ChemDraw may have grouped the object they were put on, page > group > t > tag;
+  // the tags on top-level objects first, where they were put, before any deeper copy that came in
+  // with an object pasted from another file)
+  const tags = [...descendants(page)].filter((k) => k.nodeName === 'objecttag' && names.includes(k.getAttribute('Name') ?? '') && k.parentNode !== page);
+  const top = (k: Element) => k.parentNode?.parentNode === page;
+  for (const k of [...tags.filter(top), ...tags.filter((k) => !top(k))]) {
     const name = k.getAttribute('Name') ?? '';
-    if (k.nodeName !== 'objecttag' || !names.includes(name) || k.parentNode === page) continue;
     k.parentNode?.removeChild(k);
     if (!ownTagOf(page, name)) page.appendChild(k);
   }

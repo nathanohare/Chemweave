@@ -189,7 +189,10 @@ export function drawingInSvg(svg: string): string | null {
 // ---------------------------------------------------------------- PDF
 
 /**
- * The first CDXML file attached to a PDF (ours, or one another program attached), or null. Reads
+ * The latest CDXML file attached to a PDF (ours, or one another program attached), or null:
+ * the one furthest into the file, as a PDF saved again incrementally appends a replaced one.
+ * (One removed in an incremental save may still be found: telling that needs the PDF's
+ * cross-reference chain and catalog, which this byte scan doesn't follow.) Reads
  * the embedded file streams (ISO 32000-1, 7.11.4) directly: stream objects are never inside object
  * streams, so this finds them in files other programs saved again, unless the file is encrypted.
  */
@@ -203,7 +206,9 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
   // where the attached files' streams start: objects marked /Type /EmbeddedFile, then the objects
   // the file specifications' /EF entries name (/Type is optional on the stream, ISO 32000-1 table 44)
   const starts: number[] = [];
-  for (let i = text.indexOf('/EmbeddedFile'), k = 0; i >= 0 && k < MOST_CANDIDATES * 4; i = text.indexOf('/EmbeddedFile', i + 13), k++) {
+  // (from the end: a PDF saved again incrementally appends a changed attachment after the old one,
+  // and the candidates are capped, so the latest must be among those looked at)
+  for (let i = text.lastIndexOf('/EmbeddedFile'), k = 0; i >= 0 && k < MOST_CANDIDATES * 4; i = i > 0 ? text.lastIndexOf('/EmbeddedFile', i - 1) : -1, k++) {
     // (not /EmbeddedFiles, the name tree in the catalog)
     if (/[A-Za-z0-9]/.test(text[i + 13] ?? '')) continue;
     // (" obj" looked for only just before the name)
@@ -212,10 +217,12 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
     if (starts.length >= MOST_CANDIDATES) break;
   }
   const ef = /\/EF\s*<<[^>]{0,200}?\/U?F\s+(\d+)\s+(\d+)\s+R/g;
-  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES; m = ef.exec(text), n++) {
+  const named: number[] = [];
+  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) {
     const at = objectAt(text, m[1], m[2]);
-    if (at >= 0) starts.push(at);
+    if (at >= 0) named.push(at);
   }
+  starts.push(...named.slice(-MOST_CANDIDATES));
   // (the latest first: a PDF saved again incrementally appends a changed attachment after the old one)
   starts.sort((a, b) => b - a);
   for (const objAt of starts) {
