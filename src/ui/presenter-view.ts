@@ -151,7 +151,7 @@ export class PresenterView {
     player.noAnimation = !!opts.noAnimation;
     player.noNarration = !!opts.noNarration;
     player.useTimings = !opts.manual;
-    player.onAuto = () => { if (this.blank !== 'end') this.link?.send({ kind: 'next' }); };
+    player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true });
     player.onPastEnd = () => { if (opts.loop) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first }); } else this.setBlank('end'); };
     const frac = (r: { x1: number; y1: number; x2: number; y2: number }) => {
       const w = this.els.canvas.clientWidth || 1, h = this.els.canvas.clientHeight || 1;
@@ -278,6 +278,8 @@ export class PresenterView {
 
   private setBlank(how: 'black' | 'white' | 'end' | null): void {
     this.blank = how;
+    // under a black or white screen the show does not go on by itself
+    this.player?.hold(how === 'black' || how === 'white');
     this.link?.send({ kind: 'blank', how });
     this.update();
   }

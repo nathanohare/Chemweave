@@ -27,7 +27,7 @@ export type ShowMessage =
   | { kind: 'deck'; deck: DeckData; i: number; done: number }
   | { kind: 'next' }
   | { kind: 'prev' }
-  | { kind: 'go'; i: number; atEnd?: boolean }
+  | { kind: 'go'; i: number; atEnd?: boolean; done?: number; transition?: boolean } // `done`: the animation steps played; `transition`: the slide comes in as a click would bring it
   | { kind: 'blank'; how: 'black' | 'white' | 'end' | null }
   | { kind: 'zoom'; i: number; rect: { x1: number; y1: number; x2: number; y2: number }; out: boolean } // a zoom, its box as fractions of the slide canvas
   | { kind: 'tap'; fx: number; fy: number } // a click on a video or sound, as fractions of the canvas

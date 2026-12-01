@@ -126,13 +126,71 @@ describe('Presenter View and the audience window', () => {
     a.audience.close();
     a.pv.stop();
   });
-  it('an automatic advance in the presenter\'s window is sent on, so the audience\'s window moves with it', async () => {
+  it('an automatic advance in the presenter\'s window is sent on as the place the show has got to', async () => {
     const d = twoSlides();
     d.slides[0].transition = { kind: 'none', duration: 0, advanceAfter: 0.05 } as never;
     const { pv, audience, heard } = await started({}, d);
     await new Promise((r) => setTimeout(r, 200));
-    expect(heard.filter((m) => m.kind === 'next').length).toBe(1);
+    const goes = heard.filter((m) => m.kind === 'go') as unknown as { i: number; done: number }[];
+    expect(goes.length).toBe(1);
+    expect(goes[0].i).toBe(1);
+    expect(goes[0].done).toBe(0);
+    expect(heard.filter((m) => m.kind === 'next').length).toBe(0);
     audience.close();
     pv.stop();
+  });
+  it('a Black Screen holds the automatic advance until it is taken off', async () => {
+    const d = twoSlides();
+    d.slides[0].transition = { kind: 'none', duration: 0, advanceAfter: 0.3 } as never;
+    const { pv, audience, heard } = await started({}, d);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 500));
+    expect(heard.filter((m) => m.kind === 'go').length).toBe(0);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(heard.filter((m) => m.kind === 'go').length).toBe(1);
+    audience.close();
+    pv.stop();
+  });
+});
+
+describe('The audience window follows to the place the show has got to', () => {
+  const stepped = (): Deck => {
+    const host = new Doc();
+    const d = Deck.blank(host);
+    d.attach();
+    d.setLayout('blank');
+    const add = (x1: number) => (host.edit('s', () => host.addShape({ kind: 'rect', x1, y1: 60, x2: x1 + 70, y2: 140 } as never)) as { id: number }).id;
+    d.slides[0].anims = [newAnim({ kind: 'shape', id: add(40) }, 'fade'), newAnim({ kind: 'shape', id: add(400) }, 'fade')];
+    return d;
+  };
+  const player = (d: Deck) => {
+    (globalThis as any).requestAnimationFrame = () => 1;
+    (globalThis as any).cancelAnimationFrame = noop;
+    const p = new Player(document.createElement('canvas'), d);
+    p.resize(1920, 1080, 1);
+    p.show(0);
+    return p;
+  };
+  it('plays the next step when it is at the one before', () => {
+    const p = player(stepped());
+    p.follow(0, 1);
+    p.next(); // (the click that ends the step's motion)
+    expect(p.done).toBe(1);
+  });
+  it('catches up when it is still playing the step before the one the presenter is at', () => {
+    const p = player(stepped());
+    p.next(); // playing step 1
+    p.follow(0, 2);
+    p.next();
+    expect(p.done).toBe(2);
+  });
+  it('goes to a slide that is two on, at its step', () => {
+    const d = stepped();
+    d.addSlide('title-content');
+    d.addSlide('title-content');
+    const p = player(d);
+    p.follow(2, 0);
+    expect(p.i).toBe(2);
   });
 });

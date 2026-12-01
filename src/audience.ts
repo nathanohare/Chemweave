@@ -61,7 +61,12 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     for (let k = 0; k < m.done; k++) player.next();
   } else if (m.kind === 'next') player?.next();
   else if (m.kind === 'prev') player?.prev();
-  else if (m.kind === 'go') player?.show(m.i, { atEnd: m.atEnd });
+  else if (m.kind === 'go' && player) {
+    const p = player;
+    // the presenter's show went on by itself: to where it now is, whatever this window was in the middle of
+    if (m.done !== undefined) p.follow(m.i, m.done, m.transition);
+    else p.show(m.i, { atEnd: m.atEnd });
+  }
   else if (m.kind === 'blank') { blank = m.how; paint(); }
   else if (m.kind === 'zoom' && player) {
     const w = canvas.clientWidth, h = canvas.clientHeight;

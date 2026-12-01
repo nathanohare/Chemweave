@@ -770,8 +770,18 @@ export class Player {
   onPastEnd: () => void = () => {};
   /** Called after each change of slide or step (to update a counter, say). */
   onChange: () => void = () => {};
-  /** The show goes on by itself (a slide's time is up): the presenter's window tells the audience's, which keeps no time of its own. */
-  onAuto: () => void = () => {};
+  /**
+   * The show went on by itself (a slide's time is up), to this place: the presenter's window tells the
+   * audience's, which keeps no time of its own, where the show now is (not "one click on", which an
+   * audience still in the middle of an animation would take as the end of that motion).
+   */
+  onAuto: (i: number, done: number) => void = () => {};
+  /** Held (the presenter's Black Screen): a slide's time may run out, but the show waits to go on by itself until it is let go. */
+  private held = false;
+  hold(on: boolean): void {
+    this.held = on;
+    if (!on && this.timeUp && !this.moving) this.idle();
+  }
   /** Called when everything has stopped moving. */
   onIdle: () => void = () => {};
 
@@ -1567,7 +1577,7 @@ export class Player {
   }
 
   /** Show slide `i`: with its transition (from what is on screen now), or straight away; at its start or with everything played. */
-  show(i: number, how: { transition?: boolean; atEnd?: boolean; pos?: number } = {}): void {
+  show(i: number, how: { transition?: boolean; atEnd?: boolean; pos?: number; done?: number } = {}): void {
     this.halt(true);
     this.started = true;
     let from: HTMLCanvasElement | null = null;
@@ -1590,7 +1600,7 @@ export class Player {
     this.keyNow = 0;
     this.away = null;
     this.fired = new Map();
-    this.done = how.atEnd ? this.current.stepCount : 0;
+    this.done = how.done !== undefined ? Math.max(0, Math.min(this.current.stepCount, how.done)) : how.atEnd ? this.current.stepCount : 0;
     this.timeUp = false;
     if (from && t) this.moving = { kind: 'transition', from, t: t.kind === 'morph' && !morph ? { ...t, kind: 'fade' } : t, t0: performance.now(), ...(morph ? { was, morph: null } : {}) };
     else this.arrived();
@@ -1614,15 +1624,21 @@ export class Player {
   private idle(): void {
     if (this.moving) return;
     this.onIdle();
-    if (!this.timeUp) return;
-    this.onAuto();
-    if (this.done < this.current.stepCount) this.playStep();
-    else this.next();
+    if (!this.timeUp || this.held) return;
+    if (this.done < this.current.stepCount) { this.playStep(); this.onAuto(this.i, this.done + 1); }
+    else { this.next(); this.onAuto(this.i, this.done); }
   }
 
   private playStep(): void {
     this.moving = { kind: 'step', t0: performance.now() };
     this.loop();
+  }
+
+  /** Go to where the presenter's show has got to (slide `i`, `done` steps played), whatever this one was in the middle of. */
+  follow(i: number, done: number, transition = false): void {
+    // (a step being played counts as reached: an audience idle at the step before plays it, one still playing the step before is brought up to it)
+    if (this.i === i) for (let k = 0; k < 8 && this.done + (this.moving?.kind === 'step' ? 1 : 0) < done; k++) this.next();
+    else this.show(i, { transition, done });
   }
 
   /** A click: finish what is moving, else play the next animations, else go on to the next slide that isn't hidden. */
