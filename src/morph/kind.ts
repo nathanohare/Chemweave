@@ -25,6 +25,27 @@ export interface AtomKind {
   attach?: string;
   /** For a group label: that atom is written as an element in the label (OMe, CO2Me), not hidden in an abbreviation (Ph, Boc). */
   written?: boolean;
+  /**
+   * For a group label written with the atom its bonds meet and something other than carbon (OMe,
+   * OAc, N3, CN, NHBoc, CO2Et): that atom's element key, for pairing with an atom drawn plainly
+   * (the O of methoxide with the O of an OMe). Not for a hydrocarbon (C6H5, CH2Ph, C2H5), which is
+   * a group in another spelling and pairs with drawn atoms only as Ph does.
+   */
+  main?: string;
+  /** For a group label: what the atom its bonds meet looks like drawn out, for comparing it with a drawn atom: in a ring (Ph, Cy), and how many atoms of the group it is bonded to (2 for Ph and Boc). */
+  ring?: boolean;
+  inner?: number;
+}
+
+/**
+ * Whether two atoms may pair: the same key; or a plain atom and a group label written with that
+ * atom (see AtomKind.main). Two group labels pair only when they stand for the same group.
+ */
+export function samePairing(x: AtomKind | undefined, y: AtomKind | undefined): boolean {
+  if (!x || !y) return false;
+  if (x.key === y.key) return true;
+  if (x.key.startsWith('group:') && y.key.startsWith('group:')) return false;
+  return (x.main ?? x.key) === (y.main ?? y.key);
 }
 
 const elKey = (z: number, iso: number) => (iso ? `${z}^${iso}` : String(z));
@@ -48,7 +69,13 @@ export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'>): AtomKind {
     // one atom with its hydrogens (Me, OH, D, Cl, 13CH3): that atom
     if (!g.atoms.some((x, i) => i > 0 && (x.dummy || x.z !== 1))) return { key: elKey(at.z, atIso) };
     const written = tokenize(label).some((t) => t.kind === 'el' && (t.text === 'D' || t.text === 'T' ? 1 : elementNumber(t.text)) === at.z);
-    return { key: `group:${canonical(g, atIso)}`, attach: elKey(at.z, atIso), written };
+    const attach = elKey(at.z, atIso);
+    const hetero = g.atoms.some((x) => !x.dummy && x.z !== 1 && x.z !== 6);
+    const heavy = (i: number) => g.atoms[i].dummy || g.atoms[i].z !== 1;
+    const bonds = g.bonds.filter((b) => heavy(b.a) && heavy(b.b));
+    const inner = bonds.filter((b) => b.a === 0 || b.b === 0).length;
+    const ring = bonds.length >= g.atoms.filter((_, i) => heavy(i)).length;
+    return { key: `group:${canonical(g, atIso)}`, attach, written, ring, inner, ...(written && hetero ? { main: attach } : {}) };
   }
   if (!g) {
     // a label that can't be read as a formula: an element only when it is that element with its

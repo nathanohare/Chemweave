@@ -6,7 +6,7 @@
 // there fixes the map too.
 
 import type { Doc } from '../model';
-import { kindOf, type AtomKind } from './kind';
+import { kindOf, samePairing, type AtomKind } from './kind';
 import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
@@ -123,12 +123,28 @@ function sameElement(doc: Doc, m: NodeMap): NodeMap {
  */
 export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap = new Map()): NodeMap {
   const info = kindsOf(doc);
-  const z = (k: string): Kind => info(k)?.key;
+  /** The key atoms are grouped by (a plain atom with the labels written with it). */
+  const z = (k: string): Kind => { const i = info(k); return i?.main ?? i?.key; };
+  const same = (x: string, y: string) => samePairing(info(x), info(y));
   const order = (sc: MScene, u: string, v: string) => { const k = sc.bondBetween(u, v); return k === undefined ? 0 : sc.bonds.get(k)!.order; };
   const deg = (sc: MScene, u: string) => (sc.nbr.get(u) ?? []).length;
   const ringA = ringAtoms(A), ringB = ringAtoms(B);
+  // (a group label as the atom its bonds meet would be drawn out: Ph as a ring carbon with three neighbours)
+  const inRing = (ring: Set<string>, u: string) => ring.has(u) || !!info(u)?.ring;
+  const degOf = (sc: MScene, u: string) => deg(sc, u) + (info(u)?.inner ?? 0);
   /** How alike two atoms are: in a ring or not, and the same number of neighbours. */
-  const alike = (x: string, y: string) => (ringA.has(x) === ringB.has(y) ? 3 : 0) + (deg(A, x) === deg(B, y) ? 2 : 0);
+  const alike = (x: string, y: string) => (inRing(ringA, x) === inRing(ringB, y) ? 3 : 0) + (degOf(A, x) === degOf(B, y) ? 2 : 0);
+  /**
+   * A group label and an atom of the element its bonds meet, drawn out on the other side (Ph with
+   * the ring carbon it is bonded through, Boc with the carbamate carbon), or two groups written
+   * with that atom (CO2Me with CO2H): paired only beside a pair already made, keeping the bond
+   * between them, and never one abbreviation with another (Ph with Boc).
+   */
+  const through = (x: AtomKind | undefined, y: AtomKind | undefined) => {
+    if (!x || !y || x.key === y.key) return false;
+    if (x.attach && y.attach) return !!x.written && !!y.written && x.attach === y.attach;
+    return x.attach ? x.attach === y.key : !!y.attach && y.attach === x.key;
+  };
 
   /** Pair along the bonds out from the pairs already made, as far as it goes. */
   const grow = (m: NodeMap, used: Set<string>) => {
@@ -139,7 +155,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         if (used.has(y)) continue;
         let best: string | null = null, bestScore = -1;
         for (const x of A.nbr.get(a) ?? []) {
-          if (m.has(x) || z(x) !== z(y)) continue;
+          if (m.has(x) || !(same(x, y) || through(info(x), info(y)))) continue;
           const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0);
           if (score > bestScore) { best = x; bestScore = score; }
         }
@@ -191,7 +207,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       // seed pairs to try: all of them, in drawing order, when there are few; for a big structure the
       // likeliest first (the animation's pair, then atoms most alike), as many as time allows
       let tries: [string, string][] = [];
-      for (const x of seeds) for (const y of B.nodes.keys()) if (!used.has(y) && z(x) === z(y)) tries.push([x, y]);
+      for (const x of seeds) for (const y of B.nodes.keys()) if (!used.has(y) && same(x, y)) tries.push([x, y]);
       const budget = Math.max(400, Math.floor(TRIAL_BUDGET / (A.nodes.size + B.nodes.size)));
       const pruned = tries.length > budget;
       if (pruned) {
@@ -221,43 +237,40 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       if (best && (round === 0 || best.kept > before)) { m = best.m; used = best.used; more = true; }
     }
   }
-  // Last, a group label with an atom of the element its bonds meet, drawn out on the other side
-  // (Ph with the ring carbon it is bonded through, OMe with the O of the alcohol it came from), or
-  // with another group written with that atom (CO2Me with CO2H); only beside a pair already made,
-  // keeping the bond between them, and never one abbreviation with another (Ph with Boc).
-  const through = (x: AtomKind | undefined, y: AtomKind | undefined) => {
-    if (!x || !y || x.key === y.key) return false;
-    if (x.attach && y.attach) return !!x.written && !!y.written && x.attach === y.attach;
-    return x.attach ? x.attach === y.key : !!y.attach && y.attach === x.key;
-  };
-  for (let added = true; added;) {
-    added = false;
-    for (const x of A.nodes.keys()) {
-      if (m.has(x)) continue;
-      let best: string | null = null, bestScore = -1;
-      for (const a of A.nbr.get(x) ?? []) {
-        const b = m.get(a);
-        if (b === undefined) continue;
-        for (const y of B.nbr.get(b) ?? []) {
-          if (used.has(y) || !through(info(x), info(y))) continue;
-          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0);
-          if (score > bestScore) { best = y; bestScore = score; }
+  // Then the same beside pairs made since (a group label whose neighbour paired late)
+  const besides = () => {
+    for (let added = true; added;) {
+      added = false;
+      for (const x of A.nodes.keys()) {
+        if (m.has(x)) continue;
+        let best: string | null = null, bestScore = -1;
+        for (const a of A.nbr.get(x) ?? []) {
+          const b = m.get(a);
+          if (b === undefined) continue;
+          for (const y of B.nbr.get(b) ?? []) {
+            if (used.has(y) || !through(info(x), info(y))) continue;
+            const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0);
+            if (score > bestScore) { best = y; bestScore = score; }
+          }
         }
+        if (best === null) continue;
+        m.set(x, best);
+        used.add(best);
+        added = true;
       }
-      if (best === null) continue;
-      m.set(x, best);
-      used.add(best);
-      added = true;
     }
-  }
-  // an element with one atom left over on each side: those two
-  const left = (sc: MScene, taken: (k: string) => boolean) => {
-    const by = new Map<Kind, string[]>();
-    for (const k of sc.nodes.keys()) if (!taken(k)) by.set(z(k), [...(by.get(z(k)) ?? []), k]);
-    return by;
   };
-  const la = left(A, (k) => m.has(k)), lb = left(B, (k) => used.has(k));
-  for (const [el, as] of la) { const bs = lb.get(el); if (as.length === 1 && bs?.length === 1) { m.set(as[0], bs[0]); used.add(bs[0]); } }
+  besides();
+  // an atom left over on each side with no other partner there: those two
+  const fa = [...A.nodes.keys()].filter((k) => !m.has(k)), fb = [...B.nodes.keys()].filter((k) => !used.has(k));
+  for (const x of fa) {
+    const ys = fb.filter((y) => !used.has(y) && same(x, y));
+    if (ys.length !== 1 || fa.filter((k) => !m.has(k) && same(k, ys[0])).length !== 1) continue;
+    m.set(x, ys[0]);
+    used.add(ys[0]);
+  }
+  // and again beside the pairs that made
+  besides();
   return m;
 }
 

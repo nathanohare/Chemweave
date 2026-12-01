@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // Map Atoms and the Animate Reaction pairing keep isotopes and group labels apart: an ¹⁸O is never
 // paired with a plain oxygen, D never with H, and a label that stands for a group (Ph, Boc) never
-// with another group or with a carbon of the skeleton when the atom it stands for is there; but a
-// group still pairs with another way of writing it (TMS and SiMe3) and with its drawn-out form.
+// with another group, nor with a carbon of the skeleton while the atom it stands for is drawn there;
+// but a group still pairs with another way of writing it (TMS and SiMe3), with its drawn-out form,
+// and a label written with its own atom (OMe, N3) with that atom drawn plainly.
 import { describe, it, expect } from 'vitest';
 import { Doc, type Atom } from '../src/model';
 import { Renderer, withMeasure } from '../src/render/renderer';
@@ -25,17 +26,23 @@ function mol(doc: Doc, atoms: Spec[], bonds: [number, number, number?][]): numbe
 }
 const arrowTo = (doc: Doc, x1: number, x2: number, y: number) => doc.addArrow({ tail: { x: x1, y }, head: { x: x2, y }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
 /** A reaction: the starting material, an arrow, and the products, each a list of atoms and bonds. */
-function reaction(left: [Spec[], [number, number, number?][]], right: [Spec[], [number, number, number?][]][]) {
+type Mol = [Spec[], [number, number, number?][]];
+/** A reaction: starting materials (left of x = 60), an arrow, and the products (right of x = 100). */
+function reaction(left: Mol | Mol[], right: Mol[]) {
   const doc = new Doc();
-  let sm: number[] = [];
+  const sms: number[][] = [];
   const products: number[][] = [];
+  // (one starting material: its first atom's x is a number)
+  const lefts = typeof (left as Mol)[0][0]?.[0] === 'number' ? [left as Mol] : (left as Mol[]);
   doc.edit('Build', () => {
-    sm = mol(doc, ...left);
+    for (const p of lefts) sms.push(mol(doc, ...p));
     for (const p of right) products.push(mol(doc, ...p));
     arrowTo(doc, 60, 100, 100);
   });
-  return { doc, sm, products, map: mapAtoms(doc, new Renderer(noCanvas, noCanvas)) };
+  return { doc, sm: sms[0], sms, products, map: mapAtoms(doc, new Renderer(noCanvas, noCanvas)) };
 }
+/** Bromoethane, CH3–CH2–Br, drawn from x. */
+const bromoethane = (x: number): Mol => [[[x, 100, 6], [x + W, 100 - L / 2, 6], [x + 2 * W, 100, 35]], [[0, 1], [1, 2]]];
 
 describe('isotopes in Map Atoms and Animate Reaction', () => {
   // Ester hydrolysis goes by acyl–oxygen cleavage: with the alkoxy oxygen of the ester labeled with
@@ -160,9 +167,9 @@ describe('what an atom is, for Map Atoms', () => {
 });
 
 describe('group labels across a reaction in Map Atoms', () => {
-  // (each a textbook reaction: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012;
-  // the oxidation of an alcohol to an aldehyde in ch. 23, ether formation in ch. 15, carbamates and
-  // protecting groups in ch. 23)
+  // (each a textbook reaction from Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP
+  // 2012: the oxidation of an alcohol to an aldehyde; ether formation and SN2 with azide and
+  // cyanide in ch. 15; carbamates, protecting groups and cleaving a methyl ether in ch. 23)
   it('pairs a phenyl label with the ring carbon it is bonded through when the ring is drawn out', arial(() => {
     // benzyl alcohol, Ph–CH2–OH, oxidized to benzaldehyde with its ring drawn out (C0–C5; C6 the CHO carbon on C0)
     const ring: Spec[] = [0, 1, 2, 3, 4, 5].map((i) => [140 + L * Math.cos((Math.PI / 3) * i), 100 + L * Math.sin((Math.PI / 3) * i), 6]);
@@ -191,5 +198,53 @@ describe('group labels across a reaction in Map Atoms', () => {
       [[[0, 100, 6], [W, 100 - L / 2, 6], [2 * W, 100, 8]], [[0, 1], [1, 2]]],
       [[[[110, 100, 6], [110 + W, 100 - L / 2, 6], [110 + 2 * W, 100, 8, { label: 'OMe' }]], [[0, 1], [1, 2]]]]);
     for (let i = 0; i < 3; i++) expect(map.numbers.get(ether[i])).toBe(map.numbers.get(sm[i]));
+  }));
+
+  it('pairs methoxide\'s oxygen with the O of an OMe label (Williamson ether synthesis)', arial(() => {
+    // CH3O⁻ + CH3CH2Br → CH3CH2–OMe
+    const { sms: [meo, etbr], products: [ether], map } = reaction(
+      [[[[0, 100, 8, { charge: -1 }]], []], bromoethane(15)],
+      [[[[110, 100, 6], [110 + W, 100 - L / 2, 6], [110 + 2 * W, 100, 8, { label: 'OMe' }]], [[0, 1], [1, 2]]]]);
+    expect(map.numbers.get(ether[2])).toBe(map.numbers.get(meo[0]));
+    expect(map.numbers.get(ether[1])).toBe(map.numbers.get(etbr[1]));
+  }));
+
+  it('pairs a nitrogen of azide with the N3 label it becomes', arial(() => {
+    // N⁻=N⁺=N⁻ + CH3CH2Br → CH3CH2–N3
+    const { sms: [az], products: [p], map } = reaction(
+      [[[[0, 80, 7, { charge: -1 }], [W, 80, 7, { charge: 1 }], [2 * W, 80, 7, { charge: -1 }]], [[0, 1, 2], [1, 2, 2]]], bromoethane(15)],
+      [[[[110, 100, 6], [110 + W, 100 - L / 2, 6], [110 + 2 * W, 100, 7, { label: 'N3' }]], [[0, 1], [1, 2]]]]);
+    expect([az[0], az[2]].map((k) => map.numbers.get(k))).toContain(map.numbers.get(p[2]));
+  }));
+
+  it('pairs the ¹⁸O of labeled methanol with an OMe label that carries it', arial(() => {
+    // CH3–¹⁸OH, as its alkoxide, + CH3CH2Br → CH3CH2–¹⁸OMe
+    const { sms: [meoh], products: [ether], map } = reaction(
+      [[[[0, 100, 6], [W, 100 - L / 2, 8, { isotope: 18 }]], [[0, 1]]], bromoethane(30)],
+      [[[[110, 100, 6], [110 + W, 100 - L / 2, 6], [110 + 2 * W, 100, 8, { label: 'OMe', isotope: 18 }]], [[0, 1], [1, 2]]]]);
+    expect(map.numbers.get(ether[2])).toBe(map.numbers.get(meoh[1]));
+  }));
+
+  it('pairs an Et label with the ethyl drawn out, beside an ¹⁸O paired only as the one left over', arial(() => {
+    // ethyl acetate with ¹⁸O in the ethoxy oxygen, hydrolyzed: acetic acid + ethanol carrying the
+    // ¹⁸O (acyl–oxygen cleavage, M. L. Bender, J. Am. Chem. Soc. 1951, 73, 1626)
+    const { sm, products: [, etoh], map } = reaction(
+      [[[0, 100, 6], [W, 100 - L / 2, 6], [W, 100 - 1.5 * L, 8], [2 * W, 100, 8, { isotope: 18 }], [3 * W, 100 - L / 2, 6, { label: 'Et' }]],
+        [[0, 1], [1, 2, 2], [1, 3], [3, 4]]],
+      [[[[120, 100, 6], [120 + W, 100 - L / 2, 6], [120 + W, 100 - 1.5 * L, 8], [120 + 2 * W, 100, 8]], [[0, 1], [1, 2, 2], [1, 3]]],
+        [[[165, 100, 6], [165 + W, 100 - L / 2, 6], [165 + 2 * W, 100, 8, { isotope: 18 }]], [[0, 1], [1, 2]]]]);
+    expect(map.numbers.get(etoh[2])).toBe(map.numbers.get(sm[3]));
+    expect(map.numbers.get(etoh[1])).toBe(map.numbers.get(sm[4]));
+  }));
+
+  it('pairs a phenyl label with the ipso carbon when a methyl ether is cleaved to a drawn phenol', arial(() => {
+    // anisole, Ph–O–CH3, cleaved (BBr3) to phenol with its ring drawn out (C0–C5; O6 on C0)
+    const ring: Spec[] = [0, 1, 2, 3, 4, 5].map((i) => [140 + L * Math.cos((Math.PI / 3) * i), 100 + L * Math.sin((Math.PI / 3) * i), 6]);
+    const { sm, products: [phenol], map } = reaction(
+      [[[0, 100, 6, { label: 'Ph' }], [W, 100 - L / 2, 8], [2 * W, 100, 6]], [[0, 1], [1, 2]]],
+      [[[...ring, [140 + 2 * L, 100, 8]], [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0], [0, 6]]]]);
+    expect(map.numbers.get(phenol[6])).toBe(map.numbers.get(sm[1]));
+    expect(map.numbers.get(phenol[0])).toBe(map.numbers.get(sm[0]));
+    expect(phenol.slice(0, 6).map((k) => map.numbers.get(k))).not.toContain(map.numbers.get(sm[2]));
   }));
 });
