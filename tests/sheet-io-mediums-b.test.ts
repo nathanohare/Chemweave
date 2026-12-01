@@ -87,8 +87,10 @@ describe('SD export from the Compound Library (coordinators #524)', () => {
   });
 
   it('keeps lines and headers as the SD format allows them', async () => {
-    // (a module new with this fix: imported here, so the file still loads on the code before it)
-    const { sdValue, sdHeader } = await import('../src/io/sd-text');
+    // (a module new with this fix: imported by a name in a variable, which the build doesn't look
+    // for ahead, so the file still loads on the code before the fix)
+    const path = '../src/io/sd-text';
+    const { sdValue, sdHeader } = (await import(/* @vite-ignore */ path)) as typeof import('../src/io/sd-text');
     expect(sdValue('\n a\n\n b \n')).toBe(' a\n b ');
     expect(sdHeader('Melting\npoint <°C>')).toBe('Melting point °C');
   });
