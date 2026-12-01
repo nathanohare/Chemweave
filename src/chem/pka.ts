@@ -376,6 +376,12 @@ export function estimatePka(json: string): PkaSite[] {
         if (nb[c].some(([b, bo]) => b !== a && bo >= 2)) continue;
         const ns = nb[c].filter(([b, bo]) => b !== a && z[b] === 7 && bo === 1).map(([b]) => b);
         const allN = [a, ...ns];
+        // an N-cyano or N-nitro amidine or guanidine is hardly basic at all (cyanoguanidine pKb 14.4,
+        // so pKaH about -0.4: Güthner and Mertschenk, "Cyanamides", Ullmann's Encyclopedia of
+        // Industrial Chemistry, Wiley-VCH): no estimate rather than one near guanidine's
+        const cyano = (b: number) => z[b] === 6 && nb[b].some(([d, bo]) => bo === 3 && z[d] === 7);
+        const nitro = (b: number) => z[b] === 7 && heavy(b).filter((d) => z[d] === 8).length === 2;
+        if (allN.some((m) => heavy(m).some((b) => b !== c && (cyano(b) || nitro(b))))) continue;
         const acylated = allN.some((m) => heavy(m).some((b) => b !== c && (isCarbonyl(b) || isSulfonyl(b))));
         const aryl = allN.some((m) => heavy(m).some((b) => b !== c && arom.has(b)));
         if (ns.length >= 2) add(a, 'base', 13.6 - (acylated ? 5.6 : 0) - (aryl ? 2.8 : 0), 'guanidine N');

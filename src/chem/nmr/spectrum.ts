@@ -230,7 +230,18 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
       push({ hz: [h1[atoms[0]] * sf], int: [1], w: [width] });
       continue;
     }
-    const jm = spinAtoms.map((p) => spinAtoms.map((q) => pairJ(p, q)));
+    // A proton of another cluster joins as a weakly coupled spin (J Iz Iz), which is right only
+    // while its shift is far from this cluster's (|Δν| >> |J|). Between protons at nearly the same
+    // shift (the CH2 groups of cyclohexane, a long chain's middle) strong coupling hides the
+    // splitting, and a J Iz Iz term would invent one: there the coupling is scaled by (Δν/J)²,
+    // falling to 0 at equal shifts. Tuned against the exact simulation (Accurate) of cyclohexane
+    // with its shifts set 0-40 Hz apart; |Δν| >= |J| is left as it was.
+    const jm = spinAtoms.map((p) => spinAtoms.map((q) => {
+      const j = pairJ(p, q);
+      if (p.obs === q.obs || isF(p.atom) || isF(q.atom) || !j) return j;
+      const x = (Math.abs(shiftOf(p) - shiftOf(q)) * sf) / Math.abs(j);
+      return x < 1 ? j * x * x : j;
+    }));
     try {
       // a fluorine's shift is not used (weak coupling); 0 lets equivalent F (CF3) be one composite spin
       push(transitions({ shifts: spinAtoms.map((p) => (isF(p.atom) ? 0 : shiftOf(p))), j: jm, nuclei: spinAtoms.map((p) => (p.obs ? '1H' : 'X')), widths: width }, sf));
