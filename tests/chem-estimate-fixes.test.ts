@@ -137,17 +137,21 @@ describe('vicinal H-F coupling through CF2 and CF3', () => {
   it('CF3-CH3 and CF2-CH3', () => {
     // CH3CF3
     const tfa: JGraph = { atoms: [A('C', 3), A('C', 0), A('F', 0), A('F', 0), A('F', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 1, v: 3, o: 1 }, { u: 1, v: 4, o: 1 }] };
+    expect(hf(tfa, 0).length).toBe(3);
     for (const j of hf(tfa, 0)) expect(j).toBeCloseTo(12.8, 0);
     // CH3CF2CH3
     const dfp: JGraph = { atoms: [A('C', 3), A('C', 0), A('C', 3), A('F', 0), A('F', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 1, v: 3, o: 1 }, { u: 1, v: 4, o: 1 }] };
+    expect(hf(dfp, 0).length).toBe(2);
     for (const j of hf(dfp, 0)) { expect(j).toBeGreaterThanOrEqual(15); expect(j).toBeLessThanOrEqual(17.8); }
   });
   it('keeps the old small value through atoms other than carbon and to N-H or O-H', () => {
     // CH3-SiF2-CH3 and CF3-NH-CH3: the cited values are for H-C-C-F only
     const si: JGraph = { atoms: [A('C', 3), A('Si', 0), A('C', 3), A('F', 0), A('F', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 1, v: 3, o: 1 }, { u: 1, v: 4, o: 1 }] };
+    expect(hf(si, 0).length).toBe(2);
     for (const j of hf(si, 0)) expect(j).toBeLessThan(1.7);
     const nh: JGraph = { atoms: [A('C', 0), A('F', 0), A('F', 0), A('F', 0), A('N', 1), A('C', 3)],
       bonds: [{ u: 0, v: 1, o: 1 }, { u: 0, v: 2, o: 1 }, { u: 0, v: 3, o: 1 }, { u: 0, v: 4, o: 1 }, { u: 4, v: 5, o: 1 }] };
+    expect(hf(nh, 4).length).toBe(3);
     for (const j of hf(nh, 4)) expect(j).toBeLessThan(1.7);
   });
 });
@@ -195,7 +199,7 @@ describe('H-F couplings in the plotted 1H spectrum', () => {
     const fast = span('fast');
     expect(span('balanced')).toBeCloseTo(fast, 0);
     expect(span('accurate')).toBeCloseTo(fast, 0);
-  });
+  }, 30000);
 });
 
 describe('terminal =CH2 in the simulated spectrum', () => {

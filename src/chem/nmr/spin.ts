@@ -28,11 +28,17 @@ export interface SpinSystem {
   nuclei?: string[];
   /** Lorentzian full width at half height per spin, Hz (default 1). */
   widths?: number[] | number;
+  /** Weakly coupled nuclei left out of the simulation, each a set of n equivalent spin-1/2 nuclei
+   *  with coupling j[k] to spin k of the system. Each line is split by them to first order
+   *  afterwards: by J = sum_k j[k] (<upper|Iz_k|upper> - <lower|Iz_k|lower>), how far the line
+   *  moves per unit offset of spin k's shift (exact for a weakly coupled line, where it is the
+   *  j of the one spin that flips). */
+  residual?: { j: number[]; n: number }[];
 }
 
 export interface LineList { hz: Float64Array; intensity: Float64Array; width: Float64Array; sf: number }
 
-interface Block { states: number[]; index: Map<number, number>; values: Float64Array; vectors: Float64Array /* column-major n x n */ }
+interface Block { states: number[]; index: Map<number, number>; values: Float64Array; vectors: Float64Array /* column-major n x n */; iz: (Float64Array | null)[] }
 
 /** Eigen-decomposition of a symmetric matrix (row-major n x n): Householder tridiagonalization then
  *  implicit QL (the public-domain JAMA / EISPACK tred2 + tql2). Eigenvalues ascending; vectors
@@ -151,12 +157,14 @@ export function eighSym(a: Float64Array, n: number): { values: Float64Array; vec
 interface Site { i2: number; nu: number; obs: boolean; width: number }
 
 /** Spins that are magnetically equivalent: same nucleus, shift and width, same coupling to every
- *  spin outside the group. Couplings inside such a group never show in the spectrum. */
+ *  spin outside the group (and to every residual nucleus). Couplings inside such a group never
+ *  show in the spectrum. */
 function equivalentGroups(sys: SpinSystem, nuclei: string[], widths: number[]): number[][] {
   const n = sys.shifts.length, used = new Set<number>(), out: number[][] = [];
+  const res = sys.residual ?? [];
   for (let a = 0; a < n; a++) {
     if (used.has(a)) continue;
-    let g = [...Array(n).keys()].filter((b) => b === a || (!used.has(b) && nuclei[b] === nuclei[a] && sys.shifts[b] === sys.shifts[a] && widths[b] === widths[a]));
+    let g = [...Array(n).keys()].filter((b) => b === a || (!used.has(b) && nuclei[b] === nuclei[a] && sys.shifts[b] === sys.shifts[a] && widths[b] === widths[a] && res.every((r) => r.j[b] === r.j[a])));
     for (let changed = true; changed;) {
       changed = false;
       const inG = new Set(g);
@@ -176,8 +184,10 @@ const binom = (n: number, k: number): number => {
   return r;
 };
 
-/** Lines of one set of sites (weight = how many copies of this total-spin combination there are). */
-function siteLines(sites: Site[], J: number[][], weight: number, norm: number, out: { F: number[]; I: number[]; W: number[] }): void {
+/** Lines of one set of sites (weight = how many copies of this total-spin combination there are).
+ *  rj: per residual nucleus, its coupling to each site; out.E gets each line's first-order
+ *  splitting by it (see SpinSystem.residual). */
+function siteLines(sites: Site[], J: number[][], weight: number, norm: number, out: { F: number[]; I: number[]; W: number[]; E: number[][] }, rj: number[][] = []): void {
   const n = sites.length;
   const dim = sites.map((t) => t.i2 + 1);
   const stride: number[] = [];
@@ -222,9 +232,23 @@ function siteLines(sites: Site[], J: number[][], weight: number, norm: number, o
       }
     });
     const { values, vectors } = eighSym(h, m);
-    blocks.set(key, { states, index, values, vectors });
+    // <Iz_k> of each eigenstate, for the sites a residual nucleus couples to
+    const iz = sites.map((_, k) => {
+      if (!sites[k].obs || !rj.some((r) => r[k])) return null;
+      const mk = states.map((st) => mOf(st, k)), z = new Float64Array(m);
+      for (let j = 0; j < m; j++) {
+        let t = 0;
+        const c = j * m;
+        for (let x = 0; x < m; x++) { const v = vectors[c + x]; t += v * v * mk[x]; }
+        z[j] = t;
+      }
+      return z;
+    });
+    blocks.set(key, { states, index, values, vectors, iz });
   }
   const sameWidth = obs.every((k) => sites[k].width === sites[obs[0]].width);
+  // per residual nucleus, the sites it couples to
+  const rk = rj.map((r) => r.map((_, k) => k).filter((k) => r[k] && sites[k].obs));
   const obsMean = obs.reduce((t, k) => t + sites[k].width, 0) / obs.length;
   for (const [key, up] of blocks) {
     const [m2, hb] = key.split(',').map(Number);
@@ -275,6 +299,11 @@ function siteLines(sites: Site[], J: number[][], weight: number, norm: number, o
       out.F.push(up.values[j] - low.values[i]);
       out.I.push((weight * tTot[x] * tTot[x]) / norm);
       out.W.push(tN[x] > 0 ? tW[x] / tN[x] : obsMean);
+      for (let ri = 0; ri < rj.length; ri++) {
+        let e = 0;
+        for (const k of rk[ri]) e += rj[ri][k] * (up.iz[k]![j] - low.iz[k]![i]);
+        out.E[ri].push(e);
+      }
     }
   }
 }
@@ -302,7 +331,8 @@ export function transitions(sys: SpinSystem, sf: number, observed = '1H'): LineL
     return c;
   });
   const norm = 2 ** (n - 1);
-  const out = { F: [] as number[], I: [] as number[], W: [] as number[] };
+  const res = sys.residual ?? [];
+  const out = { F: [] as number[], I: [] as number[], W: [] as number[], E: res.map(() => [] as number[]) };
   const pick = new Array(groups.length).fill(0);
   for (;;) {
     let weight = 1;
@@ -315,7 +345,7 @@ export function transitions(sys: SpinSystem, sf: number, observed = '1H'): LineL
       sites.push({ i2: ch.i2, nu: o ? sys.shifts[g[0]] * sf : 0, obs: o, width: widths[g[0]] });
       who.push(g[0]);
     });
-    if (sites.some((t) => t.obs)) siteLines(sites, who.map((a) => who.map((b) => (a === b ? 0 : sys.j[a][b]))), weight, norm, out);
+    if (sites.some((t) => t.obs)) siteLines(sites, who.map((a) => who.map((b) => (a === b ? 0 : sys.j[a][b]))), weight, norm, out, res.map((r) => who.map((a) => r.j[a] ?? 0)));
     let gi = 0;
     while (gi < groups.length && ++pick[gi] === choices[gi].length) pick[gi++] = 0;
     if (gi === groups.length) break;
@@ -325,8 +355,65 @@ export function transitions(sys: SpinSystem, sf: number, observed = '1H'): LineL
   for (const v of I) if (v > max) max = v;
   const keep: number[] = [];
   for (let i = 0; i < I.length; i++) if (I[i] > MIN_RELATIVE * max) keep.push(i);
-  return mergeLines(F, I, W, keep, sf);
+  if (!res.length) return mergeLines(F, I, W, keep, sf);
+  // the residual nuclei, one at a time: each line splits into n + 1 by binomial weights, and lines
+  // that then coincide (with the same splittings still to come) are merged, so equivalent lines
+  // never multiply
+  let L = mergeSplit({ f: F, i: I, w: W, e: out.E }, keep, 0);
+  res.forEach((r, ri) => {
+    const b = [1];
+    for (let a = 0; a < r.n; a++) b.push((b[a] * (r.n - a)) / (a + 1));
+    const tot = 2 ** r.n, n2 = L.f.length * b.length;
+    const next = { f: new Array<number>(n2), i: new Array<number>(n2), w: new Array<number>(n2), e: L.e.map(() => new Array<number>(n2)) };
+    let x = 0;
+    for (let k = 0; k < L.f.length; k++) {
+      b.forEach((c, m) => {
+        next.f[x] = L.f[k] + (m - r.n / 2) * L.e[ri][k];
+        next.i[x] = (L.i[k] * c) / tot;
+        next.w[x] = L.w[k];
+        for (let q = ri + 1; q < L.e.length; q++) next.e[q][x] = L.e[q][k];
+        x++;
+      });
+    }
+    L = mergeSplit(next, [...Array(n2).keys()], ri + 1);
+  });
+  return mergeLines(L.f, L.i, L.w, [...L.f.keys()], sf);
 }
+
+/** Lines idx with near-coincident ones merged (on a MERGE_HZ grid, without sorting the many raw
+ *  lines; mergeLines sorts the few left) where their width and their splittings by residual
+ *  nuclei from `from` on are the same, to E_STEP (lines that a residual nucleus then moves apart
+ *  by far less than any line width). The many degenerate transitions of a long chain at one
+ *  frequency, from different protons, merge into one line per set of splittings. */
+function mergeSplit(l: { f: ArrayLike<number>; i: ArrayLike<number>; w: ArrayLike<number>; e: ArrayLike<number>[] }, idx: number[], from: number): { f: number[]; i: number[]; w: number[]; e: number[][] } {
+  const F = l.f, I = l.i, W = l.w, E = l.e, ne = E.length;
+  const f: number[] = [], i: number[] = [], w: number[] = [], e: number[][] = E.map(() => []);
+  // a number key where it can be one (one width, at most one splitting to compare), else a string
+  const numeric = ne - from <= 1 && idx.every((k) => W[k] === W[idx[0]]);
+  const at = new Map<number | string, number>();
+  for (const k of idx) {
+    const g = Math.round(F[k] / MERGE_HZ);
+    let key: number | string;
+    if (numeric) key = from < ne ? g * 1e6 + Math.round(E[from][k] / E_STEP) : g;
+    else { key = `${W[k]},${g}`; for (let q = from; q < ne; q++) key += `,${Math.round(E[q][k] / E_STEP)}`; }
+    const x = at.get(key);
+    if (x !== undefined) {
+      const t = i[x] + I[k];
+      if (t > 0) {
+        f[x] = (f[x] * i[x] + F[k] * I[k]) / t;
+        for (let q = from; q < ne; q++) e[q][x] = (e[q][x] * i[x] + E[q][k] * I[k]) / t;
+      }
+      i[x] = t;
+      continue;
+    }
+    at.set(key, f.length);
+    f.push(F[k]); i.push(I[k]); w.push(W[k]);
+    for (let q = 0; q < ne; q++) e[q].push(E[q][k]);
+  }
+  return { f, i, w, e };
+}
+/** Splittings closer than this (Hz) are taken as the same when lines are merged (mergeSplit). */
+const E_STEP = 0.01;
 
 /** Lines closer than this (Hz) with the same width are one line: far below any line width, so the
  *  drawn spectrum is the same, but a long chain's hundreds of thousands of degenerate transitions

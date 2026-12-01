@@ -8,7 +8,7 @@ import { envCodes } from '../../src/chem/nmr/env';
 import { ShiftTable } from '../../src/chem/nmr/lookup';
 import { ShiftNet } from '../../src/chem/nmr/net';
 import { protonGroups } from '../../src/chem/nmr/coupling';
-import { predictSpectrum, sampleSpectrum } from '../../src/chem/nmr/spectrum';
+import { predictSpectrum, predictedGaps, sampleSpectrum } from '../../src/chem/nmr/spectrum';
 
 const require = createRequire(import.meta.url);
 const RDKit = await require(process.cwd() + '/node_modules/@rdkit/rdkit/dist/RDKit_minimal.js')();
@@ -26,9 +26,10 @@ const h1 = g.atoms.map(() => NaN);
 for (const s of shifts) if (s.hCount && s.h1) h1[s.atom] = s.h1.value;
 const codes = envCodes(g).map((c) => c[c.length - 1]);
 const groups = protonGroups(g, h1, codes);
-// the app's own simulation (spectrum.ts): H-F couplings, terminal =CH2 cis/trans and the
-// quality's cluster limits, so this stays in step with the app
-const spec = predictSpectrum(g, h1, codes, sf, 'balanced');
+// the app's own simulation (spectrum.ts): H-F couplings, terminal =CH2 cis/trans, the predicted
+// CH2 gaps (as the NMR panel passes them) and the quality's cluster limits, so this stays in step
+// with the app
+const spec = predictSpectrum(g, h1, codes, sf, 'balanced', undefined, undefined, predictedGaps(g, shifts, h1));
 const lo = -0.5, hi = 10.5, N = 8000;
 const { ppm, y } = sampleSpectrum(spec, hi, lo, N);
 console.log(JSON.stringify({ smiles, sf, el: g.atoms.map((a) => a.el), hcount: g.atoms.map((a) => a.h), groups, lines: spec.lines.hz.length, ppm: [...ppm].map((p) => +p.toFixed(4)), y: [...y].map((v) => +v.toFixed(5)) }));

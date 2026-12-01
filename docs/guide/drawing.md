@@ -841,7 +841,7 @@ Each nucleus keeps its own view while the window is open, and resizing the windo
 - **Balanced** (default): coupled protons simulated exactly in groups of up to 8, so roofing and second-order patterns such as AA′XX′ look as they would measured;
 - **Accurate**: groups of up to 10 and couplings from the 3-D conformers. The H on one carbon are simulated together, so a CH3 counts for less than three separate protons, and a large group runs in the background: the first-order spectrum shows at once and the exact one replaces it when ready (usually within a second; up to about two seconds for long chains and cage compounds such as adamantanes).
 
-In a crowded group (long alkyl chains, cages), the weakest long-range couplings to protons outside the group are left out so the spectrum stays quick to draw; the visible splittings are kept.
+In a crowded group (long alkyl chains, cages, many fluorines), the weakest couplings to protons and fluorines outside the group are added to first order after the exact simulation, so the spectrum stays quick to draw and no splitting is lost.
 
 **Copy as Picture** copies the spectrum as it is shown (range and peak height); **Put on Canvas** adds it to the drawing as a picture.
 

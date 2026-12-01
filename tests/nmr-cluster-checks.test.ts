@@ -75,9 +75,9 @@ describe('consistency: the plotted spectrum against the table', () => {
   for (const smi of MOLS) {
     it(smi, () => {
       const m = RDKit.get_mol(smi);
-      const g = namerGraph(m) as unknown as JGraph;
-      m.delete();
-      const codes = envCodes(namerGraph(RDKit.get_mol(smi))).map((c) => c[c.length - 1]);
+      const ng = (() => { try { return namerGraph(m); } finally { m.delete(); } })();
+      const g = ng as unknown as JGraph;
+      const codes = envCodes(ng).map((c) => c[c.length - 1]);
       const order = [...new Set(codes.filter((_, i) => g.atoms[i].h && g.atoms[i].el === 'C'))];
       const h1 = g.atoms.map((a, i) => (a.h && a.el === 'C' ? 0.5 + 1.5 * order.indexOf(codes[i]) : NaN));
       const groups = protonGroups(g, h1, codes);
@@ -91,10 +91,19 @@ describe('consistency: the plotted spectrum against the table', () => {
           const table = parts.reduce((t, x, i) => t + L[x] * gr.j[i], 0);
           const small = cs.filter((c) => (c.a === rep) !== (c.b === rep) && Math.abs(c.j) < MULT_OPTS.min)
             .reduce((t, c) => t + Math.abs(c.j) * partnerCount(g, c, c.a === rep ? c.b : c.a), 0);
-          const f = [...s.lines.hz].filter((x, k) => Math.abs(x / 400 - gr.shift) < 0.7 && s.lines.intensity[k] > 0.003 * gr.n);
+          const near = [...s.lines.hz].map((x, k) => ({ x, i: s.lines.intensity[k] })).filter((l) => Math.abs(l.x / 400 - gr.shift) < 0.7);
+          const f = near.filter((l) => l.i > 0.003 * gr.n).map((l) => l.x);
           const plot = Math.max(...f) - Math.min(...f);
-          expect(plot, `${smi} ${q} group at ${gr.shift} ppm (${gr.mult})`).toBeGreaterThan(table - 1.5);
-          expect(plot, `${smi} ${q} group at ${gr.shift} ppm (${gr.mult})`).toBeLessThan(table + small + 1.5);
+          const what = `${smi} ${q} group at ${gr.shift} ppm (${gr.mult})`;
+          expect(plot, what).toBeGreaterThan(table - 1.5);
+          expect(plot, what).toBeLessThan(table + small + 1.5);
+          // all of the group's protons are there, and each line of the table's multiplet (J times
+          // binomial steps from the shift) has plotted intensity near it, within the couplings the
+          // table leaves out
+          expect(near.reduce((t, l) => t + l.i, 0), what).toBeCloseTo(gr.n, 1);
+          let at = [gr.shift * 400];
+          parts.forEach((x, i) => { at = at.flatMap((c) => Array.from({ length: L[x] + 1 }, (_, m) => c + (m - L[x] / 2) * gr.j[i])); });
+          for (const c of at) expect(near.filter((l) => Math.abs(l.x - c) <= small / 2 + 1.5).reduce((t, l) => t + l.i, 0), `${what}: line at ${(c / 400).toFixed(3)} ppm`).toBeGreaterThan(0.01 * gr.n);
         }
       }
     });
