@@ -1,7 +1,6 @@
 // File > Open Recent: the files and workspaces opened or saved lately, newest first: paths in the
 // desktop app, files the browser keeps a handle to in the web version (recent-handles.ts).
 
-import { baseName } from './io/files';
 
 /** How many are kept and listed. */
 export const RECENT_MAX = 10;
@@ -26,7 +25,7 @@ export function recentLabel(path: string): { name: string; folder: string } {
   // a file the browser keeps (the web version): its name, and where it is kept
   const kept = /^handle:[^:]+:(.*)$/.exec(path);
   if (kept) return { name: kept[1], folder: 'kept by this browser' };
-  const name = baseName(path);
+  const name = path.split(/[\\/]/).pop() || path;
   const folder = path.slice(0, path.length - name.length).replace(/[\\/]$/, '');
   const parts = folder.split(/[\\/]/).filter(Boolean);
   return { name, folder: parts.length > 3 ? '…' + (folder.includes('\\') ? '\\' : '/') + parts.slice(-2).join(folder.includes('\\') ? '\\' : '/') : folder };
