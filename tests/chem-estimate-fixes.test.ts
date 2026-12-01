@@ -257,7 +257,7 @@ describe('H-F couplings in the plotted 1H spectrum', () => {
     const fast = span('fast');
     expect(span('balanced')).toBeCloseTo(fast, 0);
     expect(span('accurate')).toBeCloseTo(fast, 0);
-  }, 30000);
+  }, 30_000); // the Accurate simulation of a ten-spin chain takes seconds when the suite runs in parallel
 });
 
 describe('terminal =CH2 in the simulated spectrum', () => {
