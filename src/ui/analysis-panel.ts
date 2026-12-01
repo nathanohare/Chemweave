@@ -127,6 +127,9 @@ const PKA_TIP = 'Estimated in water by Perrin, Dempsey and Serjeant\'s rules (Ha
 /** Solubility in words a chemist reads at a glance: mg/mL, or µg/mL when small. */
 export function solubility(logS: number, mw: number): string {
   const mgPerMl = 10 ** logS * mw;
+  // past 1000 mg/mL (more solute than the water it is in) the estimate says only "very soluble":
+  // ESOL can give 10 000 mg/mL and more for sugars, which no solution holds
+  if (mgPerMl > 1000) return '> 1000 mg/mL';
   // two figures, written out in full (toPrecision gives "1.0e+2" for 99.7 and "1.5e+2" for 150)
   const two = (x: number) => { const t = x.toPrecision(2); return t.includes('e') ? String(Number(t)) : t; };
   // (the unit is chosen after rounding: 0.9996 mg/mL is "1.0 mg/mL", not "1000 µg/mL")

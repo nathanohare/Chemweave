@@ -88,16 +88,39 @@ describe('ESOL solubility past its range', () => {
     const p = panelProps(RDKit, m);
     m.delete();
     expect(p.logS).toBeNull();
-    expect(p.henry).toBeNull();
-    // ordinary very soluble compounds keep an estimate: glycerol and sucrose are freely soluble
-    // or miscible (CRC Handbook)
-    for (const smi of ['OCC(O)CO', 'OC[C@H]1O[C@@](CO)(O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@@H](O)[C@@H]1O']) {
+    // the Henry constant goes with it, even where a vapor pressure is estimated (a C7 polyamine)
+    const pa = RDKit.get_mol('NC' + 'C(N)'.repeat(5) + 'CN');
+    const q7 = panelProps(RDKit, pa);
+    pa.delete();
+    expect(q7.vp).not.toBeNull();
+    expect(q7.logS).toBeNull();
+    expect(q7.henry).toBeNull();
+    // and the sheet's LOGS gives #N/A
+    const { molProps } = await import('../src/chem/props');
+    const { propertyValue } = await import('../src/sheet/properties');
+    const { CellError } = await import('../src/sheet/values');
+    const mp = molProps(RDKit, 'OC' + 'C(O)'.repeat(31) + 'CO');
+    expect('error' in mp).toBe(false);
+    expect(propertyValue('LOGS', mp as never)).toBeInstanceOf(CellError);
+    // ordinary very soluble compounds keep an estimate: glycerol (miscible) and glucose (909 g/L)
+    // (CRC Handbook of Chemistry and Physics, Physical Constants of Organic Compounds)
+    for (const smi of ['OCC(O)CO', 'OC[C@H]1O[C@H](O)[C@H](O)[C@@H](O)[C@@H]1O']) {
       const q = RDKit.get_mol(smi);
       expect(panelProps(RDKit, q).logS).not.toBeNull();
       q.delete();
     }
-    // the equation itself is unchanged below the limit (benzene: Delaney 2004's own form)
+    // the equation itself is unchanged below the limit (benzene: Delaney 2004's own form), and the
+    // limit is the molarity of water, 1000 / 18.015 = 55.5 mol/L
     expect(esolLogS(1.6866, 78.114, 0, 1)).toBeCloseTo(0.16 - 0.63 * 1.6866 - 0.0062 * 78.114 - 0.74, 6);
+    const at = (s: number) => esolLogS((0.16 - s) / 0.63, 0, 0, 0);
+    expect(at(1.74)).toBeCloseTo(1.74, 6);
+    expect(at(1.75)).toBeNull();
+  });
+  it('writes a mass solubility past 1000 mg/mL as "> 1000 mg/mL"', async () => {
+    const { solubility } = await import('../src/ui/analysis-panel');
+    // 10 mol/L of a 342 g/mol sugar would be 3420 mg/mL: more solute than water in the solution
+    expect(solubility(1, 342)).toBe('> 1000 mg/mL');
+    expect(solubility(Math.log10(5), 100)).toBe('500 mg/mL');
   });
   it('shows a dash in the Analysis panel instead of the absurd value', async () => {
     const { analysisHtml } = await import('../src/ui/analysis-panel');

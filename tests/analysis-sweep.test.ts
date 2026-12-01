@@ -4,7 +4,7 @@
 // boiling point and twice it, critical pressure under 1000 bar). These are sanity bounds, not
 // measured values; the estimates themselves are checked against cited data in
 // tests/analysis.test.ts and tests/chem-estimate-fixes.test.ts. The ESOL solubility stays at or
-// below logS 2 (pure water is 55 mol/L, logS 1.74). Not bounded here: Joback's melting point, which
+// below the molarity of pure water (55.5 mol/L, logS 1.74). Not bounded here: Joback's melting point, which
 // can exceed its boiling point for N-H heterocycles.
 
 import { describe, it, expect, beforeAll } from 'vitest';
@@ -55,7 +55,7 @@ describe('Analysis panel estimates stay sane', () => {
       if (j.tb !== null && j.tc !== null && j.tc !== undefined) { expect(j.tc).toBeGreaterThan(j.tb); expect(j.tc).toBeLessThan(2 * j.tb); }
       if (j.pc !== null && j.pc !== undefined) expect(j.pc).toBeLessThan(1000);
       if (p.vp !== null) expect(p.vp).toBeGreaterThan(1e-30);
-      if (p.logS !== null) expect(p.logS).toBeLessThanOrEqual(2);
+      if (p.logS !== null) expect(p.logS).toBeLessThanOrEqual(Math.log10(1000 / 18.015));
       if (j.tb === null) expect(j.missing).toBeTruthy();
       if (p.density !== null) { expect(p.density).toBeGreaterThan(0.3); expect(p.density).toBeLessThan(4); }
       for (const s of p.pka) { expect(s.pka).toBeGreaterThan(-15); expect(s.pka).toBeLessThan(60); }
