@@ -1131,6 +1131,8 @@ class LabelBuilder {
       let n = Math.max(1, t.count);
       const prev = items[k - 1], next = items[k + 1];
       const oxoNext = !!next && 'tok' in next && next.tok.kind === 'el' && next.tok.text === 'O';
+      // (the same halogen twice in a row, as in OFF, is written F2 in a formula, so it is no label)
+      const twiceNext = !!next && 'tok' in next && next.tok.kind === 'el' && next.tok.text === t.text;
       if (t.kind === 'generic' && /^R\d$/.test(t.text) && !t.rNum && prev && 'tok' in prev && prev.tok.kind === 'el') {
         // NR2, SiR3: R groups counted, not the R2 of a numbered set (OR², CO₂R², SO₂R³; see rNumberDigits)
         n = Number(t.text[1]);
@@ -1178,9 +1180,9 @@ class LabelBuilder {
           if (b >= 0) this.bond(b, last);
           else if (r === 0) this.backbone = last;
         }
-      } else if (oneBond(z) && z !== 1 && n === 1 && b >= 0 && order === 1 && !oneBond(this.g.atoms[b].z) && !oxoNext) {
+      } else if (oneBond(z) && z !== 1 && n === 1 && b >= 0 && order === 1 && !oneBond(this.g.atoms[b].z) && !(oxoNext && this.g.atoms[b].z === 8) && !twiceNext) {
         // a single Cl, Br or F makes its one bond and the label goes on from the atom before it
-        // (NClMe, CHClBr, PClPh), unless an O follows, as on the Cl of OClO3 (the oxo branch above)
+        // (NClMe, CHClBr, CH2ClOH, PClPh), unless an O follows an O, as on the Cl of OClO3 (the oxo branch above)
         last = this.add(z, { ...extra });
         this.bond(b, last);
       } else if (z === 1 && n === 1 && b >= 0 && order === 1) {

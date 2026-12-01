@@ -566,8 +566,8 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     // (a value typed in is kept even when its field was taken off the page: removing a field keeps its value)
     // (a field with only some of its boxes typed in is not empty either: the imported value would replace what was typed)
     if (project.fieldFilled(comp, def) || partlyTyped(def, v[key])) { kept.push(def.label); continue; }
-    // (the choices the program filled in stay for the boxes the import doesn't give)
-    v[key] = def.kind === 'parts' && isObj(v[key]) && isObj(value) ? { ...(v[key] as Json), ...value } : value;
+    // (as on a new page: what the import gives, and the boxes it doesn't give left empty, not the program's choices)
+    v[key] = value;
     added.push(key);
   }
   const proc = ALL_FIELDS.get('procedure')!;

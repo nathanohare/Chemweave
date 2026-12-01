@@ -52,6 +52,29 @@ describe('review views and tables a tracked change deleted or inserted', () => {
   });
 });
 
+/** The same two tables in the header: the old one deleted, the new one inserted. */
+function comparedHeader(): DocText {
+  const c = compared();
+  const n = runStyleOf(c.styles.Normal);
+  const N = paraFromStyle(c.styles.Normal, {});
+  const body = { runs: [{ ...objectRun(1, n), rev: rev('del') }, { ...n, text: '\n' }, { ...objectRun(2, n), rev: rev('ins') }], paras: [N, N] };
+  return { ...c, hf: { ...c.hf, bodies: { header: body } } };
+}
+function headerTables(review: DocLayouter['review']): number[] {
+  const L = layouter();
+  L.review = review;
+  const lay = L.layout(comparedHeader());
+  return lay.hfs.filter((h) => h.kind === 'header').flatMap((h) => h.tables.map((x) => x.id)).filter((x, i, a) => a.indexOf(x) === i).sort();
+}
+
+describe('review views and a header\'s tables', () => {
+  it('All Markup shows both, No Markup the inserted one, Original the deleted one', () => {
+    expect(headerTables({ mode: 'all' })).toEqual([1, 2]);
+    expect(headerTables({ mode: 'none' })).toEqual([2]);
+    expect(headerTables({ mode: 'original' })).toEqual([1]);
+  });
+});
+
 // Characters 0..n-1 of a text, the digits and sign in the places given as subscript or superscript.
 const looks = (sub: number[], sup: number[]) => (i: number): CharLook => ({ pos: sup.includes(i) ? 'sup' : sub.includes(i) ? 'sub' : 'base', italic: false });
 
@@ -78,6 +101,17 @@ describe('the formula check and a charge already written', () => {
     const [issue] = findIssues('SO42-', looks([2, 3], []));
     expect(issue.fixed).toBe('SO₄²⁻');
     expect(issue.edits.map((e) => [e.start, e.pos])).toEqual([[3, 'sup'], [4, 'sup']]);
+  });
+  it('offers the Fix for formula-style SO42- (digits and sign only look raised and lowered by formula style)', () => {
+    const derived = (pos: CharLook['pos']): CharLook => ({ pos, italic: false, derived: true });
+    // formula style shows SO42- as SO₄₂⁻ (richtext formulaParts) without the person having chosen it
+    const look = (i: number): CharLook => (i === 4 ? derived('sup') : i >= 2 ? derived('sub') : derived('base'));
+    const [issue] = findIssues('SO42-', look);
+    expect(issue.fixed).toBe('SO₄²⁻');
+  });
+  it('leaves C12H25- alone when its own subscripts and raised sign are set by hand', () => {
+    const own = (i: number): CharLook => ({ pos: i === 6 ? 'sup' : [1, 2, 4, 5].includes(i) ? 'sub' : 'base', italic: false });
+    expect(findIssues('C12H25-', own)).toEqual([]);
   });
   it('still reads SO42- written plainly as sulfate (count 4, charge 2-)', () => {
     const [issue] = findIssues('SO42-', looks([], []));

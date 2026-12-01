@@ -159,7 +159,9 @@ function chargeAfter(text: string, m: Found, look: (i: number) => CharLook): Set
   const edits = chargeDigitEdits(text.slice(m.start, m.end + 2), () => false, 0, m.end - m.start + 1);
   chargeNote.text = saved;
   // already written as a charge (C12H₂₅⁻, C6H₁₂⁺: sign raised, digits before it lowered): the digits are the person's own count. Typing lowers every digit but never raises the sign, so a plain sign after lowered digits (SO₄₂-) still gets its Fix
-  if (look(m.end).pos === 'sup' && edits.some((e) => look(e.start + m.start).pos === 'sub')) return new Set();
+  // (only what the run itself carries counts: formula style shows SO42- as SO₄₂⁻ with no choice made)
+  const own = (i: number) => { const l = look(i); return l.derived ? 'base' : l.pos; };
+  if (own(m.end) === 'sup' && edits.some((e) => own(e.start + m.start) === 'sub')) return new Set();
   return new Set(edits.map((e) => e.start + m.start));
 }
 
@@ -195,7 +197,12 @@ export function rangeHyphens(text: string): number[] {
 // ------------------------------------------------------------------ the formatting check
 
 /** How a character looks now, for the check: its position (base, sub, sup) and italics. */
-export interface CharLook { pos: 'base' | 'sub' | 'sup'; italic: boolean }
+export interface CharLook {
+  pos: 'base' | 'sub' | 'sup';
+  italic: boolean;
+  /** The position comes from formula style (richtext formulaParts), not from the run's own subscript or superscript. */
+  derived?: boolean;
+}
 
 /** One change a Fix makes to characters start..end: new text, and/or position and italics. */
 /** A change to make in text: a style (pos 'base' puts characters back on the line) or new text. */

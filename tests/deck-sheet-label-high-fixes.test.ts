@@ -205,6 +205,32 @@ describe('#914: a refresh still reading when another workbook is shown', () => {
   });
 });
 
+describe('#914: the other questions Get Data asks, with another workbook shown meanwhile', () => {
+  it('Delete in Queries & Connections deletes nothing from the workbook showing after the question', async () => {
+    const { a, b, view, ui } = await sameIdBooks();
+    view.wb = a;
+    ui.queriesPane();
+    const del = [...ToolWindow.open!.d.querySelectorAll('button')].find((x) => x.textContent === 'Delete')!;
+    del.click();
+    await wait(5);
+    // the person goes to the other workbook while "Delete query?" is open, then says Delete
+    view.wb = b;
+    await submit(lastDialog());
+    expect(b.queries.length).toBe(1);
+    expect(a.queries.length).toBe(1);
+  });
+
+  it('a file read for the first workbook starts no query in the one showing when it is read', async () => {
+    const { a, b, view, ui } = await sameIdBooks();
+    view.wb = a;
+    files.next.push({ name: 'c.csv', bytes: bytesOf(CSV_B) });
+    const start = ui.fromText();
+    view.wb = b;
+    await start;
+    expect(ToolWindow.open).toBeNull();
+  });
+});
+
 // ---------------------------------------------------------------- #917
 
 /** What an atom is bonded to: element numbers, with its hydrogens counted in (written or as atoms). */
@@ -222,7 +248,7 @@ const find = (g: MiniGraph, z: number): number[] => g.atoms.map((a, i) => (a.z =
 describe('#917: a single halogen before a donor atom (Cl then P, N or O)', () => {
   // Textbook structures: chlorodiphenylphosphine Ph2PCl, chloramine NH2Cl, hypochlorous acid HOCl,
   // dichlorine monoxide Cl2O and chlorodimethylphosphine Me2PCl have the halogen and the groups all
-  // on the one P, N or O (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., chapters 11, 12 and 17).
+  // on the one P, N or O (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.: chapter 11, Nitrogen; chapter 12, Phosphorus; chapter 17, The Halogens, on their oxides and oxoacids).
   const readers: [string, (label: string) => MiniGraph | null][] = [
     ['labelGraph (no bond to the structure)', (l) => labelGraph(l, 0)],
     ['readSpecies', (l) => readSpecies(l, { fragments: true })?.graph ?? null],
@@ -273,7 +299,7 @@ describe('#917: a single halogen before a donor atom (Cl then P, N or O)', () =>
   });
 
   it('a halogen that is a link in the chain stays one (FClO3, perchloryl fluoride: O3 on the Cl)', () => {
-    // Greenwood and Earnshaw, 2nd ed., chapter 17: FClO3 has Cl bonded to F and three O
+    // Greenwood and Earnshaw, 2nd ed., chapter 17 (The Halogens), on the oxides, oxoacids and oxide fluorides of chlorine: FClO3 has Cl bonded to F and three O
     const g = labelGraph('FClO3', 0)!;
     const [cl] = find(g, 17);
     expect(around(g, cl)).toEqual([8, 8, 8, 9]);
@@ -282,7 +308,7 @@ describe('#917: a single halogen before a donor atom (Cl then P, N or O)', () =>
 
 describe('#917: the same halogen in the middle of a label written for a structure (one bond out)', () => {
   // N-chloro-N-methyl, bromochloromethyl and chlorophenyl-P groups: the halogen has one bond, so the
-  // next group is on the N, C or P (Greenwood and Earnshaw, 2nd ed.: a halogen bonded to one atom).
+  // next group is on the N, C or P (a halogen in a compound is bonded to one atom: Greenwood and Earnshaw, 2nd ed., chapter 17, The Halogens, on the halides).
   it('NClMe: the methyl is on the N, not the Cl', () => {
     const g = labelGraph('NClMe', 1)!;
     const [cl] = find(g, 17);
@@ -297,5 +323,23 @@ describe('#917: the same halogen in the middle of a label written for a structur
   it('OClO3 still has its three oxygens on the Cl (perchlorate)', () => {
     const g = labelGraph('OClO3', 1)!;
     expect(around(g, find(g, 17)[0])).toEqual([8, 8, 8, 8]);
+  });
+  // A Cl before an O hangs off the atom before it, unless that atom is an O (OClO3): the O after
+  // it is then on that atom too, not on the Cl (no Cl=O).
+  it('CH2ClOH is chloromethanol: C bonded to Cl and O; the Cl bonded to the C only', () => {
+    // IUPAC Blue Book 2013, P-63 (hydroxy compounds): ClCH2-OH is chloromethanol
+    const g = labelGraph('CH2ClOH', 0)!;
+    const [c] = find(g, 6);
+    expect(around(g, c)).toEqual([1, 1, 8, 17]);
+    expect(around(g, find(g, 17)[0])).toEqual([6]);
+    expect(around(g, find(g, 8)[0])).toEqual([1, 6]);
+  });
+  it('CH2ClOMe is chloromethyl methyl ether: the CH2 bonded to Cl and O, the O to two C', () => {
+    // IUPAC Blue Book 2013, P-63 (ethers): ClCH2-O-CH3
+    const g = labelGraph('CH2ClOMe', 0)!;
+    // (the methyl's hydrogens are implicit: it shows only its bond to the O)
+    expect(find(g, 6).map((i) => around(g, i)).sort()).toEqual([[1, 1, 8, 17], [8]]);
+    expect(around(g, find(g, 17)[0])).toEqual([6]);
+    expect(around(g, find(g, 8)[0])).toEqual([6, 6]);
   });
 });

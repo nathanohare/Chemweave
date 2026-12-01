@@ -671,7 +671,7 @@ export class DocLayouter {
         if (floating(r.obj!)) return `${r.obj}~`;
         return f !== undefined ? `${r.obj}=${f}` : s ? `${r.obj}:${s.w.toFixed(3)}x${s.h.toFixed(3)}/${extentOf(r.obj!).join(',')}` : `${r.obj}?`;
       });
-      const tabs = runs.filter(isTable).map((r) => tableOf(r.obj!)!);
+      const tabs = runs.filter((r) => isTable(r) && !goneInView(r, this.review)).map((r) => tableOf(r.obj!)!);
       const bib = runs.some(isBib) || tabs.length > 0;
       const W = widthOf(p);
       const key = JSON.stringify([resolved, ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, entries.map((e) => [e.label, e.pieces]), st.font, tocKey] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
@@ -1154,13 +1154,15 @@ export class DocLayouter {
         };
         const ownKey = (id: number) => { const o = t.objects[id]; return o?.kind === 'field' ? `=${fieldShown(id, o)}` : objKey(id); };
         const parts: ({ lay: TextLayout } | { id: number; tb: TableBox; align: Justify })[] = [];
-        const runsOf = splitParagraphs(body.runs);
-        const hfMarks = paragraphMarks(body.runs);
+        // (as in the text: what the view leaves out is hidden, and a hidden table has no rows)
+        const shownBody = hasChanges(body.runs) ? showChanges(body.runs, this.review) : body.runs;
+        const runsOf = splitParagraphs(shownBody);
+        const hfMarks = paragraphMarks(shownBody);
         const ps = fitParas(body.paras, runsOf.length);
         let h = 0;
         runsOf.forEach((runs, p) => {
           const solo = runs.filter((r) => r.obj !== undefined || r.text);
-          const tbo = solo.length === 1 && solo[0].obj !== undefined ? t.objects[solo[0].obj] : undefined;
+          const tbo = solo.length === 1 && solo[0].obj !== undefined && !solo[0].hide ? t.objects[solo[0].obj] : undefined;
           if (tbo?.kind === 'table') {
             const tb = this.tableBox(solo[0].obj!, tbo.table, N, own, ownKey, 0, t.tableStyles);
             parts.push({ id: solo[0].obj!, tb, align: ps[p].align ?? 'left' });

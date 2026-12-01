@@ -133,9 +133,10 @@ export function plainWithPlaces(text: string): { plain: string; at: number[] } {
   let plain = '';
   const put = (ch: string, i: number): void => { plain += ch; at.push(i); };
   let base = 0;
-  for (const rawLine of text.split('\n')) {
-    // (a "\r" before the line's end is not part of the text, as parseMarkup reads it)
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  const lines = text.split('\n');
+  for (const [li, rawLine] of lines.entries()) {
+    // (a "\r" before a line's end is not part of the text, as parseMarkup reads it; one at the very end is)
+    const line = li < lines.length - 1 && rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
     if (base) put('\n', base - 1);
     let i = 0;
     const m = ALIGN.exec(line);

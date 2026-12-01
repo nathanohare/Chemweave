@@ -196,9 +196,13 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
   // every printed character changed must be one of the stored value's
   for (let i = pa; i < pb; i++) if (map[i] < 0) return null;
   // (a place in text that is mostly rewritten is not known: refused, rather than put somewhere near it)
-  if (pb <= pa && gaveUp && gaveUp[0] < pa && pa <= gaveUp[1]) return null;
+  // (at the stretch's far end the character after is known: it goes before that one, not after the character before)
+  const atFarEnd = pb <= pa && !!gaveUp && gaveUp[0] < pa && pa === gaveUp[1];
+  if (pb <= pa && gaveUp && gaveUp[0] < pa && pa < gaveUp[1]) return null;
+  if (atFarEnd && !(pa < printed.length && map[pa] >= 0)) return null;
   let ra: number;
   if (pb > pa) ra = map[pa];
+  else if (atFarEnd) ra = map[pa];
   else {
     // typing at a place: after the stored character before it, or before the one after it
     let i = pa - 1;

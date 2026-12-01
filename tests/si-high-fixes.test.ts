@@ -42,6 +42,41 @@ describe('Import SI into a compound page that has only the program\'s defaults',
     expect((valuesOf(mine).hrms as Json).found).toBe('123.0801');
     expect(String((valuesOf(mine).ir as Json).bands)).toContain('2925');
   });
+  it('writes only what the import gives, as on a new page: no adduct is left to read [M+H]+ for an EI result', async () => {
+    const p = await newProject();
+    const data = await p.addSection('data', 'Products');
+    await p.setIdTable(data.id, ['5a']);
+    const mine = await p.addCompound(data.id);
+    // 4-Methylanisole, C8H10O, M+: 8 x 12 + 10 x 1.007825 + 15.994915 = 122.0732 (IUPAC atomic masses, as above).
+    const ei = [para('**1-Methoxy-4-methylbenzene (5a).** Colorless oil (49.5 mg, 81%). HRMS (EI) m/z: calcd for C_{8}H_{10}O 122.0732; found 122.0730.')];
+    const result = await A.applyPlan(p, I.analyse(ei), 'si.docx', { sectionId: data.id });
+    expect(result.merged['5a'] ?? []).not.toContain('HRMS');
+    const hrms = valuesOf(mine).hrms as Json;
+    expect(hrms.found).toBe('122.0730');
+    expect(hrms.ionization).toBe('EI');
+    expect(hrms.adduct ?? '').toBe('');
+    // (the same as a compound page the import makes itself)
+    const fresh = await newProject();
+    const again = await A.applyPlan(fresh, I.analyse(ei), 'si.docx');
+    expect((valuesOf(fresh.compound(again.created[0])).hrms as Json).adduct ?? '').toBe('');
+  });
+  it('writes an imported ee over the HPLC the page was given, and leaves the method empty when none is given', async () => {
+    const withMethod = [para('**1-Methoxy-4-methylbenzene (5a).** Colorless oil (49.5 mg, 81%). 94% ee by SFC (Chiralpak AD-H, 10% iPrOH/hexanes, 1.0 mL/min, 254 nm).')];
+    const noMethod = [para('**1-Methoxy-4-methylbenzene (5a).** Colorless oil (49.5 mg, 81%). [α]D 20 +5 (c 1.0, CHCl3). 94% ee.')];
+    for (const [imported, method] of [[withMethod, 'SFC'], [noMethod, '']] as const) {
+      const p = await newProject();
+      const data = await p.addSection('data', 'Products');
+      await p.setIdTable(data.id, ['5a']);
+      const mine = await p.addCompound(data.id);
+      await p.addField(mine, { key: 'ee' });
+      expect((valuesOf(mine).ee as Json).method).toBe('HPLC');
+      const result = await A.applyPlan(p, I.analyse(imported), 'si.docx', { sectionId: data.id });
+      expect(result.merged['5a'] ?? []).not.toContain('Enantiomeric excess / ratio');
+      const ee = valuesOf(mine).ee as Json;
+      expect(ee.value).toBe('94% ee');
+      expect(ee.method ?? '').toBe(method);
+    }
+  });
   it('still keeps a box the person changed from the default, and fills the rest around it', async () => {
     const p = await newProject();
     const data = await p.addSection('data', 'Products');
@@ -100,6 +135,11 @@ describe('Live Preview: typing in a long, heavily formatted field', () => {
     expect(applyToRaw(stored, shown, 1500, 1500, 'Q', false)).toBeNull();
     expect(applyToRaw(stored, shown, 1500, 1501, 'Q', false)).toBeNull();
     expect(applyToRaw(stored, shown, shown.length, shown.length, 'Q', false)).toBe(stored + 'Q');
+    // at the stretch's far end the next character is known: before it, not after the unknown stretch's last character
+    expect(applyToRaw(stored, shown, 3000, 3000, 'Q', false)).toBe('a'.repeat(3000) + 'Q end');
+    expect(applyToRaw('**' + stored + '**', shown, 3000, 3000, 'Q', true)).toBe('**' + 'a'.repeat(3000) + 'Q end**');
+    // (a rewrite that runs to the very end has no character after it to go before)
+    expect(applyToRaw('a'.repeat(3000), 'b'.repeat(3000), 3000, 3000, 'Q', false)).toBeNull();
   });
   it('stays fast for a very long field', () => {
     const big = '*x* '.repeat(50000), shown = 'x '.repeat(50000);
@@ -114,7 +154,7 @@ describe('Stored markup read without its markers, with where each character is',
   const link = (ref: string): string => (ref.startsWith('cite:') ? `@cite{${ref.slice(5)}}` : ref.startsWith('struct:') ? `@struct{${ref.slice(7)}}` : `@{${ref.slice(2)}}`);
   const samples = [
     'plain', '**bold** and *it* and __under__', 'H_{2}O and x^{2}, E^{a_{b}}', 'a\\*b\\^{c} \\# \\\\ d', '# Heading **b**\nbody',
-    '!align{center} centered *x*', '!figure{f-1a2b} The *caption*', 'see @{c-7f3a} and @cite{r-1, r-2}!', 'one\r\ntwo\n\n__three__', 'open }brace and _x and ^y',
+    '!align{center} centered *x*', '!figure{f-1a2b} The *caption*', 'see @{c-7f3a} and @cite{r-1, r-2}!', 'one\r\ntwo\n\n__three__', 'ends in a lone return\r', 'a\r\r\nb', 'open }brace and _x and ^y',
   ];
   for (const raw of samples) {
     it(`agrees with the parser: ${JSON.stringify(raw)}`, () => {
