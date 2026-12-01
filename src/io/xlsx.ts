@@ -202,7 +202,7 @@ const FILE_ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!',
  * alone. `kept` are the prefixes the workbook's file had on functions this program doesn't know.
  */
 export function excelFunctionNames(f: string, kept?: ReadonlyMap<string, string>): string {
-  return f.split(/("(?:[^"]|"")*")/).map((part, i) => (i % 2 ? part : part.replace(/(^|[^A-Za-z0-9_.])([A-Za-z][A-Za-z0-9.]*)(?=\()/g, (m, before: string, name: string) => {
+  return f.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((part, i) => (i % 2 ? part : part.replace(/(^|[^A-Za-z0-9_.])([A-Za-z][A-Za-z0-9.]*)(?=\()/g, (m, before: string, name: string) => {
     const up = name.toUpperCase();
     const prefix = XLWS.has(up) ? '_xlfn._xlws.' : XLFN.has(up) ? '_xlfn.' : kept?.get(up);
     return prefix ? `${before}${prefix}${name}` : m;
@@ -212,7 +212,7 @@ export function excelFunctionNames(f: string, kept?: ReadonlyMap<string, string>
 /** Notes the prefixes a formula from a file has on functions this program doesn't prefix by itself. */
 function notePrefixes(text: string, into: Map<string, string>): void {
   if (!text.includes('_xlfn.')) return;
-  for (const m of text.replace(/"(?:[^"]|"")*"/g, '""').matchAll(/_xlfn\.(_xlws\.)?([A-Za-z][A-Za-z0-9.]*)\(/g)) {
+  for (const m of text.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, '""').matchAll(/_xlfn\.(_xlws\.)?([A-Za-z][A-Za-z0-9.]*)\(/g)) {
     const up = m[2].toUpperCase();
     if (!XLFN.has(up) && !XLWS.has(up)) into.set(up, m[1] ? '_xlfn._xlws.' : '_xlfn.');
   }

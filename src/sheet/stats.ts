@@ -244,10 +244,12 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   // a column is collinear when what is left of it, once the columns before it are taken out, is
   // a vanishing part of its own sum of squares (judged against itself, not the largest column:
   // time in seconds beside its cube differ by 1e14 in scale and are still independent); and a
-  // column that doesn't vary (every x 0.1) is one when its spread is nothing beside its size
+  // column that doesn't vary (every x 0.1) is one when its spread is nothing beside its size:
+  // below rounding noise (a spread of 1e-14 of the size, 1e-28 of the sums of squares; a year
+  // count or a timestamp with a large offset and a small spread is still a real column)
   const raw = Array.from({ length: k }, (_, j) => xs.reduce((s, r) => s + r[j] * r[j], 0));
   for (let c = 0; c < k; c++) {
-    if (!(A[c][c] > 1e-24 * raw[c]) || Math.abs(M[c][c]) <= 1e-12 * A[c][c]) { dropped[c] = true; continue; }
+    if (!(A[c][c] > 1e-28 * raw[c]) || Math.abs(M[c][c]) <= 1e-12 * A[c][c]) { dropped[c] = true; continue; }
     const piv = M[c][c];
     for (let j = 0; j < k; j++) { M[c][j] /= piv; inv[c][j] /= piv; }
     for (let r = 0; r < k; r++) {

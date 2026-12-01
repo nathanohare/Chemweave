@@ -78,6 +78,11 @@ export function themeColourGrid(theme: WorkbookTheme, pick: (c: string) => void)
   return box;
 }
 
+/** Do two sets of borders have the same line (kind and colour) on every side? */
+function sameBorders(a: CellStyle['borders'], b: CellStyle['borders']): boolean {
+  return (['top', 'right', 'bottom', 'left'] as const).every((side) => a?.[side]?.style === b?.[side]?.style && a?.[side]?.color === b?.[side]?.color);
+}
+
 export class SheetLook {
   constructor(private host: LookHost) {}
 
@@ -273,13 +278,20 @@ export class SheetLook {
           if (!name) continue;
           const def = cellStyleNamed(name);
           if (!def || def.group === 'Number Format') continue;
-          const was = def.look(themeOf(old));
+          const was = def.look(themeOf(old)), now = def.look(themeOf(next));
           const st = cell.style!;
           if ((was.fill ?? undefined) !== (st.fill ?? undefined) || (was.color ?? undefined) !== (st.color ?? undefined)) continue;
+          // only what the theme sets is changed (colours, the Title font, the border colours); Bold,
+          // Italic, Underline and Size that someone changed by hand stay, and so do a font and borders
+          // of their own
           const r = rowOf(k), c = colOf(k), R = { r1: r, c1: c, r2: r, c2: c };
-          s.patchStyle(R, cellStylePatch(name, next));
-          const b = cellStyleBorders(name, next);
-          if (b) s.patchStyle(R, { borders: b });
+          const patch: Partial<CellStyle> = { fill: now.fill, color: now.color };
+          if ((st.font ?? undefined) === (was.font ?? undefined)) patch.font = now.font;
+          s.patchStyle(R, patch);
+          if (sameBorders(st.borders, was.borders)) {
+            s.patchStyle(R, { borders: undefined });
+            if (now.borders) s.patchStyle(R, { borders: now.borders });
+          }
         }
       }
     });

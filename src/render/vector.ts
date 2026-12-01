@@ -162,6 +162,8 @@ interface State {
   lineJoin: CanvasLineJoin;
   font: string;
   dash: number[];
+  /** How opaque what is drawn is (globalAlpha), 1 to 0; folded into the colours as they are recorded. */
+  alpha: number;
   /** Turned, moved and scaled: [a, b, c, d, e, f] as a canvas has it. */
   m: number[] | null;
   /** What is drawn is cut off outside this rectangle (clip()). */
@@ -185,7 +187,7 @@ export class VectorContext {
    */
   constructor(private charWidth: CharWidth | null = null, private advances: ((text: string, size: number, family: string, bold: boolean, italic: boolean) => number[] | null) | null = null) {}
   private path = new VecPath();
-  private st: State = { fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', font: '10px Arial', dash: [], m: null };
+  private st: State = { fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', font: '10px Arial', dash: [], alpha: 1, m: null };
   private stack: State[] = [];
   textBaseline: CanvasTextBaseline = 'alphabetic';
   imageSmoothingEnabled = true;
@@ -200,6 +202,8 @@ export class VectorContext {
   set lineCap(v: CanvasLineCap) { this.st.lineCap = v; }
   get lineJoin(): CanvasLineJoin { return this.st.lineJoin; }
   set lineJoin(v: CanvasLineJoin) { this.st.lineJoin = v; }
+  get globalAlpha(): number { return this.st.alpha; }
+  set globalAlpha(v: number) { if (Number.isFinite(v) && v >= 0 && v <= 1) this.st.alpha = v; }
   get font(): string { return this.st.font; }
   set font(v: string) { this.st.font = v; }
   get fontKerning(): 'auto' | 'none' { return this.st.kerning ?? 'auto'; }
@@ -257,6 +261,18 @@ export class VectorContext {
 
   /** An item drawn now, cut off by the clip rectangle there is. */
   private put(it: Item): void {
+    const a = this.st.alpha;
+    // (see-through, as globalAlpha makes it: a colour's own opacity times it; every format takes a
+    // colour with opacity, and none at all draws nothing. A picture is not made see-through yet.)
+    const see = (c: string): string => {
+      if (a >= 1) return c;
+      const k = parseColor(c);
+      return `rgba(${k.r}, ${k.g}, ${k.b}, ${k.a * a})`;
+    };
+    if (a < 1) {
+      if (it.kind === 'path') it = { ...it, ...(it.fill !== undefined ? { fill: see(it.fill) } : {}), ...(it.stroke ? { stroke: { ...it.stroke, color: see(it.stroke.color) } } : {}) };
+      else if (it.kind === 'text') it = { ...it, color: see(it.color) };
+    }
     this.items.push(this.st.clip ? { ...it, clip: this.st.clip } : it);
   }
 

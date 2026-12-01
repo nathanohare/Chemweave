@@ -447,10 +447,11 @@ describe('EMF+ clipping records (F876)', () => {
     );
     const comment = cat(le(['u32', 70], ['u32', 16 + plus.length], ['u32', 4 + plus.length], ['u32', 0x2b464d45]), plus);
     const svg = emfToSvg(new Emf().raw(70, comment.subarray(8)).bytes())!.svg;
-    const images = svg.split('<image').length - 1;
+    // (the bitmap's data is written once, in the defs, and each drawing of it is a <use>)
+    const images = svg.split('<use ').length - 1;
     expect(images).toBe(2);
     // the first drawn inside the clip, the second not
-    const first = svg.indexOf('<image'), second = svg.indexOf('<image', first + 1);
+    const first = svg.indexOf('<use '), second = svg.indexOf('<use ', first + 1);
     expect(svg.slice(0, first)).toMatch(/<g clip-path="url\(#emfclip\d+\)"><g transform/);
     expect(svg.slice(first, second)).toMatch(/<\/g><\/g><g transform/);
   });

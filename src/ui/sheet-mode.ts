@@ -1916,7 +1916,7 @@ export class SheetMode {
       { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '% of the tallest' },
       { name: 'found', label: 'Columns for the peaks found, with the error in ppm', value: 'true', type: 'checkbox' },
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
-    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula typed here. The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
+    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula typed here. The masses and heights calculate themselves (ISOMZ, ISOABUND) and update with the structure; the list of peaks is the one for the compound as it is now. Enter your measured peaks in the Found columns.' });
     if (!got) return;
     const text = got.source.trim();
     if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
@@ -1971,7 +1971,7 @@ export class SheetMode {
       if (chart) sh.setCharts([...sh.charts, chart]);
     }, () => ({ r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 }));
     if (chart) v.pickChart(chart.id);
-    this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow.' : 'The ion can be changed in its cell; the peaks follow.', 8000);
+    this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow.' : 'The ion can be changed in its cell; the masses and heights follow. The peaks listed stay as they are.', 8000);
   }
 
   /** Chemistry > Insert Property Column…: pick properties to work out from a column of structures. */

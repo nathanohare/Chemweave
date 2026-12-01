@@ -417,14 +417,15 @@ export function addDate(serial: number, n: number, unit: SeriesOptions['unit'] =
     return (dateSerial(ty, tm, Math.min(day, daysInMonth(ty, tm))) ?? whole) + time;
   }
   if (unit === 'weekday') {
-    let out = whole;
-    const dir = Math.sign(n);
-    for (let left = Math.abs(Math.round(n)); left > 0; ) {
-      out += dir;
-      const wd = serialParts(out).weekday;
-      if (wd !== 0 && wd !== 6) left--;
-    }
-    return out + time;
+    // counted in whole weeks, not day by day (a long series asks for every item from the start):
+    // a weekend start moves as if from the Friday before when going on, the Monday after going back
+    const steps = Math.round(Math.abs(n)), dir = Math.sign(n);
+    if (!steps) return whole + time;
+    const sinceMonday = (serialParts(whole).weekday + 6) % 7;
+    const weekend = sinceMonday >= 5;
+    const monday = whole - sinceMonday + (weekend && dir < 0 ? 7 : 0);
+    const at = (weekend ? (dir < 0 ? 0 : 4) : sinceMonday) + dir * steps;
+    return monday + 7 * Math.floor(at / 5) + (((at % 5) + 5) % 5) + time;
   }
   return serial + n;
 }

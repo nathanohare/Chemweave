@@ -36,8 +36,8 @@ export interface EmfPlusOut {
   images: number;
 }
 
-/** One picture held by an Object record. */
-type Img = { href: string; w: number; h: number };
+/** One picture held by an Object record; `id` is where it is kept in the defs once it has been drawn (its data is written once, however often it is placed). */
+type Img = { href: string; w: number; h: number; id?: string };
 
 /** The record type numbers played ([MS-EMFPLUS] 2.1.1.1 RecordType). */
 const R = {
@@ -185,7 +185,11 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
       defs.push(`<clipPath id="${cid}"><rect x="${num(sx)}" y="${num(sy)}" width="${num(sw)}" height="${num(sh)}"/></clipPath>`);
       crop = ` clip-path="url(#${cid})"`;
     }
-    const el = `<g transform="matrix(${m.map(num).join(' ')})"${crop}><image width="${num(img.w)}" height="${num(img.h)}" preserveAspectRatio="none" href="${img.href}"/></g>`;
+    if (!img.id) {
+      img.id = `emfimg${++clipIds}`;
+      defs.push(`<image id="${img.id}" width="${num(img.w)}" height="${num(img.h)}" preserveAspectRatio="none" href="${img.href}"/>`);
+    }
+    const el = `<g transform="matrix(${m.map(num).join(' ')})"${crop}><use href="#${img.id}"/></g>`;
     body.push(clip ? `<g clip-path="url(#${clip})">${el}</g>` : el);
     images++;
   };

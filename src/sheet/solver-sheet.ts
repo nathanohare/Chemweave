@@ -30,6 +30,16 @@ const cellsOf = (blocks: Range[]): number[] => {
   return keys;
 };
 
+/** The distinct cells of the blocks, or null as soon as there are more than `max` (a huge block is never walked whole). */
+const cellsUpTo = (blocks: Range[], max: number): number[] | null => {
+  const keys = new Set<number>();
+  for (const R of blocks) for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
+    keys.add(keyOf(r, c));
+    if (keys.size > max) return null;
+  }
+  return [...keys];
+};
+
 /** A plain number written as a limit (=10, 0.5), else null. */
 const constantOf = (t: string | undefined): number | null => {
   if (t === undefined) return null;
@@ -66,8 +76,8 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
   if (!s.formulas.has(objective)) return 'The objective cell must hold a formula (one that depends on the variable cells).';
   const vb = refBlocks(m.vars, s);
   if (typeof vb === 'string') return `Variable cells: ${vb}`;
-  const vars = [...new Set(cellsOf(vb))];
-  if (vars.length > 200) return 'Solver takes at most 200 variable cells.';
+  const vars = cellsUpTo(vb, 200);
+  if (!vars) return 'Solver takes at most 200 variable cells.';
   for (const k of vars) {
     if (s.formulas.has(k)) return `Variable cell ${cellName(rowOf(k), colOf(k))} holds a formula: variable cells must hold numbers (or be empty).`;
     const v = s.values.get(k);

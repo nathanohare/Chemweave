@@ -263,7 +263,8 @@ export class SheetView {
   /** The picture, shape or text box picked (by its id). */
   objSel: number | null = null;
   private objPreview: SheetObject | null = null;
-  private objImages = new Map<string, HTMLImageElement>();
+  /** The pictures of each workbook's objects, decoded once; a closed workbook's go with it. */
+  private objImages = new WeakMap<Workbook, Map<string, HTMLImageElement>>();
   /** Page Layout > Page Breaks: the lines where pages end, drawn on the grid. */
   showPageBreaks = false;
   /** Draw the cells and charts only (a template's picture): no selection, pane lines, prompts or drop-down buttons. */
@@ -1135,12 +1136,16 @@ export class SheetView {
   }
 
   private objectImage(src: string): HTMLImageElement | null {
-    let img = this.objImages.get(src);
+    const wb = this.wb;
+    if (!wb) return null;
+    let mine = this.objImages.get(wb);
+    if (!mine) this.objImages.set(wb, mine = new Map());
+    let img = mine.get(src);
     if (!img) {
       img = new Image();
       img.onload = () => this.render();
       img.src = src;
-      this.objImages.set(src, img);
+      mine.set(src, img);
     }
     return img.complete && img.naturalWidth ? img : null;
   }
