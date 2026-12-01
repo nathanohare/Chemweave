@@ -216,13 +216,14 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
     if (near >= 0) starts.push(Math.max(0, i - WINDOW) + near);
     if (starts.length >= MOST_CANDIDATES) break;
   }
-  const ef = /\/EF\s*<<[^>]{0,200}?\/U?F\s+(\d+)\s+(\d+)\s+R/g;
-  // (where each object is defined, found in one pass: a reference is then looked up, not searched for)
-  let objects: Map<string, number> | null = null;
-  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) {
-    objects ??= objectsIn(text);
-    const at = objects.get(`${m[1]} ${m[2]}`);
-    if (at !== undefined) starts.push(at);
+  const ef = /\/EF\s*<<[^>]{0,200}?\/U?F\s+(\d{1,10})\s+(\d{1,5})\s+R/g;
+  // (the objects named, then where each is defined, found in one pass: a reference is then looked
+  // up, not searched for)
+  const wanted: string[] = [];
+  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) wanted.push(`${Number(m[1])} ${Number(m[2])}`);
+  if (wanted.length) {
+    const objects = objectsIn(text, new Set(wanted));
+    for (const key of wanted) { const at = objects.get(key); if (at !== undefined) starts.push(at); }
   }
   // (the latest first: a PDF saved again incrementally appends a changed attachment after the old
   // one; and the earliest few too, so one in the original file is still tried behind many others)
@@ -255,11 +256,23 @@ const EARLIEST = 8;
  * Where each object "n g" is defined in the file (at its " obj"). The last definition counts: a PDF
  * saved again incrementally appends a changed object under the same number (ISO 32000-1, 7.5.6).
  */
-function objectsIn(text: string): Map<string, number> {
+function objectsIn(text: string, wanted: Set<string>): Map<string, number> {
   const out = new Map<string, number>();
-  const re = /(\d+) (\d+) obj\b/g;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    if (m.index === 0 || /\s/.test(text[m.index - 1])) out.set(`${m[1]} ${m[2]}`, m.index + m[1].length + m[2].length + 1);
+  const digit = (c: string | undefined) => c !== undefined && c >= '0' && c <= '9';
+  // (each " obj" found by index, then its two numbers read backwards from it, each a few digits at
+  // most: a regular expression over a long run of digits is tried again at every one of them)
+  for (let at = text.indexOf(' obj'); at >= 0; at = text.indexOf(' obj', at + 4)) {
+    if (/[A-Za-z0-9_]/.test(text[at + 4] ?? '')) continue;
+    let i = at;
+    while (i > 0 && at - i < 5 && digit(text[i - 1])) i--;
+    const g = text.slice(i, at);
+    if (!g || digit(text[i - 1]) || text[i - 1] !== ' ') continue;
+    let j = i - 1;
+    while (j > 0 && i - 1 - j < 10 && digit(text[j - 1])) j--;
+    const n = text.slice(j, i - 1);
+    if (!n || digit(text[j - 1]) || (j > 0 && !/\s/.test(text[j - 1]))) continue;
+    const key = `${Number(n)} ${Number(g)}`;
+    if (wanted.has(key)) out.set(key, at);
   }
   return out;
 }

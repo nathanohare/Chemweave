@@ -197,3 +197,12 @@ describe('outside reviews: pasted tables and structure text', () => {
     expect((await readPasteEvent(paste('CCO\t|$;;tag$|'))).kind).not.toBe('table');
   });
 });
+
+describe('outside reviews of the fixes: a PDF built to be slow', () => {
+  it('is read quickly when it has a long run of digits (each object number read once)', () => {
+    const pdf = new TextEncoder().encode(`%PDF-1.7\n1 0 obj\n<< /EF << /F 5 0 R >> >>\nendobj\n${'7'.repeat(150_000)}\ntrailer\n<< >>\n%%EOF\n`);
+    const t0 = performance.now();
+    expect(drawingInPdf(pdf)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+});
