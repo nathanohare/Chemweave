@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
 import { implicitHydrogens } from '../src/chem/elements';
+import { writeCml } from '../src/io/cml';
 
 /** Pd bonded by a plain bond to an anion (C⁻ or N⁻–Me) on P⁺Me₃. */
 function ylide(z: 6 | 7) {
@@ -35,6 +36,9 @@ describe('ylides on a plain bond', () => {
     expect(c.ligands.map((r) => r.type)).toEqual(['L']);
     expect(c.notes.join(' ')).not.toMatch(/away from the metal/);
     expect(implicitHydrogens(6, doc.valenceSum(donor), -1)).toBe(2);
+    // (and a CML file says CH₂ too, as the drawing does)
+    const cml = writeCml(doc.contents(), 'g');
+    expect(cml).toMatch(/elementType="C"[^>]*formalCharge="-1"[^>]*hydrogenCount="2"/);
   });
 
   it('reads an iminophosphorane Pd–N⁻(Me)–P⁺Me₃ as an L donor too', () => {
@@ -54,5 +58,41 @@ describe('ylides on a plain bond', () => {
       return pd.id;
     });
     expect(countElectrons(doc, pd)[0].ligands.map((r) => r.type)).toEqual(['L']);
+  });
+});
+
+describe('ylides: what stays as it was', () => {
+  const pdC = (opts: { order?: number; boron?: boolean; bridge?: boolean; counterIon?: boolean }) => {
+    const doc = new Doc();
+    let donor = 0;
+    const pd = doc.edit('y', () => {
+      const pd = doc.addAtom(0, 0, 46);
+      const c = doc.addAtom(20, 0, opts.boron ? 5 : 6, { charge: -1 });
+      donor = c.id;
+      doc.addBond(pd.id, c.id, opts.order ?? 1);
+      if (opts.bridge) doc.addBond(doc.addAtom(20, 30, 46).id, c.id, 1);
+      const p = doc.addAtom(40, 0, opts.boron ? 7 : 15, { charge: 1 });
+      doc.addBond(c.id, p.id, 1);
+      for (let i = 0; i < 3; i++) doc.addBond(p.id, doc.addAtom(60, 10 * i - 10, 6).id, 1);
+      if (opts.counterIon) doc.addBond(p.id, doc.addAtom(40, 20, 17, { charge: -1 }).id, 1, 'ionic');
+      return pd.id;
+    });
+    return { doc, pd, donor };
+  };
+
+  it('keeps a metal=carbon double bond, a bridging carbon and a boryl as they were', () => {
+    // (only an anion with a lone pair on one single bond to one metal gives that pair: Pd=C⁻–P⁺Me₃
+    // has no H to gain, a carbon bridging two Pd shares its bonds, and a B⁻ has no lone pair)
+    for (const [o, h] of [[{ order: 2 }, 0], [{ bridge: true }, 0], [{ boron: true }, 2]] as const) {
+      const { doc, donor } = pdC(o);
+      expect(implicitHydrogens(o === undefined ? 6 : 'boron' in o ? 5 : 6, doc.valenceSum(donor), -1), JSON.stringify(o)).toBe(h);
+    }
+  });
+
+  it('reads an ylide with a chloride counter-ion on its P⁺ as L too', () => {
+    // (the Cl⁻ on an ionic bond is no part of the ligand: its charge is away from the metal)
+    const { doc, pd } = pdC({ counterIon: true });
+    const c = countElectrons(doc, pd)[0];
+    expect([c.oxidation, c.electrons, c.ligands.map((r) => r.type).join()]).toEqual([0, 12, 'L']);
   });
 });
