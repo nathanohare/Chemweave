@@ -187,6 +187,8 @@ export function jpegInfo(b: Uint8Array): { w: number; h: number; components: 1 |
   while (i + 9 < b.length) {
     if (b[i] !== 0xff) { i++; continue; }
     const m = b[i + 1];
+    // (FF fill bytes may come before a marker: ITU T.81, B.1.1.2)
+    if (m === 0xff) { i++; continue; }
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
       const n = b[i + 9];
       return n === 1 || n === 3 || n === 4 ? { h: v.getUint16(i + 5), w: v.getUint16(i + 7), components: n } : null;

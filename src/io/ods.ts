@@ -6,7 +6,7 @@
 
 import { strFromU8 } from 'fflate';
 import { Workbook, CellStyle } from '../sheet/workbook';
-import { quoteSheet, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
+import { quoteSheets, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
 import { dateSerial } from '../sheet/dates';
 import { kids, kid, unzipPackage, ZipTooBigError } from './ooxml';
@@ -67,14 +67,16 @@ function outsideQuotes(f: string, fn: (t: string) => string): string {
 /** One bracketed reference ("$Sheet2.$A$1:.B3", ".A1", "'My data'.C4") as Excel's ("Sheet2!$A$1:B3"). */
 function refFromOpen(ref: string): string {
   const parts = splitRef(ref);
-  let sheet = '';
+  const sheets: string[] = [];
   const cells = parts.map((p) => {
     const dot = lastDot(p);
     const s = dot > 0 ? p.slice(0, dot).replace(/^\$/, '') : '';
-    if (s && !sheet) sheet = s.startsWith("'") ? s.slice(1, -1).replace(/''/g, "'") : s;
+    if (s) sheets.push(s.startsWith("'") ? s.slice(1, -1).replace(/''/g, "'") : s);
     return p.slice(dot + 1);
   });
-  return (sheet ? `${quoteSheet(sheet)}!` : '') + cells.join(':');
+  if (!sheets.length) return cells.join(':');
+  // a range across sheets ("$Sheet1.A1:$Sheet3.A1") is a 3-D reference ("Sheet1:Sheet3!A1")
+  return `${quoteSheets(sheets[0], sheets[sheets.length - 1])}!${cells.join(':')}`;
 }
 
 /** The parts of a range either side of its colon (not one inside a quoted sheet name). */

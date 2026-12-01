@@ -102,7 +102,7 @@ export class SheetCharts {
     const s = this.sheet;
     const box = p.make(300, 300);
     const rows = box.cells.length, cols = Math.max(...box.cells.map((r) => r.length));
-    const spot = presetSpot(s, v.sel.active.r, v.sel.active.c, rows, cols);
+    const spot = presetSpot(s, v.sel.active.r, v.sel.active.c, rows, cols, box.chart.w, box.chart.h);
     if (!spot) { this.host.flash('There is no room left on the sheet for this template.', 6000); return; }
     const { row: r0, col: c0 } = spot;
     // (its references, to its own sheet from A1, moved to where its data goes)
