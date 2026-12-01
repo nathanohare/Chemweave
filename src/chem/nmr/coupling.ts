@@ -164,11 +164,13 @@ export function predictCouplings(g: JGraph): Coupling[] {
           // (CF2ClCH3 15.0, CH3CF2CH3 17.6) and 14.3-16 to a CH2 (CH2ClCF2SiCl3 14.3,
           // CH3CH2CF2C(O)CH3 16). Emsley, Phillips and Wray, Prog. Nucl. Magn. Reson. Spectrosc.
           // 1976, 10, 83, Table A.1.a. The 21 Hz for CHF-CH or a lone CF predates this note.
-          // These are for H-C-C-F only, between sp3 carbons (the cited compounds); through Si, P, S,
-          // B, to an exchanging N-H/O-H, or to an sp2 C-H (CF3-CHO), unchanged.
+          // These are for H-C-C-F only, from an sp3 CF2/CF3; through Si, P, S, B, to an exchanging
+          // N-H/O-H, or to an aldehyde H (CF3-CHO, none of the cited compounds), unchanged. A vinyl
+          // H next to CF3 (CF3CH=CH2) keeps the CH2/CH value, as before this note.
           const nF = nbs[p.n].filter((x) => at[x.n].el === 'F').length;
           const me = at[q.n].h === 3;
-          const cc = isC(p.n) && isC(q.n) && hyb(p.n) === 3 && hyb(q.n) === 3;
+          const cho = nbs[q.n].some((x) => x.o === 2 && at[x.n].el === 'O');
+          const cc = isC(p.n) && isC(q.n) && hyb(p.n) === 3 && !cho;
           add(q.n, fi, at[p.n].h || nF === 1 ? 21 : !cc ? 1.0 : nF === 2 ? (me ? 17 : 15) : me ? 12.8 : 9.5, 'HF-vic');
         }
         if (at[p.n].arom) for (const r of nbs[q.n]) if (r.n !== p.n && at[r.n].arom && at[r.n].h) add(r.n, fi, 5.5, 'HF-meta');
