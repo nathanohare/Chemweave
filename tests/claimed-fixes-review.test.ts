@@ -16,6 +16,7 @@ import { readCdxml, RING_TAG } from '../src/io/cdxml';
 import { inPlaceSmiles } from '../src/chem/expand';
 import { bracketsAround } from '../src/objects';
 import { expandNumbered, repeatGroups } from '../src/chem/polymer';
+import { descriptorSig, structureSig } from '../src/editor/attached';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -243,5 +244,45 @@ describe('a numbered repeat beside a polymer bracket', () => {
         expect([p, q].includes(n.inner[0]), `flip ${flip}`).toBe(true);
       }
     }
+  });
+});
+
+describe('descriptors are worked out again when what they weigh changes', () => {
+  it('a repeat count or a grouped ion\'s text changes the signature; the structure alone keeps the old one', () => {
+    // CH3–[CH2CH2]3–CH3 (n-octane, PubChem CID 356) and methylammonium (PubChem CID 6364) with a
+    // bromide text box grouped with it (methylamine hydrobromide)
+    const doc = new Doc();
+    const { atoms, rb } = doc.edit('d', () => {
+      const a = [0, 1, 2, 3].map((i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+      for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+      const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
+      doc.addShape(l);
+      const rb = doc.addShape({ ...r, repeat: '3' });
+      return { atoms: new Set(a.map((x) => x.id)), rb: rb.id };
+    });
+    const before = descriptorSig(doc, atoms), structure = structureSig(doc, atoms);
+    doc.edit('n', () => doc.updateShape(rb, { repeat: '4' }));
+    // (the structure's own signature can't see the count: that was why descriptors went stale)
+    expect(structureSig(doc, atoms)).toBe(structure);
+    expect(descriptorSig(doc, atoms)).not.toBe(before);
+    doc.edit('n', () => doc.updateShape(rb, { repeat: '3' }));
+    expect(descriptorSig(doc, atoms)).toBe(before);
+
+    const salt = new Doc();
+    const { n, c } = salt.edit('s', () => {
+      const n = salt.addAtom(0, 0, 7, { charge: 1, grp: 1 }), me = salt.addAtom(14.4, 0, 6, { grp: 1 });
+      salt.addBond(n.id, me.id);
+      const c = salt.addCaption({ x: 40, y: 0, runs: [{ text: 'Br' }, { text: '−', sup: true }], justify: 'left', grp: 1 });
+      return { n: n.id, c: c.id };
+    });
+    const f = salt.fragmentOf(n);
+    const withBr = descriptorSig(salt, f);
+    salt.edit('t', () => salt.updateCaption(c, { runs: [{ text: 'Cl' }, { text: '−', sup: true }] }));
+    expect(descriptorSig(salt, f)).not.toBe(withBr);
+    // a structure with no ions and no brackets keeps the signature it was saved with
+    const plain = new Doc();
+    plain.edit('p', () => { const a = plain.addAtom(0, 0), b = plain.addAtom(14.4, 0); plain.addBond(a.id, b.id); });
+    const pf = new Set(plain.atoms.keys());
+    expect(descriptorSig(plain, pf)).toBe(structureSig(plain, pf));
   });
 });

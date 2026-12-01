@@ -74,7 +74,7 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type RepeatUnit, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, nearestStructure, placeAttached, structureBox, structureSig } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, nearestStructure, placeAttached, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, type RowMass } from './chem/rgroup';
@@ -16067,12 +16067,12 @@ async function weigh(atoms: Set<number>): Promise<FragmentResult | null> {
   return (await weighed(atoms)).r;
 }
 /** As weigh, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
-async function weighed(atoms: Set<number>): Promise<{ r: FragmentResult | null; refused: boolean; ex?: AnalysisExport }> {
+async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: FragmentResult | null; refused: boolean; ex?: AnalysisExport }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
   // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
-  const f = new Set(atoms);
-  for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
-  const ex = analysisExport(f, groupedIons(doc, f, editor.measure()), repeatGroups(doc));
+  // (`groups`: the drawing's repeat groups, when the caller has them already)
+  const inp = weighInputs(doc, atoms, editor.measure(), groups);
+  const ex = analysisExport(inp.atoms, inp.ions, inp.groups);
   const res = await chem.analyze([{ molblock: ex.molblock, map: ex.map }]).catch(() => null);
   const r = res?.results[0];
   if (!r || r.error) return { r: null, refused: !!r, ex };
@@ -16145,7 +16145,8 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
   if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
   const made: number[] = [];
   const here = sameDrawing('The formula and masses');
-  const weighedAll = await Promise.all(frags.map((f) => weighed(f)));
+  const groups = repeatGroups(doc);
+  const weighedAll = await Promise.all(frags.map((f) => weighed(f, groups)));
   // (the names are asked for from this drawing's atoms: not once another drawing is showing)
   if (here.left()) return;
   const show = newDescriptors();
@@ -16157,7 +16158,7 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
       if (!r) return;
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
-      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: structureSig(doc, f) }, true));
+      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: descriptorSig(doc, f, editor.measure(), groups) }, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });
@@ -16179,16 +16180,20 @@ async function refreshDescriptors(): Promise<void> {
   try {
     do {
       descriptorAgain = false;
+      // (the drawing's repeat groups, looked up once for every descriptor: the loop starts again
+      // whenever the drawing changes while a structure is weighed)
+      const groups = repeatGroups(doc);
       for (const c of [...doc.captions.values()]) {
         const a = c.attach;
         if (a?.role !== 'descriptors' || a.keepText) continue;
         const atoms = attachedAtoms(doc, a);
-        const sig = structureSig(doc, atoms);
+        // (the structure and what else its numbers depend on: grouped ions, repeat counts)
+        const sig = descriptorSig(doc, atoms, editor.measure(), groups);
         if (!atoms.size || sig === a.sig) continue;
         const drawing = doc.contentsKey;
         if (descriptorFailed.get(drawing)?.get(c.id) === sig) continue;
         const version = doc.version;
-        const { r, refused, ex } = await weighed(atoms);
+        const { r, refused, ex } = await weighed(atoms, groups);
         const name = (a.show ?? newDescriptors()).includes('name') ? await descriptorName(ex, r) : null;
         // something else changed meanwhile: look again from the start
         if (doc.version !== version) { descriptorAgain = true; break; }
