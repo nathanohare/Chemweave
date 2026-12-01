@@ -146,7 +146,12 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
     if (kept.size > 2000) kept.clear();
     kept.set(key, list);
   }
-  if (!list) return ERR.value('This structure has an element the isotope pattern doesn\'t know');
+  if (!list) {
+    // (named: tritium and elements with no stable isotope, such as Tc, have no natural pattern)
+    const odd = [...ion.keys()].filter((e) => !/^\d/.test(e) && !isotopesOf(e));
+    if (odd.length) return ERR.value(`There is no isotope pattern for ${odd.join(', ')}: ${odd.length > 1 ? 'these elements have' : 'this element has'} no stable isotopes found in nature`);
+    return ERR.value('This structure has an element the isotope pattern doesn\'t know');
+  }
   // place each peak at its nominal offset from the lightest isotopologue, M (z = 2: half a unit of m/z apart);
   // for a very large molecule that one is too small to be kept, and the first peak left is then M+1 or more
   const peaks: (IsotopePeak | undefined)[] = [];

@@ -620,7 +620,8 @@ export function seriesNameIsCell(text: string, filled: (row: number, col: number
   const bare = t.replace(/^=/, '');
   // (on another sheet: Sheet2!C10, 'My Data'!$C$10; "Run 1!B2" with no sheet Run 1 is a name)
   const other = /^(?:'((?:[^']|'')+)'|([^'!]+))!(.+)$/.exec(bare);
-  if (other) return !!parseCellRef(other[3]) && sheetExists(other[1] !== undefined ? other[1].replace(/''/g, "'") : other[2]);
+  // (written with =, it is a reference even to a sheet not there: #REF!, as in Excel)
+  if (other) return !!parseCellRef(other[3]) && (t.startsWith('=') || sheetExists(other[1] !== undefined ? other[1].replace(/''/g, "'") : other[2]));
   const ref = parseCellRef(bare);
   if (!ref) return false;
   if (t.startsWith('=') || bare.includes('$') || !readsAsFormula(bare, anyElement)) return true;

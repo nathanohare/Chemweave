@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { seriesNameIsCell, seriesCellFilled } from '../src/sheet/chart';
 import { Workbook } from '../src/sheet/workbook';
-import { isotopeCell } from '../src/sheet/isotopes';
+import { isotopeCell, listedPeaks, readsAsFormula, anyElement } from '../src/sheet/isotopes';
 
 describe('Add Series: a name that could be a cell', () => {
   const empty = (): boolean => false;
@@ -91,6 +91,20 @@ describe('Add Series: second reviews of the #921 fixes', () => {
     expect(isotopeCell('T2', empty)).toBeNull();
     // (a cell with something in it is still the cell)
     expect(isotopeCell('T2', (r, c) => r === 1 && c === 19)).not.toBeNull();
+  });
+});
+
+describe('Add Series and Isotope Pattern: re-check of the #921 fixes', () => {
+  it('a name written with = is a cell even on a sheet not there (#REF!, as in Excel)', () => {
+    expect(seriesNameIsCell('=Sheet9!C10', () => false, () => false)).toBe(true);
+    expect(seriesNameIsCell('Sheet9!C10', () => false, () => false)).toBe(false);
+  });
+
+  it('Insert ▸ Isotope Pattern reads TcO2 as a formula and says it has no isotope pattern', () => {
+    expect(readsAsFormula('TcO2', anyElement)).toBe(true);
+    expect(readsAsFormula('T2', anyElement)).toBe(true);
+    const got = listedPeaks({ formula: 'TcO2' }, '[M]+');
+    expect('detail' in got && got.detail).toBe('There is no isotope pattern for Tc: this element has no stable isotopes found in nature');
   });
 });
 

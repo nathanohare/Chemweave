@@ -24,7 +24,7 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, Value, maxOf } from '../sheet/values';
-import { isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
+import { anyElement, isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { parseDelimited, toDelimited } from '../sheet/csv';
@@ -1930,7 +1930,7 @@ export class SheetMode {
       const val = s.value(rr, cc);
       source = ref;
       // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: #373)
-      if (typeof val === 'string' && !s.cell(rr, cc)?.structure && readsAsFormula(val)) { compound = `=${ref}`; iso = { formula: val }; }
+      if (typeof val === 'string' && !s.cell(rr, cc)?.structure && readsAsFormula(val, anyElement)) { compound = `=${ref}`; iso = { formula: val }; }
       else {
         compound = `=FORMULA(${ref})`;
         // the structure's formula, to know how many peaks to list
@@ -1941,7 +1941,8 @@ export class SheetMode {
         if (!m || isError(m)) { this.host.flash(`${text} has no structure, SMILES or formula the isotope pattern can read.`, 6000); return; }
         iso = { mol: m };
       }
-    } else if (readsAsFormula(text)) {
+    } else if (readsAsFormula(text, anyElement)) {
+      // (any element: TcO2 is a formula, and is then told it has no isotope pattern)
       source = `"${text.replace(/"/g, '')}"`;
       compound = text;
       iso = { formula: text };

@@ -99,3 +99,42 @@ describe('Import SI: second reviews of the #921 fixes', () => {
   });
 });
 
+describe('Import SI: re-check of the #921 fixes', () => {
+  // Masses: 12C 12 by definition; 1H 1.00782503, 10B 10.01293686, 11B 11.00930517, 16O 15.99491462,
+  // 79Br 78.9183376, 81Br 80.9162897 (Atomic Mass Evaluation 2020, as in NIST's Atomic Weights and
+  // Isotopic Compositions); e⁻ 0.00054858 (CODATA 2018).
+
+  it('reads an ¹¹B label as the natural peak, and says when a ¹⁰B label is kept', () => {
+    // phenylboronic acid's 11B peak: C6H7[11B]O2+ = 72 + 7 × 1.00782503 + 11.00930517
+    // + 2 × 15.99491462 − 0.00054858 = 122.05336 (11B is boron's most common isotope: no note)
+    const b11 = I.parseCompound('1', 'phenylboronic acid', []);
+    I.parseData('HRMS (EI) m/z: [M]+ calcd for C6H7[11B]O2 122.0534; found 122.0531.', b11);
+    expect(b11.values.hrms?.formula).toBe('C6H7BO2');
+    expect(b11.warnings).toEqual([]);
+    // its 10B peak: 72 + 7 × 1.00782503 + 10.01293686 + 2 × 15.99491462 − 0.00054858 = 121.05699
+    const b10 = I.parseCompound('2', 'phenylboronic acid', []);
+    I.parseData('HRMS (EI) m/z: [M]+ calcd for C6H7[10B]O2 121.0570; found 121.0568.', b10);
+    expect(b10.values.hrms?.formula).toBe('C6H7[10B]O2');
+    expect(b10.warnings).toEqual(['HRMS: C6H7[10B]O2 is taken as ¹⁰B-labeled, as printed. If the m/z is the natural compound\'s ¹⁰B peak, take the label off its formula.']);
+  });
+
+  it('takes a name\'s mark as a label only when it is an isotope, written so', () => {
+    // bromoethane's 81Br peak: 24 + 5 × 1.00782503 + 80.9162897 − 0.00054858 = 109.95487
+    const line = 'HRMS (EI) m/z: [M]+ calcd for C2H5[81Br] 109.9549; found 109.9547.';
+    const formulaFor = (name: string) => { const c = I.parseCompound('1', name, []); I.parseData(line, c); return c.values.hrms?.formula; };
+    // (a locant, 81-Br, is no mass number)
+    expect(formulaFor('bromide 81-Br')).toBe('C2H5Br');
+    expect(formulaFor('[81Br]bromoethane')).toBe('C2H5[81Br]');
+    expect(formulaFor('⁸¹Br-bromoethane')).toBe('C2H5[81Br]');
+    expect(formulaFor('bromoethane-81Br')).toBe('C2H5[81Br]');
+  });
+
+  it('says nothing for a label on the most common isotope ([79Br])', () => {
+    // bromoethane's 79Br peak: 24 + 5 × 1.00782503 + 78.9183376 − 0.00054858 = 107.95691
+    const c = I.parseCompound('1', 'bromoethane', []);
+    I.parseData('HRMS (EI) m/z: [M]+ calcd for C2H5[79Br] 107.9569; found 107.9567.', c);
+    expect(c.values.hrms?.formula).toBe('C2H5Br');
+    expect(c.warnings).toEqual([]);
+  });
+});
+
