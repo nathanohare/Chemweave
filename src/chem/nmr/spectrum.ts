@@ -228,6 +228,16 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     fOn.set(k, [...(fOn.get(k) ?? []), i]);
   }
   const fUnits = [...fOn.values()];
+  // what each atom couples to, so a cluster looks only at its own neighbours, not every atom
+  const unitOf = new Map<number, number>();
+  fUnits.forEach((u, k) => { for (const f of u) unitOf.set(f, k); });
+  const hSet = new Set(hAtoms);
+  const coupledTo = new Map<number, number[]>();
+  for (const k of jAt.keys()) {
+    const [a, b] = k.split(',').map(Number);
+    if (a === b) continue;
+    for (const [x, y] of [[a, b], [b, a]]) coupledTo.set(x, [...(coupledTo.get(x) ?? []), y]);
+  }
   const statesOf = (x: number) => (split.has(x) ? 2 ** g.atoms[x].h : g.atoms[x].h + 1);
   const clusters = new Map<number, number[]>();
   for (const i of hAtoms) { const r = root(i); if (!clusters.has(r)) clusters.set(r, []); clusters.get(r)!.push(i); }
@@ -243,10 +253,17 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     // a unit's cost: the composite states the simulation uses (k + 1 for k F coupled alike to
     // this cluster, as in a CF3), else 2 per F
     const fCost = (u: number[]) => (u.every((f) => atoms.every((a) => J(a, f) === J(a, u[0]))) ? u.length + 1 : 2 ** u.length);
+    const nbH = new Set<number>(), nbF = new Set<number>();
+    for (const a of atoms) for (const x of coupledTo.get(a) ?? []) {
+      if (unitOf.has(x)) nbF.add(unitOf.get(x)!);
+      else if (hSet.has(x) && !inC.has(x)) nbH.add(x);
+    }
     const near = [
-      ...hAtoms.filter((x) => !inC.has(x)).map((x) => ({ spins: protonsOf(x), f: statesOf(x) })),
-      ...fUnits.map((u) => ({ spins: u.map((f) => ({ atom: f, k: 0 })), f: fCost(u) })),
-    ].map((c) => ({ ...c, j: jTo(c.spins) })).filter((c) => c.j > 0.05).sort((p, q) => q.j - p.j);
+      ...[...nbH].sort((x, y) => x - y).map((x) => ({ spins: protonsOf(x), f: statesOf(x) })),
+      ...[...nbF].sort((x, y) => x - y).map((k) => fUnits[k]).map((u) => ({ spins: u.map((f) => ({ atom: f, k: 0 })), f: fCost(u) })),
+    ].map((c) => ({ ...c, j: jTo(c.spins) })).filter((c) => c.j > 0.05)
+      // strongest first; among equal couplings the cheapest first, so those alike are side by side
+      .sort((p, q) => (Math.abs(q.j - p.j) < 1e-9 ? p.f - q.f : q.j - p.j));
     // Those that fit within the budget join the simulation. Neighbours with the same coupling and
     // cost (the two CF3 of CF3(CH2)5CF3, the F of a ring of CHF) join or stay out together, so the
     // result does not depend on the order of the atoms. A proton left out loses its (weakest)
@@ -266,7 +283,25 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
       i = e;
     }
     if (lostF) {
-      for (const a of atoms) { const gr = groups.find((x) => x.atoms.includes(a)); if (gr) firstOrderGroup(gr, g.atoms[a].h); }
+      // each proton to first order at its own shift (a CH2 with a predicted gap has two) with its
+      // own couplings (a terminal =CH2's cis and trans), as the simulation would place them;
+      // protons alike (same group, same shift) do not split each other
+      const groupOf = (x: number) => groups.findIndex((gr) => gr.atoms.includes(x));
+      for (const p of obs) {
+        const partners: [number, number][] = [];
+        const others = new Set<number>();
+        for (const c of cs) if (c.a === p.atom || c.b === p.atom) others.add(c.a === p.atom ? c.b : c.a);
+        for (const o of others) {
+          if (isF(o)) { partners.push([J(p.atom, o), 1]); continue; }
+          if (o === p.atom && !split.has(o)) { partners.push([J(o, o), 1]); continue; }
+          for (const q of protonsOf(o)) {
+            if (o === p.atom && q.k === p.k) continue;
+            if (groupOf(o) === groupOf(p.atom) && Math.abs(shiftOf(p) - shiftOf(q)) < 1e-9) continue;
+            partners.push([pairJ(p, q), 1]);
+          }
+        }
+        push(firstOrder(shiftOf(p) * sf, partners, 1, width));
+      }
       continue;
     }
     const spinAtoms: (Spin & { obs: boolean })[] = [...obs.map((p) => ({ ...p, obs: true })), ...xSpins.map((p) => ({ ...p, obs: false }))];
@@ -310,8 +345,10 @@ export function predictedGaps(g: JGraph, shifts: { atom: number; h1gap?: number 
 const PARTNERS: Record<string, number> = { d: 1, t: 2, q: 3, p: 4, sext: 5, sept: 6, oct: 7, non: 8 };
 
 /** How far a group's multiplet reaches either side of its shift, ppm: half of each J times its
- *  number of partners (a CF3's quartet reaches 3J / 2), each J once where the multiplet is an 'm'. */
+ *  number of partners (a CF3's quartet reaches 3J / 2), from the group's own reach where it has one
+ *  (an 'm' of nine F partners reaches 9J / 2), else from its label, each J once for an 'm'. */
 export function multipletHalfWidth(gr: ProtonGroup, sf: number): number {
+  if (gr.reach !== undefined) return (gr.reach + 2) / sf;
   const parts = gr.mult === 'm' ? [] : gr.mult.match(/sext|sept|oct|non|[dtqp]/g) ?? [];
   return (gr.j.reduce((t, j, i) => t + Math.abs(j) * (PARTNERS[parts[i]] ?? 1), 0) / 2 + 2) / sf;
 }
