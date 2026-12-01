@@ -45,7 +45,8 @@ describe('objects reaching past the last column (coordinators #545)', () => {
     const out = unzipSync(await writeXlsx(wb, pictures));
     const xml = strFromU8(Object.entries(out).find(([n]) => /drawings\/drawing\d+\.xml$/.test(n))![1]);
     const corner = (tag: string) => {
-      const m = new RegExp(`<xdr:${tag}><xdr:col>(\\d+)</xdr:col><xdr:colOff>(\\d+)</xdr:colOff><xdr:row>(\\d+)</xdr:row><xdr:rowOff>(\\d+)</xdr:rowOff>`).exec(xml)!;
+      const at = xml.slice(xml.indexOf(`<xdr:${tag}>`));
+      const m = /^<xdr:\w+><xdr:col>(\d+)<\/xdr:col><xdr:colOff>(\d+)<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row><xdr:rowOff>(\d+)<\/xdr:rowOff>/.exec(at)!;
       return { col: Number(m[1]), colOff: Number(m[2]) / 9525, row: Number(m[3]), rowOff: Number(m[4]) / 9525 };
     };
     return { from: corner('from'), to: corner('to') };
