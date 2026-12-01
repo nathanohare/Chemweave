@@ -51,6 +51,8 @@ export interface FragmentResult {
   mw: number;
   charge: number;
   smiles: string;
+  /** Some atom has a mass number (other than 2H): the isotope pattern needs the SMILES to place it. */
+  labeled?: boolean;
   /** Properties, elemental analysis and estimates for the Analysis panel. */
   props?: PanelProps;
   error?: string;

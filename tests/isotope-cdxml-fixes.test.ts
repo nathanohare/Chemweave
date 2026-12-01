@@ -7,8 +7,11 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { zlibSync } from 'fflate';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { isotopeCell } from '../src/sheet/isotopes';
+import { join, sep } from 'node:path';
+import { holdsCompound, isotopeCell, isotopeValue, readsAsFormula } from '../src/sheet/isotopes';
+import { formulaFromJson } from '../src/chem/formula';
+import { itemsToEmf } from '../src/render/emf';
+import { VecPath } from '../src/render/vector';
 import { panelProps } from '../src/chem/props';
 import { ionInfo } from '../src/ui/analysis-panel';
 import { readCdxml } from '../src/io/cdxml';
@@ -37,6 +40,24 @@ describe('Isotope Pattern: a cell or a formula', () => {
     expect(isotopeCell('AB12', none)).not.toBeNull();
     expect(isotopeCell('C10H12N2O', none)).toBeNull();
   });
+  it('reads no cell past the sheet\'s edges, and C0 as no formula', () => {
+    // a sheet has columns A to XFD and rows 1 to 1048576 (as Excel): XFE2 is no cell, so it never
+    // stands for another one (XFD1); nor is row 0 or row 2000000
+    const all = () => true;
+    for (const t of ['XFE2', '$XFE$2', 'C0', '$C$0', 'A2000000']) expect(isotopeCell(t, all), t).toBeNull();
+    expect(isotopeCell('XFD1048576', all)).not.toBeNull();
+    // C0 has no atom in it: no formula either, so the dialog says so rather than inserting a proton
+    expect(readsAsFormula('C0')).toBe(false);
+    expect(isotopeValue('ISOMZ', { formula: 'C0' }, '[M+H]+', 0)).toBeInstanceOf(CellError);
+  });
+  it('counts a cell whose formula is still being worked out as holding a compound', () => {
+    // =FORMULA(A1) in C10, still #BUSY!: C10 is that cell, not ten carbons
+    expect(holdsCompound(new CellError('#BUSY!'), false)).toBe(true);
+    expect(holdsCompound('CCO', false)).toBe(true);
+    expect(holdsCompound(null, true)).toBe(true);
+    expect(holdsCompound(12, false)).toBe(false);
+    expect(holdsCompound(new CellError('#VALUE!'), false)).toBe(false);
+  });
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -60,7 +81,7 @@ describe('isotope labels in the Analysis panel pattern', () => {
     const plain = ion('CC(=O)O'), c13 = ion('[13CH3]C(=O)O'), o18 = ion('CC(=O)[18OH]');
     expect(c13.pattern![0].mz - plain.pattern![0].mz).toBeCloseTo(1.003355, 4);
     expect(o18.pattern![0].mz - plain.pattern![0].mz).toBeCloseTo(2.004245, 4);
-    // [1-13C]acetic acid [M+H]+, C(13C)H5O2+: 12 + 13.003355 + 5 × 1.007825 + 2 × 15.994915
+    // [2-13C]acetic acid (the methyl carbon labeled) [M+H]+, C(13C)H5O2+: 12 + 13.003355 + 5 × 1.007825 + 2 × 15.994915
     // − 0.000549 (electron) = 62.0318 u, from the same AME2020 masses
     expect(c13.pattern![0].mz).toBeCloseTo(62.0318, 3);
   });
@@ -73,6 +94,42 @@ describe('isotope labels in the Analysis panel pattern', () => {
     // deuterium is counted as D, and keeps its pattern: CD3COOH [M+H]+ starts 3 × 1.006277 u
     // (2H − 1H, AME2020) above acetic acid's
     expect(ion('[2H]C([2H])([2H])C(=O)O').pattern![0].mz - ion('CC(=O)O').pattern![0].mz).toBeCloseTo(3 * 1.006277, 4);
+  });
+});
+
+describe('isotope labels the SMILES alone does not settle', () => {
+  const frag = (smi: string, over: Partial<FragmentResult> = {}): FragmentResult => {
+    const m = RDKit.get_mol(smi);
+    const p = panelProps(RDKit, m);
+    const exact = JSON.parse(m.get_descriptors()).exactmw as number;
+    const labeled = formulaFromJson(m.get_json()).labeled;
+    m.delete();
+    return { formula: '', exact, mw: 0, charge: 0, smiles: smi, ...(labeled ? { labeled } : {}), props: p, ...over };
+  };
+  it('gives no pattern for a labeled structure that has no SMILES (too long, or a repeat group)', () => {
+    // the labels can't be placed, and natural abundance would start the pattern at the wrong mass
+    expect(frag('[13CH3]CC').labeled).toBe(true);
+    expect(ionInfo(frag('[13CH3]CC', { smiles: '' }), '[M+H]+')!.pattern).toBeNull();
+    // unlabeled, or labeled only with D (which the formula tells apart): the pattern stays
+    expect(frag('CCC').labeled ?? false).toBe(false);
+    expect(frag('[2H]CC').labeled ?? false).toBe(false);
+    expect(ionInfo(frag('CCC', { smiles: '' }), '[M+H]+')!.pattern).not.toBeNull();
+  });
+  it('lets a loss take a labeled atom when that is all there is', () => {
+    // [M+H-H2O]+ of C[18OH] is CH3+: 12 + 3 x 1.00782503223 - 0.000548579909 (electron) =
+    // 15.0229265 u (AME2020, Chinese Physics C 2021, 45, 030003; electron CODATA 2018), as the
+    // 18O leaves with the water
+    const ion = ionInfo(frag('C[18OH]'), '[M+H-H2O]+')!;
+    expect(ion.mz).toBeCloseTo(15.0229265, 4);
+    expect(ion.pattern).not.toBeNull();
+    expect(ion.pattern![0].mz).toBeCloseTo(15.0229265, 4);
+    // an unlabeled one is unchanged: CH3OH [M+H-H2O]+ is CH3+ too
+    expect(ionInfo(frag('CO'), '[M+H-H2O]+')!.mz).toBeCloseTo(15.0229265, 4);
+  });
+  it('reads a label on an aromatic tellurium', () => {
+    // [130Te]tellurophene [M+H]+, C4H5(130Te)+: 4 x 12 + 5 x 1.00782503223 + 129.906222748 (130Te)
+    // - 0.000548579909 = 182.9447993 u (AME2020)
+    expect(ionInfo(frag('c1cc[130te]c1'), '[M+H]+')!.pattern![0].mz).toBeCloseTo(182.9447993, 3);
   });
 });
 
@@ -116,6 +173,21 @@ describe('compressed pictures in CDXML', () => {
     const doc = readCdxml(xml).doc;
     for (const s of doc.shapes.values()) expect(s.src?.startsWith('data:image/x-emf') ?? false).toBe(false);
   });
+  it('shows a packed picture below the limit, and not the same picture padded past it', () => {
+    // a real, drawable EMF (a line), packed: shown; the same with 40 MB of padding after its end
+    // record, which unpacks past the 32 MB limit: left out (an uncapped unpack would show it)
+    const p = new VecPath();
+    p.moveTo(10, 10); p.lineTo(40, 10);
+    const emf = itemsToEmf([{ kind: 'path', segs: p.segs, stroke: { color: '#000000', width: 0.6, cap: 'round', join: 'round' } }], { x1: 0, y1: 0, x2: 60, y2: 20 });
+    const padded = new Uint8Array(40 * 1024 * 1024);
+    padded.set(emf);
+    const shown = (bytes: Uint8Array) => {
+      const xml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><embeddedobject id="9" BoundingBox="10 10 110 60" CompressedEnhancedMetafile="${hex(zlibSync(bytes, { level: 9 }))}"/></page></CDXML>`;
+      return [...readCdxml(xml).doc.shapes.values()].some((s) => s.src?.startsWith('data:image/x-emf') ?? false);
+    };
+    expect(shown(emf)).toBe(true);
+    expect(shown(padded)).toBe(false);
+  });
   it('unpacks files only through a capped inflater', () => {
     // fflate's unzlibSync/inflateSync/gunzipSync/unzipSync/decompressSync with no output buffer
     // unpack whatever a file holds, on the UI thread. Code that reads files from anywhere uses
@@ -133,9 +205,11 @@ describe('compressed pictures in CDXML', () => {
       'src/si/ms-read.ts': 'Word files of mass spectra: at most 512 MB in all',
     };
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : d.name.endsWith('.ts') ? [join(dir, d.name)] : []));
-    for (const f of files('src')) {
+    for (const path of files('src')) {
+      // (the lists are written with /, as on every system but Windows)
+      const f = path.split(sep).join('/');
       if (f in OWN) continue;
-      const src = readFileSync(f, 'utf8');
+      const src = readFileSync(path, 'utf8');
       for (const m of src.matchAll(/\b(unzlibSync|inflateSync|gunzipSync|decompressSync|unzipSync)\(([^)]*)\)/g)) {
         // (with an output buffer, or with its own limits checked first, as the zip readers do)
         if (/\bout\s*:|filter\s*:/.test(m[2])) continue;

@@ -50,20 +50,45 @@ export function isotopesOf(el: string): [number, number][] | undefined {
   return hit ? [[hit[0], 100]] : undefined;
 }
 
-/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is. */
+/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is.
+ *  A loss takes an element's unlabeled atoms first, then its labeled ones ([18O]): C[18OH] losing
+ *  water loses its 18O. */
 export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string, number> | null {
   const out = new Map<string, number>();
   for (const [el, n] of mol) out.set(el, n * adduct.n);
   for (const p of adduct.parts) {
     const c = formulaCounts(p.formula);
     if (!c) return null;
-    for (const [el, n] of c) out.set(el, (out.get(el) ?? 0) + p.sign * p.count * n);
+    for (const [el, n] of c) {
+      let d = p.sign * p.count * n;
+      if (d < 0) for (const k of [el, ...[...out.keys()].filter((x) => new RegExp(`^\\[\\d+${el}\\]$`).test(x))]) {
+        if (!out.has(k)) continue;
+        const take = Math.min(-d, out.get(k)!);
+        out.set(k, out.get(k)! - take);
+        d += take;
+      }
+      out.set(el, (out.get(el) ?? 0) + d);
+    }
   }
   for (const [el, n] of out) {
     if (n < 0) return null;
     if (n === 0) out.delete(el);
   }
   return out;
+}
+
+/** How much heavier (u) the atoms an ion loses are than if they were all unlabeled: those it takes
+ *  from labeled atoms ([18O] for O), as ionCounts takes them. 0 when it loses no labeled atom. */
+export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, n: number): number {
+  let extra = 0;
+  for (const [k, have] of mol) {
+    const m = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(k);
+    const lost = have * n - (ion.get(k) ?? 0);
+    if (!m || lost <= 0) continue;
+    const own = isotopesOf(k)?.[0][0], plain = ISOTOPES[m[2]]?.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+    if (own !== undefined && plain !== undefined) extra += lost * (own - plain);
+  }
+  return extra;
 }
 
 /**
@@ -241,7 +266,7 @@ const patterns = new Map<string, IsotopePeak[] | null>();
  */
 export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
   const out = new Map(counts);
-  for (const m of smiles.matchAll(/\[(\d+)(as|se|[A-Z][a-z]?|[bcnops])/g)) {
+  for (const m of smiles.matchAll(/\[(\d+)(as|se|te|[A-Z][a-z]?|[bcnops])/g)) {
     const el = m[2][0].toUpperCase() + m[2].slice(1);
     if (el === 'H' && m[1] === '2') continue;
     const label = `[${m[1]}${el}]`;

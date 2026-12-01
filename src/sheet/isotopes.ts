@@ -10,14 +10,20 @@ import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, ty
 export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
 import { withoutCharge } from '../chem/formula';
-import { CellError, ERR, type Value } from './values';
-import { colIndex } from './refs';
+import { CellError, ERR, isError, type Value } from './values';
+import { colIndex, parseCellRef } from './refs';
 import type { MolProps } from './properties';
 
 export const ISOTOPE_FUNCTIONS: Record<string, { label: string; help: string }> = {
   ISOMZ: { label: 'Isotope peak m/z', help: 'm/z of a peak of the isotope pattern: ISOMZ(B2,"[M+H]+",2) for M+2. B2 can be a structure, SMILES or a formula such as C10H12N2O' },
   ISOABUND: { label: 'Isotope peak height (%)', help: 'Height of a peak of the isotope pattern as % of the tallest: ISOABUND(B2,"[M+H]+",2)' },
 };
+
+/** Whether a cell named in Insert ▸ Isotope Pattern holds a compound: a structure or text, or a
+ *  formula still being worked out (#BUSY!), which will give one; a number or another error is none. */
+export function holdsCompound(v: Value | undefined, structure: boolean): boolean {
+  return structure || (typeof v === 'string' && v !== '') || (isError(v) && v.code === '#BUSY!');
+}
 
 /**
  * Does this text read as a molecular formula rather than SMILES? A formula names each element
@@ -31,7 +37,8 @@ export function readsAsFormula(text: string): boolean {
   if (!m) return false;
   const seen = new Set<string>();
   for (const g of m[1].matchAll(/(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g)) {
-    if (seen.has(g[1]) || !isotopesOf(g[1])) return false;
+    // (C0 has no atom: no formula)
+    if (seen.has(g[1]) || !isotopesOf(g[1]) || (g[2] !== '' && Number(g[2]) === 0)) return false;
     seen.add(g[1]);
   }
   // (the mass number of a labeled atom is no count: [3H]OC is SMILES, [13C]H4 a formula)
@@ -46,6 +53,8 @@ export function readsAsFormula(text: string): boolean {
 export function isotopeCell(text: string, filled: (row: number, col: number) => boolean): RegExpExecArray | null {
   const m = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(text.trim());
   if (!m) return null;
+  // no cell past the sheet's edges (C0, XFE2, A2000000): such text is a formula or nothing
+  if (!parseCellRef(`${m[1].toUpperCase()}${m[2]}`)) return null;
   if (text.includes('$') || !readsAsFormula(text)) return m;
   const row = Number(m[2]) - 1, col = colIndex(m[1].toUpperCase());
   return row >= 0 && col >= 0 && filled(row, col) ? m : null;
@@ -86,6 +95,7 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
   } else {
     const f = formulaWithCharge(src.formula);
     if (!f) return ERR.value(`"${src.formula}" is not a formula Chemweave can read`);
+    if (![...f.counts.values()].some((n) => n > 0)) return ERR.value(`"${src.formula}" has no atoms`);
     counts = f.counts;
     charge = f.charge;
   }

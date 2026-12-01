@@ -35,7 +35,7 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
     return { formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: UNREADABLE };
   }
   try {
-    const { formula, charge } = formulaFromJson(mol.get_json());
+    const { formula, charge, labeled } = formulaFromJson(mol.get_json());
     const d = JSON.parse(mol.get_descriptors());
     let props: PanelProps | undefined;
     try {
@@ -45,7 +45,7 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
       props = undefined;
     }
     // (a run of atoms too long for SMILES: formula, masses and properties without it)
-    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: tooDeep(molblock) ? '' : smilesOf(mol, molblock), props };
+    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: tooDeep(molblock) ? '' : smilesOf(mol, molblock), ...(labeled ? { labeled } : {}), props };
   } finally {
     mol.delete();
   }

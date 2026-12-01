@@ -4,7 +4,7 @@
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, type Adduct } from '../chem/hrms';
-import { ionCounts, isotopePattern, elementalAnalysis, labeledCounts, type IsotopePeak, type JobackResult } from '../chem/analysis';
+import { ionCounts, isotopePattern, elementalAnalysis, labeledCounts, labeledLoss, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
 import { chargeText, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
@@ -53,11 +53,15 @@ export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
   // the pattern from the atoms as labeled ([13C], [18O]), as the m/z already is: element counts
   // alone would start the pattern at the unlabeled mass; an isotope label the table doesn't know
   // gives no pattern rather than a wrong one
-  const labeled = base && r.smiles ? labeledCounts(base, r.smiles) : base;
+  // (with no SMILES, for a run of atoms too long for it or a numbered repeat group, the labels can't
+  // be placed: no pattern)
+  const labeled = base && r.smiles ? labeledCounts(base, r.smiles) : r.labeled ? null : base;
   const ionLabeled = labeled ? ionCounts(labeled, adduct) : null;
-  // m/z from the same masses the rest of the panel uses
+  // m/z from the same masses the rest of the panel uses, less what a loss takes from labeled atoms
+  // beyond the unlabeled masses it is worked out with (C[18OH] losing water loses 18O)
   // (RDKit's exact mass of a charged structure already has its electrons added or taken away)
-  const mz = r.charge !== 0 ? r.exact / Math.abs(r.charge) : ionMz(r.exact, adduct);
+  const mz = r.charge !== 0 ? r.exact / Math.abs(r.charge)
+    : ionMz(r.exact, adduct) - (labeled && ionLabeled ? labeledLoss(labeled, ionLabeled, adduct.n) / Math.abs(adduct.z) : 0);
   return { adduct, formula, mz, pattern: ionLabeled ? isotopePattern(ionLabeled, adduct.z) : null };
 }
 

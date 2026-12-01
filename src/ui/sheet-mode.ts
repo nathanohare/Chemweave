@@ -24,7 +24,7 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, Value, maxOf } from '../sheet/values';
-import { isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
+import { holdsCompound, isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { parseDelimited, toDelimited } from '../sheet/csv';
@@ -1920,8 +1920,9 @@ export class SheetMode {
     if (!got) return;
     const text = got.source.trim();
     if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
-    // (a cell counts as filled only with a structure or text: a number or an error is no compound)
-    const cellRef = isotopeCell(text, (rr, cc) => { const v = s.value(rr, cc); return !!s.cell(rr, cc)?.structure || (typeof v === 'string' && v !== ''); });
+    // (a cell counts as filled only with a structure or text, or a formula still being worked out:
+    // a number or another error is no compound)
+    const cellRef = isotopeCell(text, (rr, cc) => holdsCompound(s.value(rr, cc), !!s.cell(rr, cc)?.structure));
     let source: string, compound: string, iso: IsotopeSource | null = null;
     if (cellRef) {
       const ref = `$${cellRef[1].toUpperCase()}$${cellRef[2]}`;
