@@ -491,10 +491,13 @@ body.cells-raised .tb-cells .tool.active { background: var(--accent-soft); borde
 .gt-seg:last-child { border-radius: 0 var(--r-control) var(--r-control) 0; }
 .gt-seg.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); position: relative; }
 .gt-check { gap: 6px; cursor: pointer; }
-.info-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; border: 1px solid currentColor; border-radius: 50%; color: var(--muted); font: italic 600 10px/1 Georgia, 'Times New Roman', serif; cursor: help; user-select: none; }
+/* the "i" is drawn at 70% of its first size (14px, 10px type; the maintainer, 2026-12-01): its
+   invisible ::after keeps an 18px target for the pointer and for a finger */
+.info-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 10px; height: 10px; border: 1px solid currentColor; border-radius: 50%; color: var(--muted); font: italic 600 7px/1 Georgia, 'Times New Roman', serif; cursor: help; user-select: none; }
+.info-icon::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
 .info-icon:hover, .info-icon:focus-visible, .info-icon[aria-expanded='true'] { color: var(--accent); outline: none; }
 /* help text lives in an "i" beside its header or label (src/ui/info-tip.ts) */
-.has-info > .info-icon { display: inline-flex; margin-left: 5px; vertical-align: 0.1em; font-size: 10px; font-weight: 600; }
+.has-info > .info-icon { display: inline-flex; margin-left: 4px; vertical-align: 0.1em; font-size: 7px; font-weight: 600; }
 :is(h2, h3).has-info > .info-icon { vertical-align: 0.15em; }
 .info-pop { position: fixed; z-index: 2147483000; max-width: 320px; margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: var(--fs-sm)/1.4 var(--ui-font); font-style: normal; font-weight: normal; text-align: left; white-space: normal; box-shadow: var(--sh-float, 0 4px 14px rgb(0 0 0 / 0.18)); pointer-events: auto; }
 .tb-head > .tb-title { flex: 0 1 auto; }
@@ -2448,6 +2451,10 @@ dialog.kb-window { position: fixed; inset: max(56px, var(--dlg-top, 0px)) 0 auto
 .kb-col-drop { position: fixed; z-index: 30; width: 2px; pointer-events: none; background: var(--accent); }
 .kb-table td.cas { white-space: nowrap; }
 .kb-table th.num, .kb-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+/* a value's note: an "i" just after the value, in a slot every cell of the column keeps, so the
+   numbers stay lined up whether or not a cell has one */
+.kb-table td.kb-has-notes { position: relative; padding-right: 20px; }
+.kb-table td > .kb-cell-info { position: absolute; right: 5px; top: 0.55em; }
 .kb-table.kb-pictures td { vertical-align: middle; }
 .kb-table td.kb-pic { padding: 1px 4px; width: 48px; min-width: 48px; color: var(--text); }
 .kb-table td.kb-pic svg { display: block; }
@@ -5662,7 +5669,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 /* The Linked SI panel (a manuscript linked to its SI project; ui/doc-si.ts) */
 #msi-section:not([hidden]) { display: block; }
 #msi-section > h2 { color: var(--tab-si-ink, #8a2c6f); }
-#msi-section .info-i { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border: 1px solid currentColor; border-radius: 50%; font: 600 9px/1 var(--ui-font, system-ui); color: var(--muted); cursor: help; vertical-align: 1px; margin-left: 3px; }
+#msi-section h2 > .info-icon { vertical-align: 1px; margin-left: 3px; }
 .msi-proj { display: flex; align-items: center; gap: 8px; padding: 2px 0 6px; }
 .msi-proj-name { flex: 1; min-width: 0; font-size: var(--fs-sm); }
 .msi-proj-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

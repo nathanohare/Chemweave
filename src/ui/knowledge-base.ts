@@ -934,7 +934,7 @@ export class KnowledgeBaseWindow {
       if (!c.picture) this.sizeCell(td, widths[c.key]);
       if (this.compact) {
         // the whole text when the pointer rests on a cut-off cell; the structure beside the name
-        const text = td.textContent ?? '';
+        const text = td.querySelector('.info-icon') ? '' : td.textContent ?? '';
         if (text.length > 20 && !td.title) td.title = text;
         if (c.key === lead && t.picture && !t.structure) this.structureOnHover(td, () => t.picture!(m.row) ?? null);
       }
@@ -969,7 +969,12 @@ export class KnowledgeBaseWindow {
       if (t.pictureSize) td.style.width = td.style.minWidth = `${t.pictureSize}px`;
       return td;
     }
-    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v) : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
+    // (a negative number shows a minus sign, not a hyphen; it is copied as a plain number)
+    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace('-', '−') : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
+    // the source's own words on the value (a pressure, "decomposes", a value given in °F) behind an "i"
+    if (c.note) td.classList.add('kb-has-notes');
+    const note = c.note ? m.row[c.note] : null;
+    if (typeof note === 'string' && note) td.append(infoIcon(note, 'kb-cell-info'));
     if (c.key === 'name' && t.structure) this.structureOnHover(td, () => t.structure!(m.row));
     return td;
   }

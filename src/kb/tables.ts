@@ -28,6 +28,12 @@ export interface KbColumn {
   info?: string;
   /** A picture of the row's structure (the table's `picture`), not text. */
   picture?: boolean;
+  /**
+   * The row field holding a note on this column's value (the source's own words: "at 10 mm Hg",
+   * "decomposes", a value first given in °F), shown behind an "i" in the cell. The note is searched
+   * but never copied, so the value pastes as a plain number.
+   */
+  note?: string;
 }
 
 export interface KbSource {
