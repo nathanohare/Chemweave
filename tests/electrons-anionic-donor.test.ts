@@ -497,4 +497,52 @@ describe('positive donors on plain bonds, radicals, and the oxidation state cap'
     expect([c.oxidation, c.autoOxidation, c.dn]).toEqual([3, 3, 0]);
     expect(c.notes.join(' ')).toMatch(/more than the metal's 3 electrons/);
   });
+
+  it('says how a bare O- on a metal drawn with a + charge was read', () => {
+    // A bare O bonded only to metals is an oxide (O2-) by the IUPAC ionic approximation (Karen et
+    // al., Pure Appl. Chem. 2016, 88, 831). Zn2+ with four bare O- then reads past zinc's usual +2
+    // (Greenwood & Earnshaw, Chemistry of the Elements, 2nd ed., ch. 29: Zn is essentially always
+    // +2), so a note says how the drawing was read; four methoxides (O bearing a C) give no such note.
+    const zn = (methyl: boolean) => {
+      const doc = new Doc();
+      const id = doc.edit('zn', () => {
+        const m = doc.addAtom(0, 0, 30, { charge: 2 });
+        for (let i = 0; i < 4; i++) {
+          const o = doc.addAtom(20 * Math.cos(i * 1.5), 20 * Math.sin(i * 1.5), 8, { charge: -1 });
+          doc.addBond(m.id, o.id, 1);
+          if (methyl) doc.addBond(o.id, doc.addAtom(40 * Math.cos(i * 1.5), 40 * Math.sin(i * 1.5), 6).id, 1);
+        }
+        return m.id;
+      });
+      return countElectrons(doc, id)[0].notes.join(' ');
+    };
+    expect(zn(false)).toMatch(/An O bonded only to metals is read as an oxide/);
+    expect(zn(true)).not.toMatch(/read as an oxide/);
+    // an O⁻ and an S⁻ on one metal each get their own note (sulfide S²⁻, the same approximation)
+    const both = new Doc();
+    const fe = both.edit('fe', () => {
+      const m = both.addAtom(0, 0, 26, { charge: 1 });
+      both.addBond(m.id, both.addAtom(20, 0, 8, { charge: -1 }).id, 1);
+      both.addBond(m.id, both.addAtom(-20, 0, 16, { charge: -1 }).id, 1);
+      return m.id;
+    });
+    const fc = countElectrons(both, fe)[0];
+    expect(fc.notes.join(' ')).toMatch(/An O .*an oxide/);
+    expect(fc.notes.join(' ')).toMatch(/An S .*a sulfide/);
+    // once the ligand's type or the oxidation state is set by hand, the note has done its job
+    const row = fc.ligands.find((r) => r.name === 'O')!;
+    both.edit('t', () => { both.atoms.get(fe)!.ecount = { types: { [typeKey(row.name, row.auto)]: 'X' } }; });
+    expect(countElectrons(both, fe)[0].notes.join(' ')).not.toMatch(/An O /);
+    both.edit('o', () => { both.atoms.get(fe)!.ecount = { ox: 2 }; });
+    expect(countElectrons(both, fe)[0].notes.join(' ')).not.toMatch(/read as/);
+    // a bridging Cl⁻ already carries its full charge as chloride (Cl⁻), so it gets no note
+    const doc = new Doc();
+    const ids = doc.edit('cu', () => {
+      const a = doc.addAtom(0, 0, 29, { charge: 1 }), b = doc.addAtom(40, 0, 29, { charge: 1 });
+      const cl = doc.addAtom(20, 15, 17, { charge: -1 });
+      doc.addBond(a.id, cl.id, 1); doc.addBond(b.id, cl.id, 1);
+      return a.id;
+    });
+    expect(countElectrons(doc, ids).flatMap((c) => c.notes).join(' ')).not.toMatch(/read as/);
+  });
 });
