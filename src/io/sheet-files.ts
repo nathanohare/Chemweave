@@ -8,7 +8,7 @@ import { flattenNote, type Flattened } from './molfile-3d';
 import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { addMolfile, writeMolFile } from './chem-formats';
-import { Workbook, Sheet } from '../sheet/workbook';
+import { Workbook, Sheet, makeStructure } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
 import { keyOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { isError, CellError, readTyped } from '../sheet/values';
@@ -296,8 +296,12 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle, drawn
       // (`drawn`: a 3-D record laid out flat by the engine, drawn in its place)
       const contents = molblockContents(drawn[i] ?? rec.molblock, st, { fromFile: true });
       // (the record itself is kept with the drawing, to be written back while it is unchanged)
-      if (contents) { if (contents.atoms.length) s.setStructure(r, 0, contents, { molblock: rec.molblock, print: structurePrint(contents) }); }
-      else failed++;
+      // (a record that can't be drawn, or has no atoms, keeps its molfile too, in an empty
+      // structure cell, so saving writes it back as it was rather than as an empty one)
+      const kept = contents ?? new Doc().contents();
+      if (contents && contents.atoms.length) s.setStructure(r, 0, contents, { molblock: rec.molblock, print: structurePrint(contents) });
+      else s.setCell(r, 0, { structure: makeStructure(kept, { molblock: rec.molblock, print: structurePrint(kept) }) });
+      if (!contents) failed++;
       let c = 1;
       if (named) { if (rec.title) s.setInput(r, c, rec.title); c++; }
       // (each item in the next of its header's columns, in the order the record gives them)
@@ -392,10 +396,20 @@ export function sdfText(s: Sheet, style: DocStyle): string {
   const hasText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) return true; return false; };
   let headRow = first - 1;
   while (headRow >= 0 && !isHead(headRow, col)) headRow--;
-  // (a first record with no atoms has no structure, and must not be taken for the header)
+  // (a first record with no atoms has no structure, and must not be taken for the header, so the
+  // frozen row is the header; but a frozen title row over the real header row is not: a row
+  // between it and the first structure that holds only text, in more cells than the frozen row
+  // or under a frozen row of one cell, is the header)
   const frozen = s.frozen.rows;
-  if (headRow < 0 && frozen > 0 && frozen - 1 < first && hasText(frozen - 1)) headRow = frozen - 1;
-  else if (headRow < 0) { headRow = first - 1; while (headRow >= 0 && !hasText(headRow)) headRow--; }
+  if (headRow < 0) {
+    let near = first - 1;
+    while (near >= 0 && !hasText(near)) near--;
+    const f = frozen - 1;
+    const filled = (r: number) => { let n = 0; for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) n++; return n; };
+    const allText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim() && typeof s.value(r, c) !== 'string') return false; return true; };
+    headRow = frozen > 0 && f < first && hasText(f) ? f : near;
+    if (headRow === f && near > f && allText(near) && (filled(near) > filled(f) || filled(f) === 1)) headRow = near;
+  }
   const names: [number, string][] = [];
   for (let c = 0; c <= s.lastCol; c++) {
     if (c === col) continue;
