@@ -4,7 +4,7 @@
 // A wrong length makes ChemDraw 25 refuse the whole file ("The specified file type is not
 // understood or not supported"): a one-byte yes/no where ChemDraw writes none (TLC plates' Show
 // settings), one rounded byte for a FLOAT64 (RelationValue). The lengths below are as ChemDraw 25
-// wrote them when it saved the CDXML sampler (tests/cdxml-sampler.ts) as CDX on the laptop, by
+// wrote them when it saved the CDXML sampler (scripts/samplers/cdxml-sampler.ts) as CDX on the laptop, by
 // object and property number; that file is not in the repository.
 //
 // Every object and property pair our CDX of the sampler holds must be listed, in CHEMDRAW or in
@@ -12,7 +12,7 @@
 // a pair missing from the table passed without a look).
 
 import { describe, it, expect } from 'vitest';
-import { samplerCdxml } from './cdxml-sampler';
+import { samplerCdxml } from '../scripts/samplers/cdxml-sampler';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 
 const OBJECT_NAMES: Record<number, string> = {
@@ -175,7 +175,7 @@ describe('CDX property lengths', () => {
     // (the cut file has them in one byte, whatever the writer gives them)
     for (const k of ['bracketedgroup 0a25', 'bracketedgroup 0a26']) expect([...lengths(cut).get(k)!]).toEqual([1]);
     const attrs = (xml: string) => [...xml.matchAll(/<bracketedgroup\b[^>]*>/g)].map((m) => [/PolymerRepeatPattern="[^"]*"/.exec(m[0])?.[0], /PolymerFlipType="[^"]*"/.exec(m[0])?.[0]]);
-    // the sampler's polymer brackets, as tests/cdxml-sampler.ts writes them (the multiple group has neither)
+    // the sampler's polymer brackets, as scripts/samplers/cdxml-sampler.ts writes them (the multiple group has neither)
     const want = [['HeadToTail', 'NoFlip'], [undefined, undefined], ['HeadToHead', 'Unspecified'], ['EitherUnknown', 'Flip']]
       .map(([r, f]) => [r && `PolymerRepeatPattern="${r}"`, f && `PolymerFlipType="${f}"`]);
     expect(attrs(cdxToCdxml(cdx))).toEqual(want);

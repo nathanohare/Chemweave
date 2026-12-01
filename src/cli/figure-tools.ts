@@ -20,7 +20,7 @@ import { addFigure, setStereo, isFigureType, FIGURE_TYPES, type FigureType } fro
 import { writeOffice } from './office';
 import { installDom } from './engine';
 import { drawnObjects, compareDrawings, type CompareResult } from './compare';
-import { samplerCdxml, sections as samplerSections } from '../../tests/cdxml-sampler';
+import { samplerCdxml, sections as samplerSections } from '../../scripts/samplers/cdxml-sampler';
 
 type Args = Record<string, unknown>;
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
