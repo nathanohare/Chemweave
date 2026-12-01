@@ -56,8 +56,9 @@ export function readWithUnit(s: string): { value: number; format: string } | nul
   if (!m) return null;
   const u = UNITS.find((x) => x.typed.test(m[3].trim()));
   if (!u) return null;
-  // with no space and no sign, a bare C or a capital H is a nucleus label (13C, 1H), not a temperature or a time
-  if (!m[2] && !/^[+\-−]/.test(m[1]) && ((u.unit === '°C' && m[3] === 'C') || (u.unit === 'h' && /^H/.test(m[3])))) return null;
+  // a bare C or h glued to an unsigned number (13C, 1H, 3h, 25C) is more likely a nucleus label or a compound code
+  // than a temperature or a time: those need a space (25 C, 3 h), or the degree sign (25°C); a signed -78C is a temperature
+  if (!m[2] && !/^[+\-−]/.test(m[1]) && ((u.unit === '°C' && m[3] === 'C') || (u.unit === 'h' && /^h$/i.test(m[3])))) return null;
   const num = m[1].replace('−', '-');
   const decimals = num.includes('.') ? num.split('.')[1].length : 0;
   return { value: Number(num), format: unitFormat(u, decimals) };

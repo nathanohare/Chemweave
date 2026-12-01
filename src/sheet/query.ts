@@ -65,6 +65,8 @@ export interface Query {
   refreshed?: string;
   /** The columns it last loaded into its table: the table's other columns were added by hand, and a refresh keeps them. */
   loaded?: string[];
+  /** The date and percentage columns whose number format the last load set: a refresh takes that format off a column that is no longer one, and leaves a format chosen by hand. */
+  formats?: { col: string; kind: 'date' | 'percent' }[];
 }
 
 let nextQueryId = 1;

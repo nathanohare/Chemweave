@@ -291,11 +291,15 @@ function simplexEngine(p: Problem, ctr: Counter, base: { f: number; g: number[] 
     if (r.status !== 'optimal') return { status: r.status, x: x0, f: NaN, g: [], evaluations: ctr.evaluations };
     return { status: 'optimal', x: r.x, f: f0 + r.value, g: [], evaluations: ctr.evaluations };
   };
-  const res = p.integer.some(Boolean) ? branchAndBound(p, ctr, (lo, hi) => relax(lo, hi)) : relax(p.lower, p.upper);
+  const res = p.integer.some(Boolean) ? branchAndBound(p, ctr, (lo, hi) => relax(lo, hi), true) : relax(p.lower, p.upper);
   if (res.status !== 'optimal' && res.status !== 'limit') return { ...res, x: x0, f: base.f, g: base.g };
   // the answer worked out on the sheet itself (and snapped to whole numbers where it should be)
   const x = res.x.map((v, j) => (p.integer[j] ? Math.round(v) : Math.abs(v) < 1e-12 ? 0 : v));
   const fin = ctr.eval(x);
+  // whole numbers snapped from the relaxation must still keep every limit
+  if (p.integer.some(Boolean) && !(Number.isFinite(fin.f) && violation(p, x, fin.g) <= Math.max(p.precision * 10, 1e-6))) {
+    return { status: 'infeasible', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
+  }
   return { status: res.status, x, f: fin.f, g: fin.g, evaluations: ctr.evaluations };
 }
 
@@ -442,8 +446,9 @@ function branchAndBound(p: Problem, ctr: Counter, relaxed: (lo: number[], hi: nu
         best = { ...r, x, f: at.f, g: at.g };
         continue;
       }
-      // rounding broke a limit (or gave an error): branch on the variable that was rounded instead, if any was
-      far = 0;
+      // rounding broke a limit (or gave an error): branch on the variable that was rounded instead, if any
+      // was (not one only rounding noise away from a whole number, which a branch cannot tell apart)
+      far = 1e-9;
       for (const j of ints) {
         const d = Math.abs(r.x[j] - Math.round(r.x[j]));
         if (d > far) { far = d; branch = j; }

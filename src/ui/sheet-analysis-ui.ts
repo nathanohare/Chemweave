@@ -8,6 +8,7 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
+import { cellHoldsContent } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
 import { Range, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
@@ -80,8 +81,7 @@ export class SheetAnalysis {
     const w = new ToolWindow(title, cls);
     w.home = this.view.sheet?.name ?? null;
     // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since
-    const book = this.view.wb, home = this.view.sheet;
-    w.guard = () => (this.view.wb === book && (!home || book?.sheets.includes(home)) ? null : 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.');
+    w.bind(() => this.view.wb, this.view.wb, this.view.sheet);
     return w;
   }
 
@@ -551,7 +551,7 @@ export class SheetAnalysis {
     const go = () => this.place(r, target, label, chart);
     if ('sheet' in target) {
       const R: Range = { r1: target.at.row, c1: target.at.col, r2: target.at.row + h - 1, c2: target.at.col + w - 1 };
-      const busy = target.sheet.keysIn(R).some((k) => { const c = target.sheet.cells.get(k); return !!(c?.input || c?.structure); });
+      const busy = target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
         return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Press Overwrite to write over the data in it.` })
           .then((ok) => { if (!ok) return 'Choose another output range.'; go(); return null; });

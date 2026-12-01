@@ -159,10 +159,14 @@ export class SheetNotes {
       const next = withNoteRuns(n, text, runsOf(text, ri.charLooks.slice(0, text.length)));
       const draft = this.draft && this.draft.note === n ? this.draft : null;
       if (draft) this.draft = null;
-      // (a sheet shown since is not this note's: its words are left out rather than put on that sheet)
-      if (keep && next !== n && s === this.view.sheet) {
-        if (draft && !text) { /* an empty new note isn't kept */ }
-        else this.host.edit(draft ? 'New note' : text ? 'Edit note' : 'Delete note', (sh) => sh.setNote(r, c, text ? next : undefined));
+      if (keep && next !== n && !(draft && !text)) {
+        const label = draft ? 'New note' : text ? 'Edit note' : 'Delete note';
+        if (s === this.view.sheet) this.host.edit(label, (sh) => sh.setNote(r, c, text ? next : undefined));
+        else if (s.wb === this.view.wb && this.view.wb.sheets.includes(s)) {
+          // another sheet is showing now: the words are saved on the sheet they were typed on
+          this.view.wb.edit(label, () => s.setNote(r, c, text ? next : undefined));
+          this.view.refresh();
+        }
       }
       if (this.card?.el === card) this.close();
       this.view.focus();

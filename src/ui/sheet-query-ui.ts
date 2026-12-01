@@ -366,6 +366,7 @@ export class SheetQueries {
     let at = q.steps.length - 1;
     let sel: string[] = [];
     const w = new ToolWindow(`Query Editor: ${q.name}`, 'query-editor');
+    w.bind(() => this.wb, this.wb);
     const top = el('div', 'qe-top');
     const name = el('input');
     name.value = q.name;
@@ -583,6 +584,8 @@ export class SheetQueries {
     };
 
     const finish = async (where: 'default' | 'ask'): Promise<string | false | null> => {
+      const away = w.guard?.();
+      if (away) return away;
       const nm = name.value.trim();
       if (!nm) return 'Give the query a name.';
       if (this.wb.queries.some((x) => x.id !== q.id && x.name.toLowerCase() === nm.toLowerCase())) return `There is a query called ${nm} already.`;
@@ -703,10 +706,10 @@ export class SheetQueries {
           own = place && place.sheet === sheet ? place : null;
         }
         // the columns it loaded before the edit tell the ones added by hand, which stay
-        const got = writeResult(sheet, at, t, own?.table ?? null, { ...next, loaded: old?.loaded ?? next.loaded });
+        const got = writeResult(sheet, at, t, own?.table ?? null, { ...next, loaded: old?.loaded ?? next.loaded, formats: old?.formats ?? next.formats });
         if (!own) fitWidths(sheet, at, t);
         errors = got.errors;
-        next = { ...next, table: got.table.name, loaded: got.cols };
+        next = { ...next, table: got.table.name, loaded: got.cols, formats: got.formats };
         shownSheet = sheet;
       }
       wb.setQueries(fresh ? [...wb.queries, next] : wb.queries.map((x) => (x.id === q.id ? next : x)));
@@ -755,7 +758,7 @@ export class SheetQueries {
       label: `Refresh ${q.name}`, cover: wouldCover(place.sheet, R, place.table),
       write: () => {
         const got = writeResult(place.sheet, at, t, place.table, cur);
-        wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString(), loaded: got.cols } : x)));
+        wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString(), loaded: got.cols, formats: got.formats } : x)));
         return got.errors ? `${q.name}: ${got.errors} error${got.errors > 1 ? 's' : ''} (left blank).` : null;
       },
     };
@@ -835,6 +838,7 @@ export class SheetQueries {
   /** The Queries & Connections window: each query, with Edit, Refresh, Load To and Delete. */
   queriesPane(): void {
     const w = new ToolWindow('Queries & Connections', 'query-pane');
+    w.bind(() => this.wb, this.wb);
     this.paneWin = w;
     w.onClose = () => { if (this.paneWin === w) this.paneWin = null; };
     const list = el('div', 'qp-list');
@@ -847,7 +851,7 @@ export class SheetQueries {
       item.append(el('div', 'muted', sourceText(q.source)));
       item.append(el('div', 'muted', `${q.steps.length} step${q.steps.length === 1 ? '' : 's'}; ${place ? `loaded to ${place.table.name} on ${place.sheet.name} (${place.table.range.r2 - place.table.range.r1} rows)` : 'Connection only'}${q.refreshed ? `; refreshed ${new Date(q.refreshed).toLocaleString()}` : ''}`));
       const row = el('div', 'cp-buttons');
-      const btn = (label: string, fn: () => void, title = '') => { const b = el('button', undefined, label); b.type = 'button'; if (title) b.title = title; b.addEventListener('click', fn); row.append(b); };
+      const btn = (label: string, fn: () => void, title = '') => { const b = el('button', undefined, label); b.type = 'button'; if (title) b.title = title; b.addEventListener('click', () => { const away = w.guard?.(); if (away) this.host.flash(away, 6000); else fn(); }); row.append(b); };
       btn('Edit', () => this.editor(q, null, false), 'Open the Query Editor on it');
       btn('Refresh', () => void this.refresh(q).then((p) => { this.host.flash(p ?? `Refreshed ${q.name}.`, p ? 8000 : 2500); if (ToolWindow.open === w) this.queriesPane(); }), 'Read the source again and run the steps');
       if (place) btn('Go to', () => { const i = this.wb.sheets.indexOf(place.sheet); this.host.view.goSheet(i); this.host.view.select(place.table.range); }, 'Select its table');

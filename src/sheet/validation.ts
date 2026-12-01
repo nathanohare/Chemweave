@@ -103,8 +103,8 @@ export function readTime(text: string): number | null {
   let h = Number(m[1]);
   if (Number(m[2]) > 59 || (m[3] !== undefined && Number(m[3]) > 59)) return null;
   if (m[4]) {
-    // a 12-hour clock has hours 1 to 12 (25:00 AM is not a time)
-    if (h < 1 || h > 12) return null;
+    // a 12-hour clock has hours up to 12 (25:00 AM is not a time); 0:30 AM is read as 12:30 AM, as it always was
+    if (h > 12) return null;
     h = (h % 12) + (/pm/i.test(m[4]) ? 12 : 0);
   } else if (h > 23) return null;
   return (h * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)) / 86400;
@@ -178,14 +178,15 @@ function withinLimits(op: ValidationOp, x: number, [a, b]: [Limit, Limit], ignor
   return compare(op, x, a === EMPTY_LIMIT ? 0 : a, b === EMPTY_LIMIT ? 0 : b);
 }
 
-function compare(op: ValidationOp, x: number, a: number | null, b: number | null): boolean {
-  if (a === null) return false;
+function compare(op: ValidationOp, x0: number, a0: number | null, b0: number | null): boolean {
+  if (a0 === null) return false;
+  // every comparison to 15 significant figures, as Excel does: 0.1+0.2 equals 0.3 and is not above it
+  const x = sigFigs15(x0), a = sigFigs15(a0), b = b0 === null ? null : sigFigs15(b0);
   switch (op) {
     case 'between': return b !== null && x >= Math.min(a, b) && x <= Math.max(a, b);
     case 'notBetween': return b !== null && (x < Math.min(a, b) || x > Math.max(a, b));
-    // (compared to 15 significant figures, as Excel does: 0.1+0.2 equals 0.3)
-    case 'equal': return sigFigs15(x) === sigFigs15(a);
-    case 'notEqual': return sigFigs15(x) !== sigFigs15(a);
+    case 'equal': return x === a;
+    case 'notEqual': return x !== a;
     case 'greaterThan': return x > a;
     case 'lessThan': return x < a;
     case 'greaterThanOrEqual': return x >= a;

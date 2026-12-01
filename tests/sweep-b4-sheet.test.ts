@@ -96,6 +96,14 @@ describe('Solver finiteness and feasibility', () => {
     expect(r.x[0]).toBe(3);
   });
 
+  it('Simplex LP with a whole-number variable does not hand back a rounded answer that breaks a limit', () => {
+    // maximise x (x whole, 0..100) with 1000 x <= 1999.9996: the relaxed answer 1.9999996 is within 1e-6 of 2,
+    // but x = 2 gives 2000 > 1999.9996, so the answer is 1
+    const r = solve(oneVar((x) => -x, [(x) => 1000 * x - 1999.9996], { integer: [true] }), 'simplex');
+    expect(r.status).toBe('optimal');
+    expect(r.x[0]).toBe(1);
+  });
+
   it('an unfinished answer with NaN variables is not feasible', async () => {
     const { violation } = await import('../src/sheet/solver');
     expect(violation(oneVar((x) => x, []), [NaN], [])).toBe(Infinity);
@@ -105,12 +113,12 @@ describe('Solver finiteness and feasibility', () => {
 import { SheetNotes } from '../src/ui/sheet-notes-ui';
 
 describe('A note being typed in', () => {
-  it('is not saved onto another sheet shown since', () => {
+  it('is saved on its own sheet, not on another sheet shown since', () => {
     const wb = new Workbook(['One', 'Two']);
     const [one, two] = wb.sheets;
     wb.edit('note', () => one.setNote(0, 0, { kind: 'note', author: 'Researcher', date: '', text: 'abc  ' } as never));
     const view = {
-      get sheet() { return wb.sheet; }, sel: { active: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 0 } },
+      wb, get sheet() { return wb.sheet; }, sel: { active: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 0 } }, place: () => undefined,
       screenRect: () => new DOMRect(10, 10, 60, 20), reveal() {}, commitEdit() {}, focus() {}, refresh() {}, selectCell() {},
     };
     const notes = new SheetNotes({ view: view as unknown as SheetView, edit: (l, fn) => wb.edit(l, () => fn(wb.sheet)), flash() {}, askName: async () => true });
@@ -120,6 +128,8 @@ describe('A note being typed in', () => {
     wb.active = 1; // another sheet comes to the front while the note is open
     box.dispatchEvent(new Event('blur'));
     expect(two.noteAt(0, 0)).toBeUndefined();
+    // what was typed is kept on the sheet it was typed on
+    expect(one.noteAt(0, 0)?.text).toBe('abc');
     document.body.replaceChildren();
   });
 });
@@ -187,6 +197,7 @@ describe('Data validation', () => {
     expect(readTime('01:00:60')).toBeNull();
     expect(readTime('12:00:99')).toBeNull();
     expect(readTime('25:00 AM')).toBeNull();
+    expect(readTime('0:30 AM')).toBeCloseTo(30 / 1440, 12);
     expect(readTime('13:00 PM')).toBeNull();
     expect(readTime('12:30 AM')).toBeCloseTo(30 / 1440, 12);
     expect(readTime('1:30 PM')).toBeCloseTo(13.5 / 24, 12);
@@ -202,6 +213,15 @@ describe('Data validation', () => {
     expect(passes(v, 0.1 + 0.2, '0.3', {} as never, host([]), 0, 0)).toBe(true);
     expect(passes(rule({ op: 'notEqual', value1: '0.3' }), 0.1 + 0.2, '0.3', {} as never, host([]), 0, 0)).toBe(false);
     expect(passes(v, 0.31, '0.31', {} as never, host([]), 0, 0)).toBe(false);
+  });
+
+  it('every operator compares to 15 significant figures (0.1+0.2 is not above 0.3, and is within 0.3 to 0.3)', () => {
+    const at = (op: Validation['op'], limit: string, value2?: string) => passes(rule({ op, value1: limit, ...(value2 ? { value2 } : {}) }), 0.1 + 0.2, String(0.1 + 0.2), {} as never, host([]), 0, 0);
+    expect(at('greaterThan', '0.3')).toBe(false);
+    expect(at('lessThanOrEqual', '0.3')).toBe(true);
+    expect(at('greaterThanOrEqual', '0.3')).toBe(true);
+    expect(at('between', '0.3', '0.3')).toBe(true);
+    expect(at('notBetween', '0.3', '0.3')).toBe(false);
   });
 
   it('does not work out limit formulas for a value that is the wrong type or an error', () => {
@@ -298,11 +318,24 @@ describe('Refreshing a query into a sheet', () => {
     const dated: QTable = { cols: ['Run', 'Day'], types: ['text', 'date'], rows: [['a', 46000], ['b', 46001]] };
     const got = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, dated, null, q));
     expect(s.cell(1, 1)?.style?.numFmt).toBeTruthy();
+    expect(got.formats).toEqual([{ col: 'Day', kind: 'date' }]);
     const own = s.tables.find((x) => x.id === got.table.id)!;
     const plain: QTable = { cols: ['Run', 'Day'], types: ['text', 'whole'], rows: [['a', 42], ['b', 43]] };
-    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, plain, own, q));
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, plain, own, { ...q, formats: got.formats }));
     expect(s.cell(1, 1)?.style?.numFmt).toBeUndefined();
     expect(s.shownText(1, 1)).toBe('42');
+  });
+
+  it('a date format chosen by hand on a column of numbers stays through a refresh', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    const plain: QTable = { cols: ['Run', 'Day'], types: ['text', 'whole'], rows: [['a', 42], ['b', 43]] };
+    const got = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, plain, null, q));
+    // the person formats the numbers as dates (any date format, here the same one a load uses)
+    wb.edit('Format', () => s.patchStyle({ r1: 1, c1: 1, r2: 2, c2: 1 }, { numFmt: 'yyyy-mm-dd' }));
+    const own = s.tables.find((x) => x.id === got.table.id)!;
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, plain, own, { ...q, formats: got.formats }));
+    expect(s.cell(1, 1)?.style?.numFmt).toBe('yyyy-mm-dd');
   });
 
   it('an empty result keeps its placeholder header out of the columns a later refresh calls added by hand', () => {
@@ -325,7 +358,7 @@ describe('Refreshing a PivotTable over cells that held something', () => {
       s.setInput(0, 0, 'Solvent'); s.setInput(0, 1, 'Run'); s.setInput(0, 2, 'Yield');
       s.setInput(1, 0, 'THF'); s.setInput(1, 1, 'a'); s.setInput(1, 2, '10');
       s.setInput(2, 0, 'DMF'); s.setInput(2, 1, 'b'); s.setInput(2, 2, '20');
-      for (let r = 0; r < 12; r++) for (let c = 5; c < 12; c++) s.setInput(r, c, 'old');
+      for (let r = 0; r < 12; r++) for (let c = 5; c < 12; c++) { s.setInput(r, c, 'old'); s.setNote(r, c, { kind: 'note', author: 'Researcher', date: '', text: 'mine' } as never); }
     });
     const pt: PivotTable = {
       id: newPivotId(), name: 'P', source: '=Sheet1!$A$1:$C$3', at: { row: 0, col: 5 }, rows: ['Solvent'], cols: ['Run'], values: [{ field: 'Yield', fn: 'sum' }],
@@ -338,12 +371,17 @@ describe('Refreshing a PivotTable over cells that held something', () => {
     const old: string[] = [];
     for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) if (s.cell(r, c)?.input === 'old') old.push(`${r},${c}`);
     expect(old).toEqual([]);
+    // a note on a cell the report grew over is not wiped without asking (the report is cells; notes are the person's)
+    let notes = 0;
+    for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) if (s.noteAt(r, c)) notes++;
+    expect(notes).toBeGreaterThan(0);
     // cells beside the report are not its business
     expect(s.cell(0, 11)?.input).toBe('old');
   });
 });
 
 import { type PivotTable as PT } from '../src/sheet/pivot';
+import { pivotParts, readPivot } from '../src/io/xlsx-pivot';
 import { reportOf } from '../src/sheet/pivot-sheet';
 import { jsonTable } from '../src/sheet/query';
 import { formatValue } from '../src/sheet/numfmt';
@@ -365,6 +403,29 @@ describe('Names that are also names of object methods', () => {
     const rep = reportOf(wb, s, pt);
     expect(typeof rep).not.toBe('string');
     expect((rep as { cells: unknown[][] }).cells[0][1]).toBe('(All)');
+  });
+
+  it('an Excel PivotTable with a field called toString or __proto__ is written and read back', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Data', () => {
+      s.setInput(0, 0, 'toString'); s.setInput(0, 1, '__proto__'); s.setInput(0, 2, 'Yield');
+      s.setInput(1, 0, 'a'); s.setInput(1, 1, 'x'); s.setInput(1, 2, '1');
+      s.setInput(2, 0, 'b'); s.setInput(2, 1, 'y'); s.setInput(2, 2, '2');
+    });
+    const hidden = JSON.parse('{"__proto__":["x"]}') as Record<string, string[]>;
+    const pt: PT = {
+      id: newPivotId(), name: 'P', source: '=Sheet1!$A$1:$C$3', at: { row: 5, col: 0 }, rows: ['toString'], cols: [], values: [{ field: 'Yield', fn: 'sum' }],
+      filters: ['__proto__'], hidden, layout: 'compact', subtotals: true, grandRows: true, grandCols: true,
+    };
+    const parts = pivotParts(wb, s, pt, 1);
+    if (!parts) throw new Error('not written');
+    const parse = (x: string) => new DOMParser().parseFromString(x, 'application/xml');
+    const back = readPivot(parse(parts.table), parse(parts.cache('rId1')), 'Sheet1');
+    expect(back?.rows).toEqual(['toString']);
+    expect(back?.hidden['__proto__']).toEqual(['x']);
+    // the field named toString has no hidden items
+    expect(Object.keys(back?.hidden ?? {})).toEqual(['__proto__']);
   });
 
   it('a JSON path called constructor finds nothing instead of the constructor', () => {
@@ -405,6 +466,50 @@ describe('Isotope patterns', () => {
   });
 });
 
+import { hillFormula } from '../src/chem/formula';
+import { listedPeaks, formulaWithCharge } from '../src/sheet/isotopes';
+
+describe('Isotope labels and the peak list', () => {
+  // NIST atomic masses: 12C 12 (exact), 13C 13.00335483507, 1H 1.00782503223, 16O 15.99491461957; electron 0.000548579909 u
+  // [M+H]+ of C[13C]H6O = 12 + 13.00335483507 + 6 x 1.00782503223 + 15.99491461957 + 1.00782503223 - 0.000548579909
+  const labeled = 48.0524961;
+
+  it('a [13C] written in a formula is that isotope, not a natural carbon', () => {
+    const got = ionPeaks({ formula: 'C[13C]H6O' }, '[M+H]+');
+    if ('code' in got) throw new Error(got.detail);
+    expect(got.peaks[0]!.mz).toBeCloseTo(labeled, 4);
+  });
+
+  it('a structure with a labeled atom (from its SMILES) gives the labeled pattern', () => {
+    const mol = { formula: 'C2H6O', charge: 0, smiles: 'C[13CH2]O' } as never;
+    const got = ionPeaks({ mol }, '[M+H]+');
+    if ('code' in got) throw new Error(got.detail);
+    expect(got.peaks[0]!.mz).toBeCloseTo(labeled, 4);
+    // the unlabeled ethanol is a full unit lighter in its M peak
+    const plain = ionPeaks({ mol: { formula: 'C2H6O', charge: 0, smiles: 'CCO' } as never }, '[M+H]+');
+    if ('code' in plain) throw new Error(plain.detail);
+    expect(plain.peaks[0]!.mz).toBeCloseTo(47.0491, 3);
+  });
+
+  it('FORMULA() writes a dication with a space, so its count of N is not misread', () => {
+    // C4H12N2(2+), as the chemistry engine's formula writer gives it
+    expect(hillFormula({ C: 4, H: 12, N: 2 }, 2)).toBe('C4H12N2 2+');
+    expect(formulaWithCharge('C4H12N2 2+')?.counts.get('N')).toBe(2);
+  });
+
+  it('the peak list starts at the first peak of 0.5 % or more, keeping each peak\'s own number', () => {
+    // C3000: M is far below 0.5 % of the tallest, so the list starts at M+1 or later and has at most 12 peaks
+    const list = listedPeaks({ formula: 'C3000+' }, '[M]+', 0.5);
+    if ('code' in list) throw new Error(list.detail);
+    expect(list[0]).toBeGreaterThan(0);
+    expect(list.length).toBeLessThanOrEqual(12);
+    const got = ionPeaks({ formula: 'C3000+' }, '[M]+');
+    if ('code' in got) throw new Error(got.detail);
+    expect(got.peaks[list[0]]!.rel).toBeGreaterThanOrEqual(0.5);
+    expect(list[0] === 0 || (got.peaks[list[0] - 1]?.rel ?? 0) < 0.5).toBe(true);
+  });
+});
+
 import { hammettWhat, hammettValue } from '../src/sheet/hammett-fn';
 import { H_ROW } from '../src/chem/hammett-match';
 import { HAMMETT } from '../src/kb/hammett';
@@ -428,8 +533,10 @@ import { hammettSigma } from '../src/sheet/fn-chem';
 
 describe('SIGMA', () => {
   it('reads t-Bu with an ASCII hyphen, and gives nothing for a position that is not one', () => {
-    expect(hammettSigma('t-Bu', 'para')).not.toBeNull();
-    expect(hammettSigma('t-Bu', 'para')).toBe(hammettSigma('tBu', 'para'));
+    // Hansch, Leo & Taft, Chem. Rev. 1991, 91, 165, Table I: t-Bu has sigma-m = -0.10 and sigma-p = -0.20
+    expect(hammettSigma('t-Bu', 'para')).toBe(-0.2);
+    expect(hammettSigma('tBu', 'para')).toBe(-0.2);
+    expect(hammettSigma('t-Bu', 'meta')).toBe(-0.1);
     expect(hammettSigma('H', 'ortho')).toBeNull();
     expect(hammettSigma('H', 'meta')).toBe(0);
   });
@@ -453,6 +560,23 @@ describe('Reference marks for Hammett columns', () => {
     expect(refMarks(ringWith([1, 2, 1, 2, 1, 2]), 'wavy')).not.toBeNull();
     expect(refMarks(ringWith([1.5, 1.5, 1.5, 1.5, 1.5, 1.5]), 'wavy')).not.toBeNull();
     expect(refMarks(ringWith([1, 1, 1, 1, 1, 1]), 'wavy')).toBeNull();
+    // a cyclohexa-1,3-diene is not aromatic (the chemistry engine HAMMETT asks does not read it so)
+    expect(refMarks(ringWith([1, 2, 1, 2, 1, 1]), 'wavy')).toBeNull();
+  });
+
+  it('are drawn on a ring of naphthalene whichever way its double bonds are drawn', () => {
+    // naphthalene's second Kekulé form: C1=C2, C3=C4, C4a=C5, C6=C7, C8=C8a, so ring A reads 2,1,2,1,1,1 round it
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const x = (i: number) => 100 + Math.cos((i * Math.PI) / 3) * 14.4, y = (i: number) => 100 + Math.sin((i * Math.PI) / 3) * 14.4;
+      const A = Array.from({ length: 6 }, (_, i) => doc.addAtom(x(i), y(i)));       // C1, C2, C3, C4, C4a, C8a
+      const B = [A[4], ...Array.from({ length: 4 }, (_, i) => doc.addAtom(160 + i * 10, 140 + (i % 2) * 8)), A[5]]; // C4a, C5, C6, C7, C8, C8a
+      [[A[0], A[1], 2], [A[1], A[2], 1], [A[2], A[3], 2], [A[3], A[4], 1], [A[4], A[5], 1], [A[5], A[0], 1]].forEach(([p, q, o]) => doc.addBond((p as typeof A[0]).id, (q as typeof A[0]).id, o as number));
+      [[B[0], B[1], 2], [B[1], B[2], 1], [B[2], B[3], 2], [B[3], B[4], 1], [B[4], B[5], 2]].forEach(([p, q, o]) => doc.addBond((p as typeof A[0]).id, (q as typeof A[0]).id, o as number));
+      const w = doc.addAtom(128.8, 100, 0, { attach: 'Wavy' });
+      doc.addBond(A[0].id, w.id);
+    });
+    expect(refMarks(doc, 'wavy')).not.toBeNull();
   });
 });
 
@@ -547,10 +671,14 @@ import { isCard } from '../src/sheet/compound';
 
 describe('Values from files and cells that are out of range', () => {
   it('logTicks ends when the largest value is Infinity', () => {
+    // an end that is not a number takes the other end's value: no hundreds of ticks, and no tick of Infinity
     const t = logTicks(1, Infinity);
-    expect(t.ticks.length).toBeLessThan(700);
-    expect(t.min).toBe(1);
-    expect(logTicks(Infinity, Infinity).ticks.length).toBeLessThan(700);
+    expect(t.ticks.every(Number.isFinite)).toBe(true);
+    expect(t.ticks).toEqual([1, 10]);
+    expect(logTicks(Infinity, Infinity).ticks.every(Number.isFinite)).toBe(true);
+    expect(logTicks(Infinity, Infinity).ticks.length).toBeLessThan(5);
+    // a range of 600 powers of ten is labeled every few powers
+    expect(logTicks(1e-300, 1e300).ticks.length).toBeLessThanOrEqual(31);
   });
 
   it('a chart reference cached in a file at row 0, or far past the last row, puts no cells anywhere', () => {
@@ -585,14 +713,14 @@ describe('Analysis tools', () => {
   });
 
   it('Two-factor ANOVA never gives a negative sum of squares for the error on additive data', () => {
-    let worst = 0;
-    for (let seed = 1; seed <= 300; seed++) {
-      const a = [0.1 * seed, 0.37 * seed, 0.73 / seed, 1.1], b = [0.3, 0.7 * seed, 0.01 * seed];
-      const block = a.map((x) => b.map((y) => x + y));
-      const out = anovaTwoNoRep(block, ['1', '2', '3', '4'], ['A', 'B', 'C'], 0.05);
-      worst = Math.min(worst, find(out, 'Error', 2) as number);
-    }
-    expect(worst).toBe(0);
+    // rows of 5.5e5 to 1e6 and column offsets of 0.3 to 0.6 (found by trying random values): the sums of squares
+    // are about 1e12 and the rounding of subtracting them about 1e-3, so the error sum of squares of this exactly
+    // additive data comes out below 0 (about -9e-4) when it is not held at 0
+    const rows = [777572.3458396143, 557487.8692661821, 583953.7738049187, 951564.4619248642, 927962.6252027054, 907187.7362007218, 790991.4375473706];
+    const cols = [0.44943630702301685, 0.5796114207616129, 0.5428687335191614, 0.44743731028746686, 0.30825397968676593, 0.31202681847476715];
+    const out = anovaTwoNoRep(rows.map((x) => cols.map((y) => x + y)), rows.map((_, i) => `R${i}`), cols.map((_, j) => `C${j}`), 0.05);
+    const worst = find(out, 'Error', 1) as number;
+    expect(worst).toBeGreaterThanOrEqual(0);
     const reps = [[null, 'x', 'y']];
     for (let s = 0; s < 3; s++) for (let r = 0; r < 2; r++) reps.push([r ? null : `S${s}`, 0.1 * (s + 1) + 0.3 + 0.01 * r, 0.1 * (s + 1) + 0.7 + 0.01 * r] as never);
     const two = anovaTwoRep(reps as never, 2, 0.05);
@@ -705,10 +833,15 @@ describe('LET names and defined names', () => {
 import { readWithUnit } from '../src/sheet/units';
 
 describe('Typed units', () => {
-  it('1H and 13C stay text, while 1 h, 3h, 5 C and -78 °C are numbers with a unit', () => {
+  it('1H, 13C, 3h and 25C stay text, while 1 h, 5 C, 25°C, -78C and -78 °C are numbers with a unit', () => {
     expect(readWithUnit('1H')).toBeNull();
     expect(readWithUnit('13C')).toBeNull();
-    expect(readWithUnit('3h')?.value).toBe(3);
+    expect(readWithUnit('3h')).toBeNull();
+    expect(readWithUnit('3H')).toBeNull();
+    expect(readWithUnit('25C')).toBeNull();
+    expect(readWithUnit('25°C')?.value).toBe(25);
+    expect(readWithUnit('3 h')?.value).toBe(3);
+    expect(readWithUnit('3hr')?.value).toBe(3);
     expect(readWithUnit('1 h')?.value).toBe(1);
     expect(readWithUnit('5 C')?.value).toBe(5);
     expect(readWithUnit('-78 °C')?.value).toBe(-78);
@@ -765,5 +898,98 @@ describe('Analysis output on another existing worksheet', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(wb.sheets[1].cell(0, 0)).toBeDefined();
     expect(goes).toEqual([1]);
+  });
+});
+
+import { SheetSparklines } from '../src/ui/sheet-sparkline-ui';
+import { SheetData } from '../src/ui/sheet-data-ui';
+
+describe('Other windows stay with their workbook', () => {
+  const dialogs = () => {
+    HTMLDialogElement.prototype.show ||= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close ||= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+  };
+
+  it('Create Sparklines does not write into a workbook that is no longer shown', async () => {
+    dialogs();
+    const mine = new Workbook(['Sheet1']);
+    const other = new Workbook(['Sheet1']);
+    mine.edit('data', () => { mine.sheet.setInput(0, 0, '1'); mine.sheet.setInput(0, 1, '2'); });
+    const view = { wb: mine as Workbook, get sheet() { return this.wb.sheet; }, sel: { active: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 1 } }, commitEdit() {}, refresh() {}, place: () => undefined };
+    const ui = new SheetSparklines({ view: view as unknown as SheetView, edit() {}, flash() {} });
+    ui.insert('line');
+    const d = [...document.querySelectorAll('dialog.tool-window')].pop() as HTMLDialogElement;
+    const boxes = [...d.querySelectorAll<HTMLInputElement>('input.ref-box')];
+    boxes[0].value = 'A1:B1'; boxes[1].value = 'C1';
+    view.wb = other; // another workbook comes to the front while the window stays open
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mine.sheet.sparklines.length).toBe(0);
+    expect(d.querySelector('.tool-error')?.textContent ?? '').toContain('another workbook');
+    document.body.replaceChildren();
+  });
+
+  it('Replace All does not change a workbook shown since the window was opened', () => {
+    dialogs();
+    const mine = new Workbook(['Sheet1']);
+    const other = new Workbook(['Sheet1']);
+    other.edit('data', () => other.sheet.setInput(0, 0, 'ethanol'));
+    const view = {
+      wb: mine as Workbook, get sheet() { return this.wb.sheet; }, sel: { active: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 0 } },
+      commitEdit() {}, refresh() {}, focus() {}, place: () => undefined,
+    };
+    const ui = new SheetData({ view: view as unknown as SheetView, edit() {}, flash() {}, table: () => null, goTo() {}, pasteSpecial() {} });
+    ui.findReplace(true);
+    const d = document.querySelector<HTMLDialogElement>('dialog.sd-find')!;
+    const [what, by] = [...d.querySelectorAll<HTMLInputElement>('input[type=text], input:not([type])')];
+    what.value = 'ethanol'; by.value = 'methanol';
+    view.wb = other;
+    [...d.querySelectorAll('button')].find((b) => b.textContent === 'Replace All')!.click();
+    expect(other.sheet.cell(0, 0)?.input).toBe('ethanol');
+    expect(d.querySelector('.sd-find-status')?.textContent).toContain('another workbook');
+    document.body.replaceChildren();
+  });
+});
+
+import { wouldCover as pivotWouldCover } from '../src/sheet/pivot-sheet';
+import { wouldCover as queryWouldCover } from '../src/sheet/query-sheet';
+import { holdsAnything } from '../src/ui/sheet-format-ui';
+
+describe('Cells that hold something besides typed text', () => {
+  const R = { r1: 0, c1: 0, r2: 3, c2: 3 };
+  const pt = { id: 9, name: 'P', source: '', at: { row: 0, col: 0 }, rows: [], cols: [], values: [], filters: [], hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true } as PivotTable;
+
+  it.each([
+    ['a Compound card', { compound: { cid: 702, name: 'x', fields: { Name: 'ethanol' } } }],
+    ['a link', { link: 'https://example.org' }],
+  ])('%s is covered only after asking, by a PivotTable report, a query load and a table', (_, cell) => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('put', () => s.setCell(1, 1, cell as never));
+    expect(pivotWouldCover(s, pt, R)).toBe(true);
+    expect(queryWouldCover(s, R, null)).toBe(true);
+    expect(holdsAnything(s, R, 0)).toBe(true);
+  });
+});
+
+describe('COUNTIFS, SUMIFS and the other IFS functions over one cell that holds an error', () => {
+  const calc = (formulas: string[], cells: Record<string, string>) => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheets[0];
+    wb.edit('t', () => {
+      for (const [ref, v] of Object.entries(cells)) s.setInput(Number(ref.slice(1)) - 1, ref.charCodeAt(0) - 65, v);
+      formulas.forEach((f, i) => s.setInput(i, 5, f));
+    });
+    return formulas.map((_, i) => s.value(i, 5));
+  };
+  const code = (v: unknown) => (v as { code?: string }).code ?? v;
+
+  it('count the error cell as a range of one, as COUNTIF does', () => {
+    const [a, b, c, d] = calc(['=COUNTIF(A1,"#DIV/0!")', '=COUNTIFS(A1,"#DIV/0!")', '=COUNTIFS(A1,"#DIV/0!",B1,"x")', '=SUMIFS(C1,B1,"x")'], { A1: '=1/0', B1: 'x', C1: '=1/0' });
+    expect(a).toBe(1);
+    // Excel: COUNTIFS(A1,"#DIV/0!") is 1 as well, and the error in the sum range is added when its row matches
+    expect(b).toBe(1);
+    expect(c).toBe(1);
+    expect(code(d)).toBe('#DIV/0!');
   });
 });

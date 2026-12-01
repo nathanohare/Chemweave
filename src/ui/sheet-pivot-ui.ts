@@ -141,6 +141,7 @@ export class SheetPivots {
     const block = R.r1 !== R.r2 || R.c1 !== R.c2 ? (s.clip(R) ?? R) : s.currentRegion(r, c);
     const w = new ToolWindow(chart ? 'Create PivotChart' : 'Create PivotTable');
     w.home = s.name;
+    w.bind(() => this.view.wb, this.wb, s);
     w.note('Choose the data that you want to analyze');
     const src = w.ref('Table/Range:', table ? table.name : s.value(block.r1, block.c1) === null && block.r1 === block.r2 ? '' : absText(block, null));
     const g = w.group(`Choose where you want the ${chart ? 'PivotChart' : 'PivotTable'} to be placed`);
@@ -443,7 +444,7 @@ export class SheetPivots {
     const hidden = items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.text);
     if (hidden.length === items.length) { this.host.flash('Keep at least one item checked.'); return; }
     this.change(`Filter ${field}`, (p) => {
-      const h = { ...p.hidden };
+      const h: Record<string, string[]> = Object.assign(Object.create(null), p.hidden);
       if (hidden.length) h[field] = hidden;
       else delete h[field];
       return { ...p, hidden: h };
@@ -513,6 +514,7 @@ export class SheetPivots {
     if (!c) return;
     const w = new ToolWindow('Change PivotTable Data Source');
     w.home = c.sheet.name;
+    w.bind(() => this.view.wb, this.wb, c.sheet);
     const src = w.ref('Table/Range:', c.pt.source.replace(/^=/, ''));
     w.actions('OK', () => {
       const text = src.value.trim();

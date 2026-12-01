@@ -13,7 +13,7 @@ const KEEP = 400;
 /**
  * Bitmaps used this recently (ms) are not let go to stay under KEEP, so a screenful of more than KEEP
  * pictures shown again and again isn't made over and over (a cyclic scan over a smaller LRU misses
- * every time); past three times KEEP the oldest go whatever their use.
+ * every time); past twice KEEP the oldest go whatever their use, so the memory held stays bounded.
  */
 const RECENT = 400;
 /** Sizes are rounded up to steps of this ratio. */
@@ -78,7 +78,7 @@ export class StructurePictures {
     this.bitmaps.set(key, { canvas, used: now });
     while (this.bitmaps.size > KEEP) {
       const [oldest, v] = this.bitmaps.entries().next().value as [string, { used: number }];
-      if (now - v.used < RECENT && this.bitmaps.size <= KEEP * 3) break;
+      if (now - v.used < RECENT && this.bitmaps.size <= KEEP * 2) break;
       this.bitmaps.delete(oldest);
     }
     return canvas;

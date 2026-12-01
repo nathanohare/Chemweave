@@ -8,6 +8,7 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Cell, Sheet } from '../sheet/workbook';
+import { cellHoldsContent } from '../sheet/cell-holds';
 import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS } from '../sheet/refs';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
@@ -641,8 +642,8 @@ export class SheetFormatting {
   }
 }
 
-/** Whether a cell holds something of its own: an entry, a drawn structure or a compound card. */
-const holdsContent = (c: Cell): boolean => (c.input !== undefined && c.input !== '') || c.structure !== undefined || c.compound !== undefined;
+/** Whether a cell holds something of its own: an entry, a drawn structure, a link, a compound card or an array formula. */
+const holdsContent = (c: Cell): boolean => cellHoldsContent(c);
 
 /** Whether the cells of a range hold anything: an entry, a drawing, a merged block or another table. */
 export function holdsAnything(s: Sheet, r: Range, ownTable: number): boolean {

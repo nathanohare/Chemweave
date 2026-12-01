@@ -48,11 +48,31 @@ export interface RefMarks {
   centre: { x: number; y: number };
 }
 
-/** Is a six-membered ring (atom ids in order round it) drawn as benzene: all aromatic bonds, or single and double ones in turn? (Cyclohexane isn't, and HAMMETT turns it away.) */
+/**
+ * Is a six-carbon ring (atom ids in order round it) aromatic, as the chemistry engine HAMMETT asks
+ * reads it? Every ring carbon is neutral and has just one double bond (a Kekulé one, or two or more
+ * aromatic 1½ bonds) that stays in the ring system: none to a carbonyl oxygen or a vinyl group, no
+ * triple bond, so cyclohexane, a cyclohexadiene and a quinone are not, and a ring of a naphthalene
+ * is whichever way its double bonds are drawn.
+ */
 function isBenzeneRing(doc: Doc, ring: number[]): boolean {
-  const orders = ring.map((id, j) => doc.bondBetween(id, ring[(j + 1) % ring.length])?.order);
-  if (orders.every((o) => o === 1.5)) return true;
-  return orders.every((o, j) => (o === 1 || o === 2) && o !== orders[(j + 1) % orders.length]);
+  const inRing = new Set(ring);
+  for (const id of ring) {
+    const a = doc.atoms.get(id)!;
+    if (a.z !== 6 || a.charge) return false;
+    let doubles = 0, aromatic = 0;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (b.order === 3) return false;
+      if (b.order === 2) {
+        const other = b.a1 === id ? b.a2 : b.a1;
+        if (!inRing.has(other) && !ringsThroughBond(doc, bid).length) return false;
+        doubles++;
+      } else if (b.order === 1.5) aromatic++;
+    }
+    if (doubles + (aromatic >= 2 ? 1 : 0) !== 1) return false;
+  }
+  return true;
 }
 
 /**

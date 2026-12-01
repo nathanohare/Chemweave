@@ -4,10 +4,11 @@
 // formulas, pasting from Excel and everything else a sheet does work there too. Saved in Word and
 // PowerPoint files as their own charts, with the workbook embedded for their Edit Data.
 
-import { Workbook, type Sheet, type Cell } from './workbook';
+import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels } from './chart';
 import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet } from './refs';
 import { renameSheetInFormula } from './formula';
+import { cellHoldsContent } from './cell-holds';
 
 export interface ChartBox {
   chart: Chart;
@@ -255,9 +256,7 @@ export const CHART_PRESETS: ChartPreset[] = [
   },
 ];
 
-/** Does the cell itself hold anything a template typed over it would replace (text, a structure, a link, a compound card, an array formula)? */
-const holdsContent = (c: Cell | undefined): boolean =>
-  !!c && (!!c.input || !!c.structure || !!c.link || !!c.compound || !!c.array);
+const holdsContent = cellHoldsContent;
 
 /**
  * Where a ready-made chart's table of `rows` × `cols` cells goes in the sheet (Spreadsheet mode's

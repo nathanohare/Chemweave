@@ -26,4 +26,15 @@ describe('Pictures of structures in cells', () => {
     for (let pass = 0; pass < 3; pass++) for (const s of list) pics.bitmap(s, 1, true);
     expect(made.canvases).toBe(first);
   });
+
+  it('holds no more than twice the usual number of bitmaps, however many are on screen', () => {
+    const pics = new StructurePictures(() => style);
+    const list = Array.from({ length: 2000 }, (_, i) => ({ id: i + 10001, contents: {} }) as unknown as Structure);
+    for (const s of list) pics.bitmap(s, 1, true);
+    // (the first ones are gone: asking again makes them again)
+    const before = made.canvases;
+    pics.bitmap(list[0], 1, true);
+    expect(made.canvases).toBe(before + 1);
+    expect((pics as unknown as { bitmaps: Map<string, unknown> }).bitmaps.size).toBeLessThanOrEqual(800);
+  });
 });

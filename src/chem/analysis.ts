@@ -17,7 +17,8 @@ import { ALIASES, ELECTRON, type Adduct } from './hrms';
 export function formulaCounts(formula: string): Map<string, number> | null {
   const f = ALIASES[formula] ?? formula;
   const counts = new Map<string, number>();
-  const re = /([A-Z][a-z]?)(\d*)/g;
+  // an element, or one labeled with its mass number: [13C]
+  const re = /(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g;
   let pos = 0;
   for (let g; (g = re.exec(f)); ) {
     if (g.index !== pos || !g[0]) return null;
@@ -25,6 +26,18 @@ export function formulaCounts(formula: string): Map<string, number> | null {
     counts.set(g[1], (counts.get(g[1]) ?? 0) + (g[2] ? Number(g[2]) : 1));
   }
   return pos === f.length && f.length > 0 ? counts : null;
+}
+
+/**
+ * The isotopes of an element, or of a labeled one such as [13C] (the one isotope with that mass
+ * number, all of it). Undefined for an element not in the table or a mass number it has no isotope of.
+ */
+export function isotopesOf(el: string): [number, number][] | undefined {
+  const known = ISOTOPES[el];
+  if (known) return known;
+  const m = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(el);
+  const hit = m && ISOTOPES[m[2]]?.find(([mass]) => Math.round(mass) === Number(m[1]));
+  return hit ? [[hit[0], 100]] : undefined;
 }
 
 /** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is. */
@@ -233,7 +246,7 @@ function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] |
   for (const n of counts.values()) if (n > PATTERN_MOST_ATOMS) return null;
   let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0) };
   for (const [el, n] of counts) {
-    const iso = ISOTOPES[el];
+    const iso = isotopesOf(el);
     if (!iso) return null;
     if (n > 0) d = convolve(d, elementPeaks(iso, n));
   }

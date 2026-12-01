@@ -9,6 +9,7 @@ import { PivotTable, PivotSource, PivotReport, layoutPivot, sourceOf, pivotChart
 import type { Value } from './values';
 import type { Chart } from './chart';
 import { DEFAULT_COL_W } from './layout';
+import { cellHoldsContent } from './cell-holds';
 import { maxOf } from './values';
 
 /** The sheet and block a PivotTable's source names (a reference, a table's name or a defined name). */
@@ -85,8 +86,7 @@ export function placeProblem(s: Sheet, pt: PivotTable, R: Range): string | null 
 /** Do cells the report would fill (beyond its last report) have something in them? */
 export function wouldCover(s: Sheet, pt: PivotTable, R: Range): boolean {
   for (const k of s.keysIn(R)) {
-    const c = s.cells.get(k);
-    if (!c?.input && !c?.structure) continue;
+    if (!cellHoldsContent(s.cells.get(k))) continue;
     if (pt.last && inRange(pt.last, rowOf(k), colOf(k))) continue;
     return true;
   }
@@ -103,8 +103,9 @@ export function writePivot(s: Sheet, pt: PivotTable): PivotTable | string {
   if (typeof rep === 'string') return rep;
   const R = reportRange(pt, rep);
   if (pt.last) s.clear(pt.last, 'all');
-  // cells the person agreed to cover (outside the last report) go too, so none of their old contents shows through a blank report cell
-  s.clear(R, 'all');
+  // cells the person agreed to cover (outside the last report) lose their contents too, so none shows through a blank
+  // report cell; their formats and notes are not the report's to take (the person was asked about contents only)
+  s.clear(R, 'contents');
   // each cell's look: the styles that cover it, in order
   const looks = new Map<number, CellStyle>();
   for (const st of rep.styles) {
