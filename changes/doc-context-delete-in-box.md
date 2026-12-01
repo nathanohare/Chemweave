@@ -1,0 +1,1 @@
+Fixed: Document: Delete in the right-click menu, and Strikethrough, Small Caps, All Caps, Change Case and Clear Formatting, while you are typing in a table cell, text box, footnote or header, now work on the text there instead of changing text in the body, and leave you typing in it.

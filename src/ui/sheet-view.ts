@@ -27,7 +27,7 @@ import { Validation, passes, invalidCells } from '../sheet/validation';
 import { followLink, linkTip } from './links-ui';
 import { linkOfFormula } from '../links';
 import { typingPrefs } from '../text/typing';
-import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine } from '../sheet/sheet-objects';
+import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop } from '../sheet/sheet-objects';
 import { sheetPages, sheetSizes } from '../sheet/print-range';
 import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
@@ -1181,7 +1181,12 @@ export class SheetView {
     const lw = Math.max(0.5, (look.lineW * 4) / 3 * z);
     if (o.kind === 'picture') {
       const img = o.src ? this.objectImage(o.src) : null;
-      if (img) ctx.drawImage(img, 0, 0, w, h);
+      const c = pictureCrop(o);
+      if (img && c && img.naturalWidth && img.naturalHeight) {
+        // only the part the crop keeps, stretched over the box
+        const nw = img.naturalWidth, nh = img.naturalHeight;
+        ctx.drawImage(img, c.l * nw, c.t * nh, (1 - c.l - c.r) * nw, (1 - c.t - c.b) * nh, 0, 0, w, h);
+      } else if (img) ctx.drawImage(img, 0, 0, w, h);
       else { ctx.fillStyle = '#f0f1f4'; ctx.fillRect(0, 0, w, h); }
       if (look.line !== 'none') { ctx.strokeStyle = look.line; ctx.lineWidth = lw; ctx.strokeRect(0, 0, w, h); }
       return;

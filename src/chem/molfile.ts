@@ -79,6 +79,13 @@ export interface MolfileOptions {
   /** Write each attachment point's kind as its "*" atom's isotope (src/chem/attach-codes.ts), for Hammett's reference position. */
   attachKinds?: boolean;
   /**
+   * For telling structures apart by their SMILES: each generic atom (R1, R2, Ar, a label that
+   * can't be read) is written with an isotope numbering its label, so R1 and R2 give different
+   * SMILES ([1*], [2*]) rather than the same "*". The map is shared by every structure compared,
+   * so the same label gets the same number in each; new labels are added to it.
+   */
+  genericKeys?: Map<string, number>;
+  /**
    * For a file other programs open (Save As MOL, SDF, RXN, MRV, KET, CML): the structure as drawn,
    * not as the chemistry engine needs it. Labels that can't be read are kept as aliases; R1, R2 are
    * R# atoms with their numbers; an abbreviation's atoms are laid out at bond length away from the
@@ -568,7 +575,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       attach.set(id, atoms.length);
       const rad = a.radical === 'singlet' || carbene.has(id) ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0;
       const sym = dummyLabel ? generic : SYMBOLS[a.z] || generic;
-      if (sym === generic) genericAt.push([atoms.length, a.label ?? '']);
+      if (sym === generic) genericAt.push([atoms.length, (a.label ?? '').trim()]);
       const iso = opts.attachKinds && a.attach ? attachCode(a.attach, a.attachNum) : a.isotope;
       // an R group numbered as drawn (R1) is an R# atom with its number (BIOVIA CTfile: M  RGP, RGROUPS=)
       const rg = files && dummyLabel ? /^R(\d+)$/.exec(a.label!) : null;
@@ -634,7 +641,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const ang = (k * 2.4);
       const r = k === 0 ? 0 : 0.35 + 0.05 * k;
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
-      if (sym === generic) genericAt.push([atoms.length, `${a.label}/${k}`]);
+      // (named by the group it stands for, R1 of OR1 or R1, so the same group matches in any label)
+      if (sym === generic) genericAt.push([atoms.length, ga.generic ?? (g.atoms.length === 1 ? a.label!.trim() : `${a.label}/${k}`)]);
       atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0), iso: k === 0 && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}) });
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
@@ -709,6 +717,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   }
 
   hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
+  if (opts.genericKeys) {
+    const keys = opts.genericKeys;
+    for (const [i, label] of genericAt) {
+      const k = `${label}\u0000${atoms[i].iso}`;
+      if (!keys.has(k)) keys.set(k, keys.size + 1);
+      atoms[i] = { ...atoms[i], iso: keys.get(k)! };
+    }
+  }
   const head = [name.slice(0, 80), molProgramLine(), ''];
   // The chiral flag (BIOVIA CTfile: 1 = the wedges show the absolute configuration, 0 = only the
   // relative one; review F1-R02): 1 only where the drawing says so, by an Abs chiral flag beside the
