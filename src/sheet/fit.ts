@@ -25,6 +25,12 @@ export interface Fit {
   r2: number;
   /** How many points it was fitted to. */
   n: number;
+  /**
+   * Linear and polynomial: the fit as fitted, Σ d_k·((x − mid)/scale)^k, which keeps its precision
+   * where the powers of x in `coef` cancel (x near 45000, say); the curve and R² are worked out
+   * from it when it is there.
+   */
+  centred?: { mid: number; scale: number; d: number[] };
 }
 
 export const FIT_NAMES: Record<FitKind, string> = {
@@ -93,6 +99,10 @@ function leastSquaresQR(a: number[][], b: number[]): number[] | null {
  * (#385).
  */
 function polyFit(xs: number[], ys: number[], degree: number, intercept?: number): number[] | null {
+  return polyFitCentred(xs, ys, degree, intercept)?.coef ?? null;
+}
+
+function polyFitCentred(xs: number[], ys: number[], degree: number, intercept?: number): { coef: number[]; centred: NonNullable<Fit['centred']> } | null {
   const start = intercept === undefined ? 0 : 1;
   const terms = degree + 1 - start;
   // too few different x values for the terms (every x 0.1, say) has no fit: rounding would
@@ -101,7 +111,10 @@ function polyFit(xs: number[], ys: number[], degree: number, intercept?: number)
   if (intercept !== undefined) distinct.delete(0);
   if (distinct.size < terms) return null;
   const mid = intercept === undefined ? xs.reduce((t, x) => t + x, 0) / xs.length : 0;
-  const scale = Math.max(...xs.map((x) => Math.abs(x - mid))) || 1;
+  // (a loop, not Math.max(...xs): a spread of 130 000 points overflows the stack)
+  let scale = 0;
+  for (const x of xs) scale = Math.max(scale, Math.abs(x - mid));
+  if (!(scale > 0) || !Number.isFinite(scale)) scale = 1;
   const a = xs.map((x) => Array.from({ length: terms }, (_, j) => Math.pow((x - mid) / scale, j + start)));
   const d = leastSquaresQR(a, ys.map((y) => y - (intercept ?? 0)));
   if (!d) return null;
@@ -116,8 +129,20 @@ function polyFit(xs: number[], ys: number[], degree: number, intercept?: number)
     }
   }
   if (intercept !== undefined) c[0] = intercept;
-  return c;
+  if (!c.every(Number.isFinite)) return null;
+  const full = intercept === undefined ? d : [intercept, ...d];
+  return { coef: c, centred: { mid, scale, d: full } };
 }
+
+/** A linear or polynomial fit's value at x, from its centred form when it has one. */
+const centredAt = (f: Fit, x: number): number => {
+  if (!f.centred) return polyAt(f.coef, x);
+  const { mid, scale, d } = f.centred;
+  const t = (x - mid) / scale;
+  let s = 0;
+  for (let k = d.length - 1; k >= 0; k--) s = s * t + d[k];
+  return s;
+};
 
 const polyAt = (c: number[], x: number) => c.reduce((s, ci, i) => s + ci * Math.pow(x, i), 0);
 
@@ -150,11 +175,13 @@ export function fitPoints(kind: FitKind, xs: number[], ys: number[], intercept?:
   if (px.length < degree + 1 - (intercept !== undefined && (kind === 'linear' || kind.startsWith('poly')) ? 1 : 0) || px.length < 2) return null;
   switch (kind) {
     case 'linear': case 'poly2': case 'poly3': {
-      const c = polyFit(px, py, degree, intercept);
-      if (!c) return null;
+      const got = polyFitCentred(px, py, degree, intercept);
+      if (!got) return null;
+      const f: Fit = { kind, coef: got.coef, centred: got.centred, r2: 0, n: px.length };
       // only a line through the origin (intercept 0) takes R² about zero, as LINEST does with no
       // constant; any other fixed intercept takes it about the mean of y
-      return { kind, coef: c, r2: rSquared(py, px.map((x) => polyAt(c, x)), intercept === 0), n: px.length };
+      f.r2 = rSquared(py, px.map((x) => centredAt(f, x)), intercept === 0);
+      return f;
     }
     case 'exp': {
       const ly = py.map(Math.log);
@@ -224,7 +251,7 @@ export function fitAt(f: Fit, x: number): number {
     case 'arrhenius': return t > 0 ? f.coef[0] * Math.exp(-f.coef[1] / (R_GAS * t)) : NaN;
     case 'eyring': return t > 0 ? ((KB * t) / H_PLANCK) * Math.exp(f.coef[1] / R_GAS) * Math.exp(-f.coef[0] / (R_GAS * t)) : NaN;
     case 'hammett': return f.coef[0] + f.coef[1] * x;
-    case 'linear': case 'poly2': case 'poly3': return polyAt(f.coef, x);
+    case 'linear': case 'poly2': case 'poly3': return centredAt(f, x);
     case 'exp': return f.coef[0] * Math.exp(f.coef[1] * x);
     case 'log': return x > 0 ? f.coef[0] * Math.log(x) + f.coef[1] : NaN;
     case 'power': return x > 0 ? f.coef[0] * Math.pow(x, f.coef[1]) : NaN;

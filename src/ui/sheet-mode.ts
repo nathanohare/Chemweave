@@ -2329,7 +2329,7 @@ export class SheetMode {
       }
     }
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
-      const rows = parseDelimited(got.text, got.text.includes('\t') ? '\t' : 'auto');
+      const rows = parseDelimited(got.text, 'auto');
       const width = maxOf(rows.map((x) => x.length));
       block = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null };
     }
@@ -2386,8 +2386,9 @@ export class SheetMode {
     const cutClip = fromClip && this.clip!.cut ? this.clip! : null;
     const cut = cutClip && cutClip.sheet.wb === wb && wb.sheets.includes(cutClip.sheet) ? cutClip : null;
     const b = block;
-    // cut cells that would run off the sheet aren't moved (as in Excel), so none are lost (#372)
-    if (cut && !moveFits(cut.range, { row: top, col: left })) {
+    // cut cells that would run off the sheet aren't moved (as in Excel), so none are lost (#372);
+    // from another workbook too, where they would be emptied there after the paste
+    if (cutClip && !moveFits(cutClip.range, { row: top, col: left })) {
       this.host.flash('The cut cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
       return;
     }

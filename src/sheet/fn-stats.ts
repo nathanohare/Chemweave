@@ -50,14 +50,15 @@ function tTest(a: Arg, b: Arg, tails: number, type: number): Value {
   let t: number, df: number;
   if (type === 1) {
     // (cell for cell over each range's full size, so ranges cut to different widths still pair up, #382)
-    const both = pairedValues(asBlock(a), asBlock(b));
-    if (!both) return ERR.na('Paired data must have the same number of values');
     const d: number[] = [];
-    for (const [x, y] of both) {
-      if (isError(x)) return x;
-      if (isError(y)) return y;
+    let bad: CellError | null = null;
+    const same = pairedValues(asBlock(a), asBlock(b), (x, y) => {
+      if (isError(x) || isError(y)) { bad = (isError(x) ? x : y) as CellError; return false; }
       if (typeof x === 'number' && typeof y === 'number') d.push(x - y);
-    }
+      return true;
+    });
+    if (!same) return ERR.na('Paired data must have the same number of values');
+    if (bad) return bad;
     const n = d.length;
     if (n < 2) return ERR.div0('Needs at least two pairs');
     const sd = Math.sqrt(devSq(d) / (n - 1));

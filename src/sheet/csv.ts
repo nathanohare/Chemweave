@@ -52,8 +52,9 @@ export function parseDelimited(text: string, sep: ',' | '\t' | ';' | 'auto' = 'a
  * found the same number of times on every line wins, tab first: so a comma file with one tab in a
  * notes field stays a comma file (#381). Semicolon wins over a steady comma count when the commas
  * all sit between digits, as in a European file whose numbers use decimal commas (1,5;2,5), where
- * commas can outnumber the semicolons. When none is steady, the one on the most lines (then the
- * most often) wins.
+ * commas can outnumber the semicolons, and when it splits each line into more fields. A tab on
+ * every line (rows that end early may have fewer) wins too. When none is steady, the one on the
+ * most lines (then the most often) wins.
  */
 export function detectSeparator(text: string): ',' | '\t' | ';' {
   const head = text.slice(0, 20000);
@@ -79,15 +80,22 @@ export function detectSeparator(text: string): ',' | '\t' | ';' {
         if (!digit(head[i - 1]) || !digit(head[i + 1])) decimal = false;
         continue;
       }
-      atStart = false;
+      // (a quote after any of the separators may open a field: "Doe, Jane" in a semicolon file
+      // holds a comma that isn't one)
+      atStart = ch === '\t' || ch === ';' || ch === ',';
     }
     if (whole) endLine();
     const steady = lines.length > 0 && lines[0] > 0 && lines.every((n) => n === lines[0]);
-    return { steady, total, onLines: lines.filter((n) => n > 0).length, decimal: decimal && total > 0 };
+    const onLines = lines.filter((n) => n > 0).length;
+    return { steady, total, onLines, everyLine: lines.length > 0 && onLines === lines.length, perLine: lines[0] ?? 0, fewest: lines.length ? Math.min(...lines.slice(0, 1000)) : 0, decimal: decimal && total > 0 };
   };
   const tab = scan('\t'), semi = scan(';'), comma = scan(',');
   if (tab.steady) return '\t';
-  if (semi.steady && (!comma.steady || comma.decimal)) return ';';
+  // a tab file whose rows end early still has a tab on every line, at least as many as any steady comma or semicolon count
+  const steadyMost = Math.max(semi.steady ? semi.perLine : 0, comma.steady ? comma.perLine : 0);
+  if (tab.everyLine && tab.fewest >= steadyMost) return '\t';
+  // both steady: the one with more fields per line (a name "Smith, J" before three semicolons)
+  if (semi.steady && (!comma.steady || comma.decimal || semi.perLine > comma.perLine)) return ';';
   if (comma.steady) return ',';
   const best = ([['\t', tab], [';', semi], [',', comma]] as const).reduce((a, b) =>
     (b[1].onLines > a[1].onLines || (b[1].onLines === a[1].onLines && b[1].total > a[1].total) ? b : a));

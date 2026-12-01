@@ -22,15 +22,15 @@ function nums(args: Arg[], ...idx: number[]): number[] | CellError {
 /** Matching pairs of numbers from two blocks the same size, skipping pairs where either isn't a number. */
 function pairs(a: Arg, b: Arg): { xs: number[]; ys: number[] } | CellError {
   // (by each range's full size, not the part of it in use, #382)
-  const both = pairedValues(a, b);
-  if (!both) return ERR.na('The two ranges are different sizes');
   const out = { xs: [] as number[], ys: [] as number[] };
-  for (const [x, y] of both) {
-    if (isError(x)) return x;
-    if (isError(y)) return y;
+  let bad: CellError | null = null;
+  const same = pairedValues(a, b, (x, y) => {
+    if (isError(x) || isError(y)) { bad = (isError(x) ? x : y) as CellError; return false; }
     if (typeof x === 'number' && typeof y === 'number') { out.xs.push(x); out.ys.push(y); }
-  }
-  return out;
+    return true;
+  });
+  if (!same) return ERR.na('The two ranges are different sizes');
+  return bad ?? out;
 }
 
 const dfs = (n: number[]): [number, number] | CellError => {

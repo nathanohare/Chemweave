@@ -15,7 +15,7 @@ import type { Query, QTable } from '../src/sheet/query';
 import { detectSeparator, parseDelimited } from '../src/sheet/csv';
 import { fitPoints } from '../src/sheet/fit';
 import { addSubtotals } from '../src/sheet/outline';
-import { MAX_COLS } from '../src/sheet/refs';
+import { MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
 import { documentSaveNote } from '../src/io/doc-sniff';
 
 const A = (s: string) => {
@@ -46,6 +46,11 @@ describe('Scientific format (#376)', () => {
     expect(formatValue(-4.2e-13, '0.0E+0').text).toBe('-4.2E-13');
     expect(formatValue(1.6e-19, '0.00E+00').text).toBe('1.60E-19');
   });
+
+  it('shows the smallest denormal number as a number', () => {
+    // 5E−324 is the smallest positive double (IEEE 754 binary64)
+    expect(formatValue(-5e-324, '0.00E+00').text).toBe('-4.94E-324');
+  });
 });
 
 describe('Paste Special with an operation (#378)', () => {
@@ -58,6 +63,16 @@ describe('Paste Special with an operation (#378)', () => {
     wb.edit('Paste', () => pasteSpecial(wb.sheet, { row: 0, col: 1 }, block, { what: 'all', op: 'add' }));
     expect(wb.sheet.cell(0, 1)?.input).toBe('7');
     expect(wb.sheet.value(0, 1)).toBe(7);
+  });
+
+  it('leaves a structure pasted onto as it was', () => {
+    const d = new Doc();
+    d.edit('draw', () => { const a = d.addAtom(0, 0), b = d.addAtom(14.4, 0); d.addBond(a.id, b.id); });
+    const wb = book({ A1: '7' });
+    wb.edit('draw', () => wb.sheet.setStructure(0, 1, d.contents()));
+    const block = wb.sheet.copy(R('A1'));
+    wb.edit('Paste', () => pasteSpecial(wb.sheet, { row: 0, col: 1 }, block, { what: 'values', op: 'add' }));
+    expect(wb.sheet.cell(0, 1)?.structure).toBeTruthy();
   });
 });
 
@@ -100,6 +115,15 @@ describe('CSV separator detection (#381)', () => {
   it('keeps a last line of just "" as a row', () => {
     expect(parseDelimited('a\n""', ',')).toEqual([['a'], ['']]);
   });
+
+  it('reads a semicolon file whose quoted fields hold commas as semicolons', () => {
+    expect(detectSeparator('1;"Doe, Jane"\n2;"Roe, Rich"\n3;"Poe, Ann"\n')).toBe(';');
+    expect(detectSeparator('Smith, J;12;34;56\nDoe, A;7;8;9\n')).toBe(';');
+  });
+
+  it('reads a tab file whose rows end early as tabs', () => {
+    expect(detectSeparator('Smith, John\t5\t\nDoe, Jane\t7\n')).toBe('\t');
+  });
 });
 
 describe('Functions over ranges cut to the cells in use (#382)', () => {
@@ -108,12 +132,35 @@ describe('Functions over ranges cut to the cells in use (#382)', () => {
   });
 
   it('SUMIF on an empty condition column adds the numbers beside it', () => {
-    // C (the condition column) is past the last column in use, B holds the numbers
+    // D (the condition column) is past the last column in use, B holds the numbers
     expect(calc({ A1: 'x', B1: '1', B2: '2', B3: '4' }, '=SUMIF(D1:D3,"",B1:B3)', 'C5')).toBe(7);
   });
 
   it('TEXTJOIN keeps the empty cells past the last row in use when told to', () => {
     expect(calc({ A1: 'a', A2: 'b' }, '=TEXTJOIN("-",FALSE,A1:A4)', 'B1')).toBe('a-b--');
+  });
+
+  it('TEXTJOIN keeps the empty cells of a row as wide as the sheet', () => {
+    // A1:XFD1 is 16,384 cells: 16,383 separators around one "a"
+    expect(calc({ A1: 'a' }, '=LEN(TEXTJOIN(",",FALSE,A1:XFD1))', 'A2')).toBe(16384);
+  });
+
+  it('SUMPRODUCT matches whole columns on sheets in use to different rows', () => {
+    const wb = book({ A1: '1', A2: '2', A3: '3' });
+    wb.edit('Add', () => wb.addSheet('Sheet2'));
+    const s2 = wb.sheets[1];
+    wb.edit('Type', () => { s2.setInput(0, 1, '4'); s2.setInput(1, 1, '5'); s2.setInput(0, 3, '=SUMPRODUCT(Sheet1!A:A,B:B)'); });
+    // 1·4 + 2·5 + 3·0 = 14
+    expect(s2.value(0, 3)).toBe(14);
+  });
+
+  it('CORREL over wide ranges with two columns in use is quick', () => {
+    const cells: Record<string, string> = {};
+    for (let r = 1; r <= 2000; r++) { cells[`A${r}`] = String(r); cells[`B${r}`] = String(2 * r + (r % 3)); }
+    const t0 = performance.now();
+    const got = calc(cells, '=CORREL(A1:XFD2000,A1:XFD2000)', 'A2001');
+    expect(got as number).toBeCloseTo(1, 12);
+    expect(performance.now() - t0).toBeLessThan(3000);
   });
 
   it('SLOPE pairs a range with one on a sheet in use to fewer rows', () => {
@@ -151,6 +198,20 @@ describe('Polynomial trendlines on large x (#385)', () => {
     const at = (x: number) => fit.coef.reduce((s, c, i) => s + c * x ** i, 0);
     for (const x of xs) expect(at(x)).toBeCloseTo(f(x), 3);
   });
+
+  it('gives R² 1 for a quadratic exactly on x near a million', () => {
+    // y = 1 + 2·u + 3·u² with u = x − 1e6, points on it
+    const xs = Array.from({ length: 20 }, (_, i) => 1e6 + i);
+    const ys = xs.map((x) => { const u = x - 1e6; return 1 + 2 * u + 3 * u * u; });
+    const fit = fitPoints('poly2', xs, ys)!;
+    expect(fit.r2).toBeCloseTo(1, 9);
+  });
+
+  it('fits a straight line to 200,000 points', () => {
+    const xs = Array.from({ length: 200000 }, (_, i) => i);
+    const fit = fitPoints('linear', xs, xs.map((x) => 2 * x + 1))!;
+    expect(fit.coef[1]).toBeCloseTo(2, 9);
+  });
 });
 
 describe('Subtotal ▸ Replace current subtotals (#371)', () => {
@@ -176,11 +237,18 @@ describe('Cut and Paste near the edge of the sheet (#372)', () => {
     expect(wb.sheet.value(0, 1)).toBe('also kept');
     expect(wb.sheet.cell(0, MAX_COLS - 1)).toBeUndefined();
   });
+
+  it('refuses a move onto another sheet that would run off it', () => {
+    const wb = book({ A1: 'kept', A2: 'also kept' });
+    wb.edit('Add', () => wb.addSheet('Sheet2'));
+    wb.edit('Move', () => wb.sheets[0].moveTo(R('A1:A2'), wb.sheets[1], { row: MAX_ROWS - 1, col: 0 }));
+    expect(wb.sheets[0].value(1, 0)).toBe('also kept');
+  });
 });
 
 describe('Saving a document as RTF or OpenDocument (#369)', () => {
   it('says the structures are kept only as pictures', () => {
-    expect(documentSaveNote('Report.rtf')).toMatch(/structures are kept as pictures/);
-    expect(documentSaveNote('Report.odt')).toMatch(/structures are kept as pictures/);
+    expect(documentSaveNote('Report.rtf')).toMatch(/any structures are kept as pictures/);
+    expect(documentSaveNote('Report.odt')).toMatch(/any structures are kept as pictures/);
   });
 });

@@ -495,7 +495,7 @@ class ChartPane {
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
-    const rows = parseDelimited(text, text.includes('\t') ? '\t' : 'auto');
+    const rows = parseDelimited(text, 'auto');
     if (!rows.length) return;
     const width = Math.max(...rows.map((x) => x.length));
     const block: CellBlock = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null };

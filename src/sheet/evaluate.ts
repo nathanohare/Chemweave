@@ -276,15 +276,15 @@ const is = (test: (v: Value) => boolean): Fn => (args) => test(scalar(args[0]));
 /** Pairs of numbers from two blocks the same size (known y's, known x's), skipping pairs where either isn't a number, as Excel does. */
 function pairs(ya: Arg, xa: Arg): { xs: number[]; ys: number[] } | CellError {
   // (by each range's full size, not the part of it in use, #382)
-  const both = pairedValues(ya, xa);
-  if (!both) return ERR.na('The two ranges are different sizes');
   const out = { xs: [] as number[], ys: [] as number[] };
-  for (const [y, x] of both) {
-    if (isError(y)) return y;
-    if (isError(x)) return x;
+  let bad: CellError | null = null;
+  const same = pairedValues(ya, xa, (y, x) => {
+    if (isError(y) || isError(x)) { bad = (isError(y) ? y : x) as CellError; return false; }
     if (typeof y === 'number' && typeof x === 'number') { out.ys.push(y); out.xs.push(x); }
-  }
-  return out;
+    return true;
+  });
+  if (!same) return ERR.na('The two ranges are different sizes');
+  return bad ?? out;
 }
 
 /** Straight-line statistics of known y's against known x's (SLOPE, INTERCEPT, RSQ, CORREL, STEYX, FORECAST). */

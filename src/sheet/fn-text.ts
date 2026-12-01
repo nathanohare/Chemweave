@@ -1,13 +1,18 @@
 // Text functions as Excel has them: LEFT, RIGHT, MID, FIND, SEARCH, SUBSTITUTE, REPLACE, TEXT,
 // VALUE, CONCAT, TEXTJOIN and TEXTSPLIT.
 
-import { Arg, FnDef, MAX_ARRAY, array, flat, isBlock, numArg, omitted, optBool, optNumber, rowsOf, scalar, textArg } from './args';
+import { Arg, Block, FnDef, MAX_ARRAY, array, at, flat, isBlock, numArg, omitted, optBool, optNumber, scalar, textArg } from './args';
 import { wildcardRegex } from './fn-criteria';
 import { formatValue } from './numfmt';
 import { CellError, ERR, Value, isError, maxOf, toNumber, toText } from './values';
 
 /** Excel's longest text in a cell. */
 const MAX_TEXT = 32767;
+
+/** Every cell of a block over its full size, row by row (empty past the cells it holds). */
+function* allCells(b: Block): Generator<Value> {
+  for (let i = 0; i < b.h; i++) for (let j = 0; j < b.w; j++) yield at(b, i, j);
+}
 
 const cut = (args: Arg[], from: 'left' | 'right'): Value => {
   const s = textArg(args, 0);
@@ -188,7 +193,7 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
         if (full > MAX_TEXT) return ERR.value('The text is longer than a cell can hold');
       }
       const parts: string[] = [];
-      for (const a of args.slice(2)) for (const v of every && isBlock(a) ? rowsOf(a).flat() : flat(a)) {
+      for (const a of args.slice(2)) for (const v of every && isBlock(a) ? allCells(a) : flat(a)) {
         const t = toText(v);
         if (isError(t)) return t;
         if (skip && t === '') continue;
