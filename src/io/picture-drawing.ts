@@ -8,7 +8,7 @@
 // The drawing is our own CDXML, the same text File ▸ Save writes, so a picture opened again keeps
 // what a saved .cdxml keeps.
 
-import { startsAsCdxml } from './cdxml-sniff';
+import { doctypeEnd, startsAsCdxml } from './cdxml-sniff';
 import { zlibSync } from 'fflate';
 import { MOST_UNPACKED, inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
@@ -351,7 +351,7 @@ export function isPictureFile(b: Uint8Array, ext = ''): boolean {
   let pos = 0;
   for (;;) {
     while (pos < t.length && /\s/.test(t[pos])) pos++;
-    const end = t.startsWith('<?', pos) ? t.indexOf('?>', pos) + 2 : t.startsWith('<!--', pos) ? t.indexOf('-->', pos) + 3 : t.startsWith('<!DOCTYPE', pos) ? t.indexOf('>', pos) + 1 : -1;
+    const end = t.startsWith('<?', pos) ? t.indexOf('?>', pos) + 2 : t.startsWith('<!--', pos) ? t.indexOf('-->', pos) + 3 : t.startsWith('<!DOCTYPE', pos) ? doctypeEnd(t, pos) : -1;
     if (end <= pos) break;
     pos = end;
   }

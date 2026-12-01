@@ -10,7 +10,9 @@ import { readCdxml, hoistOwnTags, GROUP_TAG, remark } from '../src/io/cdxml';
 import { NICKNAMES, removeNickname } from '../src/chem/labels';
 import { macPrintInfo, paperOf } from '../src/io/cdxml-print';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { svgWithDrawing, drawingInSvg, drawingInPdf } from '../src/io/picture-drawing';
+import { svgWithDrawing, drawingInSvg, drawingInPdf, isPictureFile } from '../src/io/picture-drawing';
+import { drawingStructures } from '../src/si/si-import-structures';
+import { readFile } from '../src/si/ms-read';
 import { readWebClipboard, forgetCopy, looksLikeCdxml } from '../src/io/clipboard';
 import { Doc } from '../src/model';
 import { fillRings } from '../src/chem/ring-fill';
@@ -220,5 +222,28 @@ describe('outside reviews of the fixes: which PDF attachments are tried', () => 
     const drawing = cdxml('<t id="2"><s>real</s></t>');
     const pdf = `%PDF-1.7\n${spec(4, 5)}${obj(5, drawing)}${obj(6, 'a note\n5 0 obj\n<< /Length 3 >>\nstream\nnot\nendstream')}trailer\n<< >>\n%%EOF\n`;
     expect(drawingInPdf(new TextEncoder().encode(pdf))).toBe(drawing);
+  });
+});
+
+describe('outside reviews of the fixes: a DOCTYPE before the drawing', () => {
+  it('is skipped quickly however many there are', () => {
+    const t0 = performance.now();
+    expect(looksLikeCdxml('<!DOCTYPE>'.repeat(200_000) + '<x/>')).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+  it('is skipped whole with a ] in an entity value or a comment, or a [ in its system name', () => {
+    expect(looksLikeCdxml('<!DOCTYPE CDXML [ <!ENTITY x "a]b"> ]><CDXML/>')).toBe(true);
+    expect(looksLikeCdxml('<!DOCTYPE CDXML [ <!-- ] > --> <!ELEMENT CDXML ANY> ]><CDXML/>')).toBe(true);
+    expect(looksLikeCdxml('<!DOCTYPE CDXML SYSTEM "cdxml[1].dtd"><CDXML/>')).toBe(true);
+  });
+  const subset = '<?xml version="1.0" encoding="UTF-8" ?><!DOCTYPE CDXML [ <!ELEMENT CDXML ANY> ]>';
+  it('is skipped whole when an SI project reads a drawing\'s structures, and when a manuscript check reads a drawing', async () => {
+    const d = `${subset}<CDXML><page id="1"><fragment id="2"><n id="3" p="10 10"/><n id="4" p="24 10"/><b id="5" B="3" E="4"/></fragment></page></CDXML>`;
+    expect(drawingStructures(d, { molfileOf: () => 'mol' }).length).toBe(1);
+    const src = await readFile('scheme.cdxml', new TextEncoder().encode(d), {});
+    expect(src.error).toBeFalsy();
+  });
+  it('is skipped whole when telling an SVG file', () => {
+    expect(isPictureFile(new TextEncoder().encode('<!DOCTYPE svg [ <!ENTITY a "b"> ]><svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(true);
   });
 });
