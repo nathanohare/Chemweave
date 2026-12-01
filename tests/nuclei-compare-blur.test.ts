@@ -20,7 +20,7 @@ import { shapePolygons } from '../src/render/fills';
 
 describe('the type guessed for a spectrum file', () => {
   // (file names are made up; the nuclei are those NMR is run on, IUPAC 2001 NMR nomenclature
-  // recommendations, Harris et al., Pure Appl. Chem. 73, 1795: 29Si, 15N, 2H, 77Se, 119Sn, 195Pt, 7Li, 17O, 27Al;
+  // recommendations (NMR nomenclature: nuclear spin properties and conventions, Pure Appl. Chem. 73, 1795, 2001): 29Si, 15N, 2H, 77Se, 119Sn, 195Pt, 7Li, 17O, 27Al;
   // the compound names are textbook heterocycles and a fluorotelomer alcohol, indicated hydrogen as in the IUPAC 2013 recommendations, Favre and Powell, Nomenclature of Organic Chemistry)
   it('a nucleus with its decoupled one in braces is that nucleus, not 1H', () => {
     expect(guessSpectrum('3a_29Si{1H}.pdf')).toBe('Other NMR');
