@@ -41,7 +41,7 @@ describe('numbered repeat groups drawn out', () => {
     expect(x.left).toEqual([]);
     expect(x.copies.size).toBe(4);
     expect(smilesOf(x.doc, x.ids)).toBe('CCCCCCCC');
-    // the drawing is not changed
+    // the drawing is not changed: still n-butane (PubChem CID 7843, SMILES CCCC)
     expect(doc.atoms.size).toBe(4);
     expect(smilesOf(doc, doc.atoms.keys())).toBe('CCCC');
   });
