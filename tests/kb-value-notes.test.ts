@@ -6,7 +6,7 @@
 // 1 kg/m³ = 0.001 g/mL, 1 kg/L = 1 g/mL (NIST SP 811, Appendix B.8).
 
 import { describe, expect, it } from 'vitest';
-import { PHYSICAL_CONSTANTS, boilingAtOneAtm, constantsRow, densityCell, tempCell, type CompoundRecord } from '../src/kb/compounds';
+import { ESTIMATE_NOTE, PHYSICAL_CONSTANTS, boilingAtOneAtm, constantsRow, densityCell, tempCell, type CompoundRecord } from '../src/kb/compounds';
 import { findRows, sortRows, tableTsv } from '../src/kb/tables';
 
 describe('temperatures', () => {
@@ -47,11 +47,21 @@ describe('temperatures', () => {
     expect(c.estimate).toBe(true);
     expect(c.note).toMatch(/^Measured: 120 °C at 10 mm Hg\. Shown: estimated at 1 atm/);
     expect(tempCell('112.5-113.5 @ 8 mm Hg', 'bp')?.value).toBe('278–280');
+    // the caveat is never cut, however long the measurement
+    const long = tempCell(`120 °C at 10 mm Hg; ${'x'.repeat(400)}`, 'bp')!;
+    expect(long.note!.endsWith(ESTIMATE_NOTE)).toBe(true);
+    // below 1 mmHg, or for a compound that decomposes: no number, only the measurement
+    expect(tempCell('122-133 °C at 0.001 mm Hg', 'bp')).toEqual({ value: null, note: '122-133 °C at 0.001 mm Hg' });
+    expect(tempCell('150 °C at 10 mm Hg (decomposes)', 'bp')?.value).toBeNull();
     // 760 mmHg, or no pressure: measured, not estimated
     expect(tempCell('80 °C at 760 mm Hg', 'bp')?.estimate).toBeUndefined();
     // the boiling point, not a temperature that is a condition of another property
     expect(tempCell('Boiling point: 87 °C @ 0.67 kPa; Specific gravity: 1.028 @ 25 °C', 'bp')?.estimate).toBe(true);
     expect(tempCell('Specific gravity: 0.857 at 15.5 °C/15.5 °C; BP: 175-176 °C', 'bp')?.value).toBe('175–176');
+    // a value over another in a different unit or a pressure is not a condition
+    expect(tempCell('205 °C/101 kPa', 'bp')?.value).toBe(205);
+    expect(tempCell('Flash Point: 107.78 °C /226 °F (closed cup)', 'flash')?.value).toBe(107.78);
+    expect(tempCell('Melting point: -73 °C /5-Decene (E)/')?.value).toBe(-73);
   });
 
   it('reads thousands commas, a tolerance and a minus sign written apart', () => {
@@ -137,6 +147,10 @@ describe('densities', () => {
     expect(densityCell('1.54X10+3 g/cu cm')?.value).toBeNull();
     expect(densityCell('12,816 at 20/4 °C')?.value).toBeNull();
     expect(densityCell('3 .203')?.value).toBeNull();
+    expect(densityCell('The addition to the 5,6-double bond')?.value).toBeNull();
+    expect(densityCell('1.75 deg 25 °C/4 °C 9 (anhydride)')?.value).toBe(1.75);
+    expect(densityCell('Boiling range 72-88 °C; Density 1.232 g/mL at 20 °C')?.value).toBe(1.232);
+    expect(densityCell('Relative density (water=1): 1.7')?.value).toBe(1.7);
   });
 
   it('reads g/cm³ and kg/m³ written with a superscript, and a room temperature without "at"', () => {

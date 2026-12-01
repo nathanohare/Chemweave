@@ -67,7 +67,7 @@ const DENSITY = /((?:[-−] ?)?\d+(?:\.\d+)?)(?:\s*(?:to|TO|–|—|-)\s*((?:[-�
 /** A pressure right after a number: "260 mm Hg" is not a temperature. */
 const PRESSURE_AFTER = /^\s*(?:mm|torr|kpa|pa\b|atm|bar|psi)/i;
 /** The pressure a boiling point was measured at, right after it ("at 10 mm Hg", "@760 [mm Hg]", "AT 1 ATM"). */
-const PRESSURE = /^\s*(?:at|@)\s*(\d+(?:\.\d+)?)(?:\s*-\s*\d+(?:\.\d+)?)?\s*\[?\s*(mm\s*hg|mmhg|mm|torr|kpa|pa\b|atm|bar)\]?/i;
+const PRESSURE = /^\s*(?:at|@|\/)\s*(\d+(?:\.\d+)?)(?:\s*-\s*\d+(?:\.\d+)?)?\s*\[?\s*(mm\s*hg|mmhg|mm|torr|kpa|pa\b|atm|bar)\]?/i;
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
 const TOLERANCE = /\s*(?:±|\+\s*\/\s*[-−]|\+\s*or\s*[-−])\s*\d+(?:\.\d+)?/gi;
 /** Any temperature, for telling whether another one in the text is the same value in another unit. */
@@ -89,6 +89,8 @@ const nearNormal = (mmHg: number): boolean => mmHg >= 700 && mmHg <= 800;
  * for most liquids (P. W. Atkins and J. de Paula, Physical Chemistry, 9th ed., §4.3), so ΔS/R ≈ 10.6.
  */
 const TROUTON = 88 / 8.314;
+/** What an estimated boiling point's note says about it (after the measurement, never cut). */
+export const ESTIMATE_NOTE = 'estimated at 1 atm (760 mmHg) with the Clausius–Clapeyron equation and Trouton\'s rule, the assumption a boiling point nomograph is drawn on. It is usually too high, by about 20 °C from 10 mmHg and more from lower pressures or for compounds that hydrogen-bond.';
 
 /**
  * The boiling point at 760 mmHg (°C) estimated from one measured at `mmHg`: the Clausius–Clapeyron
@@ -165,10 +167,14 @@ function saysMore(t: string, start: number, end: number, o: { density?: boolean;
   return /[A-Za-z0-9]/.test(rest);
 }
 
-/** A temperature that is a condition, not the value: "at 25 °C", "@ 20 °C", or the "15.5 °C" of "15.5 °C/15.5 °C". */
-const isCondition = (t: string, at: number, end: number): boolean =>
+/**
+ * A temperature that is a condition, not the value: "at 25 °C", "@ 20 °C", or the "15.5 °C" of a
+ * specific gravity's "15.5 °C/15.5 °C" (a temperature over another in the same unit; "107.78 °C /226 °F"
+ * is one value in two units, and "205 °C/101 kPa" a boiling point and its pressure).
+ */
+const isCondition = (t: string, at: number, end: number, unit: string): boolean =>
   /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !/(?:decomposes|sublimes|melts|boils|explodes|ignites|volatilizes)\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 18), at))
-  || /^\s*\/\s*\d/.test(t.slice(end));
+  || unit === 'C' && /^\s*\/\s*-?\d+(?:\.\d+)?\s*°\s*C/.test(t.slice(end));
 
 /**
  * A melting point, boiling point or flash point (`kind`) in °C ("25 °F (NTP, 1992)" gives −3.9 with
@@ -195,8 +201,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (!unit && hits.length) continue;
     // a bare number counts only when the text starts with it ("173.5", "112.5-113.5 @ 8 mm Hg")
     if (!unit && !/^(?:[<>~≈≤≥=/]\s*)*$/.test(p.slice(0, at).replace(/^(?:mp|bp|fp|melting point|boiling point|flash point)\s*[:=]?\s*/i, ''))) continue;
-    if (!unit && !/^\s*(?:$|[;,(]|@|at\b)/i.test(p.slice(end))) continue;
-    if (isCondition(p, at, end)) continue;
+    if (!unit && (!/^\s*(?:$|[;,(]|@|at\b)/i.test(p.slice(end)) || /^,\d/.test(p.slice(end)))) continue;
+    if (isCondition(p, at, end, unit)) continue;
     // a boiling point's pressure is part of the value read ("at 760 mm Hg" needs no note)
     const pr = boiling ? pressureAfter(p.slice(end)) : null;
     const normal = pr !== null && Math.abs(pr.mmHg - 760) < 1;
@@ -221,11 +227,14 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   let range = b !== null && b > a ? b : null;
   // a boiling point measured only at a lower pressure: worked out at 1 atm, the measurement in the note
   if (boiling && h.mmHg !== null && !nearNormal(h.mmHg) && h.mmHg > 0) {
+    // below 1 mmHg the extrapolation runs hundreds of degrees, and a compound that decomposes never
+    // boils at 1 atm: no number then, only the measurement behind the "i"
+    if (h.mmHg < 1 || /decompos|explodes/i.test(t)) return { value: null, note: noteText(t) };
     const est = (c: number) => Math.round(boilingAtOneAtm(c, h.mmHg!));
     a = est(a);
     if (range !== null) range = est(range);
     const v = shown(q, a, range);
-    return { value: v, estimate: true, note: noteText(`Measured: ${t}. Shown: estimated at 1 atm (760 mmHg) with the Clausius–Clapeyron equation and Trouton's rule, as a boiling point nomograph does; often off by 10 to 20 °C, more for polar compounds or from very low pressures.`) };
+    return { value: v, estimate: true, note: `Measured: ${noteText(t)}. Shown: ${ESTIMATE_NOTE}` };
   }
   const value = shown(q, a, range);
   // a value worked out from °F or K, or a source that says more: its own text behind the "i"
@@ -250,12 +259,15 @@ export function densityCell(text: string | undefined): ValueNote | null {
     const after = t.slice(at + m[1].length);
     // a number that is part of a name ("4-Aminophenol"), of another quantity (kJ/mol, ml/g, %, ×10³), or a temperature
     if (/^-?[A-Za-z]/.test(after) && !m[3]) continue;
-    if (/^\s*(?:°|deg|mm|kpa|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || /^,\d{3}/.test(after)) continue;
+    if (/^\s*(?:-\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || /^,\d{3}/.test(after)) continue;
     const start = Math.max(t.lastIndexOf(';', at), t.lastIndexOf('.', at - 2) > 0 && /\.\s[A-Z]/.test(t.slice(t.lastIndexOf('.', at - 2), t.lastIndexOf('.', at - 2) + 3)) ? t.lastIndexOf('.', at - 2) : -1) + 1;
     const segEnd = t.indexOf(';', end) < 0 ? t.length : t.indexOf(';', end);
     const before = t.slice(Math.max(start, at - 60), at).toLowerCase(), seg = t.slice(start, segEnd).toLowerCase();
     // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a critical density, or a gas's or vapor's density: not this value
     if (/(?:water|air)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
+    // a number with no unit counts only at the start of a part, after a density's label, a colon or
+    // an equals sign ("5,6-double bond" is not one)
+    if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at))) continue;
     if (/air\s*=|relative gas density|vapou?r density|bulk density|\(gas\b|\bgas:|\bgas\)/.test(seg)) continue;
     const unit = (m[3] ?? '').toLowerCase().replace(/\s+/g, '');
     // g/L is a gas's unit, but sources also write it for a liquid's g/mL ("1.368 g/L at 242 °C"):
@@ -265,7 +277,7 @@ export function densityCell(text: string | undefined): ValueNote | null {
     const conv = (s: string) => (f === 1 ? num(s) : Number((num(s) * f).toPrecision(Math.max(2, s.replace(/[-−.\s]/g, '').replace(/^0+/, '').length))));
     const a = conv(m[1]), b = m[2] === undefined ? null : conv(m[2]);
     // nothing is denser than about 23 g/mL (osmium); a number this far out is something else
-    if (!(a >= 0.05 && a <= 25)) return { value: null, note: noteText(t) };
+    if (!(a >= 0.05 && a <= 25)) continue;
     const value = shown(qualifier(t.slice(Math.max(0, at - 24), at)), a, b !== null && b > a ? b : null);
     const said = f !== 1 || saysMore(t, at, end, { density: true });
     return { value, note: said ? noteText(t) : null };

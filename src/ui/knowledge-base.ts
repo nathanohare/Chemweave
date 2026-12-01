@@ -977,7 +977,8 @@ export class KnowledgeBaseWindow {
     if (c.note) td.classList.add('kb-has-notes');
     if (c.estimate && m.row[c.estimate]) td.classList.add('kb-est');
     const note = c.note ? m.row[c.note] : null;
-    if (typeof note === 'string' && note) td.append(infoIcon(note, 'kb-cell-info'));
+    // (shown with minus signs for negative values, S27; searched as the source wrote it)
+    if (typeof note === 'string' && note) td.append(infoIcon(note.replace(/(^|[\s(~<>=:;,/])-(?=\d)/g, '$1−'), 'kb-cell-info'));
     if (c.key === 'name' && t.structure) this.structureOnHover(td, () => t.structure!(m.row));
     return td;
   }

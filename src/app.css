@@ -498,6 +498,8 @@ body.cells-raised .tb-cells .tool.active { background: var(--accent-soft); borde
 :is(.info-icon, .info-i) { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 10px; height: 10px; border: 1px solid currentColor; border-radius: 50%; color: var(--muted); font: 600 7px/1 var(--ui-font, system-ui); -webkit-text-fill-color: transparent; overflow: visible; cursor: help; user-select: none; }
 :is(.info-icon, .info-i)::before { content: ''; position: absolute; inset: 0; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Ccircle cx='4' cy='2.05' r='0.85'/%3E%3Cpath d='M3.4 3.35h1.2v3.4H3.4z'/%3E%3C/svg%3E") center / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Ccircle cx='4' cy='2.05' r='0.85'/%3E%3Cpath d='M3.4 3.35h1.2v3.4H3.4z'/%3E%3C/svg%3E") center / 100% 100% no-repeat; pointer-events: none; }
 html.touch-ui :is(.info-icon, .info-i)::after { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
+/* High Contrast drops backgrounds: the letter keeps the system's text color */
+@media (forced-colors: active) { :is(.info-icon, .info-i)::before { forced-color-adjust: none; background: CanvasText; } }
 .info-icon:hover, .info-icon:focus-visible, .info-icon[aria-expanded='true'] { color: var(--accent); outline: none; }
 /* help text lives in an "i" beside its header or label (src/ui/info-tip.ts) */
 .has-info > .info-icon { display: inline-flex; margin-left: 4px; vertical-align: 0.1em; }
