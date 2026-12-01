@@ -476,8 +476,12 @@ export function joback(json: string): JobackResult {
   const sTc = sum('tc'), sPc = sum('pc');
   // all atoms, hydrogens included, for the critical pressure
   const atoms = z.filter((x) => x !== 1).length + hs.reduce((s, h, a) => s + (z[a] === 1 ? 0 : h), 0);
-  const tc = sTc === null ? null : tb / (0.584 + 0.965 * sTc - sTc * sTc);
-  const pc = sPc === null ? null : (0.113 + 0.0032 * atoms - sPc) ** -2;
+  // both equations have a pole: past it (very large molecules) they give a negative or infinite
+  // value, so there is no estimate
+  const dTc = sTc === null ? 0 : 0.584 + 0.965 * sTc - sTc * sTc;
+  const dPc = sPc === null ? 0 : 0.113 + 0.0032 * atoms - sPc;
+  const tc = sTc === null || !(dTc > 0) ? null : tb / dTc;
+  const pc = sPc === null || !(dPc > 0) ? null : dPc ** -2;
   const [a, b, c, d] = (['cpa', 'cpb', 'cpc', 'cpd'] as const).map(sum);
   const T = 298.15;
   const cp = a === null || b === null || c === null || d === null ? null

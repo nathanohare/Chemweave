@@ -41,6 +41,18 @@ describe('Joback groups for formic acid and formates', () => {
   });
 });
 
+describe('Joback critical point for very large molecules', () => {
+  it('gives no critical temperature past the equation\'s pole', () => {
+    // Tc = Tb / (0.584 + 0.965 S - S^2) (Joback and Reid, Chem. Eng. Commun. 1987, 57, 233): the
+    // denominator is 0 at S = 1.386; a C120 alkane (S = 2.26) is past it
+    const big = joback(jsonOf('C'.repeat(120)));
+    expect(big.tb).not.toBeNull();
+    expect(big.tc).toBeNull();
+    // an ordinary molecule keeps it: benzene, measured Tc 562 K (CRC Handbook)
+    expect(Math.abs(joback(jsonOf('c1ccccc1')).tc! - 562)).toBeLessThan(20);
+  });
+});
+
 describe('Joback messages', () => {
   it('names ammonia, not a ring N, when an N has no group', () => {
     expect(joback(jsonOf('N')).missing).toMatch(/ammonia/);
