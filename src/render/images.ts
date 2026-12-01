@@ -168,12 +168,16 @@ export function dataUrl(bytes: Uint8Array, mime: string): string {
   return `data:${mime};base64,${btoa(s)}`;
 }
 
-/** The bytes and type of a data URL. */
+/**
+ * The bytes and type of a data URL. Parameters between the type and the data (such as
+ * `;charset=utf-8`, RFC 2397) are skipped; `;base64` is the last of them when the data is base64
+ * (spaces around it allowed). The `data:` scheme is matched in any case, as URL schemes are.
+ */
 export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array } {
-  const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(src);
+  const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/is.exec(src);
   if (!m) throw new Error('Not a data URL');
   const mime = m[1];
-  if (m[2]) {
+  if (/;\s*base64\s*$/i.test(m[2])) {
     const bin = atob(m[3]);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);

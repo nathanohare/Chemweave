@@ -6,7 +6,7 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, array, at, firstError, isBlock, isMulti, lift, numArg, numbers, optNumber, rowsOf, scalar } from './args';
+import { Arg, Block, FnDef, Fn, LambdaValue, array, at, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS } from './fn-criteria';
@@ -555,11 +555,15 @@ const FUNCTIONS: Record<string, FnDef> = {
 
 const needLambda = (name: string, got: Arg): CellError => (isError(got) && !(got instanceof LambdaValue) && !isBlock(got) ? got : ERR.value(`${name}'s last argument is a LAMBDA, such as LAMBDA(x, x*2)`));
 
+/** An empty argument slot, as in ROUND(A1,): not the same as a written "". */
+const isEmptySlot = (n: Node | undefined): boolean => n?.t === 'str' && n.missing === true;
+
 /** REDUCE and SCAN. */
 function scan(args: Arg[], keepAll: boolean): Arg {
   const f = args[2];
   if (!(f instanceof LambdaValue)) return needLambda(keepAll ? 'SCAN' : 'REDUCE', f);
-  let acc: Arg = args[0] === '' ? 0 : args[0];
+  // a left-out start is 0, as in REDUCE(, A1:A3, …); a written "" stays text, as in REDUCE("", A1:A3, LAMBDA(t, v, t&v))
+  let acc: Arg = omitted(args, 0) ? 0 : args[0];
   const rows = rowsOf(args[1]);
   const out: Value[][] = [];
   for (const row of rows) {
@@ -717,7 +721,7 @@ function fieldValue(argNodes: Node[], host: EvalHost): Arg {
 /** ROW and COLUMN. */
 function rowCol(argNodes: Node[], host: EvalHost, row: boolean): Arg {
   if (argNodes.length > 1) return ERR.value(`${row ? 'ROW' : 'COLUMN'} takes one reference, or none for its own cell`);
-  if (!argNodes.length || (argNodes[0].t === 'str' && argNodes[0].v === '')) {
+  if (!argNodes.length || isEmptySlot(argNodes[0])) {
     const h = host.home;
     return h ? (row ? h.row : h.col) + 1 : ERR.value('No cell to number');
   }
@@ -781,9 +785,8 @@ function offsetRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   if (isError(base)) return base;
   const r = refRange(base);
   const num = (i: number, dflt: number): number | CellError => {
-    if (i >= argNodes.length) return dflt;
-    const v = scalar(evalNode(argNodes[i], host));
-    return v === '' ? dflt : toNumber(v);
+    if (i >= argNodes.length || isEmptySlot(argNodes[i])) return dflt;
+    return toNumber(scalar(evalNode(argNodes[i], host)));
   };
   const dr = num(1, 0), dc = num(2, 0), h = num(3, r.r2 - r.r1 + 1), w = num(4, r.c2 - r.c1 + 1);
   for (const x of [dr, dc, h, w]) if (isError(x)) return x;
@@ -801,7 +804,8 @@ function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   let a1: boolean | CellError = true;
   if (argNodes.length > 1) {
     const v = scalar(evalNode(argNodes[1], host));
-    a1 = v === '' || v === null ? false : toBool(v);
+    // an empty slot or a blank cell is FALSE (R1C1); a written "" is not a TRUE or FALSE, so #VALUE! as in Excel
+    a1 = isEmptySlot(argNodes[1]) || v === null ? false : toBool(v);
     if (isError(a1)) return a1;
   }
   const text = t.trim();
@@ -888,11 +892,15 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     }
     return v;
   });
+  // empty slots (as in ROUND(A1,)) are left out; a written "" is text
+  const slots = new Set<number>();
+  argNodes.forEach((a, i) => { if (isEmptySlot(a)) slots.add(i); });
+  markEmptySlots(args, slots);
   const k = Math.min(LIFTED[name] ?? 0, args.length);
   if (k && args.slice(0, k).some(isMulti)) {
     const rest = args.slice(k);
     return lift(args.slice(0, k), (vals) => {
-      const r = def.fn([...vals, ...rest], host);
+      const r = def.fn(markEmptySlots([...vals, ...rest], slots), host);
       return isMulti(r) ? ERR.calc('An array where one value was wanted') : scalar(r);
     });
   }
