@@ -7592,7 +7592,10 @@ export class Editor {
       case 'select': this.selectOnly({ kind: 'atom', id }); return true;
       case 'clear':
         doc.edit('Delete', () => {
-          if (a.label || a.z !== 6 || a.charge || a.attach) doc.updateAtom(id, { label: null, z: 6, charge: 0, fileLabel: false, attach: undefined, attachNum: undefined });
+          // the radical dot, radical-ion symbol or circled charge drawn beside it goes with what it showed
+          const signs = [...radicalDotsOf(doc, a), ...radicalIonsOf(doc, a), ...(a.hideCharge ? circledChargesOf(doc, a) : [])];
+          for (const s of signs) doc.removeShape(s.id);
+          if (a.label || a.z !== 6 || a.charge || a.attach || a.radical || a.isotope || signs.length) doc.updateAtom(id, { label: null, z: 6, charge: 0, hideCharge: undefined, isotope: 0, fileLabel: false, attach: undefined, attachNum: undefined, group: undefined, radical: undefined, hByRule: undefined });
           else doc.removeAtom(id);
         });
         break;
@@ -7748,7 +7751,7 @@ export class Editor {
     }
     const head = toks[0];
     const hz = head && head.kind === 'el' ? elementNumber(head.text) ?? 6 : 6;
-    doc.updateAtom(id, { label: t, z: hz, fileLabel: false });
+    doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined });
   }
 
   /**

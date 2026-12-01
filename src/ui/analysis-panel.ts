@@ -133,6 +133,9 @@ const PKA_TIP = 'Estimated in water by Perrin, Dempsey and Serjeant\'s rules (Ha
 /** Solubility in words a chemist reads at a glance: mg/mL, or µg/mL when small. */
 export function solubility(logS: number, mw: number): string {
   const mgPerMl = 10 ** logS * mw;
+  // past 1000 mg/mL (more solute than the water it is in) the estimate says only "very soluble":
+  // ESOL can give 10 000 mg/mL and more for sugars, which no solution holds
+  if (mgPerMl > 1000) return '> 1000 mg/mL';
   // two figures, written out in full (toPrecision gives "1.0e+2" for 99.7 and "1.5e+2" for 150)
   const two = (x: number) => { const t = x.toPrecision(2); return t.includes('e') ? String(Number(t)) : t; };
   // (the unit is chosen after rounding: 0.9996 mg/mL is "1.0 mg/mL", not "1000 µg/mL")
@@ -283,6 +286,7 @@ function propertyCell(key: string, r: FragmentResult): { value: string; plain: s
     case 'heavy': return { ...num(p.heavy, 0), title: 'Atoms other than hydrogen' };
     case 'fsp3': return { ...num(p.fsp3, 2), title: 'Fraction of carbons that are sp3' };
     case 'logs': {
+      if (p.logS === null) return null;
       const t = p.logS.toFixed(2).replace('-', '−');
       return { value: `${t} <span class="muted">(${solubility(p.logS, r.mw)})</span>`, plain: solubility(p.logS, r.mw), title: "Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L; estimated, typical error 0.8 log units" };
     }
@@ -503,7 +507,7 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): 
       <tr><th title="${esc(tip)}">Boiling point (est.)</th><td>${jb.tb === null ? '<span class="muted">—</span>' : deg(jb.tb)}</td></tr>
       <tr><th title="${esc(tip)}">Melting point (est.)</th><td>${jb.tm === null ? '<span class="muted">—</span>' : deg(jb.tm)}</td></tr>
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
-      <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span></td></tr>
+      <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
       ${pkaRows(p.pka)}
       </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip)}${pkaSitesHtml(p.pka)}</details>`;
 }
