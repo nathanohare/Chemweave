@@ -203,24 +203,47 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
 
 /**
  * A 3-D molfile laid out in 2-D with its stereochemistry kept, or null when the engine can't read
- * it. The engine reads the configuration of each centre and double bond from the 3-D geometry,
- * lays the same molecule out flat (its atoms in their order, labels, charges and isotopes kept) and
- * writes wedges for it. The title line is the original's; the chiral flag is set when the
- * molecule has a stereocentre, since a geometry gives one enantiomer, not a racemate.
+ * it or can't draw it flat with the same stereochemistry. The engine reads the configuration of
+ * each centre and double bond from the 3-D geometry, takes away the hydrogens a drawing doesn't
+ * need (an isotope-labeled one stays), lays the molecule out flat (its other atoms in their order,
+ * labels, charges and isotopes kept) and writes wedges for it. The layout is checked: the flat
+ * molfile must read back as the same stereoisomer (a trans double bond in a small ring can come out
+ * cis); the other layout is tried before giving up. The title line is the original's; the chiral
+ * flag is set when the molecule has a stereocentre and no enhanced-stereo groups, since a geometry
+ * gives one enantiomer, not a racemate.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function flatMolblock(RDKit: any, molblock: string): string | null {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
   try {
+    try { mol.remove_hs_in_place(); } catch { /* keep them */ }
+    const want = mol.get_smiles() as string;
     const g = graphOf(molblock);
-    mol.set_new_coords(!(g && hasMacrocycle(g)));
-    const lines = (mol.get_molblock() as string).split('\n');
-    lines[0] = molblock.replace(/\r/g, '').split('\n')[0] ?? '';
-    const chiral = /@/.test(mol.get_smiles() as string);
-    if (chiral && lines[3] && lines[3].length >= 15) lines[3] = lines[3].slice(0, 12) + '  1' + lines[3].slice(15);
-    return lines.join('\n');
+    const ways = g && hasMacrocycle(g) ? [false] : [true, false];
+    for (const coordGen of ways) {
+      mol.set_new_coords(coordGen);
+      const out = mol.get_molblock() as string;
+      const back = RDKit.get_mol(out);
+      const same = !!back && back.is_valid() && back.get_smiles() === want;
+      back?.delete();
+      if (same) return withHeader(out, molblock, /@/.test(want));
+    }
+    return null;
   } finally {
     mol.delete();
   }
+}
+
+/** A flattened molfile with the original's title, and the chiral flag set for a molecule with stereocentres (V2000 counts line, or V3000 COUNTS). */
+function withHeader(out: string, original: string, chiral: boolean): string {
+  const lines = out.split('\n');
+  lines[0] = original.replace(/\r/g, '').split('\n')[0] ?? '';
+  if (chiral && !/STERAC|STEREL/.test(out)) {
+    if (/V3000/.test(lines[3] ?? '')) {
+      const k = lines.findIndex((l) => /^M {2}V30 COUNTS /.test(l));
+      if (k >= 0) { const f = lines[k].split(/\s+/); if (f.length >= 8) { f[7] = '1'; lines[k] = f.join(' ').replace(/^M V30/, 'M  V30'); } }
+    } else if (lines[3] && lines[3].length >= 15) lines[3] = lines[3].slice(0, 12) + '  1' + lines[3].slice(15);
+  }
+  return lines.join('\n');
 }

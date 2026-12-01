@@ -7802,7 +7802,13 @@ const compoundHost = {
     // (a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it, one at a time; the record itself is what is kept)
     const drawn: string[] = [];
-    for (const mb of mbs) drawn.push(is3D(mb) ? (await flatten3D(mb, chem)).molblock : mb);
+    let flatFailed = 0;
+    for (const mb of mbs) {
+      const f = is3D(mb) ? await flatten3D(mb, chem) : null;
+      drawn.push(f ? f.molblock : mb);
+      if (f?.failed) flatFailed++;
+    }
+    if (flatFailed) flash(flattenNote(flatFailed), 8000);
     return mbs.map((mb, i) => {
       const r = w[i];
       if (!r) return null;
@@ -9252,13 +9258,14 @@ async function batchConvert(): Promise<void> {
   const taken = (name: string) => pathExists(inFolder(name));
   const out: { stem: string; bytes: Uint8Array }[] = [];
   const lines: string[] = [];
-  let failed = 0, empty = 0, done = 0, smiName = 'converted.smi';
+  let failed = 0, empty = 0, done = 0, flatFailed = 0, smiName = 'converted.smi';
   const enc = new TextEncoder();
   flash('Converting…');
   for (const f of files) {
     let got: Awaited<ReturnType<typeof readBatchFile>>;
     try { got = await readBatchFile(f.name, f.bytes, deps); } catch { failed++; continue; }
     failed += got.failed;
+    flatFailed += got.flatFailed;
     for (const it of got.items) {
       if (format === 'smi') {
         const line = await smilesLine(it, deps);
@@ -9292,7 +9299,7 @@ async function batchConvert(): Promise<void> {
     return;
   }
   const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
-  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : ''].filter(Boolean).join('; ');
+  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : ''].filter(Boolean).join('; ');
   flash(`Converted ${done} structure${done === 1 ? '' : 's'} into ${where}${notes ? ` (${notes})` : ''}.`, notes ? 8000 : 4000);
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };

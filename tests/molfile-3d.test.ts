@@ -64,6 +64,15 @@ describe('telling a 3-D molfile', () => {
     const wedged = molfile('x', [[0, 0, 0, 'C'], [1.3, 0, 0.6, 'Br'], [-0.6, 1.1, 0, 'Cl'], [-0.6, -1.1, 0, 'F']], [[1, 2, 1], [1, 3, 1], [1, 4, 1]]).replace(/^( {2}1 {2}2 {2}1) {2}0/m, '$1  1');
     expect(is3D(wedged)).toBe(false);
   });
+  it('keeps wedges even when the header says 3D, unless the atoms spread a bond or more', () => {
+    const wedged = molfile('x', [[0, 0, 0, 'C'], [1.3, 0, 0.6, 'Br'], [-0.6, 1.1, 0, 'Cl'], [-0.6, -1.1, 0, 'F']], [[1, 2, 1], [1, 3, 1], [1, 4, 1]], { dim: '3D' }).replace(/^( {2}1 {2}2 {2}1) {2}0/m, '$1  1');
+    expect(is3D(wedged)).toBe(false);
+  });
+  it('takes a stereocentre drawn without its hydrogen, whose neighbours spread about a third of a bond', () => {
+    // ideal tetrahedral C(CH3)(OH)F with the H left out: the three neighbours span 0.48 in z
+    const c = molfile('x', [[0, 0, 0, 'C'], [1.45, 0, 0.48, 'C'], [-0.72, 1.25, 0.48, 'O'], [-0.72, -1.25, 0.48, 'F']], [[1, 2, 1], [1, 3, 1], [1, 4, 1]]);
+    expect(is3D(c)).toBe(true);
+  });
   it('reads a V3000 molfile\'s z', () => {
     const v3 = (z: number) => ['', '  test', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 2 1 0 0 0', 'M  V30 BEGIN ATOM',
       `M  V30 1 C 0 0 0 0`, `M  V30 2 O 1.3 0 ${z} 0`, 'M  V30 END ATOM', 'M  V30 BEGIN BOND', 'M  V30 1 1 1 2', 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END', ''].join('\n');
@@ -86,10 +95,12 @@ describe('laying a 3-D structure out flat', () => {
     expect(drawnSmiles((await flatten3D(butene(true), engine)).molblock)).toBe(canon('C/C=C/C'));
     expect(drawnSmiles((await flatten3D(butene(false), engine)).molblock)).toBe(canon('C/C=C\\C'));
   });
-  it('keeps the title and sets the chiral flag (a geometry is one enantiomer)', async () => {
+  it('keeps the title, sets the chiral flag (a geometry is one enantiomer) and leaves out the hydrogens', async () => {
     const r = (await flatten3D(alanine(1), engine)).molblock.split('\n');
     expect(r[0]).toBe('alanine');
     expect(r[3].slice(12, 15)).toBe('  1');
+    // alanine's six heavy atoms: the file's H on the centre is drawn implied
+    expect(Number(r[3].slice(0, 3))).toBe(6);
   });
   it('leaves a flat molfile as it is, and one with S-groups (saying so)', async () => {
     expect(await flatten3D(flat, engine)).toEqual({ molblock: flat, flattened: false, failed: false });

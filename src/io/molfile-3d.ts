@@ -31,8 +31,9 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
 
 /**
  * Whether a molfile is a 3-D structure, whose configuration is in its geometry: its header says
- * 3D and its atoms are off the plane, or its atoms spread at least 0.5 (about a third of a bond)
- * in z. A 2-D drawing with wedges and a little noise in z stays as drawn.
+ * 3D and its atoms are off the plane, or its atoms spread at least 0.3 in z (a stereocentre with
+ * its hydrogen left out spreads about a third of a bond). A drawing with wedges stays as drawn
+ * unless its atoms spread a bond or more, so a 2-D drawing with a little noise in z keeps them.
  */
 export function is3D(mol: string): boolean {
   const { header3D, zs, wedged } = shape(mol);
@@ -40,8 +41,8 @@ export function is3D(mol: string): boolean {
   let lo = Infinity, hi = -Infinity;
   for (const z of zs) { if (z < lo) lo = z; if (z > hi) hi = z; }
   const range = hi - lo;
-  if (header3D) return range > 1e-4;
-  return range >= 0.5 && !(wedged && range < 1);
+  if (wedged && range < 1) return false;
+  return header3D ? range > 1e-4 : range >= 0.3;
 }
 
 /** The engine's step (the command line's engine, or the app's chemistry worker). */
