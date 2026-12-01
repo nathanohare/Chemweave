@@ -78,10 +78,10 @@ describe('searching', () => {
   });
 
   it('filters, sorts and copies', () => {
-    expect(filterValues(GLOSSARY_TABLE, 'kind')).toContain('Safety');
-    const safety = findRows(GLOSSARY_TABLE, '', { kind: 'Safety' });
-    expect(safety.length).toBeGreaterThan(3);
-    expect(safety.every((m) => m.row.kind === 'Safety')).toBe(true);
+    expect(filterValues(GLOSSARY_TABLE, 'kind')).toContain('Solvent');
+    const solvents = findRows(GLOSSARY_TABLE, '', { kind: 'Solvent' });
+    expect(solvents.length).toBeGreaterThan(3);
+    expect(solvents.every((m) => m.row.kind === 'Solvent')).toBe(true);
     const bp = SOLVENTS_TABLE.columns.find((c) => c.key === 'bp')!;
     const sorted = sortRows(findRows(SOLVENTS_TABLE, ''), bp, false);
     expect(sorted[0].row.name).toBe('Diethyl ether'); // bp 34.5 °C
@@ -133,25 +133,25 @@ describe('abbreviations', () => {
   });
 
   it('gives a one-line tip', () => {
-    expect(glossaryEntry('idlh')?.term).toBe('IDLH');
-    expect(glossaryTip('IDLH')).toMatch(/^IDLH: Immediately Dangerous to Life or Health\./);
+    expect(glossaryEntry('hsdb')?.term).toBe('HSDB');
+    expect(glossaryTip('HSDB')).toMatch(/^HSDB: Hazardous Substances Data Bank\./);
   });
 
   it('explains the abbreviations in a line of text, and single letters only on their own', () => {
-    const p = explainPieces('IDLH 50 ppm in DMSO');
-    expect(p.filter((x) => x.tip).map((x) => x.text)).toEqual(['IDLH', 'ppm', 'DMSO']);
-    expect(p.map((x) => x.text).join('')).toBe('IDLH 50 ppm in DMSO');
+    const p = explainPieces('HSDB 50 ppm in DMSO');
+    expect(p.filter((x) => x.tip).map((x) => x.text)).toEqual(['HSDB', 'ppm', 'DMSO']);
+    expect(p.map((x) => x.text).join('')).toBe('HSDB 50 ppm in DMSO');
     expect(explainPieces('s')[0].tip).toMatch(/Singlet/);
     expect(explainPieces('is a solvent').some((x) => x.tip && x.text === 's')).toBe(false);
   });
 
   it('shows them as abbr elements with a title', () => {
     const div = document.createElement('div');
-    div.append(explained('LD50 (rat, po)'));
+    div.append(explained('Boc2O (1.2 equiv)'));
     const abbr = [...div.querySelectorAll('abbr')].map((a) => a.textContent);
-    // written LD₅₀ on screen (the data and a copy keep LD50)
-    expect(abbr).toContain('LD₅₀');
-    expect(div.textContent).toBe('LD₅₀ (rat, po)');
+    // written Boc₂O on screen (the data and a copy keep Boc2O)
+    expect(abbr).toContain('Boc₂O');
+    expect(div.textContent).toBe('Boc₂O (1.2 equiv)');
   });
 
   it('writes the formulas in the hover text properly too (style guide S27)', () => {
