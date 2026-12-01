@@ -1469,7 +1469,21 @@ export class Sheet {
     };
     // the rows the block holds; past them (whole columns copied) only the cells there are emptied
     const held = Math.min(block.rows, block.cells.length);
-    for (let i = 0; i < held; i++) for (let j = 0; j < block.cols; j++) one(i, j);
+    // (each row as far as its line goes; past it (whole rows copied: the line ends at the columns in
+    // use) only the cells there are emptied, not each of a row's 16,384 columns)
+    let short = false;
+    for (let i = 0; i < held; i++) {
+      const n = Math.min(block.cols, block.cells[i]?.length ?? 0);
+      for (let j = 0; j < n; j++) one(i, j);
+      if (n < block.cols) short = true;
+    }
+    if (short && held > 0) {
+      const past: Range = { r1: at.row, c1: at.col, r2: Math.min(at.row + held - 1, MAX_ROWS - 1), c2: Math.min(target.c2, MAX_COLS - 1) };
+      for (const k of this.keysIn(past)) {
+        const i = rowOf(k) - at.row, j = colOf(k) - at.col;
+        if (j >= Math.min(block.cols, block.cells[i]?.length ?? 0)) one(i, j);
+      }
+    }
     if (held < block.rows) {
       const rest: Range = { r1: at.row + held, c1: at.col, r2: Math.min(target.r2, MAX_ROWS - 1), c2: Math.min(target.c2, MAX_COLS - 1) };
       if (rest.r1 <= rest.r2) for (const k of this.keysIn(rest)) one(rowOf(k) - at.row, colOf(k) - at.col);
@@ -3426,4 +3440,16 @@ function sameValue(a: unknown, b: unknown): boolean {
     // (a list of sheets: each sheet points back at the workbook)
     return false;
   }
+}
+
+/**
+ * The cells Copy and Cut take from a selection: the selection as it is, blank cells at its end
+ * included (so pasting it clears them, as Excel's copy does); only a whole column, row or sheet,
+ * or a selection of more than a million cells, is cut down to the cells in use (the sheet's
+ * clip: the rows in use reach as far as its data columns go too). Empty: a range with no cells.
+ */
+export function copyRange(sheet: Pick<Sheet, 'clip'>, S: Range): Range {
+  const whole = (S.r1 === 0 && S.r2 >= MAX_ROWS - 1) || (S.c1 === 0 && S.c2 >= MAX_COLS - 1);
+  if (!whole && (S.r2 - S.r1 + 1) * (S.c2 - S.c1 + 1) <= 1_000_000) return S;
+  return sheet.clip(S) ?? { r1: S.r1, c1: S.c1, r2: S.r1 - 1, c2: S.c1 - 1 };
 }

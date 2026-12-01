@@ -10,7 +10,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { ChartBox, boxData, newChartBox, sizedBox, CHART_PRESETS, sensitivityScreenBox, SENSITIVITY_CONDITIONS, placeBoxChart, presetSpot } from '../src/sheet/chart-box';
 import { chartData } from '../src/sheet/chart';
 import { Workbook, makeStructure } from '../src/sheet/workbook';
-import { MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
+import { MAX_COLS, MAX_ROWS, keyOf } from '../src/sheet/refs';
 import { SheetCharts } from '../src/ui/sheet-chart-ui';
 import type { Contents } from '../src/model';
 import { openChartPane, closeChartPane, flushChartPane, chartPaneBinding, boxPrint, type ChartBinding } from '../src/ui/chart-editor';
@@ -148,7 +148,9 @@ describe('the Sensitivity Screen template', () => {
       expect(presetSpot(s, 0, 0, 11, MAX_COLS)).toBeNull();
       expect(presetSpot(s, 0, 0, MAX_ROWS + 1, 3)).toBeNull();
       // and the free place under the data being past the last row is refused too
-      const full = { cell: () => undefined, values: new Map(), lastRow: MAX_ROWS - 3, lastDataRow: -1 };
+      // (data in the third row from the end; a template's spot is below the last row with content)
+      const full = new Workbook(['Sheet1']).sheet;
+      full.values.set(keyOf(MAX_ROWS - 3, 0), 1);
       expect(presetSpot(full, MAX_ROWS - 3, 0, 11, 3)).toBeNull();
     });
 
@@ -169,8 +171,8 @@ describe('the Sensitivity Screen template', () => {
     });
 
     it('says so, and changes nothing, when there is no room on the sheet', () => {
-      const { s, charts, flashed, select } = sheetWith((x) => x.setCell(1, 1, { structure: makeStructure(empty) }));
-      s.lastRow = MAX_ROWS - 2;
+      const { wb, s, charts, flashed, select } = sheetWith((x) => x.setCell(1, 1, { structure: makeStructure(empty) }));
+      wb.build(() => s.setInput(MAX_ROWS - 2, 0, 'last'));
       select(1, 1);
       charts.insertPreset(sens);
       expect(flashed.join(' ')).toMatch(/no room/i);
