@@ -409,6 +409,21 @@ describe('Excel files', () => {
     expect(fileFormula('=@INDEX(A1:B2,1,0)+1', true)).toBe('_xlfn.SINGLE(INDEX(A1:B2,1,0))+1');
     expect(readFileFormula('SUM(_xlfn.ANCHORARRAY(Sheet2!B1))+_xlfn.SINGLE(A1:A3)')).toBe('=SUM(Sheet2!B1#)+@(A1:A3)');
   });
+
+  it('gives _xlpm. only to LET\'s and LAMBDA\'s names where they hold, never to a built-in function (coordinators #377)', () => {
+    // (MS-XLSX 2.2.2, Formulas: the names a LET or LAMBDA gives are written with _xlpm.)
+    expect(fileFormula('=LET(sum,SUM(A1:A5),sum*2)', true)).toBe('LET(_xlpm.sum,SUM(A1:A5),_xlpm.sum*2)');
+    expect(fileFormula('=LET(max,5,MAX(max,1))', true)).toBe('LET(_xlpm.max,5,MAX(_xlpm.max,1))');
+    // outside its LET a name is a defined name or a cell's name again
+    expect(fileFormula('=LET(x,1,x)+x', true)).toBe('LET(_xlpm.x,1,_xlpm.x)+x');
+    expect(fileFormula('=LAMBDA(v,v*2)(3)+v', true)).toBe('LAMBDA(_xlpm.v,_xlpm.v*2)(3)+v');
+    // a LET's name counts from after its value on
+    expect(fileFormula('=LET(a,b,b,2,a+b)', true)).toBe('LET(_xlpm.a,b,_xlpm.b,2,_xlpm.a+_xlpm.b)');
+    // a LAMBDA given a name by LET, called by that name
+    expect(fileFormula('=LET(f,LAMBDA(x,x*2),f(3))', true)).toBe('LET(_xlpm.f,LAMBDA(_xlpm.x,_xlpm.x*2),_xlpm.f(3))');
+    // and inside @
+    expect(fileFormula('=LET(x,A1:A3,@(x))+@x', true)).toBe('LET(_xlpm.x,A1:A3,_xlfn.SINGLE(_xlpm.x))+_xlfn.SINGLE(x)');
+  });
 });
 
 describe('implicit intersection and empty text through saves (F-X-005, F-X-006)', () => {

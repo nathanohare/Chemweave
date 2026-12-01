@@ -6,7 +6,7 @@
 // spellings are used for A1# (ANCHORARRAY), @ (SINGLE) and LET's and LAMBDA's names (_xlpm.).
 
 import { parseFormula, tokenize, untokenize, type Node, type Token } from './formula';
-import { liftedArgs } from './evaluate';
+import { liftedArgs, FUNCTION_NAMES } from './evaluate';
 import { notAfter } from '../regex-behind';
 
 /** Functions that only work in Excel with dynamic arrays. */
@@ -92,19 +92,57 @@ export function callsName(text: string, names: ReadonlySet<string>): boolean {
   return !!names.size && !!tokens(text)?.all.some((t) => t.t === 'fn' && names.has(t.v));
 }
 
-/** The names a formula's LETs and LAMBDAs give (upper case). */
-function boundNames(n: Node, out: Set<string>): void {
-  switch (n.t) {
-    case 'fn':
-      if (n.name === 'LET') n.args.forEach((a, k) => { if (k % 2 === 0 && k < n.args.length - 1 && a.t === 'name') out.add(a.v.toUpperCase()); });
-      if (n.name === 'LAMBDA') n.args.slice(0, -1).forEach((a) => { if (a.t === 'name') out.add(a.v.toUpperCase()); });
-      n.args.forEach((a) => boundNames(a, out));
-      return;
-    case 'call': boundNames(n.f, out); n.args.forEach((a) => boundNames(a, out)); return;
-    case 'neg': case 'pct': case 'at': boundNames(n.x, out); return;
-    case 'bin': boundNames(n.l, out); boundNames(n.r, out); return;
-    default: return;
-  }
+const BUILT_IN = new Set(FUNCTION_NAMES);
+
+/**
+ * The tokens (by place in `all`) that are names LET and LAMBDA give, where they are given and
+ * where they are used: only inside their own LET or LAMBDA (a LET's name from the argument after
+ * it on), and a function call only when no built-in function has that name. So in
+ * LET(sum, SUM(A1:A5), sum*2) the SUM call and in LET(x, 1, x) + x the last x are left alone.
+ */
+function boundTokens(all: Token[]): Set<number> {
+  const out = new Set<number>();
+  // each ( with its ) and the commas between them at its own level
+  const close = new Map<number, number>(), commas = new Map<number, number[]>();
+  const open: number[] = [];
+  all.forEach((t, i) => {
+    if (t.t === '(') { open.push(i); commas.set(i, []); } else if (t.t === ')') { const o = open.pop(); if (o !== undefined) close.set(o, i); } else if (t.t === ',' && open.length) commas.get(open[open.length - 1])!.push(i);
+  });
+  const next = (i: number) => { let j = i; while (all[j]?.t === 'ws') j++; return j; };
+  /** The one name an argument is, if it is just a name. */
+  const nameIn = (lo: number, hi: number): number | null => {
+    const at = [];
+    for (let k = lo; k < hi; k++) if (all[k].t !== 'ws') at.push(k);
+    return at.length === 1 && all[at[0]].t === 'name' ? at[0] : null;
+  };
+  const walk = (lo: number, hi: number, bound: ReadonlySet<string>): void => {
+    for (let i = lo; i < hi; i++) {
+      const tok = all[i];
+      if (tok.t === 'fn' && (tok.v.toUpperCase() === 'LET' || tok.v.toUpperCase() === 'LAMBDA')) {
+        const o = next(i + 1);
+        const c = close.get(o);
+        if (all[o]?.t === '(' && c !== undefined) {
+          const cuts = [o, ...commas.get(o)!, c];
+          const args = cuts.slice(1).map((e, k) => [cuts[k] + 1, e] as const);
+          const scope = new Set(bound);
+          args.forEach(([a, b], k) => {
+            const last = k === args.length - 1;
+            const nm = !last && (tok.v.toUpperCase() === 'LAMBDA' || k % 2 === 0) ? nameIn(a, b) : null;
+            if (nm !== null) { out.add(nm); if (tok.v.toUpperCase() === 'LAMBDA') scope.add((all[nm] as { v: string }).v.toUpperCase()); return; }
+            walk(a, b, scope);
+            // (a LET's name counts from the argument after its value)
+            if (tok.v.toUpperCase() === 'LET' && k % 2 === 1) { const n = nameIn(...args[k - 1]); if (n !== null) scope.add((all[n] as { v: string }).v.toUpperCase()); }
+          });
+          i = c;
+          continue;
+        }
+      }
+      if (tok.t === 'name' && bound.has(tok.v.toUpperCase())) out.add(i);
+      else if (tok.t === 'fn' && bound.has(tok.v.toUpperCase()) && !BUILT_IN.has(tok.v.toUpperCase())) out.add(i);
+    }
+  };
+  walk(0, all.length, new Set());
+  return out;
 }
 
 /**
@@ -113,7 +151,7 @@ function boundNames(n: Node, out: Set<string>): void {
  * is how Excel works it out anyway, so it is left out). Newer functions' _xlfn. prefixes are
  * added by the caller.
  */
-export function fileFormula(text: string, dynamic: boolean, outer?: Set<string>): string {
+export function fileFormula(text: string, dynamic: boolean): string {
   const toks = tokens(text);
   const t = tree(text);
   if (!toks || !t) {
@@ -123,24 +161,28 @@ export function fileFormula(text: string, dynamic: boolean, outer?: Set<string>)
     const raw = text.startsWith('=') ? text.slice(1) : text;
     return raw.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((p, i) => (i % 2 ? p : p.replace(/@\s*\(/g, dynamic ? '_xlfn.SINGLE(' : '('))).join('');
   }
-  // (the names LET and LAMBDA bind, from the whole formula when this is a piece of it)
-  const bound = outer ?? new Set<string>();
-  if (!outer) boundNames(t, bound);
   const all = toks.all;
+  // (the names LET and LAMBDA give, where they hold)
+  const bound = boundTokens(all);
+  return written(all, 0, all.length, dynamic, bound);
+}
+
+/** Tokens lo to hi of a formula as Excel saves them (fileFormula); `bound`: LET's and LAMBDA's names among them. */
+function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: ReadonlySet<number>): string {
   const out: string[] = [];
-  for (let i = 0; i < all.length; i++) {
+  for (let i = lo; i < hi; i++) {
     const tok = all[i];
     if (tok.t === 'op' && tok.v === '@') {
       if (!dynamic) continue;
       // @ applies to what follows: a reference, a name, or a function with its brackets
       let j = i + 1;
-      while (all[j]?.t === 'ws') j++;
-      const nx = all[j];
+      while (j < hi && all[j]?.t === 'ws') j++;
+      const nx = j < hi ? all[j] : undefined;
       if (!nx) continue;
       let end = j;
       if (nx.t === 'fn' || nx.t === '(') {
         let depth = 0;
-        for (let k = j; k < all.length; k++) {
+        for (let k = j; k < hi; k++) {
           if (all[k].t === '(') depth++;
           else if (all[k].t === ')' && --depth === 0) { end = k; break; }
         }
@@ -149,13 +191,12 @@ export function fileFormula(text: string, dynamic: boolean, outer?: Set<string>)
       // save doesn't add a pair each time; not round a union, A1,B1, which they would make two arguments)
       const group = nx.t === '(' && end > j ? all.slice(j + 1, end) : null;
       const union = !!group && topLevelComma(group);
-      const inner = group && !union ? group : all.slice(j, end + 1);
-      out.push('_xlfn.SINGLE(' + fileFormula('=' + untokenize(inner), dynamic, bound) + ')');
+      out.push('_xlfn.SINGLE(' + (group && !union ? written(all, j + 1, end, dynamic, bound) : written(all, j, end + 1, dynamic, bound)) + ')');
       i = end;
       continue;
     }
     if (tok.t === 'ref' && tok.v.spill) { out.push(`_xlfn.ANCHORARRAY(${untokenize([{ ...tok, v: { ...tok.v, spill: false } }])})`); continue; }
-    if ((tok.t === 'name' || tok.t === 'fn') && bound.has(tok.v.toUpperCase())) { out.push('_xlpm.' + tok.s); continue; }
+    if (bound.has(i)) { out.push('_xlpm.' + tok.s); continue; }
     out.push(tok.t === 'ref' ? untokenize([tok]) : tok.s);
   }
   return out.join('');
