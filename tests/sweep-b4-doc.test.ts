@@ -339,6 +339,25 @@ describe('No Markup', () => {
   });
 });
 
+describe('Compare with big pictures in a table', () => {
+  it('tells equal pictures from changed ones without comparing their data over and over', () => {
+    const png = (seed: string) => `data:image/png;base64,${seed.repeat(400_000)}`;
+    const make = (seeds: string[]): DocText => {
+      const table = { cols: [100], rows: seeds.map((_s, i) => [{ runs: [{ text: `Row ${i} ` }, { text: '￼', obj: 10 + i }] }]), head: 0, lines: 'grid' } as TableData;
+      const objects: Record<number, unknown> = { 1: { kind: 'table', table } };
+      seeds.forEach((s, i) => { objects[10 + i] = { kind: 'picture', src: png(s), w: 10, h: 10 }; });
+      const lines = Array.from({ length: 60 }, (_v, i) => `Paragraph ${i} of the text.`).join('\n');
+      return { ...newDocument(), runs: [{ text: `${lines}\n` }, { text: '￼', obj: 1 }, { text: '\n' }], paras: Array.from({ length: 62 }, () => ({})), objects } as never;
+    };
+    const t0 = Date.now();
+    const same = compareDocuments(make(['A', 'B', 'C', 'D']), make(['A', 'B', 'C', 'D']), { author: 'Reviewer', date: '2026-10-22T12:00:00Z' });
+    expect(same.changes).toBe(0);
+    const changed = compareDocuments(make(['A', 'B', 'C', 'D']), make(['A', 'B', 'X', 'D']), { author: 'Reviewer', date: '2026-10-22T12:00:00Z' });
+    expect(changed.changes).toBeGreaterThan(0);
+    expect(Date.now() - t0).toBeLessThan(4000);
+  }, 20000);
+});
+
 describe('Combine', () => {
   it('keeps both reviewers\' figures inserted in the same place', () => {
     const draw = (x: number) => ({ atoms: [{ id: 1, x, y: 0, el: 'C' }], bonds: [], captions: [], arrows: [], shapes: [] });

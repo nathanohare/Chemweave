@@ -50,6 +50,22 @@ function cellsOf(t: Pick<DocText, 'runs'>, doc: 0 | 1): Cell[] {
   return out;
 }
 
+/** A long text's hash (two 53-bit cyrb53 hashes and its length), short and quick to work out: only to tell texts apart. */
+function hashOf(s: string): string {
+  const one = (seed: number): number => {
+    let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 2654435761);
+      h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  };
+  return `${s.length}.${one(0).toString(36)}.${one(0x9e3779b9).toString(36)}`;
+}
+
 const WORD_CHAR = /[\p{L}\p{N}\p{M}_'’\-]/u;
 
 /** How an object compares: what it is, with citations naming their references by DOI or title, not by id. */
@@ -67,8 +83,10 @@ function objectKeys(t: DocText): Map<number, string> {
     const plain = o.kind === 'cite' ? { kind: 'cite', refs: o.refs.map((r) => refs.get(r) ?? r) } : o;
     const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'cmt' ? undefined : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}` : v));
     open.delete(id);
-    out.set(id, key);
-    return key;
+    // (a long key, a table holding pictures with their data, is stood for by its hash: the keys are compared again and again)
+    const short = key.length > 120 ? `#${hashOf(key)}` : key;
+    out.set(id, short);
+    return short;
   };
   for (const k of Object.keys(t.objects)) keyOf(Number(k));
   return out;
