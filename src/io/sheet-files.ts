@@ -4,6 +4,7 @@
 // CSV and SD files hold only values, so they keep one sheet (the one showing) as it looks:
 // numbers as they are shown, structures as SMILES (CSV) or molfiles (SD).
 
+import { flattenNote, type Flattened } from './molfile-3d';
 import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { addMolfile, writeMolFile } from './chem-formats';
@@ -21,6 +22,8 @@ import { baseName } from './path-name';
 export interface SheetFileDeps extends XlsxPictures {
   /** Waits until every structure's properties (and SMILES) are worked out. */
   settled(): Promise<void>;
+  /** An SD record's 3-D structure laid out flat with its stereochemistry kept (src/io/molfile-3d.ts); left out where there is no engine. */
+  flattenMolfile?(molblock: string): Promise<Flattened>;
 }
 
 /** The start of a zip file (PK, then 3 and 4): two letters alone could be the head of a CSV column. */
@@ -35,7 +38,20 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
   if (ext === 'xlsx' || ext === 'xlsm' || (isZip(bytes) && !['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext))) return withMacroNote(await readXlsx(bytes, deps), ext);
   if (ext === 'xls' || isXls(bytes)) return readXls(bytes);
   const text = decodeText(bytes);
-  if (ext === 'sdf' || ext === 'sd') return readSdf(text, baseOf(name));
+  if (ext === 'sdf' || ext === 'sd') {
+    // a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
+    // of it (one at a time); the record itself is still what is kept and written back
+    if (!deps.flattenMolfile) return readSdf(text, baseOf(name));
+    const drawn: (string | undefined)[] = [];
+    let failed = 0;
+    for (const rec of parseSdf(text)) {
+      const f = await deps.flattenMolfile(rec.molblock);
+      drawn.push(f.flattened ? f.molblock : undefined);
+      if (f.failed) failed++;
+    }
+    const got = readSdf(text, baseOf(name), undefined, drawn);
+    return failed ? { ...got, warnings: [...got.warnings, flattenNote(failed)] } : got;
+  }
   return { book: bookFromText(text, baseOf(name), ext === 'tsv' ? '\t' : 'auto'), warnings: [] };
 }
 
@@ -178,7 +194,7 @@ export function parseSdf(text: string): { molblock: string; title: string; data:
 }
 
 /** An SD file as a sheet: a structure column, the names (titles) if any, then a column for each data item. */
-export function readSdf(text: string, sheetName: string, style?: DocStyle): { book: Workbook; warnings: string[] } {
+export function readSdf(text: string, sheetName: string, style?: DocStyle, drawn: (string | undefined)[] = []): { book: Workbook; warnings: string[] } {
   const recs = parseSdf(text);
   const wb = new Workbook([safeSheetName(sheetName)]);
   const st = style ?? wb.drawingStyle;
@@ -195,7 +211,8 @@ export function readSdf(text: string, sheetName: string, style?: DocStyle): { bo
     recs.forEach((rec, i) => {
       const r = i + 1;
       // (an SD file's record: a real file, so its crossed double bonds stay crossed)
-      const contents = molblockContents(rec.molblock, st, { fromFile: true });
+      // (`drawn`: a 3-D record laid out flat by the engine, drawn in its place)
+      const contents = molblockContents(drawn[i] ?? rec.molblock, st, { fromFile: true });
       // (the record itself is kept with the drawing, to be written back while it is unchanged)
       if (contents) { if (contents.atoms.length) s.setStructure(r, 0, contents, { molblock: rec.molblock, print: structurePrint(contents) }); }
       else failed++;

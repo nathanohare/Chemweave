@@ -20,8 +20,7 @@ To keep the project free of other people's rights:
 
 - No code, documentation, icons, artwork, templates or example files from ChemDraw or other
   commercial chemistry programs, and no files those programs produced.
-- No benchmark or comparison results from programs whose licences forbid them (for example Mnova
-  and ChemDraw).
+- No benchmark or comparison results from programs whose licences forbid publishing them.
 - No structures, figures or tables copied from textbooks, papers or catalogues: draw your own.
 - Fonts only under the SIL Open Font License; libraries only under licences compatible with GPL
   version 3 (list new ones in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).

@@ -8,6 +8,7 @@
 import type { DocObject, FromPicture, TraceLook, TraceTint } from '../document/document';
 import { traceOf } from '../document/document';
 import { showableSrc } from '../render/images';
+import { paintShown, turnedSize } from './doc-compare-card';
 import { commandIcon } from './command-icons';
 import type { ColumnCard } from './doc-comments';
 import { TINTS } from './trace';
@@ -64,12 +65,14 @@ export class OriginalNotes {
       if (!at) { this.notes.get(id)?.el.remove(); this.notes.delete(id); continue; }
       // the picture as big as it was on the page
       const z = this.h.zoom();
-      const w = Math.max(24, Math.round(fp.at.w * at.pageK * z)), hgt = Math.max(24, Math.round(fp.at.h * at.pageK * z));
+      // (turned as the page shows it: Arrange > Rotate)
+      const shown = turnedSize(fp.at.w, fp.at.h, fp.picture.rot);
+      const w = Math.max(24, Math.round(shown.w * at.pageK * z)), hgt = Math.max(24, Math.round(shown.h * at.pageK * z));
       const t = traceOf(fp);
-      const key = `${fp.picture.src.length}:${fp.picture.src.slice(-32)}|${w}x${hgt}|${t.on}|${t.opacity}|${t.tint}`;
+      const key = `${fp.picture.src.length}:${fp.picture.src.slice(-32)}|${fp.picture.rot ?? 0}|${!!fp.picture.flipH}|${!!fp.picture.flipV}|${w}x${hgt}|${t.on}|${t.opacity}|${t.tint}`;
       let n = this.notes.get(id);
       if (!n || n.key !== key) {
-        const el = this.card(id, fp.picture, w, hgt, t);
+        const el = this.card(id, fp.picture, w, hgt, t, fp.at);
         if (n) n.el.replaceWith(el); else document.body.append(el);
         n = { el, key };
         this.notes.set(id, n);
@@ -85,7 +88,7 @@ export class OriginalNotes {
     this.notes.clear();
   }
 
-  private card(id: number, pic: FromPicture['picture'], w: number, h: number, t: TraceLook): HTMLElement {
+  private card(id: number, pic: FromPicture['picture'], w: number, h: number, t: TraceLook, at: { w: number; h: number }): HTMLElement {
     const el = document.createElement('div');
     el.className = 'op-note';
     el.setAttribute('role', 'complementary');
@@ -112,7 +115,7 @@ export class OriginalNotes {
     more.addEventListener('click', () => { const r = more.getBoundingClientRect(); this.h.more(id, r.left, r.bottom + 2); });
     head.append(title, gap, trace, more);
 
-    // the picture as it was shown (its cropping taken off)
+    // the picture as it was shown (its cropping taken off, turned and flipped as on the page)
     const c = document.createElement('canvas');
     const dpr = window.devicePixelRatio || 1;
     c.width = Math.round(w * dpr);
@@ -124,11 +127,11 @@ export class OriginalNotes {
     img.onload = () => {
       const g = c.getContext('2d');
       if (!g) return;
-      const cr = pic.crop ?? { l: 0, t: 0, r: 0, b: 0 };
-      const iw = img.naturalWidth, ih = img.naturalHeight;
       g.fillStyle = '#fff';
       g.fillRect(0, 0, c.width, c.height);
-      g.drawImage(img, cr.l * iw, cr.t * ih, Math.max(1e-3, (1 - cr.l - cr.r) * iw), Math.max(1e-3, (1 - cr.t - cr.b) * ih), 0, 0, c.width, c.height);
+      // the picture's own size in this canvas, before it is turned
+      const k = c.width / Math.max(1e-6, turnedSize(at.w, at.h, pic.rot).w);
+      paintShown(g, img, pic, c.width, c.height, at.w * k, at.h * k);
     };
     const src = showableSrc(pic.src);
     if (src) img.src = src;

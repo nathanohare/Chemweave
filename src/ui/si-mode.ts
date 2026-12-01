@@ -45,7 +45,7 @@ import { fillListPickers } from './list-pickers';
 import { stepSize } from '../text/format';
 import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
-import { defaultsJson, captionText, headerParts, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
+import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, projectDefaultFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
@@ -7576,31 +7576,32 @@ function shortRef(r: Json): string {
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
 }
 
-/** Whether a file name names a nucleus other than the common ones (29Si, 77Se), standing alone (not inside a longer number or word). */
-function otherNucleusIn(name: string): boolean {
-  const low = name.toLowerCase();
-  for (const n of NUCLEI) {
-    if (['1H', '13C', '19F', '31P', '11B', '2H'].includes(n)) continue;
-    const want = n.toLowerCase();
-    for (let i = low.indexOf(want); i >= 0; i = low.indexOf(want, i + 1)) {
-      const before = i > 0 ? low[i - 1] : '';
-      const after = low[i + want.length] ?? '';
-      if (!/[0-9]/.test(before) && !/[0-9a-z]/.test(after)) return true;
-    }
+/**
+ * Whether a file name names a 2-D NMR experiment: COSY, HSQC, HMBC, HMQC, NOESY, ROESY, TOCSY,
+ * HOESY, DOSY, INADEQUATE or HETCOR (with g, ed, me or dqf before it, or AD after HSQC: gCOSY,
+ * edHSQC, HSQCAD, dqfCOSY), or "2D NMR" with a capital D (2d alone is a compound's number); a
+ * "1D NOESY" (or 1D TOCSY…) is a 1-D spectrum.
+ */
+function twoD(name: string): boolean {
+  if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
+  // (also run on from a nucleus: "15NHMBC")
+  const kinds = /(?:^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))(?:g|ed|me|dqf)?(?:cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor)(?:[^a-z0-9]|$)/gi;
+  for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
+    // (the text before it: "1D NOESY", "1D-TOCSY")
+    if (!/1D[\s_-]*$/i.test(name.slice(0, m.index + 1))) return true;
+    kinds.lastIndex = m.index + 1;
   }
   return false;
 }
 
-/** "2b_13C.pdf" is a ¹³C NMR spectrum; "2h_IR.pdf" an IR one (2h a compound's number). */
+/** "2b_13C.pdf" is a ¹³C NMR spectrum; "2h_IR.pdf" an IR one (2h a compound's number); "3a_29Si{1H}.pdf" a ²⁹Si one (Other NMR). */
 export function guessSpectrum(name: string): string {
   if (/hplc|sfc/i.test(name)) return 'HPLC/SFC';
   if (/(?:^|[^a-z0-9])ir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
-  // (2H is deuterium only where the name says it is a nucleus: "2H NMR", "2H{1H}"; else it is a compound's number, 2h or 2H-chromene)
-  if (/(?:^|[^0-9a-z])2H(?:\s*nmr|\s*\{)/i.test(name)) return 'Other NMR';
-  const m = /(?:^|[^0-9])(1H|13C|19F|31P|11B)(?:[^0-9]|$)/i.exec(name);
-  if (m) return m[1].toUpperCase();
-  // (another nucleus, 29Si or 77Se: an NMR spectrum of its own kind, not a proton one)
-  if (otherNucleusIn(name)) return 'Other NMR';
+  if (twoD(name)) return '2D NMR';
+  // (each nucleus in NUCLEI, standing on its own: 29Si, 15N, 2H… are NMR spectra of their own kind, not proton ones)
+  const seen = nucleiInFileName(name)[0];
+  if (seen) return (SPECTRUM_TYPES as readonly string[]).includes(seen) ? seen : 'Other NMR';
   return '1H';
 }
 

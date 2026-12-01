@@ -66,6 +66,11 @@ export async function smilesToMol(smiles: string): Promise<string | null> {
   return (await ask<'smilesToMol'>({ type: 'smilesToMol', smiles })).molblock;
 }
 
+/** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts). */
+export async function flattenMol(molblock: string): Promise<string | null> {
+  return (await ask<'flatten3D'>({ type: 'flatten3D', molblock })).molblock;
+}
+
 export async function molToSmiles(molblock: string): Promise<string | null> {
   return (await ask<'molToSmiles'>({ type: 'molToSmiles', molblock })).smiles;
 }
