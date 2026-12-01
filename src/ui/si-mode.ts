@@ -2877,6 +2877,8 @@ export class SiMode {
 
   /** The page drawn last (the live preview opened by hand stays open only on it). */
   private lastPick = '';
+  /** The project that page belonged to (two tabs can both show their cover page: the same pick of two projects). */
+  private lastPickProject: SiProject | null = null;
 
   /** The tree as last drawn: its project, and what its rows showed. */
   private treeFor: SiProject | null = null;
@@ -2885,8 +2887,10 @@ export class SiMode {
   // ---------------------------------------------------------------- pages
 
   private renderPage(): void {
-    const key0 = this.lastPick;
+    // (the same page of another project, after a switch of tabs, is not the page drawn again: key0 stays empty then)
+    const key0 = this.lastPickProject === this.project ? this.lastPick : '';
     this.lastPick = JSON.stringify(this.pick);
+    this.lastPickProject = this.project;
     // (a contextual tab open before stays open when the page drawn again has it)
     const keep = this.ribbon.querySelector<HTMLElement>('[data-si-tab][aria-selected="true"]')?.dataset.siTab ?? '';
     void this.commitAll(false);
@@ -2976,6 +2980,7 @@ export class SiMode {
 
   private projectPage(out: HTMLElement): void {
     const p = this.project!;
+    const tab = this.tab;
     const card = el('div', 'si-card');
     const h = el('h2', 'si-title', p.title);
     addInfo(h, 'An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left.');
@@ -2998,7 +3003,12 @@ export class SiMode {
       flash: (m, ms) => this.host.flash(m, ms),
       label: this.label,
       mentionable: this.mentionable,
-      titleChanged: () => { if (this.tab) { this.tab.name = p.title; this.host.changed(); } this.renderTree(); },
+      // (the title is saved after a pause: by then another tab may be shown, so the tab renamed is this
+      // page's own, and the tree is drawn again only while this project is still the one shown)
+      titleChanged: () => {
+        if (tab && tab.si === p) { tab.name = p.title; this.host.changed(); }
+        if (this.project === p) this.renderTree();
+      },
       redraw: () => { this.shownKey = ''; this.refresh(); },
     });
     this.front = front;

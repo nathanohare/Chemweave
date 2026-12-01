@@ -2802,6 +2802,38 @@ export class Deck {
     }
   }
 
+  /**
+   * Do `fn` with the deck as it is saved: in Slide Master view, the deck's own slides with the
+   * master and layouts as the view's pages now have them (as Close Master View would make them),
+   * put back as they were afterwards. Nothing is recorded and the view stays open. (Saving the
+   * master from before the view opened would lose its changes once the file counts as saved.)
+   */
+  asSaved<T>(fn: () => T): T {
+    if (!this.view) return fn();
+    const next = this.master;
+    return this.outOfView(() => {
+      const keep = { edits: this.edits, onChange: this.onChange, onSwitch: this.onSwitch };
+      // (outOfView puts the view's histories back: fresh ones here, so the view's redo steps are kept)
+      this.undoList = [];
+      this.redoList = [];
+      this.onChange = () => {};
+      this.onSwitch = () => {};
+      try {
+        this.applyMaster(next);
+        const step = this.undoList.pop();
+        try {
+          return fn();
+        } finally {
+          if (step?.kind === 'deck') step.undo();
+        }
+      } finally {
+        this.edits = keep.edits;
+        this.onChange = keep.onChange;
+        this.onSwitch = keep.onSwitch;
+      }
+    });
+  }
+
   /** A new layout after the page being edited (Insert Layout): a title and a text box. */
   insertLayout(): void {
     const v = this.view;
