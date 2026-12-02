@@ -51,7 +51,7 @@ fn selftest_report(app: tauri::AppHandle, report: String, ok: bool) {
 #[tauri::command(async)]
 fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String> {
     ai::guard_key_file(&app, &path)?;
-    std::fs::read_to_string(&path).map_err(|e| format!("Could not read {path}: {e}"))
+    String::from_utf8(read_user_file(std::path::Path::new(&path), MAX_READ)?).map_err(|_| format!("Could not read {path}: it is not text (UTF-8)."))
 }
 
 /// Save a file the user chose. The text goes to a temporary file next to it first, so a
@@ -111,9 +111,123 @@ fn file_held(path: String) -> bool {
 #[tauri::command(async)]
 fn read_binary_file(app: tauri::AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
     ai::guard_key_file(&app, &path)?;
-    std::fs::read(&path)
-        .map(tauri::ipc::Response::new)
-        .map_err(|e| format!("Could not read {path}: {e}"))
+    read_user_file(std::path::Path::new(&path), MAX_READ).map(tauri::ipc::Response::new)
+}
+
+/// The size of a file dropped on the page, for a drop zone to judge before it reads it (as it does
+/// a page drop's files), refused as `read_user_file` would refuse it: a folder, a pipe, a device,
+/// or a file too large to read.
+#[tauri::command]
+fn dropped_file_size(app: tauri::AppHandle, path: String) -> Result<u64, String> {
+    ai::guard_key_file(&app, &path)?;
+    user_file_size(std::path::Path::new(&path), MAX_READ)
+}
+
+/// `read_user_file`'s checks without the reading: the file's size.
+pub(crate) fn user_file_size(path: &std::path::Path, max: u64) -> Result<u64, String> {
+    if cfg!(windows) && windows_device_path(&path.to_string_lossy()) {
+        return Err(not_ordinary(path));
+    }
+    let meta = std::fs::metadata(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    ordinary_file(&meta, path, max)?;
+    Ok(meta.len())
+}
+
+/// The most a file the user chose is read whole to hand to the page: 2 GB, about the most the
+/// page can hold in one piece (WebKit's and WebView2's largest array).
+pub(crate) const MAX_READ: u64 = 2 << 30;
+
+/// Read a whole file the user chose, dropped, or that a workspace or project lists, refusing (with
+/// a plain message, and before reading any of it) anything that is not an ordinary file once links
+/// are followed: a pipe would wait for a writer for ever, a link to a device such as /dev/zero
+/// never ends, and a folder only gives the system's own error. A file over `max` bytes is refused too.
+pub(crate) fn read_user_file(path: &std::path::Path, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let shown = path.display();
+    if cfg!(windows) && windows_device_path(&path.to_string_lossy()) {
+        return Err(not_ordinary(path));
+    }
+    let meta = std::fs::metadata(path).map_err(|e| format!("Could not read {shown}: {e}"))?;
+    ordinary_file(&meta, path, max)?;
+    let f = open_without_waiting(path).map_err(|e| format!("Could not read {shown}: {e}"))?;
+    // (looked at again as opened: the name may have been given to something else in between)
+    let meta = f.metadata().map_err(|e| format!("Could not read {shown}: {e}"))?;
+    ordinary_file(&meta, path, max)?;
+    let mut out = Vec::with_capacity(meta.len() as usize);
+    // (no more than the limit, even from a file that grows while it is read)
+    f.take(max + 1).read_to_end(&mut out).map_err(|e| format!("Could not read {shown}: {e}"))?;
+    if out.len() as u64 > max {
+        return Err(too_large(path, max));
+    }
+    Ok(out)
+}
+
+/// Why `meta` (of `path`) is not a file that can be read whole, if it isn't.
+fn ordinary_file(meta: &std::fs::Metadata, path: &std::path::Path, max: u64) -> Result<(), String> {
+    if meta.is_dir() {
+        return Err(format!("{} is a folder, not a file.", path.display()));
+    }
+    if !meta.is_file() {
+        return Err(not_ordinary(path));
+    }
+    if meta.len() > max {
+        return Err(too_large(path, max));
+    }
+    Ok(())
+}
+
+pub(crate) fn not_ordinary(path: &std::path::Path) -> String {
+    format!("{} is not an ordinary file (it may be a pipe or a device), so it was not read.", path.display())
+}
+
+/// Whether a Windows path names a device or a pipe rather than a file on a disk, which Windows
+/// reports as a file: a path in the device namespace ("\\.\pipe\x", "\\.\COM1"), a verbatim
+/// path other than to a drive, a share or a volume ("\\?\GLOBALROOT\Device\..."), or a reserved
+/// device name as the file's name, with any extension ("CON", "nul.txt", "COM1", "conin$").
+pub(crate) fn windows_device_path(path: &str) -> bool {
+    let p = path.replace('/', "\\");
+    let upper = p.to_ascii_uppercase();
+    if upper.starts_with("\\\\.\\") {
+        return true;
+    }
+    if let Some(rest) = upper.strip_prefix("\\\\?\\") {
+        let drive = rest.len() >= 3 && rest.as_bytes()[0].is_ascii_alphabetic() && rest.as_bytes()[1..3] == *b":\\";
+        if !(drive || rest.starts_with("UNC\\") || rest.starts_with("VOLUME{")) {
+            return true;
+        }
+    }
+    // (a verbatim path is used as it is written: a device name in it is an ordinary file's name)
+    if upper.starts_with("\\\\?\\") {
+        return false;
+    }
+    let mut name = upper.rsplit('\\').next().unwrap_or("");
+    // (a drive-relative path, "C:CON")
+    if name.len() >= 2 && name.as_bytes()[0].is_ascii_alphabetic() && name.as_bytes()[1] == b':' {
+        name = &name[2..];
+    }
+    // (the name before its first dot, without the spaces and the colon Windows drops at its end: "NUL:", "COM1 ")
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches([' ', ':']);
+    const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$"];
+    let numbered = |s: &str, base: &str| s.strip_prefix(base).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"));
+    RESERVED.contains(&stem) || numbered(stem, "COM") || numbered(stem, "LPT")
+}
+
+fn too_large(path: &std::path::Path, max: u64) -> String {
+    format!("{} is too large to open here (the most is {} GB).", path.display(), max as f64 / (1u64 << 30) as f64)
+}
+
+/// Open a file to read it without waiting: a pipe put in a file's place after it was looked at
+/// opens at once rather than waiting for a writer (on Windows nothing waits to open).
+pub(crate) fn open_without_waiting(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::File::open(path)
+    }
 }
 
 /// Save bytes to a file the user chose. The page sends the bytes as they are, with the path
@@ -472,7 +586,61 @@ static WAS_MAXIMISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 #[cfg(test)]
 mod tests {
-    use super::{found, kept_inside, percent_decode, temp_beside, watches_maximised};
+    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, user_file_size, watches_maximised, windows_device_path};
+
+    /// Windows reports pipes and devices as files: they are known by their paths and names instead.
+    #[test]
+    fn knows_windows_device_and_pipe_paths() {
+        for p in [r"\\.\pipe\x", r"\\.\COM1", r"\\?\GLOBALROOT\Device\NamedPipe\x", r"C:\Users\jdoe\CON", r"C:\Users\jdoe\nul.txt", r"D:\data\com3.cdx", r"D:\data\LPT1 .cdxml", "//./pipe/x", r"C:\x\conin$", "NUL:", r"C:\x\COM1:", "C:CON"] {
+            assert!(windows_device_path(p), "{p}");
+        }
+        for p in [r"C:\Users\jdoe\Scheme 1.cdxml", r"\\?\C:\Users\jdoe\a.cdx", r"\\?\UNC\server\share\a.cdx", r"\\server\share\a.cdx", r"C:\x\console.txt", r"C:\x\COM10.cdx", r"C:\x\aux-data.csv", r"\\?\C:\x\CON", r"\\?\C:\x\nul.txt", "C:CONTENTS.cdx"] {
+            assert!(!windows_device_path(p), "{p}");
+        }
+    }
+
+    /// A dropped or chosen path that is not an ordinary file is refused at once, with a plain
+    /// message: a pipe (which would wait for a writer for ever), a link to an endless device, a
+    /// folder; and a file over the limit is refused before it is read.
+    #[cfg(unix)]
+    #[test]
+    fn reads_only_ordinary_files_and_not_too_much() {
+        let dir = std::env::temp_dir().join(format!("chemweave-read-user-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.cdxml");
+        std::fs::write(&file, b"<CDXML/>").unwrap();
+        assert_eq!(read_user_file(&file, 100).unwrap(), b"<CDXML/>");
+        // a link to a file is read as the file
+        let link = dir.join("link.cdxml");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(read_user_file(&link, 100).unwrap(), b"<CDXML/>");
+        // a pipe: refused, not waited on (the test would hang here before the fix)
+        let pipe = dir.join("x.pipe");
+        let c = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let e = read_user_file(&pipe, 100).unwrap_err();
+        assert!(e.contains("not an ordinary file"), "{e}");
+        // a link to a device that never ends
+        let zero = dir.join("zero.cdx");
+        std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
+        let e = read_user_file(&zero, 100).unwrap_err();
+        assert!(e.contains("not an ordinary file"), "{e}");
+        // a folder
+        let e = read_user_file(&dir, 100).unwrap_err();
+        assert!(e.ends_with("is a folder, not a file."), "{e}");
+        // over the limit
+        let e = read_user_file(&file, 4).unwrap_err();
+        assert!(e.contains("too large"), "{e}");
+        // and a dropped file's size is given only for a file that would be read
+        assert_eq!(user_file_size(&link, 100), Ok(8));
+        assert!(user_file_size(&pipe, 100).unwrap_err().contains("not an ordinary file"));
+        assert!(user_file_size(&zero, 100).unwrap_err().contains("not an ordinary file"));
+        assert!(user_file_size(&dir, 100).unwrap_err().ends_with("is a folder, not a file."));
+        assert!(user_file_size(&file, 4).unwrap_err().contains("too large"));
+        assert!(user_file_size(&dir.join("gone.cdx"), 100).unwrap_err().contains("os error 2"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn tells_a_file_not_there_from_one_that_cant_be_looked_at() {
@@ -751,6 +919,7 @@ pub fn run() {
             read_text_file,
             write_text_file,
             read_binary_file,
+            dropped_file_size,
             write_binary_file,
             path_exists,
             path_found,

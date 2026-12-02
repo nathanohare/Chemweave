@@ -8,7 +8,7 @@
 // the Compound Library; references come from My Library.
 
 import { textBlockName } from '../si/front-layout';
-import { markFilesTaken } from './window-drop';
+import { dropFailureReason, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
 import { MentionTip, type MentionInfo } from './si-mention-tip';
@@ -5239,7 +5239,7 @@ export class SiMode {
       // (one file at a time, so that only one is in memory)
       for (const f of todo) {
         let bytes: Uint8Array;
-        try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${e instanceof Error ? e.message : String(e)})`); continue; }
+        try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${dropFailureReason(e)})`); continue; }
         await p.addPrivateFile(c, f.name, bytes);
       }
     });
@@ -5264,7 +5264,7 @@ export class SiMode {
       if (!fieldKeys(c).includes('hrms')) await p.addField(c, { key: 'hrms' });
       for (const f of todo) {
         let bytes: Uint8Array;
-        try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${e instanceof Error ? e.message : String(e)})`); continue; }
+        try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${dropFailureReason(e)})`); continue; }
         await p.addHrmsReport(c, f.name, bytes, async () => { await this.syncFound(c); });
       }
     });

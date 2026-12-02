@@ -5,7 +5,7 @@
 // preview shows the pages as they print: a PDF's pages fill the text width, a picture prints at
 // its own size, shrunk to fit.
 
-import { markFilesTaken } from './window-drop';
+import { dropFailureMessage, dropFailureReason, markFilesTaken } from './window-drop';
 import type { SiProject, SiSection } from '../si/project';
 import { fingerprint, type PdfPageReader } from '../render/pdf-page';
 import { addInfo } from './info-tip';
@@ -268,7 +268,8 @@ export class SiAttachmentPage {
       e.preventDefault();
       markFilesTaken(e);
       if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
-      void f.arrayBuffer().then((b) => this.use(f.name, new Uint8Array(b)));
+      // (a file that can't be read, deleted meanwhile or a folder dropped on Linux, says so)
+      void f.arrayBuffer().then((b) => this.use(f.name, new Uint8Array(b)), (err) => this.host.flash(dropFailureMessage([{ name: f.name, why: dropFailureReason(err) }])!, 8000));
     });
     this.el.replaceChildren(h, rows, fileRow, stage);
     if (!file) { stage.append(el('p', 'muted si-note', 'Drop a PDF or picture here, or choose one with Attachment ▸ Choose File.')); return; }

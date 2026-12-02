@@ -30,7 +30,7 @@ import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges,
   showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf,
 } from './io/files';
 import type { FileStamp } from './keep/recovery';
@@ -649,12 +649,34 @@ export class Workspace {
   async open(): Promise<void> {
     let f;
     try {
-      f = await openBytesDialog('Canvases, presentations, spreadsheets and documents', [CDXML, CDX, CDS, PPTX, XLSX, XLSM, DOCX, RTF, ODT, CSV, SDF, MOL, RXN, MRV, KET, CML, CDJSON, ...(this.hooks.si ? [CHEMSI] : [])], ['sd', 'mdl', ...PICTURE_OPEN_ONLY, ...SLIDES_OPEN_ONLY, ...SHEET_OPEN_ONLY, ...DOC_OPEN_ONLY, ...TABLE_TEXT_EXTENSIONS, ...(this.hooks.si?.openBytes ? ['zip'] : [])], this.hooks.si ? [CHEMSI.extension] : []);
+      f = await openBytesDialog('Canvases, presentations, spreadsheets and documents', [CDXML, CDX, CDS, PPTX, XLSX, XLSM, DOCX, RTF, ODT, CSV, SDF, MOL, RXN, MRV, KET, CML, CDJSON, ...(this.hooks.si ? [CHEMSI] : [])], ['sd', 'mdl', ...PICTURE_OPEN_ONLY, ...SLIDES_OPEN_ONLY, ...SHEET_OPEN_ONLY, ...DOC_OPEN_ONLY, ...TABLE_TEXT_EXTENSIONS, ...(this.hooks.si?.openBytes ? ['zip'] : [])], this.pathOnly());
     } catch (e) {
       await showError('Could not open the file: ' + String(e));
       return;
     }
     if (f) await this.openBytes(f.bytes, f.name, f.ref);
+  }
+
+  /** Files opened by where they are and never read whole first: SI project files, when SI projects open here. */
+  private pathOnly(): string[] {
+    return this.hooks.si ? [CHEMSI.extension] : [];
+  }
+
+  /** Whether a file of this name opens by where it is, without being read here (an SI project file). */
+  opensByPath(name: string): boolean {
+    return this.pathOnly().includes(extensionOf(name));
+  }
+
+  /**
+   * Open a file by where it is on disk (the desktop app: a file dropped on the window), as File ▸
+   * Open does: Save writes back to it, it goes in Recent Files, and opened again it goes to its tab.
+   * A file open already is not read again. Throws when it can't be read.
+   */
+  async openPath(path: string): Promise<boolean> {
+    const name = baseName(path);
+    if (this.tabs.some((t) => t.ref.kind === 'path' && samePath(t.ref.path, path))) return this.openBytes(new Uint8Array(0), name, { kind: 'path', path });
+    const f = await readOpenedPath(path, this.pathOnly());
+    return this.openBytes(f.bytes, f.name, f.ref);
   }
 
   /** Open a file's contents (picked, dropped, or given) in a tab of its own. */
