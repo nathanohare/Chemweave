@@ -985,18 +985,26 @@ function svgTextDrawing(text: string): Doc | null {
   return looksLikeSvgText(text) ? pictureDrawing(new TextEncoder().encode(text), 'image/svg+xml') : null;
 }
 
+/** SVG text with a drawing from here inside it, as a paste: the drawing, with the SVG kept for Insert as Picture. */
+function svgTextPasted(text: string): Pasted | null {
+  const inside = svgTextDrawing(text);
+  return inside ? { kind: 'drawing', doc: inside, picture: { mime: 'image/svg+xml', bytes: new TextEncoder().encode(text) } } : null;
+}
+
 /** A pasted picture: the drawing it came from, when it is a copy of one made here, else the picture. */
 async function picturePasted(bytes: Uint8Array, mime: string): Promise<Pasted> {
+  // (the picture goes along, so a paste can offer Insert as Picture, as Office's paste options do)
   const inside = pictureDrawing(bytes, mime);
-  if (inside) return { kind: 'drawing', doc: inside };
+  if (inside) return { kind: 'drawing', doc: inside, picture: { mime, bytes } };
   const copy = lastCopy;
-  if (copy && await isOwnPicture(bytes, mime)) return { kind: 'drawing', doc: ownDrawing(copy) };
+  if (copy && await isOwnPicture(bytes, mime)) return { kind: 'drawing', doc: ownDrawing(copy), picture: { mime, bytes } };
   return { kind: 'picture', mime, bytes };
 }
 
 /** What a paste found on the clipboard. */
 export type Pasted =
-  | { kind: 'drawing'; doc: Doc }
+  /** `picture`: the picture the drawing was read from (one exported or copied from here), so a paste can offer to keep it as the picture. */
+  | { kind: 'drawing'; doc: Doc; picture?: { mime: string; bytes: Uint8Array } }
   | { kind: 'text'; text: string; html?: string }
   | { kind: 'picture'; mime: string; bytes: Uint8Array }
   | { kind: 'table'; rows: PastedRows }
@@ -1096,15 +1104,15 @@ export async function readNativeClipboard(): Promise<Pasted> {
   // a picture of a drawing copied from here, copied back out of Word or PowerPoint: the drawing rides inside it
   const emf = await nativeFirst(['CF_ENHMETAFILE']);
   const inside = emf ? pictureDrawing(emf[1], 'image/x-emf') : null;
-  if (inside) return { kind: 'drawing', doc: inside };
+  if (inside) return { kind: 'drawing', doc: inside, picture: { mime: 'image/x-emf', bytes: emf![1] } };
   const t = await nativeFirst(['CF_UNICODETEXT']);
   const text = t ? new TextDecoder().decode(t[1]).replace(/\0+$/, '') : '';
   // a table copied here, then cells from Excel, Word or a sheet here, before a word that could be
   // SMILES: a one-cell table's word is the table's (review F553); Excel also puts a picture of them on the clipboard
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // an SVG copied from here as text, with its drawing inside (as the paste event and Edit ▸ Paste read it)
-  const svgDrawing = svgTextDrawing(text);
-  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
+  const svgDrawing = svgTextPasted(text);
+  if (svgDrawing) return svgDrawing;
   const html = await nativeFirst(['HTML Format']);
   const htmlText = html ? fromCfHtml(html[1]) : null;
   // (a molfile, SD record or CXSMILES with a tab in it is a structure, not a table)
@@ -1154,8 +1162,8 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
   if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   if (looksLikeCdxml(text)) return fromText(text);
   // an SVG copied from here as text (browsers that can't copy SVG as a picture), with its drawing inside
-  const svgDrawing = svgTextDrawing(text);
-  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
+  const svgDrawing = svgTextPasted(text);
+  if (svgDrawing) return svgDrawing;
   // (a structure's text is never cells: on to the structure below, after a drawing copied here)
   const table = structureNotCells(text, e.clipboardData?.getData('text/html')) ? null : pastedTable(e.clipboardData?.getData('text/html'), text);
   if (table) return { kind: 'table', rows: table };
@@ -1210,8 +1218,8 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   // table's word such as NO or CO is the table's, review F553; seen where the browser showed the
   // clipboard's other formats), then structure text
   if (looksLikeCdxml(text)) return fromText(text);
-  const svgDrawing = svgTextDrawing(text);
-  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
+  const svgDrawing = svgTextPasted(text);
+  if (svgDrawing) return svgDrawing;
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
   const table = structureNotCells(text, html) ? null : pastedTable(html, text);

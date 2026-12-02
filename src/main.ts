@@ -129,6 +129,7 @@ import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
+import { embedDrawingOf } from './io/picture-embed';
 import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, fitsInside, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
 import { SlideList } from './ui/slide-list';
 import { CanvasKeys } from './ui/canvas-keys';
@@ -1448,6 +1449,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     const point = at ?? pastePoint();
     const keep = !(await askStereoGroups(doc, got.doc).catch(() => true));
     if (here.left()) return;
+    const before = doc.topStep;
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
     const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
@@ -1455,6 +1457,8 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     if (done.note) flash(done.note, 8000);
     editor.changed();
     await keepPasteInside();
+    // (a picture with its drawing inside: the message offers the picture itself, as dropping or inserting one does)
+    if (got.picture && doc.topStep !== before) offerInsertAsPicture(got.picture, at ?? null, before, done.note);
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
   else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
   else if (got.kind === 'table') pasteTable(got.rows);
@@ -5014,13 +5018,15 @@ function copyCdxmlText(): Promise<void> | void {
 /** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
 async function copySvgOfSelection(): Promise<void> {
   const sel = editor.hasSelection() ? editor.sel : null;
-  const got = await drawingSvgToShare(doc, sel);
+  // (this tab's drawing, held from here: the picture is read asynchronously, and another tab can be brought to the front meanwhile)
+  const drawn = doc;
+  const got = await drawingSvgToShare(drawn, sel);
   if (!got) { flash(WHY.copy); return; }
   let svg = got.svg;
   // (with the drawing inside, so the SVG pastes back here as the drawing; not with a cropped picture,
-  // which the drawing keeps whole)
+  // which the drawing keeps whole; only what the picture shows, picture-embed.ts)
   if (keepDrawingInPictures && !got.cropped) {
-    const inside = writeCdxml(extractDrawing(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
+    const inside = writeCdxml(embedDrawingOf(drawn, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
     if (fitsInside(inside)) svg = svgWithDrawing(svg, inside);
   }
   const left = got.missed ? ` ${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} left out.` : '';
@@ -8400,6 +8406,23 @@ async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: numb
 }
 
 /**
+ * After a picture's drawing is pasted (Paste, Ctrl+V): the message offers Insert as Picture, which
+ * takes the paste back and places the picture instead, as Paste Options ▸ Picture does in
+ * PowerPoint. Only while the paste is still the last thing done in the tab in front (as for
+ * placeDrawingInside, which does the same for dropped and inserted pictures).
+ */
+function offerInsertAsPicture(picture: { mime: string; bytes: Uint8Array }, at: { x: number; y: number } | null, before: unknown, note?: string): void {
+  const pasted = doc.topStep;
+  const into = doc.contentsKey, history = deckNow()?.historyLength;
+  const still = () => !siActive() && !sheetActive() && !docActive() && doc.contentsKey === into && doc.topStep === pasted && deckNow()?.historyLength === history;
+  flash(`${note ? `${note} ` : ''}Pasted the drawing kept inside the picture, ready to edit.`, 8000, { label: 'Insert as Picture', run: () => {
+    if (!still()) { flash('Not changed: something else has changed since the drawing was pasted. Use Undo until it is taken back.', 6000); return; }
+    for (let n = 0; n < 3 && doc.topStep !== before && doc.canUndo(); n++) undo();
+    placePicture(picture.bytes, picture.mime, at);
+  } });
+}
+
+/**
  * Put a picture on the drawing or slide, centred at `at` (the middle of the slide or window
  * when null), at its own size (96 pixels to the inch) or smaller to fit.
  */
@@ -9504,15 +9527,19 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     })));
     if (!pages.length) { flash('Every slide is hidden, so there is nothing to put in a PDF. Right-click a slide ▸ Hide Slide to show it again.'); return; }
   } else {
-    const pic = recordPicture(doc, 18);
+    const drawn = doc;
+    const pic = recordPicture(drawn, 18);
     if (!pic) { flash('There is nothing to put in a PDF yet.'); return; }
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
     // the drawing goes in as an attached file, so Chemweave opens the PDF again as the drawing
-    if (keepDrawingInPictures) attach = () => {
-      const cdxml = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
-      return fitsInside(cdxml) ? [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(cdxml) }] : [];
-    };
+    // (written now, not once the Save As window has closed: another tab brought to the front while it
+    // is open must not change what is attached; only what the PDF shows goes in, picture-embed.ts)
+    if (keepDrawingInPictures) {
+      const cdxml = writeCdxml(embedDrawingOf(drawn), { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
+      const files: PdfAttachment[] = fitsInside(cdxml) ? [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(cdxml) }] : [];
+      attach = () => files;
+    }
   }
   watch?.hide();
   const target = await saveFileDialog(withExtension(tab.name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
@@ -9679,6 +9706,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   if (!v) return;
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
   if (ws.active !== tab) return;
+  // (this tab's drawing, held from here: the Save As window below can be open while another tab is brought to the front)
+  const drawn = doc;
   const dpi = Math.max(30, Math.min(2400, Number(v.dpi) || 300));
   const clear = v.bg === 'clear';
   const CLEAR = 'rgba(0,0,0,0)';
@@ -9701,7 +9730,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       return c;
     };
   } else {
-    const pic = recordPicture(doc, 4);
+    const pic = recordPicture(drawn, 4);
     if (!pic) { flash('There is nothing to export yet.'); return; }
     const b = pic.box;
     w = b.x2 - b.x1; h = b.y2 - b.y1;
@@ -9710,7 +9739,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     png = (k) => {
       // (within Export Picture's own limits, which k was worked out for, not the smaller ones for copies;
       // on white unless the picture is to be see-through)
-      return pictureCanvas(doc, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS, ...(clear ? {} : { background: '#ffffff' }) }).canvas;
+      return pictureCanvas(drawn, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS, ...(clear ? {} : { background: '#ffffff' }) }).canvas;
     };
   }
   // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
@@ -9722,15 +9751,18 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   // (TIFF and EPS pictures don't keep it)
   const keepInside = !deck && keepDrawingInPictures && ['png', 'svg', 'emf'].includes(v.format);
   const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
-  const target = await saveFileDialog(withExtension(tab.name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
-  if (!target) return;
-  // (written only once a place is chosen)
-  if (keepInside) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
+  // (the drawing to go inside, and the bitmap, made before the Save As window opens: another tab brought
+  // to the front while it is open must not change what is saved. Only what the picture shows goes
+  // inside: picture-embed.ts)
+  if (keepInside) inside = writeCdxml(embedDrawingOf(drawn), { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
   let note = '';
   // (a drawing too big to read back, with large photos in it, is left out, and the message says so)
   if (inside && !fitsInside(inside)) { inside = null; note = ' without the drawing inside (it is too big)'; }
   // (a drawing with a cropped picture keeps the whole picture: left out, so the cropped-away part isn't in the file)
-  if (inside && holdsCroppedPicture(doc)) { inside = null; note = ' without the drawing inside (it has a cropped picture, kept whole in the drawing)'; }
+  if (inside && holdsCroppedPicture(drawn)) { inside = null; note = ' without the drawing inside (it has a cropped picture, kept whole in the drawing)'; }
+  const bitmap = type === PICTURE || type === TIFF ? (() => { const k = bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS); return { k, c: png(k) }; })() : null;
+  const target = await saveFileDialog(withExtension(tab.name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
+  if (!target) return;
   try {
     if (type === SVG) {
       // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
@@ -9750,8 +9782,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     }
     else if (type === EPS) { const p = items(); await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, tab.name.replace(/\.[^.]+$/, '')), EPS); }
     else {
-      const k = bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS);
-      const c = png(k);
+      const { c } = bitmap!;
       const got = Math.round((c.width / w) * 72);
       // (before any note already made: the drawing left out is still said)
       if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
@@ -19250,7 +19281,7 @@ const drawingBackdrop = {
 if (!renderer.page && !deckNow()) renderer.page = drawingBackdrop;
 
 /** Is an endless drawing showing in the window (not a slide, design, sheet or document)? */
-const drawingShown = () => !deckNow() && !editor.paused;
+const shownDrawing = () => !deckNow() && !editor.paused;
 
 /** What the edge arrows point to: each structure, and (when set) text, arrows and shapes. Worked out again when the drawing changes, not while dragging. */
 let targetsCache: { version: number; to: OrientPrefs['arrowsTo']; list: Target[] } | null = null;
@@ -19284,7 +19315,7 @@ const navMap = new Navigator(host, renderer, () => orientPrefs, {
 const edgeArrows = new EdgeArrows(host, renderer, () => editor.requestScene());
 editor.underlay = (ctx) => {
   // a structure drawn in its box (a cell's, a document's or a window's) stays white right to the box's edge
-  if (!drawingShown() || cellEdit) return;
+  if (!shownDrawing() || cellEdit) return;
   const p = gridPage();
   // with the page grid, whole pages show what is in use, so the tint round the drawing is left off
   if (p && pageLook.grid) paintPages(ctx, pageLook, renderer, p, pageExtent(p, doc.bounds()), pagesInUse(p), dark.on, dark.on ? null : darkSurround, graySurround ? GRAY_ROOM_EXTRA : undefined);
@@ -19298,7 +19329,7 @@ editor.walls = () => { const p = gridPage(); return p ? wallRect(p) : null; };
 
 /** Each frame: the navigator and the edge arrows follow the view and the drawing. */
 function updateOrientation(): void {
-  const on = drawingShown();
+  const on = shownDrawing();
   // (no Document Map over a structure's box: the box is small, and Fit shows the whole structure)
   navMap.update(on && !cellEdit);
   edgeArrows.update(on && orientPrefs.edgeArrows ? arrowTargets() : null, doc.version, navMap.box());
