@@ -7,6 +7,7 @@
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder } from './folder';
+import { zipEntryBytes } from '../io/ooxml';
 
 /** The project's own file, by which its folder is known (PROJECT_FILE in project.ts). */
 const PROJECT_FILE = 'project.json';
@@ -44,7 +45,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
       filter: (f) => {
         count += 1;
         if (entryPath(f.name) === null) return false;
-        total += f.originalSize;
+        total += zipEntryBytes(f);
         if (total > maxBytes) tooBig = true;
         return false;
       },

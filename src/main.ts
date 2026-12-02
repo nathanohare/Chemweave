@@ -98,7 +98,7 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
-import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedPicture, packFormats } from './io/clipboard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
@@ -165,7 +165,7 @@ import { DARK_PALETTES, darkPaletteNamed, readingPaletteToKeep, showDarkPage, ty
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -200,7 +200,7 @@ import { refreshZooms, summaryParts, zoomGrid, zoomShape } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
-import { itemsToSvg } from './render/svg';
+import { cropPicturesForSvg, itemsToSvg } from './render/svg';
 import { itemsToEmfWithPictures, type EmfBox } from './render/emf';
 import type { Item } from './render/vector';
 import { PAPERS, defaultPaper, orient, placeIn, inside, placeSvg, pageSvg } from './print-layout';
@@ -328,6 +328,7 @@ import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSource
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, keptMolfileDoc, molfileToSave, readMolfile } from './io/chem-formats';
+import { askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { StructurePictures } from './ui/structure-pictures';
@@ -1442,8 +1443,13 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
       if (k < 0.999) fitPasted(got.doc, doc.style, L * k);
     }
+    // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks;
+    // where the paste goes is taken first, as the window moves the pointer off the page)
+    const point = at ?? pastePoint();
+    const keep = !(await askStereoGroups(doc, got.doc).catch(() => true));
+    if (here.left()) return;
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, () => at ?? pastePoint(), (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined));
+    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     if (done.note) flash(done.note, 8000);
@@ -1473,7 +1479,10 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
     if (c) drawing = structureDoc(c, doc.style);
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return; }
-  editor.fillSpeciesBox(holder, drawing);
+  const here = sameDrawing('The structure');
+  const keep = !(await askStereoGroups(doc, drawing).catch(() => true));
+  if (here.left()) return;
+  editor.fillSpeciesBox(holder, drawing, keep);
 }
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
@@ -1610,11 +1619,19 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!mb && told) return true;
   if (!mb) { if (!quiet) flash('Paste a SMILES string or a molfile.'); return false; }
   const leftOut = cx ? cxSmilesLeftOut(cx.extras) : [];
+  // (a V3000 or CXSMILES stereo group number the drawing already uses: renumber it or keep it, as the person picks)
+  let keep = false;
+  try {
+    const probe = new Doc();
+    probe.bulk(() => { addMolfile(probe, mb!, 0, 0); });
+    keep = !(await askStereoGroups(doc, probe));
+  } catch { keep = false; }
+  if (here.left()) return true;
   if (leftOut.length) flash(`Pasted the structure; its CXSMILES ${leftOut.join(', ')} are left out, as a drawing has no place for them.`, 6000);
   try {
     let ids: number[] = [];
     doc.edit('Paste', () => {
-      ids = addMolfile(doc, mb!, c.x, c.y, { fromFile: text.includes('M  END') });
+      ids = addMolfile(doc, mb!, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
@@ -4955,16 +4972,19 @@ function copyCdxmlText(): Promise<void> | void {
 }
 
 /** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
-function copySvgOfSelection(): Promise<void> | void {
+async function copySvgOfSelection(): Promise<void> {
   const sel = editor.hasSelection() ? editor.sel : null;
-  let svg = drawingSvg(doc, sel);
-  if (!svg) { flash(WHY.copy); return; }
-  // (with the drawing inside, so the SVG pastes back here as the drawing)
-  if (keepDrawingInPictures) {
+  const got = await drawingSvgToShare(doc, sel);
+  if (!got) { flash(WHY.copy); return; }
+  let svg = got.svg;
+  // (with the drawing inside, so the SVG pastes back here as the drawing; not with a cropped picture,
+  // which the drawing keeps whole)
+  if (keepDrawingInPictures && !got.cropped) {
     const inside = writeCdxml(extractDrawing(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
     if (fitsInside(inside)) svg = svgWithDrawing(svg, inside);
   }
-  return copySvg(svg).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  const left = got.missed ? ` ${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} left out.` : '';
+  return copySvg(svg).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
 }
 
 let lastTurn = { angle: '90', dir: 'cw' };
@@ -9283,7 +9303,7 @@ async function batchConvert(): Promise<void> {
   const taken = (name: string) => pathExists(inFolder(name));
   const out: { stem: string; bytes: Uint8Array }[] = [];
   const lines: string[] = [];
-  let failed = 0, empty = 0, done = 0, flatFailed = 0, smiName = 'converted.smi';
+  let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, smiName = 'converted.smi';
   const enc = new TextEncoder();
   flash('Converting…');
   for (const f of files) {
@@ -9298,7 +9318,7 @@ async function batchConvert(): Promise<void> {
         continue;
       }
       let data: Uint8Array | string | null;
-      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures); } catch { failed++; continue; }
+      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }); } catch { failed++; continue; }
       if (data === null) { empty++; continue; }
       const bytes = typeof data === 'string' ? enc.encode(data) : data;
       if (folder) {
@@ -9324,7 +9344,7 @@ async function batchConvert(): Promise<void> {
     return;
   }
   const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
-  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : ''].filter(Boolean).join('; ');
+  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} left out` : ''].filter(Boolean).join('; ');
   flash(`Converted ${done} structure${done === 1 ? '' : 's'} into ${where}${notes ? ` (${notes})` : ''}.`, notes ? 8000 : 4000);
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
@@ -9600,7 +9620,6 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   const CLEAR = 'rgba(0,0,0,0)';
   let w: number, h: number;
   let items: () => { items: Item[]; box: EmfBox };
-  let svg: () => string;
   let png: (k: number) => HTMLCanvasElement;
   if (deck) {
     const i = deck.index;
@@ -9612,7 +9631,6 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);
     items = () => ({ items: recordSlide(page, at.doc).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
-    svg = () => { const p = items(); return itemsToSvg(p.items, p.box); };
     png = (k) => {
       const c = document.createElement('canvas');
       paintSlide(c, w, h, k, page, at.doc);
@@ -9625,7 +9643,6 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     w = b.x2 - b.x1; h = b.y2 - b.y1;
     const back = clear ? [] : [{ kind: 'path' as const, segs: [{ k: 'M' as const, x: b.x1, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y2 }, { k: 'L' as const, x: b.x1, y: b.y2 }, { k: 'Z' as const }], fill: '#ffffff' }];
     items = () => ({ items: [...back, ...pic.items], box: b });
-    svg = () => itemsToSvg([...back, ...pic.items], b);
     png = (k) => {
       // (within Export Picture's own limits, which k was worked out for, not the smaller ones for copies;
       // on white unless the picture is to be see-through)
@@ -9648,8 +9665,17 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   let note = '';
   // (a drawing too big to read back, with large photos in it, is left out, and the message says so)
   if (inside && !fitsInside(inside)) { inside = null; note = ' without the drawing inside (it is too big)'; }
+  // (a drawing with a cropped picture keeps the whole picture: left out, so the cropped-away part isn't in the file)
+  if (inside && holdsCroppedPicture(doc)) { inside = null; note = ' without the drawing inside (it has a cropped picture, kept whole in the drawing)'; }
   try {
-    if (type === SVG) await writeFile(target.ref, target.name, inside ? svgWithDrawing(svg(), inside) : svg(), SVG);
+    if (type === SVG) {
+      // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
+      const p = items();
+      const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
+      const text = itemsToSvg(cut.items, p.box);
+      await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
+      if (cut.missed) note += ` without ${cut.missed === 1 ? 'one cropped picture' : `${cut.missed} cropped pictures`} that could not be read`;
+    }
     else if (type === EMF) {
       const p = items();
       // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
@@ -10225,9 +10251,9 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     if (!d) { flash('Select a cell with a structure in it.'); return; }
     return copyText(writeCdxml(d, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
-  'copy-svg': () => {
+  'copy-svg': async () => {
     const d = activeStructureDoc();
-    const svg = d && drawingSvg(d, null);
+    const svg = d && (await drawingSvgToShare(d, null))?.svg;
     if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
     return copySvg(svg).then(flash);
   },
@@ -11885,8 +11911,9 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     if (!d) { flash('Click a structure first, then Copy as CDXML Text.'); return; }
     return copyText(writeCdxml(d, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
-  'copy-svg': () => {
-    const svg = pickedFigureSvg();
+  'copy-svg': async () => {
+    const d = pickedFigureDoc();
+    const svg = d ? (await drawingSvgToShare(d, null))?.svg : pickedFigureSvg();
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
     return copySvg(svg).then(flash);
   },
@@ -13938,7 +13965,7 @@ function closeSplit(keepMain = false): void {
 }
 
 /** The bar's Insert: the selected structures (or the whole canvas) into the document, cell, slide or design beside. */
-splitInsert.addEventListener('click', () => {
+splitInsert.addEventListener('click', async () => {
   const st = splitState();
   const pair = st && insertPair(st);
   if (!pair || cellEdit) return;
@@ -13956,8 +13983,11 @@ splitInsert.addEventListener('click', () => {
   } else {
     const deck = deckNow();
     fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    const here = sameDrawing('The structure', 'inserted');
+    const keep = !(await askStereoGroups(doc, part, 'inserted').catch(() => true));
+    if (here.left()) return;
     doc.edit('Insert structure', () => {
-      editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert structure');
+      editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert structure', keep);
       editor.placeClear(placingPage());
     });
     editor.changed();

@@ -524,6 +524,17 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
   const styles = fitParas(c.paras, paras.length);
   const lists = listInfo(styles);
   const markers = lists.map((x) => x.marker);
+  // (PowerPoint numbers each item from the startAt of the run of items it is in, counting on itself:
+  // the run's first number is written on each item, so numbering in PowerPoint after an item is put
+  // in or taken out counts on rather than showing the numbers written here)
+  // (a new run, with its own start, wherever the count here doesn't go on from the item before:
+  // a list restarted at another number)
+  let run: { type: string; level: number; at: number; i: number; next: number } | null = null;
+  const autoNum = (i: number, type: string, level: number, n: number): string => {
+    if (!run || run.type !== type || run.level !== level || run.i !== i - 1 || run.next !== n) run = { type, level, at: n, i, next: n + 1 };
+    else { run.i = i; run.next = n + 1; }
+    return `<a:buAutoNum type="${type}"${run.at > 1 ? ` startAt="${run.at}"` : ''}/>`;
+  };
   return paras.map((runs, i) => {
     const ps: ParaStyle = styles[i];
     const em = runs[0]?.size ?? explicit?.size ?? defaultSize;
@@ -556,13 +567,11 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
       else if (ps.list === 'bullet') inner += bulletXml(m ?? '•');
       else if (ps.numType && autoNumLabel(ps.numType, 1)) {
         // PowerPoint's own numbering, kept
-        const n = lists[i].n ?? 1;
-        inner += `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="${ps.numType}"${n > 1 ? ` startAt="${n}"` : ''}/>`;
+        inner += `<a:buFont typeface="+mj-lt"/>${autoNum(i, ps.numType, level, lists[i].n ?? 1)}`;
       } else {
         // (the item's number at its level as counted for the screen, not read back from its marker:
         // "i." is a roman one, not the letter i, and "2.1." is the first at its level)
-        const n = lists[i].n ?? 1;
-        inner += `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="${NUMBER_TYPES[level % 3]}"${n > 1 ? ` startAt="${n}"` : ''}/>`;
+        inner += `<a:buFont typeface="+mj-lt"/>${autoNum(i, NUMBER_TYPES[level % 3], level, lists[i].n ?? 1)}`;
       }
     } else {
       attrs.push(`marL="${emu(indent)}"`, 'indent="0"');
@@ -571,7 +580,7 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
     }
     if (ps.tabs?.length) inner += `<a:tabLst>${ps.tabs.map((t) => `<a:tab pos="${emu(t.pos)}" algn="${t.kind === 'center' ? 'ctr' : t.kind === 'right' ? 'r' : t.kind === 'decimal' ? 'dec' : 'l'}"/>`).join('')}</a:tabLst>`;
     // the margins PowerPoint had, while the paragraph's list, level and indent are as read
-    if (same && kept?.marL !== undefined) {
+    if (same && (kept?.marL !== undefined || kept?.indent !== undefined)) {
       const at = (name: string, v: string | undefined) => { const j = attrs.findIndex((a) => a.startsWith(`${name}=`)); if (v !== undefined && j >= 0) attrs[j] = `${name}="${v}"`; };
       at('marL', kept.marL);
       at('indent', kept.indent);
@@ -1908,7 +1917,7 @@ class Writer {
     const fit = c.ph || c.fit === 'fixed' ? '<a:noAutofit/>'
       : c.fit === 'shrink' ? `<a:normAutofit${lay.fontScale && lay.fontScale < 1 ? ` fontScale="${Math.round(lay.fontScale * 100000)}"` : ''}/>`
       : '<a:spAutoFit/>';
-    const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
+    const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
     const vert = c.dir ? ` vert="${c.dir}"` : '';
     const bodyPr = (frame && c.ph ? noShrink(frame.bodyPr) : frame?.bodyPr) ?? `<a:bodyPr wrap="${wrap}"${vert} lIns="0" tIns="0" rIns="0" bIns="0"${cols} rtlCol="0" anchor="t">${fit}</a:bodyPr>`;
     // the caption's exact settings, used when it comes back unchanged from PowerPoint
