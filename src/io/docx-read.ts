@@ -1361,7 +1361,7 @@ class DocxReader {
       if (runs.length === 1) { runs[0] = { ...runs[0], text: '' }; break; }
       runs.shift();
     }
-    this.emitObject(ctx, { kind: 'note', ...(end ? { end: true } : {}), runs: rt.normalizeRuns(runs), paras: got.paras, ...(lead !== ' ' ? { lead } : {}) }, { ...r, pos: 'sup' }, true);
+    this.emitObject(ctx, { kind: 'note', ...(end ? { end: true } : {}), runs: rt.normalizeRuns(ownFormulaPos(runs)), paras: got.paras, ...(lead !== ' ' ? { lead } : {}) }, { ...r, pos: 'sup' }, true);
     // comments on the note's text go on its number
     this.cmtOnObject(met, this.piece(ctx).runs);
   }
@@ -1603,7 +1603,7 @@ class DocxReader {
       nums.push(...(p.cellNums ?? []));
       if (p.num && p.ps.list && !p.ps.cont) { nums.push({ num: p.num, at, idx: i }); p.ps = this.keptListMark(p); }
     });
-    return { runs: rt.normalizeRuns(runs), nums, paras: got.map((p) => { const q = cleanPara(p.ps); if (!styled) delete q.style; delete q.pageBreak; delete q.section; return q; }) };
+    return { runs: rt.normalizeRuns(ownFormulaPos(runs)), nums, paras: got.map((p) => { const q = cleanPara(p.ps); if (!styled) delete q.style; delete q.pageBreak; delete q.section; return q; }) };
   }
 
   /** What the style of the table whose cell is being read gives its paragraphs (null outside a cell). */
@@ -1836,7 +1836,7 @@ class DocxReader {
       const mr = i === ctx.pieces.length - 1 ? markRevOf : undefined;
       const num = i === 0 && list && !cont && numId ? { id: numId, abs: this.nums.get(numId) ?? '', ilvl } : undefined;
       const indEl = num ? kid(pPr, 'ind') : null;
-      this.out.push({ ps: q, runs: pc.runs, mark: markStyle, style: ours, contextual: !!p.contextual, bib, ...(mr ? { markRev: mr } : {}), ...(num ? { num, ind: indEl ? elementXml(indEl).replaceAll(` xmlns:w="${W_NS}"`, '') : '' } : {}) });
+      this.out.push({ ps: q, runs: ownFormulaPos(pc.runs), mark: markStyle, style: ours, contextual: !!p.contextual, bib, ...(mr ? { markRev: mr } : {}), ...(num ? { num, ind: indEl ? elementXml(indEl).replaceAll(` xmlns:w="${W_NS}"`, '') : '' } : {}) });
     });
     this.pageNext = popped;
     sectionBreak();
@@ -1886,7 +1886,10 @@ class DocxReader {
       spacing: r.spacing, noKern: noKernOf(r), kernAt: r.kern && r.kern > 1 ? r.kern : undefined, noFill: r.noFill, transparency: r.transparency, outline: r.outline, outlineW: r.outlineW, shadow: r.shadow, wfx: r.wfx, wrx: r.wrx,
       lang: r.lang && r.lang.toLowerCase() !== (this.docDefaults.r.lang ?? 'en-US').toLowerCase() ? r.lang : undefined, noProof: r.noProof, raise: r.raise || undefined,
       color: r.color ?? undefined, highlight: r.highlight ?? undefined, formula: formula || undefined,
-      sub: (!formula && r.pos === 'sub') || undefined, sup: (!formula && r.pos === 'sup') || undefined,
+      // (in formula style too: a run's own subscript or superscript is kept where formula style
+      // wouldn't put the text there, an isotope's mass or a charge's number raised by hand; see
+      // ownFormulaPos, which takes it off again where formula style does the same; coordinators #224)
+      sub: r.pos === 'sub' || undefined, sup: r.pos === 'sup' || undefined,
     });
   }
 
@@ -2211,11 +2214,32 @@ class DocxReader {
   /** A Word equation: kept as an equation (its LaTeX), or as its text in a table cell. */
   private math(el: Element, ctx: Ctx): void {
     if (this.swallowing()) return;
-    const tex = ommlToTex(el);
-    if (!tex) return;
-    if (ctx.cell) { this.warn('equations'); this.emitText(ctx, mathText(tex), ctx.base); return; }
+    // tracked changes inside the equation (Word marks each changed math run, m:r, with w:ins or
+    // w:del in its w:rPr): kept as the equation before them, deleted, and after them, inserted,
+    // so accepting or rejecting gives the one or the other (coordinators #224)
+    const marks = (kind: 'ins' | 'del') => Array.from(el.getElementsByTagNameNS(W_NS, kind)).filter((m) => (m.parentNode as Element | null)?.localName === 'rPr');
+    const ins = marks('ins'), del = marks('del');
+    const without = (gone: Element[]): string => {
+      if (!gone.length) return ommlToTex(el);
+      const runs = new Set<Element>();
+      for (const m of gone) { const r = m.parentNode?.parentNode as Element | null; if (r && r.localName === 'r') runs.add(r); }
+      const copy = el.cloneNode(true) as Element;
+      const all = Array.from(el.getElementsByTagNameNS('*', 'r')), copies = Array.from(copy.getElementsByTagNameNS('*', 'r'));
+      all.forEach((r, k) => { if (runs.has(r)) copies[k].parentNode?.removeChild(copies[k]); });
+      return ommlToTex(copy);
+    };
+    const tex = without(del);
+    const was = ins.length || del.length ? without(ins) : tex;
+    if (!tex && !was) return;
+    if (ctx.cell) { this.warn('equations'); if (tex) this.emitText(ctx, mathText(tex), ctx.base); return; }
     if (el.localName === 'oMathPara') this.displayMath = true;
-    this.emitObject(ctx, { kind: 'math', tex }, ctx.base);
+    if (was === tex || this.rev) { if (tex) this.emitObject(ctx, { kind: 'math', tex }, ctx.base); return; }
+    const revOf = (kind: 'ins' | 'del', m: Element | undefined) => revText({ kind, author: (m && this.a(m, 'author')) ?? '', date: (m && this.a(m, 'date')) ?? '' });
+    const before = this.rev;
+    try {
+      if (was) { this.rev = revOf('del', del[0] ?? ins[0]); this.emitObject(ctx, { kind: 'math', tex: was }, ctx.base); }
+      if (tex) { this.rev = revOf('ins', ins[0] ?? del[0]); this.emitObject(ctx, { kind: 'math', tex }, ctx.base); }
+    } finally { this.rev = before; }
   }
 
   private run(el: Element, ctx: Ctx): void {
@@ -3535,7 +3559,7 @@ class DocxReader {
       if ((o.kind === 'drawing' || o.kind === 'picture') && o.float) this.objects[r.obj!] = withFloat(o, undefined);
       return true;
     });
-    let clean = rt.normalizeRuns(kept.length ? kept : runs.filter((r) => r.obj === undefined)).filter((r) => r.text);
+    let clean = rt.normalizeRuns(ownFormulaPos(kept.length ? kept : runs.filter((r) => r.obj === undefined))).filter((r) => r.text);
     // the empty paragraph Word ends a cell with after a table in it (written again on saving)
     const end = clean[clean.length - 1], before = clean[clean.length - 2];
     if (end && before && end.text === '\n' && before.obj !== undefined && this.objects[before.obj]?.kind === 'table') {
@@ -3606,7 +3630,7 @@ class DocxReader {
       }
     };
     walk(kids(tc));
-    const norm = rt.normalizeRuns(runs);
+    const norm = rt.normalizeRuns(ownFormulaPos(runs));
     const cell: TableCell = { runs: norm };
     if (paras.some((p) => p.align)) cell.paras = paras;
     if (align) cell.align = align;
@@ -4083,7 +4107,7 @@ class DocxReader {
     // (looked for run by run: not the whole document, pictures and all, made into one string)
     const charStyles = this.charStylesRead((id) => hasCharStyle([runs, comments, hf, objects], id));
     return {
-      runs: rt.normalizeRuns(runs),
+      runs: rt.normalizeRuns(ownFormulaPos(runs)),
       ...(comments ? { comments } : {}),
       paras: out.map((p) => cleanPara(p.ps)),
       justify: 'left',
@@ -4421,4 +4445,22 @@ function hasCharStyle(v: unknown, id: string, seen = new WeakSet<object>()): boo
 function runsText(el: Element | null, breaks = false): string {
   if (!el) return '';
   return Array.from(el.getElementsByTagNameNS('*', '*')).filter((e) => breaks || (e.localName !== 'tab' && e.localName !== 'br')).map(runChar).join('');
+}
+
+/**
+ * A paragraph's runs (or several, joined by line breaks) with the subscript or superscript of a
+ * formula-style run taken off where formula style puts that text there anyway (Word's runs that a
+ * Chemical Formula run was written as, CH₃ as "CH" and a subscript "3"), and kept where it doesn't
+ * (an isotope's mass or a charge's number raised by hand): formula style reads across the runs
+ * around it (richtext.ts formulaRunParts).
+ */
+export function ownFormulaPos(runs: TextRun[]): TextRun[] {
+  if (!runs.some((r) => r.formula && (r.sub || r.sup))) return runs;
+  return runs.map((r, k) => {
+    if (!r.formula || !(r.sub || r.sup)) return r;
+    const want = r.sub ? 'sub' : 'sup';
+    if (!rt.formulaRunParts(runs, k).every((p) => p.pos === want || !p.text.trim())) return r;
+    const { sub: _s, sup: _p, ...rest } = r;
+    return rest;
+  });
 }

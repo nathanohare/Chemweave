@@ -969,7 +969,11 @@ class DocxWriter {
       if (r.obj === undefined) { out.push(this.tracked(r.rev, this.textRuns(r, st, runs), r), this.cmtAfter(r), ...moveEnds.splice(0)); continue; }
       const o = this.t.objects[r.obj];
       if (o?.kind === 'math') {
-        const m = `<m:oMath>${toOmml(o.tex)}</m:oMath>`;
+        // an equation inserted or deleted with changes tracked: each of its math runs marked so,
+        // as Word marks them (w:ins or w:del in the run's w:rPr; coordinators #224)
+        const v = parseRev(r.rev);
+        const omml = v ? toOmml(o.tex).replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => `${all}<w:rPr><w:${v.kind} ${this.revAttrs(r.rev!)}/></w:rPr>`) : toOmml(o.tex);
+        const m = `<m:oMath>${omml}</m:oMath>`;
         out.push(display ? `<m:oMathPara>${m}</m:oMathPara>` : m, this.cmtAfter(r), ...moveEnds.splice(0));
         continue;
       }
@@ -1902,8 +1906,12 @@ class DocxWriter {
       const key: HfKey = type === 'default' ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
       const name = `${kind}${this.hfParts[kind] + 1}.xml`;
       const body = hf.bodies?.[key];
-      const xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
+      let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
         : this.headerFooter(kind, numbered, hf, fullW, pg, zonesFor(hf, key), numbersFor(hf, key));
+      // a blank one in a section after the first (not linked to the one before) is written as an
+      // empty part: without a reference of its own Word shows the one before's (17.10.5;
+      // coordinators #224)
+      if (!xmlText && sec.index > 0) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
       if (!xmlText) return;
       this.hfParts[kind]++;
       this.pkg.add(`word/${name}`, xmlText, kind === 'header' ? DOCX_CT.header : DOCX_CT.footer);
