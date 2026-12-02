@@ -9849,7 +9849,7 @@ function cdxmlOnClipboard(text: string): Doc | null {
 }
 
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
-async function readCells(e: ClipboardEvent | null): Promise<ClipboardCells> {
+async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
   const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
   const drawingOf = (d: Doc): Contents => { fitPasted(d, sheetStyle()); return d.contents(); };
   if (nativeClipboard) {
@@ -9859,18 +9859,36 @@ async function readCells(e: ClipboardEvent | null): Promise<ClipboardCells> {
     if (own) return { own: dec(own[1]), text };
     // (our drawing whole first, then, when that can't be read, as CDXML, then ChemDraw's; G1-11, F1b-R06)
     const got = await nativeClipboardDrawing();
-    if (got) return { drawing: drawingOf(got), text };
-    if (text && looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
-    if (text) return { text };
-    return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])) };
+    // (a copy of cells made here always carries our own format: without it, the clipboard is another program's)
+    if (got) return { drawing: drawingOf(got), text, foreign: true };
+    if (text && looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d), foreign: true }; }
+    if (text) return { text, foreign: true };
+    return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])), foreign: true };
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
+  // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
+  let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
+  if (markNeeded && text) {
+    let html: string | null = null;
+    try {
+      if (e) html = e.clipboardData?.getData('text/html') ?? '';
+      else {
+        const item = (await navigator.clipboard.read?.())?.find((it) => it.types.includes('text/html'));
+        html = item ? await (await item.getType('text/html')).text() : '';
+      }
+    } catch { html = null; }
+    // (the browser would not show the formats: the text is all there is to go by)
+    if (html !== null) {
+      const id = /data-cw-copy="([^"]+)"/.exec(html)?.[1];
+      mark = id ? { copyId: id } : { foreign: true };
+    }
+  }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it)
   const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
   if (p?.kind === 'drawing') return { drawing: drawingOf(p.doc) };
-  if (text) return { text };
+  if (text) return { text, ...mark };
   if (!p) return {};
   // a drawing copied here goes on the clipboard as a picture; the drawing itself is kept for pasting back
   return { picture: p.kind === 'picture' };

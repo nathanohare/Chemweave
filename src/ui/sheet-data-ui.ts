@@ -720,7 +720,7 @@ export class SheetData {
     if (!fills.length) { this.host.flash('The pattern doesn\'t fit the other rows.'); return; }
     this.host.edit('Flash Fill', (sh) => {
       // text that would read as a formula is kept as text
-      for (const { rr, t } of fills) sh.setInput(rr, c, readTyped(t!).formula ? `'${t}` : t!);
+      for (const { rr, t } of fills) sh.setTyped(rr, c, readTyped(t!).formula ? `'${t}` : t!);
     }, () => ({ r1: fills[0].rr, c1: c, r2: fills[fills.length - 1].rr, c2: c }));
     const named = got.describe.replace(/column (\d+)/g, (_, n) => `column ${colName(sources[Number(n) - 1])}`);
     this.host.flash(`Flash Fill: ${fills.length} cell${fills.length === 1 ? '' : 's'} filled (${named}). Undo reverses them.`, 8000);

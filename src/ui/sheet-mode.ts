@@ -42,6 +42,9 @@ import { DASH_CHART_KINDS } from './dashboard-ui';
 import { SheetNotes } from './sheet-notes-ui';
 import { SheetValidation } from './sheet-validation-ui';
 import { SheetData } from './sheet-data-ui';
+import { pickBlock } from '../sheet/block-pick';
+import { tableNames } from '../sheet/query-sheet';
+import { cellMarks } from '../sheet/print-marks';
 import { pasteSpecial, goToSpecial, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
@@ -99,6 +102,10 @@ export interface ClipboardCells {
   drawing?: Contents;
   /** Plain text (tab-separated from Excel). */
   text?: string;
+  /** Set when this clipboard holds our own cells whenever they were the last thing copied, and holds none: another program has put this there. */
+  foreign?: boolean;
+  /** The mark of the copy made here that the clipboard's HTML carries (see COPY_MARK), when it was read for it. */
+  copyId?: string;
   picture?: boolean;
 }
 
@@ -121,7 +128,7 @@ export interface SheetModeHost {
   /** Put one structure on the clipboard as a drawing (for ChemDraw, Word and PowerPoint). */
   copyStructure(contents: Contents, style: DocStyle): Promise<string>;
   /** Read the clipboard for a paste (from the paste event in a browser). */
-  readCells(e: ClipboardEvent | null): Promise<ClipboardCells>;
+  readCells(e: ClipboardEvent | null, markNeeded?: boolean): Promise<ClipboardCells>;
   /** Ask for the name put on notes and comments (true when one was given). */
   askName(): Promise<boolean>;
   /** Ask for a picture file (Insert > Pictures). */
@@ -131,6 +138,15 @@ export interface SheetModeHost {
 }
 
 const OWN_KIND = 'chem-illustrator-cells';
+
+/** The attribute of the HTML table a copy puts on the clipboard that names the copy (a browser keeps no format of our own to say it). */
+export const COPY_MARK = 'data-cw-copy';
+let copyCount = 0;
+
+const n2 = (x: number): number => Math.round(x * 100) / 100;
+
+/** The most cells one copy takes, and one paste repeated over a larger selection fills. */
+const MAX_PASTE_CELLS = 2e6;
 
 /** Standard text and fill colours (Office's theme row and standard colours, close enough for science). */
 const COLOURS = ['#000000', '#7f7f7f', '#c00000', '#ff0000', '#ffc000', '#ffff00', '#92d050', '#00b050', '#00b0f0', '#0070c0', '#002060', '#7030a0',
@@ -189,7 +205,7 @@ export class SheetMode {
   /** The dashboard sheet the ribbon was last set up for. */
   private dashShown: Sheet | null = null;
   /** The last cells copied here: pasting the same text back uses these (formulas, structures and formats kept). */
-  private clip: { text: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean } | null = null;
+  private clip: { text: string; own: string; id: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean } | null = null;
   /** Why commands cannot run here, the costly answers kept until the sheet or selection changes. */
   readonly canRun = new SheetCanRun();
 
@@ -581,6 +597,8 @@ export class SheetMode {
       const v = name.value.trim().replace(/\s+/g, '_');
       if (!t || !v) return;
       if (!/^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(v)) { this.host.flash('A table name starts with a letter and has no spaces (Excel\'s rule).'); name.value = t.name; return; }
+      // (a table's name is the workbook's: another table, on any sheet, or a defined name, may not have it)
+      if (tableNames(this.book!).some((n) => n.toLowerCase() === v.toLowerCase() && !(n === t.name))) { this.host.flash(`The name ${v} is already used in this workbook: a table needs a name of its own.`); name.value = t.name; return; }
       this.formatting.setTable(t, { name: v }, 'Rename table');
     });
     for (const [id, key] of [['#sh-table-header', 'header'], ['#sh-table-band', 'band']] as const) {
@@ -2165,12 +2183,20 @@ export class SheetMode {
     const wb = this.book;
     if (!s || !wb) return;
     v.commitEdit();
-    const sel = growToMerges(s, v.sel.range);
-    // (the selection as it is, blank cells included, as Excel copies it; whole columns, rows and
-    // huge selections only as far as the cells in use)
+    // every block selected: they copy together when they share their rows (side by side) or their columns (one above the other), as in Excel
+    const areas = v.areas().map((a) => growToMerges(s, a));
+    const side = areas.every((a) => a.r1 === areas[0].r1 && a.r2 === areas[0].r2);
+    const stack = areas.every((a) => a.c1 === areas[0].c1 && a.c2 === areas[0].c2);
+    if (areas.length > 1 && (!side && !stack || cut)) { this.host.flash(cut && (side || stack) ? 'Cut can\'t be used on several selected areas at once.' : 'That command can\'t be used on a selection of several areas that don\'t line up.'); return; }
+    const sel = { r1: Math.min(...areas.map((a) => a.r1)), c1: Math.min(...areas.map((a) => a.c1)), r2: Math.max(...areas.map((a) => a.r2)), c2: Math.max(...areas.map((a) => a.c2)) };
+    // (one block is copied as selected, blank cells included, as Excel copies it, with whole columns,
+    // rows and huge selections only as far as the cells in use; of several, only a whole column or
+    // row stops there, so an empty area is still an area)
     const C = copyRange(s, sel);
-    const R = C.r1 <= C.r2 && C.c1 <= C.c2 ? C : { r1: sel.r1, c1: sel.c1, r2: sel.r1, c2: sel.c1 };
-    if (!cut && R.r1 === R.r2 && R.c1 === R.c2 && s.cell(R.r1, R.c1)?.structure) {
+    const R = areas.length > 1
+      ? { ...sel, r2: sel.r2 >= MAX_ROWS - 1 ? Math.min(sel.r2, Math.max(s.lastRow, s.lastDataRow, sel.r1)) : sel.r2, c2: sel.c2 >= MAX_COLS - 1 ? Math.min(sel.c2, Math.max(s.lastCol, sel.c1)) : sel.c2 }
+      : C.r1 <= C.r2 && C.c1 <= C.c2 ? C : { r1: sel.r1, c1: sel.c1, r2: sel.r1, c2: sel.c1 };
+    if (!cut && areas.length === 1 && R.r1 === R.r2 && R.c1 === R.c2 && s.cell(R.r1, R.c1)?.structure) {
       const st = s.cell(R.r1, R.c1)!.structure!;
       try {
         this.host.flash(await this.host.copyStructure(st.contents, wb.drawingStyle));
@@ -2182,25 +2208,28 @@ export class SheetMode {
       v.refresh();
       return;
     }
-    if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > 2e6) { this.host.flash('That is too many cells to copy at once.'); return; }
-    const block = s.copy(R);
-    const rows: string[][] = [];
-    for (let r = R.r1; r <= R.r2; r++) {
-      // (hidden rows and columns are left out, as they are of the HTML table)
-      if (s.hiddenRows.has(r)) continue;
-      const line: string[] = [];
-      for (let c = R.c1; c <= R.c2; c++) if (!s.hiddenCols.has(c)) line.push(this.cellText(s, r, c));
-      rows.push(line);
-    }
+    if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > MAX_PASTE_CELLS) { this.host.flash('That is too many cells to copy at once.'); return; }
+    // the rows and columns copied: those in a block selected and shown (hidden rows and columns, such as the rows a filter hides,
+    // are left out of the text and the HTML table, and of the cells pasted back here)
+    const rowList: number[] = [], colList: number[] = [];
+    for (let r = R.r1; r <= R.r2; r++) if (!s.hiddenRows.has(r) && areas.some((a) => r >= a.r1 && r <= a.r2)) rowList.push(r);
+    for (let c = R.c1; c <= R.c2; c++) if (!s.hiddenCols.has(c) && areas.some((a) => c >= a.c1 && c <= a.c2)) colList.push(c);
+    if (!rowList.length || !colList.length) { this.host.flash('Every row or column selected is hidden, so there is nothing to copy.'); return; }
+    const whole = rowList.length === R.r2 - R.r1 + 1 && colList.length === R.c2 - R.c1 + 1;
+    // (a cut moves every cell of its range, so its cells are all kept)
+    const block = whole || cut ? s.copy(R) : pickBlock(s.copy(R), R, rowList, colList);
+    const rows: string[][] = rowList.map((r) => colList.map((c) => this.cellText(s, r, c)));
     const text = toDelimited(rows, '\t').replace(/\r\n$/, '') + '\r\n';
     const own = JSON.stringify({ kind: OWN_KIND, version: 1, block });
-    this.clip = { text, block, sheet: s, range: R, cut };
+    const id = `${Date.now().toString(36)}${(++copyCount).toString(36)}`;
+    this.clip = { text, own, id, block, sheet: s, range: R, cut };
     v.copied = { sheet: s, range: R };
     v.refresh();
     try {
-      await this.host.writeCells(own, text, this.htmlTable(s, R));
-      const n = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
-      this.host.flash(`${cut ? 'Cut' : 'Copied'} ${n === 1 ? cellName(R.r1, R.c1) : `${rangeSize(R)} cells`}${cut ? ': paste to move them' : ''}. Excel gets the values, and SMILES for structures.`);
+      // (the table carries the copy's mark: what is on the clipboard later is this copy when the mark is the same)
+      await this.host.writeCells(own, text, this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `));
+      const n = rowList.length * colList.length;
+      this.host.flash(`${cut ? 'Cut' : 'Copied'} ${n === 1 ? cellName(rowList[0], colList[0]) : `${rowList.length} × ${colList.length} cells`}${cut ? ': paste to move them' : ''}. Excel gets the values, and SMILES for structures.`);
     } catch (e) {
       this.host.flash('Could not use the clipboard: ' + String(e));
     }
@@ -2216,13 +2245,14 @@ export class SheetMode {
   }
 
   /** The cells as an HTML table, so Word and Excel keep bold, colours and alignment. */
-  private htmlTable(s: Sheet, R: Range, pictures = false): string {
+  private htmlTable(s: Sheet, R: Range, pictures = false, only?: { rows: number[]; cols: number[] }): string {
     const lines: string[] = ['<table border="0" cellspacing="0" cellpadding="0" style="border-collapse:collapse">'];
+    const rowsIn = only && new Set(only.rows), colsIn = only && new Set(only.cols);
     for (let r = R.r1; r <= R.r2; r++) {
-      if (s.hiddenRows.has(r)) continue;
+      if (s.hiddenRows.has(r) || (rowsIn && !rowsIn.has(r))) continue;
       const tds: string[] = [];
       for (let c = R.c1; c <= R.c2; c++) {
-        if (s.hiddenCols.has(c)) continue;
+        if (s.hiddenCols.has(c) || (colsIn && !colsIn.has(c))) continue;
         const m = s.mergeAt(r, c);
         if (m && (m.r1 !== r || m.c1 !== c)) continue;
         const span = m ? `${m.c2 > m.c1 ? ` colspan="${m.c2 - m.c1 + 1}"` : ''}${m.r2 > m.r1 ? ` rowspan="${m.r2 - m.r1 + 1}"` : ''}` : '';
@@ -2247,11 +2277,13 @@ export class SheetMode {
       const k = fit ? Math.min(1, (fit.w - 4) / (b.w * 4 / 3), (fit.h - 4) / (b.h * 4 / 3)) : 1;
       return `<img src="${bmp.toDataURL('image/png')}" style="width:${b.w * k}pt;height:${b.h * k}pt" alt="">`;
     };
-    const st = s.styleAt(r, c);
+    // what the cell shows (its table's look and its conditional formatting too), not only what it was given
+    const st = s.shownStyleAt(r, c);
+    const look = s.condLook(r, c);
     const v = s.values.get(keyOf(r, c));
     const num = typeof v === 'number';
     // Excel reads a number with x:num and keeps its full value
-    const text = this.cellText(s, r, c);
+    const text = fit && look?.hideValue ? '' : this.cellText(s, r, c);
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
@@ -2274,6 +2306,9 @@ export class SheetMode {
     const color = safeColor(st?.color), fill = safeColor(st?.fill);
     if (color) css.push(`color:${color}`);
     if (fill) css.push(`background:${fill}`);
+    // a data bar, an icon or a sparkline, as a picture behind the text (printing: the grid draws them itself)
+    const marks = fit ? cellMarks(s, r, c, fit.w, fit.h) : '';
+    if (marks) css.push(`background-image:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${n2(fit!.w)}" height="${n2(fit!.h)}">${marks}</svg>`)}")`, 'background-repeat:no-repeat', 'background-position:0 0');
     if (st?.align && /^(left|center|right|justify)$/.test(st.align)) css.push(`text-align:${st.align}`);
     for (const side of ['top', 'right', 'bottom', 'left'] as const) {
       const b = st?.borders?.[side];
@@ -2340,14 +2375,18 @@ export class SheetMode {
   private async readBlock(e: ClipboardEvent | null): Promise<{ got: ClipboardCells; block: CellBlock | null; fromClip: boolean } | null> {
     let got: ClipboardCells;
     try {
-      got = await this.host.readCells(e);
+      // (a cut pending: the clipboard's mark says whether it is still that copy, in browsers that can't keep our own cells)
+      got = await this.host.readCells(e, !!this.clip?.cut);
     } catch (err) {
       this.host.flash('Could not read the clipboard: ' + String(err));
       return null;
     }
     let block: CellBlock | null = null;
     let fromClip = false;
-    if (this.clip && got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip.text)) {
+    // the copy made here: the clipboard's own cells are the very ones put there (when it has them), or, where it can't hold them,
+    // its text is the same; text another program put there is never taken for a cut or copy made here
+    const ours = this.clip && !got.foreign && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id : got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip.text));
+    if (this.clip && ours) {
       block = this.clip.block;
       fromClip = true;
     } else if (got.own) {
@@ -2361,7 +2400,7 @@ export class SheetMode {
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
       const rows = parseDelimited(got.text, 'auto');
       const width = maxOf(rows.map((x) => x.length));
-      block = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null };
+      block = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null, foreign: true };
     }
     return { got, block, fromClip };
   }
@@ -2376,6 +2415,7 @@ export class SheetMode {
     if (!read) return;
     const { block, fromClip } = read;
     if (!block) { this.host.flash('Copy some cells first: Paste Special pastes cells.'); return; }
+    if (block.rows * block.cols > MAX_PASTE_CELLS) { this.host.flash('That is too many cells to paste at once.'); return; }
     if (fromClip && this.clip!.cut) { this.host.flash('Paste Special works on copied cells: copy them (Ctrl+C) rather than cut them.', 6000); return; }
     const at = { row: v.sel.range.r1, col: v.sel.range.c1 };
     // (as in Excel, cells that would run off the sheet aren't pasted at all, rather than only the part that fits)
@@ -2416,6 +2456,8 @@ export class SheetMode {
     const selRows = R.r2 - R.r1 + 1, selCols = R.c2 - R.c1 + 1;
     const timesR = selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
     const timesC = selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
+    // (as many cells as a copy takes at most, a block alone or repeated: more would keep the sheet busy for minutes)
+    if (timesR * timesC * block.rows * block.cols > MAX_PASTE_CELLS) { this.host.flash('That is too many cells to paste at once. Copy fewer cells, or select fewer to fill.'); return; }
     const top = timesR > 1 || timesC > 1 ? R.r1 : r, left = timesR > 1 || timesC > 1 ? R.c1 : c;
     const target: Range = { r1: top, c1: left, r2: top + block.rows * timesR - 1, c2: left + block.cols * timesC - 1 };
     // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were)
@@ -3055,10 +3097,6 @@ function defFormula(s: Sheet, r: number, c: number): string {
 /** A value as plain text (numbers in full). */
 function plainText(v: Value): string {
   return typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : v === null ? '' : String(v);
-}
-
-function rangeSize(R: Range): string {
-  return `${R.r2 - R.r1 + 1} × ${R.c2 - R.c1 + 1}`;
 }
 
 const normalizeEol = (t: string) => t.replace(/\r\n/g, '\n').replace(/\n+$/, '');
