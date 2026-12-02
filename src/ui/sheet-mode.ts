@@ -1528,7 +1528,7 @@ export class SheetMode {
       await this.chem.settled();
       // (a failed engine gives every structure an error: sorted by those, the rows would only be shuffled)
       const why = this.chem.failure();
-      if (why) { this.host.flash(`${why} The rows were not sorted, because the structures' weights could not be worked out.`, 10000); return; }
+      if (why) { this.host.flash(`${why} The rows were not sorted, because the structures' weights could not be calculated.`, 10000); return; }
     }
     // (the sheet may have changed meanwhile: the sort is of the sheet it was asked on)
     if (!this.editSheet(s, descending ? 'Sort Largest to Smallest' : 'Sort Smallest to Largest', (sh) => sh.sort(t.data, [{ col, descending }]))) return;
@@ -2750,7 +2750,7 @@ export class SheetMode {
     const down = this.chem.failure();
     if (down) {
       for (let r = s.colDefs.get(col)!.firstRow; r <= s.lastDataRow; r++) {
-        if (isError(s.values.get(keyOf(r, col)))) { this.host.flash(`${down} The formulas were kept, because their values could not be worked out.`, 10000); return; }
+        if (isError(s.values.get(keyOf(r, col)))) { this.host.flash(`${down} The formulas were kept, because their values could not be calculated.`, 10000); return; }
       }
     }
     const d = s.colDefs.get(col)!;

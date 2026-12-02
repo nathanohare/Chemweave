@@ -71,7 +71,7 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
     // (what the engine had to work out is missing: a file written now would hold empty fields or errors in its place)
     const lost = missingChemistry(ext === 'csv' || ext === 'sdf' || ext === 'sd' ? [book.sheet] : book.sheets, ext === 'csv');
     if (lost) {
-      throw new Error(`${why} The file was not saved, because ${lost === 'structures' ? 'the SMILES of the structures' : 'the calculated chemistry columns'} could not be worked out and would have been left out of it.${lost === 'structures' ? ' Saving as .xlsx keeps the drawn structures.' : ''}`);
+      throw new Error(`${why} The file was not saved, because ${lost === 'structures' ? 'the SMILES of the structures' : 'the calculated chemistry columns'} could not be calculated and would have been left out of it.${lost === 'structures' ? ' Saving as .xlsx keeps the drawn structures.' : ''}`);
     }
   }
   if (ext === 'csv') return '﻿' + csvText(book.sheet);
