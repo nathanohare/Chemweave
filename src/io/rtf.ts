@@ -7,7 +7,7 @@
 import * as rt from '../richtext';
 import { decideEverywhere } from '../document/revisions';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
-import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/document';
+import { fieldTexts, styleOf, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
@@ -18,6 +18,9 @@ import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_N
 import { listMarkers } from '../text/paragraphs';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { cropFraction } from '../render/crop';
+import { LINK_COLOUR } from '../links';
+import { bibliography } from '../document/references';
+import { LIST_SCHEMES, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -30,16 +33,18 @@ interface CharState {
   /** \ucN: how many characters after a \uN stand in for it. */
   uc: number;
   /** What the group's text goes to. */
-  dest: 'text' | 'skip' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt';
+  dest: 'text' | 'skip' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody';
 }
 
 interface ParaState {
   align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number;
   line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; style?: number; outline?: number; intbl?: boolean; keepNext?: boolean; list?: 'bullet' | 'number'; pageBreak?: boolean;
+  /** \\lsN and \\ilvlN: the list (by its override's number) and the level the paragraph is in. */
+  ls?: number; ilvl?: number;
 }
 
 /** Destinations whose text isn't the document's. */
-const SKIP = new Set(['info', 'header', 'footer', 'headerl', 'headerr', 'headerf', 'footerl', 'footerr', 'footerf', 'xmlnstbl', 'listtable', 'listoverridetable', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'mmathPr', 'pgdsctbl', 'revtbl', 'filetbl', 'object', 'shp', 'shpinst', 'nonshppict', 'bkmkstart', 'bkmkend', 'annotation', 'atnid', 'atnauthor', 'pntext', 'pntxta', 'pntxtb', 'listtext', 'wgrffmtfilter', 'docvar', 'userprops', 'fchars', 'lchars', 'falt', 'panose', 'template', 'operator']);
+const SKIP = new Set(['info', 'header', 'footer', 'headerl', 'headerr', 'headerf', 'footerl', 'footerr', 'footerf', 'xmlnstbl', 'sp', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'mmathPr', 'pgdsctbl', 'revtbl', 'filetbl', 'object', 'nonshppict', 'bkmkstart', 'bkmkend', 'annotation', 'atnid', 'atnauthor', 'pntext', 'pntxta', 'pntxtb', 'listtext', 'wgrffmtfilter', 'docvar', 'userprops', 'fchars', 'lchars', 'falt', 'panose', 'template', 'operator']);
 
 /** The Windows code page of each font character set (\\fcharsetN, RTF 1.9.1's font table). */
 // (0, ANSI, is left out: it means the file's own \\ansicpgN, not always 1252)
@@ -85,6 +90,52 @@ export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 
 export { isRtf } from './doc-sniff';
 
+interface Field { inst: string; depth: number; link?: string; outer: Field | null }
+
+/** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
+interface LevelDef { nfc: number; start: number; text: string }
+
+/** RTF's \levelnfc numbering formats as ours (RTF 1.9.1, List Table: 0 Arabic, 1 and 2 upper and lower Roman, 3 and 4 upper and lower letters). */
+const NFC_FORMAT: Record<number, NumFormat> = { 0: 'decimal', 1: 'upperRoman', 2: 'lowerRoman', 3: 'upperLetter', 4: 'lowerLetter', 22: 'decimal' };
+const FORMAT_NFC: Record<NumFormat, number> = { decimal: 0, upperRoman: 1, lowerRoman: 2, upperLetter: 3, lowerLetter: 4 };
+
+/**
+ * Where a HYPERLINK field goes (RTF 1.9.1, Fields): its quoted address, with \l's place in the file
+ * after a # ("#name" alone for a bookmark here); null for any other field.
+ */
+export function hyperlinkOf(inst: string): string | undefined {
+  const t = inst.trim();
+  if (t.slice(0, 9).toUpperCase() !== 'HYPERLINK') return undefined;
+  const words: { text: string; quoted: boolean }[] = [];
+  let i = 9;
+  while (i < t.length) {
+    if (t[i] === ' ' || t[i] === '\t') { i++; continue; }
+    if (t[i] === '"') {
+      const end = t.indexOf('"', i + 1);
+      const stop = end < 0 ? t.length : end;
+      words.push({ text: t.slice(i + 1, stop), quoted: true });
+      i = stop + 1;
+    } else {
+      let j = i;
+      while (j < t.length && t[j] !== ' ' && t[j] !== '\t') j++;
+      words.push({ text: t.slice(i, j), quoted: false });
+      i = j;
+    }
+  }
+  let file = '', mark = '';
+  for (let k = 0; k < words.length; k++) {
+    const w = words[k];
+    if (!w.quoted && w.text.startsWith('\\')) {
+      const sw = w.text.slice(1).toLowerCase();
+      // \l: a place in the file; \o, \t: tip and frame (each with a word of its own); \m, \n: no word
+      if (sw === 'l') mark = words[++k]?.text ?? '';
+      else if (sw === 'o' || sw === 't') k++;
+    } else if (!file) file = w.text;
+  }
+  if (!file && !mark) return undefined;
+  return mark ? `${file}#${mark}` : file;
+}
+
 class RtfReader {
   private i = 0;
   private b = new DocBuilder();
@@ -114,8 +165,19 @@ class RtfReader {
   private styleNum = 0;
   private pict: { hex: string; type?: string; w?: number; h?: number; goalW?: number; goalH?: number; scaleX?: number; scaleY?: number } | null = null;
   /** A footnote being read: its runs, kept apart from the text. */
-  private note: { runs: TextRun[]; depth: number; end: boolean; ps: ParaState; soft: boolean } | null = null;
-  private field: { inst: string; depth: number } | null = null;
+  private note: { runs: TextRun[]; depth: number; end: boolean; ps: ParaState; soft: boolean; /** A text box's text (\shptxt), not a footnote's: its paragraphs' formatting. */ box?: boolean; paras: ParaStyle[] } | null = null;
+  /** A field being read (a HYPERLINK field's result is the link's text), and the field it is in. */
+  private field: Field | null = null;
+  // the list table: each list's levels by its id, and which list each \lsN is
+  private lists = new Map<number, LevelDef[]>();
+  private overrides = new Map<number, number>();
+  private listMode: 'list' | 'over' | null = null;
+  private curLevels: LevelDef[] = [];
+  private overListId = -1;
+  private levelText = '';
+  private schemeCache = new Map<LevelDef[], string | undefined>();
+  /** A shape (\shp) being read: its place, for the text box its \shptxt makes. */
+  private shape: { depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean } | null = null;
   // a table being read: rows of cells, and the cells' right edges
   private row: TableCell[] = [];
   private rows: TableCell[][] = [];
@@ -160,6 +222,8 @@ class RtfReader {
       const m = /^\\\*\\([a-zA-Z]+)/.exec(this.src.slice(this.i, this.i + 40));
       const word = m?.[1] ?? '';
       if (word === 'fldinst') return;
+      // a shape's own group (RTF 1.9.1, Drawing Object Properties: \shpinst) holds its place and its text
+      if (word === 'shpinst' || word === 'listtable' || word === 'listoverridetable') return;
       if (word === 'shppict' || word === 'blipuid') { if (word === 'blipuid') this.st.dest = 'skip'; return; }
       this.st.dest = 'skip';
     }
@@ -168,12 +232,14 @@ class RtfReader {
   private groupClosing(): void {
     const d = this.st.dest;
     const parent = this.stack[this.stack.length - 1]?.dest;
+    if (d === 'leveltxt' && parent !== 'leveltxt') this.endLevelText();
     if (d === 'fonttbl' && parent === 'fonttbl' && this.name) this.endFont();
     if (d === 'colortbl') return;
     if (d === 'stylesheet' && parent === 'stylesheet' && this.name) { this.styles.set(this.styleNum, this.name.replace(/;\s*$/, '').trim()); this.name = ''; }
     if (d === 'pict' && parent !== 'pict') this.endPicture();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
-    if (this.field && this.stack.length === this.field.depth) this.field = null;
+    if (this.field && this.stack.length === this.field.depth) this.field = this.field.outer;
+    if (this.shape && this.stack.length === this.shape.depth) this.shape = null;
   }
 
   private endFont(): void {
@@ -215,7 +281,8 @@ class RtfReader {
 
   private chars(t: string): void {
     const d = this.st.dest;
-    if (d === 'skip') return;
+    if (d === 'skip' || d === 'listtbl' || d === 'shpbody') return;
+    if (d === 'leveltxt') { this.levelText += t; return; }
     if (d === 'fonttbl' || d === 'stylesheet') { this.name += t; if (d === 'fonttbl' && t.includes(';') && this.stack[this.stack.length - 1]?.dest !== 'fonttbl') this.endFont(); return; }
     if (d === 'colortbl') {
       for (const ch of t) if (ch === ';') { this.colors.push(this.rgb ? `#${this.rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}` : undefined); this.rgb = null; }
@@ -237,7 +304,7 @@ class RtfReader {
     const font = this.fonts.get(s.font ?? this.defaultFont);
     return rt.cleanStyle({
       bold: s.bold, italic: s.italic, underline: s.underline, strike: s.strike, sub: s.sub, sup: s.sup, smallCaps: s.smallCaps, allCaps: s.allCaps,
-      font: font || 'Times New Roman', size: s.size ?? 12, color: s.color ? this.colors[s.color] : undefined, highlight: s.highlight ? this.colors[s.highlight] : undefined,
+      font: font || 'Times New Roman', size: s.size ?? 12, color: s.color ? this.colors[s.color] : undefined, highlight: s.highlight ? this.colors[s.highlight] : undefined, link: this.field?.link,
     });
   }
 
@@ -245,18 +312,28 @@ class RtfReader {
     const p = this.ps;
     const named = p.style !== undefined ? styleIdOf(this.styles.get(p.style)) : undefined;
     const style = named ?? (p.outline !== undefined && p.outline < 9 ? headingId(p.outline + 1) : undefined);
+    // a value the paragraph says itself (\ql, \li0) stays when its style would say otherwise, and is left out when it is the style's own
+    const st = styleOf(this.b.doc, { style });
+    const lv = p.ls !== undefined ? this.listLevelOf(p.ls, p.ilvl ?? 0) : null;
+    const list = lv ? (lv.nfc === 23 ? 'bullet' as const : lv.nfc === 255 ? undefined : 'number' as const) : p.list;
+    const scheme = lv && list === 'number' ? this.schemeOf(lv.levels) : undefined;
     return {
-      ...(style ? { style } : {}), align: p.align, spaceBefore: p.spaceBefore, spaceAfter: p.spaceAfter, indent: p.indent, firstLine: p.firstLine, indentRight: p.indentRight,
-      line: p.line, linePt: p.linePt, lineRule: p.lineRule, keepNext: p.keepNext, list: p.list,
+      // (no alignment word is left aligned, RTF 1.9.1's \ql default, where no style of ours says more)
+      ...(style ? { style } : {}), align: (p.align ?? (style ? undefined : 'left')) === 'left' && st.align === 'left' ? undefined : p.align ?? (style ? undefined : 'left'), spaceBefore: p.spaceBefore, spaceAfter: p.spaceAfter,
+      indent: p.indent === 0 && !st.indent ? undefined : p.indent, firstLine: p.firstLine === 0 && !st.firstLine ? undefined : p.firstLine, indentRight: p.indentRight === 0 ? undefined : p.indentRight,
+      line: p.line, linePt: p.linePt, lineRule: p.lineRule, keepNext: p.keepNext, list,
+      ...(lv && list ? { level: Math.min(8, Math.max(0, p.ilvl ?? 0)) } : {}),
+      ...(scheme ? { scheme } : {}),
+      ...(lv && list === 'number' && lv.level.start !== 1 ? { startAt: lv.level.start } : {}),
       // a soft line (after \\line) goes on the paragraph's page and, in a list, in its item (no number of its own)
-      ...(this.soft ? { soft: true, ...(p.list ? { cont: true } : {}) } : p.pageBreak ? { pageBreak: true } : {}),
+      ...(this.soft ? { soft: true, ...(list ? { cont: true } : {}) } : p.pageBreak ? { pageBreak: true } : {}),
     };
   }
 
   /** End the paragraph (\par); `soft` when it ends at a line break (\line), so the next one is its next line. */
   private par(soft = false): void {
     if (this.st.dest !== 'text') return;
-    if (this.note) { this.note.runs.push({ ...this.look(), text: '\n' }); return; }
+    if (this.note) { this.note.runs.push({ ...this.look(), text: '\n' }); if (this.note.box) this.note.paras.push(this.paraStyle()); return; }
     if (this.ps.intbl) { this.cell.runs.push({ ...this.look(), text: '\n' }); this.cell.paras.push(this.paraStyle()); this.soft = soft; return; }
     this.flushTable();
     this.b.endPara(this.paraStyle());
@@ -274,16 +351,23 @@ class RtfReader {
       else if (w === 'pnlvlbody' || w === 'pndec') this.ps.list ??= 'number';
       return;
     }
+    if (st.dest === 'listtbl') { this.listWord(w, n); return; }
+    if (st.dest === 'shpbody') { this.shapeWord(w, n); return; }
     switch (w) {
+      case 'listtable': case 'listoverridetable': st.dest = 'listtbl'; return;
+      case 'shp': this.shape = { depth: this.stack.length, l: 0, t: 0, r: 0, b: 0, wr: 2, behind: false }; st.dest = 'shpbody'; return;
+      case 'ls': if (st.dest === 'text') this.ps.ls = n ?? 0; return;
+      case 'ilvl': if (st.dest === 'text') this.ps.ilvl = n ?? 0; return;
       case 'fonttbl': st.dest = 'fonttbl'; return;
       case 'colortbl': st.dest = 'colortbl'; return;
       case 'stylesheet': st.dest = 'stylesheet'; return;
       case 'pict': st.dest = 'pict'; this.pict = { hex: '' }; return;
-      case 'fldinst': st.dest = 'fldinst'; this.field = { inst: '', depth: this.stack.length - 1 }; return;
-      case 'fldrslt': st.dest = 'text'; return;
+      case 'fldinst': st.dest = 'fldinst'; this.field = { inst: '', depth: this.stack.length - 1, outer: this.field }; return;
+      // a HYPERLINK field's result is the text of a link (RTF 1.9.1, Fields: \fldrslt)
+      case 'fldrslt': st.dest = 'text'; if (this.field) this.field.link = hyperlinkOf(this.field.inst); return;
       case 'footnote': {
         // the note's text, kept apart; its mark (\chftn) is already in the text
-        this.note = { runs: [], depth: this.stack.length, end: false, ps: { ...this.ps }, soft: this.soft };
+        this.note = { runs: [], depth: this.stack.length, end: false, ps: { ...this.ps }, soft: this.soft, paras: [] };
         st.dest = 'text';
         return;
       }
@@ -334,15 +418,15 @@ class RtfReader {
         return;
       case 'sbknone': if (this.sectJust) this.b.pendingBreak = false; return;
       case 'pard': this.ps = { intbl: undefined }; return;
-      case 'ql': this.ps.align = undefined; return;
+      case 'ql': this.ps.align = 'left'; return;
       case 'qc': this.ps.align = 'center'; return;
       case 'qr': this.ps.align = 'right'; return;
       case 'qj': this.ps.align = 'justify'; return;
       case 'sb': this.ps.spaceBefore = (n ?? 0) / TWIP; return;
       case 'sa': this.ps.spaceAfter = (n ?? 0) / TWIP; return;
-      case 'li': this.ps.indent = (n ?? 0) / TWIP || undefined; return;
-      case 'ri': this.ps.indentRight = (n ?? 0) / TWIP || undefined; return;
-      case 'fi': this.ps.firstLine = (n ?? 0) / TWIP || undefined; return;
+      case 'li': this.ps.indent = (n ?? 0) / TWIP; return;
+      case 'ri': this.ps.indentRight = (n ?? 0) / TWIP; return;
+      case 'fi': this.ps.firstLine = (n ?? 0) / TWIP; return;
       case 'keepn': this.ps.keepNext = true; return;
       case 'pagebb': this.ps.pageBreak = true; return;
       case 'sl': {
@@ -385,11 +469,21 @@ class RtfReader {
       case 'pichgoal': if (this.pict) this.pict.goalH = (n ?? 0) / TWIP; return;
       case 'picscalex': if (this.pict) this.pict.scaleX = (n ?? 100) / 100; return;
       case 'picscaley': if (this.pict) this.pict.scaleY = (n ?? 100) / 100; return;
-      case 'bin': this.skipBin(n); return;
+      // binary picture data (RTF 1.9.1, Pictures: \binN, then N bytes), as the hex digits it stands for
+      case 'bin': if (st.dest === 'pict' && this.pict) this.readBin(n); else this.skipBin(n); return;
       default:
         if (SKIP.has(w)) { st.dest = 'skip'; return; }
         if (SYMBOLS[w] !== undefined) this.chars(SYMBOLS[w]);
     }
+  }
+
+  /** \binN in a picture: its N bytes (each a character of the source) as the picture's data. */
+  private readBin(n: number | null): void {
+    const len = Math.min(this.src.length - this.i, Math.max(0, n ?? 0));
+    let hex = '';
+    for (let k = 0; k < len; k++) hex += HEX2[this.src.charCodeAt(this.i + k) & 0xff];
+    if (this.pict) this.pict.hex += hex;
+    this.i += len;
   }
 
   /** Skip \binN's N bytes; a count below 1 (damaged) skips nothing, and never past the end. */
@@ -416,6 +510,81 @@ class RtfReader {
     }
   }
 
+  /** A word of the list table (RTF 1.9.1, List Table: \list, \listlevel, \listoverride...). */
+  private listWord(w: string, n: number | null): void {
+    const last = this.curLevels[this.curLevels.length - 1];
+    switch (w) {
+      case 'list': this.listMode = 'list'; this.curLevels = []; return;
+      case 'listoverride': this.listMode = 'over'; this.overListId = -1; return;
+      case 'listid': if (this.listMode === 'list') this.lists.set(n ?? 0, this.curLevels); else this.overListId = n ?? -1; return;
+      case 'ls': if (this.listMode === 'over') this.overrides.set(n ?? 0, this.overListId); return;
+      case 'listlevel': if (this.listMode === 'list') this.curLevels.push({ nfc: 0, start: 1, text: '' }); return;
+      case 'levelnfc': case 'levelnfcn': if (this.listMode === 'list' && last) last.nfc = n ?? 0; return;
+      case 'levelstartat': if (this.listMode === 'list' && last) last.start = n ?? 1; return;
+      case 'leveltext': this.st.dest = 'leveltxt'; this.levelText = ''; return;
+      case 'levelnumbers': this.st.dest = 'skip'; return;
+      case 'bin': this.skipBin(n); return;
+    }
+  }
+
+  /** A level's text (\leveltext: its length, then its characters, a number's place one of \'00 to \'08), as "%1." */
+  private endLevelText(): void {
+    const lv = this.curLevels[this.curLevels.length - 1];
+    if (!lv || this.listMode !== 'list') return;
+    let rest = this.levelText.slice(1);
+    if (rest.endsWith(';')) rest = rest.slice(0, -1);
+    let text = '';
+    for (const ch of rest) text += ch.charCodeAt(0) < 9 ? `%${ch.charCodeAt(0) + 1}` : ch;
+    lv.text = text;
+  }
+
+  /** The level a paragraph's \lsN and \ilvlN name, with the list's levels. */
+  private listLevelOf(ls: number, ilvl: number): { nfc: number; level: LevelDef; levels: LevelDef[] } | null {
+    const id = this.overrides.get(ls);
+    const levels = id !== undefined ? this.lists.get(id) : undefined;
+    const level = levels?.[Math.min(ilvl, (levels?.length ?? 1) - 1)];
+    return levels && level ? { nfc: level.nfc, level, levels } : null;
+  }
+
+  /** The numbering scheme of ours (the library's, or a list's own) with a list's formats and texts, or none for the usual 1. a. i. */
+  private schemeOf(levels: LevelDef[]): string | undefined {
+    if (this.schemeCache.has(levels)) return this.schemeCache.get(levels);
+    const mine = LIST_SCHEMES[0].levels.map((d, i) => {
+      const l = levels[i];
+      return l && NFC_FORMAT[l.nfc] ? { fmt: NFC_FORMAT[l.nfc], text: l.text || d.text } : d;
+    });
+    const known = LIST_SCHEMES.find((sc) => sc.levels.every((d, i) => d.fmt === mine[i].fmt && d.text === mine[i].text));
+    const id = known ? known.id || undefined : ownSchemeId(mine) ?? undefined;
+    this.schemeCache.set(levels, id);
+    return id;
+  }
+
+  /** A word inside a shape's group (RTF 1.9.1, Drawing Object Properties: \shpleft, \shpwr...): its place and its text. */
+  private shapeWord(w: string, n: number | null): void {
+    const sh = this.shape;
+    if (!sh) return;
+    switch (w) {
+      case 'shpleft': sh.l = n ?? 0; return;
+      case 'shptop': sh.t = n ?? 0; return;
+      case 'shpright': sh.r = n ?? 0; return;
+      case 'shpbottom': sh.b = n ?? 0; return;
+      case 'shpbxpage': sh.xFrom = 'page'; return;
+      case 'shpbxmargin': case 'shpbxcolumn': sh.xFrom = 'margin'; return;
+      case 'shpbypage': sh.yFrom = 'page'; return;
+      case 'shpbymargin': sh.yFrom = 'margin'; return;
+      case 'shpbypara': sh.yFrom = 'para'; return;
+      case 'shpwr': sh.wr = n ?? 2; return;
+      case 'shpfblwtxt': sh.behind = n === 1; return;
+      case 'sp': this.st.dest = 'skip'; return;
+      case 'shptxt':
+        this.note = { runs: [], depth: this.stack.length, end: false, ps: { ...this.ps }, soft: this.soft, box: true, paras: [] };
+        this.st.dest = 'text';
+        return;
+      case 'bin': this.skipBin(n); return;
+      case 'u': this.skipFallback(this.st.uc); return;
+    }
+  }
+
   private endPicture(): void {
     const p = this.pict;
     this.pict = null;
@@ -431,7 +600,36 @@ class RtfReader {
     this.b.object(o, look);
   }
 
+  /** A text box (the text of a shape, \shptxt) at its place in the text. */
+  private endBox(): void {
+    const n = this.note!;
+    this.note = null;
+    let runs = rt.normalizeRuns(n.runs);
+    let text = rt.plainText(runs);
+    const paras = [...n.paras];
+    // (text after the last \par is a paragraph too)
+    if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
+    else paras.push(this.paraStyle());
+    text = rt.plainText(runs);
+    this.ps = n.ps;
+    this.soft = n.soft;
+    const sh = this.shape;
+    const count = paraCount(text);
+    const clean = fitParas(paras, count).map((p) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== false)) as ParaStyle);
+    const float: Float = {
+      wrap: !sh || sh.wr === 2 || sh.wr === 4 || sh.wr === 5 ? 'square' : sh.wr === 1 ? 'topBottom' : sh.behind ? 'behind' : 'front',
+      x: sh ? sh.l / TWIP : 0, y: sh ? sh.t / TWIP : 0,
+      ...(sh?.xFrom === 'page' ? { xFrom: 'page' as const } : {}),
+      ...(sh?.yFrom === 'page' || sh?.yFrom === 'margin' ? { yFrom: sh.yFrom } : {}),
+    };
+    const o: DocObject = { kind: 'textbox', runs: runs.length ? runs : [{ ...this.look(), text: '' }], w: sh && sh.r > sh.l ? Math.round((sh.r - sh.l) / TWIP * 100) / 100 : 144, float, ...(clean.some((p) => Object.keys(p).length) ? { paras: clean } : {}) };
+    const look = this.look();
+    if (this.ps.intbl) this.cell.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' });
+    else this.b.object(o, look);
+  }
+
   private endNote(): void {
+    if (this.note!.box) { this.endBox(); return; }
     const n = this.note!;
     this.note = null;
     // the text's paragraph goes on as it was before the note
@@ -610,7 +808,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   t = decideEverywhere(t, true);
   const w = new RtfWriter(t, deps);
   const body = await w.body();
-  const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n{\\*\\generator Chemweave;}\n` +
+  const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}{\\*\\generator Chemweave;}\n` +
     `${t.defaultTab !== undefined ? `\\deftab${defaultTabTwips(t.defaultTab)}` : ''}\\paperw${twip(t.page.w)}\\paperh${twip(t.page.h)}\\margl${twip(t.page.left)}\\margr${twip(t.page.right)}\\margt${twip(t.page.top)}\\margb${twip(t.page.bottom)}\n${body}}`;
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
@@ -621,6 +819,12 @@ class RtfWriter {
   private fonts: string[] = [];
   private colors: string[] = [];
   private fields: Map<number, string>;
+  /** Lists used so far (written in the list table, once the body is): each has its own \lsN and \listidN, which are its number. */
+  private lists: { key: string; kind: 'bullet' | 'number'; scheme?: string; level: number; start: number; bullets: Map<number, string> }[] = [];
+  /** Inside a footnote or a text box (neither holds another). */
+  private nested = 0;
+  /** Text boxes written so far (each shape's id). */
+  private boxes = 0;
 
   constructor(private t: DocText, private deps: RtfDeps) {
     this.fields = fieldTexts(t);
@@ -662,10 +866,59 @@ class RtfWriter {
     return h ? Number(h[1]) : ps.style === 'Title' ? 15 : 0;
   }
 
-  private paraProps(ps: ParaStyle, inTable = false): string {
+  /** The list a paragraph is in (its number in the list table), made when first used. */
+  private listOf(ps: ParaStyle, marker: string | null): number {
+    const kind = ps.list!;
+    const level = Math.max(0, Math.min(8, ps.level ?? 0));
+    const start = kind === 'number' && ps.startAt !== undefined && ps.startAt !== 1 ? Math.round(ps.startAt) : 1;
+    const scheme = kind === 'number' && ps.scheme ? ps.scheme : undefined;
+    // (a list of its own for each numbering that starts at another number, so a reader counts from it)
+    const key = kind === 'bullet' ? 'bullet' : `number|${scheme ?? ''}${start !== 1 ? `|${level}|${start}` : ''}`;
+    let i = this.lists.findIndex((l) => l.key === key);
+    if (i < 0) { i = this.lists.length; this.lists.push({ key, kind, scheme, level, start, bullets: new Map() }); }
+    if (kind === 'bullet' && marker && !this.lists[i].bullets.has(level)) this.lists[i].bullets.set(level, marker);
+    return i + 1;
+  }
+
+  /** The list table and its overrides (RTF 1.9.1, List Table): each list with nine levels, in its numbering scheme's formats and texts. */
+  listTable(): string {
+    if (!this.lists.length) return '';
+    const level = (l: (typeof this.lists)[number], i: number): string => {
+      let nfc = 23, text: string, nums = '';
+      if (l.kind === 'bullet') {
+        const b = l.bullets.get(i) ?? '•';
+        text = `\\'01${rtfText(b)}`;
+      } else {
+        const d = schemeOf(l.scheme).levels[i];
+        nfc = FORMAT_NFC[d.fmt];
+        let len = 0, body = '';
+        const parts = d.text.split('%');
+        parts.forEach((part, k) => {
+          let rest = part;
+          if (k > 0 && /^[1-9]/.test(part)) {
+            body += `\\'0${Number(part[0]) - 1}`;
+            len++;
+            nums += `\\'${(len).toString(16).padStart(2, '0')}`;
+            rest = part.slice(1);
+          } else if (k > 0) { body += '%'; len++; }
+          body += rtfText(rest);
+          len += [...rest].length;
+        });
+        text = `\\'${len.toString(16).padStart(2, '0')}${body}`;
+      }
+      const start = l.kind === 'number' && l.start !== 1 && l.level === i ? l.start : 1;
+      return `{\\listlevel\\levelnfc${nfc}\\levelnfcn${nfc}\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat${start}\\levelspace0\\levelindent0{\\leveltext${text};}{\\levelnumbers${nums};}\\fi-360\\li${360 * (i + 1)}}`;
+    };
+    const lists = this.lists.map((l, k) => `{\\list\\listtemplateid${k + 1}${Array.from({ length: 9 }, (_, i) => level(l, i)).join('')}\\listid${k + 1}}`).join('');
+    const over = this.lists.map((_, k) => `{\\listoverride\\listid${k + 1}\\listoverridecount0\\ls${k + 1}}`).join('');
+    return `{\\*\\listtable${lists}}{\\*\\listoverridetable${over}}\n`;
+  }
+
+  private paraProps(ps: ParaStyle, inTable = false, list?: number): string {
     const st = styleOf(this.t, ps);
     const align = ps.align ?? st.align;
     const out = [`\\pard\\plain${inTable ? '\\intbl' : ''}`];
+    if (list) out.push(`\\ls${list}\\ilvl${Math.max(0, Math.min(8, ps.level ?? 0))}`);
     const sn = this.styleNum(ps);
     if (sn) out.push(`\\s${sn}${sn <= 9 ? `\\outlinelevel${sn - 1}` : ''}`);
     out.push(align === 'center' ? '\\qc' : align === 'right' ? '\\qr' : align === 'justify' ? '\\qj' : '\\ql');
@@ -704,11 +957,19 @@ class RtfWriter {
   }
 
   /** A run's text (a formula's digits as subscripts), inside a group with its look. */
-  private run(r: TextRun, para?: readonly TextRun[]): string {
+  private run(r: TextRun, para?: readonly TextRun[], link = false): string {
     if (!r.text) return '';
-    if (r.formula && !r.sub && !r.sup) return rt.formulaPartsIn(para, r).map((p) => this.run({ ...r, formula: undefined, sub: p.pos === 'sub' || undefined, sup: p.pos === 'sup' || undefined, text: p.text })).join('');
-    const props = this.runProps(r);
+    if (r.formula && !r.sub && !r.sup) return rt.formulaPartsIn(para, r).map((p) => this.run({ ...r, formula: undefined, sub: p.pos === 'sub' || undefined, sup: p.pos === 'sup' || undefined, text: p.text }, undefined, link)).join('');
+    // a link's text, in the colour and underline links have unless the text has its own
+    const props = this.runProps(link ? { ...r, color: r.color ?? LINK_COLOUR, underline: r.underline ?? true } : r);
     return `{${props}${props ? ' ' : ''}${rtfText(r.text)}}`;
+  }
+
+  /** Text with a link as a HYPERLINK field (RTF 1.9.1, Fields): a place in this file as \l's bookmark. */
+  private hyperlink(link: string, rs: TextRun[], para: readonly TextRun[]): string {
+    const quoted = (v: string) => rtfText(v.split('"').join('%22'));
+    const inst = link.startsWith('#') ? `HYPERLINK \\\\l "${quoted(link.slice(1))}"` : `HYPERLINK "${quoted(link)}"`;
+    return `{\\field{\\*\\fldinst{${inst}}}{\\fldrslt{${rs.map((x) => this.run(x, para, true)).join('')}}}}`;
   }
 
   private async object(r: TextRun): Promise<string> {
@@ -717,10 +978,21 @@ class RtfWriter {
     if (!o) return '';
     const shown = this.fields.get(id);
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
+    // a bibliography: each entry on a line of its own (a plain newline is nothing in RTF), its number or label before it, its text as the style prints it
+    if (o.kind === 'bib') return bibliography(this.t).map((e) => this.run({ ...r, obj: undefined, text: `${e.label}\t` }) +
+      e.pieces.map((p) => this.run({ ...r, obj: undefined, bold: p.bold, italic: p.italic, underline: p.underline, sup: p.sup, sub: p.sub, text: p.text })).join('')).join('\\line ');
     if (o.kind === 'note') {
-      const inner = splitParagraphs(o.runs).map((rs) => rs.map((x) => (x.obj === undefined ? this.run(x, rs) : '')).join('')).join('\\par ');
+      // (a note's own pictures and citations are in it, as the text they show; another note or a text box can't be)
+      if (this.nested) return '';
+      this.nested++;
+      let inner = '';
+      try {
+        const paras = splitParagraphs(o.runs);
+        for (let k = 0; k < paras.length; k++) inner += (k ? '\\par ' : '') + await this.runs(paras[k]);
+      } finally { this.nested--; }
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
     }
+    if (o.kind === 'textbox') return await this.textBox(o);
     if (o.kind === 'picture') return await this.picture(o.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px, o.crop);
     if (o.kind === 'drawing' && this.deps.picture) {
       const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
@@ -770,9 +1042,41 @@ class RtfWriter {
     return `{\\pict\\${kind}blip\\picw${pw}\\pich${ph}\\picwgoal${twip(w)}\\pichgoal${twip(h)}\n${hex}}`;
   }
 
+  /** A text box as a shape with its text (RTF 1.9.1, Drawing Object Properties: \shp, \shpinst, \shptxt). */
+  private async textBox(o: Extract<DocObject, { kind: 'textbox' }>): Promise<string> {
+    if (this.nested) return '';
+    this.nested++;
+    let body = '';
+    try {
+      const paras = splitParagraphs(o.runs);
+      const ps = fitParas(o.paras ?? [], paras.length);
+      for (let k = 0; k < paras.length; k++) body += this.paraProps(ps[k]) + await this.runs(paras[k]) + '\\par\n';
+    } finally { this.nested--; }
+    const f = o.float;
+    const x = twip(f.x), y = twip(f.y);
+    // (a box with no height of its own is as tall as its lines)
+    const h = o.h ?? Math.round(splitParagraphs(o.runs).length * (o.runs.find((r) => r.size)?.size ?? 12) * 1.4 + 7.2);
+    const wr = f.wrap === 'topBottom' ? 1 : f.wrap === 'square' ? 2 : 3;
+    this.boxes++;
+    return `{\\shp{\\*\\shpinst\\shpleft${x}\\shptop${y}\\shpright${x + twip(o.w)}\\shpbottom${y + twip(h)}\\shpfhdr0\\shpbx${f.xFrom === 'page' ? 'page' : 'margin'}\\shpby${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'margin' : 'para'}\\shpwr${wr}\\shpwrk0\\shpfblwtxt${f.wrap === 'behind' ? 1 : 0}\\shpz0\\shplid${1024 + this.boxes}{\\sp{\\sn shapeType}{\\sv 202}}{\\sp{\\sn fFilled}{\\sv 0}}{\\shptxt ${body}}}}`;
+  }
+
   private async runs(rs: TextRun[]): Promise<string> {
     let out = '';
-    for (const r of rs) out += r.obj !== undefined ? await this.object(r) : this.run(r, rs);
+    for (let i = 0; i < rs.length;) {
+      const r = rs[i];
+      if (r.obj !== undefined) { out += await this.object(r); i++; continue; }
+      if (r.link) {
+        // the text of one link, together
+        let j = i + 1;
+        while (j < rs.length && rs[j].obj === undefined && rs[j].link === r.link) j++;
+        out += this.hyperlink(r.link, rs.slice(i, j), rs);
+        i = j;
+        continue;
+      }
+      out += this.run(r, rs);
+      i++;
+    }
     return out;
   }
 
@@ -839,8 +1143,10 @@ class RtfWriter {
       if (tb?.kind === 'table') { out += await this.table(tb.table); continue; }
       let lead = '';
       const marker = markers[p];
-      if (ps.list && marker !== null) lead = `{\\*\\pn${ps.list === 'bullet' ? '\\pnlvlblt' : '\\pnlvlbody\\pndec'}}{\\listtext ${rtfText(marker)}\\tab}`;
-      const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps);
+      // a list item: in its list of the list table (RTF 1.9.1, \lsN and \ilvlN), with its number or bullet as text for programs that don't number
+      const listNo = ps.list && marker !== null ? this.listOf(ps, marker) : 0;
+      if (listNo) lead = `{\\listtext ${rtfText(marker!)}\\tab}`;
+      const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps, false, listNo);
       out += `${props}${lead}${await this.runs(rs)}\\par\n`;
     }
     return out;
