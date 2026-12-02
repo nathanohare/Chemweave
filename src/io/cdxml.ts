@@ -1032,8 +1032,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (knots.length < 6 || knots.length % 3) { skip('curve'); return; }
     // (a filled or shaded curve with no heads is closed whether or not it says so: CDX SDK,
     // Curve_Type, filled 0x0080 and shaded 0x0100; ChemDraw fills the area its curve closes)
-    const fills = !!(type & (128 | 256)) || ['Solid', 'Shaded', 'Faded', 'FadedRadial'].includes(c.getAttribute('FillType') ?? '');
-    // (the Closed attribute says it too: CDX SDK, Curve Closed, kCDXProp_Closed; a file can have it with the CurveType bit left off)
+    const fills = !!(type & (128 | 256)) || c.getAttribute('FillType') === 'Solid' || c.getAttribute('FillType') === 'Shaded';
+    // (a curve marked Closed="yes" is closed too, even with the CurveType bit left off)
     const closedSays = ['yes', 'true'].includes((c.getAttribute('Closed') ?? '').toLowerCase());
     if (type & 1 || (closedSays && !(type & (8 | 16 | 32 | 64))) || (fills && !(type & (8 | 16 | 32 | 64)))) {
       // a closed curve (a perspective ring's ellipse): a shape of its own, outlined as ChemDraw draws it
