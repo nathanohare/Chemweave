@@ -2,16 +2,16 @@
 //
 // Opening and importing SD files with 3-D records (coordinators #455): a record that can't be read
 // at all is counted once, as unreadable, and not also as a 3-D structure that couldn't be laid out
-// flat; the Compound Library's note about such records is not overwritten by its own summary; and
-// opening a big file says how far laying out its 3-D records has got. The engine is a stub here;
-// the records are the test's own (ethanol's atoms and bonds, no chemistry values checked).
+// flat; the Compound Library's notes are not overwritten by its own summary (nor the summary by
+// them); and a big file says how far laying out its 3-D records has got. The engine is a stub
+// here; the records are the test's own (ethanol's atoms and bonds, no chemistry values checked).
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/render/picture', () => ({ recordPicture: () => ({}), pictureSvg: () => '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
 
 import { readSheetFile, type SheetFileDeps } from '../src/io/sheet-files';
-import { flattenNote } from '../src/io/molfile-3d';
+import { flattenEach, flattenNote, flattenNoteFor, flattenProgressNote } from '../src/io/molfile-3d';
 import { CompoundLibraryWindow, type CompoundLibraryHost } from '../src/ui/compound-library';
 import { emptyLibrary, type LibraryData } from '../src/library/library';
 import type { Library } from '../src/library/library-store';
@@ -39,12 +39,6 @@ const deps = (over: Partial<SheetFileDeps>): SheetFileDeps => ({ settled: async 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
 describe('3-D SD records when opening an SD file (coordinators #455)', () => {
-  it('an unreadable record is counted once, not also as not laid out flat', async () => {
-    const flattenMolfile = vi.fn(async (mb: string) => (mb.startsWith('broken') ? { molblock: mb, flattened: false, failed: true } : { molblock: mb, flattened: false, failed: false }));
-    const { warnings } = await readSheetFile(sdf(BROKEN, ethanol(0)), 'compounds.sdf', deps({ flattenMolfile }));
-    expect(warnings).toEqual(['1 structure could not be read.']);
-  });
-
   it('a readable record the engine couldn\'t lay out flat still gets the 3-D note', async () => {
     const flattenMolfile = vi.fn(async (mb: string) => ({ molblock: mb, flattened: false, failed: true }));
     const { warnings, book } = await readSheetFile(sdf(ethanol(0.8)), 'compounds.sdf', deps({ flattenMolfile }));
@@ -57,6 +51,28 @@ describe('3-D SD records when opening an SD file (coordinators #455)', () => {
     const flattenMolfile = vi.fn(async () => ({ molblock: ethanol(0), flattened: true, failed: false }));
     await readSheetFile(sdf(ethanol(0.8), ethanol(0), ethanol(0.9)), 'compounds.sdf', deps({ flattenMolfile, progress }));
     expect(progress.mock.calls).toEqual([[1, 2], [2, 2]]);
+  });
+});
+
+describe('3-D records the engine couldn\'t lay out flat (coordinators #455)', () => {
+  it('are noted only when they were then read', () => {
+    const failed = { molblock: '', flattened: false, failed: true };
+    expect(flattenNoteFor([failed, failed], (i) => i === 1)).toBe(flattenNote(1));
+    expect(flattenNoteFor([failed], () => false)).toBe('');
+  });
+
+  it('flat records make no trip to the engine', async () => {
+    const flatten = vi.fn(async (mb: string) => ({ molblock: mb, flattened: true, failed: false }));
+    const out = await flattenEach([ethanol(0), ethanol(0.8)], flatten);
+    expect(flatten).toHaveBeenCalledTimes(1);
+    expect(out.map((f) => f.flattened)).toEqual([false, true]);
+  });
+
+  it('progress is shown for 50 or more, every 25, and at the end', () => {
+    expect(flattenProgressNote(25, 49)).toBeNull();
+    expect(flattenProgressNote(24, 60)).toBeNull();
+    expect(flattenProgressNote(25, 60)).toBe('Laying out 3-D structures: 25 of 60…');
+    expect(flattenProgressNote(60, 60)).toBe('Read 60 3-D structures.');
   });
 });
 
@@ -81,7 +97,9 @@ describe('Compound Library: Import SD File… with unreadable 3-D records (coord
     for (let i = 0; i < 200 && !data.compounds.length; i++) await tick(10);
     await tick(5);
     const last = String(host.flash.mock.calls.at(-1)?.[0] ?? '');
+    expect(last).toContain('Added 1 compound to your library.');
     expect(last).toContain('1 record of Example Lab.sdf couldn\'t be read');
     expect(last).toContain(flattenNote(1));
   }, 30000);
 });
+

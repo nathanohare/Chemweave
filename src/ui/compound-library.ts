@@ -385,7 +385,8 @@ export class CompoundLibraryWindow {
   }
 
   /** Keep structures; say what was added and what was there already. */
-  private keep(list: StructureIn[], from: string): ReturnType<typeof addStructures> | null {
+  /** `notes`: more to say after what was added (an import's skipped records), in the same message so neither hides the other. */
+  private keep(list: StructureIn[], from: string, notes: string[] = []): ReturnType<typeof addStructures> | null {
     let res: ReturnType<typeof addStructures> | null = null;
     this.lib.change((l) => (res = addStructures(l, list, from)).lib);
     const r = res as ReturnType<typeof addStructures> | null;
@@ -396,9 +397,9 @@ export class CompoundLibraryWindow {
     this.reveal(this.selected);
     this.fill();
     const had = r.known.map((c) => c.label || c.name || c.formula).filter(Boolean);
-    this.host.flash(r.added.length
+    this.host.flash([r.added.length
       ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library.${r.known.length ? ` ${r.known.length} ${r.known.length === 1 ? 'was' : 'were'} there already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.` : ''} Edit… gives ${r.added.length === 1 ? 'it' : 'each'} a name and notes.`
-      : `${r.known.length === 1 ? 'This compound is' : 'These compounds are'} in your library already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.`, 7000);
+      : `${r.known.length === 1 ? 'This compound is' : 'These compounds are'} in your library already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.`, ...notes].join(' '), notes.length ? 12000 : 7000);
     return r;
   }
 
@@ -458,7 +459,15 @@ export class CompoundLibraryWindow {
       list.push({ ...s, label: label || undefined, name: name || undefined });
       extra.set(s.smiles, { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) });
     });
-    const got = this.keep(list, '');
+    const bad = made.filter((m) => !m).length;
+    const notes = [
+      ...(bad ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
+      ...flatNotes,
+      ...(truncated ? [truncatedNote(truncated)] : []),
+    ];
+    // (what was added and what was skipped in one message, so neither replaces the other)
+    const got = list.length ? this.keep(list, '', notes) : null;
+    if (!got && notes.length) this.host.flash(notes.join(' '), 9000);
     // the CAS numbers, notes, other names and tags of those just added (by what was added, not by
     // what is selected: a search may hide some of them)
     const ids = new Set(got ? [...got.added, ...got.known].map((c) => c.id) : []);
@@ -471,13 +480,6 @@ export class CompoundLibraryWindow {
       if (!details && !tags) return c;
       return { ...c, ...(details ? { cas: x.cas, notes: x.notes, synonyms: x.synonyms } : {}), ...(tags ? { tags: x.tags } : {}), modified: now };
     }) }));
-    const bad = made.filter((m) => !m).length;
-    const notes = [
-      ...(bad ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
-      ...flatNotes,
-      ...(truncated ? [truncatedNote(truncated)] : []),
-    ];
-    if (notes.length) this.host.flash(notes.join(' '), 9000);
   }
 
   private async exportSdf(): Promise<void> {

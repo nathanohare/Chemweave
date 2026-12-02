@@ -4,7 +4,7 @@
 // CSV and SD files hold only values, so they keep one sheet (the one showing) as it looks:
 // numbers as they are shown, structures as SMILES (CSV) or molfiles (SD).
 
-import { flattenNote, is3D, type Flattened } from './molfile-3d';
+import { flattenEach, flattenNote, type Flattened } from './molfile-3d';
 import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { addMolfile, writeMolFile } from './chem-formats';
@@ -47,16 +47,9 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
     if (!deps.flattenMolfile) return readSdf(text, baseOf(name));
     // (the file is split into records once, and the same records are read into the sheet)
     const parsed = readSdRecords(text);
-    const drawn: (string | undefined)[] = [];
-    const flatFailed: boolean[] = [];
-    const total = parsed.records.filter((r) => is3D(r.molblock)).length;
-    let done = 0;
-    for (const rec of parsed.records) {
-      const f = await deps.flattenMolfile(rec.molblock);
-      drawn.push(f.flattened ? f.molblock : undefined);
-      flatFailed.push(f.failed);
-      if (is3D(rec.molblock)) deps.progress?.(++done, total);
-    }
+    const flat = await flattenEach(parsed.records.map((r) => r.molblock), deps.flattenMolfile, deps.progress);
+    const drawn = flat.map((f) => (f.flattened ? f.molblock : undefined));
+    const flatFailed = flat.map((f) => f.failed);
     return readSdf(text, baseOf(name), undefined, drawn, { parsed, flatFailed });
   }
   const warnings: string[] = [];

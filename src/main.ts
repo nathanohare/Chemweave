@@ -240,7 +240,7 @@ import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionS
 import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
-import { flatten3D, flattenNote, is3D } from './io/molfile-3d';
+import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
 import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
@@ -5389,16 +5389,15 @@ function picturesFor(style: DocStyle): StructurePictures {
 /** Twice the screen's pixels, so pictures stay sharp when Excel is zoomed in. */
 const FILE_PICTURE_SCALE = 2;
 
-/** Says how far laying out a big SD file's 3-D records has got (every 25 records, from 50 up). */
+/** Says how far laying out a big SD file's 3-D records has got (flattenProgressNote). */
 function sdProgress(done: number, total: number): void {
-  if (total < 50 || (done % 25 && done !== total)) return;
-  flash(done === total ? 'Laid out the 3-D structures.' : `Laying out 3-D structures: ${done} of ${total}…`, done === total ? 2000 : 20000);
+  const note = flattenProgressNote(done, total);
+  if (note) flash(note, done === total ? 3000 : 20000);
 }
 
 const sheetFiles: SheetFileDeps = {
   settled: () => sheetChem.settled(),
   flattenMolfile: (molblock) => flatten3D(molblock, chem),
-  progress: sdProgress,
   box: (s, style) => picturesFor(style).box(s),
   // the picture covers the cell as the grid shows it: its fill, and the structure where it sits
   picture: async (s, style, cell) => {
@@ -5542,7 +5541,8 @@ const ws: Workspace = new Workspace(doc, {
   pptx: pptxOptions(),
   measure: measureText,
   sheets: {
-    read: async (bytes, name) => (await import('./io/sheet-files')).readSheetFile(bytes, name, sheetFiles),
+    // (progress only for a file being opened: Find in Files and other readers in the background stay quiet)
+    read: async (bytes, name) => (await import('./io/sheet-files')).readSheetFile(bytes, name, { ...sheetFiles, progress: sdProgress }),
     write: async (book, name) => (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles),
   },
   documents: {
@@ -7966,16 +7966,8 @@ const compoundHost = {
     const w = await weighMolfiles(mbs);
     // (a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it, one at a time; the record itself is what is kept)
-    const drawn: string[] = [];
-    const flatFailed: boolean[] = [];
-    const total = mbs.filter((mb) => is3D(mb)).length;
-    let done = 0;
-    for (const mb of mbs) {
-      const f = is3D(mb) ? await flatten3D(mb, chem) : null;
-      drawn.push(f ? f.molblock : mb);
-      flatFailed.push(!!f?.failed);
-      if (f) sdProgress(++done, total);
-    }
+    const flat = await flattenEach(mbs, (mb) => flatten3D(mb, chem), sdProgress);
+    const drawn = flat.map((f) => f.molblock);
     const made = mbs.map((mb, i) => {
       const r = w[i];
       if (!r) return null;
@@ -7985,8 +7977,8 @@ const compoundHost = {
       return { molfile: mb, smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: d.contents() };
     });
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
-    const flatLost = made.filter((m, i) => m && flatFailed[i]).length;
-    if (flatLost) { if (notes) notes.push(flattenNote(flatLost)); else flash(flattenNote(flatLost), 8000); }
+    const note = flattenNoteFor(flat, (i) => !!made[i]);
+    if (note) { if (notes) notes.push(note); else flash(note, 8000); }
     return made;
   },
   insert: (c) => insertCompound(c),
