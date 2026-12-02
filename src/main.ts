@@ -229,7 +229,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
-import { idText, labelClashes, parseIdStart, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
+import { idText, labelClashes, parseIdStart, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isReactionArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -328,7 +328,7 @@ import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSource
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, keptMolfileDoc, molfileToSave, readMolfile } from './io/chem-formats';
-import { askStereoGroups } from './ui/stereo-group-ask';
+import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { StructurePictures } from './ui/structure-pictures';
@@ -1446,8 +1446,11 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks;
     // where the paste goes is taken first, as the window moves the pointer off the page)
     const point = at ?? pastePoint();
-    const keep = !(await askStereoGroups(doc, got.doc).catch(() => true));
-    if (here.left()) return;
+    // (and a compound label a different compound here already has: said, and the paste can be cancelled)
+    if (!(await labelsAllowPaste(got.doc)) || here.left()) return;
+    const pick = await askStereoGroups(doc, got.doc).catch(() => 'renumber' as const);
+    if (pick === 'cancel' || here.left()) return;
+    const keep = pick === 'keep';
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
     const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
@@ -1480,9 +1483,10 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return; }
   const here = sameDrawing('The structure');
-  const keep = !(await askStereoGroups(doc, drawing).catch(() => true));
-  if (here.left()) return;
-  editor.fillSpeciesBox(holder, drawing, keep);
+  if (!(await labelsAllowPaste(drawing)) || here.left()) return;
+  const pick = await askStereoGroups(doc, drawing).catch(() => 'renumber' as const);
+  if (pick === 'cancel' || here.left()) return;
+  editor.fillSpeciesBox(holder, drawing, pick === 'keep');
 }
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
@@ -1624,7 +1628,10 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   try {
     const probe = new Doc();
     probe.bulk(() => { addMolfile(probe, mb!, 0, 0); });
-    keep = !(await askStereoGroups(doc, probe));
+    const pick = await askStereoGroups(doc, probe);
+    // (Esc: nothing pasted, and the paste counts as done, so the text isn't pasted instead)
+    if (pick === 'cancel') return true;
+    keep = pick === 'keep';
   } catch { keep = false; }
   if (here.left()) return true;
   if (leftOut.length) flash(`Pasted the structure; its CXSMILES ${leftOut.join(', ')} are left out, as a drawing has no place for them.`, 6000);
@@ -4020,6 +4027,17 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
 const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: true, align: true };
 
 /** Each structure's key for "the same structure, the same ID" (compound-numbers.ts, structureKeys), by atom. */
+/**
+ * Whether a paste of `src` goes ahead as far as compound labels go: a label a different compound in
+ * this drawing already has is said (askLabelClash), and the person can cancel. Without the chemistry
+ * engine no structure can be told from another, so nothing is asked (the label check marks it later).
+ */
+async function labelsAllowPaste(src: Doc, what = 'pasted'): Promise<boolean> {
+  if (!chem.ready) return true;
+  const clashes = await pastedLabelClashes(doc, src, editor.measure(), (mols) => chem.analyze(mols)).catch(() => [] as string[]);
+  return askLabelClash(clashes, what);
+}
+
 async function structureKeys(only?: Iterable<number>): Promise<Map<number, string>> {
   if (!chem.ready) return new Map();
   // (only the structures asked about: the others are not written out and sent to the engine)
@@ -13984,8 +14002,10 @@ splitInsert.addEventListener('click', async () => {
     const deck = deckNow();
     fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
     const here = sameDrawing('The structure', 'inserted');
-    const keep = !(await askStereoGroups(doc, part, 'inserted').catch(() => true));
-    if (here.left()) return;
+    if (!(await labelsAllowPaste(part, 'inserted')) || here.left()) return;
+    const pick = await askStereoGroups(doc, part, 'inserted').catch(() => 'renumber' as const);
+    if (pick === 'cancel' || here.left()) return;
+    const keep = pick === 'keep';
     doc.edit('Insert structure', () => {
       editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert structure', keep);
       editor.placeClear(placingPage());

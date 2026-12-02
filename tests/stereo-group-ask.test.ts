@@ -16,7 +16,7 @@ vi.mock('../src/ui/ask', () => ({
 import { sharedStereoGroups } from '../src/io/ole-kept';
 import { insertDrawing } from '../src/io/clipboard';
 import { addMolfile } from '../src/io/chem-formats';
-import { askStereoGroups } from '../src/ui/stereo-group-ask';
+import { askStereoGroups, askLabelClash } from '../src/ui/stereo-group-ask';
 
 /** A drawing of one stereocentre per entry, each in the group given ('and' 1 is &1). */
 function drawing(groups: ['abs' | 'and' | 'or', number?][]): Doc {
@@ -61,18 +61,34 @@ describe('stereo group numbers already used where a structure is pasted', () => 
 
   it('asks before a pasted structure joins a group already in the drawing and renumbers by default', async () => {
     const here = drawing([['and', 1]]);
-    expect(await askStereoGroups(here, drawing([['and', 1]]))).toBe(true);
+    answers.push('renumber');
+    expect(await askStereoGroups(here, drawing([['and', 1]]))).toBe('renumber');
     expect(asked[0].message).toContain('&1');
-    expect(asked[0].dismiss).toBe('renumber');
+    // (Esc cancels the paste: the maintainer, 2026-12-02)
+    expect(asked[0].dismiss).toBe('cancel');
     expect(asked[0].choices.find((c) => c.primary)?.value).toBe('renumber');
     answers.push('keep');
-    expect(await askStereoGroups(here, drawing([['and', 1]]), 'inserted')).toBe(false);
+    expect(await askStereoGroups(here, drawing([['and', 1]]), 'inserted')).toBe('keep');
     expect(asked[1].message).toContain('inserted');
   });
 
   it('asks nothing when no group number is shared', async () => {
-    expect(await askStereoGroups(drawing([['and', 1]]), drawing([['and', 2]]))).toBe(false);
+    expect(await askStereoGroups(drawing([['and', 1]]), drawing([['and', 2]]))).toBe('renumber');
     expect(asked).toHaveLength(0);
+  });
+
+  it('cancels the paste when the window is closed with Esc', async () => {
+    expect(await askStereoGroups(drawing([['and', 1]]), drawing([['and', 1]]))).toBe('cancel');
+  });
+
+  it('warns about a compound label a different compound already has and pastes only on Paste Anyway', async () => {
+    expect(await askLabelClash([])).toBe(true);
+    expect(asked).toHaveLength(0);
+    answers.push('paste');
+    expect(await askLabelClash(['1'])).toBe(true);
+    expect(asked[0].message).toContain('“1”');
+    expect(await askLabelClash(['1', '2a'])).toBe(false);
+    expect(asked[1].dismiss).toBe('cancel');
   });
 
   it('keeps a long list of shared groups short', async () => {
