@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { parseReportText, readJcamp, readMgf } from '../src/si/ms-reports';
+import { headerColumns, parseReportText, readJcamp, readMgf } from '../src/si/ms-reports';
 import { applyPlan } from '../src/si/si-import-apply';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject, SiProjectError } from '../src/si/project';
@@ -60,6 +60,25 @@ describe('HRMS tables', () => {
     expect(read('Signal\tCalc. m/z\tMeas. m/z\n1234.567\t222.1125\t222.1129')).toEqual(want);
     expect(read('Calc. m/z  Intensity  Meas. m/z\n222.1125  1234.567  222.1129')).toEqual(want);
   });
+  it('takes each m/z by its column under a header with single spaces, as pasted from a PDF', () => {
+    const want = { calc: [234.1234], meas: [234.123], mz: [234.123] };
+    expect(read('Intensity Calcd m/z Found m/z\n1234.567 234.1234 234.1230')).toEqual(want);
+    expect(read('Calcd m/z Found m/z Rel. Intensity (%)\n234.1234 234.1230 1234.567')).toEqual(want);
+    // (a row that doesn't fit the header is read as before)
+    expect(read('Intensity Calcd m/z Found m/z\n234.1234 234.1230').calc).toEqual([234.1234]);
+  });
+  it('reads "m/z (found)" and "m/z (calc)" as one column each', () => {
+    expect(headerColumns('m/z (found)\tm/z (calc)\tIntensity')).toEqual(['meas', 'calc']);
+    expect(read('m/z (found)\tm/z (calc)\tIntensity\n234.1230\t234.1234\t1234.567')).toEqual({ calc: [234.1234], meas: [234.123], mz: [234.123] });
+  });
+  it('takes nothing from a row whose m/z cells are empty', () => {
+    expect(read('Intensity  Calc. m/z  Meas. m/z\n1234.567  -  -').mz).toEqual([]);
+  });
+  it('reads free text after a table as text, not by the table\'s columns', () => {
+    const d = read('Intensity  Calc. m/z  Meas. m/z\n1234.567  222.1125  222.1129\nA\nB\nC\nD\nPeak 222.1131 seen');
+    expect(d.calc).toEqual([222.1125]);
+    expect(d.mz).toContain(222.1131);
+  });
   it('reads the rows under an axis title as before', () => {
     expect(read('Counts vs. Mass-to-Charge (m/z)\n222.1129  1000\n244.0948  250').meas).toEqual([222.1129, 244.0948]);
   });
@@ -94,6 +113,15 @@ describe('General Information figures', () => {
     await expect(applyPlan(p, plan, 'si.docx')).rejects.toThrow(/front\.json/);
     expect(new Map([...f.files].map(([k, v]) => [k, [...v].join(',')]))).toEqual(before);
   });
+  it('imports an SI over a damaged front.json when it adds no General Information figure', async () => {
+    const f = example();
+    const p = await SiProject.open(f);
+    f.files.set('front/front.json', new TextEncoder().encode('{"figures": '));
+    // (a figure left out of the import, and one with no picture: neither is stored)
+    const figures = new Map([['a', { keep: false, kind: 'picture', data: new Uint8Array([1]), label: 'Figure 1' }], ['b', { keep: true, kind: 'picture', data: null, label: 'Figure 2' }]]);
+    const plan = { sections: [{ key: 'x1', kind: 'general', name: 'General Information', parent: '', text: '!figure{a} The setup.\n!figure{b} The flask.', figures, keep: true }], gps: [], compounds: [], references: [], spectra: [] } as unknown as I.ImportPlan;
+    await expect(applyPlan(p, plan, 'si.docx')).resolves.toBeTruthy();
+  });
   it('does not send an edited copy to the Trash while front.json can\'t be read', async () => {
     const f = example();
     const p = await SiProject.open(f);
@@ -126,6 +154,11 @@ describe('JCAMP-DX MS/MS spectra', () => {
     const text = '##TITLE=made-up MS/MS\n##JCAMP-DX=5.01\n##DATA TYPE=MASS SPECTRUM\n##.MS LEVEL=2\n##PRECURSOR M/Z=222.1125\n##PEAK TABLE=(XY..XY)\n177.0546,100 105.0335,40\n##END=\n';
     expect(readJcamp(text).mz).toEqual([222.1125]);
   });
+  it('reads each block with its own labels', () => {
+    const text = '##TITLE=made-up MS/MS\n##JCAMP-DX=5.01\n##.MS LEVEL=2\n##PRECURSOR M/Z=222.1125\n##PEAK TABLE=(XY..XY)\n177.0546,100\n##END=\n' +
+      '##JCAMP-DX=5.01\n##PEAK TABLE=(XY..XY)\n222.1129,1000 244.0948,200\n##END=\n';
+    expect(readJcamp(text).mz).toEqual(expect.arrayContaining([222.1129, 244.0948, 222.1125]));
+  });
 });
 
 // A salt is "a chemical compound consisting of an assembly of cations and anions"; an acid
@@ -148,6 +181,11 @@ describe('Manuscript Check: salts', () => {
     expect(await status('Nc1ccccc1.Cl', 'Nc1ccccc1.Cl.O')).toBe('solvent');
     expect(await status('Nc1ccccc1', 'Nc1ccccc1.CCO')).toBe('solvent');
     expect(await status('Nc1ccccc1', 'Nc1ccccc1.Cl.O')).toBe('salt');
+  });
+  it('finds the compound of a salt whichever piece is drawn first or is largest', async () => {
+    // (an organic cation and an organic anion; an ammonium carboxylate drawn as the neutral amine and acid)
+    expect(await status('C[n+]1ccccc1', 'O=C([O-])c1ccccc1.C[n+]1ccccc1')).toBe('salt');
+    expect(await status('OC(=O)c1ccccc1', 'CCN(CC)CC.OC(=O)c1ccccc1')).toBe('salt');
   });
   it('keeps the stereo diagnosis when one side is a solvate', async () => {
     expect(await status('C[C@H](N)c1ccccc1', 'C[C@@H](N)c1ccccc1.CCO')).toBe('stereo');
@@ -177,11 +215,11 @@ describe('Import SI: spectra next to a drawing', () => {
     recs.push(u32(14, 20, 0, 0, 20));
     return new Uint8Array(recs.flat());
   }
-  const cidNextTo = async (drawn: string, compound: string): Promise<string> => {
-    const c = I.newCompound('7', '7');
-    c.structure = molOf(compound);
+  // (compounds 7, 8… with these structures)
+  const cidNextTo = async (drawn: string, ...structures: string[]): Promise<string> => {
+    const cs = structures.map((x, k) => { const c = I.newCompound(String(7 + k), String(7 + k)); c.structure = molOf(x); return c; });
     const obj = (o: Partial<DocObject>): DocObject => ({ kind: 'other', prog: '', name: '', picture: null, picture_name: '', group: 1, width_in: null, ...o });
-    const plan = { objects: [obj({ kind: 'chemdraw', cdx: cdxmlToCdx(DRAWING) }), obj({ kind: 'mnova', picture: spectrumEmf() })], compounds: [c], own_objects: [[]] } as unknown as I.ImportPlan;
+    const plan = { objects: [obj({ kind: 'chemdraw', cdx: cdxmlToCdx(DRAWING) }), obj({ kind: 'mnova', picture: spectrumEmf() })], compounds: cs, own_objects: cs.map(() => []) } as unknown as I.ImportPlan;
     const spectra = await S.wordSpectra(plan, { facts, molfileOf: () => molOf(drawn) });
     expect(spectra.length).toBe(1);
     return spectra[0].cid;
@@ -194,6 +232,13 @@ describe('Import SI: spectra next to a drawing', () => {
     const FLAT = 'CC(O)c1ccccc1';
     expect(await cidNextTo(FLAT, R)).toBe('7');
     expect(await cidNextTo(R, FLAT)).toBe('7');
+  });
+  it('prefers the compound with the same stereo to the racemate drawn without it', async () => {
+    const FLAT = 'CC(O)c1ccccc1';
+    expect(await cidNextTo(R, R, FLAT)).toBe('7');
+    expect(await cidNextTo(R, FLAT, R)).toBe('8');
+    expect(await cidNextTo(FLAT, FLAT, R)).toBe('7');
+    expect(await cidNextTo(SS, FLAT, R)).toBe('7');   // (no compound has (S): the racemate, by its connectivity)
   });
 });
 

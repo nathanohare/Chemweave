@@ -278,8 +278,10 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
     if (labeled) {
       [cid, how] = [[...labels][0], 'by the ID under the structure next to it'];
     } else {
-      const matches = new Set<string>();
-      for (const k of drawnKeys) for (const c of byStructure.get(k) ?? []) matches.add(c);
+      // (the same structure first; only when none has it, the same connectivity with one side drawn without stereo)
+      const found = (partial: boolean): Set<string> => new Set([...drawnKeys].filter((k) => /^(?:any|flat):/.test(k) === partial).flatMap((k) => [...(byStructure.get(k) ?? [])]));
+      let matches = found(false);
+      if (!matches.size) matches = found(true);
       if (matches.size === 1) [cid, how] = [[...matches][0], 'by the structure drawn next to it'];
       else {
         const owners = new Set(members.filter((o) => owner.has(o)).map((o) => owner.get(o)!));

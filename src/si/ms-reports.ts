@@ -660,13 +660,13 @@ export function readJcamp(text: string): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [];
   let labels: Record<string, string> = {};
   let mode = '', rows: number[] = [], xy: number[] = [], xsFirst: number[] = [], checkNext = false, fragmentsOnly = false;
-  // (a label however it is written: "##.MS LEVEL", "##$PRECURSOR M/Z"…)
-  const labelled = (name: string): string | undefined => Object.entries(labels).find(([k]) => k.replace(/[^A-Z]/g, '') === name)?.[1];
+  // the block's MS/MS labels, however they are written ("##.MS LEVEL", "##$PRECURSOR M/Z"…), kept by their letters
+  let ms: Record<string, string> = {};
   // an MS/MS spectrum gives its precursor; its peaks only when they are a full scan (fullScan)
   const keep = (m: number[], i: number[], prof: boolean): void => {
-    const precursor = firstNumber(labelled('PRECURSORMZ') ?? labelled('PRECURSORMASS') ?? labelled('PEPMASS'));
+    const precursor = firstNumber(ms.PRECURSORMZ ?? ms.PRECURSORMASS ?? ms.PEPMASS);
     if (precursor !== null && !extra.includes(precursor)) extra.push(precursor);
-    if (!fullScan(Math.trunc(firstNumber(labelled('MSLEVEL'), 0) ?? 0), precursor, chargeOf(labelled('PRECURSORCHARGE') ?? labelled('CHARGE')), m)) { fragmentsOnly = true; return; }
+    if (!fullScan(Math.trunc(firstNumber(ms.MSLEVEL, 0) ?? 0), precursor, chargeOf(ms.PRECURSORCHARGE ?? ms.CHARGE), m)) { fragmentsOnly = true; return; }
     scans.push([m, i]); flags.push(prof);
   };
   const finish = (): void => {
@@ -704,8 +704,10 @@ export function readJcamp(text: string): ReportData {
       const compact = value.toUpperCase().replace(/ /g, '');
       if (label === 'PEAK TABLE' || label === 'XYPOINTS' || (label === 'DATA TABLE' && compact.includes('XY..XY'))) mode = 'pairs';
       else if ((label === 'XYDATA' || label === 'DATA TABLE') && compact.includes('Y..Y')) { mode = 'xydata'; checkNext = false; }
-      else if (label === 'TITLE') labels = {};
+      else if (label === 'TITLE' || label === 'END') { labels = {}; ms = {}; }   // (a block starts afresh)
       labels[label] = value;
+      const letters = label.replace(/[^A-Z]/g, '');
+      if (['MSLEVEL', 'PRECURSORMZ', 'PRECURSORMASS', 'PEPMASS', 'PRECURSORCHARGE', 'CHARGE'].includes(letters)) ms[letters] = value;
       continue;
     }
     if (mode === 'pairs') append(rows, numbersIn(s));
@@ -851,12 +853,34 @@ const COLUMN_WORDS = /abund|intens|\bint\.?\b|formula|ppm|mda|\bdiff|error|\berr
 const inRange = (v: number): boolean => v >= MZ_RANGE[0] && v <= MZ_RANGE[1];
 const groupOf = (m: RegExpMatchArray): string => Object.entries(m.groups ?? {}).find(([, x]) => x !== undefined)?.[0] ?? '';
 
+// a table's intensity column (and, with scores and signals, the columns of other values a text table's header names)
+const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%/i;
+const VALUE_WORDS = new RegExp(`${INTENSITY_HEADER.source}|\\bscore|\\bsignal`, 'gi');
+
+/**
+ * The mass column names in a header or a header cell, in order: [start, end, "calc" | "meas" | "plain"].
+ * "m/z (found)" or "Mass [calc.]" is one column, of the kind its word in brackets says.
+ */
+function massNames(text: string): [number, number, string][] {
+  const ms = [...text.matchAll(HEADER_MASS)];
+  const out: [number, number, string][] = [];
+  for (let i = 0; i < ms.length; i++) {
+    const m = ms[i], next = ms[i + 1], start = m.index ?? 0;
+    const kind = groupOf(m), end = start + m[0].length;
+    if (kind === 'plain' && next && groupOf(next) !== 'plain' && /^\s*[([]\s*$/.test(text.slice(end, next.index ?? 0))) {
+      out.push([start, (next.index ?? 0) + next[0].length, groupOf(next)]);
+      i++;
+    } else out.push([start, end, kind]);
+  }
+  return out;
+}
+
 /** The mass columns of a table header, in order ("calc" or "meas"); null when `line` is not a header. */
 export function headerColumns(line: string): string[] | null {
   MZ_TEXT.lastIndex = 0;
   if (MZ_TEXT.test(line)) { MZ_TEXT.lastIndex = 0; return null; }
   MZ_TEXT.lastIndex = 0;
-  const found = [...line.matchAll(HEADER_MASS)].map(groupOf);
+  const found = massNames(line).map(([, , k]) => k);
   if (!found.length) return null;
   const rest = line.replace(HEADER_MASS, ' ');
   if (!COLUMN_WORDS.test(rest) && found.length < 2) return null;
@@ -865,17 +889,32 @@ export function headerColumns(line: string): string[] | null {
 }
 
 /**
- * The kind of each column of a table header whose columns are set apart by tabs or two or more
- * spaces: "calc" or "meas" for its m/z columns (as headerColumns says, in the same order), null for
- * the others. Null when its columns can't be told apart so.
+ * The kind of each column of a table header: "calc" or "meas" for its m/z columns (as headerColumns
+ * says, in the same order), null for the others. Its columns are set apart by tabs or two or more
+ * spaces; else (text pasted from a PDF) told by its words: each run of words of other values
+ * (intensity, area, score…) before, between or after the m/z names is one column. Null when its
+ * columns can't be told (and for an axis title, "Counts vs. m/z").
  */
 function headerKinds(line: string, mass: string[]): (string | null)[] | null {
   const cells = line.trim().split(/\t|\s{2,}/);
-  if (cells.length < 2) return null;
-  const found = cells.map((c) => [...c.matchAll(HEADER_MASS)].length);
-  if (found.some((n) => n > 1) || found.filter((n) => n === 1).length !== mass.length) return null;
-  let k = 0;
-  return found.map((n) => (n ? mass[k++] : null));
+  if (cells.length >= 2) {
+    const found = cells.map((c) => massNames(c).length);
+    if (found.some((n) => n > 1) || found.filter((n) => n === 1).length !== mass.length) return null;
+    let k = 0;
+    return found.map((n) => (n ? mass[k++] : null));
+  }
+  if (/\bvs\b|\bversus\b/i.test(line)) return null;
+  const names = massNames(line);
+  if (names.length !== mass.length) return null;
+  const marks: [number, string | null][] = names.map(([start], k) => [start, mass[k]]);
+  for (const m of line.matchAll(VALUE_WORDS)) {
+    const at = m.index ?? 0;
+    if (!names.some(([start, end]) => at >= start && at < end)) marks.push([at, null]);
+  }
+  marks.sort((x, y) => x[0] - y[0]);
+  const kinds: (string | null)[] = [];
+  for (const [, k] of marks) if (k !== null || kinds[kinds.length - 1] !== null || !kinds.length) kinds.push(k);
+  return kinds.length > mass.length ? kinds : null;
 }
 
 /** A row's cells, when it has `n` of them (set apart by tabs or two or more spaces, or by single spaces); else null. */
@@ -908,14 +947,17 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     const head = headerColumns(line);
     if (head) { columns = head; kinds = headerKinds(line, head); idle = 0; continue; }
     const numbers = [...line.matchAll(MZ_TEXT)].map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
-    if (!numbers.length) { if (line.trim() && ++idle > 3) columns = null; continue; }
+    if (!numbers.length) { if (line.trim() && ++idle > 3) { columns = null; kinds = null; } continue; }
     idle = 0;
     const labels = labeled(line, numbers);
     // a row with a cell for each of the header's columns: each m/z by its column, the other columns' numbers (intensities, areas…) left out
+    // (a row that fits, with its m/z cells empty, gives nothing: never its intensity)
     const cells = kinds && !labels.some(Boolean) ? rowCells(line, kinds.length) : null;
-    const byColumn = kinds && cells ? kinds.map((k, c) => (k ? [...cells[c].matchAll(MZ_TEXT)].map((m) => Number(m[1])).find(inRange) : undefined)) : [];
-    if (byColumn.some((v) => v !== undefined)) {
-      byColumn.forEach((v, c) => { if (v !== undefined) (kinds![c] === 'calc' ? calculated : measured).push(v); });
+    if (kinds && cells) {
+      kinds.forEach((k, c) => {
+        const v = k ? [...cells[c].matchAll(MZ_TEXT)].map((m) => Number(m[1])).find(inRange) : undefined;
+        if (v !== undefined) (k === 'calc' ? calculated : measured).push(v);
+      });
       continue;
     }
     if (columns && numbers.length >= columns.length && !labels.some(Boolean)) {
@@ -931,7 +973,6 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
 
 // ---------------------------------------------------------------- tables (CSV, XLSX)
 
-const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%/i;
 
 function cellNumber(text: string, comma: boolean): number | null {
   let s = String(text).trim().replace(/^"|"$/g, '').replace(/−/g, '-');
@@ -974,7 +1015,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
     const row = rows[r];
     const kinds = row.map((cell) => {
       if (cellNumber(cell, comma) !== null) return null;
-      const found = [...String(cell).matchAll(HEADER_MASS)].map(groupOf);
+      const found = massNames(String(cell)).map(([, , k]) => k);
       return found.length === 1 ? found[0] : null;
     });
     if (kinds.some(Boolean)) {

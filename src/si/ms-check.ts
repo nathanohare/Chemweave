@@ -18,7 +18,7 @@
 // (manuscript/dismissed.json, readable) and comes back when the values change. What was read is
 // kept in manuscript/check.json, file by file, and read again when a file changes.
 
-import { genericAtoms, mainSpecies, type MolFacts } from './chem';
+import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
 import { eeWithUnit, partText } from './fields';
 import { plainMarkup } from './markup';
@@ -505,19 +505,26 @@ function msEeText(rec: Json): string {
 
 // ---------------------------------------------------------------- structures
 
+/** One piece of a structure as the comparison sees it. */
+interface PieceKeys {
+  smiles: string;
+  /** InChIKey of the piece ('' when it has none). */
+  key: string;
+  formula: string;
+  /** Its copies' SMILES, to tell whether two sides' counter-ions are the same. */
+  copies: string[];
+  /** A common counter-ion (chem.COUNTER_ION_SMILES), a charged piece, a neutral Brønsted acid, a solvent of crystallization, a neutral amine. */
+  listed: boolean; charged: boolean; acid: boolean; solvent: boolean; amine: boolean;
+}
+
 /** What the comparison needs of a structure (keysOf). */
 interface Keys {
   /** InChIKey of the whole. */
   whole: string;
-  /** InChIKey of the main piece: the compound, with counter-ions, acids and solvents left out. */
-  main: string;
-  /** Formula of the main piece, or of the whole when another piece is a second compound. */
+  /** Formula of the whole. */
   formula: string;
-  /** Another piece is a second compound (no counter-ion, acid or solvent). */
-  mixture: boolean;
-  /** The counter-ion and acid pieces, and the solvent pieces (SMILES, sorted): '' when none. */
-  ions: string;
-  solvents: string;
+  /** Its pieces, the largest first. */
+  pieces: PieceKeys[];
 }
 
 /** What the comparison of structures needs: the facts of molfiles or SMILES (RDKit, see chem.molFacts). */
@@ -569,6 +576,20 @@ export function bronstedAcid(smiles: string): boolean {
   });
 }
 
+/**
+ * Whether a neutral piece is an amine that takes a proton from an acid (an ammonium salt drawn as
+ * the neutral amine beside the acid): an N with single bonds only, not on a C=O or S=O (no amide
+ * or sulfonamide).
+ */
+export function basicAmine(smiles: string): boolean {
+  const g = parseSmiles(smiles);
+  if (g.atoms.some((a) => a.dummy)) return false;
+  const bondsOf = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i);
+  const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
+  const oxo = (j: number): boolean => bondsOf(j).some((b) => b.order === 2 && [8, 16].includes(g.atoms[other(b, j)].z));
+  return g.atoms.some((a, i) => a.z === 7 && !a.charge && !a.aromatic && bondsOf(i).every((b) => b.order === 1 && !oxo(other(b, i))));
+}
+
 /** Facts of a structure for the comparison; null when it can't be read. */
 async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
   if (keysMemo.has(mol)) return keysMemo.get(mol)!;
@@ -576,27 +597,21 @@ async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
   try {
     const [f] = await facts([mol]);
     if (f?.info && f.inchikey) {
-      if (f.pieces.length < 2) out = { whole: f.inchikey, main: f.inchikey, formula: formulaOf(f.info), mixture: false, ions: '', solvents: '' };
-      else {
+      if (f.pieces.length < 2) {
+        const p = f.pieces[0];
+        const one: PieceKeys = { smiles: p?.smiles ?? '', key: f.inchikey, formula: formulaOf(f.info), copies: [p?.smiles ?? ''], listed: false, charged: false, acid: false, solvent: false, amine: false };
+        out = { whole: f.inchikey, formula: formulaOf(f.info), pieces: [one] };
+      } else {
         const solvents = await solventSmiles(facts);
-        // the compound: the largest piece that is no common counter-ion, acid or solvent
-        // (else the largest that is no counter-ion and no solvent, as an acid itself can be the compound)
-        const own = f.pieces.findIndex((p) => !p.counterIon && !solvents.has(p.smiles) && !bronstedAcid(p.smiles));
-        const neutral = f.pieces.findIndex((p) => !p.counterIon && !solvents.has(p.smiles));
-        const k = own >= 0 ? own : neutral >= 0 ? neutral : mainSpecies(f.pieces);
-        const main = f.pieces[k];
-        const ions: string[] = [], solv: string[] = [];
-        let mixture = false;
-        f.pieces.forEach((p, j) => {
-          if (j === k) return;
-          const copies = Array<string>(p.copies ?? 1).fill(p.smiles);
-          // a counter-ion (a salt is an assembly of cations and anions: IUPAC Gold Book, "salt"), or an acid of an acid addition salt
-          if (p.counterIon || p.info.charge !== 0 || bronstedAcid(p.smiles)) ions.push(...copies);
-          else if (solvents.has(p.smiles)) solv.push(...copies);
-          else mixture = true;
+        const each = await facts(f.pieces.map((p) => p.smiles));
+        const pieces = f.pieces.map((p, j): PieceKeys => {
+          const neutral = p.info.charge === 0;
+          return {
+            smiles: p.smiles, key: each[j]?.inchikey ?? '', formula: formulaOf(p.info), copies: Array<string>(p.copies ?? 1).fill(p.smiles),
+            listed: p.counterIon, charged: !neutral, acid: neutral && bronstedAcid(p.smiles), solvent: neutral && solvents.has(p.smiles), amine: neutral && basicAmine(p.smiles),
+          };
         });
-        const [m] = await facts([main.smiles]);
-        out = { whole: f.inchikey, main: m?.inchikey ?? '', formula: formulaOf(mixture ? f.info : main.info), mixture, ions: ions.sort().join('.'), solvents: solv.sort().join('.') };
+        out = { whole: f.inchikey, formula: formulaOf(f.info), pieces };
       }
     }
   } catch {
@@ -609,11 +624,41 @@ async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
 }
 
 /**
+ * The pieces that can be the compound, most likely first: by size, the neutral ones that are no
+ * counter-ion, acid or solvent; then acids; then charged pieces (a salt of an organic cation and an
+ * organic anion); a common counter-ion or solvent only when there is nothing else.
+ */
+function candidates(k: Keys): PieceKeys[] {
+  const ps = k.pieces;
+  const tiers = [
+    ps.filter((p) => !p.listed && !p.charged && !p.acid && !p.solvent),
+    ps.filter((p) => !p.listed && p.acid),
+    ps.filter((p) => !p.listed && p.charged),
+  ].flat();
+  return (tiers.length ? tiers : ps).filter((p) => p.key);
+}
+
+/** The other pieces beside the compound: (counter-ions and acids or bases of a salt, solvents, any second compound). */
+function besides(k: Keys, main: PieceKeys): { ions: string; solvents: string; mixture: boolean } {
+  const ions: string[] = [], solvents: string[] = [];
+  let mixture = false;
+  for (const p of k.pieces) {
+    if (p === main) continue;
+    // a counter-ion (a salt is an assembly of cations and anions: IUPAC Gold Book, "salt"), the
+    // acid of an acid addition salt, or the amine of an acid's ammonium salt, drawn neutral
+    if (p.listed || p.charged || p.acid || (main.acid && p.amine)) ions.push(...p.copies);
+    else if (p.solvent) solvents.push(...p.copies);
+    else mixture = true;
+  }
+  return { ions: ions.sort().join('.'), solvents: solvents.sort().join('.'), mixture };
+}
+
+/**
  * (status, fingerprint, manuscript formula, SI formula): status "same", "solvent" (the same but for
  * water or a solvent of crystallization), "salt" (the same once counter-ions, acids and solvents are
- * left out), "stereo", "charge", "different" or "" (not comparable). The main pieces are compared
- * first, so a salt or solvate with other stereo is still told as such; a second compound beside
- * one of them makes them different.
+ * left out), "stereo", "charge", "different" or "" (not comparable). The pieces that are the
+ * compound are compared first, so a salt or solvate with other stereo is still told as such; a
+ * second compound beside one of them makes them different.
  */
 export async function compareStructures(facts: FactsOf | undefined, msSmiles: string, siMolblock: string): Promise<[string, string, string, string]> {
   if (!siMolblock || !facts) return ['', '', '', ''];
@@ -621,10 +666,19 @@ export async function compareStructures(facts: FactsOf | undefined, msSmiles: st
   if (!a || !b || !a.whole || !b.whole) return ['', '', '', ''];
   const f = fp(a.whole, b.whole);
   if (a.whole === b.whole) return ['same', f, a.formula, b.formula];
-  const [x, y] = a.mixture || b.mixture ? [a.whole, b.whole] : [a.main, b.main];
-  if (x === y) return [a.ions === b.ions ? 'solvent' : 'salt', f, a.formula, b.formula];
-  if (x.slice(0, 14) === y.slice(0, 14)) return [x.slice(15, 23) === y.slice(15, 23) ? 'charge' : 'stereo', f, a.formula, b.formula];
-  return ['different', f, a.formula, b.formula];
+  const ca = candidates(a), cb = candidates(b);
+  // the compound on each side: a piece the other side has too, else each side's likeliest
+  let pair: [PieceKeys, PieceKeys] | null = null;
+  for (const x of ca) { const y = cb.find((p) => p.key === x.key); if (y) { pair = [x, y]; break; } }
+  if (!pair && ca.length && cb.length) pair = [ca[0], cb[0]];
+  if (!pair) return ['different', f, a.formula, b.formula];
+  const [ma, mb] = pair, ra = besides(a, ma), rb = besides(b, mb);
+  const formulas = (whole: boolean): [string, string] => (whole ? [a.formula, b.formula] : [ma.formula, mb.formula]);
+  const mixture = ra.mixture || rb.mixture;
+  const [x, y] = mixture ? [a.whole, b.whole] : [ma.key, mb.key];
+  if (!mixture && x === y) return [ra.ions === rb.ions ? 'solvent' : 'salt', f, ...formulas(false)];
+  if (x.slice(0, 14) === y.slice(0, 14)) return [x.slice(15, 23) === y.slice(15, 23) ? 'charge' : 'stereo', f, ...formulas(mixture)];
+  return ['different', f, ...formulas(mixture)];
 }
 
 // ---------------------------------------------------------------- merging

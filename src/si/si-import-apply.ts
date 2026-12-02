@@ -126,7 +126,7 @@ class Citer {
 export async function applyPlan(project: SiProject, plan: ImportPlan, sourceName: string, opts: ApplyOptions = {}): Promise<ApplyResult> {
   // (a General Information figure can't be added over a damaged front.json: refused before anything is written)
   const general = ((plan.sections ?? []) as ImportedSection[]).filter((s) => s.kind === 'general' && s.keep);
-  if (general.some((s) => [...s.figures.values()].some((f) => f.keep && f.kind !== 'table'))) await project.checkFrontFigures();
+  if (general.some((s) => placedFigures(s).some((fig) => storesPicture(fig, opts.figureFor)))) await project.checkFrontFigures();
   const j = journalOf(project.folder);
   const run = (): Promise<ApplyResult> => write(project, plan, sourceName, opts);
   return j ? j.step(`Import SI from ${sourceName}`, run) : run();
@@ -309,6 +309,19 @@ function nearestMade(sections: ImportedSection[], key: string, made: Map<string,
 
 const PLACEHOLDER = /^(?<prefix>(?:!align\{\w+\}\s*)?)!(?<kind>figure|table)\{(?<key>\w+)\}(?<caption>.*)$/;
 
+/** The figures a section's text places (as resolve() finds them). */
+function placedFigures(s: ImportedSection): ImportedFigure[] {
+  return (s.text || '').split('\n').map((line) => PLACEHOLDER.exec(line)?.groups?.key).filter((k): k is string => !!k && s.figures.has(k)).map((k) => s.figures.get(k)!);
+}
+
+const isTable = (fig: ImportedFigure): boolean => fig.kind === 'table' && !!fig.table && Object.keys(fig.table).length > 0;
+/** Whether resolve() stores a figure's picture as a figure of the text (a kept figure with a picture, not a table). */
+function storesPicture(fig: ImportedFigure, figureFor: ApplyOptions['figureFor']): boolean {
+  if (!fig.keep || isTable(fig) || !fig.data) return false;
+  // (as figurePicture: a Word object or metafile needs figureFor, and a WMF is left out)
+  return !((fig.kind === 'object' || fig.ext === '.emf' || fig.ext === '.wmf') && (!figureFor || fig.ext === '.wmf'));
+}
+
 /**
  * The section's text with its figures and tables stored (their lines pointing to them) and its
  * citations linked. A figure that can't be stored (left out, or a PDF's picture that could not
@@ -330,7 +343,7 @@ async function resolve(project: SiProject, owner: SiSection | 'general', s: Impo
     if (fig.kind === 'cut' && !(fig.data && !fig.cut_below)) for (const l of fig.above_labels ?? []) out.push(cite(l));
     const caption = cite(g.caption.trim());
     if (!fig.keep) continue;
-    if (fig.kind === 'table' && fig.table && Object.keys(fig.table).length) {
+    if (isTable(fig)) {
       const t = fig.table as Json;
       const rows = (Array.isArray(t.rows) ? t.rows : []) as (Json | null)[][];
       const table: Json = {
