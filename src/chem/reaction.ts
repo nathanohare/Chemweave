@@ -326,10 +326,22 @@ function inCorridor(r: Arrow, it: Item, refs: string[], find: (ref: string) => I
   return gap <= room;
 }
 
+/**
+ * Is an arrow part of a chart or diagram drawn in a frame (an energy diagram's or torsional energy
+ * chart's axes, an MO diagram's energy axis and spin arrows, a TLC plate's, a Newman projection's,
+ * a SmartArt diagram's)? Such an arrow is never a reaction step or a resonance arrow.
+ */
+export function chartArrow(doc: Doc, arrowId: number): boolean {
+  for (const s of doc.shapes.values()) {
+    if (s.frame && (s.energy || s.torsion || s.plate || s.newman || s.diagram) && s.frame.arrows.includes(arrowId)) return true;
+  }
+  return false;
+}
+
 /** Every reaction arrow in the drawing, with its roles (a row's first arrow continuing from the row above). */
 export function reactionSteps(doc: Doc, items: Item[]): { arrow: Arrow; roles: StepRoles }[] {
   const all: { arrow: Arrow; roles: StepRoles }[] = [];
-  for (const r of doc.arrows.values()) if (isReactionArrow(r)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength) });
+  for (const r of doc.arrows.values()) if (isReactionArrow(r) && !chartArrow(doc, r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength) });
   linkRows(all, items, doc.style.bondLength);
   return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
 }
