@@ -6,6 +6,7 @@
 import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cssFamily } from '../render/css-string';
+import { ownCopy } from './own-copy';
 import { fitParas, formatNumber, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
 
 /** The attribute that carries our own copy of the text. */
@@ -230,126 +231,6 @@ function styleDecl(el: Element, prop: string): string | null {
   return null;
 }
 
-// ------------------------------------------------------------------ our own copy, checked
-
-/** The most an own copy may hold: runs, paragraphs, characters of text, characters in one setting. */
-const OWN_MAX = { runs: 200_000, paras: 200_000, text: 10_000_000, str: 100_000, list: 1_000 };
-const RUN_BOOL = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'strike', 'hide', 'smallCaps', 'allCaps', 'noKern', 'noFill', 'shadow', 'dstrike', 'noProof', 'symbolFont'] as const;
-const RUN_STR = ['font', 'color', 'highlight', 'rev', 'fmt', 'cmt', 'link', 'field', 'cite', 'lang', 'cstyle', 'cc', 'outline', 'wfx', 'ukind', 'wrx', 'ucolor', 'pfx'] as const;
-/** Number settings of a run, with the range each may take (points, or 0 to 1 for transparency). */
-const RUN_NUM: Record<string, [number, number]> = { size: [0.5, 4000], spacing: [-1000, 1000], kernAt: [0, 4000], transparency: [0, 1], outlineW: [0, 1000], raise: [-4000, 4000] };
-const PARA_BOOL = ['cont', 'soft', 'pageBreak', 'colBreak', 'keepNext', 'keepLines', 'clear', 'noWidow', 'rtl', 'noLineNumbers', 'noHyphen', 'restart'] as const;
-const PARA_STR = ['wpx', 'style', 'ppx', 'scheme', 'bullet', 'numType', 'shade', 'cc'] as const;
-const PARA_NUM: Record<string, [number, number]> = { spaceBefore: [-10_000, 10_000], spaceAfter: [-10_000, 10_000], indent: [-10_000, 10_000], firstLine: [-10_000, 10_000], indentRight: [-10_000, 10_000], line: [0, 100], linePt: [0, 10_000], startAt: [0, 1_000_000] };
-const PARA_ENUM: Record<string, readonly string[]> = { list: ['bullet', 'number'], align: ['left', 'center', 'right', 'justify'], lineRule: ['exact', 'atLeast'] };
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isStr = (v: unknown, max = OWN_MAX.str): v is string => typeof v === 'string' && v.length <= max;
-const inRange = (v: unknown, [lo, hi]: [number, number]): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
-const isEnum = (v: unknown, of: readonly string[]): boolean => typeof v === 'string' && of.includes(v);
-/** Every key of `v` among `keys`, each passing `ok`; false when one that is set doesn't. */
-const pick = (v: Record<string, unknown>, out: Record<string, unknown>, keys: readonly string[], ok: (x: unknown, k: string) => boolean): boolean => {
-  for (const k of keys) {
-    if (v[k] === undefined || v[k] === null) continue;
-    if (!ok(v[k], k)) return false;
-    out[k] = v[k];
-  }
-  return true;
-};
-/** A list of at most OWN_MAX.list objects, each checked by `one` (null: not one). */
-const listOf = <T>(v: unknown, one: (x: Record<string, unknown>) => T | null): T[] | null => {
-  if (!Array.isArray(v) || v.length > OWN_MAX.list) return null;
-  const out: T[] = [];
-  for (const x of v) { const t = isObj(x) ? one(x) : null; if (!t) return null; out.push(t); }
-  return out;
-};
-
-function ownRun(v: unknown): TextRun | null {
-  if (!isObj(v) || !isStr(v.text, OWN_MAX.text)) return null;
-  const out: Record<string, unknown> = { text: v.text };
-  const ok = pick(v, out, RUN_BOOL, (x) => typeof x === 'boolean')
-    && pick(v, out, RUN_STR, (x) => isStr(x))
-    && pick(v, out, Object.keys(RUN_NUM), (x, k) => inRange(x, RUN_NUM[k]))
-    && pick(v, out, ['obj'], (x) => Number.isSafeInteger(x) && (x as number) >= 0);
-  return ok ? (out as unknown as TextRun) : null;
-}
-
-function ownPara(v: unknown): ParaStyle | null {
-  if (!isObj(v)) return null;
-  const out: Record<string, unknown> = {};
-  const line = (x: Record<string, unknown>) => (isEnum(x.style, ['none', 'single', 'double', 'dotted', 'dashed']) && inRange(x.w, [0, 1000]) && isStr(x.color) && (x.word === undefined || isStr(x.word)) ? { style: x.style, w: x.w, color: x.color, ...(x.word !== undefined ? { word: x.word } : {}) } : null);
-  const ok = pick(v, out, PARA_BOOL, (x) => typeof x === 'boolean')
-    && pick(v, out, PARA_STR, (x) => isStr(x))
-    && pick(v, out, Object.keys(PARA_NUM), (x, k) => inRange(x, PARA_NUM[k]))
-    && pick(v, out, Object.keys(PARA_ENUM), (x, k) => isEnum(x, PARA_ENUM[k]))
-    && pick(v, out, ['level'], (x) => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 8)
-    && pick(v, out, ['marks'], (x) => Array.isArray(x) && x.length <= OWN_MAX.list && x.every((m) => isStr(m)))
-    && pick(v, out, ['numLook'], (x) => isObj(x) && [x.bold, x.italic].every((b) => b === undefined || typeof b === 'boolean'))
-    && pick(v, out, ['frame'], (x) => isObj(x) && inRange(x.w, [0, 100_000]) && inRange(x.gap, [0, 100_000]) && isEnum(x.align, ['left', 'center', 'right']) && isEnum(x.wrap, ['square', 'topBottom']));
-  if (!ok) return null;
-  // (lists of objects are rebuilt from their checked fields)
-  if (v.tabs != null) {
-    const tabs = listOf(v.tabs, (t) => (inRange(t.pos, [-100_000, 100_000]) && isEnum(t.kind, ['left', 'center', 'right', 'decimal']) && (t.leader === undefined || isEnum(t.leader, ['dot', 'hyphen', 'underscore'])) ? { pos: t.pos, kind: t.kind, ...(t.leader !== undefined ? { leader: t.leader } : {}) } : null));
-    if (!tabs) return null;
-    out.tabs = tabs;
-  }
-  if (v.border != null) {
-    if (!isObj(v.border)) return null;
-    const border: Record<string, unknown> = {};
-    for (const side of ['top', 'bottom', 'left', 'right', 'between']) {
-      if (v.border[side] == null) continue;
-      const l = isObj(v.border[side]) ? line(v.border[side] as Record<string, unknown>) : null;
-      if (!l) return null;
-      border[side] = l;
-    }
-    out.border = border;
-  }
-  if (v.xe != null) {
-    const xe = listOf(v.xe, (m) => {
-      const o: Record<string, unknown> = {};
-      return isStr(m.main) && pick(m, o, ['main', 'sub', 'see'], (x) => isStr(x)) && pick(m, o, ['bold', 'italic'], (x) => typeof x === 'boolean') ? o : null;
-    });
-    if (!xe) return null;
-    out.xe = xe;
-  }
-  if (v.ta != null) {
-    const ta = listOf(v.ta, (m) => {
-      const o: Record<string, unknown> = {};
-      return isStr(m.short) && pick(m, o, ['short', 'long'], (x) => isStr(x)) && pick(m, o, ['cat'], (x) => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 1000) ? o : null;
-    });
-    if (!ta) return null;
-    out.ta = ta;
-  }
-  // (a section break, with its page setup, headers and footers, comes only with the document's own
-  // clipboard, never from HTML)
-  return out as ParaStyle;
-}
-
-/**
- * Our own copy of the text as read from the clipboard's HTML, checked: runs of text with each
- * setting of the kind and size the program writes, and paragraph styles likewise (settings it
- * doesn't know are left out). Null when any of it doesn't read so, or it is too big: the HTML is
- * then read as another program's.
- */
-export function ownCopy(v: unknown): ClipText | null {
-  if (!isObj(v) || !Array.isArray(v.runs) || v.runs.length > OWN_MAX.runs) return null;
-  if (v.paras !== undefined && (!Array.isArray(v.paras) || v.paras.length > OWN_MAX.paras)) return null;
-  const runs: TextRun[] = [];
-  let chars = 0;
-  for (const r of v.runs) {
-    const run = ownRun(r);
-    if (!run || (chars += run.text.length) > OWN_MAX.text) return null;
-    runs.push(run);
-  }
-  const paras: ParaStyle[] = [];
-  for (const p of (v.paras as unknown[] | undefined) ?? []) {
-    const para = ownPara(p);
-    if (!para) return null;
-    paras.push(para);
-  }
-  return { runs, paras };
-}
-
 /**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
@@ -362,7 +243,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     try {
       // (anything on the clipboard can carry the attribute: an own copy that doesn't read as one is
       // left out, and the HTML is read as any other program's)
-      const v = ownCopy(JSON.parse(own.getAttribute(OWN_ATTR)!));
+      const v = ownCopy(JSON.parse(own.getAttribute(OWN_ATTR)!), 'html');
       if (v) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
     } catch { /* read it as HTML */ }
   }

@@ -226,14 +226,14 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const same = (x: Item[], y: Item[]) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
   const done = () => {
     const out: Plan = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
-    // the structures above and below the arrows taken, that no step takes
+    // the structures above and below the arrows taken, that no step takes (with `atoms`, only those picked)
     const used = new Set(arrows), taken = new Set(groups.flat().map((it) => it.ref));
     const still = new Set<number>();
     for (const { arrow, roles } of reactionSteps(doc, items)) {
       if (!used.has(arrow.id)) continue;
       for (const ref of [...roles.above, ...roles.below]) {
         const it = find(ref);
-        if (it && it.atoms.length && !taken.has(it.ref) && !poses.has(it.ref)) for (const a of it.atoms) still.add(a);
+        if (it && it.atoms.length && !taken.has(it.ref) && !poses.has(it.ref) && wanted(it)) for (const a of it.atoms) still.add(a);
       }
     }
     if (still.size) out.still = [...still];

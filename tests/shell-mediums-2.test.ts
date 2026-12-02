@@ -16,6 +16,7 @@ import { Doc } from '../src/model';
 import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks, type Tab } from '../src/workspace';
 import { htmlToRich } from '../src/text/html';
+import { ownCopy } from '../src/text/own-copy';
 import { plainText } from '../src/richtext';
 import { planOf } from '../src/morph/clip';
 import { schemeCopy } from '../src/morph/scheme-clip';
@@ -38,10 +39,8 @@ describe('pasted HTML carrying our own copy of the text', () => {
     for (const own of [
       { runs: [{ text: 5 }] },
       { runs: [{ text: 'Example', size: 'huge' }] },
-      { runs: [{ text: 'Example', size: 1e308 }] },
       { runs: [{ text: 'Example', bold: 'yes' }] },
-      { runs: [{ text: 'Example', obj: -1 }] },
-      { runs: [{ text: 'Example' }], paras: [{ level: 1e9, list: 'bullet' }] },
+      { runs: [{ text: 'Example' }], paras: [{ level: 'deep', list: 'bullet' }] },
       { runs: [{ text: 'Example' }], paras: [{ tabs: 'left' }] },
       { runs: [{ text: 'Example' }], paras: { list: 'bullet' } },
     ]) {
@@ -58,6 +57,56 @@ describe('pasted HTML carrying our own copy of the text', () => {
     expect(r!.runs.find((x) => x.text === '2')?.sub).toBe(true);
     expect(r!.paras[0]).toMatchObject({ list: 'bullet', level: 1 });
     expect(r!.paras[1]).toMatchObject({ align: 'center', tabs: [{ pos: 36, kind: 'left' }] });
+  });
+});
+
+describe('own copies of text: what is kept from the clipboard', () => {
+  const docMode = readFileSync(join(__dirname, '..', 'src/ui/doc-mode.ts'), 'utf8');
+
+  it('leaves out Word\'s and PowerPoint\'s own properties, which are written into a saved file as they are', () => {
+    const raw = { wrx: '{"a":"<w:b/></w:rPr><x>"}', wfx: '{}', pfx: '{}' };
+    for (const from of ['html', 'own'] as const) {
+      const r = ownCopy({ runs: [{ text: 'Example', bold: true, ...raw }], paras: [{ wpx: '{"a":"<"}', ppx: '{}', align: 'center' }] }, from)!;
+      expect(r.runs[0], from).toEqual({ text: 'Example', bold: true });
+      expect(r.paras[0], from).toEqual({ align: 'center' });
+    }
+    const pasted = htmlToRich(ownHtml({ runs: [{ text: 'Example', ...raw }] }))!;
+    for (const k of ['wrx', 'wfx', 'pfx']) expect(pasted.runs[0]).not.toHaveProperty(k);
+  });
+
+  it('a document\'s own clipboard type is checked unless it is the copy made here', () => {
+    expect(docMode).toContain("own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));");
+    expect(docMode).toContain("const text = ownCopy(o, 'own');");
+  });
+
+  it('a tracked formatting change keeps only a look that checks, and none comes from HTML', () => {
+    const good = 'Researcher|2026-01-01T00:00:00Z|{"bold":true,"size":12,"wrx":"<x>"}';
+    expect(ownCopy({ runs: [{ text: 'Example', fmt: good }] }, 'own')!.runs[0].fmt).toBe('Researcher|2026-01-01T00:00:00Z|{"bold":true,"size":12}');
+    expect(ownCopy({ runs: [{ text: 'Example', fmt: 'Researcher|2026-01-01T00:00:00Z|{"size":"big"}' }] }, 'own')).toBeNull();
+    expect(ownCopy({ runs: [{ text: 'Example', fmt: good }] }, 'html')!.runs[0]).not.toHaveProperty('fmt');
+  });
+
+  it('HTML copies bring no figure ids, no ids of the copying document\'s items, and links only to web, mail and file places', () => {
+    const run = { text: 'Example', obj: 3, rev: 'ins|Researcher|2026-01-01T00:00:00Z', cmt: '2', cc: '1', cite: '4', cstyle: 'Strong' };
+    expect(ownCopy({ runs: [run], paras: [{ cc: '1' }] }, 'html')).toEqual({ runs: [{ text: 'Example' }], paras: [{}] });
+    expect(ownCopy({ runs: [run] }, 'own')!.runs[0]).toEqual(run);
+    const link = (l: string) => ownCopy({ runs: [{ text: 'Example', link: l }] }, 'html')!.runs[0].link;
+    expect(link('https://example.org/')).toBe('https://example.org/');
+    expect(link('mailto:researcher@example.org')).toBe('mailto:researcher@example.org');
+    expect(link('javascript:alert(1)')).toBeUndefined();
+    expect(link('#chapter')).toBeUndefined();
+  });
+
+  it('brings a number out of its range into it, instead of dropping the copy', () => {
+    const r = ownCopy({ runs: [{ text: 'a', size: 1e308 }, { text: 'b', size: -3 }], paras: [{ line: 500, list: 'number', startAt: 5e9, level: 1e9 }] }, 'html')!;
+    expect(r.runs.map((x) => x.size)).toEqual([4000, 0.5]);
+    // (132 is the largest line spacing multiple Word's Paragraph box takes)
+    expect(r.paras[0]).toEqual({ line: 132, list: 'number', startAt: 2_147_483_647, level: 8 });
+  });
+
+  it('rebuilds a numbering look and a frame from the settings they have', () => {
+    const r = ownCopy({ runs: [{ text: 'a' }], paras: [{ numLook: { bold: true, extra: '<x>' }, frame: { w: 100, gap: 9, align: 'left', wrap: 'square', more: 1 } }] }, 'html')!;
+    expect(r.paras[0]).toEqual({ numLook: { bold: true }, frame: { w: 100, gap: 9, align: 'left', wrap: 'square' } });
   });
 });
 
@@ -159,5 +208,13 @@ describe('Whole Scheme', () => {
     const copy = schemeCopy(doc, plan);
     for (const id of [...ethanol, ...ethene, ...acid]) expect(copy.atoms.has(id), `atom ${id}`).toBe(true);
     expect(copy.atoms.get(acid[0])!.z).toBe(16);
+  }));
+
+  it('leaves out a structure above the arrow when only the reaction\'s own structures are picked', arial(() => {
+    const { doc, acid, ethanol, ethene } = dehydration();
+    const plan = planOf(doc, { atoms: new Set([...ethanol, ...ethene]) });
+    expect(plan.groups).toEqual([ethanol, ethene]);
+    expect(plan.still).toBeUndefined();
+    expect(schemeCopy(doc, plan).atoms.has(acid[0])).toBe(false);
   }));
 });
