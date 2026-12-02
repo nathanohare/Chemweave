@@ -48,7 +48,22 @@ export function is3D(mol: string): boolean {
 /** The engine's step (the command line's engine, or the app's chemistry worker). */
 export interface FlattenEngine {
   /** The molfile laid out flat with its stereochemistry kept, or null when the engine can't read it. */
-  flatten3D(molblock: string): Promise<string | null>;
+  flatten3D(molblock: string, keepHs?: boolean): Promise<string | null>;
+}
+
+/** Whether an SD record's text after M  END holds any data field ("> <NAME>" and its value). */
+export function hasDataFields(fields: string): boolean {
+  return fields.split(/\r?\n/).some((l) => l.startsWith('>') && l.includes('<'));
+}
+
+/** The atom count of a molfile (its counts line), or 0. */
+export function molfileAtomCount(mol: string): number {
+  const lines = mol.replace(/\r\n?/g, '\n').split('\n');
+  if (/V3000/.test(lines[3] ?? '')) {
+    const m = /^M {2}V30 COUNTS (\d+)/m.exec(mol);
+    return m ? Number(m[1]) : 0;
+  }
+  return Number(lines[3]?.slice(0, 3)) || 0;
 }
 
 /** What flattening did: the molfile to read, and whether it was 3-D but couldn't be laid out (so its stereochemistry may be lost). */
@@ -57,14 +72,15 @@ export interface Flattened { molblock: string; flattened: boolean; failed: boole
 /**
  * A 3-D molfile laid out flat with its stereochemistry kept. A flat molfile is returned as it is;
  * so is one with parts the engine would not keep (S-groups, R groups, attachment points, atom
- * lists), and one the engine can't read (`failed`).
+ * lists), and one the engine can't read (`failed`). With `keepHs` the hydrogen atoms stay, so the
+ * atoms keep their numbers (for an SD record's data fields that are numbered by atom).
  */
-export async function flatten3D(molblock: string, engine: FlattenEngine): Promise<Flattened> {
+export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs = false): Promise<Flattened> {
   if (!is3D(molblock)) return { molblock, flattened: false, failed: false };
   // (superatoms, data and polymer brackets; R groups, attachment points, atom lists)
   if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(molblock)) return { molblock, flattened: false, failed: true };
   try {
-    const flat = await engine.flatten3D(molblock);
+    const flat = await engine.flatten3D(molblock, keepHs);
     return flat ? { molblock: flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
   } catch {
     return { molblock, flattened: false, failed: true };
