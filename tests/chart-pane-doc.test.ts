@@ -199,6 +199,7 @@ describe('the chart pane in Document mode', () => {
       expect(inText()).toBeUndefined();
       expect(flashes.join(' ')).not.toMatch(/press Delete/);
     }, 60000);
+  });
 
   describe('Undo and Redo with a change still waiting in the pane (the 350 ms before it reaches the page)', () => {
     afterEach(() => { vi.useRealTimers(); });
@@ -227,6 +228,5 @@ describe('the chart pane in Document mode', () => {
         expect(kindOf(f)).toBe('area');
       }, 60000);
     }
-  });
   });
 });
