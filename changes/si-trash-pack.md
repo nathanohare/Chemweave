@@ -1,0 +1,2 @@
+Fixed: SI Project: in the desktop app, Empty Trash and deleting an item from the Trash window no longer delete anything through a project's trash or undo folder when that folder is a link (or a Windows junction) to a folder somewhere else; such a folder is refused.
+Fixed: SI Project: in the desktop app, saving a project file that would hold more than 200,000 files or more than 64 GB, more than the app opens, is refused before anything is written, so the project file already on disk is kept as it was.

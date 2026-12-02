@@ -274,9 +274,26 @@ fn is_si_trash(p: &Path) -> bool {
     if p.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
         return false;
     }
-    let trash = |x: &Path| named(x, "trash") && project(x.parent());
-    let holding = |x: &Path| named(x, "chemweave-undo") && x.parent().is_some_and(|b| named(b, "build") && project(b.parent()));
+    // (each folder on the way down from the project is the real folder of that name in its parent,
+    // not a link or junction to somewhere else, so deleting inside it stays inside the project)
+    let trash = |x: &Path| named(x, "trash") && project(x.parent()) && in_place(x);
+    let holding = |x: &Path| named(x, "chemweave-undo") && in_place(x) && x.parent().is_some_and(|b| named(b, "build") && in_place(b) && project(b.parent()));
     trash(p) || holding(p) || p.parent().is_some_and(|t| trash(t) || holding(t))
+}
+
+/// Whether the folder `x` is really where its path says, inside its parent: its full path once
+/// links are followed is its parent's full path and its own name. False for a link (or a Windows
+/// junction) to a folder elsewhere, and for anything that is not a folder.
+fn in_place(x: &Path) -> bool {
+    let (Some(parent), Some(name)) = (x.parent(), x.file_name()) else { return false };
+    let Ok(meta) = std::fs::symlink_metadata(x) else { return false };
+    if !meta.file_type().is_dir() {
+        return false;
+    }
+    match (std::fs::canonicalize(x), std::fs::canonicalize(parent)) {
+        (Ok(full), Ok(up)) => full == up.join(name),
+        _ => false,
+    }
 }
 
 /// SI projects: Empty Trash, or remove one item from it, in the Trash window. Only the
@@ -443,5 +460,52 @@ mod tests {
         si_remove_trash(root.join("build").join("chemweave-undo").to_string_lossy().into_owned()).unwrap();
         assert!(root.join("build").exists() && !root.join("build").join("chemweave-undo").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A trash, build or undo folder that is a link to a folder elsewhere is not the project's
+    /// own, so nothing is deleted through it (coordinators #161).
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_removed_through_a_linked_trash() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("ci-si-trash-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("project");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(outside.join("keep")).unwrap();
+        std::fs::write(outside.join("keep").join("data.txt"), "x").unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        // trash -> outside
+        symlink(&outside, root.join("trash")).unwrap();
+        assert!(si_remove_trash(s(&root.join("trash").join("keep"))).is_err());
+        assert!(si_remove_trash(s(&root.join("trash"))).is_err());
+        assert!(outside.join("keep").join("data.txt").exists());
+        std::fs::remove_file(root.join("trash")).unwrap();
+        // build -> outside, with outside/chemweave-undo/u1
+        std::fs::create_dir_all(outside.join("chemweave-undo").join("u1")).unwrap();
+        symlink(&outside, root.join("build")).unwrap();
+        assert!(si_remove_trash(s(&root.join("build").join("chemweave-undo").join("u1"))).is_err());
+        assert!(si_remove_trash(s(&root.join("build").join("chemweave-undo"))).is_err());
+        assert!(outside.join("chemweave-undo").join("u1").exists());
+        std::fs::remove_file(root.join("build")).unwrap();
+        // build/chemweave-undo -> outside
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        symlink(&outside, root.join("build").join("chemweave-undo")).unwrap();
+        assert!(si_remove_trash(s(&root.join("build").join("chemweave-undo").join("keep"))).is_err());
+        assert!(outside.join("keep").join("data.txt").exists());
+        // a project reached through a link of its own is still its own: its real trash empties
+        std::fs::remove_file(root.join("build").join("chemweave-undo")).unwrap();
+        let alias = base.join("alias");
+        symlink(&root, &alias).unwrap();
+        std::fs::create_dir_all(root.join("trash").join("t1")).unwrap();
+        si_remove_trash(s(&alias.join("trash").join("t1"))).unwrap();
+        assert!(!root.join("trash").join("t1").exists());
+        // an entry that is itself a link is removed as a link, leaving what it points to
+        symlink(outside.join("keep"), root.join("trash").join("t2")).unwrap();
+        si_remove_trash(s(&root.join("trash").join("t2"))).unwrap();
+        assert!(outside.join("keep").join("data.txt").exists());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
