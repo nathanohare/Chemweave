@@ -2633,6 +2633,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     if (Array.isArray(model?.queries)) {
       const qs = model.queries.filter((q) => q && typeof q.id === 'number' && typeof q.name === 'string' && q.source && Array.isArray(q.steps));
       for (const q of qs) seenQueryId(q.id);
+      // (a query whose table is no longer in the file loads nowhere: a connection only, not a new sheet on its next edit)
+      const have = new Set(book.sheets.flatMap((sh) => sh.tables.map((t) => t.name.toLowerCase())));
+      for (let i = 0; i < qs.length; i++) if (qs[i].table && !have.has(qs[i].table!.toLowerCase())) qs[i] = { ...qs[i], table: null };
       if (qs.length) book.setQueries(qs);
     }
     if (workbookTheme) book.setTheme(workbookTheme);

@@ -1360,7 +1360,15 @@ export class Sheet {
       spelled.set(was.name.toLowerCase(), t.name);
       if (was.name.toLowerCase() !== t.name.toLowerCase()) renamed.set(was.name.toLowerCase(), t.name);
     }
+    // a table taken away (Convert to Range, Delete, its rows deleted): the query that loaded into
+    // it is a connection only from then on, as in Excel, unless another table still has the name
+    const gone = new Set<string>();
+    if (this.wb.queries.some((q) => q.table)) {
+      const kept = new Set(list.map((t) => t.id));
+      for (const was of this.tables) if (!kept.has(was.id)) gone.add(was.name.toLowerCase());
+    }
     this.assign('tables', list);
+    if (gone.size) for (const s of this.wb.sheets) for (const t of s.tables) gone.delete(t.name.toLowerCase());
     // (a name another table still has, as a file with the same table name twice can have, stays
     // that table's: its users are left alone)
     if (spelled.size) {
@@ -1369,13 +1377,13 @@ export class Sheet {
         if (spelled.has(k) && spelled.get(k)!.toLowerCase() !== k) spelled.delete(k);
       }
     }
-    if (renamed.size && this.wb.queries.some((q) => q.table)) {
+    if ((renamed.size || gone.size) && this.wb.queries.some((q) => q.table)) {
       const taken = new Set([...renamed.values()].map((n) => n.toLowerCase()));
       this.wb.setQueries(this.wb.queries.map((q) => {
         const key = q.table?.toLowerCase();
         if (key === undefined) return q;
         if (renamed.has(key)) return { ...q, table: renamed.get(key) ?? q.table };
-        return taken.has(key) ? { ...q, table: null } : q;
+        return taken.has(key) || gone.has(key) ? { ...q, table: null } : q;
       }));
     }
     if (spelled.size) this.wb.renameTableUsers(spelled);
@@ -2691,6 +2699,12 @@ export class Workbook {
     this.active = Math.min(this.active, this.sheets.length - 1);
     // what pointed at the sheet is #REF! from now on, and stays so if a new sheet is given the same name
     this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name));
+    // a query that loaded into a table on the sheet is a connection only from then on, as in Excel
+    const gone = new Set(s.tables.map((t) => t.name.toLowerCase()));
+    for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());
+    if (gone.size && this.queries.some((q) => q.table && gone.has(q.table.toLowerCase()))) {
+      this.setQueries(this.queries.map((q) => (q.table && gone.has(q.table.toLowerCase()) ? { ...q, table: null } : q)));
+    }
     return true;
   }
 
