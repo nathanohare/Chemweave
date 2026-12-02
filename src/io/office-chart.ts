@@ -96,7 +96,7 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null): { box: ChartBox; partial: boolean; print: string; legacyPrint: string } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; print: string; legacyPrint: string } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -108,7 +108,7 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   if (!got) return null;
   // (the print is of what the file says: the theme's colours below are only for showing it)
   const print = chartPrint(got.chart), legacyPrint = legacyChartPrint(got.chart);
-  if (theme) themeLook(got.chart, theme);
+  if (theme) themeLook(got.chart, theme, clrMap);
   return { box: boxFromCaches(got.chart, cachesOf(doc)), partial: got.partial, print, legacyPrint };
 }
 
@@ -118,11 +118,11 @@ const CHART_CLR_MAP: Record<string, string> = { tx1: 'dk1', bg1: 'lt1', tx2: 'dk
 /**
  * A chart from a Word or PowerPoint file shown in that file's theme (`theme`: its colours, hex
  * without #; text and background as tx1 and bg1 on dark 1 and light 1, not a master's own
- * mapping): series without a colour of their own take its accents, as Office gives them, and a
+ * mapping, unless `clrMap` is the slide's own: a dark variant's): series without a colour of their own take its accents, as Office gives them, and a
  * series in a theme colour (accent2 made darker) shows that colour (office sampler F-V-05). Those
  * are saved as the theme's colours (schemeClr), so the file still follows its theme.
  */
-export function themeLook(chart: Chart, theme: Record<string, string>): void {
+export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
   const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[`accent${i}`]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
   if (accents.length === 6) chart.themePalette = accents.map((c) => `#${c.toLowerCase()}`);
   // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
@@ -130,7 +130,7 @@ export function themeLook(chart: Chart, theme: Record<string, string>): void {
   for (const s of chart.series) {
     if (s.color || !s.scheme) continue;
     const name = /^<a:schemeClr val="([^"]+)"/.exec(s.scheme)?.[1];
-    const hex = name ? theme[CHART_CLR_MAP[name] ?? name] : undefined;
+    const hex = name ? theme[clrMap?.[name] ?? CHART_CLR_MAP[name] ?? name] : undefined;
     if (!hex) continue;
     // (its changes, as written: <a:lumMod val="75000"/>…)
     const mods = [...s.scheme.slice(s.scheme.indexOf('>') + 1).matchAll(/<a:(\w+)(?: val="([^"]*)")?\/>/g)]
@@ -144,11 +144,11 @@ export function themeLook(chart: Chart, theme: Record<string, string>): void {
  * another): its theme colours worked out again from `theme`, if it had any (a chart made here,
  * in its own palette, is left as it is).
  */
-export function rethemed(chart: Chart, theme: Record<string, string> | null | undefined): void {
+export function rethemed(chart: Chart, theme: Record<string, string> | null | undefined, clrMap?: Record<string, string>): void {
   if (!chart.themePalette && !chart.series.some((s) => s.themeColor)) return;
   delete chart.themePalette;
   for (const s of chart.series) delete s.themeColor;
-  if (theme) themeLook(chart, theme);
+  if (theme) themeLook(chart, theme, clrMap);
 }
 
 /** A Word or PowerPoint file's theme colours (accent1…, dk1…, hex without #), from the theme part `from` relates to; null without one. */
