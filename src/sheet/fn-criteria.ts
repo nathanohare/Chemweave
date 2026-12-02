@@ -3,7 +3,7 @@
 // matching (* ? and ~) shared with the lookups and SEARCH.
 
 import { Arg, Block, FnDef, asBlock, at, isBlock, omitted, scalar } from './args';
-import { CellError, ERR, EXCEL_ERRORS, Value, compareValues, isError, readTyped, sigFigs15 } from './values';
+import { CellError, ERR, EXCEL_ERRORS, Value, compareValues, isError, maxOf, readTyped, sigFigs15 } from './values';
 import { MAX_COLS, MAX_ROWS } from './refs';
 
 /** The most runs of * a wildcard pattern may have (more than Excel's 255-character criteria can hold). */
@@ -200,9 +200,12 @@ function compares(op: string, c: number): boolean {
  * size. `blankRest` counts the cells past what any block holds (all empty) when the conditions
  * hold for empty cells, as COUNTIFS counts them.
  */
-function matching(ranges: Block[], tests: ((v: Value) => boolean)[]): { cells: [number, number][]; blankRest: number } {
+function matching(ranges: Block[], tests: ((v: Value) => boolean)[], target: Block | null = null): { cells: [number, number][]; blankRest: number } {
   const h = ranges[0].h, w = ranges[0].w;
-  const hr = Math.min(h, Math.max(...ranges.map((r) => r.block.length))), wr = Math.min(w, Math.max(...ranges.map((r) => r.block[0]?.length ?? 0)));
+  // the part held by any range or by the cells to total (a condition on empty cells picks numbers
+  // there past the end of an empty condition column, #382)
+  const all = target ? [...ranges, target] : ranges;
+  const hr = Math.min(h, Math.max(...all.map((r) => r.block.length))), wr = Math.min(w, Math.max(...all.map((r) => maxOf(r.block.map((row) => row.length), 0))));
   const cells: [number, number][] = [];
   for (let i = 0; i < hr; i++) for (let j = 0; j < wr; j++) {
     if (tests.every((t, k) => t(at(ranges[k], i, j)))) cells.push([i, j]);
@@ -260,7 +263,7 @@ const oneCondition = (kind: Total): FnDef => ({
       const R = { r1, c1, r2: Math.min(MAX_ROWS - 1, r1 + range.h - 1), c2: Math.min(MAX_COLS - 1, c1 + range.w - 1) };
       target = { block: host.block(target.sheet, R), h: R.r2 - r1 + 1, w: R.c2 - c1 + 1, at: { r: r1, c: c1 }, ...(target.sheet !== undefined ? { sheet: target.sheet } : {}) };
     }
-    const { cells } = matching([range], [criterion(c)]);
+    const { cells } = matching([range], [criterion(c)], target);
     return total(kind, target, cells);
   },
 });
@@ -272,7 +275,7 @@ const manyConditions = (kind: Total): FnDef => ({
     const target = asBlock(args[0]);
     const p = conditionPairs(args, 1, target);
     if (isError(p)) return p;
-    return total(kind, target, matching(p.ranges, p.tests).cells);
+    return total(kind, target, matching(p.ranges, p.tests, target).cells);
   },
 });
 
