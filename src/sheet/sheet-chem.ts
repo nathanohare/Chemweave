@@ -136,10 +136,23 @@ export class SheetChem implements ChemHost {
     return qid ? this.matchErrors.get(qid) : undefined;
   }
 
-  /** Waits until every question asked so far has its answer. */
-  settled(): Promise<void> {
-    if (!this.busy) return Promise.resolve();
-    return new Promise((resolve) => this.waiters.push(resolve));
+  /**
+   * Waits until every question asked so far has its answer: true then. With `timeoutMs`, gives up
+   * after that long (false), as when the chemistry engine never loads.
+   */
+  settled(timeoutMs?: number): Promise<boolean> {
+    if (!this.busy) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = () => { if (timer !== undefined) clearTimeout(timer); resolve(true); };
+      this.waiters.push(done);
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          this.waiters = this.waiters.filter((w) => w !== done);
+          resolve(false);
+        }, timeoutMs);
+      }
+    });
   }
 
   get busy(): boolean {

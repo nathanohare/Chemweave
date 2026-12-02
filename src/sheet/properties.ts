@@ -25,6 +25,8 @@ export interface MolProps {
   /** Monoisotopic mass, u. */
   exact: number;
   charge: number;
+  /** The structure has a wildcard (*) or other atom of no known element: it has no one formula, mass or isotope pattern. */
+  unknownAtoms?: boolean;
   smiles: string;
   inchikey: string;
   clogp: number;

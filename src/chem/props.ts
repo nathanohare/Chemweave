@@ -23,6 +23,7 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
   }
   try {
     const { formula, charge } = formulaFromJson(mol.get_json());
+    const unknownAtoms = JSON.parse(mol.get_json()).molecules[0].atoms.some((a: { z?: number }) => (a.z ?? 6) === 0);
     const d = JSON.parse(mol.get_descriptors());
     let inchikey = '';
     try {
@@ -37,7 +38,7 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     try { pka = estimatePka(json); } catch { pka = []; }
     const acid = pka.find((p) => p.kind === 'acid'), base = pka.find((p) => p.kind === 'base');
     return {
-      formula, charge, mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
+      formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
       clogp: d.CrippenClogP, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
       logS: esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) ?? undefined,
       bp: jb?.tb ?? null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,

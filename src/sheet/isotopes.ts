@@ -108,6 +108,8 @@ const kept = new Map<string, IsotopePeak[] | null>();
 export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (IsotopePeak | undefined)[]; adduct: Adduct } | CellError {
   let counts: Map<string, number> | null, charge: number;
   if ('mol' in src) {
+    // a wildcard (*, R) stands for any atom: there is no one formula, so no isotope pattern (a SMILES with * is caught here too)
+    if (src.mol.unknownAtoms || src.mol.smiles?.includes('*')) return ERR.value('This structure has a wildcard or unknown atom (*), so it has no isotope pattern');
     // the formula ends with its charge (C4H12N2 2+ for a dication, C8H11N4O2+ for a cation), so drop
     // exactly that: the count before a single + belongs to the last element
     counts = formulaCounts(withoutCharge(src.mol.formula, src.mol.charge));

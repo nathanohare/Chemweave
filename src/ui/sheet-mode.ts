@@ -87,6 +87,10 @@ import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
 
+/** How long Insert ▸ Isotope Pattern waits for the chemistry engine to read a structure before giving up. */
+const ENGINE_WAIT_MS = 15000;
+const ENGINE_WAIT_MESSAGE = 'The chemistry engine did not answer in time, so the isotope pattern could not be made. Try again in a moment, or type a formula such as C10H12N2O.';
+
 /** The most SMILES strings drawn from one paste. */
 const PASTED_SMILES_MAX = 500;
 
@@ -1979,12 +1983,13 @@ export class SheetMode {
         const cell = s.cell(rr, cc);
         const ask1 = () => (cell?.structure ? this.chem.structure(cell.structure) : typeof val === 'string' && val ? this.chem.smiles(val) : null);
         let m = ask1();
-        if (m && isError(m) && m.code === '#BUSY!') { await this.chem.settled(); m = ask1(); }
+        if (m && isError(m) && m.code === '#BUSY!') { if (!(await this.chem.settled(ENGINE_WAIT_MS))) { this.host.flash(ENGINE_WAIT_MESSAGE, 8000); return; } m = ask1(); }
         if (!m || isError(m)) { this.host.flash(`${text} has no structure, SMILES or formula the isotope pattern can read.`, 6000); return; }
         iso = { mol: m };
       }
     } else if (readsAsFormula(text)) {
-      source = `"${text.replace(/"/g, '')}"`;
+      // (typed here: the table's own Compound cell holds it, and the peaks read that cell, so editing it changes them)
+      source = '';
       compound = text;
       iso = { formula: text };
     } else {
@@ -1992,14 +1997,14 @@ export class SheetMode {
       // (CXSMILES has a space before its |…| part: only a quote can't go in the formulas)
       const ask1 = () => (text.includes('"') ? null : this.chem.smiles(text));
       let m = ask1();
-      if (m && isError(m) && m.code === '#BUSY!') { await this.chem.settled(); m = ask1(); }
+      if (m && isError(m) && m.code === '#BUSY!') { if (!(await this.chem.settled(ENGINE_WAIT_MS))) { this.host.flash(ENGINE_WAIT_MESSAGE, 8000); return; } m = ask1(); }
       if (!m || isError(m)) {
         this.host.flash(`"${text}" is not a cell, a formula or SMILES. Write a cell such as B2, a formula such as C₁₀H₁₂N₂O (each element once), or SMILES.`, 8000);
         return;
       }
-      source = `"${text}"`;
-      // its formula, as for a cell holding SMILES: the ring digits of C1NO1 are no counts to lower
-      compound = `=FORMULA(${source})`;
+      // the SMILES is the table's own Compound cell, which the peaks read (ring digits are no counts, C1NO1: #373)
+      source = '';
+      compound = text;
       iso = { mol: m };
     }
     const ion = got.ion.trim() || '[M+H]+';
@@ -2016,7 +2021,7 @@ export class SheetMode {
       return true;
     };
     while (!free(col) && col < MAX_COLS - width) col++;
-    const t = isotopeTable({ sheet: s.name, at: { row: region.r1, col }, source, compound, ion, peaks, found, chart: got.chart as IsotopeChartKind });
+    const t = isotopeTable({ sheet: s.name, at: { row: region.r1, col }, source, compound, compoundStyle: source ? undefined : { chem: readsAsFormula(text) }, ion, peaks, found, chart: got.chart as IsotopeChartKind });
     // the sheet it was asked on, even if another is showing now (the chemistry engine may have
     // taken a while): the free cells were found there
     const shown = v.sheet === s;
