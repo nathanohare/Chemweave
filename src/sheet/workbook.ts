@@ -1353,13 +1353,22 @@ export class Sheet {
     // is made a connection only, so two queries never load into one table
     const renamed = new Map<string, string>();
     const spelled = new Map<string, string>();
+    const byId = new Map(this.tables.map((x) => [x.id, x]));
     for (const t of list) {
-      const was = this.tables.find((x) => x.id === t.id);
+      const was = byId.get(t.id);
       if (!was || was.name === t.name) continue;
       spelled.set(was.name.toLowerCase(), t.name);
       if (was.name.toLowerCase() !== t.name.toLowerCase()) renamed.set(was.name.toLowerCase(), t.name);
     }
     this.assign('tables', list);
+    // (a name another table still has, as a file with the same table name twice can have, stays
+    // that table's: its users are left alone)
+    if (spelled.size) {
+      for (const s of this.wb.sheets) for (const t of s.tables) {
+        const k = t.name.toLowerCase();
+        if (spelled.has(k) && spelled.get(k)!.toLowerCase() !== k) spelled.delete(k);
+      }
+    }
     if (renamed.size && this.wb.queries.some((q) => q.table)) {
       const taken = new Set([...renamed.values()].map((n) => n.toLowerCase()));
       this.wb.setQueries(this.wb.queries.map((q) => {
@@ -2644,7 +2653,9 @@ export class Workbook {
         const ps = s.pivots.map((p) => {
           const text = p.source.trim(), eq = text.startsWith('=');
           const to = names.get((eq ? text.slice(1) : text).trim().toLowerCase());
-          return to === undefined ? p : { ...p, source: eq ? '=' + to : to };
+          if (to === undefined) return p;
+          const source = eq ? '=' + to : to;
+          return source === p.source ? p : { ...p, source };
         });
         if (ps.some((p, i) => p !== s.pivots[i])) s.setPivots(ps);
       }

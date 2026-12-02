@@ -1,15 +1,14 @@
-// What names a table follows it when the table is renamed (Table Design > Table Name) and lets go
-// of it when the table is taken away (Convert to Range, Delete), as in Excel: a PivotTable's source,
-// a dashboard tile's table and its slicers, and the query that loads into the table. Structured
+// What names a table follows it when the table is renamed (Table Design > Table Name), as in Excel:
+// a PivotTable's source and a dashboard tile's table and its slicers. Structured
 // references in formulas (Solvents[bp]) are not evaluated by the formula engine, so there is
 // nothing to rewrite for them and no test here.
 
 import { describe, it, expect } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
+import { nameProblem } from '../src/sheet/names';
 import { newTable } from '../src/sheet/table-styles';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { newDashboard, resolveSource, slicerMask, type KpiTile, type SlicerTile, type TableTile } from '../src/sheet/dashboard';
-import type { Query } from '../src/sheet/query';
 
 // Three common solvents with boiling points at 1 atm in degrees C (CRC Handbook of Chemistry and
 // Physics: acetone 56, ethanol 78, toluene 111)
@@ -30,7 +29,6 @@ const pivot = (source: string): PivotTable => ({
   id: newPivotId(), name: 'PivotTable1', source, at: { row: 0, col: 4 },
   rows: ['Solvent'], cols: [], values: [{ field: 'bp', fn: 'sum' }], filters: [], hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true,
 });
-const query = (table: string | null): Query => ({ id: 1, name: 'Boiling points', source: { kind: 'text', file: 'bp.csv', delimiter: 'auto' }, steps: [], table });
 
 describe('A PivotTable made from a table keeps reading it when the table is renamed (coordinators #619)', () => {
   it('follows the new name on another sheet, in any case, and Undo takes it back in one step', () => {
@@ -60,5 +58,24 @@ describe('Dashboard tiles made from a table keep reading it when the table is re
     expect([...(mask.get(wb.sheets[0]) ?? [])].sort()).toEqual([1, 3]);
     wb.undo();
     expect((wb.sheets[1].dashboard!.tiles[0] as KpiTile).source?.table).toBe('SOLVENTS');
+  });
+});
+
+describe('A renamed table keeps its users apart from another table and from cells (coordinators #619)', () => {
+  it('a name another table still has (two tables of one name, as a file can hold) keeps its PivotTable', () => {
+    const wb = book();
+    const r = wb.sheets[1];
+    wb.edit('second table', () => {
+      ROWS.forEach((row, i) => row.forEach((v, c) => r.setInput(10 + i, c, v)));
+      r.setTables([{ ...newTable({ r1: 10, c1: 0, r2: 13, c2: 1 }, []), name: 'solvents' }]);
+      r.setPivots([pivot('Solvents')]);
+    });
+    wb.edit('Table Name', () => r.setTables(r.tables.map((t) => ({ ...t, name: 'Other' }))));
+    expect(r.pivots[0].source).toBe('Solvents');
+  });
+
+  it('a table name that reads as a cell, such as Run1 or R1C1, is refused as Excel refuses it', () => {
+    for (const n of ['Run1', 'TAB1', 'A1', 'R1C1', 'R', 'C']) expect(nameProblem(n)).not.toBeNull();
+    expect(nameProblem('Solvents')).toBeNull();
   });
 });
