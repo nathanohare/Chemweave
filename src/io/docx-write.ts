@@ -580,7 +580,7 @@ class DocxWriter {
     for (let p = 0; p < n; p++) {
       const runs = runsOf[p] ?? [];
       const ps = paras[p];
-      blockTo(ps.cc);
+      blockTo(this.unlinkedControl(ps.cc, runs.map((r) => r.obj)) ? undefined : ps.cc);
       const ending = endsSection.get(p);
       const sectXml = ending ? await this.section(main, ending, secs) : '';
       // a section ending with a table, contents or bibliography: an empty paragraph after it holds the section's properties
@@ -960,7 +960,7 @@ class DocxWriter {
     };
     this.noteWordGroups(runs);
     for (const r of runs) {
-      controlTo(r.cc);
+      controlTo(this.unlinkedControl(r.cc, [r.obj]) ? undefined : r.cc);
       linkTo(r.link);
       const move = this.moveEdges.get(r);
       if (move?.before) out.push(move.before);
@@ -1723,7 +1723,7 @@ class DocxWriter {
     const style = this.t.drawingStyle;
     const size = tab.size ?? style.captionSize;
     const font = style.captionFont || 'Arial';
-    const entry: DocxModel['tables'][number] = { table: tab, text: tableText(tab) };
+    const entry: DocxModel['tables'][number] = { table: tab, text: tableText(tab), shd: true };
     this.model.tables[id] = entry;
     const lw = Math.max(2, Math.min(96, Math.round(style.lineWidth * 8)));
     const line = `w:val="single" w:sz="${lw}" w:space="0" w:color="000000"`;
@@ -1765,7 +1765,9 @@ class DocxWriter {
         const tcBorders = tab.lines === 'acs' && lastHead && r < tab.rows.length - 1 ? `<w:tcBorders><w:bottom ${line}/></w:tcBorders>` : '';
         const text = cellPara(cell.runs, cell.paras, cellAlign(tab, r, c)).replace('</w:pPr>', `</w:pPr>${mark}`);
         mark = '';
-        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${tcBorders}</w:tcPr>${text}</w:tc>`);
+        // (its shading as Word's, so Word shows it and taking it off there takes it off here)
+        const shd = cell.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${hex6(cell.fill)}"/>` : '';
+        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${tcBorders}${shd}</w:tcPr>${text}</w:tc>`);
       }
       rows.push(`<w:tr>${r < tab.head ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cells.join('')}</w:tr>`);
     });
@@ -1885,6 +1887,16 @@ class DocxWriter {
   private hfParts = { header: 0, footer: 0 };
   /** Watermarks written so far (each shape needs its own id). */
   private watermarks = 0;
+  /** Chem4Word drawings written outside their control (c4wUnlinked), worked out once. */
+  private unlinkedMemo: Set<number> | null = null;
+  private get unlinked(): Set<number> { return (this.unlinkedMemo ??= c4wUnlinked(this.t)); }
+  /** Whether the content control `cc` is the Chem4Word control of a drawing taken out of it. */
+  private unlinkedControl(cc: string | undefined, objs: (number | undefined)[]): boolean {
+    const c = cc ? this.t.controls?.[cc] : undefined;
+    if (!c || !this.unlinked.size) return false;
+    const tag = /<w:tag w:val="([^"]*)"/.exec(c.head)?.[1];
+    return !!tag && objs.some((id) => { if (id === undefined || !this.unlinked.has(id)) return false; const o = this.t.objects[id]; return o?.kind === 'drawing' && o.c4w?.guid === tag; });
+  }
 
   /**
    * A section's properties: how it starts, its paper, margins, columns, page numbering and line
@@ -2008,7 +2020,9 @@ class DocxWriter {
     if (wm) {
       const first = out[0] ?? '';
       if (!first.startsWith('<w:p')) out.unshift(`<w:p>${wm}</w:p>`);
-      else out[0] = first.includes('</w:pPr>') ? first.replace('</w:pPr>', `</w:pPr>${wm}`) : first.replace(/^<w:p( [^>]*)?>/, (m) => m + wm);
+      // (after the paragraph's own properties, which come first in it: a '</w:pPr>' further on can
+      // be a paragraph's inside a text box in it)
+      else out[0] = /^<w:p(?: [^>]*)?><w:pPr[ >]/.test(first) ? first.replace('</w:pPr>', `</w:pPr>${wm}`) : first.replace(/^<w:p( [^>]*)?>/, (m) => m + wm);
     }
     const tag = kind === 'header' ? 'hdr' : 'ftr';
     const vml = wm ? ` xmlns:v="${V_NS}" xmlns:o="${O_NS}" xmlns:w10="${W10_NS}"` : '';
@@ -2846,9 +2860,37 @@ export function hyphenXml(h: DocText['hyphen']): string {
 }
 
 /**
+ * Which copy of each Chem4Word structure keeps its link (its content control's tag, the GUID of its
+ * CML part): the copies still as read when there are any, else the first. Word copies a control
+ * with its tag, so copies share one CML part; a copy changed here differently from the one that
+ * keeps the link is written without Chem4Word's control (a picture there, its structure kept in
+ * this program's own part), so Chem4Word never shows the old chemistry for it.
+ */
+export function c4wKeepers(t: DocText): Map<string, string> {
+  const keep = new Map<string, string>();
+  const objs = Object.values(t.objects).filter((o): o is Extract<DocObject, { kind: 'drawing' }> => o?.kind === 'drawing' && !!o.c4w);
+  // (copies that differ though each is as read, from a file saved before copies were split, can't
+  // be told apart from the CML: left linked as they were, and their CML as it is)
+  const asRead = new Map<string, Set<string>>();
+  for (const o of objs) if (contentsSig(o.contents) === o.c4w!.sig) asRead.set(o.c4w!.guid, (asRead.get(o.c4w!.guid) ?? new Set()).add(o.c4w!.sig));
+  const unclear = new Set([...asRead].filter(([, sigs]) => sigs.size > 1).map(([g]) => g));
+  for (const [g, sigs] of asRead) if (sigs.size === 1) keep.set(g, [...sigs][0]);
+  for (const o of objs) if (!keep.has(o.c4w!.guid) && !unclear.has(o.c4w!.guid)) keep.set(o.c4w!.guid, contentsSig(o.contents));
+  return keep;
+}
+
+/** The drawings (by object id) taken out of their Chem4Word control (c4wKeepers). */
+export function c4wUnlinked(t: DocText, keep = c4wKeepers(t)): Set<number> {
+  const out = new Set<number>();
+  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && keep.has(o.c4w.guid) && contentsSig(o.contents) !== keep.get(o.c4w.guid)) out.add(Number(id));
+  return out;
+}
+
+/**
  * Chem4Word's CML parts to write afresh, by their place among the kept custom XML parts: those
- * whose structure was changed here (its drawing no longer matches the fingerprint taken when the
- * file was read). Unchanged structures keep their CML exactly as Chem4Word wrote it.
+ * whose structure was changed here (the copy that keeps the link, c4wKeepers, no longer matches the
+ * fingerprint taken when the file was read). Unchanged structures keep their CML exactly as
+ * Chem4Word wrote it.
  */
 function changedCml(t: DocText, warn?: (note: string) => void): Map<number, string> {
   const out = new Map<number, string>();
@@ -2856,16 +2898,12 @@ function changedCml(t: DocText, warn?: (note: string) => void): Map<number, stri
   if (!parts.length) return out;
   const index = new Map<string, number>();
   parts.forEach((x, i) => { const g = cmlGuid(x.xml); if (g) index.set(g, i); });
-  // (a part that copies of a structure share, Word having copied its control with its tag, is written
-  // afresh only while every copy is the same: one copy's change would otherwise change the others in Chem4Word)
-  const sigs = new Map<string, Set<string>>();
-  for (const o of Object.values(t.objects)) {
-    if (o?.kind === 'drawing' && o.c4w) { const g = sigs.get(o.c4w.guid) ?? new Set(); g.add(contentsSig(o.contents)); sigs.set(o.c4w.guid, g); }
-  }
+  const keep = c4wKeepers(t);
   for (const o of Object.values(t.objects)) {
     if (o?.kind !== 'drawing' || !o.c4w) continue;
     const i = index.get(o.c4w.guid);
-    if (i === undefined || out.has(i) || contentsSig(o.contents) === o.c4w.sig || sigs.get(o.c4w.guid)!.size > 1) continue;
+    const sig = contentsSig(o.contents);
+    if (i === undefined || out.has(i) || sig === o.c4w.sig || sig !== keep.get(o.c4w.guid)) continue;
     out.set(i, writeCml(o.contents, o.c4w.guid, parts[i].xml, warn));
   }
   return out;

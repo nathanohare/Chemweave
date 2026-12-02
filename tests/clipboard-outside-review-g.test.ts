@@ -82,6 +82,17 @@ describe('#207: a browser paste of a drawing copied in another window', () => {
     }
   });
 
+  it('Ctrl+V with a CXSMILES whose extras follow a tab, and a picture, reads the whole drawing too (outside reviews of #922)', async () => {
+    const undo = browserStandIns(true);
+    try {
+      const json = nativeDrawingText(ethanol());
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { read: async () => [item({ [WEB_NATIVE_FORMAT]: json })] } });
+      expect((await readPasteEvent(pasteEvent('CCO\t|$;;tag$|', [pngFile]))).kind).toBe('drawing');
+    } finally {
+      undo();
+    }
+  });
+
   it('Ctrl+V with a structure\'s text and a picture reads the whole drawing too', async () => {
     const undo = browserStandIns(true);
     try {

@@ -166,7 +166,7 @@ export class DocFile {
     ed.layoutWith = (frame) => {
       const lay = this.layout();
       const at = lay.notes.get(id);
-      const nl = this.layouter.noteText(this.t, frame.runs, frame.paras, lay.fields.get(id) ?? '', at?.w ?? lay.textW, lay.fields);
+      const nl = this.layouter.noteText(this.t, frame.runs, frame.paras, lay.fields.get(id) ?? '', at?.w ?? lay.textW, lay.fields, lay.maths);
       return at ? movedLayout(nl, at.x, at.y - nl.box.y1) : nl;
     };
     // tracked like the document's own text, and protected with it

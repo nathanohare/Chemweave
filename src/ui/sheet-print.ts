@@ -152,7 +152,7 @@ function pageHtml(wb: Workbook, s: Sheet, ps: PageSetup | null, pag: Pagination,
     }).join('');
     return `<div class="sp-hf" style="position:absolute;left:${m.left * 72}pt;right:${m.right * 72}pt;${where}:${at * 72}pt;display:flex;gap:8pt;font:11pt Calibri, Carlito, Arial, sans-serif;color:#000">${parts}</div>`;
   };
-  return `<div class="sp-page" style="position:relative;width:${pag.paper.w}pt;height:${pag.paper.h}pt;overflow:hidden;background:#fff">${content}${band(header, 'top', m.header)}${band(footer, 'bottom', m.footer)}</div>`;
+  return `<div class="sp-page" style="position:relative;width:${pag.paper.w}pt;height:${pag.paper.h}pt;overflow:hidden;background:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact">${content}${band(header, 'top', m.header)}${band(footer, 'bottom', m.footer)}</div>`;
 }
 
 /** The pages in a window to look through before printing (Print Preview). */

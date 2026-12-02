@@ -361,20 +361,26 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
   /** Simplex iterations for the objective `obj` (costs by column); false when unbounded. */
   const run = (obj: number[], allowed: (k: number) => boolean): boolean => {
     for (let iter = 0; iter < 50000; iter++) {
-      // reduced costs
+      // reduced costs: a column enters when its reduced cost is below zero by more than rounding could account for,
+      // which is judged by the sizes of the numbers that made it (a fixed limit would stop a model with costs near
+      // 1e-10 at its start, and a limit set by the biggest cost anywhere would stop one with costs of 1e9 and 0.5)
       let enter = -1;
       for (let k = 0; k < W; k++) {
         if (!allowed(k) || basis.includes(k)) continue;
-        let rc = obj[k];
-        for (let i = 0; i < m; i++) rc -= obj[basis[i]] * T[i][k];
-        if (rc < -EPS) { enter = k; break; }
+        let rc = obj[k], size = Math.abs(obj[k]);
+        for (let i = 0; i < m; i++) { const t = obj[basis[i]] * T[i][k]; rc -= t; size += Math.abs(t); }
+        if (rc < -EPS * size) { enter = k; break; }
       }
       if (enter < 0) return true;
+      // the row that leaves: the least ratio; a number counts as positive when it is more than rounding of its column's own size
+      let colMax = 0;
+      for (let i = 0; i < m; i++) colMax = Math.max(colMax, Math.abs(T[i][enter]));
       let leave = -1, best = Infinity;
       for (let i = 0; i < m; i++) {
-        if (T[i][enter] > EPS) {
+        if (T[i][enter] > EPS * colMax) {
           const ratio = T[i][W] / T[i][enter];
-          if (ratio < best - EPS || (Math.abs(ratio - best) <= EPS && basis[i] < basis[leave])) { best = ratio; leave = i; }
+          const tie = Number.isFinite(best) && Math.abs(ratio - best) <= EPS * Math.max(Math.abs(ratio), Math.abs(best));
+          if (leave < 0 || (!tie && ratio < best) || (tie && basis[i] < basis[leave])) { best = ratio; leave = i; }
         }
       }
       if (leave < 0) return false;
@@ -389,12 +395,13 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
     run(obj1, () => true);
     let infeas = 0;
     for (let i = 0; i < m; i++) if (basis[i] >= nv + nSlack) infeas += T[i][W];
-    if (infeas > 1e-7 * Math.max(1, ...rows.map((r) => Math.abs(r.b)))) return { status: 'infeasible', x: [], value: NaN };
+    if (infeas > 1e-7 * Math.max(1e-300, ...rows.map((r) => Math.abs(r.b)))) return { status: 'infeasible', x: [], value: NaN };
     // artificials left in the basis at zero: pivot them out where a real column can take their place
     for (let i = 0; i < m; i++) {
       if (basis[i] < nv + nSlack) continue;
-      let k = 0;
-      while (k < nv + nSlack && Math.abs(T[i][k]) <= EPS) k++;
+      let k = 0, rowMax = 0;
+      for (let j = 0; j < nv + nSlack; j++) rowMax = Math.max(rowMax, Math.abs(T[i][j]));
+      while (k < nv + nSlack && Math.abs(T[i][k]) <= EPS * rowMax) k++;
       if (k < nv + nSlack) pivot(i, k);
     }
   }

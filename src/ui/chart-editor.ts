@@ -11,7 +11,7 @@ import { SheetView } from './sheet-view';
 import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
-import { Workbook, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
+import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
 import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parseDelimited } from '../sheet/csv';
@@ -373,7 +373,11 @@ class ChartPane {
     const print = boxPrint(box);
     const same = print === this.committed;
     if (same && !(final && this.rough)) return;
-    if (!b.current()) { this.flash('The chart is no longer there: the change was not made.', 5000); this.hide(); return; }
+    const now = b.current();
+    if (!now) { this.flash('The chart is no longer there: the change was not made.', 5000); this.hide(); return; }
+    // only the picture to make again, but the page's chart changed since (Undo on the ribbon): the
+    // pane's copy is out of date, and putting it back would bring back what was undone
+    if (same && boxPrint(now) !== this.committed) { this.rough = false; return; }
     this.committed = print;
     this.rough = !final;
     b.commit(box, final, same);
@@ -477,14 +481,15 @@ class ChartPane {
     if (!ctrl) return false;
     const k = e.key.toLowerCase();
     if (k === 'c' || k === 'x') {
-      const R = view.sel.range;
+      const R = paneCopyRange(sheet, view.sel.range);
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];
         for (let c = R.c1; c <= R.c2; c++) out.push(sheet.cell(r, c)?.input ?? '');
         rows.push(out.join('\t'));
       }
-      void navigator.clipboard?.writeText(rows.join('\n')).catch(() => {});
+      // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
+      void navigator.clipboard?.writeText(rows.length ? rows.join('\n') + '\n' : '').catch(() => {});
       if (k === 'x') wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
       return true;
     }
@@ -495,9 +500,10 @@ class ChartPane {
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
-    const rows = parseDelimited(text, text.includes('\t') ? '\t' : 'auto');
+    const rows = parseDelimited(text, 'auto');
     if (!rows.length) return;
-    const width = Math.max(...rows.map((x) => x.length));
+    let width = 0;
+    for (const x of rows) width = Math.max(width, x.length);
     const block: CellBlock = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null };
     const { r, c } = view.sel.active;
     wb.edit('Paste', () => sheet.paste({ row: r, col: c }, block, 'all'));
@@ -540,3 +546,6 @@ export function chartPaneBinding(): ChartBinding | null {
 
 /** The chart's size in points (its pixels at 96 to the inch). */
 export const chartPoints = (c: Chart): { w: number; h: number } => ({ w: c.w / PX_PER_PT, h: c.h / PX_PER_PT });
+
+/** The cells the Chart Pane's Copy and Cut take: as the sheet's own Copy (copyRange). */
+export const paneCopyRange = copyRange;

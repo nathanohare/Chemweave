@@ -3,8 +3,8 @@
 // TOROW). Their answers are arrays, which spill from the formula's cell into the cells below
 // and to the right (see Workbook.recalc).
 
-import { Arg, FnDef, array, isBlock, numArg, omitted, optBool, optNumber, rowsOf, MAX_ARRAY } from './args';
-import { CellError, ERR, Value, compareValues, isError, toBool, toNumber } from './values';
+import { Arg, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, MAX_ARRAY } from './args';
+import { CellError, ERR, Value, compareValues, isError, maxOf, toBool, toNumber } from './values';
 
 /** A key for telling values apart as Excel's UNIQUE does: text whatever its case, numbers to 15 figures. */
 function valueKey(v: Value): string {
@@ -246,14 +246,18 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   SUMPRODUCT: {
     min: 1, max: 255,
     fn: (args) => {
-      const all = args.map(rowsOf);
-      const h = all[0].length, w = all[0][0]?.length ?? 0;
-      if (all.some((r) => r.length !== h || (r[0]?.length ?? 0) !== w)) return ERR.value('The arrays must be the same size');
+      // sized by each range's full size, not the part in use, so whole columns on sheets in use to
+      // different rows still match (#382); past every held cell the products are all 0
+      const all = args.map(asBlock);
+      const h = all[0].h, w = all[0].w;
+      if (all.some((b) => b.h !== h || b.w !== w)) return ERR.value('The arrays must be the same size');
+      const rows = Math.min(h, maxOf(all.map((b) => b.block.length), 0));
+      const cols = Math.min(w, maxOf(all.map((b) => maxOf(b.block.map((r) => r.length), 0)), 0));
       let sum = 0;
-      for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
+      for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
         let p = 1;
-        for (const r of all) {
-          const v = r[i][j];
+        for (const b of all) {
+          const v = at(b, i, j);
           if (isError(v)) return v;
           p *= typeof v === 'number' ? v : 0;
         }

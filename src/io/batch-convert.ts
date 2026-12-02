@@ -12,8 +12,9 @@ import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-formats';
 import { allSpecies } from '../chem/species';
-import { recordPicture, pictureCanvas, canvasPng, pictureSvg } from '../render/picture';
+import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
+import { fxPicturesReady } from '../render/picture-fx';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -184,10 +185,14 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
 /**
  * One drawing in the chosen format. Null when there is nothing to write (an empty drawing).
  * `keep`: SVG and PNG pictures keep the drawing inside, so Chemweave opens them again as it.
+ * `missed`: told how many cropped pictures were left out of an SVG because they couldn't be read.
  */
-export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false): Promise<Uint8Array | string | null> {
+export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false, missed?: (n: number) => void): Promise<Uint8Array | string | null> {
   const d = it.doc;
-  const own = () => { const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
+  const own = () => { if (holdsCroppedPicture(d)) return null; const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  // (pictures with effects still loading would go into a picture plain)
+  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
@@ -195,11 +200,15 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     case 'mol': return d.atoms.size ? molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) }).molblock : null;
     case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
       const inside = keep ? own() : null;
-      return inside ? svgWithDrawing(pictureSvg(p), inside) : pictureSvg(p); }
+      // (cropped pictures cut down to the part shown)
+      const { svg, missed: n } = await pictureSvgToShare(p);
+      if (n) missed?.(n);
+      return inside ? svgWithDrawing(svg, inside) : svg; }
     case 'png': {
       const p = recordPicture(d, 4);
       if (!p) return null;
-      const { canvas, dpi: got } = pictureCanvas(d, p, dpi);
+      // (up to Export Picture's own limits, as a PNG saved from the drawing would be)
+      const { canvas, dpi: got } = pictureCanvas(d, p, dpi, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS });
       const png = pngWithDpi(new Uint8Array(await (await canvasPng(canvas)).arrayBuffer()), got);
       const inside = keep ? own() : null;
       return inside ? pngWithDrawing(png, inside) : png;

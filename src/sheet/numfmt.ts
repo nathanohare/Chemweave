@@ -329,7 +329,9 @@ function formatNumber(v: number, sec: Section): string {
       const step = Math.max(1, (intCode.match(/[0#?]/g) ?? []).length);
       // engineering formats (##0.0E+0) keep the power a multiple of the digits before the point
       if (step > 1) exp = Math.floor(exp / step) * step;
-      x /= Math.pow(10, exp);
+      // (in two steps: 10^−324 is 0 in floating point, so a denormal such as 5E−324 would come out infinite)
+      const half = Math.trunc(exp / 2);
+      x = x / Math.pow(10, half) / Math.pow(10, exp - half);
       if (roundTo(x, fracCode.length) >= Math.pow(10, step)) { x /= Math.pow(10, step); exp += step; }
     }
   }
@@ -393,7 +395,7 @@ function formatNumber(v: number, sec: Section): string {
       if (p.s.includes('%')) out += '%'.repeat((p.s.match(/%/g) ?? []).length);
       out += p.s.replace(/[0#?.,%Ee+-]/g, '');
     });
-    const neg = v < 0 && roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length + (sci ? 10 : 0)) !== 0;
+    const neg = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
     return (neg ? '-' : '') + out;
   }
   // put the number where its code was, literals around it
@@ -408,7 +410,9 @@ function formatNumber(v: number, sec: Section): string {
       out += extra;
     }
   }
-  const negative = v < 0 && roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length + (sci ? 10 : 0)) !== 0;
+  // (in scientific form any number but zero shows a nonzero mantissa, so it keeps its sign however small,
+  // down to the smallest denormal, #376)
+  const negative = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
   return (negative ? '-' : '') + out;
 }
 

@@ -45,7 +45,9 @@ function* sprms(b: Uint8Array, from: number, to: number): Generator<[number, num
     const sprm = b[at] | (b[at + 1] << 8);
     at += 2;
     const n = sprmSize(sprm, b, at);
-    if (at + n > to + 1) return;
+    // (`to` is where the list ends, not its last byte: an operand that runs past it is the next record's;
+    // one past the stream's end gives no size at all)
+    if (!(at + n <= to)) return;
     yield [sprm, at];
     at += n;
   }
@@ -503,7 +505,7 @@ class DocReader {
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         if (code === 0x09) text = '\t';
         else if (code === 0x0b) text = ' ';
-        else if (code === 0x0c) { flushText(); if (this.b.hasText) this.b.endPara(this.paraStyle(lookup(pap, fc) ?? {})); this.b.pendingBreak = true; continue; }
+        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) this.b.endPara(this.paraStyle(lookup(pap, fc) ?? {})); this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;
