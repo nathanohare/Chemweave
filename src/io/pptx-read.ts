@@ -9,6 +9,7 @@
 // lines, arrows and tables. What has no place here yet (charts, rotated things) is noted in
 // warnings, never refused.
 
+import { MOST_UNPACKED } from './inflate-capped';
 import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture } from './ole-kept';
 import type { Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
@@ -24,7 +25,7 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, emuOf, bytesHash } from './ooxml';
+import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, emuOf, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
@@ -1170,6 +1171,17 @@ class Reader {
         captions: new Set([...p.sel.captions].filter((id) => doc.captions.has(id))), arrows: new Set([...p.sel.arrows].filter((id) => doc.arrows.has(id))), shapes: new Set([...p.sel.shapes].filter((id) => doc.shapes.has(id))),
       };
       const got = picturePrint(doc, sel);
+      // the same print for pictures that differ (the same structure drawn twice, each with its own
+      // picture): which one a structure of that print had can't be told, so none is kept for it
+      // and every such structure is drawn afresh, never with another one's picture
+      const was = this.picKept.get(got.print);
+      if (this.picAmbiguous.has(got.print)) continue;
+      // (the SVG holds where the structure stood, so only the PNG and the size tell pictures apart)
+      if (was && (!sameBytes(was.png, p.png) || Math.abs((was.frame.x2 - was.frame.x1) - (p.frame.x2 - p.frame.x1)) > 1e-6 || Math.abs((was.frame.y2 - was.frame.y1) - (p.frame.y2 - p.frame.y1)) > 1e-6)) {
+        this.picKept.delete(got.print);
+        this.picAmbiguous.add(got.print);
+        continue;
+      }
       this.picKept.set(got.print, { svg: p.svg, png: p.png, x: got.x, y: got.y, frame: p.frame });
     }
     // (with the slide read, its things' ids for good: those saved, then new ones)
@@ -1657,7 +1669,7 @@ class Reader {
       if (!placed) return false;
       const made = mergeDrawing(doc, src, placed, true);
       // (kept as the file had it when saved here: its things get the ids they had)
-      const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds]) : null;
+      const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
     }
     const mark = { id: ++this.oleCount, prog };
@@ -1679,6 +1691,8 @@ class Reader {
   private oleCount = 0;
   private oleKept = new Map<number, KeptOle>();
   private picKept = new Map<string, KeptPicture>();
+  /** Prints that more than one different picture was saved with (picKept holds none of them). */
+  private picAmbiguous = new Set<string>();
   /** This slide's structure pictures to keep, with what came from each (printed once the slide is read). */
   private picPending: { sel: Selection; svg: Uint8Array; png: Uint8Array; frame: Rect }[] = [];
   /** Structures brought back from inside their pictures, the file's tags being gone. */
@@ -2045,6 +2059,8 @@ class Reader {
 
   /** A structure or scheme saved here: its drawing, moved and sized as the picture now is. */
   private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, record = false): boolean {
+    // (kept text is held to the cap packed data has)
+    if (cdxml.length > MOST_UNPACKED) return false;
     let src: Doc, fileIds: Map<string, { kind: RefKind; id: number }>;
     try {
       ({ doc: src, fileIds } = readCdxml(cdxml));
