@@ -415,7 +415,7 @@ export class StylePanel {
     this.color('Color', r.color, (v) => set('Arrow color', () => ({ color: v })));
     // the dashed boxes for typing text above and below: shown on plain reaction arrows, and on any other straight arrow when asked
     if (this.reaction && arrows.every(canShowGuides)) {
-      this.check('Show text guides', arrows.every(guidesOn), (v) => this.reaction!.setGuides(arrows.map((a) => a.id), v), // (each arrow against its own default: review F332)
+      this.check('Show text guides', arrows.every((a) => guidesOn(a, this.doc)), (v) => this.reaction!.setGuides(arrows.map((a) => a.id), v), // (each arrow against its own default: review F332)
         'The dashed boxes above and below the arrow for typing reagents, conditions and the Results line. Plain reaction arrows show them; turn them on here for any other straight arrow.');
     }
     if (arrows.length === 1) this.reactionControls(r);

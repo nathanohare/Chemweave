@@ -10,7 +10,7 @@ import { chargeText, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { readDensity, readTemperature, readPressure, readRefractiveIndex, labCalc, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 
@@ -213,8 +213,8 @@ export function nameHtml(state: NameState): string {
 }
 
 
-/** A bench value: measured (from PubChem) or estimated here. */
-export interface BenchValue { v: number; measured: boolean }
+/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say). */
+export interface BenchValue { v: number; measured: boolean; at?: number | null }
 /** The bench values of a structure, as far as they are known: °C, g/mL, kPa and n. */
 export type Bench = Partial<Record<'density' | 'bp' | 'mp' | 'vp' | 'flash' | 'ri', BenchValue>>;
 
@@ -229,7 +229,8 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
     m('density', readDensity(c.density));
     m('bp', readTemperature(c.boilingPoint));
     m('mp', readTemperature(c.meltingPoint));
-    m('vp', readPressure(c.vaporPressure ?? []));
+    const vp = readPressureAt(c.vaporPressure ?? []);
+    if (vp && isFinite(vp.kPa)) out.vp = { v: vp.kPa, measured: true, at: vp.at };
     m('flash', readTemperature(c.flashPoint ?? []));
     m('ri', readRefractiveIndex(c.refractiveIndex ?? []));
   }
@@ -322,7 +323,9 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
       if (!x) return null;
       // plain text (the box writes values as text): raised exponents as superscript digits
       const v = key === 'vp' ? pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs);
-      return { label: ROW_NAMES[key] + (x.measured ? '' : ' <i class="cr-an-est">est.</i>'), short: SHORT[key], value: v };
+      // (a vapor pressure with the temperature it is for, as in the panel: 25 °C for an estimate)
+      const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
+      return { label: ROW_NAMES[key] + (x.measured ? '' : ' <i class="cr-an-est">est.</i>'), short: SHORT[key], value: at !== null ? `${v} (${tempText(at, prefs.units.temp)})` : v };
     }
     case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
       const x = propertyCell(key, r);
@@ -405,7 +408,9 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         const name = ROW_NAMES[key];
         if (!x) return row(name, '<span class="muted">—</span>', '', key === 'flash' || key === 'ri' ? 'Measured values come from PubChem: Look up on PubChem' : '');
         const tag = x.measured ? '<span class="an-src" title="Measured, as PubChem\'s sources report it">PubChem</span>' : `<span class="an-est" title="${esc(BENCH_TIPS[key] ?? 'Estimated')}">est.</span>`;
-        return row(key === 'vp' ? `${name} <span class="muted">25 °C</span>` : name, `${benchText(key, x, prefs)}${tag}`);
+        // (an estimate is for 25 °C; a measured one for the temperature its source gives, if it gives one)
+        const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
+        return row(at !== null ? `${name} <span class="muted">${esc(tempText(at, prefs.units.temp))}</span>` : name, `${benchText(key, x, prefs)}${tag}`);
       }
       case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
         if (core) return '';

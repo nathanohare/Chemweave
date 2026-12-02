@@ -79,7 +79,7 @@ export class SheetAnalysis {
 
   private window(title: string, cls = ''): ToolWindow {
     const w = new ToolWindow(title, cls);
-    w.home = this.view.sheet?.name ?? null;
+    w.home = this.view.sheet ?? null;
     // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since
     w.bind(() => this.view.wb, this.view.wb, this.view.sheet);
     return w;

@@ -64,8 +64,8 @@ describe('F155: an energy typed over a file\'s stays when the axis or unit chang
     const q = d.querySelector<HTMLSelectElement>('select[name=quantity]')!;
     q.value = 'ΔH';
     fire(q, 'change');
-    // (C is 0.2 Eh above A in enthalpy: 125.50 kcal/mol)
-    expect(gs(d)).toEqual(['0', '9.5', '125.5']);
+    // (C is 0.2 Eh above A in enthalpy: 0.2 × 627.5095 = 125.502 kcal/mol, to the three decimals kept)
+    expect(gs(d)).toEqual(['0', '9.5', '125.502']);
   });
 
   it('keeps the first file as the zero when its energy was typed over, and the unit changes', () => {
@@ -77,7 +77,8 @@ describe('F155: an energy typed over a file\'s stays when the axis or unit chang
     const u = d.querySelector<HTMLSelectElement>('select[name=unit]')!;
     u.value = 'kJ/mol';
     fire(u, 'change');
-    expect(gs(d)).toEqual(['1.0', '26.25', '52.51']);
+    // (0.01 and 0.02 Eh × 2625.4996 kJ/mol per Eh, CODATA 2018: 26.255 and 52.510)
+    expect(gs(d)).toEqual(['1.0', '26.255', '52.51']);
   });
 
   it('after an axis change refused for a missing enthalpy, the zero is still of the kind the others are', () => {
@@ -96,8 +97,9 @@ describe('F155: an energy typed over a file\'s stays when the axis or unit chang
     const u = d.querySelector<HTMLSelectElement>('select[name=unit]')!;
     u.value = 'kJ/mol';
     fire(u, 'change');
-    // (the free energies, 0.01 and 0.02 Eh above A's: its enthalpy is not the zero of free energies)
-    expect(gs(d)).toEqual(['1.0', '26.25', '52.51']);
+    // (the free energies, 0.01 and 0.02 Eh above A's: its enthalpy is not the zero of free energies;
+    // 0.01 × 2625.4996 = 26.255 kJ/mol to the three decimals kept)
+    expect(gs(d)).toEqual(['1.0', '26.255', '52.51']);
   });
 });
 

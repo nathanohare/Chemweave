@@ -85,6 +85,28 @@ function spaces(t: string, first: boolean, last: boolean): string {
   return s;
 }
 
+/**
+ * A caption's line just split with Enter: the browser copies the line's attributes to both halves,
+ * so the half without the caption (or the second, when both have words) is made a plain paragraph
+ * again, not a second copy of the figure, table or picture. Only those two halves: a figure or
+ * table the text names twice on purpose keeps both.
+ */
+function splitObjectLine(box: HTMLElement): void {
+  const sel = getSelection();
+  let at: Node | null = sel && sel.rangeCount ? sel.getRangeAt(0).startContainer : null;
+  while (at && at.parentNode !== box) at = at.parentNode;
+  const second = at instanceof HTMLElement && at.tagName === 'DIV' ? at : null;
+  const first = second?.previousElementSibling;
+  if (!second || !(first instanceof HTMLElement) || first.tagName !== 'DIV') return;
+  const worded = (d: HTMLElement): boolean => !!(d.textContent ?? '').replace(/\uFFFC/g, '').trim() || !!d.querySelector('[data-ref]');
+  for (const k of ['figure', 'table', 'image'] as const) {
+    if (!first.dataset[k] || first.dataset[k] !== second.dataset[k]) continue;
+    const plain = worded(first) || !worded(second) ? second : first;
+    delete plain.dataset[k];
+    if (!plain.dataset.figure && !plain.dataset.table && !plain.dataset.image) { plain.classList.remove('si-object'); plain.removeAttribute('title'); }
+  }
+}
+
 /** The editor's HTML as paragraphs (`multiline` false: a line break is a space). */
 function read(box: HTMLElement, multiline = true): Paragraph[] {
   const out: Paragraph[] = [];
@@ -191,6 +213,7 @@ export class SiRichBox {
       // (a word just finished: its chemistry formatted, H2SO4 → H₂SO₄)
       const ie = e as InputEvent;
       if ((ie.inputType === 'insertText' && ie.data && WORD_ENDS.includes(ie.data))) formatTyped(el);
+      if (ie.inputType === 'insertParagraph') splitObjectLine(el);
       this.empty(); this.later(); this.offerMentions(); this.spellLater();
     });
     el.addEventListener('blur', () => { this.commit(); checkSpelling(el); setTimeout(() => this.closeMenu(), 150); });

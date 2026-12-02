@@ -8,7 +8,7 @@
 // the Compound Library; references come from My Library.
 
 import { textBlockName } from '../si/front-layout';
-import { markFilesTaken } from './window-drop';
+import { dropFailureReason, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
 import { MentionTip, type MentionInfo } from './si-mention-tip';
@@ -204,6 +204,11 @@ interface Kept {
   stale: boolean;
   busy: boolean;
   timer: number;
+  /**
+   * Compounds whose HRMS values an Undo or Redo changed, with its journal's count of changed files
+   * just after it: their found m/z isn't filled again from the reports until something more changes.
+   */
+  undone: Map<string, number>;
 }
 
 /** The most pages of one spectrum file the live preview draws. */
@@ -848,7 +853,7 @@ export class SiMode {
   private kept(p: SiProject): Kept {
     let k = this.keptOf.get(p);
     if (!k) {
-      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), labels: null, projectWarnings: [], stale: true, busy: false, timer: 0 };
+      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), labels: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
       this.keptOf.set(p, k);
       // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
       // previewed: the compounds' warnings again, once the compile is done with them (a section's
@@ -945,7 +950,8 @@ export class SiMode {
     if (docRibbon) docRibbon.after(this.ribbon); else document.body.prepend(this.ribbon);
     // (the ribbon's buttons leave the typing where it is: formatting and table commands act there)
     // (not while the ribbon is being edited with its gear: a press there starts dragging the button)
-    this.ribbon.addEventListener('mousedown', (e) => { if (!this.ribbon.classList.contains('rb-live') && (e.target as HTMLElement).closest('[data-si-fmt], [data-si-tbl], [data-si="symbol"], [data-si="spelling"], [data-si-scheme="align"], [data-si-scheme="insert-structure"], [data-si="paste"], [data-si="cut"], [data-si="copy"], [data-si="select-all"], [data-si-paint], [data-si-paste-menu], [data-si-font], button[data-si-para], [data-si-pv]')) e.preventDefault(); });
+    // (but the Font and Size boxes take the typing: a font or size is typed into them)
+    this.ribbon.addEventListener('mousedown', (e) => { if (!this.ribbon.classList.contains('rb-live') && !(e.target as HTMLElement).closest('input.rb-text') && (e.target as HTMLElement).closest('[data-si-fmt], [data-si-tbl], [data-si="symbol"], [data-si="spelling"], [data-si-scheme="align"], [data-si-scheme="insert-structure"], [data-si="paste"], [data-si="cut"], [data-si="copy"], [data-si="select-all"], [data-si-paint], [data-si-paste-menu], [data-si-font], button[data-si-para], [data-si-pv]')) e.preventDefault(); });
     this.ribbon.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('[data-si-paint]')) this.formatPainter(true); });
     // Table Design ▸ Borders: the pen, as Document mode's
     wirePen(this.penControls(), this.tableUI, () => this.activeTable?.refocus());
@@ -2223,9 +2229,14 @@ export class SiMode {
     for (const f of this.flushers) f();
     // (what was typed in the live preview: written in the queue by itself, after what is on its way, and waited for)
     const typed = preview ? this.preview?.flush() : undefined;
-    for (const b of [...this.boxes, ...(this.xrayPage?.boxes ?? []), ...(this.front?.boxes ?? []), ...(this.schemePage?.boxes ?? [])]) b.commit();
+    for (const b of [...this.boxes, ...(this.front?.boxes ?? [])]) b.commit();
+    // (and the X-ray and scheme pages' boxes saved when left: their ID, yield, name, table values)
+    this.xrayPage?.commit();
+    this.schemePage?.commit();
     const others: Promise<unknown>[] = [...this.tables.map((t) => t.commit()), ...this.figures.map((f) => f.settled())];
     if (this.front) others.push(this.front.settled());
+    // (an Attachment section's heading and caption, saved when their box is left: still being typed)
+    if (this.attachPage) others.push(this.attachPage.commit());
     if (!p) return Promise.all([...others, typed]).then(() => {}, () => {});
     // (the editors' own saves join the project's queue, so they are waited for after the page has gone too)
     const k = this.kept(p);
@@ -2983,7 +2994,9 @@ export class SiMode {
         if ((back instanceof HTMLInputElement && (back.type === 'text' || back.type === 'search')) || back instanceof HTMLTextAreaElement) {
           try {
             // (characters typed before the page was drawn again are not lost)
-            if (wasText && back.value !== wasText.value) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
+            // (not in the box whose save just failed, with the text that failed: it shows what is saved, rather than saving the same text again and again)
+            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value;
+            if (wasText && back.value !== wasText.value && !failedHere) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
             // (the caret where it was in the same text, else at its end)
             const at = wasText && wasText.value === back.value && wasText.from !== null && wasText.to !== null ? [wasText.from, wasText.to] : [back.value.length, back.value.length];
             back.setSelectionRange(at[0], at[1]);
@@ -3331,8 +3344,13 @@ export class SiMode {
       box.el.dataset.src = sectionSrc(s.id);
       t.append(box.el);
       // the tables and figures under the text, in its order
+      // (one editor for each table or figure, however many times the text names it: two would each save their own copy over the other's)
       let nt = 0, nf = 0;
+      const seen = new Set<string>();
       const editors = parseMarkup(text).flatMap((x): (SiTableEditor | SiFigureEditor)[] => {
+        const id = x.table ?? x.figure;
+        if (!id || seen.has(id)) return [];
+        seen.add(id);
         if (x.table) return [new SiTableEditor(this.tableHost(s), x.table, this.objLabels.get(x.table) ?? `Table ${++nt} of the section`)];
         if (x.figure) return [new SiFigureEditor(this.figureHost(s), x.figure, this.objLabels.get(x.figure) ?? `Figure ${++nf} of the section`)];
         return [];
@@ -3886,7 +3904,8 @@ export class SiMode {
   private attachmentsEditor(body: HTMLElement, c: SiCompound, def: FieldDef, pasteOnly = false): void {
     const p = this.project!;
     const list = (): Json[] => (Array.isArray(valuesOf(c)[def.key]) ? (valuesOf(c)[def.key] as Json[]) : []).filter((x) => x && typeof x === 'object' && !Array.isArray(x));
-    const items = pasteOnly ? [] : list();
+    // (spectra in the order they print in: by type, or as set by hand with Move Up and Move Down)
+    const items = pasteOnly ? [] : def.key === 'spectra' ? spectrumItems(c).filter(([k]) => k === 'spectra').map(([, it]) => it) : list();
     const wrap = el('div', 'si-att-list');
     if (!items.length) wrap.append(el('span', 'muted', def.key === 'spectra' ? 'None yet: copy one in Mnova, click here and press Ctrl+V, or Insert ▸ Spectra.' : 'None yet: Insert ▸ Files adds them.'));
     if (def.key === 'spectra') {
@@ -3952,9 +3971,44 @@ export class SiMode {
       up.title = 'Move up (the order they print in)';
       up.disabled = i === 0;
       up.addEventListener('click', () => void this.act(async () => {
+        if (p.readOnly) throw new SiProjectError('This SI project is open read-only.');
+        // (what is kept in memory changes only once it is saved: a save that fails leaves the page as it is)
+        const values = valuesOf(c);
+        const hadList = def.key in values, oldList = values[def.key];
+        const hadOrder = 'spectra_order' in c.data, oldOrder = c.data.spectra_order;
+        const save = async (): Promise<void> => {
+          try { await p.saveCompound(c); } catch (e) {
+            if (hadList) values[def.key] = oldList; else delete values[def.key];
+            if (hadOrder) c.data.spectra_order = oldOrder; else delete c.data.spectra_order;
+            throw e;
+          }
+        };
+        if (def.key === 'spectra') {
+          // (spectra print by type, or in the order set by hand: moved there, as the ribbon's Move Up does)
+          const order = spectrumItems(c).map(([key, x]): [string, string] => [key, partText(x.file)]);
+          const k = order.findIndex(([key, f]) => key === 'spectra' && f === file);
+          let j = k - 1;
+          while (j >= 0 && order[j][0] !== 'spectra') j--;
+          if (k < 0 || j < 0) return;
+          [order[j], order[k]] = [order[k], order[j]];
+          c.data.spectra_order = order;
+          await save();
+          return;
+        }
         const all = list();
         const k = all.findIndex((x) => x.file === file);
-        if (k > 0) { [all[k - 1], all[k]] = [all[k], all[k - 1]]; await p.setValue(c, def.key, all); }
+        if (k <= 0) return;
+        const other = all[k - 1];
+        [all[k - 1], all[k]] = [all[k], all[k - 1]];
+        // (an appendix file in an order set by hand moves up there too, when it is after the other there)
+        if (Array.isArray(oldOrder)) {
+          const manual = [...oldOrder];
+          const at = (f: unknown): number => manual.findIndex((e) => Array.isArray(e) && e[0] === def.key && e[1] === partText(f));
+          const a = at(other.file), b = at(file);
+          if (a >= 0 && b > a) { [manual[a], manual[b]] = [manual[b], manual[a]]; c.data.spectra_order = manual; }
+        }
+        values[def.key] = all;
+        await save();
       }));
       const del = el('button', 'si-mini', '✕');
       del.type = 'button';
@@ -4601,6 +4655,10 @@ export class SiMode {
     const stay = this.liveStay;
     this.liveStay = false;
     if (target.kind === 'whole' && L.shown === key && !this.liveDirty && this.preview) {
+      // (shown again after an empty Spectra page hid it: the preview still holds the whole SI)
+      L.host.hidden = false;
+      L.empty.hidden = true;
+      L.empty.textContent = '';
       this.preview.setFocus(this.liveNode(), !stay);
       return;
     }
@@ -4634,6 +4692,8 @@ export class SiMode {
       L.host.hidden = blank;
       L.empty.hidden = !blank;
       L.empty.textContent = !blank ? '' : spectra ? 'No spectra yet: add them in each compound’s Spectra field.' : 'Nothing to show yet.';
+      // (nothing shown: the next page chosen compiles again, rather than showing what the preview held before)
+      if (blank) L.shown = '';
       // the flags and comments, as cards beside the pages (Review ▸ Show Comments; resolved ones with Show Resolved)
       const flags = { anchors: new Map<number, string>(), labels: new Map<number, string>() };
       if (!spectra && !blank) doc = addFlagComments(doc, got.sources, got.blocks, p, { withResolved: SiMode.showResolved, anchors: flags.anchors, raw: true, labels: flags.labels });
@@ -5179,7 +5239,7 @@ export class SiMode {
       // (one file at a time, so that only one is in memory)
       for (const f of todo) {
         let bytes: Uint8Array;
-        try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${e instanceof Error ? e.message : String(e)})`); continue; }
+        try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${dropFailureReason(e)})`); continue; }
         await p.addPrivateFile(c, f.name, bytes);
       }
     });
@@ -5204,7 +5264,7 @@ export class SiMode {
       if (!fieldKeys(c).includes('hrms')) await p.addField(c, { key: 'hrms' });
       for (const f of todo) {
         let bytes: Uint8Array;
-        try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${e instanceof Error ? e.message : String(e)})`); continue; }
+        try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${dropFailureReason(e)})`); continue; }
         await p.addHrmsReport(c, f.name, bytes, async () => { await this.syncFound(c); });
       }
     });
@@ -5226,7 +5286,10 @@ export class SiMode {
       this.reportMatches.set(c.id, m);
       const value = (valuesOf(c).hrms ?? {}) as Json;
       // filled again when the structure, adduct or M changed (or a file came back from the Trash)
-      if (!p.readOnly && updateFound(structuredClone(value), m)) {
+      // (not straight after an Undo or Redo, which would put back the fill it took back, and Undo never get past it)
+      const j = journalOf(p.folder);
+      const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
+      if (!p.readOnly && !undone && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
         await this.act(async () => { if (await this.syncFound(c)) await p.saveCompound(c); }, false, c);
         return;
@@ -5945,8 +6008,13 @@ export class SiMode {
 
   // ---------------------------------------------------------------- commands
 
-  /** Run a change to the project, then show it; a problem is said, not thrown. */
+  /** A box's save starting now (bind): the box and the text it saves, for act() to know. */
+  private boxSaving: { input: HTMLInputElement; value: string } | null = null;
+  /** While the page is drawn again after a box's save that failed: that box and the text it could not save. */
+  private redrawFailed: { input: HTMLInputElement; value: string } | null = null;
+
   /**
+   * Run a change to the project, then show it; a problem is said, not thrown.
    * `f` must not wait for another `act` (or `commitAll`) itself: a project's changes run one
    * after another, each written before the next starts, so two saves of one file can't cross.
    * `only`: the change is to this compound's values alone (the other compounds aren't checked again).
@@ -5956,6 +6024,8 @@ export class SiMode {
     if (!p) return Promise.resolve();
     const k = this.kept(p);
     const rev = p.revision;
+    const from = this.boxSaving;
+    this.boxSaving = null;
     const run = k.queue.then(async () => {
       const j = journalOf(p.folder);
       let failed = false;
@@ -5978,7 +6048,8 @@ export class SiMode {
       if (!only || failed) k.stale = true;
       if (this.project !== p) return;
       if (redraw || failed) this.shownKey = '';
-      try { this.refresh(failed || redraw ? undefined : only); } catch (e) { console.error('SI page could not be drawn', e); }
+      this.redrawFailed = failed ? from : null;
+      try { this.refresh(failed || redraw ? undefined : only); } catch (e) { console.error('SI page could not be drawn', e); } finally { this.redrawFailed = null; }
     });
     k.queue = run.then(() => {}, () => {});
     return k.queue;
@@ -6186,7 +6257,8 @@ export class SiMode {
       timer = 0;
       if (input.value === last) return;
       last = input.value;
-      save();
+      this.boxSaving = { input, value: input.value };
+      try { save(); } finally { this.boxSaving = null; }
     };
     if (live) input.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });
     input.addEventListener('change', flush);
@@ -6811,9 +6883,15 @@ export class SiMode {
       // (in the project's queue, with the folder read again: no change runs between the files put back and the page drawn from them;
       // the lock is checked once, before: a check that failed half-way would leave the step half put back)
       label = await this.queued(p, async () => {
+        const hrmsOf = (): Map<string, string> => new Map(p.compounds.map((c) => [c.id, JSON.stringify(valuesOf(c).hrms ?? null)]));
+        const before = hrmsOf();
         const got = await p.whileSure(() => (redo ? j.redo() : j.undo()));
         if (got !== null) {
           try { await p.reload(); } catch (e) { this.host.flash(`The project could not be read again: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+          // (a found m/z the step put back isn't filled again from the reports at once: Ctrl+Z goes on past a fill to the change that caused it)
+          const k = this.kept(p);
+          k.undone.clear();
+          for (const [id, v] of hrmsOf()) if (before.get(id) !== v) k.undone.set(id, j.written);
         }
         return got;
       });
@@ -7632,17 +7710,22 @@ function shortRef(r: Json): string {
 /**
  * Whether a file name names a 2-D NMR experiment: COSY, HSQC, HMBC, HMQC, NOESY, ROESY, TOCSY,
  * HOESY, DOSY, INADEQUATE or HETCOR (with g, ed, me or dqf before it, or AD after HSQC: gCOSY,
- * edHSQC, HSQCAD, dqfCOSY), or "2D NMR" with a capital D (2d alone is a compound's number); a
- * "1D NOESY" (or 1D TOCSY…) is a 1-D spectrum.
+ * edHSQC, HSQCAD, dqfCOSY), or "2D NMR" with a capital D (2d alone is a compound's number).
+ * COSY, HSQC, HMBC, HMQC and HETCOR are 2-D whatever is next to them ("1d_HSQC" is compound 1d's);
+ * the others are 1-D with a capital "1D" just before or after them ("1D NOESY", "NOESY_1D"); a lowercase
+ * 1d is a compound's number, so "1d_NOESY" and "1d tocsy" are 2-D (the maintainer: 1-D is assumed, so
+ * a file name seldom says it, and a 1d there is far likelier a compound).
  */
 function twoD(name: string): boolean {
   if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
   // (also run on from a nucleus: "15NHMBC")
-  const kinds = /(?:^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))(?:g|ed|me|dqf)?(?:cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor)(?:[^a-z0-9]|$)/gi;
+  const kinds = /(^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))((?:g|ed|me|dqf)?(cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor))(?=[^a-z0-9]|$)/gi;
   for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
-    // (the text before it: "1D NOESY", "1D-TOCSY")
-    if (!/1D[\s_-]*$/i.test(name.slice(0, m.index + 1))) return true;
-    kinds.lastIndex = m.index + 1;
+    if (/^(?:cosy|hsqc(?:ad)?|hmbc|hmqc|hetcor)$/i.test(m[3])) return true;
+    const start = m.index + m[1].length, end = start + m[2].length;
+    // (only a capital "1D" marks a 1-D experiment: a lowercase 1d is a compound's number, as with 2d)
+    const oneD = /(?:^|[^A-Za-z0-9])1D[\s_-]*$/.test(name.slice(0, start)) || /^[\s_-]*1D(?:[^A-Za-z0-9]|$)/.test(name.slice(end));
+    if (!oneD) return true;
   }
   return false;
 }

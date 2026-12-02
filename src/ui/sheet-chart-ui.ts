@@ -80,7 +80,13 @@ export class SheetCharts {
     if (R.r1 === R.r2 && R.c1 === R.c2) {
       const t = s.tableAt(R.r1, R.c1);
       R = t ? t.range : s.currentRegion(R.r1, R.c1);
-    } else R = s.clip(R) ?? R;
+    } else {
+      // (an empty selection, a blank sheet with everything selected say, has nothing to chart:
+      // never a chart of every row and column)
+      const used = s.chartableIn(R);
+      if (!used) { this.host.flash('Select the numbers to chart first (with their header row, and for a scatter chart the x column first).', 6000); return; }
+      R = used;
+    }
     if (s.value(R.r1, R.c1) === null && R.r1 === R.r2 && R.c1 === R.c2) {
       this.host.flash('Select the numbers to chart first (with their header row, and for a scatter chart the x column first).', 6000);
       return;

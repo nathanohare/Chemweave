@@ -72,7 +72,7 @@ async function resave(got: PptxRead): Promise<Uint8Array> {
     const d = new Doc();
     d.style = { ...got.master.drawing };
     d.restoreContents(s.contents);
-    return { layout: s.layout, doc: d, notes: s.notes, notesKept: s.notesKept };
+    return { layout: s.layout, doc: d, notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook };
   });
   return writePptx({ size: got.size, master: got.master, slides } as DeckData, opts);
 }

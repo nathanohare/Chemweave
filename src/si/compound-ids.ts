@@ -30,16 +30,26 @@ export function indexForLetters(letters: string): number {
   return n - 1;
 }
 
+/** The farthest Fill from Pattern starts counting from (as Number Compounds, compound-numbers.ts ID_START_MOST). */
+const PATTERN_START_MOST = 1e9;
+
 /** IDs for Fill from Pattern: ("3", letters, "a", 3) → 3a, 3b, 3c. */
 export function patternIds(prefix: string, style: IdPattern, start: string, count: number): string[] {
   if (count < 0) throw new RangeError('count must be ≥ 0');
+  // (a start past a billion, either way, isn't one, as in Number Compounds: far past it counting on
+  // is no longer exact, and a few hundred digits give "Infinity", or letters that never end)
+  const shown = start.trim().length > 24 ? `${start.trim().slice(0, 20)}…` : start.trim();
+  const tooFar = (n: number) => { if (!Number.isSafeInteger(n) || Math.abs(n) > PATTERN_START_MOST) throw new Error(`“${shown}” is too far to start counting from.`); };
   if (style === 'letters') {
+    if (!/^[a-z]+$/i.test((start || 'a').trim())) throw new Error(`Not a letter sequence: “${shown}”`);
     const first = indexForLetters(start || 'a');
+    tooFar(first);
     return Array.from({ length: count }, (_, i) => `${prefix}${lettersFor(first + i)}`);
   }
   const s = (start || '1').trim();
-  if (!/^-?\d+$/.test(s)) throw new Error(`Not a whole number: “${start}”`);
+  if (!/^-?\d+$/.test(s)) throw new Error(`Not a whole number: “${shown}”`);
   const first = Number(s);
+  tooFar(first);
   return Array.from({ length: count }, (_, i) => `${prefix}${first + i}`);
 }
 

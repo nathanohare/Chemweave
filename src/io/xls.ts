@@ -143,17 +143,38 @@ function u16s(b: Uint8Array): number[] {
   return out;
 }
 
+const WIN1252 = new TextDecoder('windows-1252');
+
+/**
+ * The decoder for the 8-bit text of an Excel 5 or 95 workbook, from its CODEPAGE record ([MS-XLS]
+ * 2.4.52): the Windows code page the text was written in (1251 Cyrillic, 932 Japanese ...). One this
+ * program doesn't know, or the browser can't decode, reads as windows-1252, as before.
+ */
+export function decoderForCodePage(cp: number): TextDecoder {
+  // (1200, UTF-16, is not one for 8-bit text: it reads as windows-1252, as an unknown one does)
+  const named: Record<number, string> = {
+    932: 'shift_jis', 936: 'gbk', 949: 'euc-kr', 950: 'big5', 874: 'windows-874', 866: 'ibm866',
+    10000: 'macintosh', 32768: 'macintosh', 10007: 'x-mac-cyrillic', 20866: 'koi8-r', 21866: 'koi8-u', 65001: 'utf-8',
+  };
+  const label = named[cp] ?? (cp >= 1250 && cp <= 1258 ? `windows-${cp}` : 'windows-1252');
+  try {
+    return new TextDecoder(label);
+  } catch {
+    return WIN1252;
+  }
+}
+
 /** A string with a 16-bit length (cell text, BIFF8): XLUnicodeString. */
-function xlString(d: Uint8Array, at: number, biff8: boolean): string {
+function xlString(d: Uint8Array, at: number, biff8: boolean, ansi: TextDecoder = WIN1252): string {
   const cch = u16(d, at);
-  if (!biff8) return new TextDecoder('windows-1252').decode(d.subarray(at + 2, at + 2 + cch));
+  if (!biff8) return ansi.decode(d.subarray(at + 2, at + 2 + cch));
   return new StringReader(d, at + 3).chars(cch, (d[at + 2] & 1) === 1);
 }
 
 /** A string with an 8-bit length (sheet names, formats in BIFF5): ShortXLUnicodeString. */
-function shortString(d: Uint8Array, at: number, biff8: boolean): string {
+function shortString(d: Uint8Array, at: number, biff8: boolean, ansi: TextDecoder = WIN1252): string {
   const cch = d[at];
-  if (!biff8) return new TextDecoder('windows-1252').decode(d.subarray(at + 1, at + 1 + cch));
+  if (!biff8) return ansi.decode(d.subarray(at + 1, at + 1 + cch));
   return new StringReader(d, at + 2).chars(cch, (d[at + 1] & 1) === 1);
 }
 
@@ -295,6 +316,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const warnings: string[] = [];
 
   let date1904 = false;
+  let ansi = WIN1252;
   const sst: string[] = [];
   const formats = new Map<number, string>(Object.entries(BUILTIN_FORMATS).map(([k, v]) => [Number(k), v]));
   const fonts: { bold: boolean; italic: boolean; underline: boolean }[] = [];
@@ -313,6 +335,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     switch (rec.id) {
       case R.FILEPASS: throw new Error('This workbook is protected with a password. Open it in Excel, take the password off, and save it again.');
       case R.DATEMODE: date1904 = u16(d, 0) === 1; break;
+      // (BIFF8 keeps its 8-bit text as Latin-1 whatever the code page says, [MS-XLS] 2.5.293)
+      case R.CODEPAGE: if (!biff8 && d.length >= 2) ansi = decoderForCodePage(u16(d, 0)); break;
       case R.SST: {
         if (!biff8) break;
         const n = u32(d, 4);
@@ -321,7 +345,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         break;
       }
       case R.FORMAT: case R.FORMAT_OLD:
-        formats.set(u16(d, 0), biff8 ? xlString(d, 2, true) : shortString(d, 2, false));
+        formats.set(u16(d, 0), biff8 ? xlString(d, 2, true) : shortString(d, 2, false, ansi));
         break;
       case R.FONT:
         fonts.push({ bold: u16(d, 6) >= 700, italic: (u16(d, 2) & 2) !== 0, underline: d[10] > 0 });
@@ -347,7 +371,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const type = d[5];
         if (type !== 0) { otherSheets++; tabs.push(undefined); break; }
         tabs.push(sheets.length);
-        sheets.push({ at: u32(d, 0), hidden: (d[4] & 3) !== 0, name: biff8 ? shortString(d, 6, true) : shortString(d, 6, false) });
+        sheets.push({ at: u32(d, 0), hidden: (d[4] & 3) !== 0, name: biff8 ? shortString(d, 6, true) : shortString(d, 6, false, ansi) });
         break;
       }
       case R.SUPBOOK:
@@ -412,7 +436,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const r = u16(d, 0), c = u16(d, 2), xf = u16(d, 4);
         switch (rec.id) {
           case R.LABELSST: put(r, c, xf, textInput(sst[u32(d, 6)] ?? '')); break;
-          case R.LABEL: case R.RSTRING: put(r, c, xf, textInput(xlString(d, 6, biff8))); break;
+          case R.LABEL: case R.RSTRING: put(r, c, xf, textInput(xlString(d, 6, biff8, ansi))); break;
           case R.NUMBER: put(r, c, xf, num(f64(d, 6), xf)); break;
           case R.RK: put(r, c, xf, num(rk(u32(d, 6)), xf)); break;
           case R.MULRK: {
@@ -450,7 +474,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
           }
           case R.STRING:
             if (stringFor) {
-              const text = xlString(d, 0, biff8);
+              const text = xlString(d, 0, biff8, ansi);
               const p = pendingAt.get(`${stringFor.r},${stringFor.c}`);
               if (p) p.cached = textInput(text);
               const cur = s.cell(stringFor.r, stringFor.c);
