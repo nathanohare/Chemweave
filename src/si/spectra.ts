@@ -206,6 +206,9 @@ const isDigit = (c: string): boolean => c >= '0' && c <= '9';
 const isLetter = (c: string): boolean => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 const isLower = (c: string): boolean => c >= 'a' && c <= 'z';
 
+/** Two-letter words a file name puts right before a nucleus (written in capitals or small letters, not "Si", silicon). */
+const PREFIX_WORDS = new Set(['SI', 'si']);
+
 /**
  * The NMR nuclei a spectrum's file name names, the one it is most likely a spectrum of first:
  * one followed by "NMR" or a brace, then the first. A nucleus is one of NUCLEI in any case
@@ -234,7 +237,8 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
       let k = i;
       while (k > 0 && isLetter(stem[k - 1])) k--;
       const run = stem.slice(k, i);
-      if (!(run.length >= 3 || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
+      // ("SI", Supporting Information, is a word too, though it also reads as S and I: "SI13C")
+      if (!(run.length >= 3 || PREFIX_WORDS.has(run) || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
     }
     for (const len of [2, 1]) {
       const el = stem.slice(j, j + len);
