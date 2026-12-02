@@ -29,8 +29,8 @@ export type ShowMessage =
   | { kind: 'prev' }
   | { kind: 'go'; i: number; atEnd?: boolean; done?: number; transition?: boolean } // `done`: the animation steps played; `transition`: the slide comes in as a click would bring it
   | { kind: 'blank'; how: 'black' | 'white' | 'end' | null }
-  | { kind: 'zoom'; i: number; rect: { x1: number; y1: number; x2: number; y2: number }; out: boolean } // a zoom, its box as fractions of the slide canvas
-  | { kind: 'tap'; fx: number; fy: number } // a click on a video or sound, as fractions of the canvas
+  | { kind: 'zoom'; i: number; rect: { x1: number; y1: number; x2: number; y2: number }; out: boolean } // a zoom, its box in the slide's points
+  | { kind: 'tap'; x: number; y: number } // a click on a video, sound or trigger, in the slide's points (each window has its own margins round the slide)
   | { kind: 'fly'; key: number; go: boolean } // a canvas slide's view flown to a keyframe: to look (back on the next click), or to go on from there
   | { kind: 'ink'; i: number; strokes: { tool: 'pen' | 'highlighter'; color: string; width: number; pts: { x: number; y: number }[] }[] }
   | { kind: 'laser'; p: { x: number; y: number } | null }

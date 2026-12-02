@@ -5957,15 +5957,19 @@ function deckChanged(deck: Deck): void {
     if (sorterOn) sorterList.rebuild();
     outlineView.rebuild();
     notesView.rebuild();
+    // (a page being typed in isn't built again: its other boxes still show what the slides hold)
+    notesView.sync();
   } else if (deck.index !== indexSeen) {
     // going to another slide moves the highlight; no picture needs drawing again
     indexSeen = deck.index;
     slideList.switched();
     if (sorterOn) sorterList.switched();
     outlineView.mark(deck.index);
+    notesView.sync();
   } else {
     slideList.refresh();
     if (sorterOn) sorterList.refresh();
+    notesView.sync();
   }
   showSlideState();
   if (ws.active.mode === 'design') showDesignState();

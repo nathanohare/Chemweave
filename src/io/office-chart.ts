@@ -9,7 +9,7 @@ import { chartXml, readChartXml, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, C
 import { writeXlsx, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
-import { chartPrint, chartPrintXml } from './native-print';
+import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
 
 export { CT_CHART, REL_CHART, CX_NS };
 export const C_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
@@ -96,7 +96,7 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null): { box: ChartBox; partial: boolean; print: string } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null): { box: ChartBox; partial: boolean; print: string; legacyPrint: string } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -107,9 +107,9 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   const got = readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, w * PX_PER_PT, h * PX_PER_PT, newChartId());
   if (!got) return null;
   // (the print is of what the file says: the theme's colours below are only for showing it)
-  const print = chartPrint(got.chart);
+  const print = chartPrint(got.chart), legacyPrint = legacyChartPrint(got.chart);
   if (theme) themeLook(got.chart, theme);
-  return { box: boxFromCaches(got.chart, cachesOf(doc)), partial: got.partial, print };
+  return { box: boxFromCaches(got.chart, cachesOf(doc)), partial: got.partial, print, legacyPrint };
 }
 
 /** A theme colour's name as a chart uses it (text and background) to the theme's own (dark 1, light 1…). */

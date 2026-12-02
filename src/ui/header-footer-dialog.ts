@@ -92,9 +92,13 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     };
 
     // ---- the slides
-    const sd = dateBlock('hf-date', showsDate(m, slide.layout, slide.hf), m.dateFormat, m.dateFixed);
-    const num = check('Slide number', showsNumber(m, slide.layout, slide.hf), 'The slide\'s number at the bottom right');
-    const foot = check('Footer', showsFooter(m, slide.layout, slide.hf), 'Text at the bottom in the middle');
+    // (ticked as the slide has them, Don't show on title slide aside: it has its own box, and a title
+    // slide's hidden number, date and footer would otherwise come back unticked and turn off on Apply to All)
+    const plain: Master = { ...m, numberTitleSlides: true };
+    delete plain.footerOffTitle;
+    const sd = dateBlock('hf-date', showsDate(plain, slide.layout, slide.hf), m.dateFormat, m.dateFixed);
+    const num = check('Slide number', showsNumber(plain, slide.layout, slide.hf), 'The slide\'s number at the bottom right');
+    const foot = check('Footer', showsFooter(plain, slide.layout, slide.hf), 'Text at the bottom in the middle');
     const footText = textBox(m.footer, 'e.g. Example Lab · Example University');
     footText.addEventListener('input', () => { if (footText.value.trim()) foot.i.checked = true; });
     const footRow = el('div', 'hf-block');

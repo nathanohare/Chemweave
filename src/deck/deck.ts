@@ -2410,7 +2410,28 @@ export class Deck {
     const slides = this.slides.slice();
     const before = slides.map((s) => (s.hf ? { ...s.hf } : undefined));
     const picked = indices ? new Set(indices.map((i) => this.slides[i]).filter(Boolean)) : null;
-    const after = slides.map((s, k) => (picked ? (picked.has(s) ? { ...show } : before[k]) : undefined));
+    // Apply: the other slides go on showing what they showed, though the master's text or settings
+    // changed (a footer typed for this slide alone isn't shown on slides that had none)
+    const shown = (mm: Master, s: Slide, hf?: SlideHF) => ({ number: showsNumber(mm, s.layout, hf), footer: showsFooter(mm, s.layout, hf), date: showsDate(mm, s.layout, hf) });
+    const kept = (s: Slide, k: number): SlideHF | undefined => {
+      const was = shown(beforeMaster, s, before[k]), now = shown(m, s, before[k]);
+      // (only what would change is pinned; the rest still follows the master)
+      let hf = before[k];
+      for (const key of ['number', 'footer', 'date'] as const) if (was[key] !== now[key]) hf = { ...hf, [key]: was[key] };
+      return hf;
+    };
+    // the picked slides show what is ticked, but a title slide still hides what Don't show on title
+    // slide hides (left to the master's rule, as PowerPoint does)
+    const own = (s: Slide): SlideHF => {
+      const hf: SlideHF = { ...show };
+      if (titleLook(m, s.layout)) {
+        if (show.number && !m.numberTitleSlides) delete hf.number;
+        if (show.footer && m.footerOffTitle) delete hf.footer;
+        if (show.date && m.footerOffTitle) delete hf.date;
+      }
+      return hf;
+    };
+    const after = slides.map((s, k) => (picked ? (picked.has(s) ? own(s) : kept(s, k)) : undefined));
     const master: Master = picked ? m : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
     if (!master.footerOff) delete master.footerOff;
     const put = (mm: Master, hfs: (SlideHF | undefined)[]) => {
