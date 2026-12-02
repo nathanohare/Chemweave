@@ -173,7 +173,9 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
     if (!its.some((a) => its.some((b) => a !== b && linked(a, b)))) return [its];
     return [...its].sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * dir.x + (p.y - q.y) * dir.y; }).map((it) => [it]);
   };
-  const steps = reactionSteps(doc, items)
+  // (the reaction steps as the scheme reader finds them, read once)
+  const read = reactionSteps(doc, items);
+  const steps = read
     .map(({ arrow, roles }) => {
       const L = Math.hypot(arrow.head.x - arrow.tail.x, arrow.head.y - arrow.tail.y) || 1;
       const dir = { x: (arrow.head.x - arrow.tail.x) / L, y: (arrow.head.y - arrow.tail.y) / L };
@@ -185,7 +187,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   // (an enol drawn beside the ketone it attacks, curved arrows between them): any structure that
   // no arrow claims, before the arrow's tail, and joined to a starting material by a curved arrow
   // or drawn in line with them, belongs with them. Kept in reading order along the arrow.
-  const claimed = new Set(reactionSteps(doc, items).flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below]));
+  const claimed = new Set(read.flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below]));
   const mech = mechanismLinks(doc, drawn);
   const reach = 4.5 * doc.style.bondLength;
   for (const s of steps) {
@@ -229,7 +231,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
     // the structures above and below the arrows taken, that no step takes (with `atoms`, only those picked)
     const used = new Set(arrows), taken = new Set(groups.flat().map((it) => it.ref));
     const still = new Set<number>();
-    for (const { arrow, roles } of reactionSteps(doc, items)) {
+    for (const { arrow, roles } of read) {
       if (!used.has(arrow.id)) continue;
       for (const ref of [...roles.above, ...roles.below]) {
         const it = find(ref);

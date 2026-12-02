@@ -25,7 +25,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
-import { ownCopy } from '../text/own-copy';
+import { checkedOwn, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
@@ -57,7 +57,7 @@ import { askReviewName } from './review-name';
 import { askEquation } from './equation-dialog';
 import { askStructureFromName } from './structure-from-name';
 import { chooseReferences } from './references-dialog';
-import { citeSuper, formatOf, type Reference } from '../document/references';
+import { citeSuper, formatOf } from '../document/references';
 import { replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
 import { croppedPixels, dataUrl, fromDataUrl, imageSize } from '../render/images';
@@ -6692,20 +6692,6 @@ export class DocumentMode {
   }
 }
 
-/** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
-/**
- * A document's own clipboard type not written by the copy made here: its runs and paragraph styles
- * checked (text/own-copy.ts), or null to paste the clipboard's HTML or text instead.
- */
-function checkedOwn(v: unknown): OwnCopy | null {
-  const o = v as Partial<OwnCopy> | null;
-  if (!o || typeof o !== 'object' || !o.objects || typeof o.objects !== 'object' || Array.isArray(o.objects)) return null;
-  if (o.references !== undefined && !Array.isArray(o.references)) return null;
-  const text = ownCopy(o, 'own');
-  return text ? { ...text, objects: o.objects, ...(o.references ? { references: o.references } : {}), ...(typeof o.from === 'string' ? { from: o.from } : {}) } : null;
-}
-
-interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string }
 
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {

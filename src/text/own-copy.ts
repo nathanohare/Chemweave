@@ -14,14 +14,16 @@ export type OwnFrom = 'html' | 'own';
 /** The most a copy may hold: runs, paragraphs, characters of text, characters in one setting, entries in one list. */
 const MAX = { runs: 200_000, paras: 200_000, text: 10_000_000, str: 100_000, list: 1_000 };
 
-const RUN_BOOL = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'strike', 'hide', 'smallCaps', 'allCaps', 'noKern', 'noFill', 'shadow', 'dstrike', 'noProof', 'symbolFont'] as const;
+// (hide is only ever set on runs being laid out, never on a copy: one that has it is left out)
+const RUN_BOOL = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'strike', 'smallCaps', 'allCaps', 'noKern', 'noFill', 'shadow', 'dstrike', 'noProof', 'symbolFont'] as const;
 const RUN_STR = ['font', 'color', 'highlight', 'lang', 'outline', 'ukind', 'ucolor', 'field'] as const;
 /**
- * Marks that point at the document's own items (tracked changes, comments, content controls,
- * citations, character styles): kept only from a document's own clipboard, never from HTML, where
- * they would name the items of the document pasted into.
+ * Marks that point at the document's own items (tracked changes, content controls, citations,
+ * character styles): kept only from a document's own clipboard, never from HTML, where they would
+ * name the items of the document pasted into. (Comments never: a copy is made without them, so
+ * one that has them is made up, and they would put the text under the comments pasted into.)
  */
-const RUN_IDS = ['rev', 'cmt', 'cc', 'cite', 'cstyle'] as const;
+const RUN_IDS = ['rev', 'cc', 'cite', 'cstyle'] as const;
 /**
  * Number settings of a run, with the range each is brought into: points (Word's largest font size
  * is 1638 pt; ECMA-376 Part 1, 17.3.2.38, sz in half-points), or 0 to 1 for transparency.
@@ -48,6 +50,8 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && !Number.isNa
 const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v));
 /** The places a link may go, as for links in other programs' HTML. */
 const LINK = /^(https?|ftp|mailto|file):/i;
+/** Any other scheme (javascript:, data:...): not a link here. A drive letter (C:\, C:/) is a path. */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i, DRIVE = /^[a-z]:[\\/]/i;
 
 /** Copy the keys of `v` among `keys` that are set into `out`, each made by `make` (undefined: the wrong kind, and the copy is not used). */
 function take(v: Record<string, unknown>, out: Record<string, unknown>, keys: readonly string[], make: (x: unknown, k: string) => unknown): boolean {
@@ -81,10 +85,12 @@ function runLook(v: Record<string, unknown>, from: OwnFrom): Record<string, unkn
     && take(v, out, Object.keys(RUN_NUM), (x, k) => num(RUN_NUM[k])(x))
     && (from === 'html' || take(v, out, RUN_IDS, str));
   if (!ok) return null;
-  // a link goes only where other programs' links may (a place in this document, from its own clipboard)
+  // a link goes only where other programs' links may, or to a file by its path (links.ts linkKind),
+  // or, from a document's own clipboard, to a place in the document
   if (v.link != null) {
     if (!isStr(v.link)) return null;
-    if (LINK.test(v.link) || (from === 'own' && v.link.startsWith('#'))) out.link = v.link;
+    const place = v.link.startsWith('#');
+    if (place ? from === 'own' : LINK.test(v.link) || DRIVE.test(v.link) || !SCHEME.test(v.link)) out.link = v.link;
   }
   return out;
 }
@@ -107,7 +113,8 @@ function ownRun(v: unknown, from: OwnFrom): TextRun | null {
   if (!isObj(v) || typeof v.text !== 'string' || v.text.length > MAX.text) return null;
   const look = runLook(v, from);
   if (!look) return null;
-  const out: Record<string, unknown> = { text: v.text, ...look };
+  // (HTML brings no figures or fields: the character that stands for one goes with it)
+  const out: Record<string, unknown> = { text: from === 'html' ? v.text.replace(/\uFFFC/g, '') : v.text, ...look };
   // a document's figures and fields, and its tracked formatting, only from its own clipboard
   if (from === 'own' && !take(v, out, ['obj'], (x) => (Number.isSafeInteger(x) && (x as number) >= 0 ? x : undefined))) return null;
   if (from === 'own' && !take(v, out, ['fmt'], fmtMark)) return null;
@@ -128,7 +135,8 @@ function ownPara(v: unknown, from: OwnFrom): ParaStyle | null {
     && take(v, out, Object.keys(PARA_ENUM), (x, k) => oneOf(PARA_ENUM[k])(x))
     && take(v, out, ['level'], int([0, 8]))
     && (from === 'html' || take(v, out, ['cc'], str))
-    && take(v, out, ['marks'], (x) => (Array.isArray(x) && x.length <= MAX.list && x.every(isStr) ? [...x] : undefined))
+    // (bookmarks and index and table-of-authorities entries belong to the document copied from: not from HTML)
+    && (from === 'html' || take(v, out, ['marks'], (x) => (Array.isArray(x) && x.length <= MAX.list && x.every(isStr) ? [...x] : undefined)))
     && take(v, out, ['numLook'], (x) => {
       if (!isObj(x)) return undefined;
       const o: Record<string, unknown> = {};
@@ -149,14 +157,14 @@ function ownPara(v: unknown, from: OwnFrom): ParaStyle | null {
       }
       return o;
     })
-    && take(v, out, ['xe'], (x) => listOf(x, (m) => {
+    && (from === 'html' || take(v, out, ['xe'], (x) => listOf(x, (m) => {
       const o: Record<string, unknown> = {};
       return isStr(m.main) && take(m, o, ['main', 'sub', 'see'], str) && take(m, o, ['bold', 'italic'], bool) ? o : null;
-    }) ?? undefined)
-    && take(v, out, ['ta'], (x) => listOf(x, (m) => {
+    }) ?? undefined))
+    && (from === 'html' || take(v, out, ['ta'], (x) => listOf(x, (m) => {
       const o: Record<string, unknown> = {};
       return isStr(m.short) && take(m, o, ['short', 'long'], str) && take(m, o, ['cat'], int([0, 1000])) ? o : null;
-    }) ?? undefined);
+    }) ?? undefined));
   return ok ? (out as ParaStyle) : null;
 }
 
@@ -173,7 +181,8 @@ export function ownCopy(v: unknown, from: OwnFrom): { runs: TextRun[]; paras: Pa
   for (const r of v.runs) {
     const run = ownRun(r, from);
     if (!run || (chars += run.text.length) > MAX.text) return null;
-    runs.push(run);
+    // (a run that was only a figure's place, in HTML)
+    if (run.text || from === 'own') runs.push(run);
   }
   const paras: ParaStyle[] = [];
   for (const p of (v.paras as unknown[] | null | undefined) ?? []) {

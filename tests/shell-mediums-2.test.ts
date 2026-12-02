@@ -17,6 +17,8 @@ import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks, type Tab } from '../src/workspace';
 import { htmlToRich } from '../src/text/html';
 import { ownCopy } from '../src/text/own-copy';
+import { checkedOwn } from '../src/document/own-clip';
+import ts from 'typescript';
 import { plainText } from '../src/richtext';
 import { planOf } from '../src/morph/clip';
 import { schemeCopy } from '../src/morph/scheme-clip';
@@ -76,7 +78,6 @@ describe('own copies of text: what is kept from the clipboard', () => {
 
   it('a document\'s own clipboard type is checked unless it is the copy made here', () => {
     expect(docMode).toContain("own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));");
-    expect(docMode).toContain("const text = ownCopy(o, 'own');");
   });
 
   it('a tracked formatting change keeps only a look that checks, and none comes from HTML', () => {
@@ -89,7 +90,9 @@ describe('own copies of text: what is kept from the clipboard', () => {
   it('HTML copies bring no figure ids, no ids of the copying document\'s items, and links only to web, mail and file places', () => {
     const run = { text: 'Example', obj: 3, rev: 'ins|Researcher|2026-01-01T00:00:00Z', cmt: '2', cc: '1', cite: '4', cstyle: 'Strong' };
     expect(ownCopy({ runs: [run], paras: [{ cc: '1' }] }, 'html')).toEqual({ runs: [{ text: 'Example' }], paras: [{}] });
-    expect(ownCopy({ runs: [run] }, 'own')!.runs[0]).toEqual(run);
+    // (comments never come with a copy: one that has them is made up)
+    const { cmt: _cmt, ...kept } = run;
+    expect(ownCopy({ runs: [run] }, 'own')!.runs[0]).toEqual(kept);
     const link = (l: string) => ownCopy({ runs: [{ text: 'Example', link: l }] }, 'html')!.runs[0].link;
     expect(link('https://example.org/')).toBe('https://example.org/');
     expect(link('mailto:researcher@example.org')).toBe('mailto:researcher@example.org');
@@ -110,11 +113,93 @@ describe('own copies of text: what is kept from the clipboard', () => {
   });
 });
 
+describe('own copies of text: second review', () => {
+  it('HTML copies leave out the character that stood for a figure, and a run that was only that', () => {
+    const r = htmlToRich(ownHtml({ runs: [{ text: 'A' }, { text: '\uFFFC', obj: 3 }, { text: 'B\uFFFCC' }] }))!;
+    expect(plainText(r.runs)).toBe('ABC');
+    expect(r.runs.every((x) => x.text.length > 0)).toBe(true);
+  });
+
+  it('leaves out hidden text\'s mark, which is only ever set while text is laid out', () => {
+    for (const from of ['html', 'own'] as const) expect(ownCopy({ runs: [{ text: 'Example', hide: true }] }, from)!.runs[0], from).toEqual({ text: 'Example' });
+  });
+
+  it('HTML copies bring no bookmarks, index entries or table-of-authorities entries; a document\'s own copy keeps them', () => {
+    const para = { marks: ['Intro'], xe: [{ main: 'ethanol' }], ta: [{ short: 'Example v. Example', cat: 1 }] };
+    expect(ownCopy({ runs: [{ text: 'Example' }], paras: [para] }, 'html')!.paras[0]).toEqual({});
+    expect(ownCopy({ runs: [{ text: 'Example' }], paras: [para] }, 'own')!.paras[0]).toEqual(para);
+  });
+
+  it('keeps links to files by their paths, as links to files are written (links.ts)', () => {
+    const link = (l: string) => ownCopy({ runs: [{ text: 'Example', link: l }] }, 'html')!.runs[0].link;
+    for (const path of ['C:\\Example Lab\\si.pdf', 'C:/Example Lab/si.pdf', './si.pdf', '/home/jdoe/si.pdf', 'file:///home/jdoe/si.pdf']) expect(link(path), path).toBe(path);
+    for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'vbscript:x']) expect(link(bad), bad).toBeUndefined();
+  });
+});
+
+describe('a document\'s own clipboard type from another window or program', () => {
+  const base = { runs: [{ text: 'Example \uFFFC' }], paras: [] };
+  it('leaves out figures and fields that are not objects of a known kind, instead of failing the paste', () => {
+    const got = checkedOwn({ ...base, objects: { 1: null, 2: { kind: 'table' }, 3: { kind: 'nonsense' }, 4: { kind: 'math', tex: 'x^2' }, x: { kind: 'math', tex: 'y' } }, references: [null, 5, { title: 'No id' }, { id: 'r1', title: 'Example' }] })!;
+    expect(got).not.toBeNull();
+    expect(got.objects).toEqual({ 4: { kind: 'math', tex: 'x^2' } });
+    expect(got.references!.map((r) => r.id)).toEqual(['r1']);
+  });
+
+  it('checks the text inside text boxes, notes and table cells as the text itself', () => {
+    const runs = [{ text: 'Example', size: -5, wrx: '{"a":"<x>"}', cmt: '1' }];
+    const cell = { runs, paras: [{ wpx: '{}' }] };
+    const got = checkedOwn({ ...base, objects: {
+      1: { kind: 'textbox', runs, w: 100, float: { wrap: 'square', x: 1, y: 2, wordPr: '<x>' } },
+      2: { kind: 'note', runs },
+      3: { kind: 'table', table: { cols: [50, 50], rows: [[cell, cell]], head: 0, lines: 'grid', edges: 'x' } },
+      4: { kind: 'table', table: { cols: [50, 50], rows: [[cell]], head: 0, lines: 'grid' } },
+    } })!;
+    const clean = [{ text: 'Example', size: 0.5 }];
+    expect(got.objects[1]).toEqual({ kind: 'textbox', runs: clean, w: 100, float: { wrap: 'square', x: 1, y: 2 } });
+    expect(got.objects[2]).toEqual({ kind: 'note', runs: clean });
+    const t = got.objects[3] as { table: { rows: { runs: unknown; paras: unknown }[][] } };
+    expect(t.table.rows[0][1]).toEqual({ runs: clean, paras: [{}] });
+    expect(t.table).not.toHaveProperty('edges');
+    // (a row short of cells is no table)
+    expect(got.objects[4]).toBeUndefined();
+  });
+
+  it('takes at most 10,000 figures and fields', () => {
+    const objects: Record<number, unknown> = {};
+    for (let i = 0; i < 10_050; i++) objects[i] = { kind: 'math', tex: 'x' };
+    expect(Object.keys(checkedOwn({ ...base, objects })!.objects)).toHaveLength(10_000);
+  });
+
+  it('is not a copy without its text and objects', () => {
+    expect(checkedOwn({ runs: [{ text: 5 }], paras: [], objects: {} })).toBeNull();
+    expect(checkedOwn({ runs: [], paras: [], objects: [] })).toBeNull();
+    expect(checkedOwn(null)).toBeNull();
+  });
+});
+
+describe('Save of a web SI project with no file yet', () => {
+  const fn = (tab: unknown, st: unknown) => saveName()(tab, st);
+  const saveName = () => new Function('siIds', 'CHEMSI', `${ts.transpileModule(body('function siWebSaveName('), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText}; return siWebSaveName;`)({ safeFilename: (n: string) => n.replace(/[/\\:]/g, '_') }, { extension: 'chemsi' }) as (tab: unknown, st: unknown) => string;
+  it('suggests the title typed for a project that has no file yet', () => {
+    expect(fn({ name: 'Final SI', si: { fileName: null } }, { name: 'Draft.chemsi' })).toBe('Final SI.chemsi');
+  });
+  it('keeps the file\'s name once the project has one, and the name it was made with while no title was typed', () => {
+    expect(fn({ name: 'Final SI', si: { fileName: 'Draft.chemsi' } }, { name: 'Draft.chemsi' })).toBe('Draft.chemsi');
+    expect(fn({ name: 'Draft.chemsi', si: { fileName: null } }, { name: 'Draft.chemsi' })).toBe('Draft.chemsi');
+  });
+  it('the Reload Project question and error name the file', () => {
+    const b = body('async function reloadSiWeb(');
+    expect(b).toContain('Open ${st.name} again');
+    expect(b).toContain('`${st.name} could not be read again');
+  });
+});
+
 describe('a web SI project keeps its file name when its title is edited', () => {
   it('Save writes to the file name kept for the project, not the tab\'s title', () => {
     const b = body('async function saveSiWeb(');
-    expect(b).toContain('let name = st.name;');
-    expect(b).toContain('name = st.name; }');
+    expect(b).toContain('let name = siWebSaveName(tab, st);');
+    expect(b).toContain('name = siWebSaveName(tab, st); }');
     expect(b).not.toMatch(/name = tab\.name/);
   });
   it('Reload reads the project file again by its file name', () => {

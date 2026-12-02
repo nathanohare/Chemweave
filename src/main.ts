@@ -7943,12 +7943,14 @@ const compoundWindow = madeLater(async (): Promise<CompoundLibraryWindow> => new
 async function addToCompoundLibrary(): Promise<void> {
   finishTyping();
   const lib = await useLibrary();
+  // (the file the structures are read from, as they are read: another tab may be showing once they are weighed)
+  const t = ws.mainOf(ws.active);
+  const from = t.ref.kind === 'path' ? t.ref.path : '';
   const got = await selectedForLibrary();
   if (typeof got === 'string') { flash(got, 6000); return; }
-  const t = ws.mainOf(ws.active);
   const { addStructures } = await import('./ui/compound-library');
   let res: ReturnType<typeof addStructures> | null = null;
-  lib.change((l) => (res = addStructures(l, got, t.ref.kind === 'path' ? t.ref.path : '')).lib);
+  lib.change((l) => (res = addStructures(l, got, from)).lib);
   const r = res as ReturnType<typeof addStructures> | null;
   if (!r) return;
   const names = [...r.added, ...r.known].map((c) => c.label || c.name || c.formula).filter(Boolean).slice(0, 4).join(', ');
@@ -11323,7 +11325,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   // the same file again (Chrome and Edge can tell): its tab
   const open = ref.kind === 'handle' ? await siWebTabOf(ref.handle) : undefined;
   if (open) { ws.activate(open); return open.si ?? null; }
-  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter }, { MemoryFolder }] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder')]);
+  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter }, { MemoryFolder }, ids] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder'), import('./si/ids')]);
+  siIds = ids;
   // (unpacking a big project takes a moment, with the page still: said first, and drawn before it starts)
   if (bytes && bytes.length > 20e6) { flash(`Opening ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
   // its name in memory: the file's name, made unique (an open project is known by it, and another
@@ -11378,6 +11381,18 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   return project;
 }
 
+/** File names for SI projects (loaded with the first web SI project: Save names one before anything is awaited). */
+let siIds: typeof import('./si/ids') | null = null;
+/**
+ * The name a web SI project is saved under: its file's, once it has one; until then (a new project,
+ * a .zip opened) its title, when one was typed, as the desktop app suggests it.
+ */
+function siWebSaveName(tab: Tab, st: SiWebState): string {
+  if (tab.si?.fileName || tab.name === st.name || !siIds) return st.name;
+  const stem = siIds.safeFilename(tab.name.trim());
+  return stem ? `${stem}.${CHEMSI.extension}` : st.name;
+}
+
 /** Save an SI project the web version holds (`as`: File ▸ Save As, asking where first). */
 async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> {
   const p = tab.si!;
@@ -11386,7 +11401,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   if (how === 'autosaved' && (st.ref.kind !== 'handle' || !st.counter.dirty || st.saving)) return !st.counter.dirty;
   // where it goes (nothing awaited before the dialog or the browser's question: they show only straight after the click)
   let ref = st.ref;
-  let name = st.name;
+  let name = siWebSaveName(tab, st);
   let asked = false;
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
@@ -11406,7 +11421,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   }
   while (st.saving) await st.saving.catch(() => false);
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
-  if (!asked) { ref = st.ref; name = st.name; }
+  if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first
@@ -11581,7 +11596,7 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again: close the project and open the file again.', 8000); return; }
   await siMode?.saved(p).catch(() => {});
   if (st.counter.dirty) {
-    const pick = await askChoice('Reload Project', `Open ${tab.name} again as it was last saved? The changes made here since are dropped.`, [
+    const pick = await askChoice('Reload Project', `Open ${st.name} again as it was last saved? The changes made here since are dropped.`, [
       { value: 'reload', label: 'Reload' },
       { value: 'cancel', label: 'Cancel', primary: true },
     ], 'cancel');
@@ -11590,7 +11605,7 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   // the file is read first: if it can't be, the tab stays as it is
   const ref = st.ref;
   const bytes = await readRef(ref);
-  if (!bytes) { await showError(`${tab.name} could not be read again, so the project was left as it is.`); return; }
+  if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
   const name = st.name;
   const saved = st.counter.saved;
   st.discarded = true;
