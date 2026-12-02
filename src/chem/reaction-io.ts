@@ -165,7 +165,7 @@ export function parseRxn(text: string): ReactionParts<string> | null {
   const counts = lines[i + 4] ?? '';
   const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
   const na = parseInt(counts.slice(6, 9), 10) || 0;
-  if (!Number.isFinite(nr) || !Number.isFinite(np)) return null;
+  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || na < 0) return null;
   i += 5;
   const mols: string[] = [];
   while (i < lines.length) {

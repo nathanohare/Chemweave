@@ -20,7 +20,7 @@ import { crowdedLinks, type NetJoin } from './cycle-net';
 import { arrowFrame, type Item } from './reaction';
 import { prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatPrefs, restyleSmart, type SmartFormat } from './smart-format';
-import { arrowMid, sweepThrough } from '../objects';
+import { arrowMid, bezPathAt, sweepThrough } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
@@ -560,7 +560,7 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
   const st = doc.style;
   if (was?.font !== undefined && clean?.font === undefined) back.font = st.captionFont;
   if (was?.speciesSize !== undefined && clean?.speciesSize === undefined) back.speciesSize = st.captionSize;
-  if (was?.textSize !== undefined && clean?.textSize === undefined) back.textSize = st.arrowTextSize ?? st.captionSize;
+  if (was?.textSize !== undefined && clean?.textSize === undefined) back.textSize = st.arrowTextSize ?? prefsOf(doc).textSize ?? st.captionSize;
   if (was?.arrowWidth !== undefined && clean?.arrowWidth === undefined) back.arrowWidth = st.lineWidth;
   if (was?.headType !== undefined && clean?.headType === undefined) back.headType = 'solid';
   if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.lineWidth * 10;
@@ -1139,7 +1139,11 @@ export function removeLoop(doc: Doc, m: Measure, frameId: number, loop: number):
   for (const t of net.tails) if (gone.has(t.at)) for (const x of t.slots) gone.add(x);
   const pairs = meshPairs(read)!;
   const dead = new Set<number>();
-  for (const l of read.links) if (gone.has(l.from) || gone.has(l.to)) { dead.add(l.arrow.id); dropStep(doc, l); }
+  // its steps go too, with the species they join: and a step of its own between two species it
+  // shares (a loop fused to another with no species of its own is only that step)
+  const kept = new Set(net.loops.flatMap((lp, i) => (loopsGone.has(i) ? [] : lp.links)));
+  const ownLinks = new Set([...loopsGone].flatMap((i) => net.loops[i].links).filter((li) => !kept.has(li)));
+  read.links.forEach((l, li) => { if (gone.has(l.from) || gone.has(l.to) || ownLinks.has(li)) { dead.add(l.arrow.id); dropStep(doc, l); } });
   for (const k of gone) for (const it of [...read.slots[k].items, ...read.slots[k].labels]) removeItem(doc, it);
   for (const li of loopsGone) { const id = middles[li]; if (id !== undefined && doc.captions.has(id)) doc.removeCaption(id); }
   arrangeSmart(doc, m, frameId, undefined, pairs.filter(([a, b]) => !dead.has(a) && !dead.has(b)), true);
@@ -1588,10 +1592,10 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     // a + on every step, just outside its own loop; where two loops face each other (or share the
     // step) there is no outside, so it sits on the arrow, nearer its start in one loop and its end in the other
     const net = read.net;
+    // (on the curve itself: its Bézier pieces, not the straight lines between their control points)
     const along = (r: Arrow, t: number): Vec => {
       const pts = pathPoints(r);
-      const at = t * (pts.length - 1), i = Math.min(pts.length - 2, Math.floor(at)), f = at - i;
-      return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * f, y: pts[i].y + (pts[i + 1].y - pts[i].y) * f };
+      return bezPathAt(pts, t * ((pts.length - 1) / 3));
     };
     read.links.forEach((l, li) => {
       const mine = net.loops.filter((x) => x.links.includes(li));

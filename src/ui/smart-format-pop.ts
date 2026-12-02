@@ -3,7 +3,7 @@
 // left empty follows the drawing style, whose value shows grayed in it.
 
 import type { Arrow } from '../model';
-import type { SmartFormat } from '../chem/smart-format';
+import { NONZERO_FORMAT, type SmartFormat } from '../chem/smart-format';
 import { FONT_GROUPS } from '../fonts';
 
 export interface FormatPopOptions {
@@ -86,7 +86,7 @@ export function toggleSmartFormat(anchor: HTMLElement, o: FormatPopOptions): voi
     box.addEventListener('change', () => {
       delete box.dataset.pending;
       const v = Number(box.value);
-      if (box.value.trim() === '' || !isFinite(v) || v < 0) { delete fmt[key]; box.value = ''; } else fmt[key] = Math.min(500, v);
+      if (box.value.trim() === '' || !isFinite(v) || v < 0 || (v === 0 && NONZERO_FORMAT.has(key))) { delete fmt[key]; box.value = ''; } else fmt[key] = Math.min(500, v);
       changed();
     });
     const unit = document.createElement('i');

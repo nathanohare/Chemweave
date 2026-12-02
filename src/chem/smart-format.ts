@@ -29,6 +29,8 @@ export interface SmartFormat {
 }
 
 const NUMS = ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap'] as const;
+/** Sizes that can't be nothing (text of size 0, a line no width), unlike a gap. */
+export const NONZERO_FORMAT = new Set<keyof SmartFormat>(['speciesSize', 'textSize', 'arrowWidth']);
 const HEADS = new Set(['solid', 'hollow', 'angle']);
 
 /** A scheme format from a file: only what makes sense, or undefined when nothing is set. */
@@ -39,7 +41,7 @@ export function cleanFormat(raw: unknown): SmartFormat | undefined {
   if (typeof r.font === 'string' && r.font.trim() && r.font.length < 120) out.font = r.font.trim();
   for (const k of NUMS) {
     const v = r[k];
-    if (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 500) out[k] = v;
+    if (typeof v === 'number' && isFinite(v) && (NONZERO_FORMAT.has(k) ? v > 0 : v >= 0) && v <= 500) out[k] = v;
   }
   if (typeof r.headType === 'string' && HEADS.has(r.headType)) out.headType = r.headType as Arrow['headType'];
   return Object.keys(out).length ? out : undefined;

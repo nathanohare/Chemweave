@@ -350,7 +350,9 @@ class Layout {
   private straight(l: Link, tail: Vec, head: Vec): void {
     const r: NewArrow = { tail, head, sweep: 0, step: this.stepOf(l) };
     if (l.arrow) this.plan.arrows.set(l.arrow.id, r); else this.plan.added.push(r);
-    const f = arrowFrame({ ...(l.arrow ?? DEFAULT_ARROW), tail, head, sweep: 0 } as Arrow);
+    // (tail and head as the arrow points: one drawn backwards, its head at its tail end, is turned
+    // round only when it is applied, so its frame here is that of an arrow pointing forwards)
+    const f = arrowFrame({ ...(l.arrow ?? DEFAULT_ARROW), headStyle: 'full', tailStyle: 'none', tail, head, sweep: 0 } as Arrow);
     const pt = (t: number, s: number) => add(f.tail, add(mul(f.u, t), mul(f.n, s)));
     const stackUp = (its: Item[], sign: 1 | -1) => {
       let cursor = sign > 0 ? spacing(this.bond).conditions : spacing(this.bond).conditionsBelow;
@@ -443,7 +445,8 @@ class Layout {
       // a snake: a down arrow from the end of the row above to the first node of this row, under it
       const kDown = ks[0];
       const from = this.at.get(path[kDown])!, to = path[kDown + 1];
-      const e = extent(ks.slice(1), true);
+      // (a row of one step is only the node the down arrow leads to)
+      const e = ks.length > 1 ? extent(ks.slice(1), true) : { up: upOf(to), dn: height(nodes[to].box) - upOf(to) };
       // (below the row above: its structures and the conditions under its arrows)
       let low = axis + dn;
       for (const bx of this.at.values()) low = Math.max(low, bx.y2);

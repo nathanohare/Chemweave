@@ -1,0 +1,319 @@
+// @vitest-environment jsdom
+//
+// Schemes, Smart Schemes, curved arrows and species read from text (a review of 2026-12-01):
+// circled charges keep their size on a turned structure in the next intermediate, the arrow
+// checks count a pyridine-type N and a lone H right, lone pairs drawn either way round and next to
+// a point of attachment, charges written after a bracketed formula, sodium TFA, RXN counts,
+// previews with their own role reach, snake rows of one step, backwards arrows down the page,
+// loops with no species of their own, rows joined by any atom of a structure, a species with no
+// steps in a branching scheme, + buttons on curved arrows, and a Smart Scheme's text size.
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { Doc, type Arrow, type Doc as DocType } from '../src/model';
+import { interpretArrow, plainMeasure, reactionSteps, schemeItems, setRoleLimits } from '../src/chem/reaction';
+import { endPointToward, pairOwner, pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
+import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { readSpecies } from '../src/chem/species';
+import { parseRxn } from '../src/chem/reaction-io';
+import { DEFAULT_SCHEME_PREFS, setSchemePrefs, withSchemePrefs } from '../src/chem/scheme-layout';
+import { applyArrange, planArrange, type Scope } from '../src/chem/scheme-arrange';
+import { readTree } from '../src/chem/scheme-tree';
+import { CYCLE_PRESETS, buildCycle, type CycleSpec } from '../src/chem/cycles';
+import { canRemoveSlot, formatSmart, makeSmart, readSmart, removeLoop, removeSlot, slotName, smartMarks } from '../src/chem/smart-scheme';
+import { cleanFormat } from '../src/chem/smart-format';
+import type { Selection } from '../src/editor/arrange';
+import { pathPoints } from '../src/arrow-path';
+import { bezPathAt } from '../src/objects';
+import { angleOf, DEG, sub } from '../src/geom';
+
+afterEach(() => { setSchemePrefs(DEFAULT_SCHEME_PREFS); setRoleLimits({}); });
+
+const L = new Doc().style.bondLength;
+const LOOK = { headType: 'solid', line: 'solid', noGo: false, equilibrium: false } as const;
+
+/** An electron-pushing arrow from one thing to another, stuck to both (as the curved-arrow tool draws one). */
+function push(doc: Doc, from: PushEnd, to: PushEnd, fishhook = false): number {
+  const p = pushArrow(doc, plainMeasure(doc), from, to)!;
+  expect(p).not.toBeNull();
+  return doc.edit('arrow', () => doc.addArrow({
+    ...LOOK, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p),
+    headStyle: fishhook ? 'halfLeft' : 'full', tailStyle: 'none', headLength: 6, headWidth: 1.5,
+  }).id);
+}
+function readArrows(doc: Doc) {
+  const reading = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+  return { reading, out: productDrawing(doc, reading), errors: reading.issues.filter((i) => i.level === 'error').map((i) => i.text) };
+}
+const atomEnd = (id: number): PushEnd => ({ kind: 'atom', id });
+
+describe('curved arrows and the next intermediate', () => {
+  it('a circled charge on a structure turned to make the new bond keeps its size', () => {
+    const doc = new Doc();
+    const ids = doc.edit('build', () => {
+      // 1-bromobutane, and an alkoxide with a circled N+ at its far end, drawn below it
+      const c1 = doc.addAtom(200, 100, 6).id, br = doc.addAtom(200 + L, 100, 35).id;
+      const c2 = doc.addAtom(200 - 0.87 * L, 100 + 0.5 * L, 6).id, c3 = doc.addAtom(200 - 1.73 * L, 100, 6).id, c4 = doc.addAtom(200 - 2.6 * L, 100 + 0.5 * L, 6).id;
+      doc.addBond(c1, br); doc.addBond(c1, c2); doc.addBond(c2, c3); doc.addBond(c3, c4);
+      const o = doc.addAtom(200, 100 + 2 * L, 8, { charge: -1 }).id;
+      const c = doc.addAtom(200, 100 + 3 * L, 6).id;
+      const n = doc.addAtom(200, 100 + 4 * L, 7, { charge: 1, hideCharge: true }).id;
+      doc.addBond(o, c); doc.addBond(c, n);
+      const at = doc.atoms.get(n)!;
+      doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: at.x + 5, y1: at.y - 8, x2: at.x + 11, y2: at.y - 2 });
+      return { c1, br, o, n };
+    });
+    push(doc, atomEnd(ids.o), atomEnd(ids.c1));
+    push(doc, { kind: 'bond', id: doc.bondBetween(ids.c1, ids.br)!.id }, atomEnd(ids.br));
+    const { out, errors } = readArrows(doc);
+    expect(errors).toEqual([]);
+    // (the alkoxide was turned, by other than a right angle, to bring it alongside)
+    const was = angleOf(sub(doc.atoms.get(ids.n)!, doc.atoms.get(ids.o)!)), now = angleOf(sub(out!.atoms.get(ids.n)!, out!.atoms.get(ids.o)!));
+    expect(Math.abs(Math.sin(2 * (now - was)))).toBeGreaterThan(Math.sin(10 * DEG));
+    const s = [...out!.shapes.values()].find((x) => x.symbol === 'CirclePlus')!;
+    expect(Math.abs(s.x2 - s.x1)).toBeCloseTo(6, 6);
+    expect(Math.abs(s.y2 - s.y1)).toBeCloseTo(6, 6);
+  });
+
+  it('a pyridine N drawn aromatic has one lone pair: two fishhooks bonding it to a methyl radical would give it nine electrons', () => {
+    // Pyridine's N gives the ring one of its double bonds and keeps one lone pair in the ring's
+    // plane (Organic Chemistry, Oxford University Press, 2nd ed. 2012, aromatic heterocycles); four
+    // bonds and one more electron would be nine electrons round N, past its octet.
+    const doc = new Doc();
+    const ids = doc.edit('build', () => {
+      const ring: number[] = [];
+      for (let k = 0; k < 6; k++) ring.push(doc.addAtom(100 + L * Math.cos(k * Math.PI / 3), 100 + L * Math.sin(k * Math.PI / 3), k === 0 ? 7 : 6).id);
+      for (let k = 0; k < 6; k++) doc.addBond(ring[k], ring[(k + 1) % 6], 1.5);
+      const me = doc.addAtom(100 + 3 * L, 100, 6, { radical: 'doublet' }).id;
+      return { n: ring[0], me };
+    });
+    push(doc, atomEnd(ids.n), { kind: 'gap', a1: ids.n, a2: ids.me }, true);
+    push(doc, atomEnd(ids.me), { kind: 'gap', a1: ids.n, a2: ids.me }, true);
+    const { errors } = readArrows(doc);
+    expect(errors.some((t) => /nitrogen would end up with 9 electrons/.test(t))).toBe(true);
+  });
+
+  it('a lone H (with its implicit H, as H2) can\'t take another bond', () => {
+    // H2: a hydrogen holds one bond, its duet (any general chemistry textbook)
+    const doc = new Doc();
+    const ids = doc.edit('build', () => ({ h: doc.addAtom(100, 100, 1).id, o: doc.addAtom(100 + 2 * L, 100, 8, { charge: -1 }).id }));
+    push(doc, atomEnd(ids.o), atomEnd(ids.h));
+    const { errors } = readArrows(doc);
+    expect(errors.some((t) => /hydrogen would have two bonds/.test(t))).toBe(true);
+  });
+
+  it('an arrow from a lone pair starts as far out whichever way round the pair was drawn', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    doc.edit('b', () => doc.addAtom(100, 100, 8, { charge: -1 }));
+    const pair = doc.edit('s', () => doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 96, y1: 92, x2: 104, y2: 86 }));
+    const one = endPointToward(doc, m, { kind: 'pair', id: pair.id }, { x: 100, y: 50 }, 'start');
+    doc.edit('flip', () => doc.updateShape(pair.id, { x1: 104, y1: 86, x2: 96, y2: 92 }));
+    const two = endPointToward(doc, m, { kind: 'pair', id: pair.id }, { x: 100, y: 50 }, 'start');
+    expect(two.x).toBeCloseTo(one.x, 6);
+    expect(two.y).toBeCloseTo(one.y, 6);
+  });
+
+  it('a lone pair next to a point of attachment belongs to the atom, not the point', () => {
+    const doc = new Doc();
+    const { o } = doc.edit('b', () => {
+      const o = doc.addAtom(100, 100, 8).id, x = doc.addAtom(100 + L, 100, 0, { attach: 'Wavy' }).id;
+      doc.addBond(o, x);
+      return { o };
+    });
+    const s = doc.edit('s', () => doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 100 + 0.55 * L, y1: 92, x2: 100 + 0.55 * L, y2: 108 }));
+    expect(pairOwner(doc, s)).toBe(o);
+  });
+});
+
+/** How many atoms of each element a species has. */
+const counts = (text: string) => {
+  const sp = readSpecies(text);
+  const out: Record<number, number> = {};
+  for (const a of sp?.graph.atoms ?? []) out[a.z] = (out[a.z] ?? 0) + 1;
+  return { sp, out };
+};
+
+describe('species read from text', () => {
+  it('a charge written after a space or a caret, after a formula with brackets (B(C6F5)4 −)', () => {
+    // tetrakis(pentafluorophenyl)borate, C24BF20− (PubChem)
+    for (const text of ['B(C6F5)4 -', 'B(C6F5)4^-']) {
+      const { sp, out } = counts(text);
+      expect(sp?.charge).toBe(-1);
+      expect(out).toEqual({ 5: 1, 6: 24, 9: 20 });
+    }
+  });
+
+  it('NaTFA is sodium trifluoroacetate', () => {
+    // sodium trifluoroacetate, CF3CO2Na: C2F3NaO2 (PubChem)
+    const { sp, out } = counts('NaTFA');
+    expect(sp?.name).toBe('sodium trifluoroacetate');
+    expect(sp?.charge).toBe(0);
+    expect(out).toEqual({ 6: 2, 8: 2, 9: 3, 11: 1 });
+  });
+});
+
+describe('reactions as text', () => {
+  it('an RXN file with a negative count is not read', () => {
+    const mol = '\n  x\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END';
+    expect(parseRxn(`$RXN\n\n  x\n\n -1  2\n$MOL${mol}\n$MOL${mol}\n`)).toBeNull();
+    expect(parseRxn(`$RXN\n\n  x\n\n  1 -1\n$MOL${mol}\n$MOL${mol}\n`)).toBeNull();
+  });
+});
+
+const all = (): Scope => ({ atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() });
+const sel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+function arrow(doc: Doc, x1: number, y1: number, x2: number, y2: number, extra: Partial<Arrow> = {}): number {
+  return doc.addArrow({ ...LOOK, tail: { x: x1, y: y1 }, head: { x: x2, y: y2 }, headStyle: 'full', tailStyle: 'none', sweep: 0, headLength: 6, headWidth: 2, ...extra }).id;
+}
+const caption = (doc: Doc, text: string, x: number, y: number) => doc.addCaption({ x, y, runs: [{ text }], justify: 'left' }).id;
+/** A zigzag chain of `n` atoms standing up, its middle at x, y. */
+function upright(doc: Doc, x: number, y: number, n: number): number[] {
+  const ids: number[] = [];
+  for (let k = 0; k < n; k++) ids.push(doc.addAtom(x + (k % 2 ? 6 : -6), y - (n - 1) * 6 + k * 12).id);
+  for (let k = 1; k < n; k++) doc.addBond(ids[k - 1], ids[k]);
+  return ids;
+}
+
+describe('laying out schemes', () => {
+  it('a Settings preview with its own role reach finds a product its arrow would not reach with the saved one', () => {
+    const doc = new Doc();
+    const r = doc.edit('build', () => {
+      upright(doc, -L, 0, 2);
+      upright(doc, 4 * L + 4.5 * L, 0, 2);
+      return arrow(doc, 0, 0, 4 * L, 0);
+    });
+    const products = () => interpretArrow(doc.arrows.get(r)!, schemeItems(doc, plainMeasure(doc)), L).products.length;
+    expect(products()).toBe(0);
+    expect(withSchemePrefs({ roleReach: 6 }, products)).toBe(1);
+    // and the saved reach again after it
+    expect(products()).toBe(0);
+  });
+
+  it('a snake with one step a row keeps a tall structure clear of the conditions of the row above', () => {
+    const doc = new Doc();
+    const conds: number[] = [];
+    const nodes: number[][] = [];
+    doc.edit('build', () => {
+      for (let i = 0; i < 3; i++) nodes.push(upright(doc, i * 80, 0, i === 2 ? 14 : 2));
+      for (let i = 0; i < 2; i++) {
+        arrow(doc, i * 80 + 12, 0, i * 80 + 68, 0);
+        for (let k = 0; k < 8; k++) conds.push(caption(doc, 'cond', i * 80 + 30, 8 + 12 * k));
+      }
+    });
+    const m = plainMeasure(doc);
+    applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'snake', perRow: 1 })!);
+    const low = Math.max(...conds.slice(0, 8).map((id) => m.captionBox(doc.captions.get(id)!).y2));
+    const top = Math.min(...nodes[2].map((a) => doc.atoms.get(a)!.y));
+    expect(top).toBeGreaterThan(low);
+  });
+
+  it('an arrow down the page drawn backwards keeps its conditions on the side they were on', () => {
+    const doc = new Doc();
+    let cap = 0, r = 0;
+    doc.edit('build', () => {
+      upright(doc, 0, 0, 2); upright(doc, 0, 100, 2);
+      // its head drawn at its tail end: it points down, and "heat" is on its right, the side above a down arrow
+      r = arrow(doc, 0, 80, 0, 20, { headStyle: 'none', tailStyle: 'full' });
+      cap = caption(doc, 'heat', 10, 50);
+    });
+    const m = plainMeasure(doc);
+    applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'down' })!);
+    const a = doc.arrows.get(r)!, b = m.captionBox(doc.captions.get(cap)!);
+    expect(b.x1).toBeGreaterThan(a.tail.x);
+  });
+
+  it('a row of a wrapped scheme goes on from a product named by another of its atoms', () => {
+    const doc = new Doc();
+    const pair = (x: number, y: number) => { const a = doc.addAtom(x, y).id, b = doc.addAtom(x + 0.87 * L, y - L / 2).id; doc.addBond(a, b); return [a, b]; };
+    const { b, c, r2 } = doc.edit('build', () => {
+      const a = pair(0, 0), b = pair(7 * L, 0);
+      const r1 = arrow(doc, 2 * L, 0, 6 * L, 0);
+      const c = pair(5 * L, 4 * L);
+      const r2 = arrow(doc, 0, 4 * L, 4 * L, 4 * L);
+      // the first step's product kept by its second atom (a file, or a structure whose first atom was deleted)
+      doc.updateArrow(r1, { step: { reactants: [`a${a[0]}`], products: [`a${b[1]}`], above: [], below: [] } });
+      return { b, c, r2 };
+    });
+    const steps = reactionSteps(doc, schemeItems(doc, plainMeasure(doc)));
+    const second = steps.find((s) => s.arrow.id === r2)!;
+    expect(second.roles.products).toEqual([`a${c[0]}`]);
+    expect(second.roles.reactants.length).toBe(1);
+    expect(b.map((id) => `a${id}`)).toContain(second.roles.reactants[0]);
+  });
+
+  it('a branching scheme\'s main route is a route of steps, not a species with none', () => {
+    const tree = readTree(4, [{ from: 0, to: 1 }, { from: 1, to: 2 }], [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 180, y: 40 }, { x: 0, y: 200 }], { x: 1, y: 0 })!;
+    expect(tree.runs[0].nodes).toEqual([0, 1, 2]);
+  });
+});
+
+const st = (short: string) => ({ short, name: short, inn: '', out: '' });
+function smart(spec: CycleSpec): { doc: DocType; m: ReturnType<typeof plainMeasure>; id: number } {
+  const doc = new Doc();
+  const m = plainMeasure(doc);
+  let id = 0;
+  doc.edit('cycle', () => {
+    const made = buildCycle(doc, m, spec, { names: 'short', reagentArrows: true }, { x: 400, y: 400 });
+    const s = sel();
+    for (const c of made.captions) s.captions.add(c);
+    for (const r of made.arrows) s.arrows.add(r);
+    id = makeSmart(doc, m, s, { layout: 'cycle', reagentArrows: true })!;
+  });
+  return { doc, m, id };
+}
+
+describe('Smart Schemes', () => {
+  it('Remove Loop takes out a loop left with no species of its own: its one step', () => {
+    const { doc, m, id } = smart({
+      loops: [
+        { stations: ['Pd0', 'ArPdX', 'A1', 'A2'], steps: [st('OA'), st('a'), st('b'), st('c')], middle: 'neutral' },
+        { stations: ['Pd0', 'ArPdX', 'B1', 'B2', 'B3'], steps: [st('OA'), st('d'), st('e'), st('f'), st('g')], middle: 'cationic' },
+      ],
+      joins: [{ kind: 'fused', loop: 1, to: 0, a: 0, b: 0, span: 2 }],
+    });
+    // the second loop's own species taken out one by one: it is then only a step back from ArPdX to Pd0
+    for (const name of ['B3', 'B2', 'B1']) {
+      const read = readSmart(doc, m, id)!;
+      const k = read.slots.findIndex((sl) => slotName(doc, sl) === name);
+      expect(canRemoveSlot(read, k)).toBe(true);
+      doc.edit('remove', () => { expect(removeSlot(doc, m, id, k)).toBe(true); });
+    }
+    const read = readSmart(doc, m, id)!;
+    expect(read.net?.loops[1].own).toEqual([]);
+    const arrows = doc.arrows.size;
+    doc.edit('remove loop', () => { expect(removeLoop(doc, m, id, 1)).toBe(true); });
+    expect(doc.arrows.size).toBe(arrows - 1);
+    const after = readSmart(doc, m, id)!;
+    expect(after.net).toBeUndefined();
+    expect(after.chain && after.closed).toBe(true);
+  });
+
+  it('the + buttons on the steps two loops share sit on their curved arrows', () => {
+    const { doc, m, id } = smart(CYCLE_PRESETS.find((p) => p.id === 'sonogashira')!.spec);
+    const read = readSmart(doc, m, id)!;
+    const net = read.net!;
+    const onArrow = smartMarks(doc, m, id)!.adds.filter((a) => a.link !== undefined && (net.loops.filter((lp) => lp.links.includes(a.link!)).length !== 1 || net.joins.some((j) => j.kind === 'mesh' && (j.a === a.link || j.b === a.link))));
+    expect(onArrow.length).toBeGreaterThan(0);
+    for (const a of onArrow) {
+      const pts = pathPoints(read.links[a.link!].arrow), n = (pts.length - 1) / 3;
+      let best = Infinity;
+      for (let k = 0; k <= 2000; k++) { const q = bezPathAt(pts, (k / 2000) * n); best = Math.min(best, Math.hypot(q.x - a.at.x, q.y - a.at.y)); }
+      expect(best).toBeLessThan(0.2);
+    }
+  });
+
+  it('a text size set and then cleared goes back to the scheme text size in Settings', () => {
+    setSchemePrefs({ textSize: 14 });
+    const { doc, m, id } = smart(CYCLE_PRESETS.find((p) => p.id === 'suzuki')!.spec);
+    doc.edit('format', () => { formatSmart(doc, m, id, { textSize: 20 }); });
+    doc.edit('reset', () => { formatSmart(doc, m, id, undefined); });
+    const sizes = [...doc.captions.values()].map((c) => c.runs[0]?.size).filter((s) => s !== undefined);
+    expect(sizes.length).toBeGreaterThan(0);
+    expect(new Set(sizes)).toEqual(new Set([14]));
+  });
+
+  it('a scheme format from a file with a text size of 0 is not used', () => {
+    expect(cleanFormat({ textSize: 0, speciesSize: 0, arrowWidth: 0 })).toBeUndefined();
+    expect(cleanFormat({ textGap: 0, textSize: 9 })).toEqual({ textGap: 0, textSize: 9 });
+  });
+});
