@@ -167,11 +167,13 @@ export function readCml(text: string): Contents | null {
   const stats = bondStats(atoms, bonds);
   const byId = new Map(atoms.map((a) => [a.id, a]));
   // spinMultiplicity 1 is every ordinary atom's too, so it is read as a singlet only on a neutral
-  // carbon whose bonds and stated hydrogens together use two valences or fewer (a carbene, :CH2)
+  // carbon whose bonds and stated hydrogens together use exactly two valences (a carbene, :CH2),
+  // or three where its bonds are aromatic (an N-heterocyclic carbene drawn with aromatic bonds)
   for (const id of singletMark) {
     const a = byId.get(id)!, n = hTotal.get(id);
-    const { sum, drawn } = stats.get(id) ?? NO_BONDS;
-    if (n !== undefined && !a.charge && !a.radical && sum + (n - drawn) <= 2) a.radical = 'singlet';
+    const { sum, drawn, aromatic } = stats.get(id) ?? NO_BONDS;
+    const used = sum + (n ?? 0) - drawn;
+    if (n !== undefined && !a.charge && !a.radical && (Math.abs(used - 2) < 1e-6 || (aromatic && n === drawn && Math.abs(used - 3) < 1e-6))) a.radical = 'singlet';
   }
   for (const [id, n] of hTotal) {
     const a = byId.get(id)!;
@@ -244,7 +246,8 @@ function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
   if (a.z === 1 || !hasImplicitH(a.z) || cmlElementType(a) !== SYMBOLS[a.z]) return null;
   const { sum, drawn, aromatic } = stats.get(a.id) ?? NO_BONDS;
   const label = a.label && withoutCharge(a.label, a.z);
-  const rule = aromatic ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
+  // (an aromatic atom's count depends on its ring, except a singlet carbene's, which has none beside its bonds)
+  const rule = aromatic && a.radical !== 'singlet' ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
   // a label's count, as it shows: a bonded label that shows another number than the rule (a methyl N
   // labelled "N") means that atom with those hydrogens, as the .cml file and this program's molfile
   // say too (maintainer, 2026-11-23; it was left out before, review F1b-R12)

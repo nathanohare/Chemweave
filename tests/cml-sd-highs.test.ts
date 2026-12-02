@@ -63,6 +63,29 @@ describe('CML spin states', () => {
   });
 });
 
+describe('CML singlet carbenes, only where the valences say so', () => {
+  const one = (h: number, extra = '') => doc(`<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1" hydrogenCount="${h}"${extra}/></cml:atomArray></cml:molecule>`);
+  it('does not read spinMultiplicity 1 as a singlet on a carbon with one hydrogen, or a charged one', () => {
+    // :CH2 uses two valences with its pair (IUPAC Gold Book, "carbene"); CH with spin 1 is an ordinary carbon's mark, not a carbene
+    expect(readCml(one(2))!.atoms[0].radical).toBe('singlet');
+    expect(readCml(one(1))!.atoms[0].radical).toBeUndefined();
+    expect(readCml(one(2, ' formalCharge="1"'))!.atoms[0].radical).toBeUndefined();
+  });
+  it('keeps an N-heterocyclic carbene carbon drawn with aromatic bonds a singlet through a write and read back', () => {
+    // imidazol-2-ylidene: C2 between two N in a five-membered ring, a carbene with no hydrogen (Arduengo, J. Am. Chem. Soc. 1991, 113, 361)
+    const ring = [atom(1, 6, 0, 0, { radical: 'singlet' }), atom(2, 7, 20, 10), atom(3, 6, 12, 30), atom(4, 6, -12, 30), atom(5, 7, -20, 10)];
+    const c = contents(ring, [bond(11, 1, 2, 1.5), bond(12, 2, 3, 1.5), bond(13, 3, 4, 1.5), bond(14, 4, 5, 1.5), bond(15, 5, 1, 1.5)]);
+    expect(readCml(writeCml(c, 'g1'))!.atoms.find((a) => a.x === 0 && a.y === 0)!.radical).toBe('singlet');
+  });
+  it('reads a singlet in a plain CML file (the app\'s other CML reader) only on a carbon with two valences', async () => {
+    const { readScene } = await import('../src/io/chem-formats');
+    const atomsOf = (text: string) => readScene('cml', text)!.mols[0].atoms;
+    const cml = (h: number) => `<cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1" hydrogenCount="${h}"/></atomArray></molecule></cml>`;
+    expect(atomsOf(cml(2))[0].rad).toBe(1);
+    expect(atomsOf(cml(1))[0].rad).toBeUndefined();
+  });
+});
+
 describe('CML large documents', () => {
   it('writes and reads two thousand molecules in a time that grows in step with their number', () => {
     const n = 2000;
@@ -101,58 +124,62 @@ describe('CML large documents', () => {
   });
 });
 
-// ---- command line: SD fields with a value for each atom ----
-// Ethanol C2H6O, nine atoms (PubChem CID 702; ethanol has 2 C, 6 H and 1 O). The hydrogens are listed
-// first, so taking them out would renumber every heavy atom. The per-atom field is a list of nine
-// values, one per atom, as PubChem's SD files list MMFF94 partial charges (a count line, then one
-// line per atom); the values here are made up, only the atom they sit on matters.
+// ---- command line: SD records with data fields ----
+// Ethanol C2H6O, nine atoms (PubChem CID 702: 2 C, 6 H, 1 O). The hydrogens are listed first, so
+// taking them out or moving them last would renumber every atom. Data fields numbered by atom are
+// written in several layouts; the values are made up, only the atoms they are numbered by matter.
 const ETHANOL_ATOMS: [number, number, number, string][] = [
   [2.6, 1.9, 0.3, 'H'], [2.05, 1.35, 0.2, 'O'], [1.52, 0, 0, 'C'], [0, 0, 0.1, 'C'],
   [1.9, -0.5, 0.9, 'H'], [1.9, -0.5, -0.9, 'H'], [-0.4, 1.0, 0.2, 'H'], [-0.4, -0.5, 0.9, 'H'], [-0.4, -0.5, -0.8, 'H'],
 ];
 const ETHANOL_BONDS = [[1, 2], [2, 3], [3, 4], [3, 5], [3, 6], [4, 7], [4, 8], [4, 9]];
-const ethanolSd = (fields: string) => ['ethanol', '  test              3D', '', `${String(ETHANOL_ATOMS.length).padStart(3)}${String(ETHANOL_BONDS.length).padStart(3)}  0  0  0  0  0  0  0  0999 V2000`,
-  ...ETHANOL_ATOMS.map(([x, y, z, s]) => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}${z.toFixed(4).padStart(10)} ${s.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
+const ethanolSd = (fields: string, dim = '3D') => ['ethanol', `  test              ${dim}`, '', `${String(ETHANOL_ATOMS.length).padStart(3)}${String(ETHANOL_BONDS.length).padStart(3)}  0  0  0  0  0  0  0  0999 V2000`,
+  ...ETHANOL_ATOMS.map(([x, y, z, s]) => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}${(dim === '3D' ? z : 0).toFixed(4).padStart(10)} ${s.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
   ...ETHANOL_BONDS.map(([a, b]) => `${String(a).padStart(3)}${String(b).padStart(3)}  1  0`), 'M  END', fields, '$$$$', ''].join('\n');
 const elementsOf = (record: string) => { const n = Number(record.split('\n')[3].slice(0, 3)); return record.split('\n').slice(4, 4 + n).map((l) => l.slice(31, 34).trim()); };
+const bytes = (t: string) => new TextEncoder().encode(t);
+const FIELD_SETS: Record<string, string> = {
+  'dense, numbered': '> <PARTIAL_CHARGES>\n9\n' + ETHANOL_ATOMS.map((_, i) => `${i + 1} 0.${i + 1}`).join('\n') + '\n\n> <CAS>\n64-17-5\n',
+  // PubChem-style: the count is the rows listed, not the atoms, and atoms with no row are skipped
+  'sparse, count of rows': '> <PUBCHEM_MMFF94_PARTIAL_CHARGES>\n3\n2 -0.7\n3 0.1\n9 0.04\n',
+  'rows out of order': '> <Q>\n9\n' + [9, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => `${i} 0.${i}`).join('\n') + '\n',
+  'nine lines of text': '> <SYNONYMS>\n' + ['ethanol', 'ethyl alcohol', 'grain alcohol', 'EtOH', 'methylcarbinol', 'hydroxyethane', 'ethyl hydrate', 'drinking alcohol', 'spirits'].join('\n') + '\n',
+  'one line of numbers': '> <Q>\n0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1\n',
+};
 
-describe('command line: SD fields with a value for each atom', () => {
-  it('moves each atom\'s value with it when the record is written with the hydrogens last', async () => {
+describe('command line: SD records with data fields', () => {
+  for (const [what, fields] of Object.entries(FIELD_SETS)) {
+    it(`writes the record's atoms in the record's order and the fields as read (${what})`, async () => {
+      const { readDrawings, sdFile } = await import('../src/cli/ops');
+      const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(fields)));
+      const w = sdFile(drawings);
+      expect(elementsOf(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+      expect((w.data as string).split('M  END\n')[1]).toBe(fields + '\n$$$$\n');
+      expect(w.notes).toEqual([]);
+    });
+  }
+  it('keeps the numbering of a flat record with explicit hydrogens too', async () => {
     const { readDrawings, sdFile } = await import('../src/cli/ops');
-    // atom i (1 to 9, as in the record) has the value i/10, listed with its atom number as PubChem lists them
-    const charges = '> <PARTIAL_CHARGES>\n9\n' + ETHANOL_ATOMS.map((_, i) => `${i + 1} 0.${i + 1}`).join('\n') + '\n';
-    const text = ethanolSd(`${charges}\n> <CAS>\n64-17-5\n`);
-    const { drawings } = await readDrawings('e.sdf', new TextEncoder().encode(text));
-    const out = sdFile(drawings).data as string;
-    const els = elementsOf(out);
-    expect(els.slice(0, 3)).toEqual(['O', 'C', 'C']);
-    expect(els.slice(3)).toEqual(['H', 'H', 'H', 'H', 'H', 'H']);
-    const rows = out.split('> <PARTIAL_CHARGES>\n')[1].split('\n\n')[0].split('\n');
-    expect(rows[0]).toBe('9');
-    // the O (atom 2), the CH2 carbon (3) and the CH3 carbon (4) first, each with its own value and its new number
-    expect(rows.slice(1, 4)).toEqual(['1 0.2', '2 0.3', '3 0.4']);
-    // then the six hydrogens (atoms 1, 5, 6, 7, 8, 9), numbered 4 to 9
-    expect(rows.slice(4).map((r) => r.split(' ')[0])).toEqual(['4', '5', '6', '7', '8', '9']);
-    expect(rows.slice(4).map((r) => r.split(' ')[1]).sort()).toEqual(['0.1', '0.5', '0.6', '0.7', '0.8', '0.9']);
-    expect(out).toContain('> <CAS>\n64-17-5');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'], '2D')));
+    expect(elementsOf(sdFile(drawings).data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
   });
-  it('still takes the hydrogens out of a 3-D record whose fields are not lists of atoms', async () => {
+  it('draws the record as before for other outputs: no hydrogens gained', async () => {
+    const { readDrawings, writeDrawing } = await import('../src/cli/ops');
+    const withFields = (await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])))).drawings[0];
+    const without = (await readDrawings('e.sdf', bytes(ethanolSd('')))).drawings[0];
+    expect(withFields.doc.atoms.size).toBe(3);
+    for (const fmt of ['svg', 'cdxml', 'mol'] as const) {
+      const a = (await writeDrawing(withFields, fmt)).data, b = (await writeDrawing(without, fmt)).data;
+      expect(a).toEqual(b);
+    }
+  });
+  it('says so when the drawing changed and the atoms cannot be kept in the record\'s order', async () => {
     const { readDrawings, sdFile } = await import('../src/cli/ops');
-    const { drawings } = await readDrawings('e.sdf', new TextEncoder().encode(ethanolSd('> <CAS>\n64-17-5\n')));
-    expect(elementsOf(sdFile(drawings).data as string)).toEqual(['O', 'C', 'C']);
-  });
-  it('tells a field with a value for each atom from other fields', async () => {
-    const { hasPerAtomFields } = await import('../src/io/molfile-3d');
-    expect(hasPerAtomFields('> <Q>\n0.1\n0.2\n0.3\n\n', 3)).toBe(true);
-    expect(hasPerAtomFields('> <Q>\n3\n0.1\n0.2\n0.3\n\n', 3)).toBe(true);
-    expect(hasPerAtomFields('> <Q>\n0.1 0.2 0.3\n\n', 3)).toBe(true);
-    expect(hasPerAtomFields('> <CAS>\n64-17-5\n\n> <NOTE>\none\ntwo\n\n', 3)).toBe(false);
-  });
-  it('renumbers a list of a value for each atom to a new atom order, and leaves other fields alone', async () => {
-    const { renumberPerAtomFields } = await import('../src/io/molfile-3d');
-    // new place 0 holds old atom 2, place 1 old atom 0, place 2 old atom 1
-    expect(renumberPerAtomFields('> <Q>\na\nb\nc\n\n> <CAS>\n64-17-5\n', 3, [2, 0, 1])).toBe('> <Q>\nc\na\nb\n\n> <CAS>\n64-17-5\n');
-    expect(renumberPerAtomFields('> <Q>\n3\n1 a\n2 b\n3 c\n', 3, [2, 0, 1])).toBe('> <Q>\n3\n1 c\n2 a\n3 b\n');
-    expect(renumberPerAtomFields('> <Q>\n0.1 0.2 0.3\n', 3, [2, 0, 1])).toBe('> <Q>\n0.3 0.1 0.2\n');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
+    const hydrogen = [...drawings[0].doc.atoms.values()].find((a) => a.z === 1) ?? [...drawings[0].doc.atoms.values()][0];
+    drawings[0].doc.begin('Delete'); drawings[0].doc.removeAtom(hydrogen.id); drawings[0].doc.commit();
+    const w = sdFile(drawings);
+    expect(w.notes.join(' ')).toMatch(/numbered by atom may no longer match/);
+    expect((w.data as string).split('M  END\n')[1]).toBe(FIELD_SETS['dense, numbered'] + '\n$$$$\n');
   });
 });

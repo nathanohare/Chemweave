@@ -51,65 +51,9 @@ export interface FlattenEngine {
   flatten3D(molblock: string, keepHs?: boolean): Promise<string | null>;
 }
 
-/** A data field of a value for each atom: where its value lines are in the fields' lines, and how they are listed. */
-interface AtomList { from: number; count: boolean; form: 'rows' | 'numbers'; indexed: boolean }
-
-/**
- * The data fields (the text after M  END) that hold a value for each atom, which the atom
- * numbering must then keep: a field whose value has one line per atom, or a count line followed by
- * one line per atom (the way PubChem lists MMFF94 partial charges), or one line of as many numbers
- * as there are atoms. A line may start with its atom's number (1, 2, 3...). Any other field is not
- * one (a field of some other number of lines).
- */
-function atomLists(lines: string[], atomCount: number): AtomList[] {
-  const out: AtomList[] = [];
-  if (atomCount < 2) return out;
-  // (read line by line: a field is its "> <NAME>" line and the lines after it up to a blank one)
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].startsWith('>') || !lines[i].includes('<')) continue;
-    let end = i + 1;
-    while (end < lines.length && lines[end].trim()) end++;
-    const n = end - i - 1;
-    const first = i + 1;
-    const count = n === atomCount + 1 && lines[first].trim() === String(atomCount);
-    if (n === atomCount || count) {
-      const rows = lines.slice(first + (count ? 1 : 0), end);
-      out.push({ from: first, count, form: 'rows', indexed: rows.every((r, k) => /^\S+\s+\S/.test(r.trim()) && r.trim().split(/\s+/)[0] === String(k + 1)) });
-    } else if (n === 1) {
-      const t = lines[first].trim().split(/\s+/);
-      if (t.length === atomCount && t.every((x) => Number.isFinite(Number(x)))) out.push({ from: first, count: false, form: 'numbers', indexed: false });
-    }
-    i = end;
-  }
-  return out;
-}
-
-const fieldLines = (fields: string) => fields.replace(/\r\n?/g, '\n').split('\n');
-
-/** Whether an SD record's data fields hold a value for each atom (see atomLists). */
-export function hasPerAtomFields(fields: string, atomCount: number): boolean {
-  return atomLists(fieldLines(fields), atomCount).length > 0;
-}
-
-/**
- * The data fields with each per-atom list put in the order of a molfile written afresh:
- * `order[k]` is the 0-based number, in the molfile the fields came with, of the atom now at place k
- * (a line that starts with its atom's number gets the new one). Fields that are not per-atom lists stay as they are.
- */
-export function renumberPerAtomFields(fields: string, atomCount: number, order: number[]): string {
-  if (order.length !== atomCount) return fields;
-  const lines = fieldLines(fields);
-  for (const l of atomLists(lines, atomCount)) {
-    if (l.form === 'numbers') {
-      const t = lines[l.from].trim().split(/\s+/);
-      lines[l.from] = order.map((o) => t[o]).join(' ');
-      continue;
-    }
-    const at = l.from + (l.count ? 1 : 0);
-    const rows = lines.slice(at, at + atomCount);
-    order.forEach((o, k) => { lines[at + k] = l.indexed ? rows[o].trim().replace(/^\S+/, String(k + 1)) : rows[o]; });
-  }
-  return lines.join('\n');
+/** Whether an SD record's text after M  END holds any data field ("> <NAME>" and its value). */
+export function hasDataFields(fields: string): boolean {
+  return fields.split(/\r?\n/).some((l) => l.startsWith('>') && l.includes('<'));
 }
 
 /** The atom count of a molfile (its counts line), or 0. */
@@ -129,7 +73,7 @@ export interface Flattened { molblock: string; flattened: boolean; failed: boole
  * A 3-D molfile laid out flat with its stereochemistry kept. A flat molfile is returned as it is;
  * so is one with parts the engine would not keep (S-groups, R groups, attachment points, atom
  * lists), and one the engine can't read (`failed`). With `keepHs` the hydrogen atoms stay, so the
- * atoms keep their numbers (for data fields that give a value to each atom).
+ * atoms keep their numbers (for an SD record's data fields that are numbered by atom).
  */
 export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs = false): Promise<Flattened> {
   if (!is3D(molblock)) return { molblock, flattened: false, failed: false };

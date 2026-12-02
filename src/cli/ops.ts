@@ -19,7 +19,7 @@ import { cxSmiles } from '../chem/reaction-io';
 import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
-import { flatten3D as flatten3DWith, hasPerAtomFields, molfileAtomCount, renumberPerAtomFields } from '../io/molfile-3d';
+import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
@@ -33,8 +33,13 @@ export interface Drawing {
   record?: boolean;
   /** An SD record's data fields ("> <CAS>" and their values), written back into SD files as read. */
   fields?: string;
-  /** With `fields` that hold a value for each atom: the drawing's atom ids in the order of the record's atoms, so the values can follow their atoms when the molfile is written afresh. */
-  fieldAtoms?: number[];
+  /**
+   * With `fields`: the record's atoms exactly as the record numbers them (its hydrogen atoms kept),
+   * for writing an SD file, so any data field that is numbered by atom still points at the right
+   * atoms. `readIds` and `bonds` are what the drawing `doc` held when read: the record is written
+   * this way only while `doc` still holds just that. Other outputs draw `doc`, as before.
+   */
+  numbered?: { doc: Doc; readIds: number[]; bonds: number };
   /** Its place among the records of its file, counting from 0, whether or not the records before it could be read. */
   index?: number;
   /** Several structures drawn together (drawingOfMany): each one's own record, for the formats that keep one record each (SD, SMILES). */
@@ -96,7 +101,7 @@ function sceneDoc(format: ChemFormat, text: string): Doc | null {
 const leftOutOf = new WeakMap<Doc, number>();
 
 /** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts), through this engine. */
-// (keepHs: a record with a data field of a value for each atom keeps its hydrogen atoms, so the atoms keep their numbers)
+// (keepHs: an SD record with data fields is read once more with its hydrogen atoms, so its atom numbers hold)
 const flatten3D = async (molblock: string, keepHs = false): Promise<string> => (await flatten3DWith(molblock, { flatten3D: flattenMol }, keepHs)).molblock;
 
 /** The smallest and largest of numbers (a loop, so a very large drawing can't overflow the stack). */
@@ -239,10 +244,17 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
     for (const [i, r] of records.entries()) {
       if (!inPage(i)) continue;
       let d: Doc | null = null;
-      try { d = r.molblock ? sceneDoc('mol', await flatten3D(r.molblock, hasPerAtomFields(r.fields, molfileAtomCount(r.molblock)))) : null; } catch { d = null; }
-      // (a data field with a value for each atom: the atoms' order is kept while the drawing is read, so each value can follow its atom when it is written)
-      const perAtom = !!d && !!r.fields && hasPerAtomFields(r.fields, molfileAtomCount(r.molblock)) && d.atoms.size === molfileAtomCount(r.molblock);
-      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(perAtom ? { fieldAtoms: [...d.atoms.keys()] } : {}) });
+      try { d = r.molblock ? sceneDoc('mol', await flatten3D(r.molblock)) : null; } catch { d = null; }
+      // (data fields can be numbered by atom: for an SD file the record's own atoms are read once more,
+      // with the hydrogens a 3-D record would lose, so that numbering holds; the drawing itself is as before)
+      let numbered: Drawing['numbered'];
+      if (d && r.fields && hasDataFields(r.fields)) {
+        const count = molfileAtomCount(r.molblock);
+        let again: Doc | null = d;
+        if (is3D(r.molblock)) { try { again = sceneDoc('mol', await flatten3D(r.molblock, true)); } catch { again = null; } }
+        if (again && again.atoms.size === count && d.atoms.size > 0) numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size };
+      }
+      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
   } else if (ext === 'smi' || ext === 'smiles') {
@@ -318,19 +330,6 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
   return { data: lines.join('\n') + (lines.length ? '\n' : ''), notes };
 }
 
-/** A record's data fields for the molfile written for it: a list of a value for each atom follows its atoms to their new places (hydrogen atoms are written last). */
-function fieldsFor(d: Drawing, map: number[] | undefined, notes: string[]): string {
-  const fields = d.fields!;
-  if (!d.fieldAtoms) return fields;
-  const was = new Map(d.fieldAtoms.map((id, i) => [id, i]));
-  const order = map?.map((id) => was.get(id));
-  if (!order || order.length !== d.fieldAtoms.length || order.some((o) => o === undefined)) {
-    notes.push(`${d.name}: the data fields that hold a value for each atom could not follow the atoms to the new file's order`);
-    return fields;
-  }
-  return renumberPerAtomFields(fields, order.length, order as number[]);
-}
-
 /**
  * Drawings as one SD file: a record each (a record read from a structure file keeps its name and
  * data fields), and one record per structure of other drawings, each named for its drawing.
@@ -340,7 +339,17 @@ export function sdFile(drawings: Drawing[]): Written {
   const notes: string[] = [];
   for (const d of drawings) {
     if (!d.doc.atoms.size) { notes.push(`${d.name}: no structure to write`); continue; }
-    const w = d.record || d.doc.fragments().length === 1 ? writeMolFile(d.doc, d.name) : writeSdfFile(d.doc);
+    // a record with data fields keeps its atom numbering (its atoms as read, in the record's order), where it still can
+    let keep: Doc | null = null;
+    if (d.record && d.fields && hasDataFields(d.fields)) {
+      const n = d.numbered;
+      const same = !!n && d.doc.bonds.size === n.bonds && d.doc.atoms.size === n.readIds.length && n.readIds.every((id) => d.doc.atoms.has(id));
+      const w0 = same ? writeMolFile(n!.doc, d.name, { keepOrder: true }) : null;
+      const ids = same ? [...n!.doc.atoms.keys()] : [];
+      if (w0?.map && w0.map.length === ids.length && w0.map.every((id, k) => id === ids[k])) keep = n!.doc;
+      else notes.push(`${d.name}: the atoms of this record could not be kept in the record's own order, so data fields numbered by atom may no longer match its atoms`);
+    }
+    const w = keep ? writeMolFile(keep, d.name, { keepOrder: true }) : d.record || d.doc.fragments().length === 1 ? writeMolFile(d.doc, d.name) : writeSdfFile(d.doc);
     notes.push(...unknownNote(w.unknown), ...(w.notes ?? []));
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {
@@ -348,7 +357,7 @@ export function sdFile(drawings: Drawing[]): Written {
       const name = sdTitle(partName(d, i, recs.length));
       // (a function, so a $ in the name is not a pattern for replace)
       const named = r.replace(/^[^\n]*/, () => name);
-      text += named + (d.fields ? fieldsFor(d, recs.length === 1 ? w.map : undefined, notes) + '\n\n' : '') + '$$$$\n';
+      text += named + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
     });
   }
   return { data: text, notes };

@@ -629,6 +629,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
   const contracted = new Set<string>();
   const groupOf = new Map<number, string>();
   const hTotal = new Map<number, number>();
+  const singletMark = new Set<number>();
   let placeless = 0;
   const vals = new Map<number, number>();
   const addAtoms = (owner: Element) => {
@@ -661,8 +662,8 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
         if (chg) a.charge = chg;
         if (iso > 0) a.iso = iso;
         if (map > 0) a.map = map;
-        // (CML's spinMultiplicity 1 is every ordinary atom's, not a singlet: only 2 and 3 are read from
-        // it, as the Chem4Word reader does; Marvin's radical="divalent1" is a singlet)
+        // (CML's spinMultiplicity 1 is every ordinary atom's, not a singlet by itself: see singletMark
+        // below; Marvin's radical="divalent1" is a singlet)
         const rad = r.radical ?? (r.spinMultiplicity === '1' ? undefined : r.spinMultiplicity);
         if (rad) a.rad = rad === 'monovalent' || rad === '2' ? 2 : rad === 'divalent1' || rad === 'divalent' || rad === '1' ? 1 : rad === 'divalent3' || rad === '3' ? 3 : undefined;
         if (!a.rad) delete a.rad;
@@ -673,6 +674,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
         // CML's hydrogenCount: every hydrogen on the atom, drawn ones included (taken off below)
         const hc = parseInt(r.hydrogenCount ?? '', 10);
         if (hc >= 0) hTotal.set(atoms.length, hc);
+        if (!r.radical && r.spinMultiplicity?.trim() === '1') singletMark.add(atoms.length);
         // Marvin's mrvValence: the atom's whole valence, as a molfile's (ChemAxon, Marvin Documents format)
         const mv = parseInt(r.mrvValence ?? '', 10);
         if (mv >= 0) vals.set(atoms.length, mv);
@@ -727,6 +729,11 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
   for (const [i, n] of hTotal) {
     const drawn = bonds.filter((b) => (b.a === i && atoms[b.b].sym === 'H') || (b.b === i && atoms[b.a].sym === 'H')).length;
     atoms[i].hCount = Math.max(0, n - drawn);
+  }
+  // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2)
+  for (const i of singletMark) {
+    const a = atoms[i];
+    if (a && a.sym === 'C' && !a.charge && !a.rad && hTotal.has(i) && Math.abs(bondSum(bonds, i) + (a.hCount ?? 0) - 2) < 1e-6) a.rad = 1;
   }
   hFromValence(atoms, bonds, new Map([...vals].filter(([i]) => !hTotal.has(i))));
   const mol: FMol = { atoms, bonds, ...(m.getAttribute('title') ? { name: m.getAttribute('title')! } : {}), ...(placeless ? { leftOut: placeless } : {}) };
@@ -1563,7 +1570,7 @@ function molblockOf(mols: FMol[], name = '', v3000 = false): { text: string; bec
 const v3000Note = (because: string | null | undefined) => (because ? [`written as V3000, since V2000 can't hold ${because}`] : []);
 
 /** How molfiles, SD and RXN files are written: V2000 (the most widely read) unless asked for V3000 or too big for it. */
-export interface CtabOptions { v3000?: boolean }
+export interface CtabOptions { v3000?: boolean; /** Atoms written in the drawing's own order (see MolfileOptions.keepOrder). */ keepOrder?: boolean }
 
 /**
  * What a chemistry file writer gives: the text, labels kept as text rather than read as chemistry,
@@ -1582,7 +1589,7 @@ export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions
   const species = o.species ?? (ids.length === doc.atoms.size ? placeSpecies(doc, doc.captions.values(), plainMeasure(doc)) : []);
   // V2000 can't count past 999 atoms or bonds
   const v3000 = o.v3000 || ids.length > 999 || doc.bonds.size > 999;
-  return toMolfile(doc, ids, name, { species, v3000, maps: true, files: true });
+  return toMolfile(doc, ids, name, { species, v3000, maps: true, files: true, ...(o.keepOrder ? { keepOrder: true } : {}) });
 }
 
 /** A drawing as a molfile: all its structures (and text read as chemistry) in one. */
