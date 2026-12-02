@@ -9,8 +9,10 @@ import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
 import { Range, rangeName, colName } from '../sheet/refs';
 import { readTyped } from '../sheet/values';
+import { formatValue } from '../sheet/numfmt';
+import { valueInput } from '../sheet/workbook';
 import {
-  Validation, ValidationKind, ValidationOp, AlertStyle, KIND_NAMES, OP_NAMES, newValidation, listItems, describeValidation,
+  Validation, ValidationKind, ValidationOp, AlertStyle, KIND_NAMES, OP_NAMES, newValidation, listItems, listSourceCells, describeValidation,
   limitNumber, twoLimits,
 } from '../sheet/validation';
 import { subtract, parseRanges, rangesText } from './sheet-format-ui';
@@ -45,8 +47,21 @@ function check(label: string, on: boolean): { row: HTMLLabelElement; box: HTMLIn
   return { row: r, box };
 }
 
-/** A list item as typed into a cell (an item starting with = stays text, not a formula). */
-const asInput = (t: string): string => (readTyped(t).formula ? `'${t}` : t);
+/**
+ * A list item as typed into a cell: its own text, unless reading it as typing would change it. An item
+ * starting with = stays text, not a formula, and so does anything whose reading shows as something else
+ * (00123, 1E5, 1.50, 001,234, a code of more than 15 digits, TRUE, and 3/4 or 1-2, which would be dates).
+ * Numbers that show as typed (12, 0.5, 5%) and dates with a year (2024-01-02) are read.
+ */
+export const asInput = (t: string): string => {
+  const typed = readTyped(t);
+  if (typed.formula || typeof typed.value === 'boolean') return `'${t}`;
+  if (typeof typed.value !== 'number') return t;
+  const trimmed = t.trim();
+  const dated = !!typed.format && /[dmyh]/i.test(typed.format.replace(/"[^"]*"|\[[^\]]*\]/g, ''));
+  if (dated) return /\d{4}/.test(trimmed) ? t : `'${t}`;
+  return formatValue(typed.value, typed.format).text === trimmed ? t : `'${t}`;
+};
 
 export class SheetValidation {
   constructor(private host: ValidationUiHost) {}
@@ -69,8 +84,12 @@ export class SheetValidation {
       return;
     }
     const now = s.shownText(r, c);
+    // (from a block of cells, the cell's own value; from a typed list, the item's text read as typing)
+    const cells = fromRule ? listSourceCells(rule!, s, wb.validationHost(s)) : new Map<string, { sheet: Sheet; row: number; col: number }>();
     const m = popupMenu(at.x, at.y, items.map((t) => [t, () => {
-      this.host.edit('Pick From Drop-down List', (sh) => sh.setInput(r, c, asInput(t)));
+      const src = cells.get(t);
+      const input = src ? valueInput(src.sheet.value(src.row, src.col)) : asInput(t);
+      this.host.edit('Pick From Drop-down List', (sh) => sh.setTyped(r, c, input));
       this.host.view.focus();
     }] as [string, () => void]));
     m.classList.add('sh-drop');
@@ -303,7 +322,8 @@ export class SheetValidation {
       if (k === 'list' && !v1.value.split(',').some((x) => x.trim())) return fail('Give the list: items separated by commas, or a reference like =$H$2:$H$20.');
       if (k === 'list' && !v1.value.trim().startsWith('=') && v1.value.length > 255) return fail('Excel takes a typed list of up to 255 characters: put longer lists in cells and give their reference.');
       if (k === 'custom' && !v1.value.trim()) return fail('Give a formula that is TRUE for the values to allow.');
-      if (k === 'custom' || v1.value.trim().startsWith('=') || v2.value.trim().startsWith('=')) {
+      // ("Any value" keeps no limits: a formula left in its hidden boxes is not checked)
+      if (k !== 'any' && (k === 'custom' || v1.value.trim().startsWith('=') || v2.value.trim().startsWith('='))) {
         for (const t of [v1.value, two ? v2.value : '']) {
           const f = t.trim();
           if (!f || (!f.startsWith('=') && k !== 'custom')) continue;
@@ -328,7 +348,7 @@ export class SheetValidation {
       };
       // "any value" with no message is no rule at all
       const keep = k !== 'any' || !!next.prompt || !!next.promptTitle;
-      this.apply(ranges, keep ? next : null, rule ? 'Change data validation' : 'Data validation');
+      this.apply(ranges, keep ? next : null, rule ? 'Change data validation' : 'Data validation', rule?.id);
       finish();
     });
     document.body.append(d);
@@ -336,10 +356,15 @@ export class SheetValidation {
     kind.focus();
   }
 
-  /** Put a rule on some cells (null: take the rules off them), taking those cells out of other rules. */
-  private apply(ranges: Range[], rule: Omit<Validation, 'id' | 'ranges'> | null, label: string): void {
+  /**
+   * Put a rule on some cells (null: take the rules off them), taking those cells out of other
+   * rules. `replaces`: the rule being changed, which goes from all its old cells (its "Applies to"
+   * may now name fewer).
+   */
+  private apply(ranges: Range[], rule: Omit<Validation, 'id' | 'ranges'> | null, label: string, replaces?: number): void {
     this.host.edit(label, (s) => {
       const list = s.validations
+        .filter((x) => replaces === undefined || x.id !== replaces)
         .map((x) => ({ ...x, ranges: ranges.reduce((acc, cut) => acc.flatMap((rr) => subtract(rr, cut)), x.ranges) }))
         .filter((x) => x.ranges.length);
       if (rule) list.push(newValidation(ranges, rule));

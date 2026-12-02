@@ -119,7 +119,22 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
   // pasted paragraphs replace the style of the one pasted into when they start it
-  if (insertedParas?.[0] && breaks > 0 && start === paraRange(text, a).start) mid[0] = cleanPara(insertedParas[0]);
+  // (but what carry() leaves with the first part of a split paragraph is where the paragraph is,
+  // not how it looks: a section break, a page or column break before it, starting below the
+  // figures beside it, its bookmarks, index entries and marked citations; they stay, so pasting at
+  // a section's first paragraph keeps the section, and the pasted paragraph's own are added)
+  if (insertedParas?.[0] && breaks > 0 && start === paraRange(text, a).start) {
+    const got = insertedParas[0];
+    const keep: Partial<ParaStyle> = {};
+    if (base.section) keep.section = base.section;
+    if (base.pageBreak) keep.pageBreak = base.pageBreak;
+    if (base.colBreak) keep.colBreak = base.colBreak;
+    if (base.clear) keep.clear = base.clear;
+    if (base.marks || got.marks) keep.marks = [...(base.marks ?? []), ...(got.marks ?? [])];
+    if (base.xe || got.xe) keep.xe = [...(base.xe ?? []), ...(got.xe ?? [])];
+    if (base.ta || got.ta) keep.ta = [...(base.ta ?? []), ...(got.ta ?? [])];
+    mid[0] = cleanPara({ ...got, ...keep });
+  }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }
 
@@ -265,10 +280,30 @@ export function autoNumLabel(type: string, n: number): string | null {
  * Restart Numbering), and the items after count on.
  */
 export function listInfo(paras: ParaStyle[]): ListInfo[] {
-  const counts: number[] = [];
-  const kinds: (string | undefined)[] = [];
-  const ats: (number | undefined)[] = [];
-  return paras.map((p) => {
+  const c = new ListCounter();
+  return paras.map((p) => c.step(p));
+}
+
+/**
+ * listInfo one paragraph at a time: `step` gives the next paragraph's marker and number, and
+ * `clone` a counter to try a paragraph on without moving this one on (linear where calling
+ * listInfo again for each paragraph would be quadratic).
+ */
+export class ListCounter {
+  private counts: number[] = [];
+  private kinds: (string | undefined)[] = [];
+  private ats: (number | undefined)[] = [];
+
+  clone(): ListCounter {
+    const c = new ListCounter();
+    c.counts = this.counts.slice();
+    c.kinds = this.kinds.slice();
+    c.ats = this.ats.slice();
+    return c;
+  }
+
+  step(p: ParaStyle): ListInfo {
+    const { counts, kinds, ats } = this;
     if (!p.list) { counts.length = 0; kinds.length = 0; ats.length = 0; return { marker: null, start: false }; }
     const level = Math.max(0, Math.min(8, p.level ?? 0));
     if (p.cont) return { marker: null, start: false };
@@ -284,7 +319,7 @@ export function listInfo(paras: ParaStyle[]): ListInfo[] {
     if (p.list === 'bullet') return { marker: p.bullet || BULLETS[level % BULLETS.length], start: false };
     const own = p.numType ? autoNumLabel(p.numType, counts[level]) : null;
     return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (p.startAt && p.startAt > 1 ? p.startAt : 1), n: counts[level] };
-  });
+  }
 }
 
 /** The bullet or number shown in front of each paragraph (null for none). */

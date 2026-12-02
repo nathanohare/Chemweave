@@ -7,10 +7,10 @@ import { openReview, pixelsPng, type FoundPicture } from './import-review';
 import { pickDrawings, type PagePreview } from './import-pick';
 import { canReadHere, cancelPack, downloadPack, localReader, packReady, readWithAi, PACK_MB, type ReadResult } from '../recognise/reader';
 import { checkRead, type Checked, type Engine } from '../recognise/check';
-import { cleanPhoto, shrinkTo, type Pixels } from '../recognise/picture';
+import { cleanPhoto, shownPart, shrinkTo, type PictureCrop, type Pixels } from '../recognise/picture';
 import { findDrawings, isProse, type Box } from '../recognise/find';
 import { aiName, aiReady, type AiPrefs } from '../ai/link';
-import { imageSize } from '../render/images';
+import { fromDataUrl, imageSize } from '../render/images';
 import type { DocStyle } from '../style';
 
 export interface ImportHost {
@@ -183,14 +183,34 @@ export async function importPdfDrawings(host: ImportHost, found: FoundPicture[],
   await review(host, how, picked.chosen, o);
 }
 
+/** A picture to read: a file's or the clipboard's, or a picture in the drawing with its crop. */
+export interface PictureFile { name: string; bytes: Uint8Array; mime: string; crop?: PictureCrop }
+
+/** The pictures selected in the drawing, each with the crop it is shown with. */
+export function selectedPictures(shapes: { src?: string; crop?: PictureCrop }[]): PictureFile[] {
+  const pics = shapes.filter((s): s is { src: string; crop?: PictureCrop } => !!s.src);
+  return pics.map((s, i) => ({ name: pics.length > 1 ? `Picture ${i + 1}` : 'Selected picture', ...fromDataUrl(s.src), ...(s.crop ? { crop: { ...s.crop } } : {}) }));
+}
+
+/**
+ * A picture's pixels as it is shown: only the part its crop leaves, so nothing hidden by the crop
+ * is read or sent to an AI model. Null when it can't be read as a picture, 'too large' when the
+ * part shown is too large to make.
+ */
+export async function picturePixels(p: PictureFile, decode: (bytes: Uint8Array, mime: string) => Promise<Pixels | null> = decodePicture): Promise<Pixels | 'too large' | null> {
+  const px = await decode(p.bytes, p.mime);
+  return px && (shownPart(px, p.crop) ?? 'too large');
+}
+
 /** File > Import > Import Structures from Picture (or Paste Picture as Structure): the pictures read, and the review screen. */
-export async function importPictureFiles(host: ImportHost, pics: { name: string; bytes: Uint8Array; mime: string }[]): Promise<void> {
+export async function importPictureFiles(host: ImportHost, pics: PictureFile[]): Promise<void> {
   if (!pics.length) return;
   const found: FoundPicture[] = [];
   host.flash(pics.length === 1 ? 'Reading the picture…' : 'Reading the pictures…');
   for (const p of pics) {
-    const px = await decodePicture(p.bytes, p.mime);
-    if (px) found.push({ where: p.name, pixels: px });
+    const px = await picturePixels(p);
+    if (px === 'too large') host.flash(`${p.name} is too large to read as it is cropped; crop it closer to the drawing.`);
+    else if (px) found.push({ where: p.name, pixels: px });
     else host.flash(`${p.name} can't be read as a picture.`);
   }
   // none could be read: the message naming the file stays

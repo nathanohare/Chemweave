@@ -10,8 +10,25 @@ import workerUrl from 'tesseract.js/dist/worker.min.js?url';
 import coreUrl from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url';
 import engUrl from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url';
 
+/**
+ * The folder Tesseract is told to fetch eng.traineddata.gz from: the model's own address without
+ * its file name. Tesseract adds that name itself, so the build keeps it plain (vite.config.ts
+ * PLAIN_ASSETS); null when the address doesn't end in it.
+ */
+export function modelFolder(url: string): string | null {
+  const m = /^(.*)\/eng\.traineddata\.gz(\?.*)?$/.exec(url);
+  return m ? m[1] : null;
+}
+
 type Worker = Awaited<ReturnType<typeof import('tesseract.js')['createWorker']>>;
 let worker: Promise<Worker> | null = null;
+
+function langPath(url: string): string {
+  const folder = modelFolder(url);
+  // (a model saved under another name could only be fetched by the wrong one: say so, rather than a failed download)
+  if (folder === null) throw new Error('The text reader\'s model is missing from this copy of the app.');
+  return folder;
+}
 
 function start(): Promise<Worker> {
   worker ??= (async () => {
@@ -20,7 +37,7 @@ function start(): Promise<Worker> {
     // (the app's own files: no worker made from a blob, nothing fetched from elsewhere; the
     // model's folder, as Tesseract asks for it, is where the app keeps eng.traineddata.gz)
     const w = await createWorker('eng', OEM.LSTM_ONLY, {
-      workerPath: abs(workerUrl), corePath: abs(coreUrl), langPath: abs(engUrl).replace(/\/eng\.traineddata\.gz(\?.*)?$/, ''),
+      workerPath: abs(workerUrl), corePath: abs(coreUrl), langPath: langPath(abs(engUrl)),
       workerBlobURL: false, cacheMethod: 'none', gzip: true,
     });
     await w.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE, preserve_interword_spaces: '1' });

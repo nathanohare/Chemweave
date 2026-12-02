@@ -3,7 +3,7 @@
 // that aren't read here, and the picture is ChemDraw's own, so a drawing of it here could only
 // come close.
 
-import { Doc, type Arrow, type Atom, type Caption, type Shape } from '../model';
+import { Doc, enhancedGroupsFor, type Arrow, type Atom, type Caption, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { extractDrawing } from './clipboard';
 import { bytesHash } from './ooxml';
@@ -50,7 +50,7 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec, renumber 
   const ids = new Map<number, number>(), bonds = new Map<number, number>();
   // (multicentre points after the atoms they stand for)
   const atoms = [...src.atoms.values()];
-  const groups = renumber ? enhancedGroupsFor(doc, atoms) : (_t: 'and' | 'or', g: number) => g;
+  const groups = renumber ? enhancedGroupsFor(doc, atoms.map((a) => a.enhStereo)) : (_t: 'and' | 'or', g: number) => g;
   for (const a of [...atoms.filter((x) => !x.multi), ...atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
     if (rest.multi) rest.multi = rest.multi.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);
@@ -113,31 +113,24 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec, renumber 
   return all;
 }
 
+/** An atom's AND or OR group (type and number as a number), or null for none, abs or a type we don't know. */
+function stereoGroupOf(a: Atom): { type: 'and' | 'or'; group: number } | null {
+  const e = a.enhStereo;
+  return e && (e.type === 'and' || e.type === 'or') ? { type: e.type, group: Number(e.group ?? 1) } : null;
+}
+
 /**
- * The enhanced stereo group numbers a drawing's atoms take when merged into `doc`: their own, but
- * a number `doc` already has for an AND or OR group goes to the next one free, so a group of the
- * drawing merged in never joins a group already there: centres with the same AND or OR number are
- * one group, whatever structure they are in (CTfile Formats, BIOVIA 2020, the V3000 collection
- * block's MDLV30/STERACn and MDLV30/STERELn), and two structures' &1 are two mixtures, not one.
+ * The AND and OR group labels (`&1`, `or2`) that drawing `src` (or these atoms) uses and `doc`
+ * already uses too, AND groups first, each in number order: put in as they are, the two would be
+ * one group (insertDrawing and addMolfile give them free numbers unless told to keep them).
  */
-function enhancedGroupsFor(doc: Doc, atoms: Atom[]): (type: 'and' | 'or', group: number) => number {
-  const used = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of doc.atoms.values()) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
-  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
-  if (!used.and.size && !used.or.size) return (_t, g) => g;
-  // (the drawing's own numbers are taken too, so two of its groups never become one)
-  const taken = { and: new Set(used.and), or: new Set(used.or) };
-  for (const a of atoms) if (a.enhStereo && a.enhStereo.type !== 'abs') taken[a.enhStereo.type].add(a.enhStereo.group ?? 1);
-  return (type, group) => {
-    const m = map[type];
-    if (!m.has(group)) {
-      let n = group;
-      if (used[type].has(group)) for (n = 1; taken[type].has(n); n++);
-      taken[type].add(n);
-      m.set(group, n);
-    }
-    return m.get(group)!;
-  };
+export function sharedStereoGroups(doc: Doc, src: Doc | Iterable<Atom>): string[] {
+  const key = (g: { type: 'and' | 'or'; group: number }) => `${g.type}:${g.group}`;
+  const used = new Set<string>();
+  for (const a of doc.atoms.values()) { const g = stereoGroupOf(a); if (g) used.add(key(g)); }
+  const out = new Map<string, { type: 'and' | 'or'; group: number }>();
+  for (const a of src instanceof Doc ? src.atoms.values() : src) { const g = stereoGroupOf(a); if (g && used.has(key(g))) out.set(key(g), g); }
+  return [...out.values()].sort((x, y) => (x.type === y.type ? x.group - y.group : x.type === 'and' ? -1 : 1)).map((g) => `${g.type === 'and' ? '&' : 'or'}${g.group}`);
 }
 
 /** What each thing of a drawing merged into another became there, by kind (old id → new id). */

@@ -16,8 +16,8 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { isMetal, isMetalLabel, lowestValence } from './chem/elements';
-import { NICKNAMES } from './chem/labels';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
+import { labelGraph, NICKNAMES } from './chem/labels';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
 
@@ -261,7 +261,25 @@ export interface ElectronCountSettings {
 export function isMetalAtom(a: Atom | undefined): boolean {
   if (!a || a.multi || a.attach) return false;
   // (abbreviations that start like a metal are groups: MOM, Allyl, Ind)
-  return a.label ? !NICKNAMES[a.label] && isMetalLabel(a.label) : isMetal(a.z);
+  return a.label ? !NICKNAMES[a.label] && metalLabel(a.label) : isMetal(a.z);
+}
+
+/**
+ * Does a label stand for a metal? A label read as a group is one when the atom it is bonded by is
+ * a metal (PdCl2, SnBu3, Ti(OiPr)3), or when the metal written first is in it (L2PdCl2, Cs2CO3,
+ * LiNMe2); not when its text only starts like one: PtBu2 is a P with two tert-butyls, NiPr2 an N
+ * with two isopropyls, MOMO a MOM ether's O. A label that can't be read so, or stands for any atom
+ * (M, MLn, [M], LnPd's L), goes by its first element written (isMetalLabel).
+ */
+function metalLabel(label: string): boolean {
+  // a symbol that also names a group (Am, Pm, Bk, No) is the group; NiPr2 and PtBu2 are N and P
+  if (GROUP_LIKE.has(label.trim()) || startsAsGroup(label)) return false;
+  const g = labelGraph(label, 1), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.z <= 0) return isMetalLabel(label);
+  if (isMetal(head.z)) return true;
+  // the metal written first, read into the group though bonded by another atom: L2PdCl2, Cs2CO3, LiNMe2
+  const lead = leadingMetal(label);
+  return lead !== null && g.atoms.some((a) => a.z === lead);
 }
 
 /** A multicentre point standing for several atoms at once (see Atom.multi), rather than an atom. */
@@ -273,6 +291,33 @@ export interface EnhancedStereo {
   type: 'abs' | 'and' | 'or';
   /** Group number for 'and' and 'or' (1, 2…). */
   group?: number;
+}
+
+/**
+ * The enhanced stereo group numbers a drawing's atoms (their `incoming` groups) take when merged or pasted into `doc`: their own, but
+ * a number `doc` already has for an AND or OR group goes to the next one free, so a group of the
+ * drawing merged in never joins a group already there: centres with the same AND or OR number are
+ * one group, whatever structure they are in (CTfile Formats, BIOVIA 2020, the V3000 collection
+ * block's MDLV30/STERACn and MDLV30/STERELn), and two structures' &1 are two mixtures, not one.
+ */
+export function enhancedGroupsFor(doc: Doc, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
+  const used = { and: new Set<number>(), or: new Set<number>() };
+  for (const a of doc.atoms.values()) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
+  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
+  if (!used.and.size && !used.or.size) return (_t, g) => g;
+  // (the drawing's own numbers are taken too, so two of its groups never become one)
+  const taken = { and: new Set(used.and), or: new Set(used.or) };
+  for (const e of incoming) if (e && e.type !== 'abs') taken[e.type].add(e.group ?? 1);
+  return (type, group) => {
+    const m = map[type];
+    if (!m.has(group)) {
+      let n = group;
+      if (used[type].has(group)) for (n = 1; taken[type].has(n); n++);
+      taken[type].add(n);
+      m.set(group, n);
+    }
+    return m.get(group)!;
+  };
 }
 
 /** An enhanced stereo label as drawn: abs, &1, or1. */
@@ -2725,25 +2770,59 @@ export class Doc {
 
   /**
    * Bond orders plus any radical electrons: what an atom's hydrogens are worked out from. Bonds
-   * to metals count only as far as the atom's lowest valence has room for them, as the rest are
-   * its lone pairs given to the metal: PPh₃ on a metal stays P (not PH), a chloride bridging two
-   * metals stays Cl, and a methyl on one is still CH₃.
+   * to metals count only as far as the atom's next normal valence has room for them, as the rest
+   * are its lone pairs given to the metal: PPh₃ on a metal stays P (not PH), a chloride bridging
+   * two metals stays Cl, a methyl on one is still CH₃, and a phosphonate's P(=O)(OEt)₂ or a
+   * sulfonyl's SO₂R on one gains no H (its bond to the metal makes up P(V) or S(VI)).
    */
   valenceSum(atomId: number): number {
     const a = this.atoms.get(atomId);
     const rad = a ? radicalElectrons(a) : 0;
-    let own = 0, toMetal = 0;
+    let own = 0, toMetal = 0, aromatic = 0;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
       if (outsideValence(b)) continue;
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += b.order;
-      else own += b.order;
+      else { own += b.order; if (b.order === 1.5) aromatic++; }
     }
+    // an uncharged O, S, Se or Te between two aromatic bonds gives the ring a lone pair, so its
+    // aromatic bonds count as single bonds (thiophene's S, not SH); a charged one (a thiopyrylium
+    // S⁺) is one of the ring's double bonds, as for carbon. One with a single 1.5 bond is a
+    // delocalized carboxylate or nitro O, not in a ring: that bond counts in full (no OH).
+    if (a && aromatic === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
-      const low = lowestValence(a.z, a.charge);
-      if (low !== undefined) toMetal = Math.min(toMetal, Math.max(0, low - Math.ceil(own - 1e-6) - rad));
+      const room = metalBondRoom(a.z, own, a.charge, rad);
+      if (room !== undefined) toMetal = Math.min(toMetal, room);
+      // an anion next to a saturated onium (the C⁻ of a phosphonium ylide, Pd–CH₂⁻–P⁺Me₃, or the N⁻ of
+      // an iminophosphorane) gives the metal its lone pair: an L donor like PR₃ (Miessler, Fischer and
+      // Tarr, Inorganic Chemistry, 5th ed., section 13.3.1, Table 13.1), so the bond takes none of its
+      // valence and it keeps its hydrogens (CH₂, not CH). An onium with a multiple bond (the N⁺ of an
+      // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
+      if (a.charge < 0 && givesPairToMetal(a.z, a.charge, this.metalOrders(atomId), this.nextToOnium(atomId))) toMetal = 0;
     }
     return own + toMetal + rad;
+  }
+
+  /** An atom's bonds that count (not dative, ionic or partial): to whom, their order, and whether to a metal. */
+  private countedBonds(atomId: number): { other: number; order: number; metal: boolean }[] {
+    return (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => {
+      const other = b.a1 === atomId ? b.a2 : b.a1;
+      return { other, order: b.order, metal: isMetalAtom(this.atoms.get(other)) };
+    });
+  }
+
+  private metalOrders(atomId: number): number[] {
+    return this.countedBonds(atomId).filter((b) => b.metal).map((b) => b.order);
+  }
+
+  /** Whether an atom is bonded to a saturated onium drawn as an element (chem/elements.ts, saturatedOnium). */
+  private nextToOnium(atomId: number): boolean {
+    return this.countedBonds(atomId).some(({ other, metal }) => {
+      const n = this.atoms.get(other);
+      if (metal || !n || n.label) return false;
+      const bs = this.countedBonds(other);
+      return saturatedOnium(n.z, n.charge, bs.map((b) => b.order), bs.some((b) => b.metal));
+    });
   }
 
   bondOrderSum(atomId: number): number {

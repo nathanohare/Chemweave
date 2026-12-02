@@ -252,7 +252,9 @@ export function threadCard(c: CommentThread, opts: { active: boolean; editing: b
     edit.type = 'button';
     edit.addEventListener('click', () => {
       const text = n.querySelector('.cmt-text')!;
-      const ta = noteBox(r, 'Reply', (t, runs) => (t.trim() ? a.edit(t, i, runs) : a.removeReply(i)), () => a.edit(r.text, i, noteRuns(r)), rich, people);
+      // (left as it was, the card may not be built again: the reply and its tools come back here)
+      const back = () => { if (ta.el.isConnected) { ta.el.replaceWith(text); n.append(tools); } };
+      const ta = noteBox(r, 'Reply', (t, runs) => { if (t.trim()) a.edit(t, i, runs); else a.removeReply(i); back(); }, () => { a.edit(r.text, i, noteRuns(r)); back(); }, rich, people);
       text.replaceWith(ta.el);
       tools.remove();
       ta.focus();
@@ -285,7 +287,9 @@ export function threadCard(c: CommentThread, opts: { active: boolean; editing: b
     edit.title = 'Change the comment’s text';
     edit.addEventListener('click', () => {
       const text = first.querySelector('.cmt-text')!;
-      const ta = noteBox(c, 'Type your comment', (t, runs) => (t.trim() ? a.edit(t, undefined, runs) : a.edit(c.text, undefined, noteRuns(c))), () => a.edit(c.text, undefined, noteRuns(c)), rich, people);
+      // (left as it was, the card may not be built again: the text and the buttons come back here)
+      const back = () => { if (ta.el.isConnected) { ta.el.replaceWith(text); bar.hidden = false; } };
+      const ta = noteBox(c, 'Type your comment', (t, runs) => { a.edit(t.trim() ? t : c.text, undefined, t.trim() ? runs : noteRuns(c)); back(); }, () => { a.edit(c.text, undefined, noteRuns(c)); back(); }, rich, people);
       text.replaceWith(ta.el);
       bar.hidden = true;
       ta.focus();

@@ -8,7 +8,7 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
-import { colName, parseCellRef } from '../sheet/refs';
+import { colName, parseCellRef, type Range } from '../sheet/refs';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
@@ -102,7 +102,7 @@ export class SheetCharts {
     const s = this.sheet;
     const box = p.make(300, 300);
     const rows = box.cells.length, cols = Math.max(...box.cells.map((r) => r.length));
-    const spot = presetSpot(s, v.sel.active.r, v.sel.active.c, rows, cols);
+    const spot = presetSpot(s, v.sel.active.r, v.sel.active.c, rows, cols, box.chart.w, box.chart.h);
     if (!spot) { this.host.flash('There is no room left on the sheet for this template.', 6000); return; }
     const { row: r0, col: c0 } = spot;
     // (its references, to its own sheet from A1, moved to where its data goes)
@@ -347,9 +347,12 @@ export class SheetCharts {
     const xr = s.x ? readRef(this.view.wb!, s.x, this.sheet) : null;
     if (!yr) return;
     const at = { r: yr.range.r2 + 2, c: xr && xr.sheet === yr.sheet ? xr.range.c1 : yr.range.c1 };
+    // as in Excel, the chart leaves out hidden rows and columns (unless it shows them) but SLOPE and the others don't
+    const hidden = (b: { sheet: Sheet; range: Range } | null): boolean => !!b && ([...b.sheet.hiddenRows.keys()].some((r) => r >= b.range.r1 && r <= b.range.r2) || [...b.sheet.hiddenCols.keys()].some((k) => k >= b.range.c1 && k <= b.range.c2));
+    const hiddenNote = !c.showHidden && (hidden(yr) || hidden(xr)) ? ' Rows and columns that are hidden are counted too, as in Excel, though the chart leaves them out.' : '';
     const got = await ask('Fitted Line in Cells', [{ name: 'at', label: 'Top-left cell', value: `${colName(at.c)}${at.r + 1}` }], {
       ok: 'Insert into Cells',
-      note: 'Writes Slope, Intercept and R² with formulas (SLOPE, INTERCEPT, RSQ) that follow the data, and the standard error of y (STEYX).',
+      note: 'Writes Slope, Intercept and R² with formulas (SLOPE, INTERCEPT, RSQ) that follow the data, and the standard error of y (STEYX).' + hiddenNote,
     });
     const ref = got ? parseCellRef(got.at.trim()) : null;
     if (!ref) return;

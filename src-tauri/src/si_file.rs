@@ -181,10 +181,28 @@ fn files_of(root: &Path, skip: &[String]) -> Result<Vec<(String, PathBuf)>, Stri
 /// Pack the project folder `root` into a zip at `file`: written beside it under a hidden name,
 /// then put in its place. Gives the file's size in bytes.
 pub(crate) fn pack(root: &Path, file: &Path, skip: &[String]) -> Result<u64, String> {
+    pack_within(root, file, skip, MAX_ENTRIES, MAX_UNPACKED)
+}
+
+/// `pack`, refusing (before anything is written, so the old file stays as it was) a project with
+/// more than `max_entries` files or more than `max_bytes` in them: the limits `unpack` opens with,
+/// so a save never replaces a project file that opens with one that won't.
+fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64) -> Result<u64, String> {
     if !root.join(PROJECT_FILE).is_file() {
         return Err(format!("{} is not an SI project folder (it has no {PROJECT_FILE}).", root.display()));
     }
     let files = files_of(root, skip)?;
+    let too_large = || format!("{} holds more than {} GB, too much to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), (max_bytes as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0, file.display());
+    if files.len() > max_entries {
+        return Err(format!("{} holds too many files ({}, more than {max_entries}) to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), files.len(), file.display()));
+    }
+    let mut planned: u64 = 0;
+    for (_, path) in &files {
+        planned = planned.saturating_add(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));
+        if planned > max_bytes {
+            return Err(too_large());
+        }
+    }
     let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let base = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project.chemsi".into());
     // (a temporary file left by a save that a crash cut short goes first)
@@ -203,6 +221,8 @@ pub(crate) fn pack(root: &Path, file: &Path, skip: &[String]) -> Result<u64, Str
         let mut zip = ZipWriter::new(std::io::BufWriter::with_capacity(1 << 20, out));
         let mut buf = vec![0u8; 1 << 20];
         let mut sizes: Vec<u64> = Vec::with_capacity(files.len());
+        // (all that is packed, counted again as it is read: a file that grew since it was measured)
+        let mut total: u64 = 0;
         for (rel, path) in &files {
             let meta = std::fs::metadata(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
             let ext = Path::new(rel).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -223,6 +243,10 @@ pub(crate) fn pack(root: &Path, file: &Path, skip: &[String]) -> Result<u64, Str
                     break;
                 }
                 written += n as u64;
+                total += n as u64;
+                if total > max_bytes {
+                    return Err(too_large());
+                }
                 zip.write_all(&buf[..n]).map_err(|e| format!("Could not write {}: {e}", file.display()))?;
             }
             sizes.push(written);
@@ -359,7 +383,7 @@ pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Op
 pub async fn si_discard_working(app: tauri::AppHandle, working: String) -> Result<(), String> {
     let roots = working_roots(&app)?;
     let dir = PathBuf::from(&working);
-    if !roots.iter().any(|root| is_working(root, &dir)) {
+    if crate::folders::ends_in_separator(&working) || !roots.iter().any(|root| is_working(root, &dir)) {
         return Err(format!("not an SI working folder: {working}"));
     }
     // (off the main thread: a large project takes a moment to delete)
@@ -474,6 +498,37 @@ mod tests {
         unpack(&file, &out2).unwrap();
         assert_eq!(std::fs::read_to_string(out2.join("project.json")).unwrap(), r#"{"title":"Changed"}"#);
         assert!(out2.join("snapshots/a.zip").is_file());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A save over the limits `unpack` opens with is refused and leaves the old file as it was
+    /// (coordinators #162); at the limits it saves and opens again.
+    #[test]
+    fn a_save_over_the_open_limits_is_refused() {
+        let base = tmp("limits");
+        let p = base.join("SI");
+        std::fs::create_dir_all(p.join("sections")).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        std::fs::write(p.join("sections/a.md"), vec![b'a'; 40]).unwrap();
+        std::fs::write(p.join("sections/b.md"), vec![b'b'; 40]).unwrap();
+        let file = base.join("SI.chemsi");
+        // 3 files, 82 bytes: at the limits it saves
+        pack_within(&p, &file, &[], 3, 82).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        std::fs::write(p.join("sections/c.md"), b"c").unwrap();
+        let err = pack_within(&p, &file, &[], 3, 1 << 20).unwrap_err();
+        assert!(err.contains("too many files"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        std::fs::remove_file(p.join("sections/c.md")).unwrap();
+        std::fs::write(p.join("sections/b.md"), vec![b'b'; 41]).unwrap();
+        let err = pack_within(&p, &file, &[], 3, 82).unwrap_err();
+        assert!(err.contains("too much"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        let left: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(left.iter().all(|n| !n.contains("saving")), "{left:?}");
+        // the real limits are the ones unpack opens with
+        pack(&p, &file, &[]).unwrap();
+        unpack(&file, &base.join("open")).unwrap();
         std::fs::remove_dir_all(&base).unwrap();
     }
 
