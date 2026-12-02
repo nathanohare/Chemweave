@@ -16,9 +16,10 @@ import { compileSi, type CompileHost } from '../src/si/compile-doc';
 import { readScene, sceneToDoc } from '../src/io/chem-formats';
 import { ACS_1996 } from '../src/style';
 import { writeDocx, type DocxDeps } from '../src/io/docx-write';
-import { readSiDocx, paraText, paraMarkup } from '../src/si/si-import-read';
+import { readSiDocx, paraText, paraMarkup, newPara, R } from '../src/si/si-import-read';
+import { parseMarkup } from '../src/si/markup';
 import { formulaRuns } from '../src/si/format';
-import { analyse } from '../src/si/si-import';
+import { analyse, parseHrms, parseEa } from '../src/si/si-import';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -62,7 +63,14 @@ function wordOf(...paras: Piece[][]): Uint8Array {
     'word/document.xml': u8(`<?xml version="1.0"?><w:document ${W}><w:body>${body}<w:sectPr/></w:body></w:document>`),
   });
 }
-const readText = (...paras: Piece[][]): string[] => readSiDocx('t.docx', wordOf(...paras)).paras.map(paraText);
+const read = (...paras: Piece[][]) => readSiDocx('t.docx', wordOf(...paras)).paras;
+const shown = (...paras: Piece[][]): string[] => read(...paras).map(paraMarkup);
+const pieceOf = (r: { text: string; valign?: string }): Piece => (r.valign === 'super' ? ['sup', r.text] : r.valign === 'sub' ? ['sub', r.text] : r.text);
+/** The ion formula an HRMS line gives, the line being written as the SI writer writes a formula (formulaRuns). */
+const ionFormula = (formula: string, after: string): string => {
+  const [, , f] = parseHrms(paraText(read(['HRMS (ESI) m/z: [M+H]+ calcd for ', ...formulaRuns(formula).map(pieceOf), after])[0]));
+  return f;
+};
 
 describe('An SI Word document keeps isotope labels when imported again (coordinators #456)', () => {
   it('reads a 13C-labelled formula written by the SI writer back with its label', async () => {
@@ -72,57 +80,117 @@ describe('An SI Word document keeps isotope labels when imported again (coordina
     (c.data.values as Record<string, unknown>).hrms = { ionization: 'ESI', adduct: '[M+Na]+', found: '84.0140', species: '', formula: 'C[13C]H4O2' };
     const got = await compileSi(p, host);
     const bytes = await writeDocx({ ...got.doc, drawingStyle: { ...ACS_1996 } }, deps, 'SI');
-    const read = readSiDocx('SI.docx', bytes);
-    const line = read.paras.map(paraText).find((t) => t.includes('calcd for C')) ?? '';
-    expect(line).toContain('calcd for C[13C]H4NaO2');
-    expect(line).not.toContain('C13CH4NaO2');
+    const doc = readSiDocx('SI.docx', bytes);
+    const line = doc.paras.map(paraMarkup).find((t) => t.includes('calcd for C')) ?? '';
+    // what people see keeps its superscript
+    expect(line).toContain('calcd for C^{13}CH_{4}NaO_{2}');
     // and the import takes the formula, label included
-    const hrms = analyse(read.paras).compounds.map((x) => x.values.hrms as Record<string, string> | undefined).find((h) => h?.formula);
+    const hrms = analyse(doc.paras).compounds.map((x) => x.values.hrms as Record<string, string> | undefined).find((h) => h?.formula);
     expect(hrms?.formula).toBe('C[13C]H4O2');
   });
 
-  it('reads the writer’s own runs for a labeled formula as [13C]', () => {
-    const runs = formulaRuns('C[13C]H4O2');
-    const piece = (r: (typeof runs)[number]): Piece => (r.valign === 'super' ? ['sup', r.text] : r.valign === 'sub' ? ['sub', r.text] : r.text);
-    expect(readText(['calcd for ', ...runs.map(piece)])).toEqual(['calcd for C[13C]H4O2']);
-    expect(paraMarkup(readSiDocx('t.docx', wordOf(['C', ['sup', '13'], 'CH', ['sub', '4'], 'O', ['sub', '2']])).paras[0])).toBe('C[13C]H_{4}O_{2}');
+  // 1-13C acetic acid. The masses printed below are only text to be read, not chemistry the code is asked for;
+  // for the record, [C5H5(15N)+H]+ = 5(12.000000) + 6(1.00782503) + 15.0001089 - 0.00054858 = 81.0465
+  // (NIST atomic masses of H and 15N; the electron mass from CODATA).
+  it('reads a label at the end of a formula, followed by a space, a colon, a comma or the end', () => {
+    expect(ionFormula('C5H6[15N]', ' 81.0465; found 81.0466.')).toBe('C5H6[15N]');
+    expect(ionFormula('C2H5[18O]', ' 47.0.')).toBe('C2H5[18O]');
+    for (const after of [' 80.1', ': 80.1', ', 80.1', '']) {
+      expect(ionFormula('C6H5[2H]', after)).toBe('C6H5[2H]');
+      expect(ionFormula('C6H5[79Br]', after)).toBe('C6H5[79Br]');
+    }
+  });
+
+  it('reads a label in the middle of a formula', () => {
+    expect(ionFormula('C[13C]H4O2', ' 61.0')).toBe('C[13C]H4O2');
+  });
+
+  it('reads the formula of an elemental analysis the same way', () => {
+    const p = read(['Anal. calcd for C', ['sub', '2'], ['sup', '13'], 'CH', ['sub', '4'], ': C 40.00; found C 39.9'])[0];
+    expect(parseEa(paraText(p)).formula).toBe('C2[13C]H4');
   });
 
   it('keeps a charge superscript after a formula as a charge', () => {
-    expect(readText(['C', ['sub', '2'], 'H', ['sub', '3'], 'O', ['sub', '2'], ['sup', '−']])).toEqual(['C2H3O2−']);
-    expect(readText(['Fe', ['sup', '2+'], ' and Ca', ['sup', '2+']])).toEqual(['Fe2+ and Ca2+']);
-    expect(readText(['[M]', ['sup', '2'], ['sup', '+']])).toEqual(['[M]2+']);
+    const p = read(['calcd for C', ['sub', '2'], 'H', ['sub', '3'], 'O', ['sub', '2'], ['sup', '−'], ' 59.0'])[0];
+    expect(paraMarkup(p)).toBe('calcd for C_{2}H_{3}O_{2}^{−} 59.0');
+    expect(parseHrms(paraText(p))[2]).toBe('C2H3O2−');
+    expect(shown(['Fe', ['sup', '2+'], ' and Ca', ['sup', '2+']])).toEqual(['Fe^{2+} and Ca^{2+}']);
   });
 
-  it('keeps a footnote marker before a word as a marker', () => {
-    expect(readText([['sup', '1'], 'Reaction run at 25 °C'])).toEqual(['1Reaction run at 25 °C']);
-    expect(readText([['sup', '2'], 'Cats and ', ['sup', '3'], 'Cobalt'])).toEqual(['2Cats and 3Cobalt']);
-    expect(readText(['yield', ['sup', '1'], ' B'])).toEqual(['yield1 B']);
+  it('shows prose and names exactly as before, labels or not', () => {
+    const cases: [Piece[], string][] = [
+      [[['sup', '3'], 'HPLC yield'], '^{3}HPLC yield'],
+      [[['sup', '1'], 'HRMS (ESI)'], '^{1}HRMS (ESI)'],
+      [[['sup', '2'], 'H', ['sub', '2'], 'O was used'], '^{2}H_{2}O was used'],
+      [[['sup', '1'], 'H-', ['sup', '1'], 'H COSY'], '^{1}H-^{1}H COSY'],
+      [[['sup', '1'], 'H-', ['sup', '13'], 'C HSQC'], '^{1}H-^{13}C HSQC'],
+      [['NMR (', ['sup', '1'], 'H, ', ['sup', '13'], 'C)'], 'NMR (^{1}H, ^{13}C)'],
+      [['δ(', ['sup', '1'], 'H)'], 'δ(^{1}H)'],
+      [[['sup', '13'], 'C-labeled'], '^{13}C-labeled'],
+      [[['sup', '15'], 'N-enriched'], '^{15}N-enriched'],
+      [[['sup', '13'], 'C-DEPT'], '^{13}C-DEPT'],
+      [[['sup', '1'], 'H-decoupled'], '^{1}H-decoupled'],
+      [['R', ['sup', '1'], 'HC=CH', ['sub', '2']], 'R^{1}HC=CH_{2}'],
+      [['Researcher', ['sup', '15'], 'NYU'], 'Researcher^{15}NYU'],
+      [['Ratio', ['sup', '1'], 'HOMO'], 'Ratio^{1}HOMO'],
+      [['[', ['sup', '13'], 'C]glucose'], '[^{13}C]glucose'],
+      [['[1-', ['sup', '13'], 'C]glucose'], '[1-^{13}C]glucose'],
+      [['[', ['sup', '2'], 'H', ['sub', '6'], ']DMSO'], '[^{2}H_{6}]DMSO'],
+      [['Spectra of ', ['sup', '13'], 'C at 126 MHz'], 'Spectra of ^{13}C at 126 MHz'],
+      [['IR 1710 cm', ['sup', '−1']], 'IR 1710 cm^{−1}'],
+    ];
+    for (const [pieces, markup] of cases) expect(shown(pieces)).toEqual([markup]);
   });
 
-  it('keeps units, exponents and NMR nuclei as they are', () => {
-    expect(readText(['IR 1710 cm', ['sup', '−1']])).toEqual(['IR 1710 cm−1']);
-    expect(readText(['2.5 × 10', ['sup', '3'], 'C'])).toEqual(['2.5 × 103C']);
-    expect(readText([['sup', '1'], 'H NMR (400 MHz, CDCl3)'])).toEqual(['1H NMR (400 MHz, CDCl3)']);
-    expect(readText(['Spectra of ', ['sup', '13'], 'C at 126 MHz and ', ['sup', '1'], 'H at 500 MHz'])).toEqual(['Spectra of 13C at 126 MHz and 1H at 500 MHz']);
-    expect(readText([['sup', '13'], 'C{', ['sup', '1'], 'H} NMR'])).toEqual(['13C{1H} NMR']);
+  it('does not make labels of names and prose in a formula line', () => {
+    for (const name of ['[¹³C]glucose', '[1-¹³C]glucose', '³HPLC', 'Researcher¹⁵NYU'])
+      expect(parseHrms(`HRMS (ESI) m/z: [M+H]+ calcd for ${name} 181.07`)[2]).toBe('');
+    // a mass number that is no isotope of the element is not a label (no carbon-5 in the isotope table); 12C is one
+    expect(parseHrms('HRMS m/z: [M+H]+ calcd for C5H5⁵C 81.0')[2]).toBe('');
+    expect(parseHrms('HRMS m/z: [M+H]+ calcd for C5H5¹²C 81.0')[2]).toBe('C5H5[12C]');
   });
 
-  it('reads deuterium the way it is written', () => {
-    // the writer prints deuterated solvents as CD3OD with a subscript 3, and a label [2H] with a superscript 2
-    expect(readText(['CD', ['sub', '3'], 'OD'])).toEqual(['CD3OD']);
-    expect(readText(['C', ['sup', '2'], 'HH', ['sub', '3'], 'OH'])).toEqual(['C[2H]H3OH']);
+  it('still reads NMR headings written with no space after the nucleus', () => {
+    const para = newPara(parseMarkup('**Example Compound (2a).** Oil (5 mg, 50%). ^{1}HNMR (400 MHz, CDCl_{3}) δ 7.10 (s, 1H). ^{13}CNMR (101 MHz, CDCl_{3}) δ 128.5.')[0].runs);
+    const c = analyse([para]).compounds[0];
+    expect((c.values.nmr as { nucleus: string }[]).map((x) => x.nucleus)).toEqual(['1H', '13C']);
   });
 
-  it('reads a label in a table cell the same way', () => {
+  it('still sees a footnote that starts with a superscript', () => {
+    // (the footnote and affiliation checks look at the first run's look and at the text's length: neither changes)
+    const p = read([['sup', '1'], 'Reaction run at 25 °C'])[0];
+    expect(p.runs[0]).toMatchObject({ text: '1', valign: 'super' });
+    expect(paraText(p)).toBe('1Reaction run at 25 °C');
+    expect(paraText(p).length).toBe('1Reaction run at 25 °C'.length);
+  });
+
+  it('reads a label in a table cell as a mass number kept for matching', () => {
     const xml = '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>13</w:t></w:r><w:r><w:t>CH4O2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
     const bytes = zipSync({
       '[Content_Types].xml': u8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'),
       '_rels/.rels': u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}officeDocument" Target="word/document.xml"/></Relationships>`),
       'word/document.xml': u8(`<?xml version="1.0"?><w:document ${W}><w:body>${xml}<w:sectPr/></w:body></w:document>`),
     });
-    const p = readSiDocx('t.docx', bytes).paras;
-    expect(p.map(paraText)).toEqual(['C[13C]H4O2']);
-    expect(p[0].table).toBe(true);
+    const p = readSiDocx('t.docx', bytes).paras[0];
+    expect(p.table).toBe(true);
+    expect(paraMarkup(p)).toBe('C^{13}CH4O2');
+  });
+
+  it('reads deuterium the way it is written', () => {
+    // the writer prints deuterated solvents as CD3OD with a subscript 3, and the label [2H] with a superscript 2
+    expect(shown(['CD', ['sub', '3'], 'OD'])).toEqual(['CD_{3}OD']);
+    expect(ionFormula('C6H5[2H]', ' 80.1')).toBe('C6H5[2H]');
+  });
+
+  it('matches twenty thousand superscript runs in linear time', () => {
+    // (built as runs: reading that many runs out of a Word file is slow in itself, whatever is done with them)
+    const runs = [];
+    for (let i = 0; i < 20000; i++) runs.push(R('13', false, false, 'super'), R(i % 2 ? 'C ' : 'x'));
+    const t0 = Date.now();
+    const text = paraText(newPara(runs));
+    parseHrms(text);
+    expect(text.length).toBeGreaterThan(40000);
+    expect(text.slice(0, 7)).toBe('13x¹³C ');
+    expect(Date.now() - t0).toBeLessThan(2000);
   });
 });
