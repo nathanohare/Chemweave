@@ -45,7 +45,8 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
       props = undefined;
     }
     // (a run of atoms too long for SMILES: formula, masses and properties without it)
-    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: tooDeep(molblock) ? '' : smilesOf(mol, molblock), props };
+    const deep = tooDeep(molblock);
+    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: deep ? '' : smilesOf(mol, molblock), props, ...(deep ? { tooDeep: true } : {}) };
   } finally {
     mol.delete();
   }

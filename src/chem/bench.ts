@@ -89,16 +89,45 @@ export function readDensity(texts: string[]): number | null {
 
 /** A vapor pressure in kPa from text such as "20.8 mm Hg at 25 °C", "2.8 kPa" or "0.03 atm". */
 export function readPressure(texts: string[]): number | null {
+  return readPressureAt(texts)?.kPa ?? null;
+}
+
+/**
+ * A vapor pressure in kPa and the temperature it was measured at (°C, null when the text doesn't
+ * say): "20.8 mm Hg at 25 °C", "0.03 atm (20 °C)", "2.8 kPa".
+ */
+export function readPressureAt(texts: string[]): { kPa: number; at: number | null } | null {
   for (const t of texts) {
-    const text = t.replace(/(\d)\s*[xX×]\s*10\^?([−-]?\d+)/, (_, a, e) => `${a}e${e.replace('−', '-')}`);
+    // ("deg. C" written "deg C", so its point doesn't end the clause)
+    const text = t.replace(/(\d)\s*[xX×]\s*10\^?([−-]?\d+)/, (_, a, e) => `${a}e${e.replace('−', '-')}`).replace(/\b(deg(?:rees?)?)\.\s*(?=[CFK]\b)/gi, '$1 ');
+    // the temperature the pressure was measured at: in its own clause (cut at ";", ",", or "." and a
+    // space), written straight after it ("at 25 °C", "(20 °C)", "@ 20 °C") or straight before it with
+    // a colon ("At 20 °C: 2.3 kPa"); never another property's temperature further along ("mp 5 °C")
+    const at = (start: number, end: number): number | null => {
+      const after = text.slice(end).split(/[;,]|\.\s/)[0];
+      const before = text.slice(0, start).split(/[;,]|\.\s/).pop() ?? '';
+      const m = PRESSURE_AT_AFTER.exec(after) ?? PRESSURE_AT_BEFORE.exec(before);
+      return m ? saneCelsius(Number(m[1].replace('−', '-')), m[2]) : null;
+    };
     // scientific notation first ("1.2e-3 mm Hg"), so its exponent isn't read as the number
     const e = /(\d+(?:\.\d+)?e[−-]?\d+)\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i.exec(text);
-    if (e) return toKpa(Number(e[1].replace('−', '-')), e[2]);
+    if (e) return { kPa: toKpa(Number(e[1].replace('−', '-')), e[2]), at: at(e.index, e.index + e[0].length) };
     const m = PRESSURE.exec(text);
     // (millipascals, "48,000 mPa", read apart from megapascals, "MPa", only by their case)
-    if (m) return m[2] === 'mPa' ? toNum(m[1]) / 1e6 : toKpa(toNum(m[1]), m[2]);
+    if (m) return { kPa: m[2] === 'mPa' ? toNum(m[1]) / 1e6 : toKpa(toNum(m[1]), m[2]), at: at(m.index, m.index + m[0].length) };
   }
   return null;
+}
+
+// a temperature right after a pressure, or right before it with a colon (see readPressureAt)
+const PRESSURE_AT_AFTER = /^\s*(?:\(\s*)?(?:(?:at|@)\s*)?([−-]?\d+(?:\.\d+)?)\s*(?:°\s*|deg(?:rees?)?\.?\s*)?([CFK])\b/i;
+const PRESSURE_AT_BEFORE = /(?:\bat|@)\s*([−-]?\d+(?:\.\d+)?)\s*(?:°\s*|deg(?:rees?)?\.?\s*)?([CFK])\s*:\s*$/i;
+
+/** A temperature in °C from °C, °F or K, when it is one a vapor pressure is measured at (−150 to 500 °C); else null. */
+function saneCelsius(v: number, unit: string): number | null {
+  const u = unit.toUpperCase();
+  const c = u === 'C' ? v : u === 'F' ? ((v - 32) * 5) / 9 : v - 273.15;
+  return isFinite(c) && c >= -150 && c <= 500 ? Math.round(c * 100) / 100 : null;
 }
 
 function toKpa(v: number, unit: string): number {

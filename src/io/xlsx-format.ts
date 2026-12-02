@@ -10,6 +10,7 @@ import { newCondFormat } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
 import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
 import { tokenize } from '../sheet/formula';
+import { fileFormula, readFileFormula } from '../sheet/array-formulas';
 
 // ---------------------------------------------------------------- writing
 
@@ -29,8 +30,11 @@ const cfvo = (v: CfValue | undefined, fallback: 'min' | 'max'): string => {
 const formulaValue = (v: number | string): string => (typeof v === 'number' ? String(v) : `"${String(v).replace(/"/g, '""')}"`);
 const quoteText = (t: string) => `"${t.replace(/"/g, '""')}"`;
 
-/** The conditionalFormatting elements of a sheet. `dxf` gives a look's number in the styles part. */
-export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number): string {
+/**
+ * The conditionalFormatting elements of a sheet. `dxf` gives a look's number in the styles part;
+ * `fn` spells a formula rule's formula (without its =) as Excel saves it (_xlfn., _xlpm.).
+ */
+export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, fn: (f: string) => string = (f) => f): string {
   let priority = 0;
   return rules.map((cf) => {
     if (!cf.ranges.length) return '';
@@ -84,7 +88,7 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number):
         rule = withLook(`type="${r.not ? 'notContainsBlanks' : 'containsBlanks'}"`, `<formula>${xml(`LEN(TRIM(${first}))${r.not ? '>' : '='}0`)}</formula>`);
         break;
       case 'formula':
-        rule = withLook('type="expression"', `<formula>${xml(r.formula.replace(/^=/, ''))}</formula>`);
+        rule = withLook('type="expression"', `<formula>${xml(fn(r.formula.replace(/^=/, '')))}</formula>`);
         break;
     }
     return `<conditionalFormatting sqref="${sqref}">${rule}</conditionalFormatting>`;
@@ -203,7 +207,8 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
     for (const c of kids(el, 'cfRule')) {
       const look = dxfs[Number(c.getAttribute('dxfId') ?? -1)] ?? {};
       const type = c.getAttribute('type');
-      const formulas = kids(c, 'formula').map((f) => f.textContent ?? '');
+      // (in this program's spelling: Excel's _xlfn. and _xlpm. prefixes off)
+      const formulas = kids(c, 'formula').map((f) => readFileFormula(f.textContent ?? '').slice(1));
       let rule: CfRule | null = null;
       switch (type) {
         case 'colorScale': {
@@ -340,7 +345,8 @@ function ruleKey(cf: CondFormat): string {
 /** Rules as reading them back from what they are written as gives them (what Excel's file says of them). */
 function asWritten(rules: CondFormat[]): CondFormat[] {
   const looks: CfLook[] = [];
-  const body = condFormatsXml(rules, (l) => looks.push(l) - 1);
+  // (formulas spelled as the writer spells them: @ left out, as Excel works these out anyway)
+  const body = condFormatsXml(rules, (l) => looks.push(l) - 1, (f) => fileFormula(f, false));
   const doc = new DOMParser().parseFromString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${body}</worksheet>`, 'application/xml');
   const colour = (el: Element | null) => { const rgb = el?.getAttribute('rgb'); return rgb && /^[0-9a-f]{6,8}$/i.test(rgb) ? '#' + rgb.slice(-6).toLowerCase() : undefined; };
   return readCondFormats(doc.documentElement, looks, colour).rules;

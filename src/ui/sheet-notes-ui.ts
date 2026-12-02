@@ -215,7 +215,15 @@ export class SheetNotes {
           if (ok) change('Reply', (n) => ({ ...n, replies: [...(n.replies ?? []), { ...now(), text }] }));
         });
       },
-      removeReply: (i) => change('Delete reply', (n) => ({ ...n, replies: (n.replies ?? []).filter((_, j) => j !== i) })),
+      // (the ids the file gave the replies and their people go with the reply, so the ones after it keep their own)
+      removeReply: (i) => change('Delete reply', (n) => {
+        const ids = n.tcIds;
+        const without = <T,>(list: T[]) => list.filter((_, j) => j !== i);
+        return {
+          ...n, replies: without(n.replies ?? []),
+          ...(ids ? { tcIds: { ...ids, replies: without(ids.replies), ...(ids.replyPeople ? { replyPeople: without(ids.replyPeople) } : {}) } } : {}),
+        };
+      }),
       resolve: (done) => change(done ? 'Resolve comment' : 'Reopen comment', (n) => ({ ...n, done: done || undefined })),
       remove: () => { change('Delete comment', () => undefined); this.close(); this.view.focus(); },
       focus: () => { if (this.view.sheet === s) this.view.selectCell(r, c); },

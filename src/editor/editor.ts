@@ -69,7 +69,7 @@ import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedG
 import { circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
-import { nextNumber as nextCompound, planNumbers, type NumberOptions } from '../chem/compound-numbers';
+import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { followPins, hasPins, makePin, mirrorBend } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
@@ -6672,11 +6672,13 @@ export class Editor {
    * Number Compounds: a bold number under each selected structure (or every structure), in
    * scheme order. Numbers already under a structure are changed in place. Returns how many.
    */
-  numberCompounds(opts: NumberOptions & { bold?: boolean; align?: boolean }): number {
+  numberCompounds(opts: NumberOptions & { bold?: boolean; align?: boolean }): number | 'past-roman' {
     const doc = this.doc;
     const m = this.fullMeasure();
     const plan = planNumbers(doc, m, this.sel.atoms, opts);
     if (!plan.labels.length) return 0;
+    // (roman numerals stop at MMMCMXCIX: nothing is numbered rather than some past it)
+    if ((opts.style === 'roman' || opts.style === 'ROMAN') && plan.last > ROMAN_MOST) return 'past-roman';
     const bold = opts.bold ?? fullLook(doc.style, 'label').bold;
     const made: number[] = [];
     doc.edit('Number Compounds', () => {
@@ -8283,7 +8285,7 @@ export class Editor {
   /** A new reaction arrow shows its "+" boxes for a few seconds; after that they show on hover. */
   private freshArrow: { id: number; until: number } | null = null;
   private helperHover: { id: number; side: ArrowSide } | null = null;
-  private emptySides: { version: number; map: Map<number, Record<ArrowSide, boolean>> } | null = null;
+  private emptySides: { version: string; map: Map<number, Record<ArrowSide, boolean>> } | null = null;
   /** How long a new arrow's "+" boxes stay up (ms). */
   static HELPER_TIME = 4000;
 
@@ -8301,7 +8303,8 @@ export class Editor {
    * drawing): above and below while empty, and the Results line once there is text below but no Results yet.
    */
   private sidesFree(r: Arrow): Record<ArrowSide, boolean> {
-    const v = this.doc.version;
+    // (and the role reach, Settings ▸ Schemes: which text an arrow owns depends on it)
+    const v = `${this.doc.version} ${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
     if (this.emptySides?.version !== v) this.emptySides = { version: v, map: new Map() };
     let got = this.emptySides.map.get(r.id);
     if (!got) {
