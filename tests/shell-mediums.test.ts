@@ -14,6 +14,7 @@ import { descriptorSig, drawnGraphSig, stereoSig } from '../src/editor/attached'
 import { captionReading } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { patternIds } from '../src/si/compound-ids';
+import { indexText, parseIndex } from '../src/library/file-index';
 import { extractDrawing } from '../src/io/clipboard';
 import { plainMeasure, setRoleLimits } from '../src/chem/reaction';
 import { StepCache } from '../src/chem/step-cache';
@@ -183,36 +184,36 @@ describe('changing the role reach works the reaction roles out again', () => {
 });
 
 describe('a recovery note that could not be written is tried again', () => {
-  const src = body('async function noteSiSource(');
-  const make = (fails: boolean) => runnable<(p: unknown, st: { notedDirty: boolean }, unsaved: boolean) => Promise<boolean>>(src, 'noteSiSource', {
-    siFiles: async () => ({ note: async () => { if (fails) throw new Error('The disk is full'); } }),
-    // (the project is not open, so no retry is set up)
-    siFileStates: new Map(), SI_NOTE_RETRY_MS: 2000, SI_NOTE_RETRY_MOST_MS: 60000,
-  });
-  const st = () => ({ notedDirty: true, working: { root: 'work' }, stamp: null });
-  const p = { file: 'Example.chemsi', title: 'Example' };
+  type St = { notedDirty: boolean; counter: { dirty: boolean }; discarded: boolean; closed?: boolean; noteRetry?: { ms: number } };
+  type Kit = { noteSiSource: (p: unknown, st: St, unsaved: boolean) => Promise<boolean>; closeSiProject: (p: unknown) => Promise<void> };
+  /** noteSiSource, with the project open (or not) and a disk that answers as `note` says, and closing it. */
+  const kit = (note: (unsaved: boolean) => void, open?: [unknown, St]): Kit => runnable<Kit>(
+    [body('async function noteSiSource('), body('function stopNoteRetry('), body('async function closeSiProject(')].join('\n'), '{ noteSiSource, closeSiProject }', {
+      siFiles: async () => ({ note: async (_w: unknown, n: { unsaved: boolean }) => note(n.unsaved), discard: async () => {} }),
+      siFileStates: new Map(open ? [open] : []), siWebStates: new Map(), SI_NOTE_RETRY_MS: 2000, SI_NOTE_RETRY_MOST_MS: 60000,
+      siSavesDone: async () => {}, journalOf: () => null, siWebKept: async () => ({}),
+    });
+  const full = () => { throw new Error('The disk is full'); };
+  const st = (): St => ({ notedDirty: true, counter: { dirty: true }, discarded: false, working: { root: 'work' }, stamp: null } as St);
+  const p = { file: 'Example.chemsi', title: 'Example', readOnly: true };
+  afterEach(() => { vi.useRealTimers(); });
   it('a failed note of unsaved changes leaves it to be noted again at the next change', async () => {
     const s = st();
-    await make(true)(p, s, true);
+    await kit(full).noteSiSource(p, s, true);
     expect(s.notedDirty).toBe(false);
   });
   it('a note written stays noted', async () => {
     const s = st();
-    expect(await make(false)(p, s, true)).toBe(true);
+    expect(await kit(() => {}).noteSiSource(p, s, true)).toBe(true);
     expect(s.notedDirty).toBe(true);
   });
-  afterEach(() => { vi.useRealTimers(); });
   it('with no further change, the failed note is tried again on its own until it is written', async () => {
     vi.useFakeTimers();
     let tries = 0;
     const notes: boolean[] = [];
-    const s = { ...st(), counter: { dirty: true }, discarded: false } as { notedDirty: boolean; counter: { dirty: boolean }; discarded: boolean };
-    const states = new Map<unknown, unknown>([[p, s]]);
+    const s = st();
     // (the disk refuses twice, then takes the note)
-    const noteSiSource: (p: unknown, st: unknown, unsaved: boolean) => Promise<boolean> = runnable(src, 'noteSiSource', {
-      siFiles: async () => ({ note: async (_w: unknown, n: { unsaved: boolean }) => { if (++tries <= 2) throw new Error('The disk is full'); notes.push(n.unsaved); } }),
-      siFileStates: states, SI_NOTE_RETRY_MS: 2000, SI_NOTE_RETRY_MOST_MS: 60000,
-    });
+    const { noteSiSource } = kit((u) => { if (++tries <= 2) full(); notes.push(u); }, [p, s]);
     await noteSiSource(p, s, true);
     expect(notes).toEqual([]);
     await vi.advanceTimersByTimeAsync(2000);
@@ -223,6 +224,32 @@ describe('a recovery note that could not be written is tried again', () => {
     // (and no more tries once it is written)
     await vi.advanceTimersByTimeAsync(120000);
     expect(tries).toBe(3);
+  });
+  it('closing the project tries the note a last time, then no more', async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    const s = st();
+    const { noteSiSource, closeSiProject } = kit(() => { tries++; full(); }, [p, s]);
+    await noteSiSource(p, s, true);
+    await closeSiProject(p);
+    expect(tries).toBe(2);
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(tries).toBe(2);
+  });
+  it('a note written that there is nothing unsaved starts the waits again from the shortest', async () => {
+    vi.useFakeTimers();
+    let fail = true;
+    const s = st();
+    const { noteSiSource } = kit(() => { if (fail) full(); }, [p, s]);
+    await noteSiSource(p, s, true);
+    expect(s.noteRetry?.ms).toBe(2000);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.noteRetry?.ms).toBe(4000);
+    // saved: the note says so, and the tries end
+    fail = false;
+    s.counter.dirty = false;
+    await noteSiSource(p, s, false);
+    expect(s.noteRetry).toBeUndefined();
   });
 });
 
@@ -598,14 +625,35 @@ describe('Fill from Pattern refuses a start it could never count from', () => {
 });
 
 describe('a linked SI is read again when its Document comes up in its tab', () => {
+  const make = (rereads: string[], ws: { active: unknown }) => runnable<() => void>(body('function checkLinkedSi('), 'checkLinkedSi', {
+    ws, siLinked: new Map([['A.chemsi', {}], ['B.chemsi', {}]]), siFocusAt: new Map(),
+    rereadLinkedSi: async (path: string) => { rereads.push(path); return false; }, docModeLoading: null, docMode: null,
+  });
+  const linked = (path: string) => ({ document: { t: { siLink: { path } } } });
   it('showing the Document checks the SI, as the window coming to the front does', () => {
     const rereads: string[] = [];
-    const checkLinkedSi = runnable<() => void>(body('function checkLinkedSi('), 'checkLinkedSi', {
-      ws: { active: { document: { t: { siLink: { path: 'Example.chemsi' } } } } }, siLinked: new Map([['Example.chemsi', {}]]),
-      siFocusAt: -Infinity, rereadLinkedSi: async (path: string) => { rereads.push(path); return false; }, docModeLoading: null, docMode: null,
-    });
-    checkLinkedSi();
-    expect(rereads).toEqual(['Example.chemsi']);
+    make(rereads, { active: linked('A.chemsi') })();
+    expect(rereads).toEqual(['A.chemsi']);
     expect(body('function enterTab(')).toContain('if (tab.document?.t.siLink) window.setTimeout(() => checkLinkedSi(), 0);');
+  });
+  it('a Document linked to another SI is checked however lately the first was', () => {
+    const rereads: string[] = [];
+    const ws = { active: linked('A.chemsi') };
+    const check = make(rereads, ws);
+    check();
+    ws.active = linked('B.chemsi');
+    check();
+    ws.active = linked('A.chemsi');
+    check();
+    expect(rereads).toEqual(['A.chemsi', 'B.chemsi']);
+  });
+});
+
+describe('Find Structure in Files reads files again once salts are one structure', () => {
+  it('an index written before (version 1) is not used, so its files are read again', () => {
+    const old = JSON.stringify({ version: 1, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } });
+    expect(Object.keys(parseIndex(old).files)).toEqual([]);
+    const now = indexText({ version: 2, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } });
+    expect(Object.keys(parseIndex(now).files)).toEqual(['/Example Lab/a.cdxml']);
   });
 });

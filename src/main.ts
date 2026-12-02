@@ -10726,6 +10726,8 @@ interface SiFileState {
   autoPaused: boolean;
   /** A note of unsaved changes that could not be written, tried again after `ms` (noteSiSource). */
   noteRetry?: { ms: number; timer: number | null };
+  /** Its tab (or the window) closed: nothing more is tried for it on a timer. */
+  closed?: boolean;
 }
 const siFileStates = new WeakMap<SiProjectT, SiFileState>();
 /** SI project files being opened now, by path (so one asked for twice opens once). */
@@ -10764,17 +10766,18 @@ async function noteSiSource(p: SiProjectT, st: SiFileState, unsaved: boolean): P
   try {
     const files = await siFiles();
     await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root });
-    if (unsaved && st.noteRetry) { if (st.noteRetry.timer !== null) clearTimeout(st.noteRetry.timer); st.noteRetry = undefined; }
+    // (a note written, of either kind, ends the tries, and the next failure starts again from the shortest wait)
+    stopNoteRetry(st);
     return true;
   } catch {
     if (unsaved) {
       st.notedDirty = false;
       const r = st.noteRetry ??= { ms: SI_NOTE_RETRY_MS, timer: null };
-      if (r.timer === null) {
+      if (r.timer === null && !st.closed) {
         r.timer = window.setTimeout(() => {
           r.timer = null;
           // (not once the project closed, was saved, or a change has written the note meanwhile)
-          if (siFileStates.get(p) !== st || st.discarded || !st.counter.dirty || st.notedDirty) return;
+          if (siFileStates.get(p) !== st || st.closed || st.discarded || !st.counter.dirty || st.notedDirty) return;
           r.ms = Math.min(r.ms * 2, SI_NOTE_RETRY_MOST_MS);
           st.notedDirty = true;
           void noteSiSource(p, st, true);
@@ -10783,6 +10786,12 @@ async function noteSiSource(p: SiProjectT, st: SiFileState, unsaved: boolean): P
     }
     return false;
   }
+}
+/** No more tries of a note on a timer. */
+function stopNoteRetry(st: SiFileState): void {
+  const t = st.noteRetry?.timer;
+  if (t !== undefined && t !== null) clearTimeout(t);
+  st.noteRetry = undefined;
 }
 /** How soon a note of unsaved changes that could not be written is tried again, and the longest wait between tries. */
 const SI_NOTE_RETRY_MS = 2000, SI_NOTE_RETRY_MOST_MS = 60000;
@@ -11703,11 +11712,12 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
 
 // the window came to the front, or a Document linked to an SI came up in its tab: the SI, which
 // Chem SI Assistant may have open, may have changed (read again at most every 15 s)
-let siFocusAt = 0;
+const siFocusAt = new Map<string, number>();
 function checkLinkedSi(): void {
   const path = ws.active.document?.t.siLink?.path;
-  if (!path || !siLinked.has(path) || performance.now() - siFocusAt < 15000) return;
-  siFocusAt = performance.now();
+  // (each SI on its own: a Document linked to another SI is checked however lately this one was)
+  if (!path || !siLinked.has(path) || performance.now() - (siFocusAt.get(path) ?? -Infinity) < 15000) return;
+  siFocusAt.set(path, performance.now());
   void rereadLinkedSi(path, false).then((changed) => { if (changed && docModeLoading && docMode) docMode.siChanged(path); });
 }
 window.addEventListener('focus', () => checkLinkedSi());
@@ -11830,6 +11840,13 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
   const st = siFileStates.get(si);
   // (a save still being written finishes first: it reads the working copy, under the project's lock)
   if (st) await siSavesDone(st);
+  // (a note of unsaved changes still not written is tried a last time, and then no more on a timer)
+  if (st) {
+    const pending = !!st.noteRetry && st.counter.dirty && !st.discarded;
+    st.closed = true;
+    stopNoteRetry(st);
+    if (pending) { st.notedDirty = true; await noteSiSource(si, st, true); stopNoteRetry(st); }
+  }
   if (web) await siSavesDone(web);
   if (!si.readOnly && si.lock && (await si.lockStillOurs().catch(() => false))) {
     await journalOf(si.folder)?.clear().catch(() => {});

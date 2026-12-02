@@ -77,6 +77,14 @@ export function storePlace(store: KeepStore): LibraryPlace {
     read: () => getText(store, 'library/library.json'),
     write: (text) => putText(store, 'library/library.json', text),
     readFile: async (name) => (isAttachmentName(name) ? store.get(`library/attachments/${name}`) : null),
+    // (the desktop app's store reads a file it can't read as missing: whether it is there is asked on its own, so it throws then)
+    async findFile(name) {
+      if (!isAttachmentName(name)) return null;
+      if (isTauri() && !(await invoke<boolean>('path_found', { path: joinPath(joinPath(joinPath(await store.where(), 'library'), 'attachments'), name) }))) return null;
+      const got = await store.get(`library/attachments/${name}`);
+      if (!got && isTauri()) throw new Error(`${name} is in your library's folder but could not be read`);
+      return got;
+    },
     writeFile: async (name, data) => store.put(`library/attachments/${attachment(name)}`, data),
     removeFile: async (name) => { if (isAttachmentName(name)) await store.remove(`library/attachments/${name}`); },
     where: async () => `${await store.where()} (library)`,
@@ -106,7 +114,8 @@ export function folderPlace(folder: string): LibraryPlace {
     async findFile(name) {
       if (!isAttachmentName(name)) return null;
       const path = joinPath(pdfs, name);
-      if (!(await invoke<boolean>('path_exists', { path }))) return null;
+      // (a folder that can't be looked at, a share gone or one it may not read, throws: it is not "no file")
+      if (!(await invoke<boolean>('path_found', { path }))) return null;
       return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path }));
     },
     async writeFile(name, data) {
