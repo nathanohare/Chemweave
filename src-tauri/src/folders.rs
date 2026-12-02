@@ -181,14 +181,27 @@ fn plain(p: &Path) -> bool {
 /// Whether `from` and `to` are both inside one SI project's folder (a folder with a project.json):
 /// `root` when the page names it, else any folder above `from`.
 fn in_one_project(from: &Path, to: &Path, root: Option<&Path>) -> bool {
+    project_of_move(from, to, root).is_some()
+}
+
+/// The project folder `in_one_project` finds both paths in, if any.
+fn project_of_move<'a>(from: &'a Path, to: &Path, root: Option<&'a Path>) -> Option<&'a Path> {
     if !plain(from) || !plain(to) {
-        return false;
+        return None;
     }
     let holds = |dir: &Path| dir.join("project.json").is_file() && from != dir && to != dir && from.starts_with(dir) && to.starts_with(dir);
     match root {
-        Some(r) => plain(r) && holds(r),
-        None => from.ancestors().skip(1).any(holds),
+        Some(r) => (plain(r) && holds(r)).then_some(r),
+        None => from.ancestors().skip(1).find(|d| holds(d)),
     }
+}
+
+/// Whether the folder `p` (or, while it is not made yet, the deepest folder above it that is
+/// there) is really inside `project` once links are followed: a link or junction inside the
+/// project (a trash folder linked elsewhere) does not take a move out of it.
+fn really_inside(project: &Path, p: &Path) -> bool {
+    let Ok(top) = std::fs::canonicalize(project) else { return false };
+    p.ancestors().find(|a| a.symlink_metadata().is_ok()).and_then(|a| std::fs::canonicalize(a).ok()).is_some_and(|a| a.starts_with(&top))
 }
 
 /// SI projects (Chem SI Assistant's folders): move a file or folder, such as a deleted compound
@@ -207,9 +220,18 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
     if crate::ai::is_key_file_name(&from) || crate::ai::is_key_file_name(&to) {
         return Err("That file holds the AI keys and is kept by the app itself.".to_string());
     }
+    if ends_in_separator(&from) || ends_in_separator(&to) {
+        return Err(format!("{from} was not moved: a name ends in a folder separator."));
+    }
     let (f, t) = (PathBuf::from(&from), PathBuf::from(&to));
-    if !in_one_project(&f, &t, root.as_deref().map(Path::new)) {
+    let Some(project) = project_of_move(&f, &t, root.as_deref().map(Path::new)) else {
         return Err(format!("{from} was not moved: it and {to} are not both inside one SI project's folder."));
+    };
+    // (the folders it leaves and goes to, with links followed: a trash folder that is a link to
+    // somewhere else would otherwise take the project's files out of it)
+    let inside = |x: &Path| x.parent().is_some_and(|d| really_inside(project, d));
+    if !inside(&f) || !inside(&t) {
+        return Err(format!("{from} was not moved: a folder on the way is a link to somewhere outside the SI project's folder."));
     }
     if !f.exists() {
         return Err(format!("{from} is not there (it may have been moved or deleted)."));
@@ -269,6 +291,11 @@ pub fn si_list_dir(path: String) -> Result<serde_json::Value, String> {
 /// undo holding folder (build/chemweave-undo) or one entry inside that (a project folder is one
 /// with a project.json).
 fn is_si_trash(p: &Path) -> bool {
+    is_si_trash_by(p, in_place)
+}
+
+/// `is_si_trash` by names, with `in_place` asked of each folder on the way down.
+fn is_si_trash_by(p: &Path, in_place: fn(&Path) -> bool) -> bool {
     let named = |x: &Path, n: &str| x.file_name().and_then(|f| f.to_str()) == Some(n);
     let project = |x: Option<&Path>| x.is_some_and(|d| d.join("project.json").is_file());
     if p.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
@@ -281,6 +308,12 @@ fn is_si_trash(p: &Path) -> bool {
     trash(p) || holding(p) || p.parent().is_some_and(|t| trash(t) || holding(t))
 }
 
+/// Whether a path the page sent ends in a folder separator ("a/b/"): the last name in it is then
+/// followed if it is a link, where without the separator the link itself is what is meant.
+pub(crate) fn ends_in_separator(path: &str) -> bool {
+    path.ends_with('/') || (cfg!(windows) && path.ends_with('\\'))
+}
+
 /// Whether the folder `x` is really where its path says, inside its parent: its full path once
 /// links are followed is its parent's full path and its own name. False for a link (or a Windows
 /// junction) to a folder elsewhere, and for anything that is not a folder.
@@ -290,8 +323,9 @@ fn in_place(x: &Path) -> bool {
     if !meta.file_type().is_dir() {
         return false;
     }
+    // (the name compared without case: on Windows and macOS a folder made as "Trash" is "trash")
     match (std::fs::canonicalize(x), std::fs::canonicalize(parent)) {
-        (Ok(full), Ok(up)) => full == up.join(name),
+        (Ok(full), Ok(up)) => full.parent() == Some(up.as_path()) && full.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)),
         _ => false,
     }
 }
@@ -301,6 +335,14 @@ fn in_place(x: &Path) -> bool {
 #[tauri::command]
 pub fn si_remove_trash(path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
+    // ("trash/x/": the link x would be followed to the folder it points to and that emptied)
+    if ends_in_separator(&path) {
+        return Err(format!("not an SI project's Trash: {path}"));
+    }
+    // (a trash item that is not there: nothing to delete, as before the folders were checked)
+    if p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && is_si_trash_by(&p, |_| true) {
+        return Ok(());
+    }
     if !is_si_trash(&p) {
         return Err(format!("not an SI project's Trash: {path}"));
     }
@@ -482,7 +524,18 @@ mod tests {
         assert!(si_remove_trash(s(&root.join("trash").join("keep"))).is_err());
         assert!(si_remove_trash(s(&root.join("trash"))).is_err());
         assert!(outside.join("keep").join("data.txt").exists());
+        // nor is a project's file moved out through it (deleting a compound moves it into the trash)
+        std::fs::write(root.join("c1.json"), "{}").unwrap();
+        assert!(move_in_project(s(&root.join("c1.json")), s(&root.join("trash").join("t9").join("c1.json")), Some(s(&root))).is_err());
+        assert!(root.join("c1.json").exists() && !outside.join("t9").exists());
+        // nor moved in from there
+        assert!(move_in_project(s(&root.join("trash").join("keep").join("data.txt")), s(&root.join("d.txt")), Some(s(&root))).is_err());
+        assert!(outside.join("keep").join("data.txt").exists());
         std::fs::remove_file(root.join("trash")).unwrap();
+        // with a real trash the same move goes through
+        move_in_project(s(&root.join("c1.json")), s(&root.join("trash").join("t9").join("c1.json")), Some(s(&root))).unwrap();
+        assert!(root.join("trash").join("t9").join("c1.json").exists());
+        std::fs::remove_dir_all(root.join("trash")).unwrap();
         // build -> outside, with outside/chemweave-undo/u1
         std::fs::create_dir_all(outside.join("chemweave-undo").join("u1")).unwrap();
         symlink(&outside, root.join("build")).unwrap();
@@ -502,8 +555,15 @@ mod tests {
         std::fs::create_dir_all(root.join("trash").join("t1")).unwrap();
         si_remove_trash(s(&alias.join("trash").join("t1"))).unwrap();
         assert!(!root.join("trash").join("t1").exists());
-        // an entry that is itself a link is removed as a link, leaving what it points to
+        // an entry that is itself a link is removed as a link, leaving what it points to, and
+        // is never followed by naming it with a separator after it
         symlink(outside.join("keep"), root.join("trash").join("t2")).unwrap();
+        assert!(si_remove_trash(format!("{}/", s(&root.join("trash").join("t2")))).is_err());
+        assert!(move_in_project(format!("{}/", s(&root.join("trash").join("t2"))), s(&root.join("t3")), Some(s(&root))).is_err());
+        assert!(outside.join("keep").join("data.txt").exists());
+        // a trash item already gone is nothing to delete; a missing path that is not trash is refused
+        si_remove_trash(s(&root.join("trash").join("gone"))).unwrap();
+        assert!(si_remove_trash(s(&root.join("sections").join("gone"))).is_err());
         si_remove_trash(s(&root.join("trash").join("t2"))).unwrap();
         assert!(outside.join("keep").join("data.txt").exists());
         std::fs::remove_dir_all(&base).unwrap();

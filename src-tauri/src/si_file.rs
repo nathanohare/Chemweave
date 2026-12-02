@@ -192,7 +192,7 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
         return Err(format!("{} is not an SI project folder (it has no {PROJECT_FILE}).", root.display()));
     }
     let files = files_of(root, skip)?;
-    let too_large = || format!("{} holds more than {} GB, too much to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), max_bytes as f64 / (1u64 << 30) as f64, file.display());
+    let too_large = || format!("{} holds more than {} GB, too much to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), (max_bytes as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0, file.display());
     if files.len() > max_entries {
         return Err(format!("{} holds too many files ({}, more than {max_entries}) to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), files.len(), file.display()));
     }
@@ -383,7 +383,7 @@ pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Op
 pub async fn si_discard_working(app: tauri::AppHandle, working: String) -> Result<(), String> {
     let roots = working_roots(&app)?;
     let dir = PathBuf::from(&working);
-    if !roots.iter().any(|root| is_working(root, &dir)) {
+    if crate::folders::ends_in_separator(&working) || !roots.iter().any(|root| is_working(root, &dir)) {
         return Err(format!("not an SI working folder: {working}"));
     }
     // (off the main thread: a large project takes a moment to delete)
