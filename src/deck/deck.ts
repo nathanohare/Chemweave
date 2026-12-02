@@ -3041,6 +3041,13 @@ export class Deck {
     const mine = this.settings.refs?.list ?? [];
     const { list, added, ids } = mergeReferences(mine, from.refs);
     for (const s of slides) if (s.refs) s.refs = [...new Set(s.refs.map((id) => ids.get(id) ?? id))];
+    // and the citations in their text name the same references (a renamed or matched id)
+    const moved = (id: string) => ids.get(id) ?? id;
+    for (const s of slides) {
+      const d = s.doc;
+      const cited = [...d.captions.values()].filter((c) => c.runs.some((r) => r.cite && moved(r.cite) !== r.cite));
+      if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
+    }
     return added.length ? { ...(this.settings.refs ?? {}), list } : undefined;
   }
 }

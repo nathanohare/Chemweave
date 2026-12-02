@@ -24,7 +24,7 @@ export interface DeckData {
 
 export type ShowMessage =
   | { kind: 'hello' } // audience → presenter: ready, send the slides
-  | { kind: 'deck'; deck: DeckData; i: number; done: number }
+  | { kind: 'deck'; deck: DeckData; i: number; done: number; pos?: number } // done: steps shown, one still playing counted; pos: the place in a custom show's order
   | { kind: 'next' }
   | { kind: 'prev' }
   | { kind: 'go'; i: number; atEnd?: boolean; done?: number; transition?: boolean } // `done`: the animation steps played; `transition`: the slide comes in as a click would bring it

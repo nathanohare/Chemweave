@@ -866,6 +866,10 @@ export class Player {
 
   /** Something is moving (a transition or animations). */
   get busy(): boolean { return this.moving !== null; }
+  /** Steps shown, a step still playing counted (where a window opened now should start). */
+  get reached(): number { return this.done + (this.moving?.kind === 'step' ? 1 : 0); }
+  /** Where the show is in its order (a custom show can show a slide twice); -1 with no order. */
+  get showPos(): number { return this.order ? this.at : -1; }
   /** Steps of animations the slide has. */
   get stepCount(): number { return this.current.stepCount; }
   /** Where the slide showing sits on the canvas (CSS pixels; k is pixels per point). */
@@ -1486,12 +1490,17 @@ export class Player {
 
   /** Zoom by `factor` (over 1: in) keeping the point (px, py) (CSS pixels) where it is; the middle of the slide when not given. */
   zoomAt(factor: number, px?: number, py?: number): boolean {
+    if (!Number.isFinite(factor) || factor <= 0) return false;
     if (!this.lookRound()) return false;
-    const v = this.free!.view, at = this.placeOf(v), size = this.deck.size;
-    const sx = px ?? at.x + (size.w * at.k) / 2, sy = py ?? at.y + (size.h * at.k) / 2;
-    const q = { x: v.x1 + (sx - at.x) / at.k, y: v.y1 + (sy - at.y) / at.k };
+    // (the view's place already counts where the view starts: a canvas point is (screen - at) / k)
+    const v = this.free!.view, at = this.placeOf(v);
+    const sx = px ?? at.x + ((v.x1 + v.x2) / 2) * at.k, sy = py ?? at.y + ((v.y1 + v.y2) / 2) * at.k;
+    const q = { x: (sx - at.x) / at.k, y: (sy - at.y) / at.k };
     const z = 1 / factor;
-    this.setFreeView({ x1: q.x + (v.x1 - q.x) * z, y1: q.y + (v.y1 - q.y) * z, x2: q.x + (v.x2 - q.x) * z, y2: q.y + (v.y2 - q.y) * z });
+    const next = { x1: q.x + (v.x1 - q.x) * z, y1: q.y + (v.y1 - q.y) * z, x2: q.x + (v.x2 - q.x) * z, y2: q.y + (v.y2 - q.y) * z };
+    // (at the nearest or furthest zoom, turning further doesn't move the view towards the pointer)
+    if (Math.abs((this.clampView(next).x2 - this.clampView(next).x1) - (v.x2 - v.x1)) < 1e-9 * (v.x2 - v.x1)) return true;
+    this.setFreeView(next);
     return true;
   }
 
