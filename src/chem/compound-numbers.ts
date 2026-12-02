@@ -79,12 +79,15 @@ export function idText(style: IdStyle, start: number, k: number, prefix = '', su
 /** Where to start, read from what was typed: 3, c or iii (as fits the style). */
 export function parseIdStart(text: string, style: IdStyle): number | null {
   const n = idStart(text.trim(), style);
-  // (a number too big to count from exactly, or a roman numeral past MMMCMXCIX, 3999, the largest
-  // written with the usual seven letters, isn't a start: counting on from it would never end)
-  if (n === null || !Number.isSafeInteger(n)) return null;
+  // (a number past a billion isn't a start: far past it, counting on is no longer exact, two
+  // compounds getting one ID, and at 310 digits it never ends; nor is a roman numeral past MMMCMXCIX)
+  if (n === null || !Number.isSafeInteger(n) || n > ID_START_MOST) return null;
   return (style === 'roman' || style === 'ROMAN') && n > ROMAN_MOST ? null : n;
 }
-const ROMAN_MOST = 3999;
+/** The largest place Number Compounds starts counting from: start + count stays exact far beyond it. */
+export const ID_START_MOST = 1e9;
+/** The largest roman numeral written with the usual seven letters: MMMCMXCIX. */
+export const ROMAN_MOST = 3999;
 function idStart(t: string, style: IdStyle): number | null {
   if (/^\d+$/.test(t)) return Number(t);
   if (style === 'roman' || style === 'ROMAN') return fromRoman(t);
@@ -99,6 +102,8 @@ function idStart(t: string, style: IdStyle): number | null {
 export interface NumberPlan {
   /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre). */
   labels: { item: Item; text: string; caption?: number; at: Vec }[];
+  /** The last number counted to (start, plus one for each new ID after the first). */
+  last: number;
 }
 
 /** The numbers to give the structures among `atoms` (all of them when empty). */
@@ -163,7 +168,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     if (text === undefined) { text = fresh(); if (k) given.set(k, text); }
     out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: it.box.y2 + 0.3 * bond } });
   }
-  return { labels: out };
+  return { labels: out, last: opts.start + Math.max(0, next - 1) };
 }
 
 /**

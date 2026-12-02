@@ -179,11 +179,11 @@ describe('a library entry takes its drawing together with its molfile', () => {
     const bonds = new Map<number, { id: number; a1: number; a2: number }>([[1, { id: 1, a1: 1, a2: 2 }], [2, { id: 2, a1: 3, a2: 4 }]]);
     const d = { bonds };
     const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ drawing: unknown; smiles: string }[]>>(src, 'structuresFor', {
-      toMolfile: (_d: unknown, atoms: number[]) => ({ molblock: `mb${atoms.join('-')}` }),
       weighMolfiles: async (mbs: string[]) => { bonds.clear(); bonds.set(9, { id: 9, a1: 7, a2: 8 }); return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
       extractDrawing: (_d: unknown, sel: { atoms: Set<number>; bonds: Set<number> }) => ({ contents: () => ({ atoms: [...sel.atoms], bonds: [...sel.bonds] }) }),
       // (no ions grouped with these structures)
-      groupedIons: () => [], placeSpecies: () => [],
+      withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
+      saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
     });
     const got = await structuresFor(d, [{ atoms: [1, 2] }, { atoms: [3, 4] }]);
     expect(got.map((g) => g.smiles)).toEqual(['mb1-2', 'mb3-4']);

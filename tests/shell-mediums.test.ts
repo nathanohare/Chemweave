@@ -10,15 +10,18 @@ import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
-import { descriptorSig, stereoSig, structureSig } from '../src/editor/attached';
-import { groupedIons, placeSpecies } from '../src/chem/species';
+import { descriptorSig, drawnGraphSig, stereoSig } from '../src/editor/attached';
+import { captionReading } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { extractDrawing } from '../src/io/clipboard';
 import { plainMeasure, setRoleLimits } from '../src/chem/reaction';
 import { StepCache } from '../src/chem/step-cache';
 import { Library, type LibraryPlace } from '../src/library/library-store';
 import { emptyLibrary, libraryText, parseLibrary } from '../src/library/library';
-import { parseIdStart } from '../src/chem/compound-numbers';
+import { parseIdStart, planNumbers } from '../src/chem/compound-numbers';
+import { foundInContents, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
+import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
+import { applyAtomMap } from '../src/morph/atom-map';
 import { isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
 import { addMolfile, readMolfile } from '../src/io/chem-formats';
 import { atomsBox } from '../src/editor/arrange';
@@ -54,15 +57,19 @@ function ethanol(): { doc: Doc; o: number; frag: Set<number> } {
 
 describe('Structure to Name gives no name to a structure edited while it was named', () => {
   const src = body('async function structureToName(');
-  const run = (edit: boolean) => {
-    const { doc, o, frag } = ethanol();
+  const run = (edit: boolean | ((doc: Doc) => void), drawn = ethanol()) => {
+    const { doc, o, frag } = drawn;
     const flashes: string[] = [];
     const structureToName = runnable<() => Promise<void>>(src, 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: 'Select a structure.' }, flash: (m: string) => flashes.push(m),
       chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, sameDrawing: () => ({ left: () => false }),
-      namer: { ready: true }, scheduleAnalysis: () => {}, structureSig, stereoSig, doc,
+      namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, doc,
       // the oxygen made a nitrogen while the namer runs (the atom ids stay the same)
-      nameOf: async () => { if (edit) doc.edit('N', () => doc.updateAtom(o, { z: 7 })); return { kind: 'found', name: 'ethanol' }; },
+      nameOf: async () => {
+        if (edit === true) doc.edit('N', () => doc.updateAtom(o, { z: 7 }));
+        else if (edit) edit(doc);
+        return { kind: 'found', name: 'ethanol' };
+      },
       editor: { measure: () => plainMeasure(doc), changed: () => {} },
       lookCaption: () => ({ x: 0, y: 0, runs: textRuns('ethanol'), justify: 'left' }), nameRuns: () => [], placeAttached: () => {},
     });
@@ -78,6 +85,19 @@ describe('Structure to Name gives no name to a structure edited while it was nam
     await r.go();
     expect(r.doc.captions.size).toBe(0);
     expect(r.flashes.join(' ')).toMatch(/changed while it was being named/);
+  });
+  it('a methyl moved along the chain while the namer runs: no name is added', async () => {
+    // 2-methylpentane made 3-methylpentane: the same atoms, elements and bond orders (C6H14 both)
+    const doc = new Doc();
+    const { chain, me, bond } = doc.edit('2-methylpentane', () => {
+      const chain = [0, 1, 2, 3, 4].map((i) => doc.addAtom(i * L, i % 2 ? -L / 2 : 0, 6).id);
+      for (let i = 1; i < 5; i++) doc.addBond(chain[i - 1], chain[i], 1);
+      const me = doc.addAtom(L, -1.5 * L, 6).id;
+      return { chain, me, bond: doc.addBond(chain[1], me, 1).id };
+    });
+    const r = run((d) => d.edit('move', () => { d.removeBond(bond); d.addBond(chain[2], me, 1); }), { doc, o: me, frag: doc.fragmentOf(me) });
+    await r.go();
+    expect(r.doc.captions.size).toBe(0);
   });
 });
 
@@ -108,6 +128,14 @@ describe('a torsion scan is kept under the energy method it was asked with', () 
     expect(s.indexOf('const c = { ...asked };')).toBeGreaterThan(-1);
     expect(s.indexOf('const c = { ...asked };')).toBeLessThan(s.indexOf('const key ='));
   });
+  it('an xTB scan is kept under the xTB settings it ran with (the solvent changes the energies)', () => {
+    // (the scan runs inside the Newman window's host in main.ts, which needs the 3-D engine and the
+    // xtb program: its text is read here, the window's own copy is tested above)
+    const s = main.slice(main.indexOf('    scan(rev: boolean,'), main.indexOf('    /** Each end named by its group'));
+    expect(s).toContain('const xtb = structuredClone(conformerPrefs.xtb);');
+    expect(s).toMatch(/const key = .*JSON\.stringify\(xtb\)/);
+    expect(s).not.toContain('conformerPrefs.xtb, run');
+  });
 });
 
 describe('changing the role reach works the reaction roles out again', () => {
@@ -127,6 +155,26 @@ describe('changing the role reach works the reaction roles out again', () => {
       cache.get(doc, () => plainMeasure(doc));
       expect(cache.computed).toBe(2);
       expect(cache.fresh(doc)).toBe(true);
+    } finally {
+      setRoleLimits({});
+    }
+  });
+  it('text over an arrow is read again when the reach changes (a structure past the head no longer stacked under it)', () => {
+    // a long arrow; a four-carbon chain just past its head, across its line; NaOH above that
+    const doc = new Doc();
+    const cap = doc.edit('scheme', () => {
+      doc.addArrow({ tail: { x: 0, y: 0 }, head: { x: 1000, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
+      let prev = doc.addAtom(1060, -5);
+      for (let i = 1; i < 4; i++) { const a = doc.addAtom(1060 + (i % 2) * 12, 5 - i * L * 0.9); doc.addBond(prev.id, a.id, 1); prev = a; }
+      return doc.addCaption({ x: 1040, y: -44, runs: textRuns('NaOH'), justify: 'left' });
+    });
+    try {
+      // within three bond lengths of the head the chain is not a product: it is stacked over the arrow, and the text with it
+      setRoleLimits({ reach: 3 });
+      expect(captionReading(doc, doc.captions.get(cap.id)!).why).toBe('arrow');
+      // within six it is the product, and NaOH stands on its own, as a compound
+      setRoleLimits({ reach: 6 });
+      expect(captionReading(doc, doc.captions.get(cap.id)!).why).toBeUndefined();
     } finally {
       setRoleLimits({});
     }
@@ -152,31 +200,79 @@ describe('a recovery note that could not be written is tried again', () => {
   });
 });
 
-describe('the compound library keeps a counterion typed as text and grouped with its structure', () => {
-  it('BF4− grouped with a tetramethylammonium goes into the molfile and the drawing', async () => {
+describe('the compound library keeps a charged structure\'s counterions', () => {
+  const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
+    withSalts, saltMolfile, extractDrawing,
+    weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
+  });
+  const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');
+  it('BF4− typed as text and grouped with a tetramethylammonium goes into the molfile and the drawing', async () => {
     // tetramethylammonium tetrafluoroborate, [N(CH3)4]+ BF4−: tetrafluoroborate is one boron and
     // four fluorines (IUPAC, Nomenclature of Inorganic Chemistry, 2005, IR-8)
     const d = new Doc();
     const n = d.edit('n', () => d.addAtom(0, 0, 7, { charge: 1, label: 'NMe4' }));
     const bf4 = d.edit('t', () => d.addCaption({ x: 30, y: 0, runs: textRuns('BF4−'), justify: 'left' }));
     d.edit('g', () => { d.updateAtom(n.id, { grp: 1 }); d.updateCaption(bf4.id, { grp: 1 }); });
-    const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-      toMolfile, groupedIons, placeSpecies, extractDrawing,
-      weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
-    });
     const [got] = await structuresFor(d, [{ atoms: [n.id] }]);
     const mol = readMolfile(got.molfile)!;
     expect(mol.atoms.filter((a) => a.sym === 'B')).toHaveLength(1);
     expect(mol.atoms.filter((a) => a.sym === 'F')).toHaveLength(4);
     expect(got.drawing.captions).toHaveLength(1);
   });
+  it('a neutral structure grouped with ion text keeps its own formula', async () => {
+    const { doc: d, frag } = ethanol();
+    const bf4 = d.edit('t', () => d.addCaption({ x: 60, y: 0, runs: textRuns('BF4−'), justify: 'left' }));
+    d.edit('g', () => { for (const id of frag) d.updateAtom(id, { grp: 1 }); d.updateCaption(bf4.id, { grp: 1 }); });
+    const [got] = await structuresFor(d, [{ atoms: [...frag] }]);
+    // ethanol, C2H6O: two carbons and an oxygen
+    expect(symbols(got.molfile)).toBe('C C O');
+    expect(got.drawing.captions).toHaveLength(0);
+  });
+  /** Methylammonium bromide, CH3NH3+ Br−, its bromide drawn as an atom and grouped with the cation. */
+  function salt(): Doc {
+    const d = new Doc();
+    d.edit('salt', () => {
+      const n = d.addAtom(0, 0, 7, { charge: 1, grp: 1 }), c = d.addAtom(L, 0, 6, { grp: 1 });
+      d.addBond(n.id, c.id, 1);
+      d.addAtom(-2 * L, 0, 35, { charge: -1, grp: 1 });
+    });
+    return d;
+  }
+  it('a drawn bromide grouped with a methylammonium is one entry, with both ions', async () => {
+    const d = salt();
+    const got = await structuresFor(d, structuresIn(d));
+    expect(got).toHaveLength(1);
+    expect(symbols(got[0].molfile)).toBe('Br C N');
+  });
+  it('a file searched for library structures finds the salt as one structure too', () => {
+    const found = foundInContents(salt().contents(), { kind: 'drawing' });
+    expect(found).toHaveLength(1);
+    expect(symbols(found[0].molblock)).toBe('Br C N');
+  });
 });
 
 describe('a linked manuscript compiles the SI with its PDF pages', () => {
-  it('the linked compile places spectrum PDFs as Compile to Document does', () => {
-    const b = body('async function compileForLink(');
-    expect(b).toContain('pdfPages:');
-    expect(b).toContain('contentBox:');
+  /** A PDF reader that counts what it is asked: a letter-size page, then an A4 one. */
+  const reader = (asked: { opened: number; drawn: number }) => async (): Promise<PdfPageReader> => {
+    asked.opened++;
+    const sizes = [{ w: 612, h: 792 }, { w: 595, h: 842 }];
+    return { count: 2, size: async (n) => sizes[n - 1], picture: async () => { asked.drawn++; return null; }, close: () => {} };
+  };
+  it('each PDF page counts, at its own size, without any page being drawn', async () => {
+    const asked = { opened: 0, drawn: 0 };
+    const pages = await pdfPageStandIns(new Uint8Array([1, 2, 3]), undefined, reader(asked));
+    expect(pages?.map((p) => [p.w, p.h, p.of])).toEqual([[612, 792, 2], [595, 842, 2]]);
+    expect(asked.drawn).toBe(0);
+  });
+  it('the same file is read once however often the manuscript compiles it again', async () => {
+    const asked = { opened: 0, drawn: 0 };
+    const bytes = new Uint8Array([4, 5, 6, 7]);
+    await pdfPageStandIns(bytes, undefined, reader(asked));
+    expect(await pdfPageStandIns(bytes, 1, reader(asked))).toHaveLength(1);
+    expect(asked.opened).toBe(1);
+  });
+  it('the linked compile is given the PDFs\' pages', () => {
+    expect(body('async function compileForLink(')).toContain('pdfPages: (b, most) => import(\'./render/pdf-page\').then((m) => m.pdfPageStandIns(b, most))');
   });
 });
 
@@ -227,6 +323,33 @@ describe('Library Location takes the attached PDFs to the new place', () => {
     expect(lib.place).toBe(from);
     expect(to.text).toBeNull();
     expect(from.files['r-1.pdf']).toBeDefined();
+  });
+  it('a PDF here that can\'t be read stops the move, naming it', async () => {
+    const from = memoryPlace({ 'r-1.pdf': new Uint8Array([1, 2, 3]) }, withPdf());
+    from.findFile = async () => { throw new Error('The cloud file is not downloaded'); };
+    const to = memoryPlace();
+    const lib = new Library(from, 0);
+    await expect(lib.moveTo(to)).rejects.toThrow(/r-1\.pdf/);
+    expect(lib.place).toBe(from);
+    expect(to.files['r-1.pdf']).toBeUndefined();
+  });
+  it('a file of that name there that can\'t be read is not written over', async () => {
+    const from = memoryPlace({ 'r-1.pdf': new Uint8Array([1, 2, 3]) }, withPdf());
+    const to = memoryPlace({ 'r-1.pdf': new Uint8Array([9]) });
+    to.findFile = async () => { throw new Error('The file is locked'); };
+    let writes = 0;
+    to.writeFile = async () => { writes++; };
+    const lib = new Library(from, 0);
+    await expect(lib.moveTo(to)).rejects.toThrow(/r-1\.pdf/);
+    expect(writes).toBe(0);
+  });
+  it('an empty or cut-short copy there is written over; another whole PDF there is kept', async () => {
+    for (const [there, want] of [[[], [1, 2, 3]], [[1, 2], [1, 2, 3]], [[7, 7, 7, 7], [7, 7, 7, 7]]] as const) {
+      const from = memoryPlace({ 'r-1.pdf': new Uint8Array([1, 2, 3]) }, withPdf());
+      const to = memoryPlace({ 'r-1.pdf': new Uint8Array(there) });
+      await new Library(from, 0).moveTo(to);
+      expect([...to.files['r-1.pdf']]).toEqual(want);
+    }
   });
 });
 
@@ -310,6 +433,15 @@ describe('Number Compounds refuses a start it could never count from', () => {
     expect(parseIdStart('3999', 'roman')).toBe(3999);
     expect(parseIdStart('mmmcmxcix', 'roman')).toBe(3999);
     expect(parseIdStart('12', 'numbers')).toBe(12);
+    // (a start far below where counting on stops being exact: 2^53 − 1 is the largest exact whole number in JavaScript, ECMA-262 Number.MAX_SAFE_INTEGER)
+    expect(parseIdStart('9007199254740991', 'numbers')).toBeNull();
+    expect(parseIdStart('1000000000', 'numbers')).toBe(1e9);
+  });
+  it('the plan says how far it counted, so a roman run past MMMCMXCIX is refused', () => {
+    const doc = new Doc();
+    doc.edit('three', () => { for (let i = 0; i < 3; i++) doc.addAtom(i * 5 * L, 0); });
+    expect(planNumbers(doc, plainMeasure(doc), new Set(), { start: 3998, style: 'roman' }).last).toBe(4000);
+    expect(body('async function numberCompounds(')).toContain("n === 'past-roman'");
   });
 });
 
@@ -371,5 +503,30 @@ describe('Batch Convert writes nothing when every input failed', () => {
     await batchConvert();
     expect(written).toHaveLength(0);
     expect(flashes.at(-1)).toMatch(/Nothing was converted/);
+  });
+});
+
+describe('Map Atoms walks each mapped structure once', () => {
+  it('a mapped 300-atom chain is walked once, not once per atom', () => {
+    const doc = new Doc();
+    const ids = doc.edit('chain', () => {
+      const out = [doc.addAtom(0, 0).id];
+      for (let i = 1; i < 300; i++) { const a = doc.addAtom(i * L, 0); doc.addBond(out[i - 1], a.id, 1); out.push(a.id); }
+      return out;
+    });
+    let walks = 0;
+    const fragmentOf = doc.fragmentOf.bind(doc);
+    doc.fragmentOf = (id: number) => { walks++; return fragmentOf(id); };
+    doc.edit('map', () => applyAtomMap(doc, { numbers: new Map(ids.map((id, i) => [id, i + 1])), made: [], broken: [], steps: 1 } as never, { numbers: true, colours: false, bonds: false } as never));
+    expect(walks).toBe(1);
+    expect(doc.atoms.get(ids[299])!.mapNo).toBe(300);
+  });
+});
+
+describe('the Assistant marks a species whose SMILES was too deep to write', () => {
+  it('an empty SMILES from the engine is sent as the species\' name, not as nothing', () => {
+    // (assistantItems gathers the whole page for the Assistant: its line is read here)
+    const b = body('async function assistantItems(');
+    expect(b).toContain("map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`)");
   });
 });

@@ -74,7 +74,7 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type RepeatUnit, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, descriptorSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, structureSig, weighInputs } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, type RowMass } from './chem/rgroup';
@@ -390,7 +390,7 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
-import { structuresIn, foundInContents, foundInDocument, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
+import { saltMolfile, structuresIn, withSalts, foundInContents, foundInDocument, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
 import { parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
@@ -2733,7 +2733,9 @@ function newmanWork(frontId: number, backId: number) {
     scan(rev: boolean, asked: ChartChoice, progress: (t: string) => void): Promise<ChartScan> {
       // (read once, now: the window's choice can change while the scan runs, and the scan is kept under this key)
       const c = { ...asked };
-      const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}`;
+      // (and the xTB settings that change the energies, the solvent among them, as they are now)
+      const xtb = structuredClone(conformerPrefs.xtb);
+      const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}${c.method === 'xtb' ? `|${JSON.stringify(xtb)}` : ''}`;
       let p = scans.get(key);
       if (!p) {
         p = (async () => {
@@ -2748,10 +2750,10 @@ function newmanWork(frontId: number, backId: number) {
             if (!run) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
             const shapes: Model3d = { ...m, conformers: r.points.map((q) => ({ xyz: q.xyz, energy: q.energy })) };
             // (once the window is cancelled no further xtb is started: the one running was ended by Stop)
-            const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), conformerPrefs.xtb, run, () => ended, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
+            const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), xtb, run, () => ended, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
             const e0 = Math.min(...es);
             points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
-            method = `GFN2-xTB${conformerPrefs.xtb.solvent ? ` (ALPB ${conformerPrefs.xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
+            method = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
           }
           const profile = fitProfile(points);
           const view = newmanView(m, xyz0, f, b, { drawn });
@@ -3240,9 +3242,10 @@ async function structureToName(): Promise<void> {
   const todo: { frag: Set<number>; smiles: string; molblock: string; sig: string }[] = [];
   let unreadable = '';
   const here = sameDrawing('The name');
-  // a structure as it is named: its atoms, bonds and stereochemistry (not where it is), so one
-  // edited while the name is worked out (an element changed, a wedge flipped) doesn't get the old name
-  const sigOf = (f: Set<number>) => structureSig(doc, f, [stereoSig(doc, f)]);
+  // a structure as it is named: its atoms and what each is bonded to, and its stereochemistry (not
+  // where it is), so one edited while the name is worked out (an element changed, a methyl moved
+  // along the chain, a wedge flipped) doesn't get the old name
+  const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}`;
   for (const f of frags) {
     const sig = sigOf(f);
     const ex = toMolfile(doc, f, '');
@@ -3264,7 +3267,7 @@ async function structureToName(): Promise<void> {
   if (here.left()) return;
   scheduleAnalysis(true);
   // (a structure deleted, or edited, while it was named gets no name: the name is for what was read, as Name to Structure does)
-  const unchanged = (t: (typeof todo)[number]) => [...t.frag].every((id) => doc.atoms.has(id)) && sigOf(doc.fragmentOf(t.frag.values().next().value!)) === t.sig;
+  const unchanged = (t: (typeof todo)[number]) => sigOf(t.frag) === t.sig;
   const found = todo.flatMap((t, i) => { const s = states[i]; return s.kind === 'found' && unchanged(t) ? [{ ...t, name: s.name }] : []; });
   const edited = todo.filter((t, i) => states[i].kind === 'found' && !unchanged(t)).length;
   const none = states.find((s): s is Extract<NameState, { kind: 'none' }> => s.kind === 'none');
@@ -3589,7 +3592,7 @@ async function assistantItems(): Promise<SendItem[] | null> {
       const rows = await stepSpecies({ step, items: schemeAt, m }, false, true);
       if (gone()) return null;
       const species = rows.filter((r) => r.role !== 'Conditions');
-      const part = (role: StoichRole) => rows.filter((r) => r.role === role).map((r) => r.smiles ?? `[${r.name || 'unreadable structure'}]`);
+      const part = (role: StoichRole) => rows.filter((r) => r.role === role).map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`);
       const conditions = rows.filter((r) => r.role === 'Conditions').map((r) => r.name).filter(Boolean);
       // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
       // otherwise the species as they are, each one's own groups dropped, round the one not read
@@ -4254,7 +4257,8 @@ async function numberCompounds(): Promise<void> {
   if (!got) return;
   const style = got.style as IdStyle;
   const start = parseIdStart(got.start, style);
-  if (start === null) { flash(`“${got.start}” isn't a place to start counting ${style === 'roman' || style === 'ROMAN' ? 'in roman numerals' : style === 'lower' || style === 'upper' ? 'in letters' : 'from'}.`); return; }
+  const typed = got.start.trim().length > 24 ? `${got.start.trim().slice(0, 20)}…` : got.start.trim();
+  if (start === null) { flash(`“${typed}” isn't a place to start counting ${style === 'roman' || style === 'ROMAN' ? 'in roman numerals' : style === 'lower' || style === 'upper' ? 'in letters' : 'from'}.`); return; }
   Object.assign(numbering, { style, prefix: got.prefix, suffix: got.suffix, same: got.same === 'true', align: got.align === 'true' });
   let keyOf: ((atoms: number[]) => string | undefined) | undefined;
   if (numbering.same) {
@@ -4264,7 +4268,8 @@ async function numberCompounds(): Promise<void> {
     keyOf = (atoms) => keys.get(atoms[0]);
   }
   const n = editor.numberCompounds({ start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
-  if (!n) flash('No structures to number.');
+  if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
+  else if (!n) flash('No structures to number.');
 }
 
 /**
@@ -7697,16 +7702,16 @@ async function weighMolfiles(mbs: string[]): Promise<(FragmentResult | null)[]> 
 }
 
 /** Structures of a drawing (each fragment's atoms, with its number) ready for the library. */
-async function structuresFor(d: Doc, parts: { atoms: number[]; label?: string }[]): Promise<StructureIn[]> {
-  // an ion typed as text and grouped with a structure (BF4− with its cation) is part of the salt:
-  // in its molfile, so in the formula and weight, and in the drawing kept
-  const ions = parts.map((p) => groupedIons(d, p.atoms));
-  const mbs = parts.map((p, i) => toMolfile(d, p.atoms, '', { species: placeSpecies(d, ions[i]) }).molblock);
+async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[]): Promise<StructureIn[]> {
+  // a charged structure's counterions grouped with it, drawn (Br⁻) or typed as text (BF4−), are
+  // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
+  const parts = withSalts(d, given);
+  const mbs = parts.map((p) => saltMolfile(d, p));
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
-  const drawn = parts.map((p, i) => {
+  const drawn = parts.map((p) => {
     const atoms = new Set(p.atoms);
     const bonds = new Set([...d.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-    return extractDrawing(d, { atoms, bonds, captions: new Set(ions[i].map((c) => c.id)), arrows: new Set(), shapes: new Set() }).contents();
+    return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: new Set() }).contents();
   });
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
@@ -11676,15 +11681,14 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
   const p = await siProjectAt(link.path).catch(() => null);
   if (!p) { flash(`The linked SI project isn’t at ${link.path} any more. References ▸ Linked SI links it again.`, 7000); return null; }
   const [{ compileSi }, { siPages, siDataOf }, { DocLayouter }, { docMeasure }] = await Promise.all([import('./si/compile-doc'), import('./si/manuscript'), import('./document/doc-layout'), import('./document/doc-file')]);
-  // (compiled as Compile to Document compiles it, its spectrum PDFs' pages included: without them
-  // every page after the first spectrum would be numbered short in the manuscript's references)
+  // (laid out as Compile to Document lays it out, its PDFs' pages included: without them every page
+  // after the first spectrum would be numbered short in the manuscript's references. Only their
+  // number and sizes count here, so they are read, not drawn, and kept from one compile to the next)
   const got = await compileSi(p, {
     contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
     sizeOf: (c) => figures.size(c, siStyleOf(p)),
     facts: (mols) => chem.siFacts(mols),
-    pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
-    contentBox: (src) => import('./render/pdf-page').then((m) => m.pictureContentBox(src)),
-    inkMap: (src) => import('./render/pdf-page').then((m) => m.pictureInkMap(src)),
+    pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPageStandIns(b, most)),
     editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
     cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
   });
