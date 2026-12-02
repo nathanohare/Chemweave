@@ -85,6 +85,9 @@ fn safe_name(name: &str) -> String {
 /// project.json (a zip of the folder, as Chem SI Assistant's snapshots are).
 pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
     // (only an ordinary file, links followed: a pipe or a device dropped or opened in its place is refused, not waited on)
+    if cfg!(windows) && crate::windows_device_path(&file.to_string_lossy()) {
+        return Err(format!("{} is not an SI project file (it is not an ordinary file).", file.display()));
+    }
     let meta = std::fs::metadata(file).map_err(|e| format!("Could not open {}: {e}", file.display()))?;
     if !meta.is_file() {
         return Err(format!("{} is not an SI project file (it is {}).", file.display(), if meta.is_dir() { "a folder" } else { "not an ordinary file" }));
@@ -311,16 +314,37 @@ fn remove_stale_temps(dir: &Path, base: &str, now: SystemTime) {
     }
 }
 
-/// The project's files without `file` (the project file being saved), when that is inside the
-/// folder: it would otherwise be packed into itself, growing with every save. Found by name and
-/// then by where it really is, so another spelling of the path or a link to the folder doesn't hide it.
+/// The project's files without project files (.chemsi) at the top of the folder, and without `file`
+/// (the project file being saved) wherever it is in it. A project file saved inside its own folder
+/// would otherwise be packed into the next save of it, and so would an earlier one saved there
+/// under another name, each save holding all the ones before. `file` is found by where it really
+/// is, so another spelling of its path (case, a short name, a link to the folder) doesn't hide it;
+/// only files of its size are looked at that closely.
 fn leave_out(files: Vec<(String, PathBuf)>, file: &Path) -> Vec<(String, PathBuf)> {
-    let Some(name) = file.file_name() else { return files };
-    let Ok(target) = std::fs::canonicalize(file) else { return files };
+    let target = std::fs::metadata(file).ok().and_then(|m| Some((std::fs::canonicalize(file).ok()?, m)));
     files
         .into_iter()
-        .filter(|(_, p)| !(p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)) && std::fs::canonicalize(p).is_ok_and(|c| c == target)))
+        .filter(|(rel, p)| {
+            if !rel.contains('/') && rel.to_ascii_lowercase().ends_with(".chemsi") {
+                return false;
+            }
+            let Some((path, meta)) = &target else { return true };
+            let Ok(m) = std::fs::metadata(p) else { return true };
+            !(m.len() == meta.len() && (std::fs::canonicalize(p).is_ok_and(|c| &c == path) || same_file(&m, meta)))
+        })
         .collect()
+}
+
+/// Whether two files' details are of the one file on disk (a hard link to it under another name).
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// When a zip entry last changed, read as UTC (as it was written).
@@ -544,10 +568,33 @@ mod tests {
         let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
         names.sort();
         assert_eq!(names, vec!["project.json", "sections/a.md"]);
-        // another .chemsi in the folder is the project's own file, and is packed
+        // another .chemsi in a folder of the project is the project's own file, and is packed
         std::fs::write(p.join("sections/old.chemsi"), b"kept").unwrap();
         pack(&p, &file, &[]).unwrap();
         assert_eq!(ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap().len(), 3);
+        // saved again inside the folder under another name: neither project file is packed into it
+        let copy = p.join("copy.chemsi");
+        pack(&p, &copy, &[]).unwrap();
+        pack(&p, &copy, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&copy).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["project.json", "sections/a.md", "sections/old.chemsi"]);
+        // nor is the file being saved when it is in a folder of the project, by any spelling of its path
+        let deep = p.join("sections/deep.chemsi");
+        pack(&p, &deep, &[]).unwrap();
+        pack(&p, &p.join("sections/../sections/deep.chemsi"), &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&deep).unwrap()).unwrap();
+        assert!((0..zip.len()).all(|i| zip.by_index(i).unwrap().name().unwrap() != "sections/deep.chemsi"));
+        // nor through a hard link to it under another name
+        #[cfg(unix)]
+        {
+            std::fs::hard_link(&deep, p.join("sections/linked.chemsi")).unwrap();
+            pack(&p, &deep, &[]).unwrap();
+            let mut zip = ZipArchive::new(std::fs::File::open(&deep).unwrap()).unwrap();
+            let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+            assert!(!names.iter().any(|n| n == "sections/linked.chemsi" || n == "sections/deep.chemsi"), "{names:?}");
+        }
         std::fs::remove_dir_all(&base).unwrap();
     }
 

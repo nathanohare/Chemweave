@@ -64,8 +64,8 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { fileDropAction, filesTaken, mayBePicture, pasteTarget, type DropPlace } from './ui/window-drop';
-import { NativeDrag, isNativeDragCopy } from './ui/native-drop';
+import { dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, pasteTarget, type DropPlace } from './ui/window-drop';
+import { NativeDrag, isNativeDragCopy, lazyFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
@@ -108,7 +108,7 @@ import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -1290,10 +1290,12 @@ if (isTauri()) {
 // WebView2 needs for dragging inside the page, such as PivotTable fields, too; Linux below).
 // (not the drag events sent to the element under the pointer on Linux: their files are the Linux handler's to open)
 const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files') && !isNativeDragCopy(e);
+/** A file drag the Linux app is following (below): only the part of the page under the pointer lights up, never the window as well. */
+let nativeDragging = false;
 window.addEventListener('dragover', (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
-  host.classList.add('drop');
+  if (!nativeDragging) host.classList.add('drop');
 });
 window.addEventListener('dragleave', (e) => { if (!e.relatedTarget && !isNativeDragCopy(e)) host.classList.remove('drop'); });
 window.addEventListener('drop', (e) => {
@@ -1317,33 +1319,39 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
   // (only files: a link dragged in from a browser comes as a web address, not a path)
   const local = (paths: string[]) => paths.filter((path) => path.startsWith('/'));
   const drag = new NativeDrag();
-  let dragging = false;
   // (WebKitGTK reports the point in the window's own units, though Tauri calls them physical;
   // only the Interface Size zoom separates them from the page's pixels)
   const pagePoint = (p: { x: number; y: number }) => { const z = uiScale() || 1; return { x: p.x / z, y: p.y / z }; };
   void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent(async ({ payload: p }) => {
-    if (p.type === 'enter') dragging = local(p.paths).length > 0;
+    if (p.type === 'enter') nativeDragging = local(p.paths).length > 0;
     if (p.type === 'enter' || p.type === 'over') {
-      if (!dragging) return;
+      if (!nativeDragging) return;
       // (the zone under the pointer lights up when it takes files; the window does elsewhere)
       host.classList.toggle('drop', !drag.over(pagePoint(p.position)));
       return;
     }
     host.classList.remove('drop');
-    const was = dragging;
-    dragging = false;
+    const was = nativeDragging;
+    nativeDragging = false;
     if (p.type !== 'drop' || !was) { drag.leave(); return; }
     const paths = local(p.paths);
     if (!paths.length) { drag.leave(); return; }
     const at = pagePoint(p.position);
-    const read = async (path: string): Promise<File | null> => {
-      try { return new File([(await readPath(path)) as BlobPart], baseName(path)); }
-      catch (err) { flash(`Could not open ${baseName(path)}: ${String(err)}`); return null; }
+    // a zone is handed each file by its name and size, read only when (and if) the zone reads it
+    const failed: { name: string; why: string }[] = [];
+    const file = async (path: string): Promise<File | null> => {
+      const stamp = await stampOf({ kind: 'path', path });
+      if (stamp) return lazyFile(baseName(path), stamp.size, () => readPath(path));
+      failed.push({ name: baseName(path), why: 'it isn’t there any more, or can’t be looked at' });
+      return null;
     };
     try {
-      if (await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => read(path) })))) return;
+      const taken = await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => file(path) })));
+      const why = dropFailureMessage(failed);
+      if (why) flash(why, 8000);
+      if (taken) return;
       await dropFiles(paths.map((path) => ({ name: baseName(path), path, read: () => readPath(path) })), at);
-    } catch (err) { flash(`Could not open the dropped file: ${String(err)}`); }
+    } catch (err) { flash(`Could not open the dropped file: ${dropFailureReason(err)}.`); }
   })).catch((err) => console.error('file drops:', err));
 }
 
@@ -1358,6 +1366,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
     if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
     else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
   };
+  const failed: { name: string; why: string }[] = [];
   for (const f of files) {
     // (worked out for each file: an earlier one that opened a tab has changed what a picture dropped after it goes into)
     const where: DropPlace = sheetActive() ? 'sheet' : docActive() ? 'document' : siActive() ? 'si' : 'drawing';
@@ -1365,7 +1374,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       // a file that opens in a tab whatever is in it, dropped from where it is: opened by its path as
       // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
       // an SI project file is never read whole here)
-      if (f.path && (!mayBePicture(f.name) || ws.opensByPath(f.name))) { await ws.openPath(f.path); await loadOpened(); continue; }
+      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); continue; }
       const bytes = await f.read();
       const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
       const act = fileDropAction(f.name, !!mime, where);
@@ -1384,10 +1393,13 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
         await loadOpened();
       }
     } catch (err) {
-      // (one file that can't be read, a folder or a pipe say, doesn't stop the rest of the drop)
-      flash(`Could not open ${f.name}: ${err instanceof Error ? err.message : String(err)}`, 6000);
+      // (one file that can't be read, a folder or a pipe say, doesn't stop the rest of the drop;
+      // all of them are named in one message after it)
+      failed.push({ name: f.name, why: dropFailureReason(err, f.path) });
     }
   }
+  const why = dropFailureMessage(failed);
+  if (why) flash(why, 8000);
 }
 
 // ---------------------------------------------------------------- cut, copy and paste
@@ -14546,8 +14558,10 @@ async function openRecent(path: string): Promise<void> {
   let bytes: Uint8Array;
   try {
     bytes = await readPath(path);
-  } catch {
-    // moved, renamed or deleted: said, and taken off the list
+  } catch (err) {
+    // moved, renamed or deleted: said, and taken off the list; anything else (now a folder, a file
+    // too large, no permission) is said as it is, and the entry stays
+    if (!(await fileMissing(path))) { flash(`Could not open ${baseName(path)}: ${dropFailureReason(err, path)}.`, 8000); return; }
     recentFiles = removeRecent(recentFiles, path);
     renderRecent();
     storeSettings();

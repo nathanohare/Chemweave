@@ -32,8 +32,36 @@ function dragEvent(type: 'dragover' | 'dragleave' | 'drop', at: DropPoint, files
   return e;
 }
 
-/** One dropped path, and how to read it as a file when a part of the page takes it (null when it can't be read: the reader says why). */
+/**
+ * One dropped path, and the file a part of the page that takes it is handed (null when there is
+ * none there: the caller says why). Best a `lazyFile`, read only when the part of the page reads
+ * it, as the files of a page drop are.
+ */
 export interface NativeDropped { name: string; path: string; read(): Promise<File | null> }
+
+/**
+ * A file on disk as a page drop hands it over: its name and size known at once, its contents read
+ * (by `read`) only when asked for, so a part of the page that refuses it by its size (an SI report
+ * box takes at most 1 GB) never has it read, and the files of a drop aren't all held at once.
+ * Only `size`, `arrayBuffer`, `bytes` and `text` give the contents (what the drop zones use).
+ */
+export function lazyFile(name: string, size: number, read: () => Promise<Uint8Array>): File {
+  const f = new File([], name);
+  const buffer = async (): Promise<ArrayBuffer> => {
+    const b = await read();
+    return b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b.buffer as ArrayBuffer : b.slice().buffer as ArrayBuffer;
+  };
+  const unread = () => { throw new Error(`${name} is read only whole (arrayBuffer)`); };
+  Object.defineProperties(f, {
+    size: { get: () => size },
+    arrayBuffer: { value: buffer },
+    bytes: { value: async () => new Uint8Array(await buffer()) },
+    text: { value: async () => new TextDecoder().decode(await read()) },
+    slice: { value: unread },
+    stream: { value: unread },
+  });
+  return f;
+}
 
 /** The element under a point of the page. */
 export type PickAt = (x: number, y: number) => Element | null;
@@ -64,9 +92,9 @@ export class NativeDrag {
   }
 
   /**
-   * The files were dropped at `at`. When a part of the page there takes files, the files are read
-   * and it is handed them as a page drop hands them. True when it used them (or none could be read,
-   * each reader having said why); false leaves them to the window.
+   * The files were dropped at `at`. When a part of the page there takes files, it is handed them
+   * (from `read`) as a page drop hands them. True when it used them (or there were none to hand
+   * it, the caller having said why); false leaves them to the window.
    */
   async drop(at: DropPoint, files: NativeDropped[]): Promise<boolean> {
     const takes = this.over(at);
@@ -85,7 +113,7 @@ export class NativeDrag {
       t.dispatchEvent(dragEvent('dragleave', at, []));
       return true;
     }
-    // (still on the page: the box may have gone while the files were read)
+    // (still on the page: the box may have gone meanwhile; the files are left to the window, unread)
     if (!t.isConnected) return false;
     const e = dragEvent('drop', at, read);
     t.dispatchEvent(e);

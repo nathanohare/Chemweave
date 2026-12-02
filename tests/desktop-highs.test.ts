@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 
 const calls: { cmd: string; path?: string }[] = [];
 const disk = new Map<string, Uint8Array>();
+const folders = new Set<string>();
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => false,
   invoke: async (cmd: string, args: unknown) => {
@@ -23,6 +24,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       return b.slice().buffer;
     }
     if (cmd === 'file_stamp') { const f = disk.get(a.path); return f ? { modified: 1, size: f.length } : null; }
+    if (cmd === 'path_found') { if (a.path.startsWith('/unreachable/')) throw new Error('could not be looked at'); return disk.has(a.path) || folders.has(a.path); }
     throw new Error('unexpected ' + cmd);
   },
 }));
@@ -31,7 +33,9 @@ import { Doc } from '../src/model';
 import { newDocument } from '../src/document/document';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
-import { markFilesTaken } from '../src/ui/window-drop';
+import * as windowDrop from '../src/ui/window-drop';
+import * as files from '../src/io/files';
+const { markFilesTaken } = windowDrop;
 
 const rust = (f: string) => readFileSync('src-tauri/src/' + f, 'utf8');
 /** The body of the Rust function `name` in `src` (to its closing brace at the start of a line). */
@@ -59,6 +63,14 @@ describe('Linux drops: only ordinary files are read', () => {
     expect(rustFn(lib, 'open_without_waiting')).toMatch(/O_NONBLOCK/);
     // and an SI project file opened or dropped is looked at the same way before it is unpacked
     expect(rustFn(rust('si_file.rs'), 'unpack')).toMatch(/is_file\(\)/);
+  });
+
+  it('on Windows, a pipe or device path, or a reserved device name, is refused too (Windows calls them files)', () => {
+    const lib = rust('lib.rs');
+    expect(rustFn(lib, 'read_user_file')).toMatch(/windows_device_path\(/);
+    expect(rustFn(rust('si_file.rs'), 'unpack')).toMatch(/windows_device_path\(/);
+    const known = rustFn(lib, 'windows_device_path');
+    for (const part of ['"CON"', '"NUL"', '"CONIN$"', '"COM"', '"LPT"', 'UNC']) expect(known).toContain(part);
   });
 });
 
@@ -144,6 +156,32 @@ function drawingBytes(): Uint8Array {
   return new TextEncoder().encode(writeCdxml(d, { name: 'x.cdxml', textMeasure: measure }));
 }
 
+describe('Linux drops: a drop zone is handed files it reads only when it wants them', () => {
+  it('a file\'s size is known at once and its contents are read only when asked for', async () => {
+    const { lazyFile } = await nativeDrop();
+    const read = vi.fn(async () => new TextEncoder().encode('CCO'));
+    const f = lazyFile('ethanol.smi', 1_500_000_000, read);
+    // (an SI report box refuses a file over 1 GB by its size: never read)
+    expect(f).toBeInstanceOf(File);
+    expect(f.name).toBe('ethanol.smi');
+    expect(f.size).toBe(1_500_000_000);
+    expect(read).not.toHaveBeenCalled();
+    expect(new TextDecoder().decode(await f.arrayBuffer())).toBe('CCO');
+    expect(await f.text()).toBe('CCO');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('a zone that refuses a file by its size never has it read', async () => {
+    const { NativeDrag, lazyFile } = await nativeDrop();
+    const { box, got } = reportBox();
+    const read = vi.fn(async () => new Uint8Array(4));
+    const drag = new NativeDrag(() => box);
+    expect(await drag.drop({ x: 1, y: 1 }, [{ name: 'raw.d', path: '/home/jdoe/raw.d', read: async () => lazyFile('raw.d', 2 ** 31 - 1, read) }])).toBe(true);
+    expect(got[0][0].size).toBe(2 ** 31 - 1);
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
 describe('Linux drops: files open by where they are, as File ▸ Open opens them', () => {
   it('a dropped drawing is saved back to its file, goes in Recent Files, and dropped again goes to its tab', async () => {
     const path = '/home/jdoe/Scheme 1.cdxml';
@@ -173,16 +211,67 @@ describe('Linux drops: files open by where they are, as File ▸ Open opens them
   });
 });
 
-describe('SI project files: a save never removes another save\'s file, nor packs itself', () => {
-  it('only temporary files left long ago are removed, and the file being saved is left out of the project', () => {
+describe('Linux drops: which dropped files open by path, and one message for those that can\'t', () => {
+  it('a file that opens in a tab whatever is in it, or an SI project file, opens by its path; a possible picture is read first', () => {
+    const { dropOpensByPath } = windowDrop;
+    expect(dropOpensByPath('Scheme 1.cdxml', '/home/jdoe/Scheme 1.cdxml', false)).toBe(true);
+    expect(dropOpensByPath('Example Lab SI.chemsi', '/home/jdoe/Example Lab SI.chemsi', true)).toBe(true);
+    expect(dropOpensByPath('photo.png', '/home/jdoe/photo.png', false)).toBe(false);
+    // (a page drop carries no path)
+    expect(dropOpensByPath('Scheme 1.cdxml', undefined, false)).toBe(false);
+  });
+
+  it('several files that can\'t be opened are all named in one message, each with its reason said once', () => {
+    const { dropFailureReason, dropFailureMessage } = windowDrop;
+    const pipe = dropFailureReason('/home/jdoe/x.pipe is not an ordinary file (it may be a pipe or a device), so it was not read.', '/home/jdoe/x.pipe');
+    expect(pipe).toBe('it is not an ordinary file (it may be a pipe or a device), so it was not read');
+    const gone = dropFailureReason('Could not read /home/jdoe/a.cdx: No such file or directory (os error 2)', '/home/jdoe/a.cdx');
+    expect(gone).toBe('No such file or directory (os error 2)');
+    expect(dropFailureMessage([{ name: 'x.pipe', why: pipe }])).toBe('Could not open x.pipe: it is not an ordinary file (it may be a pipe or a device), so it was not read.');
+    const both = dropFailureMessage([{ name: 'x.pipe', why: pipe }, { name: 'data', why: 'it is a folder, not a file' }]);
+    expect(both).toContain('x.pipe (it is not an ordinary file');
+    expect(both).toContain('data (it is a folder, not a file)');
+    expect(both).not.toContain('Could not read');
+    expect(dropFailureMessage([])).toBeNull();
+  });
+});
+
+describe('SI project files: a save never removes another save\'s temporary file', () => {
+  it('only temporary files left long ago are removed', () => {
     const si = rust('si_file.rs');
     const pack = rustFn(si, 'pack_within');
     // (not every ".<name>.saving-" file: one another save is writing now stays)
     expect(pack).not.toMatch(/for e in entries\.flatten\(\) \{\s*if e\.file_name\(\)\.to_string_lossy\(\)\.starts_with\(&prefix\) \{\s*let _ = std::fs::remove_file/);
     expect(pack).toMatch(/remove_stale_temps\(/);
     expect(rustFn(si, 'remove_stale_temps')).toMatch(/STALE_TEMP/);
-    expect(pack).toMatch(/leave_out\(files_of\(/);
-    expect(rustFn(si, 'leave_out')).toMatch(/canonicalize/);
+  });
+});
+
+describe('SI project files: a project file saved inside its folder is never packed into a save', () => {
+  it('leaves out the file being saved by where it really is, and every project file at the top of the folder', () => {
+    const si = rust('si_file.rs');
+    expect(rustFn(si, 'pack_within')).toMatch(/leave_out\(files_of\(/);
+    const out = rustFn(si, 'leave_out');
+    expect(out).toMatch(/canonicalize/);
+    // (no ASCII-only name match first: a name differing in non-ASCII case, NFD or a short name is still found)
+    expect(out).not.toMatch(/eq_ignore_ascii_case\(name\)/);
+    expect(out).toMatch(/!rel\.contains\('\/'\) && rel\.to_ascii_lowercase\(\)\.ends_with\("\.chemsi"\)/);
+  });
+});
+
+describe('Recent Files: an entry is taken off only when its file is really gone', () => {
+  it('a file there as a folder, or a place that can\'t be looked at, is not taken for one that is gone', async () => {
+    const { fileMissing } = files;
+    folders.add('/home/jdoe/now a folder.cdxml');
+    disk.set('/home/jdoe/there.cdxml', new Uint8Array(1));
+    expect(await fileMissing('/home/jdoe/now a folder.cdxml')).toBe(false);
+    expect(await fileMissing('/home/jdoe/there.cdxml')).toBe(false);
+    expect(await fileMissing('/unreachable/share/a.cdxml')).toBe(false);
+    expect(await fileMissing('/home/jdoe/deleted.cdxml')).toBe(true);
+    // and Open Recent asks before it forgets one
+    const main = readFileSync('src/main.ts', 'utf8');
+    const recent = main.slice(main.indexOf('async function openRecent('), main.indexOf('// Workspaces (desktop app)'));
+    expect(recent).toMatch(/if \(!\(await fileMissing\(path\)\)\)/);
   });
 });
 
@@ -192,5 +281,7 @@ describe('Structure reader on Windows: the native library\'s folder is searched 
     expect(src).not.toMatch(/SetDllDirectoryW\s*\(|LibraryLoader::SetDllDirectoryW/);
     expect(src).toMatch(/LoadLibraryExW\(/);
     expect(src).toMatch(/LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR/);
+    // (given the plain path: Tauri's resource folder is verbatim, "\\?\C:\...", on Windows)
+    expect(rustFn(src, 'with_dll_folder')).toMatch(/without_verbatim\(/);
   });
 });

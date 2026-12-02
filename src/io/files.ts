@@ -317,6 +317,15 @@ export async function readPath(path: string): Promise<Uint8Array> {
   return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path }));
 }
 
+/**
+ * Whether the file at `path` is really not there any more (desktop app): false when it is there,
+ * even as something that can't be opened (a folder, a pipe), and when where it was can't be looked
+ * at just now (a network share gone, no permission), so nothing is forgotten for that.
+ */
+export async function fileMissing(path: string): Promise<boolean> {
+  try { return !(await invoke<boolean>('path_found', { path })); } catch { return false; }
+}
+
 /** When a file was last changed, and its size (null when it isn't there or can't be checked). */
 export async function stampOf(ref: FileRef): Promise<FileStamp | null> {
   try {

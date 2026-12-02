@@ -125,6 +125,9 @@ pub(crate) const MAX_READ: u64 = 2 << 30;
 pub(crate) fn read_user_file(path: &std::path::Path, max: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let shown = path.display();
+    if cfg!(windows) && windows_device_path(&path.to_string_lossy()) {
+        return Err(not_ordinary(path));
+    }
     let meta = std::fs::metadata(path).map_err(|e| format!("Could not read {shown}: {e}"))?;
     ordinary_file(&meta, path, max)?;
     let f = open_without_waiting(path).map_err(|e| format!("Could not read {shown}: {e}"))?;
@@ -146,12 +149,40 @@ fn ordinary_file(meta: &std::fs::Metadata, path: &std::path::Path, max: u64) -> 
         return Err(format!("{} is a folder, not a file.", path.display()));
     }
     if !meta.is_file() {
-        return Err(format!("{} is not an ordinary file (it may be a pipe or a device), so it was not read.", path.display()));
+        return Err(not_ordinary(path));
     }
     if meta.len() > max {
         return Err(too_large(path, max));
     }
     Ok(())
+}
+
+pub(crate) fn not_ordinary(path: &std::path::Path) -> String {
+    format!("{} is not an ordinary file (it may be a pipe or a device), so it was not read.", path.display())
+}
+
+/// Whether a Windows path names a device or a pipe rather than a file on a disk, which Windows
+/// reports as a file: a path in the device namespace ("\\.\pipe\x", "\\.\COM1"), a verbatim
+/// path other than to a drive, a share or a volume ("\\?\GLOBALROOT\Device\..."), or a reserved
+/// device name as the file's name, with any extension ("CON", "nul.txt", "COM1", "conin$").
+pub(crate) fn windows_device_path(path: &str) -> bool {
+    let p = path.replace('/', "\\");
+    let upper = p.to_ascii_uppercase();
+    if upper.starts_with("\\\\.\\") {
+        return true;
+    }
+    if let Some(rest) = upper.strip_prefix("\\\\?\\") {
+        let drive = rest.len() >= 3 && rest.as_bytes()[0].is_ascii_alphabetic() && rest.as_bytes()[1..3] == *b":\\";
+        if !(drive || rest.starts_with("UNC\\") || rest.starts_with("VOLUME{")) {
+            return true;
+        }
+    }
+    let name = upper.rsplit('\\').next().unwrap_or("");
+    // (the name before its first dot, without the spaces Windows drops at its end)
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ');
+    const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$"];
+    let numbered = |s: &str, base: &str| s.strip_prefix(base).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"));
+    RESERVED.contains(&stem) || numbered(stem, "COM") || numbered(stem, "LPT")
 }
 
 fn too_large(path: &std::path::Path, max: u64) -> String {
@@ -528,7 +559,18 @@ static WAS_MAXIMISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 #[cfg(test)]
 mod tests {
-    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, watches_maximised};
+    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, watches_maximised, windows_device_path};
+
+    /// Windows reports pipes and devices as files: they are known by their paths and names instead.
+    #[test]
+    fn knows_windows_device_and_pipe_paths() {
+        for p in [r"\\.\pipe\x", r"\\.\COM1", r"\\?\GLOBALROOT\Device\NamedPipe\x", r"C:\Users\jdoe\CON", r"C:\Users\jdoe\nul.txt", r"D:\data\com3.cdx", r"D:\data\LPT1 .cdxml", "//./pipe/x", r"C:\x\conin$"] {
+            assert!(windows_device_path(p), "{p}");
+        }
+        for p in [r"C:\Users\jdoe\Scheme 1.cdxml", r"\\?\C:\Users\jdoe\a.cdx", r"\\?\UNC\server\share\a.cdx", r"\\server\share\a.cdx", r"C:\x\console.txt", r"C:\x\COM10.cdx", r"C:\x\aux-data.csv"] {
+            assert!(!windows_device_path(p), "{p}");
+        }
+    }
 
     /// A dropped or chosen path that is not an ordinary file is refused at once, with a plain
     /// message: a pipe (which would wait for a writer for ever), a link to an endless device, a
