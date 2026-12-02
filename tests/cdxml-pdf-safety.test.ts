@@ -17,7 +17,8 @@ const cdxml = (body: string) => `<?xml version="1.0" encoding="UTF-8" ?><CDXML><
 describe('a file\'s contracted group and the person\'s own abbreviation of the same name', () => {
   it('keeps the person\'s abbreviation, keeps the file\'s group on its own atom, and says so', () => {
     // made-up name, so no built-in abbreviation is in the way; ethoxy *OCC (the person's) and
-    // methoxy *OC (the file's), as SMILES with * where the group joins
+    // methoxy *OC (the file's), as SMILES with * where the group joins (ethoxy –OCH2CH3 and
+    // methoxy –OCH3: IUPAC Nomenclature of Organic Chemistry, 2013 Recommendations, P-63.2.2)
     const name = 'Qzx';
     addNicknames({ [name]: '*OCC' });
     try {
