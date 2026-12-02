@@ -54,3 +54,37 @@ describe('LET and newer functions in conditional-format and validation formulas,
     expect(back.validations[0].value1).toBe('=LET(y,B1,XLOOKUP(y,A1:A5,A1:A5)>0)');
   });
 });
+
+describe('the fixes above, as the reviews of them tried them', () => {
+  it('a molfile followed by SD data fields keeps its blank title line too', async () => {
+    const got: string[] = [];
+    const { mode, wb } = rig(['Sheet1'], { toStructure: async (text: string) => { got.push(text); return { error: 'none' }; } } as never);
+    wb.build(() => wb.sheet.setInput(0, 0, 'Structure'));
+    mode.view.selectCell(1, 0);
+    const sdf = ETHANOL + '\n> <Yield>\n85\n\n$$$$';
+    mode.view.editCell(sdf + '\n');
+    mode.view.commitEdit();
+    await Promise.resolve();
+    expect(got).toEqual([sdf]);
+  });
+
+  it('a newer function this program doesn\'t know keeps Excel\'s prefix in a conditional-format formula', async () => {
+    const { Workbook } = await import('../src/sheet/workbook');
+    const { newCondFormat } = await import('../src/sheet/conditional');
+    const { writeXlsx, readXlsx } = await import('../src/io/xlsx');
+    const { unzipSync, zipSync, strFromU8, strToU8 } = await import('fflate');
+    const pictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
+    const wb = new Workbook(['Sheet1']);
+    wb.edit('r', () => wb.sheet.setCondFormats([newCondFormat([{ r1: 0, c1: 0, r2: 4, c2: 0 }], { kind: 'formula', formula: '=FOOBAR(A1)>1', look: { bold: true } })]));
+    const f = unzipSync(await writeXlsx(wb, pictures));
+    const name = 'xl/worksheets/sheet1.xml';
+    const was = strFromU8(f[name]);
+    // (Excel: a function newer than this program, with its prefix)
+    const now = was.replace('<formula>FOOBAR(A1)&gt;1</formula>', '<formula>_xlfn.FOOBAR(A1)&gt;1</formula>');
+    expect(now).not.toBe(was);
+    f[name] = strToU8(now);
+    const back = (await readXlsx(zipSync(f))).book;
+    const again = strFromU8(unzipSync(await writeXlsx(back, pictures))[name]);
+    expect(again).toContain('<formula>_xlfn.FOOBAR(A1)&gt;1</formula>');
+  });
+});

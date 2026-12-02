@@ -7,6 +7,7 @@
 // Structures are drawn as pictures that shrink to fit their cell; rows grow to fit the
 // structures and wrapped text in them unless their height has been set by hand.
 
+import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, generalFitting } from '../sheet/numfmt';
@@ -2924,8 +2925,8 @@ export class SheetView {
         }
       }, this.place());
       this.metricsKey = '';
-      // (a molfile keeps its first lines, a blank title line included: only what follows its end goes)
-      if (!allSelected && text.trim() && !text.startsWith('=')) this.host.typed?.(e.r, e.c, /\nM {2}END\s*$/.test(text) ? text.trimEnd() : text.trim());
+      // (a molfile keeps its first lines, a blank title line included: only its end is trimmed)
+      if (!allSelected && text.trim() && !text.startsWith('=')) this.host.typed?.(e.r, e.c, clipboardChemistryText(text));
     }
     this.host.typing(null);
     this.scroller.focus({ preventScroll: true });

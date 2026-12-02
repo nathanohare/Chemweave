@@ -140,6 +140,9 @@ class ChartPane {
   private committed = '';
   private timer = 0;
   private queued = false;
+  /** A button is held down in the settings: a redraw waits for its release, so the click lands on the control pressed. */
+  private pressing = false;
+  private paintAfterPress = false;
   /** The last change on the page was a quick one (its picture to be made again at full quality on letting go). */
   private rough = false;
   folded = false;
@@ -257,6 +260,25 @@ class ChartPane {
     el.addEventListener('pointerenter', () => this.checkPage());
     el.addEventListener('focusin', (e) => { if (!this.body.contains(e.relatedTarget as Node | null)) this.checkPage(); });
     this.settings.addEventListener('focusout', () => setTimeout(() => { if (!this.settings.contains(document.activeElement)) this.paint(); }, 0));
+    // (a box typed in commits as the next control is pressed: the redraw that follows waits for the
+    // release, or the control under the pointer would be replaced and the click lost)
+    let held = 0;
+    const release = () => {
+      if (!this.pressing) return;
+      this.pressing = false;
+      clearTimeout(held);
+      // (after the click itself: its change asks for its own redraw, which this one joins)
+      if (this.paintAfterPress) setTimeout(() => { this.paintAfterPress = false; this.paint(); }, 0);
+    };
+    this.settings.addEventListener('pointerdown', () => {
+      this.pressing = true;
+      // (a list's own pop-up may take the release: never wait past a moment)
+      clearTimeout(held);
+      held = window.setTimeout(release, 600);
+    });
+    this.settings.addEventListener('click', release, true);
+    document.addEventListener('pointerup', release, true);
+    document.addEventListener('pointercancel', release, true);
     el.addEventListener('keydown', (e) => this.keydown(e));
     this.gridEl.addEventListener('paste', (e) => {
       if (!this.view || this.view.editing) return;
@@ -479,6 +501,7 @@ class ChartPane {
       this.queued = false;
       const c = this.chart, charts = this.charts;
       if (!c || !charts) return;
+      if (this.pressing) { this.paintAfterPress = true; return; }
       for (const b of this.kinds.querySelectorAll<HTMLButtonElement>('button')) b.setAttribute('aria-checked', String(b.dataset.kind === c.kind));
       const held = document.activeElement;
       const inside = held instanceof HTMLElement && held !== this.settings && this.settings.contains(held) ? held : null;
@@ -490,6 +513,9 @@ class ChartPane {
       this.settings.scrollTop = top;
       // the list or tick box that was changed keeps the keys (found again by its row's name and place)
       if (key) controlsNamed(this.settings, key.id)[key.nth]?.focus({ preventScroll: true });
+      // (a button that redrew the settings, or a control gone with it: the keys stay in the pane's grid,
+      // not on the page underneath)
+      if (inside && !this.settings.contains(document.activeElement)) this.view?.focus();
     });
   }
 

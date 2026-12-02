@@ -10,7 +10,7 @@ import { newCondFormat } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
 import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
 import { tokenize } from '../sheet/formula';
-import { readFileFormula } from '../sheet/array-formulas';
+import { fileFormula, readFileFormula } from '../sheet/array-formulas';
 
 // ---------------------------------------------------------------- writing
 
@@ -345,7 +345,8 @@ function ruleKey(cf: CondFormat): string {
 /** Rules as reading them back from what they are written as gives them (what Excel's file says of them). */
 function asWritten(rules: CondFormat[]): CondFormat[] {
   const looks: CfLook[] = [];
-  const body = condFormatsXml(rules, (l) => looks.push(l) - 1);
+  // (formulas spelled as the writer spells them: @ left out, as Excel works these out anyway)
+  const body = condFormatsXml(rules, (l) => looks.push(l) - 1, (f) => fileFormula(f, false));
   const doc = new DOMParser().parseFromString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${body}</worksheet>`, 'application/xml');
   const colour = (el: Element | null) => { const rgb = el?.getAttribute('rgb'); return rgb && /^[0-9a-f]{6,8}$/i.test(rgb) ? '#' + rgb.slice(-6).toLowerCase() : undefined; };
   return readCondFormats(doc.documentElement, looks, colour).rules;

@@ -2313,6 +2313,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         }
       }
 
+      // (the prefixes Excel gave newer functions this program doesn't know, in conditional-format
+      // and validation formulas too, are read back with their formulas and written again on saving)
+      for (const block of [...kids(ws, 'conditionalFormatting').flatMap((el) => kids(el, 'cfRule')), ...kids(kid(ws, 'dataValidations'), 'dataValidation')]) {
+        for (const f of [...kids(block, 'formula'), ...kids(block, 'formula1'), ...kids(block, 'formula2')]) notePrefixes(f.textContent ?? '', book.excelPrefixes);
+      }
       // conditional formatting: our own copy where it matches what Excel kept (it can say more)
       const cf = readCondFormats(ws, dxfs, colourOf);
       let rules = cf.rules;

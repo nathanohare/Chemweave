@@ -4,6 +4,7 @@
 // by a part of a structure drawn as a query. The panel on the right shows what the selected
 // cell holds and how its value was worked out.
 
+import { clipboardChemistryText } from '../chem/text-molfile';
 import { dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE } from './sheet-view';
@@ -1793,7 +1794,7 @@ export class SheetMode {
     if (R.c1 === R.c2) {
       for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
         const val = s.values.get(keyOf(r, R.c1));
-        if (typeof val === 'string' && val.trim() && !s.cell(r, R.c1)?.structure) texts.push({ r, c: R.c1, text: val.trim() });
+        if (typeof val === 'string' && val.trim() && !s.cell(r, R.c1)?.structure) texts.push({ r, c: R.c1, text: clipboardChemistryText(val) });
       }
     }
     if (texts.length) {
@@ -1845,7 +1846,7 @@ export class SheetMode {
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) return;
     const res = await this.host.toStructure(text, wb.drawingStyle, !inColumn);
     // still the same text in the same cell (nothing typed over it meanwhile)
-    if ('error' in res || this.book !== wb || String(s.values.get(keyOf(r, c)) ?? '').trim() !== text.trim() || s.cell(r, c)?.structure) return;
+    if ('error' in res || this.book !== wb || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
     // not through edit(): that would end typing begun in the next cell meanwhile
     wb.edit('Structure from typing', () => s.setStructure(r, c, res.contents), this.view.place());
     this.view.refresh();
