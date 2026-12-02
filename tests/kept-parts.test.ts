@@ -197,6 +197,26 @@ describe('other programs\u2019 data in Word files', () => {
     expect(back.map((o) => o.kind === 'drawing' && o.contents.bonds.map((b) => b.order))).toEqual([[1, 2, 2], [1, 2, 1]]);
   });
 
+  it('takes a copy changed here out of the Chem4Word control it shares so Chem4Word never shows the old chemistry for it', async () => {
+    // Word copies a Chem4Word control with its tag (ECMA-376 Part 1 §17.5.2.42 w:tag), so the two
+    // copies name one CML part; the copy left unchanged keeps it, the changed one is written as a
+    // picture of its own, its structure kept in this program's own part
+    const files = unzipSync(wordFile());
+    const doc0 = strFromU8(files['word/document.xml']);
+    const chem = /<w:p><w:sdt><w:sdtPr><w:alias w:val="Chemistry"\/>.*?<\/w:sdt><\/w:p>/.exec(doc0)![0];
+    files['word/document.xml'] = u8(doc0.replace(chem, chem + chem.replace('w:id w:val="99"', 'w:id w:val="100"').replace('docPr id="5" name="Group 5"', 'docPr id="6" name="Group 6"')));
+    const { doc } = await readDocx(zipSync(files), readDeps);
+    const one = Object.values(doc.objects).filter((o) => o.kind === 'drawing')[1];
+    if (one.kind !== 'drawing') throw new Error('no drawing');
+    one.contents = { ...one.contents, bonds: one.contents.bonds.map((b, i) => (i === 2 ? { ...b, order: 2 } : b)) };
+    const saved = await writeDocx(doc, deps, 't');
+    const main = parts(saved)['word/document.xml'];
+    expect(main.split(`<w:tag w:val="${GUID}"/>`).length - 1).toBe(1);
+    const back = Object.values((await readDocx(saved, readDeps)).doc.objects).filter((o) => o.kind === 'drawing');
+    expect(back.map((o) => o.kind === 'drawing' && !!o.c4w)).toEqual([true, false]);
+    expect(back.map((o) => o.kind === 'drawing' && o.contents.bonds.map((b) => b.order))).toEqual([[1, 2, 1], [1, 2, 2]]);
+  });
+
   it('works out relationship targets between parts', () => {
     expect(relativeTarget('word/document.xml', 'customXml/item2.xml')).toBe('../customXml/item2.xml');
     expect(relativeTarget('customXml/item2.xml', 'customXml/itemProps2.xml')).toBe('itemProps2.xml');

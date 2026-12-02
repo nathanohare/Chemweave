@@ -33,7 +33,7 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
-import { recordPicture, pictureEmf, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib } from '../render/picture';
+import { recordPicture, pictureEmf, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
@@ -202,7 +202,7 @@ export function soleTable(doc: Doc): TableData | null {
  * Add everything in `src` to `doc` as one undoable step, centred on `center`, and return the
  * new things (to select them).
  */
-export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'): Selection {
+export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', keepGroups = false): Selection {
   const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
   const b = src.bounds();
   if (!b) return sel;
@@ -214,7 +214,8 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'):
     const atoms = [...src.atoms.values()];
     // an AND or OR group numbered as one the drawing has already goes to a free number: a pasted
     // copy of a racemate drawn &1 is a mixture of its own, not one with the &1 already there
-    const groups = enhancedGroupsFor(doc, atoms.map((a) => a.enhStereo));
+    // (`keepGroups`: the person chose to keep the numbers, askStereoGroups)
+    const groups = keepGroups ? (_t: 'and' | 'or', g: number) => g : enhancedGroupsFor(doc, atoms.map((a) => a.enhStereo));
     for (const a of [...atoms.filter((x) => !x.multi), ...atoms.filter((x) => x.multi)]) {
       const { id, ...rest } = structuredClone(a);
       if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo = { ...rest.enhStereo, group: groups(rest.enhStereo.type, rest.enhStereo.group ?? 1) };
@@ -494,11 +495,11 @@ export function setPasteFallback(d: Doc, get: () => Promise<Doc | null>): void {
  * drawing read from our whole-drawing format, the CDXML copied beside it is pasted instead
  * (`prepare` fits it first), with a note. The error when nothing could be pasted.
  */
-export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void): Promise<{ sel: Selection; note?: string } | { error: string }> {
+export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void, keepGroups = false): Promise<{ sel: Selection; note?: string } | { error: string }> {
   const put = (d: Doc): Selection => {
     doc.begin('Paste');
     try {
-      const sel = insertDrawing(doc, d, at());
+      const sel = insertDrawing(doc, d, at(), 'Paste', keepGroups);
       after?.(sel);
       doc.commit();
       return sel;
@@ -819,6 +820,18 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
   }
   const pic = recordPicture(part);
   return pic ? pictureSvg(pic) : null;
+}
+
+/**
+ * drawingSvg for an SVG that leaves the app (Copy as SVG): cropped pictures cut down to the part
+ * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
+ * be read, left out).
+ */
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
+  const part = extractDrawing(doc, sel);
+  if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  const pic = recordPicture(part);
+  return pic ? { ...(await pictureSvgToShare(pic)), cropped: true } : null;
 }
 
 /**

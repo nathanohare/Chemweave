@@ -3,7 +3,7 @@
 // that aren't read here, and the picture is ChemDraw's own, so a drawing of it here could only
 // come close.
 
-import { Doc, enhancedGroupsFor, type Arrow, type Caption, type Shape } from '../model';
+import { Doc, enhancedGroupsFor, type Arrow, type Atom, type Caption, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { extractDrawing } from './clipboard';
 import { bytesHash } from './ooxml';
@@ -113,6 +113,25 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec, renumber 
   return all;
 }
 
+/** An atom's AND or OR group (type and number as a number), or null for none, abs or a type we don't know. */
+function stereoGroupOf(a: Atom): { type: 'and' | 'or'; group: number } | null {
+  const e = a.enhStereo;
+  return e && (e.type === 'and' || e.type === 'or') ? { type: e.type, group: Number(e.group ?? 1) } : null;
+}
+
+/**
+ * The AND and OR group labels (`&1`, `or2`) that drawing `src` (or these atoms) uses and `doc`
+ * already uses too, AND groups first, each in number order: put in as they are, the two would be
+ * one group (insertDrawing and addMolfile give them free numbers unless told to keep them).
+ */
+export function sharedStereoGroups(doc: Doc, src: Doc | Iterable<Atom>): string[] {
+  const key = (g: { type: 'and' | 'or'; group: number }) => `${g.type}:${g.group}`;
+  const used = new Set<string>();
+  for (const a of doc.atoms.values()) { const g = stereoGroupOf(a); if (g) used.add(key(g)); }
+  const out = new Map<string, { type: 'and' | 'or'; group: number }>();
+  for (const a of src instanceof Doc ? src.atoms.values() : src) { const g = stereoGroupOf(a); if (g && used.has(key(g))) out.set(key(g), g); }
+  return [...out.values()].sort((x, y) => (x.type === y.type ? x.group - y.group : x.type === 'and' ? -1 : 1)).map((g) => `${g.type === 'and' ? '&' : 'or'}${g.group}`);
+}
 
 /** What each thing of a drawing merged into another became there, by kind (old id → new id). */
 export type MergedIds = Record<RefKind, Map<number, number>>;

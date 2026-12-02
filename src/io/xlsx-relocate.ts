@@ -56,6 +56,22 @@ export function gridOf(ms: ModelSheet, sheet: string): Grid | null {
     if (m.formula) refsOf(m.formula);
   }
   for (const c of ms.chemCols) cols.add(c);
+  // (rules left out of Excel's copy for their chemistry: their ends, so they move with their cells;
+  // whole columns and whole rows stay whole)
+  const ends = (r: { r1: number; c1: number; r2: number; c2: number }) => {
+    if (!(r.r1 === 0 && r.r2 >= MAX_ROWS - 1)) { rows.add(r.r1); rows.add(r.r2); }
+    if (!(r.c1 === 0 && r.c2 >= MAX_COLS - 1)) { cols.add(r.c1); cols.add(r.c2); }
+  };
+  const out = new Set(ms.cfLeftOut ?? []);
+  for (const cf of ms.condFormats ?? []) {
+    if (!out.has(cf.id)) continue;
+    cf.ranges.forEach(ends);
+    if (cf.rule.kind === 'formula') refsOf(cf.rule.formula.startsWith('=') ? cf.rule.formula : '=' + cf.rule.formula);
+  }
+  for (const v of ms.validationsLeftOut ?? []) {
+    v.ranges.forEach(ends);
+    for (const t of [v.value1, v.value2]) if (t && (t.trim().startsWith('=') || v.kind === 'custom')) refsOf('=' + t.trim().replace(/^=/, ''));
+  }
   if (ms.filter) {
     // (its first and last rows, so rows put in or taken out inside it in Excel move its end too)
     rows.add(ms.filter.range.r1);

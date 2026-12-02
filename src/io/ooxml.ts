@@ -235,6 +235,16 @@ const MB = 1024 * 1024;
 const MAX_PART = 256 * MB, MAX_UNPACKED = 1024 * MB;
 
 /**
+ * The most bytes a zip entry unpacks to, as fflate unpacks it: a stored entry (method 0) is copied
+ * at its packed size whatever its listed unpacked size says, and a deflated one into a buffer of its
+ * listed unpacked size. Many listed entries can point at the same stored data, so the listed
+ * unpacked size alone can be 0 for each of many large copies.
+ */
+export function zipEntryBytes(f: { size: number; originalSize: number }): number {
+  return Math.max(f.size, f.originalSize);
+}
+
+/**
  * Unpack an Office or OpenDocument file (a zip). A small hostile or damaged zip can hold parts that
  * unpack to gigabytes, so the sizes in the zip's own list of contents are checked first, and a
  * file over the limits is refused before anything is unpacked (no part is unpacked past its listed size).
@@ -249,7 +259,7 @@ export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
   }
   let total = 0, largest = 0;
   try {
-    unzipSync(bytes, { filter: (f) => { total += f.originalSize; largest = Math.max(largest, f.originalSize); return false; } });
+    unzipSync(bytes, { filter: (f) => { const n = zipEntryBytes(f); total += n; largest = Math.max(largest, n); return false; } });
   } catch {
     throw new Error('This file is damaged, or it is not an Office file (its contents can\'t be unpacked).');
   }

@@ -6,7 +6,7 @@ import { Renderer, withMeasure, pictureMeasure, pictureCharWidth, type TextMeasu
 import { VectorContext, VecPath, Item, itemBounds } from './vector';
 import { itemsToEmf, itemsToEmfWithPictures, EmfBox } from './emf';
 import { imagePixels } from './images';
-import { itemsToSvg } from './svg';
+import { cropPicturesForSvg, itemsToSvg } from './svg';
 
 export interface Picture {
   items: Item[];
@@ -46,6 +46,22 @@ export function pictureEmfWithPictures(p: Picture): Promise<Uint8Array> {
 
 export function pictureSvg(p: Picture): string {
   return itemsToSvg(p.items, p.box);
+}
+
+/**
+ * Whether a drawing holds a cropped picture. The drawing kept inside an exported picture (to open
+ * again as the drawing) keeps each picture whole with its crop, so it is left out of a picture of
+ * such a drawing given to someone: the cropped-away part would be in the file.
+ */
+export function holdsCroppedPicture(doc: Doc): boolean {
+  for (const s of doc.shapes.values()) { const c = s.crop; if (c && (c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) return true; }
+  return false;
+}
+
+/** An SVG file of the picture to give someone, its cropped pictures cut down to the part shown (cropPicturesForSvg). */
+export async function pictureSvgToShare(p: Picture): Promise<{ svg: string; missed: number }> {
+  const cut = await cropPicturesForSvg(p.items, imagePixels);
+  return { svg: itemsToSvg(cut.items, p.box), missed: cut.missed };
 }
 
 // Bitmaps are kept below these sizes so a huge drawing does not run the computer out of memory.
