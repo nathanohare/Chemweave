@@ -3415,6 +3415,8 @@ interface StepSpecies {
   charge?: number;
   mw?: number;
   smiles?: string;
+  /** Read by the engine, but too deeply nested for a SMILES to be written (no SMILES). */
+  tooDeep?: boolean;
 }
 
 /**
@@ -3534,7 +3536,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   at.forEach((r, i) => {
     const one = res?.results[i];
     if (!one || one.error) return;
-    Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles });
+    Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles, ...(one.tooDeep ? { tooDeep: true } : {}) });
     if (!rows[r].name) rows[r].name = one.formula;
   });
   return rows;
@@ -3934,7 +3936,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   const rows = await stepSpecies(got, true, as === 'smiles');
   // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
   // be written safely is read all the same, and goes in as its molfile)
-  const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.formula !== undefined) : [];
+  const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.tooDeep) : [];
   if (deep.length) { flash(`Not copied: ${deep.map((r) => r.name || 'a structure').join(', ')} can't be written as SMILES (too deeply nested). Copy Reaction as RXN keeps ${deep.length === 1 ? 'it' : 'them'}.`, 8000); return; }
   const bad = rows.filter((r) => r.role !== 'Conditions' && (as === 'rxn' ? r.formula === undefined : !r.smiles));
   if (bad.length) { flash(`Not copied: ${bad.map((r) => r.name || 'a structure').join(', ')} can't be read as a compound (check its valences).`, 8000); return; }
@@ -3970,7 +3972,8 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   // not the species before it pasted in a step of their own
   const readable = (mb: string) => { try { return !!readMolfile(mb); } catch { return false; } };
   if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
-  if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return false; }
+  // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
+  if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return rxnFile; }
   if (leftOut.length) flash(`Pasted the reaction; its CXSMILES fields ${leftOut.join(', ')} are left out, as they don't belong to one structure.`, 6000);
   finishTyping();
   renderer.useStyle(doc);
@@ -3978,6 +3981,8 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const made: number[] = [], arrows: number[] = [], caps: number[] = [];
   // (with the atoms' labels, so HO at the end of one structure doesn't run into the next)
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
+  const stepBefore = doc.topStep;
+  let placed = false;
   try {
     doc.edit('Paste Reaction', () => {
       let x = 0;
@@ -4026,11 +4031,18 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
       editor.cleanUpReaction();
       editor.placeClear(placingPage());
     });
+    placed = true;
     // the whole reaction stays selected, its arrow and + signs too, so keeping it on the page and
     // dragging it move all of it (review F020)
     selectPastedReaction(made, caps, arrows);
     await keepPasteInside();
   } catch (err) {
+    // (a paste that failed half-way is taken back whole: Doc.edit keeps what was done before a throw)
+    if (!placed && doc.topStep !== stepBefore) {
+      doc.dropStep(doc.topStep);
+      editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      editor.changed();
+    }
     flash(String(err));
   }
   return true;
@@ -5609,6 +5621,8 @@ function finishTab(): void {
 
 /** Set the window up for a tab that has just come to the front. */
 function enterTab(tab: Tab, opened: boolean): void {
+  // (after this tab is showing: a linked SI changed meanwhile is read again, as when the window comes to the front)
+  if (tab.document?.t.siLink) window.setTimeout(() => checkLinkedSi(), 0);
   // another file, of the same kind or another, shows at once: fading a new mode's page in over the
   // old one's would pulse the window (S99), so its colors and ribbon change at once too
   if (enteredMode !== null && enteredMode !== tab.mode) holdTransitions();
@@ -10710,6 +10724,8 @@ interface SiFileState {
   discarded: boolean;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
+  /** A note of unsaved changes that could not be written, tried again after `ms` (noteSiSource). */
+  noteRetry?: { ms: number; timer: number | null };
 }
 const siFileStates = new WeakMap<SiProjectT, SiFileState>();
 /** SI project files being opened now, by path (so one asked for twice opens once). */
@@ -10740,19 +10756,36 @@ function siAutoSaveOn(t: Tab): boolean {
 
 /**
  * Note in the working copy which file it is, and whether it has changes not saved (for recovery after a crash).
- * A note of unsaved changes that could not be written is tried again at the next change: until it
- * is written, the note there may still say there are none, and recovery would throw the copy away.
+ * A note of unsaved changes that could not be written is tried again on its own, a few seconds
+ * later and then less and less often (at most once a minute), and at the next change: until it is
+ * written, the note there may still say there are none, and recovery would throw the copy away.
  */
 async function noteSiSource(p: SiProjectT, st: SiFileState, unsaved: boolean): Promise<boolean> {
   try {
     const files = await siFiles();
     await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root });
+    if (unsaved && st.noteRetry) { if (st.noteRetry.timer !== null) clearTimeout(st.noteRetry.timer); st.noteRetry = undefined; }
     return true;
   } catch {
-    if (unsaved) st.notedDirty = false;
+    if (unsaved) {
+      st.notedDirty = false;
+      const r = st.noteRetry ??= { ms: SI_NOTE_RETRY_MS, timer: null };
+      if (r.timer === null) {
+        r.timer = window.setTimeout(() => {
+          r.timer = null;
+          // (not once the project closed, was saved, or a change has written the note meanwhile)
+          if (siFileStates.get(p) !== st || st.discarded || !st.counter.dirty || st.notedDirty) return;
+          r.ms = Math.min(r.ms * 2, SI_NOTE_RETRY_MOST_MS);
+          st.notedDirty = true;
+          void noteSiSource(p, st, true);
+        }, r.ms);
+      }
+    }
     return false;
   }
 }
+/** How soon a note of unsaved changes that could not be written is tried again, and the longest wait between tries. */
+const SI_NOTE_RETRY_MS = 2000, SI_NOTE_RETRY_MOST_MS = 60000;
 
 /**
  * Open a working copy as an SI project in a tab: `file` is the project file it saves to (null:
@@ -11668,14 +11701,16 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
   return run;
 }
 
-// the window came to the front: a linked SI that Chem SI Assistant has open may have changed
+// the window came to the front, or a Document linked to an SI came up in its tab: the SI, which
+// Chem SI Assistant may have open, may have changed (read again at most every 15 s)
 let siFocusAt = 0;
-window.addEventListener('focus', () => {
+function checkLinkedSi(): void {
   const path = ws.active.document?.t.siLink?.path;
   if (!path || !siLinked.has(path) || performance.now() - siFocusAt < 15000) return;
   siFocusAt = performance.now();
   void rereadLinkedSi(path, false).then((changed) => { if (changed && docModeLoading && docMode) docMode.siChanged(path); });
-});
+}
+window.addEventListener('focus', () => checkLinkedSi());
 
 async function compileForLink(link: SiLink): Promise<SiView | null> {
   const p = await siProjectAt(link.path).catch(() => null);

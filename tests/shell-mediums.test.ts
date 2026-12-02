@@ -6,13 +6,14 @@
 // the review found.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { descriptorSig, drawnGraphSig, stereoSig } from '../src/editor/attached';
 import { captionReading } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
+import { patternIds } from '../src/si/compound-ids';
 import { extractDrawing } from '../src/io/clipboard';
 import { plainMeasure, setRoleLimits } from '../src/chem/reaction';
 import { StepCache } from '../src/chem/step-cache';
@@ -185,6 +186,8 @@ describe('a recovery note that could not be written is tried again', () => {
   const src = body('async function noteSiSource(');
   const make = (fails: boolean) => runnable<(p: unknown, st: { notedDirty: boolean }, unsaved: boolean) => Promise<boolean>>(src, 'noteSiSource', {
     siFiles: async () => ({ note: async () => { if (fails) throw new Error('The disk is full'); } }),
+    // (the project is not open, so no retry is set up)
+    siFileStates: new Map(), SI_NOTE_RETRY_MS: 2000, SI_NOTE_RETRY_MOST_MS: 60000,
   });
   const st = () => ({ notedDirty: true, working: { root: 'work' }, stamp: null });
   const p = { file: 'Example.chemsi', title: 'Example' };
@@ -197,6 +200,29 @@ describe('a recovery note that could not be written is tried again', () => {
     const s = st();
     expect(await make(false)(p, s, true)).toBe(true);
     expect(s.notedDirty).toBe(true);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  it('with no further change, the failed note is tried again on its own until it is written', async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    const notes: boolean[] = [];
+    const s = { ...st(), counter: { dirty: true }, discarded: false } as { notedDirty: boolean; counter: { dirty: boolean }; discarded: boolean };
+    const states = new Map<unknown, unknown>([[p, s]]);
+    // (the disk refuses twice, then takes the note)
+    const noteSiSource: (p: unknown, st: unknown, unsaved: boolean) => Promise<boolean> = runnable(src, 'noteSiSource', {
+      siFiles: async () => ({ note: async (_w: unknown, n: { unsaved: boolean }) => { if (++tries <= 2) throw new Error('The disk is full'); notes.push(n.unsaved); } }),
+      siFileStates: states, SI_NOTE_RETRY_MS: 2000, SI_NOTE_RETRY_MOST_MS: 60000,
+    });
+    await noteSiSource(p, s, true);
+    expect(notes).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tries).toBe(2);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(notes).toEqual([true]);
+    expect(s.notedDirty).toBe(true);
+    // (and no more tries once it is written)
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(tries).toBe(3);
   });
 });
 
@@ -392,10 +418,29 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
     });
+    // (handled: Paste doesn't go on to put the file's lines in a text box)
+    expect(await pasteReaction(rxn, { x: 0, y: 0 })).toBe(true);
+    expect(doc.atoms.size).toBe(0);
+    expect(doc.arrows.size).toBe(0);
+    expect(doc.captions.size).toBe(0);
+    expect(flashes.join(' ')).toMatch(/could not be read/);
+    expect(body('async function pasteChemistry(')).toContain('return pasteReaction(text.trim(), c);');
+  });
+  it('a paste that fails half-way for another reason is taken back whole', async () => {
+    const rxn = `$RXN\n\n      Example\n\n  1  1\n$MOL\n${METHANE}$MOL\n${METHANE}`;
+    const doc = new Doc();
+    const flashes: string[] = [];
+    const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
+      isRxn, parseRxn, splitReactionSmiles, readMolfile, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
+      flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
+      editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => { throw new Error('Clean Up Reaction failed'); }, placeClear: () => {}, changed: () => {} },
+      placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+    });
     await pasteReaction(rxn, { x: 0, y: 0 });
     expect(doc.atoms.size).toBe(0);
     expect(doc.arrows.size).toBe(0);
-    expect(flashes.join(' ')).toMatch(/could not be read/);
+    expect(doc.canUndo()).toBe(false);
+    expect(flashes.join(' ')).toMatch(/Clean Up Reaction failed/);
   });
 });
 
@@ -448,7 +493,7 @@ describe('Number Compounds refuses a start it could never count from', () => {
 describe('Copy Reaction as RXN takes a species whose SMILES was too deep to write', () => {
   const rows = [
     // (read by the engine, its SMILES left out as too deeply nested: a formula, no SMILES)
-    { role: 'Starting material', name: 'A', atoms: [1], molblock: METHANE, formula: 'CH4', smiles: '' },
+    { role: 'Starting material', name: 'A', atoms: [1], molblock: METHANE, formula: 'CH4', smiles: '', tooDeep: true },
     { role: 'Product', name: 'B', atoms: [2], molblock: METHANE, formula: 'CH4', smiles: 'C' },
   ];
   const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
@@ -466,6 +511,17 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     await make(copied, flashes)('smiles');
     expect(copied).toHaveLength(0);
     expect(flashes.join(' ')).toMatch(/can't be written as SMILES/);
+  });
+  it('an empty SMILES for another reason is not called too deeply nested', async () => {
+    const copied: string[] = [], flashes: string[] = [];
+    const plain = rows.map((r) => ({ ...r, tooDeep: undefined }));
+    await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
+      chem: { ready: true }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
+      reactionSmiles, rxnBlock, copyText: async (t: string) => { copied.push(t); },
+    })('smiles');
+    expect(copied).toHaveLength(0);
+    expect(flashes.join(' ')).not.toMatch(/too deeply nested/);
+    expect(flashes.join(' ')).toMatch(/can't be read/);
   });
 });
 
@@ -528,5 +584,28 @@ describe('the Assistant marks a species whose SMILES was too deep to write', () 
     // (assistantItems gathers the whole page for the Assistant: its line is read here)
     const b = body('async function assistantItems(');
     expect(b).toContain("map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`)");
+  });
+});
+
+describe('Fill from Pattern refuses a start it could never count from', () => {
+  it('a 400-digit number, or a run of 300 letters, is not a start', () => {
+    expect(() => patternIds('S', 'numbers', '9'.repeat(400), 2)).toThrow(/too far to start counting/);
+    expect(() => patternIds('3', 'letters', 'z'.repeat(300), 2)).toThrow(/too far to start counting/);
+    // (the message shows the start shortened)
+    expect(() => patternIds('S', 'numbers', '9'.repeat(400), 2)).toThrow(/^.{0,80}$/);
+    expect(patternIds('S', 'numbers', '1000000000', 2)).toEqual(['S1000000000', 'S1000000001']);
+  });
+});
+
+describe('a linked SI is read again when its Document comes up in its tab', () => {
+  it('showing the Document checks the SI, as the window coming to the front does', () => {
+    const rereads: string[] = [];
+    const checkLinkedSi = runnable<() => void>(body('function checkLinkedSi('), 'checkLinkedSi', {
+      ws: { active: { document: { t: { siLink: { path: 'Example.chemsi' } } } } }, siLinked: new Map([['Example.chemsi', {}]]),
+      siFocusAt: -Infinity, rereadLinkedSi: async (path: string) => { rereads.push(path); return false; }, docModeLoading: null, docMode: null,
+    });
+    checkLinkedSi();
+    expect(rereads).toEqual(['Example.chemsi']);
+    expect(body('function enterTab(')).toContain('if (tab.document?.t.siLink) window.setTimeout(() => checkLinkedSi(), 0);');
   });
 });
