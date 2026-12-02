@@ -642,15 +642,15 @@ export function embeddedPicture(doc: Doc, cdxml: string): Uint8Array {
 const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some((s) => s.hidden) || [...doc.captions.values()].some((c) => c.hidden);
 
 /**
- * A drawing edited for Word, as the two things sent back to it: its CDXML (`cdxml`, as saved) and the picture Word shows
- * with the drawing inside. Only what the picture shows goes in either (picture-embed.ts), as for a copy; a drawing with
- * nothing hidden goes as it was saved.
+ * A drawing edited for Word, as the two things sent back to it: its CDXML (`cdxml`, as saved, the whole drawing: it is the
+ * object's data, which a double-click opens again) and the picture Word shows, drawn from, and holding, only what the
+ * picture shows (picture-embed.ts). A drawing with nothing hidden goes as it was saved.
  */
 export function embeddedForWord(doc: Doc, cdxml: string): { cdxml: string; picture: Uint8Array } {
   if (!holdsHidden(doc)) return { cdxml, picture: embeddedPicture(doc, cdxml) };
   const shown = embedDrawingOf(doc);
   const text = writeCdxml(shown, { name: 'Drawing.cdxml', textMeasure: measureText, own: true });
-  return { cdxml: text, picture: embeddedPicture(shown, text) };
+  return { cdxml, picture: embeddedPicture(shown, text) };
 }
 /** The size in pixels of the picture of the last drawing copied (web pages), to know it again when it is pasted back. */
 let lastPictureSize: { w: number; h: number } | null = null;
@@ -692,13 +692,12 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
   if (!pic) return 'There is nothing to copy.';
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
   const own = writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
-  // What goes to other programs holds only what the picture shows (picture-embed.ts): the picture's drawing in Word's
-  // metafile, Embed Source and ChemDraw's copy. Chemweave's own private formats (NATIVE_FORMAT, OWN_FORMAT) and what a
-  // paste here reads back keep everything, so a copy and paste in the app brings hidden things back too.
-  const hidden = holdsHidden(doc);
-  const shown = hidden ? embedDrawingOf(doc, sel) : part;
-  const shownOwn = hidden ? writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : own;
-  const cdxml = hasPictures(shown) ? writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : shownOwn;
+  // The drawings on the clipboard (Chemweave's formats, Embed Source, ChemDraw's copy) are the editable drawing, so they
+  // keep everything, hidden things too. Only the picture's own drawing, the CDXML inside Word's metafile, holds just what
+  // the picture shows (picture-embed.ts): a metafile is a picture file, as an exported one is. (Word and PowerPoint hand back
+  // the Embed Source when the object is double-clicked, not the metafile's.)
+  const shownOwn = holdsHidden(doc) ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : own;
+  const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
   lastCopy = own;
   lastPart = part;
   const native = nativeDrawingText(part);
@@ -727,7 +726,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
       ...(smiles ? [['SMILES', enc.encode(smiles)], ['CF_UNICODETEXT', enc.encode(smiles)]] as [string, Uint8Array][] : []),
     ];
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
-    const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(shownOwn)], ['Object Descriptor', objectSize(emf)]] : [];
+    const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
     const block = packFormats([
       [NATIVE_FORMAT, enc.encode(native)],
       [OWN_FORMAT, enc.encode(own)],

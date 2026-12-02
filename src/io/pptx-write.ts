@@ -1311,9 +1311,10 @@ class Writer {
    * as pictures of their own under it. `next` gives each its PowerPoint id.
    */
   private async drawingJob(path: string, d: Doc, sel: Selection, parts: SlideParts, anims: Anim[] | undefined, mark: (sel: Partial<Selection>, ...ids: number[]) => void, out: string[], next: () => number, spids: Map<string, number[]>): Promise<void> {
-    // (only what the picture shows goes inside it, in its tag, its SVG and the ChemDraw object: picture-embed.ts. A hidden
-    // text or shape is not part of a structure's picture: it is saved as a hidden shape of its own, as PowerPoint keeps one)
-    const part = embedDrawingOf(d, sel);
+    // (the Chemweave tag and the ChemDraw object keep the whole selection, the editable drawing; only the SVG's own copy of it
+    // holds just what the picture shows, picture-embed.ts. A hidden text or shape is never in a structure's selection:
+    // split-slide saves it as a hidden shape of its own, as PowerPoint keeps one, so the two are the same here in practice)
+    const part = extractDrawing(d, sel);
     // a ChemDraw object not changed here goes back as the file had it, picture and all
     const was = parts.chemdraw.get(sel);
     const keptOle = was && this.deck.oleKept?.get(was.id);
@@ -1361,7 +1362,8 @@ class Writer {
     const prog = was?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
     const cdx = prog ? chemdrawCdxOf(cdxml) : null;
     // (the drawing rides inside the SVG too, for programs that drop PowerPoint's tags)
-    const svgBytes = new TextEncoder().encode(svgWithDrawing(pic.svg, cdxml, box));
+    const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(d, sel), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
+    const svgBytes = new TextEncoder().encode(svgWithDrawing(pic.svg, shownCdxml, box));
     // (a picture's print, its SVG's and its PNG's: the drawing kept with it is used only while PowerPoint shows this picture)
     const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(was ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }) });
     const png = this.addMedia(path, pic.png, 'png');

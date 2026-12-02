@@ -5384,7 +5384,7 @@ const docFiles: DocxDeps = {
   fonts: bundledFaces,
   smiles: (contents, style) => drawingSmiles(structureDoc(contents, style)),
   // structures as ChemDraw objects (Settings ▸ General)
-  cdx: (contents, style) => cdxmlToCdx(writeCdxml(embedDrawingOf(structureDoc(contents, style)), { name: 'Document drawing.cdxml', textMeasure: measureText, cdx: true })),
+  cdx: (contents, style) => cdxmlToCdx(writeCdxml(structureDoc(contents, style), { name: 'Document drawing.cdxml', textMeasure: measureText, cdx: true })),
   get chemdrawObjects() { return officeStructures.docx === 'chemdraw'; },
 };
 
@@ -10522,7 +10522,7 @@ function loadSiMode(): Promise<SiMode> {
       drawingFiles: (d, style) => {
         const drawing = d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow());
         const svg = drawingSvg(drawing, null);
-        return svg ? { svg, cdxml: writeCdxml(embedDrawingOf(drawing), { name: 'picture.cdxml', textMeasure: measureText }) } : null;
+        return svg ? { svg, cdxml: writeCdxml(drawing, { name: 'picture.cdxml', textMeasure: measureText }) } : null;
       },
       contentsOfCdxml: (text) => { try { const d = readCdxml(text).doc; return { contents: d.contents(), style: { ...d.style } }; } catch { return null; } },
       openSymbols: () => symbolWindow.open(),
