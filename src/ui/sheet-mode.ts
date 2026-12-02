@@ -11,7 +11,7 @@ import { SheetView, popupMenu, selectionName, CELL_SIZE } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange } from '../sheet/workbook';
-import { Range, MAX_ROWS, MAX_COLS, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
@@ -1377,7 +1377,7 @@ export class SheetMode {
     const n = kind === 'row' ? Math.min(R.r2, R.r1 + 999) - R.r1 + 1 : Math.min(R.c2, R.c1 + 199) - R.c1 + 1;
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
     if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
-      this.host.flash('To prevent possible loss of data, Chemweave cannot shift nonblank cells off of the worksheet. Clear or move the cells at the end of the sheet first.', 8000);
+      this.host.flash(SHIFT_OFF_SHEET, 8000);
       return;
     }
     this.edit(kind === 'row' ? 'Insert Sheet Rows' : 'Insert Sheet Columns', (s) => (kind === 'row' ? s.insertRows(R.r1, n) : s.insertCols(R.c1, n)));
@@ -1803,6 +1803,8 @@ export class SheetMode {
       }
     }
     if (texts.length) {
+      // (the structures go in a column of their own beside the names: not when that pushes cells off the sheet)
+      if (s.insertLosesData('col', R.c1 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
       // a header (a word over names) is left alone when the column has several names
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
@@ -2108,6 +2110,7 @@ export class SheetMode {
     const ref = cellName(first, col);
     const headStyle = header >= 0 ? s.styleAt(header, col) : undefined;
     const hm = hammett?.columns ?? [];
+    if (s.insertLosesData('col', at, props.length + hm.length)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.edit(props.length + hm.length > 1 ? 'Insert property columns' : 'Insert property column', (sh) => {
       sh.insertCols(at, props.length + hm.length);
       props.forEach((p, i) => {

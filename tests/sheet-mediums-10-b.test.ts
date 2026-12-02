@@ -7,12 +7,14 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
+import type { Range } from '../src/sheet/refs';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook, type CellBlock } from '../src/sheet/workbook';
 import { rig, stubBrowser } from './review-batch12-harness';
 import { applyAdvancedFilter, pasteSpecial } from '../src/sheet/data-tools';
+import { addSubtotals } from '../src/sheet/outline';
 import { chartFromRange, chartData } from '../src/sheet/chart';
-import { MAX_ROWS, MAX_COLS } from '../src/sheet/refs';
+import { MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../src/sheet/refs';
 import { newTable } from '../src/sheet/table-styles';
 import { queryOfTable, queryTable } from '../src/sheet/query-sheet';
 import type { Query } from '../src/sheet/query';
@@ -212,5 +214,174 @@ describe('a table renamed that a query loads into (#270)', () => {
     wb.undo();
     expect(s.tables[0].name).toBe('Solvents');
     expect(wb.queries.map((q) => q.table)).toEqual(['Solvents', 'Elsewhere']);
+  });
+});
+
+describe('the other commands that insert rows or columns refuse at the sheet edge (#270)', () => {
+  it('Subtotal on a table with a cell on the last row is refused with the same words and nothing changes; with room it goes through, and again with Replace', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => {
+      s.setInput(0, 0, 'Solvent'); s.setInput(0, 1, 'Yield');
+      [['THF', '80'], ['THF', '70'], ['DCM', '60']].forEach((r, i) => { s.setInput(i + 1, 0, r[0]); s.setInput(i + 1, 1, r[1]); });
+      s.setInput(MAX_ROWS - 1, 5, 'last');
+    });
+    const label = wb.undoLabel;
+    let out: Range | string = { r1: 0, c1: 0, r2: 3, c2: 1 };
+    wb.edit('Subtotal', () => { out = addSubtotals(s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { by: 0, fn: 9, cols: [1], replace: true }); });
+    expect(out).toBe(SHIFT_OFF_SHEET);
+    expect(wb.undoLabel).toBe(label);
+    expect([0, 1, 2, 3, 4].map((r) => s.effectiveInput(r, 0) ?? '')).toEqual(['Solvent', 'THF', 'THF', 'DCM', '']);
+    expect(s.effectiveInput(MAX_ROWS - 1, 5)).toBe('last');
+    // with the end of the sheet clear it goes through; running it again with Replace needs no more room than it takes away, so a cell there is no bar
+    wb.build(() => s.setInput(MAX_ROWS - 1, 5, ''));
+    wb.edit('Subtotal', () => { out = addSubtotals(s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { by: 0, fn: 9, cols: [1], replace: true }); });
+    expect(typeof out).toBe('object');
+    wb.build(() => s.setInput(MAX_ROWS - 1, 5, 'last'));
+    const R = out as unknown as Range;
+    wb.edit('Subtotal', () => { out = addSubtotals(s, R, { by: 0, fn: 9, cols: [1], replace: true }); });
+    expect(typeof out).toBe('object');
+  });
+
+  it('Insert Property Column on a sheet with a cell on the last column is refused, with nothing recorded', () => {
+    const { wb, flashes, priv } = rig();
+    const s = wb.sheets[0];
+    wb.edit('t', () => { s.setInput(0, 0, 'CCO'); s.setInput(0, MAX_COLS - 1, 'edge'); });
+    const label = wb.undoLabel;
+    priv.insertPropertyColumns(s, 0, [{ name: 'MW' }], { r1: 0, c1: 0, r2: 0, c2: 0 });
+    expect(flashes).toEqual([SHIFT_OFF_SHEET]);
+    expect(wb.undoLabel).toBe(label);
+    expect(s.colDefs.size).toBe(0);
+    expect(s.effectiveInput(0, MAX_COLS - 1)).toBe('edge');
+  });
+});
+
+describe('what an insert pushes past the last row or column is dropped or stops at the edge (#270)', () => {
+  it('a property column on the last column is dropped, not wrapped into column A of the next row', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setInput(0, 0, 'CCO'); s.setInput(1, 0, 'CCC'); s.setColDef(MAX_COLS - 1, { formula: '=MW(A1)', firstRow: 0 }); });
+    wb.edit('Insert Sheet Columns', () => s.insertCols(1, 1));
+    expect(s.colDefs.has(MAX_COLS)).toBe(false);
+    expect(s.colDefs.size).toBe(0);
+    expect(s.effectiveInput(0, 0)).toBe('CCO');
+    expect(s.effectiveInput(1, 0)).toBe('CCC');
+  });
+
+  it('a merge on the last columns stops at the last column, and a column width past it is dropped', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setMerges([{ r1: 0, c1: MAX_COLS - 2, r2: 1, c2: MAX_COLS - 1 }]); s.setColWidth(MAX_COLS - 1, 200); });
+    wb.edit('Insert Sheet Columns', () => s.insertCols(0, 1));
+    expect(s.merges).toEqual([{ r1: 0, c1: MAX_COLS - 1, r2: 1, c2: MAX_COLS - 1 }]);
+    expect([...s.colWidths.keys()].every((c) => c < MAX_COLS)).toBe(true);
+  });
+
+  it('a table that reaches the last column stops there', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setTables([{ ...newTable({ r1: 0, c1: MAX_COLS - 3, r2: 2, c2: MAX_COLS - 1 }, []), name: 'Edge' }]); });
+    wb.edit('Insert Sheet Columns', () => s.insertCols(0, 1));
+    expect(s.tables[0].range.c2).toBe(MAX_COLS - 1);
+  });
+
+  it('a hidden, sized last row pushed down is dropped, and a saved file has no row past 1048576', async () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setInput(0, 0, 'x'); s.setRowHeight(MAX_ROWS - 1, 40); s.setRowHidden(MAX_ROWS - 1, true); });
+    wb.edit('Insert Sheet Rows', () => s.insertRows(0, 1));
+    expect([...s.hiddenRows.keys(), ...s.rowHeights.keys()].every((r) => r < MAX_ROWS)).toBe(true);
+    const xml = strFromU8(unzipSync(await writeXlsx(wb, pictures))['xl/worksheets/sheet1.xml']);
+    const rows = [...xml.matchAll(/<row r="(\d+)"/g)].map((m) => Number(m[1]));
+    expect(Math.max(...rows)).toBeLessThanOrEqual(MAX_ROWS);
+  });
+});
+
+describe('Paste Special of text from another program into a column with a unit format (#591)', () => {
+  const foreign = (text: string): CellBlock => ({ rows: 1, cols: 1, cells: [[{ input: text }]], origin: null, foreign: true });
+
+  it('Values and All convert "500 uL" in an mL column, as typing and a plain paste do, and keep the cell\'s own format', () => {
+    for (const what of ['values', 'all'] as const) {
+      const wb = new Workbook(['Sheet1']);
+      const s = wb.sheet;
+      wb.build(() => { s.setColStyle(0, { numFmt: '0.0" mL"' }); });
+      wb.edit('Paste Special', () => { pasteSpecial(s, { row: 5, col: 0 }, foreign('500 uL'), { what }); });
+      expect(s.effectiveInput(5, 0)).toBe('0.5');
+      expect(s.styleAt(5, 0)?.numFmt).toBe('0.0" mL"');
+    }
+  });
+
+  it('transposed and skipping blanks, only the text with a unit is converted', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setColStyle(0, { numFmt: '0.0" mL"' }); s.setColStyle(1, { numFmt: '0.0" mL"' }); });
+    const block: CellBlock = { rows: 1, cols: 3, cells: [[{ input: '500 uL' }, undefined, { input: 'THF' }]], origin: null, foreign: true };
+    wb.edit('Paste Special', () => { pasteSpecial(s, { row: 0, col: 0 }, block, { what: 'values', transpose: true, skipBlanks: true }); });
+    expect([0, 1, 2].map((r) => s.effectiveInput(r, 0))).toEqual(['0.5', undefined, 'THF']);
+  });
+
+  it('into a cell formatted as Text the pasted text stays text', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setColStyle(0, { numFmt: '@' }); });
+    wb.edit('Paste Special', () => { pasteSpecial(s, { row: 0, col: 0 }, foreign('00123'), { what: 'values' }); });
+    expect(s.value(0, 0)).toBe('00123');
+  });
+});
+
+describe('Paste Special with an operation over a big block (#267)', () => {
+  it('Add of A2:A1048576 holding two values writes only those, quickly, and leaves the empty places empty', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setInput(1, 0, '1'); s.setInput(2, 0, '2'); s.setInput(1, 2, '10'); });
+    const block: CellBlock = s.copy({ r1: 1, c1: 0, r2: MAX_ROWS - 1, c2: 0 });
+    const start = Date.now();
+    wb.build(() => pasteSpecial(s, { row: 1, col: 2 }, block, { what: 'all', op: 'add' }));
+    expect(Date.now() - start).toBeLessThan(1500);
+    expect(s.effectiveInput(1, 2)).toBe('11');
+    expect(s.effectiveInput(2, 2)).toBe('2');
+    expect(s.effectiveInput(3, 2)).toBeUndefined();
+    expect(s.effectiveInput(900000, 2)).toBeUndefined();
+  }, 30000);
+
+  it('Add of whole rows 1 to 3 writes nothing to the empty columns', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setInput(0, 0, '1'); s.setInput(2, 1, '4'); });
+    const block: CellBlock = s.copy({ r1: 0, c1: 0, r2: 2, c2: MAX_COLS - 1 });
+    const start = Date.now();
+    wb.build(() => pasteSpecial(s, { row: 4, col: 0 }, block, { what: 'all', op: 'add' }));
+    expect(Date.now() - start).toBeLessThan(1500);
+    expect(s.effectiveInput(4, 0)).toBe('1');
+    expect(s.effectiveInput(6, 1)).toBe('4');
+    expect(s.effectiveInput(4, MAX_COLS - 1)).toBeUndefined();
+  }, 30000);
+
+  it('a small block adds empty to empty as empty too', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setInput(0, 0, '5'); });
+    const block: CellBlock = s.copy({ r1: 0, c1: 0, r2: 1, c2: 0 });
+    wb.build(() => pasteSpecial(s, { row: 10, col: 0 }, block, { what: 'all', op: 'add' }));
+    expect(s.effectiveInput(10, 0)).toBe('5');
+    expect(s.effectiveInput(11, 0)).toBeUndefined();
+  });
+});
+
+describe('a table renamed to the name another query still targets (#270)', () => {
+  it('the other query is made a connection only, so two queries never load into one table', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => {
+      s.setInput(0, 0, 'Solvent'); s.setInput(1, 0, 'THF');
+      s.setTables([{ ...newTable({ r1: 0, c1: 0, r2: 1, c2: 0 }, []), name: 'Solvents' }]);
+      const base: Query = { id: 1, name: 'Solvent list', source: { kind: 'text', file: 'a.csv', delimiter: ',' }, steps: [], table: 'Solvents' };
+      wb.setQueries([base, { ...base, id: 2, name: 'Old list', table: 'Gone' }]);
+    });
+    wb.edit('Rename table', () => s.setTables(s.tables.map((t) => ({ ...t, name: 'Gone' }))));
+    expect(wb.queries.map((q) => q.table)).toEqual(['Gone', null]);
+    expect(queryOfTable(wb, s.tables[0])?.id).toBe(1);
+    wb.undo();
+    expect(wb.queries.map((q) => q.table)).toEqual(['Solvents', 'Gone']);
   });
 });

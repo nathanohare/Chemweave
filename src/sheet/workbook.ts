@@ -865,6 +865,20 @@ export class Sheet {
     this.setCell(row, col, { input: text || undefined, style, link: old?.link });
   }
 
+  /**
+   * Text from another program put in a cell (by Paste Special too) is read as typing is: kept as
+   * text in a cell formatted as Text, and a number with a unit converted to the unit the cell
+   * shows (from its column or row too) or kept as text when it can't be (unitEntry). Returns what
+   * the cell is to hold, and its look `style` with the format that suggests.
+   */
+  foreignEntry(row: number, col: number, input: string, style: CellStyle | undefined): { input: string; style: CellStyle | undefined } {
+    if (!input) return { input, style };
+    if (this.keepsText(row, col)) return { input: input.startsWith("'") ? input : `'${input}`, style };
+    if (!UNIT_START.test(input)) return { input, style };
+    const unit = unitEntry(input, this.styleAt(row, col)?.numFmt);
+    return { input: unit.input, style: unit.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt }) : style };
+  }
+
   /** Whether what is put in a cell is kept as text: the cell is formatted as Text (as Excel does, 00123 stays 00123 and a formula stays its own letters). */
   private keepsText(row: number, col: number): boolean {
     return this.styleAt(row, col)?.numFmt === '@';
@@ -1333,7 +1347,9 @@ export class Sheet {
   setTables(list: TableDef[]): void {
     // a table renamed (Table Design ▸ Table Name): the query that loads into it keeps loading into
     // it, as in Excel (its link is the table's name; left behind, Refresh would find no table and
-    // only stamp the time, leaving the data as it was). Both go in the same recorded edit
+    // only stamp the time, leaving the data as it was). Both go in the same recorded edit. A
+    // query left pointing at the name the table now has (its own table gone: it loaded nowhere)
+    // is made a connection only, so two queries never load into one table
     const renamed = new Map<string, string>();
     if (this.wb.queries.length) {
       for (const t of list) {
@@ -1342,8 +1358,14 @@ export class Sheet {
       }
     }
     this.assign('tables', list);
-    if (renamed.size && this.wb.queries.some((q) => q.table && renamed.has(q.table.toLowerCase()))) {
-      this.wb.setQueries(this.wb.queries.map((q) => (q.table && renamed.has(q.table.toLowerCase()) ? { ...q, table: renamed.get(q.table.toLowerCase()) ?? q.table } : q)));
+    if (renamed.size && this.wb.queries.some((q) => q.table)) {
+      const taken = new Set([...renamed.values()].map((n) => n.toLowerCase()));
+      this.wb.setQueries(this.wb.queries.map((q) => {
+        const key = q.table?.toLowerCase();
+        if (key === undefined) return q;
+        if (renamed.has(key)) return { ...q, table: renamed.get(key) ?? q.table };
+        return taken.has(key) ? { ...q, table: null } : q;
+      }));
     }
   }
 
@@ -1834,6 +1856,8 @@ export class Sheet {
         if (nk !== null && nk !== k && (axis === 'row' ? rowOf(nk) : colOf(nk)) < (axis === 'row' ? MAX_ROWS : MAX_COLS)) this.put('notes', this.notes, nk, n);
       }
     }
+    // (what is pushed past the last row or column is dropped, never kept at an index the sheet doesn't have)
+    const edge = axis === 'row' ? MAX_ROWS : MAX_COLS;
     const shiftMap = <V>(field: MapField, map: Map<number, V>, onAxis: boolean) => {
       if (!onAxis) return;
       const entries = [...map];
@@ -1841,9 +1865,12 @@ export class Sheet {
       for (const [i, v] of entries) {
         if (i < at) continue;
         if (count < 0 && i < at - count) continue;
+        if (i + count >= edge) continue;
         this.put(field, map, i + count, v);
       }
     };
+    /** Where a corner cell goes (a chart, a picture, a PivotTable), kept on the sheet. */
+    const corner = (i: number) => Math.min(i < at ? i : count > 0 ? i + count : i >= at - count ? i + count : at, edge - 1);
     shiftMap('rowHeights', this.rowHeights, axis === 'row');
     shiftMap('fittedRows', this.fittedRows, axis === 'row');
     shiftMap('hiddenRows', this.hiddenRows, axis === 'row');
@@ -1862,6 +1889,9 @@ export class Sheet {
       let nlo = lo, nhi = hi;
       if (count > 0) {
         if (lo >= at) { nlo += count; nhi += count; } else if (hi >= at) nhi += count;
+        // (a block that starts past the last row or column is gone; one that reaches it stops there)
+        if (nlo >= edge) return null;
+        nhi = Math.min(nhi, edge - 1);
       } else {
         const n = -count, end = at + n - 1;
         if (lo > end) { nlo -= n; nhi -= n; }
@@ -1901,7 +1931,7 @@ export class Sheet {
     if (this.charts.length) {
       const cs = this.charts.map((c) => {
         const i = axis === 'row' ? c.at.row : c.at.col;
-        const n = i < at ? i : count > 0 ? i + count : i >= at - count ? i + count : at;
+        const n = corner(i);
         return n === i ? c : { ...c, at: axis === 'row' ? { ...c.at, row: n } : { ...c.at, col: n } };
       });
       if (cs.some((c, i) => c !== this.charts[i])) this.setCharts(cs);
@@ -1910,7 +1940,7 @@ export class Sheet {
       const os = this.objects.map((o) => {
         if (o.placement === 'absolute') return o;
         const i = axis === 'row' ? o.at.row : o.at.col;
-        const n = i < at ? i : count > 0 ? i + count : i >= at - count ? i + count : at;
+        const n = corner(i);
         return n === i ? o : { ...o, at: axis === 'row' ? { ...o.at, row: n } : { ...o.at, col: n } };
       });
       if (os.some((o, i) => o !== this.objects[i])) this.setObjects(os);
@@ -1928,7 +1958,7 @@ export class Sheet {
     if (this.pivots.length) {
       const ps = this.pivots.map((p) => {
         const i = axis === 'row' ? p.at.row : p.at.col;
-        const n = i < at ? i : count > 0 ? i + count : i >= at - count ? i + count : at;
+        const n = corner(i);
         const last = p.last ? moveRange(p.last) ?? undefined : undefined;
         return n === i && last === p.last ? p : { ...p, at: axis === 'row' ? { ...p.at, row: n } : { ...p.at, col: n }, last };
       });
@@ -1951,7 +1981,7 @@ export class Sheet {
         for (const [c, cond] of Object.entries(this.filter.conditions)) {
           const col = Number(c);
           if (axis === 'row' || col < at) conditions[col] = cond;
-          else if (count > 0) conditions[col + count] = cond;
+          else if (count > 0) { if (col + count < edge) conditions[col + count] = cond; }
           else if (col >= at - count) conditions[col + count] = cond;
         }
         this.assign('filter', { range, conditions });
