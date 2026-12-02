@@ -1,3 +1,4 @@
-Fixed: Word: a singlet carbene in a Chem4Word structure, including one drawn with aromatic bonds, is read back as a singlet instead of losing its spin state.
-Fixed: Word: reading and rewriting a Chem4Word structure with a very large molecule no longer slows down sharply as the molecule grows.
+Fixed: Word documents: a singlet carbene in a structure saved by Chemweave, including an N-heterocyclic carbene drawn with aromatic bonds, is read back as a singlet instead of losing its spin state (Chem4Word drops the hydrogen count when it saves the structure again, so one it saved cannot be told apart).
+Fixed: Word documents: reading and rewriting a Chem4Word structure with a very large molecule no longer slows down sharply as the molecule grows.
+Fixed: Files: opening a CML file (Marvin or plain CML) reads a singlet carbene marked with spin multiplicity 1 as a singlet, and an ordinary atom with that mark stays ordinary.
 Fixed: Command line: an SD record with data fields is written back with its atoms in the record's own order and its hydrogen atoms kept, so data fields numbered by atom (partial charges and the like, in any layout) still match the right atoms; the fields are never rewritten. Where the atoms can't be kept that way, a note says that atom-numbered fields may no longer match. Pictures and other output formats of the record are unchanged.

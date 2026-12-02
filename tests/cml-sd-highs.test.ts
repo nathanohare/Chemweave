@@ -4,8 +4,9 @@
 // Chemistry values, from outside sources:
 // - methylene (carbene) :CH2 has a singlet and a triplet state, spinMultiplicity 1 and 3 in the CML
 //   schema (xml-cml.org, atom attribute spinMultiplicity; IUPAC Gold Book, "carbene", "singlet state");
-// - (R)- and (S)-butan-2-ol are the two enantiomers of CH3CH(OH)CH2CH3 (PubChem CID 12019 and 14133 give
-//   two stereoisomers of one formula); ethanol C2H6O (PubChem CID 702).
+// - imidazol-2-ylidene, an N-heterocyclic carbene: a ring carbon between two N with no hydrogen
+//   (Arduengo et al., J. Am. Chem. Soc. 1991, 113, 361);
+// - ethanol C2H6O (PubChem CID 702), nine atoms with its hydrogens.
 import { describe, it, expect } from 'vitest';
 import { readCml, writeCml } from '../src/io/cml';
 import type { Contents } from '../src/model';
@@ -83,11 +84,16 @@ describe('CML singlet carbenes, only where the valences say so', () => {
     const cml = (h: number) => `<cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1" hydrogenCount="${h}"/></atomArray></molecule></cml>`;
     expect(atomsOf(cml(2))[0].rad).toBe(1);
     expect(atomsOf(cml(1))[0].rad).toBeUndefined();
+    // imidazol-2-ylidene drawn with aromatic bonds: the carbene carbon (no hydrogen, two aromatic bonds) is a singlet, an aromatic CH is not
+    const ring = (h: number) => `<cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1" hydrogenCount="${h}"/><atom id="a2" elementType="N" x2="20" y2="10"/><atom id="a3" elementType="C" x2="12" y2="30"/><atom id="a4" elementType="C" x2="-12" y2="30"/><atom id="a5" elementType="N" x2="-20" y2="10"/></atomArray><bondArray>`
+      + ['a1 a2', 'a2 a3', 'a3 a4', 'a4 a5', 'a5 a1'].map((r) => `<bond atomRefs2="${r}" order="A"/>`).join('') + '</bondArray></molecule></cml>';
+    expect(atomsOf(ring(0))[0].rad).toBe(1);
+    expect(atomsOf(ring(1))[0].rad).toBeUndefined();
   });
 });
 
 describe('CML large documents', () => {
-  it('writes and reads two thousand molecules in a time that grows in step with their number', () => {
+  it('writes and reads two thousand molecules within a few seconds', () => {
     const n = 2000;
     const atoms: object[] = [], bonds: object[] = [];
     for (let i = 0; i < n; i++) { atoms.push(atom(2 * i + 1, 6, i * 40, 0), atom(2 * i + 2, 8, i * 40 + 20, 0)); bonds.push(bond(100000 + i, 2 * i + 1, 2 * i + 2)); }
@@ -101,7 +107,7 @@ describe('CML large documents', () => {
     expect(again.split('<cml:molecule ').length - 1).toBe(n);
     expect(ms).toBeLessThan(4000);
   });
-  it('writes one large molecule over its earlier CML in a time that grows in step with its size', () => {
+  it('writes one large molecule of twelve thousand atoms over its earlier CML within a few seconds', () => {
     const n = 12000;
     const atoms = Array.from({ length: n }, (_, i) => `<cml:atom id="a${i}" elementType="C" x2="${i * 20}" y2="0"/>`).join('');
     const bonds = Array.from({ length: n - 1 }, (_, i) => `<cml:bond atomRefs2="a${i} a${i + 1}" order="S"/>`).join('');

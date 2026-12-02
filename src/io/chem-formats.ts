@@ -730,10 +730,10 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
     const drawn = bonds.filter((b) => (b.a === i && atoms[b.b].sym === 'H') || (b.b === i && atoms[b.a].sym === 'H')).length;
     atoms[i].hCount = Math.max(0, n - drawn);
   }
-  // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2)
+  // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2), or three with no hydrogen where its bonds are aromatic (an N-heterocyclic carbene)
   for (const i of singletMark) {
     const a = atoms[i];
-    if (a && a.sym === 'C' && !a.charge && !a.rad && hTotal.has(i) && Math.abs(bondSum(bonds, i) + (a.hCount ?? 0) - 2) < 1e-6) a.rad = 1;
+    if (a && a.sym === 'C' && !a.charge && !a.rad && hTotal.has(i) && (Math.abs(bondSum(bonds, i) + (a.hCount ?? 0) - 2) < 1e-6 || (a.hCount === 0 && bonds.some((b) => (b.a === i || b.b === i) && b.order === 1.5) && Math.abs(bondSum(bonds, i) - 3) < 1e-6))) a.rad = 1;
   }
   hFromValence(atoms, bonds, new Map([...vals].filter(([i]) => !hTotal.has(i))));
   const mol: FMol = { atoms, bonds, ...(m.getAttribute('title') ? { name: m.getAttribute('title')! } : {}), ...(placeless ? { leftOut: placeless } : {}) };
@@ -1687,8 +1687,9 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
       hc !== undefined ? ` hydrogenCount="${hc}"` : '',
       a.iso ? ` isotope${mrv ? '' : 'Number'}="${a.iso}"` : '',
       a.rad ? ` ${mrv ? 'radical' : 'spinMultiplicity'}="${mrv ? (a.rad === 2 ? 'monovalent' : a.rad === 1 ? 'divalent1' : 'divalent3') : a.rad === 2 ? 2 : a.rad === 1 ? 1 : 3}"` : '',
-      // (CML's spinMultiplicity 1 is also every ordinary atom's, so it isn't read back as a singlet:
-      // Marvin's radical="divalent1" beside it says so, for this program's reader and Marvin's)
+      // (CML's spinMultiplicity 1 is also every ordinary atom's, so a reader takes it as a singlet only
+      // on a carbene carbon; Marvin's radical="divalent1" beside it says so for any atom, for this
+      // program's reader and Marvin's)
       a.rad === 1 && !mrv ? ' radical="divalent1"' : '',
       r ? ` rgroupRef="${r[1]}"` : '',
       a.map && mrv ? ` mrvMap="${a.map}"` : '',

@@ -251,7 +251,10 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       if (d && r.fields && hasDataFields(r.fields)) {
         const count = molfileAtomCount(r.molblock);
         let again: Doc | null = d;
-        if (is3D(r.molblock)) { try { again = sceneDoc('mol', await flatten3D(r.molblock, true)); } catch { again = null; } }
+        if (is3D(r.molblock)) {
+          // (only a flatten that worked keeps the hydrogens; one that failed leaves the 3-D record as it is, with no numbering to keep)
+          try { const f = await flatten3DWith(r.molblock, { flatten3D: flattenMol }, true); again = f.flattened ? sceneDoc('mol', f.molblock) : null; } catch { again = null; }
+        }
         if (again && again.atoms.size === count && d.atoms.size > 0) numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size };
       }
       if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}) });
@@ -340,16 +343,16 @@ export function sdFile(drawings: Drawing[]): Written {
   for (const d of drawings) {
     if (!d.doc.atoms.size) { notes.push(`${d.name}: no structure to write`); continue; }
     // a record with data fields keeps its atom numbering (its atoms as read, in the record's order), where it still can
-    let keep: Doc | null = null;
+    let kept: ReturnType<typeof writeMolFile> | null = null;
     if (d.record && d.fields && hasDataFields(d.fields)) {
       const n = d.numbered;
       const same = !!n && d.doc.bonds.size === n.bonds && d.doc.atoms.size === n.readIds.length && n.readIds.every((id) => d.doc.atoms.has(id));
       const w0 = same ? writeMolFile(n!.doc, d.name, { keepOrder: true }) : null;
       const ids = same ? [...n!.doc.atoms.keys()] : [];
-      if (w0?.map && w0.map.length === ids.length && w0.map.every((id, k) => id === ids[k])) keep = n!.doc;
+      if (w0?.map && w0.map.length === ids.length && w0.map.every((id, k) => id === ids[k])) kept = w0;
       else notes.push(`${d.name}: the atoms of this record could not be kept in the record's own order, so data fields numbered by atom may no longer match its atoms`);
     }
-    const w = keep ? writeMolFile(keep, d.name, { keepOrder: true }) : d.record || d.doc.fragments().length === 1 ? writeMolFile(d.doc, d.name) : writeSdfFile(d.doc);
+    const w = kept ?? (d.record || d.doc.fragments().length === 1 ? writeMolFile(d.doc, d.name) : writeSdfFile(d.doc));
     notes.push(...unknownNote(w.unknown), ...(w.notes ?? []));
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {

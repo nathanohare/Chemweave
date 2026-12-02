@@ -9,7 +9,8 @@
 // formalCharge, isotopeNumber; bondArray/bond with atomRefs2, order, bondStereo) and Chem4Word's
 // published notes on its use of CML (CML.md in its Apache-licensed repository: the c4w
 // namespace, customXmlPartGuid, S/D/T/A bond orders and W/H/S stereo marks). Radicals go as the
-// CML schema's spinMultiplicity (2 a doublet, 3 a triplet; audit G1-18); bond looks CML has no mark
+// CML schema's spinMultiplicity (1 a singlet, 2 a doublet, 3 a triplet; audit G1-18; a 1 is read back
+// as a singlet only on a carbene carbon, see readCml); bond looks CML has no mark
 // for (a hollow wedge, a hashed or dashed bond, a dative arrow…) ride in a c4w:display attribute of
 // ours, read back only while the bond's stereo mark is still the one written beside it.
 //
