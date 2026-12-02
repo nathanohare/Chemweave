@@ -78,7 +78,14 @@ export function idText(style: IdStyle, start: number, k: number, prefix = '', su
 
 /** Where to start, read from what was typed: 3, c or iii (as fits the style). */
 export function parseIdStart(text: string, style: IdStyle): number | null {
-  const t = text.trim();
+  const n = idStart(text.trim(), style);
+  // (a number too big to count from exactly, or a roman numeral past MMMCMXCIX, 3999, the largest
+  // written with the usual seven letters, isn't a start: counting on from it would never end)
+  if (n === null || !Number.isSafeInteger(n)) return null;
+  return (style === 'roman' || style === 'ROMAN') && n > ROMAN_MOST ? null : n;
+}
+const ROMAN_MOST = 3999;
+function idStart(t: string, style: IdStyle): number | null {
   if (/^\d+$/.test(t)) return Number(t);
   if (style === 'roman' || style === 'ROMAN') return fromRoman(t);
   if ((style === 'lower' || style === 'upper') && /^[a-z]+$/i.test(t)) {

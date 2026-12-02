@@ -74,7 +74,7 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type RepeatUnit, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, descriptorSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, structureSig, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, type RowMass } from './chem/rgroup';
@@ -2730,7 +2730,9 @@ function newmanWork(frontId: number, backId: number) {
       return out.sort((x, y) => y.size - x.size);
     },
     /** A relaxed scan of the bond, the torsion measured between groups c.a and c.d (once for each way of asking). */
-    scan(rev: boolean, c: ChartChoice, progress: (t: string) => void): Promise<ChartScan> {
+    scan(rev: boolean, asked: ChartChoice, progress: (t: string) => void): Promise<ChartScan> {
+      // (read once, now: the window's choice can change while the scan runs, and the scan is kept under this key)
+      const c = { ...asked };
       const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}`;
       let p = scans.get(key);
       if (!p) {
@@ -3235,16 +3237,20 @@ async function structureToName(): Promise<void> {
   const frags = chosenStructures();
   if (!frags.length) { flash(WHY.name); return; }
   if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
-  const todo: { frag: Set<number>; smiles: string; molblock: string }[] = [];
+  const todo: { frag: Set<number>; smiles: string; molblock: string; sig: string }[] = [];
   let unreadable = '';
   const here = sameDrawing('The name');
+  // a structure as it is named: its atoms, bonds and stereochemistry (not where it is), so one
+  // edited while the name is worked out (an element changed, a wedge flipped) doesn't get the old name
+  const sigOf = (f: Set<number>) => structureSig(doc, f, [stereoSig(doc, f)]);
   for (const f of frags) {
+    const sig = sigOf(f);
     const ex = toMolfile(doc, f, '');
     if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; continue; }
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { unreadable = e instanceof Error ? e.message : String(e); return ''; });
     if (here.left()) return;
     if (!smiles) { unreadable ||= 'That structure can\'t be read (check valences).'; continue; }
-    todo.push({ frag: f, smiles, molblock: ex.molblock });
+    todo.push({ frag: f, smiles, molblock: ex.molblock, sig });
   }
   if (!todo.length) { flash(unreadable || WHY.name); return; }
   if (!namer.ready) flash('Loading the namer (first time only)…', 15000);
@@ -3257,9 +3263,12 @@ async function structureToName(): Promise<void> {
   }
   if (here.left()) return;
   scheduleAnalysis(true);
-  const found = todo.flatMap((t, i) => { const s = states[i]; return s.kind === 'found' && [...t.frag].every((id) => doc.atoms.has(id)) ? [{ ...t, name: s.name }] : []; });
+  // (a structure deleted, or edited, while it was named gets no name: the name is for what was read, as Name to Structure does)
+  const unchanged = (t: (typeof todo)[number]) => [...t.frag].every((id) => doc.atoms.has(id)) && sigOf(doc.fragmentOf(t.frag.values().next().value!)) === t.sig;
+  const found = todo.flatMap((t, i) => { const s = states[i]; return s.kind === 'found' && unchanged(t) ? [{ ...t, name: s.name }] : []; });
+  const edited = todo.filter((t, i) => states[i].kind === 'found' && !unchanged(t)).length;
   const none = states.find((s): s is Extract<NameState, { kind: 'none' }> => s.kind === 'none');
-  if (!found.length) { flash(none?.message ?? 'No name found.', 6000); return; }
+  if (!found.length) { flash(edited ? 'The structure was changed while it was being named, so no name was added. Try again.' : none?.message ?? 'No name found.', 6000); return; }
   const m = editor.measure();
   doc.edit(found.length > 1 ? 'Name Captions' : 'Name Caption', () => {
     for (const t of found) {
@@ -3269,7 +3278,7 @@ async function structureToName(): Promise<void> {
   });
   editor.changed();
   const missed = todo.length - found.length;
-  flash(missed ? `Named ${found.length} of ${todo.length} structures; the others have no name the namer could confirm.` : 'Added the name under the structure; it follows it. Double-click to edit.');
+  flash(missed ? `Named ${found.length} of ${todo.length} structures; the others have no name the namer could confirm${edited ? ', or were changed while they were being named' : ''}.` : 'Added the name under the structure; it follows it. Double-click to edit.');
 }
 
 /** Names the name reader can't read are looked up on PubChem (Edit > Settings). */
@@ -3920,7 +3929,11 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   const got = pickedStep('copy');
   if (!got) return;
   const rows = await stepSpecies(got, true, as === 'smiles');
-  const bad = rows.filter((r) => r.role !== 'Conditions' && !r.smiles);
+  // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
+  // be written safely is read all the same, and goes in as its molfile)
+  const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.formula !== undefined) : [];
+  if (deep.length) { flash(`Not copied: ${deep.map((r) => r.name || 'a structure').join(', ')} can't be written as SMILES (too deeply nested). Copy Reaction as RXN keeps ${deep.length === 1 ? 'it' : 'them'}.`, 8000); return; }
+  const bad = rows.filter((r) => r.role !== 'Conditions' && (as === 'rxn' ? r.formula === undefined : !r.smiles));
   if (bad.length) { flash(`Not copied: ${bad.map((r) => r.name || 'a structure').join(', ')} can't be read as a compound (check its valences).`, 8000); return; }
   const parts = <T,>(f: (r: StepSpecies) => T) => ({
     reactants: rows.filter((r) => r.role === 'Starting material').map(f),
@@ -3950,6 +3963,10 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
     if (here.left()) return true;
     mols = r && a && q ? { reactants: r, agents: a, products: q } : null;
   }
+  // every species is read before any is placed: one that can't be read leaves the page as it was,
+  // not the species before it pasted in a step of their own
+  const readable = (mb: string) => { try { return !!readMolfile(mb); } catch { return false; } };
+  if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
   if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return false; }
   if (leftOut.length) flash(`Pasted the reaction; its CXSMILES fields ${leftOut.join(', ')} are left out, as they don't belong to one structure.`, 6000);
   finishTyping();
@@ -4790,7 +4807,12 @@ async function clearAtomMapCommand(): Promise<void> {
   const here = sameDrawing('Clearing the atom map', 'done');
   const { clearAtomMap } = await import('./morph/atom-map');
   if (here.left()) return;
-  const scope = editor.sel.atoms.size ? new Set([...editor.sel.atoms].flatMap((id) => [...doc.fragmentOf(id)])) : undefined;
+  // (each structure walked once, however many of its atoms are selected)
+  let scope: Set<number> | undefined;
+  if (editor.sel.atoms.size) {
+    scope = new Set<number>();
+    for (const id of editor.sel.atoms) if (!scope.has(id)) for (const a of doc.fragmentOf(id)) scope.add(a);
+  }
   if (![...(scope ?? doc.atoms.keys())].some((id) => doc.atoms.get(id)?.mapNo)) { flash(WHY.atomMap); return; }
   doc.edit('Clear Atom Map', () => { clearAtomMap(doc, scope); });
   editor.changed();
@@ -7636,14 +7658,14 @@ async function libraryLocation(): Promise<void> {
   if (!got) return;
   if (got.place === 'here') {
     if (!choice.folder) return;
-    await lib.moveTo(storePlace(keepStore()));
+    try { await lib.moveTo(storePlace(keepStore())); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
     await writePlaceChoice(keepStore(), { folder: null });
     flash('Your library is kept on this computer now (what was in the folder came with it).', 6000);
     return;
   }
   const folder = await pickFolder(choice.folder ?? '');
   if (!folder) return;
-  await lib.moveTo(folderPlace(folder));
+  try { await lib.moveTo(folderPlace(folder)); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
   await writePlaceChoice(keepStore(), { folder });
   flash(`Your library is kept in ${folder} now. Choose the same folder on your other computers to share it.`, 8000);
   referencesWindow.fill();
@@ -7676,12 +7698,15 @@ async function weighMolfiles(mbs: string[]): Promise<(FragmentResult | null)[]> 
 
 /** Structures of a drawing (each fragment's atoms, with its number) ready for the library. */
 async function structuresFor(d: Doc, parts: { atoms: number[]; label?: string }[]): Promise<StructureIn[]> {
-  const mbs = parts.map((p) => toMolfile(d, p.atoms).molblock);
+  // an ion typed as text and grouped with a structure (BF4− with its cation) is part of the salt:
+  // in its molfile, so in the formula and weight, and in the drawing kept
+  const ions = parts.map((p) => groupedIons(d, p.atoms));
+  const mbs = parts.map((p, i) => toMolfile(d, p.atoms, '', { species: placeSpecies(d, ions[i]) }).molblock);
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
-  const drawn = parts.map((p) => {
+  const drawn = parts.map((p, i) => {
     const atoms = new Set(p.atoms);
     const bonds = new Set([...d.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-    return extractDrawing(d, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
+    return extractDrawing(d, { atoms, bonds, captions: new Set(ions[i].map((c) => c.id)), arrows: new Set(), shapes: new Set() }).contents();
   });
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
@@ -8346,7 +8371,9 @@ async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: numb
 function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): void {
   // WebP goes in as PNG, so it can be saved in Word and PowerPoint files
   if (mime === 'image/webp') {
-    void webpToPng(bytes).then((png) => (png ? placePicture(png, 'image/png', at) : flash('Could not read this WebP picture.')));
+    // (read while another slide or tab can come up: the picture goes only where it was asked for)
+    const here = sameDrawing('The picture', 'inserted');
+    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at); else flash('Could not read this WebP picture.'); });
     return;
   }
   finishTyping();
@@ -9329,6 +9356,9 @@ async function batchConvert(): Promise<void> {
       done++;
     }
   }
+  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} left out` : ''].filter(Boolean).join('; ');
+  // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
+  if (!done) { flash(`Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, 8000); return; }
   try {
     if (format === 'smi') {
       const text = lines.join('\n') + '\n';
@@ -9344,7 +9374,6 @@ async function batchConvert(): Promise<void> {
     return;
   }
   const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
-  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} left out` : ''].filter(Boolean).join('; ');
   flash(`Converted ${done} structure${done === 1 ? '' : 's'} into ${where}${notes ? ` (${notes})` : ''}.`, notes ? 8000 : 4000);
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
@@ -10507,6 +10536,7 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
       facts: (mols) => chem.siFacts(mols),
       pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
       contentBox: (src) => import('./render/pdf-page').then((m) => m.pictureContentBox(src)),
+      inkMap: (src) => import('./render/pdf-page').then((m) => m.pictureInkMap(src)),
       editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
       cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
     }),
@@ -10703,10 +10733,20 @@ function siAutoSaveOn(t: Tab): boolean {
   return !!st && t.autoSave !== false && !!t.si!.file && !t.si!.readOnly;
 }
 
-/** Note in the working copy which file it is, and whether it has changes not saved (for recovery after a crash). */
-async function noteSiSource(p: SiProjectT, st: SiFileState, unsaved: boolean): Promise<void> {
-  const files = await siFiles();
-  await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root }).catch(() => {});
+/**
+ * Note in the working copy which file it is, and whether it has changes not saved (for recovery after a crash).
+ * A note of unsaved changes that could not be written is tried again at the next change: until it
+ * is written, the note there may still say there are none, and recovery would throw the copy away.
+ */
+async function noteSiSource(p: SiProjectT, st: SiFileState, unsaved: boolean): Promise<boolean> {
+  try {
+    const files = await siFiles();
+    await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root });
+    return true;
+  } catch {
+    if (unsaved) st.notedDirty = false;
+    return false;
+  }
 }
 
 /**
@@ -11579,7 +11619,9 @@ function siSignature(p: SiProjectT): Promise<string> {
   if (!sig) {
     // (each structure's molfile too: a structure redrawn in Chem SI Assistant changes only its structure.mol; read once, when the project is read, so it is what that read saw)
     sig = Promise.all(p.compounds.map((c) => p.readStructure(c).catch(() => ''))).then((mols) => {
-      try { return JSON.stringify([p.title, p.settings, p.references, p.compounds.map((c) => [c.id, c.data]), mols]); } catch { return String(Math.random()); }
+      // (each section's own data too, its ID table among them, and what is in it, in order: a renumbered section changes only its section.json)
+      const sections = [...p.sections, ...[...p.anchored.values()].flat()].map((x) => [x.id, x.type, x.name, x.data, x.items.map((i) => [i.id, i.kind === 'scheme' ? i.data : null])]);
+      try { return JSON.stringify([p.title, p.settings, p.references, p.compounds.map((c) => [c.id, c.data]), sections, mols]); } catch { return String(Math.random()); }
     });
     siSignatures.set(p, sig);
   }
@@ -11634,10 +11676,15 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
   const p = await siProjectAt(link.path).catch(() => null);
   if (!p) { flash(`The linked SI project isn’t at ${link.path} any more. References ▸ Linked SI links it again.`, 7000); return null; }
   const [{ compileSi }, { siPages, siDataOf }, { DocLayouter }, { docMeasure }] = await Promise.all([import('./si/compile-doc'), import('./si/manuscript'), import('./document/doc-layout'), import('./document/doc-file')]);
+  // (compiled as Compile to Document compiles it, its spectrum PDFs' pages included: without them
+  // every page after the first spectrum would be numbered short in the manuscript's references)
   const got = await compileSi(p, {
     contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
     sizeOf: (c) => figures.size(c, siStyleOf(p)),
     facts: (mols) => chem.siFacts(mols),
+    pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
+    contentBox: (src) => import('./render/pdf-page').then((m) => m.pictureContentBox(src)),
+    inkMap: (src) => import('./render/pdf-page').then((m) => m.pictureInkMap(src)),
     editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
     cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
   });
@@ -16274,10 +16321,13 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
   const made: number[] = [];
   const here = sameDrawing('The formula and masses');
   const groups = repeatGroups(doc);
+  const show = newDescriptors();
+  // each structure's signature as it is weighed: one edited while the masses are worked out keeps
+  // the signature of what was weighed, so the text is worked out again for the edited structure
+  const sigs = frags.map((f) => descriptorSig(doc, f, editor.measure(), groups, show.includes('name')));
   const weighedAll = await Promise.all(frags.map((f) => weighed(f, groups)));
   // (the names are asked for from this drawing's atoms: not once another drawing is showing)
   if (here.left()) return;
-  const show = newDescriptors();
   const names = show.includes('name') ? await Promise.all(weighedAll.map((w) => descriptorName(w.ex, w.r))) : [];
   if (here.left()) return;
   doc.edit('Attach Descriptors', () => {
@@ -16286,7 +16336,7 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
       if (!r) return;
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
-      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: descriptorSig(doc, f, editor.measure(), groups, show.includes('name')) }, true));
+      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: sigs[i] }, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });

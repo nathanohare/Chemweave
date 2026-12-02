@@ -177,10 +177,32 @@ export class Library {
     this.tell();
   }
 
-  /** Keep it somewhere else from now on: what is there is merged with what is here. */
+  /**
+   * Keep it somewhere else from now on: what is there is merged with what is here, and the PDFs
+   * attached here are copied there (one already there is left as it is). The PDFs here are never
+   * deleted. If one can't be copied, the library stays where it was and this rejects, saying which.
+   */
   async moveTo(place: LibraryPlace): Promise<void> {
     await this.flush();
     await this.load();
+    const from = this.place;
+    const failed: string[] = [];
+    const names = new Set(this.data.references.map((r) => r.pdf).filter(isAttachmentName));
+    for (const name of names) {
+      try {
+        if (await place.readFile(name)) continue;
+        const bytes = await from.readFile(name);
+        // (one missing here already is not lost by the move)
+        if (!bytes) continue;
+        await place.writeFile(name, bytes);
+      } catch {
+        failed.push(name);
+      }
+    }
+    if (failed.length) {
+      const list = failed.slice(0, 5).join(', ') + (failed.length > 5 ? ` and ${failed.length - 5} more` : '');
+      throw new Error(`Your library was not moved, because ${failed.length === 1 ? 'a PDF' : `${failed.length} PDFs`} could not be copied to the new place (${list}). It is still kept where it was, with all its PDFs.`);
+    }
     this.place = place;
     let there = emptyLibrary();
     try { there = parseLibrary(await place.read()); } catch { /* a new place */ }
