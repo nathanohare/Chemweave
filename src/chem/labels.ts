@@ -158,20 +158,42 @@ const SAME_READING = new Map<string, boolean>();
  * first atom being where it joins. Built-in names are left as they are. Returns the names added.
  */
 export function addNicknames(more: Record<string, string>): string[] {
-  const added: string[] = [];
+  return putNicknames(more, false).added;
+}
+
+/** Nicknames a drawing brought with it (not the person's own): a later file's may replace them. */
+const FROM_FILE = new Set<string>();
+
+/**
+ * Add the nicknames an opened file brings with it, for this session. A name already defined by
+ * the person (or built in) keeps its own definition: the file's group stays on its own atoms only.
+ * Returns the names added and the names kept that the file defines differently.
+ */
+export function addFileNicknames(more: Record<string, string>): { added: string[]; kept: string[] } {
+  return putNicknames(more, true);
+}
+
+function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
+  const added: string[] = [], kept: string[] = [];
   for (const [name, smi] of Object.entries(more)) {
     if (!name || BUILT_IN.has(name) || typeof smi !== 'string' || !smi) continue;
+    if (fromFile && name in NICKNAMES && !FROM_FILE.has(name)) {
+      if (NICKNAMES[name] !== smi) kept.push(name);
+      continue;
+    }
+    if (fromFile) FROM_FILE.add(name); else FROM_FILE.delete(name);
     NICKNAMES[name] = smi;
     nickCache.delete(name);
     added.push(name);
   }
   if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); SAME_READING.clear(); }
-  return added;
+  return { added, kept };
 }
 
 /** Take away a nickname of the person's own. */
 export function removeNickname(name: string): void {
   if (BUILT_IN.has(name) || !(name in NICKNAMES)) return;
+  FROM_FILE.delete(name);
   delete NICKNAMES[name];
   nickCache.delete(name);
   NICK_NAMES = nickNames();

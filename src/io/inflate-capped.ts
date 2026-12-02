@@ -7,15 +7,39 @@ import { Inflate, Unzlib } from 'fflate';
 
 /** The most a drawing kept inside a file may unpack to. */
 export const MOST_UNPACKED = 32 * 1024 * 1024;
+/**
+ * The most all the drawings and pictures kept inside one file may unpack to together, so a file
+ * with many pictures just under MOST_UNPACKED each can't fill memory either.
+ */
+export const MOST_UNPACKED_IN_ALL = 128 * 1024 * 1024;
+
+/** What one file may still unpack (`left` bytes), and how many unpackings didn't fit in it (`over`). */
+export interface UnpackBudget { left: number; over: number }
+
+/** A fresh budget for one file. */
+export const unpackBudget = (most = MOST_UNPACKED_IN_ALL): UnpackBudget => ({ left: most, over: 0 });
+
 /** Input fed in at a time (deflate unpacks at most about 1032 times its input). */
 const SLICE = 1024;
 
 /**
  * `data` unpacked (zlib, or raw deflate with `raw`), or null when it is damaged, cut short, or
- * would unpack to more than `most` bytes.
+ * would unpack to more than `most` bytes. With a `budget`, it may unpack to no more than the budget
+ * has left either, and what it unpacks is taken off the budget; one that didn't fit is counted.
  */
-export function inflateCapped(data: Uint8Array, opts: { raw?: boolean; most?: number } = {}): Uint8Array | null {
-  const most = opts.most ?? MOST_UNPACKED;
+export function inflateCapped(data: Uint8Array, opts: { raw?: boolean; most?: number; budget?: UnpackBudget } = {}): Uint8Array | null {
+  const own = opts.most ?? MOST_UNPACKED;
+  const budget = opts.budget;
+  const most = budget ? Math.max(0, Math.min(own, budget.left)) : own;
+  const out = inflateUpTo(data, most, !!opts.raw);
+  if (budget) {
+    if (out === 'over' && most < own) budget.over++;
+    else if (out instanceof Uint8Array) budget.left -= out.length;
+  }
+  return out instanceof Uint8Array ? out : null;
+}
+
+function inflateUpTo(data: Uint8Array, most: number, raw: boolean): Uint8Array | 'over' | null {
   const parts: Uint8Array[] = [];
   let total = 0, done = false;
   const take = (chunk: Uint8Array, final: boolean) => {
@@ -24,15 +48,16 @@ export function inflateCapped(data: Uint8Array, opts: { raw?: boolean; most?: nu
     if (final) done = true;
   };
   try {
-    const s = opts.raw ? new Inflate(take) : new Unzlib(take);
+    const s = raw ? new Inflate(take) : new Unzlib(take);
     for (let at = 0; at < data.length; at += SLICE) {
       s.push(data.subarray(at, at + SLICE), at + SLICE >= data.length);
-      if (total > most) return null;
+      if (total > most) return 'over';
     }
   } catch {
     return null;
   }
-  if (!done || total > most) return null;
+  if (total > most) return 'over';
+  if (!done) return null;
   const out = new Uint8Array(total);
   let at = 0;
   for (const p of parts) { out.set(p, at); at += p.length; }

@@ -13,6 +13,7 @@ import { zlibSync } from 'fflate';
 import { MOST_UNPACKED, inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import { drawingInEmf, withDrawing } from '../render/emf';
+import { pdfAttachments } from './pdf-attached';
 
 /** Whether a drawing is small enough to go inside a picture (and be read back: inflate-capped.ts). */
 export const fitsInside = (cdxml: string) => cdxml.length * 3 <= MOST_UNPACKED || new TextEncoder().encode(cdxml).length <= MOST_UNPACKED;
@@ -190,11 +191,12 @@ export function drawingInSvg(svg: string): string | null {
 
 /**
  * The latest CDXML file attached to a PDF (ours, or one another program attached), or null:
- * the one furthest into the file, as a PDF saved again incrementally appends a replaced one.
- * (One removed in an incremental save may still be found: telling that needs the PDF's
- * cross-reference chain and catalog, which this byte scan doesn't follow.) Reads
- * the embedded file streams (ISO 32000-1, 7.11.4) directly: stream objects are never inside object
- * streams, so this finds them in files other programs saved again, unless the file is encrypted.
+ * of the files the PDF's current catalog lists as attached (pdf-attached.ts, which follows the
+ * cross-reference chain, so one removed in a later incremental save is not read), the one
+ * furthest into the file. When the file has no catalog that can be read (a damaged file), its
+ * embedded file streams (ISO 32000-1, 7.11.4) are looked for in its bytes instead: stream objects
+ * are never inside object streams, so this finds them in files other programs saved again, unless
+ * the file is encrypted.
  */
 export function drawingInPdf(pdf: Uint8Array): string | null {
   if (!isPdf(pdf)) return null;
@@ -203,6 +205,15 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
   // (Latin-1, one character for each byte, so places in the text are places in the file)
   const text = new TextDecoder('latin1').decode(pdf);
   if (/\/Encrypt\b/.test(text.slice(Math.max(0, text.length - 4096)))) return null;
+  const listed = pdfAttachments(pdf, text);
+  if (listed) {
+    for (const data of listed.slice(0, MOST_CANDIDATES)) {
+      const t = new TextDecoder().decode(data);
+      if (looksLikeCdxml(t)) return t;
+    }
+    return null;
+  }
+  // (no catalog found: the file is damaged, so its bytes are looked through)
   // where the attached files' streams start: objects marked /Type /EmbeddedFile, then the objects
   // the file specifications' /EF entries name (/Type is optional on the stream, ISO 32000-1 table 44)
   const starts: number[] = [];
