@@ -241,6 +241,7 @@ import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenNote, is3D } from './io/molfile-3d';
+import { addMolfileRow, pastedRecords } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
 import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
@@ -1646,11 +1647,21 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c);
   let mb: string | null = text.includes('M  END') ? text : null;
   const here = sameDrawing('The pasted structure');
+  // (an SD file's text: every record, in a row, as File ▸ Open reads them all)
+  let records = mb ? pastedRecords(mb) : null;
   // a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept
-  if (mb && is3D(mb)) {
-    const f = await flatten3D(mb, chem);
-    mb = f.molblock;
-    if (f.failed) flash(flattenNote(1), 8000);
+  if (records?.some((r) => is3D(r))) {
+    let failed = 0;
+    const flat: string[] = [];
+    for (const r of records) {
+      if (!is3D(r)) { flat.push(r); continue; }
+      const f = await flatten3D(r, chem);
+      flat.push(f.molblock);
+      if (f.failed) failed++;
+    }
+    records = flat;
+    mb = flat[0];
+    if (failed) flash(flattenNote(failed), 8000);
   }
   // (a CXSMILES keeps its enhanced stereo, coordinates and labels; what a drawing can't hold is said)
   const cx = mb ? null : cxSmiles(text);
@@ -1672,7 +1683,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   let keep = false;
   try {
     const probe = new Doc();
-    probe.bulk(() => { addMolfile(probe, mb!, 0, 0); });
+    probe.bulk(() => { addMolfileRow(probe, records ?? [mb!], 0, 0); });
     const pick = await askStereoGroups(doc, probe);
     // (Esc: nothing pasted, and the paste counts as done, so the text isn't pasted instead)
     if (pick === 'cancel') return true;
@@ -1683,7 +1694,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   try {
     let ids: number[] = [];
     doc.edit('Paste', () => {
-      ids = addMolfile(doc, mb!, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
+      ids = addMolfileRow(doc, records ?? [mb!], c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });

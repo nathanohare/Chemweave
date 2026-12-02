@@ -7,7 +7,7 @@
 // before, with the bond type, the way Morgan/ECFP environments grow one bond at a time.
 
 /** cip and ez (CIP labels from the drawing) are read only by the shift networks' stereo features. */
-export interface EnvAtom { el: string; q: number; arom: boolean; h: number; cip?: string | null }
+export interface EnvAtom { el: string; q: number; arom: boolean; h: number; cip?: string | null; /** mass number when one is set (0 or none: natural); not part of envCodes */ iso?: number }
 export interface EnvBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
 export interface EnvGraph { atoms: EnvAtom[]; bonds: EnvBond[] }
 
@@ -80,4 +80,20 @@ export function envCodes(g: EnvGraph, maxRadius = MAX_RADIUS): string[][] {
     cur = next;
   }
   return codes;
+}
+
+/**
+ * Which atoms are alike for grouping (NMR rows, proton groups), given each atom's last envCode:
+ * the code, with the isotopes around the atom folded in when the structure has any. envCodes
+ * leaves isotopes out, as the shift tables are keyed without them; but the two CH2 of FCC[18F]
+ * couple differently (19F only), so they must not be one group.
+ */
+export function groupKeys(g: EnvGraph, last: string[]): string[] {
+  if (!g.atoms.some((a) => a.iso)) return last;
+  const adj = adjacency(g);
+  let cur = g.atoms.map((a, i) => `${last[i]}@${a.iso || 0}`);
+  for (let r = 1; r <= MAX_RADIUS; r++) {
+    cur = cur.map((s, i) => hash52(`${s}(${adj[i].map(({ n }) => cur[n]).sort().join(',')})`));
+  }
+  return g.atoms.map((_, i) => `${last[i]}~${cur[i]}`);
 }

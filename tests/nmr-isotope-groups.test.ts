@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { protonGroups, type JGraph } from '../src/chem/nmr/coupling';
+import { envCodes } from '../src/chem/nmr/env';
+import { nmrRows } from '../src/ui/nmr-panel';
+import type { NamerGraph } from '../src/chem/namer-graph';
+
+// FCC[18F]: F0–C1H2–C2H2–18F3. Only 19F couples to H here (19F is 100% of natural fluorine, spin
+// 1/2; 18F is spin 1 and short-lived: IUPAC, Nuclear spin properties, Pure Appl. Chem. 2001, 73,
+// 1795), so the CH2 next to 19F is split by it (2J(H,F) about 47 Hz, Pretsch, Structure
+// Determination of Organic Compounds, 4th ed., H-F couplings) and the CH2 next to 18F is not.
+const g: JGraph = {
+  atoms: [{ el: 'F', arom: false, h: 0 }, { el: 'C', arom: false, h: 2 }, { el: 'C', arom: false, h: 2 }, { el: 'F', arom: false, h: 0, iso: 18 }],
+  bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 2, v: 3, o: 1 }],
+};
+const last = () => envCodes({ atoms: g.atoms.map((a) => ({ ...a, q: 0 })), bonds: g.bonds }).map((c) => c[c.length - 1]);
+
+describe('isotope labels in NMR groups (coordinators #459)', () => {
+  it('the two CH2 of FCC[18F] are two proton groups, the 19F one split by fluorine', () => {
+    // (envCodes leaves isotopes out, so both CH2 share a code)
+    const codes = last();
+    expect(codes[1]).toBe(codes[2]);
+    const gs = protonGroups(g, [NaN, 4.6, 4.6, NaN], codes);
+    const at = (i: number) => gs.find((x) => x.atoms.includes(i))!;
+    expect(at(1)).not.toBe(at(2));
+    expect(at(1).j.some((j) => j > 40)).toBe(true);
+    expect(at(2).j.some((j) => j > 40)).toBe(false);
+    // atom order doesn't matter: the same with the 18F written first
+    const rev: JGraph = { atoms: [...g.atoms].reverse(), bonds: g.bonds.map(({ u, v, o }) => ({ u: 3 - u, v: 3 - v, o })) };
+    const gr = protonGroups(rev, [NaN, 4.6, 4.6, NaN], [...codes].reverse());
+    expect(gr.find((x) => x.atoms.includes(2))!.j.some((j) => j > 40)).toBe(true);
+    expect(gr.find((x) => x.atoms.includes(1))!.j.some((j) => j > 40)).toBe(false);
+  });
+  it('the table gives each CH2 a row of its own', () => {
+    const ng = { atoms: g.atoms.map((a) => ({ ...a, q: 0, iso: a.iso ?? 0 })), bonds: g.bonds } as unknown as NamerGraph;
+    const rows = nmrRows(ng, g.atoms.map(() => ({ c13: null, h1: null })) as never);
+    const ch2 = rows.filter((r) => r.atoms.includes(1) || r.atoms.includes(2));
+    expect(ch2).toHaveLength(2);
+  });
+});

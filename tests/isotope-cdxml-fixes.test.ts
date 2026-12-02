@@ -131,14 +131,18 @@ describe('compressed pictures in CDXML', () => {
     const SIZED_FIRST: Record<string, string> = {
       'src/io/ooxml.ts': 'Office files: at most 256 MB a part and 1 GB in all',
       'src/si/ms-read.ts': 'Word files of mass spectra: at most 512 MB in all',
+      'src/si/ms-reports.ts': 'Excel mass-spec reports: a size limit a part and in all; other zips have their names listed only',
+      'src/si/snapshot-docx.ts': 'only docProps/app.xml, at most 1 MB, of a Word file within the Word budget',
+      'src/si/unpack-memory.ts': 'SI project zips: the entries and stated sizes are counted and refused over the limit before unpacking',
     };
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : d.name.endsWith('.ts') ? [join(dir, d.name)] : []));
     for (const f of files('src')) {
       if (f in OWN) continue;
       const src = readFileSync(f, 'utf8');
       for (const m of src.matchAll(/\b(unzlibSync|inflateSync|gunzipSync|decompressSync|unzipSync)\(([^)]*)\)/g)) {
-        // (with an output buffer, or with its own limits checked first, as the zip readers do)
-        if (/\bout\s*:|filter\s*:/.test(m[2])) continue;
+        // (with an output buffer, or with its own limits checked first, as the zip readers listed
+        // above do: a filter elsewhere may only pick entries by name and unpack them uncapped)
+        if (/\bout\s*:/.test(m[2])) continue;
         if (f in SIZED_FIRST && /\bfilter\s*:/.test(src)) continue;
         expect.soft(`${f}: ${m[0]}`).toBe('a capped unpack');
       }

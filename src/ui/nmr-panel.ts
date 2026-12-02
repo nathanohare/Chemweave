@@ -4,7 +4,7 @@
 
 import type { NamerGraph } from '../chem/namer-graph';
 import { MULT_OPTS, multiplet, predictCouplings, protonGroups } from '../chem/nmr/coupling';
-import { envCodes } from '../chem/nmr/env';
+import { envCodes, groupKeys } from '../chem/nmr/env';
 import { ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
@@ -157,11 +157,11 @@ export function molfileHeavyAtoms(molblock: string): number[] {
 
 /** Rows for a structure: one per set of equivalent carbons, then OH/NH/SH hydrogens. */
 export function nmrRows(g: NamerGraph, shifts: AtomShifts[]): NmrRow[] {
-  const codes = envCodes(g);
+  const codes = groupKeys(g, envCodes(g).map((c) => c[c.length - 1]));
   const sets = new Map<string, number[]>();
   g.atoms.forEach((a, i) => {
     if (a.el !== 'C' && a.el !== 'F' && a.el !== 'P' && !(a.h > 0)) return;
-    const k = `${a.el}|${codes[i][codes[i].length - 1]}`;
+    const k = `${a.el}|${codes[i]}`;
     sets.set(k, [...(sets.get(k) ?? []), i]);
   });
   const cnum = new Map<number, number>();
