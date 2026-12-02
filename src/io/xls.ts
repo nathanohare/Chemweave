@@ -151,8 +151,12 @@ const WIN1252 = new TextDecoder('windows-1252');
  * program doesn't know, or the browser can't decode, reads as windows-1252, as before.
  */
 export function decoderForCodePage(cp: number): TextDecoder {
-  const label = cp === 1200 ? 'utf-16le' : cp === 10000 ? 'macintosh' : cp === 932 ? 'shift_jis' : cp === 936 ? 'gbk'
-    : cp === 949 ? 'euc-kr' : cp === 950 ? 'big5' : cp >= 1250 && cp <= 1258 ? `windows-${cp}` : cp === 874 ? 'windows-874' : 'windows-1252';
+  // (1200, UTF-16, is not one for 8-bit text: it reads as windows-1252, as an unknown one does)
+  const named: Record<number, string> = {
+    932: 'shift_jis', 936: 'gbk', 949: 'euc-kr', 950: 'big5', 874: 'windows-874', 866: 'ibm866',
+    10000: 'macintosh', 32768: 'macintosh', 10007: 'x-mac-cyrillic', 20866: 'koi8-r', 21866: 'koi8-u', 65001: 'utf-8',
+  };
+  const label = named[cp] ?? (cp >= 1250 && cp <= 1258 ? `windows-${cp}` : 'windows-1252');
   try {
     return new TextDecoder(label);
   } catch {

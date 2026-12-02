@@ -12,6 +12,7 @@ import { dateSerial } from '../sheet/dates';
 import { kids, kid, unzipPackage, ZipTooBigError } from './ooxml';
 import { textInput } from './xlsx';
 import { readTyped } from '../sheet/values';
+import { DEFAULT_COL_W } from '../sheet/layout';
 import { safeSheetName } from './sheet-files';
 
 const TABLE = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
@@ -47,7 +48,7 @@ export function excelFromOpenFormula(f: string, renamed?: ReadonlyMap<string, st
       out += text.slice(i, j + 1);
       i = j;
     } else if (ch === '[') {
-      const end = text.indexOf(']', i);
+      const end = bracketEnd(text, i);
       if (end < 0) { out += text.slice(i); break; }
       out += refFromOpen(text.slice(i + 1, end), renamed);
       i = end;
@@ -58,6 +59,16 @@ export function excelFromOpenFormula(f: string, renamed?: ReadonlyMap<string, st
   out = outsideQuotes(out, (t) => t.replace(/\b(?:COM\.MICROSOFT|ORG\.OPENOFFICE|ORG\.LIBREOFFICE|_xlfn)\.([A-Z][A-Z0-9.]*)\s*\(/gi, '$1('));
   // OpenFormula writes TRUE and FALSE as functions
   return outsideQuotes(out, (t) => t.replace(/\b(TRUE|FALSE)\(\)/gi, (_, b: string) => b.toUpperCase()));
+}
+
+/** Where the bracket opened at `at` closes: the first ] outside a quoted sheet name ('Data]1'), or -1. */
+function bracketEnd(text: string, at: number): number {
+  let q = false;
+  for (let i = at + 1; i < text.length; i++) {
+    if (text[i] === "'") q = !q;
+    else if (text[i] === ']' && !q) return i;
+  }
+  return -1;
 }
 
 /** A formula with `fn` applied to the parts outside text in quotes. */
@@ -362,12 +373,12 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         r += rn;
       }
       if (merges.length) s.setMerges(merges);
-      // a long run's width and hiding, up to the column after the last in use (not on the thousands
-      // of empty columns past it, which would each be kept and saved)
+      // a long run's width, up to the column after the last in use (not on the thousands of empty columns
+      // past it, which would each be kept and saved), and not when it is the width every column has;
+      // a hidden run is hidden all along (at most MAX_COLS columns), as in LibreOffice's "hide all columns after C"
       for (const x of longRuns) {
-        if (x.w === undefined && !x.hidden) continue;
-        for (let k = x.c; k < x.c + x.n && k <= Math.min(lastUsed + 1, MAX_COLS - 1); k++) {
-          if (x.w !== undefined) s.setColWidth(k, x.w);
+        for (let k = x.c; k < x.c + x.n; k++) {
+          if (x.w !== undefined && x.w !== DEFAULT_COL_W && k <= lastUsed + 1) s.setColWidth(k, x.w);
           if (x.hidden) s.setColHidden(k, true);
         }
       }
@@ -393,9 +404,12 @@ function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text
     case 'percentage': {
       const raw = oAttr(cell, 'value');
       if (raw === null) {
-        // no value attribute: the shown text is read (a percentage or number), and a cell with neither is empty
-        const typed = readTyped(cellText(cell).trim());
-        return typeof typed.value === 'number' && !typed.formula ? { text: String(typed.value), numFmt: typed.format ?? '0%' } : undefined;
+        // no value attribute: text written as a percentage ("45%") is read as one, other text is kept as text, and no text is an empty cell
+        const shown = cellText(cell);
+        const t = shown.trim();
+        if (!t) return undefined;
+        const typed = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*%$/.test(t) ? readTyped(t) : null;
+        return typed && typeof typed.value === 'number' ? { text: String(typed.value), numFmt: typed.format ?? '0%' } : { text: textInput(shown) };
       }
       const v = Number(raw);
       return { text: String(v), numFmt: Number.isInteger(+(v * 100).toFixed(9)) ? '0%' : '0.00%' };

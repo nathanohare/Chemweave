@@ -2562,8 +2562,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const [c, r] = home;
         // text typed in the cell in Excel, apart from the object, is kept: the object stays over it, as it was kept
         // (the maintainer: the edit made to the cell separately is not replaced by the object edited in ChemDraw)
-        const typedHere = raw.get(keyOf(r, c));
-        if (mc && typeof typedHere === 'string' && typedHere !== '' && typedHere !== mc.wrote) { keptOver.add(o); o.over = true; return true; }
+        // (a value of any kind, a number or TRUE too, or a formula, other than what was saved there)
+        const typedHere = raw.get(keyOf(r, c)) ?? null;
+        const formulaHere = !!s.cell(r, c)?.input?.startsWith('=');
+        if (mc && ((typedHere !== null && typedHere !== '' && !sameWrote(typedHere, mc.wrote)) || formulaHere)) { keptOver.add(o); o.over = true; return true; }
         s.setCell(r, c, { structure: makeStructure(contents), style: s.cell(r, c)?.style });
         restored.changed++;
         return false;

@@ -31,6 +31,9 @@ export const ERR = {
 /** The error codes Excel itself knows (others are saved as #VALUE!). */
 export const EXCEL_ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#FIELD!'];
 
+/** The error codes typing gives (the ones an Excel file has a code for). */
+const TYPED_ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A'];
+
 export type Value = number | string | boolean | null | CellError;
 
 export const isError = (v: unknown): v is CellError => v instanceof CellError;
@@ -73,8 +76,12 @@ export function readTyped(input: string): Typed {
   if (input === '') return { value: null };
   if (input.length > 1 && input[0] === '=') return { value: null, formula: input, format: formulaDateFormat(input) };
   if (input[0] === "'") return { value: input.slice(1) };
-  // typing an error's own code (#N/A) gives that error, as in Excel (the maintainer: text that only looks like one is typed with a leading ')
-  if (input[0] === '#' && EXCEL_ERRORS.includes(input)) return { value: new CellError(input) };
+  // typing an error's own code (#N/A, in any capitals) gives that error, as in Excel: only the seven codes a file can hold
+  // (the maintainer: text that only looks like one is typed with a leading ', and #SPILL! and the others stay text)
+  if (input[0] === '#') {
+    const up = input.toUpperCase();
+    if (TYPED_ERRORS.includes(up)) return { value: new CellError(up) };
+  }
   const s = input.trim();
   if (s.length > MAX_TYPED) return { value: input };
   if (NUMBER.test(s)) {
