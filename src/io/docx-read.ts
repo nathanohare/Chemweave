@@ -1591,13 +1591,16 @@ class DocxReader {
    * (a table cell's or text box's); `look` is what the table's style gives a cell's paragraphs.
    */
   private boxText(content: Element, styled = false, look: CellLook | null = null, cell = false): { runs: TextRun[]; paras: ParaStyle[]; nums: CellNum[] } {
-    const out = this.out, brk = this.breakNext, was = this.cellLook;
+    // (a stray section break inside doesn't change the page the body after it is measured on)
+    const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW;
     this.out = [];
     this.cellLook = look;
     try { this.blocks(kids(content)); } finally { this.cellLook = was; }
     const got = this.out;
     this.out = out;
     this.breakNext = brk;
+    this.page = page;
+    this.textW = textW;
     const runs: TextRun[] = [];
     got.forEach((p, i) => {
       if (i > 0) runs.push({ ...got[i - 1].mark, text: '\n' });
@@ -2225,7 +2228,7 @@ class DocxReader {
     // tracked changes inside the equation (Word marks each changed math run, m:r, with w:ins or
     // w:del in its w:rPr): kept as the equation before them, deleted, and after them, inserted,
     // so accepting or rejecting gives the one or the other (coordinators #224)
-    const marks = (kind: 'ins' | 'del') => Array.from(el.getElementsByTagNameNS(W_NS, kind)).filter((m) => (m.parentNode as Element | null)?.localName === 'rPr');
+    const marks = (kind: 'ins' | 'del') => Array.from(el.getElementsByTagNameNS(this.W, kind)).filter((m) => (m.parentNode as Element | null)?.localName === 'rPr');
     const ins = marks('ins'), del = marks('del');
     const without = (gone: Element[]): string => {
       if (!gone.length) return ommlToTex(el);
@@ -2234,19 +2237,31 @@ class DocxReader {
       const copy = el.cloneNode(true) as Element;
       const all = Array.from(el.getElementsByTagNameNS('*', 'r')), copies = Array.from(copy.getElementsByTagNameNS('*', 'r'));
       all.forEach((r, k) => { if (runs.has(r)) copies[k].parentNode?.removeChild(copies[k]); });
+      // a fraction, script, root or other structure left with no text of its own goes too, so an
+      // equation inserted whole has no empty "before" (innermost first: reverse document order)
+      for (const s of Array.from(copy.getElementsByTagNameNS('*', '*')).reverse()) {
+        if (MATH_STRUCTURES.has(s.localName) && !Array.from(s.getElementsByTagNameNS('*', 't')).some((t) => t.textContent)) s.parentNode?.removeChild(s);
+      }
       return ommlToTex(copy);
     };
     const tex = without(del);
     const was = ins.length || del.length ? without(ins) : tex;
     if (!tex && !was) return;
-    if (ctx.cell) { this.warn('equations'); if (tex) this.emitText(ctx, mathText(tex), ctx.base); return; }
-    if (el.localName === 'oMathPara') this.displayMath = true;
-    if (was === tex || this.rev) { if (tex) this.emitObject(ctx, { kind: 'math', tex }, ctx.base); return; }
     const revOf = (kind: 'ins' | 'del', m: Element | undefined) => revText({ kind, author: (m && this.a(m, 'author')) ?? '', date: (m && this.a(m, 'date')) ?? '' });
+    // the equation before the changes, deleted, then after them, inserted (inside an outer
+    // insertion or deletion, the one that is there)
+    const both = was !== tex && !this.rev;
+    const emit = (t: string) => {
+      if (ctx.cell) this.emitText(ctx, mathText(t), ctx.base);
+      else this.emitObject(ctx, { kind: 'math', tex: t }, ctx.base);
+    };
+    if (ctx.cell) this.warn('equations');
+    else if (el.localName === 'oMathPara') this.displayMath = true;
+    if (!both) { emit(tex || was); return; }
     const before = this.rev;
     try {
-      if (was) { this.rev = revOf('del', del[0] ?? ins[0]); this.emitObject(ctx, { kind: 'math', tex: was }, ctx.base); }
-      if (tex) { this.rev = revOf('ins', ins[0] ?? del[0]); this.emitObject(ctx, { kind: 'math', tex }, ctx.base); }
+      if (was) { this.rev = revOf('del', del[0] ?? ins[0]); emit(was); }
+      if (tex) { this.rev = revOf('ins', ins[0] ?? del[0]); emit(tex); }
     } finally { this.rev = before; }
   }
 
@@ -3746,6 +3761,10 @@ class DocxReader {
         const ep = refOf(kind, 'even');
         if (ep) {
           const e = this.hfPart(ep);
+          // the same as odd pages' (a section without Different Odd & Even Pages, in a document
+          // where another section has it): nothing of its own (coordinators #224)
+          const same = !e.rich && !('rich' in part && part.rich) && e.zones.join('\u0000') === (hf[kind] ?? []).join('\u0000') && e.page?.zone === part.page?.zone && e.page?.prefix === part.page?.prefix;
+          if (same) continue;
           evenUsed = true;
           // plain text, with the page number (if any) on the other side from odd pages', as here
           const mirrored = (!e.page && !part.page) || (!!e.page && !!part.page && e.page.zone === 2 - part.page.zone && e.page.prefix === part.page.prefix);
@@ -4455,6 +4474,9 @@ function runsText(el: Element | null, breaks = false): string {
   return Array.from(el.getElementsByTagNameNS('*', '*')).filter((e) => breaks || (e.localName !== 'tab' && e.localName !== 'br')).map(runChar).join('');
 }
 
+/** OMML's structures (ECMA-376 Part 1, 22.1.2): fraction, scripts, root, delimiter and the rest. */
+const MATH_STRUCTURES = new Set(['acc', 'bar', 'borderBox', 'box', 'd', 'eqArr', 'f', 'func', 'groupChr', 'limLow', 'limUpp', 'm', 'nary', 'phant', 'rad', 'sPre', 'sSub', 'sSubSup', 'sSup']);
+
 /**
  * A paragraph's runs (or several, joined by line breaks) with the subscript or superscript of a
  * formula-style run taken off where formula style puts that text there anyway (Word's runs that a
@@ -4464,10 +4486,16 @@ function runsText(el: Element | null, breaks = false): string {
  */
 export function ownFormulaPos(runs: TextRun[]): TextRun[] {
   if (!runs.some((r) => r.formula && (r.sub || r.sup))) return runs;
+  // read within the run's own paragraph (from the last run with a line break before it to the next),
+  // so many paragraphs of formulas in one cell or text box cost no more than each on its own
+  let from = 0;
   return runs.map((r, k) => {
+    if (k > 0 && runs[k - 1].text.includes('\n')) from = k - 1;
     if (!r.formula || !(r.sub || r.sup)) return r;
     const want = r.sub ? 'sub' : 'sup';
-    if (!rt.formulaRunParts(runs, k).every((p) => p.pos === want || !p.text.trim())) return r;
+    let to = k + 1;
+    while (to < runs.length && !runs[to].text.includes('\n')) to++;
+    if (!rt.formulaRunParts(runs.slice(from, to + 1), k - from).every((p) => p.pos === want || !p.text.trim())) return r;
     const { sub: _s, sup: _p, ...rest } = r;
     return rest;
   });

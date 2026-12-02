@@ -445,6 +445,7 @@ class DocxWriter {
     const main = 'word/document.xml';
     const body = await this.body(main);
     const secs = sectionsOf(this.t);
+    { const pg = secs[secs.length - 1].page; this.textW = columnsOf(pg, Math.max(36, pg.w - pg.left - pg.right)).w; }
     const sect = await this.section(main, secs[secs.length - 1], secs);
     // Design > Page Color: Word's background (shown once settings say so)
     const bg = this.t.pageColor ? `<w:background w:color="${hex6(this.t.pageColor)}"/>` : '';
@@ -577,9 +578,13 @@ class DocxWriter {
       block = want;
       if (want !== undefined) out.push(this.sdtStart(t.controls![want]));
     };
+    let inSec = -1;
     for (let p = 0; p < n; p++) {
       const runs = runsOf[p] ?? [];
       const ps = paras[p];
+      // figures fit their own section's column (a landscape section's is wider; coordinators #224)
+      const k = secs.findIndex((s) => p < s.end);
+      if (k !== inSec && k >= 0) { inSec = k; const pg = secs[k].page; this.textW = columnsOf(pg, Math.max(36, pg.w - pg.left - pg.right)).w; }
       blockTo(ps.cc);
       const ending = endsSection.get(p);
       const sectXml = ending ? await this.section(main, ending, secs) : '';
@@ -947,7 +952,10 @@ class DocxWriter {
     };
     // an equation on its own in its paragraph is a display equation (Word's equation paragraph)
     const shownRuns = runs.filter((r) => r.obj !== undefined || r.text.trim());
-    const display = shownRuns.length === 1 && shownRuns[0].obj !== undefined && this.t.objects[shownRuns[0].obj]?.kind === 'math';
+    // (an equation changed with Track Changes on is two: the one before, deleted, and the one after, inserted)
+    const isMath = (r: TextRun) => r.obj !== undefined && this.t.objects[r.obj]?.kind === 'math';
+    const display = shownRuns.length > 0 && shownRuns.every(isMath) && (shownRuns.length === 1 || shownRuns.every((r) => parseRev(r.rev)));
+    const firstMath = display ? shownRuns[0] : undefined, lastMath = display ? shownRuns[shownRuns.length - 1] : undefined;
     // other programs' content controls round runs (Chem4Word's structures, a form's fields): links go inside them
     let control: string | undefined;
     const controlTo = (cc: string | undefined) => {
@@ -974,7 +982,7 @@ class DocxWriter {
         const v = parseRev(r.rev);
         const omml = v ? toOmml(o.tex).replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => `${all}<w:rPr><w:${v.kind} ${this.revAttrs(r.rev!)}/></w:rPr>`) : toOmml(o.tex);
         const m = `<m:oMath>${omml}</m:oMath>`;
-        out.push(display ? `<m:oMathPara>${m}</m:oMathPara>` : m, this.cmtAfter(r), ...moveEnds.splice(0));
+        out.push(r === firstMath ? '<m:oMathPara>' : '', m, r === lastMath ? '</m:oMathPara>' : '', this.cmtAfter(r), ...moveEnds.splice(0));
         continue;
       }
       const mark = this.bookmarks.has(r.obj) && isCompound(r.obj) ? this.bookmarkId++ : null;
@@ -1204,6 +1212,8 @@ class DocxWriter {
     if (r.formula && !r.sub && !r.sup) {
       return rt.formulaPartsIn(para, r).map((part) => run(this.runProps(r, st, { formula: true, pos: part.pos }) + this.fmtChange(r, st), part.text)).join('');
     }
+    // a formula run raised or lowered by hand keeps the Chemical Formula style with its own position
+    if (r.formula) return run(this.runProps(r, st, { formula: true }) + this.fmtChange(r, st), r.text);
     return run(this.runProps(r, st, { cs: this.charStyleOf(r) }) + this.fmtChange(r, st), r.text);
   }
 
@@ -1212,7 +1222,7 @@ class DocxWriter {
     const f = parseFmt(r.fmt);
     if (!f) return '';
     const old = { ...f.old, text: '' } as TextRun;
-    const before = old.formula && !old.sub && !old.sup ? this.runProps(old, st, { formula: true }) : this.runProps(old, st, { cs: this.charStyleOf(old) });
+    const before = old.formula ? this.runProps(old, st, { formula: true }) : this.runProps(old, st, { cs: this.charStyleOf(old) });
     return `<w:rPrChange w:id="${this.revId++}" w:author="${xml(f.author || 'Author')}"${f.date ? ` w:date="${xml(f.date)}"` : ''}><w:rPr>${before}</w:rPr></w:rPrChange>`;
   }
 
@@ -1901,9 +1911,9 @@ class DocxWriter {
     const hf = sec.hf;
     const fullW = Math.max(36, pg.w - pg.left - pg.right);
     const refs: string[] = [];
-    const add = async (kind: 'header' | 'footer', type: 'default' | 'first' | 'even', numbered: boolean) => {
+    const add = async (kind: 'header' | 'footer', type: 'default' | 'first' | 'even', numbered: boolean, asDefault = false) => {
       if (sec.linked) return;
-      const key: HfKey = type === 'default' ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
+      const key: HfKey = type === 'default' || asDefault ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
       const name = `${kind}${this.hfParts[kind] + 1}.xml`;
       const body = hf.bodies?.[key];
       let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
@@ -1928,6 +1938,10 @@ class DocxWriter {
     // (and a first page header or footer kept without Different First Page, as Word keeps them)
     if (titlePg || linkedFirst || hf.first || hf.bodies?.firstHeader || hf.bodies?.firstFooter) { await add('header', 'first', !!hf.firstPage && hf.onFirst); await add('footer', 'first', !!hf.firstPage && hf.onFirst); }
     if (hf.oddEven) { await add('header', 'even', true); await add('footer', 'even', true); }
+    // Different Odd & Even Pages is one setting for the whole document in Word (evenAndOddHeaders):
+    // a section here without it shows its own header and footer on even pages too, so they are
+    // written as its even ones, or Word shows another section's even ones there (coordinators #224)
+    else if (allHf(t).some((h) => h.oddEven)) { await add('header', 'even', true, true); await add('footer', 'even', true, true); }
     // header references come before footer references
     refs.sort((a, b) => Number(b.startsWith('<w:header')) - Number(a.startsWith('<w:header')));
     const land = pg.w > pg.h;

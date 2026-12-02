@@ -7,8 +7,8 @@
 // in code, the way Word writes them (simulated, not made in Word).
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
-import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { changeSection } from '../src/document/sections';
+import { newDocument, paraFromStyle, runStyleOf, OBJECT_CHAR, type DocText } from '../src/document/document';
+import { changeSection, sectionsOf } from '../src/document/sections';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { parseRev } from '../src/document/revisions';
 import type { ParaStyle, TextRun } from '../src/model';
@@ -53,6 +53,12 @@ describe('superscripts set by hand in Chemical Formula style', () => {
     const { doc } = await readDocx(await writeDocx(t, deps));
     expect(look(doc.runs)).toEqual([['CH3COO- ions', true, 'base']]);
   });
+
+  it('keep the Chemical Formula style when saved again', async () => {
+    const { doc } = await readDocx(wordFile(`<w:p>${formulaRun('13', 'superscript')}${formulaRun('CO2')}</w:p>`));
+    const back = await readDocx(await writeDocx(doc, deps));
+    expect(look(back.doc.runs)).toEqual([['13', true, 'sup'], ['CO2', true, 'base']]);
+  });
 });
 
 describe('tracked changes inside an equation', () => {
@@ -76,6 +82,34 @@ describe('tracked changes inside an equation', () => {
     const maths = back.runs.filter((r) => r.obj !== undefined && back.objects[r.obj]?.kind === 'math');
     expect(maths.map((r) => [(back.objects[r.obj!] as { tex: string }).tex, parseRev(r.rev)?.kind])).toEqual([['x=1', 'del'], ['x=2', 'ins']]);
   });
+
+  const mathsOf = (d: DocText) => d.runs.filter((r) => r.obj !== undefined && d.objects[r.obj]?.kind === 'math').map((r) => [(d.objects[r.obj!] as { tex: string }).tex, parseRev(r.rev)?.kind]);
+
+  it('leave no empty fraction behind when a fraction was inserted, and stay the same when saved again', async () => {
+    // x = ½ typed with Track Changes on after "x=": the fraction's runs are all marked inserted
+    const frac = `<m:f><m:num><m:r><w:rPr>${ins}</w:rPr><m:t>1</m:t></m:r></m:num><m:den><m:r><w:rPr>${ins}</w:rPr><m:t>2</m:t></m:r></m:den></m:f>`;
+    const { doc } = await readDocx(wordFile(`<w:p><m:oMath><m:r><m:t>x=</m:t></m:r>${frac}</m:oMath></w:p>`));
+    expect(mathsOf(doc)).toEqual([['x=', 'del'], ['x=\\frac{1}{2}', 'ins']]);
+    // a whole equation inserted is one equation, inserted, and saving it again adds nothing
+    const whole = await readDocx(wordFile(`<w:p><m:oMath>${frac}</m:oMath></w:p>`));
+    expect(mathsOf(whole.doc)).toEqual([['\\frac{1}{2}', 'ins']]);
+    const back = await readDocx(await writeDocx(whole.doc, deps));
+    expect(mathsOf(back.doc)).toEqual([['\\frac{1}{2}', 'ins']]);
+  });
+
+  it('keep a display equation a display equation when saved', async () => {
+    const para = `<w:p><m:oMathPara><m:oMath><m:r><m:t>x=</m:t></m:r><m:r><w:rPr>${del}</w:rPr><m:t>1</m:t></m:r><m:r><w:rPr>${ins}</w:rPr><m:t>2</m:t></m:r></m:oMath></m:oMathPara></w:p>`;
+    const { doc } = await readDocx(wordFile(para));
+    const xml = parts(await writeDocx(doc, deps))['word/document.xml'];
+    expect(xml.match(/<m:oMathPara>/g)).toHaveLength(1);
+    expect(/<m:oMathPara>(.*?)<\/m:oMathPara>/.exec(xml)![1].match(/<m:oMath>/g)).toHaveLength(2);
+  });
+
+  it('inside a deleted stretch, keep a deleted equation', async () => {
+    const delWrap = '<w:del w:id="3" w:author="Researcher" w:date="2026-01-05T10:00:00Z">';
+    const { doc } = await readDocx(wordFile(`<w:p>${delWrap}<m:oMath><m:r><w:rPr>${del}</w:rPr><m:t>x=1</m:t></m:r></m:oMath></w:del></w:p>`));
+    expect(mathsOf(doc)).toEqual([['x=1', 'del']]);
+  });
 });
 
 describe('a blank header in a later section', () => {
@@ -92,10 +126,31 @@ describe('a blank header in a later section', () => {
     const ref = /<w:headerReference w:type="default" r:id="([^"]+)"\/>/.exec(sects[1]);
     expect(ref).not.toBeNull();
     const { doc } = await readDocx(out);
-    const { sectionsOf } = await import('../src/document/sections');
     const secs = sectionsOf(doc);
     expect(secs[0].hf.header[0]).toBe('Front matter');
     expect(secs[1].hf.header).toEqual(['', '', '']);
+  });
+
+  it('is written as its even page header too when another section has Different Odd & Even Pages', async () => {
+    // Word's Different Odd & Even Pages is set for the whole document (evenAndOddHeaders)
+    const d = newDocument();
+    const s = d.styles.Normal;
+    let t: DocText = { ...d, runs: [{ ...runStyleOf(s), text: 'one\ntwo' }], paras: [{ ...paraFromStyle(s, {}) }, { ...paraFromStyle(s, {}), section: { kind: 'nextPage' } }] as ParaStyle[] };
+    t = { ...t, hf: { ...t.hf, header: ['Odd', '', ''], oddEven: true, even: { header: ['Even', '', ''], footer: ['', '', ''] } } };
+    t = changeSection(t, 1, { hf: { ...t.hf, header: ['Back matter', '', ''], oddEven: undefined, even: undefined } });
+    const out = await writeDocx(t, deps);
+    const p = parts(out);
+    const sects = p['word/document.xml'].match(/<w:sectPr>.*?<\/w:sectPr>/g)!;
+    const even = /<w:headerReference w:type="even" r:id="([^"]+)"\/>/.exec(sects[1]);
+    expect(even).not.toBeNull();
+    const rels = p['word/_rels/document.xml.rels'], at = rels.indexOf(`Id="${even![1]}"`);
+    const from = rels.indexOf('Target="', rels.lastIndexOf('<Relationship', at)) + 8;
+    const target = rels.slice(from, rels.indexOf('"', from));
+    expect(p[`word/${target}`]).toContain('Back matter');
+    const secs = sectionsOf((await readDocx(out)).doc);
+    expect(secs[0].hf.oddEven).toBe(true);
+    expect(secs[1].hf.oddEven).toBeFalsy();
+    expect(secs[1].hf.header[0]).toBe('Back matter');
   });
 });
 
@@ -115,5 +170,21 @@ describe('a later section on a page of another size', () => {
     expect(tables).toHaveLength(1);
     expect(tables[0].table.cols.reduce((a, b) => a + b, 0)).toBeCloseTo(648, 0);
     expect(doc.page.w).toBe(612);
+  });
+
+  it('saves a picture in that section fitted to its own width, not the first section\'s', async () => {
+    // a 600 pt wide picture: wider than portrait Letter's 468 pt of text, narrower than landscape's 648 pt
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const d = newDocument();
+    const s = d.styles.Normal;
+    const land = { ...d.page, w: d.page.h, h: d.page.w };
+    const t: DocText = {
+      ...d, objects: { 1: { kind: 'picture', src: png, w: 600, h: 100 } },
+      runs: [{ ...runStyleOf(s), text: 'Portrait\n' }, { ...runStyleOf(s), text: OBJECT_CHAR, obj: 1 }],
+      paras: [{ ...paraFromStyle(s, {}) }, { ...paraFromStyle(s, {}), section: { kind: 'nextPage', page: land } }] as ParaStyle[],
+    };
+    const xml = parts(await writeDocx(t, deps))['word/document.xml'];
+    // 600 pt in EMU (12,700 to the point, ECMA-376 Part 1, 20.1.2.1)
+    expect(/<wp:extent cx="(\d+)"/.exec(xml)![1]).toBe(String(600 * 12700));
   });
 });
