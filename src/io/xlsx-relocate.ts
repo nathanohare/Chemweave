@@ -328,10 +328,26 @@ export function restoreSheet(
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });
       // the array it spilled was saved as values: the formula fills those cells again
+      // (only a cell holding one of the values saved there, whichever place it is in now, so a sort or a
+      // row put in among them in Excel still lets the formula fill them: a value that isn't one of them
+      // was typed in Excel, and is kept, blocking the spill as it would in Excel, the maintainer's decision)
       if (x.spill) {
-        for (let r = p.r; r <= p.r + x.spill[0] - x.r; r++) for (let c = p.c; c <= p.c + x.spill[1] - x.c; c++) {
+        const left = new Map<string, number>();
+        for (const w of x.spillWrote ?? []) if (w !== null && w !== '') left.set(valueKey(w), (left.get(valueKey(w)) ?? 0) + 1);
+        // down and across to where the block's last cell is now (rows put in among them move it)
+        const r2 = Math.max(p.r + x.spill[0] - x.r, m.row(x.spill[0]) ?? 0), c2 = Math.max(p.c + x.spill[1] - x.c, m.col(x.spill[1]) ?? 0);
+        for (let r = p.r; r <= r2; r++) for (let c = p.c; c <= c2; c++) {
           const y = s.cell(r, c);
-          if ((r !== p.r || c !== p.c) && y?.input && !y.input.startsWith('=')) s.setCell(r, c, { style: y.style });
+          if ((r === p.r && c === p.c) || !y?.input || y.input.startsWith('=')) continue;
+          // (a file saved before the values were noted has no list: those cells are cleared, as they were)
+          if (x.spillWrote) {
+            const v = raw.get(keyOf(r, c)) ?? null;
+            const key = v === null || v === '' ? '' : valueKey(v);
+            const n = left.get(key) ?? 0;
+            if (!n) continue;
+            left.set(key, n - 1);
+          }
+          s.setCell(r, c, { style: y.style });
         }
       }
     } else s.setCell(p.r, p.c, { ...cur, style });
