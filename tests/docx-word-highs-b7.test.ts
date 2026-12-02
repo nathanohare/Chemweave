@@ -98,3 +98,22 @@ describe('a blank header in a later section', () => {
     expect(secs[1].hf.header).toEqual(['', '', '']);
   });
 });
+
+describe('a later section on a page of another size', () => {
+  it('measures a table\'s width in percent against its own page, not the first section\'s', async () => {
+    // section 1: Letter, 1 in margins (468 pt of text); section 2: Letter landscape (648 pt of
+    // text), with a table as wide as the text (tcW in fiftieths of a percent, 17.18.107)
+    const cell = (text: string) => `<w:tc><w:tcPr><w:tcW w:w="2500" w:type="pct"/></w:tcPr><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`;
+    const mar = '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>';
+    const body = `<w:p><w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/>${mar}</w:sectPr></w:pPr><w:r><w:t>Portrait</w:t></w:r></w:p>` +
+      `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/></w:tblPr><w:tr>${cell('a')}${cell('b')}</w:tr></w:tbl><w:p/>`;
+    const file = wordFile(body).slice();
+    const files = unzipSync(file);
+    files['word/document.xml'] = strToU8(strFromU8(files['word/document.xml']).replace('<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body>', `<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>${mar}</w:sectPr></w:body>`));
+    const { doc } = await readDocx(zipSync(files));
+    const tables = Object.values(doc.objects).filter((o) => o.kind === 'table') as { kind: 'table'; table: { cols: number[] } }[];
+    expect(tables).toHaveLength(1);
+    expect(tables[0].table.cols.reduce((a, b) => a + b, 0)).toBeCloseTo(648, 0);
+    expect(doc.page.w).toBe(612);
+  });
+});

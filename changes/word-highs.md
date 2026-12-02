@@ -1,0 +1,4 @@
+Fixed: Word files: an isotope's mass or a charge's number set in superscript inside Word's Chemical Formula style stays raised (¹³CO₂, Fe²⁺), instead of being lowered with the formula's counts.
+Fixed: Word files: changes tracked inside an equation are kept as tracked changes, the equation before them deleted and the equation after them inserted, so Accept and Reject work, and they are saved back the way Word marks them (before, the changes were accepted without asking or the deleted text came back).
+Fixed: Word files: a section after the first with a blank header or footer of its own is saved with it, so Word no longer shows the previous section's header or footer there.
+Fixed: Word files: tables sized in percent and pictures in a later section are measured against that section's own page (a landscape section, say), not the first section's.

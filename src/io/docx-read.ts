@@ -318,6 +318,8 @@ class DocxReader {
   private out: OutPara[] = [];
   private drawingStyle: DocStyle = { ...ACS_1996 };
   private page: PageSetup = defaultPage();
+  /** The first section's page, the document's own (this.page follows the section being read). */
+  private docPage: PageSetup = defaultPage();
   private textW = 468;
   private fields: Field[] = [];
   /** The tracked change the text being read is in (w:ins or w:del), as stored on runs. */
@@ -427,6 +429,7 @@ class DocxReader {
     this.sects = [...sects.filter((e) => e !== last), ...(last ? [last] : [])];
     const first = this.sects[0] ?? null;
     this.readPage(first);
+    this.docPage = this.page;
     this.docBorder = this.pageBorderOf(first);
     const hf = this.readHeaderFooter(first).hf;
     this.lastHf = hf;
@@ -1256,7 +1259,12 @@ class DocxReader {
     const at = this.sects.indexOf(sect);
     const next = at >= 0 ? this.sects[at + 1] : undefined;
     if (!next) return null;
-    const out: SectionBreak = { kind: this.kindOf(next), page: this.pageOf(next) };
+    const page = this.pageOf(next);
+    const out: SectionBreak = { kind: this.kindOf(next), page };
+    // the page the text after it is on: tables' widths in percent and pictures fitted to the text
+    // are measured against this section's text width, not the first section's (coordinators #224)
+    this.page = page;
+    this.textW = columnsOf(page, Math.max(36, page.w - page.left - page.right)).w;
     const prevHf = this.lastHf;
     const { hf, linked, titlePg } = this.readHeaderFooter(next, prevHf);
     if (!linked) out.hf = hf;
@@ -4107,12 +4115,12 @@ class DocxReader {
     // (looked for run by run: not the whole document, pictures and all, made into one string)
     const charStyles = this.charStylesRead((id) => hasCharStyle([runs, comments, hf, objects], id));
     return {
-      runs: rt.normalizeRuns(ownFormulaPos(runs)),
+      runs: rt.normalizeRuns(runs),
       ...(comments ? { comments } : {}),
       paras: out.map((p) => cleanPara(p.ps)),
       justify: 'left',
       styles,
-      page: this.page,
+      page: this.docPage,
       hf,
       objects,
       drawingStyle: this.drawingStyle,
