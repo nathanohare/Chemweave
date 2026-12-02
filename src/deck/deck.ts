@@ -1134,7 +1134,7 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     for (const x of c.shapes) { const key = itemKey(x); const y = [...d.shapes.values()].find((s) => near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2) && itemKey(s) === key); if (y) d.removeShape(y.id); }
     for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) d.removeCaption(y.id); }
     for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y)); if (y) d.removeArrow(y.id); }
-    for (const x of c.atoms) { const y = [...d.atoms.values()].find((s) => s.z === x.z && (s.label ?? '') === (x.label ?? '') && (s.isotope || 0) === (x.isotope || 0) && near(s.x, x.x) && near(s.y, x.y)); if (y) d.removeAtom(y.id); }
+    for (const x of c.atoms) { const y = [...d.atoms.values()].find((s) => s.z === x.z && (s.label ?? '') === (x.label ?? '') && (s.isotope || 0) === (x.isotope || 0) && (s.charge || 0) === (x.charge || 0) && (s.radical ?? '') === (x.radical ?? '') && near(s.x, x.x) && near(s.y, x.y)); if (y) d.removeAtom(y.id); }
   }
 }
 

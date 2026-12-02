@@ -16606,13 +16606,13 @@ function rGroupNames(ids: Set<number>): string[] {
   return [...out].sort((p, q) => p.localeCompare(q, undefined, { numeric: true }));
 }
 
-/** rGroupNames and the element lists ([Cl, Br, I]): what makes a structure stand for several compounds, with no masses of its own. */
+/**
+ * rGroupNames and the element lists of two or more elements ([Cl, Br, I], as Expand Generic
+ * Structure takes them; [Pd] is one metal): what makes a structure stand for several compounds,
+ * with no masses of its own.
+ */
 function genericNames(ids: Set<number>): string[] {
-  const lists = new Set<string>();
-  for (const id of ids) {
-    const a = doc.atoms.get(id);
-    if (a?.label && isElementList(a.label)) lists.add(a.label.trim());
-  }
+  const lists = new Set(genericSites(doc, ids).flatMap((s) => (s.kind === 'list' ? [s.label] : [])));
   return [...rGroupNames(ids), ...[...lists].sort()];
 }
 

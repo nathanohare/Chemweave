@@ -16,18 +16,23 @@ describe('element lists in the Analysis panel (coordinators #469)', () => {
   beforeAll(async () => {
     const RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
     const m = RDKit.get_mol('c1ccccc1*');
-    r = { formula: 'C6H5', exact: 77.04, mw: 77.1, charge: 0, smiles: 'c1ccccc1*', props: panelProps(RDKit, m) };
+    r = { formula: 'C6H5', exact: 0, mw: 0, charge: 0, smiles: 'c1ccccc1*', props: panelProps(RDKit, m) };
     m.delete();
   }, 30000);
   it('an element list has no masses and points to Expand Generic Structure', () => {
     const html = analysisHtml(r, 0, '[M+H]+', { prefs: structuredClone(DEFAULT_ANALYSIS), ions: ['[M+H]+'], rGroups: ['[Cl, Br, I]'] });
     expect(html).toContain('[Cl, Br, I] could be more than one thing, so there are no masses.');
-    expect(html).toContain('Expand Generic Structure draws each compound');
+    expect(html).toContain('Expand Generic Structure… draws each compound');
     expect(html).not.toContain('Mol. wt.');
   });
   it('R groups still point to the R-Group Table', () => {
     const html = analysisHtml(r, 0, '[M+H]+', { prefs: structuredClone(DEFAULT_ANALYSIS), ions: ['[M+H]+'], rGroups: ['R1'] });
     expect(html).toContain('R1 could be anything, so there are no masses.');
     expect(html).toContain('R-Group Table… calculates each compound');
+  });
+  it('R groups beside an element list point to Expand Generic Structure, which takes both', () => {
+    const html = analysisHtml(r, 0, '[M+H]+', { prefs: structuredClone(DEFAULT_ANALYSIS), ions: ['[M+H]+'], rGroups: ['R1', '[Cl, Br]'] });
+    expect(html).toContain('R1, [Cl, Br] could be anything, so there are no masses.');
+    expect(html).toContain('Expand Generic Structure… draws each compound');
   });
 });

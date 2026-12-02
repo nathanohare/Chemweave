@@ -13,6 +13,7 @@ import type { Compound } from '../chem/pubchem';
 import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
+import { isElementList } from '../chem/labels';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -368,6 +369,17 @@ export interface PanelExtras {
   customize?: boolean;
 }
 
+/**
+ * Why a generic structure has no masses, and where to get each compound's: the R-Group Table for
+ * R groups, Expand Generic Structure when an element list ([Cl, Br, I]) is among them.
+ */
+function genericNote(names: string[]): string {
+  const lists = names.some((g) => isElementList(g));
+  const what = lists && names.every((g) => isElementList(g)) ? 'more than one thing' : 'anything';
+  const where = lists ? 'Expand Generic Structure… draws' : 'R-Group Table… calculates';
+  return `<p class="muted small">${names.map(esc).join(', ')} could be ${what}, so there are no masses. Chemistry ▸ Polymers and R-Groups ▸ ${where} each compound.</p>`;
+}
+
 export function analysisHtml(r: FragmentResult, i: number, adductText: string, extras: PanelExtras): string {
   if (r.error) return `<div class="frag"><p class="warn">${esc(r.error)}</p></div>`;
   const prefs = extras.prefs ?? DEFAULT_ANALYSIS;
@@ -483,7 +495,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
     : nameOn ? extras.name ?? '' : '';
   return `<div class="frag${edit ? ' an-customize' : ''}">
     <div class="formula"><b>${formulaHtml(r.formula)}</b>${name}</div>
-    ${core ? `<p class="muted small">${extras.rGroups!.map(esc).join(', ')} could be ${extras.rGroups!.some((g) => g.startsWith('[')) ? 'more than one thing' : 'anything'}, so there are no masses. Chemistry ▸ Polymers and R-Groups ▸ ${extras.rGroups!.some((g) => g.startsWith('[')) ? 'Expand Generic Structure draws' : 'R-Group Table… calculates'} each compound.</p>` : ''}
+    ${core ? genericNote(extras.rGroups!) : ''}
     ${html}
     ${extras.unknown?.length ? `<p class="warn">Not recognized (skipped): ${extras.unknown.map(esc).join(', ')}</p>` : ''}
     ${edit ? `<div class="an-buttons an-edit-add"><button type="button" data-analysis-calc="new" title="A row that calculates an amount for the selection: mass, volume or mmol">Add Lab Calculation…</button></div>` : ''}
