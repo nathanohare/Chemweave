@@ -26,6 +26,7 @@ import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
+import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { DefinedName, isBuiltInName } from '../sheet/names';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { readTyped, isError, CellError, Value } from '../sheet/values';
@@ -207,17 +208,17 @@ const FILE_ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!',
  * alone. `kept` are the prefixes the workbook's file had on functions this program doesn't know.
  */
 export function excelFunctionNames(f: string, kept?: ReadonlyMap<string, string>): string {
-  return f.split(/("(?:[^"]|"")*")/).map((part, i) => (i % 2 ? part : part.replace(/(^|[^A-Za-z0-9_.])([A-Za-z][A-Za-z0-9.]*)(?=\()/g, (m, before: string, name: string) => {
+  return mapPlain(f, (part) => part.replace(/(^|[^A-Za-z0-9_.])([A-Za-z][A-Za-z0-9.]*)(?=\()/g, (m, before: string, name: string) => {
     const up = name.toUpperCase();
     const prefix = XLWS.has(up) ? '_xlfn._xlws.' : XLFN.has(up) ? '_xlfn.' : kept?.get(up);
     return prefix ? `${before}${prefix}${name}` : m;
-  }))).join('');
+  }));
 }
 
 /** Notes the prefixes a formula from a file has on functions this program doesn't prefix by itself. */
-function notePrefixes(text: string, into: Map<string, string>): void {
+export function notePrefixes(text: string, into: Map<string, string>): void {
   if (!text.includes('_xlfn.')) return;
-  for (const m of text.replace(/"(?:[^"]|"")*"/g, '""').matchAll(/_xlfn\.(_xlws\.)?([A-Za-z][A-Za-z0-9.]*)\(/g)) {
+  for (const m of formulaParts(text).map((p, i) => (i % 2 ? '""' : p)).join('').matchAll(/_xlfn\.(_xlws\.)?([A-Za-z][A-Za-z0-9.]*)\(/g)) {
     const up = m[2].toUpperCase();
     if (!XLFN.has(up) && !XLWS.has(up)) into.set(up, m[1] ? '_xlfn._xlws.' : '_xlfn.');
   }
@@ -229,12 +230,14 @@ const KNOWN = new Set(FUNCTION_NAMES);
  * Does a formula from Excel use something this program can't work out (a function it lacks, old
  * or newer, or a table reference)? `names` are the workbook's defined names (a LAMBDA one is called like a function).
  */
-function usesUnknownFunction(text: string, names: ReadonlySet<string>): boolean {
+export function usesUnknownFunction(text: string, names: ReadonlySet<string>): boolean {
   const bare = text.replace(/"(?:[^"]|"")*"/g, '""');
   if (/\[/.test(bare)) return true;
-  for (const m of bare.matchAll(/_xlfn\.(?:_xlws\.)?([A-Za-z0-9.]+)\(/g)) if (!KNOWN.has(m[1].toUpperCase())) return true;
-  // other names before a bracket, leaving out quoted sheet names and _xlfn./_xlpm. ones
-  for (const m of bare.replace(/'(?:[^']|'')*'/g, "''").matchAll(notAfter(/([A-Za-z][A-Za-z0-9_.]*)\(/g, /[A-Za-z0-9_.]/))) {
+  // (what is left leaves out text, quoted sheet names and table references)
+  const plain = formulaParts(text).map((p, i) => (i % 2 ? '""' : p)).join('');
+  for (const m of plain.matchAll(/_xlfn\.(?:_xlws\.)?([A-Za-z0-9.]+)\(/g)) if (!KNOWN.has(m[1].toUpperCase())) return true;
+  // other names before a bracket, leaving out _xlfn./_xlpm. ones
+  for (const m of plain.matchAll(notAfter(/([A-Za-z][A-Za-z0-9_.]*)\(/g, /[A-Za-z0-9_.]/))) {
     const up = m[1].toUpperCase();
     if (!KNOWN.has(up) && !names.has(up)) return true;
   }
