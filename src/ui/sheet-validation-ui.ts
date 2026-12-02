@@ -9,8 +9,10 @@ import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
 import { Range, rangeName, colName } from '../sheet/refs';
 import { readTyped } from '../sheet/values';
+import { formatValue } from '../sheet/numfmt';
+import { valueInput } from '../sheet/workbook';
 import {
-  Validation, ValidationKind, ValidationOp, AlertStyle, KIND_NAMES, OP_NAMES, newValidation, listItems, describeValidation,
+  Validation, ValidationKind, ValidationOp, AlertStyle, KIND_NAMES, OP_NAMES, newValidation, listItems, listSourceCells, describeValidation,
   limitNumber, twoLimits,
 } from '../sheet/validation';
 import { subtract, parseRanges, rangesText } from './sheet-format-ui';
@@ -45,8 +47,21 @@ function check(label: string, on: boolean): { row: HTMLLabelElement; box: HTMLIn
   return { row: r, box };
 }
 
-/** A list item as typed into a cell (an item starting with = stays text, not a formula). */
-const asInput = (t: string): string => (readTyped(t).formula ? `'${t}` : t);
+/**
+ * A list item as typed into a cell: its own text, unless reading it as typing would change it. An item
+ * starting with = stays text, not a formula, and so does anything whose reading shows as something else
+ * (00123, 1E5, 1.50, 001,234, a code of more than 15 digits, TRUE, and 3/4 or 1-2, which would be dates).
+ * Numbers that show as typed (12, 0.5, 5%) and dates with a year (2024-01-02) are read.
+ */
+export const asInput = (t: string): string => {
+  const typed = readTyped(t);
+  if (typed.formula || typeof typed.value === 'boolean') return `'${t}`;
+  if (typeof typed.value !== 'number') return t;
+  const trimmed = t.trim();
+  const dated = !!typed.format && /[dmyh]/i.test(typed.format.replace(/"[^"]*"|\[[^\]]*\]/g, ''));
+  if (dated) return /\d{4}/.test(trimmed) ? t : `'${t}`;
+  return formatValue(typed.value, typed.format).text === trimmed ? t : `'${t}`;
+};
 
 export class SheetValidation {
   constructor(private host: ValidationUiHost) {}
@@ -69,8 +84,12 @@ export class SheetValidation {
       return;
     }
     const now = s.shownText(r, c);
+    // (from a block of cells, the cell's own value; from a typed list, the item's text read as typing)
+    const cells = fromRule ? listSourceCells(rule!, s, wb.validationHost(s)) : new Map<string, { sheet: Sheet; row: number; col: number }>();
     const m = popupMenu(at.x, at.y, items.map((t) => [t, () => {
-      this.host.edit('Pick From Drop-down List', (sh) => sh.setInput(r, c, asInput(t)));
+      const src = cells.get(t);
+      const input = src ? valueInput(src.sheet.value(src.row, src.col)) : asInput(t);
+      this.host.edit('Pick From Drop-down List', (sh) => sh.setTyped(r, c, input));
       this.host.view.focus();
     }] as [string, () => void]));
     m.classList.add('sh-drop');

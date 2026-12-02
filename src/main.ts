@@ -144,6 +144,7 @@ import { LayersPanel } from './ui/layers-panel';
 import { Scrollbars, type ScrollContent } from './ui/scrollbars';
 import { installScrollbarFade } from './ui/scrollbar-fade';
 import type { Presenter, ShowOptions } from './ui/present';
+import { bySlideNow } from './deck/shown-deck';
 import { applyHeaderFooter, editHeaderFooter } from './ui/header-footer-dialog';
 import { ReferencesDialog, editReference, type RefHolder } from './ui/references-dialog';
 import { docHolder, deckHolder } from './ui/ref-holders';
@@ -5957,15 +5958,19 @@ function deckChanged(deck: Deck): void {
     if (sorterOn) sorterList.rebuild();
     outlineView.rebuild();
     notesView.rebuild();
+    // (a page being typed in isn't built again: its other boxes still show what the slides hold)
+    notesView.sync();
   } else if (deck.index !== indexSeen) {
     // going to another slide moves the highlight; no picture needs drawing again
     indexSeen = deck.index;
     slideList.switched();
     if (sorterOn) sorterList.switched();
     outlineView.mark(deck.index);
+    notesView.sync();
   } else {
     slideList.refresh();
     if (sorterOn) sorterList.refresh();
+    notesView.sync();
   }
   showSlideState();
   if (ws.active.mode === 'design') showDesignState();
@@ -6958,7 +6963,8 @@ function undo(): void {
   if (siActive()) { void siMode?.undo(false).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.undo(); return; }
   if (docActive()) { docMode.run('undo'); return; }
-  const d = deckNow();
+  // (a drawing box over a presentation, such as a structure being drawn for a cell: its own Undo, not the deck's)
+  const d = drawingOnTop() ? null : deckNow();
   // typing stops first, so Undo never takes away the text being typed in under the typing
   editor.finishTypingForUndo();
   flushNotes();
@@ -6972,7 +6978,7 @@ function redo(): void {
   if (siActive()) { void siMode?.undo(true).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.redo(); return; }
   if (docActive()) { docMode.run('redo'); return; }
-  const d = deckNow();
+  const d = drawingOnTop() ? null : deckNow();
   // nothing to do again: typing carries on (stopped for nothing, a new text box left empty would stay in the file)
   if (!(d ?? doc).canRedo()) return;
   editor.finishTypingForUndo();
@@ -6987,7 +6993,7 @@ function historyStep(redo: boolean): string | null {
   if (siActive()) return siMode?.history(redo) ?? null;
   if (sheetActive()) return sheetMode.history(redo);
   if (docActive()) return docMode.canUndo(redo) ? '' : null;
-  const h = deckNow() ?? doc;
+  const h = (drawingOnTop() ? null : deckNow()) ?? doc;
   if (!(redo ? h.canRedo() : h.canUndo())) return null;
   return redo ? h.redoLabel : h.undoLabel;
 }
@@ -9058,7 +9064,6 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
     windowed: how.windowed || (setup.type === 'window' && !notes && !how.rehearse), rehearse: how.rehearse, record: how.record,
   };
   editor.paused = true;
-  showDeck = d;
   refreshZooms(d);
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
@@ -9097,9 +9102,6 @@ function clearNarration(which: 'slide' | 'all'): void {
   flash(`Narration cleared from ${ix.length} slide${ix.length > 1 ? 's' : ''}. Their times stay (Clear ▸ Timings takes those off).`);
 }
 
-/** The presentation the show running (or last run) plays: what it keeps (times, narration, ink) goes into this one, whichever tab shows now. */
-let showDeck: Deck | null = null;
-
 /** The slide show and Presenter View: their code loads the first time a show starts. */
 let shows: { presenter: Presenter; presenterView: PresenterView } | null = null;
 let showsLoading: Promise<{ presenter: Presenter; presenterView: PresenterView }> | null = null;
@@ -9121,9 +9123,11 @@ function loadShows(): Promise<{ presenter: Presenter; presenterView: PresenterVi
 function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape: typeof import('./ui/show-ink').inkShape): void {
 
   /** Rehearse Timings and Record, kept: each slide's time, and its narration as a sound on it. */
-  presenter.onRehearsed = (r) => {
-    const d = showDeck;
-    if (!d) return;
+  presenter.onRehearsed = (rec, shown) => {
+    if (!shown) return;
+    const d = shown.deck;
+    // (by the slides' numbers now: slides may have been added or moved while it asked)
+    const r = { ...rec, times: bySlideNow(shown, rec.times), recordings: bySlideNow(shown, rec.recordings) };
     // (the presentation was closed while the show played)
     if (ws.tabs.every((t) => t.deck !== d)) { flash('The narration and timings were not kept: the presentation was closed before they were ready.', 8000); return; }
     return (async () => {
@@ -9159,6 +9163,8 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
       d.setTimings(r.times, r.recordings.size ? 'Record Slide Show Timings' : 'Rehearse Timings');
       // narration and timings: one step to undo (review F326)
       if (r.recordings.size) d.joinSince(history, 'Record Slide Show Timings');
+      // (its tab is marked unsaved, though another tab may be showing: the show keeps what it played)
+      ws.noteChange(ws.tabs.find((t) => t.deck === d));
       // the whole show, with the times of slides not played this time (rehearsing from one slide)
       const whole = d.slides.reduce((n, s) => n + (s.hidden ? 0 : s.transition?.advanceAfter ?? 0), 0);
       const silent = r.recordings.size > 0 && !narrated ? ' Nothing was recorded (the microphone gave no sound).' : '';
@@ -9167,22 +9173,26 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
   };
 
   /** Ink drawn in the slide show, kept: shapes on its slides, as one step to undo. */
-  presenter.onKeepInk = presenterView.onKeepInk = (ink) => {
-    const d = showDeck;
-    if (!d || !ws.tabs.some((t) => t.deck === d)) return;
+  presenter.onKeepInk = presenterView.onKeepInk = (inked, shown) => {
+    const d = shown?.deck;
+    if (!shown || !d || !ws.tabs.some((t) => t.deck === d)) return;
+    const ink = bySlideNow(shown, inked);
     const indices = [...ink.keys()].filter((i) => i >= 0 && i < d.slides.length);
     if (!indices.length) return;
     d.editSlides('Keep ink', indices, (sd, i) => {
       for (const st of ink.get(i) ?? []) { const sh = inkShape(st); if (sh) sd.addShape(sh); }
     });
+    ws.noteChange(ws.tabs.find((t) => t.deck === d));
     editor.requestScene();
     flash(`Ink kept on ${indices.length} slide${indices.length === 1 ? '' : 's'}. Each line is a shape: move it, recolor it or delete it.`, 6000);
   };
 
-  presenter.onEnd = presenterView.onEnd = (i) => {
+  presenter.onEnd = presenterView.onEnd = (i, shown) => {
     editor.paused = false;
     // carry on editing the slide the show ended on (when its presentation is still the one showing)
-    if (showDeck && deckNow() === showDeck) goSlide(i);
+    const d = shown?.deck;
+    const k = shown ? bySlideNow(shown, new Map([[i, i]])).keys().next().value : undefined;
+    if (d && deckNow() === d && k !== undefined) goSlide(k);
     editor.requestScene();
   };
 }
@@ -9617,15 +9627,9 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     items = () => ({ items: [...back, ...pic.items], box: b });
     svg = () => itemsToSvg([...back, ...pic.items], b);
     png = (k) => {
-      const { canvas } = pictureCanvas(doc, pic, k * 72);
-      if (clear) return canvas;
-      const c = document.createElement('canvas');
-      c.width = canvas.width; c.height = canvas.height;
-      const g = c.getContext('2d')!;
-      g.fillStyle = '#ffffff';
-      g.fillRect(0, 0, c.width, c.height);
-      g.drawImage(canvas, 0, 0);
-      return c;
+      // (within Export Picture's own limits, which k was worked out for, not the smaller ones for copies;
+      // on white unless the picture is to be see-through)
+      return pictureCanvas(doc, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS, ...(clear ? {} : { background: '#ffffff' }) }).canvas;
     };
   }
   // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
@@ -9845,7 +9849,7 @@ function cdxmlOnClipboard(text: string): Doc | null {
 }
 
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
-async function readCells(e: ClipboardEvent | null): Promise<ClipboardCells> {
+async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
   const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
   const drawingOf = (d: Doc): Contents => { fitPasted(d, sheetStyle()); return d.contents(); };
   if (nativeClipboard) {
@@ -9855,18 +9859,36 @@ async function readCells(e: ClipboardEvent | null): Promise<ClipboardCells> {
     if (own) return { own: dec(own[1]), text };
     // (our drawing whole first, then, when that can't be read, as CDXML, then ChemDraw's; G1-11, F1b-R06)
     const got = await nativeClipboardDrawing();
-    if (got) return { drawing: drawingOf(got), text };
-    if (text && looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
-    if (text) return { text };
-    return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])) };
+    // (a copy of cells made here always carries our own format: without it, the clipboard is another program's)
+    if (got) return { drawing: drawingOf(got), text, foreign: true };
+    if (text && looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d), foreign: true }; }
+    if (text) return { text, foreign: true };
+    return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])), foreign: true };
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
+  // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
+  let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
+  if (markNeeded && text) {
+    let html: string | null = null;
+    try {
+      if (e) html = e.clipboardData?.getData('text/html') ?? '';
+      else {
+        const item = (await navigator.clipboard.read?.())?.find((it) => it.types.includes('text/html'));
+        html = item ? await (await item.getType('text/html')).text() : '';
+      }
+    } catch { html = null; }
+    // (the browser would not show the formats: the text is all there is to go by)
+    if (html !== null) {
+      const id = /data-cw-copy="([^"]+)"/.exec(html)?.[1];
+      mark = id ? { copyId: id } : { foreign: true };
+    }
+  }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it)
   const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
   if (p?.kind === 'drawing') return { drawing: drawingOf(p.doc) };
-  if (text) return { text };
+  if (text) return { text, ...mark };
   if (!p) return {};
   // a drawing copied here goes on the clipboard as a picture; the drawing itself is kept for pasting back
   return { picture: p.kind === 'picture' };
@@ -9918,8 +9940,8 @@ window.addEventListener('resize', () => { if (place) requestAnimationFrame(place
 // The Knowledge Base's Draw window (ui/knowledge-base.ts): the drawing tools work in the window's
 // own box, which the drawing area is placed exactly over; the window has its own buttons, not the bar.
 let kbArea: (() => DOMRect | null) | null = null;
-/** The tab the drawing was lent from, as it was (unsaved or not), and the slide's edit hooks, set aside meanwhile. */
-let kbLent: { tab: Tab; dirty: boolean; changes: number; commit: Doc['onCommit']; amend: Doc['onAmend']; drop: Doc['onDrop'] } | null = null;
+/** The tab the drawing was lent from, as it was (unsaved or not), and the slide's edit hooks, set aside while a box's drawing is in the app's document (the Knowledge Base's Draw window, a structure drawn over a presentation). */
+let kbLent: { tab: Tab; dirty: boolean; changes: number; deckEdits?: number; commit: Doc['onCommit']; amend: Doc['onAmend']; drop: Doc['onDrop'] } | null = null;
 
 /** The drawing area over the Draw window's box. */
 function placeKbArea(): void {
@@ -9990,12 +10012,15 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   const mode = ws.active.mode;
   if (editor.toolName !== modeTool[mode]) editor.setTool(modeTool[mode]);
   editor.onToolChange(editor.toolName);
+  // (the drawing in the box is no change to the tab, nor a step in a slide's undo list: over a
+  // presentation, the slide's undo list would otherwise take its steps, and Undo after it the slide's)
+  if (area || ws.active.deck) {
+    const t = ws.active;
+    kbLent = { tab: t, dirty: t.dirty, changes: t.changes, ...(t.deck ? { deckEdits: t.deck.edits } : {}), commit: doc.onCommit, amend: doc.onAmend, drop: doc.onDrop };
+    doc.onCommit = doc.onAmend = doc.onDrop = null;
+  }
   if (area) {
     kbArea = area;
-    // (the search structure is no change to the tab, nor a step in a slide's undo list)
-    const t = ws.active;
-    kbLent = { tab: t, dirty: t.dirty, changes: t.changes, commit: doc.onCommit, amend: doc.onAmend, drop: doc.onDrop };
-    doc.onCommit = doc.onAmend = doc.onDrop = null;
     document.body.classList.add('kb-drawing');
     placeKbArea();
   }
@@ -10055,13 +10080,14 @@ function finishCellStructure(keep: boolean): void {
     kbArea = null;
     document.body.classList.remove('kb-drawing');
     for (const k of ['left', 'top', 'width', 'height'] as const) host.style[k] = '';
-    if (kbLent) {
-      doc.onCommit = kbLent.commit;
-      doc.onAmend = kbLent.amend;
-      doc.onDrop = kbLent.drop;
-      ws.forgetLentChanges(kbLent.tab, kbLent);
-      kbLent = null;
-    }
+  }
+  if (kbLent) {
+    doc.onCommit = kbLent.commit;
+    doc.onAmend = kbLent.amend;
+    doc.onDrop = kbLent.drop;
+    // (the presentation's own changes made meanwhile, such as its speaker notes, still count)
+    if (kbLent.deckEdits === undefined || kbLent.tab.deck?.edits === kbLent.deckEdits) ws.forgetLentChanges(kbLent.tab, kbLent);
+    kbLent = null;
   }
   // the drawing beside is back as it was: not changed, at its own zoom
   if (ws.pane) ws.pane.seen = doc.version;

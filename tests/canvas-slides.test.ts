@@ -414,6 +414,72 @@ describe('a canvas slide as a slide for each keyframe', () => {
     expect(asSlides.slides[2].canvas).toBeUndefined();
     expect(JSON.stringify(asSlides.slides[2].contents)).toContain('Step 2');
   });
+
+  it('keeps a canvas slide\'s references and notes formatting when it opens again (coordinators #341)', async () => {
+    const { d, host } = deck();
+    d.addCanvasSlide();
+    host.edit('Text', () => { host.addCaption({ x: 1200, y: 100, runs: [{ text: 'Step two' }], justify: 'left' }); });
+    d.setCanvas({ keys: [{ id: 1, x: 0, y: 0, zoom: 1 }, { id: 2, x: 960, y: 0, zoom: 1 }] });
+    const own = { notes: 'Say this', notesLook: { text: 'Say this', runs: [{ text: 'Say ', bold: true }, { text: 'this' }] }, refs: ['r1'], refLook: { form: 'author' as const, size: 9 }, refList: { which: 'all' as const } };
+    const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, canvas: s.canvas, anims: s.anims, ...(s.canvas ? own : {}) })) }, opts);
+    const back = readPptx(bytes);
+    expect(back.slides).toHaveLength(2);
+    expect(back.slides[1].canvas).toEqual(d.slides[1].canvas);
+    expect(back.slides[1]).toMatchObject(own);
+  });
+
+  it('keeps the notes\' formatting when they end in a line break, and takes notes changed in PowerPoint', async () => {
+    const { d, host } = deck();
+    d.addCanvasSlide();
+    host.edit('Text', () => { host.addCaption({ x: 1200, y: 100, runs: [{ text: 'Step two' }], justify: 'left' }); });
+    d.setCanvas({ keys: [{ id: 1, x: 0, y: 0, zoom: 1 }, { id: 2, x: 960, y: 0, zoom: 1 }] });
+    const own = { notes: 'Say this\n', notesLook: { text: 'Say this\n', runs: [{ text: 'Say ', bold: true }, { text: 'this\n' }] }, zotero: { id: 'z1', code: 'ADDIN ZOTERO_ITEM', text: '(1)' } };
+    const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, canvas: s.canvas, anims: s.anims, ...(s.canvas ? own : {}) })) }, opts);
+    expect(readPptx(bytes).slides[1]).toMatchObject(own);
+    // the notes changed in PowerPoint on the canvas slide's first slide
+    const files = unzipSync(bytes);
+    const notesPart = Object.keys(files).find((f) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(f) && strFromU8(files[f]).includes('this'))!;
+    const changed = zipSync({ ...files, [notesPart]: strToU8(strFromU8(files[notesPart]).replace('this', 'that')) });
+    const back = readPptx(changed).slides[1];
+    expect(back.canvas).toBeDefined();
+    expect(back.notes).toBe('Say that');
+  });
+
+  it('takes notes formatting changed in PowerPoint, and turns down a kept formatting that doesn\'t fit its notes', async () => {
+    const { d, host } = deck();
+    d.addCanvasSlide();
+    host.edit('Text', () => { host.addCaption({ x: 1200, y: 100, runs: [{ text: 'Step two' }], justify: 'left' }); });
+    d.setCanvas({ keys: [{ id: 1, x: 0, y: 0, zoom: 1 }, { id: 2, x: 960, y: 0, zoom: 1 }] });
+    const own = { notes: 'Say this', notesLook: { text: 'Say this', runs: [{ text: 'Say ', bold: true }, { text: 'this' }] } };
+    const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, canvas: s.canvas, anims: s.anims, ...(s.canvas ? own : {}) })) }, opts);
+    const files = unzipSync(bytes);
+    const notesPart = Object.keys(files).find((f) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(f) && strFromU8(files[f]).includes('this'))!;
+    // in PowerPoint: the bold taken off
+    const plain = zipSync({ ...files, [notesPart]: strToU8(strFromU8(files[notesPart]).replace(/ b="1"/g, '')) });
+    const back = readPptx(plain).slides[1];
+    expect(back.canvas).toBeDefined();
+    expect(back.notes).toBe('Say this');
+    expect(back.notesLook).toBeUndefined();
+    // a kept formatting whose runs are longer than the notes: left out (the notes' formatting as the file has it instead)
+    const tagged = Object.keys(files).filter((f) => /^ppt\/tags\/tag\d+\.xml$/.test(f) && strFromU8(files[f]).includes('notesLook'));
+    expect(tagged.length).toBeGreaterThan(0);
+    const long = zipSync({ ...files, ...Object.fromEntries(tagged.map((f) => [f, strToU8(strFromU8(files[f]).replace('&quot;this&quot;', '&quot;' + 'x'.repeat(5000) + '&quot;'))])) });
+    expect(strFromU8(unzipSync(long)[tagged[0]])).toContain('x'.repeat(5000));
+    expect(readPptx(long).slides[1].notesLook?.runs.map((r) => r.text).join('')).toBe('Say this');
+  });
+
+  it('writes notes formatting changed here, not the notes PowerPoint had', () => {
+    const { d } = deck();
+    d.slides[0].notes = 'Say this';
+    d.slides[0].notesKept = { text: 'Say this', xml: '<p:txBody/>', rels: [] } as never;
+    d.setNotes('Say this', 0, { text: 'Say this', runs: [{ text: 'Say this', bold: true }] });
+    expect(d.slides[0].notesKept).toBeUndefined();
+    d.undo();
+    expect(d.slides[0].notesKept).toBeDefined();
+    // the same text with the same formatting keeps them
+    d.setNotes('Say that', 0);
+    expect(d.slides[0].notesKept).toBeDefined();
+  });
 });
 
 describe('show extras: detours, spotlights, compound numbers', () => {
@@ -490,6 +556,42 @@ describe('show extras: detours, spotlights, compound numbers', () => {
       `<p:graphicFrame><p:xfrm><a:off x="1" y="2"/><a:ext cx="3" cy="4"/></p:xfrm><a:graphic><t xmlns="urn:other">not drawing</t></a:graphic></p:graphicFrame></p:spTree>`;
     const tree = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
     expect(slidePrintXml(xml)).toBe(slidePrint(tree));
-    expect(slidePrintXml(xml).startsWith('8.')).toBe(true);
+    // (eight names, places and texts, and the shape's turn)
+    expect(slidePrintXml(xml).startsWith('v2.9.')).toBe(true);
+  });
+
+  it('prints fills, lines and text looks the same from text as from the parsed tree, so a change made in PowerPoint shows', () => {
+    const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+    const of = (fill: string, run: string) => `<p:spTree ${NS}><p:sp><p:nvSpPr><p:cNvPr id="2" name="box"/></p:nvSpPr>` +
+      `<p:spPr><a:xfrm><a:off x="10" y="20"/><a:ext cx="300" cy="40"/></a:xfrm>${fill}<a:ln w="12700"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:ln></p:spPr>` +
+      `<p:txBody><a:p><a:r>${run}<a:t>Aspirin</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>`;
+    const tree = (x: string) => new DOMParser().parseFromString(x, 'application/xml').documentElement;
+    const base = of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>');
+    const looks = [
+      base,
+      of('<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"><a:lumMod val="75000"/></a:srgbClr></a:solidFill>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      of('<a:noFill/>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" b="1" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="2400" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" dirty="0"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill><a:latin typeface="Arial"/></a:rPr>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" baseline="-25000" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstGeom prst="ellipse"/>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:ln w="12700"><a:prstDash val="dash"/><a:tailEnd type="triangle"/></a:ln>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      base.replace('<a:xfrm>', '<a:xfrm rot="5400000">'),
+      base.replace('<a:xfrm>', '<a:xfrm flipH="1">'),
+      base.replace('<a:p><a:r>', '<a:p><a:pPr algn="ctr"/><a:r>'),
+    ];
+    const prints = looks.map((x) => slidePrint(tree(x)));
+    looks.forEach((x, k) => expect(slidePrintXml(x)).toBe(prints[k]));
+    expect(new Set(prints).size).toBe(looks.length);
+    // what PowerPoint changes on a save that changes nothing (language, spell-check marks, b="0") isn't part of it
+    expect(slidePrint(tree(base.replace('lang="en-US" sz="1800" dirty="0"', 'sz="1800" b="0" lang="de-DE" err="1"')))).toBe(prints[0]);
+    // nor a run look or paragraph end that only names the language
+    const plain = (x: string) => x.replace('<a:rPr lang="en-US" sz="1800" dirty="0"/>', '');
+    expect(slidePrint(tree(plain(base).replace('<a:r>', '<a:r><a:rPr lang="en-US" dirty="0"/>').replace('</a:p>', '<a:endParaRPr lang="en-US"/></a:p>')))).toBe(slidePrint(tree(plain(base))));
+    // a file saved before the looks counted: its print is compared the old way
+    expect(slidePrint(tree(base), true).startsWith('v2.')).toBe(false);
+    expect(slidePrint(tree(looks[1]), true)).toBe(slidePrint(tree(base), true));
   });
 });

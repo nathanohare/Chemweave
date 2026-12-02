@@ -41,7 +41,7 @@ import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { Player } from '../src/deck/playback';
 import { Workbook } from '../src/sheet/workbook';
-import { SheetQueries } from '../src/ui/sheet-query-ui';
+import { SheetQueries, rememberFile } from '../src/ui/sheet-query-ui';
 import { ToolWindow } from '../src/ui/tool-window';
 import { queryTable } from '../src/sheet/query-sheet';
 import { labelGraph, type MiniGraph } from '../src/chem/labels';
@@ -166,10 +166,8 @@ async function sameIdBooks() {
   const id = t.a.queries[0].id;
   t.b.edit('same id', () => t.b.setQueries(t.b.queries.map((q) => ({ ...q, id }))));
   // a newer copy of a.csv is what a refresh of the first one reads
-  files.next.push({ name: 'a.csv', bytes: bytesOf(CSV_A_GROWN) });
+  rememberFile(t.a, t.a.queries[0].id, 'a.csv', bytesOf(CSV_A_GROWN));
   t.view.wb = t.a;
-  await t.ui.fromText();
-  ToolWindow.open?.close();
   return t;
 }
 

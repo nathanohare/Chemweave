@@ -191,12 +191,13 @@ describe('a library entry takes its drawing together with its molfile', () => {
 
 describe('what a show keeps goes into the presentation it played', () => {
   it('present() notes the deck, and the show\'s keepers use it, not whichever tab shows now', () => {
-    expect(body('present', 'function present(')).toContain('showDeck = d;');
+    // (the show itself names the presentation it played, with its slides: see present-mediums-b2-show.test.ts)
     const w = body('wireShows', 'function wireShows(');
-    expect(w).toContain('const d = showDeck;');
+    expect(w).toContain('const d = shown.deck;');
+    expect(w).toContain('const d = shown?.deck;');
     expect(w.split('const d = deckNow();').length - 1).toBe(0);
     // the show's end only moves the slide of the presentation that is showing
-    expect(w).toContain('deckNow() === showDeck');
+    expect(w).toContain('deckNow() === d');
   });
 });
 

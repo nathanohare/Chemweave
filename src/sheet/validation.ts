@@ -199,6 +199,25 @@ function compare(op: ValidationOp, x0: number, a0: number | null, b0: number | n
   }
 }
 
+/**
+ * For a list whose source is a block of cells: what each item shows, and the cell holding it (its sheet and place), so a pick can
+ * take the cell's own value (00123 the text, 12.5 the number) instead of reading the text shown again. Empty for any other source.
+ */
+export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHost): Map<string, { sheet: Sheet; row: number; col: number }> {
+  const out = new Map<string, { sheet: Sheet; row: number; col: number }>();
+  const src = (v.value1 ?? '').trim();
+  const ref = src.startsWith('=') ? splitRef(src) : null;
+  const s = ref ? (ref.sheet ? host.sheetNamed(ref.sheet) : sheet) : undefined;
+  if (!ref || !s) return out;
+  for (let r = ref.range.r1; r <= Math.min(ref.range.r2, s.lastRow); r++) {
+    for (let c = ref.range.c1; c <= Math.min(ref.range.c2, s.lastCol); c++) {
+      const t = s.shownText(r, c);
+      if (t !== '' && !out.has(t)) out.set(t, { sheet: s, row: r, col: c });
+    }
+  }
+  return out;
+}
+
 /** A sheet-qualified reference ("Sheet2!$A$1:$A$5" or "'Reagent list'!A:A"), split. */
 function splitRef(text: string): { sheet?: string; range: Range } | null {
   const t = text.trim().replace(/^=/, '');

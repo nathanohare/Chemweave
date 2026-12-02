@@ -228,17 +228,40 @@ export function wordTablePrint(tbl: Element | null): string {
 }
 
 /**
- * The print of a chart as Word, PowerPoint and Excel show it: its type, title, legend, axes and
- * each series' look (its numbers are compared on their own). Taken from the chart as read from
- * its chart part, so it comes out the same however the part is laid out.
+ * The print of a chart as Word, PowerPoint and Excel show it: every setting read from its chart
+ * part (type, titles, legend, axes and their number formats, each series' look and theme color,
+ * labels, fonts, background), but not where its numbers come from or where it sits (its numbers
+ * are compared on their own). Taken from the chart as read from its chart part, so it comes out
+ * the same however the part is laid out; a setting changed in Office changes it.
  */
 export function chartPrint(c: Chart): string {
+  const { id: _i, at: _a, w: _w, h: _h, placement: _p, pivot: _v, path: _t, ...rest } = c;
+  const series = c.series.map(({ x: _x, y: _y, size: _s, ...look }) => look);
+  // (keys in order, and numbers to 12 digits, so the same settings always print the same)
+  const stable = (v: unknown): unknown => {
+    if (typeof v === 'number') return Number(v.toPrecision(12));
+    if (typeof v === 'string') return /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : v;
+    if (Array.isArray(v)) return v.map(stable);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => [k, stable((v as Record<string, unknown>)[k])]));
+    return v;
+  };
+  // ("v2.": prints of files saved before every setting counted are compared the old way)
+  return `v2.${printOf([JSON.stringify(stable({ ...rest, series }))])}`;
+}
+
+/** The print files saved before chartPrint covered every setting: type, title, legend, axes and each series' look. */
+export function legacyChartPrint(c: Chart): string {
   const axis = (a: Chart['x'] | undefined) => (a ? [a.title ?? '', a.min ?? '', a.max ?? '', a.step ?? '', !!a.log, !!a.grid, !!a.reverse].join(',') : '-');
   const bits = [
     c.kind, String(!!c.stacked), String(!!c.filled), c.title ?? '', c.legend, axis(c.x), axis(c.y), axis(c.y2),
     ...c.series.map((s) => [s.color?.toUpperCase() ?? '', s.marker ?? '', s.markerSize ?? '', s.line ?? '', !!s.smooth, s.dash ?? '', s.lineWidth ?? '', !!s.labels, s.as ?? '', s.secondary ?? ''].join(',')),
   ];
   return printOf(bits);
+}
+
+/** Is a print stored with a kept chart the print of this chart as read (in the stored print's own form)? */
+export function chartPrintMatches(stored: string, got: { print: string; legacyPrint: string }): boolean {
+  return stored.startsWith('v2.') ? stored === got.print : stored === got.legacyPrint;
 }
 
 /** chartPrint of a chart part written here (its XML), or '' when it doesn't read. */

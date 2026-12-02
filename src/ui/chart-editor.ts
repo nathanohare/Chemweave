@@ -500,7 +500,7 @@ class ChartPane {
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
-    const rows = parseDelimited(text, text.includes('\t') ? '\t' : 'auto');
+    const rows = parseDelimited(text, 'auto');
     if (!rows.length) return;
     let width = 0;
     for (const x of rows) width = Math.max(width, x.length);
