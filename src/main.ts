@@ -100,7 +100,7 @@ import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
 import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
-  nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedPicture, packFormats } from './io/clipboard';
+  nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats } from './io/clipboard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
 import { WORKSPACE, folderOf } from './io/workspace-file';
@@ -130,6 +130,7 @@ import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
+import { embedDrawingOf, snapshotOf, takeForExport } from './io/picture-embed';
 import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, fitsInside, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
 import { SlideList } from './ui/slide-list';
 import { CanvasKeys } from './ui/canvas-keys';
@@ -166,7 +167,7 @@ import { DARK_PALETTES, darkPaletteNamed, readingPaletteToKeep, showDarkPage, ty
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -1492,6 +1493,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     const pick = await askStereoGroups(doc, got.doc).catch(() => 'renumber' as const);
     if (pick === 'cancel' || here.left()) return;
     const keep = pick === 'keep';
+    const before = historyMark();
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
     const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
@@ -1499,6 +1501,8 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     if (done.note) flash(done.note, 8000);
     editor.changed();
     await keepPasteInside();
+    // (a picture with its drawing inside: the message offers the picture itself, where the drawing went; not when another tab has come to the front meanwhile)
+    if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, done.note);
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
   else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
   else if (got.kind === 'table') pasteTable(got.rows);
@@ -5076,15 +5080,14 @@ function copyCdxmlText(): Promise<void> | void {
 /** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
 async function copySvgOfSelection(): Promise<void> {
   const sel = editor.hasSelection() ? editor.sel : null;
+  // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
+  // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
+  // picture, which the drawing keeps whole)
+  const inside = keepDrawingInPictures ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
   const got = await drawingSvgToShare(doc, sel);
   if (!got) { flash(WHY.copy); return; }
   let svg = got.svg;
-  // (with the drawing inside, so the SVG pastes back here as the drawing; not with a cropped picture,
-  // which the drawing keeps whole)
-  if (keepDrawingInPictures && !got.cropped) {
-    const inside = writeCdxml(extractDrawing(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
-    if (fitsInside(inside)) svg = svgWithDrawing(svg, inside);
-  }
+  if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
   const left = got.missed ? ` ${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} left out.` : '';
   return copySvg(svg).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
 }
@@ -8449,22 +8452,40 @@ async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: numb
   let d: Doc;
   try { d = readCdxml(cdxml).doc; } catch { return false; }
   if (isEmpty(d)) return false;
-  const before = doc.topStep;
-  await pasteFrom(() => ({ kind: 'drawing', doc: d }), at);
-  const pasted = doc.topStep;
-  if (pasted === before) return false;
-  // (Undo acts on the tab in front, so only while this drawing is in front and the paste is still
-  // the last thing done in it or its presentation, as after a flip)
-  const into = doc.contentsKey, history = deckNow()?.historyLength;
-  const still = () => !siActive() && !sheetActive() && !docActive() && doc.contentsKey === into && doc.topStep === pasted && deckNow()?.historyLength === history;
-  flash('Placed the drawing kept inside the picture, ready to edit.', 8000, { label: 'Insert as Picture', run: () => {
-    // (the paste undone first, with the move clear of other things that may follow it, when they
-    // are still the last things done here)
-    if (!still()) { flash('Not changed: something else has changed since the drawing was placed. Use Undo until it is taken back.', 6000); return; }
-    for (let n = 0; n < 3 && doc.topStep !== before && doc.canUndo(); n++) undo();
-    placePicture(bytes, mime, at);
+  const before = historyMark();
+  // (the paste offers Insert as Picture itself: pasteFrom)
+  await pasteFrom(() => ({ kind: 'drawing', doc: d, picture: { mime, bytes } }), at);
+  return stepsSinceMark(before) > 0;
+}
+
+/** Where the undo history of the tab in front stands (a presentation has one for all its slides), to count the steps made after it. */
+function historyMark(): { top: object | undefined; len: number | undefined; key: object } {
+  return { top: doc.topStep, len: deckNow()?.historyLength, key: doc.contentsKey };
+}
+
+/** The undo steps made since `mark` in the tab in front (0 for none, -1 when it is not the tab or history that was marked). */
+function stepsSinceMark(mark: { top: object | undefined; len: number | undefined; key: object }): number {
+  const deck = deckNow();
+  if (doc.contentsKey !== mark.key) return -1;
+  if (deck) return mark.len === undefined ? -1 : deck.historyLength - mark.len;
+  return mark.len !== undefined ? -1 : doc.stepsSince(mark.top);
+}
+
+/**
+ * After a picture's drawing is pasted (Paste, Ctrl+V, a drop, Insert ▸ Picture): the message offers Insert as Picture,
+ * which takes back exactly the steps the paste made and places the picture where the drawing went, as Paste Options
+ * ▸ Picture does in PowerPoint. Only while the paste is still the last thing done in the tab in front. Nothing is
+ * offered when the paste made no step.
+ */
+function offerInsertAsPicture(picture: { mime: string; bytes: Uint8Array }, at: { x: number; y: number } | null, mark: { top: object | undefined; len: number | undefined; key: object }, note?: string): void {
+  const n = stepsSinceMark(mark);
+  if (n <= 0) return;
+  const still = () => !siActive() && !sheetActive() && !docActive() && stepsSinceMark(mark) === n;
+  flash(`${note ? `${note} ` : ''}Pasted the drawing kept inside the picture, ready to edit.`, 8000, { label: 'Insert as Picture', run: () => {
+    if (!still()) { flash('Not changed: something else has changed since the drawing was pasted. Use Undo until it is taken back.', 6000); return; }
+    for (let k = 0; k < n; k++) undo();
+    placePicture(picture.bytes, picture.mime, at);
   } });
-  return true;
 }
 
 /**
@@ -9549,13 +9570,15 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
   const tab = ws.active, deck = tab.deck;
+  // (the name now: the Save As window below can be open while another tab comes to the front)
+  const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
   if (ws.active !== tab) return;
   let pages: PdfPage[];
-  // (the drawing to attach, written once a place is chosen)
-  let attach: (() => PdfAttachment[]) | null = null;
+  // (the drawing to attach, written before the Save As window opens)
+  let attach: PdfAttachment[] | null = null;
   // (hidden slides left out, to say so)
   let left = 0;
   const docFile = docActive() ? tab.document : null;
@@ -9572,22 +9595,22 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     })));
     if (!pages.length) { flash('Every slide is hidden, so there is nothing to put in a PDF. Right-click a slide ▸ Hide Slide to show it again.'); return; }
   } else {
-    const pic = recordPicture(doc, 18);
+    // a copy of the drawing, the picture recorded from it and the drawing to attach, before the Save As window opens, which
+    // another tab can come to the front during (picture-embed.ts). The drawing goes in as an attached file, so Chemweave
+    // opens the PDF again as the drawing: only what the PDF shows, and not with a cropped picture, which the drawing keeps whole.
+    const taken = takeForExport(doc, { keep: keepDrawingInPictures, cdxmlName: withExtension(name, 'cdxml'), margin: 18, measure: measureText });
+    const pic = taken.pic;
     if (!pic) { flash('There is nothing to put in a PDF yet.'); return; }
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
-    // the drawing goes in as an attached file, so Chemweave opens the PDF again as the drawing
-    if (keepDrawingInPictures) attach = () => {
-      const cdxml = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
-      return fitsInside(cdxml) ? [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(cdxml) }] : [];
-    };
+    if (taken.inside !== null) attach = [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(taken.inside) }];
   }
   watch?.hide();
-  const target = await saveFileDialog(withExtension(tab.name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
+  const target = await saveFileDialog(withExtension(name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   watch?.show();
   try {
-    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach() } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
+    const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
     if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }
@@ -9747,12 +9770,27 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   if (!v) return;
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
   if (ws.active !== tab) return;
+  // (what the Save As window below may let change: another tab can come to the front while it is open, and the
+  // window's drawing is one object that tabs swap their contents into. So the name, the drawing and the
+  // recorded picture are taken before it opens, and the bitmap is painted from the copy after it.)
+  const name = tab.name;
   const dpi = Math.max(30, Math.min(2400, Number(v.dpi) || 300));
   const clear = v.bg === 'clear';
   const CLEAR = 'rgba(0,0,0,0)';
+  // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
+  if (!deck) {
+    const keep = v.keep === 'true';
+    if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
+  }
+  // (TIFF and EPS pictures don't keep it)
+  const keepInside = !deck && keepDrawingInPictures && ['png', 'svg', 'emf'].includes(v.format);
+  const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
+  let inside: string | null = null;
+  let note = '';
   let w: number, h: number;
   let items: () => { items: Item[]; box: EmfBox };
   let png: (k: number) => HTMLCanvasElement;
+  let snap: Doc | null = null;
   if (deck) {
     const i = deck.index;
     // a canvas slide: the keyframe picked, as a slide of its own
@@ -9762,14 +9800,20 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     if (!at) { flash('There is nothing to export yet.'); return; }
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);
-    items = () => ({ items: recordSlide(page, at.doc).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
+    const slide = snapshotOf(at.doc);
+    items = () => ({ items: recordSlide(page, slide).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
     png = (k) => {
       const c = document.createElement('canvas');
-      paintSlide(c, w, h, k, page, at.doc);
+      paintSlide(c, w, h, k, page, slide);
       return c;
     };
   } else {
-    const pic = recordPicture(doc, 4);
+    // (a copy of the drawing, the picture recorded from it and what goes inside it, before the Save As window: picture-embed.ts)
+    const taken = takeForExport(doc, { keep: keepInside, cdxmlName: withExtension(name, 'cdxml'), margin: 4, measure: measureText });
+    snap = taken.snap;
+    inside = taken.inside;
+    note = taken.note;
+    const pic = taken.pic;
     if (!pic) { flash('There is nothing to export yet.'); return; }
     const b = pic.box;
     w = b.x2 - b.x1; h = b.y2 - b.y1;
@@ -9778,48 +9822,32 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     png = (k) => {
       // (within Export Picture's own limits, which k was worked out for, not the smaller ones for copies;
       // on white unless the picture is to be see-through)
-      return pictureCanvas(doc, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS, ...(clear ? {} : { background: '#ffffff' }) }).canvas;
+      return pictureCanvas(snap!, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS, ...(clear ? {} : { background: '#ffffff' }) }).canvas;
     };
   }
-  // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
-  let inside: string | null = null;
-  if (!deck) {
-    const keep = v.keep === 'true';
-    if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
-  }
-  // (TIFF and EPS pictures don't keep it)
-  const keepInside = !deck && keepDrawingInPictures && ['png', 'svg', 'emf'].includes(v.format);
-  const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
-  const target = await saveFileDialog(withExtension(tab.name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
+  const recorded = type === SVG || type === EMF || type === EPS ? items() : null;
+  const target = await saveFileDialog(withExtension(name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
-  // (written only once a place is chosen)
-  if (keepInside) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
-  let note = '';
-  // (a drawing too big to read back, with large photos in it, is left out, and the message says so)
-  if (inside && !fitsInside(inside)) { inside = null; note = ' without the drawing inside (it is too big)'; }
-  // (a drawing with a cropped picture keeps the whole picture: left out, so the cropped-away part isn't in the file)
-  if (inside && holdsCroppedPicture(doc)) { inside = null; note = ' without the drawing inside (it has a cropped picture, kept whole in the drawing)'; }
   try {
     if (type === SVG) {
       // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
-      const p = items();
+      const p = recorded!;
       const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
       const text = itemsToSvg(cut.items, p.box);
       await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
       if (cut.missed) note += ` without ${cut.missed === 1 ? 'one cropped picture' : `${cut.missed} cropped pictures`} that could not be read`;
     }
     else if (type === EMF) {
-      const p = items();
+      const p = recorded!;
       // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
       let missed = 0;
       const emf = await itemsToEmfWithPictures(p.items, p.box, async (src) => { const px = await imagePixels(src).catch(() => null); if (!px) missed++; return px; });
       await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
       if (missed) note += ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
     }
-    else if (type === EPS) { const p = items(); await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, tab.name.replace(/\.[^.]+$/, '')), EPS); }
+    else if (type === EPS) { const p = recorded!; await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS); }
     else {
-      const k = bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS);
-      const c = png(k);
+      const c = png(bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS));
       const got = Math.round((c.width / w) * 72);
       // (before any note already made: the drawing left out is still said)
       if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
@@ -14915,7 +14943,8 @@ async function startWordObjects(): Promise<void> {
   if (platform !== 'windows') return;
   const { listen } = await import('@tauri-apps/api/event');
   setEmbeddedWriter(async (ref, cdxml) => {
-    const block = packFormats([['CDXML', new TextEncoder().encode(cdxml)], ['EMF', embeddedPicture(readCdxml(cdxml).doc, cdxml)]]);
+    const word = embeddedForWord(readCdxml(cdxml).doc, cdxml);
+    const block = packFormats([['CDXML', new TextEncoder().encode(word.cdxml)], ['EMF', word.picture]]);
     await invoke('ole_save', block, { headers: { 'ole-id': String(ref.id) } });
   });
   await listen<EmbeddedEdit>('ole-edit', (e) => void openEmbedded(e.payload));
