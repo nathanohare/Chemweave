@@ -151,7 +151,9 @@ describe('Header & Footer', () => {
     const { d } = deck();
     d.addSlide('title-content');
     d.setHeaderFooter({ ...d.master, footer: 'Example Lab' }, { number: false, footer: true, date: false }, [1]);
-    expect(d.slides[0].hf).toEqual({ footer: false });
+    // (the footer text typed goes on the picked slide alone, so the other slide has nothing to pin; coordinators #234)
+    expect(d.slides[0].hf).toBeUndefined();
+    expect(d.slides[1].hf?.footerText).toBe('Example Lab');
   });
 
   it('Apply on a title slide still hides what Don\'t show on title slide hides', () => {

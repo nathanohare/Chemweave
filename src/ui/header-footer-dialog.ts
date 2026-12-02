@@ -3,7 +3,7 @@
 // picked (Apply) or every slide (Apply to All), and the header, footer, date and page numbers of
 // notes pages and handouts. Saved as PowerPoint's own date, number and footer placeholders.
 
-import { DATE_FORMATS, dateText, defaultNotesHF, showsDate, showsFooter, showsNumber, type DateFormat, type LayoutId, type Master, type Deck, type NotesHF, type SlideHF } from '../deck/deck';
+import { DATE_FORMATS, dateText, defaultNotesHF, showsDate, showsFooter, footerText, showsNumber, type DateFormat, type LayoutId, type Master, type Deck, type NotesHF, type SlideHF } from '../deck/deck';
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 
@@ -99,7 +99,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     const sd = dateBlock('hf-date', showsDate(plain, slide.layout, slide.hf), m.dateFormat, m.dateFixed);
     const num = check('Slide number', showsNumber(plain, slide.layout, slide.hf), 'The slide\'s number at the bottom right');
     const foot = check('Footer', showsFooter(plain, slide.layout, slide.hf), 'Text at the bottom in the middle');
-    const footText = textBox(m.footer, 'e.g. Example Lab · Example University');
+    const footText = textBox(footerText(m, slide.hf), 'e.g. Example Lab · Example University');
     footText.addEventListener('input', () => { if (footText.value.trim()) foot.i.checked = true; });
     const footRow = el('div', 'hf-block');
     footRow.append(foot.l, footText);
