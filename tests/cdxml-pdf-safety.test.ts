@@ -333,6 +333,58 @@ describe('a PDF saved again with an attached drawing removed', () => {
     expect(performance.now() - t0).toBeLessThan(2000);
   }, 60_000);
 
+  const flated = (data: Uint8Array) => {
+    let bin = '';
+    for (let k = 0; k < data.length; k += 8192) bin += String.fromCharCode(...data.subarray(k, k + 8192));
+    return `<< /Type /EmbeddedFile /Filter /FlateDecode /Length ${data.length} >>\nstream\n${bin}\nendstream`;
+  };
+
+  it('finds a drawing attached first behind attachments that start as CDXML but unpack to more than a drawing may', () => {
+    // three 40 MB attachments: a CDXML start, then spaces
+    const bomb = new Uint8Array(40 * 1024 * 1024).fill(32);
+    bomb.set(latin1('<?xml version="1.0"?><CDXML><page id="1">'));
+    const b = flated(zlibSync(bomb, { level: 1 }));
+    const pdf = pdfBuilder().section({ 1: catalog('(a) 3 0 R (b) 5 0 R (c) 7 0 R (d) 9 0 R'), 2: PAGES, 3: spec(4), 4: stream(a), 5: spec(6), 6: b, 7: spec(8), 8: b, 9: spec(10), 10: b }, 1).bytes();
+    expect(drawingInPdf(pdf)).toBe(a);
+  }, 60_000);
+
+  it('reads a drawing whose prolog is longer than the first 64 KB looked at, packed or not', () => {
+    const long = `<?xml version="1.0" encoding="UTF-8" ?><!-- ${'c'.repeat(200_000)} -->${a.slice(a.indexOf('<CDXML'))}`;
+    expect(drawingInPdf(pdfBuilder().section({ 1: catalog('(a) 3 0 R'), 2: PAGES, 3: spec(4), 4: stream(long) }, 1).bytes())).toBe(long);
+    expect(drawingInPdf(pdfBuilder().section({ 1: catalog('(a) 3 0 R'), 2: PAGES, 3: spec(4), 4: flated(zlibSync(latin1(long))) }, 1).bytes())).toBe(long);
+  });
+
+  it('is quick with an attachment of nothing but empty stored blocks', () => {
+    // 20 MB of empty stored deflate blocks (RFC 1951, 3.2.4: 00 0000 FFFF) after a zlib header
+    const n = 4 * 1024 * 1024, empty = new Uint8Array(2 + 5 * n);
+    empty[0] = 0x78; empty[1] = 0x01;
+    for (let k = 0; k < n; k++) empty.set([0, 0, 0, 0xff, 0xff], 2 + 5 * k);
+    const pdf = pdfBuilder().section({ 1: catalog('(a) 3 0 R (b) 5 0 R'), 2: PAGES, 3: spec(4), 4: stream(a), 5: spec(6), 6: flated(empty) }, 1).bytes();
+    const t0 = performance.now();
+    expect(drawingInPdf(pdf)).toBe(a);
+    expect(performance.now() - t0).toBeLessThan(1500);
+  }, 60_000);
+
+  it('gives up reading the catalog quickly on huge dictionaries, arrays and cross-reference runs, and still finds the drawing', () => {
+    const quick = (pdf: Uint8Array) => {
+      const t0 = performance.now();
+      expect(drawingInPdf(pdf)).toBe(a);
+      expect(performance.now() - t0).toBeLessThan(1500);
+    };
+    const keys = Array.from({ length: 300_000 }, (_, k) => `/K${k} 1 0 R`).join(' ');
+    quick(pdfBuilder().section({ 1: catalog('(a) 3 0 R').replace(' >>', ` /D << ${keys} >> >>`), 2: PAGES, 3: spec(4), 4: stream(a) }, 1).bytes());
+    quick(pdfBuilder().section({ 1: catalog('(a) 3 0 R').replace(' >>', ` /AF [${'5 0 R '.repeat(300_000)}] >>`), 2: PAGES, 3: spec(4), 4: stream(a) }, 1).bytes());
+    // 300 000 one-entry runs in a shuffled order
+    let text = '%PDF-1.7\n';
+    const at: number[] = [];
+    for (const [n, body] of [[1, catalog('(a) 3 0 R')], [2, PAGES], [3, spec(4)], [4, stream(a)]] as [number, string][]) { at[n] = text.length; text += `${n} 0 obj\n${body}\nendobj\n`; }
+    const runs: string[] = [];
+    for (let k = 0; k < 300_000; k++) runs.push(`${1000 + ((k * 7919) % 300_000)} 1\n0000000000 00000 f \n`);
+    const x = text.length;
+    text += `xref\n${runs.join('')}1 4\n${[1, 2, 3, 4].map((n) => `${String(at[n]).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+    quick(latin1(text));
+  }, 60_000);
+
   it('falls back to looking through the bytes when the cross-reference table is damaged', () => {
     const good = pdfBuilder().section({ 1: catalog('(a) 3 0 R'), 2: PAGES, 3: spec(4), 4: stream(a) }, 1).bytes();
     const text = new TextDecoder('latin1').decode(good).replace(/startxref\n\d+/, 'startxref\n12');

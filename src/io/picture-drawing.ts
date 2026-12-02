@@ -10,7 +10,7 @@
 
 import { doctypeEnd, startsAsCdxml } from './cdxml-sniff';
 import { zlibSync } from 'fflate';
-import { MOST_UNPACKED, inflateCapped, inflateHead, unpackBudget, type UnpackBudget } from './inflate-capped';
+import { MOST_UNPACKED, inflateCapped, inflateHead } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import { drawingInEmf, withDrawing } from '../render/emf';
 import { pdfAttachments } from './pdf-attached';
@@ -196,8 +196,8 @@ export function drawingInSvg(svg: string): string | null {
  * catalog lists are tried, so one removed in a later incremental save is not read. Otherwise (a
  * damaged file) the embedded file streams (ISO 32000-1, 7.11.4) are looked for in its bytes: stream
  * objects are never inside object streams, so this finds them in files other programs saved again,
- * unless the file is encrypted. Only a stream whose start reads as CDXML is unpacked whole, within
- * one budget for the file; whatever the file holds, this gives a drawing or null, never an error.
+ * unless the file is encrypted. Only a stream whose start reads as CDXML is unpacked whole, and only
+ * a few of those that fail; whatever the file holds, this gives a drawing or null, never an error.
  */
 export function drawingInPdf(pdf: Uint8Array): string | null {
   try {
@@ -215,8 +215,9 @@ function pdfDrawing(pdf: Uint8Array): string | null {
   // (Latin-1, one character for each byte, so places in the text are places in the file)
   const text = new TextDecoder('latin1').decode(pdf);
   if (/\/Encrypt\b/.test(text.slice(Math.max(0, text.length - 4096)))) return null;
-  // (one budget for the streams unpacked whole: twice what one drawing may unpack to)
-  const budget = unpackBudget(2 * MOST_UNPACKED);
+  // (streams that start as CDXML but can't be unpacked whole, damaged or larger than a drawing may
+  // be, each cost up to MOST_UNPACKED: after a few, no more are tried)
+  const failed = { left: MOST_FAILED };
   // the files the current catalog lists, when it can be read; else (a damaged file) its bytes are
   // looked through: where the attached files' streams start: objects marked /Type /EmbeddedFile, then the objects
   // the file specifications' /EF entries name (/Type is optional on the stream, ISO 32000-1 table 44)
@@ -246,14 +247,18 @@ function pdfDrawing(pdf: Uint8Array): string | null {
   const all = [...new Set(starts)].sort((a, b) => b - a);
   const tried = all.length <= MOST_CANDIDATES + EARLIEST ? all : [...all.slice(0, MOST_CANDIDATES), ...all.slice(-EARLIEST)];
   for (const objAt of tried) {
-    const t = streamText(pdf, text, objAt, budget);
+    if (!failed.left) break;
+    const t = streamText(pdf, text, objAt, failed);
     if (t && looksLikeCdxml(t)) return t;
   }
   return null;
 }
 
-/** How much of a stream is unpacked first, to tell whether it is CDXML (its prolog included). */
-const HEAD = 64 * 1024;
+/** How much of a stream is unpacked first, to tell whether it is CDXML; and how much when that is all prolog (a prolog this long included). */
+const FIRST_HEAD = 64 * 1024;
+const HEAD = 1024 * 1024;
+/** How many streams that start as CDXML may fail to unpack whole before no more are tried. */
+const MOST_FAILED = 4;
 
 /** At most this many attached-file streams are tried, each looked for this far around where it is named (so a hostile file can't make the search take long). */
 const MOST_CANDIDATES = 32;
@@ -307,7 +312,7 @@ function objectsIn(text: string, wanted: Set<string>): Map<string, number[]> {
 }
 
 /** The stream of the object starting at `objAt` (at its " obj"), unpacked, as text; null when it has none or can't be read. */
-function streamText(pdf: Uint8Array, text: string, objAt: number, budget: UnpackBudget): string | null {
+function streamText(pdf: Uint8Array, text: string, objAt: number, failed: { left: number }): string | null {
   // (the keyword after the dictionary's closing >>, not the word "stream" inside a name or a string in it)
   // (looked for in the window only, not on to the end of a big file)
   const found = />>\s*stream(?:\r\n|\n|\r)/.exec(text.slice(objAt, objAt + WINDOW + 32));
@@ -325,9 +330,18 @@ function streamText(pdf: Uint8Array, text: string, objAt: number, budget: Unpack
   const filter = /\/Filter\s*(\[\s*)?\/(\w+)/.exec(dict)?.[2];
   if (filter && filter !== 'FlateDecode') return null;
   // (only a stream that starts as CDXML is unpacked whole: others, however large, cost a little)
-  const head = filter ? inflateHead(raw, HEAD, budget) : raw.subarray(0, HEAD);
-  if (!head || !looksLikeCdxml(new TextDecoder().decode(head))) return null;
-  const bytes = filter ? inflateCapped(raw, { budget }) : raw;
+  // (64 KB first; up to HEAD when that much is still prolog: <?xml…?>, a comment or a DOCTYPE)
+  const headOf = (n: number) => (filter ? inflateHead(raw, n) : raw.subarray(0, n));
+  let head = headOf(FIRST_HEAD);
+  if (!head) return null;
+  let start = new TextDecoder().decode(head);
+  if (!looksLikeCdxml(start) && head.length >= FIRST_HEAD && /^\s*<[?!]/.test(start.slice(0, 256))) {
+    head = headOf(HEAD);
+    start = head ? new TextDecoder().decode(head) : '';
+  }
+  if (!looksLikeCdxml(start)) return null;
+  const bytes = filter ? inflateCapped(raw) : raw;
+  if (!bytes) failed.left--;
   return bytes ? new TextDecoder().decode(bytes) : null;
 }
 

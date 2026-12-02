@@ -15,10 +15,12 @@
 
 import { MOST_UNPACKED, inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
 
-/** The work counter's limit: at most about a third of a second of parsing. */
-const MOST_WORK = 16 * 1024 * 1024;
+/** The work counter's limit: at most about a tenth of a second of parsing. */
+const MOST_WORK = 4 * 1024 * 1024;
+/** The most entries one dictionary or array, or one cross-reference section's runs, may have (giving up before building more). */
+const MOST_ITEMS = 20000;
 /** What one value parsed costs, besides the characters looked at. */
-const VALUE_COST = 16;
+const VALUE_COST = 32;
 
 interface Ref { ref: number; gen: number }
 interface Str { str: true }
@@ -129,6 +131,7 @@ class Reader {
         const got = this.value(t, keyEnd, depth + 1);
         if (got.kw !== undefined) throw new GiveUp();
         d.set(key, got.v);
+        if (d.size > MOST_ITEMS) throw new GiveUp();
         i = got.end;
       }
     }
@@ -152,6 +155,7 @@ class Reader {
           a.push({ ref: n, gen: g });
         } else if (got.kw !== undefined) throw new GiveUp();
         else a.push(got.v);
+        if (a.length > MOST_ITEMS) throw new GiveUp();
         i = got.end;
       }
     }
@@ -225,6 +229,8 @@ class Reader {
       this.spend(stop - at);
     }
     const raw = this.pdf.subarray(at, stop);
+    // (the input is charged before it is unpacked: a stream of empty blocks unpacks to nothing, slowly)
+    this.spend(raw.length >> 1);
     let filter = this.resolve(dict.get('Filter'));
     let parms = this.resolve(dict.get('DecodeParms'));
     if (Array.isArray(filter)) {
@@ -399,11 +405,13 @@ class Reader {
       if (count) {
         width = (t[i + 18] === '\n' || t[i + 18] === '\r') && t[i + 19] !== '\n' ? 19 : 20;
         subs.push({ start, count, base: i });
+        if (subs.length > MOST_ITEMS) throw new GiveUp();
       }
       i += count * width;
       if (i > t.length) return null;
     }
     this.spend(subs.length * 4);
+    this.spend(subs.length * 24);
     sortRuns(subs);
     const section: TableSection = { kind: 'table', subs, width };
     this.sections.push(section);
@@ -435,8 +443,10 @@ class Reader {
       if (typeof start !== 'number' || typeof count !== 'number' || !Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0) return null;
       const n = Math.min(count, have - row);
       if (n) subs.push({ start, count: n, base: row });
+      if (subs.length > MOST_ITEMS) throw new GiveUp();
       row += n;
     }
+    this.spend(subs.length * 24);
     sortRuns(subs);
     const section: StreamSection = { kind: 'stream', subs, rows, w: w as [number, number, number] };
     this.sections.push(section);
