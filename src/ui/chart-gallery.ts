@@ -64,7 +64,13 @@ export class ChartGallery {
       if (s.value(R.r1, R.c1) === null) return null;
       const t = s.tableAt(R.r1, R.c1);
       R = t ? t.range : s.currentRegion(R.r1, R.c1);
-    } else R = s.clip(R) ?? R;
+    } else {
+      // (nothing in the selection, a blank sheet with everything selected say: example numbers,
+      // never a chart of every row and column)
+      const used = s.clip(R);
+      if (!used) return null;
+      R = used;
+    }
     return R.r1 === R.r2 && R.c1 === R.c2 ? null : { sheet: s, range: R };
   }
 

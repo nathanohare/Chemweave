@@ -289,7 +289,7 @@ export function restoreSheet(
     // Excel's formatting, with what it couldn't hold put back
     const style = x.fix ? tidy({ ...cur?.style, ...x.fix } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
-      s.setCell(p.r, p.c, { structure: makeStructure(x.structure), style });
+      s.setCell(p.r, p.c, { structure: makeStructure(x.structure, validSource(x.source)), style });
       out.structures++;
       // a row grown to fit it here (Excel was given a set height): it keeps fitting
       const h = s.rowHeights.get(p.r);
@@ -331,3 +331,8 @@ export function tidy(st: Record<string, unknown>): CellStyle | undefined {
   return Object.keys(out).length ? (out as CellStyle) : undefined;
 }
 
+/** A kept record (ModelCell.source) as the file gives it, when it is one (a file can say anything). */
+function validSource(x: unknown): { molblock: string; print: string } | undefined {
+  const o = x as { molblock?: unknown; print?: unknown } | null | undefined;
+  return o && typeof o.molblock === 'string' && typeof o.print === 'string' ? { molblock: o.molblock, print: o.print } : undefined;
+}

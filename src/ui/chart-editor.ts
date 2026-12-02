@@ -60,7 +60,10 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
 
 /** Does the chart chart the whole block (so rows and columns typed beside it should join it)? */
 function chartsWhole(c: Chart, s: Sheet): boolean {
-  return sameChartData(c, chartFromRange(s, usedBlock(s), c.kind));
+  // (a fitted line is a setting of the series, not which cells it charts: a chart with one still
+  // takes new rows; chartFromRange makes none)
+  const cells = (x: Chart): Chart => ({ ...x, series: x.series.map(({ fit: _fit, ...rest }) => rest) });
+  return sameChartData(cells(c), chartFromRange(s, usedBlock(s), c.kind));
 }
 
 /** What a box charts and how, leaving out its size (which the page owns: dragging the chart's corners). */
@@ -356,8 +359,17 @@ class ChartPane {
   private changed(): void {
     this.paint();
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.flush(), COMMIT_MS);
+    this.timer = window.setTimeout(this.tick, COMMIT_MS);
   }
+
+  /**
+   * The moment after a change: the page's chart follows, unless a cell is being typed in now (the
+   * next one, say), whose typing is not ended for it; then a moment after that.
+   */
+  private tick = (): void => {
+    if (this.view?.editing && this.bind) { this.timer = window.setTimeout(this.tick, COMMIT_MS); return; }
+    this.flush();
+  };
 
   /**
    * Put the pane's chart on the page now (if it changed), the cell being typed in too. `final`:
@@ -485,7 +497,7 @@ class ChartPane {
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];
-        for (let c = R.c1; c <= R.c2; c++) out.push(sheet.cell(r, c)?.input ?? '');
+        for (let c = R.c1; c <= R.c2; c++) out.push(paneCopyText(sheet.cell(r, c)?.input ?? ''));
         rows.push(out.join('\t'));
       }
       // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
@@ -500,6 +512,8 @@ class ChartPane {
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
+    // (text with no tab is still split at commas or semicolons, pasted from a CSV file say; a cell
+    // copied here with one in it is in quotes: paneCopyText)
     const rows = parseDelimited(text, text.includes('\t') ? '\t' : 'auto');
     if (!rows.length) return;
     let width = 0;
@@ -546,6 +560,15 @@ export function chartPaneBinding(): ChartBinding | null {
 
 /** The chart's size in points (its pixels at 96 to the inch). */
 export const chartPoints = (c: Chart): { w: number; h: number } => ({ w: c.w / PX_PER_PT, h: c.h / PX_PER_PT });
+
+/**
+ * A cell's text as the Chart Pane's Copy writes it: in double quotes (its own doubled) when it holds
+ * a tab, a line break, a comma or semicolon (which a paste of text with no tab splits at) or starts
+ * with a quote, so it pastes back as one cell.
+ */
+export function paneCopyText(t: string): string {
+  return /[\t\n\r,;]/.test(t) || t.startsWith('"') ? `"${t.replace(/"/g, '""')}"` : t;
+}
 
 /** The cells the Chart Pane's Copy and Cut take: as the sheet's own Copy (copyRange). */
 export const paneCopyRange = copyRange;

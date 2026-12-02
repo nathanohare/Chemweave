@@ -29,7 +29,7 @@ import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/is
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
-import { isBlankDrawing } from '../sheet/structure-doc';
+import { isBlankDrawing, structurePrint } from '../sheet/structure-doc';
 import { StructurePictures } from './structure-pictures';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
@@ -1750,6 +1750,10 @@ export class SheetMode {
     }
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       if (!contents || this.book !== wb) return;
+      // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
+      // record it was read from, one that couldn't be drawn included)
+      const was = s.cell(r, c)?.structure;
+      if (was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents)) return;
       wb.edit(cell?.structure ? 'Change structure' : 'Draw structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
       v.selectCell(r, c);
       v.focus();
