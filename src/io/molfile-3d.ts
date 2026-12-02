@@ -48,7 +48,78 @@ export function is3D(mol: string): boolean {
 /** The engine's step (the command line's engine, or the app's chemistry worker). */
 export interface FlattenEngine {
   /** The molfile laid out flat with its stereochemistry kept, or null when the engine can't read it. */
-  flatten3D(molblock: string): Promise<string | null>;
+  flatten3D(molblock: string, keepHs?: boolean): Promise<string | null>;
+}
+
+/** A data field of a value for each atom: where its value lines are in the fields' lines, and how they are listed. */
+interface AtomList { from: number; count: boolean; form: 'rows' | 'numbers'; indexed: boolean }
+
+/**
+ * The data fields (the text after M  END) that hold a value for each atom, which the atom
+ * numbering must then keep: a field whose value has one line per atom, or a count line followed by
+ * one line per atom (the way PubChem lists MMFF94 partial charges), or one line of as many numbers
+ * as there are atoms. A line may start with its atom's number (1, 2, 3...). Any other field is not
+ * one (a field of some other number of lines).
+ */
+function atomLists(lines: string[], atomCount: number): AtomList[] {
+  const out: AtomList[] = [];
+  if (atomCount < 2) return out;
+  // (read line by line: a field is its "> <NAME>" line and the lines after it up to a blank one)
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('>') || !lines[i].includes('<')) continue;
+    let end = i + 1;
+    while (end < lines.length && lines[end].trim()) end++;
+    const n = end - i - 1;
+    const first = i + 1;
+    const count = n === atomCount + 1 && lines[first].trim() === String(atomCount);
+    if (n === atomCount || count) {
+      const rows = lines.slice(first + (count ? 1 : 0), end);
+      out.push({ from: first, count, form: 'rows', indexed: rows.every((r, k) => /^\S+\s+\S/.test(r.trim()) && r.trim().split(/\s+/)[0] === String(k + 1)) });
+    } else if (n === 1) {
+      const t = lines[first].trim().split(/\s+/);
+      if (t.length === atomCount && t.every((x) => Number.isFinite(Number(x)))) out.push({ from: first, count: false, form: 'numbers', indexed: false });
+    }
+    i = end;
+  }
+  return out;
+}
+
+const fieldLines = (fields: string) => fields.replace(/\r\n?/g, '\n').split('\n');
+
+/** Whether an SD record's data fields hold a value for each atom (see atomLists). */
+export function hasPerAtomFields(fields: string, atomCount: number): boolean {
+  return atomLists(fieldLines(fields), atomCount).length > 0;
+}
+
+/**
+ * The data fields with each per-atom list put in the order of a molfile written afresh:
+ * `order[k]` is the 0-based number, in the molfile the fields came with, of the atom now at place k
+ * (a line that starts with its atom's number gets the new one). Fields that are not per-atom lists stay as they are.
+ */
+export function renumberPerAtomFields(fields: string, atomCount: number, order: number[]): string {
+  if (order.length !== atomCount) return fields;
+  const lines = fieldLines(fields);
+  for (const l of atomLists(lines, atomCount)) {
+    if (l.form === 'numbers') {
+      const t = lines[l.from].trim().split(/\s+/);
+      lines[l.from] = order.map((o) => t[o]).join(' ');
+      continue;
+    }
+    const at = l.from + (l.count ? 1 : 0);
+    const rows = lines.slice(at, at + atomCount);
+    order.forEach((o, k) => { lines[at + k] = l.indexed ? rows[o].trim().replace(/^\S+/, String(k + 1)) : rows[o]; });
+  }
+  return lines.join('\n');
+}
+
+/** The atom count of a molfile (its counts line), or 0. */
+export function molfileAtomCount(mol: string): number {
+  const lines = mol.replace(/\r\n?/g, '\n').split('\n');
+  if (/V3000/.test(lines[3] ?? '')) {
+    const m = /^M {2}V30 COUNTS (\d+)/m.exec(mol);
+    return m ? Number(m[1]) : 0;
+  }
+  return Number(lines[3]?.slice(0, 3)) || 0;
 }
 
 /** What flattening did: the molfile to read, and whether it was 3-D but couldn't be laid out (so its stereochemistry may be lost). */
@@ -57,14 +128,15 @@ export interface Flattened { molblock: string; flattened: boolean; failed: boole
 /**
  * A 3-D molfile laid out flat with its stereochemistry kept. A flat molfile is returned as it is;
  * so is one with parts the engine would not keep (S-groups, R groups, attachment points, atom
- * lists), and one the engine can't read (`failed`).
+ * lists), and one the engine can't read (`failed`). With `keepHs` the hydrogen atoms stay, so the
+ * atoms keep their numbers (for data fields that give a value to each atom).
  */
-export async function flatten3D(molblock: string, engine: FlattenEngine): Promise<Flattened> {
+export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs = false): Promise<Flattened> {
   if (!is3D(molblock)) return { molblock, flattened: false, failed: false };
   // (superatoms, data and polymer brackets; R groups, attachment points, atom lists)
   if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(molblock)) return { molblock, flattened: false, failed: true };
   try {
-    const flat = await engine.flatten3D(molblock);
+    const flat = await engine.flatten3D(molblock, keepHs);
     return flat ? { molblock: flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
   } catch {
     return { molblock, flattened: false, failed: true };

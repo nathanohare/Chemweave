@@ -1569,7 +1569,7 @@ export interface CtabOptions { v3000?: boolean }
  * What a chemistry file writer gives: the text, labels kept as text rather than read as chemistry,
  * and notes on what the file holds differently from the drawing (said with the save, never stopping it).
  */
-export interface WrittenChem { text: string; unknown: string[]; notes?: string[] }
+export interface WrittenChem { text: string; unknown: string[]; notes?: string[]; /** A molfile's atoms in the file's order: each one's drawn atom id (see MolExport.map). */ map?: number[] }
 
 /**
  * Atoms of a drawing (and text read as chemistry) as a molfile for another program, with the
@@ -1588,7 +1588,7 @@ export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions
 /** A drawing as a molfile: all its structures (and text read as chemistry) in one. */
 export function writeMolFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
   const ex = molfileToSave(doc, [...doc.atoms.keys()], name, o);
-  return { text: ex.molblock, unknown: ex.unknownLabels, notes: [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle)] };
+  return { text: ex.molblock, unknown: ex.unknownLabels, notes: [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle)], map: ex.map };
 }
 
 /** A drawing as an SD file: each structure a record of its own (a record V2000 can't hold written as V3000). */

@@ -1,0 +1,3 @@
+Fixed: Word: a singlet carbene in a Chem4Word structure is read back as a singlet instead of losing its spin state.
+Fixed: Word: reading and rewriting a Chem4Word structure with a very large molecule no longer slows down sharply as the molecule grows.
+Fixed: Command line: an SD record with a data field that lists a value for each atom (partial charges, for example) keeps each value with its own atom when the record's 3-D structure is laid out flat or its hydrogens are written last. Lists are recognized by having one line per atom (with or without a leading count line and atom numbers) or one line of as many numbers as atoms; a 3-D record with such a list keeps its hydrogen atoms.

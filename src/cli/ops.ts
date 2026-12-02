@@ -19,7 +19,7 @@ import { cxSmiles } from '../chem/reaction-io';
 import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
-import { flatten3D as flatten3DWith } from '../io/molfile-3d';
+import { flatten3D as flatten3DWith, hasPerAtomFields, molfileAtomCount, renumberPerAtomFields } from '../io/molfile-3d';
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
@@ -33,6 +33,8 @@ export interface Drawing {
   record?: boolean;
   /** An SD record's data fields ("> <CAS>" and their values), written back into SD files as read. */
   fields?: string;
+  /** With `fields` that hold a value for each atom: the drawing's atom ids in the order of the record's atoms, so the values can follow their atoms when the molfile is written afresh. */
+  fieldAtoms?: number[];
   /** Its place among the records of its file, counting from 0, whether or not the records before it could be read. */
   index?: number;
   /** Several structures drawn together (drawingOfMany): each one's own record, for the formats that keep one record each (SD, SMILES). */
@@ -94,7 +96,8 @@ function sceneDoc(format: ChemFormat, text: string): Doc | null {
 const leftOutOf = new WeakMap<Doc, number>();
 
 /** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts), through this engine. */
-const flatten3D = async (molblock: string): Promise<string> => (await flatten3DWith(molblock, { flatten3D: flattenMol })).molblock;
+// (keepHs: a record with a data field of a value for each atom keeps its hydrogen atoms, so the atoms keep their numbers)
+const flatten3D = async (molblock: string, keepHs = false): Promise<string> => (await flatten3DWith(molblock, { flatten3D: flattenMol }, keepHs)).molblock;
 
 /** The smallest and largest of numbers (a loop, so a very large drawing can't overflow the stack). */
 function range(values: Iterable<number>): [number, number] {
@@ -236,8 +239,10 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
     for (const [i, r] of records.entries()) {
       if (!inPage(i)) continue;
       let d: Doc | null = null;
-      try { d = r.molblock ? sceneDoc('mol', await flatten3D(r.molblock)) : null; } catch { d = null; }
-      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}) });
+      try { d = r.molblock ? sceneDoc('mol', await flatten3D(r.molblock, hasPerAtomFields(r.fields, molfileAtomCount(r.molblock)))) : null; } catch { d = null; }
+      // (a data field with a value for each atom: the atoms' order is kept while the drawing is read, so each value can follow its atom when it is written)
+      const perAtom = !!d && !!r.fields && hasPerAtomFields(r.fields, molfileAtomCount(r.molblock)) && d.atoms.size === molfileAtomCount(r.molblock);
+      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(perAtom ? { fieldAtoms: [...d.atoms.keys()] } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
   } else if (ext === 'smi' || ext === 'smiles') {
@@ -313,6 +318,19 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
   return { data: lines.join('\n') + (lines.length ? '\n' : ''), notes };
 }
 
+/** A record's data fields for the molfile written for it: a list of a value for each atom follows its atoms to their new places (hydrogen atoms are written last). */
+function fieldsFor(d: Drawing, map: number[] | undefined, notes: string[]): string {
+  const fields = d.fields!;
+  if (!d.fieldAtoms) return fields;
+  const was = new Map(d.fieldAtoms.map((id, i) => [id, i]));
+  const order = map?.map((id) => was.get(id));
+  if (!order || order.length !== d.fieldAtoms.length || order.some((o) => o === undefined)) {
+    notes.push(`${d.name}: the data fields that hold a value for each atom could not follow the atoms to the new file's order`);
+    return fields;
+  }
+  return renumberPerAtomFields(fields, order.length, order as number[]);
+}
+
 /**
  * Drawings as one SD file: a record each (a record read from a structure file keeps its name and
  * data fields), and one record per structure of other drawings, each named for its drawing.
@@ -330,7 +348,7 @@ export function sdFile(drawings: Drawing[]): Written {
       const name = sdTitle(partName(d, i, recs.length));
       // (a function, so a $ in the name is not a pattern for replace)
       const named = r.replace(/^[^\n]*/, () => name);
-      text += named + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
+      text += named + (d.fields ? fieldsFor(d, recs.length === 1 ? w.map : undefined, notes) + '\n\n' : '') + '$$$$\n';
     });
   }
   return { data: text, notes };

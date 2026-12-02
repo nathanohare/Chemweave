@@ -45,6 +45,13 @@ function all(el: Element | Document, name: string): Element[] {
   return el !== root && root.localName === name ? [root, ...out] : out;
 }
 
+/** An element's child elements, by a plain walk (a live children collection is quadratic to read in some XML engines). */
+function kids(el: Element): Element[] {
+  const out: Element[] = [];
+  for (let c = el.firstElementChild; c; c = c.nextElementSibling) out.push(c);
+  return out;
+}
+
 function parse(text: string): Element | null {
   try {
     // (its DOCTYPE taken out first, and entities it declares refused, as for other XML files read)
@@ -105,6 +112,7 @@ export function readCml(text: string): Contents | null {
   };
   let next = 1;
   const hTotal = new Map<number, number>();
+  const singletMark = new Set<number>();
   for (const a of all(root, 'atom')) {
     // An atom without 2D coordinates can't be put anywhere (not at 0,0: Number(null) is 0; review
     // F554), and leaving it out would lose it from Word when the structure is saved again here, as
@@ -134,6 +142,7 @@ export function readCml(text: string): Contents | null {
     });
     const hc = parseInt(a.getAttribute('hydrogenCount') ?? '', 10);
     if (z !== undefined && hc >= 0) hTotal.set(id, hc);
+    if (z === 6 && a.getAttribute('spinMultiplicity')?.trim() === '1') singletMark.add(id);
   }
   if (!atoms.length) return null;
   for (const b of all(root, 'bond')) {
@@ -157,6 +166,13 @@ export function readCml(text: string): Contents | null {
   // an element with the hydrogens the file states, where the valence rule gives another number, is labelled with them (OH, CH)
   const stats = bondStats(atoms, bonds);
   const byId = new Map(atoms.map((a) => [a.id, a]));
+  // spinMultiplicity 1 is every ordinary atom's too, so it is read as a singlet only on a neutral
+  // carbon whose bonds and stated hydrogens together use two valences or fewer (a carbene, :CH2)
+  for (const id of singletMark) {
+    const a = byId.get(id)!, n = hTotal.get(id);
+    const { sum, drawn } = stats.get(id) ?? NO_BONDS;
+    if (n !== undefined && !a.charge && !a.radical && sum + (n - drawn) <= 2) a.radical = 'singlet';
+  }
   for (const [id, n] of hTotal) {
     const a = byId.get(id)!;
     const { sum, drawn } = stats.get(id) ?? NO_BONDS;
@@ -263,7 +279,7 @@ export const C4W_QUADRUPLE_NOTE = 'Chem4Word has no quadruple bond: it shows the
 const STEREO_OUT: Partial<Record<Bond['display'], string>> = { wedge: 'W', hashWedge: 'H', wavy: 'S', bold: 'Thick', hollowWedge: 'W', wavyWedge: 'S' };
 /** Bond looks this program draws (the ones a c4w:display attribute can name). */
 const DISPLAYS = ['solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'] as const satisfies readonly Bond['display'][];
-/** The CML schema's spinMultiplicity for a radical, and back (1, a singlet, is also every ordinary atom's: written, never read). */
+/** The CML schema's spinMultiplicity for a radical, and back (1, a singlet, is also every ordinary atom's: read only on a carbene carbon, see readCml). */
 const SPIN_OUT: Record<NonNullable<Atom['radical']>, string> = { singlet: '1', doublet: '2', triplet: '3' };
 const SPIN_IN: Record<string, Atom['radical']> = { '2': 'doublet', '3': 'triplet' };
 
@@ -367,22 +383,22 @@ function keptNames(text: string | undefined): Map<string, string[][]> {
   const decls = ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`);
   const written = (el: Element) => ser.serializeToString(copyEl(el, d)).replace(/<[^>]*>/g, (tag) => decls.reduce((t, x) => t.split(x).join(''), tag));
   for (const m of all(root, 'molecule')) {
-    const arr = Array.from(m.children).find((k) => k.localName === 'atomArray');
+    const arr = kids(m).find((k) => k.localName === 'atomArray');
     if (!arr) continue;
-    const atoms = Array.from(arr.children).filter((k) => k.localName === 'atom').map((a) => ({
+    const atoms = kids(arr).filter((k) => k.localName === 'atom').map((a) => ({
       key: a.getAttribute('id') ?? '', type: a.getAttribute('elementType') ?? 'C',
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0, iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || 0,
       x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
     }));
-    const bondArr = Array.from(m.children).find((k) => k.localName === 'bondArray');
-    const bonds = bondArr ? Array.from(bondArr.children).filter((k) => k.localName === 'bond').map((b) => {
+    const bondArr = kids(m).find((k) => k.localName === 'bondArray');
+    const bonds = bondArr ? kids(bondArr).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
       const o = cmlOrder(b);
       return { a, b: z, order: ({ '1': 'S', '2': 'D', '3': 'T' } as Record<string, string>)[o] ?? o, stereo: all(b, 'bondStereo')[0]?.textContent?.trim() ?? '' };
     }) : [];
-    const names = Array.from(m.children).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
+    const names = kids(m).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
     // (each molecule's own: two of the same chemistry keep theirs, in order)
-    if (names.length) { const sig = chemSig(atoms, bonds); out.set(sig, [...(out.get(sig) ?? []), names]); }
+    if (names.length) { const sig = chemSig(atoms, bonds); const list = out.get(sig); if (list) list.push(names); else out.set(sig, [names]); }
   }
   return out;
 }

@@ -130,7 +130,7 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
   } else if (m.type === 'flatten3D') {
     // a 3-D molfile laid out flat by the engine, its stereochemistry read from the geometry
     if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
-    return { type: 'flatten3D', id: m.id, molblock: flatMolblock(RDKit, m.molblock) };
+    return { type: 'flatten3D', id: m.id, molblock: flatMolblock(RDKit, m.molblock, m.keepHs) };
   } else if (m.type === 'layouts') {
     // the engine's own 2-D layouts (its classic one and CoordGen's), for Clean Up to start from
     const coords: [number, number][][] = [];
@@ -214,18 +214,20 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
  * gives one enantiomer, not a racemate.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function flatMolblock(RDKit: any, molblock: string): string | null {
-  const mol = RDKit.get_mol(molblock);
+export function flatMolblock(RDKit: any, molblock: string, keepHs = false): string | null {
+  // (with keepHs the hydrogen atoms stay, so the atoms keep their numbers)
+  const keep = JSON.stringify({ removeHs: false });
+  const mol = keepHs ? RDKit.get_mol(molblock, keep) : RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
   try {
-    try { mol.remove_hs_in_place(); } catch { /* keep them */ }
+    if (!keepHs) try { mol.remove_hs_in_place(); } catch { /* keep them */ }
     const want = mol.get_smiles() as string;
     const g = graphOf(molblock);
     const ways = g && hasMacrocycle(g) ? [false] : [true, false];
     for (const coordGen of ways) {
       mol.set_new_coords(coordGen);
       const out = mol.get_molblock() as string;
-      const back = RDKit.get_mol(out);
+      const back = keepHs ? RDKit.get_mol(out, keep) : RDKit.get_mol(out);
       const same = !!back && back.is_valid() && back.get_smiles() === want;
       back?.delete();
       if (same) return withHeader(out, molblock, /@/.test(want));
