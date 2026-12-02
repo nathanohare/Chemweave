@@ -403,15 +403,18 @@ export class CompoundLibraryWindow {
   }
 
   private async addSelected(): Promise<void> {
+    // (the file the structures are read from: another tab may be showing once they are)
+    const from = this.host.fileName();
     const got = await this.host.selected();
     if (typeof got === 'string') { this.host.flash(got, 7000); return; }
-    this.keep(got, this.host.fileName());
+    this.keep(got, from);
   }
 
   private async addNumbered(): Promise<void> {
+    const from = this.host.fileName();
     const got = await this.host.numbered();
     if (typeof got === 'string') { this.host.flash(got, 7000); return; }
-    this.keep(got, this.host.fileName());
+    this.keep(got, from);
   }
 
   private async addByText(): Promise<void> {
