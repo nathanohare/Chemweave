@@ -159,7 +159,7 @@ export class CompoundLibraryWindow {
 
   async open(select: string[] = []): Promise<void> {
     await this.lib.load();
-    if (this.d) { this.selected = new Set(select.length ? select : this.selected); this.fill(); return; }
+    if (this.d) { this.selected = new Set(select.length ? select : this.selected); if (select.length) this.anchor = select[0]; this.reveal(select); this.fill(); return; }
     this.selected = new Set(select);
     this.anchor = select[0] ?? null;
     const d = (this.d = el('dialog', { className: 'refs-dialog compound-library' }));
@@ -223,9 +223,21 @@ export class CompoundLibraryWindow {
     this.off = this.lib.onChange(() => this.fill());
     addCloseX(d, d.querySelector<HTMLElement>('.refs-head')!);
     document.body.append(d);
+    this.reveal(select);
     this.fill();
     d.showModal();
     this.search.focus();
+  }
+
+  /** Compounds asked to be shown (Reveal, a compound just added) that the search, tag or structure filter hides: the filter is cleared, so they show and stay selected. */
+  private reveal(ids: Iterable<string>): void {
+    const want = [...ids];
+    if (!want.length) return;
+    const shown = new Set(this.shown().map((c) => c.id));
+    if (want.every((id) => shown.has(id) || !this.lib.now.compounds.some((c) => c.id === id))) return;
+    this.search.value = '';
+    this.tag = '';
+    this.query = null;
   }
 
   /** The compounds the list shows, in its order. */
@@ -381,6 +393,7 @@ export class CompoundLibraryWindow {
     this.query = null;
     this.selected = new Set([...r.added, ...r.known].map((c) => c.id));
     this.anchor = [...this.selected][0] ?? null;
+    this.reveal(this.selected);
     this.fill();
     const had = r.known.map((c) => c.label || c.name || c.formula).filter(Boolean);
     this.host.flash(r.added.length

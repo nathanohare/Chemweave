@@ -86,6 +86,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         <button type="button" data-act="import" title="Read energies, transition states, the level of theory and geometries from Gaussian or ORCA output files, into the pathway you were last in">Import Gaussian/ORCA…</button>
         <input type="file" name="qm" multiple accept=".log,.out,.txt" hidden /></p>
       <p class="muted small energy-import-note" hidden></p>
+      <p class="muted small energy-unit-note" hidden></p>
       <div class="energy-brackets"><span class="energy-brackets-title">Brackets</span><ul class="energy-bracket-list"></ul>
         <button type="button" data-act="bracket" title="A double arrow between any two species, labeled with the change (ΔG‡ up to a transition state, else ΔG)">+ Bracket</button></div>
       <label class="ask-row"><span>Axis</span><span class="energy-pair"><select name="quantity" title="With energies read from files: ΔG uses the free energies, ΔH the enthalpies, E and ΔE the electronic energies"><option>ΔG</option><option>ΔG°</option><option>ΔH</option><option>E</option><option>ΔE</option></select>
@@ -410,7 +411,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const g = (k: number) => num(rows[k]?.[b.path]?.g ?? '');
         const a = g(b.from), z = g(b.to);
         out.textContent = a === null || z === null || b.from === b.to ? 'select two species with energies'
-          : bracketText({ quantity: $<HTMLSelectElement>('select[name=quantity]').value }, { label: name(b.from, b.path), g: a }, { label: name(b.to, b.path), g: z }, (v) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(Number($<HTMLInputElement>('input[name=digits]').value) || 0)).replace('^‡', '‡');
+          : bracketText({ quantity: $<HTMLSelectElement>('select[name=quantity]').value }, { label: name(b.from, b.path), g: a }, { label: name(b.to, b.path), g: z }, (v) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(Math.max(0, Math.min(3, Math.round(Number($<HTMLInputElement>('input[name=digits]').value)) || 0)))).replace('^‡', '‡');
         const del = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', title: 'Remove this bracket' });
         del.setAttribute('aria-label', `Take out bracket ${n + 1}`);
         del.addEventListener('click', () => { brackets.splice(n, 1); drawBrackets(); redraw(); });
@@ -424,7 +425,17 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     /** The species name last typed in (row and pathway), and the pathway last worked in. */
     let lastName: { i: number; j: number } | null = null;
     let lastJ = 0;
+    /** The note under the table that energies typed by hand were not converted to the new unit (hidden when that isn't so). */
+    const unitNote = (show: boolean) => {
+      const n = form.querySelector<HTMLParagraphElement>('.energy-unit-note')!;
+      n.hidden = !show;
+      n.textContent = show ? `Energies typed by hand are kept as typed and now read as ${form.querySelector<HTMLSelectElement>('select[name=unit]')!.value}; only energies read from files are converted. Type over any that were in another unit.` : '';
+    };
     const load = (ps: EnergyPath[]) => {
+      // (a new table: nothing in it was worked in yet)
+      lastName = null;
+      lastJ = 0;
+      unitNote(false);
       // (a diagram's saved layouts were made for its names as they were)
       for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, /‡/.test(q.label));
       paths = ps.map((p) => ({ name: p.name, ...(p.nameRich ? { nameRich: p.nameRich } : {}), color: p.color, ...(p.dash ? { dash: p.dash } : {}) }));
@@ -503,6 +514,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
       paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
       for (const r of rows) r.push({ label: r[0]?.label ?? '', g: '' });
+      // (the new pathway is the one worked in: an import or a bracket goes to it)
+      lastJ = paths.length - 1;
       draw();
     });
 
@@ -631,15 +644,18 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     // ‡ goes on the species name last typed in
     // (kept by its place in the table, not by its element: the table is drawn again whenever a
     // species or pathway is added, and its elements are new ones then)
-    table.addEventListener('focusin', (e) => {
-      const t = e.target as HTMLElement;
-      const ds = t.dataset ?? {};
+    // (by focus, and by a press too: a click doesn't focus a button, a color or a list on macOS)
+    const workedIn = (e: Event) => {
+      const t = (e.target as Element | null)?.closest?.<HTMLElement>('[data-l], [data-g], [data-s], [data-p], [data-c], [data-d]');
+      if (!t || !table.contains(t)) return;
+      const ds = t.dataset;
       // the pathway last worked in: by its name, a species' name, energy or structure, its color or line style
       const j = ds.l ?? ds.g ?? ds.s ?? ds.p ?? ds.c ?? ds.d;
       if (j !== undefined) lastJ = Number(j) || 0;
       const tr = t.closest('tr');
       if (ds.l !== undefined && tr && tr.parentElement === table.tBodies[0]) lastName = { i: (tr as HTMLTableRowElement).sectionRowIndex, j: Number(ds.l) || 0 };
-    });
+    };
+    for (const type of ['focusin', 'pointerdown', 'click']) table.addEventListener(type, workedIn);
     form.querySelector('[data-act=ddagger]')!.addEventListener('click', () => {
       const t = (lastName ? table.tBodies[0].rows[lastName.i]?.querySelector<HTMLElement>(`[data-l="${lastName.j}"]`) : null) ?? table.querySelector<HTMLElement>('[data-l]');
       const f = t ? fields.get(t) : undefined;
@@ -674,13 +690,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       read();
       relative();
       draw();
-      const typed = rows.some((r) => r.some((c) => c && c.eh === undefined && num(c.g) !== null));
-      const note = $<HTMLParagraphElement>('.energy-import-note');
-      if (typed) {
-        const unit = $<HTMLSelectElement>('select[name=unit]').value;
-        note.hidden = false;
-        note.textContent = `Energies typed by hand are kept as typed and now read as ${unit}; only energies read from files are converted. Type over any that were in another unit.`;
-      }
+      // (said only where energies typed by hand sit beside energies from files, which were converted)
+      const cells = rows.flat();
+      unitNote(cells.some((c) => c && c.eh !== undefined) && cells.some((c) => c && c.eh === undefined && num(c.g) !== null));
     });
     const files = $<HTMLInputElement>('input[name=qm]');
     form.querySelector('[data-act=import]')!.addEventListener('click', () => files.click());
@@ -699,6 +711,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       }
       const note = $<HTMLParagraphElement>('.energy-import-note');
       note.hidden = false;
+      unitNote(false);
       if (!parsed.length) { note.textContent = `Nothing read: ${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.`; return; }
       read();
       const pick = pickEnergy(parsed);
@@ -713,7 +726,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // a preset's made-up numbers go; a table being worked on keeps its other pathways
       const fresh = !editing && paths.length === 1;
       // (with the preset's rows go their positions and brackets)
-      if (fresh) { rows = got.map((r) => [cellOf(r)]); xs = []; brackets = []; }
+      if (fresh) { rows = got.map((r) => [cellOf(r)]); xs = []; brackets = []; lastName = null; lastJ = 0; }
       else {
         // (a file not read, or without the energy used, leaves its row empty, so the species after it
         // stay level with the other pathways' species of the same step)
@@ -816,13 +829,15 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 /** Where a species' file name puts it along a reaction (rc, ts1, int1, ts2, pc, p…), or null when the name doesn't say. */
 function stepRank(name: string): number | null {
   const words = name.replace(/\.[a-z0-9]+$/i, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  for (const w of words.reverse()) {
-    const m = /^([a-z]+)(\d*)$/.exec(w);
+  for (let k = words.length - 1; k >= 0; k--) {
+    const m = /^([a-z]+)(\d*)$/.exec(words[k]);
     if (!m) continue;
-    const n = m[2] ? Number(m[2]) : 1;
+    // (its number glued on, in1, or as the next word, in_1)
+    const digits = m[2] || (/^\d+$/.test(words[k + 1] ?? '') ? words[k + 1] : '');
+    const n = digits ? Number(digits) : 1;
     const role = m[1];
-    // ("in" alone is the word, as in ts1_in_thf; an intermediate is in1, in2…)
-    if (role === 'in' && !m[2]) continue;
+    // ("in" alone is the word, as in ts1_in_thf; an intermediate is in1 or in_1)
+    if (role === 'in' && !digits) continue;
     if (/^(sm|r|re|reac|reactants?|start|starting|sub|substrates?)$/.test(role)) return -2;
     if (/^(rc|prc|prec|precomplex|rcomplex)$/.test(role)) return -1;
     if (/^(ts|tss)$/.test(role)) return 2 * n;

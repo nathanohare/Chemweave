@@ -114,6 +114,9 @@ function writeNmrSolvent(v: string): void {
   try { if (v) localStorage.setItem(NMR_SOLVENT_KEY, v); else localStorage.removeItem(NMR_SOLVENT_KEY); } catch { /* not kept */ }
 }
 
+/** Tables imported in this session, to keep their ids apart. */
+let importSeq = 0;
+
 export interface KnowledgeBaseHost {
   flash(msg: string, ms?: number): void;
   /** The canonical SMILES of a structure, or null when it can't be read. */
@@ -121,6 +124,8 @@ export interface KnowledgeBaseHost {
   /** The tables imported before (JSON), or null when none are kept; rejects when they couldn't be read. */
   readImported(): Promise<string | null>;
   writeImported(json: string): Promise<void>;
+  /** Keep a copy of a damaged imported-tables file beside it (never deleted); gives the copy's name. */
+  keepDamaged?(text: string): Promise<string>;
   /** A text file the user picks (CSV or tab-separated), or null. */
   pickTable(): Promise<{ name: string; text: string } | null>;
   copyText(text: string): Promise<void>;
@@ -246,6 +251,7 @@ export class KnowledgeBaseWindow {
     this.containing = null;
     this.lookingInside = false;
     this.casCid = null;
+    this.structureText = null;
     const d = (this.d = el('dialog', { className: 'refs-dialog kb-window' }));
     d.setAttribute('aria-label', 'Knowledge Base');
     d.addEventListener('keydown', (e) => {
@@ -267,6 +273,8 @@ export class KnowledgeBaseWindow {
     let wait = 0;
     this.search.addEventListener('input', () => {
       clearTimeout(wait);
+      // (text typed over a structure drawn or selected is words again, whatever it reads like)
+      if (this.search.value.trim() !== this.structureText) this.structureText = null;
       if (this.search.value.trim().length === 1) wait = window.setTimeout(() => this.searchChanged(), 200);
       else this.searchChanged();
     });
@@ -362,21 +370,38 @@ export class KnowledgeBaseWindow {
    * Change the imported tables kept on this computer: what is kept is read again first (another
    * window or session may have imported or removed tables since this one read them), changed, and
    * written back; this window's list then shows what is kept. Nothing is written when what is kept
-   * couldn't be read, so tables saved elsewhere are never written over. False when nothing was saved.
+   * couldn't be read, so tables saved elsewhere are never written over. A file that reads but is
+   * damaged (cut short, not a list) is copied aside first and the person told where, then replaced.
+   * An entry this version doesn't recognize as a table is written back as it was. False when nothing
+   * was saved.
    */
   private async saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
-    let kept: KbTable[];
+    let text: string | null;
     try {
-      const text = await this.host.readImported();
-      const got: unknown = text ? JSON.parse(text) : [];
-      if (!Array.isArray(got)) throw new Error('not a list');
-      kept = (got as KbTable[]).filter((t) => t && typeof t.id === 'string' && Array.isArray(t.rows) && Array.isArray(t.columns));
+      text = await this.host.readImported();
     } catch {
       this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left as they are). Try again.', 9000);
       return false;
     }
-    const next = change(kept);
-    await this.host.writeImported(JSON.stringify(next, null, 1));
+    let raw: unknown[] = [];
+    if (text && text.trim()) {
+      let got: unknown = null;
+      try { got = JSON.parse(text); } catch { /* damaged: below */ }
+      if (Array.isArray(got)) raw = got;
+      else {
+        let copy: string | null = null;
+        try { copy = (await this.host.keepDamaged?.(text)) ?? null; } catch { copy = null; }
+        if (!copy) {
+          this.host.flash('Your imported tables file is damaged and a copy of it couldn\'t be kept, so the change was not saved (the file is left as it is).', 9000);
+          return false;
+        }
+        this.host.flash(`Your imported tables file was damaged: a copy is kept as ${copy}, and a new list of imported tables is started.`, 12000);
+      }
+    }
+    const isTable = (t: unknown): t is KbTable => !!t && typeof (t as KbTable).id === 'string' && Array.isArray((t as KbTable).rows) && Array.isArray((t as KbTable).columns);
+    const next = change(raw.filter(isTable));
+    // (entries not read as tables, perhaps from a later version, go back as they were)
+    await this.host.writeImported(JSON.stringify([...raw.filter((t) => !isTable(t)), ...next], null, 1));
     // (a table this window shows already stays the same table, so what is showing stays put)
     const mine = new Map(this.tables.filter((t) => t.personal).map((t) => [t.id, t]));
     this.tables = [...this.tables.filter((t) => !t.personal), ...next.map((t) => mine.get(t.id) ?? { ...t, personal: true })];
@@ -1126,7 +1151,8 @@ export class KnowledgeBaseWindow {
       text = f.text;
       if (!name) name = f.name.replace(/\.[^.]+$/, '');
     }
-    const id = `user-${Date.now().toString(36)}`;
+    // (unique even for two tables imported in the same millisecond, here or in another window)
+    const id = `user-${Date.now().toString(36)}-${(++importSeq).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const t = parseUserTable(text, name || 'My table', id);
     if (!t) { this.host.flash('That table couldn\'t be read: the first line should name the columns, separated by tabs or commas.'); return; }
     if (!(await this.saveImported((kept) => [...kept.filter((x) => x.id !== t.id), { ...t, personal: true }]))) return;

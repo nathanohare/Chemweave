@@ -97,19 +97,26 @@ describe('Energy Diagram: a species dragged to another row', () => {
 
 describe('Energy Diagram: changing the energy unit', () => {
   it('keeps energies typed by hand as typed, and says so', async () => {
-    const got = askEnergy(base([{ name: '', color: '#000000', points: [{ label: 'A', g: 0 }, { label: 'B', g: 10.5 }] }]), { w: 300, h: 180 });
+    // A and B from files, 0.01 Eh apart (0.01 × 627.5095 = 6.275 kcal/mol); C typed by hand
+    const got = askEnergy(base([{ name: '', color: '#000000', points: [
+      { label: 'A', g: 0, eh: -76.400, ehs: { E: -76.400 } },
+      { label: 'B', g: 6.275, eh: -76.390, ehs: { E: -76.390 } },
+      { label: 'C', g: 10.5 },
+    ] }], { quantity: 'ΔE' }), { w: 300, h: 180 });
     await tick();
     const d = energyWindow();
     const unit = d.querySelector<HTMLSelectElement>('select[name=unit]')!;
     unit.value = 'kJ/mol';
     fire(unit, 'change');
-    const note = d.querySelector<HTMLElement>('.energy-import-note')!;
+    const note = d.querySelector<HTMLElement>('.energy-unit-note')!;
     expect(note.hidden).toBe(false);
     expect(note.textContent).toContain('typed by hand are kept as typed and now read as kJ/mol');
     submit(d);
     const out = (await got)!;
     expect(out.unit).toBe('kJ/mol');
-    expect(out.paths[0].points[1].g).toBe(10.5);
+    // B converted: 0.01 × 2625.4996 = 26.255 kJ/mol; C as typed
+    expect(out.paths[0].points[1].g).toBeCloseTo(26.255, 3);
+    expect(out.paths[0].points[2].g).toBe(10.5);
   });
 });
 
@@ -338,15 +345,16 @@ describe('Compound Library: SD files', () => {
     expect(lib.now.compounds[0].tags).toEqual(['solvent', 'teaching']);
   }, 30000);
 
-  it('a big one is added without reading the library again for each record', () => {
+  it('a big one is added without reading the library again for each record', { timeout: 60000 }, () => {
     const list = Array.from({ length: 20000 }, (_, i) => ({ molfile: MOL, smiles: `C${i}`, formula: 'CH4', mw: 16.04 }));
     const t0 = performance.now();
     const r = addStructures(emptyLibrary(), list, '');
     const ms = performance.now() - t0;
     expect(r.added).toHaveLength(20000);
     expect(new Set(r.lib.compounds.map((c) => c.id)).size).toBe(20000);
-    // (a pass for each record took several seconds here; one pass, well under one)
-    expect(ms).toBeLessThan(1500);
+    // (reading the library again for each record took about 16 s here; once for the whole list
+    // takes a small fraction of a second, so the limit leaves room for a slow, busy machine)
+    expect(ms).toBeLessThan(6000);
   });
 });
 
@@ -422,6 +430,273 @@ describe('Knowledge Base: importing a table', () => {
     await importTable(w);
     expect(writeImported).not.toHaveBeenCalled();
     expect(said.some((m) => m.includes('couldn\'t be read'))).toBe(true);
+    closeKb();
+  }, 60000);
+});
+
+// ---- After review: the same fixes, further cases -----------------------------------------------
+
+describe('Energy Diagram: the pathway last worked in, further cases', () => {
+  it('+ Pathway makes the new pathway the one an import goes into', async () => {
+    const got = askEnergy(base([{ name: 'A', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'P', g: -5 }] }], { quantity: 'ΔE' }), { w: 300, h: 180 });
+    await tick();
+    const d = energyWindow();
+    d.querySelector<HTMLElement>('.energy-table tbody input[data-g="0"]')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    d.querySelector<HTMLButtonElement>('[data-act=path]')!.click();
+    await importFiles(d, [file('1_sm.log', gLog(-76.50)), file('2_p.log', gLog(-76.49))]);
+    submit(d);
+    const out = (await got)!;
+    expect(out.paths[0].points.map((p) => [p.label, p.g])).toEqual([['SM', 0], ['P', -5]]);
+    expect(out.paths[1].points.map((p) => p.eh)).toEqual([-76.50, -76.49]);
+  });
+
+  it('a press on a pathway\'s Structure button picks that pathway (a click does not focus a button on macOS)', async () => {
+    const structure = { edit: async () => null, paste: async () => ({ error: 'none' }), fromText: async () => ({ error: 'none' }), thumb: () => {} };
+    const got = askEnergy(base([
+      { name: 'A', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'P', g: -5 }] },
+      { name: 'B', color: '#cc0000', points: [{ label: 'x', g: 0 }, { label: 'y', g: 1 }] },
+    ], { quantity: 'ΔE' }), { w: 300, h: 180 }, undefined, undefined, structure as never);
+    await tick();
+    const d = energyWindow();
+    d.querySelector<HTMLElement>('.energy-table tbody [data-s="1"]')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await importFiles(d, [file('1_sm.log', gLog(-76.50)), file('2_p.log', gLog(-76.49))]);
+    submit(d);
+    const out = (await got)!;
+    expect(out.paths[0].points.map((p) => p.label)).toEqual(['SM', 'P']);
+    expect(out.paths[1].points.map((p) => p.eh)).toEqual([-76.50, -76.49]);
+  });
+
+  it('a new starting table forgets the species name last typed in: ‡ goes on the first', async () => {
+    const got = askEnergy(null, { w: 300, h: 180 });
+    await tick();
+    const d = energyWindow();
+    const names = d.querySelectorAll<HTMLElement>('.energy-table tbody [data-l="0"]');
+    names[names.length - 1].dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    const preset = d.querySelector<HTMLSelectElement>('select[name=preset]')!;
+    preset.value = preset.options[preset.options.length > 1 ? 1 : 0].value;
+    fire(preset, 'change');
+    d.querySelector<HTMLButtonElement>('[data-act=ddagger]')!.click();
+    submit(d);
+    const out = (await got)!;
+    expect(out.paths[0].points[0].label.endsWith('‡')).toBe(true);
+    expect(out.paths[0].points.slice(1).some((p) => p.label.endsWith('‡') && !/TS/i.test(p.label))).toBe(false);
+  });
+});
+
+describe('Energy Diagram: the note on a unit change, further cases', () => {
+  const mixed = () => base([{ name: '', color: '#000000', points: [
+    { label: 'A', g: 0, eh: -76.400, ehs: { E: -76.400 } },
+    { label: 'B', g: 6.275, eh: -76.390, ehs: { E: -76.390 } },
+    { label: 'C', g: 3 },
+  ] }], { quantity: 'ΔE' });
+
+  it('says nothing when no energy came from a file', async () => {
+    const got = askEnergy(base([{ name: '', color: '#000000', points: [{ label: 'A', g: 0 }, { label: 'B', g: 10.5 }] }]), { w: 300, h: 180 });
+    await tick();
+    const d = energyWindow();
+    const unit = d.querySelector<HTMLSelectElement>('select[name=unit]')!;
+    unit.value = 'kJ/mol';
+    fire(unit, 'change');
+    expect(d.querySelector<HTMLElement>('.energy-unit-note')!.hidden).toBe(true);
+    expect(d.querySelector<HTMLElement>('.energy-import-note')!.hidden).toBe(true);
+    submit(d);
+    await got;
+  });
+
+  it('keeps the import\'s note, and goes when no typed energy is left', async () => {
+    const got = askEnergy(mixed(), { w: 300, h: 180 });
+    await tick();
+    const d = energyWindow();
+    const importNote = d.querySelector<HTMLElement>('.energy-import-note')!;
+    importNote.hidden = false;
+    importNote.textContent = 'Did not finish normally: B.';
+    const unit = d.querySelector<HTMLSelectElement>('select[name=unit]')!;
+    unit.value = 'kJ/mol';
+    fire(unit, 'change');
+    const note = d.querySelector<HTMLElement>('.energy-unit-note')!;
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toContain('now read as kJ/mol');
+    expect(importNote.textContent).toBe('Did not finish normally: B.');
+    // the typed energy taken away: the note goes at the next unit change
+    const g = d.querySelector<HTMLInputElement>('.energy-table tbody tr:nth-child(3) input[data-g="0"]')!;
+    g.value = '';
+    fire(g);
+    unit.value = 'kcal/mol';
+    fire(unit, 'change');
+    expect(note.hidden).toBe(true);
+    submit(d);
+    await got;
+  });
+});
+
+describe('Energy Diagram: brackets, further cases', () => {
+  it('keep their rows while decimal places out of range are typed', async () => {
+    const got = askEnergy(base([{ name: '', color: '#000000', points: [{ label: 'A', g: 0 }, { label: 'B', g: 5 }] }], { quantity: 'ΔE', brackets: [{ path: 0, from: 0, to: 1 }] }), { w: 300, h: 180 });
+    await tick();
+    const d = energyWindow();
+    const digits = d.querySelector<HTMLInputElement>('input[name=digits]')!;
+    for (const v of ['-1', '200']) {
+      digits.value = v;
+      fire(digits);
+      expect(d.querySelectorAll('.energy-bracket-list li')).toHaveLength(1);
+    }
+    expect(d.querySelector('.energy-bracket-list output')!.textContent).toBe('ΔE = 5.000');
+    submit(d);
+    await got;
+  });
+});
+
+describe('Energy Diagram: file names, further cases', () => {
+  it('keeps in1 and in_1 as intermediates', () => {
+    const names = ['p.log', 'in_1.log', 'ts2.log', 'sm.log', 'ts1.log'].map((name) => ({ name }));
+    expect(reactionOrder(names).map((f) => f.name)).toEqual(['sm.log', 'ts1.log', 'in_1.log', 'ts2.log', 'p.log']);
+    const glued = ['p.log', 'in1.log', 'ts2.log', 'sm.log', 'ts1.log'].map((name) => ({ name }));
+    expect(reactionOrder(glued).map((f) => f.name)).toEqual(['sm.log', 'ts1.log', 'in1.log', 'ts2.log', 'p.log']);
+  });
+});
+
+describe('Newman Projection: an xTB search whose MMFF94s+ search failed', () => {
+  it('is not searched again with MMFF94s+, and the menu stays', async () => {
+    const host = {
+      list: vi.fn(async () => { throw Object.assign(new Error('The 3-D model could not be built.'), { stage: 'mmff' }); }),
+      drawn: vi.fn(), stop: vi.fn(), paint: vi.fn(), xtb: true,
+    } as unknown as NewmanHost;
+    void askNewman(newmanStart('xtb'), host, false);
+    await tick(10);
+    const d = document.querySelector('dialog.newman-dialog')!;
+    expect(host.list).toHaveBeenCalledTimes(1);
+    expect(d.querySelector<HTMLSelectElement>('select[name=method]')!.value).toBe('xtb');
+    expect(d.querySelector('.np-status')!.textContent).toBe('The 3-D model could not be built.');
+  });
+});
+
+describe('a measured vapor pressure, further wordings', () => {
+  // (each a pressure with another property's temperature beside it, or one measured at a named temperature)
+  it.each([
+    ['0.03 mm Hg. Decomposes at 200 °C', null],
+    ['16 mm Hg. mp 5 °C', null],
+    ['bp 78 °C, vp 5.9 kPa', null],
+    ['1 Pa (calculated). Melting point: 120 °C', null],
+    ['0.01 mm Hg, 5 K above', null],
+    ['Vapor pressure: 0.5 kPa. Boiling point: 120 °C', null],
+    ['mp 12 °C, vapor pressure 3 kPa', null],
+    ['3 kPa, 2 hours at 50 °C', null],
+    ['2.5 mm Hg at 25 deg. C', 25],
+    ['17.5 mm Hg at 20 °C', 20],
+    ['0.03 atm (20 °C)', 20],
+    ['At 20 °C: 2.3 kPa', 20],
+    // 68 °F = 20 °C; 373.15 K = 100 °C (the Celsius and Fahrenheit scales, NIST SP 811)
+    ['2.3 kPa @ 68 °F', 20],
+    ['760 mm Hg at 373.15 K', 100],
+  ])('"%s" is for %s °C', async (text, at) => {
+    const { readPressureAt } = await import('../src/chem/bench');
+    expect(readPressureAt([text])?.at ?? null).toBe(at);
+  });
+
+  it('shows its temperature on the ribbon too', async () => {
+    const { ribbonRow } = await import('../src/ui/analysis-panel');
+    const r = { formula: 'H2O', exact: 18.0106, mw: 18.015, charge: 0, smiles: 'O' } as never;
+    // water: 17.5 mm Hg at 20 °C (CRC Handbook of Chemistry and Physics, Vapor Pressure of Water)
+    const row = ribbonRow('vp', r, '[M+H]+', DEFAULT_ANALYSIS, { vp: { v: 17.5 * 0.133322, measured: true, at: 20 } })!;
+    expect(row.value).toContain('(20 °C)');
+  });
+});
+
+describe('Compound Library: a compound asked for that the search hides', () => {
+  it('shows: the search is cleared, and it stays selected', async () => {
+    const a = newCompound({ molfile: MOL, smiles: 'CCO', formula: 'C2H6O', mw: 46.07, label: '1', name: 'ethanol' }, []);
+    const b = newCompound({ molfile: MOL, smiles: 'O', formula: 'H2O', mw: 18.02, label: '2', name: 'water' }, [a.id]);
+    const w = new CompoundLibraryWindow(libraryOf([a, b]), compoundHost());
+    await w.open();
+    const d = document.querySelector('dialog.compound-library')!;
+    const search = d.querySelector<HTMLInputElement>('input[type=search]')!;
+    search.value = 'water';
+    fire(search);
+    await w.open([a.id]);
+    expect(search.value).toBe('');
+    expect([...d.querySelectorAll<HTMLElement>('tr.picked')].map((t) => t.dataset.id)).toEqual([a.id]);
+  });
+});
+
+describe('Knowledge Base: imported tables, further cases', () => {
+  const imported = (id: string) => ({ id, title: id, about: '', columns: [{ key: 'name', label: 'Name' }], rows: [{ name: 'a' }], sources: [] });
+  const importTable = async (w: KnowledgeBaseWindow, title = 'Mine') => {
+    const done = (w as unknown as { importTable(): Promise<void> }).importTable();
+    await tick(5);
+    const form = document.querySelector<HTMLFormElement>('dialog.ask form')!;
+    form.querySelector<HTMLTextAreaElement>('[data-field=paste] textarea')!.value = 'Name,Value\nA,1\nB,2';
+    form.querySelector<HTMLInputElement>('[data-field=title] input')!.value = title;
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await done;
+  };
+
+  it('a damaged file is copied aside, the person told, and a new list written', async () => {
+    let kept = '[{"id": "user-1", "rows": [';
+    const copies: string[] = [];
+    const said: string[] = [];
+    const { host } = kbHost({
+      readImported: async () => kept, writeImported: async (j) => { kept = j; }, flash: (m) => said.push(m),
+      keepDamaged: async (text) => { copies.push(text); return 'kb/imported-tables.damaged-1.json'; },
+    });
+    const w = new KnowledgeBaseWindow(host);
+    await w.open();
+    await importTable(w);
+    expect(copies).toEqual(['[{"id": "user-1", "rows": [']);
+    expect(said.some((m) => m.includes('kb/imported-tables.damaged-1.json'))).toBe(true);
+    expect((JSON.parse(kept) as { title: string }[]).map((t) => t.title)).toEqual(['Mine']);
+    closeKb();
+  }, 60000);
+
+  it('an entry not read as a table is written back as it was', async () => {
+    const odd = { id: 'user-later', kind: 'chart', points: [1, 2] };
+    let kept = JSON.stringify([odd, imported('user-1')]);
+    const { host } = kbHost({ readImported: async () => kept, writeImported: async (j) => { kept = j; } });
+    const w = new KnowledgeBaseWindow(host);
+    await w.open();
+    await importTable(w);
+    const out = JSON.parse(kept) as { id: string }[];
+    expect(out).toContainEqual(odd);
+    expect(out).toHaveLength(3);
+    closeKb();
+  }, 60000);
+
+  it('two tables imported in the same millisecond get their own ids', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      let kept = '[]';
+      const { host } = kbHost({ readImported: async () => kept, writeImported: async (j) => { kept = j; } });
+      const w = new KnowledgeBaseWindow(host);
+      await w.open();
+      await importTable(w, 'First');
+      await importTable(w, 'Second');
+      const out = JSON.parse(kept) as { id: string; title: string }[];
+      expect(out.map((t) => t.title)).toEqual(['First', 'Second']);
+      expect(new Set(out.map((t) => t.id)).size).toBe(2);
+    } finally { vi.restoreAllMocks(); closeKb(); }
+  }, 60000);
+});
+
+describe('Knowledge Base: a structure drawn to search for, typed over', () => {
+  it('is words again once other text is typed', async () => {
+    const drawing = (n: number) => ({ atoms: Array.from({ length: n }, (_, i) => ({ id: i + 1 })), bonds: [], captions: [], arrows: [], shapes: [] }) as unknown as Contents;
+    let done: ((c: Contents | null) => void) | null = null;
+    const tools: KbDrawing = {
+      start: (_c, _area, d) => { done = d; }, finish: (keep) => done?.(keep ? drawing(3) : null),
+      tool: () => {}, current: () => 'bond-single', selection: () => 'none', smiles: async () => ({ smiles: 'CCO' }), group: () => drawing(2),
+    };
+    const { host, calls } = kbHost({ drawing: tools, contains: async () => [] });
+    const w = new KnowledgeBaseWindow(host);
+    await w.open();
+    const press = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.kb-window button')].find((b) => b.textContent === label)!.click();
+    press('Draw…');
+    press('Search');
+    await tick(300);
+    const searched = calls.filter((c) => c === 'CCO').length;
+    expect(searched).toBeGreaterThan(0);
+    const box = document.querySelector<HTMLInputElement>('.kb-window input[type=search]')!;
+    for (const v of ['CCOx', 'CCO']) { box.value = v; box.dispatchEvent(new Event('input')); }
+    await tick(300);
+    expect(calls.filter((c) => c === 'CCO').length).toBe(searched);
     closeKb();
   }, 60000);
 });

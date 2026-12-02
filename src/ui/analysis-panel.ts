@@ -323,7 +323,9 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
       if (!x) return null;
       // plain text (the box writes values as text): raised exponents as superscript digits
       const v = key === 'vp' ? pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs);
-      return { label: ROW_NAMES[key] + (x.measured ? '' : ' <i class="cr-an-est">est.</i>'), short: SHORT[key], value: v };
+      // (a vapor pressure with the temperature it is for, as in the panel: 25 °C for an estimate)
+      const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
+      return { label: ROW_NAMES[key] + (x.measured ? '' : ' <i class="cr-an-est">est.</i>'), short: SHORT[key], value: at !== null ? `${v} (${tempText(at, prefs.units.temp)})` : v };
     }
     case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
       const x = propertyCell(key, r);

@@ -37,7 +37,11 @@ export interface NewmanChoice {
 }
 
 export interface NewmanHost {
-  /** The conformers seen down the bond, lowest first (`progress` tells how a search is going). Rejects with a readable reason. */
+  /**
+   * The conformers seen down the bond, lowest first (`progress` tells how a search is going).
+   * Rejects with a readable reason; an xTB search that failed in the MMFF94s+ search it starts
+   * from rejects with an error whose `stage` is 'mmff'.
+   */
   list(reversed: boolean, method: 'mmff' | 'xtb', progress: (text: string) => void): Promise<NewmanConformer[]>;
   /** The conformation the wedges and bold bonds draw, or why there is none. */
   drawn(reversed: boolean): Promise<NewmanConformer | string>;
@@ -192,7 +196,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
         // (what was found before, perhaps looking from the other end, is not this search's answer:
         // nothing is shown or inserted for it)
         if (choice.source === 'drawn') drawnConf = null; else confs = [];
-        if (choice.source !== 'drawn' && choice.method === 'xtb' && msg !== 'stopped') {
+        // (not when the MMFF94s+ search under it failed: that would fail again)
+        if (choice.source !== 'drawn' && choice.method === 'xtb' && msg !== 'stopped' && (e as { stage?: string })?.stage !== 'mmff') {
           // xTB failed: the menu goes back to MMFF94s+, and MMFF94s+ is searched
           choice.method = 'mmff';
           methodSel.value = 'mmff';
