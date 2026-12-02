@@ -188,6 +188,17 @@ describe('a table changed in PowerPoint', () => {
     expect(t.rowH?.[1] ?? null).toBeNull();
   });
 
+  it('made in PowerPoint has rows at least as tall as PowerPoint has them', async () => {
+    // PowerPoint's own table (no tag of ours), its first row 60 pt tall
+    const file = edited(await save(table()), (parts) => {
+      onElement(parts, 'Yields', (el) => el.replace(/<p:custDataLst>[\s\S]*?<\/p:custDataLst>/, '').replace(/<a:tr h="\d+">/, '<a:tr h="762000">'));
+    });
+    const t = readPptx(file).slides[0].contents.shapes.find((s) => s.kind === 'table')!.table!;
+    expect(t.rowH?.[0]?.h).toBeCloseTo(60, 1);
+    expect(t.rowH?.[0]?.exact).toBeUndefined();
+    expect(t.rowH?.[1]?.h).toBeGreaterThan(0);
+  });
+
   it('has no row heights of its own when none was changed', async () => {
     const t = readPptx(await save(table())).slides[0].contents.shapes.find((s) => s.kind === 'table')!.table!;
     expect(t.rowH).toBeUndefined();

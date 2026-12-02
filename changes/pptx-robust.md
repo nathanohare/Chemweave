@@ -4,5 +4,5 @@ Fixed: Bold, italic or underlined words added in the Notes pane to speaker notes
 Fixed: A text box from a PowerPoint file moved here is saved where it was moved to, also when the file writes the box's position in another form (such as in inches).
 Fixed: An elbow connector moved, resized, flipped or rotated in PowerPoint opens as PowerPoint has it.
 Fixed: Text realigned in a shape in PowerPoint (left, right, top or bottom) opens aligned that way.
-Fixed: A row of a table saved here that is made taller or shorter in PowerPoint keeps its new height when the file opens again, and a table's name and Hide in the Selection Pane are kept through PowerPoint.
+Fixed: Table rows keep the height PowerPoint gives them: a row made taller or shorter in PowerPoint keeps its new height, and a table made in PowerPoint opens with each row at least as tall as it is there, as PowerPoint's row height is a minimum. A table's name and Hide in the Selection Pane are kept through PowerPoint too.
 Fixed: A Summary Zoom pasted from another presentation keeps going to the pasted copy of its last slide.

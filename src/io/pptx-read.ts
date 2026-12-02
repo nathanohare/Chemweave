@@ -2670,7 +2670,11 @@ class Reader {
       this.tables.push({ key: String(saved.key), table: withRows(same ? table : unstyle(table)), frame, color, ...shown });
       return;
     }
-    this.tables.push({ key: saved ? String(saved.key) : null, table: read, frame, color, ...shown });
+    // a table made in PowerPoint (or one of ours whose rows were added or taken away there): each
+    // row at least as tall as PowerPoint has it, as a row's height is in PowerPoint (a:tr h, its
+    // least height, 21.1.3.18; the maintainer, matching Office)
+    const least = trH.length === read.rows.length && trH.some((h) => h !== null) ? trH.map((h) => (h !== null ? { h: fromEmu(h) * t.sy } : null)) : null;
+    this.tables.push({ key: saved ? String(saved.key) : null, table: least ? { ...read, rowH: least } : read, frame, color, ...shown });
   }
 
   /**
