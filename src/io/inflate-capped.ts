@@ -67,3 +67,24 @@ function inflateUpTo(data: Uint8Array, most: number, raw: boolean, made: { bytes
   for (const p of parts) { out.set(p, at); at += p.length; }
   return out;
 }
+
+/**
+ * The first `n` bytes `data` (zlib) unpacks to (fewer when it unpacks to less), or null when it is
+ * damaged before giving any. Fed in small slices, so little more than `n` is unpacked; what is
+ * unpacked is taken off `budget`.
+ */
+export function inflateHead(data: Uint8Array, n: number, budget?: UnpackBudget): Uint8Array | null {
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  try {
+    const s = new Unzlib((chunk) => { total += chunk.length; if (total - chunk.length < n) parts.push(chunk); });
+    for (let at = 0; at < data.length && total < n; at += 64) s.push(data.subarray(at, at + 64), at + 64 >= data.length);
+  } catch {
+    if (!total) return null;
+  }
+  if (budget) budget.left = Math.max(0, budget.left - total);
+  const out = new Uint8Array(Math.min(n, total));
+  let at = 0;
+  for (const p of parts) { const take = p.subarray(0, out.length - at); out.set(take, at); at += take.length; }
+  return out;
+}

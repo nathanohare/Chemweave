@@ -209,15 +209,6 @@ describe('a PDF saved again with an attached drawing removed', () => {
     .bytes());
   const latin1 = (t: string) => Uint8Array.from(t, (c) => c.charCodeAt(0));
 
-  it('still leaves out the removed drawing when the cross-reference data is damaged', () => {
-    const t = removed();
-    // the last table's entry for the catalog spoiled, then the last startxref, then all the tables
-    const last = t.lastIndexOf('xref\n1 1\n') + 9;
-    expect(drawingInPdf(latin1(t.slice(0, last) + 'x0y' + t.slice(last + 3)))).toBe(a);
-    expect(drawingInPdf(latin1(t.replace(/startxref\n(\d+)\n%%EOF\n$/, 'startxref\n7\n%%EOF\n')))).toBe(a);
-    expect(drawingInPdf(latin1(t.replace(/\nxref\n/g, '\nxrep\n')))).toBe(a);
-  });
-
   it('reads the catalog when bytes are written after the end of the file', () => {
     expect(drawingInPdf(latin1(removed() + ' '.repeat(5000)))).toBe(a);
   });
@@ -305,6 +296,41 @@ describe('a PDF saved again with an attached drawing removed', () => {
       objs[1] = catalog(pairs);
       quick(pdfBuilder().section(objs, 1).bytes());
     }
+  }, 60_000);
+
+  it('finds a drawing attached first behind large attachments that are not drawings', () => {
+    // three 25 MB attachments of the letter A, stored unpacked inside a zlib stream (level 0),
+    // listed and written after the drawing: unpacked whole, they would use up the file's budget
+    const big = zlibSync(new Uint8Array(25 * 1024 * 1024).fill(65), { level: 0 });
+    let bin = '';
+    for (let k = 0; k < big.length; k += 8192) bin += String.fromCharCode(...big.subarray(k, k + 8192));
+    const flate = `<< /Type /EmbeddedFile /Filter /FlateDecode /Length ${big.length} >>\nstream\n${bin}\nendstream`;
+    const pdf = pdfBuilder().section({ 1: catalog('(a) 3 0 R (b) 5 0 R (c) 7 0 R (d) 9 0 R'), 2: PAGES, 3: spec(4), 4: stream(a), 5: spec(6), 6: flate, 7: spec(8), 8: flate, 9: spec(10), 10: flate }, 1).bytes();
+    const t0 = performance.now();
+    expect(drawingInPdf(pdf)).toBe(a);
+    expect(performance.now() - t0).toBeLessThan(2000);
+  }, 60_000);
+
+  it('still finds a drawing past what is read of the catalog: the 1101st attachment listed, or one on the last of 25 000 pages', () => {
+    const objs: Record<number, string> = { 2: PAGES, 3: spec(4), 4: stream(a) };
+    let pairs = '';
+    for (let k = 0; k < 1100; k++) { objs[100 + 2 * k] = spec(101 + 2 * k); objs[101 + 2 * k] = stream(`note ${k}`); pairs += `(n${String(k).padStart(4, '0')}) ${100 + 2 * k} 0 R `; }
+    objs[1] = catalog(pairs + '(zzz) 3 0 R');
+    expect(drawingInPdf(pdfBuilder().section(objs, 1).bytes())).toBe(a);
+    const n = 25000, pages: Record<number, string> = { 1: '<< /Type /Catalog /Pages 2 0 R >>', 3: spec(4), 4: stream(a), 6: '<< /Type /Annot /Subtype /FileAttachment /FS 3 0 R >>', 7: '<< /Type /Annot /Subtype /Link >>' };
+    pages[2] = `<< /Type /Pages /Kids [${Array.from({ length: n }, (_, p) => `${10 + p} 0 R`).join(' ')}] /Count ${n} >>`;
+    for (let p = 0; p < n; p++) pages[10 + p] = `<< /Type /Page /Parent 2 0 R /Annots [${p === n - 1 ? 6 : 7} 0 R] >>`;
+    expect(drawingInPdf(pdfBuilder().section(pages, 1).bytes())).toBe(a);
+  }, 30_000);
+
+  it('is quick, and keeps nothing much, for a file of millions of objects with no cross-reference data', () => {
+    const parts: string[] = ['%PDF-1.7\n'];
+    for (let k = 0; k < 3_000_000; k++) parts.push(`${k} 0 obj `);
+    parts.push('<< /Type /Catalog /Pages 5 0 R >>');
+    const pdf = latin1(parts.join(''));
+    const t0 = performance.now();
+    expect(drawingInPdf(pdf)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(2000);
   }, 60_000);
 
   it('falls back to looking through the bytes when the cross-reference table is damaged', () => {

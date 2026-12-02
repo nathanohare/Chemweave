@@ -1,17 +1,24 @@
-// The files a PDF lists as attached, read the way a viewer reads them (ISO 32000-1): from the last
-// cross-reference section (7.5.4, 7.5.8) back through each /Prev (7.5.6, incremental updates), to
-// the catalog (7.7.2), its /Names dictionary's EmbeddedFiles name tree (7.7.4, 7.9.6), the
-// catalog's and pages' associated files (/AF, 14.13) and the pages' file attachment annotations
-// (12.5.6.15), and each file specification's /EF stream (7.11.3, 7.11.4). An attachment removed in
-// a later incremental save is no longer listed, so it isn't read. Objects inside object streams
-// (7.5.7) are read too.
+// The attached files a PDF's current catalog lists, found the way a viewer finds them (ISO
+// 32000-1): from the last cross-reference section (7.5.4, 7.5.8) back through each /Prev (7.5.6,
+// incremental updates), to the catalog (7.7.2), its /Names dictionary's EmbeddedFiles name tree
+// (7.7.4, 7.9.6), the catalog's and pages' associated files (/AF, 14.13) and the pages' file
+// attachment annotations (12.5.6.15), and each file specification's /EF stream (7.11.3, 7.11.4).
+// An attachment removed in a later incremental save is no longer listed. Objects inside object
+// streams (7.5.7) are read too. Only where the streams are is found here: picture-drawing.ts reads
+// them.
 //
-// Everything here is bounded by the file's size: every loop over what the file holds is charged to
-// one work counter, which gives up past a few times the file's length; the cross-reference chain,
-// the trees walked and the object streams are capped; and what is unpacked has one budget for the
-// whole file. Giving up means "no catalog found": the caller then falls back to its byte scan.
+// Any doubt gives null, and the caller then looks through the file's bytes as before: a damaged
+// file (a cross-reference entry that doesn't point at its object, overlapping runs of entries), or
+// one past a cap or too costly. Every loop over what the file holds is charged to one work counter
+// with a fixed limit, so a hostile file gives up quickly; what is unpacked (cross-reference and
+// object streams) has its own small budget.
 
 import { MOST_UNPACKED, inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
+
+/** The work counter's limit: at most about a third of a second of parsing. */
+const MOST_WORK = 16 * 1024 * 1024;
+/** What one value parsed costs, besides the characters looked at. */
+const VALUE_COST = 16;
 
 interface Ref { ref: number; gen: number }
 interface Str { str: true }
@@ -34,17 +41,13 @@ type Section = TableSection | StreamSection;
 /** Where an object is: at an offset in the file, inside an object stream, or nowhere (free). */
 type Where = { at: number } | { stm: number; idx: number } | null;
 
-const MOST_SECTIONS = 1024;
+const MOST_SECTIONS = 4096;
 const MOST_TREE_NODES = 4096;
 const MOST_PAGE_NODES = 20000;
 const MOST_FILES = 1024;
 const MOST_OBJECT_STREAMS = 256;
 const MOST_DEPTH = 32;
 const MOST_TOKEN = 1024 * 1024;
-/** The attachments tried: the latest this many in the file… */
-const LATEST = 32;
-/** …and the earliest this many, so one in the original file is still tried behind many others. */
-const EARLIEST = 8;
 
 const DELIM = '()<>[]{}/%';
 const isSpace = (c: string | undefined) => c === ' ' || c === '\n' || c === '\r' || c === '\t' || c === '\f' || c === '\0';
@@ -62,22 +65,26 @@ function subOf(subs: Sub[], n: number): Sub | null {
   return s && n < s.start + s.count ? s : null;
 }
 
+/** Sort a section's runs by their first object; runs that overlap make the section doubtful (a damaged file). */
+function sortRuns(subs: Sub[]): void {
+  subs.sort((a, b) => a.start - b.start);
+  for (let k = 1; k < subs.length; k++) if (subs[k].start < subs[k - 1].start + subs[k - 1].count) throw new GiveUp();
+}
+
 class Reader {
-  /** Characters looked at and entries visited, in all: past `most`, the reading gives up. */
+  /** Characters looked at, values parsed and entries visited, in all: past MOST_WORK, the reading gives up. */
   private work = 0;
-  private readonly most: number;
+  private readonly budget: UnpackBudget = unpackBudget(MOST_UNPACKED);
   private sections: Section[] = [];
   private readonly objects = new Map<number, Val | undefined>();
   private readonly objStms = new Map<number, { text: string; offsets: Map<number, number> } | null>();
   trailer: Map<string, Val> | null = null;
 
-  constructor(readonly pdf: Uint8Array, readonly text: string, private readonly budget: UnpackBudget) {
-    this.most = 4 * text.length + 4 * 1024 * 1024;
-  }
+  constructor(readonly pdf: Uint8Array, readonly text: string) {}
 
   spend(n: number): void {
     this.work += n;
-    if (this.work > this.most) throw new GiveUp();
+    if (this.work > MOST_WORK) throw new GiveUp();
   }
 
   // ------------------------------------------------------------ the parser
@@ -108,7 +115,7 @@ class Reader {
     if (depth > MOST_DEPTH) throw new GiveUp();
     i = this.skip(t, i);
     const c = t[i];
-    this.spend(1);
+    this.spend(VALUE_COST);
     if (c === undefined) throw new GiveUp();
     if (c === '<' && t[i + 1] === '<') {
       const d = new Map<string, Val>();
@@ -200,11 +207,10 @@ class Reader {
   }
 
   /**
-   * A stream's data (its dictionary `dict`, the dictionary ending at `end`), unpacked; null when it
-   * can't be read. `parsed`: the data will be parsed (an object or cross-reference stream), so it is
-   * charged to the work counter; an attachment's is only charged to the unpack budget.
+   * A cross-reference or object stream's data (its dictionary `dict`, the dictionary ending at
+   * `end`), unpacked; null when it can't be read.
    */
-  private stream(dict: Map<string, Val>, end: number, parsed: boolean): Uint8Array | null {
+  private stream(dict: Map<string, Val>, end: number): Uint8Array | null {
     const t = this.text;
     const s = this.skip(t, end);
     if (!t.startsWith('stream', s)) return null;
@@ -230,7 +236,7 @@ class Reader {
     if (filter !== '/FlateDecode') return null;
     const out = inflateCapped(raw, { budget: this.budget });
     if (!out) return null;
-    if (parsed) this.spend(out.length);
+    this.spend(out.length);
     return isDict(parms) ? unpredict(out, parms) : out;
   }
 
@@ -256,7 +262,7 @@ class Reader {
   private where(n: number): Where {
     const t = this.text;
     // (each section's runs are searched in halves: a lookup costs the number of sections, charged)
-    this.spend(16 + 4 * this.sections.length);
+    this.spend(VALUE_COST + 8 * this.sections.length);
     for (const s of this.sections) {
       if (s.kind === 'stream') {
         const e = this.streamEntry(s, n);
@@ -267,8 +273,7 @@ class Reader {
       if (!sub) continue;
       const e = sub.base + (n - sub.start) * s.width;
       const m = /^(\d{10}) (\d{5}) ([nf])/.exec(t.slice(e, e + 18));
-      // (a damaged entry: the object's latest definition in the file instead, see locate)
-      if (!m) return { at: -1 };
+      if (!m) throw new GiveUp();
       if (m[3] === 'n') return { at: Number(m[1]) };
       // (in a hybrid file, an object the table marks free is looked for in its trailer's
       // cross-reference stream: 7.5.8.4)
@@ -282,10 +287,12 @@ class Reader {
     if (this.objects.has(n)) return this.objects.get(n);
     this.objects.set(n, undefined);
     let v: Val | undefined;
-    const w = this.locate(n);
+    const w = this.where(n);
     if (w && 'at' in w) {
-      // (the table says it is here and it isn't: a damaged table, so its latest definition in the file)
-      v = (this.objectAt(w.at, n) ?? this.scannedObject(n))?.v;
+      // (the table says it is here and it isn't: a damaged file, read through its bytes instead)
+      const got = this.objectAt(w.at, n);
+      if (!got) throw new GiveUp();
+      v = got.v;
     } else if (w) {
       const stm = this.objStm(w.stm);
       const off = stm?.offsets.get(n);
@@ -309,13 +316,14 @@ class Reader {
     if (this.objStms.has(n)) return this.objStms.get(n)!;
     if (this.objStms.size >= MOST_OBJECT_STREAMS) throw new GiveUp();
     this.objStms.set(n, null);
-    const w = this.locate(n);
+    const w = this.where(n);
     if (!w || !('at' in w)) return null;
-    const got = this.objectAt(w.at, n) ?? this.scannedObject(n);
-    if (!got || !isDict(got.v)) return null;
+    const got = this.objectAt(w.at, n);
+    if (!got) throw new GiveUp();
+    if (!isDict(got.v)) return null;
     const count = this.resolve(got.v.get('N')), first = this.resolve(got.v.get('First'));
     if (typeof count !== 'number' || typeof first !== 'number' || count < 0 || first < 0) return null;
-    const data = this.stream(got.v, got.end, true);
+    const data = this.stream(got.v, got.end);
     if (!data || first > data.length) return null;
     const text = new TextDecoder('latin1').decode(data);
     const offsets = new Map<number, number>();
@@ -337,8 +345,8 @@ class Reader {
   /** The sections from the last startxref back through each /Prev; false when there is none to read. */
   readChain(): boolean {
     const t = this.text;
-    // (the last startxref, near the end: bytes written after %%EOF are allowed for)
-    const tailAt = Math.max(0, t.length - 64 * 1024);
+    // (the last startxref, within the last megabyte: bytes written after %%EOF are allowed for)
+    const tailAt = Math.max(0, t.length - 1024 * 1024);
     const tail = t.slice(tailAt);
     const sx = tail.lastIndexOf('startxref');
     if (sx < 0) return false;
@@ -396,7 +404,7 @@ class Reader {
       if (i > t.length) return null;
     }
     this.spend(subs.length * 4);
-    subs.sort((a, b) => a.start - b.start);
+    sortRuns(subs);
     const section: TableSection = { kind: 'table', subs, width };
     this.sections.push(section);
     const got = this.value(t, i + 7);
@@ -415,7 +423,7 @@ class Reader {
     const size = d.get('Size');
     const idx = d.get('Index') ?? (typeof size === 'number' ? [0, size] : null);
     if (!Array.isArray(idx) || idx.length % 2) return null;
-    const rows = this.stream(d, got.end, true);
+    const rows = this.stream(d, got.end);
     if (!rows) return null;
     // (runs past the rows there are are cut off: an /Index can claim far more than the stream holds)
     const have = Math.floor(rows.length / width);
@@ -429,7 +437,7 @@ class Reader {
       if (n) subs.push({ start, count: n, base: row });
       row += n;
     }
-    subs.sort((a, b) => a.start - b.start);
+    sortRuns(subs);
     const section: StreamSection = { kind: 'stream', subs, rows, w: w as [number, number, number] };
     this.sections.push(section);
     return { dict: d, section };
@@ -445,8 +453,8 @@ class Reader {
 
   /** Add the stream(s) of file specification `v` (its /EF entry's /F and /UF). */
   private addSpec(v: Val | undefined): void {
-    this.spend(1);
-    if (this.files.length >= MOST_FILES) return;
+    this.spend(VALUE_COST);
+    if (this.files.length >= MOST_FILES) throw new GiveUp();
     const spec = this.resolve(v);
     const ef = isDict(spec) ? this.resolve(spec.get('EF')) : undefined;
     if (!isDict(ef)) return;
@@ -514,97 +522,12 @@ class Reader {
     return [...this.files];
   }
 
-  /** Where stream object `n` is in the file, or null (streams are never inside object streams: 7.5.7). */
+  /** Where stream object `n` starts in the file (its "n g obj"), checked; null when it is free or in an object stream (streams never are: 7.5.7). */
   fileAt(n: number): number | null {
-    const w = this.locate(n);
-    return w && 'at' in w ? w.at : null;
-  }
-
-  /** Where object `n` is: by the cross-reference data, or by the scan when there is none. */
-  private locate(n: number): Where {
-    const w = this.sections.length ? this.where(n) : { at: -1 };
-    if (!w || !('at' in w) || w.at >= 0) return w;
-    const at = this.scan().at.get(n);
-    return at === undefined ? null : { at };
-  }
-
-  /** Stream object `n`'s data (at `at`), or null when it can't be read. */
-  attachment(n: number, at: number): Uint8Array | null {
-    const got = this.objectAt(at, n) ?? this.scannedObject(n);
-    return got && isDict(got.v) ? this.stream(got.v, got.end, false) : null;
-  }
-
-  // ------------------------------------------------------------ a damaged file
-
-  /** Each object's latest definition, by one scan of the whole file (made the first time it's needed). */
-  private scanned: { at: Map<number, number>; starts: number[]; nums: number[] } | null = null;
-
-  private scan(): { at: Map<number, number>; starts: number[]; nums: number[] } {
-    if (this.scanned) return this.scanned;
-    const t = this.text;
-    this.spend(t.length);
-    const at = new Map<number, number>(), starts: number[] = [], nums: number[] = [];
-    // (each " obj" found by index, then its two numbers read backwards from it, each a few digits
-    // at most, as picture-drawing.ts objectsIn does: no pattern tried again along a run of digits)
-    for (let o = t.indexOf(' obj'); o >= 0; o = t.indexOf(' obj', o + 4)) {
-      if (isRegular(t[o + 4])) continue;
-      let i = o;
-      while (i > 0 && o - i < 5 && isDigit(t[i - 1])) i--;
-      if (i === o || isDigit(t[i - 1]) || !isSpace(t[i - 1])) continue;
-      let j = i - 1;
-      while (j > 0 && isSpace(t[j - 1]) && i - j < 4) j--;
-      const end = j;
-      while (j > 0 && end - j < 10 && isDigit(t[j - 1])) j--;
-      if (j === end || isDigit(t[j - 1]) || (j > 0 && !isSpace(t[j - 1]))) continue;
-      const n = Number(t.slice(j, end));
-      at.set(n, j);
-      starts.push(j);
-      nums.push(n);
-      this.spend(1);
-    }
-    return (this.scanned = { at, starts, nums });
-  }
-
-  private scannedObject(n: number): { v: Val; end: number } | null {
-    const at = this.scan().at.get(n);
-    return at === undefined ? null : this.objectAt(at, n);
-  }
-
-  /**
-   * Read the file without its cross-reference data (missing or damaged): objects by their latest
-   * definitions, and the catalog from the last trailer, or else the latest object that says it is
-   * the catalog. False when there is no catalog to find.
-   */
-  reconstruct(): boolean {
-    this.sections = [];
-    this.trailer = null;
-    this.objects.clear();
-    this.objStms.clear();
-    const t = this.text;
-    const tr = t.lastIndexOf('trailer');
-    if (tr >= 0) {
-      try {
-        const got = this.value(t, tr + 7);
-        if (isDict(got.v) && got.v.has('Root')) this.trailer = got.v;
-      } catch (e) {
-        if (!(e instanceof GiveUp)) throw e;
-      }
-    }
-    if (!this.trailer) {
-      let last = -1;
-      const re = /\/Type\s{0,8}\/Catalog\b/g;
-      for (let m = re.exec(t); m; m = re.exec(t)) last = m.index;
-      if (last < 0) return false;
-      const { starts, nums, at } = this.scan();
-      let lo = 0, hi = starts.length - 1, best = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (starts[mid] <= last) { best = mid; lo = mid + 1; } else hi = mid - 1;
-      }
-      if (best < 0 || at.get(nums[best]) !== starts[best]) return false;
-      this.trailer = new Map<string, Val>([['Root', { ref: nums[best], gen: 0 }]]);
-    }
-    return true;
+    const w = this.where(n);
+    if (!w || !('at' in w)) return null;
+    if (!/^(\d{1,10})\s+(\d{1,5})\s+obj\b/.test(this.text.slice(w.at, w.at + 40)) || Number(/^\d+/.exec(this.text.slice(w.at, w.at + 12))?.[0]) !== n) throw new GiveUp();
+    return w.at;
   }
 }
 
@@ -643,57 +566,31 @@ function unpredict(data: Uint8Array, parms: Map<string, Val>): Uint8Array {
 }
 
 /**
- * Go through the files the PDF's current catalog lists as attached, latest in the file first
- * (the latest LATEST and the earliest EARLIEST of them), handing each one's data to `take` until it
- * returns true. Returns the data handed over, or null when the file has no cross-reference chain or
- * catalog that can be read (a damaged file, or one too costly to read this way), so the caller can
- * look through the bytes instead. `text` is the file as Latin-1 (one character for each byte).
+ * Where the stream of each file the PDF's current catalog lists as attached starts in the file (at
+ * its "n g obj"), in no order; null when the file has no cross-reference chain and catalog that can
+ * be read without doubt (a damaged file, or one past a cap or too costly to read this way), so the
+ * caller can look through the bytes instead. `text` is the file as Latin-1 (one character for each
+ * byte). An encrypted file lists nothing that can be read.
  */
-export function pdfAttachments(pdf: Uint8Array, text: string, take: (data: Uint8Array) => boolean = () => false, budget: UnpackBudget = unpackBudget(2 * MOST_UNPACKED)): Uint8Array[] | null {
-  const out: Uint8Array[] = [];
-  let catalogFound = false;
+export function pdfAttachments(pdf: Uint8Array, text: string): number[] | null {
   try {
-    const r = new Reader(pdf, text, budget);
-    let chain = false;
-    try {
-      chain = r.readChain();
-    } catch (e) {
-      if (!(e instanceof GiveUp)) throw e;
-    }
-    // (no cross-reference data that can be read: the objects by their latest definitions instead)
-    if (!chain && !r.reconstruct()) return null;
+    const r = new Reader(pdf, text);
+    if (!r.readChain()) return null;
     const trailer = r.trailer;
     if (!trailer) return null;
-    // (an encrypted file's streams can't be read)
     if (trailer.has('Encrypt')) return [];
     const root = r.root();
     if (!root) return null;
-    // (from here on the catalog decides: a file found damaged further on gives what was read, and
-    // no attachment the catalog doesn't list)
-    catalogFound = true;
-    const tried = new Set<number>();
-    // the name tree and the catalog's own first; the pages' only when none of those is wanted
-    for (const list of [() => r.listedFiles(root), () => r.pageFiles(root)]) {
-      const found: { n: number; at: number }[] = [];
-      for (const n of list()) {
-        if (tried.has(n)) continue;
-        tried.add(n);
-        const at = r.fileAt(n);
-        if (at !== null) found.push({ n, at });
-      }
-      found.sort((a, b) => b.at - a.at);
-      const pick = found.length <= LATEST + EARLIEST ? found : [...found.slice(0, LATEST), ...found.slice(-EARLIEST)];
-      for (const { n, at } of pick) {
-        const data = r.attachment(n, at);
-        if (!data) continue;
-        out.push(data);
-        if (take(data)) return out;
-      }
+    r.listedFiles(root);
+    const files = r.pageFiles(root);
+    const out: number[] = [];
+    for (const n of files) {
+      const at = r.fileAt(n);
+      if (at !== null) out.push(at);
     }
     return out;
   } catch {
-    // (GiveUp, or anything else a damaged or hostile file brings about: the byte scan when no
-    // catalog was found)
-    return catalogFound ? out : null;
+    // (GiveUp, or anything else a damaged or hostile file brings about)
+    return null;
   }
 }
