@@ -157,6 +157,9 @@ describe('a pasted compound whose label a different compound already has', () =>
     expect(await pastedLabelClashes(here, labelled('1', 8), plainMeasure(here), plainMeasure(here), analyze)).toEqual(['1']);
     expect(await pastedLabelClashes(here, labelled('1'), plainMeasure(here), plainMeasure(here), analyze)).toEqual([]);
     expect(await pastedLabelClashes(here, labelled('2', 8), plainMeasure(here), plainMeasure(here), analyze)).toEqual([]);
+    // (a short caption with no compound number is no label to warn about)
+    const me = labelled('Me');
+    expect(await pastedLabelClashes(me, labelled('Me', 8), plainMeasure(me), plainMeasure(me), analyze)).toEqual([]);
   });
 
   it('tells R1 from R2 across the two drawings, and R1 from R1 not', async () => {

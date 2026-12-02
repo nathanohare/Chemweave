@@ -4026,7 +4026,6 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
 /** How Number Compounds counted last time (offered again). */
 const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: true, align: true };
 
-/** Each structure's key for "the same structure, the same ID" (compound-numbers.ts, structureKeys), by atom. */
 /**
  * Whether a paste of `src` goes ahead as far as compound labels go: a label a different compound in
  * this drawing already has is said (askLabelClash), and the person can cancel. Without the chemistry
@@ -4041,6 +4040,7 @@ async function labelsAllowPaste(src: Doc, what = 'pasted'): Promise<boolean> {
   return askLabelClash(clashes, what);
 }
 
+/** Each structure's key for "the same structure, the same ID" (compound-numbers.ts, structureKeys), by atom. */
 async function structureKeys(only?: Iterable<number>): Promise<Map<number, string>> {
   if (!chem.ready) return new Map();
   // (only the structures asked about: the others are not written out and sent to the engine)

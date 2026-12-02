@@ -230,7 +230,8 @@ function labelledStructures(doc: Doc, m: Measure): Map<string, number[][]> {
     for (const c of caps) {
       const cap = c.caption === undefined ? undefined : doc.captions.get(c.caption);
       const text = cap && !cap.ignoreWarnings ? plainText(cap.runs).trim() : '';
-      if (text && it.atoms.length) out.set(text, [...(out.get(text) ?? []), it.atoms]);
+      // (only labels with a compound number, 2, 2a or (±)-2: a short caption such as "Me" or "rt" is no label to warn about)
+      if (text && labelNumber(text) !== null && it.atoms.length) out.set(text, [...(out.get(text) ?? []), it.atoms]);
     }
   }
   return out;

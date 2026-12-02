@@ -40,7 +40,7 @@ export async function askLabelClash(texts: string[], what = 'pasted'): Promise<b
   const one = texts.length === 1;
   const pick = await askChoice<'paste' | 'cancel'>(
     'Compound Label Already Used',
-    `A different compound in this drawing is already labeled ${listed(texts.map((t) => `“${t}”`))}. ${what === 'pasted' ? 'Paste' : 'Insert'} anyway?`,
+    `${one ? 'A different compound in this drawing is already labeled' : 'Different compounds in this drawing already have the labels'} ${listed(texts.map((t) => `“${t}”`))}. ${what === 'pasted' ? 'Paste' : 'Insert'} anyway?`,
     [{ value: 'paste', label: what === 'pasted' ? 'Paste Anyway' : 'Insert Anyway', primary: true }, { value: 'cancel', label: 'Cancel' }],
     'cancel',
     `The same compound may share a label; different compounds shouldn’t. ${one ? 'The label' : 'Each label'} can be changed afterward by double-clicking it, or the structures numbered again with Number Compounds.`,
