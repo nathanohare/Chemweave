@@ -2700,7 +2700,8 @@ function newmanWork(frontId: number, backId: number) {
       const opts = { starts: 120, window: 6, rmsd: 0.3 };
       p = method === 'mmff'
         ? model3d.search(ex.molblock, opts, (done, total) => progress(`Searching conformers… ${done} of ${total}`)).then(checked).then((m) => withBondRotamers(m, ex.molblock, fi, bi, progress))
-        : modelFor('mmff', progress).then((m) => {
+        // (a failure of the MMFF94s+ search it starts from is marked so: searching with MMFF94s+ instead would only fail again)
+        : modelFor('mmff', progress).catch((e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); }).then((m) => {
           const t = conformerTools(ex.molblock);
           if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
           return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), () => ended)
@@ -7968,8 +7969,23 @@ const KB_IMPORTED_KEY = 'kb/imported-tables.json';
 const knowledgeBaseHost = {
   flash,
   canonical: async (smiles) => (chem.ready ? chem.canonical(smiles).catch(() => null) : null),
-  readImported: () => getText(keepStore(), KB_IMPORTED_KEY).catch(() => null),
+  // (rejects when tables are kept but couldn't be read: the window then never writes over them)
+  readImported: async () => {
+    const store = keepStore();
+    const text = await getText(store, KB_IMPORTED_KEY);
+    if (text !== null) return text;
+    // (the desktop store gives null both when nothing is kept and when a read failed)
+    const there = (await store.list('kb')).some((e) => !e.folder && e.name === 'imported-tables.json');
+    if (there) throw new Error('The imported tables could not be read.');
+    return null;
+  },
   writeImported: (json) => putText(keepStore(), KB_IMPORTED_KEY, json),
+  // (a damaged file is kept beside it, dated, and never deleted)
+  keepDamaged: async (text) => {
+    const key = `kb/imported-tables.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    await putText(keepStore(), key, text);
+    return key;
+  },
   pickTable: async () => {
     const f = await openBytesDialog('Tables (CSV or tab-separated)', [CSV], ['tsv', 'txt']).catch(async (e) => { await showError(String(e)); return null; });
     return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null;
