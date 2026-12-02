@@ -927,7 +927,7 @@ class CdxmlWriter {
     // (a label given another font, size or bold here is written again in it)
     const sameLook = (a.font || '') === (o.font || '') && (a.s ?? 1) === (o.s ?? 1) && (a.face ?? -1) === (o.face ?? -1);
     const t = this.child(n, 't');
-    // the label's colour, and the characters raised, lowered or styled by hand, change the runs they sit in:
+    // the label's color, and the characters raised, lowered or styled by hand, change the runs they sit in:
     // the file's own runs are changed where they are (their fonts, sizes, colours and the text's id stay)
     // and the label is written afresh only when that can't be done (the maintainer, issue 213)
     const markChange = a.label !== null && (marksKey(a.labelMarks, a.label) !== marksKey(o.labelMarks, o.label) || !!a.supDigits !== !!o.supDigits);

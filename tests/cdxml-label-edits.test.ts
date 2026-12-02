@@ -314,7 +314,7 @@ describe('a label changed in place keeps what the file wrote (issue 213, review 
   const withFonts = (x: string) => x.replace('<font id="3" charset="iso-8859-1" name="Arial"/>', '<font id="3" charset="iso-8859-1" name="Arial"/><font id="4" charset="iso-8859-1" name="Times New Roman"/>');
   const fixture = (runs: string, extra = '') => withFonts(ethanol('LabelJustification="Left" LabelAlignment="Left"', runs).replace('Element="8" NumHydrogens="1"', `Element="8" NumHydrogens="0"${extra}`));
 
-  it('keeps each run\'s font, size and colour, the text\'s id, and adds no NeedsClean', () => {
+  it('keeps each run\'s font, size and color, the text\'s id, and adds no NeedsClean', () => {
     const d = open(fixture(MULTI));
     d.bulk(() => d.updateAtom(label(d).id, { labelMarks: '.^.' }));
     const x = xmlOf(save(d));
@@ -369,7 +369,7 @@ describe('a label changed in place keeps what the file wrote (issue 213, review 
       expect(() => open(viaCdx(xml))).not.toThrow();
     }
   });
-  it('a recoloured label has its colour in the runs too', () => {
+  it('a recolored label has its color in the runs too', () => {
     const d = open(fixture(MULTI));
     d.bulk(() => d.updateAtom(label(d).id, { color: '#cc0000' }));
     const x = xmlOf(save(d));
