@@ -1488,7 +1488,22 @@ export class Sheet {
       const rest: Range = { r1: at.row + held, c1: at.col, r2: Math.min(target.r2, MAX_ROWS - 1), c2: Math.min(target.c2, MAX_COLS - 1) };
       if (rest.r1 <= rest.r2) for (const k of this.keysIn(rest)) one(rowOf(k) - at.row, colOf(k) - at.col);
     }
-    if (what !== 'values') this.layBlocks(block.blocks, at, target);
+    if (what !== 'values' && block.blocks?.length) {
+      this.layBlocks(block.blocks, at, target);
+      // (a copied cell with its own formatting, the plain look included, keeps it over a block laid
+      // on it: copied sparsely, the blocks cover the cells read too)
+      for (let i = 0; i < held; i++) {
+        const line = block.cells[i];
+        if (!line) continue;
+        for (let j = 0; j < Math.min(block.cols, line.length); j++) {
+          const st = line[j]?.style;
+          const row = at.row + i, col = at.col + j;
+          if (st === undefined || row > MAX_ROWS - 1 || col > MAX_COLS - 1) continue;
+          const now = this.cell(row, col);
+          if (now?.style === undefined) this.setCell(row, col, { ...now, style: st });
+        }
+      }
+    }
     return target;
   }
 
@@ -1596,7 +1611,8 @@ export class Sheet {
           if (e.cell) line[col - r.c1] = e.cell;
           if (e.seen !== undefined) seen[col - r.c1] = e.seen;
           const n = this.notes.size ? this.noteAt(row, col) : undefined;
-          if (n) noteLine[col - r.c1] = n;
+          // (a note on an empty cell: the line reaches it, so pasting visits it)
+          if (n) { noteLine[col - r.c1] = n; if (line.length <= col - r.c1) line.length = col - r.c1 + 1; }
         }
         cells.push(line);
         shown.push(seen);

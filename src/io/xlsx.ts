@@ -45,9 +45,10 @@ import { chartXml, chartAnchorXml, readChartXml, CT_CHART, REL_CHART, C_NS, CX_N
 import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, type ErrorBars } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { Dashboard, seenTileId } from '../sheet/dashboard';
-import { condFormatsXml, dxfXml, tableXml, readDxfs, readCondFormats, readTable, sameRules, queryHolds } from './xlsx-format';
+import { condFormatsXml, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
-import { seenCondFormatId } from '../sheet/conditional';
+import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
+import { seenValidationId, newValidationId } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
@@ -294,7 +295,8 @@ function errorsKey(e: ErrorBars | undefined): string {
   if (!e) return '';
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
   const minus = e.kind === 'cells' && e.minus && norm(e.minus) !== norm(e.plus) ? norm(e.minus) : '';
-  return JSON.stringify([e.kind, e.kind === 'cells' ? null : +(e.value ?? 0).toPrecision(12), e.kind === 'cells' ? norm(e.plus) : '', minus, e.dir ?? '']);
+  // (no amount: what the writer gives Excel, 5 % or one standard deviation, errBarsXml)
+  return JSON.stringify([e.kind, e.kind === 'cells' ? null : +(e.value ?? (e.kind === 'percent' ? 5 : 1)).toPrecision(12), e.kind === 'cells' ? norm(e.plus) : '', minus, e.dir ?? '']);
 }
 
 /**
@@ -303,24 +305,48 @@ function errorsKey(e: ErrorBars | undefined): string {
  */
 function withExcelEdits(mine: Chart, excel: Chart): Chart {
   const out: Chart = { ...mine };
-  const title = (c: Chart) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
-  if (!mine.autoTitle && !excel.autoTitle && title(mine) !== title(excel)) {
-    out.title = excel.title;
+  const text = (c: Chart) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
+  // (the title as Excel was given it, xlsx-chart.ts: its text, else Excel's automatic one, else none;
+  // and as Excel's file says it now)
+  const title = (c: Chart) => (text(c) ? `text:${text(c)}` : c.autoTitle ? 'auto' : 'none');
+  if (title(mine) !== title(excel)) {
+    if (excel.title !== undefined) out.title = excel.title; else delete out.title;
     if (excel.titleRuns) out.titleRuns = excel.titleRuns; else delete out.titleRuns;
+    if (excel.autoTitle) out.autoTitle = excel.autoTitle; else delete out.autoTitle;
   }
+  // (error bars go to Excel only on the charts and series it draws them for, errBarsXml: the
+  // others keep ours)
+  const writesErrors = !isChartEx(mine.kind) && mine.kind !== 'pie' && mine.kind !== 'radar';
   out.series = mine.series.map((sr, i) => {
     const theirs = excel.series[i];
-    if (!theirs || errorsKey(sr.errors) === errorsKey(theirs.errors)) return sr;
+    if (!writesErrors || sr.sticks || !theirs || errorsKey(sr.errors) === errorsKey(theirs.errors)) return sr;
     const { errors: _was, ...rest } = sr;
     return theirs.errors ? { ...rest, errors: theirs.errors } : rest;
   });
   return out;
 }
 
-/** A range moved where Excel moved its rows and columns (null when a corner was taken out). */
+/**
+ * A range moved where Excel moved its rows and columns: whole columns stay whole columns (and
+ * whole rows whole rows), and an end taken out (or pushed past the sheet's end) comes in to the
+ * nearest row or column left, as Excel shrinks a range; null when none of it is left.
+ */
 function movedRange(r: Range, m: Mover): Range | null {
-  const r1 = m.row(r.r1), c1 = m.col(r.c1), r2 = m.row(r.r2), c2 = m.col(r.c2);
-  return r1 === null || c1 === null || r2 === null || c2 === null ? null : { r1, c1, r2, c2 };
+  /** The first place from `from` towards `to` that is still there, where it is now (a long way: none). */
+  const nearest = (map: (i: number) => number | null, from: number, to: number): number | null => {
+    const step = from <= to ? 1 : -1;
+    for (let i = from, n = 0; n <= 10_000; i += step, n++) {
+      const got = map(i);
+      if (got !== null) return got;
+      if (i === to) break;
+    }
+    return null;
+  };
+  const allRows = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, allCols = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
+  const row = (i: number) => m.row(i), col = (i: number) => m.col(i);
+  const r1 = allRows ? 0 : nearest(row, r.r1, r.r2), r2 = allRows ? MAX_ROWS - 1 : nearest(row, r.r2, r.r1);
+  const c1 = allCols ? 0 : nearest(col, r.c1, r.c2), c2 = allCols ? MAX_COLS - 1 : nearest(col, r.c2, r.c1);
+  return r1 === null || c1 === null || r2 === null || c2 === null || r2 < r1 || c2 < c1 ? null : { r1, c1, r2, c2 };
 }
 
 /** A formula written for a range's top-left cell, moved with the range (null when a cell it points at was taken out). */
@@ -2210,11 +2236,19 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       let rules = cf.rules;
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
       const cfOut = new Set(ms?.cfLeftOut ?? []);
-      const backCf = (x: CondFormat): CondFormat | null => (cfOut.has(x.id) ? movedCondFormat(x, s.name, mover) : x);
-      if (ms?.condFormats && sameRules(rules, ms.condFormats.filter((x) => !cfOut.has(x.id)))) {
-        rules = ms.condFormats.map(backCf).filter((x): x is CondFormat => !!x).map((x) => { seenCondFormatId(x.id); return x; });
-      } else if (ms?.condFormats && cfOut.size) {
-        rules = [...rules, ...ms.condFormats.filter((x) => cfOut.has(x.id)).map(backCf).filter((x): x is CondFormat => !!x).map((x) => { seenCondFormatId(x.id); return x; })];
+      if (ms?.condFormats) {
+        // each of Excel's rules: ours where it says the same once written (ours can say more), so a
+        // rule changed there is Excel's and the others stay ours
+        const kept = ms.condFormats.filter((x) => !cfOut.has(x.id));
+        const each = ruleMatches(rules, kept);
+        if (each) rules = rules.map((x, i) => (each[i] ? kept[i] : x));
+        // the rules left out of Excel's copy for their chemistry, back in their places
+        ms.condFormats.forEach((x, i) => {
+          if (!cfOut.has(x.id)) return;
+          const back = movedCondFormat(x, s.name, mover);
+          if (back) rules.splice(Math.min(i, rules.length), 0, back);
+        });
+        for (const x of rules) seenCondFormatId(x.id);
       }
       if (rules.length) s.setCondFormats(rules);
       if (cf.skipped) notKept.add('some conditional formatting rules');
@@ -2490,6 +2524,16 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   // a filter goes back as it was: the rows it hid are hidden already
   if (filters.length) book.build(() => { for (const { s, f } of filters) s.restoreFilter(f); });
   for (const t of foreignTables) t.id = newTableId();
+  // conditional formatting and validation rules from Excel's copy were given ids as read, which
+  // the rules kept from our copy may have too: each id once in the workbook
+  {
+    const cfIds = new Set<number>(), dvIds = new Set<number>();
+    for (const sh of book.sheets) {
+      for (const x of sh.condFormats) { if (cfIds.has(x.id)) x.id = newCondFormatId(); cfIds.add(x.id); }
+      for (const v of sh.validations) seenValidationId(v.id);
+    }
+    for (const sh of book.sheets) for (const v of sh.validations) { if (dvIds.has(v.id)) v.id = newValidationId(); dvIds.add(v.id); }
+  }
   for (const p of foreignPivots) p.id = newPivotId();
   for (const t of foreignDataTables) t.id = newDataTableId();
   for (const c of foreignCharts) c.id = newChartId();

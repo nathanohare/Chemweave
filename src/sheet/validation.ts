@@ -56,6 +56,11 @@ export function seenValidationId(id: number): void {
   if (id >= nextId) nextId = id + 1;
 }
 
+/** A new id for a rule (one read from a file whose id another rule has). */
+export function newValidationId(): number {
+  return nextId++;
+}
+
 /** The rule on a cell (the first, if rules overlap, as Excel keeps only one per cell). */
 export function validationAt(list: Validation[], row: number, col: number): Validation | undefined {
   return list.find((v) => v.ranges.some((r) => inRange(r, row, col)));

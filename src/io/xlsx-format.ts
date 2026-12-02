@@ -9,6 +9,7 @@ import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../
 import { newCondFormat } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
 import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
+import { tokenize } from '../sheet/formula';
 
 // ---------------------------------------------------------------- writing
 
@@ -318,10 +319,22 @@ export function readTable(doc: Document, id: number, query?: string | null, dxfs
   return { table, autoFilter: kid(t, 'autoFilter') };
 }
 
+/**
+ * A formula as Excel may save it again unchanged: spaces gone, names, functions and references in
+ * capitals, and the prefixes Excel adds to newer functions (_xlfn.) left off; text in quotes as is.
+ */
+function sameFormula(f: string): string {
+  try {
+    return tokenize(f.trim().replace(/^=/, '')).map((t) => (t.t === 'ws' ? '' : t.t === 'str' ? t.s : t.s.toUpperCase().replace(/^_XLFN\.(_XLWS\.)?/, ''))).join('');
+  } catch {
+    return f.toUpperCase();
+  }
+}
+
 /** A rule as Excel's file says it: its cells, its test and its limits, and its look as a dxf. */
 function ruleKey(cf: CondFormat): string {
   const { look, ...rest } = cf.rule as CfRule & { look?: CfLook };
-  return JSON.stringify([cf.ranges.map(rangeName).join(' '), !!cf.stop, rest, look ? dxfXml(look) : '']);
+  return JSON.stringify([cf.ranges.map(rangeName).join(' '), !!cf.stop, rest, look ? dxfXml(look) : ''], (k, v) => (typeof v === 'string' && (k === 'formula' || v.startsWith('=')) ? sameFormula(v) : v));
 }
 
 /** Rules as reading them back from what they are written as gives them (what Excel's file says of them). */
@@ -339,7 +352,17 @@ function asWritten(rules: CondFormat[]): CondFormat[] {
  * changed in Excel (a threshold, a color) is Excel's.
  */
 export function sameRules(excel: CondFormat[], ours: CondFormat[]): boolean {
-  if (excel.length !== ours.length) return false;
+  return ruleMatches(excel, ours)?.every(Boolean) ?? false;
+}
+
+/**
+ * Which of Excel's rules (`excel`, as read) say what ours (`ours`, in the same order) say once
+ * written, rule by rule; null when they are not the same rules (a rule added, taken out or moved
+ * in Excel), when none of ours can be paired with Excel's.
+ */
+export function ruleMatches(excel: CondFormat[], ours: CondFormat[]): boolean[] | null {
+  if (excel.length !== ours.length || !ours.length) return null;
   const written = asWritten(ours);
-  return written.length === excel.length && written.every((x, i) => ruleKey(x) === ruleKey(excel[i]));
+  if (written.length !== excel.length) return null;
+  return written.map((x, i) => ruleKey(x) === ruleKey(excel[i]));
 }

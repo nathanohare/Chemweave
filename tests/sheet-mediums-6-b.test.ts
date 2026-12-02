@@ -168,3 +168,118 @@ describe('Paste Special and Copy over huge ranges (coordinators #571)', () => {
     expect(t.styleAt(15, 25)?.fill).toBeUndefined();
   });
 });
+
+// ---------------------------------------------------------------- from the Claude reviews of the fixes above
+
+describe('the fixes above, as the reviews of them tried them', () => {
+  const grid = (f: Files) => /<definedName name="_ChemIllustrator_Grid"[^>]*>([^<]*)</.exec(text(f, 'xl/workbook.xml'))?.[1] ?? '';
+  /** Excel: a row put in above the grid's rows (each of its rows one down). */
+  const rowPutIn = (g: string) => g.replace(/\$(\d+):\$(\d+)/g, (_x, p: string, q: string) => '$' + (Number(p) + 1) + ':$' + (Number(q) + 1));
+
+  it('a chemistry rule on a sheet with nothing else of ours moves with a row put in above it in Excel, a whole-column one stays whole', async () => {
+    const wb = squares();
+    wb.edit('r', () => {
+      wb.sheet.setCondFormats([newCondFormat([{ r1: 1, c1: 0, r2: 4, c2: 0 }], { kind: 'formula', formula: '=MW("CCO")>A2', look: { bold: true } })]);
+      wb.sheet.setValidations([newValidation([{ r1: 0, c1: 2, r2: MAX_ROWS - 1, c2: 2 }], { kind: 'decimal', op: 'lessThan', value1: '=MW("CCO")' })]);
+    });
+    const f = await saved(wb);
+    expect(grid(f)).toContain('$2:$2');
+    const was = grid(f);
+    edit(f, 'xl/workbook.xml', (t) => t.replace(was, rowPutIn(was)));
+    const s = (await reopen(f)).book.sheets[0];
+    expect(s.condFormats[0].ranges[0]).toEqual({ r1: 2, c1: 0, r2: 5, c2: 0 });
+    expect(s.condFormats[0].rule).toMatchObject({ formula: '=MW("CCO")>A3' });
+    expect(s.validations[0].ranges[0]).toEqual({ r1: 0, c1: 2, r2: MAX_ROWS - 1, c2: 2 });
+  });
+
+  it('a chemistry rule keeps its place among the rules when Excel changed another, and every rule keeps an id of its own', async () => {
+    const wb = squares();
+    const chem = newCondFormat([{ r1: 1, c1: 0, r2: 4, c2: 0 }], { kind: 'formula', formula: '=MW("CCO")>A2', look: { bold: true } }, true);
+    const plain = newCondFormat([{ r1: 1, c1: 1, r2: 4, c2: 1 }], { kind: 'cells', op: 'gt', value: 5, look: { italic: true } });
+    wb.edit('r', () => {
+      // (ids a new session gives first: the rules Excel's copy is read into are given the same)
+      wb.sheet.setCondFormats([{ ...chem, id: 1 }, { ...plain, id: 2 }]);
+      wb.sheet.setValidations([
+        { ...newValidation([{ r1: 1, c1: 2, r2: 4, c2: 2 }], { kind: 'decimal', op: 'lessThan', value1: '=MW("CCO")' }), id: 1 },
+        { ...newValidation([{ r1: 1, c1: 3, r2: 4, c2: 3 }], { kind: 'whole', op: 'lessThan', value1: '5' }), id: 2 },
+      ]);
+    });
+    const f = await saved(wb);
+    edit(f, SHEET, (t) => t.replace('<formula>5</formula></cfRule>', '<formula>6</formula></cfRule>'));
+    vi.resetModules();
+    const fresh = await import('../src/io/xlsx');
+    const s = (await fresh.readXlsx(zipSync(f))).book.sheets[0];
+    expect(s.condFormats.map((x) => x.rule.kind)).toEqual(['formula', 'cells']);
+    expect(s.condFormats[1].rule).toMatchObject({ value: 6 });
+    expect(new Set(s.condFormats.map((x) => x.id)).size).toBe(2);
+    expect(new Set(s.validations.map((x) => x.id)).size).toBe(2);
+  });
+
+  it('a rule Excel saved again unchanged, its formula in capitals, keeps what only our copy says', async () => {
+    const wb = squares();
+    wb.edit('cf', () => wb.sheet.setCondFormats([
+      newCondFormat([{ r1: 1, c1: 1, r2: 4, c2: 1 }], { kind: 'bar', color: '#638ec6', gradient: false }),
+      newCondFormat([{ r1: 1, c1: 0, r2: 4, c2: 0 }], { kind: 'formula', formula: '=b2>5', look: { bold: true } }),
+    ]));
+    const f = await saved(wb);
+    edit(f, SHEET, (t) => t.replace('<formula>b2&gt;5</formula>', '<formula>B2&gt;5</formula>'));
+    const s = (await reopen(f)).book.sheets[0];
+    expect(s.condFormats[0].rule).toMatchObject({ kind: 'bar', gradient: false });
+  });
+
+  it('a PivotTable with only a value field, laid out as a table, is still ours', async () => {
+    const wb = new Workbook(['Runs']);
+    const s = wb.sheet;
+    wb.edit('d', () => {
+      s.setInput(0, 0, 'Catalyst'); s.setInput(0, 1, 'Yield');
+      ['Pd', 'Cu'].forEach((c, i) => { s.setInput(i + 1, 0, c); s.setInput(i + 1, 1, String(50 + i)); });
+      s.setPivots([{ id: 52, name: 'PivotTable1', source: '=Runs!$A$1:$B$3', at: { row: 0, col: 4 }, rows: [], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [],
+        hidden: {}, layout: 'tabular', subtotals: false, grandRows: true, grandCols: true }]);
+    });
+    const p = (await reopen(await saved(wb))).book.sheets[0].pivots[0];
+    expect(p).toMatchObject({ id: 52, layout: 'tabular', subtotals: false });
+  });
+
+  it('a title typed in Excel over the automatic one is taken; a pie chart\'s error bars, which Excel is not given, are kept', async () => {
+    const wb = squares();
+    wb.edit('c', () => {
+      const line = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 4, c2: 1 }, 'scatter');
+      line.autoTitle = 'title';
+      const pie = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 4, c2: 1 }, 'pie');
+      pie.series[0].errors = { kind: 'percent' };
+      wb.sheet.setCharts([line, pie]);
+    });
+    const f = await saved(wb);
+    edit(f, 'xl/charts/chart1.xml', (t) => t.replace('<c:title><c:overlay val="0"/></c:title>', '<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Squares</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>'));
+    const [line, pie] = (await reopen(f)).book.sheets[0].charts;
+    expect(line.title).toBe('Squares');
+    expect(line.autoTitle).toBeUndefined();
+    expect(pie.series[0].errors).toEqual({ kind: 'percent' });
+  });
+
+  it('Paste Special ▸ Add gives the same over a large block as over a small one', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => s.setInput(0, 0, '5'));
+    const small = s.copy({ r1: 0, c1: 0, r2: 1, c2: 0 });
+    wb.build(() => pasteSpecial(s, { row: 10, col: 0 }, small, { what: 'all', op: 'add' }));
+    const big = s.copy({ r1: 0, c1: 0, r2: 50_000, c2: 0 });
+    wb.build(() => pasteSpecial(s, { row: 0, col: 2 }, big, { what: 'all', op: 'add' }));
+    expect(s.cell(11, 0)?.input ?? null).toBe(s.cell(1, 2)?.input ?? null);
+  });
+
+  it('Copy of the whole sheet with a far cell keeps a note on an empty cell, and a cell cleared of a block\'s formatting stays plain', () => {
+    const wb = new Workbook(['Sheet1', 'Sheet2']);
+    const s = wb.sheets[0];
+    wb.build(() => { s.setInput(0, 0, 'a'); s.setInput(2999, 2999, 'far'); s.setNote(5, 5, { text: 'check' } as never); });
+    s.setRangeStyle({ r1: 10, c1: 10, r2: 20, c2: 20 }, { fill: '#ffff00' });
+    wb.build(() => s.setCell(13, 13, { style: {} }));
+    expect(s.styleAt(13, 13)?.fill).toBeUndefined();
+    const block = s.copy({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 });
+    const t = wb.sheets[1];
+    wb.build(() => t.paste({ row: 0, col: 0 }, block));
+    expect(t.noteAt(5, 5)).toBeTruthy();
+    expect(t.styleAt(13, 13)?.fill).toBeUndefined();
+    expect(t.styleAt(12, 12)?.fill).toBe('#ffff00');
+  });
+});

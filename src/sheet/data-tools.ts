@@ -560,14 +560,19 @@ function combine(a: Value, b: Value, op: Exclude<PasteOp, 'none'>): Value | null
  * something for and those of the target that hold something, since an empty place given an empty
  * one stays as it is.
  */
-function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined, target: Range, rows: number, cols: number): Generator<[number, number]> {
-  if (rows * cols <= 50_000) {
+function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined, target: Range, rows: number, cols: number, every: boolean): Generator<[number, number]> {
+  // (`every`: an operation, which turns an empty place given an empty one into a result, 0 for Add:
+  // every place up to two million, the same result as a small block; past that, a block of whole
+  // rows say, only the places that hold something, rather than billions of cells)
+  if (rows * cols <= 50_000 || (every && rows * cols <= 2_000_000)) {
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) yield [i, j];
     return;
   }
   const seen = new Set<number>();
   const put = (i: number, j: number) => { if (i < rows && j < cols) seen.add(i * cols + j); };
-  block.cells.forEach((line, si) => line?.forEach((cell, sj) => { if (cell || block.shown?.[si]?.[sj] !== undefined || block.notes?.[si]?.[sj]) put(transpose ? sj : si, transpose ? si : sj); }));
+  block.cells.forEach((line, si) => line?.forEach((cell, sj) => { if (cell) put(transpose ? sj : si, transpose ? si : sj); }));
+  // (a value shown with no cell of its own, a spilled one: forEach skips the holes of a line)
+  block.shown?.forEach((line, si) => line?.forEach((v, sj) => { if (v != null) put(transpose ? sj : si, transpose ? si : sj); }));
   block.notes?.forEach((line, si) => line?.forEach((n, sj) => { if (n) put(transpose ? sj : si, transpose ? si : sj); }));
   for (const k of s.keysIn(target)) put(rowOf(k) - target.r1, colOf(k) - target.c1);
   for (const x of [...seen].sort((a, b) => a - b)) yield [Math.floor(x / cols), x % cols];
@@ -609,7 +614,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
     }
     return target;
   }
-  for (const [i, j] of pastePlaces(s, block, o.transpose, target, rows, cols)) {
+  for (const [i, j] of pastePlaces(s, block, o.transpose, target, rows, cols, !!op)) {
     {
       const si = o.transpose ? j : i, sj = o.transpose ? i : j;
       const from = block.cells[si]?.[sj];
