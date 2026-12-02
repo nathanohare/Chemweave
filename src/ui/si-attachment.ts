@@ -80,6 +80,9 @@ export class SiAttachmentPage {
   private disposed = false;
   private reader: PdfPageReader | null = null;
   private observer: IntersectionObserver | null = null;
+  /** Each heading and caption box's save of what it holds. */
+  private flushers: (() => void)[] = [];
+  private saving: Promise<void> = Promise.resolve();
 
   constructor(private host: SiAttachmentHost) {
     void this.draw();
@@ -135,10 +138,18 @@ export class SiAttachmentPage {
     this.host.redraw();
   }
 
-  private async save(key: 'heading' | 'caption', value: string): Promise<void> {
-    if (this.host.project.readOnly) return;
+  /** Save the heading or caption (when it changed); its saves one after another. */
+  private save(key: 'heading' | 'caption', value: string): Promise<void> {
+    if (this.host.project.readOnly || this.disposed || str(this.s.data[key]) === value) return this.saving;
     this.s.data[key] = value;
-    try { await this.host.project.saveSection(this.s); } catch (e) { this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000); }
+    this.saving = this.saving.then(() => this.host.project.saveSection(this.s)).catch((e) => { this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000); });
+    return this.saving;
+  }
+
+  /** Save the heading and caption still being typed (Save, Undo, another page chosen); done when their saves are written. */
+  commit(): Promise<void> {
+    for (const f of this.flushers) f();
+    return this.saving;
   }
 
   /** The page is gone: its pictures are let go, and a PDF's pages still to be drawn are not. */
@@ -218,6 +229,7 @@ export class SiAttachmentPage {
       input.placeholder = placeholder;
       input.readOnly = p.readOnly;
       input.addEventListener('change', () => void this.save(key, input.value));
+      this.flushers.push(() => void this.save(key, input.value));
       lab.append(el('span', 'si-attach-name', label), input);
       rows.append(lab);
     };

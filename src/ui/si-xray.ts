@@ -134,18 +134,18 @@ export class SiXrayPage {
     const typedValues = dict(this.data.table_values);
     const cifRows = crystalTable(block!, true);
     const ccdcRow = cifRows.find(([k]) => k === 'ccdc');
-    const ccdc = (str(typedValues.ccdc).trim() || ccdcRow?.[2]) ?? '';
-    const autoText = xrayAutoCaption(got.spec.view, ref, ccdc);
+    // (the CCDC number as it is now: one typed over the CIF's in the table below shows at once)
+    const autoText = (): string => xrayAutoCaption(got.spec.view, ref, (str(dict(this.data.table_values).ccdc).trim() || ccdcRow?.[2]) ?? '');
     const showCaption = (): void => {
       const typed = str(this.data.caption).trim();
       auto.checked = !typed;
       capBox.replaceChildren();
-      if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText))); return; }
+      if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText()))); return; }
       const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
       this.boxes.push(box);
       capBox.append(box.el);
     };
-    auto.addEventListener('change', () => void this.save({ caption: auto.checked ? '' : autoText }).then(showCaption));
+    auto.addEventListener('change', () => void this.save({ caption: auto.checked ? '' : autoText() }).then(showCaption));
     showCaption();
 
     // the crystal data table
@@ -233,6 +233,8 @@ export class SiXrayPage {
         if (v && v !== cifValue && v !== marksPlain(cifValue)) typed[key] = v; else delete typed[key];
         value.classList.toggle('si-typed', key in typed);
         void this.save({ table_values: typed });
+        // (the automatic figure caption names the CCDC number)
+        if (key === 'ccdc' && !str(this.data.caption).trim()) showCaption();
       });
       r.append(tick, name, value);
       grid.append(r);
