@@ -222,7 +222,7 @@ describe('#298 ODT reading and writing', () => {
   it('says so when it leaves out a picture of a kind OpenDocument text cannot hold', async () => {
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal);
-    const t: DocText = { ...d, runs: [{ ...n, text: 'A ' }, objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'picture', src: 'data:image/webp;base64,AAAA', w: 20, h: 20 } } };
+    const t: DocText = { ...d, runs: [{ ...n, text: 'A ' }, objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'picture', src: 'data:image/tiff;base64,AAAA', w: 20, h: 20 } } };
     const notes: string[] = [];
     await writeOdt(t, { warn: (m) => notes.push(m) });
     expect(notes.join(' ')).toMatch(/could not be read/);

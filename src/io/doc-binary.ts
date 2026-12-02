@@ -11,6 +11,7 @@ import type { DocObject, DocText } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf } from './min-max';
+import { ListCounter } from '../text/paragraphs';
 
 export { isDoc } from './doc-sniff';
 
@@ -20,7 +21,7 @@ const ICO = [undefined, '#000000', '#0000ff', '#00ffff', '#00ff00', '#ff00ff', '
 /** The toggles a run or style can set to the opposite of its style's ([MS-DOC] ToggleOperand 0x81). */
 type Toggle = 'bold' | 'italic' | 'strike' | 'smallCaps' | 'allCaps' | 'hidden';
 interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; underline?: boolean; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number }
-interface Pap { istd?: number; align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; inTable?: boolean; rowEnd?: boolean; pageBreak?: boolean; outline?: number; list?: boolean; level?: number; cols?: number[] }
+interface Pap { istd?: number; align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; inTable?: boolean; rowEnd?: boolean; pageBreak?: boolean; outline?: number; list?: boolean; ilfo?: number; level?: number; cols?: number[] }
 
 /** A sprm's operand size (its spra, the top 3 bits, says; a variable one gives its own). */
 function sprmSize(sprm: number, b: Uint8Array, at: number): number {
@@ -128,7 +129,7 @@ function readPap(b: Uint8Array, from: number, to: number): Pap {
       case 0x2407: p.pageBreak = !!b[at]; break;
       case 0x2640: p.outline = b[at]; break;
       // (ilfo is signed: 0 or below, such as -2047 for numbering taken off, is no list)
-      case 0x460b: p.list = i16(at) > 0; break;
+      case 0x460b: p.list = i16(at) > 0; if (p.list) p.ilfo = i16(at); else delete p.ilfo; break;
       case 0x260a: p.level = b[at]; break;
       case 0xd608: {
         // the table's cell edges (twips), with this row's end
@@ -161,6 +162,14 @@ function lookup<T>(runs: FcRun<T>[], fc: number): T | undefined {
 /** No formatting of its own (one object, so what is worked out from it is kept once). */
 const NO_CHP: Chp = {};
 
+/** One level of a list ([MS-DOC] 2.9.150 LVL): the number it starts at, and its number format (nfc). */
+interface ListLevel { start: number; nfc: number }
+/** A list's override ([MS-DOC] 2.9.131 LFO): the list it is of, and the levels it starts again or reformats. */
+interface ListOverride { lsid: number; levels: Map<number, { start?: number; lvl?: ListLevel }> }
+
+/** Word's number format for a bullet ([MS-DOC] 2.9.? MSONFC: msonfcBullet, 0x17); 0xFF is no number at all. */
+const NFC_BULLET = 0x17, NFC_NONE = 0xff;
+
 class DocReader {
   private wd: Uint8Array;
   private tbl: Uint8Array;
@@ -175,6 +184,15 @@ class DocReader {
   private resolved = new Map<number, Chp>();
   /** The font text has when nothing says otherwise (the stylesheet's default). */
   private defaultFont: number | undefined;
+  /** The lists (PlfLst), by their list id, each as its levels; and the list overrides (PlfLfo) the paragraphs name (ilfo, from 1). */
+  private lists = new Map<number, ListLevel[]>();
+  private overrides: ListOverride[] = [];
+  /** The numbers the paragraphs of each list have had, by level, as Word counts them (a list goes on past plain paragraphs). */
+  private wordCount = new Map<string, (number | undefined)[]>();
+  /** The numbers as the reader's own list counting gives them, to tell where Word's differ (a list starting at another number, or again). */
+  private counter = new ListCounter();
+  /** A list paragraph was cut at a page break: its second part goes on in the same item. */
+  private cutList = false;
 
   constructor(streams: Map<string, Uint8Array>) {
     this.wd = streams.get('WordDocument')!;
@@ -199,12 +217,103 @@ class DocReader {
     const fcLcb = (k: number) => ({ fc: this.u32(wd, fcl + 8 * k), lcb: this.u32(wd, fcl + 8 * k + 4) });
     this.readFonts(fcLcb(15));
     this.readStyles(fcLcb(1));
+    // (fcPlfLst and fcPlfLfo: FibRgFcLcb97 entries 73 and 74, [MS-DOC] 2.5.6)
+    this.readLists(fcLcb(73), fcLcb(74));
     const chars = this.pieces(fcLcb(33), ccpText + ccpFtn);
     const chp = this.bins(fcLcb(12), (b, from, to) => readChp(b, from, to), 'chp');
     const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to), 'pap');
     const notes = this.footnotes(fcLcb(2), fcLcb(3), ccpText, ccpFtn, chars, chp, pap);
     this.text(chars.slice(0, ccpText), chp, pap, notes);
     return { doc: this.b.finish(), warnings: [...this.warnings] };
+  }
+
+  /** A level (LVL: its LVLF, the paragraph and character properties, and its number text) at `at`, with how many bytes it takes; null past the stream. */
+  private level(at: number): { lvl: ListLevel; size: number } | null {
+    const t = this.tbl;
+    if (at + 28 > t.length) return null;
+    // LVLF ([MS-DOC] 2.9.151): iStartAt (4 bytes), nfc (1) ... cbGrpprlChpx at 24, cbGrpprlPapx at 25
+    const start = this.u32(t, at) | 0;
+    const nfc = t[at + 4];
+    const body = 28 + t[at + 24] + t[at + 25];
+    const cch = this.u16(t, at + body);
+    return { lvl: { start, nfc }, size: body + 2 + 2 * cch };
+  }
+
+  /**
+   * The lists and their overrides, for telling a numbered list from a bulleted one and where each
+   * starts. PlfLst ([MS-DOC] 2.9.? ): a count, a LSTF (28 bytes: its list id and whether it has one
+   * level or nine) for each list, then their LVLs one after another; PlfLfo: a count, a LFO (16
+   * bytes: the list id and the number of level overrides) for each override, then each one's LFOData.
+   */
+  private readLists(lst: { fc: number; lcb: number }, lfo: { fc: number; lcb: number }): void {
+    const t = this.tbl;
+    if (lst.lcb >= 2 && lst.fc + 2 <= t.length) {
+      const count = Math.min(this.u16(t, lst.fc), Math.floor((Math.min(lst.lcb, t.length - lst.fc) - 2) / 28));
+      let at = lst.fc + 2 + 28 * count;
+      for (let i = 0; i < count; i++) {
+        const lsid = this.u32(t, lst.fc + 2 + 28 * i);
+        // (fSimpleList: the list has one level, not nine)
+        const n = t[lst.fc + 2 + 28 * i + 26] & 1 ? 1 : 9;
+        const levels: ListLevel[] = [];
+        for (let k = 0; k < n; k++) {
+          const got = this.level(at);
+          if (!got) break;
+          levels.push(got.lvl);
+          at += got.size;
+        }
+        if (levels.length) this.lists.set(lsid, levels);
+      }
+    }
+    if (lfo.lcb >= 4 && lfo.fc + 4 <= t.length) {
+      const count = Math.min(this.u32(t, lfo.fc), Math.floor((Math.min(lfo.lcb, t.length - lfo.fc) - 4) / 16));
+      let at = lfo.fc + 4 + 16 * count;
+      for (let i = 0; i < count; i++) {
+        const base = lfo.fc + 4 + 16 * i;
+        const o: ListOverride = { lsid: this.u32(t, base), levels: new Map() };
+        this.overrides.push(o);
+        // LFOData: a cp (4 bytes), then one LFOLVL for each level overridden: iStartAt (4 bytes), then
+        // iLvl (4 bits), fStartAt and fFormatting (flags in the next 4 bytes), and a LVL when fFormatting is set
+        const n = t[base + 12];
+        at += 4;
+        for (let k = 0; k < n && at + 8 <= t.length; k++) {
+          const start = this.u32(t, at) | 0, flags = this.u32(t, at + 4);
+          at += 8;
+          const entry: { start?: number; lvl?: ListLevel } = {};
+          if (flags & 0x10) entry.start = start;
+          if (flags & 0x20) {
+            const got = this.level(at);
+            if (!got) break;
+            entry.lvl = got.lvl;
+            at += got.size;
+          }
+          o.levels.set(flags & 0x0f, entry);
+        }
+      }
+    }
+  }
+
+  /**
+   * A list paragraph's kind (a bullet, or a number in any format) and the number Word gives it, as
+   * Word counts: from the level's start (or the override's), one more than the paragraph before it at
+   * that level, the levels below starting again. A list override that starts a level again counts apart
+   * from the list's other paragraphs. Null for a list the file doesn't describe (shown as bullets).
+   */
+  private listItem(p: Pap): { kind: 'bullet' | 'number'; level: number; want: number } | null {
+    const o = p.ilfo !== undefined ? this.overrides[p.ilfo - 1] : undefined;
+    const levels = o ? this.lists.get(o.lsid) : undefined;
+    if (!o || !levels) return null;
+    const level = Math.max(0, Math.min(8, p.level ?? 0));
+    const over = o.levels.get(level);
+    const lvl = over?.lvl ?? levels[Math.min(level, levels.length - 1)];
+    if (lvl.nfc === NFC_BULLET || lvl.nfc === NFC_NONE) return { kind: 'bullet', level, want: 0 };
+    const restarts = [...o.levels.values()].some((v) => v.start !== undefined);
+    const key = restarts ? `lfo${p.ilfo}` : `lst${o.lsid}`;
+    const seen = this.wordCount.get(key) ?? [];
+    const want = seen[level] === undefined ? over?.start ?? lvl.start : seen[level]! + 1;
+    seen[level] = want;
+    seen.length = level + 1;
+    this.wordCount.set(key, seen);
+    return { kind: 'number', level, want };
   }
 
   private readFonts({ fc, lcb }: { fc: number; lcb: number }): void {
@@ -419,12 +528,20 @@ class DocReader {
   private paraStyle(p: Pap): ParaStyle {
     const sti = p.istd !== undefined ? this.sti[p.istd] : undefined;
     const style = sti !== undefined && sti >= 1 && sti <= 9 ? headingId(sti) : sti === 62 ? 'Title' : sti === 34 ? 'Caption' : p.outline !== undefined && p.outline < 9 ? headingId(p.outline + 1) : undefined;
-    return {
+    const ps: ParaStyle = {
       ...(style ? { style } : {}), align: p.align, spaceBefore: p.spaceBefore, spaceAfter: p.spaceAfter,
       indent: p.list ? undefined : p.indent || undefined, firstLine: p.list ? undefined : p.firstLine || undefined, indentRight: p.indentRight || undefined,
       line: p.line, linePt: p.linePt, lineRule: p.lineRule, pageBreak: p.pageBreak,
-      ...(p.list ? { list: 'bullet' as const, ...(p.level ? { level: p.level } : {}) } : {}),
     };
+    if (!p.list) { this.counter.step(ps); this.cutList = false; return ps; }
+    // the rest of a list paragraph cut at a page break goes on in its item, with no number or bullet of its own
+    if (this.cutList) { this.cutList = false; return { ...ps, list: 'bullet', ...(p.level ? { level: p.level } : {}), cont: true }; }
+    const item = this.listItem(p);
+    const out: ParaStyle = { ...ps, list: item?.kind ?? 'bullet', ...(item ? (item.level ? { level: item.level } : {}) : p.level ? { level: p.level } : {}) };
+    // a number Word gives that counting here wouldn't (a list starting at another number, or again after other text)
+    if (item?.kind === 'number' && this.counter.clone().step(out).n !== item.want) out.startAt = item.want;
+    this.counter.step(out);
+    return out;
   }
 
   private text(chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], notes: Map<number, DocObject>): void {
@@ -505,7 +622,7 @@ class DocReader {
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         if (code === 0x09) text = '\t';
         else if (code === 0x0b) text = ' ';
-        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) this.b.endPara(this.paraStyle(lookup(pap, fc) ?? {})); this.b.pendingBreak = true; continue; }
+        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; this.b.endPara(this.paraStyle(at)); this.cutList = !!at.list; } this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;
