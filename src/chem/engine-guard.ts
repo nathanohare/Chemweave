@@ -180,10 +180,12 @@ export function molfileGraph(text: string): Graph | null {
         block = f[0] === 'BEGIN' ? f[1] ?? '' : '';
         if (block === 'CTAB') ids = new Map();
       } else if (block === 'ATOM' && /^\d+$/.test(f[0]) && f.length >= 2) {
-        if (!ids.has(f[0])) ids.set(f[0], n++);
+        // (IDs are numbers: 01 and 1 are the same atom)
+        const id = String(Number(f[0]));
+        if (!ids.has(id)) ids.set(id, n++);
       } else if (block === 'BOND' && f.length >= 4) {
         // (a bond to an atom ID the CTAB doesn't have is left out)
-        edges.push([ids.get(f[2]) ?? -1, ids.get(f[3]) ?? -1]);
+        edges.push([ids.get(String(Number(f[2]))) ?? -1, ids.get(String(Number(f[3]))) ?? -1]);
       }
     }
     return { n, edges };

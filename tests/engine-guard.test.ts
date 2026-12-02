@@ -157,6 +157,8 @@ describe('2-D layouts for Clean Up (review F4-R04)', () => {
     // two CTABs (as in a reaction file), each numbering its atoms from 1
     const two = v3.replace('M  V30 END CTAB', 'M  V30 END CTAB\nM  V30 BEGIN CTAB\nM  V30 BEGIN ATOM\nM  V30 1 N 0 0 0 0\nM  V30 2 C 1 0 0 0\nM  V30 END ATOM\nM  V30 BEGIN BOND\nM  V30 1 1 1 2\nM  V30 END BOND\nM  V30 END CTAB');
     expect(molfileGraph(two)).toEqual({ n: 5, edges: [[0, 1], [1, 2], [3, 4]] });
+    // an ID written with a leading zero is the same atom
+    expect(molfileGraph(v3.replace('M  V30 1 C 0 0 0 0', 'M  V30 01 C 0 0 0 0'))).toEqual({ n: 3, edges: [[0, 1], [1, 2]] });
   });
   it('maps V3000 atom IDs that skip numbers, so a big ring numbered 2, 4, 6… is still found (coordinators #452)', () => {
     const n = 40;
