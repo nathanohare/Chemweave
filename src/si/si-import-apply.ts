@@ -124,6 +124,9 @@ class Citer {
  * picture; without `figureFor`/`spectrumFor`, such figures and Word spectra are left out.
  */
 export async function applyPlan(project: SiProject, plan: ImportPlan, sourceName: string, opts: ApplyOptions = {}): Promise<ApplyResult> {
+  // (a General Information figure can't be added over a damaged front.json: refused before anything is written)
+  const general = ((plan.sections ?? []) as ImportedSection[]).filter((s) => s.kind === 'general' && s.keep);
+  if (general.some((s) => [...s.figures.values()].some((f) => f.keep && f.kind !== 'table'))) await project.checkFrontFigures();
   const j = journalOf(project.folder);
   const run = (): Promise<ApplyResult> => write(project, plan, sourceName, opts);
   return j ? j.step(`Import SI from ${sourceName}`, run) : run();

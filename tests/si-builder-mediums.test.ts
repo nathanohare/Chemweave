@@ -7,7 +7,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { parseReportText, readMgf } from '../src/si/ms-reports';
+import { parseReportText, readJcamp, readMgf } from '../src/si/ms-reports';
+import { applyPlan } from '../src/si/si-import-apply';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject, SiProjectError } from '../src/si/project';
 import { molFacts } from '../src/si/chem';
@@ -41,13 +42,26 @@ function example(): MemoryFolder {
 
 // [M+H]+ of C12H15NO3, C12H16NO3+: 12 × 12.000000 + 16 × 1.00782503 + 14.0030740 + 3 × 15.9949146
 // − 0.00054858 (electron) = 222.1125 (NIST, Atomic Weights and Isotopic Compositions; CODATA 2018
-// electron mass). The measured value and the intensity are made up.
+// electron mass). The measured values, intensities, areas and scores are made up.
 describe('HRMS tables', () => {
+  const read = (text: string) => { const d = parseReportText(text); return { calc: d.calculated, meas: [...d.measured], mz: d.mz }; };
   it('reads the m/z columns of a table that has an intensity column before them', () => {
     const d = parseReportText('Rel. Intensity   Calc. m/z   Meas. m/z   Error (ppm)\n1234.567   222.1125   222.1129   1.8');
     expect(d.calculated).toEqual([222.1125]);
     expect([...d.measured]).toEqual([222.1129]);
     expect(d.mz).not.toContain(1234.567);
+  });
+  it('takes each m/z by its column, whatever other columns are before, between or after them', () => {
+    const want = { calc: [222.1125], meas: [222.1129], mz: [222.1129] };
+    expect(read('Intensity  Calc. m/z  Meas. m/z  Area\n85.2 222.1125 222.1129 1234.567')).toEqual(want);
+    expect(read('Calc. m/z  Meas. m/z  Score  Error (ppm)\n222.1125  222.1129  1234.567  1.8')).toEqual(want);
+    expect(read('Intensity (counts)  Calc. m/z  Meas. m/z\n1234.567  222.1125  222.1129')).toEqual(want);
+    expect(read('Rel. %  Calc. m/z  Meas. m/z\n1234.567  222.1125  222.1129')).toEqual(want);
+    expect(read('Signal\tCalc. m/z\tMeas. m/z\n1234.567\t222.1125\t222.1129')).toEqual(want);
+    expect(read('Calc. m/z  Intensity  Meas. m/z\n222.1125  1234.567  222.1129')).toEqual(want);
+  });
+  it('reads the rows under an axis title as before', () => {
+    expect(read('Counts vs. Mass-to-Charge (m/z)\n222.1129  1000\n244.0948  250').meas).toEqual([222.1129, 244.0948]);
   });
 });
 
@@ -67,6 +81,27 @@ describe('General Information figures', () => {
     const id = await p.addTextFigure('general', new Uint8Array([1, 2, 3]), 'png');
     expect(Object.keys(await p.ownerFigures('general'))).toEqual([id]);
   });
+  it('refuses a front.json whose figures are no list of figures, and Import SI before it writes anything', async () => {
+    const f = example();
+    const p = await SiProject.open(f);
+    const odd = new TextEncoder().encode('{"figures": ["images/a.png"]}');
+    f.files.set('front/front.json', odd);
+    await expect(p.addTextFigure('general', new Uint8Array([1]), 'png')).rejects.toThrow(/front\.json/);
+    expect(f.files.get('front/front.json')).toEqual(odd);
+    const before = new Map([...f.files].map(([k, v]) => [k, [...v].join(',')]));
+    const figures = new Map([['a', { keep: true, kind: 'picture', data: new Uint8Array([1]), label: 'Figure 1' }]]);
+    const plan = { sections: [{ key: 'x1', kind: 'general', name: 'General Information', parent: '', text: '!figure{a} The setup.', figures, keep: true }], gps: [], compounds: [], references: [], spectra: [] } as unknown as I.ImportPlan;
+    await expect(applyPlan(p, plan, 'si.docx')).rejects.toThrow(/front\.json/);
+    expect(new Map([...f.files].map(([k, v]) => [k, [...v].join(',')]))).toEqual(before);
+  });
+  it('does not send an edited copy to the Trash while front.json can\'t be read', async () => {
+    const f = example();
+    const p = await SiProject.open(f);
+    f.files.set('front/images/photo (edited).png', new Uint8Array([9]));
+    f.files.set('front/front.json', new TextEncoder().encode('{"figures": '));
+    await p.removeEditedCopy('general', 'f-1', 'images/photo (edited).png', 'images/photo.png');
+    expect(f.files.has('front/images/photo (edited).png')).toBe(true);
+  });
 });
 
 // The peak positions of these blocks are made up: only which of them are read is checked.
@@ -80,21 +115,42 @@ describe('MGF files', () => {
     expect(readMgf('BEGIN IONS\nMSLEVEL=1\n222.1129 1000\n223.1160 130\nEND IONS\n').mz).toContain(222.1129);
     expect(readMgf('BEGIN IONS\n222.1129 1000\n223.1160 130\nEND IONS\n').mz).toContain(222.1129);
   });
+  it('reads a doubly charged precursor\'s fragments above its m/z as fragments', () => {
+    // ([M+2H]2+ at 500.2000 is [M+H]+ at 2 × 500.2000 − 1.007276 = 999.3927: a fragment at 700.3000 lies below it)
+    expect(readMgf('BEGIN IONS\nPEPMASS=500.2000\nCHARGE=2+\n700.3000 100\n300.1000 50\nEND IONS\n').mz).toEqual([500.2]);
+  });
 });
 
-// A salt is "a chemical compound consisting of an assembly of cations and anions" (IUPAC
-// Compendium of Chemical Terminology, the Gold Book, "salt"); aniline hydrochloride drawn with HCl
-// as a separate piece is an acid addition salt, while aniline with ethanol or with water beside it
-// is a mixture or solvate of neutral molecules, not a salt of aniline.
+describe('JCAMP-DX MS/MS spectra', () => {
+  it('reads the precursor of an MS/MS spectrum, not its fragment peaks', () => {
+    const text = '##TITLE=made-up MS/MS\n##JCAMP-DX=5.01\n##DATA TYPE=MASS SPECTRUM\n##.MS LEVEL=2\n##PRECURSOR M/Z=222.1125\n##PEAK TABLE=(XY..XY)\n177.0546,100 105.0335,40\n##END=\n';
+    expect(readJcamp(text).mz).toEqual([222.1125]);
+  });
+});
+
+// A salt is "a chemical compound consisting of an assembly of cations and anions"; an acid
+// addition salt is often drawn with the acid as a neutral piece (HCl, acetic, oxalic, citric acid…).
+// A solvate holds solvent molecules, and a hydrate water, in its crystal (IUPAC Compendium of
+// Chemical Terminology, the Gold Book: "salt", "solvate", "hydrate"). Aniline with cyclohexene
+// beside it is neither: a mixture with a second compound.
 describe('Manuscript Check: salts', () => {
   const status = async (ms: string, si: string) => (await compareStructures(facts, ms, molOf(si)))[0];
   it('calls a mixture with a neutral second compound different, not an agreeing salt', async () => {
-    expect(await status('Nc1ccccc1', 'Nc1ccccc1.CCO')).toBe('different');
-    expect(await status('Nc1ccccc1', 'Nc1ccccc1.O')).toBe('different');
-    expect(await status('Nc1ccccc1.CCO', 'Nc1ccccc1')).toBe('different');
+    expect(await status('Nc1ccccc1', 'Nc1ccccc1.C1=CCCCC1')).toBe('different');
+    expect(await status('Nc1ccccc1.C1=CCCCC1', 'Nc1ccccc1')).toBe('different');
     // real salts still agree once the counter-ion is left out
     expect(await status('Nc1ccccc1', 'Nc1ccccc1.Cl')).toBe('salt');
     expect(await status('C[N+](C)(C)Cc1ccccc1', 'C[N+](C)(C)Cc1ccccc1.[Br-]')).toBe('salt');
+  });
+  it('agrees for salts of any Brønsted acid, and for hydrates and solvates, saying when only the solvent differs', async () => {
+    const acids = ['CC(=O)O', 'O=C(O)C(=O)O', 'I', 'O=C(O)/C=C/C(=O)O', 'O=C(O)C(O)C(O)C(=O)O', 'O=C(O)CC(O)(CC(=O)O)C(=O)O', 'O=CO', 'O=[N+]([O-])O', 'O=P(O)(O)O'];
+    for (const acid of acids) expect([acid, await status('Nc1ccccc1', `Nc1ccccc1.${acid}`)]).toEqual([acid, 'salt']);
+    expect(await status('Nc1ccccc1.Cl', 'Nc1ccccc1.Cl.O')).toBe('solvent');
+    expect(await status('Nc1ccccc1', 'Nc1ccccc1.CCO')).toBe('solvent');
+    expect(await status('Nc1ccccc1', 'Nc1ccccc1.Cl.O')).toBe('salt');
+  });
+  it('keeps the stereo diagnosis when one side is a solvate', async () => {
+    expect(await status('C[C@H](N)c1ccccc1', 'C[C@@H](N)c1ccccc1.CCO')).toBe('stereo');
   });
 });
 
@@ -134,6 +190,11 @@ describe('Import SI: spectra next to a drawing', () => {
     expect(await cidNextTo(R, R)).toBe('7');
     expect(await cidNextTo(SS, R)).toBe('');
   });
+  it('matches a drawing without stereo to its compound with stereo, and the other way round', async () => {
+    const FLAT = 'CC(O)c1ccccc1';
+    expect(await cidNextTo(FLAT, R)).toBe('7');
+    expect(await cidNextTo(R, FLAT)).toBe('7');
+  });
 });
 
 describe('Manuscript Check: structures', () => {
@@ -152,6 +213,18 @@ describe('Manuscript Check: structures', () => {
     expect(structural.length).toBe(4);
     expect(structural.filter((x) => x.status === PROBLEM).map((x) => x.where)).toEqual(['Scheme 4']);
   });
+  it('compares a structure once in each place, however its SMILES is written', async () => {
+    const expected = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'manuscript', 'expected.json'), 'utf8'));
+    const f = new MemoryFolder('Made-up SI');
+    for (const [rel, text] of Object.entries(expected.si as Record<string, string>)) f.files.set(rel, new TextEncoder().encode(text));
+    const p = await SiProject.open(f);
+    const c = p.compounds.find((x) => /butan-1-ol/.test(x.folder))!;
+    const label = p.idReport().ids.get(c.id)!;
+    const records = ['CCCCO', 'OCCCC', 'C(O)CCC'].map((smiles) => ({ id: label, smiles, where: 'Scheme 1', source: 'cdxml' }));
+    const source = { file: 's.cdxml', kind: 'cdxml', records, names: [], mentioned: [], tokens: [], notes: [], error: '', figure_text: true, pages: 0, transient: false } as unknown as Source;
+    const r = await checkManuscript(p, [source], { facts, files: 1 });
+    expect(r.findings.filter((x) => x.kind === 'structure').length).toBe(1);
+  });
 });
 
 describe('the project’s references', () => {
@@ -166,5 +239,26 @@ describe('the project’s references', () => {
     expect((await p.referenceUses()).get(id)?.compounds).toEqual([c.id]);
     // (and once the project is opened again, from the file)
     expect((await (await SiProject.open(f)).referenceUses()).get(id)?.compounds).toEqual([c.id]);
+  });
+  it('counts citations in the cover page, tables and compound sentences, not in notes or old files', async () => {
+    const f = example();
+    const p = await SiProject.open(f);
+    const id = await p.addReference({ title: 'A made-up reference', typed: 'Researcher, A. Example Journal 2020, 1, 1.' });
+    const texts = async () => (await p.referenceUses()).get(id)?.texts ?? [];
+    const compounds = async () => (await p.referenceUses()).get(id)?.compounds ?? [];
+    const c = p.compounds[0];
+    await p.writeCompoundText(c, 'notes', `See @cite{${id}}.`);
+    f.files.set(`${c.folder}/old_field.txt`, new TextEncoder().encode(`@cite{${id}}`));
+    expect(await compounds()).toEqual([]);
+    expect(await (async () => ((await (await SiProject.open(f)).referenceUses()).get(id)?.compounds ?? []))()).toEqual([]);
+    await p.writeFrontText('cover', `A cover note @cite{${id}}.`);
+    expect(await texts()).toEqual(['the cover page']);
+    const table = await p.addTextTable('general', { header_rows: 0, columns: [], rows: [[{ text: `Value @cite{${id}}` }]], footnotes: [] });
+    await p.writeFrontText('general', `${await p.readFrontText('general')}\n\n!table{${table}} A table.`);
+    expect(await texts()).toContain('General Information');
+    const s = p.dataSections.find((x) => p.generalProcedures(x).length)!;
+    const gp = p.generalProcedures(s)[0];
+    await p.updateGeneralProcedure(String(gp.id), { sentence: `Prepared by {GP} @cite{${id}}.` });
+    expect(await texts()).toContain(String(gp.name));
   });
 });

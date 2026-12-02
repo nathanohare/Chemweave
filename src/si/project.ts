@@ -1112,6 +1112,8 @@ export class SiProject {
   async removeEditedCopy(owner: SiSection | 'general', id: string, copy: string, original: string): Promise<void> {
     this.checkWritable();
     if (!copy || copy === original || !copy.startsWith('images/') || copy.includes('..')) return;
+    // (General Information's figures unread: another figure may show the copy, so it stays)
+    if (owner === 'general' && !(await this.frontFiguresReadable())) return;
     const figs = await this.ownerFigures(owner);
     const names = (v: unknown): string[] => {
       if (!isObj(v)) return [];
@@ -1129,14 +1131,32 @@ export class SiProject {
     return got.ok && isObj(got.data) ? got.data : {};
   }
 
-  /** front/front.json to change and write back: an error when it is there but could not be read, so its figures are never written over. */
+  /**
+   * front/front.json to change and write back: an error when it is there but could not be read (or
+   * its figures are no list of figures), so its figures are never written over.
+   */
   private async frontDataToChange(): Promise<Json> {
+    const why = await this.frontDamage();
+    if (why) throw new SiProjectError(`front/front.json (the figures of General Information) ${why}, so no figure of General Information was added or changed. Mend the file, or restore it from a backup, and try again.`);
     const got = await this.readJson('front/front.json');
-    if (!got.ok) throw new SiProjectError(`front/front.json (the figures of General Information) ${got.why}, so the figure was not added or changed. Mend the file, or restore it from a backup, and try again.`);
-    if (got.data === undefined) return {};
-    if (!isObj(got.data)) throw new SiProjectError('front/front.json (the figures of General Information) could not be read: it does not hold the figures, so the figure was not added or changed. Mend the file, or restore it from a backup, and try again.');
-    return got.data;
+    return got.ok && isObj(got.data) ? got.data : {};
   }
+
+  /** Why front/front.json can't be trusted ('' when it can, or is not there yet). */
+  private async frontDamage(): Promise<string> {
+    const got = await this.readJson('front/front.json');
+    if (!got.ok) return got.why;
+    if (got.data === undefined) return '';
+    if (!isObj(got.data)) return 'could not be read: it does not hold the figures';
+    if (got.data.figures !== undefined && !isObj(got.data.figures)) return 'could not be read: its list of figures is damaged';
+    return '';
+  }
+
+  /** Stop with the same error as adding a General Information figure would when front/front.json can't be trusted (before a change that adds some). */
+  async checkFrontFigures(): Promise<void> { await this.frontDataToChange(); }
+
+  /** Whether General Information's figures (front/front.json) could be read: when not, nothing is forgotten or trashed for lack of them. */
+  async frontFiguresReadable(): Promise<boolean> { return !(await this.frontDamage()); }
 
   /**
    * Store a picture as a new figure of a text (images/figure.png, under a name no picture there
@@ -2219,32 +2239,37 @@ export class SiProject {
     try { await this.saveReferences(); } catch (e) { this.references.splice(0, this.references.length, ...before); throw e; }
   }
 
-  /** Where each reference is cited: compounds (by id), and texts ("General Information", sections' and procedures' names). */
+  /**
+   * Where each reference is cited: compounds (by id: their values and printed texts, procedure, SI
+   * text…; never their private notes), and texts (General Information, the cover page, sections, their
+   * tables, general procedures and their compound sentences, schemes' conditions and labels), the
+   * places the SI prints and the Warnings read.
+   */
   async referenceUses(): Promise<Map<string, { compounds: string[]; texts: string[] }>> {
     const out = new Map<string, { compounds: string[]; texts: string[] }>();
     const at = (id: string) => { let u = out.get(id); if (!u) out.set(id, (u = { compounds: [], texts: [] })); return u; };
     const ids = (text: string): string[] => [...text.matchAll(/@cite\{([^}]*)\}/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean));
-    // (a compound's texts, its procedure, SI text, notes…, are kept in files of their own in its folder)
-    const textsIn = new Map<string, string[]>();
-    for (const [path, text] of this.texts) {
-      const dir = path.slice(0, path.lastIndexOf('/'));
-      const list = textsIn.get(dir);
-      if (list) list.push(text); else textsIn.set(dir, [text]);
-    }
     for (const c of this.compounds) {
       const v = valuesOf(c);
       const found = new Set(ids(JSON.stringify(v)));
-      for (const text of textsIn.get(c.folder) ?? []) for (const r of ids(text)) found.add(r);
+      for (const e of fieldsOf(c)) {
+        const def = fieldDef(e);
+        if (def?.kind === 'richtext') for (const r of ids(this.compoundText(c, def.key))) found.add(r);
+      }
       const refs = isObj(v.references) && Array.isArray(v.references.refs) ? v.references.refs.map(String) : [];
       for (const r of refs) found.add(r);
       for (const r of found) at(r).compounds.push(c.id);
     }
-    const texts: [string, string][] = [[textBlockName(this.settings), (await this.folder.readText('front/general_information.txt')) ?? '']];
-    for (const s of this.sections) {
-      if (s.type === 'text') texts.push([s.name, await this.readSectionText(s)]);
-      for (const gp of s.type === 'data' ? this.generalProcedures(s) : []) texts.push([str(gp.name) || 'a general procedure', await this.readGpText(s, str(gp.id))]);
+    // (read when needed: the Warnings' list of texts, which imports this module's types)
+    const { otherTexts } = await import('./project-warnings');
+    for (const t of await otherTexts(this)) {
+      const name = t.kind === 'front' && t.owner === 'cover' ? 'the cover page'
+        : (t.kind === 'front' || t.kind === 'table') && t.owner === 'general' ? textBlockName(this.settings)
+          : t.kind === 'section' || t.kind === 'table' ? this.sections.find((s) => s.id === t.owner)?.name ?? t.where
+            : t.kind === 'gp' || t.kind === 'gp_sentence' ? str(this.generalProcedure(t.owner)?.gp.name) || 'a general procedure'
+              : t.where;
+      for (const r of new Set(ids(t.text))) { const u = at(r); if (!u.texts.includes(name)) u.texts.push(name); }
     }
-    for (const [name, text] of texts) for (const r of new Set(ids(text))) at(r).texts.push(name);
     return out;
   }
 

@@ -216,14 +216,22 @@ export function typeOfEmf(data: Uint8Array): [string, string] {
 // ---------------------------------------------------------------------- Word
 
 /**
- * What tells two structures apart: the InChIKey, else its pieces' SMILES. A drawing with no stereo
- * (nor isotopes) also gives the key's first block, its connectivity; one with stereo does not, so an
- * enantiomer never matches the other (the second block is the stereo and isotope layers, UHFFFAOY
- * when there are none: IUPAC InChI Technical Manual, InChIKey).
+ * What tells two structures apart, as keys that match when the structures are the same: the
+ * InChIKey, else its pieces' SMILES. Its first block (the connectivity) matches too when either side
+ * has no stereo or isotope layer, so a drawing without wedges matches its compound drawn with them
+ * and the other way round, while two drawings with stereo must have the same full key, so an
+ * enantiomer never matches the other. (The InChIKey's second block holds the stereo and isotope
+ * layers, UHFFFAOY when there are none: IUPAC InChI Technical Manual, InChIKey.) `drawn`: the keys
+ * of a drawing, looked up among those of the compounds (drawn false).
  */
-function structureKeys(f: MolFacts | null): string[] {
+function structureKeys(f: MolFacts | null, drawn: boolean): string[] {
   if (!f) return [];
-  if (f.inchikey) return f.inchikey.slice(15, 23) === 'UHFFFAOY' ? [f.inchikey, f.inchikey.slice(0, 14)] : [f.inchikey];
+  if (f.inchikey) {
+    const first = f.inchikey.slice(0, 14), flat = f.inchikey.slice(15, 23) === 'UHFFFAOY';
+    // a compound gives "any:" (found by a flat drawing) and, when flat, "flat:" (found by any drawing)
+    if (!drawn) return [f.inchikey, `any:${first}`, ...(flat ? [`flat:${first}`] : [])];
+    return [f.inchikey, flat ? `any:${first}` : `flat:${first}`];
+  }
   const smiles = f.pieces.map((p) => p.smiles).sort().join('.');
   return smiles ? [smiles] : [];
 }
@@ -237,7 +245,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
   const withStructure = plan.compounds.filter((c) => c.structure);
   const compoundFacts = withStructure.length ? await tools.facts(withStructure.map((c) => c.structure)) : [];
   const byStructure = new Map<string, Set<string>>();
-  withStructure.forEach((c, i) => { for (const k of structureKeys(compoundFacts[i] ?? null)) { if (!byStructure.has(k)) byStructure.set(k, new Set()); byStructure.get(k)!.add(c.cid); } });
+  withStructure.forEach((c, i) => { for (const k of structureKeys(compoundFacts[i] ?? null, false)) { if (!byStructure.has(k)) byStructure.set(k, new Set()); byStructure.get(k)!.add(c.cid); } });
   const headers = pairedHeaders(objects, known);
   const groups = new Map<number | DocObject, DocObject[]>();
   for (const o of objects) {
@@ -263,7 +271,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
       for (const s of drawingStructures(cdxml, tools)) if (s.atoms > 1) mols.push(s.molblock);
     }
     const drawnKeys = new Set<string>();
-    if (mols.length) (await tools.facts(mols)).forEach((f) => { for (const k of structureKeys(f ?? null)) drawnKeys.add(k); });
+    if (mols.length) (await tools.facts(mols)).forEach((f) => { for (const k of structureKeys(f ?? null, true)) drawnKeys.add(k); });
     const types = spectra.map((o) => typeOfEmf(o.picture!)[0]);
     const unambiguous = types.length === new Set(types).size;       // (at most one spectrum per nucleus)
     const labeled = labels.size === 1 && unambiguous;

@@ -565,28 +565,51 @@ export function readMzdata(text: string): ReportData {
 const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
 const numbersIn = (s: string): number[] => (s.match(NUMBER) ?? []).map(Number);
 
+// (the proton's mass, CODATA 2018: 1.007276 u)
+const PROTON = 1.007276;
+
+/** A precursor's charge as an MGF or JCAMP-DX file writes it ("2+", "1-", "2+ and 3+": the highest), signed; 0 when not given. */
+function chargeOf(text: string | undefined): number {
+  const all = [...(text ?? '').matchAll(/([+-]?)(\d+)([+-]?)/g)].map((m) => Number(m[2]) * ((m[3] || m[1]) === '-' ? -1 : 1));
+  return all.reduce((best, z) => (Math.abs(z) > Math.abs(best) ? z : best), 0);
+}
+
 /**
- * The m/z values of an MGF file: each block's precursor (PEPMASS), and the peaks of a block that is
- * a full scan: MSLEVEL=1, no precursor given, or peaks well above the precursor (its adducts, as a
- * full scan has; the fragments of an MS/MS block all lie below a singly charged precursor). The
- * peaks of an MS/MS block (MSLEVEL=2 or more, or none above its precursor) are fragments of it,
- * never the molecular ion, so only its precursor is read.
+ * Whether a spectrum's peaks are a full scan, so its peaks can be the molecular ion: MS level 1, or
+ * no precursor given, or a peak well above the precursor's singly charged m/z (an adduct, as a full
+ * scan has: the fragments of an MS/MS spectrum all lie below it). An MS/MS spectrum's peaks
+ * (MS level 2 or more, or none above its precursor) are fragments, never the molecular ion.
+ */
+function fullScan(level: number, precursor: number | null, charge: number, mz: number[]): boolean {
+  if (level) return level === 1;
+  if (precursor === null) return true;
+  const z = Math.max(1, Math.abs(charge));
+  // ([M+zH]z+ as [M+H]+, or [M−zH]z− as [M−H]−)
+  const single = precursor * z + (charge < 0 ? 1 : -1) * (z - 1) * PROTON;
+  return mz.some((m) => m > single + 2.5);
+}
+
+/**
+ * The m/z values of an MGF file: each block's precursor (PEPMASS), and the peaks of a block only
+ * when they are a full scan (fullScan: MSLEVEL, PEPMASS and CHARGE say).
  */
 export function readMgf(text: string): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [];
-  let block: [number, number][] | null = null, precursor: number | null = null, level = 0;
+  let block: [number, number][] | null = null, precursor: number | null = null, level = 0, charge = 0;
   for (const line of text.split(/\r\n?|\n/)) {
     const s = line.trim(), upper = s.toUpperCase();
-    if (upper === 'BEGIN IONS') { block = []; precursor = null; level = 0; }
+    const value = (): string => s.slice(s.indexOf('=') + 1);
+    if (upper === 'BEGIN IONS') { block = []; precursor = null; level = 0; charge = 0; }
     else if (upper === 'END IONS') {
-      const full = level ? level === 1 : precursor === null || !!block?.some(([m]) => m > precursor! + 2.5);
-      if (block?.length && full) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); }
+      if (block?.length && fullScan(level, precursor, charge, block.map((b) => b[0]))) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); }
       block = null;
     } else if (block && upper.startsWith('PEPMASS=')) {
-      const n = numbersIn(s.slice(s.indexOf('=') + 1));
+      const n = numbersIn(value());
       if (n.length) { extra.push(n[0]); precursor = n[0]; }
     } else if (block && upper.startsWith('MSLEVEL=')) {
-      level = Math.trunc(numbersIn(s.slice(s.indexOf('=') + 1))[0] ?? 0);
+      level = Math.trunc(numbersIn(value())[0] ?? 0);
+    } else if (block && upper.startsWith('CHARGE=')) {
+      charge = chargeOf(value());
     } else if (block && s && (/\d/.test(s[0]) || s[0] === '.')) {
       const n = numbersIn(s);
       if (n.length >= 2) block.push([n[0], n[1]]);
@@ -634,9 +657,18 @@ export function decodeAsdfLine(line: string): [number[], boolean] {
 const firstNumber = (text: string | undefined, fallback: number | null = null): number | null => { const m = (text ?? '').match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/); return m ? Number(m[0]) : fallback; };
 
 export function readJcamp(text: string): ReportData {
-  const scans: [number[], number[]][] = [], flags: boolean[] = [];
+  const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [];
   let labels: Record<string, string> = {};
-  let mode = '', rows: number[] = [], xy: number[] = [], xsFirst: number[] = [], checkNext = false;
+  let mode = '', rows: number[] = [], xy: number[] = [], xsFirst: number[] = [], checkNext = false, fragmentsOnly = false;
+  // (a label however it is written: "##.MS LEVEL", "##$PRECURSOR M/Z"…)
+  const labelled = (name: string): string | undefined => Object.entries(labels).find(([k]) => k.replace(/[^A-Z]/g, '') === name)?.[1];
+  // an MS/MS spectrum gives its precursor; its peaks only when they are a full scan (fullScan)
+  const keep = (m: number[], i: number[], prof: boolean): void => {
+    const precursor = firstNumber(labelled('PRECURSORMZ') ?? labelled('PRECURSORMASS') ?? labelled('PEPMASS'));
+    if (precursor !== null && !extra.includes(precursor)) extra.push(precursor);
+    if (!fullScan(Math.trunc(firstNumber(labelled('MSLEVEL'), 0) ?? 0), precursor, chargeOf(labelled('PRECURSORCHARGE') ?? labelled('CHARGE')), m)) { fragmentsOnly = true; return; }
+    scans.push([m, i]); flags.push(prof);
+  };
   const finish = (): void => {
     let xf = firstNumber(labels.XFACTOR, 1) || 1, yf = firstNumber(labels.YFACTOR, 1) || 1;
     const factors = numbersIn(labels.FACTOR ?? '');
@@ -644,7 +676,7 @@ export function readJcamp(text: string): ReportData {
       if (factors.length >= 2 && !('XFACTOR' in labels)) [xf, yf] = factors;
       const n = Math.floor(rows.length / 2);
       const [m, i, prof] = scanPeaks(Array.from({ length: n }, (_, k) => rows[2 * k] * xf), Array.from({ length: n }, (_, k) => rows[2 * k + 1] * yf), null);
-      scans.push([m, i]); flags.push(prof);
+      keep(m, i, prof);
     } else if (mode === 'xydata' && xy.length) {
       const first = firstNumber(labels.FIRSTX), last = firstNumber(labels.LASTX), np = firstNumber(labels.NPOINTS);
       const n = xy.length;
@@ -657,7 +689,7 @@ export function readJcamp(text: string): ReportData {
         x = Array.from({ length: n }, (_, k) => xsFirst[0] * xf + k * delta);
       } else x = Array.from({ length: n }, (_, k) => k);
       const [m, i, prof] = scanPeaks(x.slice(0, n), xy.map((v) => v * yf), true);
-      scans.push([m, i]); flags.push(prof);
+      keep(m, i, prof);
     }
     mode = ''; rows = []; xy = []; xsFirst = [];
   };
@@ -689,8 +721,11 @@ export function readJcamp(text: string): ReportData {
     }
   }
   finish();
-  if (!scans.length) throw new ReportReadError('No mass spectrum (peak table or XYDATA) was found in this JCAMP-DX file.');
-  return spectraResult('JCAMP-DX', scans, flags);
+  if (!scans.length && !extra.length) throw new ReportReadError(fragmentsOnly ? 'This JCAMP-DX file holds only MS/MS spectra (fragment peaks), with no precursor m/z to read.' : 'No mass spectrum (peak table or XYDATA) was found in this JCAMP-DX file.');
+  const d = spectraResult('JCAMP-DX', scans, flags);
+  append(d.mz, extra);
+  append(d.intensity, extra.map(() => NaN));
+  return d;
 }
 
 // ---------------------------------------------------------------- netCDF (ANDI-MS)
@@ -813,9 +848,6 @@ const HEADER_MASS = guarded(new RegExp(
   String.raw`(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, 'gi'), (m, s) => m.index === 0 || !(m.groups!.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1]));
 const COLUMN_WORDS = /abund|intens|\bint\.?\b|formula|ppm|mda|\bdiff|error|\berr\b|\bdbe\b|\brdb|score|composition|\bion\b|height|area|delta|i-fit|relative|\brel\b|%|\bres\b|charge|adduct|species|\bz\b/i;
 
-// (columns of other values that can look like m/z, such as an intensity of 1234.567)
-const VALUE_COLUMN = /abund|intens|\bint\b|\bint\.|height|area|counts/gi;
-
 const inRange = (v: number): boolean => v >= MZ_RANGE[0] && v <= MZ_RANGE[1];
 const groupOf = (m: RegExpMatchArray): string => Object.entries(m.groups ?? {}).find(([, x]) => x !== undefined)?.[0] ?? '';
 
@@ -830,6 +862,28 @@ export function headerColumns(line: string): string[] | null {
   if (!COLUMN_WORDS.test(rest) && found.length < 2) return null;
   const hasMeas = found.includes('meas');
   return found.map((k) => (k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k));
+}
+
+/**
+ * The kind of each column of a table header whose columns are set apart by tabs or two or more
+ * spaces: "calc" or "meas" for its m/z columns (as headerColumns says, in the same order), null for
+ * the others. Null when its columns can't be told apart so.
+ */
+function headerKinds(line: string, mass: string[]): (string | null)[] | null {
+  const cells = line.trim().split(/\t|\s{2,}/);
+  if (cells.length < 2) return null;
+  const found = cells.map((c) => [...c.matchAll(HEADER_MASS)].length);
+  if (found.some((n) => n > 1) || found.filter((n) => n === 1).length !== mass.length) return null;
+  let k = 0;
+  return found.map((n) => (n ? mass[k++] : null));
+}
+
+/** A row's cells, when it has `n` of them (set apart by tabs or two or more spaces, or by single spaces); else null. */
+function rowCells(line: string, n: number): string[] | null {
+  const wide = line.trim().split(/\t|\s{2,}/);
+  if (wide.length === n) return wide;
+  const narrow = line.trim().split(/\s+/);
+  return narrow.length === n ? narrow : null;
 }
 
 /** For each number of a line of running text: "calc" or "found" after the nearest such word before it, else "". */
@@ -848,25 +902,25 @@ function textResult(kind: string, measured: number[], calculated: number[], plai
 export function parseReportText(text: string, kind = 'text report'): ReportData {
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   let columns: string[] | null = null;
-  let idle = 0, before = 0;
+  let kinds: (string | null)[] | null = null;
+  let idle = 0;
   for (const line of text.split(/\r\n?|\n/)) {
     const head = headerColumns(line);
-    if (head) {
-      columns = head; idle = 0;
-      // (how many columns of values such as intensities come before the first m/z column)
-      const first = line.matchAll(HEADER_MASS).next().value?.index ?? 0;
-      before = (line.slice(0, first).match(VALUE_COLUMN) ?? []).length;
-      continue;
-    }
+    if (head) { columns = head; kinds = headerKinds(line, head); idle = 0; continue; }
     const numbers = [...line.matchAll(MZ_TEXT)].map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
     if (!numbers.length) { if (line.trim() && ++idle > 3) columns = null; continue; }
     idle = 0;
     const labels = labeled(line, numbers);
+    // a row with a cell for each of the header's columns: each m/z by its column, the other columns' numbers (intensities, areas…) left out
+    const cells = kinds && !labels.some(Boolean) ? rowCells(line, kinds.length) : null;
+    const byColumn = kinds && cells ? kinds.map((k, c) => (k ? [...cells[c].matchAll(MZ_TEXT)].map((m) => Number(m[1])).find(inRange) : undefined)) : [];
+    if (byColumn.some((v) => v !== undefined)) {
+      byColumn.forEach((v, c) => { if (v !== undefined) (kinds![c] === 'calc' ? calculated : measured).push(v); });
+      continue;
+    }
     if (columns && numbers.length >= columns.length && !labels.some(Boolean)) {
-      // (a row whose leading intensities look like m/z has more numbers: those are left out)
-      const skip = Math.min(before, numbers.length - columns.length);
-      numbers.slice(skip, skip + columns.length).forEach(([, v], k) => (columns![k] === 'calc' ? calculated : measured).push(v));
-      plain.push(...numbers.slice(skip + columns.length).map(([, v]) => v));
+      numbers.slice(0, columns.length).forEach(([, v], k) => (columns![k] === 'calc' ? calculated : measured).push(v));
+      plain.push(...numbers.slice(columns.length).map(([, v]) => v));
       continue;
     }
     if (columns && numbers.length === 1 && columns.every((c) => c === 'meas') && !labels[0]) { measured.push(numbers[0][1]); continue; }

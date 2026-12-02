@@ -1,7 +1,7 @@
-Fixed: SI Project: an HRMS report table with an intensity column before its m/z columns no longer takes an intensity as the calculated m/z and the calculated m/z as the measured one.
-Fixed: SI Project: adding or changing a General Information figure when its figure list file is damaged no longer wipes the list; Chemweave says the file could not be read and changes nothing.
-Fixed: SI Project: the fragment peaks of an MS/MS spectrum in an MGF file are no longer offered as the measured molecular ion; its precursor m/z is.
-Fixed: Manuscript Check: a structure drawn with a neutral solvent or second compound beside it is no longer reported as agreeing with the SI structure as a salt.
-Fixed: Import SI: a spectrum next to a drawing of one enantiomer is no longer given to the compound that is the other enantiomer.
-Fixed: Manuscript Check: every drawing of a compound in the manuscript is compared with the SI structure, not only the first three.
-Fixed: SI Project: deleting a reference now counts citations of it in a compound's procedure and other texts, instead of saying it is not cited.
+Fixed: SI Project: an HRMS report table whose columns are set apart by tabs or wide spaces now takes each m/z from its own column, so an intensity, area or score column before, between or after the m/z columns is no longer read as a calculated or measured m/z.
+Fixed: SI Project: adding or changing a General Information figure, or importing an SI with General Information figures, when the figure list file is damaged no longer wipes the list; Chemweave says the file could not be read and changes nothing. A picture's edited copy is no longer sent to the Trash while that list can't be read.
+Fixed: SI Project: the fragment peaks of an MS/MS spectrum in an MGF or JCAMP-DX file, also of a multiply charged precursor, are no longer offered as the measured molecular ion; its precursor m/z is.
+Fixed: Manuscript Check: a structure drawn with a second compound beside it is no longer reported as agreeing with the SI structure as a salt. Salts of any acid (acetic, oxalic, citric, nitric, phosphoric acid and others) still agree, a hydrate or solvate agrees with a note that only the solvent differs, and a salt or solvate drawn with other stereochemistry is reported as such.
+Fixed: Import SI: a spectrum next to a drawing of one enantiomer is no longer given to the compound that is the other enantiomer; a drawing without wedges still finds its compound drawn with them, and the other way round.
+Fixed: Manuscript Check: every drawing of a compound in the manuscript is compared with the SI structure, not only the first three, each structure once in each place.
+Fixed: SI Project: deleting a reference now counts its citations in a compound's procedure and SI text, the cover page, tables, general procedures' compound sentences and scheme conditions, instead of saying it is not cited; citations in private notes are not counted.
