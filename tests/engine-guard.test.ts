@@ -145,9 +145,18 @@ describe('2-D layouts for Clean Up (review F4-R04)', () => {
     expect(tooDeep(v3)).toBe(false);
     // a V2000 counts line can hold 1e8 in its three columns
     const v2 = ['', '  test', '', '1e81e8  0  0  0  0  0  0  0  0999 V2000', '    0.0000    0.0000    0.0000 C   0  0', 'M  END', ''].join('\n');
-    const g = molfileGraph(v2)!;
-    expect(g.n).toBeLessThanOrEqual(3);
-    expect(g.edges.length).toBeLessThanOrEqual(3);
+    expect(molfileGraph(v2)).toEqual({ n: 1, edges: [] });
+    // an ordinary V2000 file still reads in full: ethanol's three heavy atoms and two bonds
+    const etoh = ['', '  test', '', '  3  2  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0', '    1.2990    0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    2.5981    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0', '  1  2  1  0', '  2  3  1  0', 'M  END', ''].join('\n');
+    expect(molfileGraph(etoh)).toEqual({ n: 3, edges: [[0, 1], [1, 2]] });
+    // a V3000 atom line continued on the next line (ending in "-") is one atom, not two
+    const wrapped = v3.replace('M  V30 2 C 1.3 0.75 0 0', 'M  V30 2 C 1.3 0.75 -\nM  V30 0 0 CHG=0');
+    expect(molfileGraph(wrapped)).toEqual({ n: 3, edges: [[0, 1], [1, 2]] });
+    // two CTABs (as in a reaction file), each numbering its atoms from 1
+    const two = v3.replace('M  V30 END CTAB', 'M  V30 END CTAB\nM  V30 BEGIN CTAB\nM  V30 BEGIN ATOM\nM  V30 1 N 0 0 0 0\nM  V30 2 C 1 0 0 0\nM  V30 END ATOM\nM  V30 BEGIN BOND\nM  V30 1 1 1 2\nM  V30 END BOND\nM  V30 END CTAB');
+    expect(molfileGraph(two)).toEqual({ n: 5, edges: [[0, 1], [1, 2], [3, 4]] });
   });
   it('maps V3000 atom IDs that skip numbers, so a big ring numbered 2, 4, 6… is still found (coordinators #452)', () => {
     const n = 40;

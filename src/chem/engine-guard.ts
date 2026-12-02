@@ -135,39 +135,70 @@ export function graphOf(input: string): Graph | null {
   return molfile ? molfileGraph(input) : smilesGraph(input);
 }
 
+/**
+ * A V3000 molfile's lines with each continued line joined to the next: a line ending in "-" goes on
+ * in the next "M  V30" line (BIOVIA CTfile Formats, V3000 general syntax).
+ */
+export function joinV3000(lines: string[]): string[] {
+  const joined: string[] = [];
+  let carry = '';
+  for (const l of lines) {
+    const body = carry ? carry + l.replace(/^M {2}V30 ?/, '') : l;
+    if (/^M {2}V30 .*-[ \t]*$/.test(l)) { carry = body.replace(/-[ \t]*$/, ''); continue; }
+    joined.push(body);
+    carry = '';
+  }
+  if (carry) joined.push(carry);
+  return joined;
+}
+
+/** A V2000 atom line (x, y and z in 10-column fields, then the symbol) and bond line (two atom numbers). */
+const V2000_ATOM = /^[ \t]*[-+]?\d*\.?\d+[ \t]+[-+]?\d*\.?\d+[ \t]+[-+]?\d*\.?\d+[ \t]+\S/;
+const V2000_BOND = /^[ \d]{2}\d[ \d]{2}\d/;
+
 /** A structure's atoms (0…n−1) and bonds, enough to bound the engine's walk. */
 export interface Graph { n: number; edges: [number, number][] }
 
 /**
  * The atoms and bonds of a V2000 or V3000 molfile; null when it can't be read this way. The atoms
- * are the ones actually in the file, whatever its counts say (a small file may claim millions), and
+ * are the atom lines actually in the file, whatever its counts say (a small file may claim millions), and
  * V3000 bonds name their atoms by the atoms' own IDs, which needn't run 1, 2, 3… without gaps.
  */
 export function molfileGraph(text: string): Graph | null {
   const lines = text.split(/\r?\n/);
   const counts = lines[3] ?? '';
   if (/V3000/.test(counts)) {
-    const index = new Map<string, number>();
-    const bonds: [string, string][] = [];
+    // atom IDs belong to their own CTAB (a reaction or R-group file has several, each from 1)
+    let ids = new Map<string, number>();
+    let n = 0;
+    const edges: [number, number][] = [];
     let block = '';
-    for (const l of lines) {
+    for (const l of joinV3000(lines)) {
       if (!l.startsWith('M  V30')) continue;
       const f = l.slice(6).trim().split(/\s+/);
-      if (f[0] === 'BEGIN' || f[0] === 'END') block = f[0] === 'BEGIN' ? f[1] ?? '' : '';
-      else if (block === 'ATOM' && f.length >= 2 && !index.has(f[0])) index.set(f[0], index.size);
-      else if (block === 'BOND' && f.length >= 4) bonds.push([f[2], f[3]]);
+      if (f[0] === 'BEGIN' || f[0] === 'END') {
+        block = f[0] === 'BEGIN' ? f[1] ?? '' : '';
+        if (block === 'CTAB') ids = new Map();
+      } else if (block === 'ATOM' && /^\d+$/.test(f[0]) && f.length >= 2) {
+        if (!ids.has(f[0])) ids.set(f[0], n++);
+      } else if (block === 'BOND' && f.length >= 4) {
+        // (a bond to an atom ID the CTAB doesn't have is left out)
+        edges.push([ids.get(f[2]) ?? -1, ids.get(f[3]) ?? -1]);
+      }
     }
-    // (a bond to an atom ID the file doesn't have is left out)
-    const edges = bonds.map(([a, b]): [number, number] => [index.get(a) ?? -1, index.get(b) ?? -1]);
-    return { n: index.size, edges };
+    return { n, edges };
   }
   const stated = Number(counts.slice(0, 3)), m = Number(counts.slice(3, 6));
   if (!Number.isFinite(stated) || !Number.isFinite(m)) return null;
-  // no more atoms, nor bonds, than there are lines for them (a count can say 1e8 in three columns)
-  const n = Math.max(0, Math.min(Math.floor(stated), lines.length - 4));
+  // only the atom and bond lines the file has, however many the counts say (a count can say 1e8
+  // in three columns): an atom line starts with three coordinates, a bond line with two atom
+  // numbers, and the block ends at the first line that isn't one
+  let n = 0;
+  while (n < stated && V2000_ATOM.test(lines[4 + n] ?? '')) n++;
   const edges: [number, number][] = [];
-  for (let k = 0; k < Math.min(m, lines.length - 4 - n); k++) {
-    const l = lines[4 + n + k];
+  for (let k = 0; k < m; k++) {
+    const l = lines[4 + n + k] ?? '';
+    if (!V2000_BOND.test(l)) break;
     edges.push([Number(l.slice(0, 3)) - 1, Number(l.slice(3, 6)) - 1]);
   }
   return { n, edges };
