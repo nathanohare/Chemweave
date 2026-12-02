@@ -233,12 +233,17 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
     if (j - i > 3) continue;
     // (the letters before: a separator, a brace, a compound's letter after its number ("3a13C") or a word ("NMR13C"); not an element in a formula)
     const before = i > 0 ? stem[i - 1] : '';
+    // (where the name starts, for a compound's number: the stem's start, or right after "SI" there)
+    let start = i === 0;
     if (isLetter(before)) {
       let k = i;
       while (k > 0 && isLetter(stem[k - 1])) k--;
       const run = stem.slice(k, i);
-      // ("SI", Supporting Information, is a word too, though it also reads as S and I: "SI13C")
-      if (!(run.length >= 3 || PREFIX_WORDS.has(run) || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
+      // ("SI", Supporting Information, is a word too, though it also reads as S and I: "SI13C"; only on its
+      // own, at the start or after a separator, not run on from a formula: "C6H5SI13C", "Me3si13C")
+      const prefix = PREFIX_WORDS.has(run) && (k === 0 || !isLetter(stem[k - 1]) && !isDigit(stem[k - 1]));
+      if (!(run.length >= 3 || prefix || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
+      if (prefix && k === 0) start = true;
     }
     for (const len of [2, 1]) {
       const el = stem.slice(j, j + len);
@@ -263,7 +268,7 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
         const second = !!other && other !== '1H' && other !== '2H';
         if (hydrogen && !second && (/^-[A-Za-z0-9]/.test(rest) || rest.startsWith(',') || (before === '(' && rest.startsWith(')')))) break;
         if (len === 1 && isLower(el) && n === '2H') break;
-        if (i === 0 && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
+        if (start && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
       }
       if (!opts.lenient && n === '2H' && isLower(el) && !/^\s*(?:nmr|\{)/i.test(rest)) break;
       hits.push({ at: i, n, named, braced: before === '{', weak });

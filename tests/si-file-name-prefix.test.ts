@@ -19,4 +19,14 @@ describe('"SI" before a nucleus in a file name (coordinators #470)', () => {
     expect(nucleiInFileName('Si13C.pdf')).toEqual([]);
     expect(nucleiInFileName('Cl13C.pdf')).toEqual([]);
   });
+  it('a compound\'s number right after SI is used only when nothing else is named, as at the start', () => {
+    for (const [n, want] of [['SI13c_1H.pdf', '1H'], ['si13c_1H.pdf', '1H'], ['SI11b_13C.pdf', '13C'], ['SI1h_13C.pdf', '13C'], ['SI2H_13C.pdf', '13C'], ['SI13c.pdf', '13C']] as const) {
+      expect(guessSpectrum(n), n).toBe(want);
+    }
+  });
+  it('SI run on from a formula is not the word', () => {
+    for (const n of ['C6H5SI13C.pdf', 'CH3SI19F.pdf', 'Me3si13C.pdf', '2si13C.pdf']) expect(nucleiInFileName(n), n).toEqual([]);
+    expect(nucleiInFileName('SI1H-indole.pdf')).toEqual([]);
+    expect(nucleiInFileName('SI13C{1H}.pdf')[0]).toBe('13C');
+  });
 });
