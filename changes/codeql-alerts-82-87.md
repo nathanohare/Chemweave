@@ -1,0 +1,1 @@
+Under the hood: Checks: the Fix tests check strips nested HTML comments and escapes backslashes in its summary table, and the menu mode test parses the page directly instead of stripping script tags with a regular expression.
