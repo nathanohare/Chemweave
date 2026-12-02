@@ -12,13 +12,14 @@ import { plainMeasure } from '../chem/reaction';
 import type { DocStyle } from '../style';
 import { STYLE_PRESETS } from '../drawing-styles';
 import type { ReadResult } from '../recognise/reader';
-import type { Pixels } from '../recognise/picture';
+import { shownPart, type Pixels } from '../recognise/picture';
 import { editableFromParts, readFrame, type Editable, type PartRead, type PictureLook, type StyleChoice } from '../recognise/editable';
 import { strokeWidthPx } from '../recognise/measure';
 import { partPixels, schemeParts } from '../recognise/leftover';
 import { withoutFrames } from '../recognise/frames';
 import { findArrows, rubOut, type ReadLine } from '../recognise/scheme-extras';
 import { fromDataUrl, showableSrc } from '../render/images';
+import { cropFraction } from '../render/crop';
 import { decodePicture } from './import-structures';
 
 type Picture = Extract<DocObject, { kind: 'picture' }>;
@@ -49,24 +50,9 @@ export async function pictureForReading(o: Picture): Promise<{ p: Pixels; ptPerP
   // pastes into Word, or SVG) is drawn at 300 dpi for it
   let p = /^image\/(svg|x-emf)/.test(got.mime) ? await vectorPixels(o, 2000) : await decodePicture(got.bytes, got.mime, 2000);
   if (!p) return null;
-  const c = o.crop;
-  if (c && (c.l || c.t || c.r || c.b)) {
-    // the frame the picture is shown in, edge by edge, as pixels of it: what lies outside the picture (a
-    // cropping that reaches outward, as Word allows) is white, as it is on the page
-    const W = p.width, H = p.height;
-    const x0 = Math.round(c.l * W), x1 = Math.round((1 - c.r) * W), y0 = Math.round(c.t * H), y1 = Math.round((1 - c.b) * H);
-    const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
-    if (w * h > 25e6) return null;
-    const data = new Uint8ClampedArray(w * h * 4).fill(255);
-    const from = Math.max(x0, 0), to = Math.min(x0 + w, W);
-    if (to > from) {
-      for (let row = 0; row < h; row++) {
-        const sy = y0 + row;
-        if (sy >= 0 && sy < H) data.set(p.data.subarray((sy * W + from) * 4, (sy * W + to) * 4), (row * w + (from - x0)) * 4);
-      }
-    }
-    p = { width: w, height: h, data };
-  }
+  // (only the part the crop leaves showing: what it hides is never read)
+  p = shownPart(p, o.crop);
+  if (!p) return null;
   return { p, ptPerPx: (o.w * (o.scale ?? 1)) / p.width };
 }
 
@@ -81,8 +67,8 @@ async function vectorPixels(o: Picture, most: number): Promise<Pixels | null> {
     // o.w × o.h is the part left after cropping; the whole image (that is drawn here, then cropped) is larger by what was cut off
     const cr = o.crop;
     // (with no size, the image's own is already the whole image)
-    const w0 = o.w ? o.w / Math.max(0.01, 1 - (cr?.l ?? 0) - (cr?.r ?? 0)) : img.naturalWidth * 0.75;
-    const h0 = o.h ? o.h / Math.max(0.01, 1 - (cr?.t ?? 0) - (cr?.b ?? 0)) : img.naturalHeight * 0.75;
+    const w0 = o.w ? o.w / cropFraction(cr?.l ?? 0, cr?.r ?? 0) : img.naturalWidth * 0.75;
+    const h0 = o.h ? o.h / cropFraction(cr?.t ?? 0, cr?.b ?? 0) : img.naturalHeight * 0.75;
     const k = Math.min(300 / 72, most / Math.max(1, w0, h0));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(w0 * k));

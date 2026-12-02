@@ -847,7 +847,8 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
     // a carbon is a corner unless only partial bonds reach it (a methyl coming in: CH3)
     if (el === 'C' && drawn.some((b) => !b.partial && (b.i === i || b.j === i))) continue;
     labelled.add(i);
-    const nH = el === 'H' ? 0 : hydrogensOn(atoms, bonds, i);
+    // (a moving hydrogen drawn as its own atom isn't counted again; one hidden is)
+    const nH = el === 'H' ? 0 : hydrogensOn(atoms, bonds, i, (h) => !!raw[h]);
     const hs = nH ? 'H' + (nH > 1 ? `_${nH}` : '') : '';
     // the hydrogens go before the symbol where its one bond leaves to the right (HO–), and
     // in H₂O, H₂S and HCl on their own

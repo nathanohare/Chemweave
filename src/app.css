@@ -38,7 +38,9 @@
   --tab-sheet: var(--mode-sheet, #1e8a50);
   --tab-document: var(--mode-document, #2647a8);
   --tab-design: var(--mode-design, #7b3fbf);
-  --tab-si: var(--mode-si, #b4234f);
+  --tab-si: var(--mode-si, #8a2c6f);
+  /* the SI color as words: lightened in the dark themes, where plum on the dark panel is 1.8:1 */
+  --tab-si-ink: var(--tab-si);
   --surround: #d5d8de;
   /* the paper behind clip-art previews: always light, so black outlines show in dark mode too */
   --tile: transparent;
@@ -130,6 +132,7 @@ input[type='checkbox'][hidden] { display: none; }
     --muted: #9aa3b5;
     --line: #3a414d;
     --accent: var(--mode-accent-dark, #4ea9bc);
+    --tab-si-ink: color-mix(in srgb, var(--tab-si) 45%, #fff);
     --on-accent: var(--mode-on-accent-dark, #14171c);
     --accent-soft: var(--mode-soft-dark, #1f414d);
     --bar: var(--mode-bar-dark, #145261);
@@ -150,6 +153,7 @@ input[type='checkbox'][hidden] { display: none; }
   --muted: #9aa3b5;
   --line: #3a414d;
   --accent: var(--mode-accent-dark, #4ea9bc);
+  --tab-si-ink: color-mix(in srgb, var(--tab-si) 45%, #fff);
   --on-accent: var(--mode-on-accent-dark, #14171c);
   --accent-soft: var(--mode-soft-dark, #1f414d);
   --bar: var(--mode-bar-dark, #145261);
@@ -487,10 +491,18 @@ body.cells-raised .tb-cells .tool.active { background: var(--accent-soft); borde
 .gt-seg:last-child { border-radius: 0 var(--r-control) var(--r-control) 0; }
 .gt-seg.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); position: relative; }
 .gt-check { gap: 6px; cursor: pointer; }
-.info-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; border: 1px solid currentColor; border-radius: 50%; color: var(--muted); font: italic 600 10px/1 Georgia, 'Times New Roman', serif; cursor: help; user-select: none; }
+/* the "i" is drawn at 70% of its first size (14px; the maintainer, 2026-12-01). Its letter is a
+   mask, centered in the ring, rather than type, whose italic serif "i" sat off center at this size;
+   the letter itself stays in the text for copying and screen readers. The pointer's target is the
+   icon itself; in touch mode an invisible ::after makes it 24px for a finger (WCAG 2.5.8) */
+:is(.info-icon, .info-i) { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 10px; height: 10px; border: 1px solid currentColor; border-radius: 50%; color: var(--muted); font: 600 7px/1 var(--ui-font, system-ui); -webkit-text-fill-color: transparent; overflow: visible; cursor: help; user-select: none; }
+:is(.info-icon, .info-i)::before { content: ''; position: absolute; inset: 0; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Ccircle cx='4' cy='2.05' r='0.85'/%3E%3Cpath d='M3.4 3.35h1.2v3.4H3.4z'/%3E%3C/svg%3E") center / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Ccircle cx='4' cy='2.05' r='0.85'/%3E%3Cpath d='M3.4 3.35h1.2v3.4H3.4z'/%3E%3C/svg%3E") center / 100% 100% no-repeat; pointer-events: none; }
+html.touch-ui :is(.info-icon, .info-i)::after { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
+/* High Contrast drops backgrounds: the letter keeps the system's text color */
+@media (forced-colors: active) { :is(.info-icon, .info-i)::before { forced-color-adjust: none; background: CanvasText; } }
 .info-icon:hover, .info-icon:focus-visible, .info-icon[aria-expanded='true'] { color: var(--accent); outline: none; }
 /* help text lives in an "i" beside its header or label (src/ui/info-tip.ts) */
-.has-info > .info-icon { display: inline-flex; margin-left: 5px; vertical-align: 0.1em; font-size: 10px; font-weight: 600; }
+.has-info > .info-icon { display: inline-flex; margin-left: 4px; vertical-align: 0.1em; }
 :is(h2, h3).has-info > .info-icon { vertical-align: 0.15em; }
 .info-pop { position: fixed; z-index: 2147483000; max-width: 320px; margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: var(--fs-sm)/1.4 var(--ui-font); font-style: normal; font-weight: normal; text-align: left; white-space: normal; box-shadow: var(--sh-float, 0 4px 14px rgb(0 0 0 / 0.18)); pointer-events: auto; }
 .tb-head > .tb-title { flex: 0 1 auto; }
@@ -2104,6 +2116,13 @@ body.mode-window .cr-warnings .cr-ok { color: #7ddc9a; }
 /* the same box on the other modes' ribbons, before their gear; grayed out while the file has no structures */
 .rb-tabs > button.cr-warnings { align-self: center; margin-left: auto; }
 .rb-tabs > button.cr-warnings + .rb-gear { margin-left: 4px; }
+/* SI Project mode's "i" (what the mode is), at the right of the tab row where Canvas mode's warnings are */
+.rb-tabs > .si-mode-info { align-self: center; margin-left: auto; color: rgba(255, 255, 255, 0.86); }
+.rb-tabs > .si-mode-info:hover, .rb-tabs > .si-mode-info:focus-visible, .rb-tabs > .si-mode-info[aria-expanded='true'] { color: #fff; }
+body:not(.mode-window) .rb-tabs > .si-mode-info { color: var(--muted); }
+body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .rb-tabs > .si-mode-info:focus-visible, body:not(.mode-window) .rb-tabs > .si-mode-info[aria-expanded='true'] { color: var(--accent); }
+.rb-tabs > .si-mode-info + .rb-collapse { margin-left: 6px; }
+.rb-tabs > .si-mode-info + .rb-gear { margin-left: 4px; }
 .rb-tabs button.cr-warnings.none, .rb-tabs button.cr-warnings:disabled { opacity: 0.45; cursor: default; }
 .rb-tabs button.cr-warnings:disabled .cr-ok { color: inherit; }
 .cr-warnings .cr-chev { font-size: var(--fs-sm); line-height: 1; }
@@ -2437,6 +2456,12 @@ dialog.kb-window { position: fixed; inset: max(56px, var(--dlg-top, 0px)) 0 auto
 .kb-col-drop { position: fixed; z-index: 30; width: 2px; pointer-events: none; background: var(--accent); }
 .kb-table td.cas { white-space: nowrap; }
 .kb-table th.num, .kb-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+/* a value's note: an "i" just after the value, in a slot every cell of the column keeps, so the
+   numbers stay lined up whether or not a cell has one */
+.kb-table :is(td, th).kb-has-notes { padding-right: 20px; }
+.kb-table td > .kb-cell-info { margin: 0 -16px 0 6px; vertical-align: 0.1em; }
+/* a boiling point worked out at 1 atm from one measured at a lower pressure: an estimate */
+.kb-table td.kb-est { font-style: italic; }
 .kb-table.kb-pictures td { vertical-align: middle; }
 .kb-table td.kb-pic { padding: 1px 4px; width: 48px; min-width: 48px; color: var(--text); }
 .kb-table td.kb-pic svg { display: block; }
@@ -3445,9 +3470,9 @@ dialog.settings-window { max-width: none; }
 .ribbon select.rb-mini.rb-drop option { font-size: var(--fs-sm); }
 .ribbon select.rb-mini.rb-drop:hover { border-color: var(--line); }
 .rb-eraser { font-size: 9px; margin-left: 1px; color: var(--danger); }
-/* on Dark Gray's gray ribbon the red is deepened to 5.5:1 (4.7:1 on the hover fill; #c62828 is 3.9:1),
+/* on Dark Gray's gray ribbon the red is deepened to 5.4:1 (4.6:1 on the hover fill; #c62828 is 2.9:1),
    and a greyed Clear All Formatting greys its eraser with it (review of F5, R12) */
-:root[data-gray] .ribbon .rb-eraser, :root[data-gray] .doc-ribbon .rb-eraser { color: #9e1b1b; }
+:root[data-gray] .ribbon .rb-eraser, :root[data-gray] .doc-ribbon .rb-eraser { color: #7c1111; }
 button:disabled .rb-eraser, button[data-cant-run] .rb-eraser, fieldset:disabled .rb-eraser, .rb-group.rb-idle .rb-eraser { color: inherit; }
 .ribbon button.rb-style.rb-styles-more { width: auto; min-width: 62px; align-items: center; }
 .ribbon button.rb-style.rb-styles-more > .rb-lead { color: var(--muted); }
@@ -4493,14 +4518,22 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 
 /* ---- item 38: Dark Gray (View > Window and Colours > Theme), like Office's: a dark title bar and
    tab band, the ribbon and the panels a lighter gray so the icons read easily; the page stays white.
-   It is the light theme underneath (data-theme="light"), with these colours over it. */
-:root[data-gray] { --chrome: #2e3137; --rb-surface: #d3d6db; --pane: #dfe1e5; --bg: #b4b8bf; --surround: #7d838d; --line: #bfc3ca; --rb-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
+   It is the light theme underneath (data-theme="light"), with these colours over it. The ribbon is
+   the darker gray and the pasteboard round the pages the lighter one (the maintainer's pick,
+   2026-12-01: the other way round until then, ribbon #d3d6db, pasteboard #7d838d). */
+:root[data-gray] { --chrome: #2e3137; --rb-surface: #b4b8bf; --pane: #dfe1e5; --bg: #b4b8bf; --surround: #d3d6db; --line: #bfc3ca; --rb-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
 /* the dark band takes each mode's dark-theme accent (as full Dark does: Canvas teal #4ea9bc), so the
    chosen ribbon tab's word, the file tabs' underline and the BETA badge read on it (4.5:1 and more) */
 :root[data-gray] header, :root[data-gray] footer, :root[data-gray] .rb-tabs { --bg: #23262b; --text: #eceef2; --sb-thumb: rgba(230, 233, 239, 0.42); --sb-thumb-on: rgba(230, 233, 239, 0.65); --sb-track: rgba(230, 233, 239, 0.08); --muted: #b9bec8; --line: #474b53; --accent-soft: #41464f; --panel: #3a3e45; --accent: var(--mode-accent-dark, #4ea9bc); --on-accent: var(--mode-on-accent-dark, #14171c); color: var(--text); }
-/* --muted is a deeper gray on these gray panels: the light theme's #5f687b is only 3.8:1 on #d3d6db;
-   #4f5768 keeps the same hue at 5.0:1 (4.6:1 on the hover fill) for group names, captions and ▾ */
-:root[data-gray] .ribbon > .rb-panel, :root[data-gray] .doc-ribbon > .rb-panel { --panel: #d3d6db; --accent-soft: #c1c7d1; --line: #b3b8c0; --muted: #4f5768; }
+/* --muted is a deeper gray on the ribbon's gray: the light theme's #5f687b is only 2.8:1 on #b4b8bf;
+   #363d4b keeps the same hue at 5.5:1 (4.7:1 on the hover fill) for group names, captions and ▾ */
+:root[data-gray] .ribbon > .rb-panel, :root[data-gray] .doc-ribbon > .rb-panel { --panel: #b4b8bf; --accent-soft: #a5aab3; --line: #969ba4; --muted: #363d4b; }
+/* the accent and the Color by Type hues a shade deeper on the ribbon's darker gray, so icons and
+   accent marks keep 3:1 on it and on the hover fill (each mode's own color is 2.7 to 2.8:1 there;
+   at 70% with black, Canvas teal is 4.1:1 and 3.5:1, Presentation orange 3.8:1 and 3.2:1; amber at 60%) */
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel { --accent: color-mix(in srgb, var(--mode-accent, #0d7287) 70%, #000); --hue-blue: color-mix(in srgb, #1f6fd1 70%, #000); --hue-green: color-mix(in srgb, #18834a 70%, #000); --hue-red: color-mix(in srgb, #c8352e 70%, #000); --hue-amber: color-mix(in srgb, #c27c0e 60%, #000); --hue-purple: color-mix(in srgb, #7b47c4 70%, #000); --hue-teal: color-mix(in srgb, #0f8a8a 70%, #000); }
+/* (the Canvas toolbox in the dock keeps the lighter gray it had beside the ribbon) */
+:root[data-gray]:not([data-shadows='off']) .dock > .toolbox:not(.floating) { background: #d3d6db; }
 :root[data-gray] .dock, :root[data-gray] aside { --panel: #dfe1e5; --line: #c4c8cf; --muted: #4f5768; }
 /* a pressed ribbon button keeps its accent fill and border; its words take the text color, since the
    light-theme accent on the gray fill is under 3:1 (Presentation View ▸ Normal 2.7:1) */
@@ -4936,7 +4969,7 @@ dialog.geom-view-dialog { width: min(96vw, 640px); }
 .geom-view-dialog .gv-gap { flex: 1; }
 .geom-view-dialog .gv-note { margin: 6px 0 4px; }
 @media (max-width: 560px) { .geom-view-dialog .gv-body { grid-template-columns: 1fr; } }
-.smart-pane .sp-info { display: grid; place-items: center; width: 16px; height: 16px; color: var(--muted); cursor: help; flex: none; border-radius: 50%; }
+.smart-pane .sp-info { position: relative; display: grid; place-items: center; width: 10px; height: 10px; color: var(--muted); cursor: help; flex: none; border-radius: 50%; }
 .smart-pane .sp-info:hover, .smart-pane .sp-info:focus-visible { color: var(--accent); }
 .smart-pane .sp-head .sp-title { flex: 0 1 auto; }
 .smart-pane .sp-head .sp-title + .sp-info { margin-right: auto; }
@@ -4956,7 +4989,10 @@ dialog.geom-view-dialog { width: min(96vw, 640px); }
 .smart-format-pop .sfp-foot { display: flex; justify-content: flex-end; margin-top: 4px; }
 .smart-format-pop .sfp-foot button { font: inherit; font-size: var(--fs-xs); padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
 .energy-dialog h2 { display: flex; align-items: center; gap: 6px; }
-.energy-dialog .energy-info { display: inline-grid; place-items: center; color: var(--muted); cursor: help; border-radius: 50%; font-weight: normal; }
+.energy-dialog .energy-info { position: relative; display: inline-grid; place-items: center; color: var(--muted); cursor: help; border-radius: 50%; font-weight: normal; }
+/* these two draw their own "i" (an SVG): at 70% like the shared one, the target the icon itself, 24px in touch mode */
+:is(.smart-pane .sp-info, .energy-dialog .energy-info) > svg { width: 10px; height: 10px; }
+html.touch-ui :is(.smart-pane .sp-info, .energy-dialog .energy-info)::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; }
 .energy-dialog .energy-info:hover, .energy-dialog .energy-info:focus-visible { color: var(--accent); }
 .energy-table td input.energy-x { width: 4em; }
 .energy-format { margin: 4px 0 6px; }
@@ -5157,6 +5193,25 @@ body.si-mode:not(.floating-drawing) .toolbox.floating { display: none; }
 body.si-mode.floating-drawing #canvas-host { display: block; }
 body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 #si-pane { grid-area: host; position: relative; display: grid; grid-template-columns: var(--si-tree-w, 260px) minmax(0, 1fr) var(--si-live-w, 400px); min-width: 0; min-height: 0; background: var(--surround); }
+/* SI Project mode's gray words a shade darker than the rest of the program's (lighter in dark themes):
+   7.6:1 on white (5.6:1 before), 6.0:1 on the gray theme's ribbon, 7.5:1 on the dark panel */
+#si-pane, #si-ribbon { --muted: #4b5466; }
+:root[data-gray] #si-pane { --muted: #434b5b; }
+:root[data-gray] #si-ribbon > .rb-panel { --muted: #363d4b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) :is(#si-pane, #si-ribbon) { --muted: #b4bccb; } }
+:root[data-theme='dark'] :is(#si-pane, #si-ribbon) { --muted: #b4bccb; }
+/* SI Project mode keeps its color for the chosen tab, the contextual tabs and the main buttons only
+   (the maintainer's pick, 2026-12-01: a page full of colored marks reads as proofing marks). Ticks,
+   compound numbers, links, mentions, the chosen row and the ribbon's icons are in the ink color. */
+#si-pane, #si-ribbon { --si-ink: color-mix(in srgb, var(--text) 78%, var(--panel)); }
+:is(#si-pane, #si-ribbon) input[type='checkbox']:is(:checked, :indeterminate) { --on-accent: var(--panel); background: var(--si-ink); border-color: var(--si-ink); }
+:is(#si-pane, #si-ribbon) :where(input[type='checkbox']):hover:not(:disabled) { border-color: var(--text); }
+:is(#si-pane, #si-ribbon) :where(input[type='checkbox']):focus-visible { outline-color: var(--text); }
+#si-pane :is(.si-link, .si-cid, .si-mention, .si-cite) { color: var(--text); }
+#si-pane :is(.si-mention, .si-cite) { background: color-mix(in srgb, var(--text) 9%, transparent); }
+#si-pane .si-root > .si-ic { color: var(--muted); }
+#si-pane .si-row.on { background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: inset 2px 0 0 var(--si-ink); }
+:root:not([data-icons='colour']) #si-ribbon .ci-ic { --ic-acc: var(--ic-ink); }
 #si-pane.si-live-off { grid-template-columns: var(--si-tree-w, 260px) minmax(0, 1fr) 22px; }
 /* View ▸ Navigation Pane off: the list of sections and compounds hidden, the page and the preview wider */
 #si-pane.si-tree-off { grid-template-columns: 0 minmax(0, 1fr) var(--si-live-w, 400px); }
@@ -5170,9 +5225,12 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-live { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--surround); }
 /* the divider between the SI page and the preview: a bar in the grey round the pages, with a grip; drag it to change the preview's width */
 .si-live:not(.off) { border-left: 0; padding-left: 6px; }
-.si-live-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; background: var(--surround); }
-.si-live-grip::after { content: ''; position: absolute; left: 2px; top: 50%; width: 2px; height: 24px; margin-top: -12px; background: radial-gradient(circle, color-mix(in srgb, var(--text) 45%, var(--surround)) 0.9px, transparent 1.2px) 0 0 / 2px 4px; }
-.si-live-grip:hover { background: linear-gradient(to right, var(--surround) 2px, var(--accent) 2px, var(--accent) 4px, var(--surround) 4px); }
+/* the sash between the SI page and the Live Preview: a bar set apart from both sides (darker in light
+   themes, lighter in dark ones), edged by lines and casting a soft shadow, so the two read as separate panes */
+.si-live-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; background: color-mix(in srgb, var(--text) 42%, var(--surround)); border-left: 1px solid color-mix(in srgb, var(--text) 65%, var(--surround)); border-right: 1px solid color-mix(in srgb, var(--text) 65%, var(--surround)); box-shadow: -1px 0 4px rgb(0 0 0 / 0.2), 1px 0 4px rgb(0 0 0 / 0.2); box-sizing: border-box; }
+:root[data-shadows='off'] .si-live-grip { box-shadow: none; }
+.si-live-grip::after { content: ''; position: absolute; left: 1px; top: 50%; width: 2px; height: 24px; margin-top: -12px; background: radial-gradient(circle, var(--panel) 0.9px, transparent 1.2px) 0 0 / 2px 4px; }
+.si-live-grip:hover { background: var(--accent); border-color: var(--accent); }
 .si-live-grip:hover::after { display: none; }
 /* on the divider: hide the SI page so the preview takes its width (the list stays), and show it again */
 .si-page-fold { position: absolute; left: 0; top: 36px; z-index: 4; width: 16px; height: 30px; padding: 0; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 3px; background: var(--panel); color: var(--muted); cursor: pointer; }
@@ -5182,7 +5240,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-page-fold svg { width: 10px; height: 10px; }
 #si-pane.si-page-off:not(.si-live-off) { grid-template-columns: var(--si-tree-w, 260px) 0 minmax(0, 1fr); }
 #si-pane.si-page-off:not(.si-live-off) > .si-page { visibility: hidden; padding: 0; overflow: hidden; }
-#si-pane.si-page-off:not(.si-live-off) .si-live-grip { cursor: default; background: var(--surround); }
+#si-pane.si-page-off:not(.si-live-off) .si-live-grip { cursor: default; background: var(--surround); border-color: transparent; box-shadow: none; }
 #si-pane.si-page-off:not(.si-live-off) .si-live-grip::after { display: none; }
 .si-live-head { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: var(--fs-sm); white-space: nowrap; }
 .si-live-notice { display: flex; align-items: center; gap: 6px; padding: 2px 6px 2px 16px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: var(--fs-sm); }
@@ -5195,16 +5253,16 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-live-gap { flex: 1; }
 .si-live-btn { width: 22px; height: 20px; font-size: 12px; }
 .si-live-sync { display: inline-flex; align-items: center; justify-content: center; }
-.si-live-sync[aria-pressed="true"] { color: var(--tab-si, #b4234f); background: color-mix(in srgb, var(--tab-si, #b4234f) 12%, transparent); border-color: color-mix(in srgb, var(--tab-si, #b4234f) 35%, transparent); }
+.si-live-sync[aria-pressed="true"] { color: var(--tab-si-ink, #8a2c6f); background: color-mix(in srgb, var(--tab-si, #8a2c6f) 12%, transparent); border-color: color-mix(in srgb, var(--tab-si, #8a2c6f) 35%, transparent); }
 .si-live-host { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .si-live-host .doc-scroll { cursor: default; }
 /* a field of the SI page and its text in the live preview, lit up together (hovered or typed in on either side) */
-.si-field.si-linked, [data-src].si-linked { background: color-mix(in srgb, var(--tab-si, #b4234f) 7%, transparent); box-shadow: inset 2px 0 0 var(--tab-si, #b4234f); }
-.si-part.si-linked input, .si-part.si-linked select { outline: 1px solid var(--tab-si, #b4234f); outline-offset: -1px; }
-.si-field.si-linked-go { transition: none; background: color-mix(in srgb, var(--tab-si, #b4234f) 16%, transparent); }
+.si-field.si-linked, [data-src].si-linked { background: color-mix(in srgb, var(--tab-si, #8a2c6f) 7%, transparent); box-shadow: inset 2px 0 0 var(--tab-si, #8a2c6f); }
+.si-part.si-linked input, .si-part.si-linked select { outline: 1px solid var(--tab-si, #8a2c6f); outline-offset: -1px; }
+.si-field.si-linked-go { transition: none; background: color-mix(in srgb, var(--tab-si, #8a2c6f) 16%, transparent); }
 .si-live-host[hidden] { display: none; }
 /* a table's column border dragged in the Live Preview: where it goes, and the column's width */
-.si-col-guide { position: absolute; z-index: 3; width: 0; border-left: 1px dashed #b4234f; pointer-events: none; }
+.si-col-guide { position: absolute; z-index: 3; width: 0; border-left: 1px dashed var(--tab-si, #8a2c6f); pointer-events: none; }
 .si-col-tip { position: absolute; z-index: 3; padding: 1px 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; font-size: var(--fs-xs); color: var(--text); pointer-events: none; white-space: nowrap; }
 .si-live-empty { padding: 16px 12px; font-size: var(--fs-sm); }
 .si-live-empty[hidden] { display: none; }
@@ -5214,7 +5272,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-barrier.up { border-top: 0; border-bottom: 1px solid var(--line); }
 .si-barrier[hidden] { display: none; }
 .si-barrier-text { position: relative; z-index: 1; overflow: hidden; text-overflow: ellipsis; }
-.si-barrier-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: color-mix(in srgb, var(--tab-si, #b4234f) 16%, transparent); border-right: 2px solid var(--tab-si, #b4234f); }
+.si-barrier-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: color-mix(in srgb, var(--tab-si, #8a2c6f) 16%, transparent); border-right: 2px solid var(--tab-si, #8a2c6f); }
 .si-live.off > * { display: none; }
 .si-live.off > .si-live-strip { display: block; flex: 1; border: 0; padding: 8px 0; background: var(--panel); color: var(--muted); font-size: var(--fs-sm); writing-mode: vertical-rl; cursor: pointer; }
 .si-live.off > .si-live-strip:hover { color: var(--text); background: var(--accent-soft); }
@@ -5247,9 +5305,14 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-note { margin: 0; font-size: var(--fs-sm); }
 .si-warnings { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); border-radius: var(--r-control); padding: 4px 10px; color: var(--text); font-size: var(--fs-sm); }
 .si-warnings p { margin: 2px 0; }
-.si-facts { border-collapse: collapse; font-size: var(--fs-sm); }
-.si-facts th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 14px 2px 0; }
-.si-facts td { padding: 2px 0; word-break: break-all; }
+/* the project's facts: the file on its own line, the rest on one line between separators */
+.si-facts-file { display: flex; gap: 8px; font-size: var(--fs-sm); }
+.si-facts-path { min-width: 0; word-break: break-all; }
+.si-facts { display: flex; flex-wrap: wrap; align-items: baseline; row-gap: 2px; margin-top: 2px; font-size: var(--fs-sm); }
+.si-fact { white-space: nowrap; }
+.si-fact + .si-fact::before { content: ''; display: inline-block; width: 1px; height: 0.95em; margin: 0 10px; vertical-align: -0.1em; background: color-mix(in srgb, var(--text) 30%, transparent); }
+.si-facts-name { color: var(--muted); }
+.si-facts-value { font-weight: 600; }
 .si-head-row { display: flex; align-items: center; gap: 8px; }
 .si-name-input { flex: 1; min-width: 0; font-size: var(--fs-lg, 15px); font-weight: 600; padding: 2px 4px; border: 1px solid transparent; border-radius: var(--r-control); background: transparent; color: var(--text); }
 .si-name-input:hover, .si-name-input:focus { border-color: var(--line); }
@@ -5354,19 +5417,21 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-card-head > .si-title { margin-bottom: 0; }
 .si-check { margin-left: auto; font-size: var(--fs-sm); display: inline-flex; align-items: center; gap: 4px; }
 .si-sub { margin: 8px 0 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); text-transform: none; }
+/* a card's heading at its very top takes no more space above it than the card's sides do */
+.si-card > .si-sub:first-child { margin-top: 0; }
 .si-warn-list .si-warn { padding-left: 16px; }
 .si-warn-cpd { display: block; margin: 4px 0 1px; padding: 0; border: 0; background: none; color: var(--text); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
 .si-warn-cpd:hover { color: var(--accent); }
 .si-row.si-has-warn > .si-ic { color: var(--warn); }
 /* the Canvas's SI Compound card, in the side panel */
-#si-section > h2 { color: var(--tab-si, #b4234f); }
+#si-section > h2 { color: var(--tab-si-ink, #8a2c6f); }
 .si-an + .si-an { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .si-an-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .si-an-table th { width: 70px; padding: 2px 8px 2px 0; text-align: left; font-weight: 400; color: var(--muted); vertical-align: top; }
 #side-content .si-an-table td { padding: 2px 0; font-family: inherit; }
 #side-content .si-an-table td.si-an-one { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .si-an .an-buttons { margin-top: 4px; }
-.si-an-id { color: var(--tab-si, #b4234f); }
+.si-an-id { color: var(--text); }
 .si-an-status { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .si-an-chip { padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; font-size: var(--fs-xs); line-height: 16px; white-space: nowrap; }
 .si-an-chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
@@ -5613,8 +5678,8 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 
 /* The Linked SI panel (a manuscript linked to its SI project; ui/doc-si.ts) */
 #msi-section:not([hidden]) { display: block; }
-#msi-section > h2 { color: var(--tab-si, #b4234f); }
-#msi-section .info-i { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border: 1px solid currentColor; border-radius: 50%; font: 600 9px/1 var(--ui-font, system-ui); color: var(--muted); cursor: help; vertical-align: 1px; margin-left: 3px; }
+#msi-section > h2 { color: var(--tab-si-ink, #8a2c6f); }
+#msi-section .info-i { vertical-align: 1px; margin-left: 3px; }
 .msi-proj { display: flex; align-items: center; gap: 8px; padding: 2px 0 6px; }
 .msi-proj-name { flex: 1; min-width: 0; font-size: var(--fs-sm); }
 .msi-proj-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5626,12 +5691,12 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .msi-chip.bad { color: var(--danger, #c62828); border-color: color-mix(in srgb, var(--danger, #c62828) 50%, var(--line)); }
 .msi-list { border-top: 1px solid var(--line); max-height: 42vh; overflow-y: auto; }
 .msi-row { display: grid; grid-template-columns: 48px 34px minmax(0, 1fr) 14px; align-items: center; gap: 6px; height: 30px; padding: 0 4px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); font-size: var(--fs-sm); cursor: default; }
-.msi-row:hover { background: color-mix(in srgb, var(--tab-si, #b4234f) 6%, transparent); }
-.msi-row.sel { background: color-mix(in srgb, var(--tab-si, #b4234f) 12%, transparent); box-shadow: inset 2px 0 0 var(--tab-si, #b4234f); }
+.msi-row:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.msi-row.sel { background: color-mix(in srgb, var(--text) 10%, transparent); box-shadow: inset 2px 0 0 var(--text); }
 .msi-pic { display: flex; align-items: center; justify-content: center; width: 48px; height: 26px; background: #fff; border-radius: 2px; color: var(--muted); overflow: hidden; }
 .msi-pic svg { width: 100%; height: 100%; }
 .msi-row.missing .msi-pic { border: 1px dashed var(--line); background: none; }
-.msi-id { color: var(--tab-si, #b4234f); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msi-id { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msi-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .msi-row.warn .msi-text { color: var(--warn); }
 .msi-row.missing .msi-text { color: var(--danger, #c62828); }
@@ -5644,8 +5709,8 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .msi-finding + .msi-finding { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
 .msi-btns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .msi-btn { height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
-.msi-btn:hover { border-color: var(--tab-si, #b4234f); }
-.msi-btn.primary { background: var(--tab-si, #b4234f); border-color: var(--tab-si, #b4234f); color: #fff; }
+.msi-btn:hover { border-color: var(--tab-si, #8a2c6f); }
+.msi-btn.primary { background: var(--tab-si, #8a2c6f); border-color: var(--tab-si, #8a2c6f); color: #fff; }
 .msi-foot { padding: 6px 0 2px; font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 4px; }
 .msi-empty { padding: 6px 2px; font-size: var(--fs-sm); }
 
@@ -5687,17 +5752,27 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-xray { display: flex; flex-direction: column; gap: 8px; }
 /* the project's front matter: cover page, contents, General Information */
 .si-front { display: flex; flex-direction: column; gap: 8px; }
+/* two levels of heading: the card's (Cover page, Table of contents, Text block) in the text's color and a
+   step larger; the parts inside it (Authors, Author Notes, Extra text) small, gray and in italics */
+.si-front > .si-card > .si-sub { font-size: var(--fs-md); color: var(--text); }
 .si-front-grid { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 3px 8px; align-items: center; font-size: var(--fs-sm); margin-bottom: 4px; }
 .si-front-grid input, .si-front-grid select { padding: 1px 4px; font-size: var(--fs-sm); }
 .si-front-lab { color: var(--muted); }
 .si-front-top { align-self: start; padding-top: 2px; display: inline-flex; align-items: center; gap: 3px; }
-.si-front-gaps { display: grid; grid-template-columns: repeat(3, max-content); gap: 3px 14px; }
-.si-front-gap { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; color: var(--muted); }
-.si-front-grid input.si-front-num { width: 52px; text-align: right; }
-.si-front-lists { display: grid; grid-template-columns: repeat(3, max-content); gap: 2px 18px; }
+/* the cover's spacing, on the ribbon's Cover Page tab: two boxes a column, the names lined up on the right */
+.si-cover-spacing { gap: 14px; }
+.si-cover-spacing .rb-col { gap: 2px; align-items: flex-end; }
+.si-cover-spacing .si-front-gap { justify-content: flex-end; }
+.si-cover-spacing input.si-front-num { width: 46px; text-align: right; }
+/* the contents' kinds as a tree: each kind, and on its right the kinds listed under it, behind a bracket */
+.si-front-lists { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; align-items: start; }
+.si-toc-kids { display: flex; flex-wrap: wrap; gap: 2px 14px; min-height: 100%; padding-left: 8px; border-left: 2px solid var(--line); }
+.si-toc-kids:empty { border-left-color: transparent; }
+.si-toc-off { opacity: 0.55; }
+.si-toc-parent { overflow-wrap: anywhere; max-width: 22em; }
 .si-front-add { align-self: flex-start; margin: 2px 0 0; padding: 0 2px; font-size: var(--fs-sm); }
 .si-front-title { font-weight: 600; }
-.si-front-head { display: flex; align-items: center; gap: 4px; margin: 6px 0 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
+.si-front-head { display: flex; align-items: center; gap: 4px; margin: 6px 0 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); font-style: italic; }
 .si-front-list { display: flex; flex-direction: column; gap: 2px; }
 .si-front-author, .si-front-aff { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
 .si-front-author input, .si-front-aff input { padding: 1px 4px; font-size: var(--fs-sm); }

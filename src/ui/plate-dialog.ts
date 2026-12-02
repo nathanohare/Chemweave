@@ -198,14 +198,33 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
       draw();
     });
     const ladderSel = form.querySelector<HTMLSelectElement>('select[name=ladder]');
+    const ladderNote = el('p', { className: 'muted small plate-ladder-note' });
+    ladderNote.setAttribute('role', 'status');
+    ladderNote.hidden = true;
+    ladderSel?.closest('p')?.after(ladderNote);
     ladderSel?.addEventListener('change', () => {
       const lad = LADDERS.find((x) => x.id === ladderSel.value);
       ladderSel.value = '';
       if (!lad) return;
       read();
-      lanes.unshift({ label: 'M', marks: lad.sizes.join(', '), ladder: true });
+      // the bands already there keep their sizes: the marker's are given in their unit (1 kb is
+      // 1000 bp); with no bands yet, the gel takes the marker's unit
+      const unitSel = $<HTMLSelectElement>('select[name=unit]');
+      const cur = unitSel.value as PlateData['unit'];
+      const banded = lanes.some((l) => spotRows(l.marks).length);
+      const dna = (u: string) => u === 'bp' || u === 'kb';
+      let sizes = lad.sizes;
+      if (banded && lad.unit !== cur) {
+        if (!dna(cur) || !dna(lad.unit)) {
+          ladderNote.hidden = false;
+          ladderNote.textContent = `The bands are in ${cur}, the ${lad.name.replace(/ \(.*$/, '')} in ${lad.unit}: no marker lane was added.`;
+          return;
+        }
+        sizes = lad.sizes.map((x) => (cur === 'bp' ? Math.round(x * 1000) : x / 1000));
+      } else if (!banded) unitSel.value = lad.unit;
+      ladderNote.hidden = true;
+      lanes.unshift({ label: 'M', marks: sizes.join(', '), ladder: true });
       tl = toRows(lanes);
-      $<HTMLSelectElement>('select[name=unit]').value = lad.unit;
       draw();
     });
 

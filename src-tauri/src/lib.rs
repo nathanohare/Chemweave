@@ -68,6 +68,18 @@ fn path_exists(path: String) -> bool {
     std::path::Path::new(&path).exists()
 }
 
+/// Whether a file is there, as path_exists, but a place that can't be looked at (a network
+/// share gone, a folder it may not read) is an error, not "not there": Library Location copies
+/// a library's PDFs, and must not take one it can't reach for one that was never there.
+#[tauri::command]
+fn path_found(path: String) -> Result<bool, String> {
+    found(std::path::Path::new(&path))
+}
+
+fn found(path: &std::path::Path) -> Result<bool, String> {
+    path.try_exists().map_err(|e| format!("{} could not be looked at: {e}", path.display()))
+}
+
 /// Whether another program holds a file open for changing it (Windows): Word keeps the file it
 /// edits open that way, and writes no "~$" owner file for one in OneDrive with AutoSave on.
 /// Asking to read it while letting nobody else write fails then, with a sharing violation; the
@@ -460,7 +472,21 @@ static WAS_MAXIMISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 #[cfg(test)]
 mod tests {
-    use super::{kept_inside, percent_decode, temp_beside, watches_maximised};
+    use super::{found, kept_inside, percent_decode, temp_beside, watches_maximised};
+
+    #[test]
+    fn tells_a_file_not_there_from_one_that_cant_be_looked_at() {
+        let dir = std::env::temp_dir().join(format!("chemweave-found-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.pdf");
+        std::fs::write(&file, b"%PDF").unwrap();
+        assert_eq!(found(&file), Ok(true));
+        assert_eq!(found(&dir.join("b.pdf")), Ok(false));
+        // a path through a file can't be looked at: an error, never "not there"
+        #[cfg(unix)]
+        assert!(found(&file.join("c.pdf")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn keeps_a_window_on_its_screen() {
@@ -727,6 +753,7 @@ pub fn run() {
             read_binary_file,
             write_binary_file,
             path_exists,
+            path_found,
             file_held,
             settings_path,
             settings_read,

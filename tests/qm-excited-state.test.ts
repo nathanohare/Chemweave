@@ -8,7 +8,7 @@
 // with a space, mid-word or at a space (Foresman and Frisch, as above, the route section).
 
 import { describe, expect, it } from 'vitest';
-import { readQmOutput } from '../src/chem/qm-output';
+import { pickEnergy, readQmOutput } from '../src/chem/qm-output';
 
 const log = (route: string | string[], body: string[], scf = ' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after   12 cycles') => [
   ' Entering Gaussian System, Link 0=g16',
@@ -49,6 +49,8 @@ describe('Gaussian excited-state energies', () => {
     const r = readQmOutput(log('#p opt freq td(root=1) m062x/def2tzvp', body), 'h2co-s1.log')!;
     expect(r.scf).toBeCloseTo(-114.36, 9);
     expect(r.free).toBeCloseTo(-114.355, 6);
+    // (the free energy is the excited state's own, from frequencies on that state: ΔG stays)
+    expect(pickEnergy([r])).toEqual({ kind: 'free', quantity: 'ΔG' });
   });
 
   it('reads TDA and TD-HF, and CIS (its own method)', () => {
@@ -107,6 +109,13 @@ describe('Gaussian excited-state energies', () => {
     }
   });
 
+  it.each(['td', 'tda', 'cis'])('keeps wrapped %s out of the basis name', (keyword) => {
+    // Basis Set Exchange, def2-SVP. The Gaussian output values are sentinels in the format above.
+    const method = keyword === 'cis' ? 'hf' : 'b3lyp';
+    const r = readQmOutput(log([`#p ${method}/def2`, 'svp', `${keyword}=(nstates=3)`], states('-114.353000000')), 'wrapped.log')!;
+    expect(r.theory).toBe(keyword === 'cis' ? 'CIS/def2-SVP' : 'TD-B3LYP/def2-SVP');
+  });
+
   it('reads CIS as a route word before the method, and labels the level CIS', () => {
     const r = readQmOutput(log('#p cis(nstates=2) hf/6-31g(d)', [' Total Energy, E(CIS/TDA) =  -113.912300000'], ' SCF Done:  E(RHF) =  -113.860000000     A.U. after   10 cycles'), 'c.log')!;
     expect(r.scf).toBeCloseTo(-113.9123, 9);
@@ -137,22 +146,55 @@ describe('Gaussian excited-state energies', () => {
     expect(r.energyFrom).toBe('TD-HF excited-state');
   });
 
-  it('takes a TD job\'s excited-state energy after a ground-state opt and freq job, and says so', () => {
+  it('compares electronic energies for ground and excited states across Link1 jobs', () => {
     const job = (route: string, body: string[], first: boolean) => [
       ...(first ? [' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.'] : []),
       ' ----------------------------------------------------------------------', ` ${route}`,
       ' ----------------------------------------------------------------------',
       ...body, ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.'].join('\n');
-    const text = [
-      job('#p opt freq b3lyp/6-31g(d)', [' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after   12 cycles', ' Sum of electronic and thermal Enthalpies=          -114.470000', ' Sum of electronic and thermal Free Energies=       -114.495000'], true),
-      job('#p td=(nstates=6) b3lyp/6-31g(d) geom=check guess=read', [' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after    1 cycles', ...states('-114.350000000')], false),
-    ].join('\n');
-    const r = readQmOutput(text, 'h2co.log')!;
-    expect(r.scf).toBeCloseTo(-114.35, 9);
-    expect(r.energyFrom).toBe('TD-DFT excited-state');
-    expect(r.free).toBeCloseTo(-114.495, 6);
-    expect(r.enthalpy).toBeCloseTo(-114.47, 6);
-    expect(r.theory).toBe('TD-B3LYP/6-31G(d)//B3LYP/6-31G(d)');
-    expect(r.note).toBe('The TD-DFT excited-state energy is from job 2 of the log (TD-B3LYP/6-31G(d)); the enthalpy and free energy are from job 1 (B3LYP/6-31G(d)).');
+    // Gaussian 16 User's Reference, TD and Freq. The synthetic energies distinguish the jobs.
+    const ground = job('#p opt freq b3lyp/6-31g(d)', [
+      ' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after   12 cycles',
+      ' Harmonic frequencies',
+      ' Frequencies --    -10.0',
+      ' Sum of electronic and thermal Enthalpies=          -114.470000',
+      ' Sum of electronic and thermal Free Energies=       -114.495000',
+    ], true);
+    const excited = (root: number, total: string) => readQmOutput([
+      ground, job(`#p td=(nstates=6,root=${root}) b3lyp/6-31g(d) geom=check guess=read`, states(total), false),
+    ].join('\n'), `root${root}.log`)!;
+    const r0 = readQmOutput(ground, 'ground.log')!;
+    const r1 = excited(1, '-114.350000000'), r2 = excited(2, '-114.340000000');
+    expect(pickEnergy([r0])).toEqual({ kind: 'free', quantity: 'ΔG' });
+    expect(pickEnergy([r0, r1, r2])).toEqual({ kind: 'scf', quantity: 'ΔE' });
+    expect([r0.scf, r1.scf, r2.scf]).toEqual([-114.5, -114.35, -114.34]);
+    for (const r of [r1, r2]) {
+      expect(r).toMatchObject({
+        energyFrom: 'TD-DFT excited-state', free: null, enthalpy: null, imaginary: null,
+        theory: 'TD-B3LYP/6-31G(d)',
+      });
+      expect(r.note).toMatch(/enthalpy and free energy of job 1 .* are the ground state's, so they are not used/);
+    }
+  });
+
+  it('keeps an excited state\'s own frequencies under a bigger-basis TD single point', () => {
+    // Gaussian 16 User's Reference, TD: with Opt Freq, the optimization and the frequencies are on
+    // the excited state chosen by Root. The synthetic energies distinguish the jobs.
+    const job = (route: string, body: string[], first: boolean) => [
+      ...(first ? [' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.'] : []),
+      ' ----------------------------------------------------------------------', ` ${route}`,
+      ' ----------------------------------------------------------------------',
+      ...body, ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.'].join('\n');
+    const r = readQmOutput([
+      job('#p opt freq td(root=1) b3lyp/6-31g(d)', [
+        ' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after   12 cycles',
+        ...states('-114.350000000'),
+        ' Sum of electronic and thermal Enthalpies=          -114.320000',
+        ' Sum of electronic and thermal Free Energies=       -114.345000',
+      ], true),
+      job('#p td(root=1) b3lyp/def2tzvp geom=check guess=read', [' SCF Done:  E(RB3LYP) =  -114.550000000     A.U. after    1 cycles', ...states('-114.400000000')], false),
+    ].join('\n'), 's1.log')!;
+    expect(r).toMatchObject({ scf: -114.4, free: -114.345, enthalpy: -114.32, theory: 'TD-B3LYP/def2-TZVP//TD-B3LYP/6-31G(d)' });
+    expect(pickEnergy([r])).toEqual({ kind: 'free', quantity: 'ΔG' });
   });
 });

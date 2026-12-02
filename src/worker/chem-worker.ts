@@ -53,6 +53,8 @@ export interface FragmentResult {
   smiles: string;
   /** Some atom has a mass number (other than 2H): the isotope pattern needs the SMILES to place it. */
   labeled?: boolean;
+  /** No SMILES was written: the structure has a run of atoms too long for it (engine-guard.ts, tooDeep). */
+  tooDeep?: boolean;
   /** Properties, elemental analysis and estimates for the Analysis panel. */
   props?: PanelProps;
   error?: string;

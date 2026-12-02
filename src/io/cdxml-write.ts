@@ -9,7 +9,7 @@
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, type HighlightStyle, type MorphStep } from '../model';
-import { interpretArrow, isReactionArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
+import { interpretArrow, isStepArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
@@ -1010,7 +1010,11 @@ class CdxmlWriter {
   private shownSpec(a: Atom): ReturnType<typeof labelSpec> {
     const doc = this.doc;
     if (a.bare && !a.label && doc.degree(a.id) === 0) return null;
-    return labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    const spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    // (laid out without a mass number: ChemDraw draws it itself, from the node's Isotope, beside
+    // the text placed as before)
+    if (spec) delete spec.isotope;
+    return spec;
   }
 
   /** Text of an atom's label as ChemDraw stores it ("OH", "NH3+", "OMe"), and its hydrogen count. */
@@ -2687,7 +2691,7 @@ class CdxmlWriter {
     const worked = (r: Arrow): StepRoles => {
       if (!linked) {
         items ??= schemeItems(doc, plainMeasure(doc));
-        const all = [...doc.arrows.values()].filter(isReactionArrow).map((a) => ({ arrow: a, roles: rolesOf(a, items!, doc.style.bondLength) }));
+        const all = [...doc.arrows.values()].filter((a) => isStepArrow(doc, a)).map((a) => ({ arrow: a, roles: rolesOf(a, items!, doc.style.bondLength) }));
         linkRows(all, items, doc.style.bondLength);
         linked = new Map(all.map((x) => [x.arrow.id, x.roles]));
       }
@@ -2696,7 +2700,7 @@ class CdxmlWriter {
     const steps: { arrow: Element; roles: StepRoles }[] = [];
     for (const r of doc.arrows.values()) {
       const e = this.source('r', r.id, ['arrow', 'curve']) ?? this.findArrow(r.id);
-      if (!e || !isReactionArrow(r)) continue;
+      if (!e || !isStepArrow(doc, r)) continue;
       const old = stepOf.get(e);
       const o = this.orig<Arrow>('r', r.id);
       // a step from the file whose roles weren't changed stays exactly as ChemDraw wrote it

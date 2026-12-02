@@ -113,11 +113,18 @@ describe('Text formatting while a text box is typed into', () => {
     expect(f.t.runs).toEqual(body);
   }, 60000);
 
-  it('Clear Formatting clears the box\'s text and leaves the body alone', async () => {
-    const { dm, f, body, box } = await open([{ text: 'Box', bold: true }]);
-    dm.run('clear-formatting');
+  it.each(['clear-formatting', 'clear-char-formatting'])('%s clears nested character formatting in one undo step', async (cmd) => {
+    // (a formula stays a formula, and a link keeps its link look, as Clear All Formatting does in the body)
+    const style = { bold: true, font: 'Georgia', size: 24, spacing: 2, formula: true };
+    const link = { link: 'https://example.com', color: '#0563c1', underline: true };
+    const { dm, f, body, box } = await open([{ text: 'Box', ...style }, { text: 'Go', ...link, bold: true, size: 20 }]);
+    f.textEd.select(0, 5);
+    expect(rt.commonStyle(box(), 0, 3)).toMatchObject(style);
+    dm.run(cmd);
     expect(f.box).toBeTruthy();
-    expect(rt.commonStyle(box(), 0, 3).bold).toBeFalsy();
+    expect(box()).toEqual([{ text: 'Box', formula: true }, { text: 'Go', ...link }]);
     expect(f.t.runs).toEqual(body);
+    dm.run('undo');
+    expect(rt.commonStyle(box(), 0, 3)).toMatchObject(style);
   }, 60000);
 });

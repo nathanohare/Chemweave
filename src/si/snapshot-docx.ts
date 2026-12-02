@@ -37,6 +37,7 @@
 
 import { strFromU8, unzipSync } from 'fflate';
 import { DOCX_MAX_UNPACKED } from './ms-read';
+import { zipEntryBytes } from '../io/ooxml';
 import { compileSi, type CompileHost, type PagePicture } from './compile-doc';
 import { journalOf } from './journal';
 import { safeFilename } from './ids';
@@ -95,7 +96,7 @@ export function savedHere(bytes: Uint8Array): boolean {
   try {
     // (the Word unzip budget as reading a Word file has: a file that says it holds more is not one Chemweave saved, and nothing of it is unpacked but this small part)
     let total = 0;
-    const got = unzipSync(bytes, { filter: (f) => { total += f.originalSize; return f.name === 'docProps/app.xml' && f.originalSize <= 1024 * 1024; } })['docProps/app.xml'];
+    const got = unzipSync(bytes, { filter: (f) => { total += zipEntryBytes(f); return f.name === 'docProps/app.xml' && zipEntryBytes(f) <= 1024 * 1024; } })['docProps/app.xml'];
     if (total > DOCX_MAX_UNPACKED) return false;
     return !!got && /<Application>Chemweave<\/Application>/.test(strFromU8(got));
   } catch {

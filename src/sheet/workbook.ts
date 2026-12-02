@@ -16,12 +16,16 @@ import type { DocStyle } from '../style';
 import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs } from './dashboard';
-import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
+import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
 import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
+import { unitEntry } from './units';
+
+/** Typing that starts as a number (the only kind that can carry a unit). */
+const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps } from './properties';
 import { formatValue } from './numfmt';
@@ -42,11 +46,6 @@ import { type CompoundCard, fieldValue } from './compound';
 import type { Query } from './query';
 import type { HammettResult } from '../chem/hammett-match';
 import { notAfter } from '../regex-behind';
-
-/** Does text match a pattern with Excel's wildcards? False for a pattern with too many * to match. */
-function wildcardMatches(pattern: string, text: string): boolean {
-  try { return wildcardRegex(pattern).test(text); } catch (e) { if (e instanceof WildcardTooLong) return false; throw e; }
-}
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'double' | 'dashed' | 'dotted';
 export interface Border { style: BorderStyle; color?: string }
@@ -214,6 +213,32 @@ export type Condition =
   /** Rows whose structure contains this drawn part. */
   | { kind: 'substructure'; query: Contents; smiles?: string };
 
+type FilterWildcard = RegExp | WildcardTooLong | null;
+type FilterComparison = Extract<Condition, { kind: 'compare' }>;
+const filterPatterns = new WeakMap<FilterComparison, [FilterWildcard, FilterWildcard]>();
+
+/** Compile wildcard comparisons once per condition, including invalid patterns from files. */
+function filterWildcards(cond: FilterComparison): [FilterWildcard, FilterWildcard] {
+  const cached = filterPatterns.get(cond);
+  if (cached) return cached;
+  const compile = (op: CompareOp | undefined, value: number | string | undefined): FilterWildcard => {
+    if ((op !== '=' && op !== '<>') || typeof value !== 'string' || !hasWildcards(value)) return null;
+    try { return wildcardRegex(value); }
+    catch (e) { if (e instanceof WildcardTooLong) return e; throw e; }
+  };
+  const patterns: [FilterWildcard, FilterWildcard] = [
+    compile(cond.op, cond.value), cond.join ? compile(cond.op2, cond.value2) : null,
+  ];
+  filterPatterns.set(cond, patterns);
+  return patterns;
+}
+
+/** The error to show before applying a filter entered by the user. */
+export function filterConditionError(cond: Condition): string | undefined {
+  if (cond.kind !== 'compare') return undefined;
+  return filterWildcards(cond).find((p): p is WildcardTooLong => p instanceof WildcardTooLong)?.message;
+}
+
 export interface Filter {
   /** The table filtered: its first row holds the headers. */
   range: Range;
@@ -253,6 +278,8 @@ export interface CellBlock {
   cells: (Cell | undefined)[][];
   /** Where it was copied from (formulas move by the distance to where they're pasted); null for text from other programs. */
   origin: { row: number; col: number } | null;
+  /** Text from another program (read as typing is: into a cell formatted as Text it stays text). */
+  foreign?: boolean;
   /** What the formulas showed when copied, as typed text (for Paste Values). */
   shown?: (string | undefined)[][];
   /** Notes and comments on the cells (pasted with everything else, as in Excel). */
@@ -262,6 +289,13 @@ export interface CellBlock {
    * take it). `cells` then holds only the rows in use; the rows past them are empty.
    */
   colStyles?: (CellStyle | undefined)[];
+  /**
+   * Only some of the rows and columns were copied (shown ones, or several blocks side by side):
+   * the row and column each one came from, as the distance from `origin` (formulas move by the
+   * distance from where each cell was). Without them, row i came from `origin.row + i`.
+   */
+  rowFrom?: number[];
+  colFrom?: number[];
   /** Whole columns or rows copied: the formatting kept for blocks of empty cells past the cells read (relative to the block). */
   blocks?: RangeStyle[];
   /** Whole rows copied: each row's own formatting (pasted at the left edge, the rows there take it). */
@@ -408,6 +442,10 @@ function rangeMinus(a: Range, b: Range): Range[] {
 }
 
 const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && a.c1 >= b.c1 && a.c2 <= b.c2;
+
+/** Does a block moved (Cut and Paste) to `at` fit on the sheet? */
+export const moveFits = (from: Range, at: { row: number; col: number }): boolean =>
+  at.row >= 0 && at.col >= 0 && at.row + (from.r2 - from.r1) < MAX_ROWS && at.col + (from.c2 - from.c1) < MAX_COLS;
 
 export class Sheet {
   readonly uid = nextSheetUid++;
@@ -807,14 +845,34 @@ export class Sheet {
     }
   }
 
-  /** Type into a cell. The text replaces anything in it (a structure too); formatting stays, and a format suggested by the typing is added. */
+  /**
+   * Type into a cell. The text replaces anything in it (a structure too); formatting stays, and a
+   * format suggested by the typing is added. A number typed with a unit into a cell whose format
+   * has another is converted to the cell's unit, or kept as text when it can't be (unitEntry).
+   */
   setInput(row: number, col: number, input: string): void {
     const old = this.cell(row, col);
     let style = old ? old.style : this.emptyStyle(row, col);
+    // (only typing that starts as a number can carry a unit: anything else skips the format lookup)
+    if (UNIT_START.test(input)) {
+      const unit = unitEntry(input, this.styleAt(row, col)?.numFmt);
+      input = unit.input;
+      if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
+    }
     const text = input.startsWith('=') ? normalizeFormula(input, this.wb.nameCase()) : input;
     const typed = readTyped(text);
     if (typed.format && !this.styleAt(row, col)?.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: typed.format });
     this.setCell(row, col, { input: text || undefined, style, link: old?.link });
+  }
+
+  /** Whether what is put in a cell is kept as text: the cell is formatted as Text (as Excel does, 00123 stays 00123 and a formula stays its own letters). */
+  private keepsText(row: number, col: number): boolean {
+    return this.styleAt(row, col)?.numFmt === '@';
+  }
+
+  /** The text for a cell, read as typing is: in a cell formatted as Text it stays what it is (an apostrophe is put before it). */
+  setTyped(row: number, col: number, input: string): void {
+    this.setInput(row, col, input !== '' && !input.startsWith("'") && this.keepsText(row, col) ? `'${input}` : input);
   }
 
   /** Type text into a cell with formatting on part of it (runs over the text, see rich-text.ts). */
@@ -827,6 +885,8 @@ export class Sheet {
 
   /** What a person types into a cell: as setRichInput, with Excel's automatic percent entry in a cell formatted as a percentage (95 is 95%). */
   typeInput(row: number, col: number, input: string, runs?: TextRun[]): void {
+    // a cell formatted as Text keeps what is typed as text, as in Excel (00123 stays 00123, a formula stays its own letters)
+    if (input !== '' && !input.startsWith("'") && this.keepsText(row, col)) { this.setRichInput(row, col, `'${input}`, runs); return; }
     this.setRichInput(row, col, percentEntry(input, this.styleAt(row, col)?.numFmt), runs);
   }
 
@@ -1229,9 +1289,30 @@ export class Sheet {
     this.assign('merges', list);
   }
 
-  /** Merge a block into one cell (keeping the top-left cell's content, as Excel does). Blocks it overlaps are unmerged first. */
+  /**
+   * Merge a block into one cell; blocks it overlaps are unmerged first. The top-left cell keeps its
+   * value; when it is empty, the first value in the block (by rows, then columns) moves there, so a
+   * lone value is never lost. The other cells are emptied but keep their formats.
+   */
   merge(r: Range): void {
     if (r.r1 === r.r2 && r.c1 === r.c2) return;
+    // (a lone apostrophe is an empty cell typed as text: nothing to keep)
+    const held = (k: number) => { const c = this.cells.get(k); return !!((c?.input && c.input !== "'") || c?.structure); };
+    if (!held(keyOf(r.r1, r.c1))) {
+      const first = this.keysIn(r).filter(held).sort((a, b) => rowOf(a) - rowOf(b) || colOf(a) - colOf(b))[0];
+      if (first !== undefined) {
+        // moved as Cut and Paste does (formulas that read it follow), in the top-left cell's own
+        // format, with the value's number format when that one has none (a date stays a date); the
+        // cell it came from keeps its own format
+        const home = this.cells.get(keyOf(r.r1, r.c1))?.style;
+        const own = this.cells.get(first)!.style;
+        const style = own?.numFmt && !home?.numFmt ? { ...home, numFmt: own.numFmt } : home;
+        this.move({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, { row: r.r1, col: r.c1 });
+        const c = this.cells.get(keyOf(r.r1, r.c1));
+        if (c) this.setCell(r.r1, r.c1, { ...c, style });
+        if (own) this.setCell(rowOf(first), colOf(first), { ...this.cells.get(first), style: own });
+      }
+    }
     for (const k of this.keysIn(r)) {
       if (rowOf(k) === r.r1 && colOf(k) === r.c1) continue;
       const c = this.cells.get(k)!;
@@ -1391,10 +1472,20 @@ export class Sheet {
       const old = this.cell(row, col);
       if (what === 'formats') { this.setCell(row, col, { ...old, style: src?.style }); return; }
       let input = src?.input;
+      // text from another program goes into a cell formatted as Text as text (00123, =1+1)
+      if (block.foreign && input && !input.startsWith("'") && this.keepsText(row, col)) input = `'${input}`;
       // Paste Values puts in what the formulas showed (worked out when copied)
-      if (what === 'values' && input?.startsWith('=') && block.shown?.[i]?.[j] !== undefined) input = block.shown[i][j];
-      else if (input?.startsWith('=') && block.origin) input = shiftFormula(input, row - (block.origin.row + i), col - (block.origin.col + j));
-      const style = what === 'values' ? old?.style : src?.style;
+      if (what === 'values' && (input === undefined || input.startsWith('=')) && block.shown?.[i]?.[j] !== undefined) input = block.shown[i][j];
+      else if (input?.startsWith('=') && block.origin) input = shiftFormula(input, row - (block.origin.row + (block.rowFrom?.[i] ?? i)), col - (block.origin.col + (block.colFrom?.[j] ?? j)));
+      // (text from another program has no formatting: the cells keep theirs)
+      let style = what === 'values' || block.foreign ? old?.style : src?.style;
+      // text pasted from another program is typing: a number with another unit than the cell's
+      // is converted or kept as text, as when typed (unitEntry)
+      if (!block.origin && input && UNIT_START.test(input)) {
+        const unit = unitEntry(input, style?.numFmt);
+        input = unit.input;
+        if (unit.numFmt) style = patchStyleWith(style, { numFmt: unit.numFmt });
+      }
       const same = what === 'all' && input === src?.input;
       const runs = same ? runsOf(src) : undefined;
       // a Compound card goes with its name, and a legacy array formula stays one
@@ -1406,28 +1497,61 @@ export class Sheet {
     };
     // the rows the block holds; past them (whole columns copied) only the cells there are emptied
     const held = Math.min(block.rows, block.cells.length);
-    for (let i = 0; i < held; i++) for (let j = 0; j < block.cols; j++) one(i, j);
+    // (each row as far as its line goes; past it (whole rows copied: the line ends at the columns in
+    // use) only the cells there are emptied, not each of a row's 16,384 columns)
+    let short = false;
+    for (let i = 0; i < held; i++) {
+      const n = Math.min(block.cols, block.cells[i]?.length ?? 0);
+      for (let j = 0; j < n; j++) one(i, j);
+      if (n < block.cols) short = true;
+    }
+    if (short && held > 0) {
+      const past: Range = { r1: at.row, c1: at.col, r2: Math.min(at.row + held - 1, MAX_ROWS - 1), c2: Math.min(target.c2, MAX_COLS - 1) };
+      for (const k of this.keysIn(past)) {
+        const i = rowOf(k) - at.row, j = colOf(k) - at.col;
+        if (j >= Math.min(block.cols, block.cells[i]?.length ?? 0)) one(i, j);
+      }
+    }
     if (held < block.rows) {
       const rest: Range = { r1: at.row + held, c1: at.col, r2: Math.min(target.r2, MAX_ROWS - 1), c2: Math.min(target.c2, MAX_COLS - 1) };
       if (rest.r1 <= rest.r2) for (const k of this.keysIn(rest)) one(rowOf(k) - at.row, colOf(k) - at.col);
     }
-    if (what !== 'values') this.layBlocks(block.blocks, at, target);
+    if (what !== 'values' && block.blocks?.length) {
+      this.layBlocks(block.blocks, at, target);
+      // (a copied cell with its own formatting, the plain look included, keeps it over a block laid
+      // on it: copied sparsely, the blocks cover the cells read too)
+      for (let i = 0; i < held; i++) {
+        const line = block.cells[i];
+        if (!line) continue;
+        for (let j = 0; j < Math.min(block.cols, line.length); j++) {
+          const st = line[j]?.style;
+          const row = at.row + i, col = at.col + j;
+          if (st === undefined || row > MAX_ROWS - 1 || col > MAX_COLS - 1) continue;
+          const now = this.cell(row, col);
+          if (now?.style === undefined) this.setCell(row, col, { ...now, style: st });
+        }
+      }
+    }
     return target;
   }
 
   /**
    * Cut and Paste on this sheet: the block goes to its new place as it is (its formulas aren't
    * moved by the distance, as a copy's are), and formulas anywhere that pointed at its cells point
-   * at them in their new place, as in Excel.
+   * at them in their new place, as in Excel. Cut cells only move whole (there is no Paste Values
+   * or Formatting of cut cells, as in Excel), since their old place is emptied of everything.
    */
-  move(from: Range, at: { row: number; col: number }, what: 'all' | 'values' | 'formats' = 'all'): Range {
+  move(from: Range, at: { row: number; col: number }): Range {
     const dr = at.row - from.r1, dc = at.col - from.c1;
+    // a block that would run off the sheet isn't moved at all, as Excel refuses it: emptying it
+    // here and placing only what fits would lose the rest (#372)
+    if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
     const block = this.copy(from);
     this.clear(from, 'all');
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc);
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: follow(c.input, this.name) } : c)));
     this.wb.rewriteAllFormulas(follow);
-    return this.paste(at, { ...block, origin: null }, what);
+    return this.paste(at, { ...block, origin: null }, 'all');
   }
 
   /**
@@ -1435,16 +1559,17 @@ export class Sheet {
    * place is emptied, and formulas anywhere that pointed at its cells point at them in their new
    * place (with the sheet's name). The block's own formulas keep pointing at the cells they did.
    */
-  moveTo(from: Range, dest: Sheet, at: { row: number; col: number }, what: 'all' | 'values' | 'formats' = 'all'): Range {
-    if (dest === this) return this.move(from, at, what);
+  moveTo(from: Range, dest: Sheet, at: { row: number; col: number }): Range {
+    if (dest === this) return this.move(from, at);
     const dr = at.row - from.r1, dc = at.col - from.c1;
+    if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
     const block = this.copy(from);
     this.clear(from, 'all');
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc, dest.name);
     // (a formula that moves to another sheet names the sheet its other references are on)
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: qualifyRefs(follow(c.input, this.name), this.name) } : c)));
     this.wb.rewriteAllFormulas(follow);
-    return dest.paste(at, { ...block, origin: null }, what);
+    return dest.paste(at, { ...block, origin: null }, 'all');
   }
 
   /**
@@ -1465,31 +1590,81 @@ export class Sheet {
       if (wholeCols) last = Math.max(r.r1 - 1, Math.min(r.r2, lr));
       if (wholeRows) lastC = Math.max(r.c1, Math.min(r.c2, lc));
     }
-    for (let row = r.r1; row <= last; row++) {
-      if (this.notes.size) notes.push(Array.from({ length: lastC - r.c1 + 1 }, (_, j) => this.noteAt(row, r.c1 + j)));
-      const line: (Cell | undefined)[] = [];
-      const seen: (string | undefined)[] = [];
-      for (let col = r.c1; col <= lastC; col++) {
-        const c = this.cell(row, col);
-        // a cell an array spilled into is copied as its value, as in Excel, unless the array's own
-        // formula is copied too (it fills those cells again where it is pasted)
-        const owner = this.spillOwner.get(keyOf(row, col));
-        const ownerCopied = owner !== undefined && inRange(r, rowOf(owner), colOf(owner));
-        const input = this.effectiveInput(row, col) ?? (owner !== undefined && !ownerCopied ? valueInput(this.value(row, col)) || undefined : undefined);
-        // (the empty cells of a whole row copied: its own formatting goes with the row, not with each cell)
-        const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
-        const runs = runsOf(c);
-        line.push(input || c?.structure || style || c?.link ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}) } : undefined);
-        if (input?.startsWith('=')) { formulas = true; seen.push(valueInput(this.value(row, col))); } else seen.push(undefined);
+    // one cell of the block: what it holds and what it shows
+    const entry = (row: number, col: number): { cell: Cell | undefined; seen: string | undefined } => {
+      const c = this.cell(row, col);
+      // a cell an array spilled into is copied as its value, as in Excel, unless the array's own
+      // formula is copied too (it fills those cells again where it is pasted)
+      const owner = this.spillOwner.get(keyOf(row, col));
+      const ownerCopied = owner !== undefined && inRange(r, rowOf(owner), colOf(owner));
+      const input = this.effectiveInput(row, col) ?? (owner !== undefined && !ownerCopied ? valueInput(this.value(row, col)) || undefined : undefined);
+      // (the empty cells of a whole row copied: its own formatting goes with the row, not with each cell)
+      const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
+      const runs = runsOf(c);
+      const cell = input || c?.structure || style || c?.link ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}) } : undefined;
+      // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
+      // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
+      if (input?.startsWith('=')) { formulas = true; return { cell, seen: valueInput(this.value(row, col)) }; }
+      return { cell, seen: ownerCopied && !input ? valueInput(this.value(row, col)) : undefined };
+    };
+    // (whole rows or columns over a used block far bigger than the cells in it, as one cell far
+    // away makes it: only the places that can hold something are read, each row's line as long as
+    // its last one, rather than every place of the block; formatted empty cells go as blocks)
+    const area = (last - r.r1 + 1) * (lastC - r.c1 + 1);
+    // (the places a sparse read visits: the cells, and whole lines of the columns and rows with
+    // formatting or a formula of their own; a great many of those (thousands of formatted columns
+    // over thousands of rows) and every place is read as before, rather than a set of tens of millions)
+    let lines = 0;
+    for (const col of this.colDefs.keys()) if (col >= r.c1 && col <= lastC) lines += last - r.r1 + 1;
+    if (!wholeCols) for (const col of this.colStyles.keys()) if (col >= r.c1 && col <= lastC) lines += last - r.r1 + 1;
+    if (!wholeRows) for (const row of this.rowStyles.keys()) if (row >= r.r1 && row <= last) lines += lastC - r.c1 + 1;
+    const places = this.cells.size + this.notes.size + lines;
+    const sparse = (wholeCols || wholeRows) && area > Math.max(50_000, places * 4) && places < 4_000_000;
+    if (!sparse) {
+      for (let row = r.r1; row <= last; row++) {
+        if (this.notes.size) notes.push(Array.from({ length: lastC - r.c1 + 1 }, (_, j) => this.noteAt(row, r.c1 + j)));
+        const line: (Cell | undefined)[] = [];
+        const seen: (string | undefined)[] = [];
+        for (let col = r.c1; col <= lastC; col++) { const e = entry(row, col); line.push(e.cell); seen.push(e.seen); }
+        cells.push(line);
+        shown.push(seen);
       }
-      cells.push(line);
-      shown.push(seen);
+    } else if (last >= r.r1) {
+      const read: Range = { r1: r.r1, c1: r.c1, r2: last, c2: lastC };
+      const places = new Set<number>(this.keysIn(read));
+      for (const k of this.spillOwner.keys()) if (inRange(read, rowOf(k), colOf(k))) places.add(k);
+      for (const k of this.notes.keys()) if (inRange(read, rowOf(k), colOf(k))) places.add(k);
+      // (columns with a formula of their own, and lines whose formatting their empty cells show)
+      const lines = (col: number) => { for (let row = r.r1; row <= last; row++) places.add(keyOf(row, col)); };
+      for (const col of this.colDefs.keys()) if (col >= r.c1 && col <= lastC) lines(col);
+      if (!wholeCols) for (const col of this.colStyles.keys()) if (col >= r.c1 && col <= lastC) lines(col);
+      if (!wholeRows) for (const row of this.rowStyles.keys()) if (row >= r.r1 && row <= last) for (let col = r.c1; col <= lastC; col++) places.add(keyOf(row, col));
+      const byRow = new Map<number, number[]>();
+      for (const k of places) { const row = rowOf(k); const list = byRow.get(row); if (list) list.push(colOf(k)); else byRow.set(row, [colOf(k)]); }
+      const none: never[] = [];
+      for (let row = r.r1; row <= last; row++) {
+        const cols = byRow.get(row);
+        if (!cols) { cells.push(none); shown.push(none); if (this.notes.size) notes.push(none); continue; }
+        const line: (Cell | undefined)[] = [], seen: (string | undefined)[] = [], noteLine: (CellNote | undefined)[] = [];
+        for (const col of cols) {
+          const e = entry(row, col);
+          if (e.cell) line[col - r.c1] = e.cell;
+          if (e.seen !== undefined) seen[col - r.c1] = e.seen;
+          const n = this.notes.size ? this.noteAt(row, col) : undefined;
+          // (a note on an empty cell: the line reaches it, so pasting visits it)
+          if (n) { noteLine[col - r.c1] = n; if (line.length <= col - r.c1) line.length = col - r.c1 + 1; }
+        }
+        cells.push(line);
+        shown.push(seen);
+        if (this.notes.size) notes.push(noteLine);
+      }
     }
     const noted = notes.some((line) => line.some(Boolean));
     const colStyles = wholeCols ? Array.from({ length: r.c2 - r.c1 + 1 }, (_, j) => this.colStyles.get(r.c1 + j)) : undefined;
     // (past the rows and columns read, the blocks of formatted empty cells there, clipped to what is copied)
     const read: Range = { r1: r.r1, c1: r.c1, r2: last, c2: lastC };
-    const pasts = last >= r.r1 ? rangeMinus(r, read) : [r];
+    // (read sparsely: every block, the cells read included, since their empty cells were not read)
+    const pasts = last >= r.r1 && !sparse ? rangeMinus(r, read) : [r];
     const blocks: RangeStyle[] = [];
     if (wholeCols || wholeRows) {
       for (const past of pasts) {
@@ -1509,6 +1684,36 @@ export class Sheet {
     const r2 = Math.min(r.r2, Math.max(this.lastRow, this.lastDataRow)), c2 = Math.min(r.c2, this.lastCol);
     if (r2 < r.r1 || c2 < r.c1) return null;
     return { r1: r.r1, c1: r.c1, r2, c2 };
+  }
+
+  /**
+   * The part of a range up to its last cell with something in it (typed, drawn or spilled), from
+   * the range's own top-left corner: formatting alone doesn't count (null when there is nothing).
+   */
+  clipToValues(r: Range): Range | null {
+    const R = this.clip(r);
+    if (!R) return null;
+    let r2 = -1, c2 = -1;
+    for (const k of this.keysIn(R)) {
+      const c = this.cells.get(k);
+      if (!c?.input && !c?.structure) continue;
+      r2 = Math.max(r2, rowOf(k)); c2 = Math.max(c2, colOf(k));
+    }
+    for (const sp of this.spills.values()) {
+      if (sp.r1 > R.r2 || sp.c1 > R.c2 || sp.r2 < R.r1 || sp.c2 < R.c1) continue;
+      r2 = Math.max(r2, Math.min(sp.r2, R.r2)); c2 = Math.max(c2, Math.min(sp.c2, R.c2));
+    }
+    for (const col of this.colDefs.keys()) if (col >= R.c1 && col <= R.c2 && this.lastDataRow >= R.r1) { r2 = Math.max(r2, Math.min(this.lastDataRow, R.r2)); c2 = Math.max(c2, col); }
+    return r2 < 0 ? null : { r1: R.r1, c1: R.c1, r2, c2 };
+  }
+
+  /**
+   * A selection to chart: the selection itself, but one running past the cells in use (whole
+   * columns, everything selected) only up to its last cell with something in it (null when empty).
+   */
+  chartableIn(r: Range): Range | null {
+    const used = this.clip(r);
+    return used && (used.r2 !== r.r2 || used.c2 !== r.c2) ? this.clipToValues(r) : used;
   }
 
   // ---------------------------------------------------------------- fill
@@ -1853,6 +2058,10 @@ export class Sheet {
     const f = this.filter;
     if (!f) return null;
     const F = f.range;
+    // the filter of a table (Format as Table) holds the table's rows: cells below it are not its records
+    const own = this.tables.find((t) => t.header && t.range.r1 === F.r1 && t.range.c1 <= F.c1 && t.range.c2 >= F.c2 && t.range.r2 >= F.r2);
+    // (the Total Row under the records is not one of them: it is not sorted into them or hidden by the filter)
+    if (own) return { r1: F.r1 + 1, r2: own.range.r2 - (own.totals ? 1 : 0) };
     const below = this.tables.filter((t) => t.range.r1 > F.r2 && t.range.c1 <= F.c2 && t.range.c2 >= F.c1).map((t) => t.range.r1 - 1);
     return { r1: F.r1 + 1, r2: Math.max(F.r2, Math.min(this.lastDataRow, ...below)) };
   }
@@ -1887,14 +2096,15 @@ export class Sheet {
       case 'values': return allowedSet(cond).has(this.shownText(row, col));
       case 'contains': return this.shownText(row, col).toLowerCase().includes(cond.text.toLowerCase());
       case 'compare': {
-        const one = (op: CompareOp, want: number | string): boolean => {
+        const [first, second] = filterWildcards(cond);
+        const one = (op: CompareOp, want: number | string, wildcard: FilterWildcard): boolean => {
           // equal to or not equal to text with Excel's wildcards (begins with "ab*", ends with "*ab",
           // doesn't contain "*ab*"): matched against the text the cell shows, as Excel does. Only
           // text matches (Microsoft Support, "Filter by using advanced criteria": wildcards are
           // criteria for text): a number or a blank cell never equals one, and so passes "does not equal"
-          if (typeof want === 'string' && (op === '=' || op === '<>') && hasWildcards(want) && !isError(v)) {
-            // a pattern with too many * to match (one from a file) matches no cell
-            const match = typeof v === 'string' && wildcardMatches(want, this.shownText(row, col));
+          if (wildcard && !isError(v)) {
+            // A pattern from a file with too many * to match matches no cell.
+            const match = typeof v === 'string' && wildcard instanceof RegExp && wildcard.test(this.shownText(row, col));
             return op === '=' ? match : !match;
           }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
@@ -1909,9 +2119,9 @@ export class Sheet {
             default: return c !== 0;
           }
         };
-        const a = one(cond.op, cond.value);
+        const a = one(cond.op, cond.value, first);
         if (!cond.join || cond.op2 === undefined || cond.value2 === undefined) return a;
-        const b = one(cond.op2, cond.value2);
+        const b = one(cond.op2, cond.value2, second);
         return cond.join === 'and' ? a && b : a || b;
       }
       case 'substructure': {
@@ -2243,6 +2453,34 @@ export class Workbook {
     };
   }
 
+  /**
+   * Work out something as it would be once `fn` has been done (a cell typed into, to see whether
+   * a custom data validation rule passes with its new value in the workbook), and put everything
+   * back: no step to undo, nothing to redo lost, nothing unsaved, no change reported.
+   */
+  trial<T>(fn: () => void, check: () => T): T {
+    // (inside an edit the changes would stay in it: there is no putting them back separately)
+    if (this.tx) throw new Error('A trial can not be made inside an edit.');
+    const undo = this.undoList.slice(), redo = this.redoList.slice(), edits = this.edits, onChange = this.onChange, top = this.undoList[this.undoList.length - 1];
+    this.onChange = () => {};
+    try {
+      this.edit('Trial', fn);
+      return check();
+    } finally {
+      const entry = this.undoList[this.undoList.length - 1];
+      if (entry !== undefined && entry !== top) {
+        this.undoList.pop();
+        for (let i = entry.changes.length - 1; i >= 0; i--) this.applyChange(entry.changes[i], 'before');
+        this.recalcAfter(entry.changes, 'before');
+      }
+      // (the list as it was: at its limit, the step made now pushed the oldest one out)
+      this.undoList = undo;
+      this.redoList = redo;
+      this.edits = edits;
+      this.onChange = onChange;
+    }
+  }
+
   /** Inside an edit: bring every value up to date with what the edit has changed so far, so what comes next reads them. */
   settle(): void {
     if (this.tx) this.recalc();
@@ -2357,6 +2595,8 @@ export class Workbook {
     if (this.sheets.length < 2) return false;
     this.setSheets(this.sheets.filter((x) => x !== s));
     this.active = Math.min(this.active, this.sheets.length - 1);
+    // what pointed at the sheet is #REF! from now on, and stays so if a new sheet is given the same name
+    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name));
     return true;
   }
 
@@ -3359,4 +3599,16 @@ function sameValue(a: unknown, b: unknown): boolean {
     // (a list of sheets: each sheet points back at the workbook)
     return false;
   }
+}
+
+/**
+ * The cells Copy and Cut take from a selection: the selection as it is, blank cells at its end
+ * included (so pasting it clears them, as Excel's copy does); only a whole column, row or sheet,
+ * or a selection of more than a million cells, is cut down to the cells in use (the sheet's
+ * clip: the rows in use reach as far as its data columns go too). Empty: a range with no cells.
+ */
+export function copyRange(sheet: Pick<Sheet, 'clip'>, S: Range): Range {
+  const whole = (S.r1 === 0 && S.r2 >= MAX_ROWS - 1) || (S.c1 === 0 && S.c2 >= MAX_COLS - 1);
+  if (!whole && (S.r2 - S.r1 + 1) * (S.c2 - S.c1 + 1) <= 1_000_000) return S;
+  return sheet.clip(S) ?? { r1: S.r1, c1: S.c1, r2: S.r1 - 1, c2: S.c1 - 1 };
 }

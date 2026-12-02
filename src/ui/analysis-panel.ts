@@ -122,7 +122,7 @@ export function electronsHtml(counts: MetalCount[]): string {
         <tr><th>Ligand</th><th>Class</th>${neutralOn ? `<th title="Neutral (covalent) counting: the metal atom's own electrons, one from each X, two from each L">Neutral</th>` : ''}${ionicOn ? `<th title="Ionic counting: the metal ion's d electrons, two from each X⁻ and each L">Ionic</th>` : ''}</tr>
         <tr><td>${esc(c.symbol)}</td><td></td>${neutralOn ? `<td>${c.group}</td>` : ''}${ionicOn ? `<td>d${sup(c.dn)}: ${c.dn}</td>` : ''}</tr>
         ${rows.join('')}
-        ${c.charge ? `<tr><td>Charge ${c.charge > 0 ? '+' : '−'}${Math.abs(c.charge)}</td><td></td>${neutralOn ? `<td>${c.charge > 0 ? '−' : '+'}${Math.abs(c.charge)}</td>` : ''}${ionicOn ? `<td>in d${sup(c.dn)}</td>` : ''}</tr>` : ''}
+        ${c.metalCharge ? `<tr><td>Charge ${c.metalCharge > 0 ? '+' : '−'}${Math.abs(c.metalCharge)}</td><td></td>${neutralOn ? `<td>${c.metalCharge > 0 ? '−' : '+'}${Math.abs(c.metalCharge)}</td>` : ''}${ionicOn ? `<td>in d${sup(c.dn)}</td>` : ''}</tr>` : ''}
         <tr class="ec-total"><td>Total</td><td></td>${neutralOn ? `<td>${c.electrons}</td>` : ''}${ionicOn ? `<td>${c.ionicTotal}</td>` : ''}</tr>
       </table>${c.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}`;
   };

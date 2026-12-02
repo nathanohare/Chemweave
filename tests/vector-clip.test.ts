@@ -5,13 +5,14 @@
 // which the screen does with the canvas's clip(). Export ▸ PDF of a document with such a row
 // failed with "clip is not a function" (F-W-027).
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { unzlibSync, zipSync, strToU8 } from 'fflate';
 import { VectorContext, itemBounds, type Item } from '../src/render/vector';
 import { writePdf } from '../src/io/pdf';
+import { croppedPart } from '../src/io/rtf';
 import { itemsToSvg } from '../src/render/svg';
 import { itemsToEps } from '../src/render/eps';
-import { itemsToEmf } from '../src/render/emf';
+import { itemsToEmf, placed } from '../src/render/emf';
 import { readDocx } from '../src/io/docx';
 import { DocLayouter } from '../src/document/doc-layout';
 import { recordPages, placeItems } from '../src/document/doc-paint';
@@ -25,6 +26,38 @@ const contents = (pdf: Uint8Array): string[] => {
     try { return latin1(unzlibSync(Uint8Array.from(m[1], (c) => c.charCodeAt(0)))); } catch { return ''; }
   }).filter((c) => c.startsWith('1 0 0 -1 0 '));
 };
+
+it('exports only the strip kept by a crop narrower than one percent', async () => {
+  const item: Extract<Item, { kind: 'image' }> = {
+    kind: 'image', src: 'data:image/png;base64,AA==', x: 0, y: 0, w: 1, h: 1,
+    crop: { l: 0, t: 0, r: 0.995, b: 0 },
+  };
+  const box = { x1: 0, y1: 0, x2: 1, y2: 1 };
+  const image = async () => ({ kind: 'raw' as const, w: 1, h: 1, rgb: new Uint8Array(3), alpha: null });
+  const pdf = contents(await writePdf([{ w: 1, h: 1, items: [item] }], { image }))[0];
+  expect(pdf).toMatch(/200 0 0 -1 0 1 cm \/I\d+ Do/);
+  expect(itemsToSvg([item], box)).toMatch(/<image[^>]*width="200" height="1"/);
+  expect(await itemsToEps([item], box, image)).toContain('0 0 translate 200 1 scale');
+
+  // A 200-pixel row, one opaque black pixel followed by red. Keep only the first pixel.
+  const rgba = new Uint8Array(200 * 4).fill(255);
+  for (let i = 0; i < 200; i++) rgba.set([i ? 255 : 0, 0, 0], i * 4);
+  expect(placed(item, { w: 200, h: 1, rgba })?.pixels.rgba).toEqual(new Uint8Array([0, 0, 0, 255]));
+});
+
+it('draws at most a thousand times the box for a crop that keeps less than a tenth of a percent', async () => {
+  const item: Extract<Item, { kind: 'image' }> = {
+    kind: 'image', src: 'data:image/png;base64,AA==', x: 0, y: 0, w: 1, h: 1,
+    crop: { l: 0.99999, t: 0, r: 0, b: 0 },
+  };
+  expect(itemsToSvg([item], { x1: 0, y1: 0, x2: 1, y2: 1 })).toMatch(/<image[^>]*width="1000" height="1"/);
+  // (an SVG picture is drawn whole before it is cut: at most 16,384 pixels a side)
+  const svgToPng = vi.fn(async () => new Uint8Array([1]));
+  await croppedPart(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/svg+xml', item.crop!, 500, 300, { svgToPng, cropPicture: async (b) => b });
+  const [, w, h] = svgToPng.mock.calls[0] as unknown as [string, number, number];
+  expect(Math.max(w, h)).toBeLessThanOrEqual(16384);
+  expect(w * h).toBeLessThanOrEqual(16e6);
+});
 
 /** A few items drawn with a clip, as doc-paint draws a cell of a row of exact height. */
 function recorded(): Item[] {

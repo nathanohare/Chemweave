@@ -8,7 +8,7 @@ import { textAnglePic } from './select-gallery';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask } from './ask';
-import { growToMerges, type Sheet, type CellStyle, type Workbook } from '../sheet/workbook';
+import { growToMerges, type Sheet, type CellStyle, type Workbook, type Border } from '../sheet/workbook';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
 import { WORKBOOK_THEMES, DEFAULT_THEME, themeOf, themePalette, mixTheme, sameTheme, type WorkbookTheme } from '../sheet/themes';
 import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
@@ -76,6 +76,22 @@ export function themeColourGrid(theme: WorkbookTheme, pick: (c: string) => void)
   }
   box.append(grid, heading('Standard Colors'));
   return box;
+}
+
+const SIDES = ['top', 'right', 'bottom', 'left'] as const;
+const sameLine = (a: Border | undefined, b: Border | undefined): boolean => a?.style === b?.style && a?.color === b?.color;
+
+/**
+ * A cell's borders with the sides that are still the old theme's style's lines (`was`) given the
+ * new theme's (`now`); a side put on or changed by hand is kept. Undefined when none is left.
+ */
+function themedBorders(have: CellStyle['borders'], was: CellStyle['borders'], now: CellStyle['borders']): CellStyle['borders'] {
+  const out: NonNullable<CellStyle['borders']> = {};
+  for (const side of SIDES) {
+    const line = sameLine(have?.[side], was?.[side]) ? now?.[side] : have?.[side];
+    if (line) out[side] = line;
+  }
+  return SIDES.some((side) => out[side]) ? out : undefined;
 }
 
 export class SheetLook {
@@ -273,13 +289,19 @@ export class SheetLook {
           if (!name) continue;
           const def = cellStyleNamed(name);
           if (!def || def.group === 'Number Format') continue;
-          const was = def.look(themeOf(old));
+          const was = def.look(themeOf(old)), now = def.look(themeOf(next));
           const st = cell.style!;
           if ((was.fill ?? undefined) !== (st.fill ?? undefined) || (was.color ?? undefined) !== (st.color ?? undefined)) continue;
+          // only what the theme sets is changed (colours, the Title font, the border colours); Bold,
+          // Italic, Underline and Size that someone changed by hand stay, and so do a font and borders
+          // of their own
           const r = rowOf(k), c = colOf(k), R = { r1: r, c1: c, r2: r, c2: c };
-          s.patchStyle(R, cellStylePatch(name, next));
-          const b = cellStyleBorders(name, next);
-          if (b) s.patchStyle(R, { borders: b });
+          const patch: Partial<CellStyle> = { fill: now.fill, color: now.color };
+          if ((st.font ?? undefined) === (was.font ?? undefined)) patch.font = now.font;
+          const borders = themedBorders(st.borders, was.borders, now.borders);
+          s.patchStyle(R, patch);
+          s.patchStyle(R, { borders: undefined });
+          if (borders) s.patchStyle(R, { borders });
         }
       }
     });

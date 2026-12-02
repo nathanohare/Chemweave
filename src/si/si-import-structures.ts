@@ -9,6 +9,7 @@
 // (`facts`), so this runs after analyse(), before the review window.
 
 import { cdxToCdxml } from '../io/cdx';
+import { withoutFirstDoctype } from '../io/cdxml-sniff';
 import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Counts, type MolFacts } from './chem';
 import { bareId, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
 import type { DocObject } from './si-import-read';
@@ -71,7 +72,7 @@ function topLevel(root: Element): Element[] {
   return out;
 }
 
-const parseCdxml = (cdxml: string): Element => new DOMParser().parseFromString(cdxml.replace(/<!DOCTYPE[^>]*>/i, ''), 'application/xml').documentElement;
+const parseCdxml = (cdxml: string): Element => new DOMParser().parseFromString(withoutFirstDoctype(cdxml), 'application/xml').documentElement;
 
 /** The structures of a drawing with their places, each with the ID label nearest below or beside it. */
 export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'molfileOf'>): Structure[] {

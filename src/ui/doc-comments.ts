@@ -240,6 +240,8 @@ export class DocComments {
     return {
       edit: (text, reply, runs) => {
         this.editing = null;
+        // (built again even when nothing changed: an edit left as it was, or Escaped, leaves its box in the card)
+        this.built = null;
         this.setThread(id, (c) => {
           if (reply === undefined) return withNoteRuns(c, text, runs);
           const was = c.replies?.[reply];

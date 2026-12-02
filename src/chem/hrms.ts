@@ -6,7 +6,10 @@
 // Masses are of the most abundant isotope of each element, from NIST's "Atomic Weights and
 // Isotopic Compositions" (values of the 2016 Atomic Mass Evaluation); the electron mass is the
 // CODATA 2018 value. An ion's charge comes from its electrons, so z electron masses are taken
-// off for a cation and added for an anion.
+// off for a cation and added for an anion. An isotope written in an adduct ([M+⁷Li]+) is weighed
+// as that isotope (isotope-masses.ts, from the same evaluation).
+
+import { isotopeMassOf } from '../si/isotope-masses';
 
 /** Mass of the electron, u (CODATA 2018). */
 export const ELECTRON = 0.000548579909065;
@@ -33,14 +36,15 @@ const ION_CHARGE: Record<string, number> = {
 export function formulaMass(formula: string): number | null {
   const f = ALIASES[formula] ?? formula;
   let m = 0;
-  const re = /([A-Z][a-z]?)(\d*)/g;
+  // (an element, or one isotope of it written with its mass number, [7Li])
+  const re = /(?:\[(\d+)([A-Z][a-z]?)\]|([A-Z][a-z]?))(\d*)/g;
   let pos = 0;
   for (let g; (g = re.exec(f)); ) {
     if (g.index !== pos || !g[0]) return null;
     pos = g.index + g[0].length;
-    const mass = MONOISOTOPIC[g[1]];
+    const mass = g[1] ? isotopeMassOf(g[2], Number(g[1])) ?? undefined : MONOISOTOPIC[g[3]];
     if (mass === undefined) return null;
-    m += mass * (g[2] ? Number(g[2]) : 1);
+    m += mass * (g[4] ? Number(g[4]) : 1);
   }
   return pos === f.length && f.length > 0 ? m : null;
 }
@@ -62,28 +66,52 @@ export interface Adduct {
  * plain message when the text can't be read.
  */
 export function parseAdduct(text: string): Adduct {
+  // (no adduct is this long: a cap keeps a long run of raised digits from slowing the reading below)
+  if (text.replace(/\s+/g, '').length > 100) throw new Error(`“${text.slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   // (a charge raised as ⁺ ⁻ ² … is read as + − 2 …)
   const raised: Record<string, string> = { '⁺': '+', '⁻': '-', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
-  const s = text.replace(/\s+/g, '').replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!).replace(/[−–]/g, '-').replace(/[·•]$/, '');
-  const m = /^\[?(\d*)M((?:[+-]\d*[A-Za-z][A-Za-z0-9]*)*)\]?(\d*)([+-]?)\.?$/.exec(s);
+  const plain = (d: string) => d.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!);
+  // (a raised number at the start is the number of M, ²M+H; one before an element is its mass
+  // number, as in [M+⁷Li]+, written [7Li]; the rest is raised only after the closing bracket, or at
+  // the end without one, where it is the charge, never a count)
+  // (a radical's mark at the end, M+•, M+H+•, is left off first)
+  let t = text.replace(/\s+/g, '').replace(/[·•.]+$/, '').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
+  // (a charge written half raised is read whole: M²+ and M2⁺ are M²⁺, and so is [M+2H]²+; a plain
+  // number before a raised sign is the charge only straight after M or the closing bracket)
+  t = t.replace(/^(\[?\d*M\]?|.*\])([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([+\-−])$/, (_, a: string, d: string, sg: string) => a + plain(d) + sg).replace(/^(\[?\d*M\]?|.*\])(\d+)([⁺⁻])$/, (_, a: string, d: string, sg: string) => a + d + plain(sg));
+  const close = t.lastIndexOf(']') + 1;
+  let tail = close ? t.slice(close) : /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*$/.exec(t)![0];
+  let head = t.slice(0, t.length - tail.length).replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([A-Z][a-z]?)/g, (all, d: string, sym: string) => {
+    if (isotopeMassOf(sym, Number(plain(d))) === null) throw new Error(`In “${text}”, ${all} is not an isotope Chemweave knows. A raised number before an element is its mass number, as in ⁷Li.`);
+    return `[${plain(d)}${sym}]`;
+  });
+  if (!close && /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(tail) && !head.startsWith('[')) head = `[${head}]`;
+  // (a radical's dot next to the sign, [M]•+ or [M].+; one inside the charge, [M+H]1.5+ or 1·5+, is
+  // kept, so it is refused rather than read as 15+)
+  tail = plain(tail).replace(/[·•.]+(?=[+-]$)/, '').replace(/([+-])[·•.]+$/, '$1');
+  t = head + tail;
+  const s = t.replace(/[−–]/g, '-');
+  const m = /^\[?(\d*)M((?:[+-]\d*(?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)*)\]?(\d*)([+-]?)$/.exec(s);
   if (!m) throw new Error(`“${text}” is not an adduct Chemweave can read. Write it like “[M+H]+”, “[M+Na]+” or “[M-H]-”.`);
   const n = m[1] ? Number(m[1]) : 1;
   const parts: Adduct['parts'] = [];
   let ionCharge = 0;
-  for (const p of m[2].matchAll(/([+-])(\d*)([A-Za-z][A-Za-z0-9]*)/g)) {
+  for (const p of m[2].matchAll(/([+-])(\d*)((?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)/g)) {
     const sign = p[1] === '+' ? 1 : -1;
     const count = p[2] ? Number(p[2]) : 1;
     const mass = formulaMass(p[3]);
     if (mass === null) throw new Error(`"${p[3]}" in ${text} is not a formula Chemweave can weigh.`);
     parts.push({ sign, count, formula: p[3], mass });
-    ionCharge += sign * count * (ION_CHARGE[p[3]] ?? 0);
+    ionCharge += sign * count * (ION_CHARGE[p[3].replace(/\[\d+([A-Z][a-z]?)\]/g, '$1')] ?? 0);
   }
   let z: number;
   if (m[4]) z = (m[3] ? Number(m[3]) : 1) * (m[4] === '+' ? 1 : -1);
   else if (m[3]) throw new Error(`Add + or − after the charge in ${text}.`);
   else z = ionCharge;
   if (z === 0) throw new Error(`“${text}” has no charge. Write the charge after it, like “[M+H]+”.`);
-  const body = parts.map((p) => `${p.sign > 0 ? '+' : '-'}${p.count > 1 ? p.count : ''}${p.formula}`).join('');
+  // (an isotope written back raised: [M+⁷Li]+)
+  const up = (d: string) => d.replace(/\d/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)]);
+  const body = parts.map((p) => `${p.sign > 0 ? '+' : '-'}${p.count > 1 ? p.count : ''}${p.formula.replace(/\[(\d+)([A-Z][a-z]?)\]/g, (_, d: string, sym: string) => up(d) + sym)}`).join('');
   const label = `[${n > 1 ? n : ''}M${body}]${Math.abs(z) > 1 ? Math.abs(z) : ''}${z > 0 ? '+' : '-'}`;
   return { n, parts, z, label };
 }
