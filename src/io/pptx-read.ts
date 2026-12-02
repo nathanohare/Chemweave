@@ -9,6 +9,7 @@
 // lines, arrows and tables. What has no place here yet (charts, rotated things) is noted in
 // warnings, never refused.
 
+import { MOST_UNPACKED } from './inflate-capped';
 import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture } from './ole-kept';
 import type { Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
@@ -1175,7 +1176,8 @@ class Reader {
       // and every such structure is drawn afresh, never with another one's picture
       const was = this.picKept.get(got.print);
       if (this.picAmbiguous.has(got.print)) continue;
-      if (was && (!sameBytes(was.svg, p.svg) || !sameBytes(was.png, p.png) || Math.abs((was.frame.x2 - was.frame.x1) - (p.frame.x2 - p.frame.x1)) > 1e-6 || Math.abs((was.frame.y2 - was.frame.y1) - (p.frame.y2 - p.frame.y1)) > 1e-6)) {
+      // (the SVG holds where the structure stood, so only the PNG and the size tell pictures apart)
+      if (was && (!sameBytes(was.png, p.png) || Math.abs((was.frame.x2 - was.frame.x1) - (p.frame.x2 - p.frame.x1)) > 1e-6 || Math.abs((was.frame.y2 - was.frame.y1) - (p.frame.y2 - p.frame.y1)) > 1e-6)) {
         this.picKept.delete(got.print);
         this.picAmbiguous.add(got.print);
         continue;
@@ -2057,6 +2059,8 @@ class Reader {
 
   /** A structure or scheme saved here: its drawing, moved and sized as the picture now is. */
   private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, record = false): boolean {
+    // (kept text is held to the cap packed data has)
+    if (cdxml.length > MOST_UNPACKED) return false;
     let src: Doc, fileIds: Map<string, { kind: RefKind; id: number }>;
     try {
       ({ doc: src, fileIds } = readCdxml(cdxml));

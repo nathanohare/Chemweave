@@ -63,5 +63,5 @@ export function xmlRootAt(text: string): number {
 /** Whether XML text is an SVG document: <svg is its root, after any prolog (an XML declaration and comments, in any number and order). */
 export function startsAsSvg(text: string): boolean {
   const at = xmlRootAt(text);
-  return at >= 0 && /^<svg[\s>/]/i.test(text.slice(at, at + 6));
+  return at >= 0 && /^<(?:[A-Za-z_][\w.-]*:)?svg[\s>/]/i.test(text.slice(at, at + 80));
 }

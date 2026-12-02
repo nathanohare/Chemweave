@@ -12,7 +12,7 @@ import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
 import { zlibSync } from 'fflate';
 import { MOST_UNPACKED, inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
-import { looksLikeMolfile } from '../render/images';
+import { isBmp, looksLikeMolfile } from '../render/images';
 import { drawingInEmf, withDrawing } from '../render/emf';
 
 /** Whether a drawing is small enough to go inside a picture (and be read back: inflate-capped.ts). */
@@ -193,8 +193,8 @@ export function drawingInSvg(svg: string): string | null {
 /**
  * The latest CDXML file attached to a PDF (ours, or one another program attached), or null:
  * the one furthest into the file, as a PDF saved again incrementally appends a replaced one.
- * (One removed in an incremental save may still be found: telling that needs the PDF's
- * cross-reference chain and catalog, which this byte scan doesn't follow.) Reads
+ * (One removed in an incremental save is not given: the newest catalog found, which names none,
+ * ends the search; see catalogHasNoAttachments. The cross-reference chain itself isn't followed.) Reads
  * the embedded file streams (ISO 32000-1, 7.11.4) directly: stream objects are never inside object
  * streams, so this finds them in files other programs saved again, unless the file is encrypted.
  */
@@ -248,23 +248,39 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
  * the catalog can't be read here (in an object stream, say): the attachments found are then used.
  */
 function catalogHasNoAttachments(text: string): boolean {
-  const roots = [...text.slice(Math.max(0, text.length - 65536)).matchAll(/\/Root\s+(\d{1,10})\s+(\d{1,5})\s+R/g)];
-  const root = roots[roots.length - 1];
-  if (!root) return false;
   const dictOf = (n: string, g: string): string | null => {
     const at = objectAt(text, n, g);
     if (at < 0) return null;
     const end = text.indexOf('endobj', at);
     return end < 0 || end - at > 8192 ? null : text.slice(at, end);
   };
-  const cat = dictOf(root[1], root[2]);
-  if (!cat || !/\/Type\s*\/Catalog\b/.test(cat) || /\/AF\b|\/EmbeddedFiles\b/.test(cat)) return false;
-  const names = /\/Names\s+(\d{1,10})\s+(\d{1,5})\s+R/.exec(cat);
+  // the last /Root named (in the last 64 KiB), else the last /Type /Catalog object going back from
+  // the end (a bounded number of tries: a file with much after its last trailer)
+  const roots = [...text.slice(Math.max(0, text.length - 65536)).matchAll(/\/Root\s+(\d{1,10})\s+(\d{1,5})\s+R/g)];
+  const root = roots[roots.length - 1];
+  let cat: string | null = root ? dictOf(root[1], root[2]) : null;
+  if (!root) {
+    let k = 0;
+    for (let i = text.lastIndexOf('/Catalog'); i >= 0 && k < 16 && !cat; i = i > 0 ? text.lastIndexOf('/Catalog', i - 1) : -1, k++) {
+      const from = text.slice(Math.max(0, i - 256), i).lastIndexOf(' obj');
+      if (from < 0) continue;
+      const start = Math.max(0, i - 256) + from;
+      const end = text.indexOf('endobj', start);
+      const d = end < 0 || end - start > 8192 ? null : text.slice(start, end);
+      if (d && /\/Type\s*\/Catalog\b/.test(d)) cat = d;
+    }
+  }
+  if (!cat || !/\/Type\s*\/Catalog\b/.test(cat)) return false;
+  // (an empty /AF array and an empty EmbeddedFiles name tree name no file)
+  const bare = (d: string) => d.replace(/\/AF\s*\[\s*\]/g, '').replace(/\/EmbeddedFiles\s*<<\s*(?:\/Names\s*\[\s*\]|\/Kids\s*\[\s*\])\s*>>/g, '');
+  const mine = bare(cat);
+  if (/\/AF\b|\/EmbeddedFiles\b/.test(mine)) return false;
+  const names = /\/Names\s+(\d{1,10})\s+(\d{1,5})\s+R/.exec(mine);
   if (names) {
     const d = dictOf(names[1], names[2]);
-    return !!d && !/\/EmbeddedFiles\b/.test(d);
+    return !!d && !/\/EmbeddedFiles\b/.test(bare(d));
   }
-  return !/\/Names\b/.test(cat);
+  return !/\/Names\s*<<[^]*?\/EmbeddedFiles/.test(mine);
 }
 
 /** At most this many attached-file streams are tried, each looked for this far around where it is named (so a hostile file can't make the search take long). */
@@ -377,7 +393,7 @@ export function drawingInPicture(bytes: Uint8Array): string | null {
 export function isPictureFile(b: Uint8Array, ext = ''): boolean {
   if (isPng(b) || isPdf(b) || isEmf(b)) return true;
   const at = (s: string, i = 0) => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
-  if ((b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || (at('GIF8') && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61 && !looksLikeMolfile(b)) || (at('BM') && b.length > 26 && !b[6] && !b[7] && !b[8] && !b[9]) || (at('RIFF') && at('WEBP', 8)) || at('II*\0') || at('MM\0*')) return true;
+  if ((b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || (at('GIF8') && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61 && !looksLikeMolfile(b)) || (isBmp(b) && !looksLikeMolfile(b)) || (at('RIFF') && at('WEBP', 8)) || at('II*\0') || at('MM\0*')) return true;
   if (ext === 'svg') return true;
   // the XML declaration, comments and a DOCTYPE skipped one by one (no pattern that can backtrack), then <svg
   return startsAsSvg(new TextDecoder().decode(b.subarray(0, 65536)));

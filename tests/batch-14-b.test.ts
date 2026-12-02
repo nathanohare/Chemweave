@@ -16,13 +16,13 @@ import { readPptx } from '../src/io/pptx-read';
 import { Package, NS, REL, bytesHash } from '../src/io/ooxml';
 import { cdxmlToCdx } from '../src/io/cdx';
 import { chemdrawObject, OLE_REL, CHEMDRAW_PROG } from '../src/io/ole-object';
+import { drawingInSvg as drawingInSvgKept } from '../src/io/ole-kept';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { writePdf } from '../src/io/pdf';
 import { readPasteEvent } from '../src/io/clipboard';
 import { pictureMime } from '../src/render/images';
-import { PDF_FILE_NAME, PNG_KEYWORD, drawingInPdf, drawingInPng, isPictureFile, pngWithDrawing, svgWithDrawing } from '../src/io/picture-drawing';
+import { PDF_FILE_NAME, PNG_KEYWORD, drawingInPdf, drawingInPng, isPictureFile, svgWithDrawing } from '../src/io/picture-drawing';
 import { rgbaToPng } from '../src/render/emf-read';
-import { zlibSync } from 'fflate';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const enc = (t: string) => new TextEncoder().encode(t);
@@ -116,6 +116,31 @@ describe('two structures that look alike do not share one kept picture (coordina
   });
 });
 
+describe('a structure repeated at another position keeps its kept picture (coordinators #294)', () => {
+  it('keeps the picture of two copies whose SVG differs only by where they stand', async () => {
+    const opts: PptxOptions = {
+      async picture(doc) {
+        const b = boxOf([...doc.atoms.values()]);
+        // (an SVG that names its position, a PNG that does not: the same picture moved)
+        return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x1} ${b.y1} 40 30"><g transform="translate(${b.x1} ${b.y1})"/></svg>`, png: PNG, box: { x1: b.x1 - 5, y1: b.y1 - 5, x2: b.x2 + 5, y2: b.y2 + 5 } };
+      },
+      async svgToPng() { return PNG; },
+    };
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    deck.addSlide('title-only');
+    host.edit('Draw', () => {
+      for (const x of [100, 500]) {
+        const a = host.addAtom(x, 300), b = host.addAtom(x + host.style.bondLength, 300);
+        host.addBond(a.id, b.id);
+      }
+    });
+    const bytes = await writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((s, i) => ({ layout: s.layout, doc: deck.docOf(i), notes: s.notes })) }, opts);
+    expect(readPptx(bytes).picKept?.size).toBe(1);
+  });
+});
+
 // ---------------------------------------------------------------- P3
 
 const X = `xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"`;
@@ -124,7 +149,7 @@ const ct = (t: string) => `application/vnd.openxmlformats-officedocument.${t}+xm
 const GRP = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
 
 /** A one-slide deck of a few kilobytes: a ChemDraw object (propane) whose tag lists the ids it gives its things. */
-function tinyDeck(idsTag: string): Uint8Array {
+function tinyDeck(idsTag: string, cdxmlTag = ''): Uint8Array {
   const propane = cdxmlToCdx('<?xml version="1.0"?><CDXML BoundingBox="0 0 30 10"><page><fragment><n id="1" p="100 100"/><n id="2" p="112.5 92.8"/><n id="3" p="125 100"/><b B="1" E="2"/><b B="2" E="3"/></fragment></page></CDXML>');
   const pkg = new Package();
   pkg.defaultType('png', 'image/png');
@@ -148,8 +173,8 @@ function tinyDeck(idsTag: string): Uint8Array {
   pkg.relate(S, REL.slideLayout, '../slideLayouts/slideLayout1.xml');
   const ole = pkg.relate(S, OLE_REL, '../embeddings/oleObject1.bin');
   const pic = pkg.relate(S, REL.image, '../media/image1.png');
-  const val = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-  pkg.add('ppt/tags/tag1.xml', `${H}<p:tagLst ${X}><p:tag name="${TAG.oleCdx}" val="${val(bytesHash(propane))}"/><p:tag name="${TAG.oleIds}" val="${val(idsTag)}"/></p:tagLst>`, ct('presentationml.tags'));
+  const val = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  pkg.add('ppt/tags/tag1.xml', `${H}<p:tagLst ${X}><p:tag name="${TAG.oleCdx}" val="${val(bytesHash(propane))}"/><p:tag name="${TAG.oleIds}" val="${val(idsTag)}"/>${cdxmlTag ? `<p:tag name="${TAG.cdxml}" val="${val(cdxmlTag)}"/>` : ''}</p:tagLst>`, ct('presentationml.tags'));
   const tag = pkg.relate(S, REL.tags, '../tags/tag1.xml');
   const E = 12700;
   pkg.add(S, `${H}<p:sld ${X}><p:cSld><p:spTree>${GRP}` +
@@ -183,6 +208,18 @@ describe('a tiny PowerPoint file cannot make the reader expand a huge list of id
   });
 });
 
+describe('drawing text kept in a PowerPoint file is held to the 32 MiB cap (coordinators #294)', () => {
+  it('does not read a kept drawing over the cap, from a tag or from an SVG', () => {
+    const big = '<CDXML>' + ' '.repeat(33 * 1024 * 1024) + '</CDXML>';
+    // (the oversized text is not read as the drawing: the object comes in as its picture)
+    const got = readPptx(tinyDeck('{}', big));
+    expect(got.slides[0].contents.shapes).toHaveLength(1);
+    const svg = enc(`<svg xmlns="http://www.w3.org/2000/svg"><metadata><ci:drawing xmlns:ci="urn:chem-illustrator:drawing" box="0 0 1 1">${big}</ci:drawing></metadata></svg>`);
+    expect(drawingInSvgKept(svg)).toBeNull();
+    expect(drawingInSvgKept(enc(`<svg xmlns="http://www.w3.org/2000/svg"><metadata><ci:drawing xmlns:ci="urn:chem-illustrator:drawing" box="0 0 1 1">&lt;CDXML&gt;&lt;/CDXML&gt;</ci:drawing></metadata></svg>`))?.cdxml).toBe('<CDXML></CDXML>');
+  });
+});
+
 // ---------------------------------------------------------------- E1
 
 describe('a PDF does not bring back an attachment that a later save took out (coordinators #294)', () => {
@@ -201,6 +238,15 @@ describe('a PDF does not bring back an attachment that a later save took out (co
     saved.set(pdf, 0);
     saved.set(update, pdf.length);
     expect(drawingInPdf(saved)).toBeNull();
+    // with an empty name tree or an empty /AF in the newest catalog
+    const later = (entries: string) => { const u = enc(`\n${num} 0 obj\n<< /Type /Catalog /Pages ${pages} 0 R ${entries} >>\nendobj\ntrailer\n<< /Root ${num} 0 R >>\n%%EOF\n`); const r = new Uint8Array(pdf.length + u.length); r.set(pdf, 0); r.set(u, pdf.length); return r; };
+    expect(drawingInPdf(later('/Names << /EmbeddedFiles << /Names [] >> >> /AF []'))).toBeNull();
+    // with more than 64 KiB after the last trailer, the newest catalog is still found
+    const long = new Uint8Array(saved.length + 70_000 + 8);
+    long.set(saved, 0);
+    long.set(enc('%' + 'x'.repeat(70_000) + '\n%%EOF\n'), saved.length);
+    expect(drawingInPdf(long)).toBeNull();
+    expect(drawingInPdf(pdf)).toBe(cdxml);
   });
 });
 
@@ -210,7 +256,6 @@ describe('data kept uncompressed is held to the same size cap as packed data (co
   const big = '<CDXML>' + ' '.repeat(33 * 1024 * 1024) + '</CDXML>';
 
   it('does not give back a PNG text chunk over 32 MiB', () => {
-    const out = pngWithDrawing(rgbaToPng(new Uint8Array(16).fill(200), 2, 2), ethanol());
     const small = '<CDXML></CDXML>';
     // an uncompressed iTXt chunk of ours (compression flag 0), first small, then too big
     const chunkOf = (text: string) => {
@@ -224,18 +269,9 @@ describe('data kept uncompressed is held to the same size cap as packed data (co
       chunk.set(data, 8);
       return chunk;
     };
-    const withChunk = (c: Uint8Array) => {
-      const iend = out.length - 12;
-      const r = new Uint8Array(out.length + c.length);
-      r.set(out.subarray(0, iend), 0);
-      r.set(c, iend);
-      r.set(out.subarray(iend), iend + c.length);
-      return r;
-    };
     // (the chunk's own CRC isn't checked when reading; a leading drawing of ours is dropped first)
     const plain = rgbaToPng(new Uint8Array(16).fill(200), 2, 2);
     const base = (c: Uint8Array) => { const iend = plain.length - 12; const r = new Uint8Array(plain.length + c.length); r.set(plain.subarray(0, iend), 0); r.set(c, iend); r.set(plain.subarray(iend), iend + c.length); return r; };
-    void withChunk;
     expect(drawingInPng(base(chunkOf(small)))).toBe(small);
     expect(drawingInPng(base(chunkOf(big)))).toBeNull();
   });
@@ -258,6 +294,12 @@ describe('an SVG with a comment before its root is still read as a picture with 
     expect((await readPasteEvent(paste(`<?xml version="1.0" encoding="UTF-8"?>\n<!-- exported by a tool -->\n${svg}`))).kind).toBe('drawing');
   });
 
+  it('accepts a root with a namespace prefix', () => {
+    const bytes = enc('<?xml version="1.0"?>\n<!-- note -->\n<svg:svg xmlns:svg="http://www.w3.org/2000/svg" width="1" height="1"/>');
+    expect(pictureMime('drawing', bytes)).toBe('image/svg+xml');
+    expect(isPictureFile(bytes)).toBe(true);
+  });
+
   it('is told as SVG by its first bytes after a long comment', () => {
     const bytes = enc(`<?xml version="1.0"?>\n<!-- ${'x'.repeat(5000)} -->\n${svg}`);
     expect(pictureMime('drawing', bytes)).toBe('image/svg+xml');
@@ -276,6 +318,11 @@ describe('a molfile whose title starts with GIF8 is not taken for a GIF (coordin
     expect(pictureMime('a.mol', molfile('GIF8 test'))).not.toBe('image/gif');
   });
 
+  it('does not take a molfile titled BMS-123 for a bitmap', () => {
+    expect(pictureMime('a.mol', molfile('BMS-123'))).not.toBe('image/bmp');
+    expect(isPictureFile(molfile('BMS-123'))).toBe(false);
+  });
+
   it('still tells a real GIF', () => {
     const gif = new Uint8Array([...enc('GIF89a'), 1, 0, 1, 0, 0, 0, 0]);
     expect(isPictureFile(gif)).toBe(true);
@@ -286,4 +333,3 @@ describe('a molfile whose title starts with GIF8 is not taken for a GIF (coordin
   });
 });
 
-void zlibSync;

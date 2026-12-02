@@ -7,6 +7,7 @@ import { Doc, enhancedGroupsFor, type Arrow, type Atom, type Caption, type Shape
 import type { Vec } from '../geom';
 import { extractDrawing } from './clipboard';
 import { bytesHash } from './ooxml';
+import { MOST_UNPACKED } from './inflate-capped';
 import { REF_FIELDS, remapField, remapFrames, remapStep, type IdOf, type RefKind } from './remap-refs';
 import type { Selection } from '../editor/arrange';
 
@@ -281,6 +282,7 @@ export function svgWithDrawing(svg: string, cdxml: string, box: string): string 
 
 /** The drawing inside a structure's SVG saved here, if any. */
 export function drawingInSvg(svg: Uint8Array): { cdxml: string; box: string } | null {
+  if (svg.length > MOST_UNPACKED) return null;
   const text = new TextDecoder().decode(svg);
   if (!text.includes(SVG_NS)) return null;
   try {
