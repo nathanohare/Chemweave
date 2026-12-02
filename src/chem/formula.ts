@@ -43,8 +43,8 @@ export function hasUnknownAtoms(json: string | { defaults?: { atom?: { z?: numbe
 }
 
 /** Element counts from RDKit's JSON output (explicit and implicit hydrogens together; D kept apart). */
-export function countsFromJson(json: string): Record<string, number> {
-  const j = JSON.parse(json);
+export function countsFromJson(json: string | { defaults?: { atom?: { z?: number; impHs?: number } }; molecules: { atoms: { z?: number }[] }[] }): Record<string, number> {
+  const j = typeof json === 'string' ? JSON.parse(json) : json;
   const defs = j.defaults?.atom ?? {};
   const out: Record<string, number> = {};
   const bump = (s: string, n: number) => { out[s] = (out[s] ?? 0) + n; };

@@ -477,6 +477,8 @@ function applyModeColours(mode: Parameters<typeof applyModeColoursOnly>[0], c: M
   editor.requestScene();
 }
 const chem = new ChemClient(document.baseURI);
+/** What to say when the engine can't answer: why it failed when it has (restart Chemweave), else that it is still loading. */
+const engineDownText = (retry = ' try again in a moment'): string => (chem.error && !chem.ready ? chem.error : `The chemistry engine is still loading${retry ? `;${retry}` : ''}.`);
 // a copy carries its structures' SMILES as text too, once the chemistry engine is there
 setSmilesMaker((molblock) => (chem.ready ? chem.molToSmiles(molblock).catch(() => null) : Promise.resolve(null)));
 // (the engine stopped on a structure or hung, and was restarted: say so where the user looks)
@@ -3364,7 +3366,7 @@ async function nameToMolfile(name: string): Promise<{ mb: string; attach: number
   if (cas) return casToMolfile(cas.kind === 'typo' ? { error: casTypoMessage(cas) } : await structureForCas(cas.cas, casDeps()));
   const r = await names.read(name);
   namesReady = true;
-  if (!chem.ready) return { error: 'The chemistry engine is still loading; try again in a moment.' };
+  if (!chem.ready) return { error: engineDownText() };
   if (!r.ok) {
     const why = r.message.trim().replace(/([^.])$/, '$1.');
     const failed = (more: string): NameError => ({ ...unreadableName(name, why), details: `${why}${more ? ' ' + more : ''}` });
@@ -3402,7 +3404,7 @@ function casDeps(): CasDeps {
 /** A CAS RN's structure as a laid-out molfile, or why not. */
 async function casToMolfile(got: { smiles: string; note: string } | { error: string }): Promise<{ mb: string; attach: number[]; warnings: string[] } | NameError> {
   if ('error' in got) return { error: got.error };
-  if (!chem.ready) return { error: 'The chemistry engine is still loading; try again in a moment.' };
+  if (!chem.ready) return { error: engineDownText() };
   const mb = await chem.smilesToMol(got.smiles).catch(() => null);
   if (!mb) return { error: `The CAS RN was found, but its structure could not be drawn (${got.smiles}).` };
   return { mb, attach: [], warnings: [got.note] };
@@ -5391,6 +5393,7 @@ const FILE_PICTURE_SCALE = 2;
 
 const sheetFiles: SheetFileDeps = {
   settled: () => sheetChem.settled(),
+  failure: () => sheetChem.failure(),
   flattenMolfile: (molblock) => flatten3D(molblock, chem),
   box: (s, style) => picturesFor(style).box(s),
   // the picture covers the cell as the grid shows it: its fill, and the structure where it sits
@@ -8156,7 +8159,7 @@ const findHost = {
     return { smiles: got[0].smiles, ...(got[0].label ? { label: got[0].label } : {}) };
   },
   toSmiles: async (text) => {
-    if (!chem.ready) return { error: 'The chemistry engine is still loading; try again in a moment.' };
+    if (!chem.ready) return { error: engineDownText() };
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
     const d = structureDoc(r.contents, ACS_1996);
@@ -9982,7 +9985,7 @@ function sheetKey(e: KeyboardEvent): boolean {
 async function textToStructure(text: string, style: DocStyle, smilesOnly = false): Promise<{ contents: Contents; notes: string[] } | { error: string }> {
   const t = text.trim();
   if (!t) return { error: 'Type a name or SMILES.' };
-  if (!chem.ready) return { error: 'The chemistry engine is still loading; try again in a moment.' };
+  if (!chem.ready) return { error: engineDownText() };
   let got: { mb: string; attach: number[]; warnings: string[] } | null = null;
   let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s));
   // (a molfile typed or pasted in whose stereo is given only by 3-D coordinates is laid out flat with it kept)
@@ -10383,9 +10386,10 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   paste: () => sheetMode.paste(null),
   'select-all': () => sheetMode.selectAll(),
   'copy-smiles': async () => {
-    if (!chem.ready) { flash('The chemistry engine is still loading.'); return; }
+    if (!chem.ready) { flash(engineDownText('')); return; }
     const smiles = await sheetMode.copySmiles();
-    if (!smiles) { flash('Select cells with structures in them to copy their SMILES.'); return; }
+    // (copySmiles has said why when the engine failed)
+    if (!smiles) { if (!chem.error) flash('Select cells with structures in them to copy their SMILES.'); return; }
     const n = smiles.split('\n').length;
     await copyText(smiles, n > 1 ? `Copied ${n} SMILES, one per line.` : 'Copied SMILES: ' + smiles);
   },

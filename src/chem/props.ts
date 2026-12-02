@@ -169,8 +169,9 @@ export function atomicWeight(RDKit: any, el: string): number | undefined {
 /** The extra properties of a molecule (a molfile or SMILES) for the Analysis panel. */
 export function panelProps(RDKit: any, mol: any): PanelProps {
   const json = mol.get_json();
+  const parsedJson = JSON.parse(json);
   const d = JSON.parse(mol.get_descriptors());
-  const counts = countsFromJson(json);
+  const counts = countsFromJson(parsedJson);
   const weights: Record<string, number> = {};
   for (const el of Object.keys(counts)) {
     const w = atomicWeight(RDKit, el);
@@ -198,7 +199,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   }
   return {
     density,
-    ...(hasUnknownAtoms(json) ? { unknownAtoms: true } : {}),
+    ...(hasUnknownAtoms(parsedJson) ? { unknownAtoms: true } : {}),
     counts, weights, clogp: d.CrippenClogP, mr: d.CrippenMR, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
     logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,

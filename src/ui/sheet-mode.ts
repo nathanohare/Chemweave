@@ -1523,7 +1523,13 @@ export class SheetMode {
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
     // structures sort by their weight, which may still be being worked out
-    if (this.columnHasStructures(s, col, t.data)) { this.book!.recalc(); await this.chem.settled(); }
+    if (this.columnHasStructures(s, col, t.data)) {
+      this.book!.recalc();
+      await this.chem.settled();
+      // (a failed engine gives every structure an error: sorted by those, the rows would only be shuffled)
+      const why = this.chem.failure();
+      if (why) { this.host.flash(`${why} The rows were not sorted, because the structures' weights could not be worked out.`, 10000); return; }
+    }
     // (the sheet may have changed meanwhile: the sort is of the sheet it was asked on)
     if (!this.editSheet(s, descending ? 'Sort Largest to Smallest' : 'Sort Smallest to Largest', (sh) => sh.sort(t.data, [{ col, descending }]))) return;
     const what = s.cell(t.data.r1, col)?.structure ? ' (structures by molecular weight)' : '';
@@ -2541,18 +2547,21 @@ export class SheetMode {
     const R = s.clip(v.sel.range);
     if (!R) return null;
     const out: string[] = [];
-    let busy = false;
+    let busy = false, errors = false;
     for (const k of s.keysIn(R)) {
       const st = s.cells.get(k)?.structure;
       if (!st) continue;
       const p = this.chem.structure(st);
-      if (isError(p)) { busy ||= (p as CellError).code === '#BUSY!'; continue; }
+      if (isError(p)) { if ((p as CellError).code === '#BUSY!') busy = true; else errors = true; continue; }
       out.push((p as MolProps).smiles);
     }
     if (busy) {
       await this.chem.settled();
       return this.copySmiles();
     }
+    // (a failed engine could not read the structures: say so, rather than copy some of them)
+    const why = errors ? this.chem.failure() : undefined;
+    if (why) { this.host.flash(`${why} No SMILES were copied.`, 10000); return null; }
     return out.length ? out.join('\n') : null;
   }
 
@@ -2736,6 +2745,13 @@ export class SheetMode {
       await this.chem.settled();
       // (the sheet or the column may have changed meanwhile)
       if (this.view.sheet !== s || !s.colDefs.has(col)) return;
+    }
+    // (a failed engine leaves errors where the values should be: keeping those would replace the formulas with error text)
+    const down = this.chem.failure();
+    if (down) {
+      for (let r = s.colDefs.get(col)!.firstRow; r <= s.lastDataRow; r++) {
+        if (isError(s.values.get(keyOf(r, col)))) { this.host.flash(`${down} The formulas were kept, because their values could not be worked out.`, 10000); return; }
+      }
     }
     const d = s.colDefs.get(col)!;
     let errors = 0, unfinished = 0;

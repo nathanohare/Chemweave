@@ -55,6 +55,8 @@ export class SheetChem implements ChemHost {
   private wantProps = new Map<string, { input: () => string | null; store: (a: Answer) => void }>();
   private wantMatch = new Map<number, { qid: number; query: Contents; items: Map<string, { input: () => string | null; key: string }> }>();
   private scheduled = false;
+  /** Questions were answered with the engine's failure (so they are asked again if it comes up after all). */
+  private answeredFailure = false;
   private inFlight = 0;
   private waiters: (() => void)[] = [];
 
@@ -158,6 +160,13 @@ export class SheetChem implements ChemHost {
     this.scheduled = false;
     // (an engine that has failed for good answers every question with its error, so nothing waits for ever)
     if (!this.engine.ready && !this.engine.error) return;
+    if (!this.engine.ready) this.answeredFailure = true;
+    else if (this.answeredFailure) {
+      // the engine came up after answering with its failure (a load error, then ready): those answers are asked again
+      this.answeredFailure = false;
+      this.clear();
+      this.onAnswers();
+    }
     void this.send();
   }
 

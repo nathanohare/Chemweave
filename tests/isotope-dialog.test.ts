@@ -16,6 +16,8 @@ import type { FragmentResult } from '../src/worker/chem-worker';
 import { SheetChem, type ChemEngine } from '../src/sheet/sheet-chem';
 import { Workbook } from '../src/sheet/workbook';
 import { rig, stubBrowser, settleFrames } from './review-batch12-harness';
+import { writeSheetFile } from '../src/io/sheet-files';
+import { makeStructure } from '../src/sheet/workbook';
 
 const asked = vi.hoisted(() => ({ answer: null as Record<string, string> | null }));
 vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<typeof import('../src/ui/ask')>()), ask: async () => asked.answer }));
@@ -137,5 +139,61 @@ describe('R-Group Table: rows that are dropped', () => {
     expect(out).toEqual([{ formula: 'a', mw: 1, exact: 2 }, null, { formula: 'c', mw: 1, exact: 2 }]);
     const none = await mod.rowMasses(['a'], [false], async () => { throw new Error('should not be asked'); });
     expect(none).toEqual([null]);
+  });
+});
+
+// the engine failed for good: every question is answered with its error
+const deadEngine = () => ({ ready: false, error: failed, props: () => Promise.reject(new Error(failed)), substructure: async () => ({ results: [] }) }) as never;
+const emptyMol = { atoms: [], bonds: [], arrows: [], shapes: [], captions: [] } as never;
+
+describe('a failed engine and the commands that wait for it', () => {
+  it('saving as CSV refuses, with the engine\'s reason, rather than write empty fields and #VALUE! (a plain sheet still saves)', async () => {
+    const chem = new SheetChem(deadEngine(), (() => ({ molblock: 'm' })) as never);
+    const wb = new Workbook();
+    wb.chem = chem;
+    chem.onAnswers = () => wb.recalc();
+    wb.edit('t', () => { wb.sheet.setCell(0, 0, { structure: makeStructure(emptyMol) }); wb.sheet.setInput(0, 1, '=MW(A1)'); });
+    const deps = { settled: () => chem.settled(), failure: () => chem.failure() } as never;
+    await expect(writeSheetFile(wb, 'a.csv', deps)).rejects.toThrow(/restart Chemweave/);
+    await expect(writeSheetFile(wb, 'a.sdf', deps)).rejects.toThrow(/restart Chemweave/);
+    const plain = new Workbook();
+    plain.edit('t', () => plain.sheet.setInput(0, 0, 'Example'));
+    await expect(writeSheetFile(plain, 'a.csv', deps)).resolves.toContain('Example');
+  });
+
+  it('sorting a column of structures changes nothing and says why', async () => {
+    const r = rig(['Sheet1']);
+    priv(r.mode).chem = new SheetChem(deadEngine(), (() => ({ molblock: 'm' })) as never);
+    const s = r.wb.sheets[0];
+    r.wb.edit('t', () => { s.setInput(0, 0, 'Name'); s.setInput(1, 0, 'b'); s.setInput(2, 0, 'a'); s.setCell(1, 1, { structure: makeStructure(emptyMol) }); s.setCell(2, 1, { structure: makeStructure(emptyMol) }); s.setInput(0, 1, 'Structure'); });
+    r.mode.view.select({ r1: 1, c1: 1, r2: 1, c2: 1 }, { r: 1, c: 1 });
+    await priv(r.mode).sort(false);
+    expect(r.flashes.some((f) => f.includes('restart Chemweave') && f.includes('not sorted'))).toBe(true);
+    expect(s.cell(1, 0)?.input).toBe('b');
+  });
+
+  it('Copy SMILES gives the failure, not a partial copy', async () => {
+    const r = rig(['Sheet1']);
+    priv(r.mode).chem = new SheetChem(deadEngine(), (() => ({ molblock: 'm' })) as never);
+    r.wb.edit('t', () => r.wb.sheets[0].setCell(0, 0, { structure: makeStructure(emptyMol) }));
+    r.mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
+    expect(await r.mode.copySmiles()).toBeNull();
+    expect(r.flashes.some((f) => f.includes('restart Chemweave'))).toBe(true);
+  });
+
+  it('answers asked again when the engine comes up after a load error', async () => {
+    let up = false;
+    const engine = { get ready() { return up; }, get error() { return up ? '' : failed; }, props: async (m: string[]) => (up ? m.map(props) : Promise.reject(new Error(failed))), substructure: async () => ({ results: [] }) };
+    const chem = new SheetChem(engine as never, (() => ({ molblock: 'm' })) as never);
+    const wb = new Workbook();
+    wb.chem = chem;
+    chem.onAnswers = () => wb.recalc();
+    wb.edit('t', () => { wb.sheet.setInput(0, 0, 'CCBr'); wb.sheet.setInput(0, 1, '=MW(A1)'); });
+    await chem.settled();
+    expect(wb.sheet.value(0, 1)).toBeInstanceOf(CellError);
+    up = true;
+    chem.flush();
+    await chem.settled();
+    expect(wb.sheet.value(0, 1)).toBe(45.041);
   });
 });
