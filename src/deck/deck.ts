@@ -1024,6 +1024,11 @@ function relinkSlides(d: Doc, f: (link: string) => string | null): void {
       const to = f(sh.link);
       if (to !== sh.link) patch.link = to ?? undefined;
     }
+    // (a Summary Zoom's last slide too)
+    if (sh.zoom?.to) {
+      const to = f(sh.zoom.to);
+      if (to !== sh.zoom.to) { const { to: _, ...rest } = sh.zoom; patch.zoom = to ? { ...rest, to } : rest; }
+    }
     // (text in a shape, and in a table's cells)
     if (sh.text) {
       const runs = mapLinks(sh.text.runs, f);

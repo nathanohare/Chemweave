@@ -45,6 +45,40 @@ export interface RunKept {
 const RUN_ATTRS = new Set(['lang', 'sz', 'b', 'i', 'u', 'strike', 'cap', 'spc', 'kern', 'baseline', 'dirty', 'err', 'smtClean']);
 const FILLS = new Set(['gradFill', 'pattFill', 'blipFill', 'grpFill']);
 const xmlOf = (el: Element) => elementXml(el).replace(/ xmlns:a="[^"]*"/g, '');
+
+const NS_DML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+
+/**
+ * An element as written with DrawingML's usual prefix, a:, whatever prefix the file gave it (an
+ * element in another namespace is kept as written): the writer's tests and changes look for a:.
+ */
+function xmlAsA(el: Element): string {
+  if (el.namespaceURI !== NS_DML) return elementXml(el);
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const attrs = Array.from(el.attributes).filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:')).map((a) => ` ${a.name}="${esc(a.value)}"`).join('');
+  const inner = Array.from(el.childNodes).map((n) => (n.nodeType === 1 ? xmlAsA(n as Element) : n.nodeType === 3 ? esc(n.textContent ?? '').replace(/>/g, '&gt;') : '')).join('');
+  return inner ? `<a:${el.localName}${attrs}>${inner}</a:${el.localName}>` : `<a:${el.localName}${attrs}/>`;
+}
+
+/**
+ * A kept frame's a:xfrm in the one form the writer reads and moves (attributes in this order, in
+ * whole EMU), from one kept by an earlier version as the file had it; unchanged when it can't be read.
+ */
+export function canonicalXfrm(xf: string): string {
+  const head = /^<(?:[\w.-]+:)?xfrm\b([^>]*?)\/?>/.exec(xf)?.[1] ?? '';
+  const off = /<(?:[\w.-]+:)?off\b([^>]*)>/.exec(xf)?.[1], ext = /<(?:[\w.-]+:)?ext\b([^>]*)>/.exec(xf)?.[1];
+  if (off === undefined || ext === undefined) return xf;
+  const pick = (attrs: string, re: RegExp) => re.exec(attrs)?.[1] ?? null;
+  const n = (v: string | null) => (v === null ? NaN : emuOf(v));
+  const x = n(pick(off, /\bx="([^"]*)"/)), y = n(pick(off, /\by="([^"]*)"/)), cx = n(pick(ext, /\bcx="([^"]*)"/)), cy = n(pick(ext, /\bcy="([^"]*)"/));
+  if (![x, y, cx, cy].every(Number.isFinite)) return xf;
+  const rot = Math.round(Number(pick(head, /\brot="([^"]*)"/) ?? 0)) || 0;
+  const on = (re: RegExp) => ['1', 'true'].includes(pick(head, re) ?? '');
+  return xfrmXml(x, y, cx, cy, rot, on(/\bflipH="([^"]*)"/), on(/\bflipV="([^"]*)"/));
+}
+
+const xfrmXml = (x: number, y: number, cx: number, cy: number, rot: number, flipH: boolean, flipV: boolean) =>
+  `<a:xfrm${rot ? ` rot="${rot}"` : ''}${flipH ? ' flipH="1"' : ''}${flipV ? ' flipV="1"' : ''}><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.max(0, Math.round(cx))}" cy="${Math.max(0, Math.round(cy))}"/></a:xfrm>`;
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 /** Whether an element or one inside it names another part by relationship id (r:embed, r:link, r:id). */
 const usesRels = (el: Element): boolean => [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => Array.from(e.attributes).some((a) => a.namespaceURI === NS_R));
@@ -234,7 +268,7 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
   if (!pbox) return null;
   let k: FrameKept;
   try { k = JSON.parse(pbox) as FrameKept; } catch { return null; }
-  const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(k.xf ?? '');
+  const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(canonicalXfrm(k.xf ?? ''));
   if (!m) return null;
   const [x, y, w, h] = m.slice(1).map((v) => Number(v) / 12700);
   return { x, y, w, h, tx: k.x, ty: k.y, wrap: k.wrap, boxH: k.boxH };
@@ -260,9 +294,8 @@ export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number;
   }
   const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
   const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
-  const attrs = `${rot ? ` rot="${rot}"` : ''}${on('flipH') ? ' flipH="1"' : ''}${on('flipV') ? ' flipV="1"' : ''}`;
-  const xfXml = `<a:xfrm${attrs}><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.max(0, Math.round(cx))}" cy="${Math.max(0, Math.round(cy))}"/></a:xfrm>`;
-  const k: FrameKept = { xf: xfXml, bp: xmlOf(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c) };
+  // (its bodyPr with a: too, so a box that grows with its text, a:spAutoFit, is still found to)
+  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c) };
   return JSON.stringify(k);
 }
 
@@ -297,7 +330,8 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   // (a move under a hundredth of a point is the rounding of where the text was saved, read back: none)
   const still = (d: number) => (Math.abs(d) < 0.01 ? 0 : d);
   const dx = still(c.x - k.x), dy = still(c.y - k.y);
-  let xfrm = k.xf.replace(/<a:off x="(-?\d+)" y="(-?\d+)"/, (_, x: string, y: string) => `<a:off x="${Number(x) + emu(dx)}" y="${Number(y) + emu(dy)}"`);
+  // (a frame kept by an earlier version as the file had it: in the form read here first)
+  let xfrm = canonicalXfrm(k.xf).replace(/<a:off x="(-?\d+)" y="(-?\d+)"/, (_, x: string, y: string) => `<a:off x="${Number(x) + emu(dx)}" y="${Number(y) + emu(dy)}"`);
   const resized = !near(c.wrap, k.wrap) || !near(c.boxH, k.boxH);
   // (a box that didn't wrap, or now doesn't: made afresh)
   if (resized && (k.wrap === null || c.wrap === undefined)) return null;

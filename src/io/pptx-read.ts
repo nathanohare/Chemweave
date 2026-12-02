@@ -1334,7 +1334,7 @@ class Reader {
         const off = kid(x, 'off'), ext = kid(x, 'ext'), chOff = kid(x, 'chOff'), chExt = kid(x, 'chExt');
         let inner = t;
         if (off && ext && chOff && chExt) {
-          const k = (a: Element, b: Element, attr: string) => (Number(b.getAttribute(attr)) ? Number(a.getAttribute(attr)) / Number(b.getAttribute(attr)) : 1);
+          const k = (a: Element, b: Element, attr: string) => (emuOf(b.getAttribute(attr)) ? emuOf(a.getAttribute(attr)) / emuOf(b.getAttribute(attr)) : 1);
           const sx = t.sx * k(ext, chExt, 'cx'), sy = t.sy * k(ext, chExt, 'cy');
           const o = apply(t, fromEmu(off.getAttribute('x')), fromEmu(off.getAttribute('y')));
           inner = { sx, sy, tx: o.x - sx * fromEmu(chOff.getAttribute('x')), ty: o.y - sy * fromEmu(chOff.getAttribute('y')) };
@@ -2258,21 +2258,32 @@ class Reader {
       arrow.tail = { x: box.flipH ? box.x2 : box.x1, y: box.flipV ? box.y2 : box.y1 };
       arrow.head = { x: box.flipH ? box.x1 : box.x2, y: box.flipV ? box.y1 : box.y2 };
     } else if (box && a.elbow) {
-      // an elbow moved or resized in PowerPoint: its ends moved and stretched as its frame was
-      // (the frame as written, pptx-write's connector: a bent connector's, a quarter turned when
-      // it sets off up or down, or the route's box; coordinators #231)
+      // an elbow moved, resized, flipped or turned in PowerPoint: its ends taken through the
+      // change of its frame from the frame as written (pptx-write's connector: a bent connector's,
+      // turned a quarter when it sets off up or down and flipped to run from top left to bottom
+      // right, or the route's box). A point is the frame's middle plus its place in the frame,
+      // flipped, then turned about the middle (ECMA-376 Part 1, 20.1.7.6 xfrm); coordinators #231
       const route = elbowRoute(a);
       const bent = bentConnector(route);
-      const was = bent ? boxOf(fragment(bent.frame), IDENTITY) : null;
       const rb = pointsBox(route);
-      const old = was ?? { x1: rb.x1, y1: rb.y1, x2: rb.x2, y2: rb.y2, rot: 0 };
-      const turnedQ = !!was && Math.abs(normDegrees(was.rot) - 90) < 1;
+      const old = (bent ? boxOf(fragment(bent.frame), IDENTITY) : null) ?? { x1: rb.x1, y1: rb.y1, x2: rb.x2, y2: rb.y2, rot: 0, flipH: false, flipV: false };
       const k = (now: number, then: number) => (then > 0.01 && now > 0.01 ? now / then : 1);
       const su = k(box.x2 - box.x1, old.x2 - old.x1), sv = k(box.y2 - box.y1, old.y2 - old.y1);
-      const [sx, sy] = turnedQ ? [sv, su] : [su, sv];
       const c0 = { x: (old.x1 + old.x2) / 2, y: (old.y1 + old.y2) / 2 }, c1 = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
-      const at = (p: Vec) => ({ x: c1.x + (p.x - c0.x) * sx, y: c1.y + (p.y - c0.y) * sy });
-      if (Math.hypot(c1.x - c0.x, c1.y - c0.y) > 0.01 || Math.abs(sx - 1) > 1e-4 || Math.abs(sy - 1) > 1e-4) {
+      const changed = Math.hypot(c1.x - c0.x, c1.y - c0.y) > 0.01 || Math.abs((box.x2 - box.x1) - (old.x2 - old.x1)) > 0.01 || Math.abs((box.y2 - box.y1) - (old.y2 - old.y1)) > 0.01 ||
+        box.flipH !== old.flipH || box.flipV !== old.flipV || Math.abs(normDegrees(box.rot - old.rot)) > 0.01;
+      if (changed) {
+        const at = (p: Vec): Vec => {
+          // into the old frame's own unflipped, unturned place, stretched, then out through the new frame
+          const u = turnAbout(p, c0, -old.rot);
+          let x = u.x - c0.x, y = u.y - c0.y;
+          if (old.flipH) x = -x;
+          if (old.flipV) y = -y;
+          x *= su; y *= sv;
+          if (box.flipH) x = -x;
+          if (box.flipV) y = -y;
+          return turnAbout({ x: c1.x + x, y: c1.y + y }, c1, box.rot);
+        };
         arrow.tail = at(a.tail);
         arrow.head = at(a.head);
       }
@@ -2628,11 +2639,13 @@ class Reader {
     const shown = { ...(name && !PPT_NAME.test(name) ? { name } : {}), ...(['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}) };
     // rows made taller or shorter in PowerPoint (a:tr h, a row's least height, 21.1.3.18): that
     // height, where the row was written at another (rh: each row's height as written, in EMU)
-    const trH = kids(tbl, 'tr').map((tr) => emuOf(tr.getAttribute('h')));
+    // (a row without a height, or one of none, is as tall as its text; a difference of up to 2 pt
+    // is PowerPoint laying out the same text with its own font measures, not a row resized there)
+    const trH = kids(tbl, 'tr').map((tr) => { const h = emuOf(tr.getAttribute('h')); return tr.hasAttribute('h') && Number.isFinite(h) && h > 0 ? h : null; });
     const resized = (was: TableData['rowH']): TableData['rowH'] | undefined => {
       const rh = saved?.rh;
       if (!Array.isArray(rh) || rh.length !== trH.length) return was;
-      const out = trH.map((h, r) => (Number.isFinite(h) && typeof rh[r] === 'number' && Math.abs(h - rh[r]) > 6350 ? { h: fromEmu(h) * t.sy } : was?.[r] ?? null));
+      const out = trH.map((h, r) => (h !== null && typeof rh[r] === 'number' && Math.abs(h - rh[r]) > 25400 ? { h: fromEmu(h) * t.sy } : was?.[r] ?? null));
       return out.some(Boolean) ? out : undefined;
     };
     const withRows = (tb: TableData): TableData => {
@@ -3119,7 +3132,8 @@ class Reader {
           const type = bullet!.getAttribute('type') ?? '';
           if (type !== ['arabicPeriod', 'alphaLcPeriod', 'romanLcPeriod'][lvl % 3] && autoNumLabel(type, 1)) para.numType = type;
           const at = Number(bullet!.getAttribute('startAt'));
-          if (Number.isInteger(at) && at > 1) para.startAt = at;
+          // (1 too: a list started again from 1, which the pass below keeps only where it does that)
+          if (Number.isInteger(at) && at >= 1) para.startAt = at;
         }
       }
       // line spacing (21.1.2.2.5 lnSpc): the box's from its first paragraph, and a paragraph's own

@@ -14,6 +14,8 @@ import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, type PptxSlide } from '../src/io/pptx-read';
 import type { NotesLook } from '../src/deck/notes-look';
+import { canonicalXfrm } from '../src/io/pptx-keep';
+import { listInfo } from '../src/text/paragraphs';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
@@ -111,6 +113,33 @@ describe('an elbow connector moved in PowerPoint', () => {
     expect(r.head.y).toBeCloseTo(380, 1);
   });
 
+  it('comes back flipped when an end was dragged past the other in PowerPoint', async () => {
+    const d = new Doc();
+    d.bulk(() => { d.addArrow({ ...ELBOW }); });
+    const file = edited(await save(d), (parts) => {
+      onElement(parts, 'Elbow Connector \\d+', (el) => el.replace('<a:xfrm>', '<a:xfrm flipH="1">'));
+    });
+    const r = readPptx(file).slides[0].contents.arrows[0];
+    expect(r.tail.x).toBeCloseTo(200, 1);
+    expect(r.tail.y).toBeCloseTo(300, 1);
+    expect(r.head.x).toBeCloseTo(50, 1);
+    expect(r.head.y).toBeCloseTo(360, 1);
+  });
+
+  it('comes back turned when it was rotated right in PowerPoint', async () => {
+    const d = new Doc();
+    d.bulk(() => { d.addArrow({ ...ELBOW }); });
+    const file = edited(await save(d), (parts) => {
+      onElement(parts, 'Elbow Connector \\d+', (el) => el.replace('<a:xfrm>', '<a:xfrm rot="5400000">'));
+    });
+    // turned a quarter clockwise about the frame's middle (125, 330)
+    const r = readPptx(file).slides[0].contents.arrows[0];
+    expect(r.tail.x).toBeCloseTo(155, 1);
+    expect(r.tail.y).toBeCloseTo(255, 1);
+    expect(r.head.x).toBeCloseTo(95, 1);
+    expect(r.head.y).toBeCloseTo(405, 1);
+  });
+
   it('stays put when PowerPoint did not move it', async () => {
     const d = new Doc();
     d.bulk(() => { d.addArrow({ ...ELBOW }); });
@@ -162,5 +191,65 @@ describe('a table changed in PowerPoint', () => {
   it('has no row heights of its own when none was changed', async () => {
     const t = readPptx(await save(table())).slides[0].contents.shapes.find((s) => s.kind === 'table')!.table!;
     expect(t.rowH).toBeUndefined();
+  });
+});
+
+describe('a PowerPoint text box frame kept by an earlier version as the file had it', () => {
+  it('is read in the one form the writer moves', () => {
+    expect(canonicalXfrm('<a:xfrm flipH="true"><a:off y="508000" x="635000"/><a:ext cy="100" cx="200"/></a:xfrm>'))
+      .toBe('<a:xfrm flipH="1"><a:off x="635000" y="508000"/><a:ext cx="200" cy="100"/></a:xfrm>');
+    expect(canonicalXfrm('<d:xfrm><d:off x="1in" y="0"/><d:ext cx="12700" cy="12700"/></d:xfrm>'))
+      .toBe('<a:xfrm><a:off x="914400" y="0"/><a:ext cx="12700" cy="12700"/></a:xfrm>');
+  });
+});
+
+describe('a table row PowerPoint left alone', () => {
+  const table = () => {
+    const d = new Doc();
+    d.bulk(() => {
+      d.addShape({ kind: 'table', x1: 400, y1: 250, x2: 600, y2: 320, table: { cols: [100, 100], rows: [[{ runs: [{ text: 'a' }] }, { runs: [{ text: 'b' }] }], [{ runs: [{ text: 'c' }] }, { runs: [{ text: 'd' }] }]], head: 0, lines: 'grid' } });
+    });
+    return d;
+  };
+
+  it('gets no height of its own from a height PowerPoint measured a little differently, or none', async () => {
+    // PowerPoint's own measure of the same text, 1 pt taller; and a row with no height written
+    const file = edited(await save(table()), (parts) => {
+      onElement(parts, 'Table \\d+', (el) => el.replace(/<a:tr h="(\d+)">/, (_, h: string) => `<a:tr h="${Number(h) + 12700}">`).replace(/(<\/a:tr>)<a:tr h="\d+">/, '$1<a:tr>'));
+    });
+    const t = readPptx(file).slides[0].contents.shapes.find((s) => s.kind === 'table')!.table!;
+    expect(t.rowH).toBeUndefined();
+  });
+});
+
+describe('a numbered list PowerPoint starts again at 1', () => {
+  it('starts again here too', async () => {
+    const d = new Doc();
+    d.bulk(() => d.addCaption({ x: 40, y: 40, justify: 'left', runs: [{ text: 'one\ntwo\nthree\nfour' }], paras: [0, 1, 2, 3].map((i) => ({ list: 'number' as const, numType: 'arabicPeriod', ...(i === 0 ? { startAt: 5 } : {}) })) }));
+    // PowerPoint's: Start at 5 on the first two items, Start at 1 on the last two (a word changed,
+    // so the text is PowerPoint's to read)
+    const file = edited(await save(d), (parts) => {
+      let k = 0;
+      parts[S] = parts[S].replace(/<a:buAutoNum type="arabicPeriod"(?: startAt="\d+")?\/>/g, () => `<a:buAutoNum type="arabicPeriod" startAt="${k++ < 2 ? 5 : 1}"/>`).replace('<a:t>one', '<a:t>One');
+    });
+    const paras = readPptx(file).slides[0].contents.captions[0].paras!;
+    expect(paras.map((p) => p.startAt ?? null)).toEqual([5, null, 1, null]);
+    expect(listInfo(paras).map((x) => x.n)).toEqual([5, 6, 1, 2]);
+  });
+});
+
+describe('a Summary Zoom pasted from another presentation', () => {
+  it('goes to the pasted copy of its last slide', () => {
+    const a = Deck.blank(new Doc()); a.attach();
+    for (let i = 0; i < 2; i++) a.addSlide('title-content');
+    const first = a.slides[1].id, last = a.slides[2].id;
+    a.go(0);
+    a.host.edit('Zoom', () => { a.host.addShape({ kind: 'rect', x1: 10, y1: 10, x2: 100, y2: 60, link: `#slide=${first}`, zoom: { summary: true, to: `#slide=${last}` } }); });
+    const clip = a.copySlides([0, 1, 2]);
+    const b = Deck.blank(new Doc()); b.attach();
+    b.pasteSlides(clip, false, 0);
+    const zoom = [...b.docOf(1).shapes.values()].find((s) => s.zoom)!;
+    expect(zoom.link).toBe(`#slide=${b.slides[2].id}`);
+    expect(zoom.zoom?.to).toBe(`#slide=${b.slides[3].id}`);
   });
 });
